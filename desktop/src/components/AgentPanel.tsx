@@ -1,4 +1,4 @@
-import { Square, X } from "lucide-react";
+import { LoaderCircle, Square, X } from "lucide-react";
 import { useEffect, useRef } from "react";
 import { messages as viewMessages } from "../lib/fromView";
 import type { Sub, Task, View } from "../lib/tazuna";
@@ -39,8 +39,8 @@ export function AgentPanel({ view, task, sub, title, running, onStop, onClose, o
         <span className="flex min-w-0 flex-1 items-baseline gap-2"><span className="max-w-[55%] flex-none truncate font-medium" title={title}>{title || "Subagent"}</span>
           <Parts className="min-w-0 truncate text-[12px] text-faint" items={[sub?.type || task?.agent || "subagent", running ? "working" : ended,
             n && tokens(n.tokens), n && n.tools > 0 && `${n.tools} step${n.tools === 1 ? "" : "s"}`]} /></span>
-        {running && onStop && <button onClick={onStop} title="Stop this subagent: the conversation and its other tasks go on"
-          className={`flex flex-none items-center gap-1.5 ${quietButton}`}><Square size={9} strokeWidth={2} fill="currentColor" />Stop</button>}
+        {running && onStop && <button onClick={onStop} disabled={sub?.stopping} title={sub?.stopping ? "Asked to stop: waiting for claude" : "Stop this subagent: the conversation and its other tasks go on"}
+          className={`flex flex-none items-center gap-1.5 ${quietButton} disabled:!opacity-100 disabled:text-muted`}>{sub?.stopping ? <LoaderCircle size={11} strokeWidth={1.75} className="animate-spin text-live" /> : <Square size={9} strokeWidth={2} fill="currentColor" />}{sub?.stopping ? "Stopping…" : "Stop"}</button>}
         <button onClick={onClose} title="Close (Esc)" aria-label="Close" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
       </div>
       {!view && <div className="px-4 pt-4 text-[12.5px] text-faint">Reading what it has done so far…</div>}

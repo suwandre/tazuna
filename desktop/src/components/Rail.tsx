@@ -2,7 +2,7 @@ import { Check, GitBranch, GitPullRequest, LoaderCircle, Minus, Pencil, SquareTe
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { Slot } from "../lib/slots";
 import { tokens, widgetUrl, type UserWidget } from "../lib/widgets";
-import { OPEN_PR, checksOf, type Pr } from "../lib/pr";
+import { OPEN_PR, checksOf, checksSaid, type Pr } from "../lib/pr";
 import type { View } from "../lib/tazuna";
 import { PANEL, generated, tenths, type ChangedFile, type Message, type Usage } from "../lib/types";
 import { Counts, Sep } from "./Sep";
@@ -132,14 +132,14 @@ export function ChecksSection() {
 export function PrSection() {
   const w = useContext(WorkCtx);
   if (!w.folder || !w.pr || w.pr.error) return null;
-  const p = w.pr, cs = p.none ? [] : checksOf(p);
-  const failed = cs.filter((c) => c.state === "failed").length, running = cs.filter((c) => c.state === "running").length;
+  const p = w.pr, said = p.none ? null : checksSaid(checksOf(p));
   return (
     <Section icon={<GitPullRequest size={14} strokeWidth={1.5} className={ico} />} title="Pull request" right={p.number ? `#${p.number}` : undefined}>
       {p.none ? <div className="py-0.5 text-[12.5px] text-muted">No pull request for this branch yet.</div> : <>
         <div className="truncate py-0.5 text-[12.5px] text-ink" title={p.title}>{p.title}</div>
         <div className="text-[12.5px] text-muted">{p.state === "MERGED" ? "Merged" : p.state === "CLOSED" ? "Closed" : p.isDraft ? "Draft" : "Open"}
-          {cs.length > 0 && <><Sep />{failed ? <span className="text-bad">{failed} failed</span> : running ? `${running} running` : <span className="text-ok">checks passed</span>}</>}</div>
+          {said && <><Sep /><span className={said.tone === "bad" ? "text-bad" : said.tone === "ok" ? "text-ok" : ""}>{said.text}</span></>}</div>
+        {p.stale && <div className="text-[11.5px] text-faint" title={p.stale}>As last read: GitHub did not answer since</div>}
       </>}
       {p.none ? w.ask && <div className="mt-2 flex gap-1.5"><button onClick={() => w.ask!(OPEN_PR)} title="tazuna commits what is ready, pushes the branch and opens it with gh" className={btn}>Ask tazuna to open one</button></div>
         : w.openPr && <div className="mt-2 flex gap-1.5"><button onClick={w.openPr} className={btn}>Checks and reviews</button></div>}

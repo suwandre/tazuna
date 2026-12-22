@@ -1,6 +1,7 @@
 import { ShieldQuestion } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { View } from "../lib/tazuna";
+import { dismiss, toast } from "../lib/toast";
 import { keysOf } from "../lib/types";
 import { Sep } from "./Sep";
 import { Given, PathLabel, writes } from "./Step";
@@ -19,6 +20,13 @@ const textFocused = () => {
   return t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || (t instanceof HTMLElement && t.isContentEditable);
 };
 
+/** Whether the card can be seen: something over it (Settings, a dialog, Review) covers its whole middle. */
+function inSight(card: HTMLElement | null): boolean {
+  if (!card) return false;
+  const r = card.getBoundingClientRect(), y = r.top + r.height / 2;
+  return [0.2, 0.5, 0.8].some((x) => card.contains(document.elementFromPoint(r.left + r.width * x, y)));
+}
+
 /** Whether a key answers the question: only after a pause of 800 ms, never one typed into a text field (the box too, empty:
  * "explain why" answered allow+always, deny and allow, and a first "y" of "you…" would have; design review 13), nor one
  * something else took: a menu, a dialog, the palette, an input method composing. Clicks, or Enter on a button, still do;
@@ -36,8 +44,10 @@ function answers(e: KeyboardEvent, onCard: boolean): boolean {
 // tazuna's permission question over the composer: allow once, always (this command or tool, for the session), or
 // decline. y / a / n answer from the keyboard (see `answers`); nothing answers in the first 600 ms of each question, so a
 // key meant for something else cannot approve a question that just appeared (the terminal's ANSWER_DELAY_MS).
-export function Approval({ asking, onAnswer, keys = true, input, cwd }: { asking: NonNullable<View["asking"]>; onAnswer: (allow: boolean, always: boolean) => void;
-  /** y / a / n answer it (the side chat's question takes clicks only, so keys stay the conversation's) */ keys?: boolean;
+export function Approval({ asking, onAnswer, onShow, keys = true, input, cwd }: { asking: NonNullable<View["asking"]>; onAnswer: (allow: boolean, always: boolean) => void;
+  /** what lies over it goes away: offered where it cannot be seen */ onShow?: () => void;
+  /** y / a / n answer it (the side chat's question and Review's take clicks only: keys there are the conversation's, and
+   * the diff's) */ keys?: boolean;
   /** what the asked call was given (its step's input): an edit or a write shows what would change */
   input?: Record<string, unknown> | null;
   /** the conversation's folder: the file's path is shown from it */ cwd?: string }) {
@@ -82,10 +92,23 @@ export function Approval({ asking, onAnswer, keys = true, input, cwd }: { asking
     onAnswer(allow, all);
     if (keys && (!at || at === document.body || card.current?.contains(at))) document.querySelector<HTMLTextAreaElement>("[data-composer] textarea:not([aria-hidden])")?.focus();
   };
+  // asked while something lies over the card (Settings, the palette, a dialog): said over that, once for each question. The
+  // reply waited there with nothing to see (the window has the focus, so no notification came either)
+  useEffect(() => {
+    if (!keys) return;
+    let said: number | null = null, told = false;
+    const look = setInterval(() => {
+      const seen = inSight(card.current);
+      if (!seen && !told) { told = true; said = toast("tazuna is waiting for your answer", { key: "asking", sticky: true, action: onShow && { label: "Show", run: onShow } }); }
+      else if (seen && said != null) { dismiss(said); said = null; }
+    }, 700);
+    return () => { clearInterval(look); if (said != null) dismiss(said); };
+  }, [key, keys]);
   useEffect(() => {
     if (!ready || !keys) return;
     const press = (e: KeyboardEvent) => {
-      if (!answers(e, !!card.current?.contains(e.target as Node))) return;
+      // (a question nobody can see is never answered: "y" typed over Review allowed a push behind it)
+      if (!answers(e, !!card.current?.contains(e.target as Node)) || !inSight(card.current)) return;
       const k = e.key.toLowerCase();
       const pick = k === "y" ? [true, false] : k === "a" && always ? [true, true] : k === "n" || k === "escape" ? [false, false] : null;
       if (pick) { e.preventDefault(); answer(pick[0], pick[1]); }

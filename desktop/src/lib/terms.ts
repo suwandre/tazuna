@@ -8,8 +8,9 @@
 import { useSyncExternalStore } from "react";
 
 /** `running`: what runs in front of the shell ("" at its prompt; never set on Windows, whose console does not tell); `n`:
- * its number in the folder, given when it starts and kept (the second one's tab is "api-gateway 2" for good). */
-export type TermSession = { id: number; running: string; n: number };
+ * its number in the folder, given when it starts and kept (the second one's tab is "api-gateway 2" for good); `ended`: why
+ * its shell is gone, where that needs saying (killed, or over as it started): it stays with its output until closed. */
+export type TermSession = { id: number; running: string; n: number; ended?: string };
 /** `back`: branch refreshes requested after a command was entered (`nudge`) or seen to end. */
 export type TermFolder = { list: TermSession[]; on: number | null; back: number };
 type Terms = Record<string, TermFolder>;
@@ -36,12 +37,22 @@ export const ran = (s: Terms, id: number, running: string): Terms =>
     if (!was || was.running === running) return [k, f];
     return [k, { ...f, back: f.back + (was.running && !running ? 1 : 0), list: f.list.map((x) => (x.id === id ? { ...x, running } : x)) }];
   }));
+/** Session `id`'s shell is gone and `why` is worth saying: kept, with nothing running. */
+export const over = (s: Terms, id: number, why: string): Terms =>
+  Object.fromEntries(Object.entries(ran(s, id, "")).map(([k, f]) => [k, f.list.some((x) => x.id === id) ? { ...f, list: f.list.map((x) => (x.id === id ? { ...x, ended: why } : x)) } : f]));
 export const chose = (s: Terms, key: string, id: number): Terms => (s[key]?.list.some((x) => x.id === id) ? { ...s, [key]: { ...s[key], on: id } } : s);
 export const nudged = (s: Terms, key: string): Terms => (s[key] ? { ...s, [key]: { ...s[key], back: s[key].back + 1 } } : s);
-/** How many sessions are open in folders other than `key`'s. */
-export const elsewhere = (s: Terms, key: string) => Object.entries(s).filter(([k]) => k !== key).reduce((n, [, f]) => n + f.list.length, 0);
-/** A session's name on its tab: what runs in front of its shell, else the folder's name with its number past the first. */
-export const label = (x: TermSession, name: string) => x.running || (x.n > 1 ? `${name} ${x.n}` : name);
+/** How many sessions are open in folders other than `key`'s (an ended one is not). */
+export const elsewhere = (s: Terms, key: string) => Object.entries(s).filter(([k]) => k !== key).reduce((n, [, f]) => n + f.list.filter((x) => !x.ended).length, 0);
+/** A session's name on its tab: what runs in front of its shell, else the folder's name with its number past the first;
+ * `short`: the number alone (one of many: "api-ga…" five times told nothing). */
+export const label = (x: TermSession, name: string, short?: boolean) => x.running || (short ? String(x.n) : x.n > 1 ? `${name} ${x.n}` : name);
+/** Why a shell's end is said rather than its tab just closing: a signal ended it, or it was over before anything was typed
+ * (a startup file that failed). `exit` and ctrl-d close the tab, whatever the code: after a failed command it is that one's. */
+export function endSaid(e: { code: number; signal: string | null }, typed: boolean): string | null {
+  if (e.signal) return /^kill/i.test(e.signal) ? "This shell was killed." : `This shell stopped: ${e.signal.replace(/: \d+$/, "").toLowerCase()}.`;
+  return typed ? null : `The shell ended as it started${e.code ? ` (exit code ${e.code})` : ""}.`;
+}
 
 let state: Terms = {};
 // an ask for a terminal (the Terminal tab or "Open terminal here" pressed): the folder's pane starts a session if it has
@@ -54,6 +65,7 @@ export const terms = {
   add: (key: string, id: number) => put(added(state, key, id)),
   remove: (id: number) => put(removed(state, id)),
   running: (id: number, name: string) => put(ran(state, id, name)),
+  end: (id: number, why: string) => put(over(state, id, why)),
   nudge: (key: string) => put(nudged(state, key)),
   choose: (key: string, id: number) => put(chose(state, key, id)),
   /** every session's id, for the pane to drop the terminals of those gone */
@@ -94,6 +106,13 @@ export function demoTerms() {
       const next = nudged(ran(s, 9, ""), "/n");
       return `${next["/n"].back - s["/n"].back} ${next["/p"].back - s["/p"].back}`;
     })(), "1 0"],
+    ["killed while it ran something: kept, nothing runs, not counted as open", (() => {
+      const next = over(ran(s, 9, "node"), 9, "This shell was killed."), x = next["/n"].list.find((y) => y.id === 9)!;
+      return `${x.ended} ${JSON.stringify(x.running)} ${label(x, "api")} ${label(x, "api", true)} ${elsewhere(next, "") - elsewhere(s, "")}`;
+    })(), 'This shell was killed. "" api 2 2 -1'],
+    ["an end worth saying", [endSaid({ code: 1, signal: "Killed: 9" }, true), endSaid({ code: 1, signal: "Segmentation fault: 11" }, true), endSaid({ code: 3, signal: null }, false),
+      endSaid({ code: 0, signal: null }, false), endSaid({ code: 1, signal: null }, true)].join("|"),
+      "This shell was killed.|This shell stopped: segmentation fault.|The shell ended as it started (exit code 3).|The shell ended as it started.|"],
   ];
   const bad = cases.filter(([, got, want]) => got !== want).map(([what, got, want]) => `${what}: ${got} (wanted ${want})`);
   if (bad.length) throw new Error(bad.join("\n"));

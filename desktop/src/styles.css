@@ -462,3 +462,7 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
 /* sliding active thumb for Segmented (review 24, S4) */
 .tz-seg-thumb { position: absolute; border-radius: 5px; background: var(--key); box-shadow: 0 0 0 1px var(--line-strong), 0 1px 2px #23211914;
   transition: left .18s cubic-bezier(0.2, 0, 0, 1), top .18s cubic-bezier(0.2, 0, 0, 1), width .18s cubic-bezier(0.2, 0, 0, 1), height .18s cubic-bezier(0.2, 0, 0, 1); pointer-events: none; }
+
+/* inverse text in the plain colours (a status line in less, vim, htop): the ground's colour on ink. xterm 6 measures its
+   contrast against itself and greys it to 4.5:1 (`minimumContrastRatio`, Terminal.tsx) */
+.xterm .xterm-rows span.xterm-bg-257:not([class*="xterm-fg-"]) { color: var(--term) !important; }

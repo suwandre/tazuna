@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 34 (2026-12-22), which did D6; review 33 did D5, 32 D4, 31 D3, 30 D2, 29 D1 and 28 P0. P0 to D3
-went out in 0.10.0; D4 to D6 are not released. Next is D7. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 35 (2026-12-22), which did D7; review 34 did D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and 28 P0. P0 to D3
+went out in 0.10.0; D4 to D7 are not released. Next is D8. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -50,9 +50,9 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
 - [x] **D6 · Review.** Large diffs, renames and binary transitions, generated-only diffs, external edits during
   confirmation, stage/revert outcomes, comments across revisions, collapsed-file search and word-level colours. Done in
   review 34: results below.
-- [ ] **D7 · Work.** Stop a native terminal, exit or lose its folder, platform clipboard shortcuts, ANSI palettes,
+- [x] **D7 · Work.** Stop a native terminal, exit or lose its folder, platform clipboard shortcuts, ANSI palettes,
   flooded output, agent details and back, agent failure and cancellation, concurrent attention, PR check failures
-  and minimum width across tabs.
+  and minimum width across tabs. Done in review 35: results below.
 - [ ] **D8 · Settings.** Zoom and fonts, auto-compact thresholds, failed routing saves, data policy, key validation,
   usage configuration, MCP and hook edits, plugin import and enable, date ranges, extreme amounts and empty accounts.
 - [ ] **D9 · Motion.** Hover and press timing, dialog and menu exits, rapid sidebar reorders, streaming frames,
@@ -307,6 +307,45 @@ navigation (69), models (74), P0's 64 checks, D1's 1,650, D2's 226 and D3's 67 p
 P0's are sensitive to a busy machine: some failed while other checks ran, on D5's build as often as on this one when both
 ran side by side; no words were lost. The sweep fails the same 166 known steps before and after.
 
+## D7 results (review 35, 2026-12-22)
+
+A real zsh behind the built window (the app's own pty.rs, a home folder of its own), and the fixture bridge for the rest,
+both engines. The table is what was found and what it is now.
+
+| Case | D6's build | Now |
+|---|---|---|
+| "y" typed in Review while a question waits behind it | Allows it, unseen | Nothing; the question is under the diff |
+| The same over Settings, Usage, the palette, the shortcuts, nothing focused | Allows it | Nothing; a message with Show |
+| A reply that failed in another conversation | "tazuna is done", no mark | "tazuna could not finish" and why; Failed |
+| Three conversations finish at once | No difference to idle ones | New on each until opened |
+| Another conversation asks, window at 820 px | Nothing in the window | A dot on Conversations |
+| A startup file that fails, a shell that is killed | The tab vanishes with its output | Kept, with the reason |
+| "+" after the folder was deleted, one terminal open | Nothing happens | Said, with Try again |
+| A program that ignores Ctrl+C | Only closing the terminal | Force stop after 3 s |
+| A new terminal's first line | A stray "%" and blank lines | The prompt |
+| Two lines pasted from the menu | The first runs at once | Waits for Enter |
+| Windows: Ctrl+C on selected text | Interrupts the program | Copies |
+| A program's own colours on paper, in dark | Down to 1.0:1 | 4.5:1 |
+| A link over the end of a row | Opens another page | Opens whole |
+| Find over the end of a row | "No matches" | Found |
+| Five terminals at 260 px | 16 px slivers, one name | Numbers, and a fade |
+| 41 checks, one failed | Its Fix 1,339 px down a dialog of 820 | The first row |
+| A cancelled check | "failed" | "cancelled" |
+| Checks that run | As they were until the next reply | Asked again each 30 s, in sight |
+| No network when it asks GitHub | The section vanishes | The last answer, said |
+| Back from a subagent | The keyboard on the page, the list at its top | On its row, where it was |
+
+Left as they are: a flood (a frame each 33 ms, the prompt back in 0.16 s), a folder deleted under a running shell (it goes on),
+`exit`, a refused stop of a subagent (said in the conversation), the panel's tabs at 260 px.
+
+Known limits: text a program dims itself is 3.2:1 on paper. A click on a notification brings the window, not the conversation.
+Windows' and Linux' keys were checked with their name in the browser, not on those systems; Force stop is not on Windows. A
+program that breaks a long link over lines by itself still cuts it.
+
+`review/work.cjs` checks all of this (112 checks in each engine; D6's build passes 34 and stops in most parts), pty.rs's
+tests the shells. On the same build, each in both engines: P0 64, reading 67, composer 226, looks 1,650, navigation 69,
+models 74, review 98, workflows 80, journeys 66, none failed. The sweep fails the same 166 known steps before and after.
+
 ## Blocked or deliberately excluded
 
 The 14 environment-dependent checks need native accounts or downloads (login/expiry/logout, update and restart,
@@ -333,7 +372,8 @@ accent on every ground without a browser, and the controls' states on a built wi
 [composer](../desktop/review/composer.cjs) checks the message box and every menu on it;
 [reading](../desktop/review/reading.cjs) checks answers as they are written, scrolled, selected, copied and opened in an
 editor; [navigation](../desktop/review/navigation.cjs) checks the sidebar with hundreds of conversations;
-[models](../desktop/review/models.cjs) checks the model picker; [review](../desktop/review/review.cjs) checks Review. Record build metrics in the
+[models](../desktop/review/models.cjs) checks the model picker; [review](../desktop/review/review.cjs) checks Review;
+[work](../desktop/review/work.cjs) checks the work panel, and what asks for you. Record build metrics in the
 [changelog](../CHANGELOG.md) and keep live provider testing separate.
 [sweep](../desktop/review/sweep.cjs) is behind the interface: 122 of its checks fail on 0.9.0 itself (review 28), so
 compare it with an unmodified build until it is brought up to date.

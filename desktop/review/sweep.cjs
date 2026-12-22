@@ -1122,6 +1122,8 @@ const log = [];
         ok(await p.evaluate(() => document.activeElement?.getAttribute("role") === "tab" && document.activeElement?.closest("[aria-label=Terminals]") != null), "F6 did not leave the terminal");
       });
       await step(p, `${T}-term-exit`, async () => {
+        // (typed at it: one over before anything was typed stays and says why, review/work.cjs)
+        await p.locator(".xterm-helper-textarea").last().focus(); await p.keyboard.type("exit");
         await p.evaluate(() => { const ids = window.__TERM__.ids(); window.__TERM__.exit(ids[ids.length - 1]); }); await p.waitForTimeout(300);
         ok((await stabs(p).allInnerTexts()).join(",") === "api-gateway", `after a shell ended: ${await stabs(p).allInnerTexts()}`);
       });

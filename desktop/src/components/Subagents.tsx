@@ -1,4 +1,4 @@
-import { useContext, useEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useRef, useState, type ComponentProps, type ComponentType, type ReactNode } from "react";
 import { Bot, Check, ChevronLeft, ChevronRight, ChevronUp, FileText, FolderSearch, Globe, LoaderCircle, Pencil, ScrollText, Search, Square, SquareTerminal, X } from "lucide-react";
 import { Markdown } from "../lib/markdown";
 import { shortPath } from "../lib/steps";
@@ -156,14 +156,27 @@ export function SubsTab({ subs, full, open, onOpen, onRead, onStop, onTranscript
   /** the conversation runs on the Claude plan (its turns say so) */ plan?: boolean; cwd?: string; focus?: boolean }) {
   const now = useNow(subs.some((s) => s.status === "running"));
   const shown = open ? subs.find((s) => s.id === open) : undefined;
-  if (shown) return <Detail key={shown.id} s={shown} f={full[shown.id]} now={now} onBack={() => onOpen(null)} onRead={onRead} onStop={onStop} onTranscript={onTranscript} plan={plan} cwd={cwd} focus={focus} />;
+  // back from one's detail: the list where it was scrolled to, the keyboard on that one's row (it fell to the page, and
+  // the next Tab began at the top of the window)
+  const list_ = useRef<HTMLDivElement>(null), from = useRef<{ id: string; top?: number } | null>(null), [back, setBack] = useState(0);
+  const scroller = (el: Element | null | undefined) => el?.closest<HTMLElement>(".overflow-y-auto");
+  const go = (id: string) => { from.current = { id, top: scroller(list_.current)?.scrollTop ?? 0 }; onOpen(id); };
+  useLayoutEffect(() => {
+    const was = from.current, el = list_.current;
+    if (!back || !was || !el) return;
+    const s = scroller(el), known = was.top != null;
+    if (s && known) s.scrollTop = was.top!;
+    // (one opened from the pill or a reply: its row is brought into view)
+    el.querySelector<HTMLElement>(`[data-sub="${CSS.escape(was.id)}"]`)?.focus({ preventScroll: known });
+  }, [back]);
+  if (shown) return <Detail key={shown.id} s={shown} f={full[shown.id]} now={now} onBack={() => { if (from.current?.id !== shown.id) from.current = { id: shown.id }; onOpen(null); setBack((n) => n + 1); }} onRead={onRead} onStop={onStop} onTranscript={onTranscript} plan={plan} cwd={cwd} focus={focus} />;
   const list = ordered(subs), run = list.filter((s) => s.status === "running"), ended = list.filter((s) => s.status !== "running");
   if (!list.length) return <p className="px-2 pt-1 text-[12.5px] text-muted">No subagents in this conversation yet.</p>;
   const group = (name: string, l: Sub[], first: boolean) => l.length > 0 && <>
     <div className={`flex justify-between px-2 pb-1.5 text-[12px] font-medium tabular-nums ${name === "Running" ? "text-live-ink" : "text-muted"} ${first ? "pt-0.5" : "mt-3 border-t border-line pt-3"}`}><span>{name}</span><span>{l.length}</span></div>
-    {l.map((s) => <Row key={s.id} s={s} now={now} cwd={cwd} onOpen={() => onOpen(s.id)} onStop={onStop} />)}
+    {l.map((s) => <Row key={s.id} s={s} now={now} cwd={cwd} onOpen={() => go(s.id)} onStop={onStop} />)}
   </>;
-  return <div className="flex flex-col pb-4">{group("Running", run, true)}{group("Ended", ended, !run.length)}</div>;
+  return <div ref={list_} className="flex flex-col pb-4">{group("Running", run, true)}{group("Ended", ended, !run.length)}</div>;
 }
 
 /** A row of the tab: one button for the whole row (its detail), its Stop beside it at the top right, never inside it. */
@@ -172,7 +185,7 @@ function Row({ s, now, cwd, onOpen, onStop }: { s: Sub; now: number; cwd?: strin
   const run = s.status === "running";
   return (
     <div className="relative rounded-lg hover:bg-hover hover:[--ring:var(--hover)]">
-      <button onClick={onOpen} title="See its steps and result" className="flex w-full items-start gap-2.5 rounded-lg p-2 text-left outline-offset-[-2px]">
+      <button data-sub={s.id} onClick={onOpen} title="See its steps and result" className="flex w-full items-start gap-2.5 rounded-lg p-2 text-left outline-offset-[-2px]">
       <span className="mt-px flex"><Avatar s={s} /></span>
       <span className="min-w-0 flex-1">
         {/* (room on the first line for Stop, which lies over the row's right end) */}
@@ -256,7 +269,8 @@ function Detail({ s, f, now, onBack, onRead, onStop, onTranscript, plan, cwd, fo
   const run = s.status === "running", secs = secsOf(s, now), when = s.ended_at ? age(Math.floor(s.ended_at / 1000), now / 1000) : "";
   const ago = when === "now" ? "just now" : when && /\d[mhd]$/.test(when) ? `${when} ago` : when;
   const back = useRef<HTMLButtonElement>(null);
-  useEffect(() => { if (focus) back.current?.focus({ preventScroll: true }); }, []);
+  // (its top, though the list was scrolled down to its row)
+  useLayoutEffect(() => { const s = back.current?.closest(".overflow-y-auto"); if (s) s.scrollTop = 0; if (focus) back.current?.focus({ preventScroll: true }); }, []);
   // whole from the core as it changes: a new step, its end (its transcript is read once more then), its first sight
   const have = f?.steps.length ?? 0;
   useEffect(() => { onRead(s.id, have); }, [s.id, s.steps_n, s.status]);

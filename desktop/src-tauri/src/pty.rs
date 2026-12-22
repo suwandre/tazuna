@@ -25,12 +25,24 @@ const UNACKED: usize = 1024 * 1024;
 const QUEUED: usize = 256 * 1024;
 /// Input is written in pieces of this, so a Ctrl-C (or Stop) waits behind at most one of them, not a whole paste.
 const PIECE: usize = 1024;
+/// How long a shell that ended waits for its last words to be sent (a job it left behind may keep the PTY open for good).
+const LAST: Duration = Duration::from_millis(500);
 
-/// What a session's process tells the window: what runs in front of the shell ("" at its prompt), or that it ended.
+/// What a session's process tells the window: what runs in front of the shell ("" at its prompt), or that it ended, with
+/// its exit code and, where a signal ended it (Unix), that signal's words ("Killed: 9").
 #[derive(Debug, PartialEq)]
 pub enum News {
     Busy(String),
-    Exit,
+    Exit { code: u32, signal: Option<String> },
+}
+impl News {
+    /// Its event and what that carries.
+    fn event(self, id: u64) -> (&'static str, serde_json::Value) {
+        match self {
+            News::Busy(name) => ("pty-busy", serde_json::json!({"id": id, "name": name})),
+            News::Exit { code, signal } => ("pty-exit", serde_json::json!({"id": id, "code": code, "signal": signal})),
+        }
+    }
 }
 
 /// Output sent and not yet acknowledged; `closed` once the session is gone (everything waiting on it stops).
@@ -206,7 +218,10 @@ impl Ptys {
             }
         });
         let f = flow.clone();
+        let (sent_tx, sent_rx) = mpsc::channel::<()>();
         std::thread::spawn(move || {
+            // (dropped with this thread: everything the shell wrote is with the window)
+            let _sent = sent_tx;
             while let Ok(first) = read_rx.recv() {
                 let mut batch = first;
                 let until = Instant::now() + WINDOW;
@@ -227,14 +242,16 @@ impl Ptys {
                 }
             }
         });
-        // the shell ended by itself (exit, ctrl-d): its session ends with it and the window drops its tab
+        // the shell ended by itself (exit, ctrl-d, a start that failed, a kill): its session ends with it, once its last
+        // output is out, and the window hears how
         let me = self.clone();
         let news = Arc::new(news);
         let said = news.clone();
         std::thread::spawn(move || {
-            let _ = child.wait();
+            let how = child.wait();
+            let _ = sent_rx.recv_timeout(LAST);
             let _ = me.kill(id, Duration::from_secs(2));
-            said(id, News::Exit);
+            said(id, how.map_or(News::Exit { code: 1, signal: None }, |h| News::Exit { code: h.exit_code(), signal: h.signal().map(String::from) }));
         });
         // what runs in front of the shell, said when it changes (a spinner on its tab, Stop, the panel tab's dot); Unix only
         #[cfg(unix)]
@@ -260,7 +277,7 @@ impl Ptys {
     /// Ctrl-C is Stop: it never waits behind a paste being written to a program that reads nothing.
     fn write(&self, id: u64, data: Vec<u8>) -> Result<(), String> {
         if data == [3] {
-            return self.interrupt(id);
+            return self.interrupt(id, false);
         }
         self.get(id)?.input.push(data)
     }
@@ -280,8 +297,20 @@ impl Ptys {
     /// typed or pasted ahead is dropped (the queue and the terminal's own input), then the job in front of the shell is
     /// interrupted, by signal, so no input queued before it can hold it back. Where it does not (a program in raw mode: ssh,
     /// docker exec, an editor), the program gets Ctrl-C as input: a signal would end ssh itself. Windows: Ctrl-C as input.
-    fn interrupt(&self, id: u64) -> Result<(), String> {
+    /// `force` (Unix): the job in front of the shell killed, for one that took no notice; never the shell itself.
+    fn interrupt(&self, id: u64, force: bool) -> Result<(), String> {
         let s = self.get(id)?;
+        #[cfg(unix)]
+        if force {
+            let front = s.master.lock().unwrap().process_group_leader();
+            if let Some(g) = front.filter(|g| *g > 1 && *g as u32 != s.pid) {
+                s.input.clear();
+                unsafe { libc::killpg(g, libc::SIGKILL) };
+            }
+            return Ok(());
+        }
+        #[cfg(not(unix))]
+        let _ = force;
         #[cfg(unix)]
         {
             let (front, isig, tty) = {
@@ -404,7 +433,7 @@ fn process_name(pid: libc::pid_t) -> Option<String> {
 fn start_dir(cwd: Option<String>) -> Result<std::path::PathBuf, String> {
     let dir = cwd.map(std::path::PathBuf::from).unwrap_or_else(crate::home_dir);
     if !dir.is_absolute() || !dir.is_dir() {
-        return Err(format!("not a folder: {}", dir.display()));
+        return Err(format!("no such folder: {}", dir.display()));
     }
     Ok(dir)
 }
@@ -439,15 +468,13 @@ fn shell(dir: &std::path::Path) -> CommandBuilder {
 
 /// A new terminal session in `cwd` (a project's folder; none: the home folder): its id. Its output comes on `on_data` as
 /// raw bytes, each batch to be acknowledged (`pty_ack`) once drawn; `pty-busy` ({id, name}: "" at the prompt) says what
-/// runs in front of the shell, and `pty-exit` (the id) that the shell ended.
+/// runs in front of the shell, and `pty-exit` ({id, code, signal}) that the shell ended, and how.
 #[tauri::command]
 pub async fn pty_open(app: AppHandle, ptys: State<'_, Arc<Ptys>>, cwd: Option<String>, cols: u16, rows: u16, on_data: Channel<InvokeResponseBody>) -> Result<u64, String> {
     let dir = start_dir(cwd)?;
     ptys.spawn(shell(&dir), cols, rows, move |bytes| on_data.send(InvokeResponseBody::Raw(bytes)).is_ok(), move |id, news| {
-        let _ = match news {
-            News::Busy(name) => app.emit_to("main", "pty-busy", serde_json::json!({"id": id, "name": name})),
-            News::Exit => app.emit_to("main", "pty-exit", id),
-        };
+        let (event, what) = news.event(id);
+        let _ = app.emit_to("main", event, what);
     })
 }
 
@@ -468,9 +495,10 @@ pub async fn pty_ack(ptys: State<'_, Arc<Ptys>>, id: u64, n: usize) -> Result<()
     ptys.ack(id, n)
 }
 
+/// Stop; `force`: a kill, once Stop was not enough.
 #[tauri::command]
-pub async fn pty_interrupt(ptys: State<'_, Arc<Ptys>>, id: u64) -> Result<(), String> {
-    ptys.interrupt(id)
+pub async fn pty_interrupt(ptys: State<'_, Arc<Ptys>>, id: u64, force: Option<bool>) -> Result<(), String> {
+    ptys.interrupt(id, force.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -520,7 +548,7 @@ mod tests {
     #[test]
     fn a_folder_is_absolute_and_exists() {
         assert!(start_dir(Some("relative/dir".into())).is_err());
-        assert!(start_dir(Some("/no/such/folder".into())).is_err());
+        assert_eq!(start_dir(Some("/no/such/folder".into())).unwrap_err(), "no such folder: /no/such/folder");
         assert!(start_dir(Some(std::env::temp_dir().to_string_lossy().into_owned())).is_ok());
         assert!(start_dir(None).is_ok_and(|d| d.is_absolute()));
     }
@@ -544,7 +572,7 @@ mod tests {
         assert!(until(|| ptys.running(id).as_deref() == Some("sleep"), 5));
         assert!(until(|| seen.lock().unwrap().1.contains(&News::Busy("sleep".into())), 3), "{:?}", seen.lock().unwrap().1);
         // Stop: the job ends, the shell is back at its prompt and says so
-        ptys.interrupt(id).unwrap();
+        ptys.interrupt(id, false).unwrap();
         assert!(until(|| seen.lock().unwrap().1.ends_with(&[News::Busy(String::new())]), 3), "{:?}", seen.lock().unwrap().1);
         ptys.write(id, b"sleep 37\n".to_vec()).unwrap();
         assert!(until(|| ptys.running(id).as_deref() == Some("sleep"), 5));
@@ -553,7 +581,7 @@ mod tests {
         assert!(until(|| std::process::Command::new("pgrep").args(["-f", "^sleep 37$"]).output().map(|o| o.stdout.is_empty()).unwrap_or(true), 3), "the job outlived its session");
         assert_eq!(ptys.running(id), None);
         assert!(ptys.write(id, b"x".to_vec()).is_err() && ptys.resize(id, 80, 24).is_err() && ptys.kill(id, Duration::ZERO).is_err());
-        assert!(ptys.write(999, b"x".to_vec()).is_err() && ptys.ack(999, 1).is_err() && ptys.interrupt(999).is_err());
+        assert!(ptys.write(999, b"x".to_vec()).is_err() && ptys.ack(999, 1).is_err() && ptys.interrupt(999, false).is_err());
     }
 
     /// Stop drops what was typed ahead (a command queued behind a running one never runs); a program in raw mode (ssh, an
@@ -566,7 +594,7 @@ mod tests {
         assert!(until(|| ptys.running(id).as_deref() == Some("sleep"), 5));
         ptys.write(id, b"echo RAN''_IT\n".to_vec()).unwrap();
         std::thread::sleep(Duration::from_millis(300));
-        ptys.interrupt(id).unwrap();
+        ptys.interrupt(id, false).unwrap();
         assert!(until(|| ptys.running(id).as_deref() == Some(""), 3));
         ptys.write(id, b"echo DO''NE\n".to_vec()).unwrap();
         assert!(until(|| text(&seen).contains("DONE"), 5), "{}", text(&seen));
@@ -574,20 +602,57 @@ mod tests {
         // raw: the byte the program reads is Ctrl-C itself
         ptys.write(id, b"stty raw -echo; dd bs=1 count=1 2>/dev/null | od -An -tx1; stty sane\n".to_vec()).unwrap();
         assert!(until(|| ptys.running(id).as_deref() == Some("dd"), 5), "{:?}", ptys.running(id));
-        ptys.interrupt(id).unwrap();
+        ptys.interrupt(id, false).unwrap();
         assert!(until(|| text(&seen).contains(" 03"), 5), "the raw program did not read Ctrl-C: {}", text(&seen));
         ptys.kill(id, Duration::ZERO).unwrap();
     }
 
-    /// A shell that exits by itself ends its session and says so.
+    fn ended(s: &Seen) -> Option<(u32, Option<String>)> {
+        s.lock().unwrap().1.iter().find_map(|n| match n { News::Exit { code, signal } => Some((*code, signal.clone())), _ => None })
+    }
+
+    /// A shell that exits by itself ends its session and says how: its code, or the signal that ended it; what it wrote
+    /// last is with the window before that, and a job it left behind holds nothing up.
     #[test]
     fn a_shell_that_exits_ends_its_session() {
         let ptys = Arc::new(Ptys::default());
         let (id, seen) = sh(&ptys, true);
-        ptys.write(id, b"exit 3\n".to_vec()).unwrap();
-        assert!(until(|| seen.lock().unwrap().1.contains(&News::Exit), 5), "{:?}", seen.lock().unwrap().1);
+        ptys.write(id, b"echo LAST''_WORDS; exit 3\n".to_vec()).unwrap();
+        assert!(until(|| ended(&seen).is_some(), 5), "{:?}", seen.lock().unwrap().1);
+        assert_eq!(ended(&seen), Some((3, None)));
+        assert!(text(&seen).contains("LAST_WORDS"), "its last output was lost: {}", text(&seen));
         assert_eq!(ptys.running(id), None);
         assert!(ptys.sessions.lock().unwrap().is_empty());
+        let (id, seen) = sh(&ptys, true);
+        ptys.write(id, b"kill -9 $$\n".to_vec()).unwrap();
+        assert!(until(|| ended(&seen).is_some(), 5));
+        assert!(ended(&seen).unwrap().1.is_some_and(|s| s.contains("Kill")), "{:?}", ended(&seen));
+        let (_, what) = News::Exit { code: 1, signal: Some("Killed: 9".into()) }.event(7);
+        assert_eq!(what, serde_json::json!({"id": 7, "code": 1, "signal": "Killed: 9"}));
+        let (id, seen) = sh(&ptys, true);
+        let t = Instant::now();
+        ptys.write(id, b"(trap '' HUP; sleep 6) & exit\n".to_vec()).unwrap();
+        assert!(until(|| ended(&seen).is_some(), 5) && t.elapsed() < Duration::from_secs(3), "waited for a job left behind: {:?}", t.elapsed());
+    }
+
+    /// A program that ignores Ctrl-C goes on after Stop; forced, it is killed and the shell is back at its prompt. With
+    /// nothing in front of the shell a forced stop ends nothing.
+    #[test]
+    fn a_forced_stop_ends_what_ignores_ctrl_c() {
+        let ptys = Arc::new(Ptys::default());
+        let (id, seen) = sh(&ptys, true);
+        ptys.write(id, b"set -m; sh -c 'trap \"\" INT TERM; echo UP; while :; do sleep 1; done'\n".to_vec()).unwrap();
+        assert!(until(|| text(&seen).contains("\nUP"), 5), "{}", text(&seen));
+        ptys.interrupt(id, false).unwrap();
+        std::thread::sleep(Duration::from_millis(600));
+        assert_ne!(ptys.running(id).as_deref(), Some(""), "it does not ignore Ctrl-C");
+        ptys.interrupt(id, true).unwrap();
+        assert!(until(|| ptys.running(id).as_deref() == Some(""), 3), "{:?}", ptys.running(id));
+        ptys.interrupt(id, true).unwrap();
+        ptys.write(id, b"echo ST''ILL\n".to_vec()).unwrap();
+        assert!(until(|| text(&seen).contains("STILL"), 5), "a forced stop at the prompt ended the shell");
+        assert!(ptys.interrupt(999, true).is_err());
+        ptys.kill(id, Duration::ZERO).unwrap();
     }
 
     /// A flood (`yes`) is sent in batches and stops at the window's unacknowledged limit; Stop and input still get through
@@ -606,7 +671,7 @@ mod tests {
         assert_eq!(seen.lock().unwrap().0.len(), got, "kept sending without acks");
         // Stop and typing do not wait for the flood
         let t = Instant::now();
-        ptys.interrupt(id).unwrap();
+        ptys.interrupt(id, false).unwrap();
         ptys.write(id, b"echo after''wards\n".to_vec()).unwrap();
         assert!(t.elapsed() < Duration::from_millis(100), "{:?}", t.elapsed());
         // drawn: what was held comes, then the prompt and the command after Stop

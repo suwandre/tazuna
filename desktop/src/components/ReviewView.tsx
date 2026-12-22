@@ -1,5 +1,5 @@
 import { Check, ChevronDown, ChevronLeft, ChevronUp } from "lucide-react";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { core, type Review } from "../lib/tazuna";
 import { patchOf, patchOfFile, sideBySide } from "../lib/unidiff";
@@ -29,10 +29,11 @@ const NONE: Note[] = [];
 // without interfering with text selection, and the comments go to the agent together. Scopes: uncommitted, the branch
 // against its base, one turn (from its change card). It reads the files again when the window comes back to the front and
 // when the agent's work changed something (`work`), and keeps the place, what was viewed and the comments (review 34).
-export function ReviewView({ start, turns, onClose, onSend, draftKey = "default", work }: {
+export function ReviewView({ start, turns, onClose, onSend, draftKey = "default", work, foot }: {
   /** with `path`: that file in view once the diff is in (a change card's "Diff") */
   start: { scope: string; turn?: number; path?: string }; turns: number[]; onClose: () => void; onSend: (text: string) => void; draftKey?: string;
   /** differs once the agent may have changed files */ work?: string;
+  /** under the diff: a question tazuna asks meanwhile (Review lies over the conversation, and it with it) */ foot?: ReactNode;
 }) {
   const [scope, setScope] = useState(start);
   const [review, setReview] = useState<Review | null>(null);
@@ -452,6 +453,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
         </div>
         </div>
       </div>
+      {foot && <div className="flex-none border-t border-line-soft bg-main pt-3">{foot}</div>}
     </section>
   );
 }

@@ -172,7 +172,9 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, ed
   const mark = working ? <LoaderCircle size={12} strokeWidth={2} className="flex-none animate-spin text-live" aria-hidden="true" />
     : o && (lifted || o.state !== "idle") ? <span className={`size-1.5 flex-none rounded-full ${STATE[o.state][0]}`} />
     : o ? <span title="Open" className="size-1.5 flex-none rounded-full bg-live" /> : null;
-  const time = !lifted && !sub && !busy && <span className="ml-auto flex-none text-[11.5px] tabular-nums text-faint group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{t.unsent ? <span className="text-live-ink" title="A message of yours here was not sent: it waits in the box">Unsent</span> : when(t.at)}</span>;
+  const time = !lifted && !sub && !busy && <span className="ml-auto flex-none text-[11.5px] tabular-nums text-faint group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{t.unsent ? <span className="text-live-ink" title="A message of yours here was not sent: it waits in the box">Unsent</span>
+    : t.news === "failed" ? <span className="font-medium text-bad" title="Its reply could not finish: open it to see why">Failed</span>
+    : t.news ? <span className="font-medium text-live-ink" title="A reply you have not seen">New</span> : when(t.at)}</span>;
   const name = <span data-tip-text className="truncate">{t.title}</span>;
   const shut = () => (busy ? ask("stop") : onClose?.());
   // 24 px to hit (WCAG 2.2's minimum; they were 16, design review 5)

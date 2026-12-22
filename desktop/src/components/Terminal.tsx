@@ -1,33 +1,37 @@
 // The work panel's Terminal tab (design review 14, S2-a of mockups/v14.html), loaded only when the tab first opens (xterm.js
 // in a chunk of its own). Sessions per folder (lib/terms.ts) as tabs with + and ×, each a real PTY running the user's login
 // shell (src-tauri/src/pty.rs). A session starts only when asked for (the Terminal tab or "Open terminal here" pressed, +),
-// and only then does the keyboard go to it. Stop interrupts what runs in front of the shell. Drawn in the app's tokens: on
-// paper in light, a step under the sheet in dark, the app's mono.
+// and only then does the keyboard go to it. Stop interrupts what runs in front of the shell; what takes no notice can then be
+// killed (Force stop). A shell that was killed, or was over as it started, stays with its output and says so. Drawn in the
+// app's tokens: on paper in light, a step under the sheet in dark, the app's mono.
 import "@xterm/xterm/css/xterm.css";
 import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm, type ITheme } from "@xterm/xterm";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ChevronDown, ChevronUp, ClipboardPaste, Copy, LoaderCircle, Plus, Search, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, ChevronUp, ClipboardPaste, Copy, LoaderCircle, Plus, Search, SquareTerminal, SquareX, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { core } from "../lib/tazuna";
-import { keyOf, label, takeAsk, terms, useAsk, useElsewhere, useTerms } from "../lib/terms";
+import { endSaid, keyOf, label, takeAsk, terms, useAsk, useElsewhere, useTerms } from "../lib/terms";
 import { toast } from "../lib/toast";
 import { PopMenu, menuItem, quietButton, rovingKeys } from "./Controls";
 
-type Live = { term: XTerm; fit: FitAddon; host: HTMLDivElement; opened: boolean };
+type Live = { term: XTerm; fit: FitAddon; host: HTMLDivElement; opened: boolean; /** something was typed or pasted into it */ typed: boolean };
 /** Each session's terminal, kept while its tab is not on screen (its scrollback stays); dropped with its session. */
 const live = new Map<number, Live>();
+/** The keyboard was in a terminal that has just gone (`exit`): it goes to the one shown in its place, not to the page. */
+let handOn = false;
 terms.subscribe(() => {
   const ids = terms.ids();
-  for (const [id, l] of live) if (!ids.has(id)) { l.term.dispose(); live.delete(id); }
+  for (const [id, l] of live) if (!ids.has(id)) { handOn ||= l.host.contains(document.activeElement); l.term.dispose(); live.delete(id); }
 });
 
 const mac = navigator.userAgent.includes("Mac"), windows = navigator.userAgent.includes("Windows");
 const css = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 /** The ANSI colours from the app's palette, each 4.5:1 or more on the terminal's ground in both themes (the lowest: faint,
  * 5.8:1 on paper), but black in dark: a step over the ground, as dark terminals draw it (mostly a background there). White
- * is a text level, so it does not vanish on paper. */
+ * is a text level, so it does not vanish on paper. A program's own colours (256, 24 bits, words on a coloured ground) are
+ * taken to 4.5:1 as they are drawn (`minimumContrastRatio`): pale yellow on paper was 1.1:1. */
 function theme(): ITheme {
   const dark = document.documentElement.classList.contains("dark");
   const ink = css("--ink"), faint = css("--faint"), accent = css("--accent");
@@ -46,27 +50,73 @@ function theme(): ITheme {
 new MutationObserver(() => { const t = theme(); for (const l of live.values()) l.term.options.theme = t; })
   .observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-accent"] });
 
-// the shells' news: what runs in front of each (Unix), and one that ended by itself (exit, ctrl-d)
+// the shells' news: what runs in front of each (Unix), and one that ended by itself (exit, ctrl-d, a kill)
+type End = { id: number; code: number; signal: string | null };
+/** Ends told before their session was here (a shell over at once, before `pty_open` had answered). */
+const early = new Map<number, End>();
+function ended(e: End) {
+  const l = live.get(e.id), why = l && endSaid(e, l.typed);
+  if (!l && starting.size) early.set(e.id, e);
+  if (!why) { terms.remove(e.id); return; }
+  l.term.options.disableStdin = true;
+  l.term.write("\x1b[?25l");
+  terms.end(e.id, why);
+}
 listen<{ id: number; name: string }>("pty-busy", (e) => terms.running(e.payload.id, e.payload.name)).catch(() => {});
-listen<number>("pty-exit", (e) => terms.remove(e.payload)).catch(() => {});
+listen<End>("pty-exit", (e) => ended(e.payload)).catch(() => {});
+
+type Buf = XTerm["buffer"]["active"];
+/** The line that starts at row `top`, whole: the rows the terminal broke it into at its width, joined, and how many. */
+function lineFrom(buf: Buf, top: number, most = Infinity): { text: string; rows: number } {
+  let text = "", rows = 0;
+  for (;;) {
+    const l = buf.getLine(top + rows);
+    if (!l) break;
+    const more = rows + 1 < most && !!buf.getLine(top + rows + 1)?.isWrapped;
+    text += l.translateToString(!more); rows++;
+    if (!more) break;
+  }
+  return { text, rows };
+}
+/** The cell each of that line's characters is in, counted from its first: the character's place, but where a wide or a
+ * joined one comes before it. */
+function cells(buf: Buf, top: number, rows: number, cols: number, text: string): (i: number) => { at: number; width: number } {
+  if (!/[^\x20-\x7e]/.test(text)) return (i) => ({ at: i, width: 1 });
+  const at: number[] = [], width: number[] = [];
+  for (let y = 0; y < rows; y++) {
+    const line = buf.getLine(top + y);
+    for (let x = 0; line && x < cols; x++) {
+      const c = line.getCell(x), w = c?.getWidth();
+      if (!w) continue;
+      for (let n = (c!.getChars() || " ").length; n > 0; n--) { at.push(y * cols + x); width.push(w); }
+    }
+  }
+  return (i) => ({ at: at[i] ?? i, width: width[i] ?? 1 });
+}
 
 /** Plain `http(s)://…` URL regex for clickable terminal links (e.g. `http://localhost:1420`; review 25, S2). */
 const PLAIN_URL = /https?:\/\/[^\s<>'"()[\]{}]+/g;
+/** Rows of one line looked at for a link under the pointer, each way. */
+const LINK_ROWS = 24;
 
-/** Registers a zero-dependency clickable plain-URL provider on `term` (opens via core.openLink). */
+/** Registers a zero-dependency clickable plain-URL provider on `term` (opens via core.openLink). A link longer than the
+ * panel is wide is one link over its rows: the first row's part of it opened another page. */
 function wireWebLinks(term: XTerm) {
   term.registerLinkProvider({
     provideLinks(lineNum, cb) {
-      const line = term.buffer.active.getLine(lineNum - 1);
-      if (!line) { cb(undefined); return; }
-      const text = line.translateToString(true);
+      const buf = term.buffer.active, cols = term.cols, y = lineNum - 1;
+      let top = y;
+      while (top > 0 && y - top < LINK_ROWS && buf.getLine(top)?.isWrapped) top--;
+      const { text, rows } = lineFrom(buf, top, 2 * LINK_ROWS);
+      const cell = cells(buf, top, rows, cols, text);
       const links: { range: { start: { x: number; y: number }; end: { x: number; y: number } }; text: string; activate: () => void }[] = [];
-      PLAIN_URL.lastIndex = 0;
-      for (let m = PLAIN_URL.exec(text); m; m = PLAIN_URL.exec(text)) {
+      for (const m of text.matchAll(PLAIN_URL)) {
         const clean = m[0].replace(/[.,;:!?]+$/, "");
         if (!clean) continue;
+        const from = cell(m.index).at, to = cell(m.index + clean.length - 1).at, row = (at: number) => top + Math.floor(at / cols) + 1;
+        if (row(from) > lineNum || row(to) < lineNum) continue;
         links.push({
-          range: { start: { x: m.index + 1, y: lineNum }, end: { x: m.index + clean.length, y: lineNum } },
+          range: { start: { x: (from % cols) + 1, y: row(from) }, end: { x: (to % cols) + 1, y: row(to) } },
           text: clean,
           activate: () => { core.openLink(clean).catch(() => {}); },
         });
@@ -76,33 +126,46 @@ function wireWebLinks(term: XTerm) {
   });
 }
 
-/** Searches `term`'s active buffer for case-insensitive matches of `q`; returns `{ line, col, len }[]`. */
+/** Searches `term`'s active buffer for case-insensitive matches of `q`, over the ends of rows the terminal broke;
+ * returns `{ line, col, len }[]`, `len` in cells. */
 function findInTerm(term: XTerm, q: string): { line: number; col: number; len: number }[] {
   const needle = q.trim().toLowerCase();
   if (!needle) return [];
-  const buf = term.buffer.active, out: { line: number; col: number; len: number }[] = [];
-  for (let y = 0; y < buf.length && out.length < 500; y++) {
-    const line = buf.getLine(y), s = line?.translateToString(true);
-    if (!line || !s) continue;
-    const low = s.toLowerCase();
-    if (!low.includes(needle)) continue;
-    // xterm selects cells, not UTF-16 units. Map only matching non-ASCII lines.
-    const cells: number[] = [];
-    if (/[^\x20-\x7e]/.test(s)) {
-      for (let col = 0; col < line.length; col++) {
-        const cell = line.getCell(col);
-        if (!cell?.getWidth()) continue;
-        const n = (cell.getChars() || " ").toLowerCase().length;
-        for (let i = 0; i < n; i++) cells.push(col);
+  const buf = term.buffer.active, cols = term.cols, out: { line: number; col: number; len: number }[] = [];
+  for (let y = 0; y < buf.length && out.length < 500;) {
+    const { text, rows } = lineFrom(buf, y), low = text.toLowerCase();
+    if (low.includes(needle)) {
+      const cell = cells(buf, y, rows, cols, text);
+      for (let i = low.indexOf(needle); i >= 0 && out.length < 500; i = low.indexOf(needle, i + needle.length)) {
+        const a = cell(i).at, b = cell(i + needle.length - 1);
+        out.push({ line: y + Math.floor(a / cols), col: a % cols, len: b.at + b.width - a });
       }
     }
-    for (let i = low.indexOf(needle); i >= 0 && out.length < 500; i = low.indexOf(needle, i + needle.length)) {
-      const col = cells[i] ?? i, last = cells[i + needle.length - 1];
-      const len = last == null ? needle.length : last - col + (line.getCell(last)?.getWidth() ?? 1);
-      out.push({ line: y, col, len });
-    }
+    y += Math.max(1, rows);
   }
   return out;
+}
+
+const pasteKey = mac ? "⌘V" : windows ? "Ctrl+V" : "Ctrl+Shift+V";
+function copyFrom(term: XTerm) {
+  const text = term.getSelection();
+  if (text) navigator.clipboard?.writeText(text).catch(() => toast("Couldn't copy to the clipboard", { kind: "error", key: "term-clip" }));
+}
+/** The clipboard's text as a paste (`paste`: a shell that knows them takes several lines as text and waits for Enter; sent
+ * raw, the first ran at once). */
+function pasteTo(l: Live, byKey: boolean) {
+  const no = () => toast(byKey ? "Couldn't read the clipboard" : `Couldn't read the clipboard. ${pasteKey} pastes here`, { kind: "error", key: "term-clip" });
+  const text = navigator.clipboard?.readText();
+  if (!text) { no(); return; }
+  text.then((t) => { if (t) { l.typed = true; l.term.paste(t); } }).catch(no);
+}
+/** A paste key where the webview pastes by itself (no question from it): its own paste comes just after the key; where it
+ * has none for it, the clipboard is read. */
+function pasteAfter(l: Live) {
+  let came = false;
+  const on = () => { came = true; };
+  l.host.addEventListener("paste", on, { capture: true, once: true });
+  setTimeout(() => { l.host.removeEventListener("paste", on, true); if (!came) pasteTo(l, true); }, 80);
 }
 
 /** What goes past the terminal: F6, which leaves it for its session tab, and on a Mac the window's ⌘ shortcuts. Every other
@@ -110,34 +173,71 @@ function findInTerm(term: XTerm, q: string): { line: number; col: number; len: n
  * Ctrl shortcuts work again. */
 const appKey = (e: KeyboardEvent) => e.key === "F6" || (mac && e.metaKey);
 
-/** A folder's new session starting: one at a time per folder (a second press waits for the same one). Rejects with why it
- * could not start (a folder deleted since). */
+/** The terminal's keys that are the app's: true passes one to the shell. Copy and paste are each platform's own: ⌘C and ⌘V on a
+ * Mac; Ctrl+Shift+C and V elsewhere, and on Windows, as its own terminal has them, Ctrl+V, and Ctrl+C where text is selected
+ * (it stops what runs where none is). Tab close (Ctrl+Shift+W) and search (Ctrl+Shift+F / ⌘F): review 25, X2 + S2. */
+function keys(l: Live, e: KeyboardEvent): boolean {
+  if (e.type === "keydown") {
+    const k = e.key.toLowerCase(), ctrl = !mac && e.ctrlKey && !e.altKey && !e.metaKey, own = () => { e.preventDefault(); return false; };
+    if (ctrl && k === "c" && (e.shiftKey || (windows && l.term.hasSelection()))) { copyFrom(l.term); if (!e.shiftKey) l.term.clearSelection(); return own(); }
+    if (ctrl && k === "v" && (e.shiftKey || windows)) { if (!l.term.options.disableStdin) pasteAfter(l); return false; }
+    if (ctrl && e.shiftKey && k === "w") { window.dispatchEvent(new Event("tazuna-term-close")); return own(); }
+    if ((ctrl && e.shiftKey && k === "f") || (mac && e.metaKey && !e.shiftKey && k === "f")) { window.dispatchEvent(new Event("tazuna-term-find")); return own(); }
+  }
+  if (!appKey(e)) return true;
+  // (found at the moment: the pane that opened this terminal may have gone since)
+  if (e.type === "keydown" && e.key === "F6") { e.preventDefault(); document.querySelector<HTMLElement>("[role=tablist][aria-label=Terminals] [role=tab][aria-selected=true]")?.focus(); }
+  return false;
+}
+/** Draws `l` into its host, which is on the page by now, once. */
+function draw(l: Live) {
+  if (l.opened) return;
+  l.opened = true;
+  l.term.open(l.host);
+  l.term.attachCustomKeyEventHandler((e) => keys(l, e));
+  l.term.onKey(() => { l.typed = true; });
+  for (const ev of ["paste", "compositionend"]) l.host.addEventListener(ev, () => { l.typed = true; }, true);
+}
+
+/** Lines kept above the screen. At 38 columns a test run's thousand were some three hundred of its own. */
+const SCROLLBACK = 5000;
+/** A folder's new session starting: one at a time per folder (a second press waits for the same one). `box`: where it will
+ * show, to start at that size. Rejects with why it could not start (a folder deleted since). */
 const starting = new Map<string, Promise<void>>();
-function start(folder: string | null): Promise<void> {
+function start(folder: string | null, box: HTMLElement | null): Promise<void> {
   const key = keyOf(folder), was = starting.get(key);
   if (was) return was;
   const now = (async () => {
     // measured in the app's mono, so it has to be there first
     await document.fonts.load('12px "Geist Mono"').catch(() => {});
     const term = new XTerm({ fontFamily: '"Geist Mono", ui-monospace, monospace', fontSize: 12, lineHeight: 1.45, theme: theme(),
+      minimumContrastRatio: 4.5, scrollback: SCROLLBACK,
       cursorBlink: !matchMedia("(prefers-reduced-motion: reduce)").matches,
       // a link a program marks (OSC 8) opens in the browser, http and https only (main.rs open_link)
       linkHandler: { activate: (_e, uri) => { core.openLink(uri).catch(() => {}); } } });
     wireWebLinks(term);
     const fit = new FitAddon();
     term.loadAddon(fit);
-    const host = document.createElement("div");
-    host.style.cssText = "width:100%;height:100%";
+    const host = document.createElement("div"), l: Live = { term, fit, host, opened: false, typed: false };
+    // drawn unseen at the size it will have, and the shell started at that: at 80 columns and narrowed after, its first
+    // prompt was broken and left a stray "%" and blank lines
+    if (box?.isConnected && box.clientWidth) {
+      host.style.cssText = `position:absolute;visibility:hidden;width:${box.clientWidth}px;height:${box.clientHeight}px`;
+      box.append(host);
+      draw(l);
+      fit.fit();
+    }
     // each batch acknowledged once drawn: the shell's side holds back past a megabyte not yet drawn (a flood waits)
     let id = 0, owed = 0;
     const ack = (n: number) => { if (id) invoke("pty_ack", { id, n }).catch(() => {}); else owed += n; };
     const out = new Channel<ArrayBuffer>((data) => { const b = new Uint8Array(data); term.write(b, () => ack(b.length)); });
     try {
-      id = await invoke<number>("pty_open", { cwd: folder ?? undefined, cols: 80, rows: 24, onData: out });
+      id = await invoke<number>("pty_open", { cwd: folder ?? undefined, cols: term.cols, rows: term.rows, onData: out });
     } catch (e) {
-      term.dispose();
+      term.dispose(); host.remove();
       throw e;
     }
+    host.style.cssText = "width:100%;height:100%";
     if (owed) { ack(owed); owed = 0; }
     term.onData((data) => {
       invoke("pty_write", { id, data }).catch(refused);
@@ -147,8 +247,10 @@ function start(folder: string | null): Promise<void> {
     // mouse reports past 127 and the like, byte for byte
     term.onBinary((data) => { invoke("pty_write", { id, bytes: Array.from(data, (c) => c.charCodeAt(0) & 255) }).catch(refused); });
     term.onResize(({ cols, rows }) => { invoke("pty_resize", { id, cols, rows }).catch(() => {}); });
-    live.set(id, { term, fit, host, opened: false });
+    live.set(id, l);
     terms.add(key, id);
+    const over = early.get(id);
+    if (over) { early.delete(id); ended(over); }
   })().finally(() => starting.delete(key));
   starting.set(key, now);
   return now;
@@ -156,6 +258,8 @@ function start(folder: string | null): Promise<void> {
 const close = (id: number) => { invoke("pty_kill", { id }).catch(() => {}); terms.remove(id); };
 /** Input the shell's side refused (its program reads nothing and a lot waits already): said, never dropped silently. */
 const refused = (e: unknown) => { if (/not reading/.test(String(e))) toast("Input dropped: the program in this terminal isn't reading it", { key: "term-refused" }); };
+/** Why one could not start, said plainly: a folder moved or deleted since, else the system's own words. */
+const cannot = (why: string) => { const gone = why.match(/^no such folder: (.*)$/s); return gone ? <>This folder is not there any more: <span className="[overflow-wrap:anywhere]">{gone[1]}</span></> : <>Could not start a terminal: {why}</>; };
 const name = (folder: string | null) => (folder ? folder.split(/[\\/]/).filter(Boolean).pop() ?? folder : "~");
 
 export default function TerminalPane({ folder }: { folder: string | null }) {
@@ -172,13 +276,6 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
   const [findAt, setFindAt] = useState(0);
   const findInput = useRef<HTMLInputElement>(null);
   const activeLive = t.on != null ? live.get(t.on) : undefined;
-  const copySel = () => {
-    const sel = activeLive?.term.getSelection();
-    if (sel) navigator.clipboard?.writeText(sel).catch(() => {});
-  };
-  const pasteClip = () => {
-    navigator.clipboard?.readText().then((txt) => { if (txt && t.on != null) invoke("pty_write", { id: t.on, data: txt }).catch(refused); }).catch(() => {});
-  };
   const jumpHit = (hits: { line: number; col: number; len: number }[], idx: number) => {
     if (!hits.length || !activeLive) return;
     const i = ((idx % hits.length) + hits.length) % hits.length;
@@ -199,20 +296,34 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
     requestAnimationFrame(() => { findInput.current?.focus(); findInput.current?.select(); });
   };
   useEffect(() => { if (sure == null) return; const t = setTimeout(() => setSure(null), 4000); return () => clearTimeout(t); }, [sure]);
-  const shut = (id: number) => {
-    if ((windows || t.list.find((s) => s.id === id)?.running) && sure !== id) { setSure(id); return; }
+  const shut = (id: number, byKey?: boolean) => {
+    const s = t.list.find((x) => x.id === id);
+    if ((windows || s?.running) && !s?.ended && sure !== id) { setSure(id); return; }
     setSure(null); close(id);
+    // the keyboard stays where it closed it from: on the tabs, else in the terminal that is shown now
+    if (byKey) requestAnimationFrame(() => (tabs.current?.querySelector<HTMLElement>("[aria-selected=true]") ?? empty.current)?.focus());
+    else if (id === t.on) handOn = true;
   };
   // the keyboard goes to the terminal only when it was asked for (the tab or Open terminal here pressed, a session picked or
   // added), never because another conversation came on screen or the panel moved over the conversation
-  const focusNext = useRef(false);
+  const focusNext = useRef(false), tabs = useRef<HTMLDivElement>(null), more = useRef<HTMLButtonElement>(null), empty = useRef<HTMLButtonElement>(null);
   const [opening, setOpening] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const begin = (focus: boolean) => {
     focusNext.current = focus; setOpening(true); setFailed(null);
-    start(folder).catch((e) => setFailed(String(e).replace(/^Error: /, ""))).finally(() => setOpening(false));
+    start(folder, box.current).catch((e) => setFailed(String(e).replace(/^Error: /, ""))).finally(() => setOpening(false));
   };
   useEffect(() => setFailed(null), [key]);
+  // Stop was pressed and what runs took no notice for three seconds: Stop is Force stop for a while (a kill)
+  const [stop, setStop] = useState<"asked" | "stuck" | null>(null), running = on?.running;
+  useEffect(() => setStop(null), [t.on, running]);
+  useEffect(() => { if (!stop) return; const next = setTimeout(() => setStop(stop === "asked" ? "stuck" : null), stop === "asked" ? 3000 : 15000); return () => clearTimeout(next); }, [stop]);
+  const interrupt = (id: number) => {
+    const force = stop === "stuck";
+    invoke("pty_interrupt", { id, force }).catch(() => {});
+    if (!windows) setStop(force ? null : "asked");
+    live.get(id)?.term.focus();
+  };
   // asked for: a session if the folder has none, and the keyboard
   useEffect(() => {
     const focus = takeAsk(key);
@@ -224,40 +335,19 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
     const l = t.on != null ? live.get(t.on) : undefined, el = box.current;
     if (!el) return;
     el.replaceChildren(...(l ? [l.host] : []));
-    if (!l) return;
-    if (!l.opened) {
-      l.term.open(l.host); l.opened = true;
-      l.term.attachCustomKeyEventHandler((e) => {
-        if (e.type === "keydown") {
-          const k = e.key.toLowerCase();
-          // Windows & Linux copy/paste (Ctrl+Shift+C/V), tab close (Ctrl+Shift+W), and search (Ctrl+Shift+F / ⌘F; review 25, X2 + S2).
-          if (!mac && e.ctrlKey && e.shiftKey && !e.altKey) {
-            if (k === "c") { const s = l.term.getSelection(); if (s) navigator.clipboard?.writeText(s).catch(() => {}); e.preventDefault(); return false; }
-            if (k === "v") {
-              e.preventDefault();
-              navigator.clipboard?.readText().then((txt) => { if (txt) l.term.paste(txt); }).catch(() => {});
-              return false;
-            }
-            if (k === "w") { e.preventDefault(); window.dispatchEvent(new Event("tazuna-term-close")); return false; }
-            if (k === "f") { e.preventDefault(); window.dispatchEvent(new Event("tazuna-term-find")); return false; }
-          }
-          if (mac && e.metaKey && !e.shiftKey && k === "f") { e.preventDefault(); window.dispatchEvent(new Event("tazuna-term-find")); return false; }
-        }
-        if (!appKey(e)) return true;
-        // (found at the moment: the pane that opened this terminal may have gone since)
-        if (e.type === "keydown" && e.key === "F6") { e.preventDefault(); document.querySelector<HTMLElement>("[role=tablist][aria-label=Terminals] [role=tab][aria-selected=true]")?.focus(); }
-        return false;
-      });
-    }
+    const focus = focusNext.current || handOn;
+    handOn = false;
+    if (!l) { if (focus) { (empty.current ?? more.current)?.focus(); focusNext.current = false; } return; }
+    draw(l);
     l.fit.fit();
-    if (focusNext.current) { l.term.focus(); focusNext.current = false; }
+    if (focus) { l.term.focus(); focusNext.current = false; }
   }, [t.on]);
   // the panel's width or the window's height: the PTY's size follows, once a frame
   useEffect(() => {
     const el = box.current;
     if (!el) return;
     let frame = 0;
-    const ro = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { for (const l of live.values()) if (l.host.isConnected) l.fit.fit(); }); });
+    const ro = new ResizeObserver(() => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { edges(); for (const l of live.values()) if (l.host.isConnected) l.fit.fit(); }); });
     ro.observe(el);
     return () => { ro.disconnect(); cancelAnimationFrame(frame); };
   }, []);
@@ -276,28 +366,43 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
     };
   }, [t.on, t.list, sure]);
   const pick = (id: number) => { focusNext.current = true; terms.choose(key, id); };
-  const at = t.list.findIndex((s) => s.id === t.on);
+  const at = t.list.findIndex((s) => s.id === t.on), many = t.list.length > 2;
+  // more tabs than fit: the row fades where it goes on (cut clean, the rest looked closed)
+  const [cut, setCut] = useState("");
+  const edges = () => {
+    const r = tabs.current;
+    if (!r) return;
+    const left = r.scrollLeft > 1, right = r.scrollLeft + r.clientWidth < r.scrollWidth - 1;
+    setCut(left && right ? "[mask-image:linear-gradient(to_right,transparent,#000_16px,#000_calc(100%-16px),transparent)]" : right ? "[mask-image:linear-gradient(to_right,#000_calc(100%-16px),transparent)]" : left ? "[mask-image:linear-gradient(to_right,transparent,#000_16px)]" : "");
+  };
+  useLayoutEffect(() => {
+    // the chosen one in view, also when another's name grows (a command began there)
+    tabs.current?.querySelector("[aria-selected=true]")?.parentElement?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    edges();
+  }, [t.list, t.on, sure]);
   return (
     <div className="flex min-h-0 flex-1 flex-col gap-2 pb-4">
       <div className="flex h-7 min-w-0 flex-none items-center gap-1">
         {/* the arrows, Home and End move between sessions, Delete (⌘⌫ on a Mac) closes the chosen one (Esc takes back its
             question) */}
-        <div role="tablist" aria-label="Terminals" data-esc-own={sure != null || undefined} className="flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none]"
+        <div ref={tabs} role="tablist" aria-label="Terminals" onScroll={edges} data-esc-own={sure != null || undefined} className={`flex min-w-0 items-center gap-1 overflow-x-auto [scrollbar-width:none] ${cut}`}
           onKeyDown={(e) => {
-            if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) { e.preventDefault(); if (t.on != null) shut(t.on); }
+            if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) { e.preventDefault(); if (t.on != null) shut(t.on, true); }
             else if (e.key === "Escape" && sure != null) { e.preventDefault(); e.stopPropagation(); setSure(null); }
             else rovingKeys(e, t.list.map((s) => s.id), at, (id) => { setSure(null); terms.choose(key, id); });
           }}>
           {t.list.map((s) => {
-            const chosen = s.id === t.on, name_ = label(s, name(folder)), asking = sure === s.id;
+            const chosen = s.id === t.on, whole = label(s, name(folder)), name_ = label(s, name(folder), many && !chosen), asking = sure === s.id;
             return (
-              // the chosen one keeps its name whole (up to the row's width); the others are cut first
-              <span key={s.id} className={`flex h-[26px] min-w-0 items-center rounded-md text-[12.5px] ${chosen ? "max-w-full flex-none bg-card font-medium text-ink shadow-[0_0_0_1px_var(--line-strong)]" : "flex-[0_1_auto] text-muted hover:text-ink"}`}>
+              // the chosen one keeps its name whole (up to the row's width); the other of two is cut first, and three or
+              // more are their numbers, the row scrolling where even those do not fit
+              <span key={s.id} className={`flex h-[26px] items-center rounded-md text-[12.5px] ${chosen ? "min-w-0 max-w-full flex-none bg-card font-medium text-ink shadow-[0_0_0_1px_var(--line-strong)]" : many ? "max-w-[96px] flex-none text-muted hover:text-ink" : "min-w-0 flex-[0_1_auto] text-muted hover:text-ink"}`}>
                 <button role="tab" id={`tz-term-tab-${s.id}`} aria-selected={chosen} aria-controls="tz-term-panel" tabIndex={chosen ? 0 : -1} onClick={() => { setSure(null); pick(s.id); }}
-                  title={asking ? "× or Delete again to close" : s.running ? `Running ${s.running}` : folder ?? "Home folder"}
-                  className={`flex h-full min-w-0 items-center gap-1.5 rounded-md bg-transparent! pl-2 ${chosen ? "pr-1" : "pr-2"}`}>
+                  aria-label={asking || whole === name_ ? undefined : whole} title={asking ? "× or Delete again to close" : s.ended ? `${whole}: ended` : s.running ? `${label({ ...s, running: "" }, name(folder))}: running ${s.running}` : many ? whole : folder ?? "Home folder"}
+                  className={`flex h-full min-w-0 items-center gap-1.5 rounded-md bg-transparent! pl-2 outline-offset-[-2px] ${chosen ? "pr-1" : "pr-2"} ${many && !chosen ? "min-w-[26px] justify-center tabular-nums" : ""}`}>
                   {s.running ? <LoaderCircle size={13} strokeWidth={1.75} className="flex-none animate-spin text-live" aria-hidden="true" />
-                    : <SquareTerminal size={13} strokeWidth={1.5} className="flex-none text-faint" aria-hidden="true" />}
+                    : s.ended ? <SquareX size={13} strokeWidth={1.5} className="flex-none text-warn" aria-hidden="true" />
+                    : (!many || chosen) && <SquareTerminal size={13} strokeWidth={1.5} className="flex-none text-faint" aria-hidden="true" />}
                   <span className={`truncate ${asking ? "text-bad" : ""}`}>{asking ? (s.running ? "Stop and close?" : "Close this terminal?") : name_}</span></button>
                 {/* the pointer's way to close it; the keyboard's is Delete on the tab */}
                 {chosen && <button tabIndex={-1} aria-hidden="true" onClick={() => shut(s.id)} title="Close"
@@ -306,13 +411,23 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
             );
           })}
         </div>
-        <button onClick={() => begin(true)} aria-label="New terminal" title="New terminal"
+        <button ref={more} onClick={() => begin(true)} aria-label="New terminal" title="New terminal"
           className="grid size-[26px] flex-none place-items-center rounded-md text-muted hover:text-ink"><Plus size={14} strokeWidth={1.5} /></button>
         <span className="flex-1" />
         {/* while something runs (Windows' console does not say, so there always) */}
-        {on && (on.running || windows) && <button onClick={() => { invoke("pty_interrupt", { id: on.id }).catch(() => {}); live.get(on.id)?.term.focus(); }} title="Stop (Ctrl+C)"
-          className={`${quietButton} flex flex-none items-center gap-1.5 py-0.5 text-[12px]`}><span aria-hidden="true" className="size-[9px] rounded-[1.5px] bg-current" />Stop</button>}
+        {on && !on.ended && (on.running || windows) && <button onClick={() => interrupt(on.id)} title={stop === "stuck" ? `${on.running} did not stop. This ends it at once: what it has not saved is lost` : "Stop (Ctrl+C)"}
+          className={`${quietButton} flex flex-none items-center gap-1.5 whitespace-nowrap py-0.5 text-[12px] ${stop === "stuck" ? "!text-bad" : ""}`}><span aria-hidden="true" className="size-[9px] rounded-[1.5px] bg-current" />{stop === "stuck" ? "Force stop" : "Stop"}</button>}
       </div>
+      {/* by the tabs, never over the terminal's lines: why the shell shown is gone (its output stays), or why another one could
+          not start beside it */}
+      {(on?.ended || (failed && t.list.length > 0)) && (
+        <div role="status" className="flex flex-none flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[10px] border border-line-strong bg-card py-1.5 pl-3 pr-1.5 text-[12.5px] text-ink-2">
+          <span className="min-w-[150px] flex-1">{failed ? cannot(failed) : on!.ended}</span>
+          <span className="ml-auto flex flex-none gap-1.5">
+            <button onClick={() => { if (!failed) close(on!.id); begin(true); }} className={quietButton}>{failed ? "Try again" : "New terminal"}</button>
+            <button onClick={() => { if (failed) { setFailed(null); activeLive?.term.focus(); } else shut(on!.id); }} className={quietButton}>{failed ? "Dismiss" : "Close"}</button></span>
+        </div>
+      )}
       <div role="tabpanel" id="tz-term-panel" aria-labelledby={on ? `tz-term-tab-${on.id}` : undefined} aria-description="F6 leaves the terminal"
         onContextMenu={(e) => { if (!t.list.length) return; e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY }); }}
         className="relative min-h-0 flex-1 overflow-hidden rounded-[10px] border border-line bg-term py-2.5 pl-3 pr-1">
@@ -334,15 +449,15 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
         )}
         <div ref={box} className="h-full w-full" />
         {ctxMenu && <PopMenu at={ctxMenu} label="Terminal actions" onClose={() => setCtxMenu(null)}>
-          <button role="menuitem" disabled={!activeLive?.term.hasSelection()} onClick={() => { copySel(); setCtxMenu(null); activeLive?.term.focus(); }} className={menuItem}><Copy size={14} strokeWidth={1.5} className="text-muted" />Copy</button>
-          <button role="menuitem" onClick={() => { pasteClip(); setCtxMenu(null); activeLive?.term.focus(); }} className={menuItem}><ClipboardPaste size={14} strokeWidth={1.5} className="text-muted" />Paste</button>
+          <button role="menuitem" disabled={!activeLive?.term.hasSelection()} onClick={() => { if (activeLive) copyFrom(activeLive.term); setCtxMenu(null); activeLive?.term.focus(); }} className={menuItem}><Copy size={14} strokeWidth={1.5} className="text-muted" />Copy</button>
+          <button role="menuitem" disabled={!!on?.ended} onClick={() => { if (activeLive) pasteTo(activeLive, false); setCtxMenu(null); activeLive?.term.focus(); }} className={menuItem}><ClipboardPaste size={14} strokeWidth={1.5} className="text-muted" />Paste</button>
           <button role="menuitem" onClick={() => { setCtxMenu(null); openFind(); }} className={menuItem}><Search size={14} strokeWidth={1.5} className="text-muted" />Find in terminal</button>
         </PopMenu>}
         {!t.list.length && !opening && <div className="absolute inset-0 flex flex-col items-start gap-2 px-3 py-2.5 text-[12.5px] text-muted">
-          <span>{failed ? `Could not start a terminal: ${failed}` : "No terminal open"}
+          <span role="status">{failed ? cannot(failed) : "No terminal open"}
             {/* terminals left open in other folders: they come back with a conversation there */}
             {elsewhere > 0 && <span className="block text-faint">{elsewhere === 1 ? "1 open in another folder" : `${elsewhere} open in other folders`}</span>}</span>
-          <button onClick={() => begin(true)} className={quietButton}>New terminal</button></div>}
+          <button ref={empty} onClick={() => begin(true)} className={quietButton}>{failed ? "Try again" : "New terminal"}</button></div>}
       </div>
     </div>
   );

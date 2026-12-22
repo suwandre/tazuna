@@ -11,6 +11,8 @@ export type Thread = { id: string; title: string; project?: string; running?: bo
   full?: string;
   /** words of yours that never went wait in its box (the window closed or crashed with them), until it is opened */
   unsent?: boolean;
+  /** how a reply here ended while you were elsewhere, until it is opened */
+  news?: "new" | "failed";
   /** how many messages it holds (the saved list's count) */
   messages?: number;
   /** what tells it from a row with the same title (the model, else its length), said on its second line (review 16) */

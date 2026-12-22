@@ -740,9 +740,9 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
   const P = "\x1b[1;34mapi-gateway\x1b[0m \x1b[90mfix/retry-backoff\x1b[0m % ";
   const out = (id, s) => { const c = chans[id]; if (!c) return; c.i = (c.i ?? -1) + 1; T.cbs[c.ch.id]?.({ message: new TextEncoder().encode(s.replace(/\r?\n/g, "\r\n")).buffer, index: c.i }); };
   // `fail`: the next pty_open is refused with it (a folder deleted since); `refuse`: input refused (its program reads
-  // nothing); `exit(id)`: the shell ended by itself
+  // nothing); `exit(id, code, signal)`: the shell ended by itself
   window.__TERM__ = { out, P, fail: null, refuse: false, ids: () => Object.keys(chans).map(Number), busy: (id, name) => T.emit("pty-busy", { id, name }),
-    exit: (id) => { delete chans[id]; T.emit("pty-exit", id); } };
+    exit: (id, code = 0, signal = null) => { delete chans[id]; T.emit("pty-exit", { id, code, signal }); } };
   T.invoke = async (cmd, args) => {
     if (cmd === "git_branch") { window.__SENT__.push([cmd, args]); return args.path.endsWith("api-gateway") ? "fix/retry-backoff" : null; }
     if (cmd === "pty_open") { window.__SENT__.push([cmd, { ...args, onData: undefined }]); const f = window.__TERM__.fail; if (f) { window.__TERM__.fail = null; throw f; }

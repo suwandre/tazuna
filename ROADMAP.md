@@ -336,6 +336,12 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-22, review 35 (D7): a key answers a question of tazuna's only where it can be seen, checked at the key press on
+  the page itself, not by a list of what may cover it: "y" over Review allowed a push behind it. A shell's end is said only
+  when a signal ended it or nothing was typed: its exit code alone is often the last command's. Force stop is offered after
+  Stop had no effect, never first, and kills the job, not the shell. The terminal's colours come to 4.5:1 through xterm's
+  own setting, no palette of ours for 256 colours. A pull request is asked for again only while its checks run and it is in
+  sight: no polling in the background.
 - 2026-12-22, review 34 (D6): the core answers the review with facts beside git's diff (what is staged, a binary file's
   sizes, what was left out), and stages and reverts by checking each file against what the window shows, at exact lines,
   not by handing git a patch it may place elsewhere. A revert can be undone, so it still takes two clicks and no dialog.

@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, and Review shows what is there
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, and the work panel says what went wrong
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -25,7 +25,10 @@ has one order, with what takes something away last. Clicking elsewhere while you
 it. In the model picker, a search shows one model's providers together, each with its effort levels and price, and your
 pins are rows with the same. An effort you choose stays with that model on that provider. Nine models that cost money
 were listed as free: they no longer are. Review says what is staged, takes a revert back with Undo, and never writes over
-a file that changed since you opened it. Comments stay with their line when the file changes.
+a file that changed since you opened it. Comments stay with their line when the file changes. No key answers a question
+of tazuna's that something covers; Review shows the question under the diff. A conversation that ends while you are
+elsewhere says New or Failed in the sidebar. A terminal that ends badly stays and says why, and a program that ignores
+Stop can be ended with **Force stop**. On Windows, Ctrl+C in the terminal copies when text is selected, and Ctrl+V pastes.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -89,6 +92,32 @@ a file that changed since you opened it. Comments stay with their line when the 
 - **Your git settings (desktop):** an external diff tool or `color.ui = always` made Review say "No changes", and two others
   broke Stage. Review no longer depends on them. In a folder without git it says so.
 - **Branch (desktop):** new files that git doesn't know yet are in it too.
+- **Questions (desktop):** with Review open, a "y" typed there allowed a command that waited behind it, unseen; so it did
+  under Settings, Usage, the palette and the shortcuts when nothing had the keyboard. A key now answers only a question
+  you can see. In Review it stands under the diff, with its buttons; over anything else a message says that tazuna is
+  waiting, with **Show**. In a narrow window the Conversations button has a dot when another conversation needs you.
+- **While you are elsewhere (desktop):** a conversation that finished has **New** on its row until you open it, one that
+  could not has **Failed**. The notification of a failed reply says so, with the reason; it said "tazuna is done". One you
+  stopped yourself says nothing, and one whose process went says that too.
+- **A terminal that ends (desktop):** one that was killed, or was over as it started (a startup file with a mistake), stays
+  with what it wrote and says why. It vanished. `exit` closes it as before, and the keyboard goes to the next one.
+- **Force stop (desktop):** a program still running three seconds after Stop can be ended at once. Closing the terminal was
+  the only way. Not on Windows, which doesn't say what runs.
+- **A folder that is gone (desktop):** "+" says so. With another terminal open it did nothing.
+- **Colours in the terminal (desktop):** whatever colour a program picks can be read, in light and dark: pale yellow on
+  paper was 1.1:1, and is 4.5:1. Text a program itself dims stays fainter.
+- **Copy and paste in the terminal (desktop):** Paste in its menu ran the first of several lines at once; the shell now
+  waits for Enter. A clipboard that can't be read is said.
+- **Links and search in the terminal (desktop):** a link longer than the panel is wide opened cut off, on another page.
+  Find sees words over the end of a line. 5,000 lines are kept, not 1,000.
+- **Many terminals (desktop):** three or more are told apart by their number, also in the narrowest panel, and the row
+  fades where it goes on. They shrank to slivers with one name. A new terminal starts at the panel's width; it began
+  with a stray "%" and empty lines.
+- **Pull requests (desktop):** the checks that failed come first, then cancelled and running ones, the rest folded; they
+  stood in GitHub's order, a failed one of forty anywhere among them. A cancelled check is no longer a failed one. While
+  checks run, they are asked for again every half minute where you can see them, and when you come back to the window.
+  Without a network the last answer stays and says so; the section vanished.
+- **Subagents (desktop):** Back returns to the same row, the list where it was. The transcript's Stop says "Stopping…".
 - **Screen readers and copying (desktop):** two items with a thin line between them were read, and pasted, as one
   word.
 
@@ -109,6 +138,12 @@ desktop JS + CSS 382,785 → 390,254 bytes, by the same count as above. A new ch
 (`desktop/review/review.cjs`), 98 in each engine; the build before these changes passes 9, as most parts stop at a
 button it doesn't have, and it did not get through the one with 20,000 lines. 653 Rust tests passed, 5 ignored, and 31
 for the desktop shell.
+
+The work panel, before → now: desktop JS + CSS 390,254 → 394,151 bytes, by the same count; the CLI is unchanged. A flood
+in the terminal is drawn as before (a frame each 33 ms, the prompt back 155 → 157 ms after Stop; `seq 1 200000` in
+384 → 379 ms). A terminal whose lines are all in use takes 2.3 MB more at 300 px and 4.9 MB at 700 px, an empty one
+nothing. A new check (`desktop/review/work.cjs`), 112 in each engine; the build before these changes passes 34, as most
+parts stop at a button it doesn't have. 653 Rust tests passed, 5 ignored, and 32 for the desktop shell.
 No prompt, tool or routing change, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are

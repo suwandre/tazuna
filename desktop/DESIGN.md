@@ -185,6 +185,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   agent's steps, never while a comment is being written, and the file at the top stays where it was. Viewed belongs to a
   file's content ("Changed since you viewed it", `warn`), one file at a time. A comment stays on its line's words; if they
   are gone it moves to a card on top, is still sent, and says that its line changed.
+- tazuna's question while the review is open stands under the diff, with buttons and no keys: j, k and v are the diff's.
 - "Your comments" under the list has every comment that will be sent, from any view, one click from its place.
 - A lock file past 60 changed lines and any file past 1,500 start folded and say why. Lines far from the window are not
   drawn (parts of 120 rows, past 2,000 rows in all); Find still counts and reaches them, in folded and generated files too.
@@ -238,27 +239,36 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   sessions the folder's (lib/terms.ts): a chat in the same folder shows the same ones. A session starts only when asked
   for: the Terminal tab or Open terminal here pressed (the keyboard goes to the terminal then, and only then; not when the
   arrows reach the tab), or +; another folder's conversation shows its own sessions or "No terminal open" with New
-  terminal, never a new shell; one that cannot start says why there, and the terminals open in other folders are counted
+  terminal, never a new shell; one that cannot start says why there, beside an open one too (a folder that is gone in those
+  words), and the terminals open in other folders are counted
   there, quietly ("2 open in other folders"). Sessions are not tied to the conversations open: one ends when closed (× or
   Delete on its tab, ⌘⌫ there on a Mac, ⌘W in it or on its tabs; one running a command asks first, its tab saying "Stop and
   close?" until a second press, Esc or a few seconds; on Windows, whose console does not say what runs, every close asks
   "Close this terminal?"), on a reload of the page and on quit. A folder that vanished ends nothing (a remount, a rename, a
-  `git switch` may bring it back): its sessions live on until closed. Session
+  `git switch` may bring it back): its sessions live on until closed. A shell that a signal ended, or that was over before
+  anything was typed, stays with its output, a line by its tab saying why, New terminal and Close (design review 35;
+  `review/work.cjs` checks what follows of it); `exit` and Ctrl+D close the tab whatever the code, as after a failed command
+  it is that one's. The keyboard goes on to what takes a closed one's place, never to the page. Session
   tabs: an icon, the folder's name (numbered from the second session, the number kept for good) or what runs in front of
   the shell (a spinner while it does, Unix only), × on the chosen one, + for another; the arrows, Home and End move between
-  them. Stop does what a typed Ctrl-C does: where the terminal turns Ctrl-C into an interrupt (a shell's commands), what was
+  them. From three on the ones not chosen are their number alone, and the row fades where it goes on. Stop does what a typed Ctrl-C does: where the terminal turns Ctrl-C into an interrupt (a shell's commands), what was
   typed or pasted ahead is dropped and the job in front is interrupted, by signal, past any input still queued; a program in
   raw mode (ssh, docker exec, an editor) gets Ctrl-C as input, as a signal would end ssh itself; on Windows Ctrl-C as input,
-  offered always (its console does not say what runs). Output comes in batches (a frame's worth, at most 64 KB) that the
+  offered always (its console does not say what runs). What still runs three seconds after Stop turns it into Force stop, in
+  `bad`, for a quarter of a minute: a kill of the job in front, never of the shell, its title saying what is lost. Output comes in batches (a frame's worth, at most 64 KB) that the
   window acknowledges once drawn; past a megabyte not drawn the shell's side stops reading, so a flood waits on the PTY and
   Stop still gets through. Input goes through a queue of its own (256 KB, written in 1 KB pieces), so a program that reads
   nothing blocks nobody: a typed Ctrl-C is Stop (never behind a paste), and input past the queue is refused and said ("Input
   dropped: the program in this terminal isn't reading it"). Keys are the shell's, as in a terminal (Tab, Esc, and on Windows
   and Linux Ctrl+K, N, O and \ too); on a Mac the window's ⌘ shortcuts pass it, and ⌘W there or on its tabs closes the
-  session (elsewhere the focused window: a console reader's closes itself). F6 leaves it for its session tab, and then the window's Ctrl
-  shortcuts work. A link a program marks (OSC 8) opens in the browser. Closing a session hangs up its process groups. Drawn
+  session (elsewhere the focused window: a console reader's closes itself). Copy and paste are the system's own: ⌘C and ⌘V on a Mac,
+  Ctrl+Shift+C and V elsewhere, and on Windows Ctrl+V, and Ctrl+C where text is selected. A paste is a paste (bracketed), from
+  the menu too. F6 leaves it for its session tab, and then the window's Ctrl
+  shortcuts work. A link a program marks (OSC 8) opens in the browser, and so does any address in the text, whole where the panel broke it
+  over rows; Find goes over those ends too. A shell starts at the panel's size. Closing a session hangs up its process groups. Drawn
   in the app's tokens: on paper (`term` = card) in light, a step under the sheet in dark; the app's mono at 12 px; its ANSI
-  colours the palette's, each 4.5:1 on its ground (black in dark aside). No exit code or Run again under a command: the
+  colours the palette's, each 4.5:1 on its ground (black in dark aside); any other colour a program picks is taken to 4.5:1
+  on what is under it as it is drawn, but for text it dims itself. No exit code or Run again under a command: the
   shell does not say it without hooks in the user's startup files.
 - Claude's subagents (design review 15, S1 a, S2 a, S3 b, S4 a of `mockups/v15.html`; components/Subagents.tsx, loaded
   the first time a conversation has one; the core's `subagents`, src/subagents.rs). Each has an avatar: the mark's negative
@@ -272,7 +282,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   result's first line, its type, time, tokens and tools; a click opens its detail in the tab (Back): title, type and model,
   the prompt (two lines, a click shows it whole), its trail grouped by tool (a run of one tool's steps is one row, "Read 4
   files" with the names under it, each with its time from the start) live with Stop while it runs, folded under "Worked …"
-  once ended, then its result as markdown, its receipt line (its transcript at list prices: "about", in `muted`; a narrow
+  once ended (Back puts the list where it was, the keyboard on that row), then its result as markdown, its receipt line (its transcript at list prices: "about", in `muted`; a narrow
   panel drops the cache's share, then the time, then the output) unfolding to a slip, and Open full transcript (its sheet
   beside the conversation, from its transcript on disk). In the transcript a subagent in front is a row of its reply's
   steps (avatar, title, live step or result, time, Watch or Open); one in the background is "Started … in the background"
@@ -471,6 +481,14 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   time, this week its day, then its date). One open with nothing to do stays under its day with an accent dot (× closes
   it); "Open" is only for one the lists do not hold. A list where every row has the same place drops it (one line, the
   time on the right). No model on the row. Projects last, folded. The list fades at both ends.
+- One that ended while another was on screen says New (`live-ink`) or Failed (`bad`) in the place of its time, until it is
+  opened; one you stopped says nothing. The system's notification says the same, a failed one with its reason, never "done".
+  In a narrow window, whose list is out of sight, the Conversations button has a dot in `warn` while another needs you.
+- A question is answered only where it can be seen: no key reaches one that something covers (`inSight`, Approval.tsx).
+  Over Settings, the palette or a dialog a message says that tazuna is waiting, with Show; it goes with the question.
+- A pull request's checks: failed first (Fix, Fix all), then cancelled, running, and the rest folded past four. Cancelled is
+  its own word, never failed, and never a tick. Asked for again each half minute while some run, only where they can be
+  seen, and when the window comes back; an ask that failed keeps the last answer and says so.
 - Pinned (design review 32) comes after what needs you or works and before the days, in the order they were pinned. A
   pinned one is listed there only, and keeps its place while it works; only one that needs you leaves it.
 - Folders are in order of name and never move by themselves. A name is said once: where two are the same each has as many
