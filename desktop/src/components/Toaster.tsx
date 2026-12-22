@@ -43,6 +43,8 @@ export function Toaster() {
   useLayoutEffect(() => {
     if (!shown) return;
     const place = () => {
+      // the review covers the box: at its foot, off the lines being read (review 34)
+      if (document.querySelector("section[aria-label='Review changes']")) { setLift(44); return; }
       const box = [...document.querySelectorAll<HTMLElement>("main [data-composer], [data-composer]")].find((e) => e.offsetParent);
       const r = box?.getBoundingClientRect();
       setLift(r && r.top > 0 && r.top < innerHeight ? Math.max(16, Math.round(innerHeight - r.top + 12)) : 112);

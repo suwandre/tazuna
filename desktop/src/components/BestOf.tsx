@@ -161,7 +161,7 @@ export function LanesView({ lanes, views, onOpen, onKeep, onClose }: {
     let stop: (() => void) | undefined;
     listen<{ tid: string; msg: Review & { type?: string } }>("tazuna-view", (e) => {
       const { tid, msg } = e.payload;
-      if (msg.type === "review" && msg.scope === "uncommitted" && !msg.path && set.has(tid)) {
+      if (msg.type === "review" && msg.scope === "uncommitted" && !msg.path && !msg.file && set.has(tid)) {
         setDiffs((d) => ({ ...d, [tid]: msg.text }));
       }
     }).then((u) => {

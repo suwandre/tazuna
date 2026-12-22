@@ -10,8 +10,8 @@ use std::path::Path;
 use std::process::Command;
 
 fn git(cwd: &Path, args: &[&str], index: Option<&Path>) -> Result<String> {
-    let mut c = Command::new("git");
-    c.args(args).current_dir(cwd);
+    let mut c = crate::changes::git(cwd);
+    c.args(args);
     if let Some(i) = index {
         c.env("GIT_INDEX_FILE", i);
     }
@@ -31,12 +31,16 @@ pub fn snapshot(cwd: &Path) -> Option<String> {
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let index = std::env::temp_dir().join(format!("tazuna-index-{}-{n}", std::process::id()));
     // seeded from the repo's index, `add -A` hashes only the files whose stat changed
-    if std::fs::copy(real.trim(), &index).is_err() {
-        let _ = std::fs::remove_file(&index);
-    }
+    crate::changes::copy_index(Path::new(real.trim_end()), &index);
     let tree = git(cwd, &["add", "-A"], Some(&index)).and_then(|_| git(cwd, &["write-tree"], Some(&index))).ok();
     let _ = std::fs::remove_file(&index);
     tree.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// The repository's root: the files' paths are from there, whatever folder of it the project is (Undo in a subfolder looked
+/// for "app/app/a.ts" and said the file had changed).
+fn top(cwd: &Path) -> std::path::PathBuf {
+    git(cwd, &["rev-parse", "--show-toplevel"], None).map_or(cwd.into(), |t| t.trim_end().into())
 }
 
 /// One file a turn changed: its path, lines added and removed (None for a binary file), and A, M or D.
@@ -71,9 +75,10 @@ pub fn files(cwd: &Path, before: &str, after: &str) -> Vec<File> {
     }).collect();
     // a file the turn did not delete but newly ignored (it wrote a .gitignore over it): still on disk, out of the tree
     // after since `add -A` skips ignored files, and no change of the turn (review 16: three .pyc files read "deleted")
-    let kept: Vec<String> = out.iter().filter(|f| f.status == 'D' && cwd.join(&f.path).exists()).map(|f| f.path.clone()).collect();
+    let top = if out.iter().any(|f| f.status == 'D') { top(cwd) } else { cwd.into() };
+    let kept: Vec<String> = out.iter().filter(|f| f.status == 'D' && top.join(&f.path).exists()).map(|f| f.path.clone()).collect();
     if !kept.is_empty() {
-        let ignored = ignored(cwd, &kept);
+        let ignored = ignored(&top, &kept);
         out.retain(|f| !(f.status == 'D' && ignored.contains(&f.path)));
     }
     out
@@ -86,9 +91,9 @@ pub fn files(cwd: &Path, before: &str, after: &str) -> Vec<File> {
 pub fn by_agent(cwd: &Path, files: Vec<File>, runs: &[(std::time::SystemTime, Option<std::time::SystemTime>)]) -> Vec<File> {
     use std::time::{Duration, SystemTime};
     let slack = Duration::from_secs(2);
-    let now = SystemTime::now();
+    let (now, top) = (SystemTime::now(), if files.is_empty() { cwd.into() } else { top(cwd) });
     files.into_iter().filter(|f| {
-        let Ok(at) = std::fs::symlink_metadata(cwd.join(&f.path)).and_then(|m| m.modified()) else { return true };
+        let Ok(at) = std::fs::symlink_metadata(top.join(&f.path)).and_then(|m| m.modified()) else { return true };
         runs.iter().any(|(a, b)| at + slack >= *a && at <= b.unwrap_or(now) + slack)
     }).collect()
 }
@@ -108,7 +113,7 @@ fn ignored(cwd: &Path, paths: &[String]) -> std::collections::HashSet<String> {
 
 /// One file's unified diff between two trees, cut at `max` bytes.
 pub fn diff(cwd: &Path, before: &str, after: &str, path: &str, max: usize) -> String {
-    let mut d = git(cwd, &["diff", "--no-renames", before, after, "--", path], None).unwrap_or_default();
+    let mut d = git(cwd, &[&crate::changes::DIFF[..], &["--no-renames", before, after, "--", path]].concat(), None).unwrap_or_default();
     if d.len() > max {
         let mut cut = max;
         while !d.is_char_boundary(cut) {
@@ -146,6 +151,7 @@ pub fn undo(cwd: &Path, before: &str, after: &str, changed: &[File]) -> Result<(
     if gone(cwd, before, after) {
         bail!("{GONE}");
     }
+    let cwd = &top(cwd);
     for f in changed {
         if on_disk(cwd, &f.path) != blob(cwd, after, &f.path) {
             bail!("{} changed after that turn: undo works only while the files are as it left them", f.path);
@@ -163,6 +169,7 @@ pub fn redo(cwd: &Path, before: &str, after: &str, changed: &[File]) -> Result<(
     if gone(cwd, before, after) {
         bail!("{GONE}");
     }
+    let cwd = &top(cwd);
     for f in changed {
         if on_disk(cwd, &f.path) != blob(cwd, before, &f.path) {
             bail!("{} changed after the undo: redo works only while the files are as the undo left them", f.path);
@@ -193,56 +200,12 @@ fn put(cwd: &Path, tree: &str, path: &str) -> Result<()> {
     }
 }
 
-/// The work tree against HEAD as one unified diff, new untracked files included (as added whole): what "uncommitted"
-/// shows in the app's review. Before the first commit there is no HEAD: then against the empty tree, so staged files show.
-pub fn worktree_diff(cwd: &Path, max: usize) -> String {
-    let base = match git(cwd, &["rev-parse", "--verify", "-q", "HEAD"], None) {
-        Ok(_) => "HEAD".to_string(),
-        Err(_) => git(cwd, &["hash-object", "-t", "tree", "/dev/null"], None).map(|t| t.trim().to_string()).unwrap_or_default(),
-    };
-    let mut d = git(cwd, &["diff", "--no-renames", &base], None).unwrap_or_default();
-    let untracked = git(cwd, &["ls-files", "--others", "--exclude-standard", "-z"], None).unwrap_or_default();
-    for p in untracked.split('\0').filter(|p| !p.is_empty()) {
-        // `git diff --no-index` exits 1 when the files differ, which they always do here
-        let o = Command::new("git").args(["diff", "--no-index", "--", "/dev/null", p]).current_dir(cwd).output();
-        if let Ok(o) = o {
-            d.push_str(&String::from_utf8_lossy(&o.stdout));
-        }
-        if d.len() > max {
-            break;
-        }
-    }
-    cut(d, max)
-}
-
-/// The branch against where it left the default branch (origin's, else main or master): (that base, the diff of the
-/// work tree against it).
-pub fn branch_diff(cwd: &Path, max: usize) -> Result<(String, String)> {
-    let base = ["origin/HEAD", "origin/main", "origin/master", "main", "master"].iter()
-        .find_map(|b| git(cwd, &["merge-base", "HEAD", b], None).ok().map(|m| (b.to_string(), m.trim().to_string())))
-        .context("no default branch to compare with (origin/HEAD, main or master)")?;
-    let d = git(cwd, &["diff", "--no-renames", &base.1], None)?;
-    Ok((base.0, cut(d, max)))
-}
-
-fn cut(mut d: String, max: usize) -> String {
-    if d.len() > max {
-        let mut c = max;
-        while !d.is_char_boundary(c) {
-            c -= 1;
-        }
-        d.truncate(c);
-        d.push_str("\n… (cut)\n");
-    }
-    d
-}
-
-/// One piece of a diff (a file's header and one hunk) applied: reversed in the work tree (`revert`), or added to the
-/// index (`stage`). git checks the piece still fits and refuses a path outside the repository.
+/// One piece of a diff (a file's header and one hunk) as a window before desktop 0.11 sends it, applied: reversed in the
+/// work tree, or added to the index (`stage`). git checks the piece still fits. Newer windows: changes.rs.
 pub fn apply_piece(cwd: &Path, patch: &str, stage: bool) -> Result<()> {
     use std::io::Write;
     let args: &[&str] = if stage { &["apply", "--cached", "--recount", "-"] } else { &["apply", "-R", "--recount", "-"] };
-    let mut child = Command::new("git").args(args).current_dir(cwd).stdin(std::process::Stdio::piped())
+    let mut child = crate::changes::git(&top(cwd)).args(args).stdin(std::process::Stdio::piped())
         .stdout(std::process::Stdio::null()).stderr(std::process::Stdio::piped()).spawn().context("running git apply")?;
     child.stdin.take().context("git stdin")?.write_all(patch.as_bytes())?;
     let o = child.wait_with_output()?;
@@ -338,11 +301,9 @@ mod tests {
         assert!(!dir.join("new.txt").exists(), "nothing written");
         std::fs::write(dir.join("a.txt"), "one\ntwo\n").unwrap();
 
-        // review: the uncommitted diff (an untracked file too), one piece reverted, one staged
+        // an older window's review: one piece staged, then reverted
         std::fs::write(dir.join("a.txt"), "one\nTWO\n").unwrap();
-        std::fs::write(dir.join("new.txt"), "n\n").unwrap();
-        let d = worktree_diff(&dir, 100_000);
-        assert!(d.contains("+TWO") && d.contains("+++ b/new.txt"), "{d}");
+        let d = git(&dir, &["diff", "HEAD"], None).unwrap();
         let piece = |path: &str| {
             let start = d.find(&format!("diff --git a/{path}")).unwrap();
             let end = d[start + 1..].find("diff --git").map_or(d.len(), |e| start + 1 + e);
@@ -383,18 +344,34 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A project that is a folder of its repository: its turns' files are found, and undone, from the root's paths.
     #[test]
-    fn the_uncommitted_review_shows_files_before_the_first_commit() {
-        let dir = std::env::temp_dir().join(format!("tazuna-unborn-{}", std::process::id()));
+    fn a_turn_in_a_subfolder_is_undone() {
+        let dir = std::env::temp_dir().join(format!("tazuna-turns-sub-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
+        let app = dir.join("app");
+        std::fs::create_dir_all(&app).unwrap();
         let run = |args: &[&str]| assert!(Command::new("git").args(args).current_dir(&dir).output().unwrap().status.success());
-        run(&["init", "-q"]);
-        std::fs::write(dir.join("staged.txt"), "s\n").unwrap();
-        std::fs::write(dir.join("untracked.txt"), "u\n").unwrap();
-        run(&["add", "staged.txt"]);
-        let d = worktree_diff(&dir, 100_000);
-        assert!(d.contains("+++ b/staged.txt") && d.contains("+++ b/untracked.txt"), "{d}");
+        for a in [&["init", "-q"][..], &["config", "user.email", "t@t"], &["config", "user.name", "t"], &["config", "core.autocrlf", "false"]] {
+            run(a);
+        }
+        std::fs::write(app.join("a.txt"), "one\n").unwrap();
+        std::fs::write(dir.join("beside.txt"), "x\n").unwrap();
+        run(&["add", "-A"]);
+        run(&["commit", "-qm", "init"]);
+        let before = snapshot(&app).unwrap();
+        let start = std::time::SystemTime::now();
+        std::fs::write(app.join("a.txt"), "one\ntwo\n").unwrap();
+        std::fs::write(app.join("new.txt"), "n\n").unwrap();
+        std::fs::remove_file(dir.join("beside.txt")).unwrap();
+        let after = snapshot(&app).unwrap();
+        let fs = files(&app, &before, &after);
+        assert_eq!(by_agent(&app, fs.clone(), &[(start, None)]).len(), 3);
+        assert_eq!(by_agent(&app, fs.clone(), &[]).len(), 1, "a time is read for each file still there");
+        undo(&app, &before, &after, &fs).unwrap();
+        assert_eq!((std::fs::read_to_string(app.join("a.txt")).unwrap().as_str(), app.join("new.txt").exists(), dir.join("beside.txt").exists()), ("one\n", false, true));
+        redo(&app, &before, &after, &fs).unwrap();
+        assert_eq!((std::fs::read_to_string(app.join("a.txt")).unwrap().as_str(), app.join("new.txt").exists(), dir.join("beside.txt").exists()), ("one\ntwo\n", true, false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

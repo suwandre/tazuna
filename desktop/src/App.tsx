@@ -1676,7 +1676,7 @@ export default function App() {
         </div>
         {diff && <DiffView diff={diff} onClose={() => setDiff(null)} />}
         {reviewing && <ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
-          onClose={() => setReviewing(null)} onSend={(text) => say(text)} />}
+          work={`${busy} ${view?.changes?.length ?? 0} ${view?.blocks.length ?? 0}`} onClose={() => setReviewing(null)} onSend={(text) => say(text)} />}
         {/* what stands over the message box, and the box: in the reading column (tz-col), the 700 px ones on the box's edges */}
         <div className="tz-col flex flex-none flex-col">
           {view?.untrusted && (

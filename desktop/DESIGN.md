@@ -170,6 +170,24 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   row's colour; line numbers are faint tabular figures in a gutter where they are known, never made up. Gutters are drawn
   by CSS (`tz-gut`), so a copy takes the code alone; a blank line is a `<br>`, a blank line in a copy. The sweep measures
   every coloured text on a tinted row against what is under it (`ONLY=steps`).
+- Every place that changed within a line has its own mark, never one from the first to the last: two words apart read as
+  a whole new line. Past 20,000 comparisons a piece's lines go without marks (`wordMarks`, lib/unidiff.ts).
+- The review (design review 34; `review/review.cjs` checks what follows). What a file's lines do not say is a sentence
+  under its name, in `muted`: renamed, made executable, a binary file's two sizes, an empty file, a link, a repository of
+  its own, a merge's conflict. No card is blank. A rename is one file, its old name in `muted` before the new one.
+- What the next commit holds is said where it is decided: "Staged" with a tick in `ok`, "Partly staged" in `muted`, beside
+  Stage or Unstage, for the file and for each piece; the list says it under the name. A file of one piece has the file's
+  buttons alone. In a narrow pane a file's buttons go to a second line together, at the right.
+- Revert takes a second click, then the message has Undo (Ctrl/Cmd+Z too). It checks the file is what the pane shows, and
+  otherwise writes nothing, says so, and shows the file as it is now. Any refusal is a message in words. Messages stand
+  44 px higher while the review is open, clear of its buttons.
+- The files under the review may change at any time: it reads them when the window comes to the front and after the
+  agent's steps, never while a comment is being written, and the file at the top stays where it was. Viewed belongs to a
+  file's content ("Changed since you viewed it", `warn`), one file at a time. A comment stays on its line's words; if they
+  are gone it moves to a card on top, is still sent, and says that its line changed.
+- "Your comments" under the list has every comment that will be sent, from any view, one click from its place.
+- A lock file past 60 changed lines and any file past 1,500 start folded and say why. Lines far from the window are not
+  drawn (parts of 120 rows, past 2,000 rows in all); Find still counts and reaches them, in folded and generated files too.
 - Text levels: `ink` for content, `ink-2` for secondary content, `muted` for supporting text, `faint` for labels and
   metadata. No grey text on coloured backgrounds. Every text level reads at 4.5:1 or more on every background in both
   themes (WCAG AA; faint was 2.3-2.9:1 until desktop 0.1.34). Check with axe-core or review/audit.cjs (the sweep's in-page WCAG check) before changing a colour.
@@ -684,7 +702,8 @@ Design review 29 went through every screen in grayscale, every control's states 
 - Selected text is the accent at 30%, not the system's blue.
 - Honour `prefers-reduced-motion`: the working mark stands drawn whole, shimmers are plain words and spinners stay still.
   Elapsed time and status text still update. The active conversation, Settings section and review file share an inset
-  accent edge. Review drafts are kept per conversation, scope and line in the window, separate from comments ready to send.
+  accent edge. Review drafts are kept per conversation, scope and line in the window, separate from comments ready to send,
+  and follow their line.
 
 ## Desktop habits
 - UI chrome is not selectable; the default cursor everywhere but text fields and links.

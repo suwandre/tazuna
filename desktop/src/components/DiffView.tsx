@@ -1,5 +1,5 @@
 import { X } from "lucide-react";
-import { useEffect, useMemo, type HTMLAttributes, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, type HTMLAttributes, type ReactNode } from "react";
 import type { Diff } from "../lib/tazuna";
 import { code, langOf } from "../lib/markdown";
 import { numbered, parse, wordMarks } from "../lib/unidiff";
@@ -63,13 +63,14 @@ export const MAX_ROWS = 1000;
  * the code's column, never under the gutter. A + or − row is tinted whole (--diff-add, --diff-del). The gutter is drawn by
  * CSS (`tz-gut`): a copy takes the code alone. */
 export function CodeRow({ text, kind, nums, width = 3, mark, language, plain, className = "", before, children, ...rest }: {
-  text: string; kind?: string; nums?: (number | null)[]; width?: number; mark?: [number, number]; language?: string | null;
+  text: string; kind?: string; nums?: (number | null)[]; width?: number; mark?: [number, number][]; language?: string | null;
   /** a note among the lines (a search's "--", a read's "[lines …]"): no colours */ plain?: boolean; before?: ReactNode; children?: ReactNode;
 } & HTMLAttributes<HTMLDivElement>) {
   const add = kind === "+", del = kind === "-", long = text.length > LONG, lang = long ? "text" : language;
   // an empty line is a <br>: its height, and one blank line in a copy (a space was copied; an empty cell was dropped)
-  const body: ReactNode = !text ? <br /> : plain ? text : mark && mark[1] > mark[0] && !long
-    ? <>{code(text.slice(0, mark[0]), 0, false, lang)}<mark className={`rounded-sm text-ink ${add ? "bg-diff-add-word" : "bg-diff-del-word"}`}>{text.slice(mark[0], mark[1])}</mark>{code(text.slice(mark[1]), 2, false, lang)}</>
+  const body: ReactNode = !text ? <br /> : plain ? text : mark?.length && !long
+    ? <>{mark.map(([a, b], i) => <Fragment key={i}>{code(text.slice(mark[i - 1]?.[1] ?? 0, a), 0, false, lang)}
+      <mark className={`rounded-sm text-ink ${add ? "bg-diff-add-word" : "bg-diff-del-word"}`}>{text.slice(a, b)}</mark></Fragment>)}{code(text.slice(mark[mark.length - 1][1]), 0, false, lang)}</>
     : code(text, 0, false, lang);
   // a wrapped line hangs under its own indent, two columns in (design review 10: it went back to the code's first column)
   const lead = (text.match(/^[ \t]*/)?.[0] ?? "").replace(/\t/g, "    ").length + 2;

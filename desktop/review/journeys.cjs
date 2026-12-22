@@ -112,9 +112,9 @@ async function run(browser, theme) {
   check('warn before closing draft',await named('Keep').isVisible()); if(await named('Keep').isVisible()){await click(named('Keep'));await click(named('Close the side chat'));await click(p.locator('[data-side]').getByText('Close',{exact:true}));}
   await p.setViewportSize({width:1080,height:700});await wait(400);
   const review=by('section[aria-label="Review changes"]');const reOpen=async()=>{await click(p.locator('button:has-text("Review")'));await wait();};await reOpen(); await snap('review',true);
-  const viewed=review.getByRole('checkbox').first(); await click(viewed);await snap('progress');await key('Escape');await reOpen();
+  const viewed=review.getByRole('checkbox').first(),helper=review.getByRole('checkbox').nth(1); await click(helper);await click(viewed);await snap('progress');await key('Escape');await reOpen();
   check('review progress restored',await viewed.getAttribute('aria-checked')==='true');await snap('reopened');
-  await key('Escape'); await p.evaluate(()=>window.changed=true);await reOpen();check('revision clears viewed',await viewed.getAttribute('aria-checked')==='false');
+  await key('Escape'); await p.evaluate(()=>window.changed=true);await reOpen();check('a revision clears viewed where the file changed, and there alone',await helper.getAttribute('aria-checked')==='false'&&await viewed.getAttribute('aria-checked')==='true');await click(viewed);
   if(await named('Next unreviewed').isVisible()) await click(named('Next unreviewed'));
   await click(by('[aria-label^="Comment on line"]'));await review.locator('textarea').fill('Use a deterministic timeout');await key('Control+Enter');await snap('comment');
   check('toolbar fits', await review.evaluate(el=>el.firstElementChild.scrollWidth<=el.clientWidth+2));

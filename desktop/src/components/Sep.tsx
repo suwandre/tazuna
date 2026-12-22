@@ -16,6 +16,6 @@ export function Parts({ items, className }: { items: (ReactNode | string | null 
 /** Lines added and removed, "+3 −1", in the result colours; a side with nothing is left out, never "+3 −0" (design review
  * 12). */
 export const Counts = ({ added, removed, className = "" }: { added: number; removed: number; className?: string }) => <>
-  {added > 0 && <span className={`tabular-nums text-ok ${className}`}>+{added}</span>}{added > 0 && removed > 0 && " "}
-  {removed > 0 && <span className={`tabular-nums text-bad ${className}`}>−{removed}</span>}
+  {added > 0 && <span className={`tabular-nums text-ok ${className}`}>+{added.toLocaleString("en-US")}</span>}{added > 0 && removed > 0 && " "}
+  {removed > 0 && <span className={`tabular-nums text-bad ${className}`}>−{removed.toLocaleString("en-US")}</span>}
 </>;

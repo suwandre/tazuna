@@ -1,206 +1,358 @@
-import { Check, ChevronDown, ChevronLeft, ChevronUp, MessageSquare, Plus, X } from "lucide-react";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Check, ChevronDown, ChevronLeft, ChevronUp } from "lucide-react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { core, type Review } from "../lib/tazuna";
-import { numbered, parse, patchOf, patchOfFile, sideBySide, wordMarks, type FileDiff } from "../lib/unidiff";
-import { langOf } from "../lib/markdown";
+import { patchOf, patchOfFile, sideBySide } from "../lib/unidiff";
+import { folds, follow, headId, isOn, letter, rowsOf, shown, statusOf, type Note, type Shown } from "../lib/review";
 import { toast } from "../lib/toast";
-import { CodeRow } from "./DiffView";
 import { FindBar } from "./FindBar";
-import { Counts, Parts, Sep } from "./Sep";
-import { generated, keysOf } from "../lib/types";
+import { EAGER, partKey, ReviewFile, Said, type Ops } from "./ReviewFile";
+import { Counts, Parts } from "./Sep";
+import { generated } from "../lib/types";
 import { accentButton, menuItem, PopMenu, Segmented, quietButton } from "./Controls";
 import { macOverlay } from "./Sidebar";
 
-type Comment = { path: string; line: number; text: string; quote: string };
-// Unfinished edits are never included in Send. Like added comments, they survive closing
-// Review within this window. The scope and quoted line distinguish revisions and +/- rows.
-const unfinished = new Map<string, string>();
-
 const SPLIT = "tazuna.review.split";
-// unsent review comments preserved across accidental Esc/close while the window runs (review 24, D3)
-const draftComments = new Map<string, Comment[]>();
-// Keep progress across closing Review, not across a different revision of the diff.
-// Store only a short fingerprint and the viewed paths, never the diff text.
-const progress = new Map<string, { revision: string; paths: Set<string> }>();
-function fingerprint(text: string) {
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
-  return `${text.length}:${h}`;
-}
+// Comments and drafts not sent yet, kept while the window runs: over an accidental Esc (review 24, D3), and over a diff that
+// changes under them (review 34).
+const kept = new Map<string, Note[]>();
+let ids = 0;
+// What was viewed, by conversation and scope: each file's path with the content it had (never the diff's text), so a change
+// to one file takes back its own mark alone.
+const progress = new Map<string, Map<string, string>>();
+const NONE: Note[] = [];
 
 // The review: a pane over the conversation (Esc goes back to it), not a dialog over the window, since desktop 0.1.94
 // (design review 9, variant A of mockups/v6.html). Every changed file one under another, the list on the left jumps to
-// one; the words that changed inside a line are marked; unified or split. Each piece, or a whole file, can be staged or
-// reverted in the work tree (on uncommitted changes); a click on a line's gutter + button leaves a comment without
-// interfering with text selection, and the comments go to the agent together. Scopes: uncommitted, the branch against
-// its base, one turn (from its change card).
-export function ReviewView({ start, turns, onClose, onSend, draftKey = "default" }: {
+// one; the words that changed inside a line are marked; unified or split. Each piece, or a whole file, can be staged,
+// unstaged or reverted in the work tree (on uncommitted changes); a click on a line's gutter + button leaves a comment
+// without interfering with text selection, and the comments go to the agent together. Scopes: uncommitted, the branch
+// against its base, one turn (from its change card). It reads the files again when the window comes back to the front and
+// when the agent's work changed something (`work`), and keeps the place, what was viewed and the comments (review 34).
+export function ReviewView({ start, turns, onClose, onSend, draftKey = "default", work }: {
   /** with `path`: that file in view once the diff is in (a change card's "Diff") */
   start: { scope: string; turn?: number; path?: string }; turns: number[]; onClose: () => void; onSend: (text: string) => void; draftKey?: string;
+  /** differs once the agent may have changed files */ work?: string;
 }) {
   const [scope, setScope] = useState(start);
   const [review, setReview] = useState<Review | null>(null);
   const [sel, setSel] = useState<string | null>(start.path ?? null);
-  const [comments, setCommentsNow] = useState<Comment[]>(() => draftComments.get(draftKey) ?? []);
-  const setComments = (next: Comment[]) => {
-    setCommentsNow(next);
-    if (next.length) draftComments.set(draftKey, next); else draftComments.delete(draftKey);
-  };
-  const [writing, setWriting] = useState<string | null>(null);
-  const [body, setBody] = useState("");
-  const dismiss = () => { setWriting(null); pane.current?.focus(); };
-  const cancel = () => { if (writing) unfinished.delete(writing); dismiss(); };
+  const scopeKey = `${scope.scope}:${scope.turn ?? ""}`, progressKey = JSON.stringify([draftKey, scopeKey]);
+  // the newest in a ref too: typing keeps its text there without drawing the review again
+  const [notes, setNotesNow] = useState<Note[]>(() => kept.get(draftKey) ?? NONE), notesRef = useRef(notes);
+  const hold = (next: Note[]) => { notesRef.current = next; if (next.length) kept.set(draftKey, next); else kept.delete(draftKey); };
+  const setNotes = (next: Note[]) => { hold(next); setNotesNow(next); };
+  const [writing, setWriting] = useState<number | null>(null);
   const [split, setSplitNow] = useState(() => localStorage.getItem(SPLIT) === "1");
   const setSplit = (on: boolean) => { localStorage.setItem(SPLIT, on ? "1" : "0"); setSplitNow(on); };
-  // a whole file or hunk reverted takes a second click (its changes leave the work tree)
-  const [armed, setArmed] = useState<string | null>(null);
-  const [armedPiece, setArmedPiece] = useState<string | null>(null);
-  // per-file Viewed checkmarks scoped to (scope, turn) so switching Uncommitted -> Branch never hides unreviewed files
-  const scopeKey = `${scope.scope}:${scope.turn ?? ""}`;
-  const progressKey = JSON.stringify([draftKey, scopeKey]);
-  const revision = useMemo(() => fingerprint(review?.text ?? ""), [review?.text]);
-  const [viewed, setViewed] = useState(new Set<string>());
-  const toggleViewed = (path: string) => {
-    const paths = new Set(viewed);
-    if (paths.has(path)) paths.delete(path); else paths.add(path);
-    progress.delete(progressKey);
-    if (paths.size) progress.set(progressKey, { revision, paths });
-    if (progress.size > 64) progress.delete(progress.keys().next().value!);
-    setViewed(paths);
-  };
-  const pane = useRef<HTMLElement>(null), scroller = useRef<HTMLDivElement>(null), files_ = useRef<Record<string, HTMLDivElement | null>>({}), hunks = useRef<{ key: string; el: HTMLDivElement }[]>([]);
-  const [activeHunk, setActiveHunk] = useState<string | null>(null);
-  const hunkAt = useRef(-1);
-  const writingNow = useRef(writing);
-  writingNow.current = writing;
-  const commentsNow = useRef(comments);
-  commentsNow.current = comments;
+  const [viewed, setViewed] = useState<Map<string, string>>(() => progress.get(progressKey) ?? new Map());
+  // files unfolded or folded by hand, over how they start
+  const [open, setOpen] = useState(new Map<string, boolean>());
+  // a file too big for the whole review, asked for alone: its lines, by the content they are of ("" while on their way)
+  const [alone, setAlone] = useState(new Map<string, Shown | "">());
+  const pane = useRef<HTMLElement>(null), scroller = useRef<HTMLDivElement>(null), cards = useRef(new Map<string, HTMLDivElement>());
+  const [activeHunk, setActiveHunk] = useState<{ path: string; k: number } | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const saved = notes.filter((n) => n.text), now = useRef({ writing, saved: 0 });
+  now.current = { writing, saved: saved.length };
   const closeWithNotice = () => {
-    const n = commentsNow.current.length;
+    const n = now.current.saved;
     if (n > 0) toast(`${n} unsent review comment${n === 1 ? "" : "s"} kept until you return to Review`, { key: "review-draft" });
     onClose();
   };
-  const closeRef = useRef(closeWithNotice);
-  closeRef.current = closeWithNotice;
-  const [loadError, setLoadError] = useState(false);
+  // one reading at a time: a big repository takes seconds, and the agent's steps come faster (`more`: once more after it)
+  const asked = useRef({ at: 0, more: false });
   const load = () => {
+    if (asked.current.at && Date.now() - asked.current.at < 20_000) { asked.current.more = true; return Promise.resolve(); }
+    asked.current = { at: Date.now(), more: false };
     setLoadError(false);
-    return core.review(scope.scope, scope.turn).catch(() => setLoadError(true));
+    return core.review(scope.scope, scope.turn).catch(() => { asked.current.at = 0; setLoadError(true); });
+  };
+
+  const files = useMemo(() => {
+    // the files edited first, what a build or test run wrote (bytecode, caches) after them (review 16)
+    const all = review ? shown(review) : [];
+    return [...all.filter((f) => !generated(f.path)), ...all.filter((f) => generated(f.path))].map((f) => { const own = alone.get(f.id); return own ? { ...own, id: f.id } : f; });
+  }, [review, alone]);
+  // what a build or test run wrote is folded, as the change card and the panel fold it (review 20: Review listed three .pyc
+  // files as A with "A binary file" cards, "5 files" beside the card's "2 files changed"); Show lists them after the rest
+  const gen = useMemo(() => files.filter((f) => generated(f.path)), [files]), allGen = gen.length > 0 && gen.length === files.length;
+  const [showGen, setShowGen] = useState(() => !!start.path && generated(start.path));
+  const listed = useMemo(() => (showGen || allGen ? files : files.filter((f) => !generated(f.path))), [files, showGen, allGen]);
+  const isViewed = (f: Shown) => viewed.get(f.path) === f.id;
+
+  // Find reads the diff, not the page: every file, folded, generated or far off, its name first and then its lines
+  const { lines, starts, eager } = useMemo(() => {
+    const lines: string[] = [], starts = new Map<string, number>(), rows = files.reduce((n, f) => n + f.pieces.reduce((n, p) => n + p.lines.length, 0), 0);
+    // a small diff is drawn whole; of a big one the first screenful, the rest as the window comes near
+    const eager = new Map<string, number>();
+    for (const f of files) {
+      starts.set(f.path, lines.length + 1);
+      eager.set(f.path, rows <= EAGER ? Infinity : Math.max(0, 200 - lines.length));
+      lines.push(f.path);
+      for (const p of f.pieces) for (const l of p.lines) lines.push(l[0] === "\\" ? "" : l.slice(1));
+    }
+    return { lines, starts, eager };
+  }, [files]);
+  const [shownFor, setShownFor] = useState(0);
+
+  const quietly = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+  /** Brings a file, a piece of it, or one of its lines into view, unfolded and drawn. Smooth where it is near: a far one is
+   * gone to at once, not flown over. */
+  const goTo = (path: string, k?: number, i?: number) => {
+    const f = files.find((f) => f.path === path);
+    if (!f) return;
+    const row = i === undefined || !split ? i ?? 0 : Math.max(0, sideBySide(f.pieces[k!]).findIndex((r) => r.left === i || r.right === i));
+    const key = partKey(path, k ?? 0, row);
+    ops.wanted.key = key;
+    flushSync(() => {
+      if (generated(path)) setShowGen(true);
+      if (k !== undefined) setOpen((o) => new Map(o).set(path, true));
+      ops.parts.get(key)?.();
+    });
+    const card = cards.current.get(path), box = scroller.current;
+    const el = i !== undefined ? card?.querySelector(`[data-source-line="${starts.get(path)! + 1 + f.pieces.slice(0, k).reduce((n, p) => n + p.lines.length, 0) + i}"]`)
+      : k !== undefined ? card?.querySelector(`[data-piece="${CSS.escape(`${path}\0${k}`)}"]`) ?? [...card?.querySelectorAll("[data-piece]") ?? []][k] : card;
+    ops.wanted.key = null;
+    if (!el || !box) return;
+    const far = Math.abs(el.getBoundingClientRect().top - box.getBoundingClientRect().top) > 1.5 * box.clientHeight;
+    el.scrollIntoView({ block: i !== undefined ? "center" : "start", behavior: far || quietly() ? "auto" : "smooth" });
+  };
+  /** Find's match on line `n` of `lines`: its file unfolded, its rows drawn. */
+  const reveal = (n: number) => {
+    const f = [...files].reverse().find((f) => starts.get(f.path)! <= n);
+    if (!f) return;
+    let i = n - starts.get(f.path)! - 1, k = 0;
+    if (generated(f.path)) setShowGen(true);
+    if (i >= 0) {
+      while (i >= f.pieces[k].lines.length) i -= f.pieces[k++].lines.length;
+      const row = split ? Math.max(0, sideBySide(f.pieces[k]).findIndex((r) => r.left === i || r.right === i)) : i, key = partKey(f.path, k, row);
+      ops.wanted.key = key;
+      setOpen((o) => new Map(o).set(f.path, true));
+      ops.parts.get(key)?.();
+    }
+    setShownFor((v) => v + 1);
+  };
+  const toFile = (path: string) => { setSel(path); goTo(path); };
+  const go = useRef((path: string) => latest.current.toFile(path));
+  const stepFile = (dir: 1 | -1) => {
+    if (!listed.length) return;
+    toFile(listed[(Math.max(0, listed.findIndex((f) => f.path === sel)) + dir + listed.length) % listed.length].path);
   };
   const stepHunk = (dir: 1 | -1) => {
-    const list = hunks.current.filter((h) => h.el?.isConnected);
-    if (!list.length) return;
-    hunkAt.current = hunkAt.current < 0 ? (dir > 0 ? 0 : list.length - 1) : (hunkAt.current + dir + list.length) % list.length;
-    const hit = list[hunkAt.current];
-    setActiveHunk(hit.key);
-    hit.el.scrollIntoView({ block: "center", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    const all = listed.filter((f) => open.get(f.path) ?? (!isViewed(f) && !folds(f))).flatMap((f) => f.pieces.map((_, k) => ({ path: f.path, k })));
+    if (!all.length) return;
+    const at = activeHunk ? all.findIndex((h) => h.path === activeHunk.path && h.k === activeHunk.k) : -1;
+    const next = all[at < 0 ? (dir > 0 ? 0 : all.length - 1) : (at + dir + all.length) % all.length];
+    setActiveHunk(next); setSel(next.path);
+    goTo(next.path, next.k);
   };
-  const listedRef = useRef<FileDiff[]>([]);
-  const selRef = useRef<string | null>(null);
-  selRef.current = sel;
-  const toggleViewedRef = useRef(toggleViewed);
-  toggleViewedRef.current = toggleViewed;
-  const stepFile = (dir: 1 | -1) => {
-    const fs = listedRef.current;
-    if (!fs.length) return;
-    const idx = fs.findIndex((f) => f.path === selRef.current);
-    const next = fs[(Math.max(0, idx) + dir + fs.length) % fs.length];
-    setSel(next.path);
-    files_.current[next.path]?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+  const toggleViewed = (path: string) => {
+    const f = files.find((f) => f.path === path), next = new Map(viewed);
+    if (!f) return;
+    if (isViewed(f)) next.delete(path); else next.set(path, f.id);
+    progress.delete(progressKey);
+    if (next.size) progress.set(progressKey, next);
+    if (progress.size > 64) progress.delete(progress.keys().next().value!);
+    setViewed(next);
+    setOpen((o) => { const n = new Map(o); n.delete(path); return n; });
   };
+
+  /** The last revert put back: the files, and what of them was staged. */
+  const undo = useRef<{ back: () => Promise<unknown>; path: string } | null>(null);
+  const restore = () => {
+    const last = undo.current;
+    if (!last) return;
+    undo.current = null;
+    last.back().then(() => { toast(`${last.path} is back as it was`, { key: "review-revert" }); }, (e) => fail(e)).finally(() => { if (pane.current) load(); });
+  };
+  const fail = (e: unknown) => toast(String(e).replace(/^Error:\s*/, ""), { kind: "error", key: "review-act" });
+  const act: Ops["act"] = async (f, what, k) => {
+    const p = k === null ? null : f.pieces[k];
+    if (!review?.files) {
+      // a core before 0.11 takes the patch, says how it went in the chat, and knows no Unstage
+      await core.piece(p ? patchOf(f, p) : patchOfFile(f), what === "stage").catch(fail);
+      await new Promise((r) => setTimeout(r, 300));
+      return void load();
+    }
+    try {
+      const back = await core.act({ do: what, path: f.path, from: f.from, head: `${f.head.join("\n")}\n`, piece: p ? [p.header, ...p.lines, ""].join("\n") : undefined });
+      if (what === "revert" && back) {
+        undo.current = { back, path: f.path };
+        toast(`Reverted ${p && f.pieces.length > 1 ? "a piece of " : ""}${f.path}`, { key: "review-revert", action: { label: "Undo", run: () => latest.current.restore() } });
+      }
+    } catch (e) { fail(e); }
+    void load();
+  };
+  // the cards' way to all of this: one object for good, what it does always the newest
+  const latest = useRef({ act, toggleViewed, restore, comment: (_f: Shown, _k: number, _i: number) => {}, close: (_id: number, _how: "save" | "draft" | "drop", _text?: string) => {}, showAlone: (_path: string) => {}, stepHunk, stepFile, toFile, closeWithNotice, sel, listed, load });
+  const ops = useRef<Ops>({
+    act: (...a) => latest.current.act(...a), view: (p) => latest.current.toggleViewed(p),
+    fold: (path, on) => { setOpen((o) => new Map(o).set(path, on)); if (on) latest.current.showAlone(path); },
+    comment: (...a) => latest.current.comment(...a), write: (id) => setWriting(id),
+    type: (id, text) => hold(notesRef.current.map((n) => (n.id === id ? { ...n, draft: text.trim() && text !== n.text ? text : undefined } : n))),
+    close: (...a) => latest.current.close(...a),
+    remove: (id) => setNotes(notesRef.current.filter((n) => n.id !== id)),
+    parts: new Map(), wanted: { key: null }, letters: { n: 90 },
+  }).current;
+  const comment: Ops["comment"] = (f, k, i) => {
+    const rows = rowsOf(f), at = rows.findIndex((r) => r.k === k && r.i === i), r = rows[at];
+    // one left with what is in it, as a click beside an editor does
+    const rest = notesRef.current.filter((n) => n.text || n.draft), there = rest.find((n) => isOn(n, f.path, r.line, r.quote) && (n.scope === scopeKey || n.text));
+    const note = there ?? { id: ++ids, scope: scopeKey, path: f.path, line: r.line, quote: r.quote, around: [rows[at - 1]?.quote.slice(1) ?? "", rows[at + 1]?.quote.slice(1) ?? ""] as [string, string], text: "" };
+    setNotes(there ? rest : [...rest, note]);
+    setWriting(note.id);
+  };
+  const close: Ops["close"] = (id, how, text) => {
+    setNotes(notesRef.current.map((n) => (n.id !== id || how === "draft" ? n : { ...n, text: how === "save" ? text!.trim() : n.text, draft: undefined })).filter((n) => n.text || n.draft));
+    setWriting(null);
+    pane.current?.focus({ preventScroll: true });
+  };
+  const showAlone = (path: string) => {
+    const f = files.find((f) => f.path === path);
+    if (!f?.facts.left_out || alone.has(f.id)) return;
+    setAlone((m) => new Map(m).set(f.id, ""));
+    core.review(scope.scope, scope.turn, f.path, f.from).catch(() => setAlone((m) => { const n = new Map(m); n.delete(f.id); return n; }));
+  };
+  latest.current = { act, toggleViewed, restore, comment, close, showAlone, stepHunk, stepFile, toFile, closeWithNotice, sel, listed, load };
+
+  // the file at the top of the view and how far it is from there: put back after the diff changed above or in it
+  const place = useRef<{ path: string; top: number } | null>(null);
+  useLayoutEffect(() => {
+    const p = place.current, card = p && cards.current.get(p.path), box = scroller.current;
+    place.current = null;
+    if (p && card && box) box.scrollTop += card.getBoundingClientRect().top - box.getBoundingClientRect().top - p.top;
+  }, [review]);
   useEffect(() => {
     // Clear stale diff on scope switch so Uncommitted never masquerades as Branch while loading (review 25, D7).
     setReview(null);
     setWriting(null);
-    setArmed(null); setArmedPiece(null);
+    setOpen(new Map()); setAlone(new Map());
+    setViewed(progress.get(progressKey) ?? new Map());
+    // what was being typed when the scope changed is a draft there
+    setNotes(notesRef.current.filter((n) => n.text || n.draft));
+    let last = "";
     // its own scope's answer alone, every file (a step asks for one file's in a turn with the same op, for its line numbers)
     const off = core.onReview((r) => {
       if (r.scope !== scope.scope || (r.turn ?? undefined) !== scope.turn || r.path) return;
-      const saved = progress.get(progressKey);
-      setViewed(saved && saved.revision === fingerprint(r.text) ? saved.paths : new Set());
+      if (r.file) {
+        const own = shown(r)[0];
+        if (own) setAlone((m) => { const n = new Map(m); for (const [id, was] of m) if (was === "" && id === headId(own)) n.set(id, own); return n; });
+        return;
+      }
+      const more = asked.current.more;
+      asked.current = { at: 0, more: false };
+      if (more) void latest.current.load();
+      // the same as it was: nothing is drawn again
+      const is = JSON.stringify([r.text, r.files, r.error]);
+      if (is === last) return;
+      last = is;
+      const box = scroller.current, top = box?.getBoundingClientRect().top ?? 0;
+      const first = [...cards.current].filter(([, el]) => el.isConnected).map(([path, el]) => ({ path, top: el.getBoundingClientRect().top - top, end: el.getBoundingClientRect().bottom - top })).filter((c) => c.end > 0).sort((a, b) => a.top - b.top)[0];
+      if (first && box && box.scrollTop > 0) place.current = first;
+      setNotes(follow(notesRef.current, shown(r), scopeKey));
       setReview(r);
     });
+    asked.current = { at: 0, more: false };
     load();
-    hunkAt.current = -1;
     setActiveHunk(null);
     pane.current?.focus();
     // Esc goes back to the conversation unless a dialog/menu, FindBar or comment editor sits above it;
-    // j/k step hunks, [/] step files, v toggles Viewed on the active file (review 25, S2).
+    // j/k step hunks, [/] step files, v toggles Viewed on the active file (review 25, S2); undo takes a revert back.
     const key = (e: KeyboardEvent) => {
-      const t = e.target as HTMLElement | null;
+      const t = e.target as HTMLElement | null, on = latest.current;
       const inField = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.isContentEditable;
       const modalUp = !!document.querySelector("[role=dialog]:not(.tz-out), [role=alertdialog]:not(.tz-out), [role=menu], [role=search], .tz-pop:not(.tz-out)");
       if (e.key === "Escape" && !modalUp) {
-        if (writingNow.current) { dismiss(); return; }
-        closeRef.current();
+        if (now.current.writing !== null) { on.close(now.current.writing, "draft"); return; }
+        on.closeWithNotice();
         requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus());
+      } else if (!inField && !modalUp && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
+        e.preventDefault(); on.restore();
       } else if (!inField && !modalUp && !e.metaKey && !e.ctrlKey && !e.altKey) {
-        if (e.key === "j") { e.preventDefault(); stepHunk(1); }
-        else if (e.key === "k") { e.preventDefault(); stepHunk(-1); }
-        else if (e.key === "]") { e.preventDefault(); stepFile(1); }
-        else if (e.key === "[") { e.preventDefault(); stepFile(-1); }
+        if (e.key === "j") { e.preventDefault(); on.stepHunk(1); }
+        else if (e.key === "k") { e.preventDefault(); on.stepHunk(-1); }
+        else if (e.key === "]") { e.preventDefault(); on.stepFile(1); }
+        else if (e.key === "[") { e.preventDefault(); on.stepFile(-1); }
         else if (e.key === "v") {
-          const cur = selRef.current ?? listedRef.current[0]?.path;
-          if (cur) { e.preventDefault(); toggleViewedRef.current(cur); }
+          const cur = on.sel ?? on.listed[0]?.path;
+          if (cur) { e.preventDefault(); on.toggleViewed(cur); }
         }
       }
     };
     window.addEventListener("keydown", key);
     return () => { off.then((f) => f()); window.removeEventListener("keydown", key); };
   }, [scope.scope, scope.turn]);
-  // the files edited first, what a build or test run wrote (bytecode, caches) after them (review 16)
-  const files = useMemo(() => { const all = parse(review?.text ?? ""); return [...all.filter((f) => !generated(f.path)), ...all.filter((f) => generated(f.path))]; }, [review]);
-  // what a build or test run wrote is folded, as the change card and the panel fold it (review 20: Review listed three .pyc
-  // files as A with "A binary file" cards, "5 files" beside the card's "2 files changed"); Show lists them after the rest
-  const gen = useMemo(() => files.filter((f) => generated(f.path)), [files]);
-  const [showGen, setShowGen] = useState(() => !!start.path && generated(start.path));
-  const listed = showGen || gen.length === files.length ? files : files.filter((f) => !generated(f.path));
-  listedRef.current = listed;
+  // The files may have changed: read again when the window comes back to the front, and shortly after the agent did
+  // something; not while a comment is written (its line would move under it: then once it is done). A turn's diff is fixed.
+  const due = useRef(false), fixed = scope.scope === "turn";
+  useEffect(() => {
+    if (fixed) return;
+    const again = () => { if (now.current.writing !== null) due.current = true; else void latest.current.load(); };
+    window.addEventListener("focus", again);
+    return () => window.removeEventListener("focus", again);
+  }, [fixed]);
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    if (fixed) return;
+    if (now.current.writing !== null) { due.current = true; return; }
+    const t = setTimeout(() => void latest.current.load(), 600);
+    return () => clearTimeout(t);
+  }, [work]);
+  useEffect(() => { if (writing === null && due.current) { due.current = false; void latest.current.load(); } }, [writing]);
   // a change card's "Diff" opens here at its file
   const [wanted, setWanted] = useState(start.path);
   useEffect(() => {
     if (!wanted || !files.length) return;
-    files_.current[wanted]?.scrollIntoView({ block: "start" });
+    const f = files.find((f) => f.path === wanted) ?? files.find((f) => f.from === wanted);
+    if (f) { cards.current.get(f.path)?.scrollIntoView({ block: "start" }); setSel(f.path); }
     setWanted(undefined);
   }, [files, wanted]);
+  // about how many letters a row holds, for the height of parts not drawn yet
+  useLayoutEffect(() => { if (scroller.current) ops.letters.n = (scroller.current.clientWidth - 42) / 7.2 - 18; });
   // scroll-spy: highlight whichever file sits at the top of the diff viewport
   const onDiffScroll = () => {
     const box = scroller.current;
     if (!box || !listed.length) return;
     const top = box.getBoundingClientRect().top + 48;
-    let active = listed[0].path;
-    for (const f of listed) {
-      const el = files_.current[f.path];
-      if (el && el.getBoundingClientRect().top <= top) active = f.path;
+    // the last file that begins above that line, by halves: thousands of them were measured on every step
+    let a = 0, b = listed.length - 1;
+    while (a < b) {
+      const m = (a + b + 1) >> 1, el = cards.current.get(listed[m].path);
+      if (el && el.getBoundingClientRect().top <= top) a = m; else b = m - 1;
     }
+    const active = listed[a].path;
     setSel((cur) => (cur === active ? cur : active));
   };
-  const act = (patch: string, stage: boolean) => core.piece(patch, stage).then(() => setTimeout(load, 300)).catch((e) => {
-    toast(`Could not ${stage ? "stage" : "revert"}: ${String(e).replace(/^Error:\s*/, "")}`, { kind: "error" });
-  });
-  const revertFile = (f: FileDiff) => {
-    if (armed !== f.path) { setArmed(f.path); setTimeout(() => setArmed((a) => (a === f.path ? null : a)), 3000); return; }
-    setArmed(null);
-    act(patchOfFile(f), false);
-  };
-  const revertPiece = (f: FileDiff, p: FileDiff["pieces"][number], key: string) => {
-    if (armedPiece !== key) { setArmedPiece(key); setTimeout(() => setArmedPiece((a) => (a === key ? null : a)), 3000); return; }
-    setArmedPiece(null);
-    act(patchOf(f, p), false);
-  };
+  const nav = useRef<HTMLDivElement>(null), current = sel !== null && listed.some((f) => f.path === sel) ? sel : listed[0]?.path;
+  useEffect(() => { nav.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }); }, [current]);
+
   const send = () => {
-    const body = comments.map((c) => `- \`${c.path}\` line ${c.line}: ${c.text}\n  > ${c.quote.slice(1).trim()}`).join("\n");
-    onSend(`Review comments on the changes; please address each:\n\n${body}`);
-    setComments([]);
+    onSend(letter(saved, review?.prefix ?? ""));
+    setNotes(notesRef.current.filter((n) => !n.text));
     onClose();
   };
-  const lineKey = (path: string, line: number, quote: string) => JSON.stringify([draftKey, scopeKey, path, line, quote]);
-  const keep = (w: Comment) => {
-    // key by (path, line, quote) so commenting on deleted line N and added line N never overwrite each other
-    const rest = comments.filter((x) => !(x.path === w.path && x.line === w.line && x.quote === w.quote));
-    setComments(w.text.trim() ? [...rest, { ...w, text: w.text.trim() }] : rest);
-    cancel();
+  const byFile = useMemo(() => { const m = new Map<string, Note[]>(); for (const n of notes) if (!n.lost && (n.text || n.scope === scopeKey)) m.set(n.path, [...m.get(n.path) ?? [], n]); return m; }, [notes, scopeKey]);
+  const lost = notes.filter((n) => n.lost && n.scope === scopeKey);
+  const rowOf = (n: Note) => { const f = files.find((f) => f.path === n.path); return f && rowsOf(f).find((r) => isOn(n, n.path, r.line, r.quote)); };
+  /** Shown in this view: one of its own, or a comment on a line that is the same here. */
+  const here = (n: Note) => n.scope === scopeKey || !!rowOf(n);
+  const mine = notes.filter((n) => n.text || (n.draft && n.scope === scopeKey));
+  const scopeName = (key: string) => { const [s, t] = key.split(":"); return s === "turn" ? `turn ${+t + 1}` : s === "branch" ? "branch" : "uncommitted"; };
+  // a comment of another view: gone to once that view's files are in
+  const goal = useRef<number | null>(null);
+  const toNote = (n: Note) => {
+    const r = rowOf(n);
+    if (r) return goTo(n.path, r.k, r.i);
+    if (n.scope === scopeKey) return scroller.current?.scrollTo({ top: 0 });
+    const [s, t] = n.scope.split(":");
+    goal.current = n.id; setSel(null); setScope({ scope: s, turn: t ? +t : undefined });
   };
+  useEffect(() => {
+    const n = goal.current !== null && review ? notesRef.current.find((n) => n.id === goal.current && n.scope === scopeKey) : undefined;
+    if (n) { goal.current = null; toNote(n); }
+  }, [review]);
   // the scopes as one switch of three, the turn picked in a menu beside it: a segment per turn ran off the header's row
   // past the thirteenth, with no way to reach the rest (the user, 2026-12-09)
   const scopes: (readonly [string, string])[] = [["uncommitted", "Uncommitted"], ["branch", "Branch"], ...(turns.length ? [["turn", "Turn"] as const] : [])];
@@ -208,80 +360,10 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   if (scope.scope === "turn") lastTurn.current = scope.turn;
   const pickTurn = (t: number) => { setScope({ scope: "turn", turn: t }); setSel(null); };
   const added = listed.reduce((n, f) => n + f.added, 0), removed = listed.reduce((n, f) => n + f.removed, 0);
-  const canMutate = scope.scope === "uncommitted";
-  const viewedCount = listed.filter((f) => viewed.has(f.path)).length;
-  const textButton = "min-h-6 shrink-0 rounded px-2 py-0.5 text-[12px] hover:bg-hover";
-  hunks.current = [];
-
-  /** One side of a line: its number, its sign, its code with the changed words marked (the shared CodeRow). Commenting
-   * lives on a dedicated 24 px gutter button so double-clicking or drag-selecting code never pops open an editor and
-   * keyboard users don't tab through hundreds of individual lines (review 24, D3). */
-  const line = (f: FileDiff, i: number, marks: Map<number, [number, number]>, nums: ReturnType<typeof numbered>, num: "old" | "new" | "both", width: number) => {
-    const l = nums[i], kind = l.line[0], at = l.new ?? l.old ?? 0;
-    const c = comments.find((x) => x.path === f.path && x.line === at && x.quote === l.line);
-    const id = lineKey(f.path, at, l.line);
-    const comment = () => {
-      setBody(unfinished.get(id) ?? c?.text ?? "");
-      setWriting(id);
-    };
-    return (
-      <CodeRow text={l.line.slice(1)} kind={kind} mark={marks.get(i)} language={langOf(f.path)} width={width}
-        nums={num === "old" ? [l.old] : num === "new" ? [l.new] : [l.old, l.new]}
-        before={kind !== "\\" ? (
-          <button type="button" onClick={comment} aria-label={`${c ? "Edit the comment on" : "Comment on"} line ${at}`}
-            title={c ? "Edit comment" : `Comment on line ${at}`}
-            className={`ml-1 grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-accent ${c ? "text-accent opacity-100" : "opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}>
-            {c ? <MessageSquare size={12} strokeWidth={1.75} /> : <Plus size={13} strokeWidth={2} />}
-          </button>
-        ) : <span aria-hidden="true" className="ml-1 w-6 flex-none" />}
-        className="group items-center hover:bg-hover/60" />
-    );
-  };
-  /** The comment kept on a line, or the editor while one is written, under that line. */
-  const thread = (f: FileDiff, nums: ReturnType<typeof numbered>, i: number | null) => {
-    if (i == null) return null;
-    const l = nums[i], at = l.new ?? l.old ?? 0;
-    const c = comments.find((x) => x.path === f.path && x.line === at && x.quote === l.line);
-    const id = lineKey(f.path, at, l.line);
-    const draft = unfinished.get(id);
-    if (writing === id) {
-      const save = () => keep({ path: f.path, line: at, quote: l.line, text: body });
-      return (
-        <div className="border-y border-line-soft bg-main px-3 py-2.5 pl-24 font-sans">
-          <div className="max-w-[640px] rounded-lg border border-accent bg-card">
-            <textarea autoFocus rows={2} value={body} aria-label={`Comment on ${f.path} line ${at}`} onChange={(e) => {
-              const text = e.target.value;
-              if (text.trim() && text !== c?.text) unfinished.set(id, text); else unfinished.delete(id);
-              setBody(text);
-            }}
-              onKeyDown={(e) => {
-                if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-                if (e.key === "Escape") { e.stopPropagation(); dismiss(); }
-                if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); save(); }
-              }}
-              placeholder={`Ask tazuna to change line ${at}…`}
-              className="block w-full resize-none rounded-t-lg bg-transparent px-3 py-2 text-[13px] text-ink outline-none placeholder:text-faint" />
-            <div className="flex items-center gap-2 border-t border-line-soft px-3 py-1.5 text-[11.5px] text-faint">
-              <span className="flex flex-1 items-center">Esc keeps a draft<Sep />{keysOf("⌘↵")} saves</span>
-              <button onClick={cancel} className={quietButton}>{draft ? "Discard draft" : "Cancel"}</button>
-              <button onClick={save} className={quietButton}>{c ? "Save" : "Add comment"}</button>
-            </div>
-          </div>
-        </div>
-      );
-    }
-    if (!draft && !c) return null;
-    return <>
-      {draft && <button type="button" onClick={() => { setBody(draft); setWriting(id); }} title={`Resume draft on line ${at}`}
-        className="flex w-full items-center gap-2 border-y border-line-soft bg-accent-soft px-3 py-2 pl-12 text-left font-sans text-[12.5px] hover:bg-hover">
-        <span className="font-medium text-accent-ink">Draft</span><span className="min-w-0 flex-1 truncate text-ink-2">{draft}</span>
-        <span className="text-[11.5px] text-muted">Resume</span></button>}
-      {c && <div className="flex items-start gap-2 border-y border-line-soft bg-main px-3 py-2 pl-24 font-sans text-[12.5px]">
-        <span className="flex-none pt-px text-[11.5px] text-faint">You</span><span className="max-w-[640px] flex-1 text-ink-2">{c.text}</span>
-        <button onClick={() => setComments(comments.filter((x) => x !== c))} title="Remove the comment" aria-label="Remove the comment" className="grid size-6 flex-none place-items-center rounded text-faint hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
-      </div>}
-    </>;
-  };
+  const viewedCount = listed.filter(isViewed).length, stagedCount = listed.filter((f) => f.facts.staged === 2).length;
+  const plural = (n: number, w: string) => `${n} ${w}${n === 1 ? "" : "s"}`;
+  // why there is nothing to compare: the core's words (an older one says a branch's as its base)
+  const error = review?.error ?? (review?.scope === "branch" && !review.text && review.base?.includes(" ") ? review.base : null);
 
   return (
     <section ref={pane} tabIndex={-1} aria-label="Review changes" className="tz-enter @container/review absolute inset-0 z-20 flex min-h-0 flex-col bg-main outline-none">
@@ -295,7 +377,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
           onChange={(v) => v === "turn" ? pickTurn(lastTurn.current !== undefined && turns.includes(lastTurn.current) ? lastTurn.current : turns[turns.length - 1])
             : (setScope({ scope: v, turn: undefined }), setSel(null))} />
         {scope.scope === "turn" && scope.turn !== undefined && <TurnMenu turns={turns} turn={scope.turn} onPick={pickTurn} />}
-        <span className="min-w-0 flex-1 truncate text-[12px] text-faint">{review?.scope === "branch" && review.base ? `against ${review.base}` : ""}</span>
+        <span className="min-w-0 flex-1 truncate text-[12px] text-faint">{review?.scope === "branch" && review.base && !error ? `against ${review.base}` : ""}</span>
         {listed.some((f) => f.pieces.length > 0) && (
           <span className="flex flex-none items-center gap-0.5">
             <button onClick={() => stepHunk(-1)} title="Previous hunk (k)" aria-label="Previous hunk" className="grid size-6 place-items-center rounded text-muted hover:bg-hover hover:text-ink"><ChevronUp size={14} strokeWidth={1.5} /></button>
@@ -303,119 +385,90 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
           </span>
         )}
         <Segmented label="Layout" value={split ? "split" : "unified"} options={[["unified", "Unified"], ["split", "Split"]]} onChange={(v) => setSplit(v === "split")} />
-        {comments.length > 0 && <button onClick={send} className={`${accentButton} flex-none`}>
-          Send {comments.length} <span className="@max-[860px]/review:sr-only">comment{comments.length === 1 ? "" : "s"}</span></button>}
+        {saved.length > 0 && <button onClick={send} className={`${accentButton} flex-none`}>
+          Send {saved.length} <span className="@max-[860px]/review:sr-only">comment{saved.length === 1 ? "" : "s"}</span></button>}
       </div>
       <div className="flex min-h-0 flex-1">
-        <nav aria-label="Changed files" className="flex w-60 flex-none flex-col overflow-auto border-r border-line-soft p-2">
+        <nav aria-label="Changed files" className="flex w-60 flex-none flex-col border-r border-line-soft">
+          <div ref={nav} className="flex min-h-0 flex-1 flex-col overflow-auto p-2">
           {loadError ? <div role="alert" className="px-2 py-1.5 text-[12.5px] text-muted">Couldn’t load changes. <button onClick={load} className={quietButton}>Retry</button></div>
             : !review && <div className="px-2 py-1.5 text-[12.5px] text-faint">Loading…</div>}
-          {review && files.length === 0 && <div className="px-2 py-1.5 text-[12.5px] text-faint">{review.scope === "branch" && review.base && !review.text ? review.base : "No changes."}</div>}
+          {review && files.length === 0 && <div className="px-2 py-1.5 text-[12.5px] text-faint">{error ? "Nothing to compare." : "No changes."}</div>}
           {listed.length > 0 && <div className="mb-1 px-2 py-2">
             <div className="mb-1.5 flex items-center justify-between text-[12px]">
-              <span className="font-medium text-ink">Changed files</span>
+              <span className="font-medium text-ink">{allGen ? "Generated files" : "Changed files"}</span>
               <span className="tabular-nums text-muted">{viewedCount}/{listed.length} viewed</span>
             </div>
             <div role="progressbar" aria-label="Files viewed" aria-valuemin={0} aria-valuenow={viewedCount} aria-valuemax={listed.length} className="h-1 overflow-hidden rounded-full bg-line">
               <div className={`h-full transition-[width] ${viewedCount === listed.length ? "bg-ok" : "bg-live"}`} style={{ width: `${100 * viewedCount / listed.length}%` }} />
             </div>
           </div>}
-          {listed.length > 1 && viewedCount < listed.length && <button type="button" className="mb-1 flex min-h-7 items-center justify-between rounded-md px-2 text-[12px] text-accent-ink hover:bg-hover" onClick={() => {
-            const at = Math.max(0, listed.findIndex((f) => f.path === sel));
-            const next = [...listed.slice(at + 1), ...listed.slice(0, at + 1)].find((f) => !viewed.has(f.path));
-            if (next) { setSel(next.path); files_.current[next.path]?.scrollIntoView({ block: "start" }); }
+          {listed.length > 1 && viewedCount < listed.length && <button type="button" className="mb-1 flex min-h-7 flex-none items-center justify-between rounded-md px-2 text-[12px] text-accent-ink hover:bg-hover" onClick={() => {
+            const at = Math.max(0, listed.findIndex((f) => f.path === current));
+            const next = [...listed.slice(at + 1), ...listed.slice(0, at + 1)].find((f) => !isViewed(f));
+            if (next) toFile(next.path);
           }}>Next unreviewed<ChevronDown size={13} /></button>}
-          {listed.map((f) => {
-            const st = f.head.some((h) => h.startsWith("new file")) ? ["A", "text-ok"] : f.head.some((h) => h.startsWith("deleted file")) ? ["D", "text-bad"] : ["M", "text-warn"];
-            const name = f.path.slice(f.path.lastIndexOf("/") + 1), dir = f.path.slice(0, f.path.length - name.length);
-            const isViewed = viewed.has(f.path);
-            return (
-              <button key={f.path} title={f.path} onClick={() => { setSel(f.path); files_.current[f.path]?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); }}
-                aria-current={(sel ?? listed[0].path) === f.path ? "true" : undefined}
-                className={`flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] ${isViewed ? "text-muted" : "text-ink-2"} aria-current:bg-selected hover:bg-hover`}>
-                <span className={`w-3 flex-none font-mono text-[11px] ${isViewed ? "text-ok" : st[1]}`}>{isViewed ? "✓" : st[0]}</span>
-                <span className="min-w-0 flex-1"><span className="block truncate font-medium">{name}</span>{dir && <span className="block truncate font-mono text-[11.5px] text-faint">{dir}</span>}</span>
-                <Counts added={f.added} removed={f.removed} className="text-[11.5px]" />
-              </button>
-            );
-          })}
+          {listed.map((f) => <FileRow key={f.path} f={f} viewed={isViewed(f)} current={current === f.path} onGo={go.current} />)}
+          {review?.more ? <div className="px-2 py-1.5 text-[11.5px] text-faint">and {review.more.toLocaleString("en-US")} more files, too many to list</div> : null}
           {/* hairlines, not middle dots (design review 10) */}
-          {listed.length > 0 && <Parts className="mt-2 flex border-t border-line-soft px-2 pt-2 text-[11.5px] text-faint"
-            items={[`${listed.length} file${listed.length === 1 ? "" : "s"}`, (added > 0 || removed > 0) && <span key="n"><Counts added={added} removed={removed} /></span>,
-              comments.length > 0 && `${comments.length} comment${comments.length === 1 ? "" : "s"}`]} />}
-          {gen.length > 0 && gen.length < files.length && <button onClick={() => setShowGen(!showGen)} title={gen.map((f) => f.path).join("\n")}
-            className="mt-1 flex w-full items-center justify-between rounded-md px-2 py-1 text-left text-[11.5px] text-faint hover:bg-hover hover:text-ink">
-            <span>{gen.length} generated file{gen.length === 1 ? "" : "s"}</span><span className="text-accent-ink">{showGen ? "Hide" : "Show"}</span></button>}
+          {listed.length > 0 && <Parts className="mt-2 flex flex-wrap border-t border-line-soft px-2 pt-2 text-[11.5px] text-faint"
+            items={[plural(listed.length, "file"), (added > 0 || removed > 0) && <span key="n"><Counts added={added} removed={removed} /></span>, stagedCount > 0 && `${stagedCount} staged`]} />}
+          {gen.length > 0 && !allGen && <button onClick={() => setShowGen(!showGen)} title={gen.slice(0, 40).map((f) => f.path).join("\n")}
+            className="mt-1 flex w-full flex-none items-center justify-between rounded-md px-2 py-1 text-left text-[11.5px] text-faint hover:bg-hover hover:text-ink">
+            <span>{plural(gen.length, "generated file")}</span><span className="text-accent-ink">{showGen ? "Hide" : "Show"}</span></button>}
+          </div>
+          {/* every comment that will be sent, wherever its line is (folded, far off, gone from the diff, in another view), and
+              this view's drafts */}
+          {mine.length > 0 && <section aria-label="Your comments" className="max-h-[40%] flex-none overflow-auto border-t border-line-soft p-2">
+            <h3 className="px-2 py-1 text-[12px] font-medium text-ink">Your comments</h3>
+            {mine.map((n) => <button key={n.id} type="button" onClick={() => toNote(n)} title={`${n.path}, line ${n.line}\n${n.text || n.draft}`}
+              className="flex w-full flex-col rounded-md px-2 py-1 text-left hover:bg-hover">
+              <span className="block w-full truncate text-[12.5px] text-ink-2">{n.text || n.draft}</span>
+              <Parts className="flex w-full min-w-0 text-[11.5px] text-faint" items={[<span key="p" className="min-w-0 truncate font-mono">{n.path.slice(n.path.lastIndexOf("/") + 1)}:{n.line}</span>,
+                !n.text && "draft", n.lost && "line changed", !here(n) && scopeName(n.scope)].map((x) => typeof x === "string" ? <span key={x} className="flex-none">{x}</span> : x)} />
+            </button>)}
+          </section>}
         </nav>
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
-        <FindBar rootSelector="[data-review-find-root]" placeholder="Find in this diff" />
-        <div ref={scroller} data-review-find-root="" onScroll={onDiffScroll} className="min-w-0 flex-1 overflow-auto px-5 py-4">
+        <FindBar rootSelector="[data-review-find-root]" placeholder="Find in this diff" file={{ lines, start: shownFor, reveal }} />
+        <div ref={scroller} data-review-find-root="" onScroll={onDiffScroll} className="min-w-0 flex-1 overflow-auto px-5 py-4 [overflow-anchor:none]">
           {!review && !loadError && <div className="px-1 py-2 text-[12.5px] text-faint">Loading diff…</div>}
-          {review && !files.length && <div className="mx-auto max-w-[360px] py-16 text-center">
-            <p className="font-prose text-[21px] text-ink">No changes to review</p>
-            <p className="mt-2 text-[13px] text-muted">Try a different scope or return to the conversation.</p>
+          {review && !files.length && <div className="mx-auto max-w-[380px] py-16 text-center">
+            <p className="font-prose text-[21px] text-ink">{error ? "Nothing to compare" : "No changes to review"}</p>
+            <p className="mt-2 text-[13px] text-muted">{error ?? "Try a different scope or return to the conversation."}</p>
             <button className={`mt-4 ${quietButton}`} onClick={closeWithNotice}>Back to conversation</button>
           </div>}
-          {listed.map((f) => {
-            const isViewed = viewed.has(f.path);
-            return (
-            <div key={f.path} ref={(el) => { files_.current[f.path] = el; }} className="mb-4 scroll-mt-4 rounded-lg border border-line bg-card">
-              <div className={`sticky top-0 z-10 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-line bg-field px-3 py-2 ${isViewed ? "rounded-lg border-b-0" : "rounded-t-lg"}`}>
-                <span className={`min-w-0 truncate font-mono text-[12.5px] ${isViewed ? "text-muted" : "text-ink"}`}>{f.path}</span>
-                <Counts added={f.added} removed={f.removed} className="text-[12px]" />
-                <span className="flex-1" />
-                <button type="button" role="checkbox" aria-checked={isViewed} onClick={() => toggleViewed(f.path)}
-                  className={`flex items-center gap-1.5 rounded px-2 py-0.5 text-[12px] hover:bg-hover ${isViewed ? "text-ok" : "text-muted hover:text-ink"}`}>
-                  <span aria-hidden="true" className={`grid size-3.5 place-items-center rounded-[4px] border-[1.5px] ${isViewed ? "border-accent bg-accent text-on-accent" : "border-control"}`}>{isViewed && <Check size={10} strokeWidth={3} />}</span>
-                  Viewed
-                </button>
-                {!f.binary && canMutate && <>
-                  <button onClick={() => act(patchOfFile(f), true)} title="Add the whole file's changes to the next commit" className={`${textButton} text-muted hover:text-ink`}>Stage file</button>
-                  <button onClick={() => revertFile(f)} title="Take the whole file's changes out of the work tree"
-                    className={`${textButton} ${armed === f.path ? "bg-bad/15 font-medium text-bad" : "text-bad"}`}>{armed === f.path ? "Click again to revert" : "Revert file"}</button>
-                </>}
-              </div>
-              {!isViewed && f.binary && <div className="px-3 py-2 text-[12.5px] text-faint">A binary file: no text to review.</div>}
-              {!isViewed && f.pieces.map((p, k) => {
-                // the numbers' column as wide as the piece's last number (4.5 digits at the least: the review's 40 px)
-                const nums = numbered(p), rows = sideBySide(p), marks = wordMarks(p), w = Math.max(4.5, String(Math.max(p.oldStart, p.newStart) + p.lines.length).length);
-                const pkey = `${f.path}\0${k}`;
-                const isHunk = activeHunk === pkey;
-                return (
-                  <div key={`${k}:${p.header}`} ref={(el) => { if (el) hunks.current.push({ key: pkey, el }); }} className={`${k > 0 ? "border-t border-line" : ""} ${isHunk ? "shadow-[inset_2.5px_0_0_var(--accent)]" : ""}`}>
-                    <div className="flex items-center gap-2 border-b border-line-soft bg-accent-soft/40 px-3 py-1">
-                      <span className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-faint">{p.header}</span>
-                      {canMutate && <>
-                        <button onClick={() => act(patchOf(f, p), true)} title="Add this piece to the next commit (git add, for this piece)" className={`${textButton} text-muted hover:text-ink`}>Stage</button>
-                        <button onClick={() => revertPiece(f, p, pkey)} title="Take this piece out of the files"
-                          className={`${textButton} ${armedPiece === pkey ? "bg-bad/15 font-medium text-bad" : "text-bad"}`}>{armedPiece === pkey ? "Click again to revert" : "Revert"}</button>
-                      </>}
-                    </div>
-                    <div className="font-mono text-[12px] leading-[1.6] select-text">
-                      {split
-                        ? rows.map((r, n) => (
-                          <div key={n}>
-                            <div className="grid grid-cols-2 divide-x divide-line-soft">
-                              {r.left != null ? line(f, r.left, marks, nums, "old", w) : <span />}
-                              {r.right != null ? line(f, r.right, marks, nums, "new", w) : <span />}
-                            </div>
-                            {thread(f, nums, r.left)}{r.right !== r.left && thread(f, nums, r.right)}
-                          </div>
-                        ))
-                        : nums.map((_, i) => <div key={i}>{line(f, i, marks, nums, "both", w)}{thread(f, nums, i)}</div>)}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            );
-          })}
+          {allGen && <p className="mb-4 text-[12.5px] text-muted">Only files that a build or a test run writes changed, none that anyone edits.</p>}
+          {lost.length > 0 && <section aria-label="Comments on lines that changed" className="mb-4 rounded-lg border border-line bg-card">
+            <div className="border-b border-line-soft px-3 py-2 text-[12.5px] text-muted">{lost.length === 1 ? "The line of this comment has changed since. It is still sent, with the line as it was." : "The lines of these comments have changed since. They are still sent, with the lines as they were."}</div>
+            {lost.map((n) => <div key={n.id} className="border-b border-line-soft px-3 py-2 text-[12.5px] last:border-0">
+              <div className="mb-1 flex min-w-0 gap-2 font-mono text-[11.5px] text-faint"><span className="flex-none">{n.path}:{n.line}</span><span className="min-w-0 truncate">{n.quote.slice(1).trim()}</span></div>
+              <div className="flex items-start gap-2"><Said note={n} ops={ops} /></div></div>)}
+          </section>}
+          {listed.map((f) => <div key={f.path} ref={(el) => { if (el) cards.current.set(f.path, el); else cards.current.delete(f.path); }} className="mb-4 scroll-mt-4 rounded-lg border border-line bg-card">
+            <ReviewFile f={f} viewed={isViewed(f) ? "yes" : viewed.has(f.path) ? "stale" : null} open={open.get(f.path)} split={split} canAct={scope.scope === "uncommitted"}
+              notes={byFile.get(f.path) ?? NONE} writing={writing !== null && byFile.get(f.path)?.some((n) => n.id === writing) ? writing : null} active={activeHunk?.path === f.path ? activeHunk.k : null}
+              at={starts.get(f.path)!} eager={eager.get(f.path)!} loading={alone.get(f.id) === ""} ops={ops} /></div>)}
         </div>
         </div>
       </div>
     </section>
   );
 }
+
+/** One file in the list: its letter (a tick once viewed), its name and folder, its counts, whether it is staged. */
+const FileRow = memo(function FileRow({ f, viewed, current, onGo }: { f: Shown; viewed: boolean; current: boolean; onGo: (path: string) => void }) {
+  const [letter, word] = statusOf(f), name = f.path.slice(f.path.lastIndexOf("/") + 1), dir = f.path.slice(0, f.path.length - name.length), held = f.facts.staged;
+  const tone = { A: "text-ok", D: "text-bad", M: "text-warn", R: "text-accent-ink", C: "text-bad" }[letter];
+  return (
+    <button title={`${f.path}, ${word}`} onClick={() => onGo(f.path)} aria-current={current ? "true" : undefined}
+      className={`flex w-full flex-none items-center gap-2 rounded-md px-2 py-1.5 text-left text-[12.5px] ${viewed ? "text-muted" : "text-ink-2"} aria-current:bg-selected hover:bg-hover`}>
+      <span className={`w-3 flex-none font-mono text-[11px] ${viewed ? "text-ok" : tone}`}>{viewed ? "✓" : letter}</span>
+      <span className="min-w-0 flex-1"><span className="flex items-baseline gap-2"><span className="min-w-0 flex-1 truncate font-medium">{name}</span><Counts added={f.added} removed={f.removed} className="flex-none text-[11.5px]" /></span>
+        {(dir || held) && <span className="flex items-baseline gap-2 text-[11.5px] text-faint">{dir && <span className="min-w-0 flex-1 truncate font-mono">{dir}</span>}{held && <span className="flex-none">{held === 2 ? "staged" : "partly staged"}</span>}</span>}</span>
+    </button>
+  );
+});
 
 /** The turn under review and its menu (PopMenu: the arrows, Esc): every turn that changed files, the newest first, the one
  * in view ticked. */

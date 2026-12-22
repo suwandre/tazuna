@@ -55,6 +55,7 @@ mod ui;
 mod verify;
 mod accounts;
 mod behave;
+mod changes;
 mod create;
 mod realuse;
 mod recap;
@@ -1910,6 +1911,8 @@ fn app_server(a: &Args) -> Result<()> {
     // the undos Redo can take back, newest last, each with the note the model gets for it: only while nothing was sent since
     // (the note still waits); a message sent clears them
     let mut redoable: Vec<(usize, String)> = Vec::new();
+    // what the review reverted last, for its Undo (changes.rs)
+    let mut reverted: Vec<changes::Reverted> = Vec::new();
     let mut model_restore: Option<SavedModelRestore> = None;
     let mut picked = false; // the window picked a model (its saved pick too)
     emit(&s, &untrusted, &live, model_restore.as_ref());
@@ -2589,27 +2592,27 @@ fn app_server(a: &Args) -> Result<()> {
                         // the review: a diff to go through piece by piece, answered as a `review` line. "uncommitted": the
                         // work tree against HEAD; "branch": against where it left the default branch; "turn": one turn's
                         // changes (its git trees), with `path` that file alone (a step's line numbers) and the project's
-                        // folder in the repository (`prefix`)
+                        // folder in the repository (`prefix`). What there is to say of each file is beside it (changes.rs)
                         Some("review") => {
-                            const MAX: usize = 2_000_000;
-                            let scope = cmd["scope"].as_str().unwrap_or("uncommitted");
-                            let (text, base, prefix) = match scope {
-                                "branch" => match turns::branch_diff(&cwd, MAX) {
-                                    Ok((b, d)) => (d, Some(b), None),
-                                    Err(e) => (String::new(), Some(format!("{e:#}")), None),
-                                },
-                                "turn" => {
-                                    let t = s.changes.get(cmd["turn"].as_u64().unwrap_or(u64::MAX) as usize);
-                                    let (text, prefix) = turn_review(&cwd, t, cmd["path"].as_str(), MAX);
-                                    (text, None, Some(prefix))
-                                }
-                                _ => (turns::worktree_diff(&cwd, MAX), None, None),
+                            let t = s.changes.get(cmd["turn"].as_u64().unwrap_or(u64::MAX) as usize);
+                            let v = if let Some(path) = cmd["path"].as_str() {
+                                let (text, prefix) = turn_review(&cwd, t, Some(path), 2_000_000);
+                                json!({"type": "review", "scope": "turn", "turn": cmd["turn"], "path": path, "prefix": prefix, "text": text})
+                            } else {
+                                changes::review(&cwd, &cmd, t)
                             };
                             let mut o = out.lock();
-                            let _ = writeln!(o, "{}", json!({"type": "review", "scope": scope, "turn": cmd["turn"], "path": cmd["path"], "prefix": prefix, "base": base, "text": text}));
+                            let _ = writeln!(o, "{v}");
                             let _ = o.flush();
                         }
-                        // one piece of the review kept out (reverted in the work tree) or staged
+                        // one piece of the review, or a file, staged, unstaged, reverted or put back (answered as a `piece`
+                        // line); a window before desktop 0.11 sends the patch itself and reads the notes
+                        Some("piece") if cmd["do"].is_string() => {
+                            let v = changes::piece(&cwd, &cmd, &mut reverted);
+                            let mut o = out.lock();
+                            let _ = writeln!(o, "{v}");
+                            let _ = o.flush();
+                        }
                         Some("piece") => {
                             let stage = cmd["stage"] == true;
                             match turns::apply_piece(&cwd, cmd["patch"].as_str().unwrap_or_default(), stage) {

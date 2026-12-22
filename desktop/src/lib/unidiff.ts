@@ -1,14 +1,29 @@
 // A unified diff (git's) split into files and their pieces (hunks), each piece a patch of its own: the review keeps or
 // reverts them one by one.
 export type Piece = { header: string; lines: string[]; oldStart: number; newStart: number };
-export type FileDiff = { path: string; head: string[]; pieces: Piece[]; added: number; removed: number; binary: boolean };
+/** `from`: the name it had, for a renamed file. */
+export type FileDiff = { path: string; from?: string; head: string[]; pieces: Piece[]; added: number; removed: number; binary: boolean };
+
+/** A name as git writes it: in quotes with C's escapes where it holds a quote, a backslash or a control character (by git's
+ * own default every letter past ASCII too), a tab after one with a space. */
+export function gitName(s: string): string {
+  s = s.replace(/\t$/, "");
+  if (!/^".*"$/.test(s)) return s;
+  const bytes: number[] = [], esc: Record<string, number> = { n: 10, t: 9, r: 13, a: 7, b: 8, v: 11, f: 12 };
+  for (const [, oct, c, plain] of s.slice(1, -1).matchAll(/\\([0-7]{1,3})|\\(.)|([^\\]+)/gsu)) {
+    if (oct) bytes.push(parseInt(oct, 8)); else bytes.push(...(c && esc[c] ? [esc[c]] : new TextEncoder().encode(c ?? plain)));
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
 
 export function parse(text: string): FileDiff[] {
   const files: FileDiff[] = [];
   let f: FileDiff | null = null, p: Piece | null = null;
   for (const line of text.split("\n")) {
     if (line.startsWith("diff --git ")) {
-      f = { path: line.replace(/^diff --git a\/.* b\//, ""), head: [line], pieces: [], added: 0, removed: 0, binary: false };
+      // "a/NAME b/NAME", the same name twice (a rename says both on lines of their own)
+      const both = line.slice(11);
+      f = { path: gitName(both.slice(0, both.length >> 1)).replace(/^a\//, ""), head: [line], pieces: [], added: 0, removed: 0, binary: false };
       files.push(f); p = null;
     } else if (!f) continue;
     else if (line.startsWith("@@")) {
@@ -22,9 +37,9 @@ export function parse(text: string): FileDiff[] {
       if (line[0] === "+") f.added++; else if (line[0] === "-") f.removed++;
     } else {
       f.head.push(line);
-      // a name with a space ends in a tab there ("+++ b/my file.ts\t")
-      if (line.startsWith("+++ b/")) f.path = line.slice(6).replace(/\t$/, "");
-      else if (line.startsWith("--- a/") && f.path === "") f.path = line.slice(6).replace(/\t$/, "");
+      if (line.startsWith("+++ ") && line !== "+++ /dev/null") f.path = gitName(line.slice(4)).replace(/^b\//, "");
+      else if (line.startsWith("rename from ")) f.from = gitName(line.slice(12));
+      else if (line.startsWith("rename to ")) f.path = gitName(line.slice(10));
       if (line.startsWith("Binary files")) f.binary = true;
     }
   }
@@ -43,10 +58,12 @@ export function patchOfFile(f: FileDiff): string {
   return [...head, ...f.pieces.flatMap((p) => [p.header, ...p.lines])].join("\n") + "\n";
 }
 
-/** Where a changed line differs from the line it replaced, by words: [start, end) in each, or null when nearly all of it
- * changed (then the line's own colour says it). The review marks those words (design review 9: a whole line green for
- * `.mockResolvedValue("ok")` added at its end). */
-export function changed(before: string, after: string): { before: [number, number]; after: [number, number] } | null {
+type Range = [number, number];
+/** Where a changed line differs from the line it replaced, by words: the [start, end) runs in each, or null when nearly all
+ * of it changed (then the line's own colour says it). The review marks those words (design review 9: a whole line green for
+ * `.mockResolvedValue("ok")` added at its end). Two changes in a line are two runs: one from the first to the last marked
+ * all that stands between them as new (review 34). */
+export function changed(before: string, after: string): { before: Range[]; after: Range[] } | null {
   // a line too long to colour is too long to mark (DiffView's LONG): its row says it changed
   if (before.length > 2000 || after.length > 2000) return null;
   const tok = (s: string) => s.match(/\w+|\s+|[^\w\s]/g) ?? [];
@@ -55,29 +72,54 @@ export function changed(before: string, after: string): { before: [number, numbe
   while (pre < a.length && pre < b.length && a[pre] === b[pre]) pre++;
   let suf = 0;
   while (suf < a.length - pre && suf < b.length - pre && a[a.length - 1 - suf] === b[b.length - 1 - suf]) suf++;
-  const len = (t: string[], from: number, to: number) => t.slice(from, to).join("").length;
-  const range = (t: string[]): [number, number] => [len(t, 0, pre), len(t, 0, t.length - suf)];
-  const r = { before: range(a), after: range(b) };
-  // nothing in common, or most of the line: no marks
-  const share = (r.after[1] - r.after[0] + r.before[1] - r.before[0]) / Math.max(1, before.length + after.length);
-  return pre + suf === 0 || share > 0.7 ? null : r;
+  if (pre + suf === 0) return null;
+  // between the two ends, the words both have in the same order stay unmarked (signs and spaces alone do not count: a
+  // comma in common would cut a mark into crumbs)
+  const n = a.length - pre - suf, m = b.length - pre - suf, keepA = new Set<number>(), keepB = new Set<number>();
+  if (n > 0 && m > 0 && n * m <= 10_000) {
+    const word = (t: string) => /\w{2}/.test(t);
+    const L = Array.from({ length: n + 1 }, () => new Uint16Array(m + 1));
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) L[i][j] = a[pre + i] === b[pre + j] && word(a[pre + i]) ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+    for (let i = 0, j = 0; i < n && j < m;) {
+      if (a[pre + i] === b[pre + j] && word(a[pre + i])) {
+        // the signs and spaces on both sides of a kept word are kept with it, as far as they are the same
+        for (let k = 0; a[pre + i + k] !== undefined && i + k < n && j + k < m && a[pre + i + k] === b[pre + j + k] && (k === 0 || !word(a[pre + i + k])); k++) { keepA.add(pre + i + k); keepB.add(pre + j + k); }
+        for (let k = 1; k <= i && k <= j && a[pre + i - k] === b[pre + j - k] && !word(a[pre + i - k]); k++) { keepA.add(pre + i - k); keepB.add(pre + j - k); }
+        i++; j++;
+      } else if (L[i + 1][j] >= L[i][j + 1]) i++; else j++;
+    }
+  }
+  const runs = (t: string[], keep: Set<number>): Range[] => {
+    const out: Range[] = [];
+    let at = 0;
+    t.forEach((x, i) => {
+      if (i >= pre && i < t.length - suf && !keep.has(i)) { const last = out[out.length - 1]; if (last && last[1] === at) last[1] += x.length; else out.push([at, at + x.length]); }
+      at += x.length;
+    });
+    return out;
+  };
+  const r = { before: runs(a, keepA), after: runs(b, keepB) };
+  // most of the line, or more pieces than an eye takes in: no marks
+  const len = (rs: Range[]) => rs.reduce((n, [x, y]) => n + y - x, 0);
+  return (len(r.before) + len(r.after)) / Math.max(1, before.length + after.length) > 0.7 || r.before.length + r.after.length > 12 ? null : r;
 }
 
 /** The changed words of a piece, by line index: each removed line with the first added line after it in the same run that
- * shares its start or end (in order), so a line moved down by new lines above it still finds its partner. */
-export function wordMarks(p: Piece): Map<number, [number, number]> {
-  const marks = new Map<number, [number, number]>();
-  let i = 0;
+ * shares its start or end (in order), so a line moved down by new lines above it still finds its partner. It looks forty
+ * lines ahead, and compares so many in all: a block of thousands rewritten whole held the window for seconds. */
+export function wordMarks(p: Piece): Map<number, Range[]> {
+  const marks = new Map<number, Range[]>();
+  let i = 0, left = 20_000;
   while (i < p.lines.length) {
     if (p.lines[i][0] !== "-") { i++; continue; }
     const dels: number[] = [], adds: number[] = [];
-    while (i < p.lines.length && p.lines[i][0] === "-") dels.push(i++);
+    while (i < p.lines.length && /^[-\\]/.test(p.lines[i])) { if (p.lines[i][0] === "-") dels.push(i); i++; }
     while (i < p.lines.length && p.lines[i][0] === "+") adds.push(i++);
     let from = 0;
     for (const d of dels) {
-      for (let k = from; k < adds.length; k++) {
+      for (let k = from; k < Math.min(adds.length, from + 40) && left > 0; k++, left--) {
         const w = changed(p.lines[d].slice(1), p.lines[adds[k]].slice(1));
-        if (w) { marks.set(d, w.before); marks.set(adds[k], w.after); from = k + 1; break; }
+        if (w) { if (w.before.length) marks.set(d, w.before); if (w.after.length) marks.set(adds[k], w.after); from = k + 1; break; }
       }
     }
   }
@@ -93,7 +135,7 @@ export function sideBySide(p: Piece): { left: number | null; right: number | nul
     const c = p.lines[i][0];
     if (c === "-" || c === "+") {
       const dels: number[] = [], adds: number[] = [];
-      while (i < p.lines.length && p.lines[i][0] === "-") dels.push(i++);
+      while (i < p.lines.length && /^[-\\]/.test(p.lines[i])) { if (p.lines[i][0] === "-") dels.push(i); i++; }
       while (i < p.lines.length && p.lines[i][0] === "+") adds.push(i++);
       for (let k = 0; k < Math.max(dels.length, adds.length); k++) rows.push({ left: dels[k] ?? null, right: adds[k] ?? null });
     } else if (c === "\\") i++;
@@ -215,10 +257,20 @@ export function demo() {
     && JSON.stringify(numbered(fs[0].pieces[0]).map((x) => [x.old, x.new])) === "[[1,1],[2,null],[null,2],[3,3]]";
   if (!ok) throw new Error(`unidiff: ${JSON.stringify(fs, null, 1)}`);
   const w = changed('const fn = vi.fn().mockRejectedValueOnce(new Error("boom"));', 'const fn = vi.fn().mockRejectedValueOnce(new Error("boom")).mockResolvedValue("ok");');
-  if (JSON.stringify(w) !== JSON.stringify({ before: [59, 59], after: [59, 83] })) throw new Error(`changed: ${JSON.stringify(w)}`);
+  if (JSON.stringify(w) !== JSON.stringify({ before: [], after: [[59, 83]] })) throw new Error(`changed: ${JSON.stringify(w)}`);
   if (changed("alpha beta", "gamma delta") !== null) throw new Error("changed: a line rewritten whole has no marks");
+  // two changes in a line: two marks, what stands between them unmarked; a rewritten block of thousands stays quick
+  const cut = (a: string, b: string) => { const c = changed(a, b); return c && [c.before.map(([x, y]) => a.slice(x, y)), c.after.map(([x, y]) => b.slice(x, y))]; };
+  const two_ = JSON.stringify([cut("const limit = await load(user, limit);", "const maxTries = await load(user, maxTries);"), cut("send(a, first, b)", "send(a, first, second, b)"), cut("  if (ready) {", "    if (ready) {")]);
+  if (two_ !== JSON.stringify([[["limit", "limit"], ["maxTries", "maxTries"]], [[], ["second, "]], [["  "], ["    "]]])) throw new Error(`changed, two: ${two_}`);
+  const t0 = Date.now(), big = Array.from({ length: 4000 }, (_, i) => `-row${i}(${i});`).concat(Array.from({ length: 4000 }, (_, i) => `+line${i * 7} = ${i * 3}`));
+  wordMarks({ header: "", lines: big, oldStart: 1, newStart: 1 });
+  if (Date.now() - t0 > 1500) throw new Error(`wordMarks of a rewritten block: ${Date.now() - t0} ms`);
+  // names as git writes them; renames; a file without lines
+  const odd = parse('diff --git "a/\\303\\274 \\"q\\".txt" "b/\\303\\274 \\"q\\".txt"\nold mode 100644\nnew mode 100755\ndiff --git a/a b/x.ts b/a b/x.ts\nBinary files a/a b/x.ts and b/a b/x.ts differ\ndiff --git a/one.ts b/b/two.ts\nsimilarity index 90%\nrename from one.ts\nrename to b/two.ts\n--- a/one.ts\n+++ b/b/two.ts\n@@ -1 +1 @@\n-a\n+b\n');
+  if (JSON.stringify(odd.map((f) => [f.path, f.from ?? "", f.binary])) !== JSON.stringify([['ü "q".txt', "", false], ["a b/x.ts", "", true], ["b/two.ts", "one.ts", false]])) throw new Error(`names: ${JSON.stringify(odd)}`);
   const moved = parse("diff --git a/t.ts b/t.ts\n--- a/t.ts\n+++ b/t.ts\n@@ -1,2 +1,3 @@\n-const fn = make(1);\n-await run(fn);\n+setup();\n+const fn = make(1).twice();\n+const p = run(fn);\n")[0].pieces[0];
-  if (JSON.stringify([...wordMarks(moved)]) !== JSON.stringify([[0, [18, 18]], [3, [18, 26]], [1, [0, 5]], [4, [0, 9]]])) throw new Error(`wordMarks: ${JSON.stringify([...wordMarks(moved)])}`);
+  if (JSON.stringify([...wordMarks(moved)]) !== JSON.stringify([[3, [[18, 26]]], [1, [[0, 5]]], [4, [[0, 9]]]])) throw new Error(`wordMarks: ${JSON.stringify([...wordMarks(moved)])}`);
   if (patchOfFile(fs[0]) !== "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n one\n-two\n+TWO\n three\n@@ -10,2 +10,3 @@\n ten\n+new\n eleven\n") throw new Error("patchOfFile");
   if (JSON.stringify(sideBySide(fs[0].pieces[0])) !== JSON.stringify([{ left: 0, right: 0 }, { left: 1, right: 2 }, { left: 3, right: 3 }])) throw new Error(`sideBySide: ${JSON.stringify(sideBySide(fs[0].pieces[0]))}`);
   // an edit's lines in the turn's diff: numbered as the review numbers them, exact or not at all

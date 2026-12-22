@@ -263,7 +263,7 @@ export function demo() {
   // an edit's rows: shared lines as context, the changed words marked, numbers only where the result tells
   const p = editPiece("import { plan } from './summary';\nconst a = 1;\n", "import { plan, sortLines } from './summary';\nconst a = 1;\nconst b = 2;\n");
   eq(p.lines, ["-import { plan } from './summary';", "+import { plan, sortLines } from './summary';", " const a = 1;", "+const b = 2;"], "editPiece");
-  eq([...wordMarks(p)], [[0, [13, 13]], [1, [13, 24]]], "the changed words");
+  eq([...wordMarks(p)], [[1, [[13, 24]]]], "the changed words");
   eq(editPiece("", "a\nb").lines, ["+a", "+b"], "an edit into an empty text");
   eq(editStart("The file a.ts has been updated. Here's the result of running `cat -n` on a snippet of the edited file:\n    40→}\n    41→const b = 2;\n    42→x", "}\nconst b = 2;"), 40, "editStart");
   eq([editStart("The file a.ts has been updated successfully.", "x"), saysDone("The file /a/b.ts has been updated successfully."), saysDone("File created successfully at: /a"), saysDone("ok"), saysDone("ok, but the hook failed")],

@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, and one model on several providers is easy to compare
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, and Review shows what is there
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -24,7 +24,8 @@ order of name and no longer move when you open a conversation, and two of the sa
 has one order, with what takes something away last. Clicking elsewhere while you rename keeps the new name; Esc drops
 it. In the model picker, a search shows one model's providers together, each with its effort levels and price, and your
 pins are rows with the same. An effort you choose stays with that model on that provider. Nine models that cost money
-were listed as free: they no longer are.
+were listed as free: they no longer are. Review says what is staged, takes a revert back with Undo, and never writes over
+a file that changed since you opened it. Comments stay with their line when the file changes.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -65,6 +66,29 @@ were listed as free: they no longer are.
 - **Effort:** a model starts at the level you last chose for it at that provider, over a restart too. Where a provider
   doesn't have the level in use, it is the nearest one that thinks; some started with thinking off.
 - **Not coding models:** Mortera's two speech-to-text models are no longer listed.
+- **What changed, in Review (desktop):** a renamed file is one file, with only the lines that differ; it was one deleted
+  and one new. A binary file says its size before and after, and a file that became executable, is empty or is a link
+  says so; those were blank. Every word that changed in a line is marked, not only a single stretch of it. Names with
+  accents or quotes read as they are.
+- **Staged (desktop):** Review says what the next commit holds, for each file and piece, with **Unstage**. Nothing showed
+  it before, and a piece you staged and then reverted stayed in the next commit.
+- **Revert (desktop):** has Undo, in its message and with ⌘Z or Ctrl+Z. If the file changed since Review showed it,
+  nothing is written; you are told, and see it as it is now. A binary file can be reverted and staged too. When git
+  refuses, a message says why. It was only noted in the conversation behind Review.
+- **While the agent works (desktop):** Review reads the files again after its steps, and when you come back to the
+  window. The place you were at holds still. **Viewed** is taken back only for the files that changed.
+- **Comments (desktop):** a comment follows its line when lines above it change. If the line itself changed, the comment
+  is still sent and says so. It disappeared from the page and went out with the old line number. All your comments are
+  listed, one click from their place.
+- **Find in Review (desktop):** goes through every file, also folded and generated ones, and opens the one it finds.
+- **Large changes (desktop):** 20,000 changed lines open at once, and typing a comment beside them no longer lags. Lock files
+  and very long files start folded. Everything after the first 2 MB was missing without a word; now every file is
+  listed, and one too big to include opens on its own.
+- **A project in a subfolder (desktop):** Stage and Revert work on files outside it, new files there are listed, and
+  Undo and Redo of a turn work. They did nothing, or said that the file had changed.
+- **Your git settings (desktop):** an external diff tool or `color.ui = always` made Review say "No changes", and two others
+  broke Stage. Review no longer depends on them. In a folder without git it says so.
+- **Branch (desktop):** new files that git doesn't know yet are in it too.
 - **Screen readers and copying (desktop):** two items with a thin line between them were read, and pasted, as one
   word.
 
@@ -78,6 +102,13 @@ core answers with the list in 129 → 121 ms. 643 Rust tests passed, 5 ignored, 
 check of the sidebar (`desktop/review/navigation.cjs`), 69 in each engine; 0.10.0 passes 24 in Chromium, 25 in WebKit.
 A new one of the model picker (`desktop/review/models.cjs`), 74 in each engine; the build before these changes passes
 26.
+
+Review, before → now: the core answers for 2,000 new files in 6,981 → 218 ms. 20,000 changed lines are drawn in 550 to
+2,067 → 27 to 120 ms (one file or 200, both engines), as 340,000 → 11,000 elements at most. CLI 8,430,528 → 8,496,672 bytes;
+desktop JS + CSS 382,785 → 390,254 bytes, by the same count as above. A new check of Review
+(`desktop/review/review.cjs`), 98 in each engine; the build before these changes passes 9, as most parts stop at a
+button it doesn't have, and it did not get through the one with 20,000 lines. 653 Rust tests passed, 5 ignored, and 31
+for the desktop shell.
 No prompt, tool or routing change, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are

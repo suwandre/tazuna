@@ -336,6 +336,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-22, review 34 (D6): the core answers the review with facts beside git's diff (what is staged, a binary file's
+  sizes, what was left out), and stages and reverts by checking each file against what the window shows, at exact lines,
+  not by handing git a patch it may place elsewhere. A revert can be undone, so it still takes two clicks and no dialog.
+  Git runs with the user's diff settings put aside: an external diff tool or colours emptied the pane. The review does not
+  settle merge conflicts or commit: it says where they stand. No diff library: long files are drawn in parts, by hand.
 - 2026-12-22, review 33 (D5): one model on several providers is shown side by side, with levels and prices, and nothing
   says which is best or cheapest: the same ID can be another version of the model at another provider, and nothing here
   measures it. A price behind a gateway of many providers is the lowest, said as "from", never free; a router's is

@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 33 (2026-12-22), which did D5; review 32 did D4, 31 D3, 30 D2, 29 D1 and 28 P0. P0 to D3 went
-out in 0.10.0; D4 and D5 are not released. Next is D6. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 34 (2026-12-22), which did D6; review 33 did D5, 32 D4, 31 D3, 30 D2, 29 D1 and 28 P0. P0 to D3
+went out in 0.10.0; D4 to D6 are not released. Next is D7. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -47,8 +47,9 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   menu order and persistent pinned chats. Done in review 32: results below.
 - [x] **D5 · Models.** Effort levels per route, offline refresh, changing prices, pinned-route comparison and identical
   IDs across resellers. Done in review 33: results below.
-- [ ] **D6 · Review.** Large diffs, renames and binary transitions, generated-only diffs, external edits during
-  confirmation, stage/revert outcomes, comments across revisions, collapsed-file search and word-level colours.
+- [x] **D6 · Review.** Large diffs, renames and binary transitions, generated-only diffs, external edits during
+  confirmation, stage/revert outcomes, comments across revisions, collapsed-file search and word-level colours. Done in
+  review 34: results below.
 - [ ] **D7 · Work.** Stop a native terminal, exit or lose its folder, platform clipboard shortcuts, ANSI palettes,
   flooded output, agent details and back, agent failure and cancellation, concurrent attention, PR check failures
   and minimum width across tabs.
@@ -57,7 +58,9 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
 - [ ] **D9 · Motion.** Hover and press timing, dialog and menu exits, rapid sidebar reorders, streaming frames,
   copy feedback, error reveal, completion transitions, competing motion and idle CPU/animation budget.
 - [ ] **C1 · Welcome.** No configured provider, fresh onboarding and alternative mark alignments.
-- [ ] **C2 · Transcript.** Long tables, nested lists, long commands, all tools expanded and screen-reader use.
+- [ ] **C2 · Transcript.** Long tables, nested lists, long commands, all tools expanded and screen-reader use. From review
+  34: `/diff` still follows the user's git settings (an external diff tool, forced colours) and shows renames as two files;
+  seen in the code, not tried.
 - [ ] **C3 · Cockpit.** Switch designs mid-scroll, wide empty dashboard alternatives and long-run metric accuracy.
 - [ ] **C4 · Pickers.** Mixed mouse and keyboard navigation, minimum-width forms, long provider filters and model
   disambiguation in very short panes. From review 32: `/resume` doesn't show which conversations are pinned. From review
@@ -267,6 +270,43 @@ not the groups (C4). A real provider's outage was not tried, only a machine with
 navigation (69), P0's 64 checks, D1's 1,650, D2's 226 and D3's 67 pass in both engines; navigation's drag over a folded
 folder failed once on a busy machine and passed twice after. The sweep fails the same 166 known steps before and after.
 
+## D6 results (review 34, 2026-12-22)
+
+The desktop's built window in WebKit and Chromium on macOS over the real core, offline, in made-up git repositories: renames,
+binary files, 11 git settings, odd names and encodings, a subfolder, a merge conflict, a submodule, a linked file, a folder
+without git. "Before" is D5's build. $0.
+
+| Check | Before | Now |
+|---|---|---|
+| A renamed file | One deleted, one new | One file, "old → new", only what differs |
+| A binary, empty or newly executable file | A blank card, or "A binary file" | A sentence: what changed, sizes |
+| What is staged | Not shown | Per file and piece, with Unstage |
+| Stage a piece, then revert it | It stays in the next commit | Gone from both |
+| Revert | For good | Undo |
+| The file changed before the second click | Refused, noted behind the pane | Nothing written; a message, and the file as it is |
+| Git refuses (locked, conflict, submodule) | Noted behind the pane | Said in words |
+| The agent edits while Review is open | Old lines until it is opened again | Read again, the place holds still |
+| Viewed after a change | Taken back for every file | For the files that changed |
+| A comment, then lines added above | Gone from the page, sent with the old number | On its line |
+| A comment whose line changed | The same | On top, sent, and says so |
+| Find a word in a folded file | "No matches" | Found, and opened |
+| Two words changed in a line | No mark, or one from first to last | One each |
+| Only generated files changed | Listed as any others | Listed, and says that no one edits them |
+| 20,000 changed lines | 340,000 elements, 550 to 2,067 ms | 11,000 at most, 27 to 120 ms |
+| Files after the first 2 MB | Left out, nothing said | Listed; a big one opens alone |
+| 2,000 new files | 6,981 ms | 218 ms |
+| A project in a subfolder | Stage and Revert outside it do nothing | They work |
+| `diff.external`, `color.ui=always` | "No changes" | The changes |
+
+Known limits: Review settles no merge conflicts and makes no commits. A file past 8 MB of diff, or the files past 3,000, are
+counted, not shown. A line edited beyond recognition loses its comment's place (it is sent as it was). The terminal's
+`/diff` was not touched (C2). A Windows or Linux window was not looked at.
+
+`review/review.cjs` checks all of this (98 checks in each engine; D5's build passes 9 and does not get through the one with 20,000 lines). Workflows (80), journeys (66),
+navigation (69), models (74), P0's 64 checks, D1's 1,650, D2's 226 and D3's 67 pass in both engines.
+P0's are sensitive to a busy machine: some failed while other checks ran, on D5's build as often as on this one when both
+ran side by side; no words were lost. The sweep fails the same 166 known steps before and after.
+
 ## Blocked or deliberately excluded
 
 The 14 environment-dependent checks need native accounts or downloads (login/expiry/logout, update and restart,
@@ -293,7 +333,7 @@ accent on every ground without a browser, and the controls' states on a built wi
 [composer](../desktop/review/composer.cjs) checks the message box and every menu on it;
 [reading](../desktop/review/reading.cjs) checks answers as they are written, scrolled, selected, copied and opened in an
 editor; [navigation](../desktop/review/navigation.cjs) checks the sidebar with hundreds of conversations;
-[models](../desktop/review/models.cjs) checks the model picker. Record build metrics in the
+[models](../desktop/review/models.cjs) checks the model picker; [review](../desktop/review/review.cjs) checks Review. Record build metrics in the
 [changelog](../CHANGELOG.md) and keep live provider testing separate.
 [sweep](../desktop/review/sweep.cjs) is behind the interface: 122 of its checks fail on 0.9.0 itself (review 28), so
 compare it with an unmodified build until it is brought up to date.

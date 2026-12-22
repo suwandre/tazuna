@@ -32,7 +32,9 @@ export function fold(s: string) {
  * back to where it was. */
 export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find in this conversation", activeWhen, file }: {
   rootSelector?: string; placeholder?: string; activeWhen?: () => boolean;
-  /** A windowed file: count matches in the source, but create ranges only in the visible slice. */
+  /** Text not all of which is drawn (a long file, the review's folded and far files): matches are counted in `lines`, marked
+   * in the rows that are drawn (`data-source-line`, from 1), and `reveal` draws the row of one that is not; `start` says
+   * that it did. */
   file?: { lines: string[]; start: number; reveal: (line: number) => void };
 } = {}) {
   const [open, setOpen] = useState(false);
@@ -52,7 +54,10 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
     }
     return sums;
   }, [file?.lines, open, q]);
-  const ranges = useRef<Range[]>([]);
+  // the matches that are drawn, by their number (a line in both columns of a split review is there twice: `twins`)
+  const ranges = useRef(new Map<number, Range>());
+  // a match was asked for that was not drawn yet: gone to once it is, and only then (a row drawn by scrolling pulled back)
+  const wanted = useRef(false);
   const atRef = useRef(0);
   // what had the focus when the bar opened: it goes back there on close (review 17: the body kept it)
   const back = useRef<HTMLElement | null>(null);
@@ -88,31 +93,31 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
   }, [rootSelector]);
   const clear = () => {
     if (marks) { CSS.highlights.delete("tz-find"); CSS.highlights.delete("tz-find-now"); }
-    ranges.current = [];
+    ranges.current = new Map();
   };
   const go = (k: number) => {
-    const all = ranges.current;
-    const total = counts ? counts[counts.length - 1] : all.length;
+    const total = counts ? counts[counts.length - 1] : ranges.current.size;
     if (!total) return;
     const i = ((k % total) + total) % total;
+    atRef.current = i;
     setAt(i);
-    const hit = all[i - (counts?.[file?.start ?? 0] ?? 0)];
+    const hit = ranges.current.get(i);
     if (!hit) {
-      if (counts && file) file.reveal(counts.findIndex((end) => end > i));
+      if (counts && file && !wanted.current) { wanted.current = true; file.reveal(counts.findIndex((end) => end > i)); }
       return;
     }
+    wanted.current = false;
     if (marks) CSS.highlights.set("tz-find-now", new Highlight(hit));
     hit.startContainer.parentElement?.scrollIntoView({ block: "center", behavior: file || matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
+  const step = (k: number) => { wanted.current = false; go(k); };
+  /** Finds and marks what is drawn; `keep`: the same words again, after the page changed. */
   const search = (text: string, keep = false) => {
     clear();
     const root = document.querySelector(rootSelector), t = fold(text.trim()).out;
     if (!root || !t) { setN(0); setAt(0); return; }
-    const found: Range[] = [];
-    const walk = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
-      acceptNode: (nd) => (file ? !nd.parentElement?.closest("[data-source-line]") : nd.parentElement?.closest("[aria-hidden=true]"))
-        ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT,
-    });
+    let found: Range[] = [];
+    const twins: Range[] = [];
     // a block's text nodes in a row, searched as one text; each folded unit knows its node and offsets there
     let text_ = "", nodes: Node[] = [], from: number[] = [], to: number[] = [], block: Element | null = null;
     const flush = () => {
@@ -126,23 +131,38 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
       }
       text_ = ""; nodes = []; from = []; to = [];
     };
-    for (let nd = walk.nextNode(); nd; nd = walk.nextNode()) {
-      const b = nd.parentElement?.closest(BLOCK) ?? null;
-      if (b !== block) { flush(); block = b; }
-      const f = fold(nd.nodeValue ?? "");
-      text_ += f.out;
-      for (let k = 0; k < f.out.length; k++) { nodes.push(nd); from.push(f.from[k]); to.push(f.to[k]); }
-    }
-    flush();
-    ranges.current = found;
+    const read = (el: Element) => {
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (nd) => (nd.parentElement?.closest("[aria-hidden=true]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+      for (let nd = walk.nextNode(); nd; nd = walk.nextNode()) {
+        const b = nd.parentElement?.closest(BLOCK) ?? null;
+        if (b !== block) { flush(); block = b; }
+        const f = fold(nd.nodeValue ?? "");
+        text_ += f.out;
+        for (let k = 0; k < f.out.length; k++) { nodes.push(nd); from.push(f.from[k]); to.push(f.to[k]); }
+      }
+      flush();
+    };
+    if (counts) {
+      for (const el of root.querySelectorAll<HTMLElement>("[data-source-line]")) {
+        const line = +el.dataset.sourceLine!, first = counts[line - 1], n = counts[line] - first;
+        if (!(n > 0)) continue;
+        found = []; read(el);
+        found.slice(0, n).forEach((r, k) => { if (ranges.current.has(first + k)) twins.push(r); else ranges.current.set(first + k, r); });
+      }
+    } else { read(root); found.forEach((r, k) => ranges.current.set(k, r)); }
     const total = counts ? counts[counts.length - 1] : found.length;
     setN(total);
-    if (marks && found.length) {
+    if (marks && ranges.current.size) {
       const highlight = new Highlight();
-      for (const r of found) highlight.add(r);
+      for (const r of [...ranges.current.values(), ...twins]) highlight.add(r);
       CSS.highlights.set("tz-find", highlight);
     }
-    if (total) go(keep ? Math.min(atRef.current, total - 1) : 0); else setAt(0);
+    if (!total) { setAt(0); return; }
+    if (!keep) wanted.current = false;
+    const i = keep ? Math.min(atRef.current, total - 1) : 0, now = ranges.current.get(i);
+    // the rest of a page that is not all drawn came into view: marked, not gone to
+    if (file && keep && !wanted.current) { atRef.current = i; setAt(i); if (marks && now) CSS.highlights.set("tz-find-now", new Highlight(now)); }
+    else go(i);
   };
   const lastQuery = useRef("");
   useLayoutEffect(() => {
@@ -152,12 +172,12 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
   // the conversation moves on while the bar is open (a reply streams): searched again, the place kept
   useEffect(() => {
     const root = document.querySelector(rootSelector);
-    if (file || !open || !q.trim() || !root) return;
+    if (!open || !q.trim() || !root) return;
     let t: ReturnType<typeof setTimeout> | undefined;
-    const mo = new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => search(q, true), 300); });
+    const mo = new MutationObserver(() => { clearTimeout(t); t = setTimeout(() => search(q, true), file ? 60 : 300); });
     mo.observe(root, { childList: true, subtree: true, characterData: true });
     return () => { mo.disconnect(); clearTimeout(t); };
-  }, [open, q, rootSelector]);
+  }, [open, q, rootSelector, file?.lines]);
   const close = () => {
     clear(); setOpen(false); setN(0);
     const to = back.current?.isConnected ? back.current : document.querySelector<HTMLElement>("textarea[aria-label=Message]");
@@ -185,13 +205,13 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
       <Search size={14} strokeWidth={1.5} className="flex-none text-faint" aria-hidden="true" />
       <input ref={input} value={q} onChange={(e) => setQ(e.target.value)} aria-label={placeholder} placeholder={placeholder}
         onKeyDown={(e) => {
-          if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); go(e.shiftKey ? at - 1 : at + 1); }
-          else if (e.key === "ArrowUp") { e.preventDefault(); go(at - 1); }
+          if (e.key === "Enter" || e.key === "ArrowDown") { e.preventDefault(); step(e.shiftKey ? at - 1 : at + 1); }
+          else if (e.key === "ArrowUp") { e.preventDefault(); step(at - 1); }
         }}
         className="w-52 bg-transparent py-0.5 text-[13px] text-ink outline-none placeholder:text-faint" />
       <span role="status" className="min-w-[64px] text-right text-[12px] tabular-nums text-faint">{q.trim() ? (n ? `${at + 1} of ${n}` : "No matches") : ""}</span>
-      <button disabled={!n} onClick={() => go(at - 1)} aria-label="Previous match" title="Previous (Shift+Enter)" className={btn}><ChevronUp size={15} strokeWidth={1.5} /></button>
-      <button disabled={!n} onClick={() => go(at + 1)} aria-label="Next match" title="Next (Enter)" className={btn}><ChevronDown size={15} strokeWidth={1.5} /></button>
+      <button disabled={!n} onClick={() => step(at - 1)} aria-label="Previous match" title="Previous (Shift+Enter)" className={btn}><ChevronUp size={15} strokeWidth={1.5} /></button>
+      <button disabled={!n} onClick={() => step(at + 1)} aria-label="Next match" title="Next (Enter)" className={btn}><ChevronDown size={15} strokeWidth={1.5} /></button>
       <button onClick={close} aria-label="Close find" title="Close (Esc)" className={btn}><X size={14} strokeWidth={1.5} /></button>
     </div>
   );

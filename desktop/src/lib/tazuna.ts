@@ -20,19 +20,21 @@ type Tagged<T> = { tid: string; msg: T & { type?: string } };
 const on = <T,>(type: string, cb: (m: T, tid: string) => void) =>
   listen<Tagged<T>>("tazuna-view", (e) => { if (e.payload.msg.type === type) cb(e.payload.msg, e.payload.tid); });
 /** An op whose core answers `moved` (a move, a project's change): resolves when it is done, throws with what went wrong. */
-type Moved = { ok: boolean; error?: string | null; ids?: string[] | null; req?: number };
+type Moved = { ok: boolean; error?: string | null; ids?: string[] | null; req?: number; undo?: number | null };
 let asks = 0;
-const done = async (msg: Record<string, unknown>) => {
-  const tid = current, req = ++asks;
+const done = async (msg: Record<string, unknown>) => (await answered("moved", msg)).ids ?? [];
+/** An op's own answer of the kind `type`. */
+const answered = async (type: string, msg: Record<string, unknown>, tid = current) => {
+  const req = ++asks;
   let answer: (m: Moved) => void = () => {};
   const reply = new Promise<Moved>((res) => (answer = res));
   // listening before it is sent: a quick answer is not missed. Its own answer: of two asked at once, each took the first
-  const off = await on<Moved>("moved", (m, from) => { if (from === tid && m.req === req) answer(m); });
+  const off = await on<Moved>(type, (m, from) => { if (from === tid && m.req === req) answer(m); });
   try {
-    await to("op", { msg: { ...msg, req } });
+    await invoke("op", { tid, msg: { ...msg, req } });
     const m = await reply;
     if (!m.ok) throw new Error(m.error ?? "not done");
-    return m.ids ?? [];
+    return m;
   } finally { off(); }
 };
 /** The newest `seq` applied per thread and kind of usage reply (usage_sources, accounts_credits: the core numbers each op's
@@ -201,7 +203,17 @@ export type Hook = { cwd: string; after_turn: string | null; note: string };
 export type WorktreeMade = { ask_setup?: boolean; script?: string; id?: string; setup_skipped?: string; error?: string; path?: string; branch?: string; port?: number; copied?: string[]; setup?: { ok: boolean; tail: string } | null };
 /** `path`: the one file asked for (a step's line numbers), `prefix`: the project's folder in the repository ("pkg/"; the
  * diff's paths are the repository's), both for a turn (newer cores) */
-export type Review = { scope: string; turn?: number | null; base?: string | null; text: string; path?: string | null; prefix?: string | null };
+export type Review = { scope: string; turn?: number | null; base?: string | null; text: string; path?: string | null; prefix?: string | null;
+  /** core 0.11 on: what there is to say of each file of `text`, in its order (none: an older core); the one file asked for
+   * alone; why there is nothing to compare; how many files past the most it lists */
+  files?: ReviewFacts[]; file?: string | null; error?: string | null; more?: number };
+/** `left_out`: too big for the whole review, so counts and size alone; `staged` and `pieces` (each piece's): 2 all of it is in the
+ * next commit, 1 a part or an earlier version; `sides`: a binary's size before and after, and whether that side is text. */
+export type ReviewFacts = { path: string; from?: string; left_out?: number; added?: number; removed?: number; submodule?: boolean; conflict?: boolean;
+  staged?: 1 | 2; pieces?: (0 | 1 | 2)[]; sides?: [[number, boolean] | null, [number, boolean] | null] };
+/** What the review asks of one file: `head` git's lines before its first piece and `piece` the piece as shown (none: the whole
+ * file), so the core can tell that it is still the same. */
+export type ReviewAct = { do: "stage" | "unstage" | "revert"; path: string; from?: string; head: string; piece?: string };
 export type Diff = { turn: number; path: string; text: string };
 export type SessionRow = { id: string; first: string; last_at: number; messages: number;
   /** its latest run's model (core 0.1.178 on; empty for an older core) */
@@ -323,11 +335,18 @@ export const core = {
   redo: (turn: number) => (forgetDiffs(current), to("op", { msg: { op: "redo", turn } })),
   /** the conversation back to before checkpoint `cp` (and with `files`, what tazuna changed since) */
   rewind: (cp: number, files: boolean) => (forgetDiffs(current), to("op", { msg: { op: "rewind", cp, files } })),
-  /** a diff to review: "uncommitted", "branch", or one "turn" */
-  review: (scope: string, turn?: number) => to("op", { msg: { op: "review", scope, turn } }),
-  /** one piece (a file's header and one hunk) reverted in the work tree, or staged */
+  /** a diff to review: "uncommitted", "branch", or one "turn"; `file` (and the name it had): that one alone, all of it */
+  review: (scope: string, turn?: number, file?: string, from?: string) => to("op", { msg: { op: "review", scope, turn, file, from } }),
+  /** A piece or a file staged, unstaged, reverted or put back (core 0.11 on): a revert's Undo, or it throws with why not. The
+   * Undo goes to the thread that reverted, whichever is on screen by then (each core counts its reverts from 1). */
+  act: async (act: ReviewAct) => {
+    const tid = current, id = (await answered("piece", { op: "piece", ...act }, tid)).undo ?? null;
+    return id === null ? null : () => answered("piece", { op: "piece", do: "restore", undo: id }, tid);
+  },
+  /** the same for an older core: the patch itself, reverted in the work tree or staged, its outcome a note in the chat */
   piece: (patch: string, stage: boolean) => to("op", { msg: { op: "piece", patch, stage } }),
-  onReview: (cb: (r: Review) => void) => on<Review>("review", cb),
+  /** the reviews of the thread on screen as this is called (best of several asks for its lanes' in theirs) */
+  onReview: (cb: (r: Review) => void) => { const tid = current; return on<Review>("review", (r, from) => { if (from === tid) cb(r); }); },
   onDiff: (cb: (d: Diff) => void) => on<Diff>("diff", cb),
   /** One file's diff in a turn, for a step's line numbers: the review's op with `path` (from the project's folder), its
    * answer from this thread alone (the `diff` op would open App's dialog, and say a gone snapshot as an error); null where
@@ -339,7 +358,7 @@ export const core = {
     const got: Promise<TurnFile | null> & { done?: TurnFile | null } = new Promise<TurnFile | null>((resolve) => {
       if (!inTauri) return resolve(null);
       // a core before `path` answers with every file and no path: that has this one too
-      const off = on<Review>("review", (r, from) => { if (from === tid && r.scope === "turn" && r.turn === turn && (r.path ?? path) === path) end({ text: r.text, prefix: r.prefix ?? "" }); });
+      const off = on<Review>("review", (r, from) => { if (from === tid && r.scope === "turn" && r.turn === turn && !r.file && (r.path ?? path) === path) end({ text: r.text, prefix: r.prefix ?? "" }); });
       const end = (f: TurnFile | null) => {
         clearTimeout(late); off.then((u) => u(), () => {});
         if (!f && turnDiffs.get(id) === got) turnDiffs.delete(id);
