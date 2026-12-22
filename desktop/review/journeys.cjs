@@ -32,6 +32,8 @@ async function run(browser, theme) {
     const t = window.__TAURI_INTERNALS__, invoke=t.invoke.bind(t), view=t.view.bind(t), emit=t.emit.bind(t);
     window.calls=[];window.write='';
     Object.defineProperty(navigator,'clipboard',{value:{writeText:async text=>{if(window.refuse) throw Error('clipboard unavailable');window.write=text;}}});
+    // (the old way round it is refused too, and never reaches the machine's clipboard)
+    const exec=document.execCommand.bind(document);document.execCommand=(c,...a)=>c==='copy'?false:exec(c,...a);
     t.invoke=async (cmd,a)=>{
       if (cmd==='send' || cmd==='op') window.calls.push([cmd,a]);
       if (cmd==='send' && window.refuse) throw Error('offline');
@@ -89,8 +91,8 @@ async function run(browser, theme) {
   check('table pipeline preserved',await p.locator('.prose-answer tbody tr').first().locator('td').count()===2);
   const wrap=by('button[title="Wrap long lines"]');if(await wrap.isVisible())await click(wrap);await snap('wrap');
   check('wrap prevents horizontal scroll',await by('pre').evaluate(el=>el.scrollWidth<=el.clientWidth+1));
-  await click(by('[title="Copy the code"]'));check('copy preserves long line',await p.evaluate(()=>window.write.endsWith('signal });')&&!window.write.includes('\n')));
-  await p.evaluate(()=>window.refuse=true);await wait(1300);await click(by('[title="Copy the code"]'));await snap('copy');
+  await click(by('.code-head button:last-child'));check('copy preserves long line',await p.evaluate(()=>window.write.endsWith('signal });')&&!window.write.includes('\n')));
+  await p.evaluate(()=>window.refuse=true);await wait(1300);await click(by('.code-head button:last-child'));await snap('copy');
   check('copy failure explained',(await by('body').innerText()).includes('Could not copy'));
   await p.evaluate(()=>window.refuse=false);
   await open('Fix the flaky');await snap('busy',true);const receipt=by('button[title^="The receipt:"]');await click(receipt); await wait(400);await snap('receipt');

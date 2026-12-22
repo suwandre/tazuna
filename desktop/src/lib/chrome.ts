@@ -98,7 +98,8 @@ export function installMenus() {
 
 /** A closed menu or dialog fades out (`.tz-out`) where it was: entries had their motion since desktop 0.1.74, exits were
  * a cut. React takes the element out at once, as before; a copy that takes no input stays for the length of the fade. One
- * place for every menu and dialog, however it was closed. */
+ * place for every menu and dialog, however it was closed, and for what else says `data-fades`: a snackbar, the way back to
+ * the end, a sheet or the work panel beside the conversation (under it, as its column shuts; review 37). */
 export function installExits() {
   if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
   const root = document.body;
@@ -106,15 +107,17 @@ export function installExits() {
   new MutationObserver((records) => {
     for (const r of records) for (const n of r.removedNodes) {
       // still there: React's development mode takes a new element out and puts it back once; skip tooltips
-      if (!(n instanceof HTMLElement) || n.isConnected || !r.target.isConnected || !n.matches(".tz-fade, .tz-pop") || n.classList.contains("tz-out") || n.classList.contains("tz-tip")) continue;
-      // Motion can be reduced after startup. Never clone a large source preview for a 110 ms fade.
-      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || n.querySelector("[data-peek-dialog]")) continue;
+      if (!(n instanceof HTMLElement) || n.isConnected || !r.target.isConnected || !n.matches(".tz-fade, .tz-pop, [data-fades]") || n.classList.contains("tz-out") || n.classList.contains("tz-tip")) continue;
+      // Motion can be reduced after startup. Never clone a large source preview for a 110 ms fade, nor a terminal (its copy is blank).
+      if (window.matchMedia("(prefers-reduced-motion: reduce)").matches || n.querySelector("[data-peek-dialog], .xterm")) continue;
       const ghost = n.cloneNode(true) as HTMLElement;
       ghost.removeAttribute("id");
       ghost.removeAttribute("role");
       ghost.querySelectorAll("[id]").forEach((el) => el.removeAttribute("id"));
       // strip roles on fading ghosts so rapid double-Esc (within 130 ms) never matches a closing [role=menu]/[role=dialog]
       ghost.querySelectorAll("[role]").forEach((el) => el.removeAttribute("role"));
+      // a plugin's panel keeps its place, blank: its copy would run the plugin again
+      ghost.querySelectorAll("iframe").forEach((el) => el.removeAttribute("src"));
       ghost.classList.add("tz-out");
       ghost.inert = true;
       ghost.setAttribute("aria-hidden", "true");

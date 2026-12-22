@@ -1,10 +1,11 @@
-import { Brain, Check, ChevronRight, Copy, LoaderCircle, Square, X } from "lucide-react";
+import { Brain, Check, ChevronRight, LoaderCircle, Square, X } from "lucide-react";
 import { langOf, Markdown } from "../lib/markdown";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { tenths, type Change, type ToolStep } from "../lib/types";
 import { editPiece, numbered, parse, placeEdit, wordMarks, type FileDiff, type Piece } from "../lib/unidiff";
 import { editStart, linesOf, projectPath, readRange, resultCode, saysDone, shortPath, stripCd, type Row } from "../lib/steps";
 import { core } from "../lib/tazuna";
+import { CopyMark, useCopy } from "./Copied";
 import { CodeRow, MAX_ROWS, More } from "./DiffView";
 import { Sep } from "./Sep";
 
@@ -115,12 +116,11 @@ const boxNote = (t: string) => <div className="px-2.5 pb-0.5 font-sans text-[11p
 
 /** Copies a command whole (its cd too), on hover or focus at the box's corner. */
 function CopyCommand({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  const copy = () => navigator.clipboard?.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1400); }, () => {});
+  const [done, copy] = useCopy("Could not copy the command. Select it and copy manually.");
   return (
-    <button onClick={copy} title="Copy the command" aria-label="Copy the command"
+    <button onClick={() => copy(text)} title="Copy the command" aria-label="Copy the command"
       className="absolute right-1 top-1 rounded p-1 text-faint opacity-0 hover:text-ink focus-visible:opacity-100 group-hover:opacity-100">
-      {done ? <Check size={12} strokeWidth={1.75} /> : <Copy size={12} strokeWidth={1.5} />}</button>
+      <CopyMark done={done != null} /></button>
   );
 }
 
@@ -311,8 +311,10 @@ export function Step({ t, solo }: { t: ToolStep;
     <div className="text-[12.5px] text-muted">
       <div className="flex items-center gap-2">
       <button disabled={!more} onClick={toggleStep} aria-expanded={more ? expanded : undefined} className="flex min-w-0 items-center gap-2 py-0.5 text-left disabled:cursor-default">
-        {/* still going: the icon moves and the words shimmer (the CLI's spinner, here) */}
-        {thinking ? <Brain size={14} strokeWidth={1.5} className={`flex-none ${t.running ? "animate-pulse text-live" : "text-faint"}`} />
+        {/* still going: the icon moves and the words shimmer (the CLI's spinner, here); one that waits for your answer has
+            not started, so nothing turns: the dot its conversation has in the sidebar */}
+        {t.waiting ? <span aria-hidden="true" className="mx-1 size-1.5 flex-none rounded-full bg-warn" />
+          : thinking ? <Brain size={14} strokeWidth={1.5} className={`flex-none ${t.running ? "animate-pulse text-live" : "text-faint"}`} />
           : t.running ? <LoaderCircle size={14} strokeWidth={1.75} className="flex-none animate-spin text-live" />
           // cut off when its reply was stopped: neither done nor failed
           : t.stopped || t.declined ? <Square size={10} strokeWidth={2} fill="currentColor" className="mx-0.5 flex-none text-faint" aria-label={t.declined ? "declined" : "stopped"} />

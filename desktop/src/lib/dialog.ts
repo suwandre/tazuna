@@ -1,4 +1,6 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+
+let covers = 0;
 
 export const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
@@ -9,6 +11,9 @@ export function useDialog() {
   const cleanup = useRef<(() => void) | undefined>(undefined);
   // where focus was when the panel opened: read at its first render, before a search box inside takes focus
   const [before] = useState(() => document.activeElement as HTMLElement | null);
+  // the window under it is out of sight behind frosted glass: what turns and shimmers there waits (styles.css). Every frame
+  // of it had the glass drawn anew (review 37)
+  useEffect(() => { covers++; document.documentElement.toggleAttribute("data-covered", true); return () => { if (!--covers) document.documentElement.toggleAttribute("data-covered", false); }; }, []);
   return useCallback((el: HTMLElement | null) => {
     cleanup.current?.();
     cleanup.current = undefined;

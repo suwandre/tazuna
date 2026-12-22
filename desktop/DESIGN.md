@@ -681,13 +681,18 @@ Design review 29 went through every screen in grayscale, every control's states 
 ## Motion
 - A toast stands over the message box; at the window's foot on the start page, whose box is in the middle, and in Review;
   over a page that reaches down there, under the page's foot, never on its rows.
-- CSS transitions of 120-200 ms with the easing above; panels slide, toasts fade.
+- CSS transitions of 120-200 ms with the easing above; panels slide, toasts fade. One time for every hover and press,
+  .12 s (`--default-transition-duration`): buttons took .12 and rows .15, side by side.
 - Every dialog comes up over its backdrop (`tz-dialog`, the backdrop `tz-fade`); a menu or popover opens from its button
   (`tz-pop`). The backdrop is `scrim`, frosted: paper over the window in light, a shade darker in dark (review 16), never
   the ink colour (in dark mode that lightened the window).
 - No animated backgrounds, particles or glow; streaming text is not animated per token. Two shimmers: the light sweep over
   a running step's words (`tz-live`), and the reply's live status, slower and to `live-ink` (`tz-shimmer`, 1.8 s; design
-  review 13). The working mark draws a pixel every ~70 ms (a band going round where the webview lacks `linear()`).
+  review 13). Both go in steps of 50 ms: 20 frames a second look the same and cost a quarter less of a core (review 37). The
+  working mark writes its four strokes in order, 2.8 s a round. Under a dialog all of it stands still (`data-covered`,
+  lib/dialog.ts); what is in the dialog goes on. A step that waits for the user has not started: a still `warn` dot.
+- At rest the window draws no frame, sets no timer and changes nothing on the page. A clock runs only while its number
+  can change, no faster than it needs (Claude's cache: as its minute ends and every 15 s, never once it is cold).
 - The Stats' numbers move to a call's new values (450 ms, easing out) while a reply runs, the newest point growing in
   from the one before; otherwise, and under reduced motion, they jump.
 - Live stats (Settings › Appearance, on by default; the user, 2026-11-26): while a model call streams, the composer's
@@ -714,17 +719,25 @@ Design review 29 went through every screen in grayscale, every control's states 
   `useFrame`: one shared frame loop), while a call streams and they are on screen (a hidden window has no frames). Under
   reduced motion they take the core's figures a few times a second with no easing (none while the window is hidden).
   Off: they move as each call ends, as before.
-- Rows move, they do not jump: a sidebar row that changes group slides there (200 ms, kept by the conversation's id); a
-  reply's steps unfold and fold in height (180 ms and 150 ms). The fold's close keeps its last frame until the body is
-  taken out (`fill: "forwards"`, `useFold`, Transcript.tsx): without it the finished animation let go for the frame
-  before that removal and the whole slip flashed back at full height on its way out (the user's recording, 2026-11-26);
-  a second press while it shuts reverses it from the current frame. An interrupt during opening closes from the
-  height already drawn. A large source preview closes without copying its entire DOM for a fade.
-- What closes fades out where it was (`tz-out`, 110 ms; lib/chrome.ts does it for every menu and dialog), and the work
+- Rows move, they do not jump: a sidebar row that changes group slides there (200 ms, kept by the conversation's id)
+  from where it is on screen, also in the middle of another slide or in a scrolled list; headings slide with them
+  (`data-slide`), new rows and headings fade in, and the row that passes most of the others, the one that changed, goes
+  over them. What comes under an answer as its reply ends opens in 180 ms while the steps above fold (`After`,
+  Transcript.tsx). An error fades in (.15 s); a question comes up as a message does (`tz-enter`). A reply's steps unfold
+  and fold in height (180 ms and 150 ms). The fold's close keeps its last frame until the body is taken out (`fill:
+  "forwards"`, `useFold`, Transcript.tsx): without it the finished animation let go for the frame before that removal
+  and the whole slip flashed back at full height on its way out (the user's recording, 2026-11-26); a second press while
+  it shuts reverses it from the current frame. An interrupt during opening closes from the height already drawn. A large
+  source preview closes without copying its entire DOM for a fade.
+- What closes fades out where it was (`tz-out`, 110 ms; lib/chrome.ts does it for every menu and dialog, and for what
+  carries `data-fades`: toasts and the arrow back to the end; the columns beside the page `data-fades="under"`, so the page
+  glides over what is leaving), and the work
   panel's column slides open and shut, the reading column gliding to the centre of what is left with it (design review
   14); over the conversation it opens as a popover does (`tz-pop`). While its edge is dragged nothing transitions
   (`tz-sizing`, styles.css): the width moves once a frame and the column follows the pointer; the keyboard's steps and a
   double click glide (the grid's 180 ms).
+- A copy button says "Copied" for a second and a half from the last press, in the room both words need (`CopyWords`,
+  Copied.tsx), to a screen reader too; one that could not copy says what to do instead. Every copy goes through `useCopy`.
 - Selected text is the accent at 30%, not the system's blue.
 - Honour `prefers-reduced-motion`: the working mark stands drawn whole, shimmers are plain words and spinners stay still.
   Elapsed time and status text still update. The active conversation, Settings section and review file share an inset

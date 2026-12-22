@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, and Settings says what it kept
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, and nothing jumps
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -31,7 +31,8 @@ elsewhere says New or Failed in the sidebar. A terminal that ends badly stays an
 Stop can be ended with **Force stop**. On Windows, Ctrl+C in the terminal copies when text is selected, and Ctrl+V pastes.
 Settings says "Saved" only for what was saved, and why where it wasn't. A key is checked with its provider before it is
 kept, and can be removed. Turning off "Answer general questions as a chat" now holds for new conversations too; it was
-forgotten by the next one. ⌘+, ⌘- and ⌘0 (Ctrl elsewhere) change the text size.
+forgotten by the next one. ⌘+, ⌘- and ⌘0 (Ctrl elsewhere) change the text size. Rows in the sidebar, the end of a reply
+and what closes move or fade instead of jumping, and a working window uses about a quarter less of a processor core.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -151,6 +152,18 @@ forgotten by the next one. ⌘+, ⌘- and ⌘0 (Ctrl elsewhere) change the text 
   token counts read "89.0 T", not "89001.0 B".
 - **Messages (desktop):** "Removed… Undo" and the like show under Settings, not on its rows, and at the foot of the start
   page, not on its "Today" line.
+- **Sidebar rows (desktop):** when several conversations change within a moment, each row goes on from where it is. They were
+  thrown to their end and back, up to 34 px in one frame. In a list you had scrolled, every row slid 38 px for nothing.
+  Headings move with their rows, and the conversation that changed goes over the ones it passes.
+- **The end of a reply (desktop):** the last words glide up as the receipt opens; they jumped 34 px. The receipt, and a
+  reply's error, no longer appear from one frame to the next. Reading further up, nothing moves, as before.
+- **What closes (desktop):** messages, the side chat and the arrow back to the end fade out; they were cut off. The work
+  panel keeps what is in it while it slides shut; it emptied at once and an empty column slid.
+- **Copy buttons (desktop):** all eight say "Copied" the same way, keep their width, and say so when the clipboard refuses;
+  five did nothing. Pressed twice, the second "Copied" stays its full time. Screen readers hear it.
+- **A step that waits for your answer (desktop)** shows a still dot. It turned as if it ran.
+- **Less work for nothing (desktop):** behind Settings or any other dialog nothing is animated. The clock of Claude's cache
+  was read every second, for as long as the window was open; now every 15 seconds, and no more once the cache is cold.
 - **Screen readers and copying (desktop):** two items with a thin line between them were read, and pasted, as one
   word.
 
@@ -182,6 +195,12 @@ Settings, before → now: CLI 8,496,672 → 8,546,256 bytes; desktop JS + CSS 39
 checked with one free request. A new check (`desktop/review/settings.cjs`), 109 in each engine; the build before these
 changes passes 21, as most parts stop at a button it doesn't have. 658 Rust tests passed, 5 ignored, and 34 for the
 desktop shell.
+
+Motion, before → now: share of one processor core while a tool runs, Mac arm64: 33.5 → 24.4% in WebKit and 35.3 → 25.8% in
+Chromium; with Settings open over it 33.5 → 2.8% and 100.4 → 6.9%. With nothing going on both builds draw no frame and
+set no timer. Desktop JS + CSS 397,200 → 398,177 bytes, by the same count; the CLI is unchanged. A new check
+(`desktop/review/motion.cjs`), 104 in each engine; the build before these changes passes 50 (WebKit 49), and stops at what it
+doesn't have. 658 Rust tests passed, 5 ignored, and 34 for the desktop shell.
 No prompt or tool change, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are

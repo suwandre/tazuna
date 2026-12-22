@@ -72,7 +72,7 @@ export function SideChat({ view, onSend, onStop, onAnswer, onClose, over, draft,
   return (
     <aside data-side aria-label="Side chat" className={over
       ? "tz-pop fixed bottom-9 right-4 top-[calc(48*var(--tz-pt)+8px)] z-30 flex w-[min(400px,calc(100vw-2rem))] flex-col overflow-hidden rounded-xl border border-line-strong bg-main"
-      : "mr-2 mt-[calc(8*var(--tz-pt))] flex min-h-0 flex-col overflow-hidden rounded-xl bg-main shadow-sheet"}>
+      : "tz-enter mr-2 mt-[calc(8*var(--tz-pt))] flex min-h-0 w-[372px] flex-none flex-col overflow-hidden rounded-xl bg-main shadow-sheet"}>
       {/* one row, the conversation's header's height: the three sheets' rules were at three heights (design review 11); a
           drag region, as that header is */}
       <div data-tauri-drag-region="deep" className="flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center gap-2 border-b border-line-soft pl-4 pr-3">

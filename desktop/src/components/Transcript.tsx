@@ -1,7 +1,7 @@
-import { ArrowDown, CircleAlert, Check, ChevronRight, Copy, FileText, GitFork, Info, MessageCircle, Pencil, RotateCcw, Square, SquareTerminal } from "lucide-react";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ArrowDown, CircleAlert, ChevronRight, FileText, GitFork, Info, MessageCircle, Pencil, RotateCcw, Square, SquareTerminal } from "lucide-react";
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Slot } from "../lib/slots";
-import { toast } from "../lib/toast";
+import { CopyWords, useCopy } from "./Copied";
 import { foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
 import { ImageLightbox } from "./Composer";
@@ -186,7 +186,7 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
   const shown = messages.slice(hidden), cut = Math.max(0, queuedFrom - hidden);
   // relative: an older chat answer's receipt shows in the gap under it, taking no room (design review 14)
   const row = (m: Message, i: number) => (
-        <div key={hidden + i} data-msg={hidden + i} tabIndex={-1} className={`group relative mx-auto mb-[22px] max-w-[756px] scroll-mt-7 px-7 transition-opacity duration-150 ${editFrom != null && shown.slice(0, i + 1).some((x) => x.role === "user" && x.edit?.cp === editFrom) ? "opacity-35" : ""}`}>
+        <div key={hidden + i} data-msg={hidden + i} tabIndex={-1} className={`group relative mx-auto mb-[22px] max-w-[756px] scroll-mt-7 px-7 transition-opacity ${editFrom != null && shown.slice(0, i + 1).some((x) => x.role === "user" && x.edit?.cp === editFrom) ? "opacity-35" : ""}`}>
           {m.role === "user" ? <Slot name="message.user" props={{ message: m, index: hidden + i }} only /> : m.role === "notice" ? (
             // a model switch that went on in a new session: a quiet divider, the conversation above it is still the one
             <div className="flex items-center gap-3 text-[12px] text-faint"><span aria-hidden="true" className="h-px flex-1 bg-line" />{m.text}<span aria-hidden="true" className="h-px flex-1 bg-line" /></div>
@@ -210,7 +210,7 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
               )}
               {m.tools && m.tools.length > 0 && <WorkFold tools={m.tools} secs={m.meta?.secs} live={!!busy && !m.meta && !m.cut} asking={rest.asking} since={stalled ? stalledSince : rest.since} out={rest.out} liveCall={rest.live} retry={m.retrying ? m.retryAt ?? 0 : undefined} compacting={activity === "Compacting"} stalled={!!stalled} provider={props.provider} onStop={props.onStop} onChangeModel={props.onChangeModel} />}
               <div className="prose-answer text-ink">{m.prose.map((p, j) => <Slot key={j} name="message.text" props={{ text: p, live: !!busy && !m.meta && !m.cut && hidden + i === rest.lastReply && j === m.prose.length - 1 }} only />)}</div>
-              <Slot name="message.after" props={{ message: m, index: hidden + i }} />
+              <After live={!!busy && !m.meta && !m.cut && hidden + i === rest.lastReply}><Slot name="message.after" props={{ message: m, index: hidden + i }} /></After>
             </>
           )}
         </div>
@@ -240,7 +240,7 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
       {/* over the scroller, not in it: the transcript's own fade is under the button (in it, the fade took the button
           too; before the fade it sat on a message's words, "public API s↓ame", design review 9) */}
       {page.away && (
-        <div className="tz-col pointer-events-none absolute inset-x-0 bottom-1 z-[2] flex justify-center">
+        <div data-fades className="tz-col pointer-events-none absolute inset-x-0 bottom-1 z-[2] flex justify-center">
           <button onClick={() => page.toEnd(!busy)} title="Jump to the latest" aria-label="Jump to the latest"
             className="tz-enter pointer-events-auto grid size-8 place-items-center rounded-full border border-line-strong bg-card text-ink-2 shadow-[var(--shadow-pop)]"><ArrowDown size={15} strokeWidth={1.75} /></button>
         </div>
@@ -297,6 +297,8 @@ export function workSummary(tools: ToolStep[]): string {
 /** A part that unfolds and folds in height (180 ms open, 150 ms shut; at once under reduced motion): its body's ref and
  * the click. The steps had it first (design review 10: they appeared and went at once); the receipt opens the same way. */
 const still = () => window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+// (its margin and padding too: they went in one frame at the end, a snap of 4 px under the steps and 12 at a receipt)
+const SHUT = { height: "0px", opacity: 0, marginTop: "0px", paddingTop: "0px", paddingBottom: "0px" };
 function useFold(shown: boolean, set: (open: boolean) => void) {
   const body = useRef<HTMLDivElement>(null), clicked = useRef(false), folding = useRef<Animation | null>(null);
   useLayoutEffect(() => {
@@ -306,7 +308,7 @@ function useFold(shown: boolean, set: (open: boolean) => void) {
     if (still()) return;
     // clipped only while it moves: a step's focus ring reaches past the column
     el.style.overflow = "hidden";
-    el.animate([{ height: "0px", opacity: 0 }, { height: `${el.scrollHeight}px`, opacity: 1 }], { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }).onfinish = () => { el.style.overflow = ""; };
+    el.animate([{ ...SHUT }, { height: `${el.scrollHeight}px`, opacity: 1 }], { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }).onfinish = () => { el.style.overflow = ""; };
   }, [shown]);
   const toggle = () => {
     const el = body.current;
@@ -326,7 +328,7 @@ function useFold(shown: boolean, set: (open: boolean) => void) {
       // fill forwards: the body keeps the last frame (height 0, opacity 0) until React takes it out. Without it the
       // finished animation let go of the body for the frame before that removal, and the whole slip flashed back at
       // full height and opacity on its way out (the user's recording, 2026-11-26)
-      const a = el.animate([{ height: `${height}px`, opacity }, { height: "0px", opacity: 0 }], { duration: 150, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "forwards" });
+      const a = el.animate([{ height: `${height}px`, opacity }, { ...SHUT }], { duration: 150, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "forwards" });
       folding.current = a;
       a.onfinish = () => { folding.current = null; set(false); };
       return;
@@ -335,6 +337,25 @@ function useFold(shown: boolean, set: (open: boolean) => void) {
     set(!shown);
   };
   return [body, toggle] as const;
+}
+
+/** What comes under an answer as its reply ends (the files it changed, why it failed, its receipt): it opens in the time the
+ * steps over the answer fold, so the answer glides to its place; it went up 34 px in one frame (review 37). A conversation
+ * opened with them in it shows them as they are. */
+function After({ live, children }: { live: boolean; children: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null), was = useRef(live), from = useRef<number | null>(null);
+  // (a picture the answer names stands there already: from its height)
+  if (was.current && !live) from.current ??= box.current?.offsetHeight ?? 0;
+  useLayoutEffect(() => {
+    const el = box.current, h = from.current;
+    was.current = live; from.current = null;
+    if (!el || h == null || still()) return;
+    // (clipped, its margins no longer fall into the answer's: taken off again, or it ended 8 px too low and snapped back)
+    const row = el.parentElement!, natural = row.offsetHeight;
+    el.style.overflow = "hidden";
+    el.animate([{ height: `${h}px`, opacity: h ? 1 : 0, marginTop: "0px" }, { height: `${el.offsetHeight}px`, opacity: 1, marginTop: `${natural - row.offsetHeight}px` }], { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }).onfinish = () => { el.style.overflow = ""; };
+  }, [live]);
+  return <div ref={box}>{children}</div>;
 }
 
 /** A reply's steps as one line, "Worked 41 s · read 2 files, ran 3 commands ›": open while the reply runs, folded once it
@@ -364,7 +385,7 @@ function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, comp
     const el = body.current;
     if (!el || still()) { setKept(false); return; }
     el.style.overflow = "hidden";
-    const a = el.animate([{ height: `${el.scrollHeight}px`, opacity: 1 }, { height: "0px", opacity: 0 }],
+    const a = el.animate([{ height: `${el.scrollHeight}px`, opacity: 1 }, { ...SHUT }],
       { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)", fill: "forwards" });
     a.onfinish = () => setKept(false);
     return () => { a.cancel(); };
@@ -611,24 +632,9 @@ export function MessageChange({ message: m }: { message: Message }) {
 
 /** Copies an answer's text as markdown (DeepSeek Harness puts copy under each answer; tazuna had only selecting it). */
 function CopyAnswer({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(text); }
-    catch {
-      // a webview without the clipboard API: the old way, through a selected field
-      const t = document.createElement("textarea");
-      const back = document.activeElement as HTMLElement | null;
-      t.value = text; t.style.position = "fixed"; t.style.opacity = "0"; document.body.appendChild(t); t.select();
-      try { if (!document.execCommand("copy")) throw new Error(); }
-      catch { toast("Could not copy the answer. Select it and copy manually.", { kind: "error" }); return; }
-      finally { t.remove(); back?.focus({ preventScroll: true }); }
-    }
-    setDone(true); setTimeout(() => setDone(false), 1500);
-  };
+  const [done, copy] = useCopy("Could not copy the answer. Select it and copy manually.");
   return (
-    <button onClick={copy} title="Copy the answer (markdown)" className="inline-flex min-h-6 items-center gap-1 rounded px-1.5 hover:bg-hover hover:text-ink">
-      {done ? <Check size={12} strokeWidth={1.75} className="text-ok" /> : <Copy size={12} strokeWidth={1.5} />}{done ? "Copied" : "Copy"}
-    </button>
+    <button onClick={() => copy(text)} title="Copy the answer (markdown)" className="inline-flex min-h-6 items-center rounded px-1.5 hover:bg-hover hover:text-ink"><CopyWords done={done != null} /></button>
   );
 }
 
@@ -680,7 +686,7 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
     // and on the keyboard's focus.
     // a hidden one takes no room: it lies in the gap under the answer and shows there, nothing moving (it kept its row, and
     // the space over the next message was 54 px, not 22: design review 14)
-    <div ref={line} className={`scroll-mb-3 text-[12px] tabular-nums text-faint ${quiet ? "absolute inset-x-7 top-full opacity-0 transition-opacity duration-150 group-focus-within:opacity-100 group-hover:opacity-100" : "mt-2"}`}>
+    <div ref={line} className={`scroll-mb-3 text-[12px] tabular-nums text-faint ${quiet ? "absolute inset-x-7 top-full opacity-0 transition-opacity group-focus-within:opacity-100 group-hover:opacity-100" : "mt-2"}`}>
       <div className="flex items-center">
         <button onClick={toggle} aria-expanded={open} title={`The receipt: every model call of this reply and what it cost${a.cost != null && usd(a.cost) !== usdExact(a.cost) ? ` (${usdExact(a.cost)})` : ""}`}
           // its parts wrap whole on a narrow column, never inside one (review 16: the side chat's read "3.4k / in", "(96.6% / cached)")
@@ -699,7 +705,7 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
           {a.compaction === "also" && <><Sep />includes compacting</>}
         </button>
         <span className="flex-1" />
-        {text && <span className="inline-flex gap-1 opacity-0 transition-opacity duration-150 focus-within:opacity-100 group-hover:opacity-100">
+        {text && <span className="inline-flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
           {/* a plain chat's answer: the agent can take its question (it has a shell and the web) */}
           {m.chat && m.ask && onSendToAgent && <button disabled={busy} onClick={() => onSendToAgent(m.ask!)} title="Ask the agent instead: it can run commands and read the web"
             className="inline-flex items-center gap-1 rounded px-1 hover:bg-hover hover:text-ink disabled:opacity-50"><SquareTerminal size={12} strokeWidth={1.5} />Send to agent</button>}

@@ -6,8 +6,8 @@
 // markup. A web link opens in the browser through the core's opener (http and https only), never inside the window; a link
 // to a file here opens the read-only preview, or a page, PDF or picture its app.
 import { createContext, Fragment, memo, useContext, useState, type ReactNode } from "react";
-import { Check, Copy, WrapText } from "lucide-react";
-import { toast } from "./toast";
+import { Check, WrapText } from "lucide-react";
+import { CopyWords, useCopy } from "../components/Copied";
 import { math } from "./math";
 import { core, inTauri } from "./tazuna";
 
@@ -236,18 +236,14 @@ const Line = memo(({ line, lang }: { line: string; lang: string | null }) => cod
 
 /** A fenced block: its language and a copy button over it (until desktop 0.1.74 a bare box). */
 function CodeBlock({ lang, lines }: { lang: string; lines: string[] }) {
-  const [done, setDone] = useState(false);
+  const [done, copy] = useCopy("Could not copy the code. Select it and copy manually.");
   const [wrap, setWrap] = useState(false);
-  const copy = async () => {
-    try { await navigator.clipboard.writeText(lines.join("\n")); setDone(true); setTimeout(() => setDone(false), 1400); }
-    catch { toast("Could not copy the code. Select it and copy manually.", { kind: "error" }); }
-  };
   const norm = fenceLang(lang);
   return (
     <div className="code-block">
       <div className="code-head"><span title={lang || undefined}>{lang || "code"}</span>
         <button type="button" className="ml-auto" aria-pressed={wrap} onClick={() => setWrap(!wrap)} title="Wrap long lines"><WrapText size={13} strokeWidth={1.5} />Wrap</button>
-        <button onClick={copy} title="Copy the code">{done ? <Check size={12} strokeWidth={1.75} /> : <Copy size={12} strokeWidth={1.5} />}{done ? "Copied" : "Copy"}</button></div>
+        <button onClick={() => copy(lines.join("\n"))} title="Copy the code"><CopyWords done={done != null} /></button></div>
       <pre tabIndex={wrap ? undefined : 0} className={wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "outline-offset-[-2px]"}><code>{lines.map((l, i) => <Line key={i} line={l} lang={norm} />)}</code></pre>
     </div>
   );

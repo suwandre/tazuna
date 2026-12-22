@@ -83,9 +83,10 @@ const parts = {
     const base = turns(2), steps = Array.from({ length: 8 }, (_, i) => step(`s${i}`, `npm test -- part${i}`)), text = long(9000), live = (n) => [...base, ask('And now?'), ...steps, say(text.slice(0, n), true)];
     await t.put(live(8000), 'Writing'); await t.wait(400); near('while it is written the page is at its end', await t.gap(), 0);
     await t.up(1500); const y = await t.mark(); await t.put(live(9000), 'Writing'); await t.wait(100); near('new words below leave the page where it is', await t.at(), y);
-    // every frame of the steps' fold as it was painted
-    const worst = await t.p.evaluate(async ([blocks, y]) => { window.__put(blocks); let worst = 0; for (let i = 0; i < 40; i++) { await window.__drawn(); await new Promise((r) => { const m = new MessageChannel(); m.port1.onmessage = r; m.port2.postMessage(0); }); worst = Math.max(worst, Math.abs(window.__at.getBoundingClientRect().top - y)); } return worst; }, [[...live(9000).slice(0, -1), say(text), done], y]);
-    near('the reply ends and its steps fold away above: at every frame', worst, 0, 5); near('and after it', await t.at(), y);
+    // every frame of the steps' fold as it was painted: read in the frame, after the page's own observers (in a task after it
+    // a busy machine showed places never painted, up to 108 px off)
+    const worst = await t.p.evaluate(async ([blocks, y]) => { window.__put(blocks); let worst = 0; for (let i = 0; i < 40; i++) await new Promise((r) => requestAnimationFrame(() => { const o = new ResizeObserver(() => { o.disconnect(); worst = Math.max(worst, Math.abs(window.__at.getBoundingClientRect().top - y)); r(); }); o.observe(window.__box()); })); return worst; }, [[...live(9000).slice(0, -1), say(text), done], y]);
+    near('the reply ends and its steps fold away above: at every frame', worst, 0, 1.5); near('and after it', await t.at(), y);
     const w = t.p.viewportSize(); await t.p.setViewportSize({ width: 1000, height: w.height }); await t.wait(500); near('a narrower window', await t.at(), y, 2); await t.p.setViewportSize(w); await t.wait(400);
     // a long conversation: 40 messages are drawn
     const many = turns(25); await t.up(0); await t.put(many); await t.wait(400); await t.up(6000); let m = await t.mark();

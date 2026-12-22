@@ -2,6 +2,7 @@ import { ArchiveRestore, ChevronRight, Copy, Ellipsis, FolderInput, FolderOpen, 
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Slot } from "../lib/slots";
 import type { Project, Thread } from "../lib/types";
+import { toClipboard } from "./Copied";
 import { Mark } from "./Mark";
 import { Parts } from "./Sep";
 import { clock } from "../lib/health";
@@ -22,7 +23,7 @@ function Kbd({ children, always }: { children: string; always?: boolean }) {
  * pointer (a hand, Enter and Space), as the window's other buttons do. */
 /** A row's own buttons (rename, close): overlaid on the right edge with a feathered gradient mask so hovering never
  * reflows or clips the title horizontally (0px jump), while remaining Tab-reachable in the DOM. */
-const overlayActs = "absolute right-1.5 top-1/2 -translate-y-1/2 flex gap-0.5 pl-6 opacity-0 pointer-events-none transition-opacity duration-120 group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto";
+const overlayActs = "absolute right-1.5 top-1/2 -translate-y-1/2 flex gap-0.5 pl-6 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto";
 const reach = "absolute opacity-0 pointer-events-none group-hover:static group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:static group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto";
 const press = (go?: () => void) => ({
   role: "button", tabIndex: go ? 0 : -1, "aria-disabled": !go || undefined,
@@ -87,7 +88,7 @@ const menuAt = (e: React.MouseEvent | React.KeyboardEvent): At | null => {
   const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
   return { x: r.left + 12, y: r.bottom - 4 };
 };
-export const copyPath = (path: string) => navigator.clipboard?.writeText(path).then(() => toast("Path copied", { kind: "ok" }), () => {});
+export const copyPath = async (path: string) => ((await toClipboard(path)) ? toast("Path copied", { kind: "ok", key: "copy" }) : toast(`Could not copy the path: ${path}`, { kind: "error", key: "copy" }));
 type Icon = typeof Copy;
 /** A menu's item; `go` closes the menu first. */
 const Item = ({ icon: I, label, go, title, bad }: { icon: Icon; label: string; go: () => void; title?: string; bad?: boolean }) => (
@@ -172,7 +173,7 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, ed
   const mark = working ? <LoaderCircle size={12} strokeWidth={2} className="flex-none animate-spin text-live" aria-hidden="true" />
     : o && (lifted || o.state !== "idle") ? <span className={`size-1.5 flex-none rounded-full ${STATE[o.state][0]}`} />
     : o ? <span title="Open" className="size-1.5 flex-none rounded-full bg-live" /> : null;
-  const time = !lifted && !sub && !busy && <span className="ml-auto flex-none text-[11.5px] tabular-nums text-faint group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{t.unsent ? <span className="text-live-ink" title="A message of yours here was not sent: it waits in the box">Unsent</span>
+  const time = !lifted && !sub && !busy && <span className="ml-auto flex-none text-[11.5px] transition-opacity tabular-nums text-faint group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{t.unsent ? <span className="text-live-ink" title="A message of yours here was not sent: it waits in the box">Unsent</span>
     : t.news === "failed" ? <span className="font-medium text-bad" title="Its reply could not finish: open it to see why">Failed</span>
     : t.news ? <span className="font-medium text-live-ink" title="A reply you have not seen">New</span> : when(t.at)}</span>;
   const name = <span data-tip-text className="truncate">{t.title}</span>;
@@ -184,7 +185,7 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, ed
     <div className="group relative min-w-0" data-flip={sub ? undefined : t.id}>
     <a ref={row} data-nav aria-current={active ? "page" : undefined} data-tip-clip={!lifted && (t.full ?? t.title).toLowerCase() === t.title.toLowerCase() ? "" : undefined} onClick={onClick} {...press(onClick)} tabIndex={-1}
       onPointerDown={onGrab} style={indent ? { paddingLeft: indent } : undefined}
-      onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={any ? "menu" : undefined} title={lifted ? `${t.title} (${STATE[o!.state][1]})` : onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors duration-150 ${onClick ? "hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover" : "cursor-default"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""} ${dragged ? "opacity-45" : ""}`}>
+      onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={any ? "menu" : undefined} title={lifted ? `${t.title} (${STATE[o!.state][1]})` : onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors ${onClick ? "hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover" : "cursor-default"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""} ${dragged ? "opacity-45" : ""}`}>
       {sub && (working ? mark : <span className={`size-1.5 flex-none rounded-full ${t.running ? "bg-live shadow-[0_0_0_3px_var(--live-soft)]" : "bg-faint"}`} />)}
       {twoLines ? (
         <span className="min-w-0 flex-1">
@@ -231,7 +232,7 @@ const left = (e: React.FocusEvent) => document.activeElement !== e.currentTarget
 function RemovedGroup({ rows, total, onMore, onRestore }: { rows: Thread[]; total: number; onMore?: () => void; onRestore?: (t: Thread, open: boolean) => void }) {
   const [shown, setShown] = useState(false), [all, setAll] = useState(false), n = Math.max(total, rows.length), hidden = all ? n - rows.length : Math.max(0, n - 30);
   return (
-    <div className="flex flex-col gap-0.5">
+    <div data-slide="Removed" className="flex flex-col gap-0.5">
       <button data-nav tabIndex={-1} onClick={() => setShown(!shown)} aria-expanded={shown} title="Conversations taken off the list: their recordings stay, and each can be put back"
         className={`${groupHead} w-full rounded-md text-left transition-colors hover:text-muted`}>
         <span className="flex-1">Removed</span>
@@ -242,7 +243,7 @@ function RemovedGroup({ rows, total, onMore, onRestore }: { rows: Thread[]; tota
         const back = onRestore && (() => onRestore(t, true));
         return (
           <a key={t.id} data-nav onClick={back} {...press(back)} tabIndex={-1} title={`${t.full ?? t.title} (put back and open)`}
-            className="group flex items-center gap-2 rounded-md px-[9px] py-[5px] text-muted transition-colors duration-150 hover:bg-hover hover:text-ink-2">
+            className="group flex items-center gap-2 rounded-md px-[9px] py-[5px] text-muted transition-colors hover:bg-hover hover:text-ink-2">
             <span className="min-w-0 flex-1">
               <span className="block truncate" title={t.title}>{t.title}</span>
               <span className="flex gap-2 text-[11.5px] text-faint"><span className="truncate">{t.place}</span>
@@ -421,20 +422,38 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
   const idle = open.filter((o) => (o.state === "stopped" || (o.state === "idle" && (open.length > 1 || o.tid === activeTid))) && !o.blank && !(o.id && shown.has(o.id)));
   // a list where every row says the same place ("tazuna" twenty times) does not repeat it under each title
   const samePlace = recent.length > 1 && recent.every(({ t }) => t.place === recent[0].t.place);
-  // rows slide to where they go (a conversation that starts working lifts into Working), not a jump cut: keyed to list
-  // membership/order so streaming updates don't force synchronous layout reads every frame
+  // rows and headings slide to where they go (a conversation that starts working lifts into Working), not a jump cut: keyed
+  // to list membership/order so streaming updates don't force synchronous layout reads every frame
   const flipKey = [...needs, ...working, ...idle].map((o) => `${o.state}:${o.id ?? o.tid}`).join(",") + "|" + top.map((t) => t.id).join(",") + "|" + recent.map(({ t }) => t.id).join(",");
-  const listRef = useRef<HTMLDivElement>(null), tops = useRef(new Map<string, number>());
+  const listRef = useRef<HTMLDivElement>(null), tops = useRef(new Map<string, number>()), flipped = useRef(flipKey);
+  // from where each stands on screen as the list changes, so a slide cut short by the next goes on from there (review 37:
+  // it began again from its old end, 34 px in a frame), and neither a scroll nor a folder folded since counts as a move
+  const sliding = () => [...listRef.current?.querySelectorAll<HTMLElement>("[data-flip], [data-slide]") ?? []], idOf = (el: HTMLElement) => (el.dataset.flip ?? el.dataset.slide)!;
+  const seen = () => new Map(sliding().map((el) => [idOf(el), el.getBoundingClientRect().top]));
+  if (flipped.current !== flipKey) { flipped.current = flipKey; tops.current = seen(); }
   useLayoutEffect(() => {
-    const box = listRef.current;
-    if (!box) return;
-    const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches, next = new Map<string, number>();
-    for (const el of box.querySelectorAll<HTMLElement>("[data-flip]")) {
-      const key = el.dataset.flip!, top = el.offsetTop, was = tops.current.get(key);
-      next.set(key, top);
-      if (!still && was !== undefined && Math.abs(was - top) > 1) el.animate([{ transform: `translateY(${was - top}px)` }, { transform: "none" }], { duration: 200, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+    const box = listRef.current, was = tops.current;
+    if (!box || !was.size || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const { top: from, bottom: to } = box.getBoundingClientRect(), out = (y: number) => y < from - 60 || y > to;
+    const all = sliding();
+    for (const el of all) for (const a of el.getAnimations()) if (a.id === "slide") a.cancel();
+    const now = seen();
+    // how many of the others each one passes: the conversation that changed passes most, so it goes over them (the one that
+    // went furthest did, and a conversation that came second under Today went out of sight under the first)
+    const before = new Map([...was.keys()].map((id, i) => [id, i])), order = [...now.keys()].filter((id) => before.has(id));
+    const passes = (id: string) => { const i = order.indexOf(id), b = before.get(id)!; return order.filter((o, j) => j !== i && (before.get(o)! < b) !== (j < i)).length; };
+    for (const el of all) {
+      const y0 = was.get(idOf(el)), y = now.get(idOf(el))!;
+      if (out(y) && (y0 === undefined || out(y0))) continue; // (out of sight before and after)
+      if (y0 === undefined) el.animate([{ opacity: 0 }, { opacity: 1 }], { id: "slide", duration: 200, easing: "ease-out" });
+      // on the desk's own ground, a row over a heading: their words ran through each other. (The z-index also keeps the slide
+      // on WebKit's main thread: one of the compositor's that took over from a slide cut short stood halfway again in its
+      // last frame, 14 times in 104)
+      else {
+        const n = passes(idOf(el)), over = { zIndex: 2 * n + (el.dataset.flip ? 1 : 0), backgroundColor: "var(--desk)", borderRadius: "7px" };
+        if (n || Math.abs(y0 - y) > 1) el.animate([{ transform: `translateY(${y0 - y}px)`, ...over }, { transform: "none", ...over }], { id: "slide", duration: 200, easing: "cubic-bezier(0.2, 0, 0, 1)" });
+      }
     }
-    tops.current = next;
   }, [flipKey]);
   // one Tab stop for the whole list, and the arrows between its rows (a year's list took hundreds of Tabs to pass, review
   // 32): the row the keyboard was on last, else the conversation on screen, else the first. Its own buttons come after it
@@ -542,22 +561,22 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
           then every saved one by when it last ran, its project and age under its name; then the projects (2026-11-18) */}
       {([["Needs you", needs], ["Working", working], ["Open", idle]] as const).map(([head, list]) => list.length > 0 && (
         <div key={head} className="flex flex-col gap-0.5">
-          <div className={groupHead}><span className="flex-1">{head}</span><span className="tabular-nums">{list.length}</span></div>
+          <div data-slide={head} className={groupHead}><span className="flex-1">{head}</span><span className="tabular-nums">{list.length}</span></div>
           {list.map(openRow)}
         </div>
       ))}
       {/* the pinned ones, each in its place for good: after what needs you, before what comes and goes with the day */}
-      {top.length > 0 && <div className="flex flex-col gap-0.5"><div className={groupHead}>Pinned</div>{top.map((t) => rowOf(t, "day"))}</div>}
+      {top.length > 0 && <div className="flex flex-col gap-0.5"><div data-slide="Pinned" className={groupHead}>Pinned</div>{top.map((t) => rowOf(t, "day"))}</div>}
       {(["Today", "Yesterday", "This week", "Earlier"] as const).map((day) => {
         const list = recent.filter(({ t }) => dayOf(t.at) === day);
-        return list.length > 0 && <div key={day} className="flex flex-col gap-0.5"><div className={groupHead}>{day}</div>{list.map(({ t }) => rowOf(t, "day", { noPlace: samePlace }))}</div>;
+        return list.length > 0 && <div key={day} className="flex flex-col gap-0.5"><div data-slide={day} className={groupHead}>{day}</div>{list.map(({ t }) => rowOf(t, "day", { noPlace: samePlace }))}</div>;
       })}
       {/* the plain chats, folded as a folder is: their projects, then the chats in none, all of them by "Show more" (until
           2026-12-17 only the projects: the heading looked empty). The heading takes a dropped conversation back to Chats, its
           + makes a project */}
       {home && onGroup && (() => {
         const shown = fold["\u0000chats"] ?? false, n = Object.values(totals[home] ?? {}).reduce((a, b) => a + b, 0) || chats.length;
-        return <>
+        return <div data-slide="Chats" className="flex flex-col gap-0.5">
           <div data-drop={spotKey({ dir: home })} className={`${groupHead} group flex items-center rounded-md ${dropCls({ dir: home })}`}>
             <button data-nav tabIndex={-1} onClick={() => setFold((f) => ({ ...f, "\u0000chats": !shown }))} aria-expanded={shown} aria-label={`${shown ? "Hide" : "Show"} the chats`}
               className="-my-1 -ml-1 flex flex-1 items-center gap-1 rounded text-left hover:text-ink">
@@ -570,16 +589,16 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
           {shown && chatGroups.map((g) => groupBlock(home, g, chats.filter((t) => t.group === g), 0))}
           {shown && adding === home && nameInput("", 0, (v) => { setAdding(null); if (v) onGroup("add", home, v); })}
           {shown && listed("\u0000chats", home, chats.filter((t) => !t.group), 0)}
-        </>;
+        </div>;
       })()}
       {/* the folders (until 2026-12-17 "Projects"): each holds its projects, then its conversations in none */}
-      {projects.length > 0 && <div className={groupHead}>Folders</div>}
+      {projects.length > 0 && <div data-slide="Folders" className={groupHead}>Folders</div>}
       {projects.map((p) => {
         // folded until unfolded by hand: its conversations are in Recent too (unfolded on open, desktop 0.1.76 listed each twice)
         const key = p.path ?? p.name, shown = fold[key] ?? false, groups = p.groups ?? [];
         const loose = p.threads.filter((t) => !t.group), sp = p.path ? { dir: p.path } : null;
         return (
-        <div key={key}>
+        <div key={key} data-slide={`at ${key}`}>
           <div data-drop={sp ? spotKey(sp) : undefined} onContextMenu={(e) => { const at = p.path && onOpenProject ? menuAt(e) : null; if (at) { e.preventDefault(); setProjectMenu({ p, at }); } }}
             onKeyDownCapture={(e) => { const at = p.path && onOpenProject ? menuAt(e) : null; if (at) { e.preventDefault(); setProjectMenu({ p, at }); } }}
             className={`group flex items-center rounded-md text-ink-2 ${p.path && p.path === active ? "bg-selected text-ink" : ""} ${sp ? dropCls(sp) : ""}`}>

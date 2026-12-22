@@ -110,6 +110,8 @@ nav[aria-label="Changed files"] button[aria-current]:active { background-color: 
   --radius-sm: 6px; --radius-md: 7px; --radius-lg: 10px; --radius-xl: 14px;
   --shadow-composer: var(--shadow-composer); --shadow-sheet: var(--shadow-sheet);
   --ease-calm: cubic-bezier(0.2, 0, 0, 1);
+  /* a hover's fade, one time for all: a button's was .12 s, a row's beside it .15 */
+  --default-transition-duration: .12s;
 }
 /* Windows (lib/chrome.ts sets data-os): Segoe UI has no medium weight, so every label, heading and total at 500 read as
    plain text, and where a tweak replaces the system's font its semibold is drawn as Black (the user, 2026-12-21). A rule,
@@ -167,22 +169,26 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 .tz-enter { animation: tz-enter .2s ease-out; }
 /* a dimmed backdrop comes in (a modal snackbar) */
 @keyframes tz-fade { from { opacity: 0; } }
-.tz-fade { animation: tz-fade .15s ease-out; }
+/* what went wrong shows itself the same way, wherever it stands (it was there from one frame to the next, and moved what is
+   under it); its own entry stands where it has one */
+.tz-fade, [role=alert]:not(.tz-enter) { animation: tz-fade .15s ease-out; }
 /* a dialog comes up over its backdrop, a menu or popover opens from its button (until desktop 0.1.74 they appeared at once,
    while toasts and the side panel moved) */
 @keyframes tz-dialog { from { opacity: 0; transform: translateY(8px) scale(.985); } }
 .tz-dialog { animation: tz-dialog .17s cubic-bezier(.2, .8, .3, 1); }
 @keyframes tz-pop { from { opacity: 0; transform: scale(.97); } }
 .tz-pop { animation: tz-pop .12s ease-out; }
-/* what is still going on moves (a step running, the reply thinking): a light sweep over the words, dots that count */
+/* what is still going on moves (a step running, the reply thinking): a light sweep over the words, dots that count. The
+   sweeps go in steps of 50 ms, 2 or 3 px each on a soft edge: every one paints its words again, and at each frame of the
+   screen a running tool kept a third of a processor core busy in WebKit (review 37) */
 @keyframes tz-sweep { from { background-position: 100% 0; } to { background-position: -100% 0; } }
 .tz-live { background: linear-gradient(90deg, var(--muted) 35%, var(--ink) 50%, var(--muted) 65%) 0 0 / 200% 100%;
-  -webkit-background-clip: text; background-clip: text; color: transparent; animation: tz-sweep 1.6s linear infinite; }
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: tz-sweep 1.6s steps(32) infinite; }
 /* the reply's own live status, "Working" (design review 13, D1 of mockups/v10.html): slower, and to the live ai-iro's ink
    (a state: never the chosen accent), so it reads as the reply and not as one of its steps */
 @keyframes tz-shimmer { from { background-position: 100% 0; } to { background-position: 0% 0; } }
 .tz-shimmer { background: linear-gradient(90deg, var(--muted) 40%, var(--live-ink) 50%, var(--muted) 60%) 0 0 / 250% 100%;
-  -webkit-background-clip: text; background-clip: text; color: transparent; animation: tz-shimmer 1.8s linear infinite; }
+  -webkit-background-clip: text; background-clip: text; color: transparent; animation: tz-shimmer 1.8s steps(36) infinite; }
 @keyframes tz-dot { 0%, 20% { opacity: 0; } 40%, 100% { opacity: 1; } }
 .tz-dots span { animation: tz-dot 1.2s infinite; } .tz-dots span:nth-child(2) { animation-delay: .2s; } .tz-dots span:nth-child(3) { animation-delay: .4s; }
 /* what floats over the page (a menu, a popover, a dialog) lifts off it: until desktop 0.1.87 the only shadow was the
@@ -242,6 +248,12 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 @keyframes tz-out { to { opacity: 0; } }
 .tz-out { animation: tz-out .11s ease-in forwards !important; pointer-events: none; }
 .tz-out * { animation: none !important; }
+/* a sheet or the panel beside the conversation: under it, where it stood, while its column shuts over it (the column was
+   empty as it slid) */
+.tz-out[data-fades=under] { position: absolute; z-index: -1; inset: 0 0 0 auto; }
+/* under a dialog's frosted glass nothing turns or shimmers (lib/dialog.ts): it is out of sight, and each of its frames had
+   the glass drawn anew. What a dialog itself shows goes on */
+[data-covered] :is(main, aside, footer) :is(.tz-live, .tz-shimmer, .tz-dots span, .animate-spin, .animate-pulse, .tz-mark-strokes > path, .tz-mark > svg):not([aria-modal=true] *) { animation-play-state: paused; }
 /* the window's own tooltip (lib/chrome.ts shows a control's `title` in it; the system's came late and in its own style);
    uses --pop so dark-mode tooltips lift off cards as every floating overlay does */
 .tz-tip { position: fixed; z-index: 100; max-width: 300px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line-strong);

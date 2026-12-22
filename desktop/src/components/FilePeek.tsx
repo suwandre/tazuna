@@ -1,8 +1,9 @@
-import { Check, Copy, SquareArrowOutUpRight, X } from "lucide-react";
+import { SquareArrowOutUpRight, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { core } from "../lib/tazuna";
 import { langOf } from "../lib/markdown";
 import { useDialog } from "../lib/dialog";
+import { CopyWords, useCopy } from "./Copied";
 import { CodeRow, MAX_ROWS, More } from "./DiffView";
 import { FindBar } from "./FindBar";
 import { dialogShell, quietButton } from "./Controls";
@@ -24,7 +25,7 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
   const dialog = useDialog();
   const [data, setData] = useState<{ path: string; abs: string; text: string; lines: number } | null>(null);
   const [err, setErr] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const [copied, copy] = useCopy("Could not copy the path. Select it and copy manually.");
   const targetRef = useRef<HTMLDivElement>(null);
   const [windowLine, setWindowLine] = useState<number>();
 
@@ -65,10 +66,6 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
   const lang = langOf(data?.path ?? req.path);
   const width = Math.max(3, String(startIdx + shown.length).length);
 
-  const copy = () => {
-    navigator.clipboard?.writeText(data?.path ?? req.path).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1400); }, () => {});
-  };
-
   return (
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-30 grid place-items-center bg-scrim p-8">
       <div ref={dialog} data-peek-dialog role="dialog" aria-modal="true" aria-label={`Preview ${req.path}`} tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}
@@ -78,9 +75,7 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
             {data?.path ?? req.path}{req.line ? <span className="text-accent-ink">:{req.line}</span> : null}
           </span>
           {data && <span className="flex-none text-[11.5px] tabular-nums text-faint">{lines.length > MAX_ROWS && `${startIdx + 1}–${startIdx + shown.length} of `}{data.lines} line{data.lines === 1 ? "" : "s"}</span>}
-          <button type="button" onClick={copy} title="Copy path" className={`flex items-center gap-1 ${quietButton}`}>
-            {copied ? <Check size={12} strokeWidth={1.75} className="text-ok" /> : <Copy size={12} strokeWidth={1.5} />}{copied ? "Copied" : "Copy path"}
-          </button>
+          <button type="button" onClick={() => copy(data?.path ?? req.path)} title="Copy path" className={quietButton}><CopyWords done={copied != null}>Copy path</CopyWords></button>
           {editor && data && onOpenEditor && (
             <button type="button" onClick={() => { onOpenEditor(data.abs, req.line); onClose(); }} className={`flex items-center gap-1 ${quietButton}`}>
               <SquareArrowOutUpRight size={12} strokeWidth={1.5} />Open in {editor}

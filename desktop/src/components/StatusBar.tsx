@@ -82,7 +82,7 @@ function Card({ all, here, quiet }: { all: Item[]; here: Item[];
   const groups = [...new Set(all.map((i) => i.group))];
   // keyboard focus shows it (focus-visible), focus handed back by a closing panel does not
   // it fades in and goes at once: a fade out froze half-way over the sidebar while the window repainted under it
-  const show = quiet ? "" : "group-hover/use:visible group-hover/use:opacity-100 group-hover/use:transition-opacity group-hover/use:duration-150 group-has-[:focus-visible]/use:visible group-has-[:focus-visible]/use:opacity-100";
+  const show = quiet ? "" : "group-hover/use:visible group-hover/use:opacity-100 group-hover/use:transition-opacity group-has-[:focus-visible]/use:visible group-has-[:focus-visible]/use:opacity-100";
   return (
     <span className={`invisible absolute bottom-full left-2 z-30 pb-2 opacity-0 ${show}`}>
       <span id="usage-card" role="tooltip" className="block max-h-[70vh] w-[400px] overflow-y-auto whitespace-normal rounded-xl border border-line-strong bg-card pb-1.5 text-[12.5px] text-ink-2 tz-float">
@@ -228,7 +228,7 @@ export function StatusBar({ usage: u, version, idle, numbers = true, accounts = 
             {/* the rest counted in words ("+4" did not say what it counted) */}
             {others.length > 1 && <span className="tabular-nums">and {others.length - 1} more</span>}
           </span>
-          <span className="invisible absolute bottom-full left-0 z-30 pb-2 opacity-0 transition-opacity duration-150 group-hover/adv:visible group-hover/adv:opacity-100 group-focus-within/adv:visible group-focus-within/adv:opacity-100">
+          <span className="invisible absolute bottom-full left-0 z-30 pb-2 opacity-0 transition-opacity group-hover/adv:visible group-hover/adv:opacity-100 group-focus-within/adv:visible group-focus-within/adv:opacity-100">
             <span id="usage-advice" role="tooltip" className="block w-[340px] whitespace-normal rounded-xl border border-line-strong bg-card px-3.5 py-2.5 text-[12.5px] leading-relaxed text-ink-2 tz-float">
               {others.length > 1 && <span className="mb-1.5 block text-[11.5px] font-medium text-faint">{others.length} accounts need you</span>}
               {others.map((o) => <span key={o.key} className="mb-1.5 flex items-start gap-2 last:mb-0">

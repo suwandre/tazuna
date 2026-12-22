@@ -125,7 +125,7 @@ export function Approval({ asking, onAnswer, onShow, keys = true, input, cwd }: 
   // into a folder inside the project is said under it, one elsewhere stays in the command
   const cd = /^bash$/i.test(tool) ? stripCd(what, cwd) : null, shown = cd ? cd.cmd : what, dirSaid = cd?.dir || null;
   return (
-    <div ref={card} data-asking={keys || undefined} className="mx-auto mb-2 w-full max-w-[756px] px-7">
+    <div ref={card} data-asking={keys || undefined} className="tz-enter mx-auto mb-2 w-full max-w-[756px] px-7">
       {/* the one thing waiting on you: the warn colour on its edge, its words in ink (it read as one more card) */}
       <div className="rounded-lg border border-[color-mix(in_srgb,var(--warn)_55%,var(--line-strong))] bg-card px-3.5 py-3 shadow-[var(--shadow-composer)]">
         <div className="mb-1.5 flex items-center gap-2 text-[12.5px] font-medium text-ink">

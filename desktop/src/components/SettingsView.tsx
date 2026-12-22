@@ -1,4 +1,4 @@
-import { Blocks, Check, ChevronRight, Copy, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, X } from "lucide-react";
+import { Blocks, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, X } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useDialog } from "../lib/dialog";
@@ -10,6 +10,7 @@ import { andList, matchesWords, usd } from "../lib/types";
 import { dryRun, summary, widgets, type UserWidget } from "../lib/widgets";
 import { ACCENT, ACCENTS, LIVE, NUMBERS, PROSE, STATS, TEXT_SIZES, THEME, ZOOM, accentNow, look } from "../lib/chrome";
 import { Parts } from "./Sep";
+import { CopyMark, useCopy } from "./Copied";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton } from "./Controls";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
 import { PICK_MODEL } from "./Composer";
@@ -842,13 +843,12 @@ function UsageLine({ u, learned, busy, track, check, allow, note, say, refreshLe
   refreshLearned: (provider: string) => void; note: { text: string; bad?: boolean } | null; say: (text: string, bad?: boolean) => void }) {
   const ways = u.methods.filter((x) => x.id !== "admin_key");
   const m = ways.find((x) => x.id === u.track.method) ?? ways[0];
-  const [copied, setCopied] = useState("");
+  const [copied, copy] = useCopy("Could not copy the command. Select it and copy manually.");
   // the console window's open and Forget: Tauri commands that answer when done
   const [doing, setDoing] = useState<"" | "open" | "forget">("");
   const [form, setForm] = useState<Allowance>(() => (u.allowance ? { ...u.allowance, reset: resetFor(u.allowance.period, u.allowance.reset) } : { amount: 0, unit: "tokens", period: "month", reset: 1 }));
   if (!m) return null;
   const st = usageState(m, u, learned);
-  const copy = (c: string) => navigator.clipboard?.writeText(c).then(() => { setCopied(c); setTimeout(() => setCopied(""), 1400); }, () => {});
   const field = "rounded-md border border-line-strong bg-card px-2 py-1 text-[12.5px] tabular-nums text-ink outline-none focus:border-accent";
   // a day's reset is 0 here and may be null from the core: the same
   const same = (a: Allowance | null) => !!a && a.amount === form.amount && a.unit === form.unit && a.period === form.period && (a.reset ?? 0) === (form.reset ?? 0);
@@ -895,7 +895,7 @@ function UsageLine({ u, learned, busy, track, check, allow, note, say, refreshLe
         {st.commands.map((c) => <span key={c} className="flex items-center gap-1">
           <code className="rounded-md bg-field px-2 py-1 font-mono text-[11.5px] text-ink-2">{c}</code>
           <button onClick={() => copy(c)} aria-label={`Copy ${c}`} title="Copy" className="grid size-6 place-items-center rounded text-muted hover:text-ink">
-            {copied === c ? <Check size={13} strokeWidth={1.75} className="text-ok" /> : <Copy size={13} strokeWidth={1.5} />}</button>
+            <CopyMark done={copied === c} size={13} /></button>
         </span>)}
       </div>}
       {u.track.on && m.id === "local" && <div className="flex flex-wrap items-center gap-2">

@@ -118,10 +118,18 @@ export function useLive(v: View, shown: (live: View) => string) {
 type Cache = NonNullable<View["cache"]>;
 const warmIn = (c: Cache) => { const ms = c.warm_until - Date.now(); return ms > 0 ? Math.floor(ms / 60_000) : -1; };
 /** What `said` makes of the whole minutes Claude's cache stays warm (0: under one; -1: cold); null with no cache to tell
- * (the own loop, before claude's first call). Looked at once a second, drawn again only when what it says changes. */
+ * (the own loop, before claude's first call). Looked at as its minute ends (and every 15 s: the computer may have slept),
+ * drawn again only when what it says changes; a cold one is looked at no more (each place looked once a second, for as long
+ * as the window was open: review 37). */
 function useCacheSaid<T>(c: View["cache"], said: (minutes: number) => T): T | null {
   const [, seen] = useState(() => (c ? said(warmIn(c)) : null));
-  useEffect(() => { if (!c) return; const t = setInterval(() => seen(said(warmIn(c))), 1000); return () => clearInterval(t); }, [c?.warm_until]);
+  useEffect(() => {
+    if (!c) return;
+    let t = 0;
+    const look = () => { seen(said(warmIn(c))); const ms = c.warm_until - Date.now(); if (ms > 0) t = window.setTimeout(look, Math.min(15_000, (ms % 60_000) + 10)); };
+    look();
+    return () => clearTimeout(t);
+  }, [c?.warm_until]);
   return c ? said(warmIn(c)) : null;
 }
 /** The whole minutes Claude's cache stays warm (0: under one; -1: cold), drawn again as they change; null: no cache. */

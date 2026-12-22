@@ -336,6 +336,12 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-22, review 37 (D9): motion says what moved and where it went, nothing else. A slide starts where the row is on
+  screen, not where the last one would have ended. What closes fades by one mechanism (`data-fades`, lib/chrome.ts), what
+  opens under an answer takes the time its steps take to fold. Sweeps are drawn 20 times a second, not 60, and all of it
+  stands still under a dialog. The working mark keeps its own motion (drawing it in steps saved nothing), and so do the
+  looks the user chose. No motion library, no new animation for its own sake. Movement is measured in the frame, after
+  the page's own corrections: read a moment later, a busy machine shows places that were never painted.
 - 2026-12-22, review 36 (D8): a setting reads as saved only when the core's own answer carries it, by one mechanism for all
   of them; a file of the user's that does not parse is named and never written over. A key is sent once to its provider's
   free list before it is saved, and only a clear no refuses it: no answer, or an answer that says nothing of the key, saves

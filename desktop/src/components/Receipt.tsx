@@ -1,8 +1,7 @@
-import { useState, type ReactNode } from "react";
-import { Check, Copy } from "lucide-react";
+import { type ReactNode } from "react";
 import { median, modelLabel, paidTo, pct1, pctText, tenths, usd, usdExact, writing, type Billing, type Meta, type ToolStep } from "../lib/types";
 import { Mark } from "./Mark";
-import { toast } from "../lib/toast";
+import { CopyWords, useCopy } from "./Copied";
 
 /** A row number's column, as wide as the largest number and a gap: a fixed 16-20 px ran "111" into the title (the user,
  * design review 14). */
@@ -188,15 +187,9 @@ function Sums({ meta, note, rows }: { meta: Meta; /** why the rows above do not 
 
 /** One-click plain-text copy of the itemized receipt for PRs or cost reports (review 24, S5). */
 function CopyReceipt({ text }: { text: string }) {
-  const [done, setDone] = useState(false);
+  const [done, copy] = useCopy("Could not copy the receipt. Check clipboard access.");
   return (
-    <button type="button" onClick={async () => {
-      try { await navigator.clipboard.writeText(text); setDone(true); setTimeout(() => setDone(false), 1400); }
-      catch { toast("Could not copy the receipt. Check clipboard access.", { kind: "error" }); }
-    }}
-      title="Copy itemized receipt" className="ml-2 inline-flex h-6 items-center gap-1 rounded px-1.5 text-[11.5px] text-muted hover:bg-hover hover:text-ink">
-      {done ? <Check size={11} strokeWidth={2} className="text-ok" /> : <Copy size={11} strokeWidth={1.5} />}{done ? "Copied" : "Copy"}
-    </button>
+    <button type="button" onClick={() => copy(text)} title="Copy itemized receipt" className="ml-2 inline-flex h-6 items-center rounded px-1.5 text-[11.5px] text-muted hover:bg-hover hover:text-ink"><CopyWords done={done != null} size={11} /></button>
   );
 }
 

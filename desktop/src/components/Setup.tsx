@@ -1,9 +1,10 @@
-import { Check, Copy, X } from "lucide-react";
+import { Check, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useDialog } from "../lib/dialog";
 import { keysOf } from "../lib/types";
 import { HOTKEY, core, defaultHotkey, type ClaudeSetup, type Settings } from "../lib/tazuna";
 import { accentButton, dialogShell, quietButton } from "./Controls";
+import { CopyWords, useCopy } from "./Copied";
 import { Parts } from "./Sep";
 import { Mark } from "./Mark";
 
@@ -35,13 +36,11 @@ export function ClaudeNote({ s }: { s: ClaudeSetup | undefined }) {
 /** What to do about it: the install page, or the sign-in command to copy and a check again. The first button is the one
  * Settings opened on Claude's row focuses (`data-sign-in`). */
 export function ClaudeButtons({ s, check, checking }: { s: ClaudeSetup | undefined; check: () => void; checking: boolean }) {
-  const [copied, setCopied] = useState(false);
+  const [copied, copy] = useCopy("Could not copy the command: type claude auth login in a terminal.");
   if (s && !s.claude) return <button data-sign-in="Claude" onClick={() => core.openLink(CLAUDE_INSTALL).catch(() => {})} className={`flex-none ${quietButton}`}>Install page</button>;
   if (s?.claude_login !== false) return null;
-  const copy = () => navigator.clipboard?.writeText("claude auth login").then(() => { setCopied(true); setTimeout(() => setCopied(false), 1400); }, () => {});
   return <>
-    <button data-sign-in="Claude" onClick={copy} title="Copy the command: claude auth login" className={`flex flex-none items-center gap-1.5 ${quietButton}`}>
-      {copied ? <Check size={12} strokeWidth={1.75} className="text-ok" /> : <Copy size={12} strokeWidth={1.5} />}{copied ? "Copied" : "Copy"}</button>
+    <button data-sign-in="Claude" onClick={() => copy("claude auth login")} title="Copy the command: claude auth login" className={`flex-none ${quietButton}`}><CopyWords done={copied != null} /></button>
     <button onClick={() => !checking && check()} aria-disabled={checking} className={`flex-none ${quietButton} aria-disabled:opacity-60`}>{checking ? "Checking…" : "Check again"}</button>
   </>;
 }

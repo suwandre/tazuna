@@ -99,7 +99,7 @@ export function Toaster() {
   const grab = `touch-none ${dragging ? "cursor-grabbing select-none" : "cursor-grab"}`;
   return <>
     {/* on the body: under a page it lies on the status bar, which is over everything in the window's own part */}
-    {shown && createPortal(<div className="pointer-events-none fixed inset-x-0 z-50 flex justify-center" style={{ bottom: lift }}>
+    {shown && createPortal(<div data-fades className="pointer-events-none fixed inset-x-0 z-50 flex justify-center" style={{ bottom: lift }}>
      <div ref={stack} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)} className="flex flex-col items-center gap-2" style={{ transform: `translate(${off[0]}px, ${off[1]}px)` }}>
       {/* an update on its way: its progress until the restart (no close: it cannot be stopped halfway) */}
       {update.installing && (
@@ -112,7 +112,7 @@ export function Toaster() {
       )}
       {bar.map((t) => (
         // crisp floating snackbars matching the update card; torn-paper .tz-slip stays exclusive to cost Receipts
-        <div key={t.id} role={t.kind === "error" ? "alert" : "status"} onPointerDown={drag}
+        <div key={t.id} data-fades role={t.kind === "error" ? "alert" : "status"} onPointerDown={drag}
           className={`tz-enter tz-float pointer-events-auto flex max-w-[520px] items-center gap-2.5 rounded-lg border border-line-strong px-3 py-2 text-[13px] text-ink ${grab}`}>
           {icon(t, 16)}
           {/* selectable (a double or triple click), an error's words to copy; the app's text is not otherwise */}

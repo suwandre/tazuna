@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 36 (2026-12-22), which did D8; review 35 did D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and 28 P0. P0 to D3
-went out in 0.10.0; D4 to D8 are not released. Next is D9. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 37 (2026-12-22), which did D9; review 36 did D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
+28 P0. P0 to D3 went out in 0.10.0; D4 to D9 are not released. Next is C1. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -56,8 +56,9 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
 - [x] **D8 · Settings.** Zoom and fonts, auto-compact thresholds, failed routing saves, data policy, key validation,
   usage configuration, MCP and hook edits, plugin import and enable, date ranges, extreme amounts and empty accounts. Done in review 36:
   results below.
-- [ ] **D9 · Motion.** Hover and press timing, dialog and menu exits, rapid sidebar reorders, streaming frames,
-  copy feedback, error reveal, completion transitions, competing motion and idle CPU/animation budget.
+- [x] **D9 · Motion.** Hover and press timing, dialog and menu exits, rapid sidebar reorders, streaming frames,
+  copy feedback, error reveal, completion transitions, competing motion and idle CPU/animation budget. Done in review 37:
+  results below.
 - [ ] **C1 · Welcome.** No configured provider, fresh onboarding and alternative mark alignments.
 - [ ] **C2 · Transcript.** Long tables, nested lists, long commands, all tools expanded and screen-reader use. From review
   34: `/diff` still follows the user's git settings (an external diff tool, forced colours) and shows renames as two files;
@@ -395,6 +396,46 @@ core's and the shell's tests the files. On the same build, each in both engines:
 226, looks 1,650, navigation 69, models 74, review 98, work 112, workflows 80, journeys 66, none failed. One of reading's failed
 once on a busy machine and passed four times after; D7's build does the same. The sweep fails the same 166 known steps before
 and after; its two steps for a range's end before its start were brought to the new behaviour.
+
+## D9 results (review 37, 2026-12-22)
+
+The built window over the fixture bridge, both engines, read frame by frame.
+
+| Case | D8's build | Now |
+|---|---|---|
+| Six changes in the sidebar within 420 ms | Each throws a row to its end, up to 34 px in a frame | Goes on from where it is |
+| A change while the list is scrolled | 14 rows slide 38 px for nothing | Only what changed place moves |
+| A heading whose rows move | Jumps at once | Slides with them |
+| A conversation passes others on its way | Their words run through each other | It goes over them |
+| A reply ends, read at its end | The last words jump 34 px | They glide, 180 ms |
+| The steps' fold at the end of a short conversation | The last 4 px at once | Even |
+| A reply ends, read in its middle | Stays | Stays |
+| An error, a question | There from one frame to the next | Fade in |
+| A message, the side chat, the arrow back to the end go | Cut off | Fade out, 110 ms |
+| The work panel closes | Empty at once, the empty column slides 150 ms | Fades as it slides |
+| Copy, pressed | The button grows from 57 to 68 px | Keeps its width |
+| Copy, pressed again after a second | "Copied" gone after half a second | The full second and a half |
+| Copy, refused by the clipboard | Five of eight say nothing | All say what to do |
+| A step that waits for your answer | A turning ring | A still dot |
+| Hover | .12 s on buttons, .15 s on rows | .12 s |
+| A tool runs: share of a core | 33.5% WebKit, 35.3% Chromium | 24.4%, 25.8% |
+| The same behind Settings | 33.5%, 100.4% | 2.8%, 6.9% |
+| Nothing goes on | No frame, no timer | The same |
+| Claude's cache known, nothing goes on | A timer each second, also once cold | One every 15 s, none once cold |
+
+Left as they are: the working mark's strokes (drawn in steps they cost the same), the looks of the working line that can
+be chosen in Settings, how dialogs and menus open and close, streaming
+(20 updates a second at most, no word moved: D3). With reduced motion none of the above moves.
+
+Known limits: the numbers are of the two engines on one Mac, not of the packaged app; Linux and Windows webviews were not
+measured. A row that leaves the list goes at once, only the others close the gap.
+
+`review/motion.cjs` checks all of this (104 checks in each engine; D8's build passes 50 of the 74 it reaches, 49 in WebKit). On the same build, each in both
+engines: P0 64, reading 67, composer 226, looks 1,650, navigation 69, models 74, review 98, work 112, settings 109, workflows
+80, journeys 66, none failed. Reading's one check that failed now and then on a busy machine read the page after the
+frame, where Chromium had moved the animation on: it reads in the frame now, and allows 1.5 px in place of 5. The sweep
+fails the same 166 known steps before and after. After 8 in the evening four of its steps on usage dates fail as well, on
+D8's build too: the fixture's runs are placed by the hour.
 
 ## Blocked or deliberately excluded
 
