@@ -62,6 +62,7 @@ const ROUTE_LINE = typeof localStorage !== "undefined" && localStorage.getItem("
 const NO_USAGE: Usage = { contextPct: 0, contextUsed: "0", contextMax: "", plan5h: null, plan5hReset: "", planWeek: null, threadCost: 0, threadTurns: 0, cachedPct: 0, saved: 0, today: 0, todayTurns: 0, todaySeries: [], balance: null };
 import { ACCENT, ACCENTS, NUMBERS, THEME, accentNow, applyLooks, darkNow, look, useLook } from "./lib/chrome";
 import { HOTKEY, composed, core, defaultHotkey, inTauri, menuKeys, mergeAgent, mergeSub, type SubFull, type Accounts, type ClaudeSetup, type Diff, type ModelChoice, type Models, type SendDraft, type SessionRow, type UsageSource, type View } from "./lib/tazuna";
+import { startPick, withEffort, withModel, type StartPick } from "./lib/startPick";
 import { listen } from "@tauri-apps/api/event";
 import { CheckRow, MenuRule, PopMenu, Segmented, accentButton, menuItem, quietButton } from "./components/Controls";
 // the work panel's Terminal tab: xterm.js and its shells load the first time it shows (components/Terminal.tsx)
@@ -69,19 +70,18 @@ const TerminalPane = lazy(() => import("./components/Terminal"));
 
 const RECENT = "tazuna.projects";
 const recent = (): string[] => { try { return JSON.parse(localStorage.getItem(RECENT) ?? "[]"); } catch { return []; } };
-// the model new conversations of a kind start on ("chat", "project"): a non-Claude one the user picked by hand, until they
-// pick a Claude model again (Claude's stay the router's choice per task). A new chat started on Opus 5.5 right after the user
-// had picked another model, and failed while Claude was signed out (design review 12).
+// the model and effort new conversations of a kind start on ("chat", "project"): the last ones the user picked by hand. A new
+// chat started on Opus 5.5 right after the user had picked another model, and failed while Claude was signed out (design
+// review 12). Until 2026-12-22 a Claude pick was not kept (Claude's were the router's choice per task): with Opus 5.6 at xhigh
+// picked, each new conversation was back on Opus 5.5 at medium. Nothing picked: the router's choice still.
 const START_MODEL = "tazuna.start-model.";
 // With Claude signed out, a kind with no pick of its own takes the other kind's: the first project after a chat on another
 // model started on Sonnet and failed (review 12's own check).
 let claudeSignedOut = false;  // the last setup reading said claude is signed out (set in App)
 /** Set once a message went on a model picked because Claude could not run: the "…, so this starts on X" line is said then. */
 const STARTED_SEEN = "tazuna.started-on.seen";
-const startModel = (folder: string | null): Pick<ModelChoice, "model" | "url" | "key_env"> | null => {
-  const read = (kind: string) => { try { return JSON.parse(localStorage.getItem(START_MODEL + kind) ?? "null"); } catch { return null; } };
-  return read(folder ? "project" : "chat") ?? (claudeSignedOut ? read(folder ? "chat" : "project") : null);
-};
+const savedPick = (kind: string): StartPick | null => { try { return JSON.parse(localStorage.getItem(START_MODEL + kind) ?? "null"); } catch { return null; } };
+const startModel = (folder: string | null) => startPick(savedPick(folder ? "project" : "chat"), savedPick(folder ? "chat" : "project"), claudeSignedOut);
 
 /** The work panel's checks, newest first; a check of a turn whose change was undone says so (review 16: "Passed" stood
  * for a change no longer there). */
@@ -438,7 +438,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const t = live.current[activeRef.current];
     if (!t) return;
     patch(t.tid, { view: null, error: null });
-    core.start(t.tid, t.folder ?? undefined, t.folder ? undefined : "chat").catch((e) => patch(t.tid, { error: String(e) }));
+    core.start(t.tid, t.folder ?? undefined, t.folder ? undefined : "chat", t.resume ? null : startModel(t.folder)).catch((e) => patch(t.tid, { error: String(e) }));
   };
   /** A conversation whose core is gone, started again where its recording ends (one with no id yet: from the start, its
    * words in the box). */
@@ -737,12 +737,17 @@ export default function App() {
   useEffect(() => { if (!inTauri) return; const off = core.onUsage((u) => setRows(lastDays(u.rows))); return () => { off.then((f) => f()); }; }, []);
   const choice = models?.choices.find((c) => c.current);
   const [manageServers, setManageServers] = useState(false);
-  /** A model picked by hand: a non-Claude one is where new conversations of this kind start (START_MODEL). */
+  /** A model picked by hand: new conversations of this kind start on it, at the effort it runs at here (START_MODEL). */
   const pickModel = (c: ModelChoice) => {
-    const key = START_MODEL + (folder ? "project" : "chat");
-    if (c.url) localStorage.setItem(key, JSON.stringify({ model: c.model, url: c.url, key_env: c.key_env })); else localStorage.removeItem(key);
+    localStorage.setItem(START_MODEL + (folder ? "project" : "chat"), JSON.stringify(withModel(c)));
     // Two saved servers can serve the same ID at the same effort; the view's model name won't change on that switch.
     return core.setModel(c).then(() => core.opIn(active, { op: "models" }));
+  };
+  /** An effort picked by hand: kept for new conversations of this kind too (`withEffort`). */
+  const pickEffort = (e: string) => {
+    const kind = folder ? "project" : "chat", next = choice && withEffort(savedPick(kind), choice, e);
+    if (next) localStorage.setItem(START_MODEL + kind, JSON.stringify(next));
+    return core.setEffort(e);
   };
   useEffect(() => { if (inTauri && view) core.usage().catch(() => {}); }, [choice?.model, choice?.url, allTurns]);
   // whether Claude Code is there and signed in (core C1): read at the start, from Settings' "Check again", and when the window
@@ -1260,7 +1265,7 @@ export default function App() {
       // hand-offs ask, see ModePill)
       a.push(...MODES.map(([m, about]) => ({ id: `m:${m}`, group: "Permission mode", label: capital(m), hint: m === view.mode ? `${about} (now)` : about, keywords: `mode permission ${m}`, run: () => core.setMode(m) })));
       const cur = models?.choices.find((c) => c.current);
-      a.push(...(cur?.efforts ?? []).map((e) => ({ id: `e:${e}`, group: "Effort", label: capital(e), hint: e === view.effort ? "current" : undefined, keywords: "effort thinking", run: () => core.setEffort(e) })));
+      a.push(...(cur?.efforts ?? []).map((e) => ({ id: `e:${e}`, group: "Effort", label: capital(e), hint: e === view.effort ? "current" : undefined, keywords: "effort thinking", run: () => pickEffort(e) })));
       a.push(...(models?.choices ?? []).filter((c) => !c.why_not).map((c) => ({ id: `mo:${c.model}|${c.url}|${c.key_env}|${c.label}`, group: "Model", label: modelLabel(c.model), hint: c.current ? "current" : unDot(c.place ?? ""), keywords: `model ${c.provider}`, run: () => pickModel(c) })));
     }
     a.push({ id: "create-behaviour", group: "Creator mode", label: "Make a command, skill or tool…", hint: "/create what it should do", keywords: "skill command mcp tool creator",
@@ -1314,7 +1319,7 @@ export default function App() {
   useEffect(() => {
     if (!fresh || !view || !models || !claude || autoPicked.current.has(active)) return;
     const why = claude.claude === null ? "Claude Code isn't installed" : claude.claude_login === false ? "Claude isn't signed in" : "";
-    if (!why || choice?.url || !/^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model) || startModel(folder)) return;
+    if (!why || choice?.url || !/^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model) || startModel(folder)?.url) return;
     const runs = models.choices.filter((c) => !c.model_server && !c.why_not && c.url), free = runs.filter(isFree);
     const best = [...(free.length ? free : runs)].sort((a, b) => (parseFloat(b.bench ?? "") || 0) - (parseFloat(a.bench ?? "") || 0))[0];
     if (!best) return;
@@ -1433,7 +1438,7 @@ export default function App() {
             models={models} onModels={inTauri ? () => core.models() : undefined}
             onRefreshModelList={inTauri ? (p) => { core.refreshModelList(p).catch(() => {}); } : undefined}
             onModelServers={inTauri ? () => setManageServers(true) : undefined}
-            onPickModel={inTauri ? pickModel : undefined} onPickEffort={inTauri ? (e) => core.setEffort(e) : undefined}
+            onPickModel={inTauri ? pickModel : undefined} onPickEffort={inTauri ? pickEffort : undefined}
             onAddKey={inTauri ? (p) => { setKeyFocus(p); settingsAt("Providers"); } : undefined}
             onMode={inTauri ? (m) => core.setMode(m) : undefined}
             onPickFiles={inTauri ? core.pickFiles : undefined} onPasteImage={inTauri ? core.pasteImage : undefined} onCopiedFiles={inTauri ? core.copiedFiles : undefined} onDrop={inTauri ? core.onDrop : undefined}

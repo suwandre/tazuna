@@ -73,8 +73,7 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
     eprintln!("tazuna desktop: app-server running (pid {})", child.id());
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     // The saved pick goes in before the window can send a message to this thread.
-    if let Some(m) = saved_model.filter(|m| m["model"].is_string() && m["url"].is_string() && m["key_env"].is_string()) {
-        let req = serde_json::json!({"op": "model", "restore": true, "model": m["model"], "url": m["url"], "key_env": m["key_env"]});
+    if let Some(req) = saved_model.as_ref().and_then(saved_pick) {
         writeln!(stdin, "{req}").map_err(|e| e.to_string())?;
     }
     let stdout = child.stdout.take().ok_or("no stdout")?;
@@ -93,6 +92,15 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
     });
     core.threads.lock().unwrap().insert(tid, (run, child, stdin));
     Ok(dir)
+}
+
+/// The window's saved pick as the core takes it: a provider's model by its URL and key, a Claude model without them, or only
+/// an effort (`model` null: for the model the core starts on). None: not a pick.
+fn saved_pick(m: &serde_json::Value) -> Option<serde_json::Value> {
+    let claude = m["url"].is_null() && m["key_env"].is_null();
+    let whole = if claude { m["model"].is_string() || (m["model"].is_null() && m["effort"].is_string()) }
+        else { m["model"].is_string() && m["url"].is_string() && m["key_env"].is_string() };
+    whole.then(|| serde_json::json!({"op": "model", "restore": true, "model": m["model"], "url": m["url"], "key_env": m["key_env"], "effort": m["effort"]}))
 }
 
 /// Ends thread `tid`'s core (its conversation stays in the lists, resumable).
@@ -2261,6 +2269,22 @@ mod tests {
         assert!(ops.len() > 20, "{ops:?}");
         for op in ops {
             assert!(super::is_window_op(&serde_json::json!({"op": op})), "the window sends {op:?} and the bridge refuses it");
+        }
+    }
+
+    /// The window's saved picks (lib/startPick.ts) as the core gets them: a provider's model whole, Claude's without a URL, an
+    /// effort alone; half a provider's pick never goes on as Claude's.
+    #[test]
+    fn a_saved_pick_goes_to_the_core_with_its_effort() {
+        use serde_json::json;
+        let claude = super::saved_pick(&json!({"model": "claude-opus-5-6", "url": null, "key_env": null, "effort": "xhigh"})).unwrap();
+        assert_eq!((&claude["op"], &claude["restore"], &claude["model"], &claude["effort"]), (&json!("model"), &json!(true), &json!("claude-opus-5-6"), &json!("xhigh")));
+        assert!(claude["url"].is_null());
+        assert_eq!(super::saved_pick(&json!({"effort": "xhigh"})).unwrap()["effort"], "xhigh");
+        // a pick saved before efforts were
+        assert!(super::saved_pick(&json!({"model": "glm-5", "url": "https://api.z.ai/api/paas/v4", "key_env": "ZAI_API_KEY"})).unwrap()["effort"].is_null());
+        for bad in [json!({}), json!(null), json!({"model": "glm-5", "url": "https://api.z.ai/api/paas/v4"}), json!({"model": "glm-5", "key_env": "ZAI_API_KEY"}), json!({"url": "https://api.z.ai/api/paas/v4", "key_env": "ZAI_API_KEY", "effort": "high"})] {
+            assert!(super::saved_pick(&bad).is_none(), "{bad}");
         }
     }
 

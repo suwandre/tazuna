@@ -806,6 +806,8 @@ pub struct Live {
     pub provider: Option<(String, String)>,
     /// The own loop's price ("in,cached,out" USD per M) for a route picked with /model (`--price` sets the whole process's).
     pub price: Option<String>,
+    /// The effort the session last ran at on Claude, once it switched away (`switch`).
+    pub claude_effort: Option<String>,
     /// The user's last message and whether the reviewer has seen it: wake-up runs get no review of their own.
     task: String,
     task_reviewed: bool,
@@ -965,6 +967,7 @@ impl Live {
             review_key: None,
             provider: None,
             price: None,
+            claude_effort: None,
             task: String::new(),
             task_reviewed: false,
             tasks: Default::default(),
@@ -1543,6 +1546,9 @@ impl Live {
         }
         // claude resumes its session on the new model; the own loop starts its engine without one
         let goes_on = route.is_none() && self.provider.is_none();
+        if self.provider.is_none() {
+            self.claude_effort = Some(self.effort.clone()); // for a switch back to Claude (main.rs picker_effort)
+        }
         self.respawn(model.clone(), effort.clone());
         self.provider = route.as_ref().map(|(u, k, _)| (u.clone(), k.clone()));
         // a model with no price listed runs on the list's price, else --price (TAZUNA_PRICE)

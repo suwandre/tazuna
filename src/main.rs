@@ -636,7 +636,8 @@ fn main() -> Result<()> {
             // pick it (`picked_route`); it went to claude, under that model's name (design review 13)
             // without Claude to run, a model that can (design review 14)
             let picked = picked_route(&a, &base)?.or_else(|| runnable_start(&a, &base));
-            if let Some((c, effort)) = &picked {
+            // (a conversation that ran on the lane's own model and effort keeps the lane, its hand-over too)
+            if let Some((c, effort)) = picked.as_ref().filter(|(c, e)| c.route.is_some() || (&c.model, e) != (&lane.model, &lane.effort)) {
                 // the model asked for, as /model gives it: no hand-over to the router's stronger lane
                 (lane.model, lane.effort, lane.escalate) = (models::resolve(c, effort), effort.clone(), None);
             }
@@ -2544,7 +2545,8 @@ fn app_server(a: &Args) -> Result<()> {
                         // a model picked: {"op":"model","model":..,"url":..,"key_env":..,"effort":..} (url and key_env null for
                         // claude); the effort defaults as in the terminal's picker
                         Some("model") => {
-                            picked = true;
+                            // (a saved Claude pick leaves the start free to look for a model that runs without Claude)
+                            picked |= cmd["restore"] != true || cmd["url"].is_string();
                             let cs = app_catalog()?;
                             if cmd["restore"] == true {
                                 model_restore = restore_saved_model(&mut live, &mut s, &cs, cmd, &pending_lists);
@@ -4122,6 +4124,8 @@ struct Earlier {
     provider: String,
     /// the key's variable its own-loop run read (the run log's since 0.1.198): Mistral and Mistral Vibe share an API
     key_env: String,
+    /// the effort of its latest run: it goes on at that (`resume_choice`)
+    effort: String,
     first: String,
     last_at: u64,
     messages: usize,
@@ -4260,7 +4264,7 @@ impl SessionList {
             continues.insert(sid.to_string(), c.to_string());
         }
         let i = out.iter().position(|s| s.id == sid).unwrap_or_else(|| {
-            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), first: r["prompt"].as_str().unwrap_or_default().to_string(), last_at: ts, messages: 0, recordings: vec![], named: false, project: None });
+            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: r["prompt"].as_str().unwrap_or_default().to_string(), last_at: ts, messages: 0, recordings: vec![], named: false, project: None });
             last_line.push(0);
             out.len() - 1
         });
@@ -4270,6 +4274,7 @@ impl SessionList {
         e.model = m["model"].as_str().unwrap_or_default().to_string();
         e.provider = m["provider"].as_str().unwrap_or_default().to_string();
         e.key_env = m["key_env"].as_str().unwrap_or_default().to_string();
+        e.effort = m["effort"].as_str().unwrap_or_default().to_string();
         e.last_at = e.last_at.max(ts);
         if let Some(p) = rec.filter(|p| !e.recordings.contains(p)) {
             e.recordings.push(p);
@@ -4688,17 +4693,35 @@ fn creation_finish(s: &mut Session, at: f64, made: &mut Option<PathBuf>, enable:
     }
 }
 
-/// The model an earlier conversation goes on with, when the one in use will not do: the own loop's on the model it ran on
-/// (its saved history is that provider's API), claude's on Claude. None: keep the one in use (or none fits).
-fn resume_choice(live: &live::Live, e: &Earlier) -> Option<models::Choice> {
-    if live::Live::is_chat_session(&e.id) {
+/// The model and effort an earlier conversation goes on with, when those in use are not the ones it last ran on: the own
+/// loop's on its model and provider (its saved history is that provider's API), claude's on its Claude model. None: keep
+/// what is in use (it is the same, or none fits). Until 2026-12-22 a claude conversation went on on whatever the process
+/// had started on, so each one opened again in the window was back on Opus 5.5 at medium, its cache written anew.
+fn resume_choice(live: &live::Live, e: &Earlier, catalog: impl FnOnce() -> Result<Vec<models::Choice>>) -> Option<(models::Choice, Option<String>)> {
+    let (own, chat) = (e.id.starts_with("own-"), live::Live::is_chat_session(&e.id));
+    // a chat's answers go to any model as text: one that ran on a provider keeps the model in use
+    if chat && (live.provider.is_some() || !e.key_env.is_empty()) {
         return None;
     }
-    let own = e.id.starts_with("own-");
-    if if own { on_earlier_route(live, e) } else { live.provider.is_none() } {
+    let there = if own { on_earlier_route(live, e) } else { live.provider.is_none() && live.model == e.model };
+    if there && (e.effort.is_empty() || e.effort == live.effort) {
         return None;
     }
-    resume_in(&app_catalog().ok()?, e)
+    let cs = catalog().ok()?;
+    // from Claude to Claude only the model it ran on: with that one gone, the one in use rather than the list's first
+    let c = if !own && live.provider.is_none() { models::claude_row(&cs, &e.model)? } else { resume_in(&cs, e)? };
+    let effort = effort_it_ran_at(&c, e);
+    Some((c, effort))
+}
+
+/// The level conversation `e` ran at, on its row `c`: the run log's where the row has it (or is a Claude model without
+/// levels: claude ignores it), else a provider's row's own start. None: the one in use.
+fn effort_it_ran_at(c: &models::Choice, e: &Earlier) -> Option<String> {
+    let claude = c.route.is_none();
+    if c.efforts.contains(&e.effort) || (claude && c.efforts.is_empty() && !e.effort.is_empty()) {
+        return Some(e.effort.clone());
+    }
+    if claude { None } else { c.efforts.get(models::start_effort(c, "", "")).cloned() }
 }
 
 fn on_earlier_route(live: &live::Live, e: &Earlier) -> bool {
@@ -4710,6 +4733,9 @@ fn on_earlier_route(live: &live::Live, e: &Earlier) -> bool {
 
 fn resume_in(cs: &[models::Choice], e: &Earlier) -> Option<models::Choice> {
     let own = e.id.starts_with("own-");
+    if !own && let Some(c) = models::claude_row(cs, &e.model) {
+        return Some(c);
+    }
     // an unchecked route as /model and --model take it
     let fits = |c: &&models::Choice| c.route.is_some() == own && matches!(c.state, models::State::Ready | models::State::Unchecked);
     // the own loop's on the provider it ran on: another provider listing the same model id is another account, price and
@@ -4753,8 +4779,8 @@ fn unavailable_because(model: &str) -> String {
 /// `/new` and `/resume` (the terminal's and the app's): a fresh conversation, or an earlier one continued with its
 /// messages replayed from the recordings, on the model it needs.
 fn restart_session(live: &mut live::Live, s: &mut Session, earlier: Option<&Earlier>) -> Result<()> {
-    if let Some(c) = earlier.and_then(|e| resume_choice(live, e)) {
-        if let Some((t, e)) = apply_choice(live, &c, None)? {
+    if let Some((c, effort)) = earlier.and_then(|e| resume_choice(live, e, app_catalog)) {
+        if let Some((t, e)) = apply_choice(live, &c, effort)? {
             s.apply(&e, t);
         }
     }
@@ -4813,7 +4839,9 @@ fn restart_session(live: &mut live::Live, s: &mut Session, earlier: Option<&Earl
             let n = e.ids.len().saturating_sub(usize::from(!live::Live::is_chat_session(&e.id)));
             live.set_earlier(&e.ids[..n]);
         }
-        s.model = live.model.clone();
+        // what the next message runs on, not what the replayed switches left: the effort stayed the recording's, so the
+        // window said xhigh while claude ran at medium (2026-12-22)
+        (s.model, s.effort) = (live.model.clone(), live.effort.clone());
         s.mode = if live.reviewer { "review" } else { session::mode_name(&live.permission_mode) }.into();
     }
     // the plan's windows as last read anywhere: the replay above applied the conversation's own last reading as if it came
@@ -7565,8 +7593,16 @@ fn app_refresh_lists(providers: impl IntoIterator<Item = &'static models::Login>
     });
 }
 
+/// Between Claude's models the level in use goes along, and a switch back to Claude takes the one it last ran at: a
+/// switch from Opus 5.5 at xhigh to Opus 5.6 went to medium (the user, 2026-12-22).
 /// Don't carry a saved model server's effort to another destination with the same model ID.
 fn picker_effort(c: &models::Choice, live: &live::Live) -> usize {
+    if c.route.is_none() {
+        let last = if live.provider.is_none() { Some(live.effort.as_str()) } else { live.claude_effort.as_deref() };
+        if let Some(i) = last.and_then(|e| models::level_at_or_below(&c.efforts, e)) {
+            return i;
+        }
+    }
     if let Some((url, var, _)) = c.route.as_ref().filter(|r| model_servers::is_key(&r.1))
         && live.provider.as_ref().map(|p| (&p.0, &p.1)) != Some((url, var)) {
         return models::start_effort(c, "", "");
@@ -7640,20 +7676,22 @@ fn app_models(cs: &[models::Choice], live: &live::Live, has_model: bool) -> (Vec
 }
 
 /// The provider a terminal session starts on where the command line implies one (design review 13), with the effort /model
-/// would give it: `--model` naming a provider's model (`model_route`), else `-c`/`--resume` of an own-loop conversation, on
-/// the model and provider it ran on (`resume_in`, as /resume); None: claude, or `--provider` given.
+/// would give it: `--model` naming a provider's model (`model_route`), else `-c`/`--resume` of a conversation, on the model,
+/// provider and effort it ran on (as /resume); None: the lane's or `--model`'s Claude, or `--provider` given.
 fn picked_route(a: &Args, base: &Path) -> Result<Option<(models::Choice, String)>> {
     if a.provider.is_some() {
         return Ok(None);
     }
     let c = match (&a.model, &a.resume) {
-        (Some(m), _) => model_route(m, a.data_any, app_catalog)?,
-        (None, Some(id)) => own_resume(base, id.as_deref())?,
+        (Some(m), _) => model_route(m, a.data_any, app_catalog)?.map(|c| (c, None)),
+        (None, Some(id)) => earlier_route(base, id.as_deref())?,
         _ => None,
     };
-    // its levels as /model offers them: the one asked for, else the picker's start; none where it has none
-    Ok(c.map(|c| {
-        let effort = a.effort.clone().filter(|e| c.efforts.contains(e)).or_else(|| c.efforts.get(models::start_effort(&c, "", "")).cloned()).unwrap_or_default();
+    // its levels as /model offers them: the one asked for (claude takes any), else the one it ran at, else the picker's
+    // start; none where it has none
+    Ok(c.map(|(c, ran_at)| {
+        let effort = a.effort.clone().filter(|e| c.route.is_none() || c.efforts.contains(e)).or(ran_at)
+            .or_else(|| c.efforts.get(models::start_effort(&c, "", "")).cloned()).unwrap_or_default();
         (c, effort)
     }))
 }
@@ -7685,23 +7723,24 @@ fn model_route(model: &str, data_any: bool, catalog: impl Fn() -> Result<Vec<mod
     }
 }
 
-/// `-c`/`--resume` of an own-loop conversation in this folder: the row of the model and provider it ran on (`resume_on`),
-/// whose API its saved history is in. None: claude's.
-fn own_resume(base: &Path, id: Option<&str>) -> Result<Option<models::Choice>> {
+/// `-c`/`--resume` of a conversation in this folder: the row of the model and provider it ran on (`resume_on`) and its
+/// effort. None: the start's own model.
+fn earlier_route(base: &Path, id: Option<&str>) -> Result<Option<(models::Choice, Option<String>)>> {
     let cwd = std::env::current_dir()?;
     let Some((sid, _)) = previous_session(base, &cwd, id) else { return Ok(None) };
     let Some(e) = sessions_of(base, &cwd).into_iter().find(|e| e.ids.contains(&sid)) else { return Ok(None) };
-    resume_on(&sid, &e, &app_catalog()?)
+    Ok(resume_on(&sid, &e, &app_catalog()?)?.map(|c| { let at = effort_it_ran_at(&c, &e); (c, at) }))
 }
 
 /// The session `sid` (of conversation `e`) resumed: the own loop's on its own provider, by the id being resumed (a claude
-/// session of a conversation that moved to the own loop later stays on claude). One that cannot go back on its provider
+/// session of a conversation that moved to the own loop later stays on claude, on the start's model: the log line read for
+/// `e` is the later session's); claude's on its Claude model, where that can run. One that cannot go back on its provider
 /// stops the start with why: claude knows no own-loop session (`claude --resume own-…` fails).
 fn resume_on(sid: &str, e: &Earlier, cs: &[models::Choice]) -> Result<Option<models::Choice>> {
     if !sid.starts_with("own-") {
-        return Ok(None);
+        return Ok((sid == e.id && e.key_env.is_empty()).then(|| models::claude_row(cs, &e.model)).flatten());
     }
-    match resume_in(cs, &Earlier { id: sid.to_string(), ids: e.ids.clone(), model: e.model.clone(), provider: e.provider.clone(), key_env: e.key_env.clone(),
+    match resume_in(cs, &Earlier { id: sid.to_string(), ids: e.ids.clone(), model: e.model.clone(), provider: e.provider.clone(), key_env: e.key_env.clone(), effort: e.effort.clone(),
         first: String::new(), last_at: 0, messages: 0, recordings: vec![], named: false, project: None }) {
         Some(c) => Ok(Some(c)),
         None => bail!("this conversation ran on {} ({}): /resume shows it, and /model picks a model to go on with", ui::model_short(&e.model), unavailable_because(&e.model)),
@@ -7863,8 +7902,35 @@ impl SavedModelRestore {
     }
 }
 
+/// The window's saved Claude pick for a new conversation: its model and effort; an effort picked without a model
+/// (`model` null) is for the start's own. One that cannot run now (Claude signed out, the model gone from claude's list)
+/// leaves the start as it was: a provider's pick that cannot run holds the box until another is chosen, since its fallback
+/// would be another account.
+fn restore_claude_pick(live: &mut live::Live, s: &mut Session, cs: &[models::Choice], request: &serde_json::Value) {
+    if live.provider.is_some() {
+        return; // Claude cannot run here: the start found another (`runnable_start`)
+    }
+    let said = match request["model"].as_str() {
+        Some(m) => models::claude_row(cs, m).map(|c| app_pick_model(live, s, &c, request)),
+        // the lane stays, its hand-over to a stronger model too: only the effort was picked (the router's model may be one
+        // claude's list does not have: Claude's levels then)
+        None => {
+            let levels = models::claude_row(cs, &live.model).map_or_else(|| models::LEVELS.map(String::from).to_vec(), |c| c.efforts);
+            request["effort"].as_str().filter(|e| *e != live.effort && levels.iter().any(|l| l == e))
+                .map(|e| live.set_effort(e.to_string()).map(|(t, e)| s.apply(&e, t)))
+        }
+    };
+    if let Some(Err(e)) = said {
+        s.apply(&json!({"type": "harness_info", "text": format!("{e:#}")}), live.elapsed_ms());
+    }
+}
+
 fn restore_saved_model(live: &mut live::Live, s: &mut Session, cs: &[models::Choice], request: serde_json::Value,
                        pending_lists: &HashSet<&'static str>) -> Option<SavedModelRestore> {
+    if request["url"].is_null() {
+        restore_claude_pick(live, s, cs, &request);
+        return None;
+    }
     let waiting_for = match app_model_choice(cs, &request) {
         Some(c) if app_pick_model(live, s, &c, &request).is_ok() => return None,
         Some(_) => None,
@@ -8493,7 +8559,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         s.apply(&json!({"type": "harness_user", "text": "before the resume"}), 0.0);
         s.apply(&json!({"type": "result", "subtype": "success", "duration_ms": 9_000, "total_cost_usd": 0.0}), 1.0);
-        let earlier = super::Earlier { id: "earlier-1".into(), ids: vec!["earlier-1".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(),
+        let earlier = super::Earlier { id: "earlier-1".into(), ids: vec!["earlier-1".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
             first: "the earlier task".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None };
         super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
         assert!(s.blocks.iter().any(|b| matches!(b, session::Block::Prompt(p) if p == "the earlier task")), "the earlier conversation is replayed");
@@ -8543,7 +8609,7 @@ mod tests {
         // file's time said warm 5 min)
         let mut live = live::Live::new("", "").unwrap();
         for (id, warm_until) in [("conv-a", stamp as f64 * 1000.0 + 301_000.0), ("conv-b", b_wall + 300_000.0)] {
-            let earlier = super::Earlier { id: id.into(), ids: ids(id), model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(),
+            let earlier = super::Earlier { id: id.into(), ids: ids(id), model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
                 first: String::new(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None };
             let mut s = Session::new("", "medium");
             super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
@@ -8573,7 +8639,7 @@ mod tests {
         ];
         let lines: Vec<_> = events.iter().map(|(t, e)| json!({"t": t, "e": e}).to_string()).collect();
         std::fs::write(&rec, lines.join("\n")).unwrap();
-        let earlier = super::Earlier { id: "retry".into(), ids: vec!["retry".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(),
+        let earlier = super::Earlier { id: "retry".into(), ids: vec!["retry".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
             first: "answer".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None };
         let mut live = live::Live::new("", "").unwrap();
         let mut reopened = Session::new("", "medium");
@@ -8864,7 +8930,7 @@ mod tests {
             note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let cs = [opus, row];
         let earlier = |model: &str| super::Earlier { id: "own-1-2".into(), ids: vec!["own-1-2".into()], model: model.into(), provider: "Antseed".into(),
-            key_env: "ANTSEED_API_KEY".into(), first: String::new(), last_at: 0, messages: 2, recordings: vec![], named: false, project: None };
+            key_env: "ANTSEED_API_KEY".into(), effort: String::new(), first: String::new(), last_at: 0, messages: 2, recordings: vec![], named: false, project: None };
         // the seller it ran on, pinned again
         let pinned = format!("{b}@glm-5.3-flash");
         let c = super::resume_in(&cs, &earlier(&pinned)).expect("its model's row");
@@ -8995,13 +9061,146 @@ mod tests {
         let _ = std::fs::remove_file(&live.rec_path);
     }
 
+    /// A Claude row of the picker, and an earlier conversation, for the tests below.
+    fn claude(model: &str, efforts: &[&str]) -> models::Choice {
+        models::Choice { model: model.into(), label: model.into(), route: None, place: String::new(), efforts: efforts.iter().map(|e| e.to_string()).collect(),
+            price: String::new(), note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] }
+    }
+    fn on_deepseek() -> models::Choice {
+        models::Choice { route: Some(("https://api.deepseek.com/v1".into(), "DEEPSEEK_API_KEY".into(), "0.1,0.01,0.4".into())), ..claude("deepseek-v4.1-flash", &["high", "max"]) }
+    }
+    fn ran_on(id: &str, model: &str, effort: &str) -> super::Earlier {
+        let own = id.starts_with("own-");
+        super::Earlier { id: id.into(), ids: vec![id.into()], model: model.into(), provider: if own { "DeepSeek".into() } else { String::new() },
+            key_env: if own { "DEEPSEEK_API_KEY".into() } else { String::new() }, effort: effort.into(), first: String::new(), last_at: 0, messages: 1,
+            recordings: vec![], named: false, project: None }
+    }
+    const ALL: [&str; 5] = models::LEVELS;
+
+    /// A switch between Claude's models keeps the effort (it went to medium), steps down where the model has no such level,
+    /// and a switch back from a provider's model takes the one Claude last ran at; a provider's model starts at its own.
+    #[test]
+    fn a_switch_between_claudes_models_keeps_the_effort() {
+        let (new, old, none, ds) = (claude("claude-opus-5-6", &ALL), claude("claude-opus-4-6", &["low", "medium", "high", "max"]), claude("claude-haiku-4-5", &[]), on_deepseek());
+        let level = |c: &models::Choice, live: &crate::live::Live| c.efforts.get(super::picker_effort(c, live)).cloned();
+        let mut live = crate::live::Live::new("claude-opus-5-5", "xhigh").unwrap();
+        for e in ALL {
+            live.effort = e.into();
+            assert_eq!(level(&new, &live).as_deref(), Some(e));
+        }
+        live.effort = "xhigh".into();
+        assert_eq!((level(&old, &live).as_deref(), level(&none, &live), level(&ds, &live).as_deref()), (Some("high"), None, Some("high")));
+        // the window's pick (no effort in it), as it runs
+        let mut s = Session::new("", "xhigh");
+        super::app_pick_model(&mut live, &mut s, &new, &json!({"model": new.model})).unwrap();
+        assert_eq!((live.model.as_str(), live.effort.as_str(), s.effort.as_str()), ("claude-opus-5-6", "xhigh", "xhigh"));
+        // an effort named with the pick is the one it gets, one the model lacks is not
+        super::app_pick_model(&mut live, &mut s, &claude("claude-opus-5-5", &ALL), &json!({"effort": "low"})).unwrap();
+        assert_eq!(live.effort, "low");
+        super::app_pick_model(&mut live, &mut s, &new, &json!({"effort": "extreme"})).unwrap();
+        assert_eq!(live.effort, "low");
+        // to a provider's model at max and back
+        live.effort = "xhigh".into();
+        super::app_pick_model(&mut live, &mut s, &ds, &json!({"effort": "max"})).unwrap();
+        assert_eq!((live.effort.as_str(), level(&new, &live).as_deref()), ("max", Some("xhigh")));
+        super::app_pick_model(&mut live, &mut s, &new, &json!({})).unwrap();
+        assert_eq!((live.provider.is_none(), live.effort.as_str()), (true, "xhigh"));
+        // a session that began on a provider's model has no Claude effort to go back to
+        let mut began = crate::live::Live::new("deepseek-v4.1-flash", "max").unwrap();
+        began.provider = Some(("https://api.deepseek.com/v1".into(), "DEEPSEEK_API_KEY".into()));
+        assert_eq!(level(&new, &began).as_deref(), Some("medium"));
+    }
+
+    /// An earlier conversation goes on on the model and effort it last ran on, whatever the process started on.
+    #[test]
+    fn an_earlier_conversation_goes_on_at_its_model_and_effort() {
+        let cs = || Ok(vec![claude("claude-opus-5-6", &ALL), claude("claude-opus-5-5", &ALL), claude("claude-haiku-4-5", &[]), on_deepseek()]);
+        let live = |m: &str, e: &str| crate::live::Live::new(m, e).unwrap();
+        let start = live("claude-opus-5-5", "medium");
+        let to = |live: &crate::live::Live, e: &super::Earlier| super::resume_choice(live, e, cs).map(|(c, e)| (c.model, e.unwrap_or_default()));
+        let is = |m: &str, e: &str| Some((m.to_string(), e.to_string()));
+        assert_eq!(to(&start, &ran_on("a", "claude-opus-5-6", "xhigh")), is("claude-opus-5-6", "xhigh"));
+        assert_eq!(to(&start, &ran_on("a", "claude-opus-5-5", "xhigh")), is("claude-opus-5-5", "xhigh"), "the same model at another effort");
+        assert_eq!(to(&start, &ran_on("a", "claude-haiku-4-5", "xhigh")), is("claude-haiku-4-5", "xhigh"), "no levels: as it ran");
+        assert_eq!(to(&start, &ran_on("chat-index-1", "claude-opus-5-6", "xhigh")), is("claude-opus-5-6", "xhigh"), "a chat too");
+        // nothing to change: the list is not even read
+        assert!(super::resume_choice(&start, &ran_on("a", "claude-opus-5-5", "medium"), || panic!("read")).is_none());
+        // a log line without an effort keeps the one in use
+        assert!(to(&start, &ran_on("a", "claude-opus-5-5", "")).is_none());
+        assert_eq!(super::resume_choice(&start, &ran_on("a", "claude-opus-5-6", ""), cs).unwrap().1, None);
+        // the model gone, no list, Claude signed out: what the process runs on
+        assert!(to(&start, &ran_on("a", "claude-opus-4-1", "xhigh")).is_none());
+        assert!(super::resume_choice(&start, &ran_on("a", "claude-opus-5-6", "xhigh"), || anyhow::bail!("no list")).is_none());
+        let out = || Ok(vec![models::Choice { state: models::State::NoKey, ..claude("claude-opus-5-6", &ALL) }]);
+        assert!(super::resume_choice(&start, &ran_on("a", "claude-opus-5-6", "xhigh"), out).is_none());
+        // the own loop's: its model and effort; a level the row no longer has, its start
+        assert_eq!(to(&start, &ran_on("own-1", "deepseek-v4.1-flash", "max")), is("deepseek-v4.1-flash", "max"));
+        assert_eq!(to(&start, &ran_on("own-1", "deepseek-v4.1-flash", "medium")), is("deepseek-v4.1-flash", "high"));
+        // from a provider's model back to a claude conversation
+        let mut own = live("deepseek-v4.1-flash", "high");
+        own.provider = Some(("https://api.deepseek.com/v1".into(), "DEEPSEEK_API_KEY".into()));
+        assert_eq!(to(&own, &ran_on("a", "claude-opus-5-5", "xhigh")), is("claude-opus-5-5", "xhigh"));
+        assert_eq!(to(&own, &ran_on("own-1", "deepseek-v4.1-flash", "max")), is("deepseek-v4.1-flash", "max"));
+        assert!(to(&own, &ran_on("own-1", "deepseek-v4.1-flash", "high")).is_none());
+        assert!(to(&own, &ran_on("chat-index-1", "claude-opus-5-6", "xhigh")).is_none(), "a chat keeps the provider's model in use");
+        // `-c`/`--resume`
+        let cs = cs().unwrap();
+        assert_eq!(super::resume_on("a", &ran_on("a", "claude-opus-5-6", "xhigh"), &cs).unwrap().unwrap().model, "claude-opus-5-6");
+        assert!(super::resume_on("a", &ran_on("a", "claude-opus-4-1", "xhigh"), &cs).unwrap().is_none(), "gone: the start's own");
+        assert_eq!(super::effort_it_ran_at(&cs[0], &ran_on("a", "claude-opus-5-6", "xhigh")).as_deref(), Some("xhigh"));
+    }
+
+    /// The run log's last line of a session says the effort it goes on at.
+    #[test]
+    fn the_run_log_gives_a_conversation_its_last_effort() {
+        let mut l = super::SessionList::default();
+        for (n, (m, e)) in [("claude-opus-5-5", "medium"), ("claude-opus-5-6", "xhigh")].into_iter().enumerate() {
+            l.push(n, "a", &json!({"ts": n, "prompt": "hi", "meta": {"model": m, "effort": e}}));
+        }
+        l.push(2, "old", &json!({"ts": 2, "prompt": "hi", "meta": {"model": "claude-opus-5-5"}}));
+        let out = l.finish(&json!({}), false);
+        assert_eq!(out.iter().map(|e| (e.id.as_str(), e.model.as_str(), e.effort.as_str())).collect::<Vec<_>>(), [("old", "claude-opus-5-5", ""), ("a", "claude-opus-5-6", "xhigh")]);
+    }
+
+    /// The window's saved Claude pick for a new conversation: model and effort, an effort alone; one that cannot run leaves the
+    /// start as it was and never holds the box.
+    #[test]
+    fn a_saved_claude_pick_is_where_a_new_conversation_starts() {
+        let cs = [claude("claude-opus-5-6", &ALL), claude("claude-sonnet-5-5", &ALL), on_deepseek()];
+        let start = |request: serde_json::Value, provider: bool| {
+            let mut live = crate::live::Live::new("claude-sonnet-5-5", "medium").unwrap();
+            live.set_escalate("claude-opus-5-5".into(), "high".into());
+            if provider {
+                live.provider = Some(("http://localhost:1234/v1".into(), "LOCAL".into()));
+            }
+            let mut s = Session::new("", "medium");
+            let held = super::restore_saved_model(&mut live, &mut s, &cs, request, &Default::default());
+            assert!(held.is_none(), "the box is never held");
+            (live.model.clone(), live.effort.clone(), live.escalation().is_some())
+        };
+        let is = |m: &str, e: &str, lane: bool| (m.to_string(), e.to_string(), lane);
+        assert_eq!(start(json!({"model": "claude-opus-5-6", "url": null, "key_env": null, "effort": "xhigh"}), false), is("claude-opus-5-6", "xhigh", false));
+        assert_eq!(start(json!({"model": null, "url": null, "effort": "xhigh"}), false), is("claude-sonnet-5-5", "xhigh", true), "the router's model and its hand-over");
+        for (gone, why) in [(json!({"model": "claude-opus-4-1", "effort": "xhigh"}), "gone"), (json!({"model": null, "effort": "extreme"}), "no such level"), (json!({"model": null}), "nothing in it")] {
+            assert_eq!(start(gone, false), is("claude-sonnet-5-5", "medium", true), "{why}");
+        }
+        assert_eq!(start(json!({"model": "claude-opus-5-6", "effort": "xhigh"}), true), is("claude-sonnet-5-5", "medium", true), "without Claude the start found another");
+        // the router's model not in the list: the effort still goes on it
+        let (mut live, mut s) = (crate::live::Live::new("claude-opus-5-5", "medium").unwrap(), Session::new("", "medium"));
+        super::restore_saved_model(&mut live, &mut s, &cs, json!({"model": null, "url": null, "effort": "xhigh"}), &Default::default());
+        assert_eq!((live.model.as_str(), live.effort.as_str(), s.effort.as_str()), ("claude-opus-5-5", "xhigh", "xhigh"));
+        // a provider's pick that is not in the list still holds it
+        let (mut live, mut s) = (crate::live::Live::new("claude-sonnet-5-5", "medium").unwrap(), Session::new("", "medium"));
+        assert!(super::restore_saved_model(&mut live, &mut s, &cs, json!({"model": "glm-5", "url": "https://api.z.ai/api/paas/v4", "key_env": "ZAI_API_KEY"}), &Default::default()).is_some());
+    }
+
     /// `-c` and `--resume`: by the session being resumed, an own-loop one back on its provider (an unchecked route too), a
     /// claude one of a conversation that moved to the own loop later on claude, and one that cannot go back says why.
     #[test]
     fn a_resumed_session_goes_on_where_that_session_ran() {
         let row = |state| models::Choice { model: "glm-5".into(), label: "glm-5".into(), route: Some(("https://api.z.ai/api/paas/v4".into(), "ZAI_API_KEY".into(), "1,0.1,3".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state, bench: String::new(), aa: String::new(), pins: vec![] };
-        let e = super::Earlier { id: "own-1-b".into(), ids: vec!["5f0c-claude".into(), "own-1-b".into()], model: "glm-5".into(), provider: "Z.ai".into(), key_env: String::new(),
+        let e = super::Earlier { id: "own-1-b".into(), ids: vec!["5f0c-claude".into(), "own-1-b".into()], model: "glm-5".into(), provider: "Z.ai".into(), key_env: String::new(), effort: String::new(),
             first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None };
         assert!(super::resume_on("5f0c-claude", &e, &[row(models::State::Ready)]).unwrap().is_none(), "its claude session stays on claude");
         assert!(super::resume_on("own-1-b", &e, &[row(models::State::Unchecked)]).unwrap().is_some(), "an unchecked route as /model takes it");
@@ -9013,7 +9212,7 @@ mod tests {
         let row = |url: &str, var: &str| models::Choice { model: "glm-5".into(), label: "glm-5".into(), route: Some((url.into(), var.into(), "1,0.1,3".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let cs = [row("https://api.z.ai/api/paas/v4", "ZAI_API_KEY")];
-        let e = |provider: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "glm-5".into(), provider: provider.into(), key_env: String::new(), first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None };
+        let e = |provider: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "glm-5".into(), provider: provider.into(), key_env: String::new(), effort: String::new(), first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None };
         // it ran on the Coding Plan, which is gone here: shown, not continued on pay-as-you-go Z.ai, which lists the same id
         assert!(super::resume_in(&cs, &e("Z.ai Coding Plan")).is_none());
         assert_eq!(super::resume_in(&cs, &e("Z.ai")).and_then(|c| c.route).map(|r| r.0).as_deref(), Some("https://api.z.ai/api/paas/v4"));
@@ -9069,7 +9268,7 @@ mod tests {
     fn a_mistral_run_goes_on_with_the_key_it_ran_on_and_an_old_one_never_moves_to_per_token_unsaid() {
         let row = |var: &str| models::Choice { model: "codestral-2508".into(), label: "codestral-2508".into(), route: Some(("https://api.mistral.ai/v1".into(), var.into(), "0,0,0".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
-        let e = |provider: &str, key_env: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "codestral-2508".into(), provider: provider.into(), key_env: key_env.into(),
+        let e = |provider: &str, key_env: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "codestral-2508".into(), provider: provider.into(), key_env: key_env.into(), effort: String::new(),
             first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None };
         let both = [row("MISTRAL_API_KEY"), row("MISTRAL_VIBE_API_KEY")];
         let var = |c: Option<models::Choice>| c.and_then(|c| c.route).map(|r| r.1);
@@ -9878,7 +10077,7 @@ not json"#;
         std::fs::write(&recording, lines).unwrap();
         let earlier = Earlier {
             id: "earlier".into(), ids: vec!["earlier".into()], model: live.model.clone(), provider: String::new(),
-            key_env: String::new(), first: "First message".into(), last_at: 0, messages: 1, recordings: vec![recording], named: false, project: None,
+            key_env: String::new(), effort: String::new(), first: "First message".into(), last_at: 0, messages: 1, recordings: vec![recording], named: false, project: None,
         };
         let mut s = Session::new("", "high");
         for (mode, permission_mode, shown) in [("auto", "auto", "auto"), ("review", "acceptEdits", "review")] {

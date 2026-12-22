@@ -378,6 +378,14 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   Claude Code is said as tazuna's own releases are (npm's dist-tags once a day, as MonoCode asks); the desktop offers
   `claude update` and a restart, since open conversations keep the claude they started with. The router's and presets'
   Opus/Sonnet 5.5 defaults stay until a bench says 5.6 earns them.
+- 2026-12-22: a model and effort picked by hand stay (the user: Opus 5.6 at xhigh kept going back to 5.5, and 5.5 at xhigh
+  became 5.6 at medium). Three causes: an earlier Claude conversation opened on whatever its new process started on (Opus
+  5.5 medium), not on what it ran on; a Claude pick was not kept for new conversations (design review 12 left Claude's to
+  the router per task); a switch between Claude's models went to medium. The window also went on showing the old effort. In
+  the user's run log, of 187 Claude conversations opened again 45 fell back to Opus 5.5 medium, 37 of them from xhigh, and
+  one opened on another model writes its cache anew (323k tokens, $2.61 at API prices, for a one-call answer). Now the
+  conversation's own model and effort, the pick for new ones, and the same effort across Claude's models. Medium stays the
+  default where nothing was picked, and so do the router's models. The terminal's new sessions still start on the router's.
 
 - 2026-12-21, 0.7.0: [UI/UX roadmap and remaining checks](docs/UI-UX-ROADMAP.md). Reverse a closing disclosure on
   another click rather than dropping it: a second click 55 ms into closing left the receipt shut. Filter models by

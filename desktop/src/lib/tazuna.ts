@@ -1,6 +1,7 @@
 // The bridge to tazuna's core (src-tauri/src/main.rs runs one `tazuna app-server` per open conversation, a "thread").
 // Commands go to the thread on screen (`use`); views come from every thread, tagged. Outside the Tauri window (a plain
 // browser preview) there is no core: the app shows its demo data instead.
+import type { StartPick } from "./startPick";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -291,7 +292,7 @@ export const core = {
   /** Commands from now on go to thread `tid`. */
   use: (tid: string) => { current = tid; },
   /** Starts thread `tid`'s core; resolves to the folder it runs in. */
-  start: (tid: string, cwd?: string, profile?: string, savedModel?: Pick<ModelChoice, "model" | "url" | "key_env"> | null) =>
+  start: (tid: string, cwd?: string, profile?: string, savedModel?: StartPick | null) =>
     (forgetSeqs(tid), invoke<string>("start", { tid, cwd, profile, savedModel })),
   /** Ends thread `tid`'s core. */
   stop: (tid: string) => (forgetDiffs(tid), forgetSeqs(tid), invoke("stop", { tid })),

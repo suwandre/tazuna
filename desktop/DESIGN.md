@@ -327,8 +327,11 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   The route line that said where a message goes and what it costs ("→ DeepSeek V4.1 Flash on DeepSeek, paid, about $0.005
   a message") is hidden for now (design review 14: the user is unsure; `localStorage["tazuna.route-line"] = "on"` shows
   it).
-- A new conversation starts on the model last picked by hand for its kind (a chat, a project) when that is not Claude; a
-  Claude pick leaves it to the router's choice per task again (design review 12: new chats went back to Opus 5.5).
+- A new conversation starts on the model and effort last picked by hand for its kind (a chat, a project), Claude's too; the
+  router chooses only while nothing was picked (design review 12: new chats went back to Opus 5.5; until 2026-12-22 a Claude
+  pick was not kept, so they still did). An effort picked alone goes with whatever model the router starts on. An earlier
+  conversation opens on the model and effort it last ran on, and a switch between Claude's models keeps the effort
+  (lib/startPick.ts, core `resume_choice` and `picker_effort`).
 - Narrow windows: below 1280 px the work panel starts closed; below 1000 px the sidebar opens over the conversation from
   the header's button. The composer's pills never wrap.
 - One live status per reply: its fold says "Working 12 s" (counted from when the reply began, less the time a question

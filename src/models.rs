@@ -3054,6 +3054,24 @@ pub fn start_effort(c: &Choice, current_model: &str, current_effort: &str) -> us
     c.efforts.iter().position(|e| e == pick).unwrap_or(0)
 }
 
+/// `effort` among a Claude model's levels, else the highest it has below it, as claude itself steps down (Opus 4.6 has no
+/// xhigh: high). None: no level at or below it, or not one of Claude's.
+pub fn level_at_or_below(levels: &[String], effort: &str) -> Option<usize> {
+    let rank = |e: &str| LEVELS.iter().position(|l| *l == e);
+    let want = rank(effort)?;
+    levels.iter().enumerate().filter_map(|(i, l)| rank(l).filter(|r| *r <= want).map(|r| (r, i))).max().map(|(_, i)| i)
+}
+
+/// The row a Claude conversation goes on with: the model it ran on, where claude lists it and can run; a dated or `[1m]` id
+/// (`--model`) is its model's row under that id.
+pub fn claude_row(cs: &[Choice], model: &str) -> Option<Choice> {
+    let claude = |c: &&Choice| c.route.is_none() && c.state == State::Ready;
+    cs.iter().filter(claude).find(|c| c.model == model).cloned().or_else(|| {
+        let c = cs.iter().filter(claude).find(|c| known_claude(model) && model.starts_with(&c.model))?;
+        Some(Choice { model: model.to_string(), ..c.clone() })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4047,6 +4065,12 @@ mod tests {
         assert_eq!(catalog(&f, |_| false, &KeyModels::new(), now)[5].state, State::Untrusted);
         assert_eq!(c[4].efforts[start_effort(&c[4], "claude-opus-5-5", "medium")], "high");
         assert_eq!(c[0].efforts[start_effort(&c[0], "claude-opus-5-6", "xhigh")], "xhigh");
+        // a Claude conversation's own row: a dated or [1m] id under that id, another version's never
+        assert_eq!(["claude-opus-5-6", "claude-opus-5-6[1m]", "claude-haiku-5-5-20261001", "claude-opus-5-60", "claude-opus-5-5", "opus", "gpt-6.1-sol", ""].map(|m| claude_row(&c, m).map(|c| c.model)),
+            [Some("claude-opus-5-6".to_string()), Some("claude-opus-5-6[1m]".into()), Some("claude-haiku-5-5-20261001".into()), None, None, None, None, None]);
+        let at = |l: &[&str], e| level_at_or_below(&l.iter().map(|l| l.to_string()).collect::<Vec<_>>(), e).map(|i| l[i].to_string());
+        assert_eq!([at(&LEVELS, "xhigh"), at(&["low", "medium", "high", "max"], "xhigh"), at(&["max", "high"], "max"), at(&["high"], "low"), at(&[], "high"), at(&LEVELS, ""), at(&LEVELS, "default")],
+            [Some("xhigh".into()), Some("high".into()), Some("max".into()), None, None, None, None]);
         // pinning: the cheapest provider first, its own key and price; a pinned key that is not set says so
         assert_eq!(c[5].pins.iter().map(|p| p.provider.as_str()).collect::<Vec<_>>(), ["kriora", "shared-openai-pro-50"]);
         assert!(pinned(&c[5], 0).place.ends_with("tab pins one") && pinned(&c[5], 0).route == c[5].route);
