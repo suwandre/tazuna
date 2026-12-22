@@ -13,8 +13,10 @@ pub struct Run {
     started_ms: f64,
     pub prompt: String,
     turns: Vec<Turn>,
-    /// The turns that are an own-loop subagent's calls (engine.rs `agents`).
+    /// The turns that are an own-loop subagent's calls (engine.rs `agents`) or a compaction's summary call.
     sub_turns: Vec<usize>,
+    /// The first turn after each compaction: a smaller context, no cache miss.
+    cuts: Vec<usize>,
     /// tool name -> (calls, failures)
     tools: BTreeMap<String, (u32, u32)>,
     /// tool_use id -> tool name, to attribute failures
@@ -138,6 +140,7 @@ impl Run {
             prompt: prompt.to_string(),
             turns: Vec::new(),
             sub_turns: Vec::new(),
+            cuts: Vec::new(),
             tools: BTreeMap::new(),
             ids: BTreeMap::new(),
             interrupted: false,
@@ -230,7 +233,7 @@ impl Run {
             Some("stream_event") if e["event"]["type"] == "message_delta" => {
                 let u = &e["event"]["usage"];
                 let n = |k: &str| u[k].as_u64().unwrap_or(0);
-                if e["event"]["tazuna_role"] == "subagent" {
+                if e["event"]["tazuna_role"].is_string() {
                     self.sub_turns.push(self.turns.len());
                 }
                 self.turns.push([n("input_tokens"), n("cache_creation_input_tokens"), n("cache_read_input_tokens"), n("output_tokens")]);
@@ -243,7 +246,10 @@ impl Run {
                     self.tools.entry(name).or_default().0 += 1;
                 }
             }
-            Some("system") if e["subtype"] == "compact_boundary" => self.compactions += 1,
+            Some("system") if e["subtype"] == "compact_boundary" => {
+                self.compactions += 1;
+                self.cuts.push(self.turns.len());
+            }
             Some("user") => {
                 for c in e["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "tool_result" && c["is_error"] == true) {
                     if let Some(t) = c["tool_use_id"].as_str().and_then(|id| self.ids.get(id)).and_then(|n| self.tools.get_mut(n)) {
@@ -255,18 +261,12 @@ impl Run {
         }
     }
 
-    /// Turns that re-read less than half of what the previous turn had in cache (models with a minimum cacheable length
-    /// cache nothing on short prompts; that is not a miss). An own-loop subagent's turns are a conversation of their own:
-    /// left out of the comparison.
+    /// Turns that re-read less than half of what the previous turn had in cache (`session::misses`; models with a minimum
+    /// cacheable length cache nothing on short prompts; that is not a miss). An own-loop subagent's turns and a compaction's
+    /// summary are conversations of their own: left out of the comparison, as is a turn without usage.
     fn cache_misses(&self) -> Vec<usize> {
-        let own: Vec<(usize, &Turn)> = self.turns.iter().enumerate().filter(|(i, _)| !self.sub_turns.contains(i)).collect();
-        own.windows(2)
-            .filter(|w| {
-                let cached = w[0].1[1] + w[0].1[2];
-                cached > 0 && w[1].1[2] * 2 < cached
-            })
-            .map(|w| w[1].0)
-            .collect()
+        let own = self.turns.iter().enumerate().filter(|(i, t)| t[0] + t[1] + t[2] > 0 && !self.sub_turns.contains(i));
+        crate::session::misses(own.map(|(i, t)| (i, t[1] + t[2], t[2])), &self.cuts)
     }
 
     /// Builds the log line. `result` is claude's last result event, or None if the process died first.
@@ -659,5 +659,14 @@ mod tests {
         assert_eq!(run.cache_misses(), vec![2]); // turn 2 re-read nothing of a 3.2k cached context
         run.turns = vec![[2900, 0, 0, 50], [3000, 0, 0, 40]];
         assert!(run.cache_misses().is_empty(), "nothing was cacheable, so nothing was missed");
+        // a compaction's smaller context is no miss, its summary's call and one without usage are no turn to compare with
+        let mut run = Run::new("x", 0.0, Path::new("/nonexistent"));
+        let end = |role: Value, write: u64, read: u64| json!({"type": "stream_event", "event": {"type": "message_delta", "tazuna_role": role, "usage": {"input_tokens": u64::from(write + read > 0), "cache_creation_input_tokens": write, "cache_read_input_tokens": read}}});
+        for e in [end(Value::Null, 9_000, 0), end(Value::Null, 0, 0), end(Value::Null, 100, 9_000), end(json!("compaction"), 0, 0), json!({"type": "system", "subtype": "compact_boundary"}), end(Value::Null, 2_000, 1_000), end(Value::Null, 100, 3_000)] {
+            run.observe(&e);
+        }
+        assert!(run.cache_misses().is_empty(), "{:?}", run.cache_misses());
+        run.observe(&end(Value::Null, 3_000, 0));
+        assert_eq!(run.cache_misses(), vec![6], "and a real one still counts");
     }
 }

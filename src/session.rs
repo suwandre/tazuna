@@ -260,6 +260,8 @@ struct CallBill {
     uncounted: u32,
     /// What the call was for when not the agent's turn: the own loop's compaction ("Compaction" on its row).
     role: Option<&'static str>,
+    /// A router chat answer's call: a process and a cache of its own.
+    chat: bool,
 }
 
 /// Claude's list prices per million (uncached input, cached input, output) where the core has them: Opus 5.5's, the
@@ -327,6 +329,17 @@ pub fn speed(calls: &[CallTime]) -> (Option<f64>, Option<f64>, Option<f64>) {
     let tps = rate(calls.iter().filter(|c| c.gen_ms > 0.0).collect(), |c| c.gen_ms);
     let e2e = rate(calls.iter().filter(|c| c.total_ms > 0.0 && c.out > 0).collect(), |c| c.total_ms);
     (ttft, tps, e2e)
+}
+
+/// The calls (by row) that read back less than half of what the call before had in the cache, from each call's row, what it
+/// left in the cache and what it read. A context cut in between (`cuts`: the first row after a compaction or `/clear`) is
+/// smaller by intent: three compactions read as three misses (review 40).
+pub fn misses(calls: impl Iterator<Item = (usize, u64, u64)>, cuts: &[usize]) -> Vec<usize> {
+    let mut before: Option<(usize, u64)> = None;
+    calls.filter_map(|(row, left, read)| {
+        let (at, cached) = before.replace((row, left))?;
+        (read * 2 < cached && !cuts.iter().any(|c| (at + 1..=row).contains(c))).then_some(row)
+    }).collect()
 }
 
 #[derive(Default, Clone, Copy)]
@@ -478,6 +491,10 @@ pub struct Session {
     call_in: Option<Usage>,
     /// The call in flight's row in `turn_usage` (a router chat answer's call may come after it).
     call_row: usize,
+    /// The first row of `turn_usage` after each time the context was cut (a compaction, `/clear`).
+    cuts: Vec<usize>,
+    /// How long the conversation was open before this start, from its recordings (ms, whole seconds: the clock's tick stays).
+    pub earlier_ms: f64,
     /// When the request that answered the call in flight went out, where it was tried again (ms into the session): its time
     /// to first token counts from there, not from the first refused try.
     retry_from: Option<f64>,
@@ -662,6 +679,8 @@ impl Session {
             call_est: 0.0,
             call_in: None,
             call_row: 0,
+            cuts: vec![],
+            earlier_ms: 0.0,
             retry_from: None,
             call_think_text: 0.0,
             call_thought: false,
@@ -725,9 +744,21 @@ impl Session {
         from + ((tokens - from) as f64 * eased) as u64
     }
 
-    /// The latest call's share of its input read from the cache (Claude Code's cache meters show this one).
+    /// The conversation's own calls that said what they used, each with its row in `turn_usage`: not the one in flight or a
+    /// stopped one (nothing counted), a subagent's, a chat answer's beside it, or a compaction's summary.
+    fn own_rows(&self) -> impl DoubleEndedIterator<Item = (usize, &Usage)> {
+        self.turn_usage.iter().enumerate().filter(|(i, u)| u.total_in() > 0 && self.call_bill.get(*i).is_none_or(|b| b.role.is_none() && !b.chat))
+    }
+
+    /// The latest finished call's share of its input read from the cache (Claude Code's cache meters show this one). It went
+    /// away while the next call ran (review 40).
     pub fn last_call_hit(&self) -> Option<f64> {
-        self.turn_usage.last().filter(|u| u.total_in() > 0).map(|u| u.cache_read as f64 / u.total_in() as f64)
+        self.own_rows().next_back().map(|(_, u)| u.cache_hit())
+    }
+
+    /// The model calls the total paid for, Claude's subagents' among them (as far as their messages came).
+    pub fn paid_calls(&self) -> u64 {
+        self.turns + self.subs_counted as u64
     }
 
     /// What Claude re-reads without its cache after a model or effort switch, or once the cache has expired: the whole
@@ -1352,6 +1383,7 @@ impl Session {
         self.call_bill.truncate(k);
         self.calls.truncate(self.call_bill.iter().rev().find_map(|b| b.timing).map_or(0, |i| i + 1));
         self.billed = self.billed.min(k);
+        self.cuts.retain(|c| *c <= k);
         (self.cut_at, self.usage_at_result) = (Some((self.cost(), self.usage)), self.usage);
     }
 
@@ -1569,6 +1601,7 @@ impl Session {
                 if let Some(n) = e["compact_metadata"]["post_tokens"].as_u64() {
                     self.context = n;
                 }
+                self.cuts.push(self.turn_usage.len());
                 self.push(Block::Notice { text: "── context compacted: earlier turns are now a summary ──".into(), error: false, ended: false });
             }
             // a refused call that is tried again ("HTTP 429: …, trying again in 8s"; " · trying again in" before 0.3.7):
@@ -2042,6 +2075,11 @@ impl Session {
                     if c["type"] == "tool_use" {
                         let (id, cwd) = (s(&c["id"]), self.cwd.clone());
                         if let Some(t) = self.tool_mut(&id) {
+                            // a step runs from its whole input: claude's row stands from its first word on, and the time the
+                            // model took to write the command was the step's (15 commands of 33 s read 60 s, review 40)
+                            if t.input.is_null() && t.done_ms.is_none() {
+                                t.started_ms = at_ms;
+                            }
                             t.input = c["input"].clone();
                             // an edit asked for: where its old text is now
                             if crate::ui::short_name(&t.name) == "edit" && t.result.is_none() {
@@ -2127,6 +2165,7 @@ impl Session {
                     if self.last_prompt.trim() == "/clear" {
                         self.todos.clear();
                         self.context = 0;
+                        self.cuts.push(self.turn_usage.len());
                         self.push(Block::Notice { text: "── conversation cleared: claude starts fresh from here ──".into(), error: false, ended: false });
                     } else if !text.trim().is_empty() && e["is_error"] != true {
                         // a refusal is said once, as the failure below (a failed /compact showed it twice)
@@ -2201,18 +2240,10 @@ impl Session {
         }
     }
 
-    /// Turns that read back less than half of what the turn before them had cached: a prompt cache miss (same rule as
-    /// the run log). Each one re-sends the context at full price.
+    /// The calls that lost the prompt cache (`misses`, the run log's rule too): each sent the context again at full price.
+    /// The call in flight read as one until its end, a stopped one for good (review 40).
     pub fn cache_misses(&self) -> usize {
-        // an own-loop subagent's calls are a conversation of their own: neither a miss nor the call before one
-        let own: Vec<&Usage> = self.turn_usage.iter().enumerate().filter(|(i, _)| self.call_bill.get(*i).is_none_or(|b| b.role != Some("Subagent"))).map(|u| u.1).collect();
-        own
-            .windows(2)
-            .filter(|w| {
-                let cached = w[0].cache_write + w[0].cache_read;
-                cached > 0 && w[1].cache_read * 2 < cached
-            })
-            .count()
+        misses(self.own_rows().map(|(i, u)| (i, u.cache_write + u.cache_read, u.cache_read)), &self.cuts).len()
     }
 
     fn stream(&mut self, ev: &Value) {
@@ -2230,7 +2261,7 @@ impl Session {
                 self.turn_usage.push(Usage::default());
                 self.call_row = self.turn_usage.len() - 1;
                 self.call_blocks.push(self.blocks.len());
-                self.call_bill.push(CallBill { model: self.model.clone(), price: self.price_m, provider: self.provider.clone(), cost: None, unreported: false, uncounted: 0, timing: None, plan: self.on_plan(false),
+                self.call_bill.push(CallBill { model: self.model.clone(), price: self.price_m, provider: self.provider.clone(), cost: None, unreported: false, uncounted: 0, timing: None, plan: self.on_plan(false), chat: self.in_chat,
                     role: match ev["tazuna_role"].as_str() {
                         Some("compaction") => Some("Compaction"),
                         Some("subagent") => Some("Subagent"),
@@ -3499,6 +3530,67 @@ mod tests {
         s.turn_usage = vec![u(9000, 0), u(200, 9000), u(100, 9200), u(9500, 0), u(0, 9600)];
         assert_eq!(s.cache_misses(), 1, "only the fourth turn lost the cache");
         assert_eq!(Session::new("", "medium").cache_misses(), 0);
+    }
+
+    /// Review 40: only a call that lost the cache is a miss. A call in flight, a stopped one, a side chat's, one after a
+    /// compaction or `/clear` are none, and the last finished call's share stays while the next one runs.
+    #[test]
+    fn a_miss_is_a_lost_cache_and_nothing_else() {
+        let mut s = Session::new("", "medium");
+        let mut t = 0.0;
+        let mut on = |s: &mut Session, e: Value| { t += 10.0; s.apply(&e, t); };
+        let start = || json!({"type": "stream_event", "event": {"type": "message_start"}});
+        let end = |write: u64, read: u64| json!({"type": "stream_event", "event": {"type": "message_delta", "usage": {"input_tokens": 2, "cache_creation_input_tokens": write, "cache_read_input_tokens": read, "output_tokens": 9}}});
+        for (write, read) in [(9_000, 0), (300, 9_000)] {
+            on(&mut s, start());
+            on(&mut s, end(write, read));
+        }
+        let hit = s.last_call_hit();
+        assert!(hit.is_some_and(|h| h > 0.96));
+        // the next call runs, and is stopped
+        on(&mut s, start());
+        assert_eq!((s.cache_misses(), s.last_call_hit()), (0, hit), "a call in flight");
+        on(&mut s, json!({"type": "harness_interrupt"}));
+        on(&mut s, json!({"type": "result", "subtype": "error_during_execution", "total_cost_usd": 0.0}));
+        assert_eq!((s.cache_misses(), s.last_call_hit()), (0, hit), "a stopped one");
+        // a side chat's call has a cache of its own
+        for e in [start(), end(400, 0)] {
+            let mut e = e;
+            e["tazuna_chat"] = json!(true);
+            on(&mut s, e);
+        }
+        on(&mut s, start());
+        on(&mut s, end(200, 9_300));
+        assert_eq!(s.cache_misses(), 0, "a chat answer beside it");
+        // compacted: the context is smaller by intent; cleared: gone by intent
+        for cut in [json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"post_tokens": 2_000}}), json!({"type": "result", "subtype": "success", "num_turns": 0, "result": ""})] {
+            on(&mut s, json!({"type": "harness_user", "text": "/clear"}));
+            on(&mut s, cut);
+            for (write, read) in [(2_000, 1_000), (100, 3_000), (6_000, 3_100)] {
+                on(&mut s, start());
+                on(&mut s, end(write, read));
+            }
+        }
+        assert_eq!(s.cache_misses(), 0, "after a compaction, after /clear");
+        // and a real one still counts
+        on(&mut s, start());
+        on(&mut s, end(9_500, 0));
+        assert_eq!(s.cache_misses(), 1);
+    }
+
+    /// Claude's row for a step stands from its first word on; the step itself runs from its whole input.
+    #[test]
+    fn a_steps_time_leaves_out_the_models_writing() {
+        let mut s = Session::new("", "medium");
+        let block = |e: Value| json!({"type": "stream_event", "event": e});
+        s.apply(&block(json!({"type": "message_start"})), 0.0);
+        s.apply(&block(json!({"type": "content_block_start", "content_block": {"type": "tool_use", "id": "c1", "name": "Write"}})), 1_000.0);
+        let whole = json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "Write", "input": {"file_path": "a.md", "content": "long"}}]}});
+        s.apply(&whole, 31_000.0);
+        s.apply(&whole, 31_500.0); // the same message again moves nothing
+        s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}), 32_000.0);
+        let Some(Block::Tool(t)) = s.blocks.last() else { panic!() };
+        assert_eq!(t.secs(), Some(1.0), "30 s of writing the file are the model's");
     }
 
     #[test]

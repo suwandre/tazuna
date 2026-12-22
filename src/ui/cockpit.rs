@@ -4,25 +4,21 @@ use super::*;
 use crate::session::Block;
 use ratatui::{
     layout::{Constraint, Layout, Margin},
-    widgets::{Block as Panel, BorderType, LineGauge, Sparkline, SparklineBar, Wrap},
+    widgets::{Block as Panel, BorderType, Sparkline, SparklineBar, Wrap},
 };
 
 pub(super) const OPTS: Opts = Opts { group_tools: false, durations: true };
-const SIDEBAR: u16 = 38;
 const READING_WIDTH: u16 = 88;
 
-fn panel<'a>(title: &'a str, th: &Theme) -> Panel<'a> {
-    hot_panel(title, th, false)
+/// The rail's columns: 38, and up to 56 of what a wide terminal leaves beside the reading column (it stood empty, while
+/// long tool names and paths were cut).
+fn rail_width(body: u16) -> u16 {
+    body.saturating_sub(READING_WIDTH + 4).clamp(38, 56)
 }
 
-/// A panel that opens something on a click: under the mouse its border and title take the accent colour, so it reads
-/// as clickable (a user saw no change over "tools" or "tokens", 2026-11-05).
-fn hot_panel<'a>(title: &'a str, th: &Theme, hot: bool) -> Panel<'a> {
-    let (border, title_color) = if hot { (th.accent, th.accent) } else { (th.border, th.dim) };
-    Panel::bordered()
-        .border_type(BorderType::Rounded)
-        .border_style(st(border))
-        .title(Line::from(vec![Span::raw(" "), Span::styled(title, st(title_color).add_modifier(Modifier::BOLD)), Span::raw(" ")]))
+fn panel<'a>(title: &'a str, th: &Theme) -> Panel<'a> {
+    Panel::bordered().border_type(BorderType::Rounded).border_style(st(th.border))
+        .title(Line::from(vec![Span::raw(" "), Span::styled(title, st(th.dim).add_modifier(Modifier::BOLD)), Span::raw(" ")]))
 }
 
 /// The mouse is over `r`.
@@ -67,7 +63,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     }
     split_row(f, header, left, Line::from(right), Some(th.surface));
 
-    let [main, side] = Layout::horizontal([Constraint::Min(40), Constraint::Length(if narrow { 0 } else { SIDEBAR })]).areas(body);
+    let [main, side] = Layout::horizontal([Constraint::Min(40), Constraint::Length(if narrow { 0 } else { rail_width(body.width) })]).areas(body);
     let frame = panel("transcript", th);
     let mut inner = frame.inner(main).inner(Margin { horizontal: 1, vertical: 0 });
     // Direction A: keep the full transcript frame and instruments, but give wide prose a bounded reading measure.
@@ -119,287 +115,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         return Areas { pulse: header, last_block, transcript: inner, rows: trows, top_line, scroll, composer: Some(composer.inner(Margin { horizontal: 1, vertical: 1 })), pin: pinned, ..Default::default() };
     }
 
-    let tools = tool_tally(s);
-    let tools_height = tools.len().max(1) as u16 + if s.turn_usage.is_empty() { 3 } else { 2 };
-    let accounts = account_rows(s, th);
-    let cache_life = s.cache_left(v.clock_ms).zip(s.cache_ttl_ms);
-    // Reclaim genuinely empty rows before the layout compresses the chart and pace summary. In a live rail with
-    // several tool types, reserving absent cache-life and second-account rows clipped both the zero axis and TTFT.
-    // Keep the usual spacing when there is room, and never remove a populated cache/account row.
-    let crowded = !s.turn_usage.is_empty() && side.height < 5 + 6 + 9 + 5 + tools_height + 4;
-    let context_rows = if crowded && cache_life.is_none() { 3 } else { 4 };
-    let cost_rows = if crowded && accounts.1.width() == 0 { 2 } else { 3 };
-    // leave at least 1 changed filename visible inside files at 120×34 when files changed
-    let files_min = if !v.changed.is_empty() { 4 } else { 3 };
-    let tokens_h = if s.turn_usage.is_empty() { 3 } else if crowded && !v.changed.is_empty() && side.height < 5 + (context_rows + 2) + 9 + (cost_rows + 2) + tools_height + files_min { 8 } else { 9 };
-    let [p_session, p_context, p_tokens, p_cost, p_tools, p_files] = Layout::vertical([
-        Constraint::Length(5),
-        Constraint::Length(context_rows + 2),
-        Constraint::Length(tokens_h),
-        Constraint::Length(cost_rows + 2),
-        Constraint::Length(tools_height),
-        Constraint::Min(files_min),
-    ])
-    .areas(side);
-
-    // session
-    let b = panel("session", th);
-    let a = b.inner(p_session).inner(Margin { horizontal: 1, vertical: 0 });
-    f.render_widget(b, p_session);
-    let play = if v.paused { "paused".to_string() } else { format!("{:.1}×", v.speed) };
-    f.render_widget(
-        Paragraph::new(vec![
-            Line::from(vec![Span::styled(if glyph.is_empty() { String::new() } else { format!("{glyph} ") }, st(color)), Span::styled(label, st(color).add_modifier(Modifier::BOLD))]),
-            // elapsed: the whole session, the user's own time too; working: message to last token, summed
-            Line::from(vec![kv("elapsed", &clock_str(v.clock_ms - v.since_ms), th), Span::raw("  "), kv("working", &clock_str(s.busy(v.clock_ms)), th)]),
-            // model calls, as the row under an answer counts them ("turn 5" after one message, design review 11)
-            Line::from(vec![kv("calls", &s.turns.to_string(), th), Span::raw("  "),
-                if v.live { Span::styled(format!("live  {}  {}", if s.profile.is_empty() { "lean" } else { &s.profile }, s.mode), st(th.text)) } else { kv("replay", &play, th) }]),
-        ]),
-        a,
-    );
-
-    // context + cache gauges
-    let b = panel("context", th);
-    let a = b.inner(p_context).inner(Margin { horizontal: 1, vertical: 0 });
-    f.render_widget(b, p_context);
-    let [g1, g2, g3, g4] = Layout::vertical([Constraint::Length(1), Constraint::Length(1), Constraint::Length(1), Constraint::Length(context_rows - 3)]).areas(a);
-    // the window as the model reports it: none until claude's first result, none on the own loop, and then the count alone,
-    // no gauge (the window stood at "1% of 200k" for a local model, review 12)
-    match s.context_window {
-        Some(w) => gauge(f, g1, s.context as f64 / w as f64, &format!("{:<12}{} / {}", "context", human(s.context), human(w)), th.accent, th),
-        None => f.render_widget(Paragraph::new(Line::from(vec![Span::styled(format!("{:<12}", "context"), st(th.text)), Span::styled(human(s.context), st(th.text))])), g1),
-    }
-    let misses = s.cache_misses();
-    let miss = match misses {
-        0 => String::new(),
-        1 => "   1 miss".to_string(),
-        n => format!("   {n} misses"),
-    };
-    // of everything sent, the share read back from claude's cache (a tenth of the price); what went into the cache is
-    // its own line: written once at a premium, it is most of what a turn adds
-    // read back from claude's cache (a tenth of the price; its share of all sent) and written into it (new content,
-    // once, at a premium)
-    // the session's share, and the last call's (what Claude Code's cache meters show: one call after a short exchange
-    // reads ~99%, the whole session less, since every call writes what is new once)
-    let last = s.last_call_hit().map_or(String::new(), |h| format!("   last {:.0}%", h * 100.0));
-    let hit_str = if s.usage.cache_read > 0 { format!("{}%", pct_tenths(s.usage.cache_read, s.usage.total_in())) } else { "0%".into() };
-    gauge(f, g2, s.usage.cache_hit(), &format!("{:<12}{} {hit_str}{last}", "cache read", human(s.usage.cache_read)), if misses == 0 { th.accent } else { th.warn }, th);
-    f.render_widget(Paragraph::new(Line::from(vec![Span::styled(format!("{:<12}", "cache write"), st(th.text)), Span::styled(human(s.usage.cache_write), st(th.text)), Span::styled(miss, st(th.warn))])), g3);
-    // how long the cache stays warm: after that the next call writes the whole context again
-    if let Some((left, ttl)) = cache_life {
-        let life = if ttl >= 3_600_000.0 { "1h" } else { "5m" };
-        // expired: what the next message costs, before it is sent (Session::rebuild), in the 22 columns beside the label,
-        // the cache's life in the label: beside a count (50k and more) "cold (5m), re-reads" never fits ("expired (5m) ·
-        // next re-reads 120.0k" ran past the panel's edge until 2026-11-29)
-        let (label, text, color) = match (left > 0.0, s.rebuild()) {
-            (true, _) => ("cache life".to_string(), format!("{} of {life}", clock_str(left)), th.dim),
-            (false, Some((t, _))) => (format!("cache ({life})"), format!("cold, re-reads {}", human(t)), th.warn),
-            (false, None) => ("cache life".to_string(), format!("expired ({life})"), th.warn),
-        };
-        f.render_widget(Paragraph::new(Line::from(vec![Span::styled(format!("{label:<12}"), st(th.text)), Span::styled(text, st(color))])), g4);
-    }
-
-    // tokens per turn
-    let mut b = hot_panel("tokens", th, under_mouse(v, p_tokens) && !s.turn_usage.is_empty());
-    let a = b.inner(p_tokens).inner(Margin { horizontal: 1, vertical: 0 });
-    let mut bars_at = None;
-    if s.turn_usage.is_empty() {
-        f.render_widget(Paragraph::new(Span::styled("no model calls yet", st(th.faint))), a);
-    } else {
-        // The fixed-width rail needs two rows for writing rate, end-to-end rate and first-token time. More terminal
-        // columns widen the transcript, not this rail, so a single row clipped the last label even in a wide window.
-        // An extra composer row can leave only five content rows. Put the caption on the existing lower border
-        // then, rather than collapsing the chart's zero axis or hiding a pace label.
-        let compact_chart = a.height < 6;
-        let [t1, chart, caption, pace] = Layout::vertical([Constraint::Length(1), Constraint::Min(1), Constraint::Length(u16::from(!compact_chart)), Constraint::Length(2)]).areas(a);
-        // a y axis beside the bars: the tallest bar's value on top, 0 at the bottom (a user could not read the bare bars)
-        let [axis, spark] = Layout::horizontal([Constraint::Length(5), Constraint::Min(1)]).areas(chart);
-        f.render_widget(
-            Paragraph::new(Line::from(vec![
-                // sent: every call's whole input added up (each call sends the conversation again), not the context's size
-                Span::styled("↑ ", st(th.faint)),
-                Span::styled(human(s.usage.total_in()), st(th.text)),
-                Span::styled(" sent  ↓ ", st(th.faint)),
-                Span::styled(human(s.usage.output), st(th.text)),
-                Span::styled(" out", st(th.faint)),
-            ])),
-            t1,
-        );
-        let data: Vec<u64> = s.turn_usage.iter().map(|u| u.output).collect();
-        let first = data.len().saturating_sub(spark.width as usize);
-        let top = data[first..].iter().copied().max().unwrap_or(0);
-        // one bar per model call, the newest on the right; the mouse over a bar names that call, a click lists them all
-        let mut label = match v.hover_call.filter(|i| *i < data.len()) {
-            Some(i) => {
-                let c = s.call_time(i);
-                let mut l = vec![Span::styled(format!("#{} ", i + 1), st(th.faint)), Span::styled(human(data[i]), st(th.text)), Span::styled(" out", st(th.faint))];
-                if let Some(ms) = c.and_then(|c| c.ttft_ms) {
-                    l.extend([Span::styled("   ", st(th.faint)), Span::styled(super::tenths(ms / 1000.0), st(th.text)), Span::styled(" first", st(th.faint))]);
-                }
-                if let Some(c) = c.filter(|c| c.gen_ms > 0.0) {
-                    l.extend([Span::styled("   ", st(th.faint)), Span::styled(format!("{:.0}", c.out as f64 / c.gen_ms * 1000.0), st(th.text)), Span::styled(" t/s", st(th.faint))]);
-                }
-                Line::from(l)
-            }
-            None if data.is_empty() => Line::from(Span::styled("output per model call", st(th.faint))),
-            None => Line::from(Span::styled(format!("out per call   #{}–{}   click", first + 1, data.len()), st(th.faint))),
-        };
-        if compact_chart {
-            label.spans.insert(0, Span::raw(" "));
-            label.spans.push(Span::raw(" "));
-            b = b.title_bottom(label);
-        } else {
-            f.render_widget(Paragraph::new(label), caption);
-        }
-        let mut ylab = vec![Line::from(Span::styled(format!("{:>4}", human(top)), st(th.faint)))];
-        ylab.extend((1..axis.height.saturating_sub(1)).map(|_| Line::default()));
-        if axis.height > 1 {
-            ylab.push(Line::from(Span::styled(format!("{:>4}", "0"), st(th.faint))));
-        }
-        f.render_widget(Paragraph::new(ylab), axis);
-        // the call in flight, live: the wait for its first token, then how fast it writes (≈: its output is estimated until
-        // it ends); between calls the last one's exact figures
-        let secs = |ms: f64| super::tenths(ms / 1000.0);
-        let pace_line = match (s.in_flight(), s.calls.last()) {
-            (Some((start, None, _)), _) => vec![Span::styled("waiting for first token   ", st(th.faint)), Span::styled(secs(v.clock_ms - start), st(th.text))],
-            (Some((start, Some(first), est)), _) => {
-                let rate = if v.clock_ms - first > 500.0 { format!("≈{:.0}", est / (v.clock_ms - first) * 1000.0) } else { "…".into() };
-                vec![Span::styled(rate, st(th.text)), Span::styled(" t/s   ", st(th.faint)), Span::styled(secs(first - start), st(th.text)), Span::styled(" to first token", st(th.faint))]
-            }
-            // between calls the session's figures, as the run's summary line has them: the last call's alone (743 tok/s beside
-            // the summary's 788, a user asking which was right, 2026-11-12) are one click away, on the chart above
-            (None, Some(_)) => {
-                let (ttft, tps, e2e) = crate::session::speed(&s.calls);
-                let mut l = vec![];
-                if let Some(r) = tps {
-                    l.extend([Span::styled(format!("{r:.0}"), st(th.text)), Span::styled(" t/s writing", st(th.faint))]);
-                }
-                if let Some(e) = e2e {
-                    l.extend([Span::styled(if l.is_empty() { "" } else { "   " }, st(th.faint)), Span::styled(format!("{e:.0}"), st(th.text)),
-                        Span::styled(if tps.is_some() { " end to end" } else { " t/s end to end" }, st(th.faint))]);
-                }
-                if let Some(t) = ttft {
-                    l.extend([Span::styled(if l.is_empty() { "" } else { "   " }, st(th.faint)), Span::styled(secs(t), st(th.text)), Span::styled(" to first token", st(th.faint))]);
-                }
-                l
-            }
-            (None, None) => vec![],
-        };
-        f.render_widget(Paragraph::new(Line::from(pace_line)).wrap(Wrap { trim: true }), pace);
-        let bars = data[first..].iter().enumerate().map(|(k, &n)| {
-            let b = SparklineBar::from(n);
-            if v.hover_call == Some(first + k) { b.style(Some(st(th.text))) } else { b }
-        });
-        f.render_widget(Sparkline::default().data(bars).max(top.max(1)).style(st(th.dim)), spark);
-        bars_at = Some((spark, first));
-    }
-    f.render_widget(b, p_tokens);
-
-    // cost
-    let b = hot_panel(if v.live { "cost   /usage" } else { "cost   click: all accounts" }, th, under_mouse(v, p_cost));
-    let a = b.inner(p_cost).inner(Margin { horizontal: 1, vertical: 0 });
-    f.render_widget(b, p_cost);
-    let per_turn = if s.turns > 0 { s.cost() / s.turns as f64 } else { 0.0 };
-    let cost_text = cost_str(s);
-    let is_free = cost_text == "free";
-    let idle_zero = s.turns == 0 && !is_free && !cost_text.starts_with("on ") && s.cost() == 0.0;
-    let mut cost_line = if idle_zero {
-        vec![Span::styled("no spend yet", st(th.faint))]
-    } else {
-        vec![Span::styled(cost_text.clone(), st(if is_free { th.ok } else { th.text }).add_modifier(Modifier::BOLD))]
-    };
-    if !idle_zero && !is_free && !cost_text.starts_with("on ") && s.turns > 0 {
-        cost_line.push(Span::styled(format!("   {}/call", usd(per_turn)), st(th.dim)));
-    }
-    f.render_widget(
-        Paragraph::new(vec![
-            Line::from(cost_line),
-            // the account in use, then another only when it needs you, each on a line of its own (on one line the sidebar
-            // cut a balance to "$8", 2026-11-02); every account a click away (/usage)
-            accounts.0,
-            accounts.1,
-        ]),
-        a,
-    );
-
-    // tools
-    let a = Panel::bordered().inner(p_tools).inner(Margin { horizontal: 1, vertical: 0 });
-    let row_at = |i: usize| Rect::new(a.x, a.y + i as u16, a.width, 1);
-    let hot_row = (0..tools.len().min(a.height as usize)).find(|i| under_mouse(v, row_at(*i)));
-    let b = hot_panel(if tools.is_empty() { "tools" } else { "tools   click: calls" }, th, hot_row.is_some());
-    f.render_widget(b, p_tools);
-    // the name column as wide as the longest name ("ScheduleWakeup" ran into its count), cut only when the panel is
-    // too narrow for the counts beside it
-    let nw = tools.iter().map(|t| t.0.width()).max().unwrap_or(0).min((a.width as usize).saturating_sub(23)).max(4);
-    let mut rows: Vec<Line> = tools
-        .iter()
-        .enumerate()
-        .map(|(i, (n, c, err, secs, open))| {
-            let name: String = if n.width() > nw { format!("{}…", n.chars().take(nw - 1).collect::<String>()) } else { n.clone() };
-            Line::from(vec![
-                Span::styled(format!("{name:<nw$} "), st(th.ink2).add_modifier(Modifier::BOLD)),
-                Span::styled(format!("×{c:<3}"), st(th.text)),
-                // ticked once every call has run: a call still running, or waiting for a yes, showed "✓" already
-                match (*err, *open) {
-                    (1.., _) => Span::styled(format!(" ✗{err:<2}"), st(th.err)),
-                    (0, 1..) => Span::styled(" …  ", st(th.faint)),
-                    (0, 0) => Span::styled(" ✓  ", st(th.ok)),
-                },
-                // the total and the average a call (a user asked for both: 14 Agent calls at 1842 s said little alone)
-                Span::styled(format!("{:>6}", dur(*secs)), st(th.faint)),
-                Span::styled(format!(" avg {}", dur(secs / *c.max(&1) as f64)), st(th.dim)),
-            ])
-            .style(if hot_row == Some(i) { Style::new().bg(th.surface) } else { Style::new() })
-        })
-        .collect();
-    let tool_rows = tools.iter().take(a.height as usize).enumerate().map(|(i, t)| (row_at(i), t.0.clone())).collect();
-    if rows.is_empty() {
-        rows.push(Line::from(Span::styled("none yet", st(th.faint))));
-    }
-    f.render_widget(Paragraph::new(rows), a);
-
-    // files: what this conversation changed (git) as a total and the files that fit, each with its counts; a click
-    // here (or /diff) opens all of them with their diffs. Filters generated caches/build output first so real edited
-    // files are never buried behind .pyc, omits +0/−0, and keeps at least 1 real filename visible (review 24, C3).
-    let b = hot_panel("files", th, under_mouse(v, p_files) && !v.changed.is_empty());
-    let a = b.inner(p_files).inner(Margin { horizontal: 1, vertical: 0 });
-    f.render_widget(b, p_files);
-    let rows: Vec<Line> = if !v.changed.is_empty() {
-        let real: Vec<&Changed> = v.changed.iter().filter(|c| !is_generated(&c.path)).collect();
-        let gen_n = v.changed.len() - real.len();
-        let listed: Vec<&Changed> = if real.is_empty() { v.changed.iter().collect() } else { real };
-        let (add, del) = listed.iter().fold((0, 0), |(x, y), c| (x + c.added, y + c.removed));
-        let mut head = vec![Span::styled(format!("{} ", files_n(listed.len())), st(th.text))];
-        if add > 0 { head.push(Span::styled(format!("+{add} "), st(th.ok))); }
-        if del > 0 { head.push(Span::styled(format!("−{del} "), st(th.err))); }
-        head.push(Span::styled(" click: diffs", st(th.faint)));
-        let mut rows = vec![Line::from(head)];
-        let room = (a.height as usize).saturating_sub(1);
-        // keep at least 1 filename visible whenever room >= 1 (never "+3 more" with zero filenames!)
-        let shown = if listed.len() <= room { listed.len() } else if room <= 1 { room } else { room - 1 };
-        for c in listed.iter().take(shown) {
-            let mut spans = vec![];
-            let mut counts_w = 0usize;
-            if c.added > 0 { counts_w += format!(" +{}", c.added).width(); }
-            if c.removed > 0 { counts_w += format!(" −{}", c.removed).width(); }
-            let path = fit_path(&super::plain(&c.path), (a.width as usize).saturating_sub(counts_w));
-            spans.push(Span::styled(path, st(th.dim)));
-            if c.added > 0 { spans.push(Span::styled(format!(" +{}", c.added), st(th.ok))); }
-            if c.removed > 0 { spans.push(Span::styled(format!(" −{}", c.removed), st(th.err))); }
-            rows.push(Line::from(spans));
-        }
-        let extra_files = listed.len().saturating_sub(shown);
-        if extra_files > 0 && rows.len() < a.height as usize {
-            rows.push(Line::from(Span::styled(format!("+{extra_files} more"), st(th.faint))));
-        } else if gen_n > 0 && !v.changed.iter().all(|c| is_generated(&c.path)) && rows.len() < a.height as usize {
-            rows.push(Line::from(Span::styled(format!("+{gen_n} generated"), st(th.faint))));
-        }
-        rows
-    } else {
-        vec![Line::from(Span::styled("no file changed yet", st(th.faint)))]
-    };
-    f.render_widget(Paragraph::new(rows), a);
+    let rail = draw_rail(f, side, s, v, th, (glyph, &label, color));
 
     if v.live {
         let b = Panel::bordered().border_type(BorderType::Rounded).border_style(st(if v.asking.is_some() { th.warn } else { th.border }));
@@ -409,7 +125,404 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         draw_replay_footer(f, composer, v, th);
     }
 
-    Areas { pulse: p_tools, last_block, transcript: inner, rows: trows, files: Some(p_files), cost: Some(p_cost), tool_rows, tokens: Some(p_tokens), bars: bars_at, top_line, scroll, composer: v.live.then_some(composer.inner(Margin { horizontal: 1, vertical: 1 })), pin: pinned, ..Default::default() }
+    Areas { last_block, transcript: inner, rows: trows, top_line, scroll, composer: v.live.then_some(composer.inner(Margin { horizontal: 1, vertical: 1 })), pin: pinned, ..rail }
+}
+
+/// The rail's parts that give way when its rows are short, in `GIVES`' words.
+const CONTEXT: usize = 0;
+const CHART: usize = 1;
+const CAPTION: usize = 2;
+const PACE: usize = 3;
+const TOOLS: usize = 4;
+const FILES: usize = 5;
+
+/// What gives way first, and to how many rows: the long lists (both to eight, then to six, before either goes further), then the chart, then the rest of the lists. A list that is cut
+/// says how much is missing. The boxes were squeezed as the layout came out: at 26 rows "cache read" and the tokens sent
+/// went while a cache write stayed, and 6 of 10 tools were missing without a word (review 40).
+const GIVES: [(usize, usize); 15] = [(FILES, 8), (TOOLS, 8), (FILES, 6), (TOOLS, 6), (TOOLS, 5), (FILES, 4), (CHART, 2), (CAPTION, 0), (TOOLS, 3), (FILES, 2), (CHART, 0), (TOOLS, 2), (FILES, 1), (PACE, 1), (CONTEXT, 3)];
+
+/// `want` rows cut to `room`, by `GIVES`.
+fn give_way(mut want: [usize; 6], room: usize) -> [usize; 6] {
+    for (part, least) in GIVES {
+        let over = want.iter().sum::<usize>().saturating_sub(room);
+        want[part] -= over.min(want[part].saturating_sub(least));
+    }
+    want
+}
+
+/// The instruments beside the transcript: one column, a rule over each part. A part shows once it has something to say, and
+/// those above it stay where they are: the session and what it costs, then the context, the tokens, the tools and the files.
+/// Until then a line says what comes (seven boxes of zeros stood here: "no model calls yet", "none yet", "0 0%").
+fn draw_rail(f: &mut Frame, side: Rect, s: &Session, v: &View, th: &Theme, (glyph, label, color): (&str, &str, Color)) -> Areas {
+    let w = side.width.saturating_sub(4) as usize;
+    let calls = !s.turn_usage.is_empty();
+    let plain_line = |t: String, c: Color| Line::from(Span::styled(t, st(c)));
+    let mut areas = Areas::default();
+    // a replay's rail opens nothing
+    let opens = |name: &str, how: &str| if v.live { format!("{name}   {how}") } else { name.to_string() };
+
+    // the session
+    let play = if v.paused { "paused".to_string() } else { format!("{:.1}×", v.speed) };
+    let mark = if glyph.is_empty() { String::new() } else { format!("{glyph} ") };
+    let label = if mark.width() + label.width() > w && s.waiting_note.is_some() { "no output yet" } else { label };
+    let busy = s.busy(v.clock_ms);
+    let session = vec![
+        Line::from(vec![Span::styled(mark.clone(), st(color)), Span::styled(ellipsis(label, w.saturating_sub(mark.width())), st(color).add_modifier(Modifier::BOLD))]),
+        // elapsed: the whole session, the user's own time too; working: message to last token, summed
+        plain_line([Some(format!("elapsed {}", long_clock(v.clock_ms - v.since_ms + s.earlier_ms))), (busy > 0.0).then(|| format!("working {}", long_clock(busy)))].into_iter().flatten().collect::<Vec<_>>().join("  "), th.text),
+        // model calls, as the row under an answer counts them ("turn 5" after one message, design review 11)
+        plain_line([(s.turns > 0).then(|| format!("calls {}", s.turns)), Some(if v.live { format!("{}  {}", if s.profile.is_empty() { "lean" } else { &s.profile }, s.mode) } else { format!("replay {play}") })].into_iter().flatten().collect::<Vec<_>>().join("  "), th.text),
+    ];
+    let cost = cost_lines(s, th, w);
+    let context = context_lines(s, v, th, w);
+    let tools = tool_tally(s);
+    let files = file_lines(v, th, w);
+
+    // the rows each part gets: a rule over all but the first, whose title is the frame's
+    let rows = side.height.saturating_sub(2) as usize;
+    let rules = 1 + 2 * usize::from(calls) + usize::from(!tools.is_empty()) + usize::from(!files.is_empty());
+    let want = [context.len(), if calls { 3 } else { 0 }, usize::from(calls), if calls { 2 } else { 0 }, tools.len(), files.len()];
+    let got = give_way(want, rows.saturating_sub(session.len() + cost.len() + rules + usize::from(calls)));
+
+    f.render_widget(Panel::bordered().border_type(BorderType::Rounded).border_style(st(th.border)), side);
+    let mut y = side.y;
+    // a part's rule and rows: (all of it, its rows inside), nothing past the frame
+    let mut part = |f: &mut Frame, title: &str, n: usize, hot: bool, gauge: Option<(f64, Color)>| {
+        let n = (n as u16).min((side.bottom().saturating_sub(2)).saturating_sub(y));
+        let all = Rect::new(side.x, y, side.width, n + 1);
+        rule(f, all, title, hot && under_mouse(v, all), gauge, y == side.y, th);
+        y += n + 1;
+        (all, Rect::new(side.x + 2, all.y + 1, w as u16, n))
+    };
+    let (_, at) = part(f, "session", session.len(), false, None);
+    f.render_widget(Paragraph::new(session), at);
+    let (all, at) = part(f, &opens("cost", "/usage"), cost.len(), true, None);
+    areas.cost = Some(all);
+    f.render_widget(Paragraph::new(cost), at);
+
+    if calls {
+        // how full the model's window is, on the rule itself: as the model reports it, none until claude's first result or
+        // on the own loop without one (the window stood at "1% of 200k" for a local model, review 12)
+        let full = s.context_window.filter(|w| *w > 0 && s.context > 0).map(|w| s.context as f64 / w as f64);
+        let title = full.map_or("context".to_string(), |x| format!("context {}", if x < 0.005 { "<1%".into() } else { format!("{:.0}%", x * 100.0) }));
+        let (_, at) = part(f, &title, got[CONTEXT], false, full.map(|x| (x, if x >= 0.85 { th.warn } else { th.accent })));
+        f.render_widget(Paragraph::new(context), at);
+
+        let (all, at) = part(f, &opens("tokens", "click"), 1 + got[CHART] + got[CAPTION] + got[PACE], true, None);
+        areas.tokens = Some(all);
+        areas.bars = draw_tokens(f, at, s, v, th, got[CHART] as u16, got[CAPTION] as u16);
+    }
+
+    if !tools.is_empty() {
+        let (all, at) = part(f, &opens("tools", "click"), got[TOOLS], false, None);
+        areas.pulse = all;
+        areas.tool_rows = draw_tools(f, at, all, &tools, v, th);
+    }
+
+    if !files.is_empty() {
+        let (all, at) = part(f, &opens("files", "click"), got[FILES], true, None);
+        areas.files = Some(all);
+        f.render_widget(Paragraph::new(cut_files(files, at.height as usize, th)), at);
+    }
+
+    // what the empty column is for, until something is in it
+    if !calls && tools.is_empty() && areas.files.is_none() {
+        let at = Rect::new(side.x + 2, (y + 2).min(side.bottom()), w as u16, 2.min(side.bottom().saturating_sub(y + 3)));
+        f.render_widget(Paragraph::new(Span::styled("Context, tokens, tools and files show here once there are any.", st(th.faint))).wrap(Wrap { trim: true }), at);
+    }
+    areas
+}
+
+/// The rule over a part of the rail, its title in it: the frame's own top row for the first. One that opens something on a
+/// click takes the accent colour under the mouse, so it reads as clickable (a user saw no change over "tools" or "tokens",
+/// 2026-11-05). A `gauge` fills the rule from the title on: a heavy line, so it reads without colour too.
+fn rule(f: &mut Frame, part: Rect, title: &str, hot: bool, gauge: Option<(f64, Color)>, first: bool, th: &Theme) {
+    let (line, name) = if hot { (th.accent, th.accent) } else { (th.border, th.dim) };
+    let title = format!(" {title} ");
+    let rest = (part.width as usize).saturating_sub(2 + title.width());
+    let filled = gauge.map_or(0, |(x, _)| ((x.clamp(0.0, 1.0) * rest as f64).round() as usize).max(1).min(rest));
+    let (l, r) = if first { ("╭", "╮") } else { ("├", "┤") };
+    f.render_widget(Paragraph::new(Line::from(vec![Span::styled(l, st(line)), Span::styled(title, st(name).add_modifier(Modifier::BOLD)),
+        Span::styled("━".repeat(filled), st(gauge.map_or(line, |g| g.1))), Span::styled("─".repeat(rest - filled), st(line)), Span::styled(r, st(line))])), Rect { height: 1, ..part });
+}
+
+/// A clock in the rail: with seconds up to 100 hours, then "123h 51m" (two of them share 34 columns).
+fn long_clock(ms: f64) -> String {
+    let secs = (ms.max(0.0) / 1000.0) as u64;
+    if secs < 360_000 { clock_str(ms) } else { format!("{}h {:02}m", secs / 3600, secs / 60 % 60) }
+}
+
+/// The first of `ways` to say it that fits `w` whole, else the last: a number cut at the edge read as another one ("last
+/// 100%" as "last 1", an average of 1.8 minutes as "1.8").
+fn that_fits(ways: Vec<Line<'static>>, w: usize) -> Line<'static> {
+    let at = ways.iter().position(|l| l.width() <= w).unwrap_or(ways.len() - 1);
+    ways.into_iter().nth(at).unwrap_or_default()
+}
+
+/// What the session cost, per call where that fits, then the account in use, then another only when it needs you, each on a
+/// line of its own (on one line the sidebar cut a balance to "$8", 2026-11-02); every account a click away (/usage).
+fn cost_lines(s: &Session, th: &Theme, w: usize) -> Vec<Line<'static>> {
+    let text = cost_str(s);
+    let money = |t: &str| Span::styled(t.to_string(), st(if text == "free" { th.ok } else { th.text }).add_modifier(Modifier::BOLD));
+    let priced = text != "free" && !text.starts_with("on ");
+    let mut lines = if s.turns == 0 && priced && s.cost() == 0.0 {
+        vec![Line::from(Span::styled("no spend yet", st(th.faint)))]
+    } else {
+        // every call the total paid for, subagents' too
+        let each = Span::styled(format!("   {}/call", usd(s.cost() / s.paid_calls().max(1) as f64)), st(th.dim));
+        let whole = Line::from(money(&text));
+        match text.split_once(" + ") {
+            // money and plan on a line each where one does not hold both
+            Some((paid, plan)) if whole.width() > w => vec![Line::from(money(&format!("{paid} +"))), Line::from(money(&ellipsis(plan, w)))],
+            _ if priced && s.turns > 0 => vec![that_fits(vec![Line::from(vec![money(&text), each]), Line::from(money(&ellipsis(&text, w)))], w)],
+            _ => vec![Line::from(money(&ellipsis(&text, w)))],
+        }
+    };
+    let (own, other) = account_rows(s, th);
+    lines.extend([own, other].into_iter().filter(|l| l.width() > 0));
+    lines
+}
+
+/// The context's size and what the prompt cache did with it. Its rows are there from the first call on, so nothing below moves
+/// when the call's count comes.
+fn context_lines(s: &Session, v: &View, th: &Theme, w: usize) -> Vec<Line<'static>> {
+    if s.turn_usage.is_empty() {
+        return vec![];
+    }
+    let row = |name: &str, rest: Vec<Span<'static>>| Line::from([vec![Span::styled(format!("{name:<12}"), st(th.text))], rest].concat());
+    let said = |t: String| Span::styled(t, st(th.text));
+    let size = match (s.context, s.context_window) {
+        (0, _) => Line::from(Span::styled("counted when the first call ends", st(th.faint))),
+        (n, Some(all)) => Line::from(vec![said(human(n)), Span::styled(format!(" of {}", human(all).replace(".00M", "M").replace(".0k", "k")), st(th.dim))]),
+        (n, None) => Line::from(vec![said(human(n)), Span::styled(" tokens", st(th.dim))]),
+    };
+    // of everything sent, the share read back from the cache (a tenth of the price on claude), and the last call's (what Claude
+    // Code's cache meters show: one call after a short exchange reads ~99%, the whole session less, since every call writes
+    // what is new once)
+    let (read, misses) = (s.usage.cache_read, s.cache_misses());
+    let pct = pct_tenths(read, s.usage.total_in());
+    let last = s.last_call_hit().map_or(String::new(), |h| format!("   last {:.0}%", h * 100.0));
+    let read_row = |pct: String| row("cache read", vec![said(format!("{} {pct}%{last}", human(read)))]);
+    let whole = pct.split('.').next().unwrap_or_default().to_string();
+    let miss = match misses { 1 => "1 miss".to_string(), n => format!("{n} misses") };
+    let miss = Span::styled(if misses == 0 { String::new() } else { format!("   {miss}") }, st(th.warn));
+    let mut rows = vec![size,
+        if read > 0 { that_fits(vec![read_row(pct), read_row(whole)], w) } else if s.last_call_hit().is_some() { row("cache read", vec![Span::styled("nothing yet", st(th.dim))]) } else { Line::default() },
+        // what went into the cache: written once at a premium, it is most of what a turn adds; a provider that writes it
+        // unasked says nothing of it
+        if s.usage.cache_write > 0 { row("cache write", vec![said(human(s.usage.cache_write)), miss]) }
+        else if read > 0 { row("cache miss", vec![if misses == 0 { Span::styled("none", st(th.dim)) } else { Span::styled(format!("{misses} of {} calls", s.turns), st(th.warn)) }]) }
+        else { Line::default() }];
+    // how long the cache stays warm: after that the next call writes the whole context again
+    if let Some((left, ttl)) = s.cache_left(v.clock_ms).zip(s.cache_ttl_ms) {
+        let life = if ttl >= 3_600_000.0 { "1h" } else { "5m" };
+        // expired: what the next message costs, before it is sent (Session::rebuild), the cache's life in the label: beside a
+        // count (50k and more) "cold (5m), re-reads" never fits ("expired (5m) · next re-reads 120.0k" ran past the panel's
+        // edge until 2026-11-29)
+        let (name, text, color) = match (left > 0.0, s.rebuild()) {
+            (true, _) => ("cache life".to_string(), format!("{} of {life}", clock_str(left)), th.dim),
+            (false, Some((t, _))) => (format!("cache ({life})"), format!("cold, re-reads {}", human(t)), th.warn),
+            (false, None) => ("cache life".to_string(), format!("expired ({life})"), th.warn),
+        };
+        rows.push(row(&name, vec![Span::styled(text, st(color))]));
+    } else if s.price_m.is_none() && s.model.starts_with("claude-") {
+        rows.push(Line::default());
+    }
+    rows
+}
+
+/// The tokens sent and written, a bar for each call's output and how fast they came. The bars' place and the first one's call.
+fn draw_tokens(f: &mut Frame, a: Rect, s: &Session, v: &View, th: &Theme, chart: u16, caption: u16) -> Option<(Rect, usize)> {
+    let [sent, chart, caption, pace] = Layout::vertical([Constraint::Length(1), Constraint::Length(chart), Constraint::Length(caption), Constraint::Min(0)]).areas(a);
+    f.render_widget(
+        Paragraph::new(Line::from(vec![
+            // sent: every call's whole input added up (each call sends the conversation again), not the context's size
+            Span::styled("↑ ", st(th.faint)),
+            Span::styled(human(s.usage.total_in()), st(th.text)),
+            Span::styled(" sent  ↓ ", st(th.faint)),
+            Span::styled(human(s.usage.output), st(th.text)),
+            Span::styled(" out", st(th.faint)),
+        ])),
+        sent,
+    );
+    let data: Vec<u64> = s.turn_usage.iter().map(|u| u.output).collect();
+    // a y axis beside the bars: the tallest bar's value on top, 0 at the bottom (a user could not read the bare bars), as wide
+    // as its numbers ("12.3k" touched the bars)
+    let label_of = |n: usize| data[data.len().saturating_sub(n)..].iter().copied().max().unwrap_or(0);
+    let side = (human(label_of(chart.width as usize)).width() as u16).max(4) + 1;
+    let [axis, spark] = Layout::horizontal([Constraint::Length(side), Constraint::Min(1)]).areas(chart);
+    let first = data.len().saturating_sub(spark.width as usize);
+    let top = label_of(spark.width as usize);
+    // one bar per model call, the newest on the right; the mouse over a bar names that call, a click lists them all
+    let said = match v.hover_call.filter(|i| *i < data.len()) {
+        Some(i) => {
+            let c = s.call_time(i);
+            let first = c.and_then(|c| c.ttft_ms).map(|ms| (super::tenths(ms / 1000.0), " first"));
+            let rate = c.filter(|c| c.gen_ms > 0.0).map(|c| (format!("{:.0}", c.out as f64 / c.gen_ms * 1000.0), " t/s"));
+            // whole at every width: closer together, then without the wait (the list a click opens has it all)
+            let said = |gap: &'static str, facts: Vec<Option<(String, &'static str)>>| Line::from([Span::styled(format!("#{} ", i + 1), st(th.faint)), Span::styled(human(data[i]), st(th.text)), Span::styled(" out", st(th.faint))].into_iter()
+                .chain(facts.into_iter().flatten().flat_map(|(n, what)| [Span::raw(gap), Span::styled(n, st(th.text)), Span::styled(what, st(th.faint))])).collect::<Vec<_>>());
+            that_fits(vec![said("   ", vec![first.clone(), rate.clone()]), said("  ", vec![first, rate.clone()]), said("   ", vec![rate])], a.width as usize)
+        }
+        None => Line::from(Span::styled(if data.len() == 1 { "out per call   #1".to_string() } else { format!("out per call   #{}–{}", first + 1, data.len()) }, st(th.faint))),
+    };
+    let mut ylab = vec![Line::from(Span::styled(format!("{:>1$}", human(top), side as usize - 1), st(th.faint)))];
+    ylab.extend((1..axis.height.saturating_sub(1)).map(|_| Line::default()));
+    if axis.height > 1 {
+        ylab.push(Line::from(Span::styled(format!("{:>1$}", "0", side as usize - 1), st(th.faint))));
+    }
+    f.render_widget(Paragraph::new(ylab), axis);
+    // the call in flight, live: the wait for its first token, then how fast it writes (≈: its output is estimated until it
+    // ends); between calls the last one's exact figures
+    let secs = |ms: f64| super::tenths(ms / 1000.0);
+    let pace_line = match (s.in_flight(), s.calls.last()) {
+        (Some((start, None, _)), _) => vec![Line::from(vec![Span::styled("waiting for first token   ", st(th.faint)), Span::styled(secs(v.clock_ms - start), st(th.text))])],
+        (Some((start, Some(first), est)), _) => {
+            let rate = if v.clock_ms - first > 500.0 { format!("≈{:.0}", est / (v.clock_ms - first) * 1000.0) } else { "…".into() };
+            vec![Line::from(vec![Span::styled(rate, st(th.text)), Span::styled(" t/s   ", st(th.faint)), Span::styled(secs(first - start), st(th.text)), Span::styled(" to first token", st(th.faint))])]
+        }
+        // between calls the session's figures, as the run's summary line has them: the last call's alone (743 tok/s beside
+        // the summary's 788, a user asking which was right, 2026-11-12) are one click away, on the chart above
+        (None, Some(_)) => {
+            let (ttft, tps, e2e) = crate::session::speed(&s.calls);
+            let mut l = vec![];
+            if let Some(r) = tps {
+                l.extend([Span::styled(format!("{r:.0}"), st(th.text)), Span::styled(" t/s writing", st(th.faint))]);
+            }
+            if let Some(e) = e2e {
+                l.extend([Span::styled(if l.is_empty() { "" } else { "   " }, st(th.faint)), Span::styled(format!("{e:.0}"), st(th.text)),
+                    Span::styled(if tps.is_some() { " end to end" } else { " t/s end to end" }, st(th.faint))]);
+            }
+            // the wait on a row of its own: after the speeds it broke inside "to first token" in a wide rail
+            let wait = ttft.map(|t| Line::from(vec![Span::styled(secs(t), st(th.text)), Span::styled(" to first token", st(th.faint))]));
+            (!l.is_empty()).then(|| Line::from(l)).into_iter().chain(wait).collect()
+        }
+        (None, None) => vec![],
+    };
+    // where the caption gave way, the call under the mouse is named on the row below the bars all the same
+    let instead = caption.height == 0 && v.hover_call.is_some_and(|i| i < data.len());
+    f.render_widget(Paragraph::new(if instead { vec![said.clone()] } else { pace_line }), pace);
+    f.render_widget(Paragraph::new(said), caption);
+    let bars = data[first..].iter().enumerate().map(|(k, &n)| {
+        let b = SparklineBar::from(n);
+        if v.hover_call == Some(first + k) { b.style(Some(st(th.text))) } else { b }
+    });
+    f.render_widget(Sparkline::default().data(bars).max(top.max(1)).style(st(th.dim)), spark);
+    (spark.height > 0).then_some((spark, first))
+}
+
+/// Each tool's calls, how they went, their time in all and a call (a user asked for both: 14 Agent calls at 1842 s said little
+/// alone), under the heads on the rule `part` begins with. Where the rows don't hold them all, the ones called most, in their
+/// usual order, and how many are left out. The rows and the tool on each, for a click.
+fn draw_tools(f: &mut Frame, a: Rect, part: Rect, tools: &[(String, usize, usize, f64, usize)], v: &View, th: &Theme) -> Vec<(Rect, String)> {
+    let room = a.height as usize;
+    let mut shown: Vec<usize> = (0..tools.len()).collect();
+    if tools.len() > room {
+        shown.sort_by_key(|i| std::cmp::Reverse(tools[*i].1));
+        shown.truncate(room.saturating_sub(1));
+        shown.sort_unstable();
+    }
+    let names = tool_names(tools);
+    let calls = shown.iter().map(|i| tools[*i].1.to_string().len() + 1).max().unwrap_or(2);
+    // ticked once every call has run: a call still running, or waiting for a yes, showed "✓" already
+    let went = |i: usize| match (tools[i].2, tools[i].4) {
+        (e @ 1.., _) => (format!("✗{e}"), th.err),
+        (0, 1..) => ("…".into(), th.faint),
+        (0, 0) => ("✓".into(), th.ok),
+    };
+    let marks = shown.iter().map(|i| went(*i).0.width()).max().unwrap_or(1);
+    // name, ×calls, how they went, 6 columns each for the times ("59.9 s", "<0.1 s", "120.0h")
+    let nw = (a.width as usize).saturating_sub(calls + marks + 12 + 4);
+    let mut at = vec![];
+    let mut rows = vec![];
+    for (k, &i) in shown.iter().enumerate() {
+        let (name, n, _, secs, open) = &tools[i];
+        let row = Rect::new(a.x, a.y + k as u16, a.width, 1);
+        let (mark, color) = went(i);
+        rows.push(Line::from(vec![
+            Span::styled(format!("{} ", pad(&names[i], nw)), st(th.ink2).add_modifier(Modifier::BOLD)),
+            Span::styled(format!("{:>calls$} ", format!("×{n}")), st(th.text)),
+            Span::styled(format!("{} ", pad(&mark, marks)), st(color)),
+            Span::styled(format!("{:>6} ", dur(*secs)), st(th.faint)),
+            Span::styled(format!("{:>6}", dur(secs / (n - open).max(1) as f64)), st(th.dim)),
+        ]).style(if under_mouse(v, row) { Style::new().bg(th.surface) } else { Style::new() }));
+        at.push((row, name.clone()));
+    }
+    if shown.len() < tools.len() {
+        let left: usize = tools.iter().map(|t| t.1).sum::<usize>() - shown.iter().map(|i| tools[*i].1).sum::<usize>();
+        // a click on this row lists every tool (no name: `main::every_tool`)
+        let row = Rect::new(a.x, a.y + shown.len() as u16, a.width, 1);
+        let hot = under_mouse(v, row);
+        rows.push(Line::from(Span::styled(ellipsis(&format!("+{} more   {left} call{}", tools.len() - shown.len(), if left == 1 { "" } else { "s" }), a.width as usize), st(if hot { th.text } else { th.faint })))
+            .style(if hot { Style::new().bg(th.surface) } else { Style::new() }));
+        at.push((row, String::new()));
+    }
+    f.render_widget(Paragraph::new(rows), a);
+    // the rule in the accent colour with a row under the mouse, and the times' heads over their columns
+    if at.iter().any(|(r, _)| under_mouse(v, *r)) {
+        rule(f, part, "tools   click", true, None, false, th);
+    }
+    if a.height > 0 {
+        for (head, right) in [(" total ", a.right() - 6), (" avg ", a.right() + 1)] {
+            f.render_widget(Paragraph::new(Span::styled(head, st(th.faint))), Rect::new(right - head.len() as u16, part.y, head.len() as u16, 1));
+        }
+    }
+    at
+}
+
+/// The tools' names as the rail says them: an MCP server's tool by its own name ("mcp__github__" alone filled the column, the
+/// same for each of its tools), by its end where two servers have one of that name.
+pub fn tool_names(tools: &[(String, usize, usize, f64, usize)]) -> Vec<String> {
+    let own = |n: &str| n.strip_prefix("mcp__").and_then(|r| r.split_once("__")).map_or(n.to_string(), |(_, t)| t.to_string());
+    tools.iter().map(|t| {
+        let name = own(&t.0);
+        if tools.iter().filter(|o| own(&o.0) == name).count() > 1 { t.0.strip_prefix("mcp__").unwrap_or(&t.0).replacen("__", " ", 1) } else { name }
+    }).collect()
+}
+
+/// `t` in exactly `w` columns: its end left out ("…") where it is longer.
+fn pad(t: &str, w: usize) -> String {
+    let t = ellipsis(t, w);
+    let gap = w.saturating_sub(t.width());
+    t + &" ".repeat(gap)
+}
+
+/// The files this conversation changed (git, and its edit tools): a total, then each with its counts, the generated ones
+/// (caches, build output) a count at the end, so real edited files are never buried behind .pyc (review 24, C3). A click here
+/// (or /diff) opens all of them with their diffs.
+fn file_lines(v: &View, th: &Theme, w: usize) -> Vec<Line<'static>> {
+    if v.changed.is_empty() {
+        return vec![];
+    }
+    let real: Vec<&Changed> = v.changed.iter().filter(|c| !is_generated(&c.path)).collect();
+    let generated = if real.is_empty() { 0 } else { v.changed.len() - real.len() };
+    let listed: Vec<&Changed> = if real.is_empty() { v.changed.iter().collect() } else { real };
+    // the counts git has: nothing for a zero
+    let counts = |add: u64, del: u64| [(add, '+', th.ok), (del, '−', th.err)].into_iter().filter(|c| c.0 > 0).map(|(n, sign, c)| Span::styled(format!(" {sign}{n}"), st(c))).collect::<Vec<_>>();
+    let (add, del) = listed.iter().fold((0, 0), |(x, y), c| (x + c.added, y + c.removed));
+    let mut rows = vec![Line::from([vec![Span::styled(files_n(listed.len()), st(th.text))], counts(add, del)].concat())];
+    rows.extend(listed.iter().map(|c| {
+        let n = counts(c.added, c.removed);
+        let path = fit_path(&super::plain(&c.path), w.saturating_sub(n.iter().map(|s| s.content.width()).sum()));
+        Line::from([vec![Span::styled(path, st(th.dim))], n].concat())
+    }));
+    if generated > 0 {
+        rows.push(Line::from(Span::styled(format!("+{generated} generated"), st(th.faint))));
+    }
+    rows
+}
+
+/// The files' rows in `room`: the total stays, at least one name beside it where two rows are left, and how many are out.
+fn cut_files(mut rows: Vec<Line<'static>>, room: usize, th: &Theme) -> Vec<Line<'static>> {
+    if rows.len() > room {
+        let keep = if room <= 2 { room } else { room - 1 };
+        let out = rows.len() - keep;
+        rows.truncate(keep);
+        if room > 2 {
+            rows.push(Line::from(Span::styled(format!("+{out} more"), st(th.faint))));
+        }
+    }
+    rows
 }
 
 /// The pinned question's height: its two rows in a box.
@@ -428,23 +541,8 @@ fn pin_rows(q: &str, v: &View, th: &Theme, width: u16) -> Vec<Line<'static>> {
     vec![head, keys]
 }
 
-fn kv(k: &str, v: &str, th: &Theme) -> Span<'static> {
-    Span::styled(format!("{k} {v}"), st(th.text))
-}
-
-fn gauge(f: &mut Frame, area: Rect, ratio: f64, label: &str, color: Color, th: &Theme) {
-    f.render_widget(
-        LineGauge::default()
-            .ratio(ratio.clamp(0.0, 1.0))
-            .label(Span::styled(label.to_string(), st(th.text)))
-            .filled_style(st(color))
-            .unfilled_style(st(th.border)),
-        area,
-    );
-}
-
 /// (tool, calls, failures, total seconds, calls without a result yet), in first-use order.
-fn tool_tally(s: &Session) -> Vec<(String, usize, usize, f64, usize)> {
+pub fn tool_tally(s: &Session) -> Vec<(String, usize, usize, f64, usize)> {
     let mut out: Vec<(String, usize, usize, f64, usize)> = Vec::new();
     for b in &s.blocks {
         let Block::Tool(t) = b else { continue };
@@ -466,7 +564,7 @@ fn tool_tally(s: &Session) -> Vec<(String, usize, usize, f64, usize)> {
 }
 
 /// A duration in its own unit: "7.1 s" ("<0.1 s", not "0.0s"), "30.7m", "1.2h".
-fn dur(secs: f64) -> String {
+pub fn dur(secs: f64) -> String {
     if secs < 60.0 { super::tenths(secs) } else if secs < 3600.0 { format!("{:.1}m", secs / 60.0) } else { format!("{:.1}h", secs / 3600.0) }
 }
 

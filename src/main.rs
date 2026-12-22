@@ -682,7 +682,8 @@ fn main() -> Result<()> {
                     let (sid, rec) = previous_session(&base, &std::env::current_dir()?, id.as_deref())
                         .context("no earlier tazuna session in this repo to continue")?;
                     live.resume(&sid);
-                    rec
+                    let whole = sessions_of(&base, &std::env::current_dir()?).into_iter().find(|e| e.ids.contains(&sid));
+                    Some((rec, whole))
                 }
                 None => None,
             };
@@ -779,26 +780,29 @@ impl LateAnswer {
 }
 
 /// `-c` and `--resume`: a continued session shows what came before (claude has it; the screen should too), then the notice
-/// that the exit's recap counts this sitting from.
-fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::path::PathBuf>) {
-    if let Some((p, r)) = earlier.and_then(|p| Replay::load(&p, true).ok().map(|r| (p, r))) {
-        // ponytail: the whole recording's last call, not the session's own (`-c` replays all of it); pass the session's
-        // ids here if a recording with several conversations reads warm after `-c`
-        let last = last_call_in(&r, &p, None);
-        s.replaying = true;
-        s.replay_base = recording_start(&p);
-        for (t, e) in r.events() {
-            s.apply(e, *t);
-            live.heard_before(e); // a chat's answers from the agent that its next message carries
+/// that the exit's recap counts this sitting from. `whole`: the conversation as `/resume` lists it, every recording of it;
+/// without one, the last recording as it is.
+fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::path::PathBuf>, whole: Option<&Earlier>) {
+    let last = match whole.filter(|e| !e.recordings.is_empty()) {
+        Some(e) => replay_earlier(s, live, e),
+        None => {
+            let Some((p, r)) = earlier.and_then(|p| Replay::load(&p, true).ok().map(|r| (p, r))) else { return };
+            s.replaying = true;
+            s.replay_base = recording_start(&p);
+            for (t, e) in r.events() {
+                s.apply(e, *t);
+                live.heard_before(e); // a chat's answers from the agent that its next message carries
+            }
+            s.replaying = false;
+            last_call_in(&r, &p, None)
         }
-        // its subagents went with its process
-        s.apply(&json!({"type": "harness_tasks_end"}), 0.0);
-        s.replaying = false;
-        // a notice also closes the old process's cost: the resumed process reports from $0
-        s.apply(&json!({"type": "harness_notice", "text": "── continued from here ──", "error": false}), 0.0);
-        s.process_gone();
-        s.replayed(live.elapsed_ms(), last);
-    }
+    };
+    // its subagents went with its process
+    s.apply(&json!({"type": "harness_tasks_end"}), 0.0);
+    // a notice also closes the old process's cost: the resumed process reports from $0
+    s.apply(&json!({"type": "harness_notice", "text": "── continued from here ──", "error": false}), 0.0);
+    s.process_gone();
+    s.replayed(live.elapsed_ms(), last);
 }
 
 /// A setting kept as one small file of its own in ~/.config/tazuna (None: the file goes, back to the default): an error
@@ -4014,7 +4018,7 @@ fn tool_calls(s: &Session, name: &str) -> ui::ListPanel {
         _ => ui::plain(&ui::tool_summary(t, s)),
     })).collect();
     ui::ListPanel {
-        title: format!("{name} ×{}   {} in all   {} a call   longest {}", calls.len(), ui::tenths(total), ui::tenths(total / secs.len().max(1) as f64), ui::tenths(longest)),
+        title: format!("{name} ×{}   {} in all   {} a call   longest {}", calls.len(), ui::cockpit::dur(total), ui::cockpit::dur(total / secs.len().max(1) as f64), ui::cockpit::dur(longest)),
         head: format!("{:>3}  {:>7}     what", "#", "took"),
         rows,
         scroll: 0,
@@ -4027,13 +4031,32 @@ fn tool_calls(s: &Session, name: &str) -> ui::ListPanel {
     }
 }
 
+/// Every tool of the session (a click on "+6 more" under the cockpit's tools), the most called first.
+fn every_tool(s: &Session) -> ui::ListPanel {
+    let tools = ui::cockpit::tool_tally(s);
+    let names = ui::cockpit::tool_names(&tools);
+    let mut order: Vec<usize> = (0..tools.len()).collect();
+    order.sort_by_key(|i| std::cmp::Reverse(tools[*i].1));
+    let rows = order.into_iter().map(|i| {
+        let (_, n, failed, secs, open) = &tools[i];
+        let ran = n - open;
+        (format!("{n:>5}  {:>6}  {:>7}  {:>7}  {}", if *failed > 0 { failed.to_string() } else { "-".into() }, if ran > 0 { ui::cockpit::dur(*secs) } else { "-".into() }, if ran > 0 { ui::cockpit::dur(secs / ran as f64) } else { "-".into() }, names[i]), ui::Tone::Plain)
+    }).collect();
+    info_list(format!("tools   {}, {} calls", tools.len(), tools.iter().map(|t| t.1).sum::<usize>()), format!("{:>5}  {:>6}  {:>7}  {:>7}  tool", "calls", "failed", "in all", "a call"), rows)
+}
+
 /// Every model call (a click on the tokens panel): what it sent and read from cache, what it wrote, its first token
 /// and its speed.
 const ACCOUNTS: &str = "usage   your accounts";
 
 /// A command's answer as a panel of rows (/keys, /mcp): a heading per part, rows in columns, nothing cut.
 fn info_panel(title: &str, rows: Vec<(String, ui::Tone)>) -> ui::ListPanel {
-    ui::ListPanel { pending: false, title: title.into(), head: String::new(), links: vec![None; rows.len()], details: vec![None; rows.len()], rows,
+    info_list(title.into(), String::new(), rows)
+}
+
+/// Rows to read under their heads: none opens anything.
+fn info_list(title: String, head: String, rows: Vec<(String, ui::Tone)>) -> ui::ListPanel {
+    ui::ListPanel { pending: false, title, head, links: vec![None; rows.len()], details: vec![None; rows.len()], rows,
         scroll: 0, link_from: 0, hscroll: 0, open: Default::default() }
 }
 
@@ -4668,6 +4691,9 @@ fn new_conversation(live: &mut live::Live, s: &mut Session, v: &mut View, earlie
         Ok(()) => {
             v.open.clear();
             (v.hover, v.scroll, v.since_ms) = (None, 0, live.elapsed_ms());
+            // what its edit tools changed, at once (git's part comes with the next reply): the panel said no file was
+            // changed beside receipts that named them
+            v.changed = with_tools(vec![], s);
         }
         Err(err) => s.apply(&json!({"type": "harness_info", "text": format!("{err:#}")}), live.elapsed_ms()),
     }
@@ -4918,6 +4944,35 @@ fn unavailable_because(model: &str) -> String {
     }
 }
 
+/// An earlier conversation read back into `s` from every recording of it, at its events' own times, and when its last call
+/// began (Unix ms). `-c` and `--resume` read the last recording alone: opened a second time, a conversation showed that
+/// sitting's 43 calls and $5.41 of its 156 and $33 (review 40).
+fn replay_earlier(s: &mut Session, live: &mut live::Live, e: &Earlier) -> Option<f64> {
+    // Restoring doesn't wait between events; keep their recorded times for the receipts and the last call.
+    let (mut last, mut open): (Option<f64>, f64) = (None, 0.0);
+    s.replaying = true;
+    for p in &e.recordings {
+        if let Ok(r) = Replay::load(p, true) {
+            last = [last, last_call_in(&r, p, Some(&e.ids))].into_iter().flatten().reduce(f64::max);
+            s.replay_base = recording_start(p);
+            for part in conversation(r.events(), &e.ids) {
+                open += part.last().map_or(0.0, |l| l.0) - part.first().map_or(0.0, |f| f.0);
+                for (t, ev) in &part {
+                    s.apply(ev, *t);
+                    live.heard_before(ev);
+                }
+                // its costs are final: without this, the next part's restart at $0 read as a stopped turn
+                s.apply(&json!({"type": "harness_process_end"}), part.last().map_or(0.0, |e| e.0));
+            }
+            s.process_gone();
+        }
+    }
+    s.replaying = false;
+    // its age goes on from before: "elapsed 00:01  working 2:54:27" stood over a conversation of an afternoon
+    s.earlier_ms = (open / 1000.0).floor() * 1000.0;
+    last
+}
+
 /// `/new` and `/resume` (the terminal's and the app's): a fresh conversation, or an earlier one continued with its
 /// messages replayed from the recordings, on the model it needs.
 fn restart_session(live: &mut live::Live, s: &mut Session, earlier: Option<&Earlier>) -> Result<()> {
@@ -4939,25 +4994,7 @@ fn restart_session(live: &mut live::Live, s: &mut Session, earlier: Option<&Earl
     }
     *s = s.fresh();
     if let Some(e) = earlier {
-        // Restoring doesn't wait between events; keep their recorded times for the receipts and the last call.
-        let mut last: Option<f64> = None;
-        s.replaying = true;
-        for p in &e.recordings {
-            if let Ok(r) = Replay::load(p, true) {
-                last = [last, last_call_in(&r, p, Some(&e.ids))].into_iter().flatten().reduce(f64::max);
-                s.replay_base = recording_start(p);
-                for part in conversation(r.events(), &e.ids) {
-                    for (t, ev) in &part {
-                        s.apply(ev, *t);
-                        live.heard_before(ev);
-                    }
-                    // its costs are final: without this, the next part's restart at $0 read as a stopped turn
-                    s.apply(&json!({"type": "harness_process_end"}), part.last().map_or(0.0, |e| e.0));
-                }
-                s.process_gone();
-            }
-        }
-        s.replaying = false;
+        let last = replay_earlier(s, live, e);
         // the replay's calls began "now" on its clock: the cache counts from when its last call began instead (an old
         // conversation read as warm for 5 minutes), the run log's last run where its recordings do not say; none where a
         // message from here starts a new conversation
@@ -5052,11 +5089,13 @@ fn run_live(
     live: &mut live::Live,
     a: &Args,
     route: (f64, serde_json::Value),
-    earlier: Option<std::path::PathBuf>,
+    earlier: Option<(Option<std::path::PathBuf>, Option<Earlier>)>,
     probe: ui::Probe,
 ) -> Result<Option<String>> {
     let mut s = Session::new("", &live.effort);
-    continue_from(&mut s, live, earlier);
+    if let Some((rec, whole)) = earlier {
+        continue_from(&mut s, live, rec, whole.as_ref());
+    }
     s.cwd = std::env::current_dir()?.to_string_lossy().into_owned();
     s.apply(&route.1, route.0);
     s.mode = session::mode_name(&live.permission_mode).to_string();
@@ -5172,6 +5211,7 @@ fn run_live(
     let mut v = view(a.design, true, 1.0);
     Design::settle();
     v.toast = a.design_gone.map(|g| (Design::gone_note(g, "ctrl-t"), Instant::now()));
+    v.changed = with_tools(vec![], &s);
     let mut fx = Fx::new();
     let mut quit_at: Option<Instant> = None;
     let mut last = Instant::now();
@@ -5908,7 +5948,7 @@ fn run_live(
                                     v.list = None;
                                 }
                             } else if let Some((_, name)) = tool_rows.iter().find(|(r, _)| v.diff.is_none() && r.contains(pos)) {
-                                v.list = Some(tool_calls(&s, name));
+                                v.list = Some(if name.is_empty() { every_tool(&s) } else { tool_calls(&s, name) });
                             } else if tokens_area.is_some_and(|r| v.diff.is_none() && r.contains(pos)) && !s.turn_usage.is_empty() {
                                 v.list = Some(model_calls(&s));
                             } else if let Some(&(_, i)) = diff_files.iter().find(|(r, _)| v.diff.is_some() && r.contains(pos)) {
@@ -6402,7 +6442,6 @@ fn run_live(
                         if let Some(e) = real_at.and_then(|k| list.get(k)) {
                             new_conversation(live, &mut s, &mut v, Some(e));
                             (git_start, changes, changes_again) = (snapshot_later(), None, false);
-                            v.changed.clear();
                             ctx_hint = 0;
                         }
                     }
@@ -6427,7 +6466,6 @@ fn run_live(
                     if let Some(e) = list.get(i) {
                         new_conversation(live, &mut s, &mut v, Some(e));
                         (git_start, changes, changes_again) = (snapshot_later(), None, false);
-                        v.changed.clear();
                         ctx_hint = 0;
                     }
                 }
@@ -6440,7 +6478,6 @@ fn run_live(
                         Ok(r) => {
                             new_conversation(live, &mut s, &mut v, None);
                             (git_start, changes, changes_again) = (snapshot_later(), None, false);
-                            v.changed.clear();
                             ctx_hint = 0;
                             let n = r.text.chars().count().div_ceil(4) as u64;
                             s.apply(&json!({"type": "harness_info", "text": format!("your next message continues from “{}”: a summary of it goes in front (about {} tokens)", session::shown(&r.title, 60), ui::human(n))}), live.elapsed_ms());
@@ -7045,7 +7082,6 @@ fn run_live(
                             if fresh {
                                 new_conversation(live, &mut s, &mut v, None);
                                 (git_start, changes, changes_again) = (snapshot_later(), None, false);
-                                v.changed.clear();
                                 ctx_hint = 0;
                             }
                             s.apply(&e, t);
@@ -7237,7 +7273,6 @@ fn run_live(
                         ask => {
                             new_conversation(live, &mut s, &mut v, None);
                             (git_start, changes, changes_again) = (snapshot_later(), None, false);
-                            v.changed.clear();
                             ctx_hint = 0;
                             creating = creation_start(live, &mut s, ask);
                         }
@@ -7247,7 +7282,6 @@ fn run_live(
                 if text == "/new" {
                     new_conversation(live, &mut s, &mut v, None);
                     (git_start, changes, changes_again) = (snapshot_later(), None, false);
-                    v.changed.clear();
                     ctx_hint = 0;
                     continue;
                 }
@@ -7284,7 +7318,6 @@ fn run_live(
                             Some(e) => {
                                 new_conversation(live, &mut s, &mut v, Some(e));
                                 (git_start, changes, changes_again) = (snapshot_later(), None, false);
-                                v.changed.clear();
                                 ctx_hint = 0;
                             }
                             None => s.apply(&json!({"type": "harness_info", "text": format!("no session {id} in this repo: /resume lists them")}), live.elapsed_ms()),
@@ -8978,7 +9011,7 @@ mod tests {
         let mut live = live::Live::new("", "").unwrap();
         // -c
         let mut s = Session::new("", "medium");
-        super::continue_from(&mut s, &mut live, Some(rec.clone()));
+        super::continue_from(&mut s, &mut live, Some(rec.clone()), None);
         this_sitting(&mut s);
         let recap = ui::recap(&s, &[]).unwrap();
         assert!(recap.contains("   1 turn   ") && recap.contains("1 file changed +3 −0") && recap.ends_with("   3 s"), "{recap}");
@@ -8993,6 +9026,56 @@ mod tests {
         this_sitting(&mut s);
         let recap = ui::recap(&s, &[]).unwrap();
         assert!(recap.contains("   1 turn   ") && recap.contains("1 file changed +3 −0") && recap.ends_with("   3 s"), "{recap}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Review 40: the tools the cockpit leaves out are a click away, and a call still running is in no average.
+    #[test]
+    fn every_tool_is_listed_with_its_failures_and_times() {
+        let mut s = Session::new("", "");
+        let tool = |name: &str, error: bool, done: Option<f64>| session::Block::Tool(session::Tool { id: String::new(), name: name.into(), input: json!({}), result: done.map(|_| "x".into()), error, started_ms: 0.0, done_ms: done, sub: None, at: None });
+        s.blocks = vec![tool("Read", false, Some(500.0)), tool("Bash", true, Some(4_000.0)), tool("Bash", false, Some(2_000.0)), tool("Bash", false, None), tool("mcp__issues__search", false, None)];
+        let l = every_tool(&s);
+        assert_eq!(l.title, "tools   3, 5 calls");
+        assert_eq!(l.rows.iter().map(|r| r.0.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>(), ["3 1 6.0 s 3.0 s bash", "1 - 0.5 s 0.5 s read", "1 - - - search"]);
+        assert!(l.links.len() == 3 && l.details.len() == 3);
+    }
+
+    /// `-c` and `--resume` show all of a conversation, as `/resume` does: its calls, its cost, its age and its files over
+    /// every sitting. They showed the last recording's alone (review 40).
+    #[test]
+    fn a_conversation_continued_twice_is_shown_whole() {
+        let dir = std::env::temp_dir().join(format!("tazuna-twice-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let sitting = |n: u64, cost: f64| {
+            let p = dir.join(format!("{}-proj-{n}.jsonl", 1_000 + n));
+            let stream = |e| json!({"type": "stream_event", "event": e});
+            let events = [(0, json!({"type": "system", "subtype": "init", "session_id": "twice", "model": "claude-opus-5-6", "cwd": dir})), (500, json!({"type": "harness_user", "text": format!("part {n}")})),
+                (1_000, stream(json!({"type": "message_start"}))), (4_000, stream(json!({"type": "message_delta", "usage": {"input_tokens": 1_000, "output_tokens": 20}}))),
+                (4_100, json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": format!("w{n}"), "name": "Write", "input": {"file_path": dir.join(format!("{n}.txt")), "content": "a\n"}}]}})),
+                (5_000, json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": format!("w{n}"), "content": "ok"}]}})),
+                (60_700, json!({"type": "result", "subtype": "success", "session_id": "twice", "duration_ms": 9_000, "total_cost_usd": cost}))];
+            let lines: Vec<_> = events.iter().map(|(t, e)| json!({"t": t, "e": e}).to_string()).collect();
+            std::fs::write(&p, lines.join("\n")).unwrap();
+            p
+        };
+        let recordings = vec![sitting(1, 27.0), sitting(2, 5.0)];
+        let whole = super::Earlier { id: "twice".into(), ids: vec!["twice".into()], model: "claude-opus-5-6".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
+            first: "part 1".into(), last_at: 0, messages: 2, recordings: recordings.clone(), named: false, project: None };
+        let mut live = live::Live::new("claude-opus-5-6", "medium").unwrap();
+        let (mut by_flag, mut by_command) = (Session::new("", "medium"), Session::new("", "medium"));
+        super::continue_from(&mut by_flag, &mut live, recordings.last().cloned(), Some(&whole));
+        super::restart_session(&mut live, &mut by_command, Some(&whole)).unwrap();
+        for s in [&by_flag, &by_command] {
+            assert_eq!((s.turns, s.usage.input, s.cost(), s.earlier_ms), (2, 2_000, 32.0, 121_000.0));
+            assert_eq!(super::with_tools(vec![], s).len(), 2, "the files of both sittings");
+            assert_eq!(s.blocks.iter().filter(|b| matches!(b, session::Block::Prompt(_))).count(), 2);
+        }
+        // a recording the run log lost: the last one, as before
+        let mut alone = Session::new("", "medium");
+        super::continue_from(&mut alone, &mut live, recordings.last().cloned(), None);
+        assert_eq!((alone.turns, alone.cost()), (1, 5.0));
+        std::fs::remove_file(&live.rec_path).ok();
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -9072,7 +9155,7 @@ mod tests {
         let mut reopened = Session::new("", "medium");
         super::restart_session(&mut live, &mut reopened, Some(&earlier)).unwrap();
         let mut continued = Session::new("", "medium");
-        super::continue_from(&mut continued, &mut live, Some(rec));
+        super::continue_from(&mut continued, &mut live, Some(rec), None);
         for s in [reopened, continued] {
             let call = &s.view()["calls"][0];
             assert_eq!(call["first_ms"], json!(1300.0), "{call}");

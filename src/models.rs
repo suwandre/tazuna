@@ -1927,6 +1927,11 @@ pub fn local_running() -> Vec<String> {
     found.as_object().map(|o| o.keys().cloned().collect()).unwrap_or_default()
 }
 
+/// A model server on this machine, by its name.
+pub fn on_this_machine(name: &str) -> bool {
+    LOCAL.iter().any(|l| l.0 == name)
+}
+
 /// One of the local servers' APIs (what `--data trusted` lets through: the code does not leave the machine).
 pub fn local_server(url: &str) -> bool {
     LOCAL.iter().any(|l| l.1 == url.trim_end_matches('/'))

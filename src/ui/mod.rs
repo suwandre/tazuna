@@ -1,7 +1,7 @@
 //! Rendering. Two designs (zen and cockpit) share one transcript builder, one palette and one overlay frame, and differ
 //! in chrome and layout. Until 0.1.193 there were four: aurora and timeline went (design review 11).
 
-mod cockpit;
+pub mod cockpit;
 mod zen;
 
 use crate::session::{Activity, Block, Located, Session, Tool, change_counts, common_ends};
@@ -1726,7 +1726,7 @@ pub fn written_by_tools(s: &Session, skip: &[String]) -> Vec<Changed> {
         let i = match out.iter().position(|c| c.path == f) {
             Some(i) => i,
             None => {
-                out.push(Changed { path: f.clone(), from: None, added: 0, removed: 0, diff: Some(vec!["as the agent wrote it: git shows no change here now".into()]) });
+                out.push(Changed { path: f.clone(), from: None, added: 0, removed: 0, diff: Some(vec!["as the agent wrote it: git shows no change here since tazuna opened".into()]) });
                 out.len() - 1
             }
         };
@@ -2887,7 +2887,7 @@ pub fn account_rows(s: &Session, th: &Theme) -> (Line<'static>, Line<'static>) {
             Some(plan) => Line::from([vec![name("Claude")], plan].concat()),
             None => Line::from(Span::styled(if s.exact_cost.is_some() && !s.estimated { "exact (reported)" } else { "estimate (list prices)" }, st(th.faint))),
         }
-    } else if let Some(p) = &s.provider {
+    } else if let Some(p) = s.provider.as_ref().filter(|p| !crate::models::on_this_machine(p)) {
         let reading = s.credits.iter().find(|(n, ..)| n == p).and_then(|(_, l, needs)| Some((l.clone()?, *needs)));
         let plan = crate::models::LOGINS.iter().any(|l| l.name == p && l.plan);
         match reading {
@@ -2895,7 +2895,8 @@ pub fn account_rows(s: &Session, th: &Theme) -> (Line<'static>, Line<'static>) {
             None => Line::from(vec![name(p), Span::styled(if plan { "plan" } else { "no balance it reports" }, st(th.faint))]),
         }
     } else {
-        Line::from(Span::styled("on this machine: free", st(th.faint)))
+        // the same before the first message and after it: the own loop names no provider where nobody is paid
+        Line::from(Span::styled("on this machine", st(th.faint)))
     };
     // another account, only when it needs you
     let claude_high = s.limits.filter(|(h5, d7)| !on_claude && (*h5 >= 80.0 || *d7 >= 80.0));
@@ -2983,8 +2984,10 @@ fn draw_replay_footer(f: &mut Frame, area: Rect, v: &View, th: &Theme) {
 pub fn human(n: u64) -> String {
     match n {
         0..1_000 => n.to_string(),
-        1_000..1_000_000 => format!("{:.1}k", n as f64 / 1e3),
-        _ => format!("{:.2}M", n as f64 / 1e6),
+        1_000..999_950 => format!("{:.1}k", n as f64 / 1e3), // (then "1.00M", not "1000.0k")
+        999_950..9_995_000 => format!("{:.2}M", n as f64 / 1e6),
+        9_995_000..999_950_000 => format!("{:.1}M", n as f64 / 1e6),
+        _ => format!("{:.2}B", n as f64 / 1e9),
     }
 }
 
@@ -7395,7 +7398,7 @@ mod tests {
             term.backend().buffer().content().iter().map(|c| c.symbol()).collect::<String>()
         };
         let t = text(&v);
-        assert!(t.contains("12 files +186 −66") && t.contains("click: diffs") && t.contains("more"), "a total, the files that fit, the rest counted");
+        assert!(t.contains("12 files +186 −66") && t.contains("files   click") && t.contains("file11.ts"), "a total and the files");
         v.diff = Some(DiffPanel { selected: 1, diff: vec!["@@ -1,3 +1,4 @@".into(), "-old line".into(), "+new line".into()], scroll: 0, show_gen: false, wrap: true });
         let d = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         assert_eq!(first_change(&d(&["diff --git a/x b/x", "@@ -10,6 +10,7 @@ fn x()", " a", " b", "+c", " d"])), 12, "the first added line");
@@ -7531,22 +7534,25 @@ mod tests {
     fn cockpit_centers_its_reading_lane_and_hit_targets_inside_the_original_frame() {
         let mut s = Session::new("", "medium");
         s.blocks.push(Block::Text { text: "Read [the guide](https://example.com/guide).\n\n```rust\nlet answer = 42;\n```".into(), live: false });
+        s.turn_usage.push(crate::session::Usage { input: 900, output: 30, ..Default::default() });
         let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
-        for width in [80, 109, 110, 120, 130, 131, 132, 175] {
+        for width in [80, 109, 110, 120, 130, 131, 132, 140, 148, 175] {
             for live in [true, false] {
                 v.live = live;
                 let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, 34)).unwrap();
                 let mut areas = Areas::default();
                 term.draw(|f| { areas = draw(f, &s, &v); }).unwrap();
                 let lane = areas.transcript;
-                let frame_width = width - if width < 110 { 0 } else { 38 };
+                // the rail takes what a wide terminal leaves beside the reading column, up to 56
+                let rail = if width < 110 { 0 } else { (width - 92).clamp(38, 56) };
+                let frame_width = width - rail;
                 let expected_width = if width < 110 { frame_width - 4 } else { (frame_width - 4).min(88) };
                 assert_eq!(lane.width, expected_width, "reading width at {width}, live={live}");
                 assert_eq!(lane.x, (frame_width - lane.width) / 2, "center inside the transcript frame, not the window");
                 let buf = term.backend().buffer();
                 assert_eq!(buf[(0, lane.y - 1)].symbol(), "╭");
                 assert_eq!(buf[(frame_width - 1, lane.y - 1)].symbol(), "╮", "do not shrink the frame");
-                assert_eq!(areas.tokens.map(|r| r.x), (width >= 110).then_some(width - 38), "keep the rail in place");
+                assert_eq!(areas.tokens.map(|r| r.x), (width >= 110).then_some(frame_width), "keep the rail in place");
                 assert!(areas.last_block.is_some_and(|r| r.x == lane.x && r.width == lane.width));
                 assert_eq!(areas.links.len(), 1);
                 let (link, url) = &areas.links[0];
@@ -7563,6 +7569,7 @@ mod tests {
             s.blocks.push(Block::Tool(Tool { id: format!("a{i}"), name: "Agent".into(), input: serde_json::json!({"description": "look"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(131_600.0), sub: None, at: None }));
         }
         s.turn_usage = (0..40).map(|i| crate::session::Usage { input: 10, cache_write: 100, cache_read: 50_000, output: 200 + 300 * (i % 7) }).collect();
+        s.usage.cache_write = 4_000;
         s.calls.push(crate::session::CallTime { ttft_ms: Some(1500.0), gen_ms: 10_000.0, out: 12_000, total_ms: 11_500.0 });
         let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let render = |s: &Session, v: &View, width: u16, height: u16| {
@@ -7570,11 +7577,11 @@ mod tests {
             let mut areas = Areas::default();
             term.draw(|f| { areas = draw(f, s, v); }).unwrap();
             let buf = term.backend().buffer().clone();
-            let rows: Vec<String> = (0..buf.area.height).map(|y| (width - 38..width).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect();
+            let rows: Vec<String> = (0..buf.area.height).map(|y| (width - (width - 92).clamp(38, 56)..width).map(|x| buf[(x, y)].symbol().to_string()).collect()).collect();
             (rows.join("\n"), areas)
         };
         let (side, areas) = render(&s, &v, 120, 44);
-        assert!(side.contains("×14") && side.contains("30.7m") && side.contains("avg 2.2m"), "{side}");
+        assert!(side.contains("×14") && side.contains(" 30.7m   2.2m │") && side.contains(" total ── avg ┤"), "{side}");
         assert!(side.contains("2.0k") && side.contains("out per call   #"), "an axis label and the caption: {side}");
         assert_eq!(areas.tool_rows.len(), 1);
         let (rect, first) = areas.bars.unwrap();
@@ -7603,7 +7610,7 @@ mod tests {
         let text = side.lines().map(|l| l.trim_matches(['│', ' '])).collect::<Vec<_>>().join(" ");
         assert!(text.contains("1200 t/s writing") && text.contains("1043 end to end") && text.contains("1.5 s to first token"), "complete pace labels in a crowded live rail: {side}");
         assert_eq!(areas.tool_rows.len(), 3);
-        for label in ["cache read", "cache write", "estimate (list prices)", "no file changed yet", "bash", "edit", "write"] {
+        for label in ["cache write", "estimate (list prices)", "bash", "edit", "write"] {
             assert!(side.contains(label), "preserve other panel content ({label}): {side}");
         }
         for input in ["!", "first line\nsecond line"] {
@@ -7611,7 +7618,7 @@ mod tests {
             v.cursor = input.len();
             let (side, areas) = render(&s, &v, 120, 34);
             let text = side.lines().map(|l| l.trim_matches(['│', ' '])).collect::<Vec<_>>().join(" ");
-            assert!(areas.bars.unwrap().0.height >= 2 && side.contains("out per call   #") && text.contains("1.5 s to first token"), "keep both axes, caption and pace with an extra composer row: {side}");
+            assert!(areas.bars.unwrap().0.height >= 2 && text.contains("1.5 s to first token") && side.contains("write "), "keep both axes, the pace and the tools with an extra composer row: {side}");
         }
         v.input.clear();
         v.cursor = 0;
@@ -7639,7 +7646,7 @@ mod tests {
         let th = v.design.theme();
         assert_eq!(activity(&s, &v, th), ("", "needs you".to_string(), th.warn));
         let screen = render(&s, &v);
-        assert!(screen.contains("? edit") && screen.contains("Allow this edit?") && screen.contains("y allow") && screen.contains("edit ×1   …") && !screen.contains("✓"), "{screen}");
+        assert!(screen.contains("? edit") && screen.contains("Allow this edit?") && screen.contains("y allow") && screen.contains("×1 …") && !screen.contains("✓"), "{screen}");
         // a refused call: one block that counts down, its raw text only when opened
         v.asking = None;
         on(&mut s, serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}), 2.0);
@@ -7650,7 +7657,7 @@ mod tests {
         assert_eq!(activity(&s, &v, th), (spinner(5000.0), "retrying in 6 s".to_string(), th.err));
         let screen = render(&s, &v);
         assert!(screen.contains("! the provider is rate limiting this model  try 2 failed") && screen.contains("trying again in 6 s   esc stops"), "{screen}");
-        assert!(!screen.contains("Rate limit reached") && screen.contains("edit ×1   ✓"), "{screen}");
+        assert!(!screen.contains("Rate limit reached") && screen.contains("×1 ✓"), "{screen}");
         v.expand_all = true;
         assert!(render(&s, &v).contains("HTTP 429: Rate limit reached (rate_limit_error)"), "opened: the provider's own words");
         // the last try fails: the block and the status say failed
@@ -9001,5 +9008,140 @@ mod tests {
             assert!(rows.iter().any(|r| r.contains(want)), "{want}: {}", rows.join("\n"));
         }
         assert!(!rows.concat().contains('·'), "{}", rows.join("\n"));
+    }
+
+    /// The rail's rows alone, and its areas.
+    fn rail_of(s: &Session, v: &View, w: u16, h: u16) -> (Vec<String>, Areas) {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+        let mut areas = Areas::default();
+        term.draw(|f| areas = draw(f, s, v)).unwrap();
+        let b = term.backend().buffer();
+        let from = w - (w - 92).clamp(38, 56);
+        ((1..h).map(|y| (from..w).map(|x| b[(x, y)].symbol()).collect::<String>()).take_while(|r| !r.starts_with('─')).collect(), areas)
+    }
+
+    /// A long conversation: every figure as wide as it gets, twelve tools (three of MCP servers), nine files.
+    fn long_session() -> (Session, View) {
+        use crate::session::Usage;
+        let mut s = Session::new("", "medium");
+        s.model = "claude-opus-5-6".into();
+        s.turns = 2_023;
+        s.turn_usage = (0..2_023).map(|i| Usage { input: 9, cache_write: 9_000, cache_read: 800_000, output: 300 + 11_000 * (i % 3) }).collect();
+        s.usage = Usage { input: 18_207, cache_write: 18_207_000, cache_read: 1_618_400_000, output: 22_900_000 };
+        s.calls.push(crate::session::CallTime { ttft_ms: Some(12_300.0), gen_ms: 10_000.0, out: 12_000, total_ms: 11_500.0 });
+        (s.context, s.context_window, s.cache_ttl_ms, s.last_call_ms, s.exact_cost) = (912_345, Some(1_000_000), Some(3_600_000.0), Some(0.0), Some(1_234.56));
+        s.limits = Some((100.0, 100.0));
+        s.limits_at = Some(crate::session::unix_now() - 23 * 3600);
+        for (k, name) in ["Read", "Edit", "Bash", "mcp__github__create_issue_comment", "mcp__github__search", "mcp__linear__search", "Agent", "Grep", "Glob", "Write", "WebFetch", "TodoWrite"].into_iter().enumerate() {
+            for i in 0..(k * 37 % 130 + 1) {
+                s.blocks.push(Block::Tool(Tool { id: format!("{k}-{i}"), name: name.into(), input: serde_json::json!({}), result: Some("ok".into()), error: name == "Bash" && i < 12, started_ms: 0.0, done_ms: Some(if name == "Agent" { 359_000.0 } else { 59_900.0 }), sub: None, at: None }));
+            }
+        }
+        let v = View { clock_ms: 0.0, since_ms: -445_860_000.0, changed: (0..9).map(|i| Changed { path: format!("services/api-gateway/src/routes/{i}_handlers_of_the_edge.rs"), added: 1_200 + i, removed: 340, from: None, diff: None }).collect(), ..live_view() };
+        (s, v)
+    }
+
+    /// Review 40: nothing in the rail is cut, at any size: each row ends inside the frame, with its last word or number
+    /// whole; what is left out is counted; the parts stay in their order.
+    #[test]
+    fn the_rail_cuts_no_number_and_counts_what_it_leaves_out() {
+        let (s, v) = long_session();
+        let tools = 12;
+        for w in [110u16, 120, 131, 148, 200] {
+            for h in 26..=64u16 {
+                let (rows, areas) = rail_of(&s, &v, w, h);
+                let all = rows.join("\n");
+                let at = |what: &str| rows.iter().position(|r| r.contains(what)).unwrap_or_else(|| panic!("{w}x{h}: {what}\n{all}"));
+                assert!(rows.iter().all(|r| r.starts_with(['╭', '│', '├', '╰']) && r.ends_with(['╮', '│', '┤', '╯'])), "{w}x{h}:\n{all}");
+                let order = ["╭ session ─", "├ cost   /usage ─", "├ context 91% ━", "├ tokens   click ─", "├ tools   click ─", "├ files   click ─"].map(at);
+                assert!(order.is_sorted(), "{w}x{h}: {order:?}\n{all}");
+                // the figures that matter most are whole at every size
+                for want in ["elapsed 123h 51m ", "≈$1234.56", "Claude 5h 100%  wk 100%  23h ago ", "912.3k of 1M ", "cache read  1.62B 98", "last 99% ", "cache write 18.2M ", "↑ 1.64B sent  ↓ 22.9M out ", "1200 t/s writing   1043 end to end ", "12.3 s to first token ", "9 files +10836 −3060 "] {
+                    let want = if want.starts_with('≈') { &want['≈'.len_utf8()..] } else { want };
+                    assert!(all.contains(want), "{w}x{h}: {want}\n{all}");
+                }
+                // each tool on screen has its unit to the last, the ones that are not are counted
+                let shown = areas.tool_rows.iter().filter(|(_, name)| !name.is_empty()).count();
+                for (r, name) in &areas.tool_rows {
+                    if name.is_empty() {
+                        // what is left out is one click away
+                        assert!(rows[r.y as usize - 1].contains(&format!("+{} more", tools - shown)), "{w}x{h}: {all}");
+                        continue;
+                    }
+                    let row = &rows[r.y as usize - 1];
+                    assert!(row.contains(" 59.9 s │") || (name == "Agent" && row.contains("6.0m │")), "{w}x{h}: {row}");
+                }
+                assert!(shown >= 1 && (shown == tools || all.contains(&format!("+{} more   ", tools - shown))), "{w}x{h}: {shown} shown\n{all}");
+                // two servers' tools of one name are told apart
+                if shown == tools { assert!(all.contains("github sea") && all.contains("linear sea") && all.contains("create_iss"), "{all}"); }
+                let names = rows.iter().filter(|r| r.contains("_handlers_of_the_edge.rs") || r.contains("of_the_edge.rs")).count();
+                if h >= 34 { assert!(names == 9 || all.contains(&format!("+{} more ", 9 - names)), "{w}x{h}: {names} files\n{all}"); }
+            }
+        }
+        // the call under the mouse is named at every size, also where the chart's caption gave way
+        for h in 26..=64u16 {
+            let (rows, _) = rail_of(&s, &View { hover_call: Some(2_000), ..View { changed: v.changed.clone(), ..live_view() } }, 120, h);
+            assert_eq!(rows.iter().filter(|r| r.contains("#2001 22.3k out ")).count(), 1, "120x{h}:\n{}", rows.join("\n"));
+        }
+        // with its wait and its speed where both fit, else its speed: no "60 t" at the edge
+        let mut one = Session::new("", "medium");
+        let text = serde_json::json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "a word ".repeat(637)}});
+        one.apply(&serde_json::json!({"type": "stream_event", "event": {"type": "message_start"}}), 0.0);
+        (0..20).for_each(|i| one.apply(&serde_json::json!({"type": "stream_event", "event": text}), 12_300.0 + i as f64 * 1_300.0));
+        one.apply(&serde_json::json!({"type": "stream_event", "event": {"type": "message_delta", "usage": {"input_tokens": 3, "output_tokens": 22_300}}}), 37_078.0);
+        for (w, want) in [(120, "#1 22.3k out   900 t/s "), (148, "#1 22.3k out   12.3 s first   900 t/s ")] {
+            let (rows, _) = rail_of(&one, &View { hover_call: Some(0), ..live_view() }, w, 34);
+            assert!(rows.iter().any(|r| r.contains(want)), "{w}: {}", rows.join("\n"));
+        }
+        // the gauge reads without colour: a heavy line as long as the share
+        let (rows, _) = rail_of(&s, &v, 120, 40);
+        let rule = rows.iter().find(|r| r.contains("context")).unwrap();
+        let (full, rest) = (rule.matches('━').count(), rule.matches('─').count());
+        assert_eq!((full * 100 + (full + rest) / 2) / (full + rest), 91, "{rule}");
+    }
+
+    /// Before the first call the rail says what is known and no zeros; each part comes under those that are there.
+    #[test]
+    fn the_rail_shows_a_part_once_it_has_something_to_say() {
+        let mut s = Session::new("", "medium");
+        s.model = "claude-opus-5-6".into();
+        let mut v = live_view();
+        let titles = |rows: &[String]| rows.iter().enumerate().filter(|(_, r)| r.starts_with(['╭', '├'])).map(|(y, r)| (y, r.trim_start_matches(['╭', '├', ' ']).split([' ', '─']).next().unwrap().to_string())).collect::<Vec<_>>();
+        let (rows, areas) = rail_of(&s, &v, 120, 34);
+        let all = rows.join("\n");
+        assert_eq!(titles(&rows).iter().map(|t| t.1.as_str()).collect::<Vec<_>>(), ["session", "cost"], "{all}");
+        assert!(all.contains("no spend yet") && all.contains("Context, tokens, tools and files  ") && all.contains("show here once there are any. ") && !all.contains("none yet") && !all.contains("0%") && !all.contains(" 0 "), "{all}");
+        assert!(areas.tokens.is_none() && areas.files.is_none() && areas.tool_rows.is_empty() && areas.cost.is_some());
+        // the first call begins, ends, runs a tool, changes a file: every title above stays on its row
+        let mut before = titles(&rows);
+        let steps: [(serde_json::Value, &str); 4] = [(serde_json::json!({"type": "stream_event", "event": {"type": "message_start"}}), "tokens"),
+            (serde_json::json!({"type": "stream_event", "event": {"type": "message_delta", "usage": {"input_tokens": 3, "cache_creation_input_tokens": 14_000, "output_tokens": 90, "cache_creation": {"ephemeral_1h_input_tokens": 14_000}}}}), "tokens"),
+            (serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "Edit", "input": {"file_path": "a.rs", "old_string": "a", "new_string": "b"}}]}}), "tools"),
+            (serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}), "files")];
+        for (k, (e, newest)) in steps.into_iter().enumerate() {
+            s.apply(&e, 100.0 * k as f64);
+            if newest == "files" { v.changed = vec![Changed { path: "a.rs".into(), added: 1, removed: 1, from: None, diff: None }]; }
+            let (rows, _) = rail_of(&s, &v, 120, 40);
+            let now = titles(&rows);
+            assert!(now.len() >= before.len() && now[..before.len()] == before[..] && now.last().unwrap().1 == newest, "{before:?} then {now:?}: {}", rows.join("\n"));
+            before = now;
+        }
+        // a replay opens nothing: its titles promise no click
+        v.live = false;
+        assert!(!rail_of(&s, &v, 120, 40).0.concat().contains("click"));
+    }
+
+    #[test]
+    fn a_model_on_this_machine_says_so() {
+        let mut s = Session::new("", "");
+        (s.provider, s.price_m) = (Some("LM Studio".into()), Some((0.0, 0.0, 0.0)));
+        let all = rail_of(&s, &live_view(), 120, 34).0.join("\n");
+        assert!(all.contains("free") && all.contains("│ on this machine ") && !all.contains("no balance"), "{all}");
+    }
+
+    #[test]
+    fn token_counts_change_their_unit_where_they_round_up() {
+        assert_eq!([999, 1_000, 999_949, 999_950, 1_234_567, 9_994_999, 9_995_000, 127_108_566, 999_949_999, 999_950_000, 1_310_000_000].map(human),
+            ["999", "1.0k", "999.9k", "1.00M", "1.23M", "9.99M", "10.0M", "127.1M", "999.9M", "1.00B", "1.31B"]);
     }
 }

@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
 Resume here after review 39 (2026-12-22), which did C2; review 38 did C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
-28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 and C2 are not released. Next is C3. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+28 P0. P0 to D3 went out in 0.10.0; D4 to D9 and C1 to C3 are not released. Next is C4. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -63,8 +63,8 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   results below.
 - [x] **C2 · Transcript.** Long tables, nested lists, long commands, all tools expanded and screen-reader use. From review
   34: `/diff` under the user's git settings, and renames. Done in review 39: results below.
-- [ ] **C3 · Cockpit.** Switch designs mid-scroll (what is read stays in place since review 39), wide empty dashboard
-  alternatives and long-run metric accuracy.
+- [x] **C3 · Cockpit.** Switch designs mid-scroll (what is read stays in place since review 39), wide empty dashboard
+  alternatives and long-run metric accuracy. Done in review 40: results below.
 - [ ] **C4 · Pickers.** Mixed mouse and keyboard navigation, minimum-width forms, long provider filters and model
   disambiguation in very short panes. From review 32: `/resume` doesn't show which conversations are pinned. From review
   33: `/model` doesn't put one ID's providers together, and doesn't show each one's effort levels. From review 36:
@@ -509,6 +509,32 @@ repository's top.
 
 `review/transcript.py` checks all of this (94 checks; C1's build passes 15), `work.cjs` the window's question. On the same build: P0
 64 in both engines, P0 in the terminal 25 without a failure, `welcome.py` 96, 674 Rust tests. Played on a Mac; not on Linux or Windows.
+
+## C3 results (review 40, 2026-12-22)
+
+The real program in a terminal of its own, 110 to 220 columns and 26 to 64 rows, light and dark, over a made-up conversation of 406
+model calls and 587 tool calls whose totals the check adds up itself; a scripted model for the first steps and for calls that run.
+
+| Case | C2's build | Now |
+|---|---|---|
+| Four caches lost, three compactions | "7 misses" | "4 misses" |
+| While any call runs | "1 miss", the last call's share gone | Neither |
+| After a stopped call | "1 miss" for good | None |
+| 15 commands that ran 33 s in all | 60 s | 33 s |
+| A tool's average while one of its calls runs | Counts it as 0 s | Leaves it out |
+| "last 100%", "avg 1.8m" | "last 1", "avg 1.8" | Whole |
+| 26 rows | Calls, cache read, sent and out missing | All there |
+| Ten tools in 34 rows | Four, without a word | Four, and "+6 more", a click away |
+| Resumed after three hours | "elapsed 00:01", "no file changed yet" | The whole time, 17 files |
+| `-c`, `--resume` on two sittings | The last one's calls and cost | Both |
+| Before the first message | Six boxes, zeros, "none yet" | Session and cost, and what will come |
+| A part appears | (all there from the start) | Those above it stay where they are |
+| The mouse over a bar | "72 t", cut at the edge | "72 t/s" |
+| Designs switched while scrolled up, resized and back | The line stays | The line stays |
+
+Under 110 columns or 22 rows Cockpit has no figures beside the text, as before. `review/cockpit.py` checks all of this (99
+checks; C2's build passes 29). On the same build: `transcript.py` 94, `welcome.py` 96, P0 in the terminal 25 without a failure, 682
+Rust tests. Played on a Mac; not on Linux or Windows.
 
 ## Blocked or deliberately excluded
 

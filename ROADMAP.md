@@ -336,6 +336,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-22, review 40 (C3): Cockpit's figures are one column, not six boxes. A part shows once it has something to say, below those
+  that are there, so nothing moves; that is why the cost stands second, and why spare rows stay empty. When rows are short, a fixed
+  order says what gives way: the lists, then the chart, never the figures; a list that is cut says by how much. No other
+  dashboard for wide windows: the column grows to 56 and the text keeps its reading width. A cache miss is a cache that was lost:
+  no call in flight, no stopped one, no compaction. A tool's time starts when its call is complete.
 - 2026-12-22, review 39 (C2): nothing is asked about that can't be read whole first; a question's box stays small, and says that the rest
   is above. The transcript keeps the line you read, and follows only its end. A table whose words would be cut is no table any more but a
   block for each row, not a table to scroll sideways. A run of steps opens as a run. `/diff` asks git the way the window's Review does

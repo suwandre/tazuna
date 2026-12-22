@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, and the terminal shows all of a reply, a question and a change
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, and its figures are right
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -37,7 +37,9 @@ In the terminal, a first start with nothing set up says so and names the ways to
 ready stays in the box, and a model that becomes ready while tazuna is open is noticed. A question about a long command
 shows all of it before you answer, in the terminal and in the window. In the terminal, what you scrolled up to read stays
 where it is while the reply goes on, a click on "ran 8 tools" opens all eight, a table too wide for the screen becomes a
-block for each row, and `/diff` shows the changes whatever your git settings and folder are.
+block for each row, and `/diff` shows the changes whatever your git settings and folder are. Cockpit, the terminal's second
+design (Ctrl+T), is one column of figures that are whole at every size, and lists what it leaves out. A lost cache is counted
+only when it was lost, a step's time is the time it ran, and `tazuna -c` opens a conversation of several sittings whole.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -210,6 +212,23 @@ block for each row, and `/diff` shows the changes whatever your git settings and
 - **The cursor (terminal):** the terminal's own cursor rests where you type. It stood wherever the last character was drawn, which
   is where Chinese, Japanese and Korean input opens its window and what a screen magnifier follows. A screen that stands still sends
   nothing to the terminal; it sent 6 bytes a second.
+- **Cockpit (terminal):** its six boxes are one column with a rule over each part, and the rule over the context fills as the
+  context does. The cost comes second. A part appears below the others once it has something to show, so nothing above it
+  moves; an empty conversation showed rows of zeros and "none yet". A model on your own computer says so; it read "no
+  balance it reports".
+- **Short and wide windows (terminal):** from 26 rows on, every figure in Cockpit is there and whole. Rows disappeared, and
+  numbers lost their end: "last 1" for 100%, "avg 1.8" for 1.8 minutes. The chart and the long lists give way, and the lists
+  say what is left out. A click on "+6 more" lists every tool with its calls, failures and times. A wide window gives the
+  figures up to 56 columns; it was always 38.
+- **Cache misses (terminal):** while a call ran, Cockpit said "1 miss", and it kept saying so if you stopped the call. A
+  compaction and `/clear` counted as misses too. Only a cache that was really lost counts now. The run log follows the same
+  rule, so it counts fewer from now on.
+- **How long a step took:** the time began when the model started to write the call. It begins when the call is complete, in
+  the terminal and in the window. In one of our recordings, 15 commands that ran for 33 seconds read 60.
+- **Going on with a conversation (terminal):** `tazuna -c` and `--resume` show all of a conversation that had several
+  sittings, as `/resume` did; they showed the last one, with its cost alone. The elapsed time goes on from the earlier
+  sittings and the files changed in them are listed. It began at 00:01 with "no file changed yet".
+- **Large counts (terminal)** change their unit where they round up: "1.00M", not "1000.0k".
 
 Mac arm64 builds, 0.10.1 → this: CLI 8,331,328 → 8,430,528 bytes; desktop JS + CSS, summed per-file gzip at level 9,
 376,493 → 382,785 bytes. A made-up log of 10,000 runs in 1,200 conversations and 60 folders, 95 MB of recordings,
@@ -258,6 +277,12 @@ streams for 8 s: 324 → 323 ms of CPU, 454 → 476 KB sent (its cursor goes bac
 screen 31.5 → 31.4 ms with nothing set up, 16.2 → 16.2 ms with Claude signed in. CLI 8,579,312 → 8,645,424 bytes; desktop JS + CSS
 398,177 → 398,379 bytes, by the same count. A new check in a real terminal (`desktop/review/transcript.py`), 94; the build before
 these changes passes 15. `work.cjs` has 136 now, 24 of them for the question. 674 Rust tests passed, 6 ignored, and 34 for the desktop shell.
+
+Cockpit, before → now, Mac arm64: 1.69 → 1.30 s of CPU over a minute in which a reply streams. To the first screen 18.0 → 17.7 ms;
+with `-c` on a conversation of 400 calls 46.7 → 47.9 ms, both within noise. With `-c` on one of three such sittings 44.9 → 78.0 ms, as all
+three are read now, not only the last. CLI 8,645,424 → 8,678,512 bytes; the desktop's own files are unchanged. A new check in a real
+terminal (`desktop/review/cockpit.py`), 99, holds the figures against totals it adds up itself; the build before these changes passes
+29. 682 Rust tests passed, 6 ignored, and 34 for the desktop shell.
 No prompt or tool change, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are
