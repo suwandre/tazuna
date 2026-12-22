@@ -813,18 +813,40 @@ export default function App() {
   useEffect(() => { if (!inTauri) return; const off = core.onUsage((u) => setRows(lastDays(u.rows))); return () => { off.then((f) => f()); }; }, []);
   const choice = models?.choices.find((c) => c.current);
   const [manageServers, setManageServers] = useState(false);
+  // A model or effort picked by hand shows at once: the core takes a moment to switch (a model pick reads its whole catalog,
+  // then the pill waited for the model list as well: 1.8 s on a Windows PC, the user 2026-12-22). Shown until the core's
+  // own view or list says the same, or for 6 s (a pick the core refused: its message says why, and the pill goes back)
+  const [shownPick, setShownPick] = useState<{ tid: string; at: number; choice?: ModelChoice; effort?: string } | null>(null);
+  const mine = shownPick?.tid === active ? shownPick : null;
+  const sameChoice = (a: ModelChoice, b: ModelChoice) => a.model === b.model && (a.url ?? null) === (b.url ?? null) && (a.key_env ?? null) === (b.key_env ?? null);
+  useEffect(() => {
+    if (!shownPick) return;
+    const t = setTimeout(() => setShownPick((p) => (p?.at === shownPick.at ? null : p)), 6000);
+    return () => clearTimeout(t);
+  }, [shownPick?.at]);
+  useEffect(() => {
+    if (!mine) return;
+    const listed = models?.choices.find((c) => c.current);
+    const modelDone = !mine.choice || (!!listed && sameChoice(listed, mine.choice));
+    const effortDone = !mine.effort || view?.effort === mine.effort;
+    if (modelDone && effortDone) setShownPick(null);
+  }, [models, view?.effort]);
   /** A model picked by hand: new conversations of this kind start on it, at the effort it runs at here (START_MODEL). */
   const pickModel = (c: ModelChoice) => {
     localStorage.setItem(START_MODEL + (folder ? "project" : "chat"), JSON.stringify(withModel(c)));
+    setShownPick({ tid: active, at: Date.now(), choice: c });
     // Two saved servers can serve the same ID at the same effort; the view's model name won't change on that switch.
     return core.setModel(c).then(() => core.opIn(active, { op: "models" }));
   };
   /** An effort picked by hand: kept for new conversations of this kind too (`withEffort`). */
   const pickEffort = (e: string) => {
-    const kind = folder ? "project" : "chat", next = choice && withEffort(savedPick(kind), choice, e);
+    const kind = folder ? "project" : "chat", on = mine?.choice ?? choice, next = on && withEffort(savedPick(kind), on, e);
     if (next) localStorage.setItem(START_MODEL + kind, JSON.stringify(next));
+    setShownPick((p) => ({ tid: active, at: Date.now(), choice: p?.tid === active ? p.choice : undefined, effort: e }));
     return core.setEffort(e);
   };
+  // what the pills show: the list with the pick as its current row
+  const shownModels = mine?.choice && models ? { ...models, choices: models.choices.map((c) => ({ ...c, current: sameChoice(c, mine.choice!) })) } : models;
   useEffect(() => { if (inTauri && view) core.usage().catch(() => {}); }, [choice?.model, choice?.url, allTurns]);
   // whether Claude Code is there and signed in (core C1): read at the start, from Settings' "Check again", and when the window
   // comes back while it was signed out (a login in a terminal)
@@ -1346,7 +1368,7 @@ export default function App() {
   // its output so far, on its Working row (design review 13, D1)
   const liveOut = busy ? replyOut(view) : 0;
   const session = view
-    ? { model: view.model || "default", effort: view.effort || "", mode: view.mode, branch: "", changed: 0, lastCost: lastCost(view) }
+    ? { model: mine?.choice?.model ?? (view.model || "default"), effort: mine?.effort ?? mine?.choice?.effort ?? (view.effort || ""), mode: view.mode, branch: "", changed: 0, lastCost: lastCost(view) }
     : inTauri ? { model: "", effort: "", mode: "auto", branch: "", changed: 0, lastCost: 0 } : demo.session;
   // (the folder on screen too: it can be off the list)
   const folderNamed = useMemo(() => folderNames(projects), [projects]), placeName = (dir: string) => folderNamed.get(dir)?.place ?? base(dir);
@@ -1552,7 +1574,7 @@ export default function App() {
                 <button onClick={() => { setEditing(null); setDraft({ text: "", n: Date.now() }); }} className={quietButton}>Cancel</button>
               </div>
             ) : refusal && <Refusal text={refusal} onModel={chooseModel} />} onStop={stop}
-            models={models} onModels={inTauri ? () => core.models() : undefined}
+            models={shownModels} onModels={inTauri ? () => core.models() : undefined}
             onRefreshModelList={inTauri ? (p?: string) => { core.refreshModelList(p).catch(() => {}); } : undefined}
             onModelServers={inTauri ? () => setManageServers(true) : undefined}
             onPickModel={inTauri ? pickModel : undefined} onPickEffort={inTauri ? pickEffort : undefined}

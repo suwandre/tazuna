@@ -550,10 +550,63 @@ pub(crate) fn host_of(url: &str) -> &str {
 /// Claude's models, then the checked routes, then the unchecked SubRouter models that have a public score; `trusted` says
 /// whether a provider host may see the code, `keys` which models a key may use.
 pub fn catalog(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels, now: u64) -> Vec<Choice> {
-    SAVED.set(Some(saved_keys()));
-    let out = catalog_rows(routes, trusted, keys, now);
-    SAVED.set(None);
-    out
+    reading_once(|| {
+        SAVED.set(Some(saved_keys()));
+        let out = catalog_rows(routes, trusted, keys, now);
+        SAVED.set(None);
+        out
+    })
+}
+
+thread_local! {
+    /// The small settings files a catalog and its rows ask about, read once for all of them while `reading_once` runs:
+    /// the trusted providers, keys.json, the managed key, a sign-in's tokens. Some 3,000 rows each read them again: a
+    /// model pick took 0.6 s and the window's list 1.2 s on a Windows PC, where every file open is scanned (2026-12-22).
+    static ONCE: std::cell::RefCell<Option<Once>> = const { std::cell::RefCell::new(None) };
+}
+
+/// What `reading_once` has read: the files' text, and those read as JSON parsed (a sign-in's record holds its whole model
+/// list, and each of its rows asked whether it is signed in: parsed again per row, 0.4 s a catalog).
+#[derive(Default)]
+struct Once {
+    text: std::collections::HashMap<std::path::PathBuf, Option<String>>,
+    json: std::collections::HashMap<std::path::PathBuf, std::rc::Rc<Value>>,
+    /// `antseed_url`: each row asks it (`listed`) a few times, and each time looked at the environment and keys.json's date
+    antseed: Option<String>,
+}
+
+/// `f` with each settings file (`read_settings`) read at most once. Only around reading: what `f` writes, it would not
+/// read back.
+pub fn reading_once<T>(f: impl FnOnce() -> T) -> T {
+    struct Done(bool);
+    impl Drop for Done {
+        fn drop(&mut self) {
+            if self.0 {
+                ONCE.set(None);
+            }
+        }
+    }
+    let _done = Done(ONCE.with_borrow_mut(|m| m.is_none() && { *m = Some(Once::default()); true }));
+    f()
+}
+
+/// A settings file's text (None: not there or unreadable), once per `reading_once`.
+pub fn read_settings(p: &Path) -> Option<String> {
+    ONCE.with_borrow_mut(|m| match m {
+        Some(m) => m.text.entry(p.to_path_buf()).or_insert_with(|| std::fs::read_to_string(p).ok()).clone(),
+        None => std::fs::read_to_string(p).ok(),
+    })
+}
+
+/// A settings file read as JSON, leniently (missing or broken: `{}`), parsed once per `reading_once`. For reading only.
+pub fn read_settings_json(p: &Path) -> std::rc::Rc<Value> {
+    let parse = || std::rc::Rc::new(read_settings(p).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| serde_json::json!({})));
+    if let Some(v) = ONCE.with_borrow(|m| m.as_ref().and_then(|m| m.json.get(p).cloned())) {
+        return v;
+    }
+    let v = parse();
+    ONCE.with_borrow_mut(|m| if let Some(m) = m { m.json.insert(p.to_path_buf(), v.clone()); });
+    v
 }
 
 fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels, now: u64) -> Vec<Choice> {
@@ -998,6 +1051,15 @@ thread_local! {
 /// Antseed's gateway in use, its API's URL: `ANTSEED_URL_VAR` from the environment, else the one saved, else this
 /// machine's (`ANTSEED`). One that does not parse (`antseed_api`) is not used.
 pub fn antseed_url() -> String {
+    if let Some(u) = ONCE.with_borrow(|m| m.as_ref().and_then(|m| m.antseed.clone())) {
+        return u;
+    }
+    let u = antseed_url_now();
+    ONCE.with_borrow_mut(|m| if let Some(m) = m { m.antseed = Some(u.clone()); });
+    u
+}
+
+fn antseed_url_now() -> String {
     let saved = || {
         if let Some(s) = SAVED.with_borrow(|s| s.as_ref().map(|v| v[ANTSEED_URL_VAR].as_str().map(String::from))) {
             return s;
@@ -2396,7 +2458,7 @@ fn managed_file() -> Option<std::path::PathBuf> {
 
 /// The managed key's value, when tazuna made one.
 pub fn managed_key() -> Option<String> {
-    std::fs::read_to_string(managed_file()?).ok().map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
+    read_settings(&managed_file()?).map(|k| k.trim().to_string()).filter(|k| !k.is_empty())
 }
 
 /// Keys saved in tazuna (`/model`: enter on a provider without one), by variable name, readable by the user only.
@@ -2524,7 +2586,7 @@ fn put_saved(var: &str, value: Option<Value>) -> anyhow::Result<std::path::PathB
 }
 
 fn saved_keys() -> Value {
-    keys_file().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    keys_file().map(|p| (*read_settings_json(&p)).clone()).unwrap_or_default()
 }
 
 thread_local! {

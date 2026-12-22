@@ -13,7 +13,7 @@
 //!   a time (a lock file beside the record), since ChatGPT's refresh token is replaced at every renewal.
 //! - A model of a sign-in is never picked by tazuna on its own: its rows are in /model, and only the user picks one.
 
-use crate::mcpc::{b64url, enc, now, read_json, sha256, short_agent, wait_callback, write_private};
+use crate::mcpc::{b64url, enc, now, sha256, short_agent, wait_callback, write_private};
 use crate::models::Login;
 use anyhow::{Context, Result, anyhow, bail};
 use serde_json::{Value, json};
@@ -113,7 +113,13 @@ fn path(l: &Login) -> Result<PathBuf> {
 
 /// The login's record (`{}` when there is none).
 fn load(l: &Login) -> Value {
-    path(l).map(|p| read_json(&p)).unwrap_or_else(|_| json!({}))
+    path(l).ok().and_then(|p| std::fs::read_to_string(p).ok()).and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}))
+}
+
+/// The record for reading only, parsed once for a whole catalog (`models::reading_once`): each of a sign-in's rows asks
+/// whether it is signed in, and the record holds its whole model list.
+fn record(l: &Login) -> std::rc::Rc<Value> {
+    path(l).map(|p| crate::models::read_settings_json(&p)).unwrap_or_else(|_| std::rc::Rc::new(json!({})))
 }
 
 fn save(l: &Login, rec: &Value) -> Result<()> {
@@ -123,7 +129,7 @@ fn save(l: &Login, rec: &Value) -> Result<()> {
 /// Signed in: a token is stored (Devin's: signed in with the Devin CLI's key, which stays in the CLI's file).
 #[inline(never)]
 pub fn signed_in(l: &Login) -> bool {
-    holds(l, &load(l))
+    holds(l, &record(l))
 }
 
 fn holds(l: &Login, rec: &Value) -> bool {
@@ -133,12 +139,12 @@ fn holds(l: &Login, rec: &Value) -> bool {
 /// Signed in to ChatGPT with plan usage declined at the consent page: the identity alone, no model to offer. Kept through
 /// a sign-out, so the next sign-in asks for consent again.
 pub fn plan_declined(l: &Login) -> bool {
-    load(l)["plan_declined"] == true
+    record(l)["plan_declined"] == true
 }
 
 /// Why a sign-in's models cannot be picked now, for /model and the window (None: they can).
 pub fn why_not(l: &Login) -> Option<String> {
-    let rec = load(l);
+    let rec = record(l);
     if !holds(l, &rec) {
         Some(format!("not signed in: /login signs in to {}", l.name))
     } else if rec["plan_declined"] == true {
@@ -153,7 +159,7 @@ pub fn why_not(l: &Login) -> Option<String> {
 /// The warning on its row confirmed once (it stays through a sign-out).
 #[inline(never)]
 pub fn confirmed(l: &Login) -> bool {
-    load(l)["confirmed"] == true
+    record(l)["confirmed"] == true
 }
 
 #[inline(never)]
@@ -173,7 +179,7 @@ fn update(l: &Login, f: impl FnOnce(&mut Value)) -> Result<()> {
 
 /// The models the sign-in offers, as its record keeps them: `{"id", "name", "api"}`.
 pub fn models(l: &Login) -> Vec<Value> {
-    load(l)["models"].as_array().cloned().unwrap_or_default()
+    record(l)["models"].as_array().cloned().unwrap_or_default()
 }
 
 /// What `/data` says is stored: each signed-in login and its file (names, never values).

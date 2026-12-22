@@ -1530,7 +1530,7 @@ fn sign_in_run(l: &'static models::Login, window: bool, say: impl Fn(Option<bool
 /// A provider host on the trusted list (~/.config/tazuna/trusted-providers): it may see the code under `--data trusted`.
 fn trusted_host(host: &str) -> bool {
     let file = trusted_file().unwrap_or_default();
-    std::fs::read_to_string(&file).unwrap_or_default().lines().any(|l| l.trim() == host)
+    models::read_settings(&file).unwrap_or_default().lines().any(|l| l.trim() == host)
 }
 
 /// ~/.config/tazuna/trusted-providers (in tests a file of the test's own, never the machine's).
@@ -2695,7 +2695,8 @@ fn app_server(a: &Args) -> Result<()> {
                                 if let Some((t, e)) = follow_price(&mut live, &s, &cs) {
                                     s.apply(&e, t);
                                 }
-                                let (rows, cautions) = app_models(&cs, &live, model_restore.is_none());
+                                // each row says why it cannot be picked from the same settings files: read once for all of them
+                                let (rows, cautions) = models::reading_once(|| app_models(&cs, &live, model_restore.is_none()));
                                 let catalogs = model_lists.said(&models::configured_lists(Some(&dir), has_key));
                                 // a Claude switch in a long conversation re-reads it without the cache: said before the user picks
                                 let rebuild = rebuild_text(&s).filter(|_| live.provider.is_none());

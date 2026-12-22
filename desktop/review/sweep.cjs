@@ -62,6 +62,51 @@ const log = [];
       + `, column ${msg ? `${Math.round(msg.left - main.left)} in, ${Math.round(msg.width - 56)} text` : "none"}, box ${box ? `${Math.round(box.left - main.left)} in, ${Math.round(box.width)}` : "none"}`
       + `, panel ${pop ? "over" : rail && rail.width > 0 && main.right < innerWidth - 100 ? "beside" : "shut"}`;
   });
+  // a model or effort picked shows at once, while the core takes its time (1.5 s here; 0.6-1.8 s on a Windows PC, the user
+  // 2026-12-22), and stays; a pick the core never confirms (refused) goes back after 6 s. ONLY=pick: these alone
+  if (!process.env.ONLY || process.env.ONLY === "pick") {
+    const must = (ok, what) => { if (!ok) throw new Error(what); };
+    const SLOW = `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T), emit = T.emit.bind(T), last = {};
+      T.emit = (e, p) => { if (p?.msg?.type === "view") last[p.tid] = p.msg; return emit(e, p); };
+      window.__now = { model: "claude-opus-5-5", effort: "high" };
+      const row = (model, label) => ({ model, label, place: "Claude · subscription", provider: "Claude", url: null, key_env: null, efforts: ["low", "medium", "high", "max"],
+        effort: "medium", price: "plan", bench: "", why_not: null, current: window.__now.model === model });
+      const later = (tid, f) => { if (!window.__refuse) setTimeout(() => { f(); T.view(tid, { ...last[tid], from: 0, model: window.__now.model, effort: window.__now.effort }); }, 1500); };
+      T.invoke = async (c, a) => {
+        const op = c === "op" && a?.msg?.op;
+        if (op === "models") { setTimeout(() => T.emit("tazuna-view", { tid: a.tid, msg: { type: "models", rebuild: null, choices: [row("claude-opus-5-5", "Opus 5.5"), row("claude-sonnet-5-6", "Sonnet 5.6")] } }), window.__refuse ? 10 : 1500); return null; }
+        if (op === "model") { later(a.tid, () => { window.__now = { model: a.msg.model, effort: a.msg.effort ?? "medium" }; }); return null; }
+        if (op === "effort") { later(a.tid, () => { window.__now = { ...window.__now, effort: a.msg.effort }; }); return null; }
+        return inv(c, a);
+      }; })();`;
+    const [ctx, p] = await ctxOf({ extra: SLOW });
+    // one pill for model and effort ("Sonnet 5.6 · medium"), the levels at the picker's top (since desktop 0.1.70)
+    const modelPill = p.locator('[data-composer] button[title="Model and effort"]').first();
+    const shown = async () => (await modelPill.innerText()).replace(/[\s·]+/g, " ").trim();
+    // the list in first, as the window has it after a launch
+    await p.evaluate(() => window.__TAURI_INTERNALS__.invoke("op", { tid: "", msg: { op: "models" } })); await p.waitForTimeout(1800);
+    await step(p, "pick-model-at-once", async () => {
+      await modelPill.click(); await p.getByLabel("Search models and providers").fill("sonnet 5.6"); await p.keyboard.press("Enter");
+      await p.waitForTimeout(100); const now = await shown();
+      must(/^Sonnet 5\.6 medium$/.test(now), `100 ms after the pick: ${now}`);
+      await p.waitForTimeout(2500); must(/^Sonnet 5\.6 medium$/.test(await shown()), `once the core switched: ${await shown()}`);
+      log.push(`pick: ${now} at once`);
+    });
+    await step(p, "pick-effort-at-once", async () => {
+      await modelPill.click(); await p.getByRole("radio", { name: "Low" }).click();
+      await p.waitForTimeout(100); must(/^Sonnet 5\.6 low$/.test(await shown()), `100 ms after the effort: ${await shown()}`);
+      await p.keyboard.press("Escape");
+      await p.waitForTimeout(2000); must(/^Sonnet 5\.6 low$/.test(await shown()), `once the core switched: ${await shown()}`);
+    });
+    await step(p, "pick-refused-goes-back", async () => {
+      await p.evaluate(() => { window.__refuse = true; });
+      await modelPill.click(); await p.getByLabel("Search models and providers").fill("opus 5.5"); await p.keyboard.press("Enter");
+      await p.waitForTimeout(100); must(/^Opus 5\.5 /.test(await shown()), `100 ms after the pick: ${await shown()}`);
+      await p.waitForTimeout(6500); must(/^Sonnet 5\.6 low$/.test(await shown()), `6.6 s after a pick the core never took: ${await shown()}`);
+    });
+    await ctx.close();
+    if (process.env.ONLY === "pick") { fs.writeFileSync(`${OUT}/log.txt`, log.join("\n")); console.log(log.filter((l) => !l.startsWith("ok")).join("\n") || "every step ok"); await browser.close(); if (log.some((l) => l.startsWith("FAIL"))) process.exitCode = 1; return; }
+  }
   // the receipt's numbers and the work panel's Stats (the user, 2026-11-25, mockups/v11.html): a plan run's receipt with its
   // time to first token, speed, the cache's share and a totals row (wide, then narrow: speed goes first, then TTFT, the
   // share stays), the plan footers (a plan's provider, Claude's, one with no reference price), the Stats over this turn and
