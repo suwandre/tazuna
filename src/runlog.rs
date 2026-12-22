@@ -568,20 +568,21 @@ mod tests {
         let mut run = OpenRun::default();
         run.set(&left("a.json"), Some(row("s-1")));
         run.set(&left("a.json"), Some(row("s-2"))); // the next run's, in place of the first
-        assert_eq!(serde_json::from_str::<Value>(&std::fs::read_to_string(left("a.json")).unwrap()).unwrap(), row("s-2"));
         recover_open(&base);
         assert!(logged().is_empty() && left("a.json").exists(), "a run at work is its own process's to log");
-        run.set(&left("a.json"), None);
-        drop(run);
-        assert!(!left("a.json").exists(), "ended in order: nothing left");
-        // a crash: the file stays, and nobody holds it
-        std::fs::write(left("b.json"), row("s-3").to_string()).unwrap();
+        let mut ended = OpenRun::default();
+        ended.set(&left("b.json"), Some(row("s-3")));
+        ended.set(&left("b.json"), None);
+        drop(ended);
+        assert!(!left("b.json").exists(), "ended in order: nothing left");
+        // a crash: the file stays, and nobody holds it (read only now: a locked file cannot be read on Windows)
+        drop(run.0.take());
         std::fs::write(left("c.json"), "{\"meta\": {\"sess").unwrap(); // cut off in the middle of a write
         std::fs::write(left("d.json"), "").unwrap(); // just made: another process is about to lock it
         recover_open(&base);
         recover_open(&base);
-        assert_eq!(logged().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).collect::<Vec<_>>(), [row("s-3")]);
-        assert!(!left("b.json").exists() && !left("c.json").exists() && left("d.json").exists());
+        assert_eq!(logged().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).collect::<Vec<_>>(), [row("s-2")]);
+        assert!(!left("a.json").exists() && !left("c.json").exists() && left("d.json").exists());
         let _ = std::fs::remove_dir_all(&base);
     }
 
