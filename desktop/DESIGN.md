@@ -495,6 +495,22 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   as the room there and keeps that height, so its search field never moves (it grew from its bottom and the field jumped);
   the list scrolls inside, the fade and the room under the last row only while it scrolls; its last row, "Try on several
   models…", is one of the rows the arrows reach.
+- A row of the picker is one line: the name, then in faint what tells it from its neighbours (a pin: provider and effort
+  levels; in a search, the levels under the model's name), the price on the right in one column. What is needed least is
+  last, where a narrow row cuts it; the hover has all of it. Two lines a pin showed two and a half on the start page. In a
+  search, one ID on several providers is a group under the model's name ("GLM-5.4 | 4 providers"), the current one first;
+  a provider named in the search keeps its own group. No row is marked best, cheapest or fastest (design review 33).
+- Prices in words: "from" where a gateway picks among several providers and this is the lowest, "varies" for a router,
+  "free" only where nothing is charged. "was …" (input and output; the hover has all three) beside a
+  price that moved by a tenth or more since you last looked, in `warn` when it rose, once. "none" is an effort level, "no effort levels" the lack of them.
+- Rows hold still under the hand: once the pointer moves over the list or the keys walk it, lists that arrive change
+  prices in place, mark what has gone ("not in the provider's list now", no longer to be picked, still in its place)
+  and leave what is new to "Show 3 new" in the search bar (a line under the rows covered the one under the pointer). A
+  pin that cannot run stays in its place and says why.
+- A list that could not be renewed says so under the rows: whose, how old, why, and Try again; several in one line. The
+  button beside the search reads all of them again, its tooltip with the age of the oldest.
+- Two items with a hairline between them (`Sep`) have a space for a screen reader and for a copy: the line is drawn on
+  one. Spans side by side in a row get a real space too, never a margin alone.
 - The command palette ranks a label's matches above those found only in a hint or keyword: a label that starts with the
   word, then one with a word that does, then one that holds it; each group where its best row falls ("set" listed Auto,
   whose hint says "reset", above Settings: design review 14).

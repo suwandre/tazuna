@@ -292,6 +292,11 @@ fn per_m(x: f64) -> String {
     if s.contains('.') { s.trim_end_matches('0').trim_end_matches('.').to_string() } else { s }
 }
 
+/// Before a price that is the lowest of several providers', where the gateway picks which one answers.
+pub const FROM: &str = "from ";
+/// The price column of a router whose calls cost what the model it picks costs (OpenRouter lists those at -1).
+pub const VARIES: &str = "varies";
+
 /// The price column's text, USD per M: "input / cached input / output", "–" for a cached price the list does not state
 /// (the route still counts a tenth of input then: `route_price`). Agents send mostly cached input, so a seller's cache
 /// discount can matter more than its input price (the user, 2026-12-20).
@@ -309,19 +314,26 @@ const SHIPPED: &str = include_str!("routes.json");
 /// SubRouter's public price list (/api/pricing) as the catalog routes.json carries: per model its cheapest provider's
 /// input and output price, the provider count, "chat" for a model that answers chat requests (by the endpoint types it
 /// lists: no image, video, speech or embedding endpoint), and whether it takes Anthropic's Messages (the wire a `claude-`
-/// id goes on). None for an empty or unreadable list.
+/// id goes on). None for an empty or unreadable list. Only providers that state a price per token count: one that bills by
+/// the call or by a formula ("tiered_expr") is listed at 0, and one such among 31 made DeepSeek V4.1 Flash read "free",
+/// with no question before it and nothing against the spend cap (review 33: four DeepSeek rows). A model none of
+/// whose providers states one is left out, as the engine refuses a model without a price; free providers beside paid ones
+/// don't count either, since SubRouter picks which one answers.
 fn subrouter_catalog(list: &Value) -> Option<Value> {
     const NOT_CHAT: [&str; 6] = ["openai-video", "image-generation", "image-edit", "audio-speech", "embeddings", "gemini-embedding"];
     let mut out = serde_json::Map::new();
     for m in list["data"].as_array()? {
         let (Some(name), Some(ps)) = (m["model_name"].as_str(), m["provider_prices"].as_array()) else { continue };
-        if ps.is_empty() {
+        let per_m = |p: &Value| Some((p["input_price"].as_f64()?, p["output_price"].as_f64()?));
+        let paid: Vec<(f64, f64)> = ps.iter().filter_map(per_m).filter(|p| p.0 > 0.0 || p.1 > 0.0).collect();
+        let free = |p: &Value| per_m(p) == Some((0.0, 0.0)) && p["is_per_call"] != true && matches!(p["billing_mode"].as_str(), None | Some("ratio"));
+        if paid.is_empty() && !ps.iter().any(free) {
             continue;
         }
-        let low = |k: &str| ps.iter().filter_map(|p| p[k].as_f64()).fold(f64::INFINITY, f64::min);
+        let low = |f: fn(&(f64, f64)) -> f64| paid.iter().map(f).reduce(f64::min).unwrap_or(0.0);
         let types: Vec<&str> = m["supported_endpoint_types"].as_array().into_iter().flatten().filter_map(|t| t.as_str()).collect();
         let chat = types.iter().any(|t| ["openai", "anthropic"].contains(t)) && !types.iter().any(|t| NOT_CHAT.contains(t));
-        out.insert(name.to_string(), serde_json::json!({"price": [low("input_price"), low("output_price")], "providers": ps.len(),
+        out.insert(name.to_string(), serde_json::json!({"price": [low(|p| p.0), low(|p| p.1)], "providers": ps.len(),
                                                        "category": if chat { "chat" } else { "other" }, "messages": types.contains(&"anthropic")}));
     }
     (!out.is_empty()).then_some(Value::Object(out))
@@ -717,13 +729,15 @@ fn catalog_rows(routes: &Path, trusted: impl Fn(&str) -> bool, keys: &KeyModels,
     let key = "SUBROUTER_API_KEY";
     for (_, model, c) in rest {
         let (input, output) = (c["price"][0].as_f64().unwrap_or(0.0), c["price"][1].as_f64().unwrap_or(0.0));
+        // several providers, any of which may answer: the lowest price is where theirs start, not what a call costs
+        let from = if c["providers"].as_u64().unwrap_or(0) > 1 && (input > 0.0 || output > 0.0) { FROM } else { "" };
         out.push(Choice {
             model: model.clone(),
             label: model.clone(),
             route: Some(("https://subrouter.ai/v1".into(), key.into(), route_price(input, output, None))),
             place: format!("SubRouter, {} providers", c["providers"].as_u64().unwrap_or(0)),
             efforts: claude_efforts(model).unwrap_or_else(|| LEVELS.iter().map(|e| e.to_string()).collect()),
-            price: price_text(input, output, None),
+            price: format!("{from}{}", price_text(input, output, None)),
             note: "unchecked: SubRouter picks the provider (the price is the cheapest one's)".into(),
             stale: false,
             state: if self::key(key).is_none() {
@@ -797,7 +811,8 @@ fn mortera_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) 
     let mut rows: Vec<Choice> = list["data"].as_array().into_iter().flatten().filter_map(|m| {
         let id = m["id"].as_str()?;
         let out = m["architecture"]["output_modalities"].as_array();
-        let text = out.is_none_or(|o| o.iter().any(|x| x == "text"));
+        // (speech to text answers in text, but reads none: Nova 3 and Parakeet stood under "Free, runs now", review 33)
+        let text = [out, m["architecture"]["input_modalities"].as_array()].iter().all(|l| l.is_none_or(|o| o.iter().any(|x| x == "text")));
         if !text || id.contains("embedding") || id.contains("image") || id.contains("banana") {
             return None;
         }
@@ -845,16 +860,22 @@ fn openrouter_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> boo
         let per_m_usd = |k: &str| m["pricing"][k].as_str().and_then(|p| p.parse::<f64>().ok()).map(|p| p * 1e6);
         let (input, output) = (per_m_usd("prompt")?, per_m_usd("completion")?);
         let free = input == 0.0 && output == 0.0;
+        // a router (openrouter/auto): -1, each call billed at the model it picks; it read "free" (review 33). No price goes
+        // with the route: the engine reads each call's cost from the reply (`engine::price`), and the spend cap applies
+        let varies = input < 0.0 || output < 0.0;
         // each model's own under `reasoning.supported_efforts` where OpenRouter lists them (257 of 473, 2026-12-16)
         let efforts = claude_efforts(id).or_else(|| model_servers::parse_efforts(&m["reasoning"]["supported_efforts"], false)).unwrap_or_else(|| if params.iter().any(|p| *p == "reasoning" || *p == "reasoning_effort") { LEVELS.iter().map(|e| e.to_string()).collect() } else { vec![] });
         Some((free, m["created"].as_i64().unwrap_or(0), Choice {
             model: id.to_string(),
             label: id.to_string(),
-            route: Some(("https://openrouter.ai/api/v1".into(), "OPENROUTER_API_KEY".into(), route_price(input, output, per_m_usd("input_cache_read")))),
+            route: Some(("https://openrouter.ai/api/v1".into(), "OPENROUTER_API_KEY".into(),
+                if varies { String::new() } else { route_price(input, output, per_m_usd("input_cache_read")) })),
             place: "OpenRouter".into(),
             efforts,
-            price: price_text(input, output, per_m_usd("input_cache_read")),
-            note: if free {
+            price: if varies { VARIES.into() } else { price_text(input, output, per_m_usd("input_cache_read")) },
+            note: if varies {
+                "OpenRouter's router: each call costs what the model it picks costs".into()
+            } else if free {
                 "free on OpenRouter: rate-limited (a few dozen calls a minute and a daily cap, which one agent task can use up), and its providers may keep or train on your prompts".into()
             } else {
                 "not checked yet: prices from OpenRouter's list; effort levels, cache and quality not measured".into()
@@ -1514,22 +1535,67 @@ fn cheaper_choices(list: &Value, file: &Value, trusted: &impl Fn(&str) -> bool) 
 /// needed) into the data folder, where `/model` reads them (a slow or absent answer leaves the last copy). SubRouter's came
 /// only with a release until 0.1.118: a model it added, or a provider's new price, waited for the next tazuna.
 pub fn refresh_openrouter() {
-    for (url, name) in [("https://openrouter.ai/api/v1/models", "openrouter-models.json"), ("https://kenari.id/v1/models", "kenari-models.json"),
-                        ("https://subrouter.ai/api/pricing", "subrouter-pricing.json")] {
-        let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(15))).build().into();
-        let Ok(mut r) = http.get(url).call() else { continue };
-        let Ok(body) = r.body_mut().with_config().limit(40 << 20).read_to_string() else { continue };
-        let ok = serde_json::from_str::<Value>(&body).is_ok_and(|v| v["data"].as_array().is_some_and(|d| !d.is_empty()));
-        if let (true, Ok(dir)) = (ok, crate::labels::dir()) {
-            let tmp = dir.join(format!("{name}.tmp"));
-            if std::fs::write(&tmp, body).is_ok() {
-                let _ = std::fs::rename(&tmp, dir.join(name));
-            }
-        }
+    for (name, ..) in PUBLIC {
+        let _ = refresh_public(name);
     }
     refresh_lists(&[tokenrouter::KEY]);
     // models.dev's catalog after the price lists: a slow models.dev held them up for up to 60 s (review 11)
     refresh_modelsdev();
+}
+
+/// The providers whose list is public: its name in LOGINS, the list, its file in the data folder.
+pub const PUBLIC: [(&str, &str, &str); 3] = [("OpenRouter", "https://openrouter.ai/api/v1/models", "openrouter-models.json"),
+    ("Kenari", "https://kenari.id/v1/models", "kenari-models.json"), ("SubRouter", "https://subrouter.ai/api/pricing", "subrouter-pricing.json")];
+
+/// One public list again (`PUBLIC`); Err: why it could not be, the copy from before staying as it is.
+pub fn refresh_public(name: &str) -> Result<(), String> {
+    let Some((_, url, file)) = PUBLIC.iter().find(|p| p.0 == name) else { return Ok(()) };
+    let body = list_body(url, None, 40 << 20)?;
+    keep_list(file, &body, serde_json::from_str::<Value>(&body).is_ok_and(|v| v["data"].as_array().is_some_and(|d| !d.is_empty())), host_of(url))
+}
+
+/// A list's text; Err says in a few words why there is none, for the picker ("couldn't reach openrouter.ai"). Asked for
+/// compressed (OpenRouter's 980 KB came as 130), and given a minute to arrive once it answers: with 15 s for the whole of
+/// it, a slow line never renewed OpenRouter's or SubRouter's, and nothing said so (review 33).
+fn list_body(url: &str, key: Option<&str>, limit: u64) -> Result<String, String> {
+    use std::io::Read;
+    let secs = |n| Some(std::time::Duration::from_secs(n));
+    let http: ureq::Agent = ureq::Agent::config_builder().timeout_connect(secs(10)).timeout_recv_response(secs(20)).timeout_recv_body(secs(60)).build().into();
+    let mut r = http.get(url).header("Accept-Encoding", "gzip");
+    if let Some(k) = key {
+        r = r.header("Authorization", format!("Bearer {}", k.trim()));
+    }
+    let host = host_of(url);
+    let mut r = r.call().map_err(|e| list_error(&e, host))?;
+    let gz = r.headers().get("content-encoding").is_some_and(|v| v == "gzip");
+    let bytes = r.body_mut().with_config().limit(limit).read_to_vec().map_err(|e| list_error(&e, host))?;
+    let bad = || format!("{host} sent no models");
+    if !gz {
+        return String::from_utf8(bytes).map_err(|_| bad());
+    }
+    let data = gz_data(&bytes).ok_or_else(bad)?;
+    let mut text = String::new();
+    let inflate = Inflate { data, state: miniz_oxide::inflate::stream::InflateState::new_boxed(miniz_oxide::DataFormat::Raw), end: false };
+    inflate.take(limit).read_to_string(&mut text).map_err(|_| bad())?;
+    Ok(text)
+}
+
+fn list_error(e: &ureq::Error, host: &str) -> String {
+    match e {
+        ureq::Error::StatusCode(401 | 403) => format!("{host} refused the key"),
+        ureq::Error::StatusCode(n) => format!("{host} answered HTTP {n}"),
+        ureq::Error::Timeout(_) => format!("{host} didn't answer in time"),
+        _ => format!("couldn't reach {host}"),
+    }
+}
+
+fn keep_list(file: &str, body: &str, usable: bool, host: &str) -> Result<(), String> {
+    if !usable {
+        return Err(format!("{host} sent no models"));
+    }
+    let dir = crate::labels::dir().map_err(|e| e.to_string())?;
+    let tmp = dir.join(format!("{file}.{}.tmp", std::process::id()));
+    std::fs::write(&tmp, body).and_then(|()| std::fs::rename(&tmp, dir.join(file))).map_err(|e| format!("its list could not be saved: {e}"))
 }
 
 /// At start, for each provider whose list needs its key and has one set (Mortera, CheaperInference, the `Source::List`
@@ -1540,7 +1606,8 @@ pub fn refresh_openrouter() {
 /// terminal fetched all of them at every start, about 3.7 MB, each parsed whole.
 pub(crate) fn lists_to_refresh(dir: Option<&Path>, has_key: impl Fn(&str) -> bool) -> (bool, Vec<&'static Login>) {
     let stale = catalog_stale(dir);
-    (stale, configured_keyed_lists(dir, has_key).into_iter().filter_map(|(l, cached)| (stale || !cached).then_some(l)).collect())
+    // (TokenRouter's is among the public ones when they are due: it was fetched twice, review 33)
+    (stale, configured_keyed_lists(dir, has_key).into_iter().filter_map(|(l, cached)| (stale && l.url != tokenrouter::URL || !cached).then_some(l)).collect())
 }
 
 /// No copy of OpenRouter's list, or one over an hour old.
@@ -1566,28 +1633,32 @@ pub(crate) fn configured_keyed_lists(dir: Option<&Path>, has_key: impl Fn(&str) 
         .map(|(l, name)| (l, dir.is_some_and(|d| d.join(name).is_file()))).collect()
 }
 
+/// Every list of a provider with a key, the public ones too, and when its copy was read (seconds; None: no copy yet): what
+/// the window's picker says of each, and renews when asked.
+pub(crate) fn configured_lists(dir: Option<&Path>, has_key: impl Fn(&str) -> bool) -> Vec<(&'static Login, Option<u64>)> {
+    let public = PUBLIC.iter().filter_map(|(name, _, file)| Some((LOGINS.iter().find(|l| l.name == *name)?, file.to_string())));
+    let read = |file: &str| std::fs::metadata(dir?.join(file)).and_then(|m| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
+    public.chain(keyed_lists()).filter(|(l, _)| has_key(l.vars[0])).map(|(l, file)| (l, read(&file))).collect()
+}
+
+/// One provider's list again, public or by its key; Err: why not (`list_error`).
+pub fn refresh_list(l: &Login) -> Result<(), String> {
+    if PUBLIC.iter().any(|p| p.0 == l.name) { refresh_public(l.name) } else { refresh_lists(l.vars).into_iter().next().unwrap_or(Ok(())) }
+}
+
 /// The model lists for configured providers, each whose variable is in `only` (all of them when empty): a key just saved
 /// fetches its provider's list alone. TokenRouter's is its public catalog (model-specific APIs and pricing), read with no
 /// key, so /model lists its models before one is saved; the sweep of all lists leaves it to `refresh_openrouter`.
-pub fn refresh_lists(only: &[&str]) {
-    for (l, name) in keyed_lists().filter(|(l, _)| if only.is_empty() { l.url != tokenrouter::URL } else { only.contains(&l.vars[0]) }) {
+pub fn refresh_lists(only: &[&str]) -> Vec<Result<(), String>> {
+    keyed_lists().filter(|(l, _)| if only.is_empty() { l.url != tokenrouter::URL } else { only.contains(&l.vars[0]) }).filter_map(|(l, name)| {
+        let host = host_of(l.url);
         let body = if l.url == tokenrouter::URL {
-            let Ok(body) = tokenrouter::fetch() else { continue };
-            body
+            list_body(tokenrouter::PRICING_URL, None, 4 << 20)
         } else {
-            let Some(k) = key(l.vars[0]) else { continue };
-            let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(15))).build().into();
-            let Ok(mut r) = http.get(format!("{}/models", l.url)).header("Authorization", format!("Bearer {}", k.trim())).call() else { continue };
-            let Ok(body) = r.body_mut().with_config().limit(20 << 20).read_to_string() else { continue };
-            body
+            list_body(&format!("{}/models", l.url), Some(&key(l.vars[0])?), 20 << 20)
         };
-        if let (true, Ok(dir)) = (list_ok(l, &body), crate::labels::dir()) {
-            let tmp = dir.join(format!("{name}.{}.tmp", std::process::id()));
-            if std::fs::write(&tmp, body).is_ok() {
-                let _ = std::fs::rename(&tmp, dir.join(name));
-            }
-        }
-    }
+        Some(body.and_then(|body| keep_list(&name, &body, list_ok(l, &body), host)))
+    }).collect()
 }
 
 /// A list worth keeping: TokenRouter's catalog with a text model in it (an image-only or broken one would empty /model), any
@@ -1862,15 +1933,21 @@ pub fn local_server(url: &str) -> bool {
 }
 
 /// At start, in the background: which local servers answer and what they list, into the data folder (a refused port
-/// answers at once; one that hangs waits 1.5 s). Rewritten each start, so a stopped server leaves the picker.
-pub fn refresh_local() {
+/// answers at once; one that hangs waits 1.5 s). Rewritten each start, so a stopped server leaves the picker. True: other
+/// models than before.
+pub fn refresh_local() -> bool {
     let found = probe_local(&LOCAL);
+    let ids = |v: &Value| v.as_object().into_iter().flatten().map(|(n, s)| (n.clone(), s["data"].as_array().into_iter().flatten().map(|m| m["id"].clone()).collect::<Vec<_>>())).collect::<Vec<_>>();
+    let mut changed = false;
     if let Ok(dir) = crate::labels::dir() {
+        let old: Value = std::fs::read_to_string(dir.join(LOCAL_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        changed = ids(&old) != ids(&found);
         let tmp = dir.join(format!("{LOCAL_FILE}.tmp"));
         if std::fs::write(&tmp, found.to_string()).is_ok() {
             let _ = std::fs::rename(&tmp, dir.join(LOCAL_FILE));
         }
     }
+    changed
 }
 
 /// Each of `servers` that answers with a list (and names the owner it must): {name: {url, data}}.
@@ -3035,7 +3112,7 @@ pub fn subrouter_cli(args: &[String]) -> anyhow::Result<()> {
 
 /// The effort a row starts at: the session's own when it is that model, else medium on Claude, the provider's "default"
 /// where it lists one (Groq's Qwen: "none default", which started at none: no thinking), and the model's high (its default
-/// where it has few levels) on a route.
+/// where it has few levels) on a route. A level the row does not list: the nearest it has (`nearest_level`).
 pub fn start_effort(c: &Choice, current_model: &str, current_effort: &str) -> usize {
     let pick = if same_model(c, current_model) {
         current_effort
@@ -3051,7 +3128,33 @@ pub fn start_effort(c: &Choice, current_model: &str, current_effort: &str) -> us
     } else {
         "high"
     };
-    c.efforts.iter().position(|e| e == pick).unwrap_or(0)
+    c.efforts.iter().position(|e| e == pick).or_else(|| nearest_level(&c.efforts, pick)).unwrap_or(0)
+}
+
+/// `effort` where `levels` lack it: the highest below it, else the lowest that thinks. It was the first listed, which is
+/// "none" on many routes: GLM and DeepSeek at medium, moved to a reseller that lists none, low, high and max, stopped
+/// thinking without a word (review 33).
+pub fn nearest_level(levels: &[String], effort: &str) -> Option<usize> {
+    level_at_or_below(levels, effort).or_else(|| levels.iter().position(|l| !matches!(l.as_str(), "none" | "off")))
+}
+
+/// The effort last chosen by hand on each provider's model, by `effort_key`: a switch away and back starts at it again
+/// (DeepSeek at max, a look at GLM, and it was back at high; review 33). Claude's goes along between its models instead.
+pub type Efforts = std::collections::BTreeMap<String, String>;
+pub const EFFORTS_FILE: &str = "route-efforts.json";
+
+pub fn effort_key(url: &str, var: &str, model: &str) -> String {
+    let model = if url == OMNIROUTE { tier_of(model).map_or(model, |(base, _)| base) } else { unpinned(model) };
+    format!("{model}|{url}|{var}")
+}
+
+/// The efforts kept in the data folder (none in tests: they must not read the user's).
+pub fn efforts_kept() -> Efforts {
+    if cfg!(test) { Efforts::new() } else { crate::labels::dir().map(|d| read_efforts(&d)).unwrap_or_default() }
+}
+
+pub fn read_efforts(dir: &Path) -> Efforts {
+    std::fs::read_to_string(dir.join(EFFORTS_FILE)).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
 }
 
 /// `effort` among a Claude model's levels, else the highest it has below it, as claude itself steps down (Opus 4.6 has no
@@ -3734,7 +3837,7 @@ mod tests {
         // a `claude-` id would reach only on Chat Completions (it goes on Messages)
         assert_eq!(cs.iter().map(|c| c.model.as_str()).collect::<Vec<_>>(), ["gpt-x", "claude-opus-5.5", "deepseek-v4-flash-0731", "glm-5.3", "claude-haiku-5.5"]);
         let opus = &cs[1];
-        assert_eq!((opus.place.as_str(), opus.price.as_str(), opus.efforts.len(), provider_of(opus).as_str()), ("SubRouter, 3 providers", "5 / – / 25", 5, "SubRouter"));
+        assert_eq!((opus.place.as_str(), opus.price.as_str(), opus.efforts.len(), provider_of(opus).as_str()), ("SubRouter, 3 providers", "from 5 / – / 25", 5, "SubRouter"));
         assert_eq!(opus.efforts[start_effort(opus, "claude-opus-5-5", "high")], "medium", "the subscription's Opus is another row");
         assert_eq!(cs[0].state, State::Ready, "a key not looked up is not held against a model");
         let keys = |ms: &[&str]| KeyModels::from([("PATH".to_string(), ms.iter().map(|m| m.to_string()).collect())]);
@@ -3878,6 +3981,65 @@ mod tests {
         assert_eq!(c["seadance-3"]["category"], "other", "a video model is not listed as chat");
         assert!(c.get("no-provider").is_none(), "a model nobody serves is left out");
         assert!(super::subrouter_catalog(&serde_json::json!({"data": []})).is_none());
+    }
+
+    /// A provider that bills by a formula or by the call is listed at 0 per token: that is no price (review 33).
+    #[test]
+    fn a_subrouter_provider_without_a_token_price_does_not_make_a_model_free() {
+        let p = |mode: &str, i: f64, o: f64| serde_json::json!({"billing_mode": mode, "is_per_call": mode == "per_call", "input_price": i, "output_price": o});
+        let m = |name: &str, ps: &[serde_json::Value]| serde_json::json!({"model_name": name, "supported_endpoint_types": ["openai"], "provider_prices": ps});
+        let list = serde_json::json!({"data": [m("formula-among", &[p("tiered_expr", 0.0, 0.0), p("ratio", 0.2, 0.8), p("tiered_expr", 0.1, 0.9)]), m("formula-only", &[p("tiered_expr", 0.0, 0.0)]),
+            m("per-call", &[p("per_call", 0.0, 0.0)]), m("free", &[p("ratio", 0.0, 0.0)]), m("free-among", &[p("ratio", 0.0, 0.0), p("ratio", 0.3, 1.0)])]});
+        let c = super::subrouter_catalog(&list).unwrap();
+        let price = |n: &str| c.get(n).map(|m| (m["price"][0].as_f64().unwrap(), m["price"][1].as_f64().unwrap()));
+        assert_eq!(["formula-among", "formula-only", "per-call", "free", "free-among"].map(price), [Some((0.1, 0.8)), None, None, Some((0.0, 0.0)), Some((0.3, 1.0))]);
+        // in the picker: where several may answer, the price says it is where theirs start
+        let dir = std::env::temp_dir().join(format!("tazuna-subrouter-from-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("subrouter-pricing.json"), list.to_string()).unwrap();
+        let cs = super::catalog(&dir.join("routes.json"), |_| true, &super::KeyModels::new(), 0);
+        let row = |n: &str| cs.iter().find(|c| c.model == n && c.route.as_ref().is_some_and(|r| r.1 == "SUBROUTER_API_KEY")).map(|c| c.price.clone());
+        assert_eq!(["formula-among", "formula-only", "free", "free-among"].map(row), [Some("from 0.1 / – / 0.8".into()), None, Some("0 / – / 0".into()), Some("from 0.3 / – / 1".into())]);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn openrouters_routers_are_not_free() {
+        let list = serde_json::json!({"data": [{"id": "openrouter/auto", "pricing": {"prompt": "-1", "completion": "-1"}, "supported_parameters": ["tools"]},
+            {"id": "openrouter/free", "pricing": {"prompt": "0", "completion": "0"}, "supported_parameters": ["tools"]}]});
+        let rows = super::openrouter_choices(&list, &serde_json::Value::Null, &|_: &str| true);
+        assert_eq!(rows.iter().map(|c| (c.model.as_str(), c.price.as_str(), c.route.as_ref().unwrap().2.as_str())).collect::<Vec<_>>(),
+            [("openrouter/free", "0 / – / 0", "0,0,0"), ("openrouter/auto", "varies", "")]);
+    }
+
+    #[test]
+    fn a_level_a_route_lacks_is_the_nearest_that_thinks() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let near = |v: &[&str], e: &str| super::nearest_level(&l(v), e).map(|i| v[i].to_string());
+        assert_eq!(near(&["none", "low", "high", "max"], "medium").as_deref(), Some("low"));
+        assert_eq!(near(&["none", "low", "medium", "xhigh"], "high").as_deref(), Some("medium"));
+        assert_eq!(near(&["high", "max"], "low").as_deref(), Some("high"));
+        assert_eq!(near(&["none", "minimal"], "high").as_deref(), Some("minimal"));
+        assert_eq!(near(&["none"], "high"), None);
+    }
+
+    /// Why a list could not be read, in the picker's few words, from a real answer or none.
+    #[test]
+    fn a_list_that_fails_says_why() {
+        use std::io::{Read, Write};
+        let s = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/models", s.local_addr().unwrap());
+        let host = super::host_of(&url).to_string();
+        let t = std::thread::spawn(move || for status in ["401 Unauthorized", "503 Service Unavailable", "200 OK"] {
+            let (mut c, _) = s.accept().unwrap();
+            let _ = c.read(&mut [0; 2048]);
+            let _ = write!(c, "HTTP/1.1 {status}\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
+        });
+        let got = [(); 3].map(|()| super::list_body(&url, Some("k"), 1000));
+        t.join().unwrap();
+        assert_eq!(got, [Err(format!("{host} refused the key")), Err(format!("{host} answered HTTP 503")), Ok("{}".into())]);
+        assert_eq!(super::list_body(&url, None, 1000), Err(format!("couldn't reach {host}")), "nobody there now");
+        assert_eq!(super::keep_list("never.json", "{}", false, "x.example"), Err("x.example sent no models".into()));
     }
 
     #[test]
@@ -4051,7 +4213,7 @@ mod tests {
                    ["Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "Fable 5.2", "deepseek-v4.1-flash-1017", "deepseek-v4.1-flash-1017 (fast)", "gpt-6.1-sol", "glm-5.3", "kimi-k3"],
                    "routed models once; then every chat model, scored ones first (no image or video model)");
         assert_eq!((c[6].bench.as_str(), c[6].aa.as_str(), c[6].price.as_str()), ("6.6 (51)", "54", "0.0387 / – / 0.194"));
-        assert_eq!((c[7].route.as_ref().unwrap().1.as_str(), c[7].price.as_str()), ("SUBROUTER_API_KEY", "0.1 / – / 0.4"));
+        assert_eq!((c[7].route.as_ref().unwrap().1.as_str(), c[7].price.as_str()), ("SUBROUTER_API_KEY", "from 0.1 / – / 0.4"));
         assert_eq!([0.01296, 0.02206, 1.17647, 0.003, 12.5, 120.0].map(per_m), ["0.013", "0.0221", "1.18", "0.003", "12.5", "120"]);
         let c: Vec<Choice> = c.into_iter().filter(|c| c.label != "glm-5.3").collect();
         assert_eq!((c[5].model.as_str(), c[5].place.as_str()), ("deepseek-v4.1-flash-1017", "SubRouter (lingai)"));

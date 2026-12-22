@@ -477,8 +477,8 @@ pub fn serve(args: &[String]) -> Result<()> {
     // `compact`: tazuna's own /compact (`compact_command`), listed as claude lists its commands
     let plan = plan && crate::models::signed_listed(&key_env, &model) != Some((0.0, 0.0, 0.0));
     emit(&json!({"type": "system", "subtype": "init", "session_id": session, "model": model, "cwd": cwd, "tools": names, "slash_commands": ["compact"],
-                 "price_per_m": [price.0 * 1e6, price.1 * 1e6, price.2 * 1e6], "provider": crate::models::paid_to(&url, &key_env),
-                 "plan": plan, "mcp_servers": mcp_status(hub.as_ref()), "context_window": usable,
+                 "price_per_m": (!PRICE_VARIES.load(Ordering::Relaxed)).then(|| [price.0 * 1e6, price.1 * 1e6, price.2 * 1e6]),
+                 "provider": crate::models::paid_to(&url, &key_env), "plan": plan, "mcp_servers": mcp_status(hub.as_ref()), "context_window": usable,
                  "context_window_full": window.map(|w| w.0)}));
     let send_reasoning = reasoning_back(&url, &model);
     let as_text = AsText::new(&url, &model);
@@ -2935,6 +2935,10 @@ impl Loop {
                 self.model = model.to_string();
             }
         }
+        // the list's price for the model changed while the conversation was open: the calls from here on at the new one
+        if m["type"] == "tazuna_price" && let Ok(p) = price_override(m["price"].as_str().unwrap_or_default()) {
+            self.price = p;
+        }
         if m["type"] == "control_request" && m["request"]["subtype"] == "set_permission_mode" {
             if let Some(mode) = m["request"]["mode"].as_str() {
                 self.mode = mode.to_string();
@@ -4251,6 +4255,11 @@ fn price(http: &ureq::Agent, url: &str, key: &str, model: &str) -> Result<(Price
     if let Some(n) = crate::models::listed_window(m) {
         let _ = LISTED_WINDOW.set(n);
     }
+    // a router lists -1 (OpenRouter's Auto): each reply states what its call cost
+    if m["pricing"]["prompt"].as_str().and_then(|p| p.parse::<f64>().ok()).is_some_and(|p| p < 0.0) {
+        PRICE_VARIES.store(true, Ordering::Relaxed);
+        return Ok(((0.0, 0.0, 0.0), api(false)));
+    }
     // a plan's list names no price: the plan pays, as for a sign-in (connect_sign_in), and the cap counts nothing
     let (p, openai) = match parse_price(m) {
         Err(_) if crate::models::plan_pays_at(url) => ((0.0, 0.0, 0.0), false),
@@ -4258,6 +4267,9 @@ fn price(http: &ureq::Agent, url: &str, key: &str, model: &str) -> Result<(Price
     };
     Ok((p, api(openai)))
 }
+
+/// The model's price is its router's pick's, call by call: no list price goes to the screen, where 0 would read "free".
+static PRICE_VARIES: AtomicBool = AtomicBool::new(false);
 
 fn missing_price(url: &str, model: &str) -> ListError {
     ListError(format!("{} lists {model} without a price, which the spend cap needs: --price IN,CACHED,OUT \

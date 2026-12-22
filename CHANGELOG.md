@@ -16,13 +16,15 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, and the ones you keep stay on top
+## Unreleased: every conversation can be found, and one model on several providers is easy to compare
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
 ("client-a/app", "client-b/app"). Search finds every conversation by its name, however old. Every menu in the sidebar
 has one order, with what takes something away last. Clicking elsewhere while you rename keeps the new name; Esc drops
-it.
+it. In the model picker, a search shows one model's providers together, each with its effort levels and price, and your
+pins are rows with the same. An effort you choose stays with that model on that provider. Nine models that cost money
+were listed as free: they no longer are.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -43,14 +45,39 @@ it.
 - **Several windows at once:** pins, names, moves and projects changed in the same moment, in the window and the
   terminal, are all kept. Only the last one was. The window reads the list again when you come back to it.
 - **Removed (desktop):** all removed conversations can be put back, not only the newest 30.
+- **Prices that were wrong:** SubRouter's models with many providers show the lowest price as "from 0.12 / – / 0.37".
+  Four of them read "free" because one provider behind them stated no price per token. OpenRouter's routers, such as
+  Auto, say "varies"; five of them read "free".
+- **Prices that change:** a pin says "was 1.4 / 4.4", input and output, beside its new price, once. A conversation
+  that is open counts its next turns at the new price and says so when it moved by a tenth or more; it counted on at
+  the old one until it was restarted. The question before a paid model comes again when it costs over half more than
+  you said yes to.
+- **Comparing (desktop):** "Compare 4 providers" beside the current model lists where else it runs. "Compare on a
+  task…" beside your pins starts a try with up to four of them, each named with its provider and the effort it runs
+  at. No row is called best or cheapest: the prices are there, and a provider may run its own version of a model.
+- **Pins (desktop):** a pin whose key is gone, or whose model the provider dropped, stays and says why. It
+  disappeared. Up to 12 can be pinned, and all of them show; six did.
+- **A steady list (desktop):** new model lists no longer move the rows while you choose. Prices change in place, a
+  model that has gone says so and can't be picked, and new ones wait behind "Show 3 new".
+- **Offline:** a list that can't be renewed says how old it is, why, and has "Try again". It read as ready. A button
+  beside the search reads all lists again. They are compressed on the way now (980 → 90 KB, 2 MB → 210 KB), as two of
+  them timed out on a slow line.
+- **Effort:** a model starts at the level you last chose for it at that provider, over a restart too. Where a provider
+  doesn't have the level in use, it is the nearest one that thinks; some started with thinking off.
+- **Not coding models:** Mortera's two speech-to-text models are no longer listed.
+- **Screen readers and copying (desktop):** two items with a thin line between them were read, and pasted, as one
+  word.
 
-Mac arm64 builds, 0.10.1 → this: CLI 8,331,328 → 8,364,400 bytes; desktop JS + CSS, summed per-file gzip at level 9,
-376,493 → 379,209 bytes. A made-up log of 10,000 runs in 1,200 conversations and 60 folders, 95 MB of recordings, medians:
-the lists of 60 folders 35 → 38 ms (it gave 20 of them before), a search 831 → 57 ms for one old message (not found
-before), 833 → 56 ms where nothing matches; memory after all of them 58 → 47 MB. An update of a running answer costs 1 to
-4 ms beside 341 rows, and the sidebar is not drawn again for it, both as before. 636 Rust tests passed, 5 ignored, and 31
-for the desktop shell. A new check of the sidebar (`desktop/review/navigation.cjs`), 69 in each engine; 0.10.0 passes 24 in
-Chromium, 25 in WebKit.
+Mac arm64 builds, 0.10.1 → this: CLI 8,331,328 → 8,430,528 bytes; desktop JS + CSS, summed per-file gzip at level 9,
+376,493 → 382,785 bytes. A made-up log of 10,000 runs in 1,200 conversations and 60 folders, 95 MB of recordings,
+medians: the lists of 60 folders 35 → 38 ms (it gave 20 of them before), a search 831 → 57 ms for one old message (not
+found before), 833 → 56 ms where nothing matches; memory after all of them 58 → 47 MB. An update of a running answer
+costs 1 to 4 ms beside 341 rows, and the sidebar is not drawn again for it, both as before. The model picker on a list
+of 4,320 rows: opening 48 → 48 ms in Chromium and 70 → 75 ms in WebKit, a letter typed 16 → 16 and 20 → 24 ms; the
+core answers with the list in 129 → 121 ms. 643 Rust tests passed, 5 ignored, and 31 for the desktop shell. A new
+check of the sidebar (`desktop/review/navigation.cjs`), 69 in each engine; 0.10.0 passes 24 in Chromium, 25 in WebKit.
+A new one of the model picker (`desktop/review/models.cjs`), 74 in each engine; the build before these changes passes
+26.
 No prompt, tool or routing change, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are

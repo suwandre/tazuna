@@ -1620,6 +1620,19 @@ impl Live {
         Ok(self.record(json!({"type": "harness_effort", "effort": effort, "model": model, "text": text})))
     }
 
+    /// The model's price as its list has it now: the calls from here on, their receipts and the spend cap go by it. A
+    /// conversation kept the price it was picked at, so one left open on a free promotion counted nothing after its end
+    /// (review 33). `text`: what the transcript says of it.
+    pub fn reprice(&mut self, price: String, text: Option<String>) -> Result<(f64, Value)> {
+        if let Some(stdin) = self.stdin.as_mut() {
+            writeln!(stdin, "{}", json!({"type": "tazuna_price", "price": price}))?;
+            stdin.flush()?;
+        }
+        let per_m: Vec<f64> = price.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        self.price = Some(price);
+        Ok(self.record(json!({"type": "harness_price", "price_per_m": per_m, "text": text})))
+    }
+
     /// `/boss`: the rest of the session with boss mode on (Some: the workers' model) or off. claude restarts with the
     /// subagents and rules of the new mode; the conversation goes on.
     pub fn set_boss(&mut self, boss: Option<String>) -> Result<(f64, Value)> {

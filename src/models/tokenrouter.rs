@@ -6,7 +6,7 @@ use serde_json::Value;
 
 pub(crate) const URL: &str = "https://api.tokenrouter.com/v1";
 pub(crate) const KEY: &str = "TOKENROUTER_API_KEY";
-const PRICING_URL: &str = "https://api.tokenrouter.com/api/pricing";
+pub(super) const PRICING_URL: &str = "https://api.tokenrouter.com/api/pricing";
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Wire {

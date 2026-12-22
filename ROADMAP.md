@@ -336,6 +336,12 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-22, review 33 (D5): one model on several providers is shown side by side, with levels and prices, and nothing
+  says which is best or cheapest: the same ID can be another version of the model at another provider, and nothing here
+  measures it. A price behind a gateway of many providers is the lowest, said as "from", never free; a router's is
+  "varies". The level last chosen is kept by the core per model and provider, not by the window, so the terminal has it
+  too. The paid question comes again at over 1.5 times the price agreed to: at any rise it would nag, as list prices
+  move by a few per cent. Lists that arrive while the picker is in use wait behind a click instead of moving its rows.
 - 2026-12-22, review 32 (D4): the sidebar's folders are in order of name, no longer of last use: they changed places at
   each opening, and the days above already say what was used last. A pin is kept by the core with the conversation's
   name, not by the window, so it outlives the window's storage and any client can show it. Changes to conversations and

@@ -1942,6 +1942,13 @@ impl Session {
                 self.close_run(secs, false, cut);
                 self.close_process();
             }
+            // the list's price for the model in use changed (live.rs `reprice`)
+            (Some("harness_price"), _) => {
+                self.price_m = price_of(e);
+                if let Some(text) = e["text"].as_str() {
+                    self.push(Block::Notice { text: text.to_string(), error: false, ended: false });
+                }
+            }
             (Some("harness_effort"), _) => {
                 self.effort = s(&e["effort"]);
                 // claude starts again at the new level and writes its cache anew (the own loop has no `cache`)

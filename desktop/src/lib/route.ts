@@ -45,6 +45,6 @@ export function routeLine(c: ModelChoice | undefined, v: View | null, rows: Row[
   // a subscription's model (a plan key, a sign-in such as ChatGPT's): its plan pays, not per token; a sign-in whose list
   // prices its models (Devin's quota is metered at them) too
   if (c.price === "plan" || c.key_env?.startsWith("TAZUNA_SIGNIN_")) return { text: `${modelLabel(c.model)} on your ${c.provider} plan`, paid: false, plan: true };
-  const est = estimate(c, v, rows);
-  return { text: `${modelLabel(c.model)} on ${c.provider}, paid, ${est != null ? `about ${usd(est)} a message` : `$${c.price.replaceAll(" / ", " / $").replace("$–", "–")} per million tokens${c.price.split("/").length === 3 ? " (in / cached / out)" : ""}`}`, paid: true, est };
+  const est = estimate(c, v, rows), from = c.price.startsWith("from ") ? "from " : "";
+  return { text: `${modelLabel(c.model)} on ${c.provider}, paid, ${est != null ? `about ${usd(est)} a message` : c.price === "varies" ? "at the price of the model it picks" : `${from}$${c.price.slice(from.length).replaceAll(" / ", " / $").replace("$–", "–")} per million tokens${c.price.split("/").length === 3 ? " (in / cached / out)" : ""}`}`, paid: true, est };
 }

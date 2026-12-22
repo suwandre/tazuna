@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 32 (2026-12-22), which did D4; review 31 did D3, 30 D2, 29 D1 and 28 P0. Those four went out in
-0.10.0. Next is D5. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 33 (2026-12-22), which did D5; review 32 did D4, 31 D3, 30 D2, 29 D1 and 28 P0. P0 to D3 went
+out in 0.10.0; D4 and D5 are not released. Next is D6. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -45,8 +45,8 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   turns and opening code in a real editor. Done in review 31: results below.
 - [x] **D4 · Navigation.** Hundreds of chats, duplicate and nested folders, simultaneous group updates, native context
   menu order and persistent pinned chats. Done in review 32: results below.
-- [ ] **D5 · Models.** Effort levels per route, offline refresh, changing prices, pinned-route comparison and identical
-  IDs across resellers.
+- [x] **D5 · Models.** Effort levels per route, offline refresh, changing prices, pinned-route comparison and identical
+  IDs across resellers. Done in review 33: results below.
 - [ ] **D6 · Review.** Large diffs, renames and binary transitions, generated-only diffs, external edits during
   confirmation, stage/revert outcomes, comments across revisions, collapsed-file search and word-level colours.
 - [ ] **D7 · Work.** Stop a native terminal, exit or lose its folder, platform clipboard shortcuts, ANSI palettes,
@@ -60,11 +60,14 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
 - [ ] **C2 · Transcript.** Long tables, nested lists, long commands, all tools expanded and screen-reader use.
 - [ ] **C3 · Cockpit.** Switch designs mid-scroll, wide empty dashboard alternatives and long-run metric accuracy.
 - [ ] **C4 · Pickers.** Mixed mouse and keyboard navigation, minimum-width forms, long provider filters and model
-  disambiguation in very short panes. From review 32: `/resume` doesn't show which conversations are pinned.
+  disambiguation in very short panes. From review 32: `/resume` doesn't show which conversations are pinned. From review
+  33: `/model` doesn't put one ID's providers together, and doesn't show each one's effort levels.
 - [ ] **C5 · Writing.** Image visibility, paste expansion, word-wise Vim movement across combined characters,
   cursor styles and keyboard protocols.
 - [ ] **C6 · Working.** Prolonged waits, retry types, resuming stopped tools, queue permutations and parallel approvals.
-- [ ] **S1 · Receipts.** Combined change and verification report; exact paid totals with mixed price sources.
+- [ ] **S1 · Receipts.** Combined change and verification report; exact paid totals with mixed price sources. From review
+  33: a run on SubRouter is counted at the lowest price of the providers behind it, so its receipt and the spend cap can
+  be too low.
 - [ ] **S3 · Continuity.** Handoffs both ways with directory and effort intact, last task, concurrent edits and an
   explicit CLI-to-desktop shortcut.
 - [ ] **S4 · Recovery.** Exit during provider wait, crash while editing, scroll position after closing a core and
@@ -232,6 +235,38 @@ them.
 WebKit). Workflows (80), journeys (66), P0's 64 checks, D1's 1,650, D2's 226 and D3's 67 pass in both engines.
 The sweep fails 166 of the 168 known steps; the two others depend on the hour.
 
+## D5 results (review 33, 2026-12-22)
+
+The desktop's built window in WebKit and Chromium on macOS, over a stand-in for the core's lists, and the real core with
+the providers' public lists (4,320 rows, stand-in keys), offline and online. "Before" is D4's build. $0.
+
+| Check | Before | Now |
+|---|---|---|
+| Models listed as free that cost money | 9 | 0 |
+| GLM-5.4, searched | Its providers apart, among other models | Together, with levels and prices |
+| Where else the current model runs | Search by hand | "Compare 4 providers" |
+| The effort of a model you come back to | The provider's default | The one you chose there, over a restart too |
+| A provider without the level in use | Some started with thinking off | The nearest level that thinks |
+| Eight pins | Six, by name alone; one without a key disappears | All, with provider, levels and price; it says why |
+| One task on your pins | Pick them again in a list | Chosen already |
+| A pin's price moved | Nothing said | "was 1.4 / 4.4", once |
+| An open conversation's price moved | Counted at the old one | At the new one, and said |
+| The question before a paid model | Once, at any later price | Again at over 1.5 times the price agreed to |
+| Lists that arrive while you choose | The rows move under the pointer | They hold still |
+| A provider that is down | "ready", nothing said | The age of its list, why, and Try again |
+| Two public lists on a slow line | Time out at 15 s | Read (980 → 90 KB, 2 MB → 210 KB) |
+
+On the full list, opening the picker takes 48 ms in Chromium and 75 ms in WebKit (48 and 70 before), a letter typed 16 to
+24 ms (16 to 20).
+
+Known limits: a provider may run its own version of a model under the same ID, and the picker can't tell. SubRouter's
+price is the lowest behind it, not the one you will pay (S1). The terminal has the prices and the remembered levels,
+not the groups (C4). A real provider's outage was not tried, only a machine without a network.
+
+`review/models.cjs` checks all of this (74 checks in each engine; D4's build passes 26). Workflows (80), journeys (66),
+navigation (69), P0's 64 checks, D1's 1,650, D2's 226 and D3's 67 pass in both engines; navigation's drag over a folded
+folder failed once on a busy machine and passed twice after. The sweep fails the same 166 known steps before and after.
+
 ## Blocked or deliberately excluded
 
 The 14 environment-dependent checks need native accounts or downloads (login/expiry/logout, update and restart,
@@ -257,6 +292,8 @@ in Chromium and WebKit with the fixture bridge. No model is needed. [looks](../d
 accent on every ground without a browser, and the controls' states on a built window;
 [composer](../desktop/review/composer.cjs) checks the message box and every menu on it;
 [reading](../desktop/review/reading.cjs) checks answers as they are written, scrolled, selected, copied and opened in an
-editor; [navigation](../desktop/review/navigation.cjs) checks the sidebar with hundreds of conversations. Record build metrics in the [changelog](../CHANGELOG.md) and keep live provider testing separate.
+editor; [navigation](../desktop/review/navigation.cjs) checks the sidebar with hundreds of conversations;
+[models](../desktop/review/models.cjs) checks the model picker. Record build metrics in the
+[changelog](../CHANGELOG.md) and keep live provider testing separate.
 [sweep](../desktop/review/sweep.cjs) is behind the interface: 122 of its checks fail on 0.9.0 itself (review 28), so
 compare it with an unmodified build until it is brought up to date.

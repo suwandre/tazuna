@@ -1576,7 +1576,7 @@ fn login_save(l: &'static models::Login, typed: &str, tx: &std::sync::mpsc::Send
             } else {
                 let tx = tx.clone();
                 std::thread::spawn(move || {
-                    if models::gateway_here(l) { models::refresh_gateways(true) } else { models::refresh_lists(l.vars) }
+                    if models::gateway_here(l) { models::refresh_gateways(true) } else { let _ = models::refresh_list(l); }
                     let _ = tx.send(json!({"type": "tazuna_lists"}));
                 });
             }
@@ -1813,9 +1813,9 @@ fn app_server(a: &Args) -> Result<()> {
     fetch_balance(&tx, None);
     // Each desktop conversation has its own process: refresh a stale catalog once an hour, but don't let a fresh
     // public list hide a newly configured provider whose list has never loaded.
-    let mut pending_lists = HashSet::new();
+    let mut model_lists = ModelLists::default();
     let (stale, lists) = models::lists_to_refresh(labels::dir().ok().as_deref(), |var| models::key(var).is_some());
-    app_refresh_lists(lists, stale, &mut pending_lists, &tx);
+    model_lists.refresh(lists, stale, &tx);
     // the model servers on this machine, at each start (a refused port answers at once); claude's login, for the pickers
     std::thread::spawn(models::refresh_local);
     // claude's models read again where claude changed since (an update): the picker's rows again when they changed
@@ -2472,40 +2472,57 @@ fn app_server(a: &Args) -> Result<()> {
                         // a provider's list arrived after its key was saved (login_save): the picker's rows again
                         Some("models" | "tazuna_lists" | "tazuna_list_finished" | "refresh_model_list" | "tazuna_fetch_list") => {
                             let dir = labels::dir()?;
-                            let lists = models::configured_keyed_lists(Some(&dir), |var| models::key(var).is_some());
+                            let has_key = |var: &str| models::key(var).is_some();
+                            let lists = models::configured_lists(Some(&dir), has_key);
                             match cmd["op"].as_str().or(cmd["type"].as_str()) {
-                                Some("refresh_model_list" | "tazuna_fetch_list") => {
-                                    let only_missing = cmd["op"] == "refresh_model_list";
-                                    let providers = lists.iter().filter(|(l, cached)| cmd["provider"] == l.name && (!only_missing || !cached)).map(|(l, _)| *l);
-                                    app_refresh_lists(providers, false, &mut pending_lists, &tx);
+                                // by hand: the provider's list again, or every one (each a free request, `PUBLIC` and /models)
+                                Some("refresh_model_list") => {
+                                    let one = cmd["provider"].as_str();
+                                    model_lists.refresh(lists.iter().map(|(l, _)| *l).filter(|l| one.is_none_or(|p| p == l.name)), false, &tx);
                                 }
-                                Some("tazuna_list_finished") => {
-                                    if let Some(name) = cmd["provider"].as_str() {
-                                        pending_lists.remove(name);
+                                Some("tazuna_fetch_list") => model_lists.refresh(lists.iter().map(|(l, _)| *l).filter(|l| cmd["provider"] == l.name), false, &tx),
+                                Some("tazuna_list_finished") => model_lists.finished(&cmd),
+                                op => {
+                                    models::refresh_gateways(false);
+                                    // a window stays open for days: opening the picker renews what a start would
+                                    if op == Some("models") && model_lists.due() {
+                                        let (stale, lists) = models::lists_to_refresh(Some(&dir), has_key);
+                                        model_lists.refresh(lists, stale, &tx);
                                     }
                                 }
-                                _ => models::refresh_gateways(false),
                             }
-                            // claude signed in or out since, or its models: read off this thread, the rows again when they changed
-                            if cmd["op"] == "models" {
-                                refresh_claude_models_for_picker(&tx);
-                                let tx = tx.clone();
-                                accounts::recheck_claude_login(accounts::claude_logged_in(), move || { let _ = tx.send(json!({"type": "tazuna_lists"})); });
+                            // how the lists stand, at once; the rows too, unless more are on their way
+                            let restores = model_restore.as_ref().is_some_and(|r| r.completed_by(&cmd));
+                            if !model_lists.rows_due(&cmd) && !restores || matches!(cmd["op"].as_str(), Some("refresh_model_list")) {
+                                let lists = models::configured_lists(Some(&dir), has_key);
+                                let mut o = out.lock();
+                                let _ = writeln!(o, "{}", json!({"type": "model_lists", "catalogs": model_lists.said(&lists)}));
+                                let _ = o.flush();
+                            } else {
+                                // claude signed in or out since, or its models: read off this thread, the rows again when they changed
+                                if cmd["op"] == "models" {
+                                    refresh_claude_models_for_picker(&tx);
+                                    let tx = tx.clone();
+                                    accounts::recheck_claude_login(accounts::claude_logged_in(), { let tx = tx.clone(); move || { let _ = tx.send(json!({"type": "tazuna_lists"})); } });
+                                    // a model server on this machine started or stopped since
+                                    std::thread::spawn(move || if models::refresh_local() { let _ = tx.send(json!({"type": "tazuna_lists"})); });
+                                }
+                                let cs = app_catalog()?;
+                                if let Some(r) = model_restore.take_if(|r| r.completed_by(&cmd)) {
+                                    model_restore = restore_saved_model(&mut live, &mut s, &cs, r.request, &model_lists.pending);
+                                }
+                                if let Some((t, e)) = follow_price(&mut live, &s, &cs) {
+                                    s.apply(&e, t);
+                                }
+                                let (rows, cautions) = app_models(&cs, &live, model_restore.is_none());
+                                let catalogs = model_lists.said(&models::configured_lists(Some(&dir), has_key));
+                                // a Claude switch in a long conversation re-reads it without the cache: said before the user picks
+                                let rebuild = rebuild_text(&s).filter(|_| live.provider.is_none());
+                                let mut o = out.lock();
+                                let servers = model_servers::summaries(&dir);
+                                let _ = writeln!(o, "{}", json!({"type": "models", "choices": rows, "rebuild": rebuild, "cautions": cautions, "catalogs": catalogs, "servers": servers}));
+                                let _ = o.flush();
                             }
-                            let cs = app_catalog()?;
-                            if let Some(r) = model_restore.take_if(|r| r.completed_by(&cmd)) {
-                                model_restore = restore_saved_model(&mut live, &mut s, &cs, r.request, &pending_lists);
-                            }
-                            let (rows, cautions) = app_models(&cs, &live, model_restore.is_none());
-                            let catalogs: Vec<_> = lists.into_iter().map(|(l, cached)| json!({
-                                "provider": l.name, "state": if cached { "ready" } else if pending_lists.contains(l.name) { "loading" } else { "unavailable" },
-                            })).collect();
-                            // a Claude switch in a long conversation re-reads it without the cache: said before the user picks
-                            let rebuild = rebuild_text(&s).filter(|_| live.provider.is_none());
-                            let mut o = out.lock();
-                            let servers = model_servers::summaries(&dir);
-                            let _ = writeln!(o, "{}", json!({"type": "models", "choices": rows, "rebuild": rebuild, "cautions": cautions, "catalogs": catalogs, "servers": servers}));
-                            let _ = o.flush();
                         }
                         Some("model_server") => app_model_server(cmd, tx.clone()),
                         // a model picked: {"op":"model","model":..,"url":..,"key_env":..,"effort":..} (url and key_env null for
@@ -2515,7 +2532,7 @@ fn app_server(a: &Args) -> Result<()> {
                             picked |= cmd["restore"] != true || cmd["url"].is_string();
                             let cs = app_catalog()?;
                             if cmd["restore"] == true {
-                                model_restore = restore_saved_model(&mut live, &mut s, &cs, cmd, &pending_lists);
+                                model_restore = restore_saved_model(&mut live, &mut s, &cs, cmd, &model_lists.pending);
                             } else if let Some(c) = app_model_choice(&cs, &cmd) {
                                 match app_pick_model(&mut live, &mut s, &c, &cmd) {
                                     Ok(()) => model_restore = None,
@@ -2526,7 +2543,10 @@ fn app_server(a: &Args) -> Result<()> {
                             }
                         }
                         Some("effort") => match live.set_effort(cmd["effort"].as_str().unwrap_or_default().to_string()) {
-                            Ok((t, e)) => s.apply(&e, t),
+                            Ok((t, e)) => {
+                                s.apply(&e, t);
+                                effort_chosen(&live);
+                            }
                             Err(e) => info(&mut s, format!("{e:#}")),
                         },
                         // "edit from here": the conversation back to before message `cp` (claude's checkpoint), the transcript
@@ -5057,7 +5077,7 @@ fn run_live(
                 models::refresh_gateways(true);
             }
             for l in lists {
-                models::refresh_lists(l.vars);
+                let _ = models::refresh_list(l);
             }
             if stale {
                 crate::oauth::refresh_models();
@@ -6094,8 +6114,14 @@ fn run_live(
                 }
             }
             if let Some((c, effort)) = chosen {
+                // (a level the picker offered and another was taken for: chosen by hand, kept for the next switch here)
+                let offered = c.efforts.get(picker_effort(&c, live, &models::efforts_kept())).cloned();
+                let by_hand = effort.is_some() && effort != offered;
                 let (t, e) = picked_in_terminal(live, &c, effort);
                 s.apply(&e, t);
+                if by_hand && live.provider.as_ref().map(|p| (&p.0, &p.1)) == c.route.as_ref().map(|r| (&r.0, &r.1)) {
+                    effort_chosen(live);
+                }
             }
             continue;
         }
@@ -6695,7 +6721,10 @@ fn run_live(
                         Err(anyhow::anyhow!("{} takes {}", live.model, levels.join(", ")))
                     };
                     match r {
-                        Ok((t, e)) => s.apply(&e, t),
+                        Ok((t, e)) => {
+                            s.apply(&e, t);
+                            effort_chosen(live);
+                        }
                         Err(err) => s.apply(&json!({"type": "harness_info", "text": format!("{err:#}")}), live.elapsed_ms()),
                     }
                     continue;
@@ -7636,41 +7665,137 @@ fn with_undo_note(undo_note: &mut Option<String>, text: &str) -> String {
     }
 }
 
-#[inline(never)]
-fn app_refresh_lists(providers: impl IntoIterator<Item = &'static models::Login>, refresh_public: bool,
-                     pending: &mut HashSet<&'static str>, tx: &std::sync::mpsc::Sender<serde_json::Value>) {
-    let lists: Vec<_> = providers.into_iter().filter(|l| pending.insert(l.name)).collect();
-    if !refresh_public && lists.is_empty() { return; }
-    let tx = tx.clone();
-    std::thread::spawn(move || {
-        if refresh_public { models::refresh_gateways(true); }
-        for l in lists {
-            models::refresh_lists(l.vars);
-            let _ = tx.send(json!({"type": "tazuna_list_finished", "provider": l.name}));
+/// The window's model lists: those on their way, and why each last failed. Each conversation has a process of its own.
+#[derive(Default)]
+struct ModelLists {
+    pending: HashSet<&'static str>,
+    failed: std::collections::HashMap<String, String>,
+    tried: Option<std::time::Instant>,
+    sent: Option<std::time::Instant>,
+}
+
+impl ModelLists {
+    /// Whether opening the picker may renew what is over an hour old: not again within a minute (offline, each opening
+    /// would ask every provider again).
+    fn due(&self) -> bool {
+        self.tried.is_none_or(|t| t.elapsed().as_secs() >= 60)
+    }
+
+    /// `lists` again, off this thread, one after the other (each is parsed whole); with `all`, the public ones and the
+    /// sign-ins' too.
+    #[inline(never)]
+    fn refresh(&mut self, lists: impl IntoIterator<Item = &'static models::Login>, all: bool, tx: &std::sync::mpsc::Sender<serde_json::Value>) {
+        let public = models::LOGINS.iter().filter(|l| all && (l.url == models::tokenrouter::URL || models::PUBLIC.iter().any(|p| p.0 == l.name)));
+        let lists: Vec<_> = lists.into_iter().chain(public).filter(|l| self.pending.insert(l.name)).collect();
+        if all { self.tried = Some(std::time::Instant::now()); }
+        if !all && lists.is_empty() { return; }
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            for l in lists {
+                let failed = models::refresh_list(l).err();
+                let _ = tx.send(json!({"type": "tazuna_list_finished", "provider": l.name, "failed": failed}));
+            }
+            if all {
+                models::refresh_gateways(true);
+                oauth::refresh_models();
+                models::refresh_modelsdev();
+                let _ = tx.send(json!({"type": "tazuna_lists"}));
+            }
+        });
+    }
+
+    /// Whether the picker's rows go again now: not after each of a dozen lists (every row is read and sent anew, 1.3 MB),
+    /// but with the last one, or once 3 s have passed since they went.
+    fn rows_due(&mut self, e: &serde_json::Value) -> bool {
+        let due = e["type"] != "tazuna_list_finished" || self.pending.is_empty() || self.sent.is_none_or(|t| t.elapsed().as_secs() >= 3);
+        if due { self.sent = Some(std::time::Instant::now()); }
+        due
+    }
+
+    fn finished(&mut self, e: &serde_json::Value) {
+        let Some(name) = e["provider"].as_str() else { return };
+        self.pending.remove(name);
+        match e["failed"].as_str() {
+            Some(why) => { self.failed.insert(name.to_string(), why.to_string()); }
+            None => { self.failed.remove(name); }
         }
-        if refresh_public {
-            oauth::refresh_models();
-            models::refresh_openrouter();
-            let _ = tx.send(json!({"type": "tazuna_lists"}));
-        }
-    });
+    }
+
+    /// Each provider's list for the picker: "ready" with a copy to show, however old (`at`, seconds), and `failed` where
+    /// the last try to renew it did not work.
+    fn said(&self, lists: &[(&'static models::Login, Option<u64>)]) -> Vec<serde_json::Value> {
+        lists.iter().map(|(l, at)| {
+            let busy = self.pending.contains(l.name);
+            json!({"provider": l.name, "at": at, "refreshing": busy, "failed": self.failed.get(l.name).filter(|_| !busy),
+                   "state": if at.is_some() { "ready" } else if busy { "loading" } else { "unavailable" }})
+        }).collect()
+    }
+}
+
+/// The price of the provider's model in use, when its list has another by now: an idle conversation's next calls go by it,
+/// and one that has begun says so where it moved by a tenth or more (`from` prices move by the hour: not said).
+fn follow_price(live: &mut live::Live, s: &Session, cs: &[models::Choice]) -> Option<(f64, serde_json::Value)> {
+    let (old, (url, var)) = (live.price.clone()?, live.provider.clone()?);
+    if !live.idle() || models::on_plan(&url, &var) {
+        return None;
+    }
+    let c = cs.iter().find(|c| models::runs_on(c, &live.model) && c.route.as_ref().is_some_and(|r| (&r.0, &r.1) == (&url, &var)))?;
+    let c = models::pin_of(c, &live.model).map_or_else(|| c.clone(), |i| models::pinned(c, i));
+    let new = c.route.as_ref().map(|r| r.2.clone()).filter(|p| !p.is_empty() && *p != old)?;
+    let nums = |p: &str| p.split(',').map(|x| x.trim().parse::<f64>().ok()).collect::<Option<Vec<_>>>().filter(|v| v.len() == 3);
+    let (was, now) = (nums(&old)?, nums(&new)?);
+    let moved = [0, 2].iter().any(|&i| (was[i] - now[i]).abs() > 0.1 * was[i].max(now[i]));
+    let said = |v: &[f64]| ui::even_price(&format!("{} / {} / {}", v[0], v[1], v[2]));
+    let begun = s.blocks.iter().any(|b| matches!(b, session::Block::Prompt(_)));
+    let text = (moved && begun && !c.price.starts_with(models::FROM)).then(|| format!("{} on {}: now {}, was {} ($ per M tokens, in / cached / out)",
+        ui::model_short(&c.model), models::provider_of(&c), said(&now), said(&was)));
+    live.reprice(new, text).ok()
 }
 
 /// Between Claude's models the level in use goes along, and a switch back to Claude takes the one it last ran at: a
 /// switch from Opus 5.5 at xhigh to Opus 5.6 went to medium (the user, 2026-12-22).
+/// A provider's model starts at the level last chosen for it there (`kept`), once it is not the one in use; the same model at
+/// another reseller at the level in use, or the nearest that reseller lists.
 /// Don't carry a saved model server's effort to another destination with the same model ID.
-fn picker_effort(c: &models::Choice, live: &live::Live) -> usize {
+fn picker_effort(c: &models::Choice, live: &live::Live, kept: &models::Efforts) -> usize {
     if c.route.is_none() {
         let last = if live.provider.is_none() { Some(live.effort.as_str()) } else { live.claude_effort.as_deref() };
         if let Some(i) = last.and_then(|e| models::level_at_or_below(&c.efforts, e)) {
             return i;
         }
     }
-    if let Some((url, var, _)) = c.route.as_ref().filter(|r| model_servers::is_key(&r.1))
-        && live.provider.as_ref().map(|p| (&p.0, &p.1)) != Some((url, var)) {
-        return models::start_effort(c, "", "");
+    if let Some((url, var, _)) = c.route.as_ref() {
+        let there = live.provider.as_ref().is_some_and(|p| (&p.0, &p.1) == (url, var));
+        if !(there && models::runs_on(c, &live.model))
+            && let Some(i) = kept.get(&models::effort_key(url, var, &c.model)).and_then(|e| c.efforts.iter().position(|x| x == e)) {
+            return i;
+        }
+        if model_servers::is_key(var) && !there {
+            return models::start_effort(c, "", "");
+        }
     }
     models::start_effort(c, &live.model, &live.effort)
+}
+
+/// The level just chosen by hand on the provider's model in use, kept for the next switch to it (`models::Efforts`).
+fn keep_effort(base: &Path, live: &live::Live) -> Result<()> {
+    let Some((url, var)) = live.provider.as_ref().filter(|_| !live.effort.is_empty()) else { return Ok(()) };
+    let (key, effort) = (models::effort_key(url, var, &live.model), live.effort.clone());
+    if models::read_efforts(base).get(&key) == Some(&effort) {
+        return Ok(());
+    }
+    one_at_a_time(base, || {
+        let mut kept = models::read_efforts(base);
+        kept.insert(key, effort);
+        write_whole(base, models::EFFORTS_FILE, &json!(kept))
+    })
+}
+
+/// `keep_effort` in the data folder; a disk that refuses it costs only the memory of it.
+fn effort_chosen(live: &live::Live) {
+    if !cfg!(test) && let Ok(base) = labels::dir() {
+        let _ = keep_effort(&base, live);
+    }
 }
 
 /// The app picker's rows: a row that can be picked whole; one that cannot (a key missing, a host not trusted) only what a
@@ -7680,6 +7805,7 @@ fn picker_effort(c: &models::Choice, live: &live::Live) -> usize {
 #[inline(never)]
 fn app_models(cs: &[models::Choice], live: &live::Live, has_model: bool) -> (Vec<serde_json::Value>, serde_json::Map<String, serde_json::Value>) {
     let mut cautions = serde_json::Map::new();
+    let kept = models::efforts_kept();
     let rows = cs.iter().map(|c| {
         let provider = models::provider_of(c);
         if let Some(l) = models::login_of(c).filter(|l| !l.note.is_empty() && !cautions.contains_key(&provider)) {
@@ -7691,7 +7817,7 @@ fn app_models(cs: &[models::Choice], live: &live::Live, has_model: bool) -> (Vec
             let mut row = json!({
                 "model": c.model, "label": c.label, "place": c.place, "provider": provider,
                 "url": c.route.as_ref().map(|r| &r.0), "key_env": c.route.as_ref().map(|r| &r.1),
-                "efforts": c.efforts, "effort": c.efforts.get(picker_effort(c, live)),
+                "efforts": c.efforts, "effort": c.efforts.get(picker_effort(c, live, &kept)),
                 "price": c.price, "bench": c.bench, "why_not": null,
                 "model_server": c.route.as_ref().is_some_and(|r| model_servers::is_key(&r.1)),
                 "current": current,
@@ -7946,7 +8072,7 @@ fn app_model_choice(cs: &[models::Choice], cmd: &serde_json::Value) -> Option<mo
 
 fn app_pick_model(live: &mut live::Live, s: &mut Session, c: &models::Choice, cmd: &serde_json::Value) -> Result<()> {
     let effort = cmd["effort"].as_str().filter(|e| c.efforts.iter().any(|x| x == e)).map(String::from)
-        .or_else(|| c.efforts.get(picker_effort(c, live)).cloned());
+        .or_else(|| c.efforts.get(picker_effort(c, live, &models::efforts_kept())).cloned());
     // the window's pick of the model already in use (a saved pick restored onto the start's own choice): nothing to say
     if let Some((t, e)) = apply_choice(live, c, effort)? {
         s.apply(&e, t);
@@ -8092,7 +8218,8 @@ fn open_picker(live: &live::Live, keys: &models::KeyModels) -> Result<Picker> {
     models::refresh_gateways(false);
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
     let cs = models::catalog(&labels::dir()?.join("routes.json"), trusted_host, keys, now);
-    let eff: Vec<usize> = cs.iter().map(|c| picker_effort(c, live)).collect();
+    let kept = models::efforts_kept();
+    let eff: Vec<usize> = cs.iter().map(|c| picker_effort(c, live, &kept)).collect();
     // a session on a pinned provider's key opens with that provider pinned; on a pinned Antseed seller (its model id, on
     // the one key all its sellers share), with that seller
     let key = live.provider.as_ref().map(|p| p.1.as_str());
@@ -8338,7 +8465,9 @@ fn reload_picker(pk: &mut Picker, live: &live::Live, keys: &models::KeyModels) {
     }
     let Ok(mut np) = open_picker(live, keys) else { return };
     let group = pk.group();
-    let model = pk.shown_rows().get(pk.sel).map(|&i| pk.cs[i].model.clone());
+    // the row it was on, by its provider too: a list that arrived moved it to the first reseller of the same id (review 33)
+    let row = pk.shown_rows().get(pk.sel).map(|&i| pk.cs[i].clone());
+    let route = |c: &models::Choice| c.route.as_ref().map(|r| (r.0.clone(), r.1.clone()));
     np.filter = std::mem::take(&mut pk.filter);
     np.in_models = pk.in_models;
     np.psel = match group.as_deref() {
@@ -8346,7 +8475,7 @@ fn reload_picker(pk: &mut Picker, live: &live::Live, keys: &models::KeyModels) {
         Some(g) => np.index.groups.iter().position(|(n, ..)| n == g).unwrap_or(0),
     };
     let rows = np.shown_rows();
-    np.sel = model.and_then(|m| rows.iter().position(|&i| np.cs[i].model == m)).unwrap_or(0);
+    np.sel = row.and_then(|r| rows.iter().position(|&i| np.cs[i].model == r.model && np.cs[i].label == r.label && route(&np.cs[i]) == route(&r))).unwrap_or(0);
     *pk = np;
 }
 
@@ -9145,7 +9274,7 @@ mod tests {
     #[test]
     fn a_switch_between_claudes_models_keeps_the_effort() {
         let (new, old, none, ds) = (claude("claude-opus-5-6", &ALL), claude("claude-opus-4-6", &["low", "medium", "high", "max"]), claude("claude-haiku-4-5", &[]), on_deepseek());
-        let level = |c: &models::Choice, live: &crate::live::Live| c.efforts.get(super::picker_effort(c, live)).cloned();
+        let level = |c: &models::Choice, live: &crate::live::Live| c.efforts.get(super::picker_effort(c, live, &models::Efforts::new())).cloned();
         let mut live = crate::live::Live::new("claude-opus-5-5", "xhigh").unwrap();
         for e in ALL {
             live.effort = e.into();
@@ -9172,6 +9301,64 @@ mod tests {
         let mut began = crate::live::Live::new("deepseek-v4.1-flash", "max").unwrap();
         began.provider = Some(("https://api.deepseek.com/v1".into(), "DEEPSEEK_API_KEY".into()));
         assert_eq!(level(&new, &began).as_deref(), Some("medium"));
+    }
+
+    /// A level chosen by hand on a provider's model is where the next switch to it starts; another reseller of the same id
+    /// keeps the level in use or its nearest, and never one that stops the thinking (review 33).
+    #[test]
+    fn a_providers_model_starts_at_the_level_last_chosen_there() {
+        let dir = std::env::temp_dir().join(format!("tazuna-route-efforts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ds = on_deepseek();
+        let resold = models::Choice { route: Some(("https://mortera.cloud/v1".into(), "MORTERA_API_KEY".into(), "0.03,0.001,0.06".into())), ..claude("deepseek-v4.1-flash", &["none", "low", "high", "max"]) };
+        let level = |c: &models::Choice, live: &crate::live::Live, kept: &models::Efforts| c.efforts.get(super::picker_effort(c, live, kept)).cloned().unwrap();
+        let mut live = crate::live::Live::new("claude-opus-5-5", "xhigh").unwrap();
+        super::keep_effort(&dir, &live).unwrap();
+        assert!(models::read_efforts(&dir).is_empty(), "Claude's goes along between its models");
+        super::apply_choice(&mut live, &ds, Some("max".into())).unwrap();
+        super::keep_effort(&dir, &live).unwrap();
+        let kept = models::read_efforts(&dir);
+        assert_eq!((level(&resold, &live, &kept), level(&ds, &live, &kept)), ("max".into(), "max".into()), "the same id elsewhere: the level in use");
+        live.effort = "medium".into();
+        assert_eq!(level(&resold, &live, &kept), "low", "not listed there: the nearest below, not none");
+        super::apply_choice(&mut live, &claude("claude-opus-5-5", &ALL), Some("high".into())).unwrap();
+        assert_eq!((level(&ds, &live, &kept), level(&resold, &live, &kept)), ("max".into(), "high".into()), "back: as it was left there alone");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// A conversation left open goes by its model's price as the list has it now, and says a real change (review 33).
+    #[test]
+    fn an_open_conversation_follows_its_models_price() {
+        let mut live = crate::live::Live::new("claude-opus-5-5", "medium").unwrap();
+        let at = |p: &str, text: &str| { let mut c = on_deepseek(); c.route.as_mut().unwrap().2 = p.into(); c.price = text.into(); vec![c] };
+        let mut s = Session::new("", "medium");
+        super::apply_choice(&mut live, &at("0,0,0", "free")[0], None).unwrap();
+        assert!(super::follow_price(&mut live, &s, &at("0,0,0", "free")).is_none(), "the same price");
+        s.apply(&json!({"type": "harness_user", "text": "hi"}), 0.0);
+        let (t, e) = super::follow_price(&mut live, &s, &at("0.1,0.01,0.4", "0.1 / 0.01 / 0.4")).unwrap();
+        assert_eq!((live.price.as_deref(), e["text"].as_str()), (Some("0.1,0.01,0.4"),
+            Some("DeepSeek V4.1 Flash on DeepSeek: now 0.1 / 0.01 / 0.4, was free ($ per M tokens, in / cached / out)")));
+        s.apply(&e, t);
+        assert_eq!(s.price_m, Some((0.1, 0.01, 0.4)), "its receipts too");
+        let (_, small) = super::follow_price(&mut live, &s, &at("0.105,0.01,0.4", "0.105 / 0.01 / 0.4")).unwrap();
+        assert!(small["text"].is_null() && live.price.as_deref() == Some("0.105,0.01,0.4"), "a small one: followed, not said");
+        let (_, low) = super::follow_price(&mut live, &s, &at("0.5,0.05,1", "from 0.5 / – / 1")).unwrap();
+        assert!(low["text"].is_null(), "the lowest of several providers' moves by the hour");
+    }
+
+    #[test]
+    fn a_list_that_could_not_be_renewed_says_so_beside_its_copy() {
+        let mut lists = super::ModelLists::default();
+        let l = |n: &str| models::LOGINS.iter().find(|l| l.name == n).unwrap();
+        let on = [(l("OpenRouter"), Some(100)), (l("Mortera"), None)];
+        lists.pending.insert("Mortera");
+        let said = |x: &super::ModelLists| x.said(&on).iter().map(|v| (v["state"].as_str().unwrap().to_string(), v["at"].as_u64(), v["refreshing"] == true, v["failed"].as_str().map(String::from))).collect::<Vec<_>>();
+        assert_eq!(said(&lists), [("ready".into(), Some(100), false, None), ("loading".into(), None, true, None)]);
+        for p in ["OpenRouter", "Mortera"] { lists.finished(&json!({"provider": p, "failed": "couldn't reach it"})); }
+        assert_eq!(said(&lists), [("ready".into(), Some(100), false, Some("couldn't reach it".into())), ("unavailable".into(), None, false, Some("couldn't reach it".into()))]);
+        lists.finished(&json!({"provider": "OpenRouter", "failed": null}));
+        assert_eq!(said(&lists)[0].3, None, "renewed since");
+        assert!(lists.due());
     }
 
     /// An earlier conversation goes on on the model and effort it last ran on, whatever the process started on.

@@ -39,7 +39,8 @@ import * as demo from "./lib/demo";
 import { asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock } from "./lib/fromView";
 import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
 import { base, folderNames, isWorktree } from "./lib/folders";
-import { isFree } from "./components/ModelPicker";
+import { isFree, price, priceSaid } from "./components/ModelPicker";
+import { dearer, priceOf } from "./lib/routes";
 import { ModelServers } from "./components/ModelServers";
 import { MarkdownPeekCtx } from "./lib/markdown";
 import { dismiss, toast } from "./lib/toast";
@@ -392,6 +393,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
       // the quick-chat shortcut brought the window up: a new chat, its box focused
       listen("quick-chat", () => { open(null); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("footer textarea")?.focus()); }),
       core.onModels((m, tid) => { modelsBy.current[tid] = m; if (tid === activeRef.current) setModels(m); }),
+      core.onModelLists(({ catalogs }, tid) => { const m = modelsBy.current[tid]; if (!m) return; modelsBy.current[tid] = { ...m, catalogs }; if (tid === activeRef.current) setModels(modelsBy.current[tid]); }),
       core.onDiff(setDiff),
       core.onSessions((s) => {
         (s.removed ? setRemoved : setSessions)((old) => ({ ...old, ...Object.fromEntries(s.dirs.map((d) => [d.dir, d.list])) }));
@@ -809,6 +811,14 @@ export default function App() {
     setPaidAsk(null);
   }, [active]);
   const paidKey = choice ? `tazuna.paid-ok.${choice.model}|${choice.url}` : "";
+  // the price you said yes to is kept ("1" until 0.11): asked again once it costs half as much again (review 33)
+  const paidWas = (paidKey && localStorage.getItem(paidKey)) || null;
+  const paidUp = !!paidWas && !!choice && dearer(paidWas, choice.price);
+  const asksPaid = () => {
+    if (!line?.paid || !choice) return false;
+    if (paidWas === "1") localStorage.setItem(paidKey, choice.price);
+    return !paidWas || paidUp;
+  };
   // the pull request of the conversation's branch (gh, through the core): asked when a folder's conversation shows and
   // after each finished reply; the header chip and the PR panel read it
   const [prs, setPrs] = useState<Record<string, Pr>>({});
@@ -961,7 +971,7 @@ export default function App() {
   // the folder menu's Add folder… (the native picker, as Open folder's) and its folders' ×; the core refuses what is too wide
   const addFolder = () => { core.pickFolder().then((p) => p && core.addDir(p)).catch(() => {}); };
   const removeFolder = (p: string) => { core.addDir(p, true).catch(() => {}); };
-  const tryModels = () => { core.models().catch(() => {}); setBestOf(true); };
+  const tryModels = (models: ModelChoice[] = []) => { core.models().catch(() => {}); setBestOf(models); };
   const work: Work = {
     files: changedFiles(view),
     branch: pr?.headRefName ?? pr?.branch, base: pr?.baseRefName,
@@ -982,7 +992,8 @@ export default function App() {
   const inWorktree = !!folder && isWorktree(folder);
   // best-of-N (components/BestOf.tsx): the lanes of one task, and the models still waiting for their worktree (made one
   // after another by the conversation they were started from)
-  const [bestOf, setBestOf] = useState(false);
+  // (null: shut; else the models it opens with, from the picker's pins)
+  const [bestOf, setBestOf] = useState<ModelChoice[] | null>(null);
   const [lanes, setLanes] = useState<Lanes | null>(null);
   const [showLanes, setShowLanes] = useState(false);
   const lanesRef = useRef(lanes);
@@ -1025,7 +1036,7 @@ export default function App() {
         if (model && ls) {
           // a lane: keepActive prevents open(lane2) from closing lane1 while its core is still booting (review 25, D5)
           open(w.path, undefined, { keepActive: true, then: (tid) => {
-            core.opIn(tid, { op: "model", model: model.model, url: model.url, key_env: model.key_env }).catch(() => {});
+            core.opIn(tid, { op: "model", model: model.model, url: model.url, key_env: model.key_env, ...(model.effort ? { effort: model.effort } : {}) }).catch(() => {});
             core.modeIn(tid, "auto").catch(() => {});
             core.sendIn(tid, ls.task).catch(() => {});
             setLanes((cur) => cur && { ...cur, lanes: cur.lanes.map((l) => (l.model === model ? { ...l, path: w.path, tid } : l)) });
@@ -1414,11 +1425,11 @@ export default function App() {
   const composer = (
         <Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
             onSendNow={inTauri ? (text, draft) => {
-              if (line?.paid && paidKey && !localStorage.getItem(paidKey)) { setPaidAsk({ text, draft, now: true }); return; }
+              if (asksPaid()) { setPaidAsk({ text, draft, now: true }); return; }
               hold(active, text); sendHeldHere(text);
             } : undefined}
             onSend={inTauri ? (text, draft) => {
-              if (line?.paid && paidKey && !localStorage.getItem(paidKey)) { setPaidAsk({ text, draft }); return; }
+              if (asksPaid()) { setPaidAsk({ text, draft }); return; }
               sendNow(text, draft);
             } : undefined} cache={fresh ? null : view?.cache}
             below={modelRestore ? (
@@ -1443,9 +1454,9 @@ export default function App() {
               onCompact={compact} /> : null}
             above={paidAsk?.tid === active ? (
               <div className="mx-auto mb-2 flex max-w-[700px] items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-2 text-[12.5px] text-ink-2">
-                <span className="flex-1">This goes to <span className="text-ink">{choice ? modelLabel(choice.model) : ""}</span> on {choice?.provider}, a paid API{line?.est != null ? `: about ${usd(line.est)} a message` : ""}. Paid spend stops at your cap per 24 hours (Settings).</span>
+                <span className="flex-1">This goes to <span className="text-ink">{choice ? modelLabel(choice.model) : ""}</span> on {choice?.provider}, {paidUp ? <>which now costs <span className="text-ink">{priceOf(choice!.price) ? priceSaid(choice!.price) : "what each call states"}</span>, up from {price(paidWas!)}</> : <>a paid API{line?.est != null ? `: about ${usd(line.est)} a message` : ""}</>}. Paid spend stops at your cap per 24 hours (Settings).</span>
                 <button onClick={() => {
-                  localStorage.setItem(paidKey, "1");
+                  localStorage.setItem(paidKey, choice?.price ?? "1");
                   const ask = paidAsk;
                   setPaidAsk(null);
                   if (ask.now) { hold(active, ask.text); sendHeldHere(ask.text); } else sendNow(ask.text, ask.draft);
@@ -1460,7 +1471,7 @@ export default function App() {
               </div>
             ) : refusal && <Refusal text={refusal} onModel={chooseModel} />} onStop={stop}
             models={models} onModels={inTauri ? () => core.models() : undefined}
-            onRefreshModelList={inTauri ? (p) => { core.refreshModelList(p).catch(() => {}); } : undefined}
+            onRefreshModelList={inTauri ? (p?: string) => { core.refreshModelList(p).catch(() => {}); } : undefined}
             onModelServers={inTauri ? () => setManageServers(true) : undefined}
             onPickModel={inTauri ? pickModel : undefined} onPickEffort={inTauri ? pickEffort : undefined}
             onAddKey={inTauri ? (p) => { setKeyFocus(p); settingsAt("Providers"); } : undefined}
@@ -1776,7 +1787,7 @@ export default function App() {
       {overlay === "shortcuts" && <Shortcuts readOnly={!inTauri} onClose={() => setOverlay(null)} />}
       {manageServers && <ModelServers key={active} tid={active} servers={models?.servers ?? []} onClose={() => setManageServers(false)}
         onSaved={() => { setManageServers(false); chooseModel(); }} />}
-      {bestOf && <BestOfStart choices={models?.choices ?? []} onStart={(task, ms) => { setBestOf(false); startLanes(task, ms); }} onClose={() => setBestOf(false)} />}
+      {bestOf && <BestOfStart choices={models?.choices ?? []} initial={bestOf} onStart={(task, ms) => { setBestOf(null); startLanes(task, ms); }} onClose={() => setBestOf(null)} />}
       {showLanes && lanes && <LanesView lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))}
         onOpen={(tid) => { setShowLanes(false); show(tid); }} onKeep={keepLane} onClose={() => setShowLanes(false)} />}
       <Toaster />

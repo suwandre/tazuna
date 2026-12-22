@@ -2395,7 +2395,9 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
     } else {
         p.rows.get(p.selected).map(|r| {
             // "free", "free until Dec 9", "via OmniRoute" as they are; only prices in dollars
-            let price = match r.price.as_str() { "plan" => "on the plan".to_string(), p if p.matches(" / ").count() == 2 => format!("${} per M tokens (in / cached / out)", p.replace(" / ", " / $").replace("$–", "–")),
+            let price = match r.price.as_str() { "plan" => "on the plan".to_string(),
+                p if p.starts_with(crate::models::FROM) => format!("from ${} per M tokens (in / cached / out), by the provider that answers", p[crate::models::FROM.len()..].replace(" / ", " / $").replace("$–", "–")),
+                p if p.matches(" / ").count() == 2 => format!("${} per M tokens (in / cached / out)", p.replace(" / ", " / $").replace("$–", "–")),
                 p if p.contains(" / ") => format!("${} per M tokens (in / out)", p.replace(" / ", " / $")), p => p.to_string() };
             let scores = [(!r.bench.is_empty()).then(|| format!("bench {}", r.bench)), (!r.aa.is_empty()).then(|| format!("AA {}", r.aa))];
             let why = match r.state {
@@ -2943,7 +2945,7 @@ pub fn pretty_model(id: &str) -> String {
     const BRAND: [(&str, &str); 23] = [("zai", "Z.ai"), ("swe", "SWE"), ("mimo", "MiMo"), ("deepseek", "DeepSeek"), ("gpt", "GPT"), ("glm", "GLM"), ("qwen", "Qwen"), ("gemini", "Gemini"), ("gemma", "Gemma"),
         ("grok", "Grok"), ("mistral", "Mistral"), ("codestral", "Codestral"), ("devstral", "Devstral"), ("ernie", "ERNIE"), ("nemotron", "Nemotron"),
         ("kimi", "Kimi"), ("llama", "Llama"), ("muse", "Muse"), ("minimax", "MiniMax"), ("phi", "Phi"), ("olmo", "OLMo"), ("hermes", "Hermes"), ("sonar", "Sonar")];
-    const UPPER: [&str; 9] = ["ud", "vl", "hc", "it", "xxs", "xs", "moe", "r1", "v3"];
+    const UPPER: [&str; 10] = ["oss", "ud", "vl", "hc", "it", "xxs", "xs", "moe", "r1", "v3"];
     let (route, rest) = m.split_once('/').unwrap_or(("", m));
     let free = rest.ends_with(":free");
     let mut rest = rest.trim_end_matches(":free").to_string();
@@ -3017,6 +3019,10 @@ pub fn pretty_label(label: &str) -> String {
 /// "$ per M in / cached / out" said evenly, as the desktop's picker: "0.017 / 0.0017 / 0.068" for "0.0169 / 0.00169 /
 /// 0.0677", "free" for "0 / – / 0" (nothing in or out); "–" (a cached price not listed) stays. A pair "in / out" too.
 pub fn even_price(p: &str) -> String {
+    // the lowest of several providers' ("from 0.03 / – / 0.06"): never "free", whatever the numbers
+    if let Some(low) = p.strip_prefix(crate::models::FROM) {
+        return format!("{}{}", crate::models::FROM, even_price(low).replace("free", "0"));
+    }
     let parts: Vec<&str> = p.split('/').map(str::trim).collect();
     let n: Vec<Option<f64>> = parts.iter().map(|x| x.parse::<f64>().ok()).collect();
     let (a, b, cached) = match (&n[..], &parts[..]) {
@@ -5659,6 +5665,8 @@ mod tests {
         // with the cached price between: evened too, "–" where the list states none, free on nothing in or out
         assert_eq!([super::even_price("0.0693 / 0.00462 / 0.396"), super::even_price("0.3 / – / 0.9"), super::even_price("0 / – / 0"), super::even_price("0 / 0 / 0"), super::even_price("1 / x / 2")],
             ["0.069 / 0.0046 / 0.4", "0.3 / – / 0.9", "free", "free", "1 / x / 2"].map(String::from));
+        // the lowest of several providers' is no price of its own, and never free
+        assert_eq!([super::even_price("from 0.0307 / – / 0.0613"), super::even_price("from 0 / – / 0"), super::even_price("varies")], ["from 0.031 / – / 0.061", "from 0", "varies"].map(String::from));
     }
 
     #[test]

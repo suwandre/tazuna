@@ -10,6 +10,7 @@ import { CodeRow } from "./DiffView";
 import { Counts, Parts, Sep } from "./Sep";
 import { CheckRow, accentButton, dialogShell, quietButton } from "./Controls";
 import { isFree, price, ProviderTabs } from "./ModelPicker";
+import { choiceKey as id, pins } from "../lib/routes";
 import { dur } from "./Receipt";
 
 // Best-of-N (docs/DESKTOP.md 1.1): one task on several models, each in a worktree of its own, compared on cost, time,
@@ -31,26 +32,26 @@ function useEscape(onClose: () => void) {
 const CAP = 120;
 
 /** The task and the models (two to four of those usable now), searchable and filterable by provider or Free. */
-export function BestOfStart({ choices, onStart, onClose }: { choices: ModelChoice[]; onStart: (task: string, models: ModelChoice[]) => void; onClose: () => void }) {
+export function BestOfStart({ choices, initial = [], onStart, onClose }: { choices: ModelChoice[]; /** the picker's pinned models, chosen to begin with */ initial?: ModelChoice[]; onStart: (task: string, models: ModelChoice[]) => void; onClose: () => void }) {
   const dialog = useDialog();
   useEscape(onClose);
   const [task, setTask] = useState("");
-  const [picked, setPicked] = useState<string[]>([]);
+  const [picked, setPicked] = useState<string[]>(() => initial.map(id)), [pinned] = useState(pins.keys);
   const [q, setQ] = useState("");
-  const [prov, setProv] = useState("All");
-  const id = (c: ModelChoice) => `${c.model}|${c.url}|${c.key_env}|${c.label}`;
+  const [prov, setProv] = useState(initial.length ? "Pinned" : "All");
   const usable = useMemo(() => choices.filter((c) => !c.why_not), [choices]);
   const byId = useMemo(() => new Map(usable.map((c) => [id(c), c])), [usable]);
   const providers = useMemo(() => {
     const seen = new Set<string>();
     for (const c of usable) seen.add(c.provider);
-    return ["All", ...(usable.some(isFree) ? ["Free"] : []), ...seen];
+    return ["All", ...(usable.some((c) => pinned.includes(id(c))) ? ["Pinned"] : []), ...(usable.some(isFree) ? ["Free"] : []), ...seen];
   }, [usable]);
   const matched = useMemo(() => {
     const f = q.trim().toLowerCase();
     return usable.filter((c) => {
       if (prov === "Free" && !isFree(c)) return false;
-      if (prov !== "All" && prov !== "Free" && c.provider !== prov) return false;
+      if (prov === "Pinned" && !pinned.includes(id(c))) return false;
+      if (!["All", "Free", "Pinned"].includes(prov) && c.provider !== prov) return false;
       if (!f) return true;
       return matchesWords(f, [modelLabel(c.model), c.label, c.model, c.place, c.provider, isFree(c) ? "free" : ""].join(" "));
     });
@@ -89,8 +90,8 @@ export function BestOfStart({ choices, onStart, onClose }: { choices: ModelChoic
                 if (!c) return null;
                 return (
                   <span key={pid} className="inline-flex items-center gap-1 rounded-full bg-accent-soft py-0.5 pl-2.5 pr-1 text-[12px] text-accent-ink">
-                    <span>{modelLabel(c.model)}</span>
-                    <button type="button" onClick={() => setPicked((p) => p.filter((x) => x !== pid))} aria-label={`Remove ${modelLabel(c.model)}`}
+                    <span title={c.effort ? `Starts at ${c.effort} effort` : undefined}>{modelLabel(c.model)}<span className="ml-1.5 opacity-75">{[unDot(c.provider), c.effort].filter(Boolean).join(", ")}</span></span>
+                    <button type="button" onClick={() => setPicked((p) => p.filter((x) => x !== pid))} aria-label={`Remove ${modelLabel(c.model)} on ${unDot(c.provider)}`}
                       className="grid size-4 place-items-center rounded-full hover:bg-hover"><X size={11} strokeWidth={2} /></button>
                   </span>
                 );
@@ -191,7 +192,7 @@ export function LanesView({ lanes, views, onOpen, onKeep, onClose }: {
             <tbody>
               {rows.map(({ l, s }, i) => (
                 <tr key={i} className="border-t border-line-soft">
-                  <td className="py-2 pr-3"><span className="text-ink" title={l.model.model}>{modelLabel(l.model.model)}</span><span className="block text-[11.5px] text-faint">{unDot(l.model.provider)}</span></td>
+                  <td className="py-2 pr-3"><span className="text-ink" title={l.model.model}>{modelLabel(l.model.model)}</span><span className="block text-[11.5px] text-faint">{[unDot(l.model.provider), l.model.effort].filter(Boolean).join(", ")}</span></td>
                   <td className="py-2 pr-3 text-muted">{!l.tid ? "starting…" : !s ? "starting…" : s.running ? "working…" : s.error ? "ended with an error" : "done"}</td>
                   <td className={`py-2 pr-3 text-right ${s && !s.running && s.cost === cheapest ? "font-medium text-ok" : ""}`}>{s ? (s.cost === 0 && isFree(l.model) ? "free" : usd(s.cost)) : "–"}</td>
                   <td className="py-2 pr-3 text-right">{s && s.secs ? dur(s.secs) : "–"}</td>
@@ -213,7 +214,7 @@ export function LanesView({ lanes, views, onOpen, onKeep, onClose }: {
                 return (
                   <div key={i} className="flex min-w-0 flex-col overflow-hidden rounded-lg border border-line bg-card">
                     <div className="flex items-center gap-2 border-b border-line-soft bg-field px-3 py-1.5 text-[12px]">
-                      <span className="min-w-0 flex-1 truncate font-medium text-ink">{modelLabel(l.model.model)}</span>
+                      <span className="min-w-0 flex-1 truncate font-medium text-ink">{modelLabel(l.model.model)}<span className="ml-1.5 font-normal text-faint">{unDot(l.model.provider)}</span></span>
                       {s && <span className={`flex-none tabular-nums ${s.cost === 0 && isFree(l.model) ? "text-ok" : "text-muted"}`}>{s.cost === 0 && isFree(l.model) ? "free" : usd(s.cost)}</span>}
                     </div>
                     <div className="max-h-72 overflow-auto py-1.5 font-mono text-[11px] leading-[1.5] select-text">
@@ -238,7 +239,7 @@ export function LanesView({ lanes, views, onOpen, onKeep, onClose }: {
           )}
           {keep && (
             <div role="alert" className="mt-3 flex items-center gap-2 rounded-md border border-line-strong px-3 py-2 text-[12.5px]">
-              <span className="flex-1 text-ink-2">Keep {modelLabel(keep.model.model)}'s lane? The other lanes' worktrees go, with their uncommitted changes (their branches stay).</span>
+              <span className="flex-1 text-ink-2">Keep the lane of {modelLabel(keep.model.model)} on {unDot(keep.model.provider)}? The other lanes' worktrees go, with their uncommitted changes (their branches stay).</span>
               <button onClick={() => { onKeep(keep); setKeep(null); }} className={`${quietButton} font-medium text-bad!`}>Remove the others</button>
               <button onClick={() => setKeep(null)} className={quietButton}>Cancel</button>
             </div>

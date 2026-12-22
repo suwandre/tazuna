@@ -255,8 +255,11 @@ export type Learned = { page: string | null; fields: number; lines?: number; at:
 export type Models = { choices: ModelChoice[]; rebuild: string | null;
   /** each provider's terms in one line, once (`Provider.note` and `warn`), shown on its group in the picker */
   cautions?: Record<string, { note: string; warn: boolean }>;
-  catalogs?: { provider: string; state: "loading" | "ready" | "unavailable" }[];
+  catalogs?: Catalog[];
   servers?: ModelServer[] };
+/** A provider's model list: "ready" with a copy to show, read `at` (seconds); `refreshing` while a newer one is on its way,
+ * `failed` why the last try to renew it did not work (all three core 0.11.0 on). */
+export type Catalog = { provider: string; state: "loading" | "ready" | "unavailable"; at?: number | null; refreshing?: boolean; failed?: string | null };
 /** A background task of claude's (a subagent, a command), as the core's view lists them: `calls` are the calls that
  * started and continued it (a step's id), `secs` how long it took once ended. */
 export type Task = { id: string; kind: string; agent: string; description: string; status: string; running: boolean; doing: string; tokens: number; tools: number; calls: string[]; secs: number | null };
@@ -530,7 +533,8 @@ export const core = {
   newChat: () => (forgetDiffs(current), to("new_chat")),
   setProfile: (name: string) => to("set_profile", { name }),
   models: () => to("op", { msg: { op: "models" } }),
-  refreshModelList: (provider: string) => to("op", { msg: { op: "refresh_model_list", provider } }),
+  /** one provider's model list again, or every one (free requests: the providers' lists alone) */
+  refreshModelList: (provider?: string) => to("op", { msg: { op: "refresh_model_list", ...(provider ? { provider } : {}) } }),
   saveModelServer: (tid: string, req: number, server: { name: string; url: string; key?: string; model?: string; efforts?: string[] }) =>
     invoke("op", { tid, msg: { op: "model_server", req, ...server } }),
   removeModelServer: (tid: string, req: number, url: string) => invoke("op", { tid, msg: { op: "model_server", req, url, remove: true } }),
@@ -538,6 +542,8 @@ export const core = {
   setModel: (c: ModelChoice, effort?: string) => to("op", { msg: { op: "model", model: c.model, url: c.url, key_env: c.key_env, effort } }),
   setEffort: (effort: string) => to("op", { msg: { op: "effort", effort } }),
   onModels: (cb: (m: Models, tid: string) => void) => on<Models>("models", cb),
+  /** how the model lists stand while they are renewed; the rows follow with the last one */
+  onModelLists: (cb: (m: { catalogs: Catalog[] }, tid: string) => void) => on<{ catalogs: Catalog[] }>("model_lists", cb),
   /** a menu bar item (macOS): new-chat, open-folder, palette, shortcuts, theme */
   onMenu: (cb: (id: string) => void) => listen<string>("menu", (e) => cb(e.payload)),
   onExit: (cb: (tid: string) => void) => listen<string>("tazuna-exit", (e) => cb(e.payload)),

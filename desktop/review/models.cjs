@@ -1,0 +1,233 @@
+// Choosing a model (design review 33) on a built desktop with a stand-in for the core's lists: one model on several
+// providers, effort levels per route, pins that lose their key or their model, prices and rows that change while the picker
+// is open, lists that cannot be renewed, and the question before a paid model. No model is needed; about 20 seconds an engine.
+//   PW=playwright ENGINE=webkit node review/models.cjs http://127.0.0.1:1420
+const fs = require('node:fs'), path = require('node:path');
+const url = process.argv[2], engine = process.env.ENGINE || 'chromium', only = process.env.ONLY ? process.env.ONLY.split(',') : null;
+const results = [];
+const check = (name, pass, detail = '') => { results.push(!!pass); if (!pass) console.log(`FAIL ${engine}: ${name}: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`); };
+const same = (name, got, want) => check(name, JSON.stringify(got) === JSON.stringify(want), `${JSON.stringify(got)}, wanted ${JSON.stringify(want)}`);
+
+const five = ['low', 'medium', 'high', 'xhigh', 'max'];
+/** The core's row of a model on a provider (src/main.rs `app_models`): one that can be picked whole, one that cannot compact. */
+const on = (provider, model, price, efforts = five, more = {}) => ({ model, label: model, place: provider, provider, url: `https://${provider.toLowerCase().replace(/\W+/g, '-')}.example/v1`, key_env: `${provider.toUpperCase().replace(/\W+/g, '_')}_API_KEY`,
+  efforts, effort: efforts.includes('high') ? 'high' : efforts[0] ?? null, price, bench: '', why_not: null, model_server: false, current: false, ...more });
+const off = (provider, model, price, why_not = 'no key') => ({ model, provider, price, why_not, no_key: why_not === 'no key' });
+const claude = (model, label, more = {}) => ({ ...on('Claude', model, 'plan'), label, url: null, key_env: null, effort: 'medium', ...more });
+const fill = (provider, n, at = 0) => Array.from({ length: n }, (_, i) => on(provider, `${provider.toLowerCase().replace(/\W+/g, '-')}-model-${at + i + 1}`, `${i + 1} / 0.1 / ${2 * (i + 1)}`));
+const LIST = () => [
+  claude('claude-opus-5-6', 'Opus 5.6', { current: true }), claude('claude-sonnet-5-6', 'Sonnet 5.6'),
+  on('Mortera', 'glm-5.4', '0.0735 / 0.0123 / 0.205', ['low', 'high', 'max']), on('Mortera', 'deepseek-v4.1-flash', '0.0307 / 0.00123 / 0.0613', ['none', 'low', 'high', 'max']), on('Mortera', 'gpt-oss-120b', '0 / 0 / 0', ['low', 'medium', 'high']), ...fill('Mortera', 12),
+  on('OpenRouter', 'z-ai/glm-5.4', '1.4 / 0.26 / 4.4', ['low', 'high', 'max']), on('OpenRouter', 'z-ai/glm-5.4-air', '0.2 / 0.03 / 1.1'), on('OpenRouter', 'deepseek/deepseek-v4.1-flash', '0.13 / 0.002 / 0.59', ['none', 'low', 'high', 'max']), on('OpenRouter', 'openrouter/auto', 'varies'), ...fill('OpenRouter', 12),
+  on('SubRouter', 'glm-5.4', 'from 0.116 / – / 0.366', five, { place: 'SubRouter, 12 providers' }), on('SubRouter', 'deepseek-v4.1-flash', 'from 0.00075 / – / 0.003', five, { place: 'SubRouter, 31 providers' }),
+  on('Qwen Cloud Token Plan', 'glm-5.4', 'plan', ['low', 'high', 'max']), on('Caffeine', 'deepseek-v4.1-flash', '0.2 / 0.05 / 0.5', []),
+  off('Chutes', 'zai-org/glm-5.4', '0.2 / 0.8', 'not trusted: the code would go to llm.chutes.ai'), off('Groq', 'gpt-oss-120b', '0.15 / 0.6'),
+];
+const NOW = () => Math.floor(Date.now() / 1000);
+const LISTS = (at = NOW() - 720) => ['OpenRouter', 'SubRouter', 'Mortera', 'Qwen Cloud Token Plan', 'Caffeine'].map((provider) => ({ provider, state: 'ready', at, refreshing: false, failed: null }));
+// the core's answers, kept over a reload as its files are; a test changes `__core` and says so (`__said`)
+const core = `(() => {
+  const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T), S = window.__core = JSON.parse(sessionStorage.getItem("models.core") ?? "null") ?? { choices: null, catalogs: [] };
+  const mine = JSON.parse(sessionStorage.getItem("models.mine") ?? "null"); if (mine) for (const [k, v] of Object.entries(mine)) localStorage.setItem(k, v);
+  window.addEventListener("pagehide", () => { sessionStorage.setItem("models.core", JSON.stringify(S)); sessionStorage.setItem("models.mine", JSON.stringify({ ...localStorage })); });
+  const raw = (tid, msg) => setTimeout(() => { for (const id of T.h["tazuna-view"] || []) T.cbs[id]({ event: "tazuna-view", id: 1, payload: JSON.parse(JSON.stringify({ tid, msg })) }); }, 5);
+  window.__tid = () => [...window.__SENT__].reverse().find((x) => x[0] === "start")[1].tid;
+  const models = (tid) => raw(tid, { type: "models", choices: S.choices, rebuild: null, cautions: S.cautions ?? {}, catalogs: S.catalogs, servers: [] });
+  window.__said = (light) => (light ? raw(window.__tid(), { type: "model_lists", catalogs: S.catalogs }) : models(window.__tid()));
+  const cur = () => S.choices.find((c) => c.current);
+  const view = (tid) => { const c = cur(); raw(tid, { type: "view", from: 0, model: c.model, effort: c.effort, cwd: S.cwd ?? "/Users/x", profile: S.cwd ? "repo" : "chat", session_id: S.id ?? null, mode: "auto", cost: 0, usage: { input: 0, cache_write: 0, cache_read: 0, output: 0 }, turns: 0, context: 0,
+    context_window: 200000, changes: [], edit_points: [], calls: [], limits: null, balance: 1, activity: "Ready", blocks: [] }); };
+  window.__view = () => view(window.__tid());
+  T.invoke = async (cmd, args, o) => {
+    if (cmd !== "op" || !S.choices) return inv(cmd, args, o);
+    const m = args.msg, tid = args.tid;
+    if (["models", "model", "effort", "refresh_model_list", "worktree_new"].includes(m.op)) window.__SENT__.push([cmd, args]);
+    if (m.op === "models") return models(tid), null;
+    if (m.op === "worktree_new") { const n = S.trees = (S.trees ?? 0) + 1; raw(tid, { type: "worktree", path: "/Users/x/wt-" + n, branch: "tazuna/wt-" + n, port: 4000 + 10 * n, copied: [] }); return null; }
+    if (m.op === "refresh_model_list") return null;
+    if (m.op === "model") { for (const c of S.choices) { c.current = !c.why_not && c.model === m.model && (c.url ?? null) === (m.url ?? null); if (c.current && m.effort) c.effort = m.effort; } view(tid); return null; }
+    if (m.op === "effort") { cur().effort = m.effort; view(tid); return null; }
+    return inv(cmd, args, o);
+  };
+})()`;
+
+async function open(browser, { w = 1280, h = 860, keys = {}, change = null, cwd = null, resume = null } = {}) {
+  const context = await browser.newContext({ viewport: { width: w, height: h }, userAgent: 'Mozilla/5.0 (X11; Linux x86_64) Chrome/140' });
+  await context.addInitScript(fs.readFileSync(path.join(__dirname, 'mock.js'), 'utf8')); await context.addInitScript(core);
+  const p = await context.newPage(), errors = []; p.setDefaultTimeout(8000);
+  p.on('pageerror', (e) => errors.push(String(e).split('\n')[0])); p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text().slice(0, 200)); });
+  await p.goto(url);
+  const data = { choices: LIST(), catalogs: LISTS(), cwd }; change?.(data);
+  await p.evaluate(([data, keys]) => { Object.assign(window.__core, data); localStorage.setItem('tazuna.setup', '1'); for (const [k, v] of Object.entries(keys)) localStorage.setItem(k, typeof v === 'string' ? v : JSON.stringify(v)); }, [data, keys]);
+  await p.reload(); await p.waitForTimeout(700);
+  if (resume) { await p.getByText(resume, { exact: true }).first().click(); await p.waitForTimeout(400); }
+  await p.evaluate(() => window.__view()); await p.waitForTimeout(150);
+  // (by its role: the window's own tooltip takes a title away while the pointer is on the button)
+  const wait = (ms) => p.waitForTimeout(ms), pill = p.locator('[data-composer] button[aria-haspopup=dialog]').last(), picker = p.getByRole('dialog', { name: 'Model and effort' }), flat = (s) => s.replace(/\s+/g, ' ').trim();
+  const t = { p, context, wait, errors, picker, k: p.keyboard, m: p.mouse,
+    open: async () => { if (!(await picker.count())) await pill.click(); await wait(250); }, shut: async () => { await p.keyboard.press('Escape'); await wait(200); },
+    find: async (text) => { await picker.getByRole('textbox').fill(text); await wait(200); },
+    /** the list as it reads: a heading, then its rows */
+    list: () => picker.evaluate((e) => [...e.querySelectorAll('.font-semibold')].filter((h) => h.parentElement.querySelector('[data-row]')).map((h) => { const f = (x) => x.innerText.replace(/\s+/g, ' ').trim(); return [f(h), [...h.parentElement.querySelectorAll('button[data-row]')].map(f)]; })),
+    group: async (name) => (await t.list()).find(([h]) => h.startsWith(name))?.[1] ?? null,
+    row: (text) => picker.locator('button[data-row]', { hasText: text }).first(),
+    strip: () => picker.locator('div[aria-live]').innerText({ timeout: 300 }).then(flat, () => ''),
+    fresh: () => picker.locator('span[aria-live]').innerText({ timeout: 300 }).then(flat, () => ''),
+    core: async (f, a, light) => { await p.evaluate(f, a); await p.evaluate((l) => window.__said(l), !!light); await wait(150); },
+    sent: (op) => p.evaluate((op) => window.__SENT__.filter((x) => x[0] === 'op' && x[1].msg.op === op).map((x) => x[1].msg), op),
+    pill: () => pill.innerText().then(flat),
+    kept: (k) => p.evaluate((k) => JSON.parse(localStorage.getItem(k) ?? 'null'), k) };
+  return t;
+}
+const key = (c) => `${c.model}|${c.url ?? ''}|${c.key_env ?? ''}|${c.label ?? ''}`;
+const row = (provider, model) => LIST().find((c) => c.provider === provider && c.model === model);
+const parts = {
+  // one model on five providers: together in a search, each with its levels and its price, the terms of none in the way
+  async routes(t) {
+    await t.open(); await t.find('glm 5.4');
+    const l = await t.list(), g = l[0];
+    same('the routes of one ID stand under its name', g?.[0], 'GLM-5.4 4 providers');
+    same('each with its levels and its price', g?.[1], ['Mortera low, high, max 0.073 / 0.012 / 0.2', 'OpenRouter low, high, max 1.4 / 0.26 / 4.4', 'SubRouter low to max from 0.12 / – / 0.37', 'Qwen Cloud Token Plan low, high, max on your plan']);
+    same('another ID stays apart', l[1], ['OpenRouter', ['GLM-5.4 Air 0.2 / 0.03 / 1.1']]);
+    same('one that cannot run is counted, not mixed in', await t.picker.getByText("more that can't run yet").innerText().catch(() => ''), "1 more that can't run yet");
+    check('its levels and where it starts, on a hover', /effort low, high, max, starts at high/.test((await t.row('Mortera').getAttribute('title')) ?? ''), await t.row('Mortera').getAttribute('title'));
+    await t.k.press('ArrowDown'); await t.k.press('ArrowDown'); await t.k.press('ArrowDown'); await t.k.press('Enter'); await t.wait(250);
+    same('the keys take the third', (await t.sent('model')).at(-1)?.key_env, 'SUBROUTER_API_KEY');
+    await t.open(); same('the conversation is on it', (await t.list())[0], ['Current SubRouter Compare 4 providers', ['GLM-5.4 from 0.12 / – / 0.37']]);
+    await t.picker.getByRole('button', { name: 'Compare 4 providers' }).click(); await t.wait(200);
+    same('Compare puts it first among them', (await t.group('GLM-5.4'))?.map((r) => r.split(' ')[0]), ['SubRouter', 'Mortera', 'OpenRouter', 'Qwen']);
+    same('and marks it', await t.picker.locator('.bg-selected svg.lucide-check').count(), 1);
+    await t.find('deepseek flash'); same('a route without levels says so', (await t.group('DeepSeek V4.1 Flash'))?.find((r) => r.startsWith('Caffeine')), 'Caffeine no effort levels 0.2 / 0.05 / 0.5');
+    await t.find('openrouter glm'); same('a provider named: its models under its name', (await t.list())[0], ['OpenRouter', ['GLM-5.4 1.4 / 0.26 / 4.4', 'GLM-5.4 Air 0.2 / 0.03 / 1.1']]);
+  },
+  // a price that is not one: the lowest of many providers, a router's, and free
+  async prices(t) {
+    await t.open();
+    same('only what costs nothing is free', (await t.group('Free'))?.map((r) => r.split(' 0')[0].trim()), ['GPT OSS 120B Mortera free']);
+    await t.find('auto'); check('a router says its price varies', /varies$/.test((await t.group('OpenRouter'))?.[0] ?? ''), (await t.list())[0]);
+    await t.find('subrouter deepseek'); check('several behind one route: from', /from 0\.00075 \/ – \/ 0\.003$/.test((await t.group('SubRouter'))?.[0] ?? ''), (await t.list())[0]);
+    check('said in full on a hover', /from \$0\.00075 \/ – \/ \$0\.003 per M tokens \(in \/ cached \/ out\), by the provider that answers/.test((await t.row('DeepSeek').getAttribute('title')) ?? ''), await t.row('DeepSeek').getAttribute('title'));
+  },
+  // eight pins: all there with what tells them apart, and one that cannot run says why instead of leaving
+  async pins(t) {
+    await t.open(); const g = await t.group('Pinned');
+    same('every pin is listed', g?.length, 8);
+    check('a line each', (await t.row('OpenRouter').boundingBox()).height < 36, await t.row('OpenRouter').boundingBox());
+    same('with provider, levels and price', g?.slice(0, 2), ['GLM-5.4 Mortera low, high, max 0.073 / 0.012 / 0.2', 'GLM-5.4 OpenRouter low, high, max 1.4 / 0.26 / 4.4']);
+    await t.core(() => { const S = window.__core; S.choices = S.choices.map((c) => (c.provider === 'OpenRouter' ? { model: c.model, provider: c.provider, price: c.price, why_not: 'no key', no_key: true } : c)).filter((c) => !(c.provider === 'Mortera' && c.model === 'glm-5.4')); });
+    await t.shut(); await t.open(); const h = await t.group('Pinned');
+    same('none leaves without a word', h?.length, 8);
+    same('one whose key is gone says what it needs', h?.[1], 'GLM-5.4 OpenRouter needs a key 1.4 / 0.26 / 4.4');
+    same('no name, provider or reason is cut', await t.picker.evaluate((e) => [...e.querySelectorAll('[aria-label=Pinned] [data-row][title]')].filter((b) => /needs a key/.test(b.innerText)).map((b) => b.querySelector('.truncate')).filter((x) => x.scrollWidth > x.clientWidth).length), 0);
+    same('one its provider dropped says so', h?.[0], 'GLM-5.4 Mortera not in the provider’s list now 0.073 / 0.012 / 0.2');
+    const star = t.picker.getByRole('button', { name: 'Unpin GLM-5.4 on Mortera' }); same('and can be unpinned', await star.count(), 1);
+    if (await star.count()) { await star.click(); await t.wait(150); same('the rows hold still as it goes', (await t.group('Pinned'))?.length, 8); await t.shut(); await t.open(); same('gone the next time', (await t.group('Pinned'))?.length, 7); }
+    await t.p.reload(); await t.wait(800); await t.p.evaluate(() => window.__view()); await t.wait(150); await t.open(); same('kept over a restart', (await t.group('Pinned'))?.length, 7);
+  },
+  // a pin whose price moved since you last looked
+  async moved(t) {
+    await t.open(); await t.shut();
+    await t.core(() => { window.__core.choices.find((c) => c.provider === 'OpenRouter' && c.model === 'z-ai/glm-5.4').price = '2.8 / 0.5 / 8.8'; });
+    await t.open(); same('says what it was', (await t.group('Pinned'))?.[1], 'GLM-5.4 OpenRouter was 1.4 / 4.4 low, high, max 2.8 / 0.5 / 8.8');
+    check('all of it on the hover', /was \$1\.4 \/ \$0\.26 \/ \$4\.4 per M/.test((await t.row('was').getAttribute('title')) ?? ''), await t.row('was').getAttribute('title'));
+    await t.shut(); await t.open(); same('once', (await t.group('Pinned'))?.[1], 'GLM-5.4 OpenRouter low, high, max 2.8 / 0.5 / 8.8');
+  },
+  // the pins on one task: chosen already, told apart by their provider
+  async compare(t) {
+    await t.open(); await t.picker.getByRole('button', { name: /^Compare on a task/ }).click(); await t.wait(300);
+    const d = t.p.getByRole('dialog', { name: 'Try on several models' });
+    same('the first four pins, each with its provider and effort', (await d.locator('.rounded-full.bg-accent-soft').allInnerTexts()).map((s) => s.replace(/\s+/g, ' ').trim()), ['GLM-5.4Mortera, high', 'GLM-5.4OpenRouter, low', 'GLM-5.4SubRouter, high', 'DeepSeek V4.1 FlashMortera, high']);
+    same('it opens on the pins', [await d.getByRole('tab', { name: 'Pinned' }).getAttribute('aria-selected'), await d.getByRole('checkbox').count()], ['true', 8]);
+    await d.getByRole('button', { name: 'Remove GLM-5.4 on SubRouter' }).click(); await t.wait(100);
+    await d.getByRole('textbox', { name: 'Task' }).fill('Fix the retry'); same('ready to go', await d.getByRole('button', { name: 'Start 3 lanes' }).isEnabled(), true);
+    await d.getByRole('button', { name: 'Start 3 lanes' }).click(); await t.wait(1500); same('each lane runs at the effort shown', (await t.sent('model')).map((m) => `${m.key_env} ${m.effort}`), ['MORTERA_API_KEY high', 'OPENROUTER_API_KEY low', 'MORTERA_API_KEY high']);
+  },
+  // lists that arrive while you choose: nothing moves under the pointer, prices change in place, what is gone cannot be taken
+  async still(t) {
+    await t.open(); const at = (s) => t.row(s).boundingBox().then((b) => b && Math.round(b.y)), target = 'Mortera Model 3';
+    await t.row(target).scrollIntoViewIfNeeded(); await t.wait(100); const b = await t.row(target).boundingBox(); await t.m.move(b.x + 60, b.y + 8); await t.m.move(b.x + 64, b.y + 9); await t.wait(100);
+    const y = await at(target), tall = () => t.picker.evaluate((e) => e.querySelector('.overflow-auto:has([role=group])').clientHeight), room = await tall();
+    await t.core((extra) => { const S = window.__core, i = S.choices.findIndex((c) => c.provider === 'Mortera'); S.choices.splice(i, 0, ...extra); S.choices = S.choices.filter((c) => c.model !== 'mortera-model-4'); S.choices.find((c) => c.model === 'mortera-model-3').price = '9 / 0.9 / 18'; },
+      Array.from({ length: 6 }, (_, i) => on('Mortera', `a-new-one-${i}`, '0 / 0 / 0')));
+    same('the row stays under the pointer', await at(target), y); same('and the list keeps its height', await tall(), room);
+    same('with its new price beside the old', (await t.row(target).innerText()).replace(/\s+/g, ' ').trim(), 'Mortera Model 3 was 3 / 6 9 / 0.9 / 18');
+    const sent = (await t.sent('model')).length, gone = t.row('Mortera Model 4');
+    check('one that has gone says so', /not in the provider’s list now/.test(await gone.innerText().catch(() => '')), await gone.innerText().catch(() => 'no row'));
+    await gone.click({ timeout: 800 }).catch(() => {}); await t.wait(150); same('and cannot be taken', [(await t.sent('model')).length - sent, await t.picker.count()], [0, 1]);
+    same('the new ones wait', await t.fresh(), 'Show 6 new');
+    await t.picker.getByRole('button', { name: 'Show 6 new' }).click(); await t.wait(200); check('and come when asked', !!(await t.row('A New One 0').count()) && (await t.fresh()) === '', await t.fresh());
+    await t.shut(); await t.open(); await t.core((x) => { window.__core.choices.push(x); }, on('Mortera', 'late-one', '1 / 1 / 1')); await t.find('late one');
+    same('lists that come before you touch it just join', [(await t.group('Mortera'))?.length ?? 0, await t.fresh()], [1, '']);
+    // the keyboard: the focus stays where it was
+    await t.shut(); await t.open(); await t.k.press('ArrowDown'); await t.k.press('ArrowDown'); const focus = () => t.p.evaluate(() => document.activeElement.innerText.replace(/\s+/g, ' ').trim()), f = await focus();
+    await t.core((x) => { window.__core.choices.splice(1, 0, ...x); }, Array.from({ length: 3 }, (_, i) => claude(`claude-new-${i}`, `New ${i}`))); same('the focus too', await focus(), f);
+  },
+  // a provider that is down: its models stay, their age is said, and one click tries again
+  async offline(t) {
+    await t.open(); same('nothing to say while all is well', await t.strip(), '');
+    const again = t.picker.getByRole('button', { name: 'Refresh model lists' }); same('every list can be read again', await again.count(), 1);
+    check('with the age of the oldest', /oldest: 12 min ago/.test((await again.getAttribute('title').catch(() => '')) ?? ''));
+    await again.click({ timeout: 800 }).catch(() => {}); await t.wait(100); same('it asks for all of them', (await t.sent('refresh_model_list')).at(-1), { op: 'refresh_model_list' });
+    await t.core(() => { for (const c of window.__core.catalogs) c.refreshing = true; }, null, true); same('busy meanwhile', [await again.getAttribute('aria-busy').catch(() => null), await again.isDisabled().catch(() => null)], ['true', true]);
+    const at = NOW() - 5 * 3600 - 60;
+    await t.core((at) => { for (const c of window.__core.catalogs) { c.refreshing = false; if (c.provider === 'Mortera') Object.assign(c, { at, failed: "couldn't reach mortera.cloud" }); else c.at = Math.floor(Date.now() / 1000); } }, at, true);
+    same('the one that failed, how old its copy is, and why', await t.strip(), "Mortera List from 5 h ago Couldn't reach mortera.cloud. Prices may have changed since. Try again");
+    await t.find('mortera glm'); same('its models are still there', (await t.group('Mortera'))?.length, 1);
+    await t.picker.getByRole('button', { name: 'Try again' }).click({ timeout: 800 }).catch(() => {}); await t.wait(100); same('Try again asks that provider', (await t.sent('refresh_model_list')).at(-1), { op: 'refresh_model_list', provider: 'Mortera' });
+    await t.core((at) => { for (const c of window.__core.catalogs) Object.assign(c, { at, failed: 'no answer' }); }, at, true); same('all of them down: one line', await t.strip(), 'OpenRouter, SubRouter and 3 more Lists from 5 h ago These couldn’t be read again. Prices may have changed since. Try again');
+    await t.core(() => { for (const c of window.__core.catalogs) Object.assign(c, { at: Math.floor(Date.now() / 1000), failed: null }); }, null, true); same('back: nothing to say', await t.strip(), '');
+    await t.core(() => { Object.assign(window.__core.catalogs[4], { state: 'unavailable', at: null, failed: 'caffeine.ai refused the key' }); }, null, true); same('one never read says why', await t.strip(), 'Caffeine Model list unavailable A key is configured, but caffeine.ai refused the key. Retry list');
+  },
+  // the question before a paid model: once, and again when it costs clearly more than you said yes to
+  async paid(t) {
+    const box = t.p.getByRole('textbox', { name: 'Message' }), send = async () => { await box.fill('hello'); await t.k.press('Enter'); await t.wait(200); }, asks = () => t.p.getByText(/^This goes to/).innerText({ timeout: 300 }).then((s) => s.replace(/\s+/g, ' '), () => '');
+    const n = () => t.p.evaluate(() => window.__SENT__.filter((x) => x[0] === 'send').length);
+    await t.open(); await t.find('mortera glm'); await t.k.press('Enter'); await t.wait(200); await t.p.evaluate(() => window.__said()); await t.wait(150);
+    await send(); check('asked the first time', /GLM-5\.4 on Mortera, a paid API/.test(await asks()), await asks()); await t.p.getByRole('button', { name: 'Send', exact: true }).first().click(); await t.wait(250); same('sent on yes', await n(), 1);
+    await t.p.evaluate(() => window.__view()); await t.wait(150); await send(); same('not asked again', [await asks(), await n()], ['', 2]);
+    await t.core(() => { window.__core.choices.find((c) => c.current).price = '0.0835 / 0.0123 / 0.215'; }); await t.p.evaluate(() => window.__view()); await t.wait(150); await send(); same('nor for a little more', [await asks(), await n()], ['', 3]);
+    await t.core(() => { window.__core.choices.find((c) => c.current).price = '0.3 / 0.03 / 0.9'; }); await t.p.evaluate(() => window.__view()); await t.wait(150); await send();
+    same('asked again when it is far dearer, with both prices', await asks(), 'This goes to GLM-5.4 on Mortera, which now costs $0.3 / $0.03 / $0.9 per M tokens (in / cached / out), up from 0.073 / 0.012 / 0.2. Paid spend stops at your cap per 24 hours (Settings).'); same('nothing sent meanwhile', await n(), 3);
+  },
+  // every current model with every search and filter: the picker stays, no heading without rows, no route twice
+  async any(t) {
+    const bad = [], qs = ['', 'glm', 'glm 5.4', 'openrouter glm', 'subrouter', 'mortera glm 5.4', 'deepseek flash', 'free', 'plan', 'groq', 'air', 'nothing like it'];
+    for (const at of ['Opus 5.6|Claude', 'z-ai/glm-5.4|OpenRouter', 'glm-5.4|SubRouter', 'glm-5.4|Qwen Cloud Token Plan', 'deepseek-v4.1-flash|Caffeine', 'gpt-oss-120b|Mortera', 'gone-1|Gone']) {
+      const [model, provider] = at.split('|'); await t.shut();
+      await t.core(([m, p]) => { for (const c of window.__core.choices) c.current = c.provider === p && (c.model === m || c.label === m); }, [model, provider]); await t.open();
+      for (const tab of await t.picker.getByRole('tab').allInnerTexts()) {
+        await t.picker.getByRole('tab', { name: tab, exact: true }).click();
+        for (const q of qs) {
+          await t.picker.getByRole('textbox').fill(q, { timeout: 1500 }).catch(() => {}); await t.wait(12);
+          const say = await t.p.evaluate(() => { const d = document.querySelector('[role=dialog][aria-label="Model and effort"]'); if (!d) return 'the picker went'; const g = [...d.querySelectorAll('[role=group][aria-label]')].filter((x) => x.querySelector('.font-semibold'));
+            if (g.some((x) => !x.querySelector('[data-row]'))) return 'a heading without rows'; const r = g.flatMap((x) => [...x.querySelectorAll('button[data-row]')].map((b) => b.title)).filter((x) => /https?:|per M|plan/.test(x)); return new Set(r).size === r.length ? '' : `twice: ${r.find((x, i) => r.indexOf(x) !== i)}`; });
+          if (say) { bad.push(`${at}, ${tab}, “${q}”: ${say}`); if (say === 'the picker went') return same('any search with any model', bad.slice(0, 3), []); }
+        }
+      }
+    }
+    same('any search with any model', bad.slice(0, 3), []);
+  },
+  // narrow, dark, and by the keyboard alone
+  async small(t) {
+    await t.open(); for (const q of ['', 'glm 5.4', 'deepseek']) { await t.find(q); const o = await t.picker.evaluate((e) => { const r = e.getBoundingClientRect(); return [[...e.querySelectorAll('[data-row]')].filter((x) => { const b = x.getBoundingClientRect(); return b.right > r.right + 1 || x.scrollWidth > x.clientWidth + 1; }).length, r.left >= 0 && r.right <= innerWidth]; }); same(`“${q}” fits the picker`, o, [0, true]); }
+    await t.find('glm 5.4'); const n = await t.picker.locator('[role=group]').first().getAttribute('aria-label').catch(() => null); same('a screen reader hears the group', n, 'GLM-5.4, 4 providers');
+  },
+};
+const PINS = [row('Mortera', 'glm-5.4'), row('OpenRouter', 'z-ai/glm-5.4'), row('SubRouter', 'glm-5.4'), row('Mortera', 'deepseek-v4.1-flash'), row('OpenRouter', 'deepseek/deepseek-v4.1-flash'), row('SubRouter', 'deepseek-v4.1-flash'), row('Caffeine', 'deepseek-v4.1-flash'), row('Claude', 'claude-sonnet-5-6')];
+const pinned = { 'tazuna.pinned-models': PINS.map(key) };
+const setups = { pins: { keys: pinned }, moved: { keys: pinned }, compare: { change: (d) => { d.choices.find((c) => c.model === 'z-ai/glm-5.4').effort = 'low'; }, keys: pinned, cwd: '/Users/x/api-gateway', resume: 'Fix the flaky retry test' }, small: { w: 700, h: 620, keys: { ...pinned, 'tazuna.theme': 'dark' } } };
+
+module.exports = { open, on, off, claude, LIST, LISTS, PINS, key, setups, NOW };
+if (require.main === module) (async () => {
+  if (!url) throw new Error('usage: node review/models.cjs URL');
+  const browser = await require(process.env.PW || 'playwright')[engine].launch();
+  try {
+    await Promise.all(Object.entries(parts).filter(([name]) => !only || only.includes(name)).map(async ([name, part]) => {
+      let t;
+      try { t = await open(browser, setups[name]); await part(t); } catch (e) { check(`${name} ran to its end`, false, `${String(e.stack).split('\n').filter((l, i) => i < 3 || /models\.cjs/.test(l)).slice(0, 5).join(' ')}`); }
+      same(`${name}: no page errors`, t?.errors, []); await t?.context.close();
+    }));
+  } finally { await browser.close(); }
+  console.log(`${results.filter(Boolean).length}/${results.length} checks passed`);
+  if (results.some((r) => !r)) process.exitCode = 1;
+})().catch((e) => { console.error(e); process.exitCode = 1; });

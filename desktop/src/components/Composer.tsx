@@ -30,14 +30,14 @@ export type ComposerBag = {
   /** a plain chat (no project): the model alone; its permission pill shows too (its hand-offs ask) */
   chat?: boolean;
   session: Session; busy?: boolean; sendBlocked?: boolean; models?: Models | null; onModels?: () => void; onPickModel?: (c: ModelChoice) => void;
-  onRefreshModelList?: (provider: string) => void; onModelServers?: () => void;
+  onRefreshModelList?: (provider?: string) => void; onModelServers?: () => void;
   /** a model whose provider has no key: Settings on that provider */
   onAddKey?: (provider: string) => void;
   onPickEffort?: (e: string) => void; onMode?: (mode: string) => void; onPickFiles?: () => Promise<string[]>; attach: (paths: string[]) => void;
   /** counts the `/model` (or `/effort`) asks: the model picker opens at each new one */
   picker?: number;
   /** the palette's "Try on several models…", the model picker's last row in a project (design review 14) */
-  onBestOf?: () => void;
+  onBestOf?: (models?: ModelChoice[]) => void;
 };
 
 type Props = {
@@ -59,7 +59,7 @@ type Props = {
   chat?: boolean;
   /** the model catalog (null until asked for); onModels asks for it when the picker opens */
   models?: Models | null; onModels?: () => void; onPickModel?: (c: ModelChoice) => void; onPickEffort?: (e: string) => void;
-  onRefreshModelList?: (provider: string) => void; onModelServers?: () => void;
+  onRefreshModelList?: (provider?: string) => void; onModelServers?: () => void;
   onAddKey?: (provider: string) => void; onMode?: (mode: string) => void;
   /** a pasted image saved as a file: its path (Cmd-V of a screenshot or of an image copied in Finder) */
   onPasteImage?: (f: File) => Promise<string>;
@@ -88,7 +88,7 @@ type Props = {
   draftKey?: string;
   /** the window's own commands (`/mcp`, `/model`…): what each does, and what runs when one is taken or sent alone */
   commands?: Record<string, [about: string, run: () => void]>;
-  onBestOf?: () => void;
+  onBestOf?: (models?: ModelChoice[]) => void;
   /** the project's earlier conversations, newest first, for `@`: one picked goes with the message as a summary (core
    * recap.rs); `ago` says when it was last used */
   earlier?: (Earlier & { ago: string })[];
@@ -704,7 +704,7 @@ export function ModelPill({ composer: c }: { composer: ComposerBag }) {
       {open && <ModelPicker models={c.models ?? null} current={c.session.model} onClose={() => setOpen(false)} onPick={(m) => { setOpen(false); c.onPickModel?.(m);
           // back to the box: a model is picked to write to it (review 16: the focus stayed on the pill)
           requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("footer textarea[aria-label=Message], textarea[aria-label=Message]")?.focus()); }}
-        onKey={c.onAddKey && ((p) => { setOpen(false); c.onAddKey!(p); })} onBestOf={c.onBestOf && (() => { setOpen(false); c.onBestOf!(); })}
+        onKey={c.onAddKey && ((p) => { setOpen(false); c.onAddKey!(p); })} onBestOf={c.onBestOf && ((ms) => { setOpen(false); c.onBestOf!(ms); })}
         onRefreshModelList={c.onRefreshModelList} onModelServers={c.onModelServers && (() => { setOpen(false); c.onModelServers!(); })}
         efforts={current?.efforts ?? []} effort={effort} onEffort={c.onPickEffort} />}
     </span>

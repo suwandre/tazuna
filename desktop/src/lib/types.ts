@@ -148,7 +148,7 @@ export type Session = { model: string; effort: string; mode: string; branch: str
 const BRAND: Record<string, string> = { deepseek: "DeepSeek", gpt: "GPT", glm: "GLM", qwen: "Qwen", gemini: "Gemini", gemma: "Gemma", grok: "Grok",
   mistral: "Mistral", codestral: "Codestral", devstral: "Devstral", ernie: "ERNIE", nemotron: "Nemotron", kimi: "Kimi", llama: "Llama", muse: "Muse",
   minimax: "MiniMax", phi: "Phi", olmo: "OLMo", hermes: "Hermes", sonar: "Sonar", zai: "Z.ai", swe: "SWE", mimo: "MiMo" };
-const UPPER = new Set(["ud", "vl", "hc", "it", "xxs", "xs", "moe", "r1", "v3"]);
+const UPPER = new Set(["oss", "ud", "vl", "hc", "it", "xxs", "xs", "moe", "r1", "v3"]);
 const HYPHENED = new Set(["GPT", "GLM"]);
 
 /** A model's name as people say it, from its id: "claude-opus-5-5" is "Opus 5.5", "deepseek-v4.1-flash-1017-fast"
@@ -197,7 +197,7 @@ export const MODEL_NAMES: [string, string][] = [
   ["claude-opus-5-5", "Opus 5.5"], ["claude-haiku-4-5-20251001", "Haiku 4.5"], ["haiku", "Haiku"], ["claude-opus-4-6-thinking", "Opus 4.6 thinking"],
   ["claude-opus-4.6", "Opus 4.6"],
   ["deepseek-v4.1-flash-1017-fast", "DeepSeek V4.1 Flash 1017 Fast"], ["deepseek-v4-1-flash-1017", "DeepSeek V4.1 Flash 1017"],
-  ["gpt-6.1-sol", "GPT-6.1 Sol"], ["gpt-5", "GPT-5"], ["glm-5.3-flash-ultrafast", "GLM-5.3 Flash Ultrafast"], ["mistral-small-2603", "Mistral Small 2603"],
+  ["gpt-6.1-sol", "GPT-6.1 Sol"], ["gpt-5", "GPT-5"], ["gpt-oss-120b", "GPT OSS 120B"], ["glm-5.3-flash-ultrafast", "GLM-5.3 Flash Ultrafast"], ["mistral-small-2603", "Mistral Small 2603"],
   ["codestral-2508", "Codestral 2508"], ["grok-4.7", "Grok 4.7"], ["agy/gemini-4-hydrogen-high", "Gemini 4 Hydrogen"], ["muse-ember", "Muse Ember"],
   ["baidu/ernie-5.5-flash-preview:free", "ERNIE 5.5 Flash Preview (free)"], ["ernie-5-5-flash-preview", "ERNIE 5.5 Flash Preview"],
   ["nemotron-3.5-super-vl", "Nemotron 3.5 Super VL"], ["qwen3.8-flash-next-unsloth-ud-iq3_xxs", "Qwen3.8 Flash Next Unsloth UD IQ3_XXS"],
