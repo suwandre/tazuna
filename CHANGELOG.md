@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: keep what you wrote when tazuna is interrupted, clearer controls, and answers that hold still
+## 0.10.0 (2026-12-22): keep what you wrote when tazuna is interrupted, clearer controls, and answers that hold still
 
 What changes for you: quit, close the terminal or crash in the middle of a reply, and the conversation is in the list
 with what it had written, and what you had queued or typed is back in its box, in order. One exception: text typed in
@@ -73,8 +73,7 @@ key in a draft of 200,000 characters: 13 → 14 ms (WebKit). A new check of read
 each engine; the build before passes 29 in Chromium, 27 in WebKit. Work per update of a running answer (at most 20 a
 second), WebKit and Chromium: 40,000 characters after 20 turns, 13 → 10 and 9.1 → 6.0 ms; 120,000 alone, 13 → 9 and 8.9 →
 5.0 ms; 5,000 alone, 4 → 5 and 2.0 → 1.9 ms.
-No prompt, tool or routing change, so no
-token or quality run. No paid model calls.
+No prompt, tool or routing change, so no token or quality run. No paid model calls.
 
 ## 0.9.1 (2026-12-22): desktop only, Geist for the window on Windows
 

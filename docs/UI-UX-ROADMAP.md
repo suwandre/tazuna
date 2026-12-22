@@ -1,9 +1,9 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 31 (2026-12-22), which did D3; review 30 did D2, 29 D1 and 28 P0. Next is D4. Work through the
-remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version, platform and evidence. A
-check is not a request to add a feature. Keep the comparison IDs stable; the original captures are local, not a
-dependency of this roadmap.
+Resume here after review 31 (2026-12-22), which did D3; review 30 did D2, 29 D1 and 28 P0. All four went out in 0.10.0.
+Next is D4. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
+are local, not a dependency of this roadmap.
 
 Keep the small footprint and the paper-like desktop in [DESIGN.md](../desktop/DESIGN.md). Prioritize preserving
 work, readable answers and honest cost receipts over decoration. Compare first-run guidance, keyboard navigation and
