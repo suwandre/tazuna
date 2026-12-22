@@ -403,7 +403,8 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   are set in, the Stats as tiles or rows, where the conversation's numbers stand, Live stats on or off; its rows have no line under them, the
   labels and controls say it: design review 14); a provider's key field shows when asked for. Claude is the first of your providers, Auto-compact
   under it (Default, 50, 70, 80 or 90%: on Claude of its auto-compact window, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE as each claude
-  starts; on the own loop of the model's window, 90% by default, as each engine starts; a percent written by hand is a key
+  starts, with its default window of 400K tokens (CLAUDE_CODE_AUTO_COMPACT_WINDOW) unless you set one in claude itself; on
+  the own loop of the model's window, 90% by default, as each engine starts; a percent written by hand is a key
   of its own among them), then the switch "Send earlier reasoning back as text" with
   "Faster and cheaper; slightly less thorough." under it (on: auto, the core finds the providers that strip the reasoning
   field; off: never; 2026-12-02). What the core keeps (routing, auto-compact, reasoning, the data policy, the cap) shows at

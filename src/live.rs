@@ -569,9 +569,8 @@ pub fn spend_cap() -> Option<f64> {
 
 /// The auto-compact threshold, a percent (Settings: Auto-compact): ~/.config/tazuna/claude-autocompact (its name from when
 /// only Claude read it, kept so a saved value stays), None (the default) when missing or not a whole number from 1 to 100.
-/// Claude Code reads it as CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, a percent of its auto-compact window that only lowers its
-/// threshold (code.claude.com/docs/en/env-vars); the own loop as its share of the model's window, 90 by default
-/// (engine.rs `compact_at`, 2026-11-27).
+/// Claude Code reads it as CLAUDE_AUTOCOMPACT_PCT_OVERRIDE, a percent of its auto-compact window (`autocompact_env`); the
+/// own loop as its share of the model's window, 90 by default (engine.rs `compact_at`, 2026-11-27).
 pub fn autocompact() -> Option<u8> {
     autocompact_in(&std::fs::read_to_string(autocompact_file()?).ok()?)
 }
@@ -621,14 +620,43 @@ fn reasoning_as_text_in(env: Option<&str>, file: Option<&str>) -> Option<bool> {
     }
 }
 
+/// Claude Code's auto-compact window by default on its 1M models since 2.1.334, a smaller model's own window capping it
+/// (code.claude.com/docs/en/model-config, "Default auto-compact thresholds").
+const AUTOCOMPACT_WINDOW: &str = "400000";
+
 /// CLAUDE_AUTOCOMPACT_PCT_OVERRIDE for a claude process: the setting where there is one, read as each claude starts (a
 /// change reaches a running conversation with its next claude start: a model or mode change, a resume, not at once).
-/// Without one, what claude inherits stays (the user's own variable wins, as the cache TTL's beside it); a headless task or
-/// a boss run never takes it (benchmarks keep Claude's default, as the spend cap leaves headless runs alone).
-fn autocompact_env(cmd: &mut Command, pct: Option<u8>, task: bool) {
+/// The percentage alone makes claude's default window 1M again, so 50% summarized later than no setting at all (2.1.354:
+/// after 400k, against 367k); its default window goes with it, but where the user chose one (`window_chosen`).
+/// Without a setting, what claude inherits stays (the user's own variable wins, as the cache TTL's beside it); a headless
+/// task or a boss run never takes it (benchmarks keep Claude's default, as the spend cap leaves headless runs alone).
+fn autocompact_env(cmd: &mut Command, pct: Option<u8>, task: bool, window_chosen: impl FnOnce() -> bool) {
     if let Some(p) = pct.filter(|_| !task) {
         cmd.env("CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", p.to_string());
+        if !window_chosen() {
+            cmd.env("CLAUDE_CODE_AUTO_COMPACT_WINDOW", AUTOCOMPACT_WINDOW);
+        }
     }
+}
+
+/// The user set claude's auto-compact window: the variable, or a settings file claude reads in `cwd` (its /autocompact
+/// command saves it per model there), which the variable would override.
+fn window_chosen(model: &str, cwd: &std::path::Path) -> bool {
+    let user = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| crate::platform::home().map(|h| h.join(".claude")));
+    let project = cwd.join(".claude");
+    std::env::var_os("CLAUDE_CODE_AUTO_COMPACT_WINDOW").is_some()
+        || user.map(|d| d.join("settings.json")).into_iter().chain([project.join("settings.json"), project.join("settings.local.json")])
+            .any(|f| std::fs::read_to_string(f).is_ok_and(|t| window_in(&t, model)))
+}
+
+/// A settings file's text sets the auto-compact window for `model`: its entry in `modelSettings` (under the model's name
+/// without a date or "[1m]"), else `autoCompactWindow` for every model; "auto" is claude's default.
+fn window_in(text: &str, model: &str) -> bool {
+    let v: Value = serde_json::from_str(text).unwrap_or_default();
+    let entry = v["modelSettings"].as_object().and_then(|m| m.iter().find(|(k, _)| {
+        model.strip_prefix(k.as_str()).is_some_and(|r| r.is_empty() || r.starts_with('[') || r.strip_prefix('-').is_some_and(|d| d.len() >= 8 && d.as_bytes()[..8].iter().all(u8::is_ascii_digit)))
+    })).map(|(_, e)| &e["autoCompactWindow"]).filter(|w| !w.is_null());
+    entry.unwrap_or(&v["autoCompactWindow"]).is_number()
 }
 
 /// Paid spend in the run log since `since` (seconds): the own loop's runs, whose log entry says claude_version null, but
@@ -3575,7 +3603,7 @@ impl Live {
         if self.artifacts {
             cmd.env("CLAUDE_CODE_ARTIFACT", "1");
         }
-        autocompact_env(&mut cmd, autocompact(), self.mode == "headless" || self.boss.is_some());
+        autocompact_env(&mut cmd, autocompact(), self.mode == "headless" || self.boss.is_some(), || window_chosen(&self.model, std::path::Path::new(&self.cwd)));
         // the user's own setting wins; otherwise the mode decides
         if std::env::var_os("CLAUDE_CODE_PROMPT_CACHE_TTL").is_none() {
             let ttl = self.ttl();
@@ -5576,19 +5604,36 @@ mod tests {
     }
 
     /// Claude's auto-compact setting: the file's whole percent from 1 to 100 or Claude's default, set for claude where there
-    /// is one, an inherited variable left alone where there is none, never for a headless task or a boss run.
+    /// is one, an inherited variable left alone where there is none, never for a headless task or a boss run. Claude's
+    /// default window goes with it, unless the user chose one.
     #[test]
-    fn the_auto_compact_setting_reaches_claude_as_its_variable() {
+    fn the_auto_compact_setting_reaches_claude_as_its_variables() {
         let read: Vec<Option<u8>> = ["80", " 70\n", "1", "100", "0", "101", "-5", "80.5", "abc", ""].iter().map(|t| super::autocompact_in(t)).collect();
         assert_eq!(read, [Some(80), Some(70), Some(1), Some(100), None, None, None, None, None, None]);
-        let env = |pct: Option<u8>, task: bool| {
+        let env = |pct: Option<u8>, task: bool, chosen: bool| {
             let mut c = Command::new("claude");
-            super::autocompact_env(&mut c, pct, task);
-            c.get_envs().find(|(k, _)| *k == "CLAUDE_AUTOCOMPACT_PCT_OVERRIDE").map(|(_, v)| v.map(|v| v.to_string_lossy().into_owned()))
+            super::autocompact_env(&mut c, pct, task, || chosen);
+            ["CLAUDE_AUTOCOMPACT_PCT_OVERRIDE", "CLAUDE_CODE_AUTO_COMPACT_WINDOW"]
+                .map(|n| c.get_envs().find(|(k, _)| *k == n).and_then(|(_, v)| v.map(|v| v.to_string_lossy().into_owned())))
         };
-        assert_eq!(env(Some(80), false), Some(Some("80".into())), "the setting");
-        assert_eq!(env(None, false), None, "Claude's default: what claude inherits stays");
-        assert_eq!(env(Some(80), true), None, "a headless task or a boss run keeps Claude's default");
+        let some = |t: &str| Some(t.to_string());
+        assert_eq!(env(Some(80), false, false), [some("80"), some("400000")], "the setting, of claude's default window");
+        assert_eq!(env(Some(80), false, true), [some("80"), None], "of the window the user chose");
+        assert_eq!(env(None, false, false), [None, None], "Claude's default: what claude inherits stays");
+        assert_eq!(env(Some(80), true, false), [None, None], "a headless task or a boss run keeps Claude's default");
+    }
+
+    /// A window the user chose in claude's settings, for every model or for this one; "auto" and other models' do not count.
+    #[test]
+    fn a_chosen_auto_compact_window_is_found_in_claudes_settings() {
+        let chosen = |text: &str| ["claude-opus-5-6", "claude-opus-5-6[1m]", "claude-haiku-4-5-20251001", "claude-opus-5"].map(|m| super::window_in(text, m));
+        assert_eq!(chosen(r#"{"autoCompactWindow": 500000}"#), [true; 4]);
+        assert_eq!(chosen(r#"{"modelSettings": {"claude-opus-5-6": {"autoCompactWindow": 1000000}}}"#), [true, true, false, false]);
+        assert_eq!(chosen(r#"{"modelSettings": {"claude-haiku-4-5": {"autoCompactWindow": 150000}, "claude-opus-5": {"effortLevel": "high"}}}"#), [false, false, true, false]);
+        assert_eq!(chosen(r#"{"autoCompactWindow": 500000, "modelSettings": {"claude-opus-5-6": {"autoCompactWindow": "auto"}}}"#), [false, false, true, true]);
+        for none in ["{}", "", "not json", r#"{"autoCompactWindow": "auto"}"#, r#"{"modelSettings": []}"#] {
+            assert_eq!(chosen(none), [false; 4], "{none}");
+        }
     }
 
     /// Reasoning as text: the file's off or on, else auto; TAZUNA_REASONING_AS_TEXT forces it either way (0 off).
