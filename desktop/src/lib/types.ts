@@ -356,7 +356,7 @@ export function demoNumbers() {
   console.log("numbers ok");
 }
 
-const onMac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
+export const onMac = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
 /** A shortcut as this machine's keyboard says it: written the Mac's way in the code ("⌘⇧U"), "Ctrl+Shift+U" on Windows
  * and Linux, where the window showed ⌘ on keyboards that have none (design review 11). */
 /** A word as a label starts: "Auto", "High" (a mode, an effort: their values stay lower case). */

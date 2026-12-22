@@ -346,9 +346,15 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - The message box completes: `/` at its start lists the conversation's commands with what each does, `@` anywhere lists
   the project's files, in one menu over the box (arrows, Enter or Tab to take, Esc to shut); its placeholder says only that
   ("/ for commands, @ for files"; while a reply runs, how a message waits; once Claude's cache is cold, "Cache cold: the next
-  message re-reads 514k tokens", as the terminal says it).
-  Attachments are chips over the text, an image with its thumbnail. An answer that names an image file shows it under
-  the answer (a click shows it whole); nothing loads from the network.
+  message re-reads 514k tokens", as the terminal says it). The menu is there only while the box has the focus, not for a
+  draft that comes back, and never lies on the line being typed.
+- The message box answers for all that is in it (design review 30; `review/composer.cjs` checks what follows). Undo is
+  its own (`lib/undo.ts`): a step is a run of typing or of deleting, or any one other change, a file put in or taken
+  off too; a sent message ends it. Files go to the box they were chosen, dropped or pasted for, in their order, and one
+  that can't come is named. What it can't take is not offered: dragged text, or a drop while a dialog covers it. After
+  a file, the keyboard is back in the box; after any change made for you, the caret is in view. Attachments are chips
+  over the text, an image with its thumbnail. An answer that names an image file shows it under the answer (a click
+  shows it whole); nothing loads from the network.
 - Settings is one part at a time, chosen in a list on its left (Appearance first: theme, accent, text size, the type answers
   are set in, the Stats as tiles or rows, where the conversation's numbers stand, Live stats on or off; its rows have no line under them, the
   labels and controls say it: design review 14); a provider's key field shows when asked for. Claude is the first of your providers, Auto-compact
@@ -537,7 +543,8 @@ not the accent one: Cancel, Later, Diff, Review, Retry), `accentButton` and `dia
 geometry: 560 px near the window's top, at most 60% of its height), Swatches (the accent's: round, a radio group with
 Segmented's keys, the chosen one ringed in ink), CheckRow (several that can be on together: a drawn 14 px box, the accent
 when on, the model picker's row hover, Space toggles; never the browser's checkbox), PopMenu and `menuItem` (a menu at a
-point: a row's right click, a header button's menu; `tz-pop`, arrows, Esc), all in `components/Controls.tsx`; the receipt (`components/Receipt.tsx`: Slip, AnswerSlip, ChatSlip), the start page's ledger
+point: a row's right click, a header button's menu; `tz-pop`, arrows, Esc; under its button, else over it, as tall as
+the room there, never on it), all in `components/Controls.tsx`; the receipt (`components/Receipt.tsx`: Slip, AnswerSlip, ChatSlip), the start page's ledger
 line, the work panel's tab; Mark (`components/Mark.tsx`); sidebar item (two lines, or one when its place repeats), open row, group heading, project group, thread dot (idle, running), badge; header crumb, cost and
 panel button; message (user, agent, chat), work fold, tool step, change card, metadata line, routed tag; the conversation's
 numbers (components/Stats.tsx `ConvNumbers`: the composer's strip, each part a button to Stats; `Num`, a live number's
@@ -546,8 +553,9 @@ pills (where, mode, model with its effort; one style: no fill, an icon, sentence
 a hairline in `line-strong` on hover and focus, the first one's icon where the box's text starts: design review 14, S2;
 the mode pill tinted by the freedom it gives: full warn, with a 55% warn border, a 12% warn ground, a filled shield and
 "Full · never asks" where the row has 520 px, plan `live`, the others plain, design review 13, D4) and send, their menus placed by
-one rule (usePlace: above the whole box where it
-fits, else below it); completion menu and attachment chip (Composer), answer images, jump to latest, tooltip (`.tz-tip`: every `title` shows
+one rule (usePlace: above the whole box where it fits, else below it, else from its button over the box; its left edge
+on its button's; where that leaves a strip of under 260 px, over the button too, as tall as the window lets it; one menu
+at a time, and a second click on its button shuts it); completion menu and attachment chip (Composer), answer images, jump to latest, tooltip (`.tz-tip`: every `title` shows
 in it, lib/chrome.ts, only after the pointer really moves onto its element: a row that slides under a still pointer gets
 none); answer copy; error card (the provider's message in words, with a capital, its error codes left to the raw reply, said once even when the answer repeats it; Retry runs
 the last failed turn again without a second message, on the last reply only; its raw reply on request); code

@@ -1,12 +1,13 @@
 import { ArrowUp, Check, ChevronDown, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, Store, X, Zap } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { DRAFT, attachSaved, boxFor, draftFiles, draftFrom, joined, moveDraft, saveDraftFiles, saveDraftFrom, typed, useSaving } from "../lib/drafts";
+import { DRAFT, attachSaved, attachTo, boxFor, draftFiles, draftFrom, joined, keep, moveDraft, saveDraftFiles, saveDraftFrom, typed, useSaving } from "../lib/drafts";
+import { undoHistory, type Snap } from "../lib/undo";
 import { composed, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SendDraft, type View } from "../lib/tazuna";
 import { short } from "../lib/fromView";
 import { useCold } from "../lib/live";
 import { useDialog } from "../lib/dialog";
-import { IMAGE_FILE, capital, generated, keysOf, modelLabel, type Session } from "../lib/types";
+import { IMAGE_FILE, capital, generated, keysOf, modelLabel, onMac, type Session } from "../lib/types";
 import { Slot } from "../lib/slots";
 import { toast } from "../lib/toast";
 import { EffortMenu, Menu, ModelPicker, usePlace } from "./ModelPicker";
@@ -63,6 +64,8 @@ type Props = {
   /** a pasted image saved as a file: its path (Cmd-V of a screenshot or of an image copied in Finder) */
   onPasteImage?: (f: File) => Promise<string>;
   onPasteClipboardImage?: () => Promise<string | null>;
+  /** the paths of the files copied in the system's file manager */
+  onCopiedFiles?: () => Promise<string[]>;
   /** files to attach (the native picker); dropped files and native drag hover state come through onDrop */
   onPickFiles?: () => Promise<string[]>;
   onDrop?: (cb: (paths: string[]) => void, onHover?: (over: boolean) => void) => Promise<() => void>;
@@ -94,10 +97,12 @@ type Props = {
 /** The window event that opens the box's model picker (once no reply runs): `window.dispatchEvent(new Event(PICK_MODEL))`. */
 export const PICK_MODEL = "tazuna-pick-model";
 const PROMPT_HISTORY = "tazuna.prompt-history";
+/** Longer prompts (a log pasted whole) are not recalled by ↑: a few of them filled the page's storage (review 30). */
+const RECALLED = 20_000;
 const readHistory = (): string[] => { try { const v = JSON.parse(localStorage.getItem(PROMPT_HISTORY) ?? "[]"); return Array.isArray(v) ? v.filter((x) => typeof x === "string") : []; } catch { return []; } };
 const pushHistory = (prompt: string) => {
   const t = prompt.trim();
-  if (!t) return;
+  if (!t || t.length > RECALLED) return;
   const old = readHistory().filter((x) => x !== t);
   try { localStorage.setItem(PROMPT_HISTORY, JSON.stringify([...old.slice(-99), t])); } catch { /* ignore */ }
 };
@@ -144,11 +149,34 @@ export const MODES: [string, string][] = [
   ["full", "never asks"],
 ];
 
+/** A copied file as one a message can name. An image the models take is saved from its contents; one they do not (HEIC, TIFF)
+ * as the PNG this engine makes of it, where it can (they were saved under .png as they were, and refused); anything else
+ * goes by its own path, `copied` (each taken once: two files can share a name). */
+const SENT_AS_IS = /^image\/(png|jpeg|gif|webp|bmp|avif)$/, LARGEST = 20 << 20;
+async function pathOf(f: File, save: (f: File) => Promise<string>, copied: () => Promise<string[]>): Promise<string> {
+  if (f.type.startsWith("image/") && f.type !== "image/svg+xml") {
+    const image = SENT_AS_IS.test(f.type) ? f : await png(f).catch(() => null);
+    if (image && image.size > LARGEST) throw new Error("too large");
+    if (image) return save(image);
+  }
+  const left = await copied(), name = f.name.normalize("NFC"), i = left.findIndex((p) => p.slice(Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1).normalize("NFC") === name);
+  if (i < 0) throw new Error("no path");
+  return left.splice(i, 1)[0];
+}
+async function png(f: File): Promise<File> {
+  const image = await createImageBitmap(f), to = document.createElement("canvas");
+  to.width = image.width; to.height = image.height;
+  to.getContext("2d")!.drawImage(image, 0, 0);
+  const out = await new Promise<Blob | null>((done) => to.toBlob(done, "image/png"));
+  if (!out) throw new Error("not drawn");
+  return new File([out], f.name, { type: "image/png" });
+}
+
 // one line always (a narrow window wrapped "Opus 5.5" onto two), and readable while a reply runs (faded, they read as broken).
 // No fill: a hairline on hover and focus (`tz-pill`, styles.css; design review 14, S2 of mockups/v12.html)
 const pill = "tz-pill inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2 py-[3px] text-[12px] text-ink-2 enabled:hover:bg-transparent enabled:hover:text-ink disabled:cursor-default disabled:text-faint";
 
-export function Composer({ session, where, chat, busy, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, earlier, commands = {}, readOnly = false, asking = false }: Props) {
+export function Composer({ session, where, chat, busy, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onCopiedFiles, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, earlier, commands = {}, readOnly = false, asking = false }: Props) {
   const [text, setText] = useState(() => (draftKey && localStorage.getItem(DRAFT + draftKey)) || "");
   // attachments are chips over the text, with a thumbnail for an image (until desktop 0.1.87 their paths were typed into
   // the message, and a screenshot was a line of path)
@@ -160,8 +188,10 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
   const dragDepth = useRef(0);
   // ↑/↓ prompt history recall (review 24, S2: matches CLI Editor's history browsing)
   const histIdx = useRef<number | null>(null), savedDraft = useRef("");
-  // the menu over the box for the `/` or `@` word at the caret; Esc shuts it until the text changes
-  const [caret, setCaret] = useState(text.length), [sel, setSel] = useState(0), [shut, setShut] = useState(false);
+  // the menu over the box for the `/` or `@` word at the caret; Esc shuts it until the text changes (a draft that comes
+  // back ending in one does not open it), and it is there only while the box has the focus: it stayed up over the
+  // conversation, and under a pill's own menu (review 30)
+  const [caret, setCaret] = useState(text.length), [sel, setSel] = useState(0), [shut, setShut] = useState(!!text), [away, setAway] = useState(false);
   // the box's own: `/model` and `/effort` open the model pill's picker (the effort levels are at its top)
   const [picker, setPicker] = useState(0);
   const ask = () => setPicker((n) => n + 1);
@@ -169,7 +199,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
   useEffect(() => { window.addEventListener(PICK_MODEL, ask); return () => window.removeEventListener(PICK_MODEL, ask); }, []);
   const mine: Record<string, [string, () => void]> = onPickModel ? { model: ["Pick the model and its effort", ask], effort: ["The model's effort level", ask], ...commands } : commands;
   const extra = useMemo(() => Object.entries(mine).map(([n, [about]]) => [`/${n}`, about] as [string, string]), [commands, !!onPickModel]);
-  const found = useMemo(() => (shut || readOnly ? null : completions(text, caret, complete, extra, earlier)), [text, caret, complete, shut, extra, readOnly, earlier]);
+  const found = useMemo(() => (shut || away || readOnly ? null : completions(text, caret, complete, extra, earlier)), [text, caret, complete, shut, away, extra, readOnly, earlier]);
   // show explicit "No command/file matches" when a `/` or `@` token has zero matches (matching CLI)
   const tokenWord = useMemo(() => {
     const head = text.slice(0, caret);
@@ -181,10 +211,13 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
   // asked for at the first `/` or `@` of each message: a conversation's commands are known once its first turn ran
   useEffect(() => { if (!text) asked.current = false; else if (!asked.current && /(^\/|(^|\s)@)/.test(text)) { asked.current = true; onComplete?.(); } }, [text]);
   // a window command runs when taken: it opens a panel, and has nothing to type after it
-  const run = (cmd: string) => { const name = cmd.startsWith("/") ? cmd.slice(1) : ""; if (!Object.hasOwn(mine, name)) return false; setText(""); mine[name][1](); return true; };
-  // WebKit merges insertText with the preceding typing run, undoing the whole draft.
-  // Treat a completion (including a conversation chip) as one reversible edit instead.
-  const completion = useRef<{ before: string; after: string; caret: number; end: number; from: Earlier | null; next: Earlier | null; undone: boolean } | null>(null);
+  const run = (cmd: string) => { const name = cmd.startsWith("/") ? cmd.slice(1) : ""; if (!Object.hasOwn(mine, name)) return false; setText(""); put(0); mine[name][1](); return true; };
+  // the box's own undo (lib/undo.ts): every change of its words, its files and its conversation chip
+  const [steps] = useState(() => undoHistory({ text, files, from, at: text.length })), composing = useRef(false);
+  const back = (s: Snap | null) => { if (!s) return; setText(s.text); setFiles(s.files); setFrom(s.from); setShut(true); histIdx.current = null; put(s.at); };
+  // where the caret goes once a text set from here is in the box (`useLayoutEffect` below)
+  const caretTo = useRef<number | null>(null);
+  const put = (at: number) => { setCaret(at); caretTo.current = at; };
   const take = (p: Pick) => {
     const el = box.current;
     if (!el || !menu) return;
@@ -193,10 +226,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     const end = !p.earlier && p.text.trimEnd().endsWith(tail) ? caret + tail.length : caret;
     const insert = action ? "" : /\s/.test(text[end] ?? "") ? p.text.trimEnd() : p.text;
     const after = text.slice(0, menu.from) + insert + text.slice(end), at = menu.from + insert.length;
-    const next = p.earlier ?? from;
-    completion.current = { before: text, after, caret, end: at, from, next, undone: false };
-    setText(after); setCaret(at); setShut(true); setFrom(next);
-    requestAnimationFrame(() => el.setSelectionRange(at, at));
+    setText(after); put(at); setShut(true); if (p.earlier) setFrom(p.earlier);
     action?.();
   };
   const box = useRef<HTMLTextAreaElement>(null);
@@ -215,9 +245,42 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     if (el.style.height !== h) el.style.height = h;
   }, []);
   useLayoutEffect(resize, [text, resize]);
-  // a box that opens with words in it goes on after them (its caret was before them: typing on while the start page gave way
-  // to the conversation put the rest in front of the beginning)
-  useLayoutEffect(() => { const el = box.current; if (el && el === document.activeElement) el.setSelectionRange(el.value.length, el.value.length); }, []);
+  /** The caret's line, from the top of the box's text (measured on the twin). */
+  const lineAt = (at: number) => {
+    const el = box.current!, m = mirror.current!, look = getComputedStyle(el);
+    m.style.width = `${el.clientWidth}px`; m.value = el.value.slice(0, at);
+    const bottom = m.scrollHeight - parseFloat(look.paddingBottom);
+    m.value = el.value;
+    return { top: bottom - parseFloat(look.lineHeight), bottom };
+  };
+  const typedLine = () => { const el = box.current; if (!el) return null; const l = lineAt(el.selectionStart), y = el.getBoundingClientRect().top - el.scrollTop; return { top: y + l.top, bottom: y + l.bottom }; };
+  // a caret put somewhere from here is scrolled to: 60 lines recalled by ↑ showed the first ones, with the caret at the end.
+  // A box that opens with words in it goes on after them (its caret was before them: typing on while the start page gave
+  // way to the conversation put the rest in front of the beginning)
+  const reveal = (at: number) => {
+    const el = box.current;
+    if (!el) return;
+    if (el === document.activeElement) el.setSelectionRange(at, at);
+    if (el.scrollHeight <= el.clientHeight) return;
+    const l = lineAt(at);
+    if (l.top < el.scrollTop) el.scrollTop = l.top; else if (l.bottom > el.scrollTop + el.clientHeight) el.scrollTop = at === el.value.length ? el.scrollHeight : l.bottom - el.clientHeight;
+  };
+  useLayoutEffect(() => reveal(text.length), []);
+  useLayoutEffect(() => { if (caretTo.current == null) return; reveal(caretTo.current); caretTo.current = null; });
+  // Undo and Redo of the Edit menu, which reach the box as edits of the browser's own: several at once for one press, where
+  // macOS took a few of them as one (two steps went back, review 30)
+  useEffect(() => {
+    let last = -1000;
+    const el = box.current!, menu = (e: InputEvent) => {
+      if (readOnly || !/^history/.test(e.inputType)) return;
+      e.preventDefault();
+      if (e.timeStamp - last > 50) back(e.inputType === "historyRedo" ? steps.redo() : steps.undo());
+      last = e.timeStamp;
+    };
+    el.addEventListener("beforeinput", menu);
+    return () => el.removeEventListener("beforeinput", menu);
+  }, []);
+  useLayoutEffect(() => steps.seen({ text, files, from, at: caret }, composing.current), [text, files, from, caret]);
   useEffect(() => {
     const container = box.current?.parentElement;
     if (!container) return;
@@ -242,7 +305,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     if (!draftKey) return;
     if (savedAt.current && savedAt.current !== draftKey) moveDraft(savedAt.current, draftKey);
     savedAt.current = draftKey;
-    if (text) localStorage.setItem(DRAFT + draftKey, text); else localStorage.removeItem(DRAFT + draftKey);
+    keep(DRAFT + draftKey, text);
     saveDraftFiles(draftKey, files);
     saveDraftFrom(draftKey, from);
   }, [text, files, from, draftKey]);
@@ -251,9 +314,9 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
   useEffect(() => {
     if (draft && draft.n !== seen.current) {
       seen.current = draft.n;
-      completion.current = null;
       // appended words the box already ends with (kept under its key for a box that mounts later) are not added again
-      if (draft.text || !draft.append) setText((t) => (draft.append && t.trim() ? joined([t, draft.text]) : draft.text));
+      const next = !draft.text && draft.append ? text : draft.append && text.trim() ? joined([text, draft.text]) : draft.text;
+      if (next !== text) { setText(next); setShut(true); put(next.length); }
       if (draft.files) setFiles((f) => [...new Set([...f, ...draft.files!])]);
       if (draft.earlier) setFrom(draft.earlier);
       box.current?.focus();
@@ -264,11 +327,22 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
   // screen by then (they were lost, or came in the order the saves ended: P0 review)
   const kept = draftKey ?? "", pasting = useSaving(kept);
   useLayoutEffect(() => boxFor(kept, (paths) => { attach(paths); }), [kept]);
-  const paste = (images: Promise<string | null>[]) =>
-    attachSaved(kept, images, () => toast("Could not attach the image. Try choosing the file instead.", { kind: "error" }));
+  const paste = (files: Promise<string | string[] | null>[], names: string[] = []) => attachSaved(kept, files, (bad) => {
+    const which = bad.map((b) => names[b.i]).filter(Boolean), large = bad.every((b) => (b.why as Error)?.message === "too large");
+    const what = !which.length ? "what you copied" : which.length === 1 ? which[0] : `${which.length} of ${names.length} files: ${which.slice(0, 3).join(", ")}${which.length > 3 ? "…" : ""}`;
+    toast(`Could not attach ${what}. ${large ? "An image can be up to 20 MB." : `Drop ${which.length > 1 ? "them" : "it"} on the window, or use the paperclip.`}`, { kind: "error" });
+  });
+  // files dropped anywhere on the window are for this box, while it can be seen: under Settings or another dialog they
+  // went into it unnoticed (review 30)
+  const card = useRef<HTMLDivElement>(null);
+  const covered = () => { const r = card.current?.getBoundingClientRect(); return !r || !card.current!.contains(document.elementFromPoint(r.left + r.width / 2, r.bottom - 12)); };
   useEffect(() => {
     if (!onDrop) return;
-    const off = onDrop(attach, setDragging);
+    const off = onDrop((paths) => {
+      if (covered()) return;
+      if (!paths.length) { toast("Only files can be dropped here. Copy it and paste it instead."); return; }
+      attach(paths); box.current?.focus();
+    }, (over) => setDragging(over && !covered()));
     return () => { off.then((f) => f()); };
   }, [onDrop]);
   const nextMode = useCallback(() => { const i = MODES.findIndex(([m]) => m === session.mode); onMode?.(MODES[(i + 1) % MODES.length][0]); }, [session.mode, onMode]);
@@ -284,7 +358,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [readOnly, onMode, asking, nextMode]);
-  const bag: ComposerBag = { readOnly, where, chat, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attach(p); }, picker, onBestOf };
+  const bag: ComposerBag = { readOnly, where, chat, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attachTo(kept, p); box.current?.focus(); }, picker, onBestOf };
   // a message sent during a reply waits behind it (the core queues it, as the terminal does)
   // attachments go in the message as paths after its text (quoted when they hold a space): the core sends images as images
   // one that continues from an earlier conversation goes as it is sent, never held in the window behind a reply (the hold
@@ -294,9 +368,9 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     const t = composed({ text, files });
     if (!t) return;
     if (text.trim()) pushHistory(text);
-    completion.current = null;
+    steps.clear();
     histIdx.current = null;
-    (now && onSendNow && !from ? onSendNow : onSend)?.(t, { text, files, ...(from ? { earlier: from } : {}) }); setText(""); setFiles([]); setFrom(null);
+    (now && onSendNow && !from ? onSendNow : onSend)?.(t, { text, files, ...(from ? { earlier: from } : {}) }); setText(""); setFiles([]); setFrom(null); put(0);
   };
   const ready = !readOnly && !pasting && !sendBlocked && (!!text.trim() || files.length > 0) && !(from && busy);
   const cold = useCold(cache);
@@ -304,7 +378,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     <footer className="px-7 pb-[22px] pt-2.5">
       <div className="mx-auto max-w-[700px]"><Slot name="composer.dock" props={{}} /></div>
       {above}
-      <div data-composer
+      <div data-composer ref={card}
         onDragEnter={(e) => { if (readOnly || !e.dataTransfer?.types.includes("Files")) return; dragDepth.current++; setDragging(true); }}
         onDragOver={(e) => { if (readOnly || !e.dataTransfer?.types.includes("Files")) return; e.preventDefault(); }}
         onDragLeave={() => { dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false); }}
@@ -319,8 +393,8 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
         <textarea ref={mirror} aria-hidden="true" tabIndex={-1} readOnly rows={1}
           className="pointer-events-none invisible absolute left-0 top-0 h-0 resize-none overflow-hidden pb-3 pt-0.5" />
         {numbersTop && numbers}
-        {pasting > 0 && <div role="status" className="mb-2 flex items-center gap-2 text-[12px] text-muted"><LoaderCircle size={13} className="animate-spin" />Attaching {pasting === 1 ? "image" : `${pasting} images`}…</div>}
-        {menu && <div className="relative -ml-4 -mr-3"><CompleteMenu items={menu.items} empty={"empty" in menu ? menu.empty : undefined} sel={sel} onHover={setSel} onPick={take} /></div>}
+        {pasting > 0 && <div role="status" className="mb-2 flex items-center gap-2 text-[12px] text-muted"><LoaderCircle size={13} className="animate-spin" />Attaching {pasting === 1 ? "a file" : `${pasting} files`}…</div>}
+        {menu && <div className="relative -ml-4 -mr-3"><CompleteMenu items={menu.items} empty={"empty" in menu ? menu.empty : undefined} sel={sel} onHover={setSel} onPick={take} line={typedLine} /></div>}
         {from && (
           <div className="mb-2 flex">
             <span title="A summary of it goes in front of your message, once; the message shows what was sent" className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-field py-1 pl-2 pr-1 text-[12px] text-ink-2">
@@ -333,36 +407,36 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
         )}
         {files.length > 0 && (
           <div role="group" aria-label={`${files.length} attachments`} className="mb-2 flex max-h-[min(18vh,138px)] flex-wrap gap-1.5 overflow-auto py-1">
-            {files.map((f) => <Chip key={f} path={f} onImage={onImage} onRemove={() => setFiles((all) => all.filter((x) => x !== f))} />)}
+            {files.map((f) => <Chip key={f} path={f} onImage={onImage} onRemove={() => { setFiles((all) => all.filter((x) => x !== f)); box.current?.focus(); }} />)}
           </div>
         )}
-        <textarea ref={box} rows={1} autoFocus aria-label={readOnly ? "Demo draft" : "Message"} aria-describedby={readOnly ? "demo-draft-help" : undefined} value={text} onChange={(e) => { completion.current = null; histIdx.current = null; if (draftKey) typed(draftKey, e.target.value); setText(e.target.value); setCaret(e.target.selectionStart); setShut(false); }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)} aria-autocomplete="list" aria-controls={menu ? "tz-complete" : undefined} aria-activedescendant={menu?.items[sel] ? `tz-option-${sel}` : undefined}
+        <textarea ref={box} rows={1} autoFocus aria-label={readOnly ? "Demo draft" : "Message"} aria-describedby={readOnly ? "demo-draft-help" : undefined} value={text} onChange={(e) => { composing.current = (e.nativeEvent as InputEvent).isComposing; histIdx.current = null; if (draftKey) typed(draftKey, e.target.value); setText(e.target.value); setCaret(e.target.selectionStart); setShut(false); }}
+          onSelect={(e) => setCaret(e.currentTarget.selectionStart)} onFocus={() => setAway(false)} onBlur={() => setAway(true)} aria-autocomplete="list" aria-controls={menu ? "tz-complete" : undefined} aria-activedescendant={menu?.items[sel] ? `tz-option-${sel}` : undefined}
           // Cmd-V of an image: an attachment, as a picked or dropped one (until desktop 0.1.114 the paste went nowhere).
-          // A file copied in Finder brings its name as text too: the image alone goes in
+          // Files copied in Finder bring their names as text too: the files alone go in, each kind (until review 30 the
+          // images alone, the others dropped without a word)
           onPaste={(e) => {
             if (readOnly || !onPasteImage) return;
-            const { files, types } = e.clipboardData;
-            const images = [...files].filter((f) => f.type.startsWith("image/"));
-            if (images.length) {
+            const { types } = e.clipboardData, copies = [...e.clipboardData.files];
+            let list: Promise<string[]> | undefined;
+            const copied = () => (list ??= onCopiedFiles?.().catch(() => []) ?? Promise.resolve([]));
+            if (copies.length) {
               e.preventDefault();
-              paste(images.map((image) => onPasteImage(image)));
-            } else if (!files.length && !types.length && onPasteClipboardImage) {
+              paste(copies.map((f) => pathOf(f, onPasteImage, copied)), copies.map((f) => f.name));
+            } else if (/^file:/m.test(e.clipboardData.getData("text/uri-list"))) {
+              // (WebKitGTK names them and hands no contents)
+              e.preventDefault();
+              paste([copied()]);
+            } else if (!types.length && onPasteClipboardImage) {
               paste([onPasteClipboardImage()]);
             }
           }}
           onKeyDown={(e) => {
             if (readOnly) return;
             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
-            const step = completion.current;
-            if (step && (e.metaKey || e.ctrlKey) && !e.altKey && e.key.toLowerCase() === "z" && e.shiftKey === step.undone
-              && text === (step.undone ? step.before : step.after) && from === (step.undone ? step.from : step.next)) {
-              e.preventDefault();
-              step.undone = !step.undone;
-              const at = step.undone ? step.caret : step.end;
-              setText(step.undone ? step.before : step.after); setFrom(step.undone ? step.from : step.next);
-              setCaret(at); setShut(true);
-              requestAnimationFrame(() => box.current?.setSelectionRange(at, at));
+            const key = e.key.toLowerCase();
+            if ((e.metaKey || e.ctrlKey) && !e.altKey && (key === "z" || (key === "y" && e.ctrlKey && !onMac))) {
+              e.preventDefault(); back(key === "y" || e.shiftKey ? steps.redo() : steps.undo());
               return;
             }
             if (menu && !e.shiftKey) {
@@ -384,8 +458,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
                 if (histIdx.current == null) { savedDraft.current = text; histIdx.current = hist.length - 1; }
                 else if (histIdx.current > 0) histIdx.current--;
                 const next = hist[histIdx.current];
-                setText(next); setCaret(next.length);
-                requestAnimationFrame(() => ta.setSelectionRange(next.length, next.length));
+                setText(next); setShut(true); put(next.length);
                 return;
               }
               if (e.key === "ArrowDown" && histIdx.current != null && onLastLine && ss === text.length) {
@@ -393,13 +466,11 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
                 if (histIdx.current + 1 < hist.length) {
                   histIdx.current++;
                   const next = hist[histIdx.current];
-                  setText(next); setCaret(next.length);
-                  requestAnimationFrame(() => ta.setSelectionRange(next.length, next.length));
+                  setText(next); setShut(true); put(next.length);
                 } else {
                   histIdx.current = null;
-                  const back = savedDraft.current;
-                  setText(back); setCaret(back.length);
-                  requestAnimationFrame(() => ta.setSelectionRange(back.length, back.length));
+                  const was = savedDraft.current;
+                  setText(was); setShut(true); put(was.length);
                 }
                 return;
               }
@@ -454,9 +525,9 @@ export function demo() {
 }
 
 /** The `/` and `@` menu over the message box: the keyboard stays in the box (arrows, Enter or Tab to take, Esc to shut). */
-function CompleteMenu({ items, empty, sel, onHover, onPick }: { items: Pick[]; empty?: string; sel: number; onHover: (i: number) => void; onPick: (p: Pick) => void }) {
+function CompleteMenu({ items, empty, sel, onHover, onPick, line }: { items: Pick[]; empty?: string; sel: number; onHover: (i: number) => void; onPick: (p: Pick) => void; line: () => { top: number; bottom: number } | null }) {
   const box = useRef<HTMLDivElement>(null);
-  const place = usePlace(box, 300);
+  const place = usePlace(box, 300, { line });
   return (
     <div ref={box} id="tz-complete" role="listbox" aria-label="Completions" style={place.style} onMouseDown={(e) => e.preventDefault()}
       className={`tz-pop absolute ${place.side} left-0 z-10 flex w-full flex-col overflow-hidden rounded-xl border border-line-strong bg-card`}>

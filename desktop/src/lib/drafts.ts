@@ -3,6 +3,7 @@
 // `new.<tid>` for one started that has no id yet (its first reply is about to begin).
 import { useSyncExternalStore } from "react";
 import type { Earlier, SendDraft } from "./tazuna";
+import { toast } from "./toast";
 
 export const DRAFT = "tazuna.draft.";
 const DRAFT_FILES = "tazuna.draft-files.", DRAFT_FROM = "tazuna.draft-from.";
@@ -16,7 +17,14 @@ export const startedKey = (tid: string) => `${NEW}.${tid}`;
 const noId = (key: string) => key === NEW || key.startsWith(`${NEW}.`);
 
 const read = <T,>(key: string, none: T): T => { try { return JSON.parse(localStorage.getItem(key) ?? "null") ?? none; } catch { return none; } };
-const keep = (key: string, value: string | null) => { if (value) localStorage.setItem(key, value); else localStorage.removeItem(key); };
+/** Kept, or taken out where there is nothing. The page's storage holds about 5 million characters: over that the words stay
+ * in the box and are not kept, said once (a paste that did not fit was dropped from the box itself: review 30). */
+export function keep(key: string, value: string | null) {
+  if (!value) return localStorage.removeItem(key);
+  try { localStorage.setItem(key, value); full = false; }
+  catch { if (!full) toast("There is too much text to keep a copy of. It stays here, but is lost if tazuna closes.", { kind: "error", key: "storage-full" }); full = true; }
+}
+let full = false;
 
 // drafts kept per place before desktop 0.1.142 ("new:<folder>", "new:chat"): the first one left becomes the one draft
 try {
@@ -67,10 +75,16 @@ export function moveDraft(from: string, to: string) {
  * the conversation's, once its first reply begins), which reads what is kept here, maybe under the id that just came. */
 const moved = new Map<string, string>();
 export const typed = (key: string, text: string) => keep(DRAFT + (moved.get(key) ?? key), text);
+/** Files for the box they were chosen for: on screen, or kept with its draft (the system's file window was open while another
+ * conversation came up). */
+export function attachTo(key: string, paths: string[]) {
+  const to = moved.get(key) ?? key;
+  if (paths.length) (boxes.get(to) ?? ((p: string[]) => addDraft(to, { text: "", files: p })))(paths);
+}
 export const hasDraft = (key: string) => !!localStorage.getItem(DRAFT + key) || draftFiles(key).length > 0;
 
-// ---- pasted images: saved to a file first (a moment, longer for a big one), and meant for the conversation they were
-// pasted in, whichever is on screen by then
+// ---- pasted files: an image is saved to a file first (a moment, longer for a big one), and all are meant for the
+// conversation they were pasted in, whichever is on screen by then
 type Saving = { key: string; n: number; done: Promise<void> };
 const saving = new Set<Saving>(), boxes = new Map<string, (paths: string[]) => void>(), subs = new Set<() => void>();
 const tell = () => subs.forEach((f) => f());
@@ -80,23 +94,24 @@ export function boxFor(key: string, attach: (paths: string[]) => void) {
   boxes.set(key, attach);
   return () => { if (boxes.get(key) === attach) boxes.delete(key); };
 }
-/** Attaches images once they are saved, in the order they were pasted: in their conversation's box, or kept with its draft
- * where another one is on screen. */
-export function attachSaved(key: string, images: Promise<string | null>[], failed: () => void) {
-  const before = [...saving].filter((j) => j.key === key).pop()?.done, all = Promise.allSettled(images);
-  const job: Saving = { key, n: images.length, done: Promise.resolve() };
+/** Attaches files once each has its path, in the order they were pasted: in their conversation's box, or kept with its draft
+ * where another one is on screen. `failed`: which ones have none, and why. */
+export function attachSaved(key: string, files: Promise<string | string[] | null>[], failed: (which: { i: number; why: unknown }[]) => void) {
+  const before = [...saving].filter((j) => j.key === key).pop()?.done, all = Promise.allSettled(files);
+  const job: Saving = { key, n: files.length, done: Promise.resolve() };
   saving.add(job);
   job.done = (async () => {
     await before;
-    const got = await all, paths = got.flatMap((r) => (r.status === "fulfilled" && r.value ? [r.value] : []));
+    const got = await all, paths = got.flatMap((r) => (r.status === "fulfilled" ? r.value ?? [] : []));
     saving.delete(job);
     if (paths.length) (boxes.get(job.key) ?? ((p: string[]) => addDraft(job.key, { text: "", files: p })))(paths);
-    if (got.some((r) => r.status === "rejected")) failed();
+    const bad = got.flatMap((r, i) => (r.status === "rejected" ? [{ i, why: r.reason as unknown }] : []));
+    if (bad.length) failed(bad);
     tell();
   })();
   tell();
 }
-/** How many images are still being saved for a box. */
+/** How many pasted files a box still waits for. */
 export const useSaving = (key: string) => useSyncExternalStore(subscribe, () => [...saving].reduce((n, j) => n + (j.key === key ? j.n : 0), 0));
 
 // ---- sent, not in its conversation yet
@@ -118,7 +133,7 @@ export function recover(): string[] {
   if (lost.length) for (const d of [...lost, takeDraft(NEW)]) addDraft(NEW, d);
   for (const f of flights.filter((x) => !noId(x.key)).reverse()) {
     const d = f.draft ?? { text: f.text };
-    localStorage.setItem(QUEUE + f.key, JSON.stringify([d.text, ...read<string[]>(QUEUE + f.key, [])].filter(Boolean)));
+    keep(QUEUE + f.key, JSON.stringify([d.text, ...read<string[]>(QUEUE + f.key, [])].filter(Boolean)));
     addDraft(f.key, { ...d, text: "" }, true);
   }
   return Object.keys(localStorage).filter((k) => k.startsWith(QUEUE)).map((k) => k.slice(QUEUE.length));

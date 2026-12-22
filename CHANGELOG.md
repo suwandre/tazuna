@@ -16,13 +16,14 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: keep what you wrote when tazuna is interrupted, and clearer controls
+## Unreleased: keep what you wrote when tazuna is interrupted, clearer controls, and a message box that keeps up
 
 What changes for you: quit, close the terminal or crash in the middle of a reply, and the conversation is in the list
 with what it had written, and what you had queued or typed is back in its box, in order. One exception: text typed in
 the terminal and not sent is lost when tazuna is killed outright or the power goes. In the window, buttons and rows
 answer a press, switches show on and off by shape as well as colour, and a button that can't be used yet can still be
-read.
+read. In the window's message box, undo takes back every change, not only typing, and you can paste any files you
+copied, not only images.
 
 - **Queue:** after a reply that failed or was cut off, queued messages wait instead of going into the same failure. On
   desktop they say why; **Send now**, Retry or a new message moves on. In the terminal they return to the box on the own loop;
@@ -37,12 +38,24 @@ read.
   pointer. Rows in menus, the model picker and the `/` and `@` menu are inset and rounded, as in the sidebar. An undone
   turn no longer offers a Diff button that does nothing. "Chat" is no longer cut to "C…" on the start page, the model
   picker's prices line up with their heading, and plan use is easier to see in Usage's chart.
+- **Message box (desktop):** undo and redo go step by step through typing, completed names, attachments and recalled
+  prompts. Before, undo stopped at a completed file name, and redo could write old words into the message. Files copied
+  together are all attached, in order; one that can't be is named. HEIC and TIFF images are sent as PNG on a Mac. Files
+  you choose go to the conversation you chose them for, even if you open another one meanwhile. Text dragged over the
+  window no longer offers to attach it, and a drop while Settings is open no longer goes into the box behind. A paste
+  too big to be kept on disk stays in the box and says so; before, it vanished.
+- **Menus (desktop):** the `/` and `@` menu never covers the line you are typing, and closes when you leave the box. A
+  second click on a button closes its menu. In a small window the model picker uses the window's height instead of
+  showing two rows, and Usage's range menu opens beside its button. ↑ shows the end of a long prompt, where you go on
+  typing; prompts over 20,000 characters are no longer kept for ↑.
 
 Mac arm64 builds: CLI, 0.9.0 → this, 8,281,600 → 8,298,304 bytes; desktop JS + CSS, summed per-file gzip at level 9,
-0.9.1 → this, 363,607 → 366,659 bytes. Terminal UI, 0.9.0 → this, over two runs each: memory 8.6 and 8.7 → 8.9 and 9.2
+0.9.1 → this, 363,607 → 368,426 bytes. Terminal UI, 0.9.0 → this, over two runs each: memory 8.6 and 8.7 → 8.9 and 9.2
 MB, CPU 2.2 and 2.3 → 2.4 and 2.3%, startup 6 ms on both. 629 Rust tests passed, 5 ignored. 64 interruption checks in
 Chromium and in WebKit, 29 in the terminal; a new check of colours and controls (`desktop/review/looks.cjs`), 1,650 in
-each engine. Kinds of control that answer a press: 51 of 224 → 196 of 223. No prompt, tool or routing change, so no
+each engine. Kinds of control that answer a press: 51 of 224 → 196 of 223. A new check of the message box and its menus
+(`desktop/review/composer.cjs`), 226 in each engine. Work per key in a draft of 200,000 characters: 13 → 14 ms (WebKit).
+No prompt, tool or routing change, so no
 token or quality run. No paid model calls.
 
 ## 0.9.1 (2026-12-22): desktop only, Geist for the window on Windows

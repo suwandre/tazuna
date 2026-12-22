@@ -353,6 +353,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     if (cmd === "image_data") { if (/ci-time\.svg$|\.png$/.test(args.path)) return chart; throw "no such file"; }
     if (cmd === "pick_files") return ["/Users/x/Desktop/Screenshot 2026-11-19 at 21.04.png", "/Users/x/api-gateway/docs/retry-policy.md"];
     // a pasted image: its bytes come raw (args is the Uint8Array), saved as a file the message names
+    if (cmd === "copied_files") return [];
     if (cmd === "paste_image") return args instanceof Uint8Array && args.length ? "/tmp/tazuna-desktop-images/paste-1.png" : Promise.reject("no image in the paste");
     if (cmd === "paste_clipboard_image") return "/tmp/tazuna-desktop-images/paste-clipboard.png";
     if (cmd === "op" && args.msg.op === "resume" && args.msg.id === "p3") { m(p3); return null; }

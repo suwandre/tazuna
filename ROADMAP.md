@@ -336,6 +336,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-22, review 30 (D2): the message box keeps its own undo, instead of repairing the browser's one case at a time:
+  the browser's forgets everything at the first change that is not typing, and WebKit's redo then wrote old words into
+  the message. Copied files that are no images go by their path, asked of the system at the paste (three system calls,
+  no new library); prompts over 20,000 characters are not kept for ↑, as a few of them filled the window's storage.
 - 2026-12-22, review 29 (D1): a list's chosen row has the accent on its left edge everywhere, reversing design review 13's
   ring: the ring squared the rows of the picker and the / menu, and the sidebar, Settings and the palette had left it
   already. What cannot be used is flat with faint words instead of see-through: five strengths of fading took words down

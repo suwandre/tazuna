@@ -16,8 +16,11 @@ const writeKeys = (k: string, xs: string[]) => { try { localStorage.setItem(k, J
 /** Where a popover on the composer opens: above the whole message box where it fits, else below it, else (neither side
  * has room) from its button over the box, as tall as the page
  * around it has room for. Every menu there uses it: the start page's box sits high, and the model picker (desktop 0.1.73)
- * and then the permission menu were cut off at the top; above a conversation's box a menu covered its text. */
-export function usePlace(box: RefObject<HTMLElement | null>, want = 420, width?: number): { style: CSSProperties; side: string } {
+ * and then the permission menu were cut off at the top; above a conversation's box a menu covered its text.
+ * `line`: the line being typed, for a menu that completes it, which must never lie on it (review 30: on the start page
+ * `/` was typed under its own menu). `whole`: a list left with a strip takes the page's height, over its button too: as
+ * much as it holds, or (`"tall"`) all it may, for one that is still filling. */
+export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width, line, whole }: { width?: number; line?: () => { top: number; bottom: number } | null; whole?: true | "tall" } = {}): { style: CSSProperties; side: string } {
   const [p, setP] = useState<{ down: boolean; lift: number; max: number; horizontal?: CSSProperties } | null>(null);
   useLayoutEffect(() => {
     const el = box.current, anchor = el?.parentElement;
@@ -27,22 +30,24 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, width?:
     while (clip && clip !== document.body && !/auto|scroll|hidden/.test(getComputedStyle(clip).overflowY)) clip = clip.parentElement;
     const boundary = clip ?? document.body;
     const measure = () => {
-      const a = anchor.getBoundingClientRect(), b = card.getBoundingClientRect(), v = boundary.getBoundingClientRect();
+      const a = anchor.getBoundingClientRect(), button = anchor.querySelector(":scope > button")?.getBoundingClientRect() ?? a, b = card.getBoundingClientRect(), v = boundary.getBoundingClientRect();
       const above = b.top - v.top - 12, below = v.bottom - b.bottom - 12, need = Math.min(want, el.scrollHeight);
       let down = above < need && below > above, lift = down ? b.bottom - a.bottom : a.top - b.top, room = down ? below : above;
       // no room on either side of the box (a long draft makes it tall): from its button, over the box's own text, rather than
       // a strip that showed no row (2026-12-01: the picker was a search field and its column heads)
-      if (room < Math.min(need, 320)) {
-        const up = a.top - v.top - 12, dn = v.bottom - a.bottom - 12;
-        down = up < need && dn > up; lift = 0; room = down ? dn : up;
+      // (three rows of a completion are enough beside the box: over it, it hides what is being written)
+      if (room < Math.min(need, line ? 125 : 320)) {
+        const by = line?.() ?? a, up = by.top - v.top - 12, dn = v.bottom - by.bottom - 12;
+        down = up < need && dn > up; lift = down ? by.bottom - a.bottom : a.top - by.top; room = down ? dn : up;
+        if (whole && room < 260) { down = false; room = Math.min(whole === "tall" ? want : need, v.height - 24); lift = a.top - v.top - 20 - room; }
       }
       let horizontal: CSSProperties | undefined;
       if (width != null) {
         const left = Math.max(v.left, 0) + 12, right = Math.min(v.right, window.innerWidth) - 12;
         const fit = Math.min(width, Math.max(0, right - left));
-        horizontal = { width: fit, marginLeft: Math.max(left, Math.min(a.left, right - fit)) - a.left };
+        horizontal = { width: fit, marginLeft: Math.max(left, Math.min(button.left, right - fit)) - a.left };
       }
-      setP({ down, lift: Math.max(0, lift), max: Math.max(120, Math.min(want, room)), horizontal });
+      setP({ down, lift, max: Math.max(120, Math.min(want, room)), horizontal });
     };
     measure();
     const resized = new ResizeObserver(measure);
@@ -65,6 +70,10 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, width?:
   const style = { maxHeight: p.max, ...p.horizontal };
   return p.down ? { style: { ...style, marginTop: p.lift + 8 }, side: "top-full origin-top" } : { style: { ...style, marginBottom: p.lift + 8 }, side: "bottom-full origin-bottom" };
 }
+
+/** A press outside a menu shuts it; one on the button that opened it is the button's own (it shuts it: with both, a
+ * second click on a pill shut its menu and opened it again, review 30). */
+const outside = (menu: HTMLElement | null, at: Node) => !!menu && !menu.contains(at) && !menu.parentElement?.querySelector(":scope > button")?.contains(at);
 
 /** "$ per M in / cached / out" said evenly: "0.069 / 0.0046 / 0.4" for "0.0693 / 0.0046 / 0.396", "0.3 / – / 0.9" (no
  * cached price listed), "free" for "0 / – / 0"; a pair "in / out" too. */
@@ -216,7 +225,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
   const box = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
-  const place = usePlace(box, 480, 554);
+  const place = usePlace(box, 480, { width: 554, whole: "tall" });
   // above the box it opens as tall as the room there and stays so: it grew and shrank from its bottom as you typed, and the
   // search field went from y 207 to 72 to 318 (design review 14); the list scrolls inside. Below the box its top is fixed
   // anyway, and it is as tall as what it lists
@@ -253,7 +262,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     else if (e.key === "End" && !inSearch && !inTabs) go(rows.length - 1);
   };
   useEffect(() => {
-    const away = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) onClose(); };
+    const away = (e: MouseEvent) => { if (outside(box.current, e.target as Node)) onClose(); };
     // capture + stopPropagation: closing the picker never leaks Escape to a floating work panel or Stop
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } };
     document.addEventListener("mousedown", away);
@@ -459,7 +468,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
  * Tab closes it (until desktop 0.1.77 focus stayed on the button and the arrows did nothing). */
 export function Menu({ children, onClose, width = 240 }: { children: React.ReactNode; onClose: () => void; width?: number }) {
   const box = useRef<HTMLDivElement>(null);
-  const place = usePlace(box, 420, width);
+  const place = usePlace(box, 420, { width, whole: true });
   const items = () => [...(box.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
   useEffect(() => { const all = items(); (all.find((b) => b.querySelector("svg.lucide-check")) ?? all[0])?.focus(); }, []);
   const keys = (e: React.KeyboardEvent) => {
@@ -469,7 +478,7 @@ export function Menu({ children, onClose, width = 240 }: { children: React.React
     else if (e.key === "Tab") onClose();
   };
   useEffect(() => {
-    const away = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) onClose(); };
+    const away = (e: MouseEvent) => { if (outside(box.current, e.target as Node)) onClose(); };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); onClose(); } };
     document.addEventListener("mousedown", away);
     window.addEventListener("keydown", esc, true);

@@ -3,7 +3,7 @@ import { Bot, ChevronDown, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBr
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
 import { Composer, MODES, PICK_MODEL, type Completions } from "./components/Composer";
-import { DRAFT, NEW, QUEUE, addDraft, hasDraft, joined, keptDraft, moveDraft, recover, saveFlights, startedKey, takeQueue, type Flight } from "./lib/drafts";
+import { DRAFT, NEW, QUEUE, addDraft, hasDraft, joined, keep, keptDraft, moveDraft, recover, saveFlights, startedKey, takeQueue, type Flight } from "./lib/drafts";
 import { DiffView } from "./components/DiffView";
 import { FilePeek, PEEK_FILE, type PeekRequest } from "./components/FilePeek";
 import { ReviewView } from "./components/ReviewView";
@@ -269,7 +269,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     if (!v) return;
     const key = sessionIds(v, earlier.current[tid])[0] ?? startedKey(tid), had = queuedAt.current[tid];
     const q = [...(busyView(v) ? queued(v) : []), ...(heldRef.current[tid] ?? []).map((w) => w.text)];
-    if (q.length) { localStorage.setItem(QUEUE + key, JSON.stringify(q)); queuedAt.current[tid] = key; } else delete queuedAt.current[tid];
+    if (q.length) { keep(QUEUE + key, JSON.stringify(q)); queuedAt.current[tid] = key; } else delete queuedAt.current[tid];
     // (its id came, or its next session's: not left under the old one, to come back a second time)
     if (had && had !== queuedAt.current[tid]) localStorage.removeItem(QUEUE + had);
   };
@@ -1431,7 +1431,7 @@ export default function App() {
             onPickModel={inTauri ? pickModel : undefined} onPickEffort={inTauri ? (e) => core.setEffort(e) : undefined}
             onAddKey={inTauri ? (p) => { setKeyFocus(p); settingsAt("Providers"); } : undefined}
             onMode={inTauri ? (m) => core.setMode(m) : undefined}
-            onPickFiles={inTauri ? core.pickFiles : undefined} onPasteImage={inTauri ? core.pasteImage : undefined} onDrop={inTauri ? core.onDrop : undefined}
+            onPickFiles={inTauri ? core.pickFiles : undefined} onPasteImage={inTauri ? core.pasteImage : undefined} onCopiedFiles={inTauri ? core.copiedFiles : undefined} onDrop={inTauri ? core.onDrop : undefined}
             onPasteClipboardImage={inTauri && navigator.userAgent.includes("Linux") ? core.pasteClipboardImage : undefined}
             complete={complete[active] ?? null} onComplete={inTauri ? () => { core.complete().catch(() => {}); } : undefined}
             onImage={inTauri ? (p) => core.imageData(p, folder ?? undefined) : undefined} onBestOf={inTauri && view && folder ? tryModels : undefined} />

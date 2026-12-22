@@ -4359,6 +4359,9 @@ version = "0.9.1"
 dependencies = [
  "gtk",
  "libc",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "portable-pty",
  "serde_json",
  "tauri",
@@ -4367,6 +4370,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-notification",
  "tauri-plugin-updater",
+ "windows",
 ]
 
 [[package]]

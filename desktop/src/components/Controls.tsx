@@ -113,13 +113,17 @@ export function PopMenu({ at, onClose, label, children, anchor }: { at: { x: num
   anchor?: HTMLElement | null }) {
   const box = useRef<HTMLDivElement>(null), close = useRef(onClose);
   close.current = onClose;
-  const [pos, setPos] = useState<{ x: number; y: number } | null>(null);
+  const [pos, setPos] = useState<{ x: number; y: number; max?: number } | null>(null);
   // what had the focus, read while rendering: the first item takes it before any effect runs
   const [back] = useState(() => document.activeElement as HTMLElement | null);
   const items = () => [...(box.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)") ?? [])];
   useLayoutEffect(() => {
-    const r = box.current!.getBoundingClientRect();
-    setPos({ x: Math.max(8, Math.min(at.x, innerWidth - r.width - 8)), y: Math.max(8, Math.min(at.y, innerHeight - r.height - 8)) });
+    // (offset sizes: the menu is still growing in, its rectangle a little small)
+    const w = box.current!.offsetWidth, h = box.current!.offsetHeight, b = anchor?.getBoundingClientRect(), x = Math.max(8, Math.min(at.x, innerWidth - w - 8));
+    const down = innerHeight - 8 - at.y, up = b ? b.top - 14 : 0;
+    // under its button, else over it, as tall as the room there: moved up to fit, it covered the button (review 30)
+    if (b && h > down) setPos(h <= up || up > down ? { x, y: b.top - 6 - Math.min(h, up), max: up } : { x, y: at.y, max: down });
+    else setPos({ x, y: Math.max(8, Math.min(at.y, innerHeight - h - 8)) });
     items()[0]?.focus({ preventScroll: true });
   }, [at.x, at.y]);
   useEffect(() => {
@@ -139,7 +143,7 @@ export function PopMenu({ at, onClose, label, children, anchor }: { at: { x: num
     else if (e.key === "Tab") { e.preventDefault(); onClose(); }
   };
   return createPortal(
-    <div ref={box} role="menu" aria-label={label} onKeyDown={(e) => { keys(e); e.stopPropagation(); }} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} style={{ left: pos?.x ?? at.x, top: pos?.y ?? at.y, opacity: pos ? undefined : 0 }}
+    <div ref={box} role="menu" aria-label={label} onKeyDown={(e) => { keys(e); e.stopPropagation(); }} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} style={{ left: pos?.x ?? at.x, top: pos?.y ?? at.y, maxHeight: pos?.max, opacity: pos ? undefined : 0 }}
       className="tz-pop fixed z-50 max-h-[calc(100vh-16px)] min-w-[200px] max-w-[320px] overflow-y-auto rounded-xl border border-line-strong py-[5px] text-[13px] [overflow-wrap:anywhere] [&_button:focus-visible]:bg-hover [&_button]:outline-offset-[-2px]">
       {children}
     </div>, document.body);

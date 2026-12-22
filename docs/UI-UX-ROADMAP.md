@@ -1,8 +1,9 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 29 (2026-12-22), which did D1; review 28 did P0. Next is D2. Work through the remaining desktop
-(D), CLI (C) and shared (S) checks. Record each result with the version, platform and evidence. A check is not a request
-to add a feature. Keep the comparison IDs stable; the original captures are local, not a dependency of this roadmap.
+Resume here after review 30 (2026-12-22), which did D2; review 29 did D1 and review 28 P0. Next is D3. Work through the
+remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version, platform and evidence. A
+check is not a request to add a feature. Keep the comparison IDs stable; the original captures are local, not a
+dependency of this roadmap.
 
 Keep the small footprint and the paper-like desktop in [DESIGN.md](../desktop/DESIGN.md). Prioritize preserving
 work, readable answers and honest cost receipts over decoration. Compare first-run guidance, keyboard navigation and
@@ -36,9 +37,10 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   pasted images still in flight when switching threads. Done in review 28: results below.
 - [x] **D1 · Art direction.** Assess every screen in grayscale, disabled and pressed combinations, radii and shadows,
   and each accent against each background. Done in review 29: results below.
-- [ ] **D2 · Composer.** Native drag overlay and picture selection, partial multi-file paste order, arbitrary undo,
+- [x] **D2 · Composer.** Native drag overlay and picture selection, partial multi-file paste order, arbitrary undo,
   long drafts and overlapping menus at every size. From review 29: a menu with no room below its button covers the button
-  (Usage's range), and the menu of where a conversation runs opens 9 px right of its pill.
+  (Usage's range), and the menu of where a conversation runs opens 9 px right of its pill. Done in review 30: results
+  below.
 - [ ] **D3 · Reading.** Long answers, high-rate streaming stability, cross-platform MathML, selection across folded
   turns and opening code in a real editor.
 - [ ] **D4 · Navigation.** Hundreds of chats, duplicate and nested folders, simultaneous group updates, native context
@@ -122,6 +124,43 @@ native Windows and Linux windows were not looked at.
 
 Workflows (80) and journeys (66) pass in both engines. The sweep fails the same 130 known steps before and after.
 
+## D2 results (review 30, 2026-12-22)
+
+The desktop's built window over the fixture bridge, in WebKit and Chromium on macOS; menus at five window sizes, from
+768 × 480 (the smallest window at the largest text) to 1440 × 900, on the start page and in a conversation, with an
+empty box and with 60 lines. Reading copied files was tested natively on a clipboard of its own. "Before" is D1's
+build. $0.
+
+| Check | Before | Now |
+|---|---|---|
+| Undo after completing a file name (WebKit) | Stopped there; redo wrote old words into the message | A step at a time, both ways |
+| Undo of an attachment, a recalled prompt or a sent message | Not possible; after sending, old text came back | Undone; a sent message leaves nothing |
+| An image, a PDF and a text file pasted together | Only the image, without a word | All three, in order |
+| Some of several files fail | "Could not attach the image" | Each one that failed is named |
+| HEIC, TIFF or SVG pasted | Saved as they were under another name | PNG where the engine reads it, else by its path |
+| Files picked while another conversation opens | Lost | In the box they were picked for |
+| Selected text or a link dragged over the window | "Drop files or images to attach", then nothing | No offer; a drop says that only files work |
+| Files dropped while Settings is open | Went into the hidden box | Ignored, and no offer to drop |
+| Typing after a pick, a drop or removing an attachment | Went nowhere until a click in the box | Goes into the box |
+| A paste larger than the storage left | Vanished | Stays, and says it isn't kept |
+| 60 lines recalled, completed or reopened | The caret at the end, the first lines in view | The caret in view |
+| `/` on the start page, windows up to 1100 × 700 | The menu lay on the line being typed | Beside it, three rows or more |
+| `/` menu up, then a button's menu opened | Both at once | One |
+| A second click on a button | Its menu closed and opened again | Closes |
+| Model picker at 768 × 480 | One row and a half | The window's height |
+| Usage's range | Covered its button | Beside it, scrolling where it must |
+
+Typing holds up in long drafts: 14 ms of work a key at 200,000 characters, 62 ms at a million (13 and 57 before).
+
+Known limits: dragging and pasting were driven through the bridge, not by hand in the packaged app. The Windows
+clipboard code was only type-checked, Linux's only read against its library. In the Mac's Edit menu, Undo takes the
+same steps but stops where the browser's own list of edits ends; ⌘Z goes all the way. At 768 × 480 the model picker and
+the permission menu lie over their buttons on the start page, because no side has room.
+
+`review/composer.cjs` checks all of this (226 checks in each engine; the build before fails them for these faults). Workflows
+(80), journeys (66), P0's 64 checks and D1's 1,650 pass in both engines. The sweep fails the same known steps before and
+after; its Usage range steps depend on the hour, so run both builds at the same time.
+
 ## Blocked or deliberately excluded
 
 The 14 environment-dependent checks need native accounts or downloads (login/expiry/logout, update and restart,
@@ -144,7 +183,8 @@ layout samples (Zen and Cockpit, light and dark, seven sizes from 40×12 to 220�
 are not exhaustive native QA. Use `cargo test --locked`, build `desktop` with `npm ci` and `npm run build`, then serve
 `desktop/dist` locally. Run [workflows](../desktop/review/workflows.cjs) and [journeys](../desktop/review/journeys.cjs)
 in Chromium and WebKit with the fixture bridge. No model is needed. [looks](../desktop/review/looks.cjs) checks every
-accent on every ground without a browser, and the controls' states on a built window. Record build metrics in the
+accent on every ground without a browser, and the controls' states on a built window;
+[composer](../desktop/review/composer.cjs) checks the message box and every menu on it. Record build metrics in the
 [changelog](../CHANGELOG.md) and keep live provider testing separate. [sweep](../desktop/review/sweep.cjs) is behind the
 interface: 122 of its checks fail on 0.9.0 itself (review 28), so compare it with an unmodified build until it is
 brought up to date.

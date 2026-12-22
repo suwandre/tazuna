@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::collections::HashMap;
@@ -1078,6 +1079,76 @@ async fn paste_clipboard_image(_app: AppHandle) -> Result<Option<String>, String
     Ok(None)
 }
 
+/// The files copied in the system's file manager, by path, in its order: a paste hands the window their contents and
+/// names alone, and a file that is no image goes to the model as its path. Read right after a paste, never else.
+#[tauri::command]
+fn copied_files() -> Vec<String> {
+    #[cfg(target_os = "macos")]
+    let paths = files_on(&objc2_app_kit::NSPasteboard::generalPasteboard());
+    #[cfg(target_os = "linux")]
+    let paths: Vec<PathBuf> = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).wait_for_uris().iter()
+        .filter_map(|u| gtk::glib::filename_from_uri(u).ok().map(|(p, _)| p)).collect();
+    #[cfg(windows)]
+    let paths = files_on_clipboard();
+    paths.into_iter().map(|p| p.to_string_lossy().into_owned()).collect()
+}
+
+#[cfg(target_os = "macos")]
+fn files_on(board: &objc2_app_kit::NSPasteboard) -> Vec<PathBuf> {
+    use objc2::ClassType;
+    use objc2_foundation::{NSArray, NSURL};
+    // SAFETY: the one class asked for reads itself from a pasteboard, and no options are passed
+    let items = unsafe { board.readObjectsForClasses_options(&NSArray::from_slice(&[NSURL::class()]), None) };
+    items.iter().flat_map(|all| all.iter()).filter_map(|item| {
+        let url = item.downcast::<NSURL>().ok()?;
+        // (Finder's are references to a file, "/.file/id=…", until asked for the path)
+        if url.isFileURL() { Some(PathBuf::from(url.filePathURL()?.path()?.to_string())) } else { None }
+    }).collect()
+}
+
+#[cfg(windows)]
+fn files_on_clipboard() -> Vec<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows::Win32::{System::{DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard}, Ole::CF_HDROP}, UI::Shell::{DragQueryFileW, HDROP}};
+    // SAFETY: the list is the clipboard's own and is read only while the clipboard is open
+    unsafe {
+        if OpenClipboard(None).is_err() { return vec![]; }
+        let paths = GetClipboardData(CF_HDROP.0.into()).map(|list| {
+            let list = HDROP(list.0);
+            (0..DragQueryFileW(list, u32::MAX, None)).map(|i| {
+                let mut name = vec![0u16; DragQueryFileW(list, i, None) as usize + 1];
+                let n = DragQueryFileW(list, i, Some(&mut name)) as usize;
+                PathBuf::from(std::ffi::OsString::from_wide(&name[..n]))
+            }).collect()
+        }).unwrap_or_default();
+        let _ = CloseClipboard();
+        paths
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn copied_files_come_by_path_in_order() {
+    use objc2_app_kit::{NSPasteboard, NSPasteboardWriting};
+    use objc2_foundation::{NSArray, NSString, NSURL};
+    // a pasteboard of the test's own: the user's clipboard is not touched
+    let board = NSPasteboard::pasteboardWithUniqueName();
+    let dir = std::env::temp_dir().join(format!("tazuna copied {}", std::process::id()));
+    std::fs::create_dir_all(dir.join("folder")).unwrap();
+    let files = [dir.join("plan é.pdf"), dir.join("folder"), dir.join("a.png")];
+    for f in [&files[0], &files[2]] { std::fs::write(f, "x").unwrap(); }
+    let urls: Vec<_> = files.iter().map(|f| objc2::runtime::ProtocolObject::<dyn NSPasteboardWriting>::from_retained(NSURL::fileURLWithPath(&NSString::from_str(f.to_str().unwrap())))).collect();
+    board.clearContents();
+    assert!(board.writeObjects(&NSArray::from_retained_slice(&urls)));
+    let got: Vec<_> = files_on(&board).iter().map(|p| std::fs::canonicalize(p).unwrap()).collect();
+    assert_eq!(got, files.iter().map(|p| std::fs::canonicalize(p).unwrap()).collect::<Vec<_>>());
+    // words copied are no files
+    board.clearContents();
+    board.setString_forType(&NSString::from_str("/etc/hosts"), unsafe { objc2_app_kit::NSPasteboardTypeString });
+    assert!(files_on(&board).is_empty());
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
 fn save_pasted_image(bytes: &[u8], ext: &str) -> Result<String, String> {
     if bytes.is_empty() || bytes.len() > 20 << 20 { return Err("an image up to 20 MB".into()); }
     let dir = std::env::temp_dir().join("tazuna-desktop-images");
@@ -2066,7 +2137,7 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 }
 
 fn main() {
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_local, open_cli, paste_image, paste_clipboard_image, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_local, open_cli, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing

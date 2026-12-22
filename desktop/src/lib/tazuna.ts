@@ -506,10 +506,13 @@ export const core = {
   pasteImage: async (f: File) => invoke<string>("paste_image", new Uint8Array(await f.arrayBuffer()),
     { headers: { "x-ext": (f.type.split("/")[1] ?? "png").replace("jpeg", "jpg") } }),
   pasteClipboardImage: () => invoke<string | null>("paste_clipboard_image"),
-  /** files dropped on the window (and native drag enter/over/leave state for the drop overlay; review 25, D4) */
+  /** the files copied in the system's file manager, by path, in its order (a paste hands the page their contents alone) */
+  copiedFiles: () => invoke<string[]>("copied_files"),
+  /** files dropped on the window (and native drag enter/over/leave state for the drop overlay; review 25, D4). Anything
+   * dragged comes through here on a Mac, a selected sentence too, with no paths: not a hover, and dropped, no files */
   onDrop: (cb: (paths: string[]) => void, onHover?: (over: boolean) => void) => import("@tauri-apps/api/webview").then(({ getCurrentWebview }) =>
     getCurrentWebview().onDragDropEvent((e) => {
-      if (e.payload.type === "enter" || e.payload.type === "over") onHover?.(true);
+      if (e.payload.type === "enter") onHover?.(e.payload.paths.length > 0);
       else if (e.payload.type === "leave") onHover?.(false);
       else if (e.payload.type === "drop") { onHover?.(false); cb(e.payload.paths); }
     })),
