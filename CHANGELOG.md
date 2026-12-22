@@ -16,6 +16,21 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are
+
+What changes for you: in the work panel's Stats, the In card now says "96.4% from cache overall", and the card "Cached,
+last call" is called "Cached per call". The numbers are the same as before; only the words changed. The terminal app
+(tazuna 0.10.1) is unchanged.
+
+The two shares differ by design, and the old words made that look like a bug. The In card's is of all the input tokens, so
+a few large calls that missed the cache pull it down. The other card shows the last call's share and the median of the
+calls, which those few calls hardly move. Checked on a recorded conversation of 349 calls: 96.4% overall, 99.7% for the
+last call, a median of 98.5%, each recomputed from the calls' own token counts.
+
+Desktop JS + CSS, summed per-file gzip: 376,493 → 376,497 bytes. The interface sweep's Stats and Live stats parts
+(`desktop/review/sweep.cjs`) ran before and after in both themes: no step that passed before fails now, and the
+conversation step now checks both names. No paid model calls.
+
 ## 0.10.1 (2026-12-22): the model and effort you pick stay picked
 
 What changes for you: a model or effort you picked no longer resets on its own. With Opus 5.6 at xhigh picked,

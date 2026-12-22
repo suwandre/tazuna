@@ -253,7 +253,7 @@ function Numbers({ view: core, scope, live, rows }: { view: View; scope: Scope; 
   return (
     <div className="pt-1">
       <div className="mb-2 grid grid-cols-2 gap-2">
-        <Tile name="In" value={tok(Math.round(t.input))} zero={!s.input} est={f} sub={s.hit == null ? undefined : `${share(t.hit)} from cache`}>{s.hit != null && <Bar pct={s.hit} />}</Tile>
+        <Tile name="In" value={tok(Math.round(t.input))} zero={!s.input} est={f} sub={s.hit == null ? undefined : `${share(t.hit)} from cache overall`}>{s.hit != null && <Bar pct={s.hit} />}</Tile>
         <Tile name="Out" value={tok(Math.round(t.out))} zero={!s.out} est={f} sub={s.tps == null ? s.untimed : `${perSec(t.tps)} writing`} />
         <Tile name="Cost" value={s.cost == null ? "–" : <>{about}{usd(t.cost)}</>} zero={s.cost === 0} est={f} sub={s.how} />
         <Tile name="Calls" value={String(Math.round(t.calls))} zero={!s.calls} sub={s.secs ? `${dur(t.secs)} working` : undefined} />
@@ -264,10 +264,11 @@ function Numbers({ view: core, scope, live, rows }: { view: View; scope: Scope; 
           <Spark name="Time to first token" points={s.ttft} fmt={secs} live={live} follow={f} /></Metric>}
         {base.speed.length >= 3 && <Metric name="Writing speed" value={perSec(t.speed)} est={f} sub={speedMed == null ? undefined : `median ${perSec(speedMed)}`}>
           <Spark name="Writing speed" points={s.speed} fmt={perSec} live={live} follow={f} /></Metric>}
-        {/* the last call's share, as the lines beside it say theirs, with the median under it: "Cache hit rate 96.3%" stood
-            beside the In tile's "81.8% from cache" and repeated that under it as "overall" (review 18) */}
-        {base.hits.length >= 3 && <Metric name="Cached, last call" value={share(t.hits)} est={f} sub={hitsMed == null ? undefined : `median ${share(hitsMed)}`}>
-          <Spark name="Cached, last call" points={s.hits} fmt={share} max={100} live={live} follow={f} /></Metric>}
+        {/* the last call's share, as the lines beside it say theirs, with the calls' median: not the In tile's, which is of all
+            the tokens, so a few calls that missed the cache pull it down and hardly move the median. The names say which is
+            which: "Cached, last call 99.7%" under "96.4% from cache" read as a bug (the user, 2026-12-22) */}
+        {base.hits.length >= 3 && <Metric name="Cached per call" value={share(t.hits)} est={f} sub={hitsMed == null ? undefined : `median ${share(hitsMed)}`}>
+          <Spark name="Cached per call" points={s.hits} fmt={share} max={100} live={live} follow={f} /></Metric>}
         {/* the last call's input against the model's window (with the call in flight's output so far, live); a window the
             core does not know (a local model) has no bar */}
         <Metric name="Context" value={tok(Math.round(t.ctx))} zero={!view.context} est={f} sub={u.contextMax ? `of ${u.contextFull ? windowSaid(u) : u.contextMax}` : undefined}>

@@ -120,7 +120,9 @@ const log = [];
         must(s && s.first && s.calls === "3" && s.in === "469.9k" && s.out === "910" && s.text.includes("at API prices, not billed") && s.text.includes("t/s") && !/tok\/s|\d \/s/.test(s.text), `this turn: ${JSON.stringify(s)}`);
         must(s.wide <= 0 && !s.cut.length && s.strokes.length === 3 && s.strokes.every((c) => c === s.live), `fit and colour: ${JSON.stringify(s)}`); });
       await step(p, `${T}-conversation`, async () => { await p.getByRole("radio", { name: "Conversation" }).click(); await p.waitForTimeout(300);
-        const s = await stats(p); must(s.calls === "11" && s.in === "1.7M", `the conversation: ${JSON.stringify(s)}`); });
+        const s = await stats(p); must(s.calls === "11" && s.in === "1.7M", `the conversation: ${JSON.stringify(s)}`);
+        // two shares of the cache that differ: of all the tokens (In), and call by call; each says which it is
+        must(/% from cache overall/.test(s.text) && /Cached per call [\d.]+% median [\d.]+%/.test(s.text) && s.wide <= 0 && !s.cut.length, `the cache's two shares: ${s.text}`); });
       // the pointer over the speed line: a crosshair and "call N · 219 t/s"; the keyboard on the first line: the arrows
       await step(p, `${T}-hover`, async () => { const g = p.locator("[role=group][aria-label^='Writing speed']"), b = await g.boundingBox();
         await p.mouse.move(b.x + b.width * 0.42, b.y + b.height / 2); await p.waitForTimeout(150);

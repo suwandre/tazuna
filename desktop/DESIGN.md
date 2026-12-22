@@ -543,7 +543,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   a chat's place (the chat said it needs live data or this computer, or you sent it there)
   carries `answered by the agent · why` the same way; a plain chat's answers have Send to agent beside Copy.
 - The work panel: Changes and Checks first (what the panel is opened for; design review 16), then Stats (this turn or the conversation: In, Out, Cost and Calls as tiles, a sparkline for time to first
-  token, speed and cache hit rate, the context against the model's window; data marks in `live`; the user, 2026-11-25,
+  token, speed and the share cached per call (the In tile's share is "from cache overall"), the context against the model's window; data marks in `live`; the user, 2026-11-25,
   `mockups/v11.html`; a sparkline of fewer than 3 points is left out, never an empty box with "–", and a zero is quiet text,
   not a big number; the call in flight counted in every frame while it streams: Live stats in Motion. Or, by Settings › Appearance › Stats, rows on the desk with no boxes (design review 14, S4 of
   `mockups/v12.html`): the label left, the value right in tabular figures, rules between; a row with nothing to say left
