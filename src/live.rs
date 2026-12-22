@@ -4414,6 +4414,11 @@ mod tests {
     #[test]
     fn a_reply_does_not_wait_for_the_type_check_baseline() {
         let mut live = Live::new("", "").unwrap();
+        // a folder of its own, no repository: in this repo the reply's git snapshot alone took 4-8 s with the whole suite
+        // running beside it (git's start on Windows under the load), and failed the test every run (2026-12-23)
+        let dir = std::env::temp_dir().join(format!("tazuna-baseline-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        live.cwd = dir.clone();
         let mut run = Run::new("question", 0.0, &live.cwd);
         // the baseline of a slow type check, still running when the reply comes
         let slow = std::thread::spawn(|| {
@@ -4429,6 +4434,7 @@ mod tests {
         // suite running beside it, failed it about once in two full runs (2026-11-24)
         assert!(t.elapsed() < Duration::from_millis(2500), "the screen froze {:?} for the baseline", t.elapsed());
         std::fs::remove_file(&live.rec_path).ok();
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

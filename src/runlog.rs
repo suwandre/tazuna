@@ -227,7 +227,9 @@ impl Run {
     /// Files this run has changed so far.
     pub fn changed_files(&self, cwd: &Path) -> Vec<String> {
         self.git_before.with(|before| {
-            let (Some(before), Some(after)) = (before, self.snapshot(cwd)) else { return Vec::new() };
+            // no tree at the start (not a repository): nothing to compare, git not asked (a reply's end waited for it)
+            let Some(before) = before else { return Vec::new() };
+            let Some(after) = self.snapshot(cwd) else { return Vec::new() };
             changed(before, &after).into_iter().cloned().collect()
         })
     }
@@ -308,7 +310,7 @@ impl Run {
 
     /// Builds the log line. `result` is claude's last result event, or None if the process died first.
     pub fn finish(self, result: Option<&Value>, at_ms: f64, meta: &Value, cwd: &Path) -> Value {
-        let git = self.git_before.with(|before| git_changes(cwd, before, self.snapshot(cwd)));
+        let git = self.git_before.with(|before| git_changes(cwd, before, before.and_then(|_| self.snapshot(cwd))));
         self.line(result, at_ms, meta, git)
     }
 
