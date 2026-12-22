@@ -489,9 +489,9 @@ const log = [];
         await dlg.getByLabel("From").fill(local(y9)); await dlg.getByLabel("To").fill(local(t14)); await p.waitForTimeout(300);
         const text = await dlg.innerText(), f = await fits(), label = (await btn.innerText()).trim();
         must(/^\w+ \d+, 9am – \w+ \d+, 2pm$/.test(label) && text.includes(`${label.replace(" – ", " to ")} from the run log.`) && /an hour/.test(text) && f.bars === 30 && f.wide <= 0 && f.apart, `custom: ${label} ${JSON.stringify(f)}`); });
-      // the end before the start takes the start along
-      await step(p, `${T}-custom-swap`, async () => { await dlg.getByLabel("To").fill(local(new Date(y9.getTime() - 3600e3))); await p.waitForTimeout(250);
-        must(await dlg.getByLabel("From").inputValue() === local(new Date(y9.getTime() - 3600e3)), "start after end"); });
+      // an end before the start: said, neither end moves by itself and the figures stay (it took the start along; review 36)
+      await step(p, `${T}-custom-swap`, async () => { const label = (await btn.innerText()).trim(), to = dlg.getByLabel("To", { exact: true }); await to.fill(local(new Date(y9.getTime() - 3600e3))); await p.waitForTimeout(250);
+        must(await dlg.getByLabel("From", { exact: true }).inputValue() === local(y9) && await to.getAttribute("aria-invalid") === "true" && /The start is after the end/.test(await dlg.innerText()) && (await btn.innerText()).trim() === label, "start after end"); });
       // 8pm to 2am: nothing ran then in the test data
       await step(p, `${T}-custom-empty`, async () => { await dlg.getByLabel("From").fill(local(new Date(y9.getTime() + 11 * 3600e3))); await dlg.getByLabel("To").fill(local(new Date(t14.getTime() - 12 * 3600e3))); await p.waitForTimeout(300);
         const text = await dlg.innerText(); must(/Nothing ran from \w+ \d+, 8pm to \w+ \d+, 2am\./.test(text) && !(await fits()).bars, `custom empty: ${text.slice(text.indexOf("Spending"), text.indexOf("Spending") + 200)}`); });
@@ -2445,7 +2445,7 @@ const log = [];
     await step(p, `${T}-shortcuts`, async () => { await p.keyboard.press("Control+/"); }); await esc(p);
     await step(p, `${T}-settings`, async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(600); });
     for (const t of ["Providers", "Tools from MCP servers", "Panels and plugins"]) await step(p, `${T}-settings-${t.split(" ")[0].toLowerCase()}`, async () => { await p.getByRole("button", { name: t, exact: true }).click(); });
-    await step(p, `${T}-settings-key`, async () => { await p.getByRole("button", { name: "Providers", exact: true }).click(); await p.getByRole("button", { name: /Replace key|Add key/ }).first().click(); });
+    await step(p, `${T}-settings-key`, async () => { await p.getByRole("button", { name: "Providers", exact: true }).click(); await p.getByRole("button", { name: /Change key|Add key/ }).first().click(); });
     await p.getByRole("button", { name: "Appearance", exact: true }).click();
     await esc(p);
     await step(p, `${T}-usage`, async () => { await p.keyboard.press("Control+Shift+U"); await p.waitForTimeout(800); });
@@ -2599,7 +2599,7 @@ const log = [];
     const [ctx, p] = await ctxOf({ extra: unsure });
     await step(p, "d-mistral-unsure", async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(600); await p.getByRole("button", { name: "Providers", exact: true }).click(); await p.getByText("Mistral Vibe", { exact: true }).first().scrollIntoViewIfNeeded(); });
     log.push(`mistral unsure: ${await p.getByRole("button", { name: "Yes", exact: true }).count()} yes buttons (2 wanted)`);
-    await step(p, "d-mistral-yes", async () => { await p.getByRole("button", { name: "Replace key" }).nth(2).click(); await p.getByLabel("Mistral Vibe key").fill("abandoned"); await p.getByRole("button", { name: "Cancel" }).click();
+    await step(p, "d-mistral-yes", async () => { await p.getByRole("button", { name: "Change key" }).nth(2).click(); await p.getByLabel("Mistral Vibe key").fill("abandoned"); await p.getByRole("button", { name: "Cancel" }).click();
       await p.getByRole("button", { name: "Yes", exact: true }).nth(1).click(); await p.waitForTimeout(500); });
     log.push(`mistral yes sent: ${JSON.stringify(await p.evaluate(() => window.__sent))} (key "" wanted)`);
     await ctx.close(); }

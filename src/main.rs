@@ -801,23 +801,42 @@ fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::pa
     }
 }
 
-/// The auto-compact setting from the window: a whole percent from 1 to 100 written to `file`, null removes it (Claude's
-/// default); anything else is refused and the file stays as it was. Whether it was saved.
-fn save_autocompact(file: &std::path::Path, value: &serde_json::Value) -> bool {
+/// A setting kept as one small file of its own in ~/.config/tazuna (None: the file goes, back to the default): an error
+/// names the file, for the window's "Not saved".
+fn keep_setting(file: Option<PathBuf>, value: Option<&str>) -> Result<()> {
+    let file = file.context("no home folder")?;
+    let done = match value {
+        Some(v) => file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&file, v)),
+        None => std::fs::remove_file(&file).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e) }),
+    };
+    done.with_context(|| file.display().to_string())
+}
+
+/// The auto-compact setting from the window: a whole percent from 1 to 100, null for the default; anything else is refused
+/// and the file stays as it was.
+fn save_autocompact(file: Option<PathBuf>, value: &serde_json::Value) -> Result<()> {
     match value.as_u64().filter(|p| (1..=100).contains(p)) {
-        Some(p) => file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(file, p.to_string())).is_ok(),
-        None if value.is_null() => std::fs::remove_file(file).is_ok() || !file.exists(),
-        None => false,
+        Some(p) => keep_setting(file, Some(&p.to_string())),
+        None if value.is_null() => keep_setting(file, None),
+        None => bail!("{value} is not a percent from 1 to 100"),
     }
 }
 
-/// The reasoning-as-text setting from the window: "off" or "on" written to `file`, "auto" removes it (the default);
-/// anything else is refused. Whether it was saved.
-fn save_reasoning_as_text(file: &std::path::Path, value: &serde_json::Value) -> bool {
+/// The reasoning-as-text setting from the window: "off" or "on", "auto" for the default; anything else is refused.
+fn save_reasoning_as_text(file: Option<PathBuf>, value: &serde_json::Value) -> Result<()> {
     match value.as_str() {
-        Some(v @ ("off" | "on")) => file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(file, v)).is_ok(),
-        Some("auto") => std::fs::remove_file(file).is_ok() || !file.exists(),
-        _ => false,
+        Some(v @ ("off" | "on")) => keep_setting(file, Some(v)),
+        Some("auto") => keep_setting(file, None),
+        _ => bail!("{value} is not auto, off or on"),
+    }
+}
+
+/// The cap on paid API spend from the window, in dollars per 24 hours, null for none: a number from 0 up.
+fn save_spend_cap(file: Option<PathBuf>, value: &serde_json::Value) -> Result<()> {
+    match value.as_f64() {
+        Some(v) if v.is_finite() && v >= 0.0 => keep_setting(file, Some(&format!("{v}"))),
+        None if value.is_null() => keep_setting(file, Some("off")),
+        _ => bail!("{value} is not an amount in dollars"),
     }
 }
 
@@ -1555,6 +1574,9 @@ fn login_save(l: &'static models::Login, typed: &str, tx: &std::sync::mpsc::Send
         return Ok(format!("{}; now paste its key (its console: {}, Keys){keep}", gateway_save(l, typed, tx)?, models::login_page(l)));
     }
     let mut said = vec![];
+    if let Some(why) = models::not_a_key(typed) {
+        bail!("not saved: {why}");
+    }
     // Mistral's two keys (one key under both until 0.1.198): what is unsure, and what this save says about it
     let (unsure, kind) = (models::mistral_other(l).and_then(|_| models::mistral_unsure()), models::mistral_typed(l, typed));
     if let Some(why) = models::mistral_refuses(l, unsure, kind) {
@@ -1566,7 +1588,7 @@ fn login_save(l: &'static models::Login, typed: &str, tx: &std::sync::mpsc::Send
     if !typed.trim().is_empty() {
         let mut p = PathBuf::new();
         for var in l.vars {
-            p = models::save_key(var, typed)?;
+            p = models::save_key(var, typed).context("not saved")?;
         }
         said.push(format!("logged in to {}: key saved in {} (readable by you only)", l.name, p.display()));
         if matches!(l.host(), "mortera.cloud" | "api.cheaperinference.com") || models::gateway_here(l) || l.source == models::Source::List {
@@ -1678,10 +1700,34 @@ fn app_accounts(tx: &std::sync::mpsc::Sender<serde_json::Value>) {
 #[inline(never)]
 fn app_key_login(cmd: &serde_json::Value, tx: &std::sync::mpsc::Sender<serde_json::Value>) {
     let name = cmd["provider"].as_str().unwrap_or_default();
-    let out = match models::LOGINS.iter().find(|l| l.name == name) {
+    let l = models::LOGINS.iter().find(|l| l.name == name);
+    let typed = cmd["key"].as_str().unwrap_or_default().trim();
+    // a key typed for a provider that can be asked: asked first, on a thread; the answer comes back here as
+    // `tazuna_key_tried` with this op, and only a clear no keeps it from being saved (review 36: any text was "Key saved")
+    if let Some(l) = l.filter(|l| cmd["type"].is_null() && !typed.is_empty() && l.url != models::ANTSEED && !models::gateway_here(l) && models::not_a_key(typed).is_none()) {
+        let (tx, mut again) = (tx.clone(), cmd.clone());
+        std::thread::spawn(move || {
+            again["tried"] = match models::try_key(l, again["key"].as_str().unwrap_or_default()) {
+                models::Tried::Accepted => "accepted",
+                models::Tried::Refused => "refused",
+                models::Tried::Unsaid => "unsaid",
+                models::Tried::Silent => "silent",
+            }.into();
+            again["type"] = "tazuna_key_tried".into();
+            let _ = tx.send(again);
+        });
+        return;
+    }
+    let out = match l {
+        Some(l) if cmd["tried"] == "refused" => Err(anyhow::anyhow!("{} refused this key: not saved{}", l.name, if models::key(l.vars[0]).is_some() { ", the one before stays" } else { "" })),
         Some(l) if cmd["remove"] == true && models::mistral_other(l).is_some() && l.plan => models::remove_old_vibe().map(|()| "the key from before is removed".to_string()),
+        Some(l) if cmd["remove"] == true => key_remove(l),
         Some(l) if l.url == models::ANTSEED && cmd["url"].is_string() => antseed_login(l, cmd, tx),
-        Some(l) => login_save(l, cmd["key"].as_str().unwrap_or_default(), tx, true),
+        Some(l) => login_save(l, typed, tx, true).map(|t| match cmd["tried"].as_str() {
+            Some("accepted") => format!("{t}; {} accepted it", l.name),
+            Some("silent") => format!("{t}; not checked, {} didn't answer", l.host()),
+            _ => t,
+        }),
         None => Err(anyhow::anyhow!("no provider {name}")),
     };
     let (ok, text) = match out {
@@ -1693,6 +1739,23 @@ fn app_key_login(cmd: &serde_json::Value, tx: &std::sync::mpsc::Sender<serde_jso
     let _ = writeln!(o, "{}", json!({"type": "signin", "provider": name, "ok": ok, "text": text, "first": false}));
     let _ = o.flush();
     let _ = tx.send(json!({"type": "tazuna_lists"}));
+}
+
+/// A saved key taken out, from its row's Remove: its hosts leave the trusted list too, but those another provider with a key
+/// still uses (Z.ai and its plan).
+fn key_remove(l: &models::Login) -> Result<String> {
+    if !models::saved_here(l) {
+        bail!("no key of {} is saved here", l.name);
+    }
+    models::forget_key(l).context("not removed")?;
+    let used: Vec<String> = models::LOGINS.iter().filter(|o| !models::key_source(o.vars).is_empty()).flat_map(models::login_hosts).collect();
+    let gone: Vec<String> = models::login_hosts(l).into_iter().filter(|h| !used.contains(h) && trusted_host(h)).collect();
+    if !gone.is_empty() {
+        let file = trusted_file()?;
+        let left = std::fs::read_to_string(&file).map(|t| t.lines().filter(|t| !gone.iter().any(|h| h == t.trim())).map(|t| format!("{t}\n")).collect::<String>());
+        left.and_then(|t| std::fs::write(&file, t)).with_context(|| format!("the key is removed, but {} is still trusted with your code: {}", gone.join(" and "), file.display()))?;
+    }
+    Ok(if gone.is_empty() { "key removed".into() } else { format!("key removed; {} no longer sees your code", gone.join(" and ")) })
 }
 
 /// Handle a save or a removal off the conversation's thread; /models may take a few seconds to answer.
@@ -1833,9 +1896,9 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 66] = ["send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+        const OPS: [&str; 67] = ["send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text",
-            "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
+            "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
             if v.get("type").is_some() || !v["op"].as_str().is_some_and(|o| OPS.contains(&o)) {
@@ -1919,8 +1982,13 @@ fn app_server(a: &Args) -> Result<()> {
     let mut last_reply = String::new();
     let mut chat_last: Option<ChatLast> = None;
     let mut chats = AppChats::default();
-    // the router: on as in the terminal; the settings page turns it off (the terminal's /route off)
-    let mut route_on = !a.no_route;
+    // the router: on, or as the settings page left it (live::route_on, read at each message; the switch was this process's
+    // alone, and every new conversation had it on again: review 36)
+    let route_on = || !a.no_route && live::route_on();
+    // why the last setting sent was not kept, said once with the next `settings` line
+    let mut unsaved: Option<String> = None;
+    // the MCP server last removed, for its Undo
+    let mut mcp_gone: Option<mcpc::Removed> = None;
     // creator mode: writes and edits inside this folder (a panel's or plugin's own, under the desktop app's folder) are
     // allowed without asking. Decided here on the call's real path, resolved, never on the question's display text.
     let mut allow_root: Option<PathBuf> = None;
@@ -1952,7 +2020,7 @@ fn app_server(a: &Args) -> Result<()> {
                             // an earlier conversation picked for it (the window's `@` and "Continue from…"): its summary goes in
                             // front of it, to the agent (never a router's chat, which would not get it)
                             let picked = cmd["draft"]["earlier"]["id"].as_str().filter(|id| !id.is_empty());
-                            let open = route_on && !forced && picked.is_none() && live.idle() && live.profile != route::Profile::Chat && route::code_signals(text, &cwd).is_empty();
+                            let open = route_on() && !forced && picked.is_none() && live.idle() && live.profile != route::Profile::Chat && route::code_signals(text, &cwd).is_empty();
                             let follow = route::short_followup(text, !s.last_prompt.is_empty());
                             let accepted = if model_restore.is_some() {
                                 false
@@ -2378,7 +2446,7 @@ fn app_server(a: &Args) -> Result<()> {
                         }
                         // the project's hook (hooks.rs): set when `after_turn` comes (empty: none), and said back
                         Some("hook") => {
-                            let note = cmd["after_turn"].as_str().and_then(|c| hooks::set_after_turn(&cwd, c).err()).map(|e| format!("{e:#}")).unwrap_or_default();
+                            let note = cmd["after_turn"].as_str().and_then(|c| hooks::set_after_turn(&cwd, c).err()).map(|e| format!("{e:#}")).or_else(hooks::unreadable).unwrap_or_default();
                             let mut o = out.lock();
                             let _ = writeln!(o, "{}", json!({"type": "hook", "cwd": cwd, "after_turn": hooks::after_turn(&cwd), "note": note}));
                             let _ = o.flush();
@@ -2696,7 +2764,10 @@ fn app_server(a: &Args) -> Result<()> {
                         Some("settings") => {
                             let mut providers: Vec<serde_json::Value> = models::LOGINS.iter().map(|l| json!({
                                 "name": l.name, "host": l.host(), "page": models::login_page(l), "place": l.place, "example": l.example,
-                                "key": models::key_source(l.vars), "trusted": models::login_hosts(l).iter().all(|h| trusted_host(h)), "note": l.note, "warn": l.warns(),
+                                "key": models::key_source(l.vars), "saved": models::saved_here(l),
+                                // who else reads the same saved key: said before it is removed
+                                "shares": models::LOGINS.iter().filter(|o| o.name != l.name && o.vars.iter().any(|v| l.vars.contains(v))).map(|o| o.name).collect::<Vec<_>>(),
+                                "trusted": models::login_hosts(l).iter().all(|h| trusted_host(h)), "note": l.note, "warn": l.warns(),
                                 "sign_in": l.sign_in(), "confirmed": !l.sign_in().is_empty() && oauth::confirmed(l),
                                 "plan_off": !l.sign_in().is_empty() && oauth::plan_declined(l),
                                 // a Gemini CLI account that needs its Google Cloud project: the row asks for it
@@ -2715,7 +2786,8 @@ fn app_server(a: &Args) -> Result<()> {
                             let mut o = out.lock();
                             let log = std::fs::read_to_string(labels::dir()?.join("runs.jsonl")).unwrap_or_default();
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                            let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on,
+                            let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on(),
+                                "unsaved": unsaved.take(), "keys_error": models::keys_unreadable(), "model_blocked": untrusted_in_use(&live).is_some(),
                                 "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&log, now.saturating_sub(86_400)),
                                 "autocompact": live::autocompact(), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
@@ -2828,15 +2900,9 @@ fn app_server(a: &Args) -> Result<()> {
                         }
                         // the cap on paid API spend per 24 hours (a number of dollars, or null for none): ~/.config/tazuna/spend-cap
                         Some("spend_cap") => {
-                            let value = match cmd["value"].as_f64() {
-                                Some(v) if v.is_finite() && v >= 0.0 => format!("{v}"),
-                                Some(_) => String::new(),
-                                None => "off".into(),
-                            };
-                            let file = platform::home().map(|h| h.join(".config/tazuna/spend-cap"));
-                            match file.filter(|_| !value.is_empty()).map(|f| f.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&f, &value))) {
-                                Some(Ok(())) => s.apply(&note(if value == "off" { "API spend: no cap".to_string() } else { format!("API spend: capped at ${value} per 24 hours") }, false), at),
-                                _ => info(&mut s, "the cap was not saved".into()),
+                            match save_spend_cap(platform::home().map(|h| h.join(".config/tazuna/spend-cap")), &cmd["value"]) {
+                                Ok(()) => s.apply(&note(live::spend_cap().map_or("API spend: no cap".to_string(), |v| format!("API spend: capped at ${v} per 24 hours")), false), at),
+                                Err(e) => unsaved = Some(format!("{e:#}")),
                             }
                         }
                         // the auto-compact threshold (a percent from 1 to 100, or null for the default): ~/.config/tazuna/
@@ -2844,22 +2910,20 @@ fn app_server(a: &Args) -> Result<()> {
                         // own: the window asks for the settings after it, and a value that did not take is said in its row
                         // (a notice here showed in the conversation behind the dialog)
                         Some("autocompact") => {
-                            let _ = live::autocompact_file().is_some_and(|f| save_autocompact(&f, &cmd["value"]));
+                            unsaved = save_autocompact(live::autocompact_file(), &cmd["value"]).err().map(|e| format!("{e:#}"));
                         }
                         // reasoning as text where a provider drops it ("auto", "off", "on"): ~/.config/tazuna/reasoning-as-text,
                         // read as each own-loop engine starts (engine.rs AsText); the window asks for the settings after it
                         Some("reasoning_as_text") => {
-                            let _ = live::reasoning_as_text_file().is_some_and(|f| save_reasoning_as_text(&f, &cmd["value"]));
+                            unsaved = save_reasoning_as_text(live::reasoning_as_text_file(), &cmd["value"]).err().map(|e| format!("{e:#}"));
                         }
                         Some("route") => {
-                            route_on = cmd["on"] == true;
-                            let text = format!("router {}: general questions inside a project {}", if route_on { "on" } else { "off" },
-                                if route_on { "are answered as a chat" } else { "go to the agent" });
-                            s.apply(&note(text, false), at);
+                            // kept for every conversation, open ones too, and for the next terminal session
+                            unsaved = keep_setting(live::route_file(), (cmd["on"] != true).then_some("off")).err().map(|e| format!("{e:#}"));
                         }
                         // MCP servers for every model (~/.config/tazuna/mcp.json), as the terminal's /mcp: the settings page lists
                         // them, adds, removes and checks one (logging in where it asks), and switches them on or off (remembered)
-                        Some("mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_check") => {
+                        Some("mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check") => {
                             let name = cmd["name"].as_str().unwrap_or_default().to_string();
                             let mut note = String::new();
                             let mut check = cmd["op"] == "mcp_check";
@@ -2875,7 +2939,7 @@ fn app_server(a: &Args) -> Result<()> {
                                     }
                                     Err(e) => note = format!("{e:#}"),
                                 },
-                                Some("mcp_add") => match mcpc::add(&name, &cmd["target"].as_str().unwrap_or_default().split_whitespace().collect::<Vec<_>>()) {
+                                Some("mcp_add") => match mcpc::add(&name, &mcpc::words(cmd["target"].as_str().unwrap_or_default()).iter().map(String::as_str).collect::<Vec<_>>()) {
                                     Ok(()) => {
                                         check = true;
                                         reload(&mut live, &mut s);
@@ -2883,10 +2947,19 @@ fn app_server(a: &Args) -> Result<()> {
                                     Err(e) => note = format!("{e:#}"),
                                 },
                                 Some("mcp_remove") => match mcpc::remove(&name) {
-                                    Ok(_) => reload(&mut live, &mut s),
+                                    Ok(gone) => {
+                                        mcp_gone = gone;
+                                        reload(&mut live, &mut s);
+                                    }
                                     Err(e) => note = format!("{e:#}"),
                                 },
-                                _ => {}
+                                Some("mcp_restore") => match mcp_gone.take().map(|r| mcpc::restore(&r)) {
+                                    Some(Ok(())) => reload(&mut live, &mut s),
+                                    Some(Err(e)) => note = format!("{e:#}"),
+                                    None => {}
+                                },
+                                // a list that cannot be read is said, not shown as an empty one
+                                _ => note = mcpc::unreadable().unwrap_or_default(),
                             }
                             let servers: Vec<serde_json::Value> = mcpc::servers().iter().map(|(n, spec)| json!({"name": n, "target": mcpc::target(spec)})).collect();
                             let mut o = out.lock();
@@ -5039,7 +5112,7 @@ fn run_live(
     }
     let (status_tx, status_rx) = std::sync::mpsc::channel::<serde_json::Value>();
     // the per-message router (`/route on|off`, `--no-route`) and the last reply it shows the model check
-    let mut route_on = !a.no_route;
+    let mut route_on = !a.no_route && live::route_on();
     let mut last_reply = String::new();
     let mut chat_last: Option<ChatLast> = None;
     fetch_balance(&status_tx, None);
@@ -6953,7 +7026,8 @@ fn run_live(
                     continue;
                 }
                 if text == "/mcp" || text.starts_with("/mcp ") {
-                    let args: Vec<&str> = text.split_whitespace().skip(1).collect();
+                    let words = mcpc::words(&text);
+                    let args: Vec<&str> = words.iter().skip(1).map(String::as_str).collect();
                     let at = live.elapsed_ms();
                     let info = |s: &mut session::Session, t: String| s.apply(&json!({"type": "harness_info", "text": t}), at);
                     // adding and logging in take the browser and the network: off the screen's thread
@@ -6990,7 +7064,7 @@ fn run_live(
                             Err(e) => info(&mut s, format!("{e:#}")),
                         },
                         ["login", name] => check(name, true),
-                        ["remove", name] => match mcpc::remove(name) {
+                        ["remove", name] => match mcpc::remove(name).map(|gone| gone.is_some()) {
                             Ok(true) if live.connectors && live.idle() => {
                                 info(&mut s, format!("{name}: removed"));
                                 if let Ok((t, e)) = live.set_connectors(true) {
@@ -8867,21 +8941,28 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tazuna-autocompact-{}", std::process::id()));
         let f = dir.join("config/claude-autocompact");
         let read = || std::fs::read_to_string(&f).ok();
-        assert!(super::save_autocompact(&f, &json!(80)) && read().as_deref() == Some("80"), "a percent, its folder made");
+        assert!(super::save_autocompact(Some(f.clone()), &json!(80)).is_ok() && read().as_deref() == Some("80"), "a percent, its folder made");
         for bad in [json!(0), json!(101), json!("70"), json!(80.5), json!(true)] {
-            assert!(!super::save_autocompact(&f, &bad) && read().as_deref() == Some("80"), "{bad} refused");
+            assert!(super::save_autocompact(Some(f.clone()), &bad).is_err() && read().as_deref() == Some("80"), "{bad} refused");
         }
-        assert!(super::save_autocompact(&f, &json!(null)) && read().is_none(), "Claude's default");
-        assert!(super::save_autocompact(&f, &json!(null)), "already Claude's default");
+        assert!(super::save_autocompact(Some(f.clone()), &json!(null)).is_ok() && read().is_none(), "Claude's default");
+        assert!(super::save_autocompact(Some(f.clone()), &json!(null)).is_ok(), "already Claude's default");
         // reasoning as text: off or on written, auto removes it, anything else leaves the file
         let r = dir.join("config/reasoning-as-text");
         let read = || std::fs::read_to_string(&r).ok();
-        assert!(super::save_reasoning_as_text(&r, &json!("off")) && read().as_deref() == Some("off"));
+        assert!(super::save_reasoning_as_text(Some(r.clone()), &json!("off")).is_ok() && read().as_deref() == Some("off"));
         for bad in [json!("maybe"), json!(true), json!(null)] {
-            assert!(!super::save_reasoning_as_text(&r, &bad) && read().as_deref() == Some("off"), "{bad} refused");
+            assert!(super::save_reasoning_as_text(Some(r.clone()), &bad).is_err() && read().as_deref() == Some("off"), "{bad} refused");
         }
-        assert!(super::save_reasoning_as_text(&r, &json!("on")) && read().as_deref() == Some("on"));
-        assert!(super::save_reasoning_as_text(&r, &json!("auto")) && read().is_none() && super::save_reasoning_as_text(&r, &json!("auto")));
+        assert!(super::save_reasoning_as_text(Some(r.clone()), &json!("on")).is_ok() && read().as_deref() == Some("on"));
+        assert!(super::save_reasoning_as_text(Some(r.clone()), &json!("auto")).is_ok() && read().is_none() && super::save_reasoning_as_text(Some(r.clone()), &json!("auto")).is_ok());
+        // the cap: dollars from 0 up, null for none, the amount as it was typed; a file that cannot be written is named
+        let c = dir.join("config/spend-cap");
+        let cap = |v: serde_json::Value| super::save_spend_cap(Some(c.clone()), &v).is_ok().then(|| std::fs::read_to_string(&c).unwrap());
+        assert_eq!([cap(json!(1.5)), cap(json!(0)), cap(json!(null)), cap(json!(1e21))], ["1.5", "0", "off", "1000000000000000000000"].map(|t| Some(t.to_string())));
+        assert_eq!([cap(json!(-1)), cap(json!("5")), cap(json!(true))], [None, None, None]);
+        let e = format!("{:#}", super::save_spend_cap(Some(c.join("under-a-file")), &json!(2)).unwrap_err());
+        assert!(e.contains("under-a-file"), "{e}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -9474,6 +9555,34 @@ mod tests {
         let signed = [row("https://api.openai.com/v1", "TAZUNA_SIGNIN_CHATGPT")];
         assert!(super::resume_in(&signed, &e("")).is_none() && super::resume_in(&signed, &e("OpenAI")).is_none());
         assert!(super::resume_in(&signed, &e("ChatGPT")).is_some());
+    }
+
+    /// A saved key taken out from its row: the key goes, its host leaves the trusted list, unless another provider with a
+    /// key is there too (Mistral and Mistral Vibe share one).
+    #[test]
+    fn a_removed_key_takes_its_trust_with_it() {
+        let dir = std::env::temp_dir().join(format!("tazuna-key-remove-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::models::KEYS_AT.set(Some(dir.join("keys.json")));
+        crate::models::ENV_AT.set(Some(vec![]));
+        let (tx, _rx) = std::sync::mpsc::channel();
+        let by = |n: &str| models::LOGINS.iter().find(|l| l.name == n).unwrap();
+        let _ = std::fs::remove_file(super::trusted_file().unwrap());
+        super::trust_host("by-hand.example").unwrap();
+        for (n, k) in [("DeepSeek", "sk-stand-in"), ("Mistral", "k-api"), ("Mistral Vibe", "k-vibe")] {
+            super::login_save(by(n), k, &tx, true).unwrap();
+        }
+        assert!(format!("{:#}", super::login_save(by("DeepSeek"), "two words", &tx, true).unwrap_err()).contains("no spaces"));
+        assert_eq!(models::key("DEEPSEEK_API_KEY").as_deref(), Some("sk-stand-in"), "the one before stays");
+        assert_eq!(super::key_remove(by("DeepSeek")).unwrap(), "key removed; api.deepseek.com no longer sees your code");
+        assert!(models::key("DEEPSEEK_API_KEY").is_none() && !super::trusted_host("api.deepseek.com") && super::trusted_host("by-hand.example"));
+        assert_eq!(super::key_remove(by("Mistral")).unwrap(), "key removed", "Vibe's key uses the same host");
+        assert!(super::trusted_host("api.mistral.ai") && models::key("MISTRAL_VIBE_API_KEY").is_some());
+        assert!(super::key_remove(by("DeepSeek")).is_err(), "nothing left to remove");
+        crate::models::KEYS_AT.set(None);
+        crate::models::ENV_AT.set(None);
+        let _ = std::fs::remove_file(super::trusted_file().unwrap());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

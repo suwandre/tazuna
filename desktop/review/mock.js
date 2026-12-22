@@ -136,7 +136,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
   ["ClinePass", "api.cline.bot", "sk_..."], ["Command Code", "api.commandcode.ai", "user_..."], ["Charm Hyper", "hyper.charm.land", "sk-hyper-..."], ["Qianfan", "qianfan.baidubce.com", "bce-v3/ALTAK-..."],
   ["Helmcode", "api.helmcode.com", "sk-..."], ["Otari", "api.otari.ai", "tk_..."], ["SingularityAPI", "api.singularityapi.dev", "sk-sapi-..."],
   ["Qwen Cloud Token Plan", "token-plan.maas.qwencloudapi.com", "sk-sp-..."], ["Caffeine", "inference.caffeine.ai"]]
-  .map(([name, host, example = "", note = ""]) => ({ name, host, example, note, warn: /at risk|refuse|suspended|blocked|revoked/.test(note), key: KEYS[name] ?? "", trusted: !!KEYS[name],
+  .map(([name, host, example = "", note = ""]) => ({ name, host, example, note, warn: /at risk|refuse|suspended|blocked|revoked/.test(note), key: KEYS[name] ?? "", saved: KEYS[name] === "logged in", shares: [], trusted: !!KEYS[name],
     page: `https://${host}`, place: `${name}'s console (API keys)` }))
   // sign-ins (core oauth.rs, 2026-11-22): ChatGPT's own flow, four that send another app's identity behind a warning
   .concat([["ChatGPT", "api.openai.com", "chatgpt", "OpenAI's own sign-in for open-source apps: requests use your ChatGPT plan (manage usage in ChatGPT's settings)"],
@@ -211,13 +211,20 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     const m = (msg) => setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg }), 20);
     if (cmd === "op" && args.msg.op === "diff") { m({ type: "diff", turn: args.msg.turn, path: args.msg.path, text: diff }); return null; }
     if (cmd === "op" && args.msg.op === "review") { m({ type: "review", scope: args.msg.scope, turn: args.msg.turn ?? null, base: "main", text: diff }); return null; }
+    // what Settings keeps, as the core does (`__KEPT__`: the route, the data policy, the cap, the servers, the hook);
+    // `__UNSAVED__`: why nothing can be written: the old values stay, and the next reply says it once
+    const K = window.__KEPT__ ??= {}, kept = { route: true, data_any: false, spend_cap: 5, spent_24h: 0.41, mcp_on: true, hook: "npm run lint -- --fix", servers: [{ name: "github", target: "https://api.githubcopilot.com/mcp/" }], ...K };
+    const keep = (o) => { if (window.__UNSAVED__) K.unsaved = window.__UNSAVED__; else Object.assign(K, o); return null; };
+    if (cmd === "op" && args.msg.op === "route") return keep({ route: args.msg.on });
+    if (cmd === "op" && args.msg.op === "spend_cap") return keep({ spend_cap: args.msg.value });
+    if (cmd === "op" && args.msg.op === "data") { K.data_any = args.msg.policy === "any"; return null; }
     // Claude's auto-compact (newer cores): kept here; `__SETTINGS_MS__` holds the reply back, for its pending state;
     // `__AUTOCOMPACT_FAIL__`: the core could not write it (the settings come back with the old value)
     if (cmd === "op" && args.msg.op === "autocompact") { if (!window.__AUTOCOMPACT_FAIL__) window.__AUTOCOMPACT__ = args.msg.value; return null; }
     // reasoning as text where a provider drops it: "auto" (the default), "off" or "on"
     if (cmd === "op" && args.msg.op === "reasoning_as_text") { window.__REASONING_AS_TEXT__ = args.msg.value; return null; }
-    if (cmd === "op" && args.msg.op === "settings") { setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "settings", version: "0.1.176", data_any: false, route: true, spend_cap: 5, spent_24h: 0.41,
-      autocompact: window.__AUTOCOMPACT__ ?? null, reasoning_as_text: window.__REASONING_AS_TEXT__ ?? "auto", providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); return null; }
+    if (cmd === "op" && args.msg.op === "settings") { setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "settings", version: "0.1.176", data_any: kept.data_any, route: kept.route, spend_cap: kept.spend_cap, spent_24h: kept.spent_24h, unsaved: kept.unsaved ?? null, keys_error: kept.keys_error ?? null, model_blocked: !!kept.model_blocked,
+      autocompact: window.__AUTOCOMPACT__ ?? null, reasoning_as_text: window.__REASONING_AS_TEXT__ ?? "auto", providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); delete K.unsaved; return null; }
     // a sign-in: ChatGPT through the browser, then its welcome; Copilot and SuperGrok show their code and wait there
     if (cmd === "op" && args.msg.op === "login" && PROVIDERS.find((x) => x.name === args.msg.provider)?.sign_in) {
       const p = PROVIDERS.find((x) => x.name === args.msg.provider), say = (o, ms = 20) => setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "signin", provider: p.name, ok: null, first: false, ...o } }), ms);
@@ -241,13 +248,30 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     // a key saved, kept or removed (core 0.1.198): how it went, as a line on its row
     if (cmd === "op" && args.msg.op === "login") {
       const p = PROVIDERS.find((x) => x.name === args.msg.provider);
-      if (p && args.msg.remove) { p.key = ""; p.unsure = null; m({ type: "signin", provider: p.name, ok: true, text: "the key from before is removed", first: false }); return null; }
-      if (p && (args.msg.key || p.key)) { if (args.msg.key) p.key = "logged in"; const was = p.unsure; for (const x of PROVIDERS) if (x.unsure) x.unsure = null;
-        m({ type: "signin", provider: p.name, ok: true, first: false, text: was ? `the key saved for both is ${p.name}'s now; its models are in the model picker` : `logged in to ${p.name}: key saved in /Users/x/.config/tazuna/keys.json (readable by you only); its models are in the model picker` }); return null; }
+      if (p && args.msg.remove) { const text = p.unsure ? "the key from before is removed" : `key removed; ${p.host} no longer sees your code`; p.key = ""; p.saved = p.trusted = false; p.unsure = null; m({ type: "signin", provider: p.name, ok: true, text, first: false }); return null; }
+      // the provider is asked first (core 0.11): "refused" in the key: it said no; "silent": no word of it; a key with spaces is none
+      const typed = args.msg.key ?? "", no = /\s/.test(typed) ? "not saved: a key has no spaces in it" : /refused/.test(typed) ? `${p?.name} refused this key: not saved${p?.key ? ", the one before stays" : ""}` : "";
+      if (p && no) { setTimeout(() => m({ type: "signin", provider: p.name, ok: false, text: no, first: false }), /\s/.test(typed) ? 0 : 300); return null; }
+      if (p && (args.msg.key || p.key)) { if (args.msg.key) { p.key = "logged in"; p.saved = p.trusted = true; } const was = p.unsure; for (const x of PROVIDERS) if (x.unsure) x.unsure = null;
+        m({ type: "signin", provider: p.name, ok: true, first: false, text: was ? `the key saved for both is ${p.name}'s now; its models are in the model picker` : `logged in to ${p.name}: key saved in /Users/x/.config/tazuna/keys.json (readable by you only)${/silent/.test(typed) ? `; not checked, ${p.host} didn't answer` : ""}; its models are in the model picker` }); return null; }
       if (p) { m({ type: "signin", provider: p.name, ok: false, text: "no key typed", first: false }); return null; }
     }
-    if (cmd === "op" && args.msg.op === "mcp") { m({ type: "mcp", on: true, claude: true, servers: [{ name: "github", target: "https://api.githubcopilot.com/mcp/" }], note: "" }); return null; }
-    if (cmd === "op" && args.msg.op === "hook") { m({ type: "hook", cwd: "/Users/x/api-gateway", after_turn: "npm run lint -- --fix", note: "" }); return null; }
+    // MCP servers: a name with a space is refused, one taken off can come back; `__KEPT__.mcp_note`: the list cannot be read
+    if (cmd === "op" && /^mcp(_on|_add|_remove|_restore)?$/.test(args.msg.op)) {
+      const { op, name, target, on } = args.msg, at = (window.__KEPT__.servers ??= kept.servers).findIndex((s) => s.name === name), list = window.__KEPT__.servers;
+      let note = window.__UNSAVED__ && op !== "mcp" ? window.__UNSAVED__ : kept.mcp_note ?? "";
+      if (op === "mcp_on") K.mcp_on = kept.mcp_on = on;
+      else if (op === "mcp_add" && /\s/.test(name)) note = "a server name takes letters, digits, - and _ (claude puts it in the tool names)";
+      else if (!note && op === "mcp_add") at < 0 ? list.push({ name, target }) : list.splice(at, 1, { name, target });
+      else if (!note && op === "mcp_remove" && at >= 0) K.gone = [at, list.splice(at, 1)[0]];
+      else if (!note && op === "mcp_restore" && K.gone) { list.splice(K.gone[0], 0, K.gone[1]); delete K.gone; }
+      m({ type: "mcp", on: kept.mcp_on, claude: true, servers: list, note }); return null;
+    }
+    if (cmd === "op" && args.msg.op === "hook") {
+      const set = args.msg.after_turn; let note = "";
+      if (set != null) { if (window.__UNSAVED__) note = window.__UNSAVED__; else K.hook = kept.hook = set; }
+      m({ type: "hook", cwd: "/Users/x/api-gateway", after_turn: kept.hook || null, note }); return null;
+    }
     if (cmd === "op" && args.msg.op === "setup") { m({ type: "setup", claude: "2.1.330 (Claude Code)" }); return null; }
     if (cmd === "op" && args.msg.op === "fork") { (T.sides ??= new Set()).add(args.tid); setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "view", from: 0, model: "claude-opus-5-5", effort: "high", cwd: "/Users/x/api-gateway", profile: "repo", mode: "plan", cost: 0.004, usage: { input: 1, cache_write: 0, cache_read: 9, output: 2 }, turns: 1, context: 9000, context_window: 200000, changes: [], edit_points: [], activity: "Done", session_id: "f1",
       blocks: [{ kind: "prompt", text: "Why 100 ms and not 120?" }, { kind: "text", text: "The longest backoff is 80 ms + 25% = 100 ms, so advancing exactly 100 ms covers every jitter draw. 120 would also pass but hides the bound.", live: false }, { kind: "done", ok: true, secs: 4, turns: 1, cost: 0.004, usage: { input: 1, cache_write: 0, cache_read: 9, output: 2 }, stopped: false }] } }), 30); return null; }

@@ -2316,6 +2316,88 @@ pub fn save_key(var: &str, value: &str) -> anyhow::Result<std::path::PathBuf> {
     put_saved(var, Some(value.trim().into()))
 }
 
+/// Why keys.json cannot be read, when it is there and cannot: no key saved in it is used then.
+pub fn keys_unreadable() -> Option<String> {
+    crate::mcpc::read_object(&keys_file()?).err().map(|e| format!("{e:#}"))
+}
+
+/// What a typed text has that no key has: an address, a space or a line break inside, a character no request header
+/// takes. None: it may be one.
+pub fn not_a_key(typed: &str) -> Option<&'static str> {
+    let t = typed.trim();
+    if t.starts_with("http://") || t.starts_with("https://") {
+        Some("that is an address, not a key")
+    } else if t.contains(char::is_whitespace) {
+        Some("a key has no spaces in it")
+    } else if !t.chars().all(|c| c.is_ascii_graphic()) {
+        Some("a key has only plain letters, digits and signs")
+    } else {
+        None
+    }
+}
+
+/// What a provider says to a key before it is saved (`try_key`).
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub enum Tried {
+    /// It knows the key: refused without one, answered with it.
+    Accepted,
+    /// It does not know it: HTTP 401, or a 400 that names the key.
+    Refused,
+    /// It says nothing either way: a list anyone may read, another error, no answer.
+    Unsaid,
+    /// No answer at all (offline, too slow).
+    Silent,
+}
+
+/// Asks `l`'s model list with `key` (a free request, never a model call), at most 6 seconds: only a clear no is a no.
+/// 9 of 11 providers answered a made-up key with 401 on 2026-12-22; OpenRouter's list is public, so its /key is asked, and
+/// xAI says it with a 400. Where the list answers, it is asked once more without the key: refused then, the key is good.
+pub fn try_key(l: &Login, key: &str) -> Tried {
+    let url = format!("{}/{}", l.url, if l.name == "OpenRouter" { "key" } else { "models" });
+    try_key_at(&url, l.api == "messages", key)
+}
+
+fn try_key_at(url: &str, messages: bool, key: &str) -> Tried {
+    let secs = |n| Some(std::time::Duration::from_secs(n));
+    let http: ureq::Agent = ureq::Agent::config_builder().timeout_connect(secs(3)).timeout_recv_response(secs(3)).timeout_recv_body(secs(1)).http_status_as_error(false).build().into();
+    let ask = |key: Option<&str>| {
+        let mut r = http.get(url);
+        if messages {
+            r = r.header("anthropic-version", "2023-06-01");
+        }
+        if let Some(k) = key {
+            r = if messages { r.header("x-api-key", k.trim()) } else { r.header("Authorization", format!("Bearer {}", k.trim())) };
+        }
+        r.call()
+    };
+    let mut r = match ask(Some(key)) {
+        Ok(r) => r,
+        Err(_) => return Tried::Silent,
+    };
+    match r.status().as_u16() {
+        401 => Tried::Refused,
+        400 => {
+            let said = r.body_mut().with_config().limit(4096).read_to_string().unwrap_or_default().to_lowercase();
+            if said.contains("api key") || said.contains("api_key") || said.contains("apikey") { Tried::Refused } else { Tried::Unsaid }
+        }
+        200..=299 => match ask(None) {
+            Ok(r) if matches!(r.status().as_u16(), 401 | 403) => Tried::Accepted,
+            _ => Tried::Unsaid,
+        },
+        _ => Tried::Unsaid,
+    }
+}
+
+/// Whether `l`'s key is one saved here that can be taken out (not a sign-in, not only the environment's).
+pub fn saved_here(l: &Login) -> bool {
+    l.sign_in().is_empty() && l.vars.iter().any(|v| saved_key(v).is_some())
+}
+
+/// `l`'s saved key out of keys.json. The variables another provider still reads stay with it.
+pub fn forget_key(l: &Login) -> anyhow::Result<()> {
+    l.vars.iter().try_for_each(|v| put_saved(v, None).map(|_| ()))
+}
+
 /// An entry of keys.json set, or taken out with None (a file that does not parse is left alone: an error, not a reset).
 fn put_saved(var: &str, value: Option<Value>) -> anyhow::Result<std::path::PathBuf> {
     let p = keys_file().ok_or_else(|| anyhow::anyhow!("HOME not set"))?;
@@ -3180,6 +3262,45 @@ mod tests {
     use super::*;
 
     /// A plan's address runs with no price listed (the plan pays); an address that is not all plans, or unknown, does not.
+    /// A key as it is typed and as a provider answers it: what cannot be one is told before anything is sent; only a clear
+    /// no counts as refused, and only a list that is closed without the key says it is good.
+    #[test]
+    fn a_key_is_tried_before_it_is_saved() {
+        use super::{Tried, not_a_key, try_key_at};
+        use std::io::{Read, Write};
+        for bad in ["my deepseek key", "https://example.com/keys", "sk-one\nsk-two", "sk-\u{201c}x\u{201d}"] {
+            assert!(not_a_key(bad).is_some(), "{bad:?}");
+        }
+        for good in ["sk-ant-api03-x_y-Z==", "  gsk_stand-in\n", "a.b:c/d+e", ""] {
+            assert_eq!(not_a_key(good), None, "{good:?}");
+        }
+        // a server that answers by whether the request carries a key: (with it, without it, body)
+        let ask = |with: u16, without: u16, body: &'static str, messages: bool| {
+            let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let url = format!("http://{}/v1/models", l.local_addr().unwrap());
+            std::thread::spawn(move || {
+                for s in l.incoming().take(2) {
+                    let (mut s, mut b) = (s.unwrap(), [0u8; 4096]);
+                    let n = s.read(&mut b).unwrap_or(0);
+                    let head = String::from_utf8_lossy(&b[..n]).to_lowercase();
+                    let keyed = head.contains(if messages { "x-api-key: sk-stand-in" } else { "authorization: bearer sk-stand-in" });
+                    let _ = write!(s, "HTTP/1.1 {} X\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}", if keyed { with } else { without }, body.len());
+                }
+            });
+            try_key_at(&url, messages, " sk-stand-in ")
+        };
+        assert_eq!(ask(401, 401, "", false), Tried::Refused);
+        assert_eq!(ask(200, 401, "{}", false), Tried::Accepted);
+        assert_eq!(ask(200, 401, "{}", true), Tried::Accepted, "Anthropic's header");
+        assert_eq!(ask(200, 200, "{}", false), Tried::Unsaid, "a list anyone may read");
+        assert_eq!(ask(400, 400, "{\"error\":\"Incorrect API key provided\"}", false), Tried::Refused);
+        assert_eq!(ask(400, 400, "{\"error\":\"bad request\"}", false), Tried::Unsaid);
+        for other in [403, 404, 429, 500] {
+            assert_eq!(ask(other, 401, "", false), Tried::Unsaid, "{other} is no word on the key");
+        }
+        assert_eq!(try_key_at("http://127.0.0.1:9/v1/models", false, "sk-stand-in"), Tried::Silent);
+    }
+
     #[test]
     fn the_plan_pays_where_every_provider_there_is_a_plan() {
         assert!(plan_pays_at("https://token-plan.maas.qwencloudapi.com/compatible-mode/v1/"));

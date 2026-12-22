@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 35 (2026-12-22), which did D7; review 34 did D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and 28 P0. P0 to D3
-went out in 0.10.0; D4 to D7 are not released. Next is D8. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 36 (2026-12-22), which did D8; review 35 did D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and 28 P0. P0 to D3
+went out in 0.10.0; D4 to D8 are not released. Next is D9. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -53,8 +53,9 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
 - [x] **D7 · Work.** Stop a native terminal, exit or lose its folder, platform clipboard shortcuts, ANSI palettes,
   flooded output, agent details and back, agent failure and cancellation, concurrent attention, PR check failures
   and minimum width across tabs. Done in review 35: results below.
-- [ ] **D8 · Settings.** Zoom and fonts, auto-compact thresholds, failed routing saves, data policy, key validation,
-  usage configuration, MCP and hook edits, plugin import and enable, date ranges, extreme amounts and empty accounts.
+- [x] **D8 · Settings.** Zoom and fonts, auto-compact thresholds, failed routing saves, data policy, key validation,
+  usage configuration, MCP and hook edits, plugin import and enable, date ranges, extreme amounts and empty accounts. Done in review 36:
+  results below.
 - [ ] **D9 · Motion.** Hover and press timing, dialog and menu exits, rapid sidebar reorders, streaming frames,
   copy feedback, error reveal, completion transitions, competing motion and idle CPU/animation budget.
 - [ ] **C1 · Welcome.** No configured provider, fresh onboarding and alternative mark alignments.
@@ -64,7 +65,8 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
 - [ ] **C3 · Cockpit.** Switch designs mid-scroll, wide empty dashboard alternatives and long-run metric accuracy.
 - [ ] **C4 · Pickers.** Mixed mouse and keyboard navigation, minimum-width forms, long provider filters and model
   disambiguation in very short panes. From review 32: `/resume` doesn't show which conversations are pinned. From review
-  33: `/model` doesn't put one ID's providers together, and doesn't show each one's effort levels.
+  33: `/model` doesn't put one ID's providers together, and doesn't show each one's effort levels. From review 36:
+  `/login` saves a key without asking its provider first, and has no way to remove one.
 - [ ] **C5 · Writing.** Image visibility, paste expansion, word-wise Vim movement across combined characters,
   cursor styles and keyboard protocols.
 - [ ] **C6 · Working.** Prolonged waits, retry types, resuming stopped tools, queue permutations and parallel approvals.
@@ -346,6 +348,54 @@ program that breaks a long link over lines by itself still cuts it.
 tests the shells. On the same build, each in both engines: P0 64, reading 67, composer 226, looks 1,650, navigation 69,
 models 74, review 98, workflows 80, journeys 66, none failed. The sweep fails the same 166 known steps before and after.
 
+## D8 results (review 36, 2026-12-22)
+
+The built window over the real core in a home folder of its own, its settings folder made read-only or its files broken
+where the case needs it, and the fixture bridge for the rest, both engines. No real key was used.
+
+| Case | D7's build | Now |
+|---|---|---|
+| A cap that can't be written | "Saved", and the old cap stays | "Not saved", the file and why |
+| A hook that can't be written | "Saved" beside "Permission denied"; the text is gone | "Not saved" and why; the text stays |
+| A comma too many in `hooks.json`, then one hook set | Every other project's hook is lost | Said; the file is left alone |
+| `hooks.json` holds a list | The conversation's process ends | Said |
+| The same slip in `mcp.json` | "No servers yet." | Said, with line and column |
+| The same slip in `keys.json` | Every provider without a key | Said over the list |
+| "Answer general questions as a chat" off | Forgotten by the next conversation | Kept |
+| "my deepseek key", an address, another provider's key | "Key saved" | Refused, with why |
+| A key the provider doesn't take | "Key saved" | "Groq refused this key: not saved" |
+| No network when a key is saved | "Key saved" | Saved, "Not checked" |
+| Remove a saved key | Not in the window | Change key, Remove…, a question |
+| A server's path with a space, in quotes | Cut in two | One argument |
+| A server added under a name that is taken | Replaced; what was written by hand is lost | Said first; the button is Replace |
+| × on a server or a plugin | Gone | Gone, with Undo |
+| A plugin whose code changed since it was read | Nothing happens | Said |
+| Safe mode while a conversation works | Reloads; the conversation goes on without a window | Asks; it is ended |
+| Settings before the conversation is ready | "Loading…" for good | Fills in; after 4 s says why |
+| Auto-compact at 65, by hand | Nothing chosen | 65% chosen |
+| A global shortcut that isn't one | The old one is off until a restart | How to write it; the old one works |
+| Closed with a cap typed | Lost without a word | A message with Back to Settings |
+| The usage range's start typed past its end | The end moves along for good | Said; the end stands |
+| 89 trillion tokens | "89001.0 B" | "89.0 T" |
+| A message on the start page | On the "Today" line, a button | At the window's foot |
+
+D4's pins were refused by the app's shell, whose list of allowed requests lacked them: only the fixture bridge took them. Not
+released in between. The shell's test now reads every request the window can send.
+
+Left as they are: money and long names at extremes, empty accounts, and every part of Settings at each text size and at
+960 × 600 (they fit); allowances out of range (refused in words); a server that never answers (said after 30 s).
+
+Known limits: the check of a key asks for the provider's list of models, so a key without credit or rights passes; xAI and
+OpenRouter's public list need their own ways, which are built in. Undo of a server is in the window, not in `/mcp`. WebKit's
+date field moves on by the arrow keys, not by itself, as in any page. Settings with a run log of 97 MB answers in 0.8 s on
+a debug build. The global shortcut and the shell's side were checked by its tests, not in a running app.
+
+`review/settings.cjs` checks all of this (109 checks in each engine; D7's build passes 21 and stops in most parts), the
+core's and the shell's tests the files. On the same build, each in both engines: P0 64, reading 67, composer
+226, looks 1,650, navigation 69, models 74, review 98, work 112, workflows 80, journeys 66, none failed. One of reading's failed
+once on a busy machine and passed four times after; D7's build does the same. The sweep fails the same 166 known steps before
+and after; its two steps for a range's end before its start were brought to the new behaviour.
+
 ## Blocked or deliberately excluded
 
 The 14 environment-dependent checks need native accounts or downloads (login/expiry/logout, update and restart,
@@ -373,7 +423,8 @@ accent on every ground without a browser, and the controls' states on a built wi
 [reading](../desktop/review/reading.cjs) checks answers as they are written, scrolled, selected, copied and opened in an
 editor; [navigation](../desktop/review/navigation.cjs) checks the sidebar with hundreds of conversations;
 [models](../desktop/review/models.cjs) checks the model picker; [review](../desktop/review/review.cjs) checks Review;
-[work](../desktop/review/work.cjs) checks the work panel, and what asks for you. Record build metrics in the
+[work](../desktop/review/work.cjs) checks the work panel, and what asks for you;
+[settings](../desktop/review/settings.cjs) checks Settings and the usage dates. Record build metrics in the
 [changelog](../CHANGELOG.md) and keep live provider testing separate.
 [sweep](../desktop/review/sweep.cjs) is behind the interface: 122 of its checks fail on 0.9.0 itself (review 28), so
 compare it with an unmodified build until it is brought up to date.

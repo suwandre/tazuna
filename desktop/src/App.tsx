@@ -62,7 +62,7 @@ const editorOf = (apps: string[]) => { const all = apps.filter((a) => a !== "fil
 // plan running low, Claude signed out, a model not restored
 const ROUTE_LINE = typeof localStorage !== "undefined" && localStorage.getItem("tazuna.route-line") === "on";
 const NO_USAGE: Usage = { contextPct: 0, contextUsed: "0", contextMax: "", plan5h: null, plan5hReset: "", planWeek: null, threadCost: 0, threadTurns: 0, cachedPct: 0, saved: 0, today: 0, todayTurns: 0, todaySeries: [], balance: null };
-import { ACCENT, ACCENTS, NUMBERS, THEME, accentNow, applyLooks, darkNow, look, useLook } from "./lib/chrome";
+import { ACCENT, ACCENTS, NUMBERS, THEME, accentNow, applyLooks, darkNow, look, stepZoom, useLook } from "./lib/chrome";
 import { HOTKEY, composed, core, defaultHotkey, inTauri, menuKeys, mergeAgent, mergeSub, type SubFull, type Accounts, type ClaudeSetup, type Diff, type ModelChoice, type Models, type SendDraft, type SessionRow, type Sessions, type UsageSource, type View } from "./lib/tazuna";
 import { startPick, withEffort, withModel, type StartPick } from "./lib/startPick";
 import { listen } from "@tauri-apps/api/event";
@@ -551,6 +551,11 @@ function useTheme() {
         e.preventDefault();
         flip();
       }
+      // the text size, as a browser's zoom: ⌘+, ⌘- and ⌘0 (with Ctrl they are the shell's in a terminal)
+      if (inTauri && (e.metaKey || e.ctrlKey && !(e.target as Element | null)?.closest?.(".xterm")) && !e.altKey && (e.key === "0" ? !e.shiftKey : /^[-=+_]$/.test(e.key))) {
+        e.preventDefault();
+        toast(`Text size: ${stepZoom(e.key === "0" ? 0 : /[-_]/.test(e.key) ? -1 : 1)}`, { key: "zoom" });
+      }
     };
     window.addEventListener("keydown", key);
     return () => { media.removeEventListener("change", applyLooks); window.removeEventListener("keydown", key); };
@@ -689,6 +694,11 @@ export default function App() {
   const allTurns = endedKey(threads);
   const reloadWidgets = () => widgets.list().then((w) => setUserWidgets(w ?? [])).catch(() => {});
   useEffect(() => { if (inTauri) reloadWidgets(); }, [allTurns]);
+  /** One off the window, with a way back (its folder is only moved). */
+  const removeWidget = (id: string) => {
+    const title = userWidgets.find((w) => w.id === id)?.title ?? id, bad = (e: unknown) => toast(String(e), { kind: "error" });
+    widgets.remove(id).then((at) => toast(`Removed ${title}`, { key: "widget", action: { label: "Undo", run: () => { widgets.restore(id, at).catch(bad).then(reloadWidgets); } } }), bad).then(reloadWidgets);
+  };
   // enabled plugins run (each reloaded when its code changes, taken back when turned off or removed); none in safe mode
   useEffect(() => {
     if (!inTauri || safeMode()) return;
@@ -708,7 +718,7 @@ export default function App() {
   useEffect(() => {
     const offs = userWidgets.filter((w) => w.kind === "panel").map((w, i) => slots.register({ id: `panel:${w.id}`, slot: w.slot ?? "rail", order: 1000 + i, source: `panel:${w.id}`,
       render: ({ data }: { data: unknown }) => <UserPanel w={w} data={data} onEdit={() => editPanel(w.id)}
-        onRemove={() => widgets.remove(w.id).then(() => widgets.list().then((w) => setUserWidgets(w ?? []))).catch(() => {})} /> }));
+        onRemove={() => removeWidget(w.id)} /> }));
     return () => offs.forEach((off) => off());
   }, [userWidgets]);
   // creator mode checks its work: when a creator conversation finishes a turn, tazuna checks what it wrote without running
@@ -1850,8 +1860,7 @@ export default function App() {
         onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); setTimeout(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus(), 50); }} />}
       {overlay === "settings" && inTauri && <SettingsView onClose={() => { setKeyFocus(null); setOverlay(null); }} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder}
         onModelServers={() => { setKeyFocus(null); setOverlay(null); setManageServers(true); }}
-        onEnable={(w, on) => widgets.enable(w.id, w.print!, on).then(reloadWidgets).catch((e) => console.error(e))}
-        onRemove={(id) => widgets.remove(id).then(reloadWidgets).catch(() => {})} onChanged={reloadWidgets} />}
+        onBack={() => setOverlay("settings")} running={working} onEnable={(w, on) => widgets.enable(w.id, w.print!, on).finally(reloadWidgets)} onRemove={removeWidget} onChanged={reloadWidgets} />}
     </div>
     {inTauri ? <StatusBar usage={usage} version={appVersion} idle={fresh || failed} numbers={numbersAt === "bar"} accounts={accts} here={hereAccts} turns={turnsOf(messages)} busy={busy} cache={view?.cache}
       canCompact={view?.compact} compacting={view?.compacting} blocks={view?.blocks.length} onCompact={compact} thread={active}

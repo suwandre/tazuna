@@ -1,5 +1,6 @@
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { useDialog } from "../lib/dialog";
 import { dismiss, hold, useToasts, type Toast } from "../lib/toast";
 import { progressText, useUpdate } from "../lib/update";
@@ -47,7 +48,12 @@ export function Toaster() {
       if (document.querySelector("section[aria-label='Review changes']")) { setLift(44); return; }
       const box = [...document.querySelectorAll<HTMLElement>("main [data-composer], [data-composer]")].find((e) => e.offsetParent);
       const r = box?.getBoundingClientRect();
-      setLift(r && r.top > 0 && r.top < innerHeight ? Math.max(16, Math.round(innerHeight - r.top + 12)) : 112);
+      // the start page has its box in the middle: at the window's foot, off the "Today" line over the box (review 36)
+      const up = !r || r.top <= 0 || r.top >= innerHeight ? 112 : r.bottom < innerHeight - 140 ? 44 : Math.max(16, Math.round(innerHeight - r.top + 12));
+      // a page over it all that reaches down there: under its foot, or at the window's edge (one snackbar is some 42 px;
+      // "Removed… Undo" sat on Settings' rows, review 36)
+      const foot = [...document.querySelectorAll("[aria-modal=true]")].pop()?.getBoundingClientRect().bottom ?? 0;
+      setLift(foot > innerHeight - up - 42 ? Math.max(8, Math.round(innerHeight - foot - 54)) : up);
     };
     place();
     const t = setInterval(place, 400);
@@ -92,7 +98,8 @@ export function Toaster() {
   };
   const grab = `touch-none ${dragging ? "cursor-grabbing select-none" : "cursor-grab"}`;
   return <>
-    {shown && <div className="pointer-events-none fixed inset-x-0 z-50 flex justify-center" style={{ bottom: lift }}>
+    {/* on the body: under a page it lies on the status bar, which is over everything in the window's own part */}
+    {shown && createPortal(<div className="pointer-events-none fixed inset-x-0 z-50 flex justify-center" style={{ bottom: lift }}>
      <div ref={stack} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)} className="flex flex-col items-center gap-2" style={{ transform: `translate(${off[0]}px, ${off[1]}px)` }}>
       {/* an update on its way: its progress until the restart (no close: it cannot be stopped halfway) */}
       {update.installing && (
@@ -116,7 +123,7 @@ export function Toaster() {
         </div>
       ))}
      </div>
-    </div>}
+    </div>, document.body)}
     {modal && <ToastDialog key={modal.id} t={modal} />}
   </>;
 }

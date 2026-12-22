@@ -6,7 +6,7 @@ import { checkUpdate, installUpdate, progressText, useUpdate } from "../lib/upda
 import { safeMode } from "../lib/plugins";
 import { HOTKEY, core, defaultHotkey, usageReq, type Allowance, type GalleryItem, type Hook, type Learned, type Mcp, type Provider, type Settings, type SignIn, type UsageMethod, type UsageSource } from "../lib/tazuna";
 import { asked0, askUsage, cap as capital, usageAnswer, usageExpire, usageState, type Asked } from "../lib/health";
-import { matchesWords } from "../lib/types";
+import { andList, matchesWords, usd } from "../lib/types";
 import { dryRun, summary, widgets, type UserWidget } from "../lib/widgets";
 import { ACCENT, ACCENTS, LIVE, NUMBERS, PROSE, STATS, TEXT_SIZES, THEME, ZOOM, accentNow, look } from "../lib/chrome";
 import { Parts } from "./Sep";
@@ -22,7 +22,7 @@ import { toast } from "../lib/toast";
 // of rows (a setting's name and what it does on the left, its control on the right), so the page reads as parts and
 // not as one run of text (2026-11-18).
 type PluginProps = {
-  items?: UserWidget[]; onEnable?: (w: UserWidget, on: boolean) => void; onEdit?: (id: string) => void; onRemove?: (id: string) => void;
+  items?: UserWidget[]; /** fails when it could not (its code changed since it was read) */ onEnable?: (w: UserWidget, on: boolean) => Promise<unknown>; onEdit?: (id: string) => void; onRemove?: (id: string) => void;
   /** a panel or plugin came in (a file, the gallery): the list again */
   onChanged?: () => void;
 };
@@ -63,6 +63,9 @@ export function keySaid(text: string): string {
     const trusted = /^(\S+) may see the code now \(trusted-providers\)$/.exec(part);
     if (trusted) return `${trusted[1]} may now see your code`;
     if (/^its models are in the model picker$/.test(part)) return "";
+    // what the provider said to it (core 0.11), before it was saved
+    const silent = /^not checked, (\S+) didn't answer$/.exec(part);
+    if (silent) return `Not checked: ${silent[1]} didn't answer`;
     return part.charAt(0).toUpperCase() + part.slice(1);
   }).filter(Boolean).join(". ") + ".";
 }
@@ -72,7 +75,25 @@ export function keySaid(text: string): string {
 const ENV_ONLY = "key in this terminal only";
 const keyState = (k: string) => (k === ENV_ONLY ? "key from the environment only, not saved" : k);
 
-export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onRemove, onChanged, chat, onModelServers }: { onClose: () => void;
+/** Why something was not kept, without the system's number for it. */
+const why = (text: string) => text.replace(/ \(os error \d+\)$/, "");
+/** An amount for the cap as typed: "$5", "1.50", "1,50" (a comma and two digits are cents, "1,500" is not taken for one). */
+const dollars = (typed: string) => typed.trim().replace(/^\$\s*/, "").replace(/^(\d+),(\d{1,2})$/, "$1.$2");
+const amountText = (n: number) => n.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 });
+
+/** The settings the core keeps, each as one word: what was asked and what came back are compared by it. */
+type Kept = "route" | "data" | "compact" | "reasoning" | "cap";
+const keptNow = (x: Settings): Record<Kept, string> => ({ route: x.route ? "on" : "off", data: x.data_any ? "any" : "trusted", compact: x.autocompact == null ? "default" : String(x.autocompact),
+  reasoning: x.reasoning_as_text === "off" ? "off" : "auto", cap: x.spend_cap == null ? "none" : String(x.spend_cap) });
+
+/** What was typed and not saved when Settings closed: there again when it opens (a key never is). */
+const left: { cap?: string; hook?: { cwd: string; text: string }; keys?: string; server?: { name: string; target: string } } = {};
+
+export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdit, onRemove, onChanged, chat, onModelServers, onBack, running = 0 }: { onClose: () => void;
+  /** Settings again, after it closed with something typed and not saved */
+  onBack?: () => void;
+  /** the conversations working now: a reload of the window stops them */
+  running?: number;
   /** opened from a plain chat: what is a project's alone (the command after each turn) says so, with no home-folder command */
   chat?: boolean;
   /** opened on this provider (the model picker's "No key yet"): its row in view, its key field open */
@@ -85,13 +106,20 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
   const [tab, setTabNow] = useState(() => normalizeTab(localStorage.getItem(TAB)));
   const setTab = (t: string) => { localStorage.setItem(TAB, t); setTabNow(t); };
   // how the window looks (lib/chrome.ts keeps and applies it)
-  const [looks, setLooks] = useState(() => ({ theme: localStorage.getItem(THEME) ?? "system", accent: accentNow(), zoom: localStorage.getItem(ZOOM) ?? "1", prose: localStorage.getItem(PROSE) ?? "serif",
-    stats: localStorage.getItem(STATS) === "rows" ? "rows" : "tiles", numbers: localStorage.getItem(NUMBERS) ?? "under", live: localStorage.getItem(LIVE) === "off" ? "off" : "on" }));
-  const setLook = (key: string, name: keyof typeof looks, v: string) => { look(key, v); setLooks((l) => ({ ...l, [name]: v })); };
+  const readLooks = () => ({ theme: localStorage.getItem(THEME) ?? "system", accent: accentNow(), zoom: localStorage.getItem(ZOOM) ?? "1", prose: localStorage.getItem(PROSE) ?? "serif",
+    stats: localStorage.getItem(STATS) === "rows" ? "rows" : "tiles", numbers: localStorage.getItem(NUMBERS) ?? "under", live: localStorage.getItem(LIVE) === "off" ? "off" : "on" });
+  const [looks, setLooks] = useState(readLooks);
+  // changed here or by the keyboard (the theme, the text size)
+  useEffect(() => { const on = () => setLooks(readLooks()); window.addEventListener("tz-looks", on); return () => window.removeEventListener("tz-looks", on); }, []);
+  // seven choices gone on one click: it can be taken back
   const resetLooks = () => {
-    for (const key of [ACCENT, ZOOM, PROSE, STATS, NUMBERS, LIVE]) localStorage.removeItem(key);
+    const keys = [ACCENT, ZOOM, PROSE, STATS, NUMBERS, LIVE, THEME], before = keys.map((k) => localStorage.getItem(k));
+    for (const key of keys) localStorage.removeItem(key);
     look(THEME, "system");
-    setLooks({ theme: "system", accent: "Ai", zoom: "1", prose: "serif", stats: "tiles", numbers: "under", live: "on" });
+    if (before.some((v, i) => v != null && !(keys[i] === THEME && v === "system"))) toast("Appearance is back to the defaults", { key: "looks", action: { label: "Undo", run: () => {
+      keys.forEach((k, i) => (before[i] == null ? localStorage.removeItem(k) : localStorage.setItem(k, before[i]!)));
+      look(THEME, before[6] ?? "system");
+    } } });
   };
   // a provider's key field shows when asked for (seven open fields down the page read as a form to fill in)
   const [keyFor, setKeyFor] = useState<string | null>(focus ?? null);
@@ -105,24 +133,50 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
   // Antseed's gateway as typed on its row while its key field is open (absent: the one in use, unchanged)
   const [gateways, setGateways] = useState<Record<string, string>>({});
   const [askAny, setAskAny] = useState(false);
-  const [keysNow, setKeysNow] = useState(() => localStorage.getItem(HOTKEY) ?? defaultHotkey);
-  const [hotkeyNote, setHotkeyNote] = useState("");
-  const [cap, setCap] = useState<string | null>(null);
+  const hotkeyKept = () => localStorage.getItem(HOTKEY) ?? defaultHotkey;
+  const [keysNow, setKeysNow] = useState(() => left.keys ?? hotkeyKept());
+  const [hotkeyNote, setHotkeyNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [cap, setCap] = useState<string | null>(left.cap ?? null);
   const [capSaved, setCapSaved] = useState(false);
-  const [savingCap, setSavingCap] = useState(false);
   // Only an intentionally empty field removes a cap. Infinity serializes as JSON null.
-  const amount = cap?.trim() ?? "";
+  const amount = dollars(cap ?? "");
   const invalidCap = !!amount && (!/^(?:\d+\.?\d*|\.\d+)$/.test(amount) || !Number.isFinite(Number(amount)));
   const [hookSaved, setHookSaved] = useState(false);
-  // Claude's auto-compact: the last choice ("default", "80"), shown at once with a spinner until the settings come back with
-  // it (an older reply does not end it; the newest click wins), a send that failed, or 6 s; then "Not saved" where it did not
-  // take (the core says nothing else: a notice went to the conversation behind the dialog)
-  // (`compactLast`: the last value asked, kept past its wait: a reply after the 6 s that carries it takes the note away)
-  const [compactAt, setCompactAt] = useState<string | null>(null), compactAsk = useRef<string | null>(null), compactLast = useRef<string | null>(null);
-  const [compactNote, setCompactNote] = useState(false);
-  const compactSaid = (v: number | null | undefined) => (v == null ? "default" : String(v));
-  const compactEnd = (saved: boolean) => { compactAsk.current = null; setCompactAt(null); setCompactNote(!saved); };
-  useEffect(() => { if (compactAt == null) return; const t = setTimeout(() => compactEnd(false), 6000); return () => clearTimeout(t); }, [compactAt]);
+  // A setting the core keeps: what was asked shows at once, with a spinner until the settings come back with it (an older
+  // reply does not end it; the newest click wins). Where the core could not keep it, it says why; no word of it for 6 s, or
+  // no core to ask, is "Not saved" too. `last`: what was asked, past its wait: a late reply that has it takes the note away.
+  // (Auto-compact alone had this until 0.11.0: a cap that could not be written read "Saved", review 36.)
+  const [waiting, setWaiting] = useState<Partial<Record<Kept, string>>>({}), waits = useRef(waiting), last = useRef<Partial<Record<Kept, string>>>({});
+  const [refused, setRefused] = useState<Partial<Record<Kept, string>>>({});
+  const asks = useRef<Partial<Record<Kept, number>>>({});
+  const ended = (name: Kept, bad?: string) => {
+    const { [name]: _, ...rest } = waits.current;
+    setWaiting((waits.current = rest));
+    setRefused(({ [name]: _, ...r }) => (bad == null ? r : { ...r, [name]: bad }));
+    if (name === "cap" && bad == null) { setCap(null); setCapSaved(true); setTimeout(() => setCapSaved(false), 2500); }
+  };
+  const keep = (name: Kept, value: string, send: () => Promise<unknown>) => {
+    const n = (asks.current[name] ?? 0) + 1;
+    asks.current[name] = n;
+    last.current[name] = value;
+    setWaiting((waits.current = { ...waits.current, [name]: value }));
+    setRefused(({ [name]: _, ...r }) => r);
+    const mine = () => waits.current[name] != null && asks.current[name] === n;
+    send().then(refresh, () => { if (mine()) ended(name, "tazuna isn't running in this conversation"); });
+    setTimeout(() => { if (mine()) ended(name, ""); }, 6000);
+  };
+  const cameBack = (x: Settings) => {
+    const now = keptNow(x);
+    for (const name of Object.keys(waits.current) as Kept[]) if (waits.current[name] === now[name]) ended(name); else if (x.unsaved) ended(name, why(x.unsaved));
+    setRefused((r) => Object.fromEntries(Object.entries(r).filter(([name]) => last.current[name as Kept] !== now[name as Kept])));
+  };
+  const saving = (name: Kept) => waiting[name] != null && <LoaderCircle size={12} strokeWidth={2} className="animate-spin text-faint" aria-label="Saving" />;
+  const notSaved = (name: Kept) => refused[name] != null && <span role="status" className="block break-words text-bad">Not saved{refused[name] && `: ${refused[name]}`}</span>;
+  const saveCap = () => {
+    if (cap == null || invalidCap || waiting.cap != null) return;
+    setCapSaved(false);
+    keep("cap", amount ? String(Number(amount)) : "none", () => core.setSpendCap(amount ? Number(amount) : null));
+  };
   const [mcp, setMcp] = useState<Mcp | null>(null);
   const [mcpState, setMcpState] = useState<Record<string, { ok?: boolean; text: string }>>({});
   // sign-ins (core oauth.rs): the one whose warning is being confirmed, each one's progress and outcome, the ChatGPT plan's
@@ -130,7 +184,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
   const [confirming, setConfirming] = useState<string | null>(null);
   const [signing, setSigning] = useState<Record<string, SignIn>>({});
   const [welcome, setWelcome] = useState(false);
-  const [adding, setAdding] = useState({ name: "", target: "" });
+  const [adding, setAdding] = useState(left.server ?? { name: "", target: "" }), addAsk = useRef<string | null>(null);
   const [hook, setHook] = useState<Hook | null>(null);
   // each provider's ways to read its usage and the user's choice (core usage sources), what the console reader's visits
   // found, and a word on the last change (refused, signed out of a console)
@@ -167,55 +221,113 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
   const [checking, setChecking] = useState(false);
   // a plugin read before it is enabled (its code and what it would register, from one read); sharing and the gallery
   const [reading, setReading] = useState<{ w: UserWidget; code: string; print: string; would: string } | null>(null);
-  const [plugNote, setPlugNote] = useState("");
+  const [plugNote, setPlug] = useState({ text: "", bad: false });
+  const setPlugNote = (text: string, bad = false) => setPlug({ text, bad });
   const [gallery, setGallery] = useState<{ items?: GalleryItem[]; error?: string } | null>(null);
   // the gallery entries asked for and not yet in: each answer is taken once (a second click or listener adds no copy)
   const asked = useRef(new Set<string>());
   const [, setAskedN] = useState(0);
   const read = async (w: UserWidget) => {
     const c = await widgets.code(w.id).catch(() => null);
-    if (!c) { setPlugNote(`Could not read ${w.title}'s code.`); return; }
+    if (!c) { setPlugNote(`Could not read ${w.title}'s code.`, true); return; }
+    // the code at once: the trial run takes up to 5 s
+    setReading({ w, code: c.code, print: c.print, would: "Trying it in a sandbox…" });
     const r = await dryRun(w.id);
     // what a trial run saw it register: the plugin's own behaviour there, not a promise (it can act differently later)
-    setReading({ w, code: c.code, print: c.print, would: r.error ? `In a trial run it failed: ${r.error}` : `In a trial run it registered: ${summary(r.rec) || "nothing"}` });
+    setReading((now) => (now?.w.id === w.id && now.print === c.print ? { ...now, would: r.error ? `In a trial run it failed: ${r.error}.` : `In a trial run it registered: ${summary(r.rec) || "nothing"}.` } : now));
   };
+  const turn = (w: UserWidget, on: boolean) => Promise.resolve(onEnable?.(w, on)).then(() => true, (e) => { setPlugNote(`${w.title} is not ${on ? "on" : "off"}: ${e}`, true); return false; });
   const arrived = (id: string | null, from: string) => {
     if (!id) return;
     onChanged?.();
     setPlugNote(`Added ${id} from ${from}. A plugin stays off until you read its code and enable it; a panel shows at once, sandboxed.`);
   };
-  const [hookCmd, setHookCmd] = useState<string | null>(null);
-  const canAdd = !!adding.name.trim() && !!adding.target.trim();
-  const addServer = () => {
-    const name = adding.name.trim();
-    setMcpState((all) => ({ ...all, [name]: { text: "connecting…" } }));
-    core.mcpAdd(name, adding.target.trim()).then(() => setAdding({ name: "", target: "" }));
+  const [hookCmd, setHookCmd] = useState<string | null>(null), hookAsk = useRef<string | null>(null);
+  const saveHook = () => {
+    if (hookCmd == null) return;
+    hookAsk.current = hookCmd.trim();
+    core.hook(hookAsk.current).catch(() => { hookAsk.current = null; setHook((h) => h && { ...h, note: "Not saved: tazuna isn't running in this conversation" }); });
   };
+  const canAdd = !!adding.name.trim() && !!adding.target.trim();
+  // one of that name is there: it would go, with its login and what was written by hand in mcp.json
+  const taken = !!mcp?.servers.some((m) => m.name === adding.name.trim());
+  // the fields are emptied once the core took it: a refused name or a list it cannot write left nothing to correct
+  const addServer = () => {
+    addAsk.current = adding.name.trim();
+    core.mcpAdd(addAsk.current, adding.target.trim()).catch(() => { addAsk.current = null; setMcp((m) => m && { ...m, note: "Not added: tazuna isn't running in this conversation" }); });
+  };
+  const dropAsk = useRef<{ name: string; tid: string } | null>(null);
+  const removeServer = (name: string) => { dropAsk.current = { name, tid: core.now() }; core.mcpRemove(name).catch(() => { dropAsk.current = null; }); };
   const saveHotkey = () => core.hotkey(keysNow.trim())
-    .then(() => { localStorage.setItem(HOTKEY, keysNow.trim()); setHotkeyNote(keysNow.trim() ? "Saved." : "Off."); })
-    .catch((e) => setHotkeyNote(`Not set: ${e}. Another app may hold it.`));
+    .then(() => { localStorage.setItem(HOTKEY, keysNow.trim()); setHotkeyNote({ text: keysNow.trim() ? "Saved." : "Off." }); })
+    // the core of it says why; the one before is on again
+    .catch((e) => setHotkeyNote({ text: `Not set: ${e}.${hotkeyKept() ? ` ${hotkeyKept()} stays.` : ""}`, bad: true }));
   const refresh = () => core.settings().catch(() => {});
+  // closed with something typed and not saved: said, and kept for when it opens again
+  const unsaved = useRef<() => string[]>(() => []);
+  unsaved.current = () => {
+    // (one that is on its way counts as saved)
+    left.cap = cap != null && waiting.cap == null && amount !== (st?.spend_cap == null ? "" : amountText(st.spend_cap)) ? cap : undefined;
+    const hookLeft = hook && hookCmd != null && hookAsk.current == null && hookCmd.trim() !== (hook.after_turn ?? "");
+    // one typed for another project stays its own
+    left.hook = hookLeft ? { cwd: hook.cwd, text: hookCmd } : left.hook?.cwd !== hook?.cwd ? left.hook : undefined;
+    left.keys = keysNow.trim() !== hotkeyKept() ? keysNow : undefined;
+    left.server = addAsk.current == null && (adding.name.trim() || adding.target.trim()) ? adding : undefined;
+    return [left.cap != null && "the cap", left.keys != null && "the shortcut", hookLeft && "the project hook", left.server && "the MCP server",
+      ...Object.entries(keys).filter(([p, k]) => k.trim() && !(signing[p] && signing[p].ok == null)).map(([p]) => `the key for ${p}`)].filter((x): x is string => !!x);
+  };
+  const onClose = () => {
+    const names = unsaved.current();
+    shut();
+    if (names.length) toast(`Not saved: ${andList(names)}`, { key: "unsaved", ...(onBack && { action: { label: "Back to Settings", run: onBack } }) });
+  };
   // asked once when opened (the window re-renders on every streamed view, with a new onClose each time)
   const close = useRef(onClose);
   close.current = onClose;
   // Escape steps out of inline sub-states (plugin code review, provider sign-in confirm, key field) before closing Settings
-  const subStateRef = useRef({ reading: false, confirming: false, keyFor: null as string | null });
-  subStateRef.current = { reading: !!reading, confirming: !!confirming, keyFor };
+  const [dropping, setDropping] = useState<string | null>(null), [reloading, setReloading] = useState<boolean | null>(null);
+  const subStateRef = useRef({ reading: false, confirming: false, asking: false, keyFor: null as string | null });
+  subStateRef.current = { reading: !!reading, confirming: !!confirming, asking: !!dropping || reloading != null || askAny, keyFor };
   useEffect(() => {
-    const off = core.onSettings((x) => { setSt(x); const said = compactSaid(x.autocompact);
-      if (said === compactLast.current) setCompactNote(false);
-      if (compactAsk.current != null && said === compactAsk.current) compactEnd(true); });
-    const offMcp = core.onMcp(setMcp), offStatus = core.onMcpStatus((m) => setMcpState((all) => ({ ...all, [m.name]: m }))), offHook = core.onHook(setHook);
+    const off = core.onSettings((x) => { setSt(x); cameBack(x); });
+    const offMcp = core.onMcp((m) => {
+      setMcp(m.note && (addAsk.current || dropAsk.current) ? { ...m, note: `Not ${addAsk.current ? "added" : "removed"}: ${m.note}` } : m);
+      // off the list, and back on it with its login (the conversation that took it off has them)
+      const gone = dropAsk.current;
+      dropAsk.current = null;
+      if (gone && !m.servers.some((s) => s.name === gone.name)) toast(`Removed ${gone.name}`, { key: "mcp", action: { label: "Undo", run: () => {
+        core.mcpRestoreIn(gone.tid).catch(() => toast(`${gone.name} could not be put back: that conversation is closed`, { kind: "error" })); } } });
+      const name = addAsk.current;
+      addAsk.current = null;
+      if (!name || m.note) return;
+      setAdding({ name: "", target: "" });
+      setMcpState((all) => ({ ...all, [name]: { text: "connecting…" } }));
+    });
+    const offStatus = core.onMcpStatus((m) => setMcpState((all) => ({ ...all, [m.name]: m })));
+    const offHook = core.onHook((h) => {
+      const asked = hookAsk.current;
+      setHook(asked != null && h.note ? { ...h, note: `Not saved: ${h.note}` } : h);
+      hookAsk.current = null;
+      if (asked == null) { if (left.hook?.cwd === h.cwd) setHookCmd((c) => c ?? left.hook!.text); return; }
+      if (h.note || (h.after_turn ?? "") !== asked) return;
+      setHookCmd(null); setHookSaved(true); setTimeout(() => setHookSaved(false), 2500);
+    });
     const offSign = core.onSignIn((m) => {
       setSigning((all) => ({ ...all, [m.provider]: m }));
+      // a key taken: its field closes; one refused stays there to be put right
+      if (m.ok) closeKey(m.provider);
+      if (m.ok != null && removing.current === m.provider) {
+        removing.current = null;
+        if (m.ok) { setSigning(({ [m.provider]: _, ...rest }) => rest); toast(`${m.provider}: ${m.text}`, { key: "key" }); }
+      }
       if (m.ok != null) { core.settings().catch(() => {}); core.models().catch(() => {}); }
       if (m.first) setWelcome(true);
     });
     const offGallery = core.onGallery(setGallery), offItem = core.onGalleryItem((g) => {
       if (g.file && !asked.current.delete(g.file)) return;
       setAskedN((n) => n + 1);
-      if (g.error || !g.text) { setPlugNote(`The gallery entry did not come: ${g.error ?? "empty"}`); return; }
-      widgets.importText(g.text).then((id) => arrived(id, "the gallery")).catch((e) => setPlugNote(`Not added: ${e}`));
+      if (g.error || !g.text) { setPlugNote(`The gallery entry did not come: ${g.error ?? "empty"}`, true); return; }
+      widgets.importText(g.text).then((id) => arrived(id, "the gallery")).catch((e) => setPlugNote(`Not added: ${e}`, true));
     });
     const offSources = core.onUsageSources((list, error, req) => {
       // a reply answers its request and every one before it; a refusal is said on its own request's row
@@ -226,7 +338,10 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
       setSources(Object.fromEntries(list.map((x) => [x.provider, x])));
       for (const x of list) if (x.methods.some((m) => m.id === "console")) learn(x.provider);
     });
-    const offConsole = core.onConsoleClosed(learn), offExit = core.onExit(() => fly(asked0));
+    const offConsole = core.onConsoleClosed(learn), offExit = core.onExit(() => {
+      fly(asked0);
+      setSigning((all) => Object.fromEntries(Object.entries(all).map(([p, s]) => [p, s.ok == null ? { ...s, ok: false, text: "Not done: tazuna stopped in this conversation" } : s])));
+    });
     core.usageSources().catch(() => {});
     refresh();
     core.mcp().catch(() => {});
@@ -237,30 +352,53 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
       const st_ = subStateRef.current;
       if (st_.reading) { e.preventDefault(); e.stopPropagation(); setReading(null); return; }
       if (st_.confirming) { e.preventDefault(); e.stopPropagation(); setConfirming(null); return; }
+      if (st_.asking) { e.preventDefault(); e.stopPropagation(); setDropping(null); setReloading(null); setAskAny(false); return; }
       if (st_.keyFor) { e.preventDefault(); e.stopPropagation(); closeKey(st_.keyFor); return; }
       e.preventDefault(); e.stopPropagation(); close.current();
     };
     window.addEventListener("keydown", esc, true);
     return () => { for (const o of [off, offMcp, offStatus, offHook, offGallery, offItem, offSign, offSources, offConsole, offExit]) o.then((f) => f()); window.removeEventListener("keydown", esc, true); };
   }, []);
+  // opened before the conversation's core runs (at a start), the ask is dropped: asked again each second until it answers,
+  // as Setup does (it read "Loading…" for good; review 36). `slow`: no answer yet after 4 of them
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    if (st) return;
+    let n = 0;
+    const t = setInterval(() => { if (++n === 4) setSlow(true); refresh(); core.mcp().catch(() => {}); core.hook().catch(() => {}); core.usageSources().catch(() => {}); }, 1000);
+    return () => { clearInterval(t); setSlow(false); };
+  }, [!!st]);
   // `key` given: what to send whatever the field holds ("" for Mistral's "Yes": keep the key it has); how it went comes
   // back as a `signin` line for the row
   const save = async (name: string, key = keys[name] ?? "") => {
-    setSigning((all) => { const { [name]: _, ...rest } = all; return rest; });
+    if (signing[name] && signing[name].ok == null) return;
+    // the provider is asked first (core 0.11): a second or two
+    setSigning((all) => ({ ...all, [name]: { provider: name, text: key.trim() ? "Checking the key…" : "Saving…" } }));
     // a gateway's row sends its gateway field too: the core saves it when it changed
     const gw = st?.providers.find((p) => p.name === name)?.gateway;
-    await core.login(name, key, gw != null ? gateways[name] ?? gw : undefined);
-    closeKey(name);
-    refresh(); core.models().catch(() => {});
+    await core.login(name, key, gw != null ? gateways[name] ?? gw : undefined)
+      .catch(() => setSigning((all) => ({ ...all, [name]: { provider: name, ok: false, text: "Not saved: tazuna isn't running in this conversation" } })));
+  };
+  const removing = useRef<string | null>(null);
+  const removeKey = (p: Provider) => {
+    removing.current = p.name;
+    setDropping(null); closeKey(p.name);
+    setSigning((all) => ({ ...all, [p.name]: { provider: p.name, text: "Removing…" } }));
+    core.removeKey(p.name).catch(() => setSigning((all) => ({ ...all, [p.name]: { provider: p.name, ok: false, text: "Not removed: tazuna isn't running in this conversation" } })));
   };
   // a key field closed (Cancel, Escape, saved): what was typed in it goes, so nothing abandoned is sent later
-  const closeKey = (name: string) => { setKeys((k) => ({ ...k, [name]: "" })); setGateways(({ [name]: _, ...rest }) => rest); setKeyFor(null); };
+  const closeKey = (name: string) => { setKeys((k) => ({ ...k, [name]: "" })); setGateways(({ [name]: _, ...rest }) => rest); setKeyFor((k) => (k === name ? null : k)); setDropping(null); };
   // something to save on a row: a key typed, or (Antseed) its gateway changed
-  const savable = (p: Provider) => !!keys[p.name] || (p.gateway != null && gateways[p.name] != null && gateways[p.name].trim() !== p.gateway);
+  const savable = (p: Provider) => !busy(p) && (!!keys[p.name]?.trim() || p.gateway != null && gateways[p.name] != null && gateways[p.name].trim() !== p.gateway);
   // a Gemini CLI account's Google Cloud project, typed on its row when its sign-in said it needs one
   const [projects, setProjects] = useState<Record<string, string>>({});
   const input = "rounded-md border border-line-strong bg-card px-2 py-1 font-mono text-[12px] text-ink outline-none focus:border-accent placeholder:font-sans placeholder:text-faint";
   const button = quietButton;
+  const trusted = st?.providers.filter((p) => p.trusted && !p.local).map((p) => p.name) ?? [];
+  const safe = (on: boolean) => { if (on) localStorage.setItem("tazuna.safe", "1"); else localStorage.removeItem("tazuna.safe"); location.reload(); };
+  // the code to read, in view: under a long list it opened below the edge
+  const shown = (el: HTMLElement | null) => { if (el && el !== seen.current) { seen.current = el; el.scrollIntoView({ block: "nearest" }); } };
+  const seen = useRef<HTMLElement | null>(null);
   // Yours: the providers with a key and the model servers running here; the rest under More providers
   const yours = st?.providers.filter((p) => p.key || p.local) ?? [], others = st?.providers.filter((p) => !p.key && !p.local) ?? [];
   const found = others.filter((p) => matchesWords(find, `${p.name} ${p.host}`));
@@ -294,8 +432,9 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
       {p.hint && <span className="block text-warn">{p.hint}</span>}
       {/* Mistral's key kept from before under Mistral Vibe: asked on both rows */}
       {p.unsure === "old_vibe" && p.name === "Mistral" && <span className="block text-warn">The key saved for both before stays under Mistral Vibe, unused: is it your Vibe key?</span>}
+      {dropping === p.name && <span className="block text-warn">Remove the saved key?{p.shares?.length ? ` ${andList(p.shares)} ${p.shares.length === 1 ? "uses" : "use"} it too.` : ""}</span>}
       {/* a sign-in: what to do now (a code to type, the browser tab), then how it went; a key's save, how it went */}
-      {signing[p.name] && <span role="status" className={`block ${signing[p.name].ok === false ? "text-bad" : signing[p.name].ok ? "text-ok" : "text-ink-2"}`}>{signing[p.name].ok ? keySaid(signing[p.name].text) : signing[p.name].text}
+      {signing[p.name] && <span role="status" className={`block ${signing[p.name].ok === false ? "text-bad" : signing[p.name].ok ? "text-ok" : "text-ink-2"}`}>{signing[p.name].ok ? keySaid(signing[p.name].text) : capital(why(signing[p.name].text))}
         {/* a key that opened a provider's models: straight to them (review 16) */}
         {signing[p.name].ok && /its models are in/.test(signing[p.name].text) && <button onClick={() => { onClose(); setTimeout(() => window.dispatchEvent(new Event(PICK_MODEL)), 0); }}
           className="ml-2 font-medium text-accent-ink hover:underline">Choose a model</button>}</span>}</>}>
@@ -321,7 +460,10 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
         <button onClick={() => core.openKeyPage(p.page).catch((e) => toast(`Could not open ${p.place}: ${e}`, { kind: "error" }))} aria-label={`Open ${p.place}`} title={`Open ${p.place}`} className="grid size-6 place-items-center rounded text-muted hover:text-ink"><ExternalLink size={14} strokeWidth={1.5} /></button>
       </>}
       {!p.local && !p.sign_in && <>
-        {keyFor === p.name ? <>
+        {dropping === p.name ? <>
+          <button onClick={() => setDropping(null)} className={quietButton}>Cancel</button>
+          <button autoFocus onClick={(e) => { if (e.detail < 2) removeKey(p); /* not by the second half of a double click */ }} className={accentButton}>Remove key</button>
+        </> : keyFor === p.name ? <>
           {/* Antseed's gateway: this machine's, or the address of one the user runs elsewhere (its key comes from its console) */}
           {p.gateway != null && <input value={gateways[p.name] ?? p.gateway} onChange={(e) => setGateways((g) => ({ ...g, [p.name]: e.target.value }))}
             onKeyDown={(e) => { if (e.key === "Enter" && savable(p)) save(p.name); }} aria-label={`${p.name} gateway`} title="The gateway's address, as https://gateway.example.com; empty: this machine's"
@@ -330,6 +472,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
             onKeyDown={(e) => { if (e.key === "Enter" && savable(p)) save(p.name); if (e.key === "Escape") { e.stopPropagation(); closeKey(p.name); } }} aria-label={`${p.name} key`}
             placeholder={p.key ? (p.gateway != null ? "Paste a new key (empty: keep it)" : "Paste a new key") : `Paste a key${p.example ? ` (${p.example})` : ""}`} autoComplete="off" spellCheck={false} className={`w-56 ${input}`} />
           <button disabled={!savable(p)} onClick={() => save(p.name)} className={button}>Save</button>
+          {p.saved && <button onClick={() => setDropping(p.name)} className={button}>Remove…</button>}
           <button onClick={() => closeKey(p.name)} className={quietButton}>Cancel</button>
         </> : <>
           {/* the same key on Mistral and Mistral Vibe: the row's line asks which it is; yes keeps it here (nothing typed is sent)
@@ -341,7 +484,7 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
           </>}
           {/* nothing typed saves the key the environment has (core: a login with no key and the key only there) */}
           {p.key === ENV_ONLY && <button onClick={() => save(p.name, "")} title="Keep this key for every start, readable by you only" className={button}>Save it</button>}
-          <button onClick={() => setKeyFor(p.name)} className={button}>{p.key ? (p.gateway != null ? "Change" : "Replace key") : "Add key"}</button>
+          <button onClick={() => setKeyFor(p.name)} className={button}>{p.key ? (p.gateway != null ? "Change" : "Change key") : "Add key"}</button>
         </>}
         <button onClick={() => core.openKeyPage(p.page).catch((e) => toast(`Could not open ${p.place}: ${e}`, { kind: "error" }))} aria-label={`Make a key in ${p.place}`} title={`Make a key in ${p.place}`} className="grid size-6 place-items-center rounded text-muted hover:text-ink"><ExternalLink size={14} strokeWidth={1.5} /></button>
       </>}
@@ -378,75 +521,78 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
           <Section title="Appearance">
             {/* the labels and the controls say it: no line under each (design review 14) */}
             <Row title="Theme">
-              <Segmented label="Theme" value={looks.theme} options={[["system", "System"], ["light", "Light"], ["dark", "Dark"]]} onChange={(v) => setLook(THEME, "theme", v)} />
+              <Segmented label="Theme" value={looks.theme} options={[["system", "System"], ["light", "Light"], ["dark", "Dark"]]} onChange={(v) => look(THEME, v)} />
             </Row>
             {/* design review 13 (D2): the accents, each drawn for both themes; a swatch shows the theme's own (styles.css) */}
             <Row title="Accent">
-              <Swatches label="Accent" value={looks.accent} options={ACCENTS} onChange={(v) => setLook(ACCENT, "accent", v)} />
+              <Swatches label="Accent" value={looks.accent} options={ACCENTS} onChange={(v) => look(ACCENT, v)} />
             </Row>
             <Row title="Text size">
-              <Segmented label="Text size" value={looks.zoom} options={TEXT_SIZES} onChange={(v) => setLook(ZOOM, "zoom", v)} />
+              <Segmented label="Text size" value={looks.zoom} options={TEXT_SIZES} onChange={(v) => look(ZOOM, v)} />
             </Row>
             <Row title="Answers">
-              <Segmented label="Answers" value={looks.prose} options={[["serif", "Serif"], ["sans", "Sans"]]} onChange={(v) => setLook(PROSE, "prose", v)} />
+              <Segmented label="Answers" value={looks.prose} options={[["serif", "Serif"], ["sans", "Sans"]]} onChange={(v) => look(PROSE, v)} />
             </Row>
             {/* the work panel's Stats: tiles, or rows on the desk (design review 14, S4 of mockups/v12.html) */}
             <Row title="Stats">
-              <Segmented label="Stats" value={looks.stats} options={[["tiles", "Tiles"], ["rows", "Rows"]]} onChange={(v) => setLook(STATS, "stats", v)} />
+              <Segmented label="Stats" value={looks.stats} options={[["tiles", "Tiles"], ["rows", "Rows"]]} onChange={(v) => look(STATS, v)} />
             </Row>
             {/* the conversation's numbers: the composer's strip, or the status bar, or nowhere (design review 14, mockups/v13.html) */}
             <Row title="Conversation numbers">
               <Segmented label="Conversation numbers" value={looks.numbers} options={[["under", "Under the box"], ["above", "Above the box"], ["bar", "In the status bar"], ["off", "Off"]]}
-                onChange={(v) => setLook(NUMBERS, "numbers", v)} />
+                onChange={(v) => look(NUMBERS, v)} />
             </Row>
             {/* they and the Stats count every frame while a reply streams, or move as each model call ends */}
             <Row title="Live stats">
-              <Segmented label="Live stats" value={looks.live} options={[["on", "On"], ["off", "Off"]]} onChange={(v) => setLook(LIVE, "live", v)} />
+              <Segmented label="Live stats" value={looks.live} options={[["on", "On"], ["off", "Off"]]} onChange={(v) => look(LIVE, v)} />
             </Row>
           </Section>
-          {!st && tab !== "Appearance" && <div className="text-[12.5px] text-faint">Loading…</div>}
+          {!st && tab !== "Appearance" && tab !== "About" && <div role="status" className="mb-6 text-[12.5px] text-faint">{!slow ? "Loading…"
+            : "tazuna isn't answering in this conversation, so its settings can't be read. Send a message there to start it again, or open another conversation."}</div>}
           {st && <>
             {/* General: routing, agent behavior, global quick chat, and project after-turn hook */}
             <Section title="General" label="Behavior and routing">
-              <Row title="Answer general questions as a chat" note="Inside a project, a question that is not about the code gets a chat answer. Off: everything you send goes to the agent.">
-                <Switch label="Answer general questions as a chat" on={st.route} onChange={(on) => core.setRoute(on).then(refresh)} />
+              <Row title="Answer general questions as a chat" note={<>Inside a project, a question that is not about the code gets a chat answer. Off: everything you send goes to the agent.{notSaved("route")}</>}>
+                {saving("route")}
+                <Switch label="Answer general questions as a chat" on={(waiting.route ?? (st.route ? "on" : "off")) === "on"} onChange={(on) => keep("route", on ? "on" : "off", () => core.setRoute(on))} />
               </Row>
-              {st.autocompact !== undefined && <Row title="Auto-compact" note="Summarise older turns automatically once context reaches this share of the window.">
-                {compactAt != null ? <LoaderCircle size={12} strokeWidth={2} className="animate-spin text-faint" aria-label="Saving" />
-                  : compactNote && <span role="status" className="text-[12px] text-bad">Not saved</span>}
-                <Segmented label="Auto-compact" value={compactAt ?? compactSaid(st.autocompact)}
-                  options={[["default", "Default"], ["50", "50%"], ["70", "70%"], ["80", "80%"], ["90", "90%"]]}
-                  onChange={(v) => { compactAsk.current = compactLast.current = v; setCompactAt(v); setCompactNote(false);
-                    core.setAutocompact(v === "default" ? null : Number(v)).then(refresh, () => { if (compactAsk.current === v) compactEnd(false); }); }} />
+              {st.autocompact !== undefined && <Row title="Auto-compact" note={<>Summarise older turns automatically once context reaches this share of the window.{notSaved("compact")}</>}>
+                {saving("compact")}
+                {/* a percent of the user's own, written in its file, is a key of its own: nothing was chosen */}
+                <Segmented label="Auto-compact" value={waiting.compact ?? keptNow(st).compact}
+                  options={[["default", "Default"], ...[...new Set([50, 70, 80, 90, ...(st.autocompact != null ? [st.autocompact] : [])])].sort((a, b) => a - b).map((p) => [String(p), `${p}%`] as const)]}
+                  onChange={(v) => keep("compact", v, () => core.setAutocompact(v === "default" ? null : Number(v)))} />
               </Row>}
-              {st.reasoning_as_text !== undefined && <Row title="Send earlier reasoning back as text" note="Faster and cheaper; slightly less thorough.">
-                <Switch label="Send earlier reasoning back as text" on={st.reasoning_as_text !== "off"} onChange={(on) => core.setReasoningAsText(on ? "auto" : "off").then(refresh)} />
+              {st.reasoning_as_text !== undefined && <Row title="Send earlier reasoning back as text" note={<>Faster and cheaper; slightly less thorough.{notSaved("reasoning")}</>}>
+                {saving("reasoning")}
+                <Switch label="Send earlier reasoning back as text" on={(waiting.reasoning ?? keptNow(st).reasoning) !== "off"} onChange={(on) => keep("reasoning", on ? "auto" : "off", () => core.setReasoningAsText(on ? "auto" : "off"))} />
               </Row>}
             </Section>
-
+          </>}
             <Section title="General" label="Quick chat">
-              <Row title="Global shortcut" note={hotkeyNote || "Brings tazuna up with a new chat, from any app: for example Alt+Space or Cmd+Shift+K. Empty: off."}>
-                <input value={keysNow} onChange={(e) => setKeysNow(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") saveHotkey(); }} aria-label="Shortcut"
+              <Row title="Global shortcut" note={hotkeyNote ? <span role="status" className={hotkeyNote.bad ? "text-bad" : undefined}>{hotkeyNote.text}</span> : "Brings tazuna up with a new chat, from any app: for example Alt+Space or Cmd+Shift+K. Empty: off."}>
+                <input value={keysNow} onChange={(e) => { setKeysNow(e.target.value); setHotkeyNote(null); }} onKeyDown={(e) => { if (e.key === "Enter") saveHotkey(); }} aria-label="Shortcut"
                   placeholder="none" spellCheck={false} className={`w-40 ${input}`} />
                 <button onClick={saveHotkey} className={button}>Save</button>
               </Row>
             </Section>
-
+          {st && <>
             {hook && (
               <Section title="General" label="Project hook" note={chat ? <>A command of yours for a project, such as a formatter, run after each turn that changed files at no token cost.</>
                 : <>Runs in <span className="font-mono">{hook.cwd}</span> after each turn that changed files, at no token cost. Kept in your settings, never the repository's.</>}>
                 {chat ? <div className="px-4 py-3 text-[12.5px] text-muted">For projects only: open a project, then set its command here.</div> : <>
                 <div className="flex items-center gap-2 px-4 py-3">
                   <input value={hookCmd ?? hook.after_turn ?? ""} onChange={(e) => { setHookCmd(e.target.value); setHookSaved(false); }} placeholder="none, e.g. cargo fmt" aria-label="Command after each turn"
-                    spellCheck={false} onKeyDown={(e) => { if (e.key === "Enter" && hookCmd != null) core.hook(hookCmd.trim()).then(() => { setHookCmd(null); setHookSaved(true); setTimeout(() => setHookSaved(false), 2500); }); }} className={`min-w-0 flex-1 ${input}`} />
+                    spellCheck={false} onKeyDown={(e) => { if (e.key === "Enter") saveHook(); }} className={`min-w-0 flex-1 ${input}`} />
                   {hookSaved && <span role="status" className="text-[12px] text-ok">Saved</span>}
-                  <button disabled={hookCmd == null} onClick={() => core.hook(hookCmd!.trim()).then(() => { setHookCmd(null); setHookSaved(true); setTimeout(() => setHookSaved(false), 2500); })} className={button}>Save</button>
+                  <button disabled={hookCmd == null} onClick={saveHook} className={button}>Save</button>
                 </div>
-                {hook.note && <div className="px-4 py-2.5 text-[12px] text-bad">{hook.note}</div>}
+                {hook.note && <div role="status" className="break-words px-4 py-2.5 text-[12px] text-bad">{why(hook.note)}</div>}
                 </>}
               </Section>
             )}
 
+            {st.keys_error && <Section title="Providers"><div role="alert" className="break-words px-4 py-2.5 text-[12.5px] text-bad">Your saved keys can't be read, so none of them is used: {why(st.keys_error)}</div></Section>}
             <Section title="Providers" label="Yours" note="Claude runs on your subscription; other providers take a key or a sign-in.">
               <Row title="Claude" note={<ClaudeNote s={claude} />}><ClaudeButtons s={claude} check={checkClaude} checking={checkingClaude} /></Row>
               {yours.length ? yours.map(provider) : <div className="px-4 py-2.5 text-[12.5px] text-faint">No keys yet: sign in or add one below.</div>}
@@ -472,30 +618,30 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
             </Section>
 
             <Section title="Privacy & spend" label="Data policy" note="Control which providers are allowed to see your repository.">
-              <Row title="Who may see your code" note={st.data_any ? "Any provider, for this session: the picker may use providers off the trusted list, which may store your code or train on it."
-                : "Trusted providers only: the ones you saved a key for, and the ones on your trusted list."}>
-                <Segmented label="Who may see your code" value={st.data_any || askAny ? "any" : "trusted"} options={[["trusted", "Trusted only"], ["any", "Any provider"]]}
-                  onChange={(v) => { if (v === "trusted") { setAskAny(false); core.setData("trusted").then(refresh); } else if (!st.data_any) setAskAny(true); }} />
+              <Row title="Who may see your code" note={<>{st.data_any ? "Any provider, in this conversation only and until tazuna closes: the picker may use providers off the trusted list, which may store your code or train on it."
+                : <>Trusted providers only: the ones you saved a key for, and the ones on your trusted list.{trusted.length > 0 && <span className="mt-0.5 block">Now: {trusted.length > 8 ? `${trusted.slice(0, 7).join(", ")} and ${trusted.length - 7} more` : andList(trusted)}.</span>}</>}
+                {st.model_blocked && <span role="status" className="block text-warn">The model in use here isn't one of them: nothing is sent until you pick another.</span>}{notSaved("data")}</>}>
+                {saving("data")}
+                <Segmented label="Who may see your code" value={askAny ? "any" : (waiting.data as "any" | "trusted") ?? (st.data_any ? "any" : "trusted")} options={[["trusted", "Trusted only"], ["any", "Any provider"]]}
+                  onChange={(v) => { if (v === "trusted") { setAskAny(false); if (st.data_any || waiting.data) keep("data", "trusted", () => core.setData("trusted")); } else if (!st.data_any) setAskAny(true); }} />
               </Row>
               {askAny && !st.data_any && (
                 <div className="flex items-center gap-2 px-4 py-2.5 text-[12px]">
                   <span className="flex-1 text-warn">For a work repository this may not be allowed.</span>
-                  <button onClick={() => core.setData("any", true).then(() => { setAskAny(false); refresh(); })} className={button}>Allow for this session</button>
+                  <button onClick={() => { setAskAny(false); keep("data", "any", () => core.setData("any", true)); }} className={button}>Allow in this conversation</button>
                   <button onClick={() => setAskAny(false)} className={quietButton}>Cancel</button>
                 </div>
               )}
             </Section>
 
             <Section title="Privacy & spend" label="Paid API spend" note="Models on a provider's API cost money; Claude on your plan does not.">
-              <Row title="Cap per 24 hours" note={<>tazuna sends nothing to paid APIs once the last 24 hours reach it. Last 24 hours: <span className="font-medium tabular-nums text-ink">${(st.spent_24h ?? 0).toFixed(2)}</span>. Empty: no cap.</>}>
+              <Row title="Cap per 24 hours" note={<>tazuna sends nothing to paid APIs once the last 24 hours reach it. Last 24 hours: <span className="font-medium tabular-nums text-ink">{usd(st.spent_24h ?? 0)}</span>. Empty: no cap.
+                {st.spend_cap != null && (st.spent_24h ?? 0) >= st.spend_cap && <span role="status" className="block text-warn">{st.spend_cap === 0 ? "At $0 no paid model runs." : "The cap is reached: paid models wait until older spending is 24 hours old, or you raise it."}</span>}{notSaved("cap")}</>}>
                 {capSaved && <span role="status" className="text-[12px] text-ok">Saved</span>}
                 <span className="text-ink-2">$</span>
-                <input disabled={savingCap} aria-invalid={invalidCap} aria-describedby={invalidCap ? "cap-error" : undefined} value={cap ?? (st.spend_cap == null ? "" : String(st.spend_cap))} onChange={(e) => { setCap(e.target.value); setCapSaved(false); }} placeholder="no cap" inputMode="decimal" aria-label="Cap in dollars per 24 hours" className={`w-24 ${input} aria-invalid:border-bad`} />
-                <button disabled={cap == null || invalidCap || savingCap} onClick={() => {
-                  setSavingCap(true);
-                  core.setSpendCap(amount ? Number(amount) : null).then(() => { setCap(null); setCapSaved(true); setTimeout(() => setCapSaved(false), 2500); refresh(); })
-                    .catch(() => toast("Could not save the spending cap. Your entry is still here.", { kind: "error" })).finally(() => setSavingCap(false));
-                }} className={button}>{savingCap ? "Saving…" : cap != null && !amount ? "Remove cap" : "Save"}</button>
+                <input disabled={waiting.cap != null} aria-invalid={invalidCap} aria-describedby={invalidCap ? "cap-error" : undefined} value={cap ?? (st.spend_cap == null ? "" : amountText(st.spend_cap))} onChange={(e) => { setCap(e.target.value); setCapSaved(false); }}
+                  onKeyDown={(e) => { if (e.key === "Enter") saveCap(); }} placeholder="no cap" inputMode="decimal" aria-label="Cap in dollars per 24 hours" className={`w-24 ${input} aria-invalid:border-bad`} />
+                <button disabled={cap == null || invalidCap || waiting.cap != null} onClick={saveCap} className={button}>{waiting.cap != null ? "Saving…" : cap != null && !amount ? "Remove cap" : "Save"}</button>
               </Row>
               {invalidCap && <div id="cap-error" role="alert" className="px-4 py-2 text-[12px] text-bad">Enter a dollar amount such as 1.50, or 0 to block paid runs.</div>}
               <Row title="Usage and spending" note="Live quotas, credits, cache savings, and cost by day and model.">
@@ -508,64 +654,66 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
                 <Row title="Use them in this conversation" note={`Remembered for new conversations.${mcp.claude ? " On Claude, your claude.ai connectors come too." : ""} Their tools take room in every request.`}>
                   <Switch label="Use MCP servers in this conversation" on={mcp.on} onChange={(on) => core.mcpOn(on)} />
                 </Row>
-                {mcp.note && <div className="px-4 py-2.5 text-[12px] text-bad">{mcp.note}</div>}
-                {mcp.servers.length === 0 && <div className="px-4 py-2.5 text-[12.5px] text-faint">No servers yet.</div>}
+                {mcp.servers.length === 0 && !mcp.note && <div className="px-4 py-2.5 text-[12.5px] text-faint">No servers yet.</div>}
                 {mcp.servers.map((m) => {
                   const ms = mcpState[m.name];
                   return (
                     <Row key={m.name} title={m.name} note={<><span className="block truncate font-mono text-[11.5px] text-faint" title={m.target}>{m.target}</span>
-                      {ms && <span role="status" className={`block text-[11.5px] ${ms.ok === false ? "text-bad" : ms.ok ? "text-ok" : "text-muted"}`}>{ms.text}</span>}</>}>
+                      {ms && <span role="status" className={`block text-[11.5px] ${ms.ok === false ? "text-bad" : ms.ok ? "text-ok" : "text-muted"}`}>{why(ms.text)}</span>}</>}>
                       <button onClick={() => { setMcpState((all) => ({ ...all, [m.name]: { text: "connecting…" } })); core.mcpCheck(m.name); }} className={button}>Check</button>
                       {/^https?:/.test(m.target) && <button onClick={() => { setMcpState((all) => ({ ...all, [m.name]: { text: "logging in…" } })); core.mcpCheck(m.name, true); }}
                         title="Log in again in the browser" className={button}>Log in</button>}
-                      <button onClick={() => core.mcpRemove(m.name)} aria-label={`Remove ${m.name}`} title="Remove" className="grid size-6 place-items-center rounded text-muted hover:text-ink"><X size={14} strokeWidth={1.5} /></button>
+                      <button onClick={() => removeServer(m.name)} aria-label={`Remove ${m.name}`} title="Remove" className="grid size-6 place-items-center rounded text-muted hover:text-ink"><X size={14} strokeWidth={1.5} /></button>
                     </Row>
                   );
                 })}
+                {mcp.note && <div role="status" className="break-words px-4 py-2.5 text-[12px] text-bad">{why(mcp.note)}</div>}
+                {taken && <div role="status" className="px-4 py-2.5 text-[12px] text-warn">{adding.name.trim()} is on the list already. Replacing it takes its login and what you wrote for it in mcp.json with it.</div>}
                 <div className="flex items-center gap-2 px-4 py-3">
                   <input value={adding.name} onChange={(e) => setAdding({ ...adding, name: e.target.value })} placeholder="name" aria-label="Server name" spellCheck={false} className={`w-28 ${input}`} />
                   <input value={adding.target} onChange={(e) => setAdding({ ...adding, target: e.target.value })} placeholder="https://… or a command and its arguments"
                     aria-label="Server URL or command" spellCheck={false} onKeyDown={(e) => { if (e.key === "Enter" && canAdd) addServer(); }} className={`min-w-0 flex-1 ${input}`} />
-                  <button disabled={!canAdd} onClick={addServer} className={button}>Add</button>
+                  <button disabled={!canAdd} onClick={addServer} className={button}>{taken ? "Replace" : "Add"}</button>
                 </div>
               </> : <div className="px-4 py-2.5 text-[12.5px] text-faint">Loading…</div>}
             </Section>
-
+          </>}
+            {/* these two are the window's own: there without the core too (safe mode is for a window that is in trouble) */}
             <Section title="Tools & plugins" label="Panels and plugins" note={<>A panel only shows the conversation's numbers. A plugin can change any part of the window and send the agent
               messages, so enable only plugins you made or trust. <code>/create</code> in a conversation makes either.</>}>
               {items.length === 0 && <div className="px-4 py-2.5 text-[12.5px] text-faint">No panels or plugins yet.</div>}
               {items.map((w) => (
                 <Row key={w.id} title={w.title} note={<Parts className="block truncate" items={[w.kind === "panel" ? "Panel, sandboxed" : w.state === "enabled" ? "Plugin, on"
                   : w.state === "changed" ? "Plugin: its code changed since you enabled it, look before enabling again" : "Plugin, off", w.about]} />}>
-                  {w.kind === "plugin" && <button onClick={() => (w.state === "enabled" ? onEnable?.(w, false) : read(w))}
+                  {w.kind === "plugin" && <button onClick={() => { setPlugNote(""); if (w.state === "enabled") turn(w, false); else read(w); }}
                     className={`${button} ${w.state === "enabled" ? "text-ink-2" : "border-line-strong"}`}>{w.state === "enabled" ? "Turn off" : "Read and enable"}</button>}
-                  <button onClick={() => widgets.share(w.id).then((p) => p && setPlugNote(`Saved ${w.title} to ${p}: anyone can add it with "Add from a file".`)).catch((e) => setPlugNote(`Not saved: ${e}`))}
+                  <button onClick={() => widgets.share(w.id).then((p) => p && setPlugNote(`Saved ${w.title} to ${p}: anyone can add it with "Add from a file".`)).catch((e) => setPlugNote(`Not saved: ${e}`, true))}
                     title="Save it as one file to give to someone" className={button}>Share</button>
                   <button onClick={() => { onClose(); onEdit?.(w.id); }} className={button}>Change with tazuna</button>
                   <button onClick={() => onRemove?.(w.id)} aria-label={`Remove ${w.title}`} title="Remove (its folder moves to .removed)" className="grid size-6 place-items-center rounded text-muted hover:text-ink"><X size={14} strokeWidth={1.5} /></button>
                 </Row>
               ))}
               {reading && (
-                <div role="region" aria-label={`${reading.w.title}: its code`} className="px-4 py-3">
+                <div role="region" aria-label={`${reading.w.title}: its code`} ref={shown} className="scroll-mt-2 px-4 py-3">
                   <div className="text-[12.5px] font-medium text-ink">{reading.w.title}</div>
                   {reading.w.imported && <div className="text-[12.5px] font-medium text-warn">It came from someone else (a shared file or the gallery). Enable it only if you
                     have read the code and trust where it came from.</div>}
-                  <div className="mb-1.5 text-[12px] text-muted">{reading.would}. A plugin can act differently later: the code below is what counts. It runs inside the
+                  <div className="mb-1.5 text-[12px] text-muted">{reading.would} A plugin can act differently later: the code below is what counts. It runs inside the
                     window with tazuna's reach (it can send messages to the agent, which can act on your files).</div>
                   <pre tabIndex={0} className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] text-ink select-text">{reading.code}</pre>
                   <div className="mt-2 flex justify-end gap-2">
                     <button onClick={() => setReading(null)} className={quietButton}>Cancel</button>
-                    <button onClick={() => { onEnable?.({ ...reading.w, print: reading.print }, true); setReading(null); }}
+                    <button onClick={() => { turn({ ...reading.w, print: reading.print }, true); setReading(null); }}
                       className={accentButton}>Enable this code</button>
                   </div>
                 </div>
               )}
               <div className="px-4 py-3">
                 <div className="flex items-center gap-2">
-                  <button onClick={() => widgets.importFile().then((id) => arrived(id, "the file")).catch((e) => setPlugNote(`Not added: ${e}`))} className={button}>Add from a file…</button>
+                  <button onClick={() => widgets.importFile().then((id) => arrived(id, "the file")).catch((e) => setPlugNote(`Not added: ${e}`, true))} className={button}>Add from a file…</button>
                   <button onClick={() => { setGallery({}); core.gallery().catch(() => {}); }} className={button}>Browse the gallery</button>
                 </div>
-                {plugNote && <div role="status" className="mt-1.5 text-[12px] text-muted">{plugNote}</div>}
+                {plugNote.text && <div role="status" className={`mt-1.5 break-words text-[12px] ${plugNote.bad ? "text-bad" : "text-muted"}`}>{plugNote.text}</div>}
               </div>
               {gallery && <>
                 {!gallery.items && !gallery.error && <div className="px-4 py-2.5 text-[12.5px] text-faint">Loading the gallery…</div>}
@@ -578,16 +726,19 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
                 ))}
                 {gallery.items && <div className="px-4 py-2.5 text-[11.5px] text-faint">From gallery/ in tazuna's repository; anyone can propose one there with a pull request.</div>}
               </>}
-              <Row title="Safe mode: start without plugins" note="For when a plugin breaks the window. Panels stay. The window reloads.">
-                <Switch label="Safe mode" on={safeMode()} onChange={(on) => { if (on) localStorage.setItem("tazuna.safe", "1"); else localStorage.removeItem("tazuna.safe"); location.reload(); }} />
+              <Row title="Safe mode: start without plugins" note={<>For when a plugin breaks the window. Panels stay. The window reloads: terminals and running replies end.
+                {reloading != null && <span role="status" className="block text-warn">{running === 1 ? "A conversation is" : `${running} conversations are`} working now, and would be stopped.</span>}</>}>
+                {reloading != null ? <>
+                  <button onClick={() => setReloading(null)} className={quietButton}>Cancel</button>
+                  <button autoFocus onClick={(e) => { if (e.detail < 2) safe(reloading); }} className={accentButton}>Stop and reload</button>
+                </> : <Switch label="Safe mode" on={safeMode()} onChange={(on) => (running ? setReloading(on) : safe(on))} />}
               </Row>
             </Section>
-
             {/* the colophon: the app's paper and type, said about itself (review 20; every rival's About is a version line) */}
-            {tab === "About" && <Colophon version={appVersion} core={st.version} />}
+            {tab === "About" && <Colophon version={appVersion} core={st?.version} />}
             <Section title="About">
               <Row title={<span className="flex items-center gap-2">Version <span className="rounded border border-line bg-field px-1.5 py-px font-mono text-[11.5px] font-normal text-ink-2">{appVersion || "?"}</span></span>}
-                note={<>The app carries its own tazuna (<span className="tabular-nums">{st.version}</span>), apart from the one in your terminal. It looks for updates every hour.</>}>
+                note={<>The app carries its own tazuna{st && <> (<span className="tabular-nums">{st.version}</span>)</>}, apart from the one in your terminal. It looks for updates every hour.</>}>
                 {update.version
                   ? update.installing ? <span role="status" className="text-[12px] text-muted">{progressText(update)}</span>
                     : <button onClick={() => installUpdate()} title="tazuna restarts once no reply is running"
@@ -605,7 +756,6 @@ export function SettingsView({ onClose, focus, items = [], onEnable, onEdit, onR
                 </span>
               </Row>
             </Section>
-          </>}
           </TabCtx.Provider>
         </div>
         </div>

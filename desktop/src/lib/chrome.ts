@@ -136,6 +136,14 @@ export const ACCENTS = ["Ai", "Indigo", "Jade", "Amber", "Rose", "Graphite"];
 export const accentNow = () => { const a = localStorage.getItem(ACCENT) ?? ""; return ACCENTS.includes(a) ? a : "Ai"; };
 export const TEXT_SIZES: [string, string][] = [["0.9", "Small"], ["1", "Default"], ["1.1", "Large"], ["1.25", "Larger"]];
 
+/** The next text size up (1) or down (-1), or the default (0), from the keyboard: its name, to say it. */
+export function stepZoom(by: 1 | 0 | -1): string {
+  const now = Number(localStorage.getItem(ZOOM)) || 1, at = TEXT_SIZES.reduce((best, [z], i) => (Math.abs(+z - now) < Math.abs(+TEXT_SIZES[best][0] - now) ? i : best), 0);
+  const [z, name] = by ? TEXT_SIZES[Math.max(0, Math.min(TEXT_SIZES.length - 1, at + by))] : TEXT_SIZES.find(([v]) => v === "1")!;
+  look(ZOOM, z);
+  return name;
+}
+
 /** One of them changed: kept, and applied now (`tz-looks` for what reads one as it renders: `useLook`). */
 export function look(key: string, value: string) {
   localStorage.setItem(key, value);

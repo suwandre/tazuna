@@ -22,19 +22,26 @@ pub fn after_turn(cwd: &Path) -> Option<String> {
     conf[key(cwd)]["after_turn"].as_str().map(str::trim).filter(|c| !c.is_empty()).map(String::from)
 }
 
-/// Sets `cwd`'s command (empty: none).
+/// Why hooks.json cannot be read, when it is there and cannot: no command runs then, in any project.
+pub fn unreadable() -> Option<String> {
+    crate::mcpc::read_object(&file()?).err().map(|e| format!("{e:#}"))
+}
+
+/// Sets `cwd`'s command (empty: none). A file that does not parse is left alone: it holds the other projects' commands
+/// (until 0.11.0 one slip in it and the next command set here wiped them all; review 36).
 pub fn set_after_turn(cwd: &Path, cmd: &str) -> Result<()> {
-    let path = file().context("no home folder")?;
-    let mut conf: Value = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}));
+    set_in(&file().context("no home folder")?, cwd, cmd)
+}
+
+fn set_in(path: &Path, cwd: &Path, cmd: &str) -> Result<()> {
+    let mut conf = crate::mcpc::read_object(path)?;
     let cmd = cmd.trim();
     if cmd.is_empty() {
         conf.as_object_mut().map(|m| m.shift_remove(&key(cwd)));
     } else {
         conf[key(cwd)] = json!({"after_turn": cmd});
     }
-    std::fs::create_dir_all(path.parent().context("no config folder")?)?;
-    std::fs::write(&path, serde_json::to_string_pretty(&conf)?)?;
-    Ok(())
+    crate::mcpc::write_private(path, &conf)
 }
 
 /// Runs `cmd` in `cwd` on a thread of its own; its outcome comes back on `tx` as `{"type": "tazuna_hook", "ok", "text"}`
@@ -55,6 +62,34 @@ pub fn spawn(cwd: PathBuf, cmd: String, tx: std::sync::mpsc::Sender<Value>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_slip_in_the_file_keeps_the_other_projects_commands() {
+        let dir = std::env::temp_dir().join(format!("tazuna-hooks-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("hooks.json");
+        for slip in ["{\n  \"/work/a\": {\"after_turn\": \"cargo fmt\"},\n}", "[]"] {
+            std::fs::write(&file, slip).unwrap();
+            let e = format!("{:#}", set_in(&file, &dir, "make fmt").unwrap_err());
+            assert!(e.contains("hooks.json"), "{e}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), slip, "left as it is");
+        }
+        std::fs::write(&file, r#"{"/work/a": {"after_turn": "cargo fmt"}}"#).unwrap();
+        set_in(&file, &dir, "make fmt").unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+        assert_eq!((&v["/work/a"]["after_turn"], &v[key(&dir)]["after_turn"]), (&json!("cargo fmt"), &json!("make fmt")));
+        set_in(&file, &dir, " ").unwrap();
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("make fmt"), "empty: none");
+        // one that is a link into someone's dotfiles stays a link
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.json");
+            std::os::unix::fs::symlink(&file, &link).unwrap();
+            set_in(&link, &dir, "make fmt").unwrap();
+            assert!(link.is_symlink() && std::fs::read_to_string(&file).unwrap().contains("make fmt"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_hook_is_set_per_project_and_runs_its_command() {

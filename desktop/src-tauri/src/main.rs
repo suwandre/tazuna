@@ -145,7 +145,15 @@ fn quit_core(mut child: Child, mut stdin: ChildStdin) {
 
 /// Every core at once (the window closing, an update's restart): their 3 seconds side by side, not one after another.
 fn stop_all(core: &Core) {
-    let all: Vec<(Child, ChildStdin)> = core.threads.lock().unwrap().drain().map(|(_, (_, c, i))| (c, i)).collect();
+    quit_all(take_all(core));
+}
+
+/// Every core running now, taken off the list: one started after this is not among them.
+fn take_all(core: &Core) -> Vec<(Child, ChildStdin)> {
+    core.threads.lock().unwrap().drain().map(|(_, (_, c, i))| (c, i)).collect()
+}
+
+fn quit_all(all: Vec<(Child, ChildStdin)>) {
     let quits: Vec<_> = all.into_iter().map(|(c, i)| std::thread::spawn(move || quit_core(c, i))).collect();
     for q in quits {
         let _ = q.join();
@@ -588,16 +596,38 @@ async fn plugins_import_file(app: AppHandle) -> Result<Option<String>, String> {
     plugins_import(std::fs::read_to_string(&path).map_err(|e| e.to_string())?).map(Some)
 }
 
-/// A panel off the window: its folder moves to widgets/.removed/ (kept, not deleted).
+/// A panel off the window: its folder moves to widgets/.removed/ (kept, not deleted). The time it went under, for Undo.
 #[tauri::command]
-fn widgets_remove(id: String) -> Result<(), String> {
-    if !widget_id_ok(&id) {
+fn widgets_remove(id: String) -> Result<u64, String> {
+    remove_in(&widgets_dir(), &id, now_secs())
+}
+
+/// Undo of a removal: the folder back in its place, where nothing took its name since.
+#[tauri::command]
+fn widgets_restore(id: String, at: u64) -> Result<(), String> {
+    restore_in(&widgets_dir(), &id, at)
+}
+
+fn remove_in(root: &std::path::Path, id: &str, at: u64) -> Result<u64, String> {
+    if !widget_id_ok(id) {
         return Err(format!("not a panel id: {id}"));
     }
-    let gone = widgets_dir().join(".removed");
+    let gone = root.join(".removed");
     std::fs::create_dir_all(&gone).map_err(|e| e.to_string())?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    std::fs::rename(widgets_dir().join(&id), gone.join(format!("{id}-{stamp}"))).map_err(|e| e.to_string())
+    // the same one removed twice in a second: the next free time
+    let at = (at..).find(|t| !gone.join(format!("{id}-{t}")).exists()).unwrap_or(at);
+    std::fs::rename(root.join(id), gone.join(format!("{id}-{at}"))).map_err(|e| e.to_string())?;
+    Ok(at)
+}
+
+fn restore_in(root: &std::path::Path, id: &str, at: u64) -> Result<(), String> {
+    if !widget_id_ok(id) {
+        return Err(format!("not a panel id: {id}"));
+    }
+    if root.join(id).exists() {
+        return Err(format!("there is a {id} again"));
+    }
+    std::fs::rename(root.join(".removed").join(format!("{id}-{at}")), root.join(id)).map_err(|e| e.to_string())
 }
 
 /// The code tzplugin://localhost/<id> serves: plugin.js, only while the user has enabled exactly this code (the window
@@ -790,23 +820,50 @@ fn relaunch(app: AppHandle, core: State<'_, Core>) {
 /// chord another app holds, or one that is not a chord, fails here and Settings says so.
 #[tauri::command]
 fn hotkey(app: AppHandle, keys: String) -> Result<(), String> {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-    let gs = app.global_shortcut();
-    gs.unregister_all().map_err(|e| e.to_string())?;
-    if keys.trim().is_empty() {
-        return Ok(());
+    use tauri_plugin_global_shortcut::GlobalShortcutExt;
+    /// The one that works now: it comes back where a new one is refused (it was gone until the next start; review 36).
+    static NOW: Mutex<Option<tauri_plugin_global_shortcut::Shortcut>> = Mutex::new(None);
+    let new = shortcut(&keys)?;
+    let mut now = NOW.lock().unwrap();
+    app.global_shortcut().unregister_all().map_err(|e| e.to_string())?;
+    let set = new.map_or(Ok(()), |s| quick_chat_on(&app, s));
+    match set {
+        Ok(()) => *now = new,
+        Err(_) => {
+            if let Some(old) = *now {
+                let _ = quick_chat_on(&app, old);
+            }
+        }
     }
-    gs.on_shortcut(keys.trim(), |app, _, e| {
+    set.map_err(|e| {
+        eprintln!("tazuna desktop: the quick-chat shortcut {keys}: {e}");
+        "another app may hold it".to_string()
+    })
+}
+
+/// A shortcut as typed ("Alt+Space"); None: none.
+fn shortcut(keys: &str) -> Result<Option<tauri_plugin_global_shortcut::Shortcut>, String> {
+    let keys = keys.trim();
+    if keys.is_empty() {
+        return Ok(None);
+    }
+    let s: tauri_plugin_global_shortcut::Shortcut = keys.parse().map_err(|_| format!("“{keys}” is not a shortcut: write it like Alt+Space or Cmd+Shift+K"))?;
+    // a key alone would be taken from every app: no "k" typed anywhere again
+    if s.mods.is_empty() && !keys.trim_start_matches(['F', 'f']).parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) {
+        return Err(format!("“{keys}” alone would be taken from every app: add Alt, Ctrl, Cmd or Shift"));
+    }
+    Ok(Some(s))
+}
+
+fn quick_chat_on(app: &AppHandle, s: tauri_plugin_global_shortcut::Shortcut) -> Result<(), tauri_plugin_global_shortcut::Error> {
+    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
+    app.global_shortcut().on_shortcut(s, |app, _, e| {
         if e.state == ShortcutState::Pressed {
             if let Some(w) = app.get_webview_window("main") {
                 let _ = (w.unminimize(), w.show(), w.set_focus());
             }
             let _ = app.emit("quick-chat", ());
         }
-    })
-    .map_err(|e| {
-        eprintln!("tazuna desktop: the quick-chat shortcut {keys}: {e}");
-        e.to_string()
     })
 }
 
@@ -1227,7 +1284,7 @@ fn op(core: State<Core>, tid: String, msg: serde_json::Value) -> Result<(), Stri
 }
 
 fn is_window_op(msg: &serde_json::Value) -> bool {
-    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text" | "move" | "project"))
+    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text" | "move" | "project" | "pin"))
 }
 
 #[tauri::command]
@@ -2165,7 +2222,7 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 }
 
 fn main() {
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_local, open_cli, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_local, open_cli, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
@@ -2229,10 +2286,14 @@ fn main() {
         .manage(Consoles::default())
         .manage(std::sync::Arc::new(pty::Ptys::default()))
         // the page loading again (Settings' safe mode, WebKit bringing back a crashed page, a development reload) can reach
-        // none of the old page's terminals: they end
+        // none of the old page's terminals and conversations: they end. A conversation's process went on without a window,
+        // its reply too, until tazuna was closed (review 36)
         .on_page_load(|w, p| {
             if w.label() == "main" && p.event() == tauri::webview::PageLoadEvent::Started {
                 w.state::<std::sync::Arc<pty::Ptys>>().kill_all();
+                // taken now, before the new page starts its own; waited for off this thread, which draws the window
+                let old = take_all(&w.state::<Core>());
+                std::thread::spawn(move || quit_all(old));
             }
         })
         .invoke_handler(move |invoke| main_only(invoke, commands))
@@ -2265,8 +2326,10 @@ mod tests {
     #[test]
     fn every_op_the_window_sends_passes() {
         let ts = include_str!("../../src/lib/tazuna.ts");
-        let ops: Vec<&str> = ts.match_indices("msg: { op: \"").map(|(i, m)| &ts[i + m.len()..]).map(|r| &r[..r.find('"').unwrap()]).collect();
-        assert!(ops.len() > 20, "{ops:?}");
+        // every way tazuna.ts writes one: in `msg: { op: "…"`, and in an object handed to `done` or `answered` (the test saw
+        // the first alone, and `pin` was refused by the bridge from its first day; review 36)
+        let ops: Vec<&str> = ts.match_indices("{ op: \"").map(|(i, m)| &ts[i + m.len()..]).map(|r| &r[..r.find('"').unwrap()]).collect();
+        assert!(ops.len() > 20 && ["pin", "move", "settings"].iter().all(|o| ops.contains(o)), "{ops:?}");
         for op in ops {
             assert!(super::is_window_op(&serde_json::json!({"op": op})), "the window sends {op:?} and the bridge refuses it");
         }
@@ -2423,6 +2486,32 @@ mod tests {
         assert_eq!(super::paste_bytes(&Json(serde_json::json!([256]))).unwrap_err(), "no image in the paste");
         let empty = Json(serde_json::json!([]));
         assert_eq!(super::save_pasted_image(&super::paste_bytes(&empty).unwrap(), "png").unwrap_err(), "an image up to 20 MB");
+    }
+
+    #[test]
+    fn a_removed_panel_comes_back_where_it_was() {
+        let root = std::env::temp_dir().join(format!("tazuna-restore-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("clock")).unwrap();
+        std::fs::write(root.join("clock/index.html"), "one").unwrap();
+        let at = super::remove_in(&root, "clock", 7).unwrap();
+        assert!(at == 7 && !root.join("clock").exists());
+        super::restore_in(&root, "clock", at).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("clock/index.html")).unwrap(), "one");
+        super::remove_in(&root, "clock", 7).unwrap();
+        std::fs::create_dir_all(root.join("clock")).unwrap();
+        assert_eq!(super::remove_in(&root, "clock", 7).unwrap(), 8, "two of a name in one second are both kept");
+        std::fs::create_dir_all(root.join("clock")).unwrap();
+        assert!(super::restore_in(&root, "clock", 7).unwrap_err().contains("again"), "never over another one");
+        assert!(super::restore_in(&root, "../x", 7).is_err() && super::remove_in(&root, "../x", 7).is_err());
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_shortcut_is_read_before_the_old_one_goes() {
+        let ok = |k: &str| super::shortcut(k).map(|s| s.is_some());
+        assert_eq!([ok("Alt+Space"), ok("Cmd+Shift+K"), ok("F5"), ok("  ")], [Ok(true), Ok(true), Ok(true), Ok(false)]);
+        assert!(ok("foo").unwrap_err().contains("not a shortcut") && ok("Alt+").is_err());
+        assert!(ok("k").unwrap_err().contains("every app"));
     }
 
     #[test]

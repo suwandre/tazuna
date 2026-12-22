@@ -336,6 +336,12 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-22, review 36 (D8): a setting reads as saved only when the core's own answer carries it, by one mechanism for all
+  of them; a file of the user's that does not parse is named and never written over. A key is sent once to its provider's
+  free list before it is saved, and only a clear no refuses it: no answer, or an answer that says nothing of the key, saves
+  it. No paid request to test a key, and none on opening Settings. Taking off a server or a plugin has Undo and no
+  question; a key has a question, since tazuna keeps no copy to bring back. "Any provider" stays one conversation's: it is
+  said, not widened. Routing off is remembered like the other settings; `/route` in the terminal stays that session's.
 - 2026-12-22, review 35 (D7): a key answers a question of tazuna's only where it can be seen, checked at the key press on
   the page itself, not by a list of what may cover it: "y" over Review allowed a push behind it. A shell's end is said only
   when a signal ended it or nothing was typed: its exit code alone is often the last command's. Force stop is offered after

@@ -540,6 +540,19 @@ fn autocompact_in(text: &str) -> Option<u8> {
     text.trim().parse().ok().filter(|p| (1..=100).contains(p))
 }
 
+/// Where the router's switch is kept (Settings: "Answer general questions as a chat"; the app-server's `route` op writes
+/// it): "off", missing for on.
+pub fn route_file() -> Option<PathBuf> {
+    crate::platform::home().map(|h| h.join(".config/tazuna/route"))
+}
+
+/// Whether general questions inside a project may go to a chat: on until switched off in Settings. Read at each message by
+/// the app's cores, so a change reaches every open conversation, and as a terminal session starts (its /route is that
+/// session's alone).
+pub fn route_on() -> bool {
+    route_file().and_then(|f| std::fs::read_to_string(f).ok()).is_none_or(|t| t.trim() != "off")
+}
+
 /// Where the reasoning-as-text setting is kept (Settings: "Send earlier reasoning back as text"; the app-server's
 /// `reasoning_as_text` op writes it): "off" or "on", missing for auto (engine.rs `AsText`).
 pub fn reasoning_as_text_file() -> Option<PathBuf> {

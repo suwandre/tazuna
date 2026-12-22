@@ -402,10 +402,16 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   are set in, the Stats as tiles or rows, where the conversation's numbers stand, Live stats on or off; its rows have no line under them, the
   labels and controls say it: design review 14); a provider's key field shows when asked for. Claude is the first of your providers, Auto-compact
   under it (Default, 50, 70, 80 or 90%: on Claude of its auto-compact window, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE as each claude
-  starts; on the own loop of the model's window, 90% by default, as each engine starts; a spinner by it until the settings
-  come back with it, "Not saved" where it did not take), then the switch "Send earlier reasoning back as text" with
+  starts; on the own loop of the model's window, 90% by default, as each engine starts; a percent written by hand is a key
+  of its own among them), then the switch "Send earlier reasoning back as text" with
   "Faster and cheaper; slightly less thorough." under it (on: auto, the core finds the providers that strip the reasoning
-  field; off: never; 2026-12-02). Claude itself: signed in, or how to sign
+  field; off: never; 2026-12-02). What the core keeps (routing, auto-compact, reasoning, the data policy, the cap) shows at
+  once with a spinner, and is kept when the settings come back with it; "Not saved: " and the reason under it where they do
+  not, or after 6 s (`keep`, SettingsView.tsx; design review 36). What was typed stays until it is kept; closed before that,
+  a toast names it with Back to Settings, and it is there again, a key never. A key: "Checking the key…", then its field
+  closes, or stays with the refusal; Remove… only inside Change key, with a question. A server, a plugin and the looks come
+  back with Undo instead. Without the conversation's core, what is the window's own stands (looks, shortcut, plugins, safe
+  mode, updates) and the rest says why after 4 s. `review/settings.cjs` checks it. Claude itself: signed in, or how to sign
   in (`claude auth login` with Copy, and Check again), or its install page; the first-run dialog ticks it only when it is
   signed in. A provider's row has a Usage line under it (review 14, usage sources, and its fix after the user's review): the
   Track switch and, while it is on, how the usage is read (a Segmented where there are several: API, CLI, Console, Count
@@ -673,6 +679,8 @@ Design review 29 went through every screen in grayscale, every control's states 
   track of 7). Shadows are the three in `elevation` and nothing else; a key has a hair of one.
 
 ## Motion
+- A toast stands over the message box; at the window's foot on the start page, whose box is in the middle, and in Review;
+  over a page that reaches down there, under the page's foot, never on its rows.
 - CSS transitions of 120-200 ms with the easing above; panels slide, toasts fade.
 - Every dialog comes up over its backdrop (`tz-dialog`, the backdrop `tz-fade`); a menu or popover opens from its button
   (`tz-pop`). The backdrop is `scrim`, frosted: paper over the window in light, a shade darker in dark (review 16), never

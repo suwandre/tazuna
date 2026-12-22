@@ -187,7 +187,7 @@ const SHORTCUTS: [string, string][] = [
   ["Esc", "Close overlay or stop the reply"], ["⌘⇧M", "Next permission mode"], ["⇧Tab", "A question's buttons when one asks"],
   ["y / a / n", "Allow, always, decline a question"], ["j / k", "Next / previous hunk in Review"], ["[ / ] / v", "Prev / next file & mark Viewed in Review"],
   ["⌘\\", "The work panel"], [onMacKeys ? "⌘W" : "Ctrl+Shift+W", onMacKeys ? "Close terminal tab or window" : "Close active terminal tab"],
-  ["F6", "Leave the integrated terminal"], ["⌘⇧L", "Light or dark"], ["⌘⇧U", "Usage"],
+  ["F6", "Leave the integrated terminal"], ["⌘⇧L", "Light or dark"], ["⌘+ / ⌘-", "Larger / smaller text"], ["⌘⇧U", "Usage"],
 ];
 
 /** Cmd-/: the keyboard shortcuts. */

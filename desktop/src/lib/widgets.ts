@@ -18,7 +18,9 @@ export const widgets = {
   /** a new panel's folder (empty); its path */
   create: (id: string) => invoke<string>("widgets_new", { id }),
   path: (id: string) => invoke<string>("widgets_path", { id }),
-  remove: (id: string) => invoke("widgets_remove", { id }),
+  /** off the window, its folder kept: the time `restore` brings it back by */
+  remove: (id: string) => invoke<number>("widgets_remove", { id }),
+  restore: (id: string, at: number) => invoke("widgets_restore", { id, at }),
   /** a plugin's code as text with the fingerprint of those bytes (Enable turns on exactly what was read) */
   code: (id: string) => invoke<{ code: string; print: string }>("plugins_code", { id }),
   /** a plugin on (for the code it had when listed) or off */

@@ -57,7 +57,17 @@ impl std::fmt::Display for SessionGone {
 
 impl std::error::Error for SessionGone {}
 
+#[cfg(test)]
+thread_local! {
+    /// Tests: the settings folder they write to.
+    static DIR_AT: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
 fn dir() -> Result<PathBuf> {
+    #[cfg(test)]
+    if let Some(d) = DIR_AT.with_borrow(|d| d.clone()) {
+        return Ok(d);
+    }
     Ok(crate::platform::home().context("HOME not set")?.join(".config/tazuna"))
 }
 
@@ -70,17 +80,26 @@ pub(crate) fn read_json(p: &Path) -> Value {
     std::fs::read_to_string(p).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}))
 }
 
-/// mcp.json for an edit: `{}` when missing, an error when it does not parse or has another shape, so an edit never
+/// A settings file for an edit: `{}` when missing, an error when it does not parse or is no object, so an edit never
 /// writes over a file the user is still fixing.
-fn read_conf() -> Result<Value> {
-    let p = conf_path()?;
-    let text = match std::fs::read_to_string(&p) {
+pub(crate) fn read_object(p: &Path) -> Result<Value> {
+    let text = match std::fs::read_to_string(p) {
         Ok(t) => t,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(json!({})),
         Err(e) => return Err(e).with_context(|| format!("reading {}", p.display())),
     };
     let v: Value = serde_json::from_str(&text).with_context(|| format!("{} does not parse; tazuna leaves it as it is", p.display()))?;
-    if !v.is_object() || !(v["mcpServers"].is_null() || v["mcpServers"].is_object()) {
+    if !v.is_object() {
+        bail!("{} is not a JSON object; tazuna leaves it as it is", p.display());
+    }
+    Ok(v)
+}
+
+/// mcp.json for an edit (`read_object`), an error too when its list has another shape.
+fn read_conf() -> Result<Value> {
+    let p = conf_path()?;
+    let v = read_object(&p)?;
+    if !(v["mcpServers"].is_null() || v["mcpServers"].is_object()) {
         bail!("{} needs the shape {{\"mcpServers\": {{\"name\": {{...}}}}}}; tazuna leaves it as it is", p.display());
     }
     Ok(v)
@@ -88,13 +107,20 @@ fn read_conf() -> Result<Value> {
 
 /// Writes through a temporary file and a rename: a reader never sees half a file, and a crash leaves the old one.
 pub(crate) fn write_private(p: &Path, v: &Value) -> Result<()> {
+    // a link to the file (kept with someone's dotfiles) stays one: what it points to is written
+    let real = p.is_symlink().then(|| std::fs::canonicalize(p).ok()).flatten();
+    let p = real.as_deref().unwrap_or(p);
     let parent = p.parent().context("no folder")?;
-    crate::platform::private_dir(parent, true)?;
+    let text = serde_json::to_string_pretty(v)?;
     let tmp = parent.join(format!(".{}.{}", p.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
-    let _ = std::fs::remove_file(&tmp);
-    crate::platform::private_file(&tmp, true)?.write_all(serde_json::to_string_pretty(v)?.as_bytes())?;
-    std::fs::rename(&tmp, p)?;
-    Ok(())
+    let write = || -> std::io::Result<()> {
+        crate::platform::private_dir(parent, true)?;
+        let _ = std::fs::remove_file(&tmp);
+        crate::platform::private_file(&tmp, true)?.write_all(text.as_bytes())?;
+        std::fs::rename(&tmp, p)
+    };
+    // which file: "Permission denied" alone says nothing to do
+    write().with_context(|| p.display().to_string())
 }
 
 pub(crate) fn now() -> u64 {
@@ -135,6 +161,31 @@ fn https_or_loopback(u: &str) -> bool {
         || ["http://127.0.0.1", "http://localhost", "http://[::1]"].iter().any(|p| u.strip_prefix(p).is_some_and(|r| matches!(r.chars().next(), None | Some(':' | '/'))))
 }
 
+/// Why the list cannot be read, when mcp.json is there and cannot.
+pub fn unreadable() -> Option<String> {
+    read_conf().err().map(|e| format!("{e:#}"))
+}
+
+/// A typed command as its words: spaces part them, but not inside "…" or '…' ("/Users/me/My Files" is one). A backslash is
+/// itself (Windows' paths); a quote left open goes to the end.
+pub fn words(line: &str) -> Vec<String> {
+    let (mut out, mut word, mut quote) = (vec![], None::<String>, None);
+    for c in line.chars() {
+        match quote {
+            Some(q) if c == q => quote = None,
+            Some(_) => word.get_or_insert_default().push(c),
+            None if c == '"' || c == '\'' => {
+                quote = Some(c);
+                word.get_or_insert_default();
+            }
+            None if c.is_whitespace() => out.extend(word.take()),
+            None => word.get_or_insert_default().push(c),
+        }
+    }
+    out.extend(word);
+    out
+}
+
 /// The configured servers, in the file's order (none while mcp.json does not parse; `/mcp` says why).
 pub fn servers() -> Vec<(String, Value)> {
     let conf = read_conf().unwrap_or_default();
@@ -169,22 +220,51 @@ pub fn add(name: &str, target: &[&str]) -> Result<()> {
     forget(name)
 }
 
-/// `/mcp remove NAME`: out of mcp.json, its login with it. False when there was no such server.
-pub fn remove(name: &str) -> Result<bool> {
-    let mut conf = read_conf()?;
-    let gone = conf["mcpServers"].as_object_mut().and_then(|m| m.shift_remove(name)).is_some();
-    if gone {
-        write_private(&conf_path()?, &conf)?;
-        forget(name)?;
-    }
-    Ok(gone)
+/// A server taken off the list, whole: what `restore` puts back (its place, its entry with what was written there by hand,
+/// its login).
+pub struct Removed {
+    name: String,
+    at: usize,
+    spec: Value,
+    auth: Option<Value>,
 }
 
-/// What a server runs: its URL, or its command and arguments.
+/// `/mcp remove NAME`: out of mcp.json, its login with it. None when there was no such server.
+pub fn remove(name: &str) -> Result<Option<Removed>> {
+    let mut conf = read_conf()?;
+    let Some(m) = conf["mcpServers"].as_object_mut() else { return Ok(None) };
+    let Some(at) = m.keys().position(|k| k == name) else { return Ok(None) };
+    let spec = m.shift_remove(name).unwrap_or_default();
+    write_private(&conf_path()?, &conf)?;
+    let auth = auth_path(name).ok().map(|p| read_json(&p)).filter(|a| a["access_token"].is_string());
+    forget(name)?;
+    Ok(Some(Removed { name: name.into(), at, spec, auth }))
+}
+
+/// Undo of `remove`: the server back in its place with its login; an error when its name is taken by now.
+pub fn restore(r: &Removed) -> Result<()> {
+    let mut conf = read_conf()?;
+    if !conf["mcpServers"].is_object() {
+        conf["mcpServers"] = json!({});
+    }
+    let m = conf["mcpServers"].as_object_mut().context("no list")?;
+    if m.contains_key(&r.name) {
+        bail!("there is a server named {} again: it stays as it is", r.name);
+    }
+    m.shift_insert(r.at.min(m.len()), r.name.clone(), r.spec.clone());
+    write_private(&conf_path()?, &conf)?;
+    match &r.auth {
+        Some(a) => write_private(&auth_path(&r.name)?, a),
+        None => Ok(()),
+    }
+}
+
+/// What a server runs: its URL, or its command and arguments, one with a space in quotes (as `words` takes it).
 pub fn target(spec: &Value) -> String {
+    let quoted = |w: &str| if w.is_empty() || w.contains(char::is_whitespace) { if w.contains('"') { format!("'{w}'") } else { format!("\"{w}\"") } } else { w.to_string() };
     match spec["url"].as_str() {
         Some(u) => u.to_string(),
-        None => format!("{} {}", spec["command"].as_str().unwrap_or("?"), spec["args"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(" ")).trim_end().to_string(),
+        None => std::iter::once(spec["command"].as_str().unwrap_or("?")).chain(spec["args"].as_array().into_iter().flatten().filter_map(Value::as_str)).map(quoted).collect::<Vec<_>>().join(" "),
     }
 }
 
@@ -995,6 +1075,41 @@ fn search_hits(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_with_a_space_is_one_argument_and_shows_as_it_was_typed() {
+        let typed = r#"npx -y files-mcp "/Users/me/My Files" --mode 'read only' C:\bin\x "" it"s one""#;
+        let w = words(typed);
+        assert_eq!(w, ["npx", "-y", "files-mcp", "/Users/me/My Files", "--mode", "read only", r"C:\bin\x", "", "its one"]);
+        let shown = target(&json!({"command": w[0], "args": w[1..]}));
+        assert_eq!(words(&shown), w, "what the page shows can be typed again: {shown}");
+        assert!(words("  ").is_empty());
+        assert_eq!(words("a \"open to the end"), ["a", "open to the end"]);
+    }
+
+    #[test]
+    fn a_removed_server_comes_back_whole() {
+        let at = std::env::temp_dir().join(format!("tazuna-mcpc-{}", std::process::id()));
+        std::fs::create_dir_all(at.join("mcp-auth")).unwrap();
+        DIR_AT.set(Some(at.clone()));
+        let conf = json!({"mcpServers": {"a": {"command": "x"}, "notes": {"url": "https://n/mcp", "headers": {"By-Hand": "1"}}, "z": {"command": "y"}}, "other": 1});
+        write_private(&at.join("mcp.json"), &conf).unwrap();
+        // a refused write names the file (mcp.json is no folder)
+        assert!(format!("{:#}", write_private(&at.join("mcp.json/x.json"), &conf).unwrap_err()).contains("mcp.json/x.json: "));
+        write_private(&at.join("mcp-auth/notes.json"), &json!({"resource": "https://n/mcp", "access_token": "stand-in"})).unwrap();
+        assert!(remove("nobody").unwrap().is_none());
+        let gone = remove("notes").unwrap().unwrap();
+        assert_eq!(servers().iter().map(|s| s.0.as_str()).collect::<Vec<_>>(), ["a", "z"]);
+        assert!(auth("notes", "https://n/mcp").is_none(), "its login goes with it");
+        restore(&gone).unwrap();
+        assert_eq!(std::fs::read_to_string(at.join("mcp.json")).unwrap(), serde_json::to_string_pretty(&conf).unwrap(), "in its place, as it was");
+        assert!(auth("notes", "https://n/mcp").is_some());
+        assert!(restore(&gone).unwrap_err().to_string().contains("again"), "never over another one");
+        std::fs::write(at.join("mcp.json"), "{\"mcpServers\": {},}").unwrap();
+        assert!(unreadable().unwrap().contains("does not parse") && remove("a").is_err());
+        DIR_AT.set(None);
+        let _ = std::fs::remove_dir_all(&at);
+    }
 
     #[test]
     fn pkce_challenge_matches_rfc_7636() {

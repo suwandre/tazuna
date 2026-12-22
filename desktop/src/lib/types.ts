@@ -345,6 +345,8 @@ export const usd = (n: number) => {
 /** Dollars as they are: cents from ten cents up ($0.41), three decimals below ($0.042), two significant digits below a
  * tenth of a cent ($0.000019) so a cheap call does not read as free; $0 for nothing. */
 export const usdExact = (n: number) => (n <= 0 ? "$0" : n < 0.001 ? `$${n.toPrecision(2)}` : n < 0.1 ? `$${n.toFixed(3)}` : Number(n.toFixed(2)) >= 1000 ? big(n) : `$${n.toFixed(2)}`);
+/** Names in a sentence: "a", "a and b", "a, b and c". */
+export const andList = (l: string[]) => l.join(", ").replace(/, ([^,]*)$/, " and $1");
 /** Seconds to a tenth ("2.4 s"), "<0.1 s" under a tenth: a step, a call's time to first token, never "0.0 s". */
 export const tenths = (s: number) => (s < 0.1 ? "<0.1 s" : `${s.toFixed(1)} s`);
 export function demoNumbers() {

@@ -157,6 +157,8 @@ export type View = {
 };
 /** `key`: where its key comes from ("logged in", "key in the environment", …), empty: no key */
 export type Provider = { name: string; host: string; page: string; place: string; example: string; key: string; trusted: boolean;
+  /** core 0.11 on: its key is one saved here, which can be removed; the other providers that use the same key */
+  saved?: boolean; shares?: string[];
   /** the provider's terms in one line (core 0.1.196 on), empty: none; `warn`: they say the account may be at risk or the
    * provider may refuse tazuna */
   note: string; warn: boolean;
@@ -193,7 +195,10 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   /** Claude's auto-compact threshold, a percent (null: Claude's default; absent: a core before it) */
   autocompact?: number | null;
   /** reasoning as text where a provider drops the reasoning field (auto: the core finds where; absent: a core before it) */
-  reasoning_as_text?: "auto" | "off" | "on" };
+  reasoning_as_text?: "auto" | "off" | "on";
+  /** core 0.11 on: why the last setting sent was not kept (said once); why keys.json cannot be read; the model in use is not
+   * one the data policy lets see the code, so nothing is sent */
+  unsaved?: string | null; keys_error?: string | null; model_blocked?: boolean };
 /** MCP servers for every model (the core's mcp.json): on for this conversation or not, the list, a refusal to show */
 export type Mcp = { on: boolean; claude: boolean; servers: { name: string; target: string }[]; note: string };
 /** a server's check: progress (a login link) without `ok`, then the outcome */
@@ -312,6 +317,8 @@ const forgetDiffs = (tid: string) => { for (const k of [...turnDiffs.keys()]) if
 export const core = {
   /** Commands from now on go to thread `tid`. */
   use: (tid: string) => { current = tid; },
+  /** the conversation on screen, for what may be taken back after another one came up (Undo) */
+  now: () => current,
   /** Starts thread `tid`'s core; resolves to the folder it runs in. */
   start: (tid: string, cwd?: string, profile?: string, savedModel?: StartPick | null) =>
     (forgetSeqs(tid), invoke<string>("start", { tid, cwd, profile, savedModel })),
@@ -376,7 +383,7 @@ export const core = {
   login: (provider: string, key: string, url?: string) => to("op", { msg: { op: "login", provider, key, ...(url != null ? { url } : {}) } }),
   /** a sign-in (the core opens the browser and waits for it); `confirm`: the user confirmed the provider's warning */
   signIn: (provider: string, confirm = false, project?: string) => to("op", { msg: { op: "login", provider, confirm, ...(project != null ? { project } : {}) } }),
-  /** Mistral Vibe's key kept from before (unsure "old_vibe"): taken out */
+  /** a saved key taken out, with its host's place on the trusted list; Mistral Vibe's kept from before (unsure "old_vibe") too */
   removeKey: (provider: string) => to("op", { msg: { op: "login", provider, remove: true } }),
   signOut: (provider: string) => to("op", { msg: { op: "login", provider, sign_out: true } }),
   /** ChatGPT with another account: the session revoked, a new registration */
@@ -415,6 +422,8 @@ export const core = {
   mcpOn: (on: boolean) => to("op", { msg: { op: "mcp_on", on } }),
   mcpAdd: (name: string, target: string) => to("op", { msg: { op: "mcp_add", name, target } }),
   mcpRemove: (name: string) => to("op", { msg: { op: "mcp_remove", name } }),
+  /** the server last removed in conversation `tid`, back in its place with its login */
+  mcpRestoreIn: (tid: string) => invoke("op", { tid, msg: { op: "mcp_restore" } }),
   mcpCheck: (name: string, login = false) => to("op", { msg: { op: "mcp_check", name, login } }),
   onMcp: (cb: (m: Mcp) => void) => on<Mcp>("mcp", cb),
   onMcpStatus: (cb: (m: McpStatus) => void) => on<McpStatus>("mcp_status", cb),
@@ -526,7 +535,8 @@ export const core = {
   onUnsent: (cb: (m: { text: string }, tid: string) => void) => on<{ text: string }>("unsent", cb),
   trust: () => to("trust"),
   pickFolder: () => invoke<string | null>("pick_folder"),
-  /** the quick-chat shortcut from anywhere ("Alt+Space"; empty: none); fails when another app holds it */
+  /** the quick-chat shortcut from anywhere ("Alt+Space"; empty: none); fails, with the one before still on, when it is no
+   * shortcut or another app holds it */
   hotkey: (keys: string) => invoke("hotkey", { keys }),
   pickFiles: () => invoke<string[]>("pick_files"),
   /** what `/` and `@` complete to here: the conversation's commands with what each does, and the project's files */

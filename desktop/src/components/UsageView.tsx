@@ -24,7 +24,7 @@ const read = (key: string): Choice | null => {
 };
 /** The range last chosen (a hand-picked one as it was), the last 30 days at first. */
 const kept = (): Choice => read(KEEP) ?? { key: "30d" };
-const big = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)} B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`);
+const big = (n: number) => (n >= 1e12 ? `${(n / 1e12).toFixed(1)} T` : n >= 1e9 ? `${(n / 1e9).toFixed(1)} B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : `${n}`);
 // totals in cents: "$0" for nothing, "< $0.01" below a cent ("$0.000072" beside "$0.26" in one column, design review 5)
 const money = usd;
 
@@ -90,7 +90,7 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
   const [acc, setAcc] = useState<Accounts | null | undefined>(undefined);
   const dialog = useDialog();
   const [choice, setChoice] = useState(kept);
-  const choose = (c: Choice) => { setChoice(c); localStorage.setItem(KEEP, JSON.stringify(c)); if (c.key === "custom") localStorage.setItem(CUSTOM, JSON.stringify(c)); };
+  const choose = (c: Choice) => { setChoice(c); setTyped({}); localStorage.setItem(KEEP, JSON.stringify(c)); if (c.key === "custom") localStorage.setItem(CUSTOM, JSON.stringify(c)); };
   const [fold, setFold] = useState(false);
   const [base] = useState(() => Math.floor(Date.now() / 1000) - 90 * 86_400);
   const need = needOf(choice, base);
@@ -152,9 +152,19 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
     if (choice.key !== "custom") choose(read(CUSTOM) ?? { key: "custom", from: floorTo(page?.sp.from ?? now - 7 * 86_400, "minute"), to: floorTo(now, "minute") });
     setTimeout(() => start.current?.focus());
   };
-  // start never after end: moving one past the other takes the other along
-  const setFrom = (v: string) => { const t = fromField(v); if (choice.key === "custom" && !Number.isNaN(t)) choose({ key: "custom", from: t, to: Math.max(t, choice.to) }); };
-  const setTo = (v: string) => { const t = fromField(v); if (choice.key === "custom" && !Number.isNaN(t)) choose({ key: "custom", from: Math.min(t, choice.from), to: t }); };
+  // the two fields as typed: a date is typed in parts, and each part makes a date of its own (12, then 01, then 2025 went
+  // through December of this year). They hold what is typed; the range follows once both are dates in order, and moves
+  // neither end by itself (one typed past the other took it along for good; review 36)
+  const [typed, setTyped] = useState<{ from?: string; to?: string }>({});
+  const ends = choice.key === "custom" ? { from: typed.from ?? fieldOf(choice.from), to: typed.to ?? fieldOf(choice.to) } : null;
+  const wrong = !!ends && fromField(ends.from) > fromField(ends.to);
+  const setEnd = (end: "from" | "to", v: string) => {
+    const e = { ...ends!, [end]: v }, from = fromField(e.from), to = fromField(e.to), ok = from <= to;
+    setTyped(ok ? {} : { ...typed, [end]: v });
+    if (ok) choose({ key: "custom", from, to });
+  };
+  // left half typed, or emptied: the range's own again
+  const endLeft = (end: "from" | "to") => { if (ends && Number.isNaN(fromField(ends[end]))) setTyped(({ [end]: _, ...rest }) => rest); };
   const field = "rounded-md border border-line-strong bg-card px-2 py-[2px] text-[12.5px] tabular-nums text-ink outline-none focus:border-accent";
   const th = "px-3.5 pb-1.5 pt-2.5 text-left text-[11.5px] font-medium text-faint", td = "border-t border-line-soft px-3.5 py-[7px]";
   const num = `${td} text-right tabular-nums`;
@@ -178,9 +188,9 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
           <Section title="Spending" action={<RangeMenu choice={choice} label={words.button} onChoose={(k) => (k === "custom" ? custom() : choose({ key: k }))} />}
             note={<>
               {choice.key === "custom" && <span className="mb-1.5 mt-1 flex items-center gap-2">From
-                <input ref={start} type="datetime-local" aria-label="From" min="1970-01-01T00:00" value={fieldOf(choice.from)} onChange={(e) => setFrom(e.target.value)} className={field} />to
-                <input type="datetime-local" aria-label="To" min="1970-01-01T00:00" value={fieldOf(choice.to)} onChange={(e) => setTo(e.target.value)} className={field} /></span>}
-              {page ? words.note : "From the run log."}</>}>
+                <input ref={start} type="datetime-local" aria-label="From" min="1970-01-01T00:00" value={ends!.from} aria-invalid={wrong || undefined} onChange={(e) => setEnd("from", e.target.value)} onBlur={() => endLeft("from")} className={`${field} aria-invalid:border-bad`} />to
+                <input type="datetime-local" aria-label="To" min="1970-01-01T00:00" value={ends!.to} aria-invalid={wrong || undefined} onChange={(e) => setEnd("to", e.target.value)} onBlur={() => endLeft("to")} className={`${field} aria-invalid:border-bad`} /></span>}
+              {wrong ? <span role="status" className="text-bad">The start is after the end. Below is still {words.button}.</span> : page ? words.note : "From the run log."}</>}>
             {!s || !page ? <div className="px-3.5 py-2.5 text-[12.5px] text-faint">Reading the run log…</div>
               // nothing in the range: one quiet line, no empty figures or chart frame
               : !s.runs ? <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-[12.5px] text-muted">

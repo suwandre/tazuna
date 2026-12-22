@@ -2,7 +2,7 @@ import { Check, ChevronLeft, ChevronRight, Columns3, Plus, RefreshCw, Search, St
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { ModelChoice, Models } from "../lib/tazuna";
 import { choiceKey, idOf, levelsText, moved, oldLists, PINS, pinnedRows, pins, priceOf, sameIds, since } from "../lib/routes";
-import { capital, matchesWords, modelLabel, unDot } from "../lib/types";
+import { andList, capital, matchesWords, modelLabel, unDot } from "../lib/types";
 import { menuItem, menuRow, rovingKeys, Segmented } from "./Controls";
 import { Sep } from "./Sep";
 
@@ -210,7 +210,7 @@ const CATALOG_STATUS = {
   unavailable: { label: "Model list unavailable", detail: "A key is configured, but the list couldn’t load.", tone: "bg-warn" },
 };
 const listButton = "shrink-0 rounded-md border border-line px-2 py-1 text-[11.5px] text-ink enabled:hover:bg-hover focus-visible:outline focus-visible:outline-accent disabled:text-faint";
-const names = (l: string[]) => (l.length < 4 ? l.join(", ").replace(/, ([^,]*)$/, " and $1") : `${l.slice(0, 2).join(", ")} and ${l.length - 2} more`);
+const names = (l: string[]) => (l.length < 4 ? andList(l) : `${l.slice(0, 2).join(", ")} and ${l.length - 2} more`);
 
 export function ModelPicker({ models, current, onPick, onClose, onKey, onRefreshModelList, onModelServers, onBestOf, efforts = [], effort, onEffort }: { models: Models | null; onPick: (c: ModelChoice) => void; onClose: () => void;
   onModelServers?: () => void;

@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, and the work panel says what went wrong
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, and Settings says what it kept
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -29,6 +29,9 @@ a file that changed since you opened it. Comments stay with their line when the 
 of tazuna's that something covers; Review shows the question under the diff. A conversation that ends while you are
 elsewhere says New or Failed in the sidebar. A terminal that ends badly stays and says why, and a program that ignores
 Stop can be ended with **Force stop**. On Windows, Ctrl+C in the terminal copies when text is selected, and Ctrl+V pastes.
+Settings says "Saved" only for what was saved, and why where it wasn't. A key is checked with its provider before it is
+kept, and can be removed. Turning off "Answer general questions as a chat" now holds for new conversations too; it was
+forgotten by the next one. ⌘+, ⌘- and ⌘0 (Ctrl elsewhere) change the text size.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -118,6 +121,36 @@ Stop can be ended with **Force stop**. On Windows, Ctrl+C in the terminal copies
   checks run, they are asked for again every half minute where you can see them, and when you come back to the window.
   Without a network the last answer stays and says so; the section vanished.
 - **Subagents (desktop):** Back returns to the same row, the list where it was. The transcript's Stop says "Stopping…".
+- **Saved, or not (desktop):** a spending cap, a project hook or another setting that couldn't be written said "Saved" and was
+  not. Now it says "Not saved", with the file and the reason, and what you typed stays. Closing Settings with something typed
+  and not saved says so, with **Back to Settings**; a key you typed is never kept.
+- **Your hand-written files:** a slip in `hooks.json`, such as a comma too many, is said and the file left alone. Setting
+  one project's hook wiped every other project's, and a file of another shape ended the conversation's process. The same
+  slip in `mcp.json` read as "No servers yet", and in `keys.json` as no key at all, without a word.
+- **Keys:** a key goes to its provider's own free list of models first; a clear no means it isn't saved and the one before
+  stays. An address, or text with spaces, is refused. It said "Key saved" to anything. If nobody answers, the key is saved
+  and that is said. In the terminal, `/login` refuses an address or spaces; it doesn't ask the provider yet.
+- **Remove a key (desktop):** under Change key, after a question. Its provider no longer sees your code unless another key
+  uses the same address. There was no way to do it in the window.
+- **MCP servers:** a path in quotes stays one argument ("/Users/me/My Files"); it was cut at the space. In the window a
+  removed server comes back with Undo, its login too, and adding one under a name that is taken says what is lost first.
+- **Plugins (desktop):** a plugin that can't be enabled says why; nothing happened. Its code shows at once, not after a
+  trial run of up to five seconds. A removed one comes back with Undo.
+- **Safe mode (desktop):** asks first when a conversation is working, since the window reloads. Those conversations used to
+  go on without a window, and could go on spending; they are ended now.
+- **Settings at the start (desktop):** opened before the conversation was ready, it read "Loading…" for good. It fills in by
+  itself, says why when it can't, and the shortcut, plugins, safe mode and updates are there in any case.
+- **Data policy (desktop):** it names the providers that may see your code, and says that "Any provider" is for this
+  conversation only.
+- **Spending cap (desktop):** Enter saves it. "$5" and "1,50" are understood, "1,500" is refused. It says when the cap is
+  reached.
+- **Auto-compact (desktop):** a percentage you wrote in its file yourself, such as 65, shows as chosen. None did.
+- **Global shortcut (desktop):** one that isn't valid says how to write it, and the one before goes on working. It was off
+  until the next start.
+- **Usage dates (desktop):** typing a start past the end no longer moves the end with it; it says so and waits. Very large
+  token counts read "89.0 T", not "89001.0 B".
+- **Messages (desktop):** "Removed… Undo" and the like show under Settings, not on its rows, and at the foot of the start
+  page, not on its "Today" line.
 - **Screen readers and copying (desktop):** two items with a thin line between them were read, and pasted, as one
   word.
 
@@ -144,7 +177,12 @@ in the terminal is drawn as before (a frame each 33 ms, the prompt back 155 → 
 384 → 379 ms). A terminal whose lines are all in use takes 2.3 MB more at 300 px and 4.9 MB at 700 px, an empty one
 nothing. A new check (`desktop/review/work.cjs`), 112 in each engine; the build before these changes passes 34, as most
 parts stop at a button it doesn't have. 653 Rust tests passed, 5 ignored, and 32 for the desktop shell.
-No prompt, tool or routing change, so no token or quality run. No paid model calls.
+
+Settings, before → now: CLI 8,496,672 → 8,546,256 bytes; desktop JS + CSS 394,151 → 397,200 bytes, by the same counts. A key is
+checked with one free request. A new check (`desktop/review/settings.cjs`), 109 in each engine; the build before these
+changes passes 21, as most parts stop at a button it doesn't have. 658 Rust tests passed, 5 ignored, and 34 for the
+desktop shell.
+No prompt or tool change, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are
 
