@@ -326,9 +326,9 @@ fn osc11_colour(got: &[u8]) -> Option<(u8, u8, u8)> {
     Some((ch.next()??, ch.next()??, ch.next()??))
 }
 
-/// The terminal: ratatui's crossterm backend, its size asked with one ioctl on stdout. crossterm opens /dev/tty for every
-/// ask and ratatui asks before every frame (8% of the UI's busy time while a reply streamed, 0.4.10's profile).
-/// The terminal as tazuna draws to it: crossterm's, with the frame drawn here (`draw`) and the size read with one ioctl.
+/// The terminal as tazuna draws to it: crossterm's, with the frame drawn here (`draw`), the size asked through the open
+/// output (platform.rs `screen_size`: crossterm opens the terminal for every ask, 8% of the UI's busy time while a reply
+/// streamed, 0.4.10's profile), and one write a frame.
 pub struct Tty<W: std::io::Write = std::io::Stdout> {
     inner: ratatui::backend::CrosstermBackend<W>,
     /// What each cell on the terminal shows: drawn by this backend since the last clear.
@@ -763,7 +763,8 @@ impl<W: std::io::Write> ratatui::backend::Backend for Tty<W> {
         if to.is_some() && to == self.left {
             return Ok(());
         }
-        self.inner.hide_cursor()?;
+        // queued, not sent (`inner.hide_cursor` sends): it goes out with the frame, in one write
+        ratatui::crossterm::queue!(self.inner.writer_mut(), ratatui::crossterm::cursor::Hide)?;
         if let Some((x, y)) = to {
             ratatui::crossterm::queue!(self.inner.writer_mut(), ratatui::crossterm::cursor::MoveTo(x, y))?;
             self.left = to;
@@ -792,14 +793,7 @@ impl<W: std::io::Write> ratatui::backend::Backend for Tty<W> {
         self.inner.clear_region(clear_type)
     }
     fn size(&self) -> std::io::Result<ratatui::layout::Size> {
-        #[cfg(unix)]
-        {
-            let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
-            if unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) } == 0 && ws.ws_col > 0 && ws.ws_row > 0 {
-                return Ok(ratatui::layout::Size::new(ws.ws_col, ws.ws_row));
-            }
-        }
-        self.inner.size()
+        crate::platform::screen_size().map_or_else(|| self.inner.size(), |(w, h)| Ok(ratatui::layout::Size::new(w, h)))
     }
     fn window_size(&mut self) -> std::io::Result<ratatui::backend::WindowSize> {
         self.inner.window_size()

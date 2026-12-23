@@ -48,7 +48,8 @@ pub fn shell(cmd: &str, args: &[&OsStr]) -> Command {
 }
 
 /// Today's local date, 2026-12-16: the C library's local time on unix (`sh -c date` took ~8 ms of a session's first
-/// message, 2026-12-16), `date` in Git Bash elsewhere.
+/// message, 2026-12-16), Windows' own there (`date` in Git Bash: 0.17 s of CPU). Git Bash is asked where TZ is set, which
+/// Windows does not go by.
 pub fn today() -> String {
     #[cfg(unix)]
     {
@@ -59,7 +60,42 @@ pub fn today() -> String {
             return format!("{:04}-{:02}-{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday);
         }
     }
+    #[cfg(windows)]
+    if std::env::var_os("TZ").is_none() {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetLocalTime(now: *mut [u16; 8]);
+        }
+        // SYSTEMTIME: year, month, day of the week, day, then the time
+        let mut now = [0u16; 8];
+        // SAFETY: fills those 16 bytes
+        unsafe { GetLocalTime(&mut now) };
+        return format!("{:04}-{:02}-{:02}", now[0], now[1], now[3]);
+    }
     shell("date +%Y-%m-%d", &[]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
+}
+
+/// `git`, without Git for Windows' launcher: its installer puts Git\cmd on the PATH, whose git.exe starts the real one (in
+/// Git\ucrt64\bin, Git\mingw64\bin before) and waits for it, half of a short command's CPU and 28 of its 69 ms
+/// (2026-12-23). The real one finds its folders and sets its own environment, hooks and filters included.
+pub fn git() -> Command {
+    #[cfg(windows)]
+    {
+        static REAL: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
+        // (Git updated or removed meanwhile: the launcher again)
+        if let Some(exe) = REAL.get_or_init(|| real_git(&std::env::var_os("PATH")?)).as_ref().filter(|p| p.is_file()) {
+            return Command::new(exe);
+        }
+    }
+    Command::new("git")
+}
+
+/// The git.exe the first one on `path` starts, where that is Git for Windows' launcher.
+#[cfg(windows)]
+fn real_git(path: &std::ffi::OsStr) -> Option<PathBuf> {
+    let dir = std::env::split_paths(path).find(|d| d.is_absolute() && d.join("git.exe").is_file())?;
+    ["ucrt64", "mingw64", "clangarm64", "mingw32"].iter().map(|sys| dir.parent().unwrap_or(&dir).join(sys).join("bin/git.exe")).find(|p| p.is_file())
+        .filter(|_| ["cmd", "bin"].iter().any(|n| dir.file_name().is_some_and(|d| d.eq_ignore_ascii_case(n))))
 }
 
 /// The work tree's top folder and its git folder above `cwd` (`git rev-parse --show-toplevel --absolute-git-dir`), worked
@@ -261,6 +297,93 @@ pub fn detach(cmd: &mut Command) -> &mut Command {
         }
     }
     cmd
+}
+
+/// crossterm's `event::poll` and `event::read`. On Windows crossterm opens the console (CONIN$) for each wait and closes it
+/// after it, and the loop waits up to 60 times a second: a third of the screen's CPU in a session (2026-12-23). Here one
+/// handle stays open to wait on, and crossterm is asked once something is there.
+pub mod input {
+    use ratatui::crossterm::event::{self, Event};
+    use std::time::Duration;
+
+    thread_local! {
+        /// `poll` said yes and nothing was read since: crossterm holds the event, and the console has nothing left to say so.
+        static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    pub fn poll(wait: Duration) -> std::io::Result<bool> {
+        polled(wait, console_waits, event::poll)
+    }
+
+    pub fn read() -> std::io::Result<Event> {
+        taken();
+        event::read()
+    }
+
+    pub(super) fn taken() {
+        HELD.set(false);
+    }
+
+    /// `quiet`: waits that long at most, and says whether that ended with nothing there.
+    pub(super) fn polled(wait: Duration, quiet: impl FnOnce(Duration) -> bool, ask: impl FnOnce(Duration) -> std::io::Result<bool>) -> std::io::Result<bool> {
+        if HELD.get() {
+            return Ok(true);
+        }
+        let began = std::time::Instant::now();
+        if quiet(wait) {
+            return Ok(false);
+        }
+        let there = ask(wait.saturating_sub(began.elapsed()))?;
+        HELD.set(there);
+        Ok(there)
+    }
+
+    #[cfg(not(windows))]
+    fn console_waits(_: Duration) -> bool {
+        false // crossterm keeps its terminal open here: it waits itself
+    }
+
+    #[cfg(windows)]
+    fn console_waits(wait: Duration) -> bool {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn WaitForSingleObject(h: *mut std::ffi::c_void, ms: u32) -> u32;
+        }
+        const WAIT_TIMEOUT: u32 = 258;
+        static CONSOLE: std::sync::OnceLock<Option<std::fs::File>> = std::sync::OnceLock::new();
+        let console = CONSOLE.get_or_init(|| std::fs::File::options().read(true).write(true).open("CONIN$").ok());
+        // SAFETY: waits on a handle this process keeps open. No console, or one that is gone: crossterm says so
+        console.as_ref().is_some_and(|c| unsafe { WaitForSingleObject(c.as_raw_handle(), wait.as_millis() as u32) } == WAIT_TIMEOUT)
+    }
+}
+
+/// The terminal's columns and rows, asked through the output tazuna draws to: crossterm opens the console for each ask, and
+/// ratatui asks before every frame. None: not to be had this way.
+pub fn screen_size() -> Option<(u16, u16)> {
+    #[cfg(unix)]
+    {
+        // SAFETY: fills a struct of plain numbers
+        let mut ws: libc::winsize = unsafe { std::mem::zeroed() };
+        (unsafe { libc::ioctl(libc::STDOUT_FILENO, libc::TIOCGWINSZ, &mut ws) } == 0 && ws.ws_col > 0 && ws.ws_row > 0).then_some((ws.ws_col, ws.ws_row))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetConsoleScreenBufferInfo(h: *mut std::ffi::c_void, info: *mut [i16; 11]) -> i32;
+        }
+        // CONSOLE_SCREEN_BUFFER_INFO: the buffer's size, the cursor, the colours, the window (left, top, right, bottom, its
+        // last column and row included), the largest window
+        let mut info = [0i16; 11];
+        // SAFETY: fills those 22 bytes
+        let ok = unsafe { GetConsoleScreenBufferInfo(std::io::stdout().as_raw_handle(), &mut info) } != 0;
+        let (w, h) = (i32::from(info[7]) - i32::from(info[5]) + 1, i32::from(info[8]) - i32::from(info[6]) + 1);
+        (ok && w > 0 && h > 0).then_some((w as u16, h as u16))
+    }
+    #[cfg(not(any(unix, windows)))]
+    None
 }
 
 /// A started command with everything it starts, to stop them together (`spawn_tree`). Unix: a process group of its own.
@@ -734,6 +857,59 @@ pub fn sh_quote(p: &Path) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// An event `poll` found stays found until it is read, though the console has nothing more; nothing there, and crossterm
+    /// is not asked; the wait is one wait, not two.
+    #[test]
+    fn an_event_found_is_not_waited_for_again() {
+        use super::input::{polled, taken};
+        use std::time::Duration;
+        let ms = Duration::from_millis;
+        assert!(!polled(ms(5), |_| true, |_| panic!("asked for nothing")).unwrap());
+        // a key let go, a window's own event: something was there, and it was nothing to read
+        assert!(!polled(ms(5), |_| false, |_| Ok(false)).unwrap());
+        assert!(!polled(ms(5), |_| true, |_| panic!("asked for nothing")).unwrap());
+        // the time already waited is taken off
+        assert!(polled(ms(40), |_| { std::thread::sleep(ms(15)); false }, |left| { assert!(left <= ms(25)); Ok(true) }).unwrap());
+        for _ in 0..2 {
+            assert!(polled(ms(1000), |_| panic!("waited"), |_| panic!("asked again")).unwrap());
+        }
+        taken(); // `read`, without a terminal
+        assert!(!polled(ms(5), |_| true, |_| panic!("asked for nothing")).unwrap());
+        assert!(polled(ms(5), |_| false, |_| Err(std::io::Error::other("the terminal is gone"))).is_err());
+        assert!(!polled(ms(5), |_| true, |_| panic!("asked for nothing")).unwrap(), "an error holds nothing");
+    }
+
+    /// Git for Windows' launcher is left out, whichever of its folders the PATH names; any other git is started as it is.
+    #[cfg(windows)]
+    #[test]
+    fn git_starts_without_its_launcher() {
+        let dir = std::env::temp_dir().join(format!("tazuna-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for d in ["Git/cmd", "Git/bin", "Git/ucrt64/bin", "Old/cmd", "Old/mingw64/bin", "scoop/shims", "scoop/mingw64/bin", "alone/cmd", "none"] {
+            std::fs::create_dir_all(dir.join(d)).unwrap();
+            if d != "none" {
+                std::fs::write(dir.join(d).join("git.exe"), "").unwrap();
+            }
+        }
+        let real = |on: &[&str]| super::real_git(&std::env::join_paths(on.iter().map(|d| if *d == "cmd" { "cmd".into() } else { dir.join(d) })).unwrap());
+        for (on, want) in [
+            (&["none", "Git/cmd", "Old/cmd"][..], Some("Git/ucrt64/bin/git.exe")),
+            (&["Git/bin"], Some("Git/ucrt64/bin/git.exe")),
+            (&["Old/cmd"], Some("Old/mingw64/bin/git.exe")),
+            (&["Git/ucrt64/bin", "Git/cmd"], None),
+            (&["scoop/shims", "Git/cmd"], None),
+            (&["alone/cmd"], None),
+            (&["none"], None),
+            (&["cmd", "Git/cmd"], Some("Git/ucrt64/bin/git.exe")),
+        ] {
+            assert_eq!(real(on), want.map(|w| dir.join(w)), "{on:?}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+        // this machine's: the same git
+        let said = |mut c: std::process::Command| c.arg("--version").output().map(|o| (o.status.success(), o.stdout)).unwrap();
+        assert_eq!(said(super::git()), said(std::process::Command::new("git")));
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_detached_command_cannot_reach_the_terminal() {

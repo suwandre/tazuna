@@ -21,7 +21,7 @@ const FILES: usize = 3000;
 
 /// git with its own defaults for a diff and for `apply`, whatever the user's config says.
 pub fn git(dir: &Path) -> Command {
-    let mut c = Command::new("git");
+    let mut c = crate::platform::git();
     c.current_dir(dir).env("GIT_OPTIONAL_LOCKS", "0");
     for s in ["core.quotePath=false", "core.safecrlf=false", "diff.noprefix=false", "diff.mnemonicPrefix=false", "diff.srcPrefix=a/", "diff.dstPrefix=b/",
         "diff.suppressBlankEmpty=false", "diff.relative=false", "diff.interHunkContext=0", "apply.whitespace=nowarn", "apply.ignoreWhitespace=no"] {

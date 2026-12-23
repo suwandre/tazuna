@@ -16,6 +16,24 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased
+
+- **Steady work on Windows takes less than half the CPU,** about as much as Claude Code. Over half of it was git: a turn asked it five
+  things, mostly known already, and Git for Windows starts two processes for each. tazuna now keeps what git said while it is still true and
+  starts the real git without its launcher. Of the screen's own share, a third was the terminal library, which opened the console for every wait for a key.
+- **macOS and Linux** get the kept answers too, and each frame goes to the terminal in one write instead of two. Not measured there yet.
+
+| Ten minutes, 60 turns, Windows, side by side ([rows](bench/realwork/pc-sustained-git-windows.jsonl)) | before | now | Claude Code 2.1.355 |
+|---|---:|---:|---:|
+| CPU, own loop (two runs) | 22.7, 21.2 s | **10.2, 8.8 s** | 10.0 s |
+| CPU, through the Claude CLI (one run) | 25.3 s | **14.0 s** | |
+| Wakeups, own loop | 204,000, 244,000 | **82,000, 81,000** | 77,000 |
+| Wakeups, through the Claude CLI | 270,000 | **110,000** | |
+| git processes a turn, own loop | 10.8 | **2.1** | |
+
+Before: 0.11.0 with 0.12.0's Esc fix. Now: the same with this change alone. Windows binary 14,471,168 → 14,513,664 bytes. Typing, a paste of
+several lines, a resize and a console that disappears behave as before.
+
 ## 0.12.0 (2026-12-23): sessions start on Opus 5.6 at low effort, and the final check names what to fix
 
 What changes for you, where you picked nothing:

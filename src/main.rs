@@ -70,7 +70,7 @@ use ratatui::{
     backend::TestBackend,
     crossterm::{
         event::{
-            self, DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange, EnableMouseCapture, Event, KeyCode, KeyEventKind,
+            DisableBracketedPaste, DisableFocusChange, DisableMouseCapture, EnableBracketedPaste, EnableFocusChange, EnableMouseCapture, Event, KeyCode, KeyEventKind,
             KeyModifiers, KeyboardEnhancementFlags, MouseButton, MouseEventKind, PopKeyboardEnhancementFlags, PushKeyboardEnhancementFlags,
         },
         execute,
@@ -3584,8 +3584,8 @@ fn run_replay(term: &mut ui::Term, mut replay: Replay, a: &Args) -> Result<()> {
             if t.elapsed().as_millis() > QUIT_MS {
                 return Ok(());
             }
-        } else if event::poll(Duration::from_millis(16))? {
-            let k = match event::read()? {
+        } else if platform::input::poll(Duration::from_millis(16))? {
+            let k = match platform::input::read()? {
                 Event::Mouse(m) => {
                     scroll_mouse(&mut v, m.kind);
                     continue;
@@ -6137,7 +6137,7 @@ fn run_live(
         // a terminal that is gone fails here, often before its hangup arrives: left as told to
         let next = match typed_ahead {
             Some(k) => Ok(Some(Event::Key(k))),
-            None => event::poll(Duration::from_millis(wait)).and_then(|ready| ready.then(event::read).transpose()),
+            None => platform::input::poll(Duration::from_millis(wait)).and_then(|ready| ready.then(platform::input::read).transpose()),
         };
         let next = match next {
             Ok(Some(_)) if platform::told_to_leave() => continue, // the key that ended the wait (platform.rs), not the user's
@@ -7273,7 +7273,7 @@ fn run_live(
             KeyCode::Left | KeyCode::Right if alt || ctrl => ed.jump(key.code == KeyCode::Right),
             KeyCode::Home | KeyCode::End if ctrl && !ed.text.is_empty() => ed.to_edge(key.code == KeyCode::End),
             KeyCode::Up | KeyCode::Down if sup => ed.to_edge(key.code == KeyCode::Down),
-            KeyCode::Enter | KeyCode::Tab if in_a_paste(cfg!(windows), since_key, || event::poll(Duration::ZERO).unwrap_or(false)) => ed.insert(if key.code == KeyCode::Tab { "\t" } else { "\n" }),
+            KeyCode::Enter | KeyCode::Tab if in_a_paste(cfg!(windows), since_key, || platform::input::poll(Duration::ZERO).unwrap_or(false)) => ed.insert(if key.code == KeyCode::Tab { "\t" } else { "\n" }),
             // the image goes with the message: sent once it is here (or without it, when the clipboard doesn't answer)
             KeyCode::Enter if clip.is_some_and(|c| c.0.elapsed() < Duration::from_secs(5)) => clip = clip.map(|c| (c.0, true, c.2)),
             // a backslash before enter means a new line, in any terminal (where shift-enter cannot be told apart)

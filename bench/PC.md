@@ -600,9 +600,9 @@ Files stays in memory.
 
 - tazuna has the first input of the 15, cold too, and the smallest idle footprint.
 - **It is behind in ten minutes of steady work: 2.8 times Claude Code's CPU on its own loop, 3.4 times through the Claude
-  CLI** (level on the Mac since 0.4.12). It starts about ten processes a turn, git for the most part, each dear on Windows:
-  the likely cause, not measured apart. `after_result` runs git on the thread that draws, so a reply's end waits for it;
-  no answer came later than 0.6 s in the nine sessions.
+  CLI** (level on the Mac since 0.4.12). It starts about ten processes a turn, git for the most part, each dear on Windows.
+  `after_result` runs git on the thread that draws, so a reply's end waits for it; no answer came later than 0.6 s in the
+  nine sessions. Fixed after 0.12.0, [below](#ten-minutes-of-steady-work-on-windows-2026-12-24).
 - **Escape stops a running command on neither path** (0 of 6), and through the Claude CLI `sh` and `sleep` outlive tazuna.
   Fixed after 0.11.0: 6 of 6, both processes gone 55-62 ms after the key ([rows](realwork/pc-external-stop-windows.jsonl)).
 - **Large pastes fail on both paths** at 64 KiB and 1 MiB (12 of 12): they arrive key by key. Claude Code: 65 and 961 ms.
@@ -618,6 +618,38 @@ Files stays in memory.
   most 7%.
 - A first round on 2026-12-22 is not kept: ended processes counted as alive (their handles lacked SYNCHRONIZE), which
   added 33 KB and a slower sample each. The self-test now covers it.
+
+### Ten minutes of steady work on Windows (2026-12-24)
+
+Where 0.11.0's CPU went, over ten turns on the own loop (3.6-3.7 s in 100 s): git 55%, the screen's process 37%, the engine
+4%, a shell that read today's date 4%. Stack samples of the screen's thread, once git was mended: 34% opening, waiting on and
+closing the console (crossterm opens CONIN$ for each wait, up to 60 a second), 13% its size (CONOUT$, opened before every
+frame), 7% the hidden cursor's own write.
+
+- **git.** A turn ran `status` and `hash-object` as it was sent, and `status`, `hash-object` and `diff --shortstat` at its end.
+  A file's hash is now kept while its size and times stand (as git's index does; never for one written in the last 3 s), the
+  line count while the status with its blob ids and the hashes stand, and `diff` is left out where there are only new files.
+  Two `status` are left. Git for Windows' `cmd\git.exe` starts the real one and waits: `hash-object` 22 ms of CPU through it,
+  10 without, and 69 against 40 ms to the answer.
+- **The console.** One handle stays open to wait on, the size is asked through the open output, the cursor goes out with the
+  frame.
+
+Then the sustained protocol (60 turns) with the builds side by side on the idle PC, started ten seconds apart
+([rows](realwork/pc-sustained-git-windows.jsonl)). Before: 0.11.0 with the Escape fix; after: the same with this change alone.
+
+| Setup | Round | CPU before (s) | CPU after (s) | git before | git after | Screen before | Screen after |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| tazuna | 1 | 22.7 | **10.2** | 12.9 | 3.3 | 8.7 | 6.0 |
+| tazuna | 2 | 21.2 | **8.8** | 12.1 | 3.1 | 8.0 | 4.9 |
+| tazuna-claude | 2 | 25.3 | **14.0** | 12.7 | 3.4 | 8.1 | 6.2 |
+| Claude Code 2.1.355 | 1 | 10.0 | | | | | |
+
+- The own loop is level with Claude Code here: one run of Claude Code, two of each build. Through the Claude CLI tazuna is 1.4
+  times it, `claude` itself 4.3 s of that.
+- Not a replacement for the 0.9.0 round's cells: three and four sessions ran at once, and Claude Code took 10.0 s, not 8.6.
+- The split by program and the stack samples came from a wrapper around `pc_edges.py` that is not in the repo.
+- A first try during a game is not kept: four of five sessions missed their first turn, all started together.
+- Not measured: macOS and Linux, where the hashes, the line count and the one write a frame apply too; memory.
 
 ## Reproduce
 
