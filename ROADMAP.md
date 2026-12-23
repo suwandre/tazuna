@@ -82,8 +82,8 @@ Two paths, chosen by where the code may go (`--data trusted|any`):
 
 ## Next
 
-**The user's next features** (2026-12-24, order and reasons in the decision log): finding earlier conversations (built,
-unreleased); automations, prompts on a schedule; the phone, with a way to this computer from any network; the website, with
+**The user's next features** (2026-12-24, order and reasons in the decision log): finding earlier conversations
+(0.13.0); automations, prompts on a schedule; the phone, with a way to this computer from any network; the website, with
 sign-in and synced stats and settings. Each is designed first, and measured where it touches tokens or quality.
 
 1. **Daily-driver gaps** (the user's bar for real use: "not comfortable yet"). Done in 0.0.18: permission modes and plan
@@ -340,6 +340,7 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-24, 0.13.0 goes out at the user's word: finding earlier conversations, packed recordings and the Windows git change. A minor, as older versions cannot read a packed recording.
 - 2026-12-24, four features the user asked for, in this order: finding earlier conversations, automations (prompts on a schedule), the phone with a way to this computer
   from any network, the website with sign-in and synced stats and settings. The first needs no server and serves the token goal; the phone and the website each need a
   relay or a server, so they come after what works on one machine. Pulled forward from the website: each run's log row names its machine (a random number kept in the data

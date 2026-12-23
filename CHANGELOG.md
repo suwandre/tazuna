@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased
+## 0.13.0 (2026-12-24): the agent finds your earlier conversations, and old recordings take half the space
 
 What changes for you:
 
@@ -27,7 +27,7 @@ What changes for you:
 - **⌘K's search inside messages** opens a conversation at the message it found, no longer at its end. It also stops listing a conversation because another one in the
   same recording has the words, and no longer finds text that only a helper agent wrote.
 - **Recordings older than a week are packed,** about five times smaller and without losing a byte: `X.jsonl` becomes `X.jsonl.gz` once the packed copy was read back and matched.
-  It happens once a day in the background, for files of 64 KB and more. Everything opens them as before. **An older tazuna cannot read packed recordings:** `gunzip` gives
+  It happens once a day in the background, for files of 64 KB and more. Everything opens them as before. **An older tazuna cannot read packed recordings,** so update the terminal and the desktop app together; `gunzip` gives
   the plain file back, and `TAZUNA_PACK=0` keeps them all plain. `tazuna pack-recordings` does it now.
 - The line over an answer the agent gave in a chat's place says "needed to look something up" (it said "needs live data or this computer", which an earlier chat is not).
 - **A jump to a message** from the side panel's list works from the end of a conversation too.
