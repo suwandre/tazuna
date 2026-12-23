@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 39 (2026-12-22), which did C2; review 38 did C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
-28 P0. P0 to D3 went out in 0.10.0; D4 to D9 and C1 to C4 are not released. Next is C5. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 42 (2026-12-23), which did C5; review 41 did C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
+28 P0. P0 to D3 went out in 0.10.0; D4 to D9 and C1 to C5 are not released. Next is C6. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -69,8 +69,8 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   disambiguation in very short panes. From review 32: `/resume` doesn't show which conversations are pinned. From review
   33: `/model` doesn't put one ID's providers together, and doesn't show each one's effort levels. From review 36:
   `/login` saves a key without asking its provider first, and has no way to remove one. Done in review 41: results below.
-- [ ] **C5 · Writing.** Image visibility, paste expansion, word-wise Vim movement across combined characters,
-  cursor styles and keyboard protocols.
+- [x] **C5 · Writing.** Image visibility, paste expansion, word-wise Vim movement across combined characters,
+  cursor styles and keyboard protocols. Done in review 42: results below.
 - [ ] **C6 · Working.** Prolonged waits, retry types, resuming stopped tools, queue permutations and parallel approvals.
 - [ ] **S1 · Receipts.** Combined change and verification report; exact paid totals with mixed price sources. From review
   33: a run on SubRouter is counted at the lowest price of the providers behind it, so its receipt and the spend cap can
@@ -565,6 +565,36 @@ stand-in providers on 127.0.0.1 that accept, refuse, answer late or not at all. 
 The row marked when a list opens is taken by one click, as Enter would. `review/pickers.py` checks all of this (266 checks; C3's build
 passes 73). On the same build: `cockpit.py` 99, `transcript.py` 94, `welcome.py` 96, P0 64 in both engines, P0 in the terminal 25
 without a failure, 695 Rust tests. Played on a Mac; not on Linux or Windows.
+
+## C5 results (review 42, 2026-12-23)
+
+The real program in a terminal of its own, both designs, 40x14 to 100x30, light and dark: 26 keys as Terminal, iTerm2, Ghostty and
+kitty send them, pastes, images from a stand-in clipboard, and `/vim`.
+
+| Case | C4's build | Now |
+|---|---|---|
+| Option+← in macOS's Terminal | Types "b" | A word back |
+| Option+←, Ctrl+← elsewhere | One letter | A word back |
+| Option+Delete, Ctrl+Delete | One letter | The word ahead |
+| Cmd+S under the kitty protocol | Types "s" | Nothing |
+| Ctrl+C on a Russian layout, kitty | Types a letter | Clears, stops, quits |
+| AltGr characters on Windows | Dropped | Typed (from the code; not tried there) |
+| Several lines pasted on Windows, as keys | The first line is sent | One message (from the code; not tried there) |
+| 300 lines pasted | The last six, nothing else said | "↑ 294 lines   ctrl-g opens your editor" |
+| The question under a long paste, once sent | Folded away | On show |
+| A tab, a colour code in a paste | No width; "[31m" | Four columns; left out |
+| A pasted image in the box | Three rows of path | `image-1-1280x800.png` |
+| One ⌫ after it | The path is broken, the image not sent, nothing said | The image is out |
+| Ctrl+V with text on the clipboard | "the clipboard holds no image" | The text |
+| The screen while the clipboard is read | Stands still | Goes on; Enter waits for the image, Esc drops it |
+| A 6 MB image | Not sent, nothing said | Made smaller on a Mac; elsewhere said, with why |
+| Vim's `x`, `e`, `w` over "é", an emoji, Japanese | Splits them, or passes the whole text | By letters and words |
+| `cw`, `db`, `d$`, `u`, `2w`, `gg`, `O`, `fx` | Takes the space too, or nothing | As in Vim |
+| Normal mode | "-- NORMAL --" after the text, a bar | A block on the letter, the mode in the status |
+
+`review/writing.py` checks all of this (129 checks; C4's build passes 58). On the same build: `pickers.py` 266, `cockpit.py` 99,
+`transcript.py` 94, `welcome.py` 96, 703 Rust tests, P0 64 in both engines and 25 in the terminal without a failure. Kitty's
+protocol was tried as the bytes it sends, not in kitty itself.
 
 ## Blocked or deliberately excluded
 

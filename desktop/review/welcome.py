@@ -9,7 +9,7 @@ local server started late says and does. The real program in a pty, each time wi
 The case `local` holds port 1234 (LM Studio's) while it runs.
 """
 import os, pty, sys, time, signal, select, tempfile, subprocess, threading, json, struct, fcntl, termios, pathlib
-import atexit, concurrent.futures, http.server, re, shutil
+import atexit, concurrent.futures, hashlib, http.server, re, shutil
 import pyte
 HERE = pathlib.Path(__file__).resolve().parent
 BIN = os.path.abspath(os.environ.get("BIN", HERE / "../../target/debug/tazuna"))
@@ -22,14 +22,25 @@ case "$1 $2" in
      read -r line; echo '{"type":"result","subtype":"success","is_error":true,"result":"Not logged in · Please run /login","session_id":"x","num_turns":1,"duration_ms":10,"total_cost_usd":0,"usage":{"input_tokens":0,"output_tokens":0}}'; exit 1;;
 esac
 '''
+SHARED = pathlib.Path(tempfile.gettempdir()) / f"tazuna-stand-ins-{os.getuid()}"
+def stand_in(at, script):
+    """`script` as the program `at`: a link to one file kept for all of them, since macOS checks each new program when it first
+    runs, which took up to four seconds a terminal on a busy machine and failed checks that wait for one"""
+    f = SHARED / hashlib.sha256(script.encode()).hexdigest()[:16]
+    if not f.exists():
+        SHARED.mkdir(mode=0o700, exist_ok=True); new = f.with_suffix(f".{os.getpid()}.{threading.get_ident()}"); new.write_text(script); new.chmod(0o755); new.rename(f)
+        subprocess.run([f], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env={"PATH": "/usr/bin:/bin"})
+    at.unlink(missing_ok=True); at.symlink_to(f)
 class Term:
     def __init__(self, home, cwd, *args, rows=30, cols=100, claude=None, env=None, theme="dark", bin=None):
         self.screen = pyte.Screen(cols, rows); self.stream = pyte.ByteStream(self.screen); self.raw = b""; self.theme = theme; self.cols, self.rows = cols, rows
         b = pathlib.Path(home) / "stub"; b.mkdir(exist_ok=True)
         # never the user's browser, notifications or clipboard: stand-ins that only note what was asked
-        for n in ("open", "xdg-open", "osascript", "pbcopy", "terminal-notifier"): (b / n).write_text(f'#!/bin/sh\necho "{n} $*" >> "{b}/asked"\n'); (b / n).chmod(0o755)
+        for n in ("open", "xdg-open", "osascript", "pbcopy", "terminal-notifier"): stand_in(b / n, '#!/bin/sh\necho "${0##*/} $*" >> "${0%/*}/asked"\n')
+        # (what is on it, for ctrl-v and for the text a selection replaced: `clip.txt` beside them, or nothing)
+        for n in ("pbpaste", "wl-paste", "xclip", "xsel"): stand_in(b / n, '#!/bin/sh\n[ -f "${0%/*}/clip.txt" ] && cat "${0%/*}/clip.txt"\nexit 0\n')
         if claude is not None:
-            (b / "claude").write_text(STUB.replace("@IN@", "1" if claude else "0")); (b / "claude").chmod(0o755)
+            stub(home, claude)
         e = {"HOME": home, "PATH": f"{b}:/usr/bin:/bin:/usr/sbin:/sbin", "TERM": "xterm-256color", "COLORTERM": "truecolor", "LANG": "en_US.UTF-8", "TAZUNA_NO_UPDATE_CHECK": "1", "TMPDIR": tempfile.gettempdir(), "SHELL": "/bin/sh", **(env or {})}
         a = [bin or BIN, *(["--theme", theme] if theme else []), *args]
         self.t0 = time.time(); self.pid, self.fd = pty.fork()
@@ -72,7 +83,7 @@ def home(git=True, files=3):
         for a in (["init", "-q", "-b", "main"], ["add", "-A"], ["commit", "-qm", "init"]): subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=p, env={"HOME": h, "PATH": "/usr/bin:/bin"}, capture_output=True)
     return h, p
 def stub(h, on):
-    b = pathlib.Path(h) / "stub"; (b / "claude").write_text(STUB.replace("@IN@", "1" if on else "0")); (b / "claude").chmod(0o755)
+    stand_in(pathlib.Path(h) / "stub/claude", STUB.replace("@IN@", "1" if on else "0"))
 OK, BAD = [], []
 def ck(name, good, t=None):
     (OK if good else BAD).append(name)

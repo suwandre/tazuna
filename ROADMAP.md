@@ -336,6 +336,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-23, review 42 (C5): a key is what the keyboard meant, whatever the terminal makes of it (`as_meant`): by words with Option or
+  Ctrl, and a shortcut that isn't ours types nothing. What the box doesn't show, it counts, beside the key that opens an editor; the
+  box doesn't grow for a paste. A long message keeps its end in the conversation, where the question is. An image is one name, one
+  step and one ⌫. An image that can't go is said, never silently a path. `/vim` has the common commands of normal mode and no
+  others: no visual mode, no registers, no search. A key it doesn't know changes nothing.
 - 2026-12-23, review 41 (C4): in the terminal's lists a click marks a row and a click on the marked one takes it, as Enter would,
   so a slip onto another row only marks that; `/rewind` is left to Enter. One model's providers stand together under its name, the
   one in use first, then those that can run, then the list's own order: no "cheapest" or "best" mark, the prices are there. Under

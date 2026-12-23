@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, and its lists answer the mouse
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, its lists answer the mouse, and its message box takes the keys, pastes and images you give it
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -42,7 +42,9 @@ design (Ctrl+T), is one column of figures that are whole at every size, and list
 only when it was lost, a step's time is the time it ran, and `tazuna -c` opens a conversation of several sittings whole. The
 terminal's lists answer the mouse: a click marks a row, a second one takes it, a click outside closes the list. `/model` puts one
 model's providers under its name, `/resume` shows and sets your pins (`p`), and `/login` asks a key's provider before it keeps
-the key, and can take one out (Ctrl+X).
+the key, and can take one out (Ctrl+X). In the terminal's message box, Option (Ctrl on Linux and Windows) with an arrow or ⌫ goes by
+words, a pasted image is one short name, a long paste says how much of it isn't on screen, and Ctrl+V pastes text too. `/vim`
+has the commands you would expect. An image too large for a provider is made smaller on a Mac, and one that can't be sent is said.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -245,6 +247,25 @@ the key, and can take one out (Ctrl+X).
   back, for the window too. The key that removes a conversation is named; it wasn't, at any width. The wheel no longer moves the
   list while you type a name, which gave that name to another conversation.
 - **Long searches (terminal)** show their end, where you type, not their start. What you paste goes into the field you are in.
+- **Moving by words (terminal):** Option with an arrow, ⌫ or Delete goes by words (Ctrl on Linux and Windows). In macOS's
+  own Terminal, Option+← typed a "b"; elsewhere it moved by one letter. Ctrl+Home and Ctrl+End, or Cmd with an arrow where
+  the terminal passes it on, go to the start and end of the message.
+- **Keys that typed letters (terminal):** Cmd+S no longer types an "s". Ctrl with a letter works on Russian and Greek
+  layouts too, where Ctrl+C stopped nothing in Ghostty and kitty. On Windows, "@", "{" and "€", typed with AltGr, arrive.
+- **Long pastes (terminal):** the box says how much of a message it isn't showing, above and below, and that Ctrl+G opens
+  your editor. Once sent, a long message shows its first six lines and its last two, so a question under a pasted log can be read. It
+  showed the first eight. Tabs keep their width, and colour codes stay out.
+- **Pasted over several lines, on Windows (terminal):** where the terminal hands a paste over as typed keys, its line breaks
+  no longer send the first line.
+- **Images (terminal):** a pasted image is `image-1-1280x800.png` in the box and in the conversation, not three rows of a
+  temporary path, and one ⌫ takes it out; it took one letter of the path, and the image was silently not sent.
+  Ctrl+V pastes text when there is no image. You can type on while the clipboard is read; the whole screen stood still.
+- **Images that are too large (both):** on a Mac, one of over 3.9 MB is made smaller first, and HEIC, TIFF and BMP are
+  converted. An image that can't be sent is said, with why. It went as its path and nobody was told.
+- **`/vim` (terminal):** the block stands on the letter that `x` would take, and the mode has its own place in the status.
+  Counts (`3w`, `2dd`), `u`, `p`, `f` and `t`, `iw` and `aw`, `gg` and `G`, `O`, and `d`, `c` and `y` with any of the moves.
+  `cw` leaves the space after the word. No command splits an accented letter or an emoji, and words in Japanese, Chinese
+  and Hindi are words. Once a message is sent, the next one starts by typing.
 
 Mac arm64 builds, 0.10.1 → this: CLI 8,331,328 → 8,430,528 bytes; desktop JS + CSS, summed per-file gzip at level 9,
 376,493 → 382,785 bytes. A made-up log of 10,000 runs in 1,200 conversations and 60 folders, 95 MB of recordings,
@@ -305,6 +326,11 @@ The terminal's lists, before → now, Mac arm64, in turn: to the first screen 16
 noise; memory with it open 39.6 → 40.7 MB. CLI 8,678,512 → 8,794,208 bytes; the desktop's own files are unchanged. A key is checked
 with one free request. A new check in a real terminal (`desktop/review/pickers.py`), 266; the build before these changes
 passes 73, as parts of it stop at what that doesn't have. 695 Rust tests passed, 6 ignored, and 34 for the desktop shell.
+
+The message box, before → now, Mac arm64, in turn: to the first screen 14.2 → 14.2 ms (24 starts each); a letter typed is on
+screen after 0.4 → 0.4 ms, and under a pasted text of 100 KB after 2.6 to 3.7 → 2.5 to 4.1 ms, all within noise; memory at the start
+7.0 → 6.9 MB. CLI 8,794,208 → 8,843,808 bytes; the desktop's own files are unchanged. A new check in a real terminal
+(`desktop/review/writing.py`), 129; the build before these changes passes 58. 703 Rust tests passed, 6 ignored.
 No prompt or tool change, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are

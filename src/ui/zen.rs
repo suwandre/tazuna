@@ -89,6 +89,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         pill = mode_pill(&v.mode, th, true);
     }
     pill.push(Span::raw(if v.live { "  " } else { "" }));
+    pill.splice(0..0, vim_pill(v, th));
     let status = Line::from(if alone { vec![] } else { [vec![Span::styled(note, st(th.ok))], pill, rest].concat() });
     // in narrow windows while typing, put status on its own row under the draft so upper lines use the full column
     let status_below = typing && !alone && (col.width + shift) < status.width() as u16 + 34;
@@ -98,12 +99,9 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     let rows = if typing || v.asking.is_some() {
         composer_rows_in(v, th, "›", "", text_w, (col.height.saturating_sub(fixed) as usize).clamp(1, 6))
     } else {
-        // empty Zen composer shows cursor ▍, vim [NORMAL]/[INSERT], and cold-cache warning too
-        let mut sp = vec![Span::styled(" › ", st(th.accent)), Span::styled("▍", st(th.accent))];
+        // empty Zen composer shows its cursor and the cold cache's warning too
+        let mut sp = vec![Span::styled(" › ", st(th.accent)), empty_cursor(v, th)];
         let mut extras = vec![];
-        if !v.vim.is_empty() {
-            extras.push(Span::styled(format!("  [{}]", v.vim), st(th.accent)));
-        }
         if v.cold > 0 {
             extras.push(Span::styled(format!("  [cache cold: next re-reads {}]", human(v.cold)), st(th.warn)));
         }
@@ -139,6 +137,12 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     }
 
     f.render_widget(Paragraph::new(Span::styled("─".repeat(rule.width as usize), st(th.border))), rule);
+    // the rows of a long draft that are not on screen, on the rule over it
+    let more = if typing { box_more((rule.width as usize).saturating_sub(4)) } else { String::new() };
+    if !more.is_empty() {
+        let w = more.width() as u16;
+        f.render_widget(Paragraph::new(Span::styled(more, st(th.faint))), Rect { x: rule.right() - w - 2, width: w, ..rule });
+    }
     f.render_widget(Paragraph::new(rows), text);
     let status_area = if status_below { status_row } else { Rect { y: input.bottom().saturating_sub(1), height: 1, ..input } };
     split_row(f, status_area, Line::default(), status, None);

@@ -1470,11 +1470,13 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
 /// Where typing goes in this frame: the drawn cursor in the message box (the question's "?" while one waits there and
 /// nothing is typed), or, in what opened over the screen (no box then), its field's or the row that is picked.
 fn caret_in(buf: &ratatui::buffer::Buffer, composer: Option<Rect>, th: &Theme) -> Option<(u16, u16)> {
-    let find = |r: Rect, mark: &str, ours: &dyn Fn(&ratatui::buffer::Cell) -> bool| {
-        (r.y..r.bottom()).rev().flat_map(|y| (r.x..r.right()).map(move |x| (x, y))).find(|&at| buf.cell(at).is_some_and(|c| c.symbol() == mark && ours(c)))
+    let find_cell = |r: Rect, ours: &dyn Fn(&ratatui::buffer::Cell) -> bool| {
+        (r.y..r.bottom()).rev().flat_map(|y| (r.x..r.right()).map(move |x| (x, y))).find(|&at| buf.cell(at).is_some_and(ours))
     };
+    let find = |r: Rect, mark: &str, ours: &dyn Fn(&ratatui::buffer::Cell) -> bool| find_cell(r, &|c| c.symbol() == mark && ours(c));
     match composer {
-        Some(r) => find(r, CURSOR, &|_| true).or_else(|| find(r, "?", &|c| c.fg == th.warn)),
+        // (vim's block has the letter it stands on)
+        Some(r) => find(r, CURSOR, &|_| true).or_else(|| find_cell(r, &|c| c.fg == th.accent && c.modifier.contains(Modifier::REVERSED))).or_else(|| find(r, "?", &|c| c.fg == th.warn)),
         // what is behind it has lost its colours: the mark in the accent, or in the picked row's fill, is its own
         None => [CURSOR, "›"].iter().find_map(|mark| find(buf.area, mark, &|c| c.fg == th.accent || c.modifier.contains(Modifier::REVERSED))),
     }
@@ -3581,6 +3583,8 @@ type Prefixed = (Line<'static>, Vec<Span<'static>>);
 const BAR: &str = "▎ ";
 
 const PROMPT_LINES: usize = 8;
+/// Of those, the ones from its end.
+const PROMPT_END: usize = 2;
 /// A folded message's rows at most: a longer line is cut at a row's end. A paste of one 1 MiB line was kept whole, 14,000
 /// rows cached and copied into each frame (the UI at 67 MiB after sending it with the box's rows fixed, PC benchmark).
 const PROMPT_ROWS: usize = 24;
@@ -4566,6 +4570,16 @@ fn verify_lines(x: &crate::session::Verify, v: &View, th: &Theme) -> Vec<Prefixe
 /// on a band (`transcript`). Rendered literally (like Desktop's `UserMessage`) so pasted `# comments`, `---` rules,
 /// and ```` ```python ```` fences are never mangled or stripped (review 24, C5).
 fn prompt_lines(p: &str, th: &Theme, open: bool, width: usize, live: bool) -> Vec<Prefixed> {
+    // a pasted image by its file's name, as in the box
+    let named: String;
+    let p = match crate::editor::pictures(p) {
+        pics if pics.is_empty() => p,
+        pics => {
+            let mut at = 0;
+            named = pics.iter().map(|(all, name)| format!("{}`{}`", &p[std::mem::replace(&mut at, all.end)..all.start], &p[name.clone()])).collect::<String>() + &p[pics[pics.len() - 1].0.end..];
+            &named
+        }
+    };
     let raw_lines: Vec<&str> = if p.is_empty() { vec![""] } else { p.lines().collect() };
     let fold_hint = if live { "click to show" } else { "e to expand" };
     let bar = || Span::styled(BAR, st(th.accent));
@@ -4595,40 +4609,51 @@ fn prompt_lines(p: &str, th: &Theme, open: bool, width: usize, live: bool) -> Ve
     if open {
         return raw_lines.into_iter().map(|line| (styled(line), vec![bar()])).collect();
     }
-    // folded: the first lines, wrapped here to count their rows (the transcript's wrap leaves a row that fits as it is)
-    let (room, mut left, mut out) = (width.max(10), PROMPT_ROWS, Vec::new());
-    let (mut shown, mut cut) = (0, false);
-    for line in raw_lines.iter().take(PROMPT_LINES) {
-        if left == 0 {
-            break;
-        }
+    // folded: the first lines and the last two, wrapped here to count their rows (the transcript's wrap leaves a row that fits
+    // as it is). The question under a long paste was in what was folded away (review 42)
+    let long = raw_lines.len() > PROMPT_LINES;
+    let (room, tail) = (width.max(10), if long { PROMPT_END } else { 0 });
+    let fit = |line: &str, left: usize| {
         // as much of the line as could fill the rows left: a paste's megabyte is not wrapped only to be cut
         let mut w = 0;
         let most = line.char_indices().find(|(_, c)| { w += c.width().unwrap_or(0); w > (left + 1) * room }).map_or(line.len(), |(i, _)| i);
         let mut rows = wrap(styled(&line[..most]), room, &[bar()]);
-        if rows.len() > left || most < line.len() {
-            rows.truncate(left);
-            cut = true;
-        }
-        left -= rows.len();
-        shown += 1;
-        out.extend(rows.into_iter().map(|r| (r, vec![bar()])));
-        if cut {
+        let cut = rows.len() > left || most < line.len();
+        rows.truncate(left);
+        (rows.into_iter().map(|r| (r, vec![bar()])).collect::<Vec<Prefixed>>(), cut)
+    };
+    let (mut left, mut out, mut shown, mut cut) = (PROMPT_ROWS - 2 * tail, Vec::new(), 0, false);
+    for line in &raw_lines[..raw_lines.len().min(PROMPT_LINES) - tail] {
+        if left == 0 || cut {
             break;
         }
+        let rows;
+        (rows, cut) = fit(line, left);
+        left -= rows.len();
+        shown += 1;
+        out.extend(rows);
     }
+    let end: Vec<Prefixed> = raw_lines[raw_lines.len() - tail..].iter().flat_map(|l| {
+        let (mut rows, cut) = fit(l, 2);
+        if cut && let Some((row, _)) = rows.last_mut() {
+            let before: usize = row.spans[..row.spans.len() - 1].iter().map(Span::width).sum();
+            *row = cut_lines(vec![std::mem::take(row), Line::default()], 1, room - before).remove(0);
+        }
+        rows
+    }).collect();
     let more = if cut {
         // the characters past the cut: the message's less those drawn (the bar and the line ends aside)
-        let drawn: usize = out.iter().flat_map(|(l, _)| l.spans.iter().skip(1)).map(|s| s.content.chars().count()).sum();
-        let hidden = p.chars().count().saturating_sub(drawn + shown - 1);
+        let drawn: usize = out.iter().chain(&end).flat_map(|(l, _)| l.spans.iter().skip(1)).map(|s| s.content.chars().count()).sum();
+        let hidden = p.chars().count().saturating_sub(drawn + shown + tail - 1);
         format!("{} more characters", human(hidden as u64))
     } else {
-        let n = raw_lines.len() - shown;
+        let n = raw_lines.len() - shown - tail;
         format!("{n} more {}", if n == 1 { "line" } else { "lines" })
     };
-    if cut || shown < raw_lines.len() {
+    if cut || shown + tail < raw_lines.len() {
         out.push((Line::from(vec![bar(), Span::styled(format!("… {more}, {fold_hint}"), st(th.faint))]), vec![bar()]));
     }
+    out.extend(end);
     out
 }
 
@@ -5731,7 +5756,9 @@ pub fn wrap(mut line: Line<'static>, width: usize, cont: &[Span<'static>]) -> Ve
     let cont_w: usize = cont.iter().map(|s| s.content.width()).sum();
     let mut out = Vec::new();
     // `start` is the width of the current row's prefix (0 on the first row, `cont_w` after a wrap)
-    let (mut cur, mut w, mut start): (Vec<Span<'static>>, usize, usize) = (Vec::new(), 0, 0);
+    // (a line that begins with that prefix itself, a message's bar: a path longer than the row left the bar alone on it)
+    let lead = !cont.is_empty() && line.spans.len() > cont.len() && line.spans.iter().zip(cont).all(|(a, b)| a.content == b.content);
+    let (mut cur, mut w, mut start): (Vec<Span<'static>>, usize, usize) = (Vec::new(), 0, if lead { cont_w } else { 0 });
     let flush = |cur: &mut Vec<Span<'static>>, w: &mut usize, start: &mut usize, out: &mut Vec<Line<'static>>| {
         out.push(Line::from(std::mem::take(cur)).style(line.style));
         cur.extend_from_slice(cont);
@@ -5876,9 +5903,6 @@ pub fn composer_line(v: &View, th: &Theme, glyph: &str, placeholder: &str, width
             tail.push(Span::raw("  "));
             tail.extend(mode_pill(&v.mode, th, false));
         }
-        if !v.vim.is_empty() {
-            tail.push(Span::styled(format!("  [{}]", v.vim), st(th.accent)));
-        }
         if v.bg_running > 0 {
             tail.push(Span::styled(format!("  [{} background, ctrl-b]", v.bg_running), st(th.accent)));
         }
@@ -5888,7 +5912,7 @@ pub fn composer_line(v: &View, th: &Theme, glyph: &str, placeholder: &str, width
         // the placeholder gives way first, whole: to the cold cache's count and to "shift-tab mode" (design review 14)
         let used = 3 + usize::from(v.live) + Line::from(tail.clone()).width() + if v.live { "   shift-tab mode   /keys all".width() } else { 0 };
         if v.live {
-            spans.push(Span::styled("▍", st(th.accent)));
+            spans.push(empty_cursor(v, th));
         }
         spans.push(Span::styled(placeholder_fit(placeholder, (width as usize).saturating_sub(used)).to_string(), st(th.faint)));
         spans.extend(tail);
@@ -5904,6 +5928,16 @@ pub fn composer_line(v: &View, th: &Theme, glyph: &str, placeholder: &str, width
         }
     }
     Line::from(spans)
+}
+
+/// The cursor in an empty box.
+fn empty_cursor(v: &View, th: &Theme) -> Span<'static> {
+    if on_letter(v) { Span::styled(" ", st(th.accent).add_modifier(Modifier::REVERSED)) } else { Span::styled(CURSOR, st(th.accent)) }
+}
+
+/// Vim's mode, beside the permission mode: it stood after the first line's text and moved with every letter typed.
+fn vim_pill(v: &View, th: &Theme) -> Vec<Span<'static>> {
+    if v.vim.is_empty() { vec![] } else { vec![Span::styled(format!(" {} ", v.vim), if on_letter(v) { st(th.accent).add_modifier(Modifier::BOLD) } else { st(th.dim) })] }
 }
 
 /// The placeholder in `room` columns, never cut: whole, its first part ("/ for commands"), or nothing.
@@ -5925,6 +5959,7 @@ pub fn composer_rows(v: &View, th: &Theme, glyph: &str, placeholder: &str, width
 // give composer_index the cap when someone edits long drafts in a 12-row window.
 pub fn composer_rows_in(v: &View, th: &Theme, glyph: &str, placeholder: &str, width: u16, max: usize) -> Vec<Line<'static>> {
     let typed = v.live && !v.input.is_empty();
+    COMPOSER_MORE.set((0, 0));
     // an open question over the draft: what is typed meanwhile stays in sight under it (design review 13)
     let ask = v.asking.as_ref().map(|q| asking_rows(q, th, width, v.confirm && !typed, typed)).unwrap_or_default();
     if !ask.is_empty() && !typed {
@@ -5943,23 +5978,33 @@ pub fn composer_rows_in(v: &View, th: &Theme, glyph: &str, placeholder: &str, wi
     let rows = composer_layout(v, room);
     let skip = composer_skip(&rows, cursor_at(v), max);
     COMPOSER_TOP.set((skip, max));
+    COMPOSER_MORE.set((skip, rows.len().saturating_sub(skip + max)));
+    let pics = crate::editor::pictures(&v.input);
     let hints = hint_row(v, th, width);
     let sel = v.select;
     let at = cursor_at(v);
+    let block = st(th.accent).add_modifier(Modifier::REVERSED);
+    let block_row = (on_letter(v) && sel.is_none()).then(|| cursor_row(&rows, at));
     let draft: Vec<Line<'static>> = rows.iter()
         .enumerate()
         .skip(skip)
         .take(max)
         .map(|(i, r)| {
-            let cells = row_cells(&v.input, at, r);
+            let mut cells = row_cells(&v.input, &pics, at, r);
+            // the block at a line's end or on an empty one stands on a space
+            if block_row == Some(i) && !cells.iter().any(|c| c.1 == Some(at)) {
+                cells.push((" ", Some(at)));
+            }
             let lead = if i == 0 { format!(" {glyph} ") } else { "   ".to_string() };
             let mut spans = vec![Span::styled(lead, st(th.accent).add_modifier(Modifier::BOLD))];
             // runs of one style: the text, the cursor, and a mouse selection shown reversed
             let mut run: Option<(Style, String)> = None;
-            for (c, at) in cells {
-                let style = match at {
+            for (c, here) in cells {
+                let style = match here {
                     None => st(th.accent),
+                    Some(b) if block_row == Some(i) && b == at => block,
                     Some(b) if sel.is_some_and(|(a, z)| b >= a && b < z) => st(th.text).add_modifier(Modifier::REVERSED),
+                    Some(b) if pics.iter().any(|p| p.0.start == b) => st(th.accent),
                     _ => st(th.text),
                 };
                 match &mut run {
@@ -5973,10 +6018,6 @@ pub fn composer_rows_in(v: &View, th: &Theme, glyph: &str, placeholder: &str, wi
             }
             if let Some((s0, t)) = run {
                 spans.push(Span::styled(t, s0));
-            }
-            // vim mode's state stays in sight while typing
-            if i == skip && !v.vim.is_empty() {
-                spans.push(Span::styled(format!("  -- {} --", v.vim), st(th.accent)));
             }
             Line::from(spans)
         })
@@ -6081,7 +6122,8 @@ fn reason(note: &str) -> String {
 /// each with the index a click past its end lands on. Drawing and clicking share it, so a click lands where it looks.
 /// While text is selected the cursor is not drawn: its cell would shift the text under a drag.
 fn composer_layout(v: &View, room: usize) -> Vec<Row> {
-    text_rows(&v.input, cursor_at(v), v.select.is_none(), room)
+    // (vim's normal mode has its cursor on a letter, `composer_rows_in`: no cell of its own)
+    text_rows(&v.input, cursor_at(v), v.select.is_none() && !on_letter(v), room)
 }
 
 /// A drawn row of the draft: its characters are `input[from..to]`, the cursor's cell among them when `cursor`, and `end`
@@ -6095,10 +6137,28 @@ struct Row {
     end: usize,
 }
 
-/// A row's cells: (grapheme, byte offset; None for the cursor). Use the same units
-/// as the editor and ratatui so a joined emoji is never split under the pointer.
-fn row_cells<'a>(input: &'a str, at: usize, r: &Row) -> Vec<(&'a str, Option<usize>)> {
-    let mut cells: Vec<_> = input[r.from..r.to].grapheme_indices(true).map(|(i, c)| (c, Some(r.from + i))).collect();
+/// What the box draws in one piece, as (what it shows, where it starts and ends in the draft): a letter with its marks, a tab
+/// as four spaces (it took no column, and pasted code lost its indentation: review 42), a pasted image as its file's name.
+/// The same units as the editor's and ratatui's, so a joined emoji is never split under the pointer.
+type Unit<'a> = (&'a str, usize, usize);
+
+fn units<'a>(input: &'a str, pics: &'a [(std::ops::Range<usize>, std::ops::Range<usize>)], from: usize, to: usize) -> impl Iterator<Item = Unit<'a>> {
+    let mut edges: Vec<usize> = pics.iter().filter(|p| p.0.start >= from && p.0.end <= to).flat_map(|p| [p.0.start, p.0.end]).collect();
+    edges.insert(0, from);
+    edges.push(to);
+    (0..edges.len() - 1).flat_map(move |k| {
+        let (a, z) = (edges[k], edges[k + 1]);
+        // between two edges: text, or (every other one) an image
+        let pic = (k % 2 == 1).then(|| pics.iter().find(|p| p.0.start == a)).flatten().map(|p| (&input[p.1.clone()], a, z));
+        pic.into_iter().chain(input[a..if pic.is_some() { a } else { z }].grapheme_indices(true).map(move |(i, c)| (if c == "\t" { TAB } else { c }, a + i, a + i + c.len())))
+    })
+}
+
+const TAB: &str = "    ";
+
+/// A row's cells: (what it shows, its byte offset; None for the cursor).
+fn row_cells<'a>(input: &'a str, pics: &'a [(std::ops::Range<usize>, std::ops::Range<usize>)], at: usize, r: &Row) -> Vec<(&'a str, Option<usize>)> {
+    let mut cells: Vec<_> = units(input, pics, r.from, r.to).map(|(c, i, _)| (c, Some(i))).collect();
     if r.cursor {
         let k = cells.iter().position(|(_, i)| *i == Some(at)).unwrap_or(cells.len());
         cells.insert(k, (CURSOR, None));
@@ -6109,28 +6169,30 @@ fn row_cells<'a>(input: &'a str, at: usize, r: &Row) -> Vec<(&'a str, Option<usi
 /// The wrapping itself: `cursor` draws the cursor's cell at `at` (it takes a column, so the rows after it shift by one).
 fn text_rows(input: &str, at: usize, cursor: bool, room: usize) -> Vec<Row> {
     // Keep the large ASCII paste path cheap. CRLF is one grapheme and a single break.
-    if input.is_ascii() && !input.contains('\r') {
-        wrap_draft(input, at, cursor, room, (0..input.len()).map(|i| (i, &input[i..i + 1])))
+    let pics = crate::editor::pictures(input);
+    if input.is_ascii() && !input.contains('\r') && pics.is_empty() {
+        wrap_draft(input, at, cursor, room, (0..input.len()).map(|i| (if input.as_bytes()[i] == b'\t' { TAB } else { &input[i..i + 1] }, i, i + 1)))
     } else {
-        wrap_draft(input, at, cursor, room, input.grapheme_indices(true))
+        wrap_draft(input, at, cursor, room, units(input, &pics, 0, input.len()))
     }
 }
 
-fn wrap_draft<'a>(input: &'a str, at: usize, cursor: bool, room: usize, units: impl Iterator<Item = (usize, &'a str)>) -> Vec<Row> {
+fn wrap_draft<'a>(input: &'a str, at: usize, cursor: bool, room: usize, units: impl Iterator<Item = Unit<'a>>) -> Vec<Row> {
     // the row being filled as cells (at most a row's worth); a finished one is kept as its range
-    let done = |row: &[(&str, Option<usize>)], end: usize| {
+    type Cell<'a> = (&'a str, Option<(usize, usize)>);
+    let done = |row: &[Cell], end: usize| {
         let first = row.iter().find_map(|(_, i)| *i);
-        let last = row.iter().rev().find_map(|(c, i)| i.map(|i| i + c.len()));
+        let last = row.iter().rev().find_map(|(_, i)| *i);
         let has = row.iter().any(|(_, i)| i.is_none());
         // a row of only the cursor, or of nothing (an empty line): an empty range where it stands
-        let from = first.unwrap_or(if has { at } else { end });
-        Row { from, to: last.unwrap_or(from), cursor: has, end }
+        let from = first.map_or(if has { at } else { end }, |i| i.0);
+        Row { from, to: last.map_or(from, |i| i.1), cursor: has, end }
     };
-    let cells = units.flat_map(|(i, c)| (cursor && i == at).then_some((CURSOR, None)).into_iter().chain([(c, Some(i))]))
+    let cells = units.flat_map(|(c, i, e)| (cursor && i == at).then_some((CURSOR, None)).into_iter().chain([(c, Some((i, e)))]))
         .chain((cursor && at == input.len()).then_some((CURSOR, None)));
-    let (mut rows, mut row, mut w): (Vec<Row>, Vec<(&str, Option<usize>)>, usize) = (vec![], vec![], 0);
+    let (mut rows, mut row, mut w): (Vec<Row>, Vec<Cell>, usize) = (vec![], vec![], 0);
     for (c, i) in cells {
-        if let (Some(i), "\n" | "\r\n") = (i, c) {
+        if let (Some((i, _)), "\n" | "\r\n") = (i, c) {
             rows.push(done(&row, i));
             row.clear();
             w = 0;
@@ -6145,7 +6207,7 @@ fn wrap_draft<'a>(input: &'a str, at: usize, cursor: bool, room: usize, units: i
                 Some(k) if c != " " && k > 0 && k + 1 < row.len() => row.split_off(k + 1),
                 _ => vec![],
             };
-            let end = carry.first().map_or(i, |&(_, j)| j).unwrap_or(at);
+            let end = carry.first().map_or(i, |&(_, j)| j).map_or(at, |i| i.0);
             rows.push(done(&std::mem::replace(&mut row, carry), end));
             w = row.iter().map(|(x, _)| x.width()).sum();
         }
@@ -6154,6 +6216,12 @@ fn wrap_draft<'a>(input: &'a str, at: usize, cursor: bool, room: usize, units: i
     }
     rows.push(done(&row, input.len()));
     rows
+}
+
+/// Vim's normal mode: the cursor is a block on a letter, not a bar between two (both looked the same, and `x` took the letter
+/// after the bar: review 42).
+fn on_letter(v: &View) -> bool {
+    v.vim == "NORMAL"
 }
 
 fn cursor_at(v: &View) -> usize {
@@ -6167,6 +6235,24 @@ thread_local! {
     /// cursor's row was always the bottom one, so the row under it could not be reached (the user, 2026-11-23: "there is
     /// another line after … but i cannot use arrow down to reach it").
     static COMPOSER_TOP: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, COMPOSER_MAX_ROWS)) };
+    /// The draft's rows above and below those the box shows.
+    static COMPOSER_MORE: std::cell::Cell<(usize, usize)> = const { std::cell::Cell::new((0, 0)) };
+}
+
+/// What of the draft the box doesn't show, for its upper edge ("↑ 294 lines   ctrl-g opens your editor"): a long paste showed its
+/// last six rows and nothing said that there was more (review 42). Empty where all of it is on screen, or `room` is short.
+fn box_more(room: usize) -> String {
+    let (up, down) = COMPOSER_MORE.get();
+    let lines = |arrow: &str, n: usize| (n > 0).then(|| format!("{arrow} {n} {}", if n == 1 { "line" } else { "lines" }));
+    let mut parts: Vec<String> = [lines("↑", up), lines("↓", down)].into_iter().flatten().collect();
+    if parts.is_empty() {
+        return String::new();
+    }
+    parts.push("ctrl-g opens your editor".into());
+    while !parts.is_empty() && parts.join("   ").width() + 2 > room {
+        parts.pop();
+    }
+    if parts.is_empty() { String::new() } else { format!(" {} ", parts.join("   ")) }
 }
 
 /// The row the cursor is on: the one holding the cursor's cell, else the character at it, else the row it ends (the end of
@@ -6197,9 +6283,10 @@ pub fn composer_index(v: &View, width: u16, col: u16, row: i32) -> Option<usize>
     // a row above or below the box (a drag past its edge) is a row scrolled away: the cursor goes there, and the box
     // follows it on the next frame (the box did not scroll under a drag, the transcript did)
     let r = &rows[(skip as i64 + i64::from(row)).clamp(0, rows.len() as i64 - 1) as usize];
+    let pics = crate::editor::pictures(&v.input);
     // the text starts after the 3-column lead (" › ")
     let mut x = 3;
-    for (c, i) in row_cells(&v.input, at, r) {
+    for (c, i) in row_cells(&v.input, &pics, at, r) {
         x += c.width();
         if (col as usize) < x {
             return Some(i.unwrap_or(at));
@@ -6219,9 +6306,10 @@ pub fn composer_step(v: &View, width: u16, down: bool) -> Option<usize> {
     let rows = composer_layout(v, (width as usize).saturating_sub(4).max(1));
     let r = cursor_row(&rows, at);
     let next = rows.get(if down { r + 1 } else { r.checked_sub(1)? })?;
-    let col: usize = row_cells(&v.input, at, &rows[r]).iter().take_while(|(_, i)| i.is_some_and(|i| i < at)).map(|(c, _)| c.width()).sum();
+    let pics = crate::editor::pictures(&v.input);
+    let col: usize = row_cells(&v.input, &pics, at, &rows[r]).iter().take_while(|(_, i)| i.is_some_and(|i| i < at)).map(|(c, _)| c.width()).sum();
     let mut x = 0;
-    for (c, i) in row_cells(&v.input, at, next) {
+    for (c, i) in row_cells(&v.input, &pics, at, next) {
         let Some(i) = i else { continue };
         x += c.width();
         if x > col {
@@ -6647,7 +6735,7 @@ mod tests {
         let typed = "this is a long message that will wrap onto a second line in the composer box and keep going";
         let v = View { input: typed.into(), cursor: typed.len(), ..live_view() };
         let rows = composer_layout(&v, 30);
-        fn cells<'a>(v: &'a View, r: &Row) -> Vec<(&'a str, Option<usize>)> { row_cells(&v.input, cursor_at(v), r) }
+        fn cells<'a>(v: &'a View, r: &Row) -> Vec<(&'a str, Option<usize>)> { row_cells(&v.input, &[], cursor_at(v), r) }
         let lines: Vec<String> = rows.iter().map(|r| cells(&v, r).iter().filter(|(_, i)| i.is_some()).map(|(c, _)| *c).collect()).collect();
         assert!(lines.iter().all(|l| l.chars().count() <= 31), "{lines:#?}");
         let words: Vec<&str> = typed.split(' ').collect();
@@ -8330,7 +8418,8 @@ mod tests {
         let p = (1..=20).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n\n");
         let text = |open| prompt_lines(&p, th, open, 80, true).iter().map(|(l, _)| l.to_string()).collect::<Vec<_>>().join("\n");
         let closed = text(false);
-        assert!(closed.contains("more lines, click to show") && !closed.contains("line 20"), "{closed}");
+        // the end stays on show: the question often stands under what was pasted
+        assert!(closed.contains("more lines, click to show") && closed.contains("line 20") && !closed.contains("line 12"), "{closed}");
         let opened = text(true);
         assert!(opened.contains("line 20") && !opened.contains("more lines"), "{opened}");
         let replay = prompt_lines(&p, th, false, 80, false).iter().map(|(l, _)| l.to_string()).collect::<String>();
@@ -8606,10 +8695,58 @@ mod tests {
         assert!(prompt_lines(&paras, th, false, 80, true).last().unwrap().0.to_string().contains("more characters"));
         let short: String = (1..=12).map(|i| format!("line {i}\n")).collect();
         let folded = prompt_lines(&short, th, false, 80, true);
-        assert!(folded.len() == PROMPT_LINES + 1 && folded.last().unwrap().0.to_string().contains("4 more lines, click"), "{folded:?}");
+        let row = |i: usize| folded[i].0.to_string();
+        assert!(folded.len() == PROMPT_LINES + 1 && row(PROMPT_LINES - PROMPT_END).contains("4 more lines, click"), "{folded:?}");
+        assert!(row(0).ends_with("line 1") && row(PROMPT_LINES).ends_with("line 12"), "{folded:?}");
         assert_eq!(prompt_lines(&p, th, true, 80, true).len(), 1, "opened: the line whole, for the transcript to wrap");
         let nine: String = (1..=9).map(|i| format!("line {i}\n")).collect();
-        assert!(prompt_lines(&nine, th, false, 80, true).last().unwrap().0.to_string().contains("… 1 more line, click"));
+        assert!(prompt_lines(&nine, th, false, 80, true)[PROMPT_LINES - PROMPT_END].0.to_string().contains("… 1 more line, click"));
+    }
+
+    /// Review 42: a long message's end shows under its fold, cut where it is long itself; a pasted image shows by its name.
+    #[test]
+    fn a_folded_message_shows_its_end_and_images_by_name() {
+        let th = Design::Zen.theme();
+        let text = |p: &str| prompt_lines(p, th, false, 60, true).iter().map(|(l, _)| l.to_string()).collect::<Vec<_>>();
+        let log: String = (1..=100).map(|i| format!("line {i}\n")).collect();
+        let t = text(&format!("{log}why did it fail?"));
+        assert_eq!((t.len(), t[7].as_str(), t[8].as_str()), (PROMPT_LINES + 1, "▎ line 100", "▎ why did it fail?"), "{t:?}");
+        assert!(t[6].contains("93 more lines"), "{t:?}");
+        let t = text(&format!("{log}{}", "and a question that goes on ".repeat(12)));
+        assert!(t.last().unwrap().ends_with('…') && t.iter().all(|r| r.width() <= 60), "{t:?}");
+        let t = text("look at @/tmp/tazuna-images-42/image-2-1280x800.png here");
+        assert_eq!(t, ["▎ look at image-2-1280x800.png here"]);
+    }
+
+    /// Review 42: a tab takes its columns, an image one name, both one step for the cursor; what doesn't fit is counted.
+    #[test]
+    fn the_box_shows_tabs_images_and_what_it_hides() {
+        let s = Session::new("", "medium");
+        let img = "/tmp/tazuna-images-42/image-1-1280x800.png";
+        for design in [Design::Cockpit, Design::Zen] {
+            let shot = |input: String, cursor: usize, vim: &'static str| rows_of(&frame(&s, &View { design, cursor, input, vim, ..live_view() }, 100, 24).0).join("\n");
+            let t = shot("if x {\n\treturn\n}".into(), 0, "");
+            assert!(t.contains("    return"), "{t}");
+            let t = shot(format!("see @{img} now"), 0, "");
+            assert!(t.contains("see image-1-1280x800.png now") && !t.contains("tazuna-images"), "{t}");
+            let long = (1..=40).map(|i| format!("row {i}")).collect::<Vec<_>>().join("\n");
+            let t = shot(long.clone(), long.len(), "");
+            assert!(t.contains("↑ 34 lines   ctrl-g opens your editor") && !t.contains('↓'), "{t}");
+            let t = shot(long.clone(), 0, "");
+            assert!(t.contains("↓ 34 lines"), "{t}");
+            assert!(!shot("one\ntwo".into(), 0, "").contains("ctrl-g opens"), "all of it on show: nothing said");
+            // vim: its mode stands with the permission mode, and NORMAL's cursor is on the letter
+            let t = shot("one two".into(), 4, "NORMAL");
+            assert!(t.contains("one two") && t.contains("NORMAL") && !t.contains('▍'), "{t}");
+            let t = shot("one two".into(), 4, "INSERT");
+            assert!(t.contains("one ▍two") && t.contains("INSERT"), "{t}");
+        }
+        // the block is the letter reversed, and a blank one where there is none (an empty line, the empty box)
+        let blocks = |input: &str, cursor: usize| {
+            let b = frame(&s, &View { design: Design::Zen, cursor, input: input.into(), vim: "NORMAL", ..live_view() }, 100, 24).0;
+            b.content.iter().filter(|c| c.modifier.contains(Modifier::REVERSED)).map(|c| c.symbol().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!((blocks("one two", 4), blocks("one\n\ntwo", 4), blocks("", 0)), (vec!["t".to_string()], vec![" ".to_string()], vec![" ".to_string()]));
     }
 
     #[test]
@@ -9157,7 +9294,7 @@ mod tests {
         let v = View { design: Design::Zen, vim: "NORMAL", cold: 120_000, ..live_view() };
         let rows = rows_of(&frame(&s, &v, 100, 20).0);
         let comp = rows.iter().rev().find(|r| r.contains(" › ")).unwrap();
-        assert!(comp.contains("› ▍") && comp.contains("[NORMAL]") && comp.contains("cache cold"), "{comp}");
+        assert!(comp.contains("NORMAL  auto") && !comp.contains('▍') && comp.contains("cache cold"), "{comp}");
         // C5: Done summary colors +added green (th.ok) and −removed red (th.err) separately
         let mut sd = Session::new("", "medium");
         sd.blocks.push(Block::Done(crate::session::Summary {

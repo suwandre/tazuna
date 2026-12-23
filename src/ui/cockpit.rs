@@ -111,6 +111,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
             b = b.title_bottom(Line::from([mode_pill(&v.mode, th, v.mode == "full"), vec![Span::raw(" ")]].concat()).right_aligned());
         }
         let hint = composer_rows(v, th, "›", PLACEHOLDER, composer.width.saturating_sub(2));
+        let b = box_edges(b, v, th, composer.width);
         f.render_widget(Paragraph::new(hint).block(b), composer);
         return Areas { pulse: header, last_block, transcript: inner, rows: trows, top_line, scroll, composer: Some(composer.inner(Margin { horizontal: 1, vertical: 1 })), pin: pinned, ..Default::default() };
     }
@@ -120,6 +121,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     if v.live {
         let b = Panel::bordered().border_type(BorderType::Rounded).border_style(st(if v.asking.is_some() { th.warn } else { th.border }));
         let hint = composer_rows(v, th, "›", PLACEHOLDER, composer.width.saturating_sub(2));
+        let b = box_edges(b, v, th, composer.width);
         f.render_widget(Paragraph::new(hint).block(b), composer);
     } else {
         draw_replay_footer(f, composer, v, th);
@@ -580,4 +582,11 @@ pub(super) fn fit_path(p: &str, width: usize) -> String {
         start = i;
     }
     format!("…{}", &p[start..])
+}
+
+/// On the message box's edges: the rows of a long draft it doesn't show, and vim's mode.
+fn box_edges<'a>(b: Panel<'a>, v: &View, th: &Theme, width: u16) -> Panel<'a> {
+    let more = box_more((width as usize).saturating_sub(6));
+    let b = if more.is_empty() { b } else { b.title_top(Line::from(vec![Span::styled(more, st(th.faint)), Span::styled("─", st(th.border))]).right_aligned()) };
+    if v.vim.is_empty() { b } else { b.title_bottom(Line::from([vec![Span::styled("─", st(th.border))], vim_pill(v, th)].concat())) }
 }

@@ -3808,11 +3808,21 @@ fn busy(s: &Session) -> bool {
     !matches!(s.activity, session::Activity::Ready | session::Activity::Done)
 }
 
-/// Pasted text as the draft takes it: its line breaks as \n. Many terminals send them as \r (as the Enter key), which
-/// stayed in the draft until 0.1.194: the lines showed run together and went to the model with a \r between them.
+/// Pasted text as the draft takes it: its line breaks as \n (many terminals send them as \r, the Enter key: the lines showed
+/// run together and went to the model with a \r between them until 0.1.194), and without the colours and other codes text
+/// copied from a program can hold: "\x1b[31mFAIL" stood in the box as "[31mFAIL" and went to the model so (review 42).
 #[inline(never)]
 fn pasted(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
+    let text = text.replace("\r\n", "\n").replace('\r', "\n");
+    let code = |c: char| c.is_control() && !matches!(c, '\n' | '\t');
+    if text.contains(code) { strip_ansi(&text).replace(code, "") } else { text }
+}
+
+/// A paste that has to ask the clipboard what it is (`paste_text`): nothing, or a picture's bare name.
+fn asks_clipboard(text: &str) -> bool {
+    let t = text.trim();
+    let picture = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp"].iter().any(|e| t.to_ascii_lowercase().ends_with(&format!(".{e}")));
+    t.is_empty() || picture && !t.contains(['/', '\\', '\n'])
 }
 
 /// What a paste puts in the draft. A terminal pastes text only, and Cmd-V of an image went nowhere (the user,
@@ -3822,29 +3832,110 @@ fn pasted(text: &str) -> String {
 fn paste_text(text: &str, image: impl FnOnce() -> Option<std::path::PathBuf>, file: impl FnOnce() -> Option<std::path::PathBuf>) -> String {
     let t = text.trim();
     if t.is_empty() {
-        return image().map(|p| format!("@{} ", p.display())).unwrap_or_default();
+        return image().map(|p| image_word(&p)).unwrap_or_default();
     }
-    let picture = ["png", "jpg", "jpeg", "gif", "webp", "heic", "tiff", "bmp"].iter().any(|e| t.to_ascii_lowercase().ends_with(&format!(".{e}")));
-    if picture && !t.contains(['/', '\\', '\n']) && let Some(p) = file().filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == t)) {
+    if asks_clipboard(text) && let Some(p) = file().filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy() == t)) {
         return format!("\"{}\" ", p.display());
     }
     pasted(text)
 }
 
-/// Saves the clipboard's image (macOS) as a PNG in a private temp folder.
+/// An image's file as a message names it: in quotes where its folder has a space (a Windows user's name), which ended the path
+/// there, and the image went nowhere.
+fn image_word(p: &std::path::Path) -> String {
+    let p = p.display().to_string();
+    if p.contains(char::is_whitespace) { format!("\"{p}\" ") } else { format!("@{p} ") }
+}
+
+/// Saves the clipboard's image as a PNG in a private temp folder, under a name that says which it is and how large:
+/// `image-2-1280x800.png` (what the box and the transcript show of it, editor.rs `pictures`).
 fn paste_image() -> Result<std::path::PathBuf> {
+    static TAKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!("tazuna-images-{}", std::process::id()));
     platform::private_dir(&dir, true)?;
     let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos();
     let path = dir.join(format!("paste-{nanos}.png"));
     platform::clipboard_image(&path)?;
     match std::fs::metadata(&path) {
-        Ok(m) if m.len() > 0 => Ok(path),
+        Ok(m) if m.len() > 0 => {
+            let n = 1 + TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let size = live::png_size(&path).map_or(String::new(), |(w, h)| format!("-{w}x{h}"));
+            let named = dir.join(format!("image-{n}{size}.png"));
+            Ok(if std::fs::rename(&path, &named).is_ok() { named } else { path })
+        }
         _ => {
             let _ = std::fs::remove_file(&path);
-            bail!("the clipboard holds no image")
+            bail!("the clipboard holds no image and no text")
         }
     }
+}
+
+/// The clipboard read on a thread of its own, for ctrl-v (`None`: its image, else its text) and for a paste that needs it
+/// (`paste_text`): the system takes a moment for a large screenshot, and longer when it asks for leave first, and the whole
+/// screen stood still for it (review 42). What goes into the box comes back as `tazuna_clip`.
+fn read_clipboard(tx: &std::sync::mpsc::Sender<serde_json::Value>, paste: Option<String>, n: u64) {
+    let tx = tx.clone();
+    std::thread::spawn(move || {
+        let put = match &paste {
+            Some(text) => Ok(paste_text(text, || paste_image().ok(), platform::clipboard_file)),
+            None => paste_image().map(|p| image_word(&p)).or_else(|e| platform::read_text().map(|t| pasted(&t)).filter(|t| !t.is_empty()).ok_or(e)),
+        };
+        let _ = tx.send(match put {
+            Ok(put) => json!({"type": "tazuna_clip", "n": n, "put": put}),
+            Err(e) => json!({"type": "tazuna_clip", "n": n, "error": format!("{e:#}")}),
+        });
+    });
+}
+
+/// A key as the keyboard means it, whatever the terminal makes of it; None: a shortcut that isn't tazuna's, whose letter was
+/// typed (cmd-s an "s"; Option+← in macOS's Terminal, which sends it as esc b, a "b": review 42).
+fn as_meant(mut key: ratatui::crossterm::event::KeyEvent) -> Option<ratatui::crossterm::event::KeyEvent> {
+    use KeyModifiers as M;
+    let KeyCode::Char(c) = key.code else { return Some(key) };
+    if key.modifiers.intersects(M::SUPER | M::HYPER | M::META) {
+        return matches!(c, 'c' | 'z' | 'Z').then_some(key);
+    }
+    match (key.modifiers.contains(M::CONTROL), key.modifiers.contains(M::ALT)) {
+        // AltGr on Windows is ctrl with alt: "@", "{" and "€" on a German keyboard were no letters
+        (true, true) if !c.is_ascii_alphanumeric() => key.modifiers -= M::CONTROL | M::ALT,
+        (true, _) => {
+            // ctrl with a letter of another alphabet is the key's Latin one: the kitty protocol names the letter on the key,
+            // and ctrl-c stopped nothing on a Russian or Greek layout
+            const KEYS: [(&str, &str); 2] = [("йцукенгшщзхъфывапролджэячсмитьбюіїє", "qwertyuiop[]asdfghjkl;'zxcvbnm,.s]'"), ("ςερτυθιοπασδφγηξκλζχψωβνμ", "wertyuiopasdfghjklzxcvbnm")];
+            let low = c.to_lowercase().next().unwrap_or(c);
+            if let Some(l) = KEYS.iter().find_map(|(theirs, latin)| theirs.chars().zip(latin.chars()).find(|k| k.0 == low)) {
+                key.code = KeyCode::Char(l.1);
+            }
+            // the four that are keys of their own to every other terminal
+            if key.modifiers == M::CONTROL && let Some(code) = match key.code {
+                KeyCode::Char('[') => Some(KeyCode::Esc),
+                KeyCode::Char('m') => Some(KeyCode::Enter),
+                KeyCode::Char('i') => Some(KeyCode::Tab),
+                KeyCode::Char('h') => Some(KeyCode::Backspace),
+                _ => None,
+            } {
+                (key.code, key.modifiers) = (code, M::NONE);
+            }
+        }
+        // alt with a letter: readline's word keys, or none of ours
+        (false, true) => key = ratatui::crossterm::event::KeyEvent { code: match c {
+            'b' | 'B' => KeyCode::Left,
+            'f' | 'F' => KeyCode::Right,
+            'd' | 'D' => KeyCode::Delete,
+            '<' => KeyCode::Home,
+            '>' => KeyCode::End,
+            c if c.is_ascii_graphic() => return None,
+            _ => key.code,
+        }, modifiers: if matches!(c, '<' | '>') { M::CONTROL } else { key.modifiers }, ..key },
+        _ => {}
+    }
+    Some(key)
+}
+
+/// An Enter (or a tab) that is part of a paste. Windows hands a paste over as keys, one at a time, so its first line went off
+/// as a message: no hand types a key this soon after the last with more behind it. Elsewhere a paste comes as one.
+fn in_a_paste(windows: bool, since_key: Option<Duration>, more: impl FnOnce() -> bool) -> bool {
+    windows && since_key.is_some_and(|t| t < Duration::from_millis(10)) && more()
 }
 
 /// "Write: /repo/b.txt  (always = this tool)": what a permission request asks, made safe to show.
@@ -4142,11 +4233,14 @@ fn shell_message(cmd: &str) -> Result<String> {
 fn keys_rows() -> Vec<(String, ui::Tone)> {
     use ui::Tone::{Head, Plain, Rule};
     let undo_key = if cfg!(target_os = "macos") { "ctrl-z or cmd-z" } else { "ctrl-z" };
-    let parts: [(&str, &[(&str, &str)]); 4] = [
+    let word_keys = if cfg!(target_os = "macos") { "option-← →" } else { "ctrl-← →" };
+    let parts: [(&str, &[(&str, &str)]); 5] = [
         ("Writing", &[("enter", "send"), ("shift-⏎, ctrl-j", "a new line (\\⏎ everywhere)"), ("tab", "complete a /command or an @file"), ("@", "a file of this folder"),
-            ("!cmd", "run cmd here; its output goes to the model"), ("ctrl-v", "paste an image"), ("ctrl-g", "write the message in your editor"), ("ctrl-x", "put the message aside, or back"),
-            ("↑ ↓", "your earlier messages"), (undo_key, "undo (ctrl-_ too); with shift, redo"), ("drag in the box", "select and copy"),
+            ("!cmd", "run cmd here; its output goes to the model"), ("ctrl-v", "paste an image, or text"), ("ctrl-g", "write the message in your editor"), ("ctrl-x", "put the message aside, or back"),
+            ("↑ ↓", "your earlier messages"), (undo_key, "undo (ctrl-_ too); with shift, redo"), (word_keys, "by words; with ⌫, take the word out"), ("ctrl-home, -end", "the start, the end of all of it"), ("drag in the box", "select and copy"),
             ("shift-tab", "the next permission mode")]),
+        ("With /vim on", &[("esc", "normal mode; i a o I A O, enter: back to typing"), ("h l w b e 0 ^ $", "move (W B E: between spaces; j k gg G: by lines)"),
+            ("f t F T", "to a letter of the line, or next to it"), ("d c y", "with one of these, iw, aw, or twice: cut, change, copy"), ("x r p P u", "a letter out, another for it, put back, undo")]),
         ("While it works", &[("esc", "stop"), ("ctrl-b", "the tasks running in the background")]),
         ("The screen", &[("ctrl-t", "the other design (zen, cockpit)"), ("ctrl-o", "open or fold every step"), ("ctrl-l", "draw the screen again"),
             ("wheel, PgUp", "scroll the conversation (PgDn back down)"), ("drag", "select and copy"), ("click", "a line in full"),
@@ -5403,10 +5497,14 @@ fn run_live(
     let mut made: Option<PathBuf> = None;
     // the context size at which /new was last suggested (0: not yet in this conversation)
     let mut ctx_hint = 0u64;
-    // /vim: modal editing in the composer (remembered across sessions); `normal` and a pending operator (d, c)
+    // /vim: modal editing in the composer (remembered across sessions)
     let vim_flag = labels::dir().map(|d| d.join("vim")).ok();
     let mut vim = vim_flag.as_ref().is_some_and(|f| f.exists());
-    let (mut normal, mut vim_op) = (false, None::<char>);
+    let mut normal = false;
+    // the clipboard being read (`read_clipboard`): since when, whether enter waits for it, and the first of the reads whose
+    // result is wanted (they are numbered; a draft cleared or sent meanwhile wants none)
+    let mut clip: Option<(Instant, bool, u64)> = None;
+    let mut clips = 0u64;
     // `@` completion: the repo's tracked files (ponytail: read once per session; new files show up next session), on a thread
     let mut files: Later<Vec<String>> = {
         let dir = std::env::current_dir().unwrap_or_default();
@@ -5459,6 +5557,12 @@ fn run_live(
         if let Some((dir, _)) = creation_step(live, &mut s, &mut creating) {
             redraw = true;
             made = Some(dir);
+        }
+        if normal {
+            ed.vim_on_letter();
+        }
+        if clip.is_some_and(|c| c.0.elapsed() > Duration::from_millis(300)) && !v.toast.as_ref().is_some_and(|t| t.0.starts_with("reading the clip")) {
+            v.toast = Some(("reading the clipboard…".into(), Instant::now()));
         }
         if v.input != ed.text || v.cursor != ed.cursor {
             // text back in the box (↑): "ctrl-c again quits" is no longer so
@@ -5716,6 +5820,23 @@ fn run_live(
                     let ms = e["models"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(String::from)).collect();
                     key_models.insert(e["var"].as_str().unwrap_or_default().to_string(), ms);
                 }
+                // what ctrl-v or a paste brought (`read_clipboard`); an enter meanwhile goes now
+                Some("tazuna_clip") => {
+                    let Some((_, waits, _)) = clip.filter(|c| e["n"].as_u64() >= Some(c.2)) else { continue };
+                    let last = e["n"] == clips;
+                    if last {
+                        clip = None;
+                    }
+                    v.toast = e["error"].as_str().map(|e| (format!("nothing to paste: {e}"), Instant::now()));
+                    if let Some(put) = e["put"].as_str().filter(|p| !p.is_empty()) {
+                        // apart from the word before it
+                        let glued = editor::pictures(put).first().is_some_and(|p| p.0.start == 0) && ed.text[..ed.cursor].chars().next_back().is_some_and(|c| !c.is_whitespace());
+                        ed.insert(&format!("{}{put}", if glued { " " } else { "" }));
+                    }
+                    if waits && last {
+                        ahead = Some(ratatui::crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                    }
+                }
                 // what a provider said to the key typed on its page: a no stays there; anything else saves it, as that enter
                 // wanted
                 Some("tazuna_key_tried") => if let Some(lp) = login.as_mut().filter(|lp| lp.asking.is_some() && lp.asking == e["n"].as_u64()) {
@@ -5919,7 +6040,13 @@ fn run_live(
                     continue;
                 }
                 own_copy = None;
-                ed.insert(&paste_text(&text, || paste_image().ok(), platform::clipboard_file));
+                if asks_clipboard(&text) {
+                    clips += 1;
+                    clip = Some((Instant::now(), false, clip.map_or(clips, |c| c.2)));
+                    read_clipboard(&status_tx, Some(text), clips);
+                } else {
+                    ed.insert(&pasted(&text));
+                }
                 continue;
             }
             Event::Mouse(m) => {
@@ -6163,6 +6290,20 @@ fn run_live(
             }
             Event::Key(k) if k.kind == KeyEventKind::Press && !late.swallows(&k) => k,
             _ => continue,
+        };
+        let in_box = pick.is_none() && login.is_none() && resume_pick.is_none() && rewind_sel.is_none() && v.diff.is_none() && v.list.is_none() && !tasks_open && viewing.is_none() && live.pending.is_empty();
+        let key = match key.code {
+            // vim: esc and the key right after it can arrive as one, alt with that key
+            KeyCode::Char(c) if vim && in_box && key.modifiers - KeyModifiers::SHIFT == KeyModifiers::ALT && c.is_ascii_graphic() => {
+                if !std::mem::replace(&mut normal, true) {
+                    ed.vim_rest();
+                }
+                ratatui::crossterm::event::KeyEvent::new(key.code, KeyModifiers::NONE)
+            }
+            _ => match as_meant(key) {
+                Some(k) => k,
+                None => continue,
+            },
         };
         // the time since the key before this one: a key in a typing burst answers no question (answer_key_counts)
         // Scrolling up to read what it asks is no typing: an "n" right after it went into the box (review 39)
@@ -6835,16 +6976,21 @@ fn run_live(
         // vim mode: esc leaves insert mode; normal mode takes plain keys (enter still sends, ctrl keys work as always)
         if vim && !ctrl && !alt {
             if !normal && key.code == KeyCode::Esc {
-                (normal, vim_op) = (true, None);
-                ed.left();
+                normal = true;
+                ed.vim_rest();
                 continue;
             }
             if normal {
                 match key.code {
                     KeyCode::Char(c) => {
-                        if ed.vim_normal(c, &mut vim_op) {
+                        if ed.vim_normal(c) {
                             normal = false;
                         }
+                        continue;
+                    }
+                    // (they move here, as in Vim)
+                    KeyCode::Backspace => {
+                        ed.left();
                         continue;
                     }
                     // esc in normal mode: stop the run when nothing is typed (never clears the text)
@@ -6873,6 +7019,7 @@ fn run_live(
                 Some((t, e)) => s.apply(&e, t),
                 None if !ed.text.is_empty() => {
                     ed.shelve();
+                    clip = None;
                     v.toast = Some((QUIT_AGAIN.into(), Instant::now()));
                 }
                 None => {
@@ -6933,11 +7080,13 @@ fn run_live(
                     Err(e) => s.apply(&json!({"type": "harness_info", "text": format!("editor: {e:#} (the message is unchanged)")}), live.elapsed_ms()),
                 }
             }
-            // ctrl-v: an image on the clipboard becomes a file the message names (sent as an image with it)
-            KeyCode::Char('v') if ctrl => match paste_image() {
-                Ok(path) => ed.insert(&format!("@{} ", path.display())),
-                Err(e) => s.apply(&json!({"type": "harness_info", "text": format!("no image to paste: {e:#}")}), live.elapsed_ms()),
-            },
+            // ctrl-v: an image on the clipboard becomes a file the message names (sent as an image with it); without one, its text
+            KeyCode::Char('v') if ctrl => {
+                clips += 1;
+                clip = Some((Instant::now(), false, clip.map_or(clips, |c| c.2)));
+                read_clipboard(&status_tx, None, clips);
+            }
+            KeyCode::Char('r') if ctrl && normal => drop(ed.redo()),
             KeyCode::Char('y') if ctrl => {
                 let text = match copy_last_reply(&s) {
                     Ok((n, how)) => format!("copied the last reply ({n} chars){}", how.how()),
@@ -6954,7 +7103,16 @@ fn run_live(
             KeyCode::Backspace if key.modifiers.contains(KeyModifiers::SUPER) => ed.kill_to_start(),
             KeyCode::Char('k') if ctrl => ed.kill_to_end(),
             KeyCode::Char('w') if ctrl => ed.kill_word(),
-            KeyCode::Backspace if alt => ed.kill_word(),
+            // by words, and to the ends: Option on a Mac, ctrl elsewhere; cmd with an arrow where a terminal passes it on
+            KeyCode::Backspace | KeyCode::Delete if alt || ctrl => ed.kill_jump(key.code == KeyCode::Delete),
+            KeyCode::Left if sup => ed.home(),
+            KeyCode::Right if sup => ed.end(),
+            KeyCode::Left | KeyCode::Right if alt || ctrl => ed.jump(key.code == KeyCode::Right),
+            KeyCode::Home | KeyCode::End if ctrl && !ed.text.is_empty() => ed.to_edge(key.code == KeyCode::End),
+            KeyCode::Up | KeyCode::Down if sup => ed.to_edge(key.code == KeyCode::Down),
+            KeyCode::Enter | KeyCode::Tab if in_a_paste(cfg!(windows), since_key, || event::poll(Duration::ZERO).unwrap_or(false)) => ed.insert(if key.code == KeyCode::Tab { "\t" } else { "\n" }),
+            // the image goes with the message: sent once it is here (or without it, when the clipboard doesn't answer)
+            KeyCode::Enter if clip.is_some_and(|c| c.0.elapsed() < Duration::from_secs(5)) => clip = clip.map(|c| (c.0, true, c.2)),
             // a backslash before enter means a new line, in any terminal (where shift-enter cannot be told apart)
             KeyCode::Enter if ed.text[..ed.cursor].ends_with('\\') => {
                 ed.backspace();
@@ -6974,6 +7132,8 @@ fn run_live(
                     v.menu.clear();
                 }
                 let mut text = ed.take().trim().to_string();
+                clip = None;
+                normal = false; // vim: the next message starts by typing, as a shell's next line does
                 // a command typed short ("/res") runs the first suggestion shown under the input, as in Claude Code
                 // (until 0.1.55 it stopped with "did you mean /resume?"; a user found that the wrong way round)
                 if let Some(first) = text.strip_prefix('/').filter(|w| !w.is_empty() && !w.contains(char::is_whitespace)).and_then(|w| short_command(w, &s.commands)) {
@@ -7000,7 +7160,7 @@ fn run_live(
                 }
                 if text == "/vim" {
                     vim = !vim;
-                    (normal, vim_op) = (false, None);
+                    normal = false;
                     if let Some(f) = &vim_flag {
                         let _ = if vim { std::fs::write(f, "") } else { std::fs::remove_file(f) };
                     }
@@ -7667,6 +7827,10 @@ fn run_live(
             KeyCode::Up => composer_row(&mut ed, &mut v, composer_area, false),
             KeyCode::Down => composer_row(&mut ed, &mut v, composer_area, true),
             // esc: clear what is typed; with nothing typed, stop the run like ctrl-c
+            KeyCode::Esc if clip.is_some() => {
+                ed.clear();
+                (clip, v.toast) = (None, None);
+            }
             KeyCode::Esc if ed.text.is_empty() => {
                 if let Some((t, e)) = busy(&s).then(|| live.stop()).flatten() {
                     s.apply(&e, t);
@@ -8834,14 +8998,24 @@ fn upgrade_in_background(tx: std::sync::mpsc::Sender<serde_json::Value>) {
 
 /// A line without its colour codes (ESC [ … letter).
 fn strip_ansi(l: &str) -> String {
-    let mut out = String::new();
-    let mut esc = false;
-    for c in l.chars() {
-        match (esc, c) {
-            (false, '\x1b') => esc = true,
-            (true, c) if c.is_ascii_alphabetic() => esc = false,
-            (true, _) => {}
-            (false, c) => out.push(c),
+    let (mut out, mut chars) = (String::new(), l.chars().peekable());
+    while let Some(c) = chars.next() {
+        if c != '\x1b' {
+            out.push(c);
+            continue;
+        }
+        match chars.next() {
+            // a colour or a move: up to its last letter
+            Some('[') => while chars.next().is_some_and(|c| !('@'..='~').contains(&c)) {},
+            // a link or a title: up to its bell, or esc \
+            Some(']') => while let Some(c) = chars.next() {
+                if c == '\x07' || c == '\x1b' && chars.next_if_eq(&'\\').is_some() {
+                    break;
+                }
+            },
+            // (a character set's name takes one more)
+            Some('(' | ')') => drop(chars.next()),
+            _ => {}
         }
     }
     out
@@ -11434,6 +11608,50 @@ not json"#;
         assert_eq!(super::question_key(Esc, true, false, true), (Some((false, false)), false, None));
         assert_eq!(super::question_key(Char('y'), true, false, false), (None, false, Some("")), "a y in a typing burst is typed");
         assert_eq!(super::question_key(Esc, false, false, false), (None, false, None), "esc in a burst neither says no nor stops");
+    }
+
+    /// Review 42: what terminals make of a key, as one test per way they do it.
+    #[test]
+    fn a_key_is_what_the_keyboard_meant() {
+        use ratatui::crossterm::event::{KeyCode::*, KeyEvent, KeyModifiers as M};
+        let meant = |c, m| super::as_meant(KeyEvent::new(c, m)).map(|k| (k.code, k.modifiers));
+        // macOS's Terminal sends Option+← as esc b
+        assert_eq!((meant(Char('b'), M::ALT), meant(Char('f'), M::ALT), meant(Char('d'), M::ALT)), (Some((Left, M::ALT)), Some((Right, M::ALT)), Some((Delete, M::ALT))));
+        assert_eq!((meant(Char('<'), M::ALT), meant(Char('>'), M::ALT)), (Some((Home, M::CONTROL)), Some((End, M::CONTROL))));
+        assert_eq!((meant(Char('x'), M::ALT), meant(Char('.'), M::ALT)), (None, None), "no shortcut of tazuna's: nothing typed");
+        assert_eq!(meant(Char('ł'), M::ALT), Some((Char('ł'), M::ALT)), "a letter the layout makes with alt is typed");
+        // cmd with a letter types nothing; cmd-c and cmd-z are tazuna's
+        assert_eq!((meant(Char('s'), M::SUPER), meant(Char('c'), M::SUPER)), (None, Some((Char('c'), M::SUPER))));
+        // AltGr on Windows
+        for c in ['@', '{', '€', '\\'] { assert_eq!(meant(Char(c), M::CONTROL | M::ALT), Some((Char(c), M::NONE))); }
+        // kitty: the letter on the key, and four keys other terminals have no difference for
+        assert_eq!((meant(Char('с'), M::CONTROL), meant(Char('С'), M::CONTROL), meant(Char('ψ'), M::CONTROL)), (Some((Char('c'), M::CONTROL)), Some((Char('c'), M::CONTROL)), Some((Char('c'), M::CONTROL))));
+        assert_eq!((meant(Char('['), M::CONTROL), meant(Char('m'), M::CONTROL), meant(Char('i'), M::CONTROL), meant(Char('h'), M::CONTROL)),
+            (Some((Esc, M::NONE)), Some((Enter, M::NONE)), Some((Tab, M::NONE)), Some((Backspace, M::NONE))));
+        // everything else as it came
+        for (c, m) in [(Char('a'), M::NONE), (Char('A'), M::SHIFT), (Char('с'), M::NONE), (Char('c'), M::CONTROL), (Left, M::ALT), (Enter, M::SHIFT)] { assert_eq!(meant(c, m), Some((c, m))); }
+    }
+
+    /// Windows hands a paste over as keys: an enter in the middle of one is a line break and sends nothing.
+    #[test]
+    fn an_enter_inside_a_paste_of_keys_sends_nothing() {
+        use std::time::Duration as D;
+        let at = |windows, ms: Option<u64>, more| super::in_a_paste(windows, ms.map(D::from_millis), || more);
+        assert!(at(true, Some(1), true));
+        assert!(!at(true, Some(1), false), "the last key of a burst: enter, as pressed");
+        assert!(!at(true, Some(80), true) && !at(true, None, true), "a person's pause before it");
+        assert!(!at(false, Some(1), true), "elsewhere a paste says that it is one");
+    }
+
+    #[test]
+    fn a_paste_loses_its_codes_and_keeps_its_tabs() {
+        assert_eq!(super::pasted("\x1b[31mFAIL\x1b[0m a\tb\r\nc\x07"), "FAIL a\tb\nc");
+        assert_eq!(super::pasted("\x1b]8;;https://x.y\x1b\\link\x1b]8;;\x1b\\"), "link");
+        assert_eq!(super::pasted("naïve 日本 👩‍🚀"), "naïve 日本 👩‍🚀");
+        // only an empty paste or a picture's bare name asks the clipboard, which takes the system a moment
+        for (t, asks) in [("", true), (" ", true), ("Screenshot 1.png", true), ("a.JPEG", true), ("/tmp/a.png", false), ("see a.png\nand b.png", false), ("text", false)] { assert_eq!(super::asks_clipboard(t), asks, "{t:?}"); }
+        let word = |p: &str| super::image_word(std::path::Path::new(p));
+        assert_eq!((word("/tmp/a.png"), word("/tmp/my dir/a.png")), ("@/tmp/a.png ".to_string(), "\"/tmp/my dir/a.png\" ".to_string()));
     }
 
     #[test]

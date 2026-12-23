@@ -39,7 +39,10 @@ Ctrl+O for all of them. PgUp and the mouse wheel scroll back; what you read stay
 | Set the model and effort | `tazuna --model claude-sonnet-5-5 --effort high` |
 | Change effort without changing models | `/effort` |
 | Switch between Zen and Cockpit to see cost, tools and files | `Ctrl+T` |
-| Paste an image | `Ctrl+V` |
+| Paste an image, or text | `Ctrl+V` |
+| Move or delete by words | `Option` with an arrow or `⌫`; `Ctrl` on Linux and Windows |
+| Write a long message in your editor | `Ctrl+G` |
+| Edit the message with Vim's keys | `/vim` |
 | Run a command and send its output to the model | `!git status` |
 | Open connected tools | `/mcp` |
 | Review recent runs | `tazuna --log` |

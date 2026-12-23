@@ -403,33 +403,79 @@ const REVIEW: &str = "Before you finish, review your own change:
 5. If you changed anything, run the relevant tests again.
 Then finish with a short summary of what changed.";
 
-/// Images a message names (a pasted or dragged-in path, `@shot.png`) go along as image blocks; plain text otherwise.
-fn user_content(text: &str, cwd: &Path) -> Value {
-    const MAX_IMAGE: u64 = 5 * 1024 * 1024; // the API's limit per image
-    let images: Vec<Value> = words(text)
-        .iter()
-        .map(|w| w.trim_start_matches('@'))
-        .filter_map(|w| {
-            let ext = w.rsplit('.').next()?.to_ascii_lowercase();
-            let media = match ext.as_str() {
-                "png" => "image/png",
-                "jpg" | "jpeg" => "image/jpeg",
-                "gif" => "image/gif",
-                "webp" => "image/webp",
-                _ => return None,
-            };
-            let path = if Path::new(w).is_absolute() { PathBuf::from(w) } else { cwd.join(w) };
-            std::fs::metadata(&path).ok().filter(|m| m.is_file() && m.len() <= MAX_IMAGE)?;
-            let data = std::fs::read(&path).ok()?;
-            Some(json!({"type": "image", "source": {"type": "base64", "media_type": media, "data": base64(&data)}}))
-        })
-        .collect();
-    if images.is_empty() {
-        return json!(text);
+/// The most an image may hold: a provider takes 5 MB, counted as sent, in base64, which is a third more than the file. (The
+/// file's own size was held against it: one of 4 to 5 MB was refused, and ended the run.)
+const MAX_IMAGE: u64 = 5 * 1024 * 1024 / 4 * 3;
+
+/// Images a message names (a pasted or dragged-in path, `@shot.png`) go along as image blocks; plain text otherwise. With it
+/// what the user should know: an image that did not go was left out without a word (review 42).
+fn user_content(text: &str, cwd: &Path) -> (Value, Vec<String>) {
+    let (mut images, mut notes, mut seen) = (vec![], vec![], vec![]);
+    for word in words(text) {
+        let w = word.trim_start_matches('@');
+        let ext = w.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+        if !matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" | "tif" | "tiff" | "bmp") || seen.iter().any(|s| s == w) {
+            continue;
+        }
+        seen.push(w.to_string());
+        let path = if Path::new(w).is_absolute() { PathBuf::from(w) } else { cwd.join(w) };
+        let name = path.file_name().map_or(w.into(), |n| n.to_string_lossy()).into_owned();
+        match std::fs::metadata(&path) {
+            Ok(m) if m.is_file() => match image_to_send(&path, &ext, m.len()) {
+                Ok((media, data)) => images.push(json!({"type": "image", "source": {"type": "base64", "media_type": media, "data": base64(&data)}})),
+                Err(why) => notes.push(format!("{name} went as its path, not as an image: {why}")),
+            },
+            // a name in the text that is no file is just text, unless it was meant as one
+            Err(_) if word.starts_with('@') || Path::new(w).is_absolute() => notes.push(format!("{name} isn't there: it went as its path, not as an image")),
+            _ => {}
+        }
     }
-    let mut parts = images;
-    parts.push(json!({"type": "text", "text": text}));
-    Value::Array(parts)
+    if images.is_empty() {
+        return (json!(text), notes);
+    }
+    images.push(json!({"type": "text", "text": text}));
+    (Value::Array(images), notes)
+}
+
+/// An image file as it goes along: its media type and bytes. One too large, or in a format no provider takes, is made to fit
+/// by the Mac's own `sips` (2,000 pixels are more than a model looks at); elsewhere, or where that fails: why it can't go.
+fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'static str, Vec<u8>), String> {
+    let media = match ext {
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        _ => None,
+    };
+    let read = |p: &Path| std::fs::read(p).map_err(|e| format!("it can't be read ({e})"));
+    match media {
+        Some(media) if size <= MAX_IMAGE => return Ok((media, read(path)?)),
+        _ => {}
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let out = std::env::temp_dir().join(format!("tazuna-fit-{}.jpg", new_uuid()));
+        let fit = |smaller: &[&str]| {
+            let done = std::process::Command::new("/usr/bin/sips").args(["-s", "format", "jpeg", "-s", "formatOptions", "85"]).args(smaller).arg(path).arg("--out").arg(&out).output();
+            let ok = done.is_ok_and(|d| d.status.success()) && std::fs::metadata(&out).is_ok_and(|m| m.len() > 0 && m.len() <= MAX_IMAGE);
+            let data = ok.then(|| std::fs::read(&out).ok()).flatten();
+            let _ = std::fs::remove_file(&out);
+            data
+        };
+        // (its size kept where that is enough: a HEIC photo that is only the wrong format)
+        if let Some(data) = (size <= MAX_IMAGE).then(|| fit(&[])).flatten().or_else(|| fit(&["-Z", "2000"])) {
+            return Ok(("image/jpeg", data));
+        }
+    }
+    Err(if media.is_some() { format!("it is {:.1} MB, and {:.1} MB is the most a provider takes", size as f64 / 1e6, MAX_IMAGE as f64 / 1e6) } else { "only PNG, JPEG, GIF and WebP can".into() })
+}
+
+/// A PNG's width and height, from its first bytes.
+pub fn png_size(path: &Path) -> Option<(u32, u32)> {
+    let mut head = [0u8; 24];
+    std::io::Read::read_exact(&mut std::fs::File::open(path).ok()?, &mut head).ok()?;
+    let at = |i: usize| u32::from_be_bytes([head[i], head[i + 1], head[i + 2], head[i + 3]]);
+    (head.starts_with(b"\x89PNG\r\n\x1a\n") && &head[12..16] == b"IHDR").then(|| (at(16), at(20)))
 }
 
 /// A message's words for finding the files it names: a quoted path ("Screenshot 2026-11-16 at 10.00.png", as the
@@ -1472,15 +1518,15 @@ impl Live {
                 continued: self.session_id.is_some() });
         }
         // the images the user's own words name (not the earlier messages' or a repo map's), with all that is sent
-        let content = match user_content(text, &self.cwd) {
-            Value::Array(mut parts) if attach => {
-                if let Some(t) = parts.last_mut() {
-                    t["text"] = json!(sent);
-                }
-                Value::Array(parts)
-            }
-            _ => json!(sent),
-        };
+        let (mut content, notes) = if attach { user_content(text, &self.cwd) } else { (Value::Null, vec![]) };
+        match content.as_array_mut().and_then(|parts| parts.last_mut()) {
+            Some(t) => t["text"] = json!(sent),
+            None => content = json!(sent),
+        }
+        for n in notes {
+            let n = self.record(json!({"type": "harness_info", "text": n}));
+            self.outbox.push(n);
+        }
         self.write_content(content, false, uuid.as_deref())?;
         if !carry.is_empty() {
             self.carry.clear();
@@ -3826,11 +3872,23 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tazuna-img-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("shot.png"), b"\x89PNG").unwrap();
-        let c = user_content("what is wrong in @shot.png ?", &dir);
+        let (c, notes) = user_content("what is wrong in @shot.png ?", &dir);
+        assert!(notes.is_empty() && user_content("@shot.png or @shot.png", &dir).0.as_array().unwrap().len() == 2, "named twice, sent once");
         assert_eq!(c[0]["type"], "image");
         assert_eq!(c[0]["source"]["data"], base64(b"\x89PNG"));
         assert_eq!(c[1]["text"], "what is wrong in @shot.png ?");
-        assert_eq!(user_content("no image here.png", &dir), json!("no image here.png"), "a path that is not a file stays text");
+        assert_eq!(user_content("no image here.png", &dir), (json!("no image here.png"), vec![]), "a path that is not a file stays text");
+        // what doesn't go is said: a file that is gone, one no one can read as an image
+        let (c, notes) = user_content("compare @gone.png and @shot.png", &dir);
+        assert_eq!((c.as_array().unwrap().len(), notes), (2, vec!["gone.png isn't there: it went as its path, not as an image".to_string()]));
+        std::fs::write(dir.join("big.png"), vec![0; MAX_IMAGE as usize + 1]).unwrap();
+        std::fs::write(dir.join("old.bmp"), b"not one").unwrap();
+        let (c, notes) = user_content("see big.png old.bmp", &dir);
+        assert_eq!(c, json!("see big.png old.bmp"));
+        assert_eq!(notes, ["big.png went as its path, not as an image: it is 3.9 MB, and 3.9 MB is the most a provider takes", "old.bmp went as its path, not as an image: only PNG, JPEG, GIF and WebP can"]);
+        // a PNG's size, for its name in the box
+        std::fs::write(dir.join("real.png"), b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x05\0\0\0\x03\x20\x08\x02").unwrap();
+        assert_eq!((png_size(&dir.join("real.png")), png_size(&dir.join("shot.png"))), (Some((1280, 800)), None));
         std::fs::remove_dir_all(&dir).ok();
     }
 
