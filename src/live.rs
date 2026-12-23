@@ -1414,14 +1414,20 @@ impl Live {
             // claude does): it waits here meanwhile, so the user's stop can give it back (`stop`, design review 13)
             || (self.provider.is_some() && !self.runs.is_empty());
         let held = self.verifying || self.handoff.is_some() || behind;
+        // claude takes it itself, into the running turn at its next step or once that ends: until it does it waits on screen
+        // as the own loop's do (`taken`). It stood as sent at once, its answer pages below it (review 43)
+        let waits = !held && self.provider.is_none() && !self.runs.is_empty();
         if held {
             self.held.push_back((text.to_string(), attach, None));
         } else {
             self.start_run(text, attach, None)?;
+            if let Some(run) = self.runs.back_mut().filter(|_| waits) {
+                run.waiting = true;
+            }
         }
         // a held message is drawn as queued until it goes (`harness_held_start`, design review 14)
         let mut e = json!({"type": "harness_user", "text": text});
-        if held {
+        if held || waits {
             e["queued"] = json!(true);
         }
         let e = self.record(e);
@@ -1429,6 +1435,14 @@ impl Live {
             self.outbox.push(n);
         }
         Ok(e)
+    }
+
+    /// claude has taken a message that waited in its queue: it stands in the transcript from here (`harness_held_start`).
+    fn taken(&mut self, i: usize) -> Option<(f64, Value)> {
+        let run = self.runs.get_mut(i).filter(|r| r.waiting)?;
+        run.waiting = false;
+        let text = run.prompt.clone();
+        Some(self.record(json!({"type": "harness_held_start", "text": text})))
     }
 
     /// The summary that went with the message just started, recorded after it (its card under the message, also when the
@@ -1892,7 +1906,26 @@ impl Live {
             self.permission_mode = "acceptEdits".into();
         }
         self.respond(&req, allow, leave_plan);
-        Some(self.record(json!({"type": "harness_permission_done", "tool": tool, "allow": allow, "always": always, "mode": self.permission_mode})))
+        // the questions that waited behind it and an "always" covers: answered with it, as the same call after it would be
+        // (review 43: "a" on `go test`, and the next question was `go test`)
+        let mut also = vec![];
+        if always {
+            let covered: Vec<usize> = (0..self.pending.len()).filter(|i| {
+                let r = &self.pending[*i];
+                self.allowed.contains(&always_key(r)) && ["from_text", "outside", "handoff"].iter().all(|k| r["request"][*k] != true) && r["request"]["risky"].is_null()
+            }).collect();
+            for i in covered.into_iter().rev() {
+                if let Some(r) = self.pending.remove(i) {
+                    self.respond(&r, true, None);
+                    also.insert(0, i + 1);
+                }
+            }
+        }
+        let mut e = json!({"type": "harness_permission_done", "tool": tool, "allow": allow, "always": always, "mode": self.permission_mode});
+        if !also.is_empty() {
+            e["also"] = json!(also);
+        }
+        Some(self.record(e))
     }
 
     fn respond(&mut self, req: &Value, allow: bool, permissions: Option<Value>) {
@@ -2284,6 +2317,19 @@ impl Live {
         gone
     }
 
+    /// The messages claude has not taken yet, out of the runs (`drop_queued` for those alone).
+    fn drop_waiting(&mut self) -> Vec<String> {
+        let mut gone = if self.runs.iter().any(|r| r.waiting) { self.drop_queued() } else { return vec![] };
+        // the one whose turn was about to begin
+        if let Some(run) = self.runs.pop_front_if(|r| r.waiting) {
+            if let Some(i) = self.checkpoints.iter().rposition(|c| c.text == run.prompt) {
+                self.checkpoints.remove(i);
+            }
+            gone.insert(0, run.prompt);
+        }
+        gone
+    }
+
     /// A queued message that will not run goes back to the box: `text` as the screen shows it, `draft` as the box takes it
     /// ("/agent …" for a hand-off).
     fn give_back(&mut self, text: &str, draft: String, queued: bool) {
@@ -2310,7 +2356,9 @@ impl Live {
             return None;
         }
         // a stop also answers open questions: no
-        while let Some(e) = self.answer(false, false) {
+        while let Some(req) = self.pending.pop_front() {
+            self.respond(&req, false, None);
+            let e = self.record(json!({"type": "harness_permission_done", "tool": req["request"]["tool_name"], "allow": false, "stop": true, "mode": self.permission_mode}));
             self.outbox.push(e);
         }
         if self.verifying {
@@ -2438,10 +2486,28 @@ impl Live {
                     if e["type"] == "user" && e["isReplay"] == true {
                         let c = &e["message"]["content"];
                         let said = c.as_str().map(String::from).unwrap_or_else(|| c.as_array().into_iter().flatten().filter_map(|b| b["text"].as_str()).collect::<Vec<_>>().join("\n"));
-                        if let Some(i) = self.runs.iter().skip(1).position(|r| !r.prompt.trim().is_empty() && said.contains(r.prompt.trim())) {
+                        let is = |r: &Run| !r.prompt.trim().is_empty() && said.contains(r.prompt.trim());
+                        if let Some(i) = self.runs.iter().position(|r| r.waiting && is(r)) {
+                            out.extend(self.taken(i));
+                        }
+                        if let Some(i) = self.runs.iter().skip(1).position(is) {
                             let later = self.runs.remove(i + 1).expect("found above");
                             self.runs.front_mut().expect("a run before it").join(later);
                         }
+                        continue;
+                    }
+                    // claude takes a question back: a hook answered it, or the call it was about is gone. It stayed open here,
+                    // and the answer went to nothing
+                    if e["type"] == "control_cancel_request" {
+                        if let Some(at) = self.pending.iter().position(|p| p["request_id"] == e["request_id"] && !p["request_id"].is_null()) {
+                            self.pending.remove(at);
+                            out.push(self.record(json!({"type": "harness_permission_gone", "at": at})));
+                        }
+                        continue;
+                    }
+                    if e["type"] == "control_request" && e["request"]["subtype"] == "can_use_tool" && self.interrupting.is_some() {
+                        // asked as the user's stop was on its way: the answer is no, and nobody is asked under "Stopped"
+                        self.respond(&e, false, None);
                         continue;
                     }
                     if e["type"] == "control_request" && e["request"]["subtype"] == "can_use_tool" {
@@ -2497,6 +2563,10 @@ impl Live {
                             } else {
                                 always_scope(&tool)
                             };
+                            // whose call it is, where an agent asks: the own loop says its task (engine.rs `agents`), claude its id
+                            if e["request"]["agent"].is_null() && let Some(id) = e["request"]["agent_id"].as_str() {
+                                e["request"]["agent"] = json!(self.bg.iter().find(|t| t.id == id).map_or("", |t| t.description.as_str()));
+                            }
                             out.push(self.record(json!({"type": "harness_permission", "tool": tool, "input": e["request"]["input"], "scope": scope})));
                             self.pending.push_back(e);
                         }
@@ -2632,6 +2702,10 @@ impl Live {
                         self.runs.push_back(run);
                         self.tasks_done = None;
                     }
+                    // its turn has begun, whether claude's echo of it came or not
+                    if (starts_turn(&e) || e["type"] == "result") && e["parent_tool_use_id"].is_null() {
+                        out.extend(self.taken(0));
+                    }
                     if let Some(run) = self.runs.front_mut() {
                         run.observe(&e);
                     }
@@ -2701,6 +2775,10 @@ impl Live {
                     self.stdin = None;
                     if code != Some(0) {
                         self.give_back_held(); // the next one would meet what ended this process
+                    }
+                    // what waited in claude's queue went with it: back to the box
+                    for text in self.drop_waiting() {
+                        self.give_back(&text, text.clone(), true);
                     }
                     self.end_runs();
                     out.push(self.record(json!({"type": "harness_tasks_end", "tazuna_w": wall_now()})));
@@ -4508,6 +4586,77 @@ mod tests {
             .map(|(_, e)| (e["text"].as_str().unwrap().to_string(), e["draft"].as_str().map(String::from))).collect();
         assert_eq!(given, [("a follow up".to_string(), None), ("weather?".to_string(), Some("/agent weather?".to_string()))], "the user's /agent comes back as typed");
         assert_eq!(live.held.len(), 1, "the chat's own hand-off stays");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A message sent while claude works waits on screen until claude takes it: into the running turn (its echo), as its own
+    /// turn after it, or never, where the process dies (review 43: it stood as sent, its answer far below).
+    #[cfg(unix)]
+    #[test]
+    fn a_message_behind_claudes_turn_is_queued_until_claude_takes_it() {
+        let echo = |live: &Live, text: &str| stub::feed(live, json!({"type": "user", "isReplay": true, "message": {"role": "user", "content": text}}));
+        let started = |live: &mut Live| live.poll().into_iter().filter(|(_, e)| e["type"] == "harness_held_start").map(|(_, e)| e["text"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let (mut live, dir) = stub::live("queued-on-claude");
+        assert!(live.send_typed("one").unwrap().1.get("queued").is_none());
+        stub::started(&dir);
+        echo(&live, "one");
+        for m in ["two", "three", "/cost", "four"] {
+            assert_eq!(live.send_typed(m).unwrap().1["queued"], true, "{m}");
+        }
+        assert!(started(&mut live).is_empty(), "none taken yet");
+        echo(&live, "two");
+        assert_eq!(started(&mut live), ["two"], "into the running turn");
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok"}));
+        assert!(started(&mut live).is_empty());
+        stub::feed(&live, json!({"type": "stream_event", "event": {"type": "message_start"}}));
+        assert_eq!(started(&mut live), ["three"], "its turn began, echo or not");
+        echo(&live, "three");
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok"}));
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "cost"}));
+        assert_eq!(started(&mut live), ["/cost"], "a command answered with no model call");
+        live.child.as_mut().unwrap().kill().unwrap();
+        let mut back: Vec<String> = vec![];
+        for _ in 0..80 {
+            back.extend(live.poll().into_iter().filter(|(_, e)| e["type"] == "harness_unqueued").map(|(_, e)| e["text"].as_str().unwrap().to_string()));
+            if !back.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(25));
+        }
+        assert_eq!(back, ["four"], "claude died with it in its queue");
+        assert!(!live.checkpoints.iter().any(|c| c.text == "four"));
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Several questions at once: "always" answers those it covers, claude can take one back, and one that comes as the
+    /// user's stop is on its way is declined without a word.
+    #[cfg(unix)]
+    #[test]
+    fn questions_that_wait_together() {
+        let ask = |live: &Live, id: &str, cmd: &str| stub::feed(live, json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": cmd}, "agent_id": "a7"}}));
+        let (mut live, dir) = stub::live("questions");
+        live.permission_mode = "default".into();
+        live.send_typed("one").unwrap();
+        stub::started(&dir);
+        stub::feed(&live, json!({"type": "system", "subtype": "task_started", "task_id": "a7", "description": "check the tests"}));
+        for (id, cmd) in [("p1", "go test"), ("p2", "rm x"), ("p3", "go test"), ("p4", "npm publish")] { ask(&live, id, cmd); }
+        live.poll();
+        assert!(live.pending.len() == 4 && live.pending[0]["request"]["agent"] == "check the tests", "{:?}", live.pending[0]);
+        let (_, e) = live.answer(true, true).unwrap();
+        assert_eq!(e["also"], json!([2]));
+        assert_eq!(live.pending.iter().map(|p| p["request_id"].as_str().unwrap()).collect::<Vec<_>>(), ["p2", "p4"]);
+        assert!(stub::sent(&dir, "p3"), "answered with it");
+        stub::feed(&live, json!({"type": "control_cancel_request", "request_id": "p4"}));
+        let out = live.poll();
+        assert!(live.pending.len() == 1 && out.iter().any(|(_, e)| e["type"] == "harness_permission_gone" && e["at"] == 1), "{out:?}");
+        live.stop();
+        let out = live.poll();
+        assert!(live.pending.is_empty() && out.iter().any(|(_, e)| e["type"] == "harness_permission_done" && e["stop"] == true), "{out:?}");
+        ask(&live, "p5", "late");
+        assert!(!live.poll().iter().any(|(_, e)| e["type"] == "harness_permission") && live.pending.is_empty());
+        assert!(stub::sent(&dir, "p5"), "declined at once");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }

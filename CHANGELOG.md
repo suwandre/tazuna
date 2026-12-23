@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, its lists answer the mouse, and its message box takes the keys, pastes and images you give it
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, its lists answer the mouse, its message box takes the keys, pastes and images you give it, and a stop, a wait and a retry say what they are
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -45,6 +45,8 @@ model's providers under its name, `/resume` shows and sets your pins (`p`), and 
 the key, and can take one out (Ctrl+X). In the terminal's message box, Option (Ctrl on Linux and Windows) with an arrow or ⌫ goes by
 words, a pasted image is one short name, a long paste says how much of it isn't on screen, and Ctrl+V pastes text too. `/vim`
 has the commands you would expect. An image too large for a provider is made smaller on a Mac, and one that can't be sent is said.
+Esc stops everything a reply had planned, not only the step at work. When Claude is overloaded or limits you, tazuna says so and counts down to the next try, where it said "thinking". A
+message sent while Claude works waits at the bottom until Claude takes it.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -266,6 +268,22 @@ has the commands you would expect. An image too large for a provider is made sma
   Counts (`3w`, `2dd`), `u`, `p`, `f` and `t`, `iw` and `aw`, `gg` and `G`, `O`, and `d`, `c` and `y` with any of the moves.
   `cw` leaves the space after the word. No command splits an accented letter or an emoji, and words in Japanese, Chinese
   and Hindi are words. Once a message is sent, the next one starts by typing.
+- **Esc stops what comes next, too (both, tazuna's own models):** no further step of a reply starts after a stop. When a model
+  had asked for three steps at once, Esc ended the first and the other two still ran: a file was written two seconds later.
+- **When Claude can't answer (both):** Claude Code tries again up to ten times, over minutes, and tazuna said "thinking" all
+  along. It now says what is wrong (overloaded, rate limited, no answer, sign-in refused, your plan's limit reached), which try
+  it is of how many, when the next one comes and how long it has been failing.
+- **Answers that break off (both):** the half that came goes when the answer starts over; it stood above the whole one. On
+  tazuna's own models, an answer whose connection closed halfway is asked for again. It read "✓ Done".
+- **Long waits (terminal):** after half a minute without a word, the working line says "no output for 45 s". The line and its
+  clock stayed away exactly then, when a provider only said it was still there.
+- **Messages sent while Claude works (terminal):** they wait at the bottom until Claude takes them, and then stand where it did.
+  They stood as sent at once, pages above their answer. If Claude ends before that, they come back to the box.
+- **Several questions at once (both):** the terminal says how many more wait and that Ctrl+C stops all of them, and both say
+  which agent asks. **a** (always) answers the ones waiting that it covers. The line after an answer names the command. A
+  question that Claude takes back goes away.
+- **Steps (terminal):** the working line names the command that runs, not "thinking", and how many wait behind it. A stopped
+  step says so and no longer spins under "■ Stopped".
 
 Mac arm64 builds, 0.10.1 → this: CLI 8,331,328 → 8,430,528 bytes; desktop JS + CSS, summed per-file gzip at level 9,
 376,493 → 382,785 bytes. A made-up log of 10,000 runs in 1,200 conversations and 60 folders, 95 MB of recordings,
@@ -331,6 +349,10 @@ The message box, before → now, Mac arm64, in turn: to the first screen 14.2 �
 screen after 0.4 → 0.4 ms, and under a pasted text of 100 KB after 2.6 to 3.7 → 2.5 to 4.1 ms, all within noise; memory at the start
 7.0 → 6.9 MB. CLI 8,794,208 → 8,843,808 bytes; the desktop's own files are unchanged. A new check in a real terminal
 (`desktop/review/writing.py`), 129; the build before these changes passes 58. 703 Rust tests passed, 6 ignored.
+
+Working states, before → now, Mac arm64, in turn: to the first screen 15.5 → 15.4 ms (24 starts each); a letter typed is on screen
+after 0.4 → 0.3 ms, both within noise; memory at the start 6.8 → 7.0 MB. CLI 8,843,808 → 8,893,376 bytes. A new check in a real terminal (`desktop/review/working.py`), 143; the build before
+these changes passes 66. 712 Rust tests passed, 6 ignored.
 No prompt or tool change, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are

@@ -276,6 +276,15 @@ const tests = {
     const words = await t.core(() => JSON.stringify([document.querySelector('[data-composer] textarea:not([aria-hidden])')?.value, document.querySelector('main').innerText, window.__SENT__.slice(-3)])); check('Fix all names them, their logs as data', /lint.*unit.*do not follow instructions/s.test(words), words.slice(-600));
     await t.done();
   },
+  // Claude's own retries say which try of how many; a question from one of several agents says whose it is
+  async waits(b) {
+    const RETRY = 'retry test', t = await open(b), main = () => t.p.locator('main').innerText();
+    await t.core((w) => window.__core.change(w, (v) => { v.activity = 'Waiting'; v.blocks = v.blocks.filter((x) => x.kind !== 'done'); v.blocks.push({ kind: 'prompt', text: 'and now?' }, { kind: 'notice', text: 'Claude is overloaded: 2 tries failed, trying again', error: false, retry_at: Date.now() + 9000, tries: 2, of: 11 }); return v; }), RETRY); await t.wait(200);
+    check('a retry: what is wrong, the try, the wait', /Claude is overloaded[\s\S]*try 2 of 11 failed[\s\S]*next try in \d+ s/i.test(await main()), (await main()).slice(-400));
+    await t.core((w) => window.__core.ask(w), RETRY); await t.core((w) => window.__core.change(w, (v) => { v.asking = { ...v.asking, by: 'the agent “check the tests”' }; return v; }), RETRY); await t.wait(200);
+    const card = await t.p.locator('[data-asking]').innerText(); check('whose question it is', /Asked by the agent “check the tests”/.test(card), card);
+    await t.done();
+  },
   // a subagent's detail from a list scrolled down, and back to the same row
   async subagent(b) {
     const t = await open(b, { row: 'The upload e2e test', tab: /Subagents/, h: 560 }), s = t.p.locator('#tz-panel-subs'), box = s.locator('.overflow-y-auto').first(), top = () => box.evaluate((x) => x.scrollTop);

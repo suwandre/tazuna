@@ -121,7 +121,7 @@ export type Message =
       notes?: string[];
       /** a call being tried again while the reply runs, as the core says it ("…: 2 tries failed, trying again (HTTP 429…)");
        * `retryAt` (epoch ms) and `tries` where the core sends them (old cores send neither: no countdown) */
-      retrying?: string; retryAt?: number; tries?: number;
+      retrying?: string; retryAt?: number; tries?: number; of?: number;
       /** what the core says about the conversation itself, not an error: a saved one whose model cannot run here now, the
        * own loop's auto-compaction gone off for the conversation */
       info?: string[];

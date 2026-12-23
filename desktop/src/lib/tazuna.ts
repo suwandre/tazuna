@@ -89,7 +89,8 @@ export type ViewBlock =
   /** `rejected`: the error of a send the core refused, its text sent back to the box (send_rejected; newer cores) */
   | { kind: "notice"; text: string; error: boolean; ended?: boolean; rejected?: boolean;
       /** a retry notice while the retry is on: the next try (epoch ms) and the tries so far (newer cores) */
-      retry_at?: number; tries?: number }
+      retry_at?: number; tries?: number;
+      /** how many tries there are at most, where the core knows (claude says so) */ of?: number }
   | { kind: "verify"; cmd: string; ok?: boolean; secs: number; timed_out?: boolean; cannot_run?: boolean; no_tests?: boolean };
 type Usage = { input: number; cache_write: number; cache_read: number; output: number };
 export type View = {
@@ -110,7 +111,7 @@ export type View = {
   /** the oldest open permission question (text made safe by the core) */
   /** `risky`: one auto asks about because the command is destructive, `risky_why` why (newer cores; the note says so
    * before them) */
-  asking?: { tool: string; what: string; note: string; once: boolean; queued: number; reviewing?: boolean; risky?: boolean; risky_why?: string } | null;
+  asking?: { tool: string; what: string; note: string; once: boolean; queued: number; reviewing?: boolean; risky?: boolean; risky_why?: string; /** the agent that asks: "the agent “check the tests”" */ by?: string } | null;
   /** the turns that changed files: where their card goes (`at_block`, a done block) and what they changed */
   changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string }[] }[];
   /** the messages "edit from here" can go back to: checkpoint and the message's block */

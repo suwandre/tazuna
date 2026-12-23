@@ -314,7 +314,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       // a reply that answered and then took one more step (a last to-do list) has its last words as its answer, not none
       const a = current(), said = a.tools!.map((t) => t.kind).lastIndexOf("said");
       if (b.ok && !b.stopped && !a.prose.length && said >= 0) a.prose.push(a.tools!.splice(said, 1)[0].text!);
-      delete current().retrying; delete current().retryAt; delete current().tries;
+      delete current().retrying; delete current().retryAt; delete current().tries; delete current().of;
       const c = changeAt.get(k);
       if (c) {
         const change = current().change = { turn: c.turn, files: c.files, undone: c.undone, canUndo: c.can_undo, canRedo: !!c.can_redo, key: `${c.at_block}:${c.turn}:${JSON.stringify(c.files)}` };
@@ -334,7 +334,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     }
     // a call tried again (the core's retry notice): said while the reply runs, in its place; once the reply ends it goes
     // (past it, or into the error card). In a plain chat it showed only once the reply had failed, 55 s later
-    else if (b.kind === "notice" && !b.error && /: \d+ (?:try|tries) failed/.test(b.text)) { lastError = b.text; Object.assign(current(), { retrying: b.text, retryAt: b.retry_at, tries: b.tries }); }
+    else if (b.kind === "notice" && !b.error && /: \d+ (?:try|tries) failed/.test(b.text)) { lastError = b.text; Object.assign(current(), { retrying: b.text, retryAt: b.retry_at, tries: b.tries, of: b.of }); }
     else if (b.kind === "notice" && (b.error || /provider error|HTTP \d{3}/.test(b.text))) {
       // a send the core refused, its words back in the box (`refused`): said beside the box until a message goes
       // (`standing`), not a row; they piled up at the top with nothing of what was sent (design review 13). Its message,

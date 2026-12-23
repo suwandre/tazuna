@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 42 (2026-12-23), which did C5; review 41 did C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
-28 P0. P0 to D3 went out in 0.10.0; D4 to D9 and C1 to C5 are not released. Next is C6. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 43 (2026-12-23), which did C6; review 42 did C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
+28 P0. P0 to D3 went out in 0.10.0; D4 to D9 and C1 to C6 are not released. Next is S1. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -71,7 +71,8 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   `/login` saves a key without asking its provider first, and has no way to remove one. Done in review 41: results below.
 - [x] **C5 · Writing.** Image visibility, paste expansion, word-wise Vim movement across combined characters,
   cursor styles and keyboard protocols. Done in review 42: results below.
-- [ ] **C6 · Working.** Prolonged waits, retry types, resuming stopped tools, queue permutations and parallel approvals.
+- [x] **C6 · Working.** Prolonged waits, retry types, resuming stopped tools, queue permutations and parallel approvals. Done
+  in review 43: results below.
 - [ ] **S1 · Receipts.** Combined change and verification report; exact paid totals with mixed price sources. From review
   33: a run on SubRouter is counted at the lowest price of the providers behind it, so its receipt and the spend cap can
   be too low.
@@ -595,6 +596,32 @@ kitty send them, pastes, images from a stand-in clipboard, and `/vim`.
 `review/writing.py` checks all of this (129 checks; C4's build passes 58). On the same build: `pickers.py` 266, `cockpit.py` 99,
 `transcript.py` 94, `welcome.py` 96, 703 Rust tests, P0 64 in both engines and 25 in the terminal without a failure. Kitty's
 protocol was tried as the bytes it sends, not in kitty itself.
+
+## C6 results (review 43, 2026-12-23)
+
+The real program in a terminal of its own, both designs, 40x24 to 120x36, on both paths: a stand-in plays claude's stream
+(`review/player.py`), a scripted server a model on tazuna's own loop. $0.
+
+| Case | C5's build | Now |
+|---|---|---|
+| Esc during the first of three steps (own loop) | The other two still run; a file is written after the stop | None starts |
+| Claude overloaded, limited, failing or silent | "thinking", for minutes | What is wrong, try 2 of 11, the countdown, "failing for 1 min 20 s" |
+| An answer that breaks off and starts over | Its half above the whole one | The whole one |
+| A connection that closes mid-answer (own loop) | "✓ Done" under half an answer | Asked for once more |
+| "io: Peer disconnected" | As written | "the connection to the provider broke off" |
+| 30 s without a word | The clock and the working line go | "no output for 31 s", the clock stays |
+| A message sent while Claude works | Drawn as sent, far above its answer | Waits below, then stands where Claude took it |
+| Claude dies with messages in its queue | They read as sent | Back in the box |
+| Four questions at once | One after another, nothing says so | "3 more waiting", "ctrl-c stops all" |
+| "a" with the same command waiting twice more | Asked again, twice | Answered with it |
+| Whose question it is, with two agents | Not said | "asked by the agent “look at part 1”" |
+| After an answer | "allowed Bash" | "allowed bash: go test ./..." |
+| Ctrl+C at a question (own loop) | The next call asks, under "■ Stopped" | Nothing asks |
+| A stopped step in a folded line | Spins on under "■ Stopped" | "stopped bash" |
+| The working line while a command runs | "thinking" after you type, or once one of several ends | "running make all, 1 more" |
+
+`review/working.py` checks all of this (143 checks; C5's build passes 66). On the same build: `writing.py` 129, `pickers.py` 266,
+`cockpit.py` 99, `transcript.py` 94, `welcome.py` 96, 712 Rust tests, P0 64 in both engines and 25 in the terminal without a failure.
 
 ## Blocked or deliberately excluded
 

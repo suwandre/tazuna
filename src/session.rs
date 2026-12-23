@@ -28,8 +28,11 @@ pub struct Retry {
     /// What failed, in words; `raw`: the provider's own text, shown when the block is opened.
     pub why: String,
     pub raw: String,
-    /// Tries that failed so far.
+    /// Tries that failed so far, and how many there are at most, where that is said (claude's).
     pub tries: u32,
+    pub of: Option<u32>,
+    /// When the first of them failed (ms into the session): how long it has been failing.
+    pub since_ms: f64,
     /// When the next try starts (ms into the session); None once the retrying is over.
     pub next_ms: Option<f64>,
     /// The last try failed as well: the run ended on this error.
@@ -135,6 +138,20 @@ impl Tool {
 
     pub fn secs(&self) -> Option<f64> {
         self.done_ms.map(|d| (d - self.started_ms) / 1000.0)
+    }
+
+    /// At work: no result yet, nor cut off by its run's end.
+    pub fn open(&self) -> bool {
+        self.result.is_none() && self.done_ms.is_none()
+    }
+
+    /// Cut off by the user's stop, or by its run's end: no result, or the note the tool server ends a killed command's
+    /// output with.
+    pub fn stopped(&self) -> bool {
+        match &self.result {
+            None => self.done_ms.is_some(),
+            Some(r) => r.trim_end().lines().last().is_some_and(|l| l.starts_with("[stopped by the user")),
+        }
     }
 }
 
@@ -401,6 +418,8 @@ pub struct Session {
     /// The live thinking count before its latest step and when that step came (ms): the screen counts up between them.
     think_from: (u64, f64),
     now_ms: f64,
+    /// When the harness last said anything (ms into the session): "no output for 45 s" counts from there (`silent_for`).
+    heard_ms: f64,
     pub model: String,
     pub effort: String,
     pub cwd: String,
@@ -636,6 +655,7 @@ impl Session {
             context_window_full: None,
             think_from: (0, 0.0),
             now_ms: 0.0,
+            heard_ms: 0.0,
             model: String::new(),
             effort: effort.to_string(),
             cwd: String::new(),
@@ -908,7 +928,7 @@ impl Session {
             },
             Block::Thinking { tokens, live, exact, text } => json!({"kind": "thinking", "tokens": tokens, "live": live, "exact": exact, "text": text.chars().take(20_000).collect::<String>()}),
             Block::Tool(t) => json!({"kind": "tool", "id": t.id, "name": t.name, "input": t.input, "result": t.result.as_deref().map(|r| cut(r, 4000)),
-                "error": t.error, "declined": t.declined(), "secs": t.secs(), "running": t.done_ms.is_none(), "stopped": t.done_ms.is_some() && t.result.is_none(), "sub": t.sub.as_ref().map(|(n, last)| json!({"calls": n, "last": last}))}),
+                "error": t.error, "declined": t.declined(), "secs": t.secs(), "running": t.done_ms.is_none(), "stopped": t.stopped(), "sub": t.sub.as_ref().map(|(n, last)| json!({"calls": n, "last": last}))}),
             Block::Done(d) => {
                 let mut v = json!({"kind": "done", "ok": d.ok, "secs": d.secs, "turns": d.turns, "cost": d.cost, "usage": usage(&d.usage), "stopped": d.stopped,
                     "run_cost": d.run_cost, "run_usage": usage(&d.run_usage)});
@@ -963,6 +983,9 @@ impl Session {
                     if r.tries == 1 { "try" } else { "tries" }, if r.next_ms.is_some() { ", trying again" } else { "" }, r.raw), "tries": r.tries});
                 if let Some(t) = r.next_ms {
                     v["retry_at"] = json!((self.epoch_ms + t).round() as u64);
+                }
+                if let Some(of) = r.of {
+                    v["of"] = json!(of);
                 }
                 v
             }
@@ -1181,6 +1204,11 @@ impl Session {
     /// nothing that bills it elsewhere (models::claude_payer). The receipt and the header's split ask this alone; the run
     /// log asks claude_payer and models::on_plan too (live.rs).
     #[inline(never)]
+    /// The conversation runs on claude, not on tazuna's own loop.
+    pub fn on_claude(&self) -> bool {
+        !self.own_loop(false)
+    }
+
     fn on_plan(&self, marked: bool) -> bool {
         self.plan_route || !self.own_loop(marked) && !self.claude_billed
     }
@@ -1400,6 +1428,66 @@ impl Session {
         }
     }
 
+    /// A model call failed and is tried again `secs` from now: the block of its earlier tries is updated, a first one starts
+    /// one. What the failed try had streamed goes with it: the answer starts over, and its half stood above the whole one
+    /// (review 43). `chat`: a router chat's call, beside the agent's.
+    fn try_again(&mut self, (why, raw): (String, String), secs: f64, tries: Option<(u32, Option<u32>)>, chat: bool, at_ms: f64) {
+        let next_ms = Some(at_ms + secs * 1000.0);
+        self.set_epoch(at_ms);
+        // the call's next try: its time to first token counts from there
+        // and what the failed try streamed is not this try's: its first token stayed and the time to first token
+        // came out negative (the window's chart drew a line far below its card, 2026-11-30)
+        match (chat, self.call_start.is_some()) {
+            (true, _) => (self.chat_call.retry_from, self.chat_call.first, self.chat_call.deltas, self.chat_call.est) = (next_ms, None, 0, 0.0),
+            (false, true) => (self.retry_from, self.first_token, self.call_deltas, self.call_est) = (next_ms, None, 0, 0.0),
+            // claude says its call began once it answers
+            _ if tries.is_some() => self.ready_at = next_ms,
+            _ => {}
+        }
+        if !chat && self.call_start.is_some() && let Some(from) = self.call_blocks.last().copied().filter(|f| *f < self.blocks.len()) {
+            // (only where nothing else came after it: a notice under the half keeps both)
+            if self.blocks[from..].iter().all(|b| match b { Block::Text { .. } | Block::Thinking { .. } => true, Block::Tool(t) => t.input.is_null(), _ => false }) {
+                self.blocks.truncate(from);
+                self.call_thinking.clear();
+                self.tag_think = false;
+                (self.streamed, self.streamed_text) = (false, false);
+                self.check_at = self.check_at.filter(|c| *c < from);
+            }
+        }
+        match self.retry.and_then(|i| self.blocks.get_mut(i)) {
+            Some(Block::Retry(r)) => (r.why, r.raw, r.next_ms, r.tries, r.of) = (why, raw, next_ms, tries.map_or(r.tries + 1, |t| t.0), tries.and_then(|t| t.1)),
+            _ => {
+                let (n, of) = tries.unwrap_or((1, None));
+                self.push(Block::Retry(Retry { why, raw, tries: n, of, since_ms: at_ms, next_ms, gave_up: false }));
+                self.retry = Some(self.blocks.len() - 1);
+            }
+        }
+        if matches!(self.activity, Activity::Writing | Activity::Thinking | Activity::Tool) {
+            self.activity = Activity::Waiting;
+        }
+    }
+
+    /// The calls at work now, the one that began first in front (the own loop runs them one after another; claude some side
+    /// by side).
+    pub fn open_calls(&self) -> Vec<&Tool> {
+        let mut open: Vec<&Tool> = self.blocks.iter().rev().take_while(|b| !matches!(b, Block::Done(_))).filter_map(|b| match b {
+            Block::Tool(t) if t.open() => Some(t),
+            _ => None,
+        }).collect();
+        open.reverse();
+        open
+    }
+
+    /// Seconds the run has gone without a word from the model or the harness by `now_ms`, once they are worth saying
+    /// (`SILENT_MS`): a call held open for minutes read "thinking" as one that began a second ago did (review 43). None while
+    /// a command, a compaction or the tests run: those take their time.
+    pub fn silent_for(&self, now_ms: f64) -> Option<f64> {
+        const SILENT_MS: f64 = 30_000.0;
+        let ms = now_ms - self.heard_ms.max(self.run_since?);
+        (ms >= SILENT_MS && self.compacting.is_none() && self.retry_in(now_ms).is_none() && matches!(self.activity, Activity::Starting | Activity::Waiting | Activity::Thinking | Activity::Writing)
+            && self.open_calls().is_empty()).then_some(ms / 1000.0)
+    }
+
     /// Seconds until the own loop tries a refused model call again; None while no call is being retried.
     pub fn retry_in(&self, now_ms: f64) -> Option<f64> {
         match self.retry.and_then(|i| self.blocks.get(i)) {
@@ -1496,6 +1584,10 @@ impl Session {
 
     pub fn apply(&mut self, e: &Value, at_ms: f64) {
         self.now_ms = at_ms;
+        // (a provider's keep-alive is no output; nor is what the user or tazuna does beside the run)
+        if e["subtype"] != "call_waiting" && e["queued"] != true && !matches!(e["type"].as_str(), Some("harness_info" | "harness_mode" | "rate_limit_event")) {
+            self.heard_ms = at_ms;
+        }
         if let Some(parent) = e["parent_tool_use_id"].as_str() {
             // a subagent's own messages: they belong under the call that started it, not in the main transcript
             self.sub_events.entry(parent.to_string()).or_default().push((at_ms, e.clone()));
@@ -1609,23 +1701,13 @@ impl Session {
             (Some("system"), Some("call_retry")) if e["message"].is_string() => {
                 let msg = s(&e["message"]);
                 let (raw, secs) = msg.rsplit_once(", trying again in ").or_else(|| msg.rsplit_once(" · trying again in ")).map_or((msg.as_str(), 0.0), |(w, t)| (w, t.trim_end_matches('s').parse().unwrap_or(0.0)));
-                let (why, raw, next_ms) = (retry_words(raw), shown(raw, 4000), Some(at_ms + secs * 1000.0));
-                self.set_epoch(at_ms);
-                // the call's next try: its time to first token counts from there
-                // and what the failed try streamed is not this try's: its first token stayed and the time to first token
-                // came out negative (the window's chart drew a line far below its card, 2026-11-30)
-                match (e["tazuna_chat"] == true, self.call_start.is_some()) {
-                    (true, _) => (self.chat_call.retry_from, self.chat_call.first, self.chat_call.deltas, self.chat_call.est) = (next_ms, None, 0, 0.0),
-                    (false, true) => (self.retry_from, self.first_token, self.call_deltas, self.call_est) = (next_ms, None, 0, 0.0),
-                    _ => {}
-                }
-                match self.retry.and_then(|i| self.blocks.get_mut(i)) {
-                    Some(Block::Retry(r)) => (r.why, r.raw, r.next_ms, r.tries) = (why, raw, next_ms, r.tries + 1),
-                    _ => {
-                        self.push(Block::Retry(Retry { why, raw, tries: 1, next_ms, gave_up: false }));
-                        self.retry = Some(self.blocks.len() - 1);
-                    }
-                }
+                self.try_again((retry_words(raw), shown(raw, 4000)), secs, None, e["tazuna_chat"] == true, at_ms);
+            }
+            // claude's own (it tries up to ten more times, half a minute apart at the end): the screen said "thinking" through
+            // an outage of minutes (review 43)
+            (Some("system"), Some("api_retry")) => {
+                let tries = (e["attempt"].as_u64().unwrap_or(1).max(1) as u32, e["max_retries"].as_u64().map(|n| n as u32 + 1));
+                self.try_again(claude_retry_words(e), e["retry_delay_ms"].as_f64().unwrap_or(0.0) / 1000.0, Some(tries), false, at_ms);
             }
             // the own loop's provider events: shown, not only in the session file (a pool that went down and a conversation
             // that moved were invisible until a run looked stuck, 2026-10-28)
@@ -1685,11 +1767,10 @@ impl Session {
                 let said = Block::Notice { text: format!("not sent, back in the box: {first}{more}"), error: false, ended: false };
                 // one drawn as queued (not a block yet): said under the transcript, where it was; never in place of a message
                 // with the same words that did go
-                if e["queued"] == true {
-                    if let Some(q) = self.queued.iter().position(|q| *q == text) {
-                        self.queued.remove(q);
-                        self.push_aside(said);
-                    }
+                if let Some(q) = self.queued.iter().rposition(|q| *q == text) {
+                    self.queued.remove(q);
+                    self.push_aside(said);
+                } else if e["queued"] == true {
                 } else if let Some(i) = self.blocks.iter().rposition(|b| matches!(b, Block::Prompt(p) if *p == text)) {
                     self.blocks[i] = said;
                     self.last_prompt = self.blocks.iter().rev().find_map(|b| if let Block::Prompt(p) = b { Some(p.clone()) } else { None }).unwrap_or_default();
@@ -1823,24 +1904,43 @@ impl Session {
                 // the step runs from the answer: the wait for it was the user's ("Ran ls -la 7.7 s" after 7 s of it, review 12).
                 // Only the call the question names: one from inside a subagent is not on this screen, and the oldest open call
                 // then is the subagent's own (its minutes read as seconds)
-                if let Some((tool, input)) = self.asked.front().cloned()
-                    && let Some(Block::Tool(t)) = self.blocks.iter_mut().rev().find(|b| matches!(b, Block::Tool(x) if x.result.is_none() && x.done_ms.is_none() && x.name == tool && x.input == input))
-                {
-                    t.started_ms = at_ms;
+                // (`also`: the ones an "always" answered with it, by their places behind it)
+                let about = self.asked.front().cloned();
+                let also: Vec<usize> = e["also"].as_array().into_iter().flatten().filter_map(|i| i.as_u64().map(|i| i as usize)).collect();
+                for i in also.iter().copied().rev().chain([0]) {
+                    let Some((tool, input)) = self.asked.remove(i) else { continue };
+                    if let Some(Block::Tool(t)) = self.blocks.iter_mut().rev().find(|b| matches!(b, Block::Tool(x) if x.open() && x.name == tool && x.input == input)) {
+                        t.started_ms = at_ms;
+                    }
                 }
-                self.asked.pop_front();
                 if self.asked.is_empty() {
                     self.answered(at_ms);
                 }
                 self.mode = mode_name(e["mode"].as_str().unwrap_or_default()).to_string();
+                // a stop answers every open question with no: "■ Stopped" says it, once (review 43: four "declined bash" lines)
+                if e["stop"] == true {
+                    return;
+                }
                 let verb = match (e["allow"] == true, e["always"] == true) {
                     (true, true) => "allowed for this session:",
                     (true, false) => "allowed",
                     _ => "declined",
                 };
-                // the lean tools by their own names ("allowed bash")
+                // the lean tools by their own names ("allowed bash"), and what it was: with four questions in a row "allowed
+                // bash" four times said nothing (review 43)
                 let tool = s(&e["tool"]);
-                self.push(Block::Notice { text: format!("{verb} {}", tool.strip_prefix("mcp__lean__").unwrap_or(&tool)), error: false, ended: false });
+                let more = if also.is_empty() { String::new() } else { format!(" ({} more that waited with it)", also.len()) };
+                let what = about.map(|(_, i)| asked_what(&tool, &i, &self.cwd)).unwrap_or_default();
+                self.push(Block::Notice { text: format!("{verb} {}{what}{more}", crate::ui::short_name(&tool)), error: false, ended: false });
+            }
+            // claude took a question back (a hook answered it, the call it was about is gone): nobody's answer is needed
+            (Some("harness_permission_gone"), _) => {
+                if let Some(i) = e["at"].as_u64() {
+                    self.asked.remove(i as usize);
+                }
+                if self.asked.is_empty() {
+                    self.answered(at_ms);
+                }
             }
             (Some("harness_mode"), _) => {
                 self.mode = mode_name(e["mode"].as_str().unwrap_or_default()).to_string();
@@ -2226,7 +2326,13 @@ impl Session {
                         let said = if signed_out { CLAUDE_NOT_SIGNED_IN.to_string() } else { failure_reason(why) };
                         // the call that was being tried again failed for good: its block says so, not a second one
                         match self.retry.and_then(|i| self.blocks.get_mut(i)) {
-                            Some(Block::Retry(r)) => (r.why, r.raw, r.tries, r.gave_up) = (said, shown(why, 4000), r.tries + 1, true),
+                            // (claude's own block keeps its words: the result's are "API Error: 529 {…}")
+                            Some(Block::Retry(r)) => {
+                                if r.of.is_none() || signed_out {
+                                    r.why = said;
+                                }
+                                (r.raw, r.tries, r.gave_up) = (shown(why, 4000), r.tries + 1, true);
+                            }
                             _ => self.push(Block::Notice { text: said, error: true, ended: false }),
                         }
                     }
@@ -2250,6 +2356,7 @@ impl Session {
         match ev["type"].as_str() {
             Some("message_start") => {
                 self.waiting_note = None;
+                self.end_retry(); // claude's call answered (the own loop says so at each call's start)
                 (self.streamed, self.streamed_text) = (false, false);
                 self.turns += 1;
                 // Claude only reports a response start; the own loop marks the actual request start.
@@ -2612,12 +2719,65 @@ fn isolated_in(text: &str) -> Option<String> {
     text.strip_prefix("Entered worktree at “")?.split_once('”').map(|(p, _)| p.to_string())
 }
 
+/// How a connection that broke says so (ureq's and the system's words: "io: Peer disconnected").
+const BROKEN: [&str; 7] = ["peer disconnected", "connection reset", "broken pipe", "unexpected end of file", "unexpectedeof", "connection aborted", "connection closed"];
+
+/// What a permission question was about, after its tool in the line that says how it was answered: ": go test ./...", ":
+/// src/main.rs"; "" for a tool with no one thing to name.
+fn asked_what(tool: &str, input: &Value, cwd: &str) -> String {
+    let what = match crate::ui::short_name(tool) {
+        "ExitPlanMode" | "AskUserQuestion" => return String::new(),
+        "bash" | "PowerShell" => {
+            let cmd = crate::ui::strip_cd(input["command"].as_str().unwrap_or_default().trim(), cwd);
+            let first = cmd.lines().next().unwrap_or_default();
+            if first.len() < cmd.len() { format!("{first} …") } else { first.to_string() }
+        }
+        _ => {
+            let w = ["file_path", "path", "url", "query", "pattern"].iter().find_map(|k| input[*k].as_str()).unwrap_or_default();
+            w.strip_prefix(cwd).and_then(|p| p.strip_prefix('/')).filter(|_| !cwd.is_empty()).unwrap_or(w).to_string()
+        }
+    };
+    if what.is_empty() { String::new() } else { format!(": {}", shown(&what, 80)) }
+}
+
+/// claude's `api_retry` in words, and what it reported, for the opened block (its fields: "Handle API retries" in Claude
+/// Code's docs for `claude -p`).
+fn claude_retry_words(e: &Value) -> (String, String) {
+    let (status, kind) = (e["error_status"].as_u64(), e["error"].as_str().unwrap_or("unknown"));
+    let http = status.map_or(String::new(), |c| format!(" (HTTP {c})"));
+    let why = match kind {
+        _ if e["usage_limit"].is_object() => match e["usage_limit"]["rate_limit_type"].as_str().unwrap_or_default() {
+            t if t.starts_with("five_hour") => "your Claude plan's 5-hour limit is reached".to_string(),
+            t if t.starts_with("seven_day") => "your Claude plan's weekly limit is reached".to_string(),
+            _ => "your Claude plan's limit is reached".to_string(),
+        },
+        "rate_limit" => "Claude is rate limiting this model".into(),
+        "overloaded" => "Claude is overloaded".into(),
+        "authentication_failed" | "oauth_org_not_allowed" | "cloud_credential_error" => format!("Claude refused the sign-in{http}"),
+        "account_on_hold" | "billing_error" => format!("Claude refused the account's billing{http}"),
+        "model_not_found" => "Claude does not know this model".into(),
+        _ => match (status, e["no_response"]["waited_ms"].as_f64()) {
+            (None, Some(ms)) => format!("Claude did not answer in {}", crate::ui::wait_str(ms / 1000.0)),
+            (None, None) => "the connection to Claude failed".into(),
+            (Some(429), _) => "Claude is rate limiting this model".into(),
+            (Some(529), _) => "Claude is overloaded".into(),
+            (Some(c), _) => format!("Claude failed (HTTP {c})"),
+        },
+    };
+    let raw = match status {
+        Some(c) => format!("HTTP {c}, {}", kind.replace('_', " ")),
+        None => format!("no HTTP response, {}", kind.replace('_', " ")),
+    };
+    (why, raw)
+}
+
 fn retry_words(why: &str) -> String {
     let status = why.split("HTTP ").nth(1).and_then(|r| r.get(..3)).and_then(|c| c.parse::<u16>().ok());
     match status {
         Some(429) => "the provider is rate limiting this model".into(),
         Some(c @ 500..) => format!("the provider failed (HTTP {c})"),
         _ if why.contains("timeout") || why.contains("timed out") => "the provider did not answer in time".into(),
+        _ if why == crate::engine::CUT_OFF || BROKEN.iter().any(|b| why.to_lowercase().contains(b)) => "the connection to the provider broke off".into(),
         _ => failure_reason(why),
     }
 }
@@ -2942,6 +3102,90 @@ mod tests {
         s.apply(&json!({"type": "result", "subtype": "success", "result": "ok", "duration_ms": 3000}), 3000.0);
         let b = s.view()["blocks"].as_array().unwrap().iter().find(|b| b["text"].as_str().is_some_and(|t| t.contains("tries failed"))).cloned().unwrap();
         assert!(b.get("retry_at").is_none() && b["tries"] == 2, "{b}");
+    }
+
+    /// claude's own retries (`api_retry`): said as the own loop's are, one block, "thinking" no more through an outage
+    /// (review 43); the half answer of the try that broke off goes, and the block ends once claude answers.
+    #[test]
+    fn claudes_retries_are_said_and_a_broken_off_half_goes() {
+        let mut s = Session::new("", "medium");
+        let retry = |n: u64, status: Value, kind: &str| json!({"type": "system", "subtype": "api_retry", "attempt": n, "max_retries": 10, "retry_delay_ms": 4000, "error_status": status, "error": kind});
+        let ev = |e: Value| json!({"type": "stream_event", "event": e});
+        let last = |s: &Session| match s.blocks.last() { Some(Block::Retry(r)) => (r.why.clone(), r.tries, r.of, r.next_ms), b => panic!("{}", b.is_some()) };
+        s.apply(&json!({"type": "harness_user", "text": "go"}), 0.0);
+        s.apply(&retry(1, json!(529), "overloaded"), 1000.0);
+        assert_eq!(last(&s), ("Claude is overloaded".into(), 1, Some(11), Some(5000.0)));
+        s.apply(&retry(2, json!(500), "server_error"), 6000.0);
+        assert_eq!(last(&s), ("Claude failed (HTTP 500)".into(), 2, Some(11), Some(10_000.0)));
+        assert!(s.retry_in(7000.0) == Some(3.0) && s.view()["blocks"][1]["of"] == 11);
+        // the answer begins, breaks off, and starts over: its half is gone, once
+        s.apply(&ev(json!({"type": "message_start"})), 11_000.0);
+        assert!(s.retry_in(11_000.0).is_none(), "it answered");
+        s.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "text"}})), 11_100.0);
+        s.apply(&ev(json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "half an"}})), 11_200.0);
+        let none = json!({"type": "system", "subtype": "api_retry", "attempt": 1, "max_retries": 10, "retry_delay_ms": 0, "error_status": null, "error": "unknown", "no_response": {"waited_ms": 90_000}});
+        s.apply(&none, 12_000.0);
+        assert!(!s.blocks.iter().any(|b| matches!(b, Block::Text { .. })), "the half went");
+        assert_eq!(last(&s).0, "Claude did not answer in 1 min 30 s");
+        s.apply(&ev(json!({"type": "message_start"})), 13_000.0);
+        s.apply(&ev(json!({"type": "content_block_start", "content_block": {"type": "text"}})), 13_100.0);
+        s.apply(&ev(json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": "whole"}})), 13_200.0);
+        assert_eq!(s.blocks.iter().filter_map(|b| if let Block::Text { text, .. } = b { Some(text.as_str()) } else { None }).collect::<Vec<_>>(), ["whole"]);
+        // given up: the block says so in its own words, the result's text is for the opened block
+        s.apply(&retry(1, json!(529), "overloaded"), 14_000.0);
+        s.apply(&json!({"type": "result", "subtype": "success", "is_error": true, "result": "API Error: 529 {\"type\":\"error\"}"}), 15_000.0);
+        let r = s.blocks.iter().rev().find_map(|b| if let Block::Retry(r) = b { Some(r) } else { None }).unwrap();
+        assert!(r.gave_up && r.why == "Claude is overloaded" && r.raw.starts_with("API Error: 529"), "{} {}", r.why, r.raw);
+        for (e, want) in [(json!({"error": "rate_limit", "error_status": 429}), "Claude is rate limiting this model"), (json!({"error": "authentication_failed", "error_status": 401}), "Claude refused the sign-in (HTTP 401)"),
+            (json!({"error": "billing_error", "error_status": 402}), "Claude refused the account's billing (HTTP 402)"), (json!({"error": "unknown", "error_status": null}), "the connection to Claude failed"),
+            (json!({"error": "rate_limit", "error_status": 429, "usage_limit": {"rate_limit_type": "five_hour"}}), "your Claude plan's 5-hour limit is reached"), (json!({"error": "made_up", "error_status": 418}), "Claude failed (HTTP 418)")] {
+            assert_eq!(claude_retry_words(&e).0, want);
+        }
+        assert_eq!(retry_words("io: Peer disconnected"), "the connection to the provider broke off");
+        assert_eq!(retry_words(crate::engine::CUT_OFF), "the connection to the provider broke off");
+    }
+
+    /// Half a minute with no word is said, whatever the user types meanwhile; a command, a compaction and a retry's wait take
+    /// their own time.
+    #[test]
+    fn a_long_silence_is_counted_from_the_last_word() {
+        let mut s = Session::new("", "medium");
+        s.apply(&json!({"type": "harness_user", "text": "go"}), 1000.0);
+        assert_eq!((s.silent_for(30_000.0), s.silent_for(31_000.0)), (None, Some(30.0)));
+        s.apply(&json!({"type": "harness_user", "text": "and this", "queued": true}), 32_000.0);
+        s.apply(&json!({"type": "system", "subtype": "call_waiting", "message": "x"}), 33_000.0);
+        assert_eq!(s.silent_for(41_000.0), Some(40.0), "neither what is typed nor a keep-alive is output");
+        s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "bash", "input": {"command": "sleep 99"}}, {"type": "tool_use", "id": "c2", "name": "bash", "input": {"command": "ls"}}]}}), 42_000.0);
+        assert!(s.silent_for(99_000.0).is_none(), "a command runs");
+        s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}), 100_000.0);
+        assert!(s.open_calls().iter().map(|t| t.id.as_str()).eq(["c2"]) && s.silent_for(200_000.0).is_none(), "the other still does");
+        s.apply(&json!({"type": "result", "subtype": "success", "result": "ok"}), 201_000.0);
+        assert!(s.silent_for(999_000.0).is_none(), "nothing runs");
+    }
+
+    /// Several questions at once: each answer names its command, an "always" takes those it covers with it, a question claude
+    /// takes back goes without a word, and a stop answers all without one line each.
+    #[test]
+    fn answers_name_what_they_were_about() {
+        let mut s = Session::new("", "medium");
+        s.cwd = "/repo".into();
+        let ask = |s: &mut Session, cmd: &str| s.apply(&json!({"type": "harness_permission", "tool": "Bash", "input": {"command": cmd}}), 1.0);
+        let last = |s: &Session| if let Some(Block::Notice { text, .. }) = s.blocks.last() { text.clone() } else { String::new() };
+        for c in ["go test", "rm x", "go test", "go test", "ls"] { ask(&mut s, c); }
+        s.apply(&json!({"type": "harness_permission_done", "tool": "Bash", "allow": true, "always": true, "also": [2, 3], "mode": "default"}), 2.0);
+        assert_eq!(last(&s), "allowed for this session: bash: go test (2 more that waited with it)");
+        assert_eq!(s.asked.iter().map(|a| a.1["command"].as_str().unwrap()).collect::<Vec<_>>(), ["rm x", "ls"]);
+        s.apply(&json!({"type": "harness_permission_done", "tool": "Bash", "allow": false, "mode": "default"}), 3.0);
+        assert_eq!(last(&s), "declined bash: rm x");
+        ask(&mut s, "npm publish");
+        let n = s.blocks.len();
+        s.apply(&json!({"type": "harness_permission_gone", "at": 0}), 4.0);
+        s.apply(&json!({"type": "harness_permission_done", "tool": "Bash", "allow": false, "stop": true, "mode": "default"}), 5.0);
+        assert!(s.asked.is_empty() && s.blocks.len() == n);
+        for (tool, input, want) in [("Edit", json!({"file_path": "/repo/src/a.rs"}), ": src/a.rs"), ("bash", json!({"command": "cd /repo && make\nmake install"}), ": make …"),
+            ("ExitPlanMode", json!({"plan": "x"}), ""), ("mcp__x__y", json!({"z": 1}), ""), ("WebFetch", json!({"url": "https://a.dev"}), ": https://a.dev")] {
+            assert_eq!(asked_what(tool, &input, "/repo"), want);
+        }
     }
 
     #[test]

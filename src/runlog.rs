@@ -12,6 +12,8 @@ type Turn = [u64; 4];
 pub struct Run {
     started_ms: f64,
     pub prompt: String,
+    /// Sent while the run before it was at work, and not taken by claude yet: on screen it waits (live.rs `taken`).
+    pub waiting: bool,
     turns: Vec<Turn>,
     /// The turns that are an own-loop subagent's calls (engine.rs `agents`) or a compaction's summary call.
     sub_turns: Vec<usize>,
@@ -138,6 +140,7 @@ impl Run {
         Run {
             started_ms: at_ms,
             prompt: prompt.to_string(),
+            waiting: false,
             turns: Vec::new(),
             sub_turns: Vec::new(),
             cuts: Vec::new(),

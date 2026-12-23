@@ -3306,7 +3306,7 @@ impl Fx {
 }
 
 fn view(design: Design, live: bool, speed: f64) -> View {
-    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None }
+    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0 }
 }
 
 fn snapshot(mut replay: Replay, n: usize, (w, h): (u16, u16), design: Design) -> Result<()> {
@@ -3951,6 +3951,15 @@ fn question_in(req: &serde_json::Value, cwd: &str) -> String {
     format!("{tool}: {what}  ({note})")
 }
 
+/// The agent a permission question comes from: "the agent “check the tests”"; empty for the conversation's own.
+fn asked_by(req: &serde_json::Value) -> String {
+    match &req["request"]["agent"] {
+        serde_json::Value::String(t) if t.trim().is_empty() => "an agent".into(),
+        serde_json::Value::String(t) => format!("the agent “{}”", session::shown(t, 60)),
+        _ => String::new(),
+    }
+}
+
 /// A permission question as the window's `asking` has it (its place in the queue added by the caller): `risky` where auto
 /// asks because the command is destructive (live.rs), whichever note won; the window read that from the note, and a
 /// hand-off's "once only: the agent is answering a chat's question" hid it (design review 13).
@@ -3960,6 +3969,10 @@ fn asking_view(req: &serde_json::Value) -> serde_json::Value {
     // and the rule it met, as the terminal says it after "auto asks:" (made safe to show)
     if let Some(why) = req["request"]["risky"].as_str() {
         (a["risky"], a["risky_why"]) = (json!(true), json!(session::shown(why, 120)));
+    }
+    let by = asked_by(req);
+    if !by.is_empty() {
+        a["by"] = json!(by);
     }
     a
 }
@@ -5563,6 +5576,7 @@ fn run_live(
         }
         if clip.is_some_and(|c| c.0.elapsed() > Duration::from_millis(300)) && !v.toast.as_ref().is_some_and(|t| t.0.starts_with("reading the clip")) {
             v.toast = Some(("reading the clipboard…".into(), Instant::now()));
+            redraw = true;
         }
         if v.input != ed.text || v.cursor != ed.cursor {
             // text back in the box (↑): "ctrl-c again quits" is no longer so
@@ -5586,6 +5600,9 @@ fn run_live(
         // the question on screen is the one an answer applies to: the front of live's queue
         // (a command's `cd <the project> &&` off, as on its step's row)
         v.asking = live.pending.front().map(|req| question_in(req, &s.cwd));
+        // how many wait behind it, and whose call it is, where an agent asks (its own: the task it was given; live.rs)
+        v.ask_more = live.pending.len().saturating_sub(1);
+        v.ask_by = live.pending.front().map_or(String::new(), asked_by);
         // a new question: the terminal's bell, and a notification when the terminal is not in front (focus reports)
         if v.asking != asked {
             if let Some(q) = &v.asking {
@@ -5971,7 +5988,7 @@ fn run_live(
         }
         let typed_ahead = ahead.take();
         // a drag at an edge scrolls every 40 ms; a redraw asked since the paint goes out on the next pass
-        let wait = if rest && !redraw && sel.as_ref().is_none_or(|x| x.edge == 0) { REST_POLL_MS } else { 16 };
+        let wait = if rest && !redraw && clip.is_none() && sel.as_ref().is_none_or(|x| x.edge == 0) { REST_POLL_MS } else { 16 };
         // a terminal that is gone fails here, often before its hangup arrives: left as told to
         let next = match typed_ahead {
             Some(k) => Ok(Some(Event::Key(k))),

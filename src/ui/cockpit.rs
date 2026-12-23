@@ -166,7 +166,6 @@ fn draw_rail(f: &mut Frame, side: Rect, s: &Session, v: &View, th: &Theme, (glyp
     // the session
     let play = if v.paused { "paused".to_string() } else { format!("{:.1}×", v.speed) };
     let mark = if glyph.is_empty() { String::new() } else { format!("{glyph} ") };
-    let label = if mark.width() + label.width() > w && s.waiting_note.is_some() { "no output yet" } else { label };
     let busy = s.busy(v.clock_ms);
     let session = vec![
         Line::from(vec![Span::styled(mark.clone(), st(color)), Span::styled(ellipsis(label, w.saturating_sub(mark.width())), st(color).add_modifier(Modifier::BOLD))]),
@@ -534,12 +533,14 @@ const PIN_ROWS: u16 = 4;
 /// whole, with its reason), and the answers under it as that box names them; with a draft in the box, where every key
 /// types, what that box says beside them.
 fn pin_rows(q: &str, v: &View, th: &Theme, width: u16) -> Vec<Line<'static>> {
-    let rows = asking_rows(q, th, width, v.confirm && v.input.is_empty(), false);
+    let rows = asking_rows(q, th, width, v.confirm && v.input.is_empty(), false, (0, ""));
     let keys = if v.input.is_empty() { rows[rows.len() - 1].clone() } else { Line::from(Span::styled("   answer with an empty box", st(th.faint))) };
     let mut head = rows[0].clone();
     let call = asking_parts(q, width).2.iter().map(|l| l.trim_start()).collect::<Vec<_>>().join(" ");
-    let room = (width as usize).saturating_sub(head.width() + 2);
+    let more = if v.ask_more > 0 { format!("   {} more waiting", v.ask_more) } else { String::new() };
+    let room = (width as usize).saturating_sub(head.width() + 2 + more.width());
     head.spans.push(Span::styled(format!("  {}", ellipsis(&call, room)), st(th.text)));
+    head.spans.push(Span::styled(more, st(th.faint)));
     vec![head, keys]
 }
 

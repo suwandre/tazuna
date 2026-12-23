@@ -591,7 +591,7 @@ export function MessageFailure({ message: m, index }: { message: Message; index?
         then Stop and Change model (design review 14); without the core's time, "trying again" */}
     {/* (no spinner of its own: the reply's one live status is under it) */}
     {m.retrying && <div role="status" className="mt-1 flex items-center gap-2 text-[12.5px] text-muted"><RotateCcw size={12} strokeWidth={1.75} className="flex-none text-faint" aria-hidden="true" />
-      <Parts className="min-w-0" items={r ? [readableError(r[1]), r[2], m.retryAt ? <Countdown at={m.retryAt} /> : r[3] && "trying again"] : [readableError(m.retrying)]} />
+      <Parts className="min-w-0" items={r ? [readableError(r[1]), m.of ? `try ${m.tries} of ${m.of} failed` : r[2], m.retryAt ? <Countdown at={m.retryAt} /> : r[3] && "trying again"] : [readableError(m.retrying)]} />
       {busy && index === lastReply && onStop && <span className="ml-1 flex flex-none items-center gap-1">
         <button onClick={onStop} title="Stop the reply (Esc)" className={textAction}>Stop</button>
         {onChangeModel && <button onClick={onChangeModel} title="Stop the reply and choose another model" className={textAction}>Change model</button>}</span>}</div>}

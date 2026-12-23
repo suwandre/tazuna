@@ -336,6 +336,9 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-23, review 43 (C6): a stop is a stop: no later step of the reply starts, on either loop. Claude's own retries are shown as the own
+  loop's are. A reply that ends without its API's end is asked for once more, then believed. A message typed during a turn is
+  drawn where the agent took it, not where it was typed. No estimate of how long a wait will be, and no automatic change of model.
 - 2026-12-23, review 42 (C5): a key is what the keyboard meant, whatever the terminal makes of it (`as_meant`): by words with Option or
   Ctrl, and a shortcut that isn't ours types nothing. What the box doesn't show, it counts, beside the key that opens an editor; the
   box doesn't grow for a paste. A long message keeps its end in the conversation, where the question is. An image is one name, one

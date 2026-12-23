@@ -157,6 +157,8 @@ export function Approval({ asking, onAnswer, onShow, keys = true, input, cwd }: 
           {asking.queued > 0 && <span className="flex items-center text-faint"><Sep />{asking.queued} more waiting</span>}
           {asking.reviewing && <span role="status" className="flex items-center text-muted"><Sep />the reviewer is checking it; you can answer first</span>}
         </div>
+        {/* one of several agents at work: whose command this is */}
+        {asking.by && <div className="-mt-0.5 mb-1.5 pl-[23px] text-[12px] text-muted">Asked by {asking.by}</div>}
         {why && <div className="-mt-0.5 mb-1.5 pl-[23px] text-[12px] text-warn">{why}</div>}
         {/* an edit or a write: the file, then what would change in it, as the step shows it (it showed the file's name
             alone, design review 12); its own scroll, so the buttons stay in sight */}

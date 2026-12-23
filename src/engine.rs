@@ -2213,6 +2213,11 @@ impl Loop {
             let is_agent = |c: &(String, String, Option<Value>)| spawn.is_some() && c.1 == "agent";
             let mut by_agents = std::collections::HashMap::new();
             for (k, (id, name, input)) in parsed.clone().into_iter().enumerate() {
+                // stopped during the step before: none after it starts (a file was written two seconds after Esc, review 43)
+                if stop_pending() {
+                    self.not_run(&parsed[k..], results);
+                    return end(self, "error_during_execution", "[interrupted]".into(), turns, usage);
+                }
                 if let Some(spawn) = spawn.as_ref().filter(|_| is_agent(&parsed[k]) && (k == 0 || !is_agent(&parsed[k - 1]))) {
                     let mut jobs = vec![];
                     for (j, (_, _, input)) in parsed.iter().enumerate().skip(k).take_while(|(_, c)| is_agent(c)) {
@@ -2224,7 +2229,10 @@ impl Loop {
                             Some(Permit::Deny(why)) => {
                                 by_agents.insert(j, (why, true));
                             }
-                            Some(Permit::Stop) => return end(self, "error_during_execution", "[interrupted]".into(), turns, usage),
+                            Some(Permit::Stop) => {
+                                self.not_run(&parsed[k..], results);
+                                return end(self, "error_during_execution", "[interrupted]".into(), turns, usage);
+                            }
                             None => {}
                         }
                     }
@@ -2232,7 +2240,10 @@ impl Loop {
                         let calls = jobs.iter().map(|(j, input)| (parsed[*j].0.clone(), input.clone())).collect();
                         match self.agents(spawn, calls, rx, &mut usage, &mut turns) {
                             Some(done) => by_agents.extend(jobs.iter().map(|j| j.0).zip(done)),
-                            None => return end(self, "error_during_execution", "[interrupted]".into(), turns, usage),
+                            None => {
+                                self.not_run(&parsed[k..], results);
+                                return end(self, "error_during_execution", "[interrupted]".into(), turns, usage);
+                            }
                         }
                     }
                 }
@@ -2259,7 +2270,10 @@ impl Loop {
                             Err((_, e)) => (e, true),
                         },
                         Permit::Deny(why) => (why, true),
-                        Permit::Stop => return end(self, "error_during_execution", "[interrupted]".into(), turns, usage),
+                        Permit::Stop => {
+                            self.not_run(&parsed[k..], results);
+                            return end(self, "error_during_execution", "[interrupted]".into(), turns, usage);
+                        }
                     },
                 } };
                 let base = (!baseline_told && cmd.as_deref().is_some_and(|c| c.contains("go test")))
@@ -2814,6 +2828,8 @@ impl Loop {
                 }
                 (Some("control_request"), _) => {
                     e["request_id"] = json!(format!("{}/{i}/{}", calls[i].0, e["request_id"].as_str().unwrap_or_default()));
+                    let task = calls[i].1["description"].as_str().or(calls[i].1["prompt"].as_str()).unwrap_or_default();
+                    e["request"]["agent"] = json!(task.lines().next().unwrap_or_default().chars().take(80).collect::<String>());
                     (self.out)(&e);
                 }
                 // a call's row, whole, once it has ended (the rows of calls in flight side by side would cross in the
@@ -2955,6 +2971,25 @@ impl Loop {
         self.hub = on.then(crate::mcpc::Hub::connect);
         self.tools.extend(self.hub.as_ref().and_then(|h| h.tool()));
         (self.out)(&json!({"type": "system", "subtype": "mcp_status", "mcp_servers": mcp_status(self.hub.as_ref())}));
+    }
+
+    /// The calls of a reply that a stop came before, answered so (every call needs its result): `results` are those of the ones
+    /// that ran. On screen they have none and read as stopped.
+    fn not_run(&mut self, calls: &[(String, String, Option<Value>)], mut results: Vec<Value>) {
+        const NOT_RUN: &str = "[not run: the user stopped before this step]";
+        if !results.is_empty() {
+            (self.out)(&json!({"type": "user", "message": {"role": "user", "content": results}}));
+        }
+        for (id, _, _) in calls {
+            match self.api {
+                Api::Responses => self.msgs.push(json!({"type": "function_call_output", "call_id": id, "output": NOT_RUN})),
+                Api::Chat | Api::Gemini => self.msgs.push(json!({"role": "tool", "tool_call_id": id, "content": NOT_RUN})),
+                Api::Messages => results.push(json!({"type": "tool_result", "tool_use_id": id, "content": NOT_RUN, "is_error": true})),
+            }
+        }
+        if self.api == Api::Messages {
+            self.msgs.push(json!({"role": "user", "content": results}));
+        }
     }
 
     /// Asks the user before a command or an edit when the mode says so, in claude's protocol (a `can_use_tool` control
@@ -3458,7 +3493,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
     // gave up on: a 180 s limit sent the first request of a run three times
     let mut limit = if url.contains("shannonapi") { Duration::from_secs(600) } else { CALL_TIMEOUT };
     const TRIES: [u64; 12] = [2, 8, 30, 60, 120, 120, 120, 120, 120, 120, 120, 0];
-    let (mut i, mut limited, mut rate) = (0, 0u64, RateWaits::default());
+    let (mut i, mut limited, mut rate, mut cut) = (0, 0u64, RateWaits::default(), false);
     while i < TRIES.len() {
         // with another route waiting, 3 tries are enough: that route is the better wait (0.0.79)
         let wait = if FALLBACK.load(Ordering::Relaxed) && i >= 2 { 0 } else { TRIES[i] };
@@ -3560,6 +3595,19 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             Err(e) => return Err(e.into()),
         };
         if status == 200 {
+            // the connection closed in the middle of the reply, cleanly: half an answer stood there as "✓ Done", and half a
+            // call's input would have run (review 43). Once more, then; a server that ends every reply so is taken at its word
+            // from there on
+            static NO_END: AtomicBool = AtomicBool::new(false);
+            if no_end(&text, api) && !NO_END.load(Ordering::Relaxed) {
+                if !cut && wait > 0 {
+                    cut = true;
+                    UNCOUNTED.set(UNCOUNTED.get() + 1);
+                    retry(CUT_OFF, Duration::from_secs(wait));
+                    continue;
+                }
+                NO_END.store(true, Ordering::Relaxed);
+            }
             match sse(&text).map(|events| from_stream(&events, api)) {
                 // an error inside a stream (a gateway's upstream failed after the headers) is retried like a 5xx; one that
                 // says the request is longer than the model takes is the loop's to compact for
@@ -3749,6 +3797,22 @@ fn pause(wait: Duration) {
     let until = std::time::Instant::now() + if cfg!(test) { Duration::ZERO } else { wait };
     while std::time::Instant::now() < until && !stop_pending() {
         std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+/// Said of a reply whose connection closed before its end (`no_end`; session.rs `retry_words` knows it).
+pub const CUT_OFF: &str = "the reply broke off halfway";
+
+/// A streamed reply that began and stops without any of the ways its API ends one: a stop reason, the closing event, the
+/// usage. Responses' own check is in `from_stream`.
+fn no_end(text: &str, api: Api) -> bool {
+    let Some(events) = sse(text) else { return false };
+    match api {
+        Api::Chat => !text.contains("[DONE]") && events.iter().any(|e| e["choices"][0]["delta"].is_object())
+            && events.iter().all(|e| e["usage"].is_null() && e["choices"][0]["finish_reason"].is_null() && e.get("error").is_none()),
+        Api::Messages => events.iter().any(|e| e["type"] == "message_start")
+            && events.iter().all(|e| !matches!(e["type"].as_str(), Some("message_stop" | "error")) && e["delta"]["stop_reason"].is_null()),
+        _ => false,
     }
 }
 
@@ -7714,6 +7778,29 @@ session: "s".into(),
     }
 
     #[test]
+    fn a_reply_without_an_end_is_seen() {
+        let chat = |end: &str| format!("data: {{\"choices\":[{{\"delta\":{{\"content\":\"half an\"}}}}]}}\n\n{end}");
+        assert!(no_end(&chat(""), Api::Chat));
+        for end in ["data: [DONE]\n\n", "data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n", "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":1}}\n\n", "data: {\"error\":{\"message\":\"x\"}}\n\n"] {
+            assert!(!no_end(&chat(end), Api::Chat), "{end}");
+        }
+        assert!(!no_end("{\"choices\":[]}", Api::Chat) && !no_end(": processing\n\n", Api::Chat), "not streamed; nothing came yet");
+        let start = "data: {\"type\":\"message_start\",\"message\":{}}\n\n";
+        assert!(no_end(start, Api::Messages));
+        assert!(!no_end(&format!("{start}data: {{\"type\":\"message_stop\"}}\n\n"), Api::Messages));
+        assert!(!no_end(&format!("{start}data: {{\"type\":\"message_delta\",\"delta\":{{\"stop_reason\":\"end_turn\"}}}}\n\n"), Api::Messages));
+    }
+
+    /// A reply with a call for each of `calls` (id, tool, input), in `api`'s shape.
+    fn calls_reply(api: Api, calls: &[(String, String, Value)]) -> Value {
+        match api {
+            Api::Responses => json!({"output": calls.iter().map(|(i, n, a)| json!({"type": "function_call", "call_id": i, "name": n, "arguments": a.to_string()})).collect::<Vec<_>>(), "usage": {"input_tokens": 9, "output_tokens": 9}}),
+            Api::Messages => json!({"content": calls.iter().map(|(i, n, a)| json!({"type": "tool_use", "id": i, "name": n, "input": a})).collect::<Vec<_>>(), "usage": {"input_tokens": 9, "output_tokens": 9}}),
+            _ => json!({"choices": [{"message": {"content": "", "tool_calls": calls.iter().map(|(i, n, a)| json!({"id": i, "type": "function", "function": {"name": n, "arguments": a.to_string()}})).collect::<Vec<_>>()}}], "usage": {"prompt_tokens": 9, "completion_tokens": 9}}),
+        }
+    }
+
+    #[test]
     fn the_next_request_skips_the_interrupted_turn() {
         for (case, compacted) in [("in-flight", false), ("compacted", true)] {
             let dir = std::env::temp_dir().join(format!("tazuna-stop-history-{case}-{}", std::process::id()));
@@ -7756,6 +7843,30 @@ session: "s".into(),
             expected.push(json!({"role": "user", "content": "new prompt"}));
             assert_eq!(history(sent.borrow().last().unwrap()), expected, "{case}");
             std::fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    /// Review 43: Esc during the first of three calls, and the second still wrote its file two seconds later.
+    #[test]
+    fn no_step_starts_after_a_stop() {
+        for api in [Api::Chat, Api::Messages, Api::Responses] {
+            let dir = std::env::temp_dir().join(format!("tazuna-stop-steps-{api:?}-{}", std::process::id()));
+            let (mut l, _, events) = compact_loop(api, vec![], &dir);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let file = dir.join("after.txt");
+            let call = |id: &str| (id.to_string(), "write".to_string(), json!({"path": file, "content": "x"}));
+            let reply = calls_reply(api, &[call("c1"), call("c2")]);
+            l.call = Box::new(move |_: &Value| {
+                // pressed while the reply came in
+                tx.send(json!({"type": "control_request", "request": {"subtype": "interrupt"}})).unwrap();
+                TEST_STOP.set(true);
+                Ok(reply.clone())
+            });
+            l.run(&json!("write it twice"), false, &rx);
+            TEST_STOP.set(false);
+            assert!(!file.exists(), "{api:?}: written after the stop");
+            assert_eq!(events.borrow().last().unwrap()["result"], "[interrupted]");
+            std::fs::remove_dir_all(dir).ok();
         }
     }
 
