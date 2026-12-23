@@ -2263,7 +2263,8 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
     // the keys that found no room in the frame are said here (d, which removes one, was said at no width until 0.11)
     let narrow = keys.width() > (band.width as usize).saturating_sub(4) || band.width < 80;
     let about = match () {
-        _ if band.height < 10 => vec![],
+        // (nothing to use them on; one taken out can still come back)
+        _ if band.height < 10 || (p.rows.is_empty() && p.filter.is_none()) => vec![],
         _ if narrow && band.height < 16 => wrap_words("c fresh with a summary, / find, p pin, r rename, m move, d remove", (band.width as usize).saturating_sub(3).max(10)),
         _ => wrap_words(if narrow { "c starts fresh with a summary, / finds, p pins, r renames, m moves, d removes." }
             else if filed { "By project, newest first. Enter resumes on the last model. c starts fresh with a summary." }
@@ -2285,7 +2286,7 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
         lines.push(Line::from(""));
     }
     if p.rows.is_empty() {
-        lines.push(Line::from(Span::styled(if p.filter.is_some() { " no conversation matches" } else { " no earlier conversation in this folder" }, st(th.faint))));
+        lines.push(Line::from(Span::styled(if p.filter.is_some() { " no conversation matches" } else { " Nothing here yet: your conversations in this folder will be listed here." }, st(th.faint))));
     }
     let mut hits = vec![];
     for (i, head) in heads_in_view(2, &lines_all, &group, p.selected, room) {
@@ -4500,7 +4501,13 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             }
             let mut out = vec![(Line::from(first), vec![Span::raw("  ")])];
             if v.live && !d.ok && !d.stopped && i + 1 == s.blocks.len() {
-                out.push((Line::from(Span::styled("  ↑ history   /model to switch", st(th.accent))), vec![Span::raw("  ")]));
+                // what sets it right first, where that is known; ↑ has the message for another go
+                let first = match d.need {
+                    Some(crate::session::Need::Key) => "/login for its key   ",
+                    Some(crate::session::Need::SignIn) => "/login to sign in again   ",
+                    _ => "",
+                };
+                out.push((Line::from(Span::styled(format!("  {first}↑ your message again   /model to switch"), st(th.accent))), vec![Span::raw("  ")]));
             }
             // Zen quiet mini-receipt line under completed turns matching Desktop's receipt bar (review 24, S5)
             if o.group_tools && !open {
@@ -9196,7 +9203,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         assert_eq!(recap(&s, &[]), None);
         let file = |path: &str, added: u64, removed: u64| crate::session::FileChange { path: path.into(), added, removed, ..Default::default() };
-        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ended_at: None, cut: false, ok: true, secs, turns: 1, compaction: false,
+        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ended_at: None, cut: false, need: None, ok: true, secs, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: cost, run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0, changes,
             bill: Some(crate::session::Bill { model: "m".into(), plan, provider: None, price_m: None, providers: vec![] }) });
         s.blocks.extend([run(60.0, Some(0.01), false, vec![file("notes.txt", 3, 0)]), run(90.0, Some(0.03), true, vec![file("main.rs", 1, 1)]), run(90.0, Some(0.02), false, vec![])]);
@@ -9217,7 +9224,7 @@ mod tests {
     fn plan_money_names_its_plan() {
         assert_eq!([plan_word("Mistral Vibe"), plan_word("Alibaba Coding Plan China"), plan_word("MiniMax Plan"), plan_word("Xiaomi Token Plan Europe")],
             ["on Mistral Vibe plan", "on Alibaba Coding Plan China", "on MiniMax Plan", "on Xiaomi Token Plan Europe"]);
-        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ended_at: None, cut: false, ok: true, secs: 60.0, turns: 1, compaction: false,
+        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ended_at: None, cut: false, need: None, ok: true, secs: 60.0, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: Some(cost), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,
             changes: vec![], bill: Some(crate::session::Bill { model: "m".into(), plan: true, provider: provider.map(String::from), price_m, providers: vec![] }) });
         let mut s = Session::new("", "medium");
@@ -9475,7 +9482,7 @@ mod tests {
         // C5: Done summary colors +added green (th.ok) and −removed red (th.err) separately
         let mut sd = Session::new("", "medium");
         sd.blocks.push(Block::Done(crate::session::Summary {
-            ended_at: None, cut: false, ok: true, secs: 2.0, turns: 1, compaction: false, cost: 0.0, usage: Default::default(), stopped: false,
+            ended_at: None, cut: false, need: None, ok: true, secs: 2.0, turns: 1, compaction: false, cost: 0.0, usage: Default::default(), stopped: false,
             routed_chat: false, run_cost: Some(0.0), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,
             changes: vec![crate::session::FileChange { path: "src/calc.py".into(), added: 1, removed: 2, ..Default::default() }], bill: None,
         }));

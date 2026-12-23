@@ -844,12 +844,15 @@ export default function App() {
     return () => { off.then((f) => f()); window.removeEventListener("focus", back); };
   }, []);
   useEffect(() => { if (inTauri && view) core.setup().catch(() => {}); }, [!!view]);
+  // signed in in a terminal, then Retry: the answer came, and "Claude isn't signed in" still stood under it
+  useEffect(() => { if (inTauri && claudeRef.current?.claude_login === false) core.setup().catch(() => {}); }, [allTurns]);
+  const noneRuns = !!models && !models.choices.some((c) => !c.why_not && !c.model_server);
   const line = inTauri ? routeLine(choice, view, rows, models?.choices ?? []) : null;
   // where the conversation's numbers stand (Settings › Appearance): the composer's strip under the box (the default) or
   // above it, the status bar, or nowhere; each number once (design review 14, M-A of mockups/v13.html)
   const numbersAt = useLook(NUMBERS) ?? "under";
   // the conversation runs on Claude (its CLI: no url) and setup says it is signed out
-  const claudeOut = claude?.claude_login === false && !!view && (choice ? !choice.url : /^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model));
+  const claudeOut = (claude?.claude === null || claude?.claude_login === false) && !!view && (choice ? !choice.url : /^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model));
   // the first message to a paid model asks once (per model; the cap in Settings holds after that)
   // the question before the first message to a paid model, in the conversation it was written in (another one opened
   // meanwhile, and Send sent it there); its words are kept as one on its way, and go back into its box when you leave it
@@ -1518,8 +1521,10 @@ export default function App() {
                 <button onClick={chooseModel} className="font-medium text-accent-ink">Choose another</button></div>
             ) : claudeOut ? (
               // a conversation on Claude while it is signed out: every message would fail (design review 12)
-              <div className="flex items-center text-[11.5px] text-faint">Claude isn't signed in<Sep />
-                <button onClick={() => { setKeyFocus("Claude"); settingsAt("Providers"); }} className="font-medium text-accent-ink">Settings → Providers</button></div>
+              // (with no other model either, a first start: all of the ways to one)
+              <div className="flex items-center text-[11.5px] text-faint">{noneRuns ? "No model can run yet: " : ""}{claude?.claude === null ? "Claude Code isn't installed" : "Claude isn't signed in"}<Sep />
+                {noneRuns ? <button onClick={() => setOverlay("setup")} className="font-medium text-accent-ink">Set up a model</button>
+                  : <button onClick={() => { setKeyFocus("Claude"); settingsAt("Providers"); }} className="font-medium text-accent-ink">Settings → Providers</button>}</div>
             ) : line && (choice?.model_server || line.low || (ROUTE_LINE && (line.paid || line.plan))) && (
               <div className={`flex items-center gap-2 text-[11.5px] ${line.low ? "text-warn" : "text-faint"}`}>
                 <span className="truncate" title="Where your next message goes and what it costs">→ {line.text}</span>
@@ -1730,7 +1735,7 @@ export default function App() {
           <button onClick={flipTheme} title="Switch light and dark theme" className="flex-none rounded-md border border-line px-2 py-1 text-ink-2 hover:bg-hover">Light / dark</button>
         </div>}
         <div key={`view:${active}`} className="tz-enter flex min-h-0 flex-1 flex-col">
-        {failed ? <CoreFailed error={error!} folder={folder} onRetry={restart} onChat={() => open(null)} />
+        {failed ? <CoreFailed error={error!} folder={folder} onRetry={restart} onChat={() => open(null)} onPick={pick} />
         : fresh ? <Start home={home} place={folder ? placeName(folder) : null} composer={composer} recent={startRecent}
             onSuggest={(text) => { setDraft({ text, append: true, n: Date.now() }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus()); }} onResume={(r) => open(r.dir, r.id)} onFolder={pick}
             // the day's ledger is the whole machine's: on a project's page it read as that project's (review 18), which the run
@@ -1753,6 +1758,7 @@ export default function App() {
           onDiff={inTauri ? (turn, path) => setReviewing({ scope: "turn", turn, path }) : undefined} onReview={inTauri ? (turn) => setReviewing({ scope: "turn", turn }) : undefined}
           onUndo={inTauri ? (turn) => core.undo(turn) : undefined} onRedo={inTauri ? (turn) => { core.redo(turn).catch(() => {}); } : undefined}
           onStop={inTauri ? stop : undefined} onChangeModel={inTauri ? () => { stop(); chooseModel(); } : undefined} onChooseModel={inTauri ? chooseModel : undefined}
+          onProviders={inTauri ? (p) => { setKeyFocus(p ?? null); settingsAt("Providers"); } : undefined}
           waiting={busy ? view?.waiting : null} provider={choice?.provider} /></SubOpen.Provider></MarkdownPeekCtx.Provider>}
         </div>
         {diff && <DiffView diff={diff} onClose={() => setDiff(null)} />}

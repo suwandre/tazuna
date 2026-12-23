@@ -2,7 +2,7 @@
 goes on the network. "wait 3" answers after 3 s; "retry overloaded 2" fails twice first; "ask 3" asks about three calls at once;
 "tool 5" runs one for 5 s and takes the messages waiting then into its turn, as claude does; "same 3" asks three times about one
 command; "half" breaks off mid-answer and starts over; "agent 2" has two agents ask; "gone" takes its question back; "die" ends the
-process; "fail server_error" gives up; anything else answers at once."""
+process; "fail server_error" gives up; "error limit" ends as claude's own refusals do (ERRORS); anything else answers at once."""
 import json, queue, re, sys, threading, time, uuid
 out_lock, box, answers, state = threading.Lock(), queue.Queue(), {}, {"stop": False, "n": 0}
 SID = "11111111-2222-4333-8444-555555555555"; MODEL = next((sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "--model"), "claude-sonnet-5-5")
@@ -44,6 +44,12 @@ def ask(k, name, inp, agent=None):
             if state["stop"]: out({"type": "control_cancel_request", "request_id": rid}); return None
 def result(ok=True, sub="success", what="", err=None): out({"type": "result", "subtype": sub, "is_error": not ok, "result": what, "num_turns": 1, "duration_ms": int((time.time() - state.get("t", time.time())) * 1000), "duration_api_ms": 800, "total_cost_usd": state.get("cost", 0), "usage": U, "modelUsage": {MODEL: {"inputTokens": 12, "outputTokens": 40, "cacheReadInputTokens": 9000, "cacheCreationInputTokens": 0, "costUSD": .01, "contextWindow": 200000}}, **({"api_error_status": err} if err else {})})
 STATUS = {"rate_limit": 429, "overloaded": 529, "server_error": 500, "authentication_failed": 401, "billing_error": 402, "unknown": None}
+# claude's own words for a turn it could not run (its CLI 2.1.354)
+ERRORS = {"limit": "You've hit your session limit · resets 3pm (Europe/Berlin)", "week": "You've hit your weekly limit · resets Dec 26, 3am (Europe/Berlin)", "spend": "You've hit your monthly spend limit · /usage-credits to raise it",
+          "login": "Login expired · Please run /login", "offline": "API Error: Unable to connect to API (ENOTFOUND)", "balance": "Credit balance is too low",
+          "model": "There's an issue with the selected model (claude-opus-9). It may not exist or you may not have access to it. Run /model to pick a different model.",
+          "orgkey": "Your organization has disabled API key authentication · Unset ANTHROPIC_API_KEY and run /login to sign in with your claude.ai account",
+          "full": 'API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"},"request_id":"req_x"}'}
 CMD = ["go test ./...", "rm -rf build", "git push origin main", "npm publish", "curl -X POST https://example.com/hook"]
 def play(m):
     state["stop"] = False; state["t"] = time.time(); w = m.split(); n = lambda i, d: float(w[i]) if len(w) > i and re.fullmatch(r"[\d.]+", w[i]) else d
@@ -61,6 +67,7 @@ def play(m):
             if nap(gap): return "stopped"
         if w[0] == "fail": out({"type": "assistant", "parent_tool_use_id": None, "is_api_error_message": True, "message": {"id": "err", "model": "<synthetic>", "content": [{"type": "text", "text": f"API Error: {STATUS.get(kind)} {kind}"}]}}); result(False, "success", f"API Error: {STATUS.get(kind)} {kind}", STATUS.get(kind)); return "said"
         text(f"Answered after {k} tries.")
+    elif w[:1] == ["error"]: e = ERRORS[w[1]]; out({"type": "assistant", "parent_tool_use_id": None, "is_api_error_message": True, "message": {"id": "err", "model": "<synthetic>", "content": [{"type": "text", "text": e}]}}); result(False, "success", e); return "said"
     elif w[:1] == ["half"]:
         begin(); ev({"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}); ev({"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "The first half of an answer that"}})
         if nap(1): return "stopped"

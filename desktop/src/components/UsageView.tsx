@@ -86,7 +86,7 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
   choices?: ModelChoice[] }) {
   // the rows, the second they start at (the last 90 days, the whole log once All or an older hand-picked range asks) and
   // whether they carry the signals (read from the recordings: only while How the runs went is open, for the range)
-  const [got, setGot] = useState<{ rows: Row[]; since: number; signals: boolean } | null>(null);
+  const [got, setGot] = useState<{ rows: Row[]; since: number; signals: boolean; none?: boolean } | null>(null);
   const [acc, setAcc] = useState<Accounts | null | undefined>(undefined);
   const dialog = useDialog();
   const [choice, setChoice] = useState(kept);
@@ -118,7 +118,7 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
     // signals) is its refresh after a turn: the page asks its own range again, so a run just ended shows
     const off = core.onUsage((u) => {
       const a = asked.current, since = u.since ?? a.since, signals = u.signals ?? true;
-      if (since <= a.since && (signals || !a.signals)) setGot({ rows: u.rows, since, signals });
+      if (since <= a.since && (signals || !a.signals)) setGot({ rows: u.rows, since, signals, none: u.none });
       else if (since > a.since && !mine.current.has(since)) ask(want.current);
     });
     const minute = setInterval(() => setTick((n) => n + 1), 60_000);
@@ -194,7 +194,7 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
             {!s || !page ? <div className="px-3.5 py-2.5 text-[12.5px] text-faint">Reading the run log…</div>
               // nothing in the range: one quiet line, no empty figures or chart frame
               : !s.runs ? <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-[12.5px] text-muted">
-                {choice.key === "all" ? "Nothing has run yet. Your first completed run will appear here." : <>
+                {choice.key === "all" || got?.none ? "Nothing has run yet. Your first completed run will appear here." : <>
                   <span>Nothing ran {words.within}.</span><button className={quietButton} onClick={() => choose({ key: "all" })}>Show all time</button>
                 </>}
               </div> : <>

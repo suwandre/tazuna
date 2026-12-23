@@ -19,7 +19,7 @@ export function readableError(text: string): string {
   // capital (design review 14)
   const said = msg.trim().replace(/^\[(\d{3})\]:\s*(?=.*\b\1\b)/, "").replace(/\s*\((?:[a-z]+_[a-z_]+(?:,\s*)?)+\)(?=\)*$)/, "");
   // only an ordinary word ("the provider is…"), never a name or a code ("ssh: …", "gpt-5 is…")
-  return /^[a-z]+ /.test(said) ? said.charAt(0).toUpperCase() + said.slice(1) : said;
+  return /^[a-z]+(?:'t)? /.test(said) ? said.charAt(0).toUpperCase() + said.slice(1) : said;
 }
 
 function target(input: Record<string, unknown>, cwd?: string): string {
@@ -321,6 +321,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       // error was its raw JSON, as the answer's text, and a failed reply ended with nothing)
       if (!b.ok || b.stopped) {
         const f = current().failure = { text: lastError ? readableError(lastError) : b.stopped ? "" : "It ended before its answer was done.", cut: !lastError && !b.stopped, raw: lastError, stopped: b.stopped, ask,
+          need: b.need, provider: b.provider ?? (b.model?.startsWith("claude-") ? "Claude" : undefined),
           retrying: b.stopped && !!current().retrying };
         // an answer that only repeats its error is said once, in the error card ("Not logged in · Please run /login" twice)
         current().prose = current().prose.filter((p) => !(f.text && [f.text, f.raw].some((e) => e.trim() === p.trim())));
@@ -481,6 +482,13 @@ export function demoView() {
     throw new Error("readableError capitalised a name");
   if (timed.role !== "agent" || timed.retryAt !== 5000 || timed.tries !== 2 || halted.role !== "agent" || !halted.failure?.retrying
     || halted.failure.text !== "The provider is rate limiting this model: 2 tries failed, trying again (HTTP 429: busy)") throw new Error(`retry countdown, stop: ${JSON.stringify([timed, halted])}`);
+  // what a failed turn needs, and whose model it was: the card's heading and its way out
+  const failed = (d: object, text: string) => { const m = messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "a" }, { kind: "notice", text, error: true }, { ...end, ok: false, ...d }] } as unknown as View).at(-1)!; return m.role === "agent" ? [m.failure?.text, m.failure?.need, m.failure?.provider] : []; };
+  for (const [d, text, want] of [
+    [{ need: "key", provider: "DeepSeek", model: "deepseek-v4.1-flash" }, "the provider refused the key (HTTP 401: Unauthorized)", ["The provider refused the key (HTTP 401: Unauthorized)", "key", "DeepSeek"]],
+    [{ provider: null, model: "claude-opus-5-5" }, "can't reach Claude: check your internet connection (ENOTFOUND)", ["Can't reach Claude: check your internet connection (ENOTFOUND)", undefined, "Claude"]],
+    [{ provider: null, model: "qwen3" }, "Model server http://127.0.0.1:1 is off", ["Model server http://127.0.0.1:1 is off", undefined, undefined]],
+  ] as const) if (JSON.stringify(failed(d, text)) !== JSON.stringify(want)) throw new Error(`a failed turn: ${JSON.stringify(failed(d, text))}`);
   const answering = messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "x" }, retry, { kind: "text", text: "Here", live: true }] } as View)[1];
   if (answering.role !== "agent" || answering.retrying) throw new Error("retry notice once the text comes");
   const refused = { kind: "notice", text: "starting claude: program not found", error: true, ended: true } as const;

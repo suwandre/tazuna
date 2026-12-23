@@ -236,6 +236,32 @@ pub struct Summary {
     pub ended_at: Option<f64>,
     /// No result came: the process that ran it went (a crash, a kill), which is no failure of the model's.
     pub cut: bool,
+    /// It failed on something only the user can set right, and where.
+    pub need: Option<Need>,
+}
+
+/// What a failed turn waits for: the way out under it, before another model.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Need {
+    /// Another key for the provider.
+    Key,
+    /// Signing in to the provider again.
+    SignIn,
+    /// Signing in to Claude Code.
+    Claude,
+    /// Money on the provider's account.
+    Balance,
+}
+
+impl Need {
+    fn name(self) -> &'static str {
+        match self {
+            Need::Key => "key",
+            Need::SignIn => "sign_in",
+            Need::Claude => "claude",
+            Need::Balance => "balance",
+        }
+    }
 }
 
 /// What a run's cost rests on, where that is neither the provider's figure nor its one price.
@@ -626,6 +652,8 @@ pub struct Session {
     /// recording that just ends). In the terminal it is in the box again too: it stood there as stopped, and "go on" went to
     /// a model that never got it. The window has its Retry.
     pub unanswered: Option<String>,
+    /// What the run failing now waits for, until its Done has it.
+    need: Option<Need>,
     /// The finished runs it opened with (`-c`, /resume): what tazuna says as it ends counts from there (ui `recap`).
     pub sitting: usize,
     /// The worktree claude keeps this session in (its refusal of a command or an edit outside it, EnterWorktree's result,
@@ -791,6 +819,7 @@ impl Session {
             queued: Default::default(),
             unsent: vec![],
             unanswered: None,
+            need: None,
             worktree: None,
             add_dirs: Vec::new(),
             epoch_ms: 0.0,
@@ -1036,6 +1065,9 @@ impl Session {
                 }
                 if d.compaction {
                     v["compaction"] = json!(true);
+                }
+                if let Some(n) = d.need {
+                    v["need"] = json!(n.name());
                 }
                 v
             }
@@ -1342,7 +1374,8 @@ impl Session {
         let compaction = !routed_chat && std::mem::take(&mut self.run_compacted);
         // when it ended, for the window's receipt (the user, 2026-12-09): now, or the recording's start plus its time
         let ended_at = if self.replaying { self.replay_base.map(|b| b + self.now_ms) } else { Some(wall_ms()) };
-        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, compaction, ended_at, cut: false }));
+        let need = self.need.take();
+        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, compaction, ended_at, cut: false, need }));
     }
 
     /// The files the run ending now changed with its edit tools, in the order first changed (design review 13). A write
@@ -1934,11 +1967,11 @@ impl Session {
                 // whole (the transcript cuts it until clicked), a known provider refusal said in plain words: a route switch
                 // read "HTTP 403: 请求内容未通过安全检查…" and could not be opened (2026-11-06)
                 let msg = s(&e["message"]);
-                let plain = failure_reason(&msg);
-                let text = if plain != msg.trim().chars().take(200).collect::<String>() {
-                    format!("{}, {plain} ({})", msg.split(": HTTP").next().unwrap_or_default(), msg.trim())
-                } else {
-                    msg
+                let text = match refusal(&msg) {
+                    // (most have the provider's own words with them)
+                    Some((plain, _)) if plain.contains("(HTTP ") => format!("{}, {plain}", msg.split(": HTTP").next().unwrap_or_default()),
+                    Some((plain, _)) if plain != plain_start(&msg) => format!("{}, {plain} ({})", msg.split(": HTTP").next().unwrap_or_default(), msg.trim()),
+                    _ => msg,
                 };
                 self.push(Block::Notice { text: format!("{what}: {}", shown(&text, 4000)), error: false, ended: false });
             }
@@ -2355,7 +2388,12 @@ impl Session {
                 self.first_token = None;
                 // and no result either: its run ends here, or the next reply would count from the killed one's start
                 let secs = self.clock_off(at_ms, 0.0);
-                self.push(Block::Notice { text: s(&e["text"]), error: e["error"].as_bool().unwrap_or(false), ended: false });
+                // claude signed out ends with its refusal: the run has said why, and "claude exited (code 1)" under it stood where
+                // the window has Retry
+                let said = e["exited"] == true && matches!(self.blocks.last(), Some(Block::Done(d)) if !d.ok && !d.stopped);
+                if !said {
+                    self.push(Block::Notice { text: s(&e["text"]), error: e["error"].as_bool().unwrap_or(false), ended: false });
+                }
                 // a compaction it was running went with it (its run, if any, says it compacted)
                 self.compacting = None;
                 self.close_run(secs, stopped, cut);
@@ -2543,9 +2581,11 @@ impl Session {
                     if let Some(why) = e["result"].as_str().filter(|r| !r.trim().is_empty()) {
                         // claude's own login: tazuna's words for it, on claude only (a gateway's "OAuth token has expired" is not
                         // claude's)
-                        let signed_out = !self.own_loop(e["tazuna_paid"] == true) && claude_login_error(why);
+                        let on_claude = !self.own_loop(e["tazuna_paid"] == true);
+                        let signed_out = on_claude && claude_login_error(why);
                         if signed_out { crate::accounts::claude_signed_out_seen(); }
-                        let said = if signed_out { CLAUDE_NOT_SIGNED_IN.to_string() } else { failure_reason(why) };
+                        let (said, need) = if on_claude { claude_refusal(why) } else { refusal(why) }.unwrap_or_else(|| (plain_start(why), None));
+                        self.need = need;
                         // the call that was being tried again failed for good: its block says so, not a second one
                         match self.retry.and_then(|i| self.blocks.get_mut(i)) {
                             // (claude's own block keeps its words: the result's are "API Error: 529 {…}")
@@ -2921,19 +2961,103 @@ fn claude_login_error(text: &str) -> bool {
         "Run `claude auth login`"].iter().any(|p| text.contains(p))
 }
 
-/// A failed turn's reason in a line: known provider refusals in plain words, anything else cut to its start.
-pub fn failure_reason(result: &str) -> String {
-    let code = ["content_policy_violation", "insufficient_quota", "model_not_found", "rate_limit"].into_iter().find(|c| result.contains(c));
-    match code {
-        Some("content_policy_violation") => "the provider's content filter refused this message (its policy, not tazuna's); another provider or other words may go through".into(),
-        Some("insufficient_quota") => "the provider account has no balance left".into(),
-        Some("model_not_found") => "no provider serves this model on the route right now (it may have dropped out)".into(),
-        Some(_) => "rate limited by the provider: try again in a moment".into(),
-        None => result.trim().trim_start_matches('[').trim_end_matches(']').chars().take(200).collect(),
+/// claude refusing an API key its organization doesn't allow: being signed in is not what is wrong.
+const CLAUDE_KEY_REFUSED: &str = "Your organization doesn't allow API keys for Claude Code. Unset ANTHROPIC_API_KEY, then run `claude auth login` in a terminal.";
+
+/// What claude (its CLI 2.1.354) says of a turn it could not run, without its codes, its JSON and the commands only its own
+/// screen has; None: as it says it.
+fn claude_refusal(text: &str) -> Option<(String, Option<Need>)> {
+    if text.contains("disabled API key authentication") {
+        return Some((CLAUDE_KEY_REFUSED.into(), Some(Need::Claude)));
     }
+    if claude_login_error(text) {
+        return Some((CLAUDE_NOT_SIGNED_IN.into(), Some(Need::Claude)));
+    }
+    if text.contains("Credit balance is too low") {
+        return Some(("the Anthropic API account claude pays with has no balance left".into(), None));
+    }
+    // (a certificate or a proxy says so after a colon, and stays)
+    let net = text.split_once("Unable to connect to API").map(|(_, rest)| rest.trim()).filter(|rest| !rest.starts_with(':'));
+    if let Some(rest) = net.or(text.contains("Connection error.").then_some("")) {
+        let code = rest.strip_prefix('(').and_then(|c| c.split_once(')')).map_or(String::new(), |(c, _)| format!(" ({c})"));
+        return Some((format!("can't reach Claude: check your internet connection{code}"), None));
+    }
+    if let Some(rest) = text.trim().strip_prefix("API Error: ") {
+        let code: Option<u16> = rest.get(..3).and_then(|c| c.parse().ok());
+        let body = rest.get(4..).unwrap_or_default().trim();
+        let v: Value = serde_json::from_str(body).unwrap_or_default();
+        let said = v["error"]["message"].as_str().unwrap_or(if body.starts_with(['{', '<']) { "" } else { body });
+        return code.map(|c| (match c {
+            529 => "Claude is overloaded: try again in a moment".into(),
+            _ if said.is_empty() => format!("Claude failed (HTTP {c})"),
+            500.. => format!("Claude failed (HTTP {c}: {})", shown(said, 200)),
+            _ => format!("Claude refused this (HTTP {c}: {})", shown(said, 200)),
+        }, None));
+    }
+    // the commands of claude's own screen, the one for its credits by where it is
+    let mine = text.split("Run /model to").next().unwrap_or_default().trim().replace(" · /usage-credits to ", ": `/usage-credits` in claude to ").replace(" · ", ", ");
+    (mine != text.trim()).then(|| (plain_start(&mine), None))
 }
 
-/// What a refused model call that is tried again says: the usual refusals in words, else the provider's own.
+/// A provider's answer in an error ("[provider error: HTTP 401: Unauthorized (x_y)]"): its status and its own words, without
+/// the codes after them.
+fn http_said(text: &str) -> Option<(u16, String)> {
+    let rest = text.split("HTTP ").nth(1)?;
+    let code = rest.get(..3)?.parse().ok()?;
+    let said = rest[3..].trim_start_matches(':').trim().trim_end_matches(']').trim_end();
+    let codes = |c: &str| c.strip_suffix(')').is_some_and(|c| c.split(", ").all(|w| w.contains('_') && w.bytes().all(|b| b == b'_' || b.is_ascii_lowercase() || b.is_ascii_digit())));
+    let said = said.rsplit_once(" (").filter(|(_, c)| codes(c)).map_or(said, |(a, _)| a);
+    Some((code, if said.starts_with(['{', '<']) { String::new() } else { shown(said, 200) }))
+}
+
+/// How no way to the provider says so (ureq's and the system's words).
+const OFFLINE: [&str; 5] = ["failed to lookup address", "network is unreachable", "no route to host", "connection refused", "network is down"];
+
+/// Whether an error says that nothing could be reached, not that something answered.
+pub fn offline(text: &str) -> bool {
+    let low = text.to_lowercase();
+    OFFLINE.iter().any(|w| low.contains(w))
+}
+
+/// A provider's usual refusals in plain words, with its own beside them, and what would set it right.
+fn refusal(result: &str) -> Option<(String, Option<Need>)> {
+    let (status, said) = http_said(result).map_or((0, String::new()), |(c, m)| (c, m));
+    let low = result.to_lowercase();
+    let has = |what: &[&str]| what.iter().any(|w| low.contains(w));
+    let with = |what: &str| match (status, said.as_str()) {
+        (0, _) => what.to_string(),
+        (c, "") => format!("{what} (HTTP {c})"),
+        (c, m) => format!("{what} (HTTP {c}: {m})"),
+    };
+    Some(match status {
+        _ if has(&["content_policy_violation"]) => ("the provider's content filter refused this message (its policy, not tazuna's); another provider or other words may go through".into(), None),
+        // a model server's own words say what to do
+        _ if has(&["model server ", "plan usage limit reached"]) => (plain_start(result), None),
+        _ if has(&["sign in again", "not signed in to", "sign out and in again"]) => (plain_start(result), Some(Need::SignIn)),
+        402 => (with("the provider account has no balance left"), Some(Need::Balance)),
+        _ if has(&["insufficient_quota", "insufficient balance", "credit balance is too low", "requires more credits"]) => (with("the provider account has no balance left"), Some(Need::Balance)),
+        401 => (with("the provider refused the key"), Some(Need::Key)),
+        404 => (with("the provider doesn't serve this model, or not to this account"), None),
+        _ if has(&["model_not_found"]) => (with("the provider doesn't serve this model, or not to this account"), None),
+        429 => (with("rate limited by the provider: try again in a moment"), None),
+        _ if has(&["rate_limit"]) => (with("rate limited by the provider: try again in a moment"), None),
+        500.. => (with("the provider failed"), None),
+        400.. => (with("the provider refused this"), None),
+        _ if offline(result) => ("can't reach the provider: check your internet connection".into(), None),
+        _ => return None,
+    })
+}
+
+/// An error's start, without the brackets and the name the own loop puts around it.
+fn plain_start(text: &str) -> String {
+    text.trim().trim_start_matches('[').trim_end_matches(']').chars().take(300).collect::<String>().replacen("provider error: Model server", "Model server", 1)
+}
+
+/// A failed turn's reason in a line: known provider refusals in plain words, anything else cut to its start.
+pub fn failure_reason(result: &str) -> String {
+    refusal(result).map_or_else(|| plain_start(result), |r| r.0)
+}
+
 /// The worktree claude keeps the session in, from a refusal ("This session is isolated in the worktree <path>, but this
 /// command …", "… <path>. Edit the worktree copy …") or EnterWorktree's result ("Entered worktree at “<path>” on …").
 fn isolated_in(text: &str) -> Option<String> {
@@ -4151,7 +4275,59 @@ mod tests {
     fn a_failed_turn_says_why() {
         let msg = r#"[provider error: HTTP 403: {"error":{"message":"请求内容未通过安全检查。","type":"content_policy_violation","code":"content_policy_violation"}}]"#;
         assert!(super::failure_reason(msg).starts_with("the provider's content filter refused"));
-        assert_eq!(super::failure_reason("[provider error: HTTP 500: boom]"), "provider error: HTTP 500: boom");
+        assert_eq!(super::failure_reason("[provider error: HTTP 500: boom]"), "the provider failed (HTTP 500: boom)");
+    }
+
+    #[test]
+    fn a_providers_refusal_reads_in_words_with_its_own_beside_them_and_says_what_helps() {
+        let say = |t: &str| super::refusal(t).map(|(w, n)| (w, n.map_or("", Need::name)));
+        let is = |t: &str, want: &str, need: &str| assert_eq!(say(t), Some((want.to_string(), need)), "{t}");
+        is("[provider error: HTTP 401: Incorrect API key provided: sk-****-key. (invalid_api_key)]", "the provider refused the key (HTTP 401: Incorrect API key provided: sk-****-key.)", "key");
+        is("[provider error: HTTP 402: Insufficient Balance (invalid_request_error)]", "the provider account has no balance left (HTTP 402: Insufficient Balance)", "balance");
+        is("[provider error: HTTP 429: You exceeded your current quota. (insufficient_quota)]", "the provider account has no balance left (HTTP 429: You exceeded your current quota.)", "balance");
+        is("[provider error: HTTP 403: No access. (permission_error)]", "the provider refused this (HTTP 403: No access.)", "");
+        is("[provider error: HTTP 404: No endpoints found for x (free).]", "the provider doesn't serve this model, or not to this account (HTTP 404: No endpoints found for x (free).)", "");
+        is(r#"[provider error: HTTP 418: {"odd": true}]"#, "the provider refused this (HTTP 418)", "");
+        is("[provider error: io: failed to lookup address information: nodename nor servname provided]", "can't reach the provider: check your internet connection", "");
+        assert_eq!(say("[your ChatGPT sign-in is over: sign in again]").map(|r| r.1), Some("sign_in"));
+        assert_eq!(say("the model stopped mid-word"), None);
+        assert!(super::offline("Connection refused (os error 61)") && !super::offline("HTTP 500: boom"));
+    }
+
+    #[test]
+    fn claudes_refusals_read_in_tazunas_words() {
+        let say = |t: &str| super::claude_refusal(t).map(|(w, n)| (w, n.map_or("", Need::name)));
+        let is = |t: &str, want: &str, need: &str| assert_eq!(say(t), Some((want.to_string(), need)), "{t}");
+        is("Credit balance is too low", "the Anthropic API account claude pays with has no balance left", "");
+        is("API Error: Unable to connect to API (ENOTFOUND)", "can't reach Claude: check your internet connection (ENOTFOUND)", "");
+        is(r#"API Error: 529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#, "Claude is overloaded: try again in a moment", "");
+        is(r#"API Error: 500 {"type":"error","error":{"type":"api_error","message":"Internal server error"}}"#, "Claude failed (HTTP 500: Internal server error)", "");
+        is("API Error: 502 <html></html>", "Claude failed (HTTP 502)", "");
+        is("Not logged in · Please run /login", CLAUDE_NOT_SIGNED_IN, "claude");
+        assert_eq!(say("Your organization has disabled API key authentication").map(|r| r.1), Some("claude"));
+        assert_eq!(say("You've hit your session limit, resets 3pm"), None, "said well already");
+        // a certificate or a proxy is not a missing network
+        assert!(say("API Error: Unable to connect to API: self signed certificate").is_none_or(|(w, _)| !w.contains("internet connection")));
+    }
+
+    #[test]
+    fn a_failed_turn_carries_what_it_needs_and_the_program_ending_after_it_is_no_second_failure() {
+        let mut s = Session::new("", "high");
+        s.apply(&json!({"type": "harness_user", "text": "hi"}), 0.0);
+        s.apply(&json!({"type": "assistant", "error": "authentication_failed", "is_api_error_message": true, "parent_tool_use_id": null,
+            "message": {"model": "<synthetic>", "content": [{"type": "text", "text": "Not logged in · Please run /login"}]}}), 10.0);
+        s.apply(&json!({"type": "result", "subtype": "success", "is_error": true, "result": "Not logged in · Please run /login", "total_cost_usd": 0, "duration_ms": 42}), 20.0);
+        let n = s.blocks.len();
+        let last = |s: &Session| s.view()["blocks"].as_array().unwrap().last().unwrap().clone();
+        assert_eq!((last(&s)["kind"].clone(), last(&s)["need"].clone()), (json!("done"), json!("claude")));
+        s.apply(&json!({"type": "harness_notice", "text": "claude ended (exit code 1)", "error": true, "exited": true}), 30.0);
+        assert_eq!(s.blocks.len(), n, "the turn's failure is the news");
+        // after a turn that went well its ending is
+        s.apply(&json!({"type": "harness_user", "text": "again"}), 40.0);
+        s.apply(&json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0, "duration_ms": 42}), 50.0);
+        assert_eq!(last(&s)["need"], json!(null));
+        s.apply(&json!({"type": "harness_notice", "text": "claude ended (exit code 1)", "error": true, "exited": true}), 60.0);
+        assert_eq!(last(&s)["kind"], json!("notice"));
     }
 
     #[test]

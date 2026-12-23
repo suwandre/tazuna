@@ -144,7 +144,10 @@ export type Failure = { text: string; raw: string; stopped: boolean; /** the mes
   /** stopped by you while a call was being tried again */
   retrying?: boolean;
   /** cut off with no error said: tazuna or its agent ended in the middle of it */
-  cut?: boolean };
+  cut?: boolean;
+  /** what would set it right, and whose model it was (not known: a server of the user's own, Claude) */
+  need?: Need; provider?: string };
+export type Need = "key" | "sign_in" | "claude" | "balance";
 export type Usage = { contextPct: number; contextUsed: string; contextMax: string;
   /** the model's whole window where the share is of less (`contextMax` usable: the own loop's input room), else empty */
   contextFull?: string; plan5h: number | null; plan5hReset: string; planWeek: number | null;

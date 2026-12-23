@@ -3835,7 +3835,12 @@ fn http_error(status: u16, text: &str) -> String {
         let j: Value = serde_json::from_str(r).unwrap_or(Value::Null);
         j["error"]["message"].as_str().or(j["message"].as_str()).unwrap_or(r).to_string()
     });
-    let Some(msg) = raw.or_else(|| field("message")).or_else(|| v["error"].as_str().map(String::from)) else {
+    // a gateway's page in place of an answer: its title ("502 Bad Gateway")
+    let page = text.trim_start().starts_with('<').then(|| {
+        let title = text.split_once("<title>").and_then(|(_, t)| t.split_once("</title>")).map_or("", |(t, _)| t.trim());
+        if title.is_empty() { "a web page, not an answer".into() } else { title.trim_start_matches(&status.to_string()).trim().to_string() }
+    });
+    let Some(msg) = raw.or_else(|| field("message")).or_else(|| v["error"].as_str().map(String::from)).or(page) else {
         return format!("HTTP {status}: {}", text.chars().take(300).collect::<String>());
     };
     let msg: String = msg.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(200).collect();
@@ -4576,7 +4581,8 @@ mod tests {
         assert_eq!(http_error(400, deepseek), "HTTP 400: This reasoning model requires previous reasoning_content in multi-turn requests (invalid_request_error)");
         let pool = r#"{"error":{"message":"source unavailable","type":"server_error","code":"responses_source_unavailable"}}"#;
         assert!(pinned_away(&http_error(503, pool)), "the code a retry looks for stays");
-        assert_eq!(http_error(502, "<html>bad gateway</html>"), "HTTP 502: <html>bad gateway</html>");
+        assert_eq!(http_error(502, "<html>bad gateway</html>"), "HTTP 502: a web page, not an answer");
+        assert_eq!(http_error(400, "<html><head><title>400 Bad Request</title></head></html>"), "HTTP 400: Bad Request");
     }
 
     #[test]

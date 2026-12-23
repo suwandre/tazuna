@@ -5,7 +5,7 @@ import { CopyWords, useCopy } from "./Copied";
 import { foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
 import { ImageLightbox } from "./Composer";
-import { attachments, generated, IMAGE_FILE, pctText, tenths, usd, usdExact, type Change, type Checked, type Message, type ToolStep } from "../lib/types";
+import { attachments, generated, IMAGE_FILE, pctText, tenths, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep } from "./Sep";
 import { timeName } from "../lib/usage";
@@ -66,6 +66,8 @@ type Props = {
   onStop?: () => void; onChangeModel?: () => void;
   /** the model picker alone (a stopped reply's "Change model": a Stop sent then reached the Retry after it) */
   onChooseModel?: () => void;
+  /** Settings → Providers, on this one's row */
+  onProviders?: (name?: string) => void;
   /** the provider holds the call open with no output yet (the view's `waiting`), and who that provider is: the Working
    * row says so in the warning colour, with Stop and Change model, not "thinking" (review 16) */
   waiting?: string | null; provider?: string;
@@ -613,10 +615,13 @@ function Attachments({ files }: { files: string[] }) {
   );
 }
 
+/** What a failed reply waits for, as its button says it. */
+const WAY_OUT: Record<Need, string> = { key: "Check its key", sign_in: "Sign in again", claude: "Sign in to Claude", balance: "Provider settings" };
+
 /** Why a reply ended without its answer: the provider's error in words, its reply as it came on request, and Retry; a
  * reply you stopped says only that. Until desktop 0.1.74 the error was its raw JSON in the answer's font, after a "⚠". */
 export function MessageFailure({ message: m, index }: { message: Message; index?: number }) {
-  const { busy, onRetry, lastReply, onStop, onChangeModel, onChooseModel } = useTranscript();
+  const { busy, onRetry, lastReply, onStop, onChangeModel, onChooseModel, onProviders } = useTranscript();
   const [raw, setRaw] = useState(false);
   if (m.role !== "agent") return null;
   const notes = (m.notes ?? []).filter((n) => n !== m.failure?.raw);
@@ -643,12 +648,13 @@ export function MessageFailure({ message: m, index }: { message: Message; index?
         <div className="flex items-start gap-2.5">
           <CircleAlert size={16} strokeWidth={1.5} className="mt-px flex-none text-bad" />
           <div className="min-w-0 flex-1">
-            <div className="font-medium text-ink">{f.stopped ? (f.retrying ? "Stopped while retrying" : "Stopped after an error from the provider") : f.cut ? "This reply was cut off" : /^stopped: /i.test(f.text) ? "Stopped at a limit" : "The provider could not answer"}</div>
+            <div className="font-medium text-ink">{f.stopped ? (f.retrying ? "Stopped while retrying" : "Stopped after an error from the provider") : f.cut ? "This reply was cut off" : /^stopped: /i.test(f.text) ? "Stopped at a limit" : `${f.need === "claude" ? "Claude" : f.provider || "The provider"} could not answer`}</div>
             <div className="mt-0.5 text-ink-2 [overflow-wrap:anywhere]">{inlineCode(f.text)}</div>
             {/* side by side, their first words under the message's (they read as one phrase, "Change model Show its reply") */}
             <div className="-ml-1 mt-1 flex flex-wrap gap-x-3 text-[12px] empty:hidden">
+              {onProviders && f.need && !busy && index === lastReply && <button onClick={() => onProviders(f.need === "claude" ? "Claude" : f.provider)} title="Open Settings → Providers, then Retry" className={textAction}>{WAY_OUT[f.need]}</button>}
               {onChooseModel && !f.cut && !busy && index === lastReply && <button onClick={onChooseModel} title="Choose another model, then Retry" className={textAction}>Change model</button>}
-              {f.raw && f.raw !== f.text && <button onClick={() => setRaw(!raw)} aria-expanded={raw} className={textAction}>{raw ? "Hide" : "Show"} its reply <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`inline-block align-[-1px] transition-transform duration-150 ${raw ? "rotate-90" : ""}`} /></button>}
+              {f.raw && f.raw.toLowerCase() !== f.text.toLowerCase() && <button onClick={() => setRaw(!raw)} aria-expanded={raw} className={textAction}>{raw ? "Hide" : "Show"} its reply <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`inline-block align-[-1px] transition-transform duration-150 ${raw ? "rotate-90" : ""}`} /></button>}
             </div>
             {raw && <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-all rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] text-muted">{f.raw}</pre>}
           </div>

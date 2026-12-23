@@ -865,6 +865,10 @@ pub fn all_then(early: impl FnOnce(&Value)) -> Value {
             "plan": plan.as_ref().map(|(rows, _)| rows.iter().map(|r| json!({"label": r.label, "used": r.used, "resets": r.resets})).collect::<Vec<_>>()),
             "plan_notes": plan.as_ref().map(|(_, n)| n.clone()).unwrap_or_default(),
         });
+        // why there is none, where that is known
+        if plan.is_none() {
+            v["no_plan"] = json!(if !claude_installed() { Some("Claude Code isn't installed") } else if claude_logged_in() == Some(false) { Some("Claude isn't signed in") } else { None });
+        }
         early(&v);
         v["credits"] = json!(c.join().unwrap_or_default());
         v["omniroute"] = json!(o.join().unwrap_or_default());
@@ -1563,6 +1567,14 @@ pub fn lines(v: &Value) -> Vec<(String, crate::ui::Tone, Option<String>)> {
         let resets = w["resets"].as_str().and_then(reset_iso).unwrap_or_default();
         (meter(4, &what, used, &resets), if used >= 90.0 { Bad } else { Plain })
     };
+    // (nothing at all: one sentence, as the window says it, not an empty section that asks whether Claude is there)
+    let some = |k: &str| v[k].as_array().is_some_and(|a| !a.is_empty());
+    let why = v["no_plan"].as_str().unwrap_or("Claude reports no plan's use");
+    if v["credits"].is_array() && !["plan", "credits", "omniroute", "untracked"].iter().any(|k| some(k)) {
+        push(format!("Nothing to read yet: {why}."), Plain, None);
+        push("No provider with a readable balance is set up: /login adds one.".into(), Dim, None);
+        return out;
+    }
     push("Claude plan".into(), Head, None);
     push(String::new(), Rule, None);
     match v["plan"].as_array() {
@@ -1585,7 +1597,7 @@ pub fn lines(v: &Value) -> Vec<(String, crate::ui::Tone, Option<String>)> {
                 }
             }
         }
-        None => push("  no reading: is claude installed and logged in to a subscription?".into(), Dim, None),
+        None => push(format!("  no reading: {why}"), Dim, None),
     }
     let credits = v["credits"].as_array().cloned().unwrap_or_default();
     let untracked: Vec<&str> = v["untracked"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
@@ -1663,6 +1675,16 @@ mod tests {
         std::fs::File::options().write(true).open(&mark).unwrap().set_modified(old).unwrap();
         assert!(!login_trusted(&mark), "an old one");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn usage_with_nothing_to_read_says_why_in_one_sentence() {
+        let texts = |v: Value| lines(&v).into_iter().map(|l| l.0).collect::<Vec<_>>();
+        assert_eq!(texts(json!({"plan": null, "no_plan": "Claude isn't signed in", "credits": [], "omniroute": []})),
+            ["Nothing to read yet: Claude isn't signed in.", "No provider with a readable balance is set up: /login adds one."]);
+        // a balance is there: only the plan's section says why it is empty; and while balances load, nothing is ruled out
+        assert!(texts(json!({"plan": null, "no_plan": "Claude isn't signed in", "credits": [], "omniroute": [], "untracked": ["Stand In"]})).contains(&"  no reading: Claude isn't signed in".to_string()));
+        assert!(!texts(json!({"plan": null})).iter().any(|l| l.starts_with("Nothing to read")));
     }
 
     #[test]

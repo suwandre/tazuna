@@ -1,4 +1,4 @@
-import { ArrowUpRight, CircleAlert, FolderOpen, History, MessageSquare, Plus, RotateCcw } from "lucide-react";
+import { ArrowUpRight, CircleAlert, FolderOpen, FolderX, History, MessageSquare, Plus, RotateCcw } from "lucide-react";
 import type { ReactNode } from "react";
 import { age } from "./Sidebar";
 import { Sep } from "./Sep";
@@ -11,7 +11,28 @@ import { accentButton, quietButton } from "./Controls";
 // 0.1.68 it was an empty page with the box at the bottom.
 
 /** The core of a conversation did not start: why, and what to do (desktop 0.1.77; it was a red line under demo numbers). */
-export function CoreFailed({ error, folder, onRetry, onChat }: { error: string; folder: string | null; onRetry: () => void; onChat: () => void }) {
+export function CoreFailed({ error, folder, onRetry, onChat, onPick }: { error: string; folder: string | null; onRetry: () => void; onChat: () => void; onPick: () => void }) {
+  // a project moved or deleted since: nothing is wrong with tazuna, and trying again won't bring it back
+  const gone = /no such folder: /.test(error);
+  if (gone && folder) return (
+    <div className="flex min-h-0 flex-1 flex-col items-center overflow-auto px-7 py-10">
+      <div role="alert" className="my-auto w-full max-w-[560px] pb-[6vh]">
+        <div className="flex items-start gap-3 rounded-xl border border-line-strong bg-card px-5 py-4">
+          <FolderX size={18} strokeWidth={1.5} className="mt-0.5 flex-none text-muted" />
+          <div className="min-w-0 flex-1">
+            <h2 className="text-[15px] font-semibold text-ink">This folder is not there any more</h2>
+            <p className="mt-1 text-[13px] text-ink-2">It was moved, renamed or deleted. Its conversations are kept, and open again once it is back.</p>
+            <div className="mt-2.5 break-words rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] text-muted">{tilde(folder)}</div>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button onClick={onPick} className={`flex items-center gap-1.5 ${accentButton}`}><FolderOpen size={13} strokeWidth={1.75} />Open another folder</button>
+              <button onClick={onRetry} className={`flex items-center gap-1.5 ${quietButton}`}><RotateCcw size={13} strokeWidth={1.75} />Look again</button>
+              <button onClick={onChat} className={`flex items-center gap-1.5 ${quietButton}`}><MessageSquare size={13} strokeWidth={1.5} />A chat instead</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
   return (
     <div className="flex min-h-0 flex-1 flex-col items-center overflow-auto px-7 py-10">
       <div role="alert" className="my-auto w-full max-w-[560px] pb-[6vh]">

@@ -726,7 +726,7 @@ pub fn notices(claude: Option<&str>, model: Option<&str>, state: &Path, opened: 
             out.push(format!("Claude Code {v} is older than tazuna needs ({MIN_CLAUDE}): run `claude update`"));
         }
     }
-    if let Some(m) = model.filter(|m| m.starts_with("claude-") && !crate::models::known_claude(m)) {
+    if let Some(m) = model.filter(|m| crate::models::new_claude(m)) {
         out.push(format!("{m} is not in the model list tazuna last read from claude: it runs, and /model lists it once claude does"));
     }
     let rebuilt = std::env::current_exe().and_then(std::fs::metadata).and_then(|m| m.modified()).is_ok_and(|t| t > opened);

@@ -658,7 +658,14 @@ mod tests {
         drop(run.0.take());
         std::fs::write(left("c.json"), "{\"meta\": {\"sess").unwrap(); // cut off in the middle of a write
         std::fs::write(left("d.json"), "").unwrap(); // just made: another process is about to lock it
-        recover_open(&base);
+        // (a program another test starts at this moment holds the lock until it runs: a few tries)
+        for _ in 0..200 {
+            recover_open(&base);
+            if !left("a.json").exists() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
         recover_open(&base);
         assert_eq!(logged().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).collect::<Vec<_>>(), [row("s-2")]);
         assert!(!left("a.json").exists() && !left("c.json").exists() && left("d.json").exists());

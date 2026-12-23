@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 46 (2026-12-23), which did S4; review 45 did S3, 44 S1, 43 C6, 42 C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
-28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 to C6, S1, S3 and S4 are not released. Next is S5. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 47 (2026-12-23), which did S5; review 46 did S4, 45 S3, 44 S1, 43 C6, 42 C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
+28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 to C6, S1 and S3 to S5 are not released. Next is Sign-off. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -82,10 +82,11 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
 - [x] **S4 · Recovery.** Exit during provider wait, crash while editing, scroll position after closing a core and
   failed sends with partial attachments. Done in
   review 46: results below.
-- [ ] **S5 · Empty and error states.** First launch; no projects, provider, terminal, conversations or usage;
+- [x] **S5 · Empty and error states.** First launch; no projects, provider, terminal, conversations or usage;
   expired login, rate limit, offline, unavailable model, update failure, failed verification and interrupted work. From
   review 41: a message sent in the first half second, before tazuna knows that Claude is signed out, fails with the reason but
-  doesn't go back into the box.
+  doesn't go back into the box. Done in
+  review 47: results below.
 - [ ] **Sign-off.** Native packaging, cross-harness measurements, CPU and memory profiles, manual screen-reader pass,
   independent frame review and native desktop competitor sessions. Record release smoke tests separately.
 
@@ -706,6 +707,33 @@ both engines and 25 in the terminal without a failure.
 
 Open: a message stopped with Esc before the model did anything is still not part of what the model knows (the run is left out on purpose).
 A replaced file loses extended attributes such as Finder tags.
+
+## S5 results (review 47, 2026-12-23)
+
+The real terminal with a scripted provider that refuses in every usual way and a stand-in claude with its own refusals; the window on the real
+core in Chromium and WebKit, with and without a model set up. $0. The shapes of the errors are those the providers and claude's program use; none was
+asked.
+
+| Case | S4's build | Now |
+|---|---|---|
+| The provider refuses the key | "provider error: HTTP 401: … (invalid_api_key, invalid_request_error)" | "the provider refused the key (HTTP 401: …)"; Check its key, `/login` |
+| No balance left (402, or 429 with "insufficient_quota") | The raw error | "the provider account has no balance left"; Provider settings |
+| Claude is overloaded, offline, or its API account is empty | "API Error: 529 {…}" | "Claude is overloaded: try again in a moment" and the like |
+| Sent in the first half second, Claude signed out (window) | The reason, no Retry | Retry, and Sign in to Claude |
+| First start with no model (window) | Said only after a message was sent | Under the box, with Set up a model |
+| A folder that was moved or deleted (window) | "tazuna could not start in this project" | "This folder is not there any more"; Look again |
+| `/usage` with nothing set up | "is claude installed and logged in to a subscription?" | "Nothing to read yet: Claude Code isn't installed." |
+| `/agent` alone, `/loop WORD` | Sent to the model | Says what it needs |
+| `tazuna` in a pipe | A panic | "tazuna's screen needs a terminal" |
+| `-c` after taking the last conversation off the list | Opens that one | The one before it |
+| `/update` offline | "the update failed: io: Connection refused (os error 61)" | "no new version could be looked for: check your internet connection" |
+
+`review/states.py` checks this (73 checks, the build before passes 31). On the same build: `receipts.py` 44, `working.py` 144, `writing.py` 129, `pickers.py` 266, `cockpit.py` 99, `transcript.py` 94,
+`welcome.py` 96, `continuity.py` 40, `recovery.py` 46, `work.cjs` 155 and `reading.cjs` 76 in both engines, P0 64 in both engines and 25 in the terminal, 729 Rust tests
+and 37 of the desktop's.
+
+Open: conversations of a folder that is gone leave the sidebar after a restart until the folder is back. An error of a kind nobody has seen yet is shown as
+the provider wrote it.
 
 ## Blocked or deliberately excluded
 

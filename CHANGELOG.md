@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, its lists answer the mouse, its message box takes the keys, pastes and images you give it, a stop, a wait and a retry say what they are, a run says all it changed, how its checks went and what it cost, one conversation goes on as one in the terminal and the desktop app, and what breaks off can be picked up
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, its lists answer the mouse, its message box takes the keys, pastes and images you give it, a stop, a wait and a retry say what they are, a run says all it changed, how its checks went and what it cost, one conversation goes on as one in the terminal and the desktop app, what breaks off can be picked up, and an error says what helps
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -53,6 +53,7 @@ and Esc ends the checks as well. What a run on SubRouter cost comes from your ac
 A conversation open in the terminal and in the desktop app is one conversation: what you send in one shows in the other. `/desktop`
 opens the one you are in there, and `tazuna --resume ID` goes to its folder.
 In the terminal, `/exit`, `/quit`, `exit` and `quit` on their own now leave tazuna, and a message you left without an answer is in the box when you come back.
+When a reply fails, tazuna says why in words and what helps: the desktop app has a button that opens the right setting.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -333,6 +334,22 @@ In the terminal, `/exit`, `/quit`, `exit` and `quit` on their own now leave tazu
 - **Edited files (both):** a file the agent writes is replaced whole. A full disk or a crash halfway left it empty or cut short.
 - **`/exit`, `/quit`, `exit` (terminal):** leave tazuna, as Ctrl+D does. They were unknown, or went to the model as a message.
 - **`tazuna --run --resume`** on a conversation another window works on refuses with the reason; both ran and one was lost.
+- **Why a reply failed (both):** a refused key, an empty balance, a model that isn't served, a provider that is down and no way to the
+  network are said in words, with the provider's own beside them. It was the raw error with its codes ("HTTP 401: … (invalid_api_key,
+  invalid_request_error)"). Claude's own refusals too: overloaded, offline, an API account without balance, an organization that takes no API keys.
+- **What helps (both):** the desktop app's error has a button for it: **Check its key**, **Sign in again**, **Sign in to Claude** or **Provider
+  settings**, open at that provider. The terminal names the key: "/login for its key", "↑ your message again".
+- **A message sent before tazuna knew that Claude is signed out (desktop):** has Retry, which works once you are signed in. It had no way on.
+- **No model can run yet (desktop):** says so under the message box, with the reason and **Set up a model**.
+- **A folder that is gone (desktop):** "This folder is not there any more", with Open another folder and Look again. It said that tazuna
+  could not start.
+- **Nothing there yet (terminal):** `/usage` and `/resume` say in a sentence what will be there and why it isn't. `/compact`, `/rewind`,
+  `/jira` and `/agent` on their own say what is missing; `/agent` went to the model as a message, and `/loop` with a word that is no preset
+  started a loop with that word.
+- **`tazuna -c`** no longer opens a conversation you took off the list, and says when there is none to continue.
+- **tazuna without a terminal** (in a pipe or a script) says that it needs one, and how to run a task without. It crashed with a panic.
+- **`/update` without a network** says so. It said "the update failed: io: …" with a system error.
+- **A free model on your own server** still reads "free" after `/model`. It read "≈$0".
 
 Mac arm64 builds, 0.10.1 → this: CLI 8,331,328 → 8,430,528 bytes; desktop JS + CSS, summed per-file gzip at level 9,
 376,493 → 382,785 bytes. A made-up log of 10,000 runs in 1,200 conversations and 60 folders, 95 MB of recordings,
@@ -421,6 +438,11 @@ Recovery, before → now, Mac arm64, in turn: to the first screen 16.6 → 16.7 
 0.20 → 0.20 ms; memory at the start 7.05 → 6.91 MB. Saving each step of a run costs about 0.1 ms: 60 steps that write 1.4 MB of history took 226 → 234 ms in all
 (6 runs each). CLI 8,992,624 → 9,025,680 bytes. A new check that kills, closes and leaves the real terminal in the middle of a run
 (`desktop/review/recovery.py`), 46, a quarter of a minute; the build before these changes passes 20. 725 Rust tests passed, 6 ignored.
+
+Empty and error states, before → now, Mac arm64, in turn: to the first screen 14.2 → 14.2 ms (24 starts each); a letter typed is on screen after
+0.41 → 0.41 ms; memory at the start 7.08 → 7.11 MB. CLI 9,025,680 → 9,042,208 bytes. A new check of ten provider errors, nine of claude's, no
+network and every command with nothing to show (`desktop/review/states.py`), 73, half a minute; the build before these changes passes 31. 729 Rust
+tests passed, 6 ignored.
 No prompt or tool change, except the two notes a stopped turn keeps, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are

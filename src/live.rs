@@ -2878,7 +2878,7 @@ impl Live {
                             code.map_or("signal".into(), |c| format!("code {c}")),
                             if tail.is_empty() { String::new() } else { format!(": {}", tail.join("; ")) }),
                     };
-                    out.push(self.record(json!({"type": "harness_notice", "text": text, "error": code != Some(0)})));
+                    out.push(self.record(json!({"type": "harness_notice", "text": text, "error": code != Some(0), "exited": true})));
                 }
             }
         }

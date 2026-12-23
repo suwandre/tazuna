@@ -615,6 +615,10 @@ fn main() -> Result<()> {
             // reads as ctrl-j (a new line) once raw mode is on: typed fast, a first message did not send. Bracketed paste
             // with it, so a block pasted that early stays one draft. Both off again however this ends (an error before the
             // UI, or after ratatui::restore below, where they are off already).
+            // in a pipe or a job there is no screen to draw on: said, not ratatui's panic
+            if !std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+                bail!("tazuna's screen needs a terminal. Without one: tazuna --run TASK.md");
+            }
             let _ = enable_raw_mode();
             let _ = execute!(std::io::stdout(), EnableBracketedPaste);
             struct TermBack;
@@ -687,7 +691,7 @@ fn main() -> Result<()> {
             let earlier = match &a.resume {
                 Some(id) => {
                     let (sid, rec) = previous_session(&base, &std::env::current_dir()?, id.as_deref())
-                        .context("no earlier tazuna session in this repo to continue")?;
+                        .context("no earlier conversation in this folder to continue: tazuna starts one")?;
                     live.resume(&sid);
                     let whole = sessions_of(&base, &std::env::current_dir()?).into_iter().find(|e| e.ids.contains(&sid));
                     Some((rec, whole))
@@ -2130,6 +2134,9 @@ fn app_server(a: &Args) -> Result<()> {
                             } else if let Err(why) = there {
                                 info(&mut s, why.into());
                                 false
+                            } else if text.trim() == "/agent" {
+                                info(&mut s, AGENT_USAGE.into());
+                                false
                             } else if let Some(why) = untrusted_in_use(&live) {
                                 info(&mut s, why);
                                 false
@@ -3248,7 +3255,7 @@ fn headless(prompt_file: &PathBuf, a: &Args) -> Result<()> {
         live.set_escalate(m, e);
     }
     if let Some(id) = &a.resume {
-        let (sid, _) = previous_session(&labels::dir()?, &std::env::current_dir()?, id.as_deref()).context("no earlier tazuna session in this repo to continue")?;
+        let (sid, _) = previous_session(&labels::dir()?, &std::env::current_dir()?, id.as_deref()).context("no earlier conversation in this folder to continue")?;
         live.resume(&sid);
         // (two at once: each would go on without the other's turn, and on the own loop one of the two would be lost)
         if live.at_work_elsewhere() {
@@ -4959,10 +4966,11 @@ fn usage_reply(since: u64, signals: bool) {
     std::thread::spawn(move || {
         let base = labels::dir().ok();
         let read = |f: &str| base.as_ref().and_then(|b| std::fs::read_to_string(b.join(f)).ok()).unwrap_or_default();
-        let rows = usage_rows(&read("runs.jsonl"), since, &read("labels.jsonl"), signals);
+        let log = read("runs.jsonl");
+        let rows = usage_rows(&log, since, &read("labels.jsonl"), signals);
         use std::io::Write;
         let mut o = std::io::stdout().lock();
-        let _ = writeln!(o, "{}", json!({"type": "usage", "rows": rows, "since": since, "signals": signals}));
+        let _ = writeln!(o, "{}", json!({"type": "usage", "rows": rows, "since": since, "signals": signals, "none": log.trim().is_empty()}));
         let _ = o.flush();
     });
 }
@@ -5294,9 +5302,11 @@ fn restart_session_saying(live: &mut live::Live, s: &mut Session, earlier: Optio
 fn previous_session(base: &std::path::Path, cwd: &std::path::Path, id: Option<&str>) -> Option<(String, Option<std::path::PathBuf>)> {
     let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
     let log = std::fs::read_to_string(base.join("runs.jsonl")).ok()?;
+    // (the latest is none that was taken off the list; one asked for by its id is still found)
+    let names = if id.is_none() { conversation_names(base) } else { json!({}) };
     log.lines().rev().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).find_map(|r| {
         let m = &r["meta"];
-        let sid = m["session_id"].as_str()?;
+        let sid = m["session_id"].as_str().filter(|id| names[*id]["hidden"] != true)?;
         let same_repo = m["cwd"].as_str().map(std::path::PathBuf::from).is_some_and(|c| c.canonicalize().unwrap_or(c) == cwd);
         let wanted = id.map_or(same_repo, |id| sid.starts_with(id));
         wanted.then(|| (sid.to_string(), m["recording"].as_str().map(std::path::PathBuf::from)))
@@ -7284,6 +7294,13 @@ fn run_live(
                 if text == "/upgrade" {
                     text = "/update".into();
                 }
+                // nothing sent: the own loop lists /compact once it runs, so it read "unknown command", and claude was started
+                // to say it has no messages
+                let empty = !s.blocks.iter().any(|b| matches!(b, session::Block::Prompt(_)));
+                if text == "/compact" && empty {
+                    s.apply(&json!({"type": "harness_info", "text": "nothing to compact yet: no message sent in this conversation"}), live.elapsed_ms());
+                    continue;
+                }
                 // a word that is no command at all (a typo, "/nwe"): said here, with the nearest one, instead of going to the
                 // model as a message (claude took "/nwe" and the run had to be stopped, 2026-11-12)
                 if let Some(word) = text.strip_prefix('/').filter(|w| live::is_command(&text) && !w.contains(char::is_whitespace))
@@ -7820,7 +7837,7 @@ fn run_live(
                 }
                 if text == "/rewind" {
                     if live.checkpoints.is_empty() {
-                        s.apply(&json!({"type": "harness_info", "text": "nothing to rewind yet: no message sent in this conversation"}), live.elapsed_ms());
+                        s.apply(&json!({"type": "harness_info", "text": if empty { "nothing to rewind yet: no message sent in this conversation" } else { "nothing to rewind yet: from your next message on, here" }}), live.elapsed_ms());
                     } else {
                         rewind_sel = Some(live.checkpoints.len() - 1);
                     }
@@ -7843,6 +7860,8 @@ fn run_live(
                         // this process, with threads running): a wrong one stops the loop after two quick failures
                         let flags = looprun::flags(rest);
                         match () {
+                            // (`/loop status` had a model write a plan first)
+                            _ if let Err(e) = with_preset(flags.clone()) => format!("no loop started: {e:#}"),
                             _ if looprun::open_items(&std::fs::read_to_string("TODO.md").unwrap_or_default()).is_empty() => {
                                 if let Some(why) = untrusted_in_use(live) {
                                     s.apply(&note(why, true), live.elapsed_ms());
@@ -7929,7 +7948,12 @@ fn run_live(
                     Some(cmd) => shell_message(cmd.trim())?,
                     None => text,
                 };
-                // `/agent TEXT`: to the agent, past the router
+                // `/agent TEXT`: to the agent, past the router; the word alone went to the model as the message
+                if text == "/agent" {
+                    s.apply(&note(AGENT_USAGE, false), live.elapsed_ms());
+                    ed.set("/agent ".into());
+                    continue;
+                }
                 let (text, forced) = match text.strip_prefix("/agent ") {
                     Some(rest) => (rest.trim().to_string(), true),
                     None => (text, false),
@@ -9025,7 +9049,8 @@ fn apply_choice(live: &mut live::Live, c: &models::Choice, effort: Option<String
     let prov_name = c.route.is_some().then(|| models::provider_of(c));
     let is_free = {
         let p = ui::even_price(&c.price).to_ascii_lowercase();
-        p == "free" || p.starts_with("free ")
+        // (a server of the user's own lists no price and runs at none, as the start has it)
+        p == "free" || p.starts_with("free ") || c.route.as_ref().is_some_and(|r| crate::model_servers::is_key(&r.1) && r.2.split(',').all(|x| x.trim().parse() == Ok(0.0)))
     };
     switched.map(|(t, mut e)| {
         if let Some(obj) = e.as_object_mut() {
@@ -9147,7 +9172,8 @@ fn upgrade_in_background(tx: std::sync::mpsc::Sender<serde_json::Value>) {
                 match (o.status.success(), last.starts_with("Upgraded to")) {
                     (true, true) => format!("{last}: restart tazuna to use it"),
                     (true, false) => last,
-                    (false, _) => format!("the update failed: {}", last.trim_start_matches("Error: ")),
+                    (false, _) if session::offline(&last) => "no new version could be looked for: check your internet connection, then /update".into(),
+                    (false, _) => format!("the update failed: {}. This version goes on working", last.trim_start_matches("Error: ").trim_end_matches('.')),
                 }
             }
             None => "could not run `tazuna upgrade`".to_string(),
@@ -9155,6 +9181,8 @@ fn upgrade_in_background(tx: std::sync::mpsc::Sender<serde_json::Value>) {
         let _ = tx.send(json!({"type": "tazuna_update", "text": text}));
     });
 }
+
+const AGENT_USAGE: &str = "/agent MESSAGE sends it to the coding agent, past the chat router";
 
 /// A line without its colour codes (ESC [ … letter).
 fn strip_ansi(l: &str) -> String {
@@ -11415,6 +11443,10 @@ not json"#;
         std::fs::write(base.join("runs.jsonl"), [line("aaa-1", &repo), line("bbb-2", &other), line("ccc-3", &repo), line("ddd-4", &other)].join("\n")).unwrap();
         assert_eq!(previous_session(&base, &repo, None).unwrap().0, "ccc-3", "this repo's latest");
         assert_eq!(previous_session(&base, &repo, Some("aaa")).unwrap().0, "aaa-1", "by id prefix");
+        name_conversation(&base, "ccc-3", "hidden", json!(true)).unwrap();
+        assert_ne!(previous_session(&base, &repo, None).map(|p| p.0).as_deref(), Some("ccc-3"), "not one taken off the list");
+        assert_eq!(previous_session(&base, &repo, Some("ccc")).unwrap().0, "ccc-3", "still by its id");
+        name_conversation(&base, "ccc-3", "hidden", json!(false)).unwrap();
         assert!(previous_session(&base, &base.join("none"), None).is_none());
         let list = sessions_of(&base, &repo);
         assert_eq!(list.first().map(|e| e.id.as_str()), Some("ccc-3"), "the latest used first, this repo only");

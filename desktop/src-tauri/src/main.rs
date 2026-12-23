@@ -54,6 +54,10 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
     stop_thread(&core, &tid);
     // a chat runs in the home folder: HOME, or USERPROFILE on Windows (which has no HOME, and "." is the app's own folder)
     let dir = cwd.or_else(|| std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok()).unwrap_or_else(|| ".".into());
+    // a project moved or deleted since: the command it couldn't start in there was blamed, "No such file or directory"
+    if !std::path::Path::new(&dir).is_dir() {
+        return Err(format!("no such folder: {dir}"));
+    }
     // one line each on stderr: where a start stops shows in a terminal or a CI log
     eprintln!("tazuna desktop: starting {} app-server in {dir}", tazuna_bin());
     let mut cmd = Command::new(tazuna_bin());

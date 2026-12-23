@@ -609,6 +609,9 @@ fn fetch(url: &str) -> Result<String, String> {
 /// the agent's environment. ~/.atlassian-token holds `url=`, `email=` and `token=` lines (an API token from
 /// id.atlassian.com, Security, API tokens). Reads only: commenting or moving a ticket would need Atlassian's MCP server.
 pub(crate) fn jira_issue(arg: &str) -> Result<String, String> {
+    if arg.trim().is_empty() {
+        return Err("which ticket? /jira ABC-123 [what to do], or a /browse/ link".into());
+    }
     let key = jira_key(arg).ok_or_else(|| format!("\"{arg}\" is not a ticket key: /jira ABC-123 [what to do], or a /browse/ link"))?;
     let path = crate::platform::home().ok_or("HOME not set")?.join(".atlassian-token");
     let how = "lines url=https://<site>.atlassian.net, email=<you> and token=<an API token from https://id.atlassian.com/manage-profile/security/api-tokens>";

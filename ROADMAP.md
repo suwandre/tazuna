@@ -336,6 +336,9 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-23, review 47 (S5): a failed turn carries what would set it right (a key, a sign-in, Claude's sign-in, a balance) from the core, so the window
+  and the terminal offer the same way out and neither reads it out of the words. The provider's own message always stays beside tazuna's: ours can be wrong
+  about the cause, theirs is what support asks for. No status page is asked and nothing is switched by itself.
 - 2026-12-23, review 46 (S4): what a run has done is on disk after each step. Only the step's own messages are added, to a file beside the history that the
   next full save clears: writing all of it each time, the first try, cost 64 ms a step at 1.4 MB of history on a busy disk. An unanswered message goes back into the
   terminal's box and is never sent again by itself (it may cost money, and hours may have passed); the desktop app has Retry in its

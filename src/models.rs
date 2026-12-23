@@ -40,6 +40,17 @@ pub fn known_claude(model: &str) -> bool {
     CLAUDE.iter().any(|(id, _)| is(id)) || listed.is_some_and(|l| l.rows.iter().any(|(id, ..)| is(id)))
 }
 
+/// Whether nothing is known of this Claude model: not listed (`known_claude`), nor an older one of a listed family. tazuna's
+/// own first choice is such an older one until claude's list is read, and a first start was told it is in no list.
+pub fn new_claude(model: &str) -> bool {
+    let version = |id: &str| -> Option<(String, Vec<u32>)> {
+        let mut parts = id.strip_prefix("claude-")?.split(['-', '[']);
+        Some((parts.next()?.to_string(), parts.map_while(|p| p.parse().ok().filter(|_| p.len() < 3)).collect()))
+    };
+    let Some((family, mine)) = version(model) else { return false };
+    !known_claude(model) && !CLAUDE.iter().filter_map(|(id, _)| version(id)).any(|(f, v)| f == family && v > mine)
+}
+
 /// Claude's rows where the installed claude's own list was never read (`refresh_claude_models`): claude's own picker as of
 /// 2.1.354 (2026-12-21). Until 0.7.0 these four were the only ones, and Opus and Sonnet 5.6 were missing on the day they
 /// came out, though the claude underneath listed them (the user).
@@ -4406,6 +4417,8 @@ mod tests {
         // the built-in list knows dated and [1m] ids of its models, not a longer version
         assert!(["claude-opus-5-6", "claude-haiku-5-5-20261001", "claude-sonnet-5-6[1m]"].iter().all(|m| known_claude(m)));
         assert!(!["claude-opus-5-60", "claude-opus-6-0", "claude-opus-5-5"].iter().any(|m| known_claude(m)));
+        assert_eq!(["claude-opus-6-0", "claude-opus-5-60", "claude-saga-1", "claude-opus-5-5", "claude-sonnet-5-5", "claude-haiku-4-5-20251001", "claude-opus-5-6"].map(new_claude),
+            [true, true, true, false, false, false, false], "an older one of a family is no news");
     }
 
     #[test]

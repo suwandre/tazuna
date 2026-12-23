@@ -70,6 +70,8 @@ export type ViewBlock =
   | { kind: "tool"; id: string; name: string; input: Record<string, unknown> | null; result?: string; error: boolean; declined?: boolean; secs?: number; running: boolean; stopped?: boolean }
   | { kind: "done"; ok: boolean; secs: number; turns: number; cost: number; usage: Usage; stopped: boolean;
       routed_chat?: boolean;
+      /** a failed turn that waits for something of the user's: another key, signing in again, money on the account */
+      need?: import("./types").Need;
       /** this reply's own share of the totals (core 0.1.183; before, only the totals); null: no amount can be told (a stopped
        * turn on a model without list prices in the core), and none is in the totals */
       run_cost?: number | null; run_usage?: Usage;
@@ -501,7 +503,8 @@ export const core = {
   /** the run log since `since` (seconds; 0 the whole log), the last 90 days without one, for the usage page (src/lib/usage.ts
    * reads the rows; the signals read the recordings, for How the runs went); the reply says its `since` and `signals` back */
   usage: (signals = false, since?: number) => to("op", { msg: { op: "usage", signals, since } }),
-  onUsage: (cb: (u: { rows: import("./usage").Row[]; since?: number; signals?: boolean }) => void) => on<{ rows: import("./usage").Row[]; since?: number; signals?: boolean }>("usage", cb),
+  /** (`none`: nothing ever ran here) */
+  onUsage: (cb: (u: { rows: import("./usage").Row[]; since?: number; signals?: boolean; none?: boolean }) => void) => on<{ rows: import("./usage").Row[]; since?: number; signals?: boolean; none?: boolean }>("usage", cb),
   /** what each account has left (src/accounts.rs): Claude's plan from claude's own /usage (no model call), the providers'
    * credits, OmniRoute's connected accounts; takes a few seconds */
   accounts: () => to("op", { msg: { op: "accounts" } }),
