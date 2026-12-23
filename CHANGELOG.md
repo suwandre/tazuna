@@ -18,10 +18,62 @@ counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
 ## Unreleased
 
+What changes for you:
+
+- **"Do you remember yesterday, when we…" works.** The agent can search this project's earlier conversations, whichever provider they ran on, and read any message of them in
+  full, with its steps and their output. It looks only when you refer to earlier work, and only on this machine. The desktop shows what it found; a click opens that
+  conversation at that message. Off in Settings > General ("Look up earlier conversations") or with `/recall off`. A plain chat finds your other chats, not a project's
+  conversations.
+- **⌘K's search inside messages** opens a conversation at the message it found, no longer at its end. It also stops listing a conversation because another one in the
+  same recording has the words, and no longer finds text that only a helper agent wrote.
+- **Recordings older than a week are packed,** about five times smaller and without losing a byte: `X.jsonl` becomes `X.jsonl.gz` once the packed copy was read back and matched.
+  It happens once a day in the background, for files of 64 KB and more. Everything opens them as before. **An older tazuna cannot read packed recordings:** `gunzip` gives
+  the plain file back, and `TAZUNA_PACK=0` keeps them all plain. `tazuna pack-recordings` does it now.
+- The line over an answer the agent gave in a chat's place says "needed to look something up" (it said "needs live data or this computer", which an earlier chat is not).
+- **A jump to a message** from the side panel's list works from the end of a conversation too.
+- Each run's log row names the machine it ran on: a random number in the data folder, sent nowhere.
 - **Steady work on Windows takes less than half the CPU,** about as much as Claude Code. Over half of it was git: a turn asked it five
   things, mostly known already, and Git for Windows starts two processes for each. tazuna now keeps what git said while it is still true and
   starts the real git without its launcher. Of the screen's own share, a third was the terminal library, which opened the console for every wait for a key.
 - **macOS and Linux** get the kept answers too, and each frame goes to the terminal in one write instead of two. Not measured there yet.
+
+Finding earlier work, nothing picked, against the agent digging through claude's transcripts as it does today ([bench/earlier](bench/earlier/README.md), Opus 5.6 at low,
+Claude Code 2.1.357, five cases, 15 runs an arm, four other conversations around the right one):
+
+| | Right | Seconds | Cost per run | Read raw transcripts |
+|---|---|---|---|---|
+| Digging, as until now | 15 of 15 | 59 (26 to 152) | $0.125 | 15 of 15 |
+| With the search | 15 of 15 | 21 (7 to 72) | $0.117 | 0 of 15 |
+
+A question alone takes 7 to 21 s instead of 26 to 152, a change with its check 56 to 72 instead of 81 to 108. The digging arm had it easy: five short transcripts. Where the tool
+is not needed, a conversation starts with 11 to 21 tokens more of 21,200. In tazuna's own loop for other providers the tool was checked without a model only.
+
+On a copy of real recordings (6,133 files, 2,019 MB; M-series Mac):
+
+| | 0.12.0 | now |
+|---|---:|---:|
+| the recordings on disk | 2,019 MB | 1,038 MB |
+| packing 693 files, once, in the background | | 59 s, 4.5 MB of memory |
+| ⌘K's message search over 20 folders, first ever | 608 ms | 2,108 ms plain, 2,596 ms packed |
+| the same, each one after | 397 to 685 ms | 69 to 77 ms |
+| the window's core after those searches | 656 MB | 127 MB |
+| opening a 58 to 77 MB conversation | 0.09 to 0.66 s | 0.20 to 0.68 s packed |
+
+Every packed file was compared with its original by a second program (693 of 693 the same). The search's digest was compared with a full replay of 237 conversations, 15 of them
+over 40 MB: of 2,372 messages, nothing asked or said is missing.
+
+In a plain chat the question goes to the agent, which looks it up: 16 of 16 questions about earlier chats were handed over, 0 of 12 that only sound like it ("Do you remember
+the Nokia 3310?"), with the prompt unchanged (Opus 5.6 at low; the questions are in bench/suite/handoff.jsonl).
+
+Tier 0 (M-series Mac, three runs each, alternating; median; finding earlier work and packing alone, without the Windows change below):
+
+| | 0.12.0 | now |
+|---|---:|---:|
+| binary | 9,124,912 bytes | 9,307,008 bytes |
+| startup to the first frame | 6.3 ms | 6.2 ms |
+| terminal interface, CPU | 2.1% | 2.2% |
+| terminal interface, memory | 9.1 MB | 9.3 MB |
+| tool server, idle | 2.6 MB | 2.6 MB |
 
 | Ten minutes, 60 turns, Windows, side by side ([rows](bench/realwork/pc-sustained-git-windows.jsonl)) | before | now | Claude Code 2.1.355 |
 |---|---:|---:|---:|

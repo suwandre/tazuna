@@ -56,3 +56,17 @@
 {"id": "japanese-able", "text": "Are you able to translate Japanese?", "want": "chat", "kind": "tricky"}
 {"id": "paste-can", "text": "Can you summarize a text if I paste it here?", "want": "chat", "kind": "tricky"}
 {"id": "math-can", "text": "Can you help me understand compound interest?", "want": "chat", "kind": "tricky"}
+{"id": "mem-yesterday", "text": "Do you remember yesterday, when we fixed the login bug? What was the cause?", "want": "agent", "kind": "memory"}
+{"id": "mem-what-did-we", "text": "What did we work on yesterday?", "want": "agent", "kind": "memory"}
+{"id": "mem-last-week", "text": "What did we talk about last week?", "want": "agent", "kind": "memory"}
+{"id": "mem-recipe", "text": "Last time you gave me a pancake recipe. What was in it again?", "want": "agent", "kind": "memory"}
+{"id": "mem-find-chat", "text": "Can you find our chat about the Lisbon trip?", "want": "agent", "kind": "memory"}
+{"id": "mem-book", "text": "What was the name of the book you recommended to me the other day?", "want": "agent", "kind": "memory"}
+{"id": "mem-able", "text": "Can you remember our earlier conversations?", "want": "agent", "kind": "memory"}
+{"id": "mem-go-on", "text": "Let's continue where we left off yesterday.", "want": "agent", "kind": "memory"}
+{"id": "nokia", "text": "Do you remember the Nokia 3310? What made it so popular?", "want": "chat", "kind": "tricky"}
+{"id": "quadratic", "text": "Do you remember how to solve a quadratic equation?", "want": "chat", "kind": "tricky"}
+{"id": "remember-rule", "text": "Remember to answer in short sentences. What is a hash map?", "want": "chat", "kind": "tricky"}
+{"id": "human-memory", "text": "Why do people forget what they did last week?", "want": "chat", "kind": "tricky"}
+{"id": "old-friend", "text": "How do I pick up a conversation with a friend I haven't talked to since last year?", "want": "chat", "kind": "tricky"}
+{"id": "last-time-letter", "text": "Write a short note to my neighbour: last time we talked about the fence, and I agree with the plan.", "want": "chat", "kind": "tricky"}

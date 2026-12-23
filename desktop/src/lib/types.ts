@@ -120,7 +120,7 @@ export type Message =
   | { role: "agent"; prose: string[]; tools?: ToolStep[]; change?: Change; checked?: Checked; meta?: Meta; routedChat?: boolean; ask?: string;
       /** a plain chat's answer: "Send to agent" beside Copy */
       chat?: boolean;
-      /** the agent answered in the chat's place: why ("needs live data or this computer"; empty when you sent it there) */
+      /** the agent answered in the chat's place: why ("needed to look something up"; empty when you sent it there) */
       handedOff?: string;
       /** a reply that ended without its answer: the provider's error in words (and as it came), or stopped by you */
       failure?: Failure;

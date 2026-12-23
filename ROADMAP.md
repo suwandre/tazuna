@@ -251,8 +251,8 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 - Jev router beside the rules (needs labels; one call per decision, pinned version, falls back to the strong option, must
   beat a simple classifier first).
 - Memory layers (jevmem, Memmy experiment). Picking an earlier conversation for a message shipped in 0.3.0 (decision log
-  2026-12-07), with a lookup into the picked conversation since 0.9.0 (2026-12-21); an always-loaded memory file and a
-  search over past conversations stay out.
+  2026-12-07), with a lookup into the picked conversation since 0.9.0 (2026-12-21) and a search over the project's
+  conversations on demand (2026-12-24); an always-loaded memory file stays out.
 - Own-loop rules for other providers: byte-stable prompt and tools, large outputs to disk, repeat the goal, every loop has
   done/check/stop/budget; Jev context trimming.
 - Other providers: Codex as the OpenAI path, Kimi K3, MiniMax M3.
@@ -336,6 +336,19 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-24, four features the user asked for, in this order: finding earlier conversations, automations (prompts on a schedule), the phone with a way to this computer
+  from any network, the website with sign-in and synced stats and settings. The first needs no server and serves the token goal; the phone and the website each need a
+  relay or a server, so they come after what works on one machine. Pulled forward from the website: each run's log row names its machine (a random number kept in the data
+  folder, sent nowhere), so that runs logged from now on can be added up across machines later. For all of them: the user wants the design led as a designer would, output
+  quality first and lossless, and the cost and tokens as low as that allows.
+- 2026-12-24: the agent can look up a project's earlier conversations by itself, reversing 2026-12-07's "no search tool over past conversations yet: only if picking one
+  turns out not to be enough". It is not enough where the user only says "do you remember yesterday": the agent then dug through claude's transcripts, which hold the
+  Claude path alone and go after 30 days. What stays from 2026-12-07: nothing of an earlier conversation is in a prompt until the agent asks, no memory file, no database.
+  bench/earlier, 15 runs an arm on Opus 5.6 at low: both arms right every time, 21 s against 59 with the digging, $0.117 against $0.125; unused it costs 11 to 21 tokens
+  of 21,200. Two things the bench caught: Opus 5.6 called `mcp__lane__earlier` in 3 of 5 runs, so the server in repo sessions is `tazuna_history` now (0 of 15), and
+  claude loads the tool's description only on use, so its name has to say what it is for. Open: a paid model on the own loop (checked offline only).
+- 2026-12-24: recordings older than a week are kept as gzip, lossless. gzip and not zstd (6.9x at best against 5.3x on a sample): the code for it is in the binary already,
+  and any machine can open the files without tazuna.
 - 2026-12-23, 0.12.0: sessions start on Opus 5.6 at low (the user), no longer on Opus 5.5 at medium. Low stayed inside the judge's noise of medium on three kinds of
   task for 6 to 25% less; it is behind on small Go fixes (-0.62). A picked level still wins, one nobody picked no longer follows to another model. `--run` stays
   on Opus 5.5 at medium: its Haiku workers were never measured with 5.6. That pair, and whether Opus 5.5 at low holds (it lost in 0.1.47, not in 0.4.24), are open.

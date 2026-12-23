@@ -182,7 +182,7 @@ and detail.";
 pub const HANDOFF: &str = "[[agent]]";
 
 /// tazuna's line over an answer the agent gave in a chat's place.
-pub const HANDOFF_NEEDS: &str = "answered by the agent: needs live data or this computer";
+pub const HANDOFF_NEEDS: &str = "answered by the agent: needed to look something up";
 /// One the user sent there (`/agent`, the window's "send to agent") in a chat-profile session.
 pub const HANDOFF_SENT: &str = "answered by the agent";
 /// A question in a turn a chat handed over: allowed once or not, never "always" (that turn's process is gone after it).

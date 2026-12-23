@@ -17,11 +17,14 @@ it. This bench measures what that costs, and what a lookup costs instead.
 | `summary` | `off` | the summary (at most ~4,000 tokens), as before 0.9.0 |
 | `with` | `1` (or unset) | the summary, one line naming the `earlier` tool, and the tool (the default) |
 | `pointer` | `pointer` | about 120 tokens naming the conversation, and the tool |
+| `today` | nothing picked, `TAZUNA_RECALL=0` | nothing: the agent has to dig through claude's transcripts (0.12.0) |
+| `search` | nothing picked, `TAZUNA_RECALL=1` | nothing, and the tool that searches the project's conversations |
 
 The `earlier` tool (src/recap.rs) reads the picked conversation from its recordings: without a message number a list of
 its messages, one line each; with one, that message in full (what the user wrote, each step with its output up to 2,000
 characters, the whole answer). It is offered only to a conversation that starts with the pick, on both paths: the claude
-path's lean tool server (`mcp__lean__earlier`, pre-allowed; the repo profiles get a lean server with this tool alone) and
+path's lean tool server (`mcp__lean__earlier`, pre-allowed; the repo profiles get a server with this tool alone, named
+`tazuna_history` since 2026-12-24: Opus 5.6 called `mcp__lane__earlier` in 3 of 5 runs) and
 the own loop's tool list. A conversation already under way keeps its tools, which its cached prompt starts with, and gets
 the summary alone.
 
@@ -42,6 +45,11 @@ into each run's own HOME as tazuna records a session. Each follow-up task needs 
 
 The `short-*` cases ask the same on the session's first 6 messages (`SHORT`), whose summary holds all of them: what the
 pointer loses where the summary is whole (`short-middle` needs message 3; `short-output` command output, still not in it).
+
+The `r-*` cases pick nothing: the message only refers to earlier work ("the other day we…"), and the run's HOME holds four
+other conversations of the project around the right one (`OTHERS`), as recordings and as claude's transcripts, so that both
+arms can find it. `r-middle`, `r-output`, `r-long` and `r-cutoff` need the same facts as above, `r-never` asks for something
+never discussed (saying so is the pass) and `r-unrelated` needs nothing. They run in the arms `today` and `search`.
 
 Answers pass when they state every fact in the case's `must` list; changes pass the hidden check, run in the repo after
 the run. Each row also records tokens, cost, the `earlier` calls, the characters sent and whether the arm ran as planned
@@ -79,6 +87,21 @@ recording there; such rows get `leak` and the report leaves them out. A leak is 
 or showing a recording line, or a pass the arm has no way to (no pick on a case that needs one, the summary alone on a
 case whose fact is not in it: `grep -rho` prints neither). Known gaps: runs are not jailed (realwork's `BENCH_JAIL`), so a run could in principle read a sibling run's folder; the
 synthetic session has no thinking blocks or subagents; one session and one repo, so a lead on one case is one fact.
+
+## Finding it with nothing picked (2026-12-24)
+
+Rounds `recall-opus-low` and `recall-opus-low-2`: Opus 5.6 at low, Claude Code 2.1.357, 38 runs, $4.57 at API prices. `today`
+is the runs of both rounds, `search` the second round's: in the first the server was still called `lean` and the model wrote
+`lane` in 3 of 5 runs (5 of 5 right all the same, 38 s, one of them digging too).
+
+| Arm | Right | Seconds, mean | Cost, mean | Read raw transcripts |
+|---|---|---|---|---|
+| `today` | 15 of 15 | 59.4 | $0.125 | 15 of 15 |
+| `search` | 15 of 15 | 20.8 | $0.117 | 0 of 15 |
+
+Unused (`r-unrelated`) the tool costs 11 to 21 tokens of about 21,200: claude shows its name alone until it is asked for.
+Known gaps: `today` had five short transcripts to dig through, far fewer than a real project, so the lead is likely larger
+in use; one repo and one set of conversations; no model on the own loop yet (`--offline` checks it without one).
 
 ## Deciding
 

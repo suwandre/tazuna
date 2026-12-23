@@ -509,7 +509,7 @@ user's pick from the prototype mockups/v8.html):
 0.1.98 (with tazuna 0.1.194):
 - A chat hands what it cannot know to the agent (the user asked a chat for the weather and the crypto market): the
   model's reply `[[agent]]` never shows; the agent answers in one turn that fetches and searches without asking and asks
-  before anything else, and the answer says "answered by the agent · needs live data or this computer". The chat stays
+  before anything else, and the answer says "answered by the agent · needed to look something up". The chat stays
   one conversation in the sidebar. Every chat answer has "Send to agent" beside Copy. An approval in a hand-off has no
   "Always". Measured on four models before it stayed (CHANGELOG 0.1.194).
 - SubRouter's balance in dollars (it showed $0.046 for $0.32), Mortera's models back in the picker.

@@ -34,7 +34,11 @@ goes on with that one in its own folder, wherever you are. `/exit` or Ctrl+D lea
 A message left without an answer is in the box when you come back. `/rewind` goes back
 to an earlier message. `/diff` shows the changes from this conversation. Click a line of steps to open it, or press
 Ctrl+O for all of them. PgUp and the mouse wheel scroll back; what you read stays in place while a reply goes on. Sessions are saved under
-`~/.local/share/tazuna/sessions/`. Replay a recording with `tazuna path/to/session.jsonl`.
+`~/.local/share/tazuna/sessions/`. Replay a recording with `tazuna path/to/session.jsonl`. After a week without a new line a recording is packed
+(`session.jsonl.gz`, about a fifth of the size); tazuna opens it as before, and `gunzip` gives the plain file back. `TAZUNA_PACK=0` keeps them plain.
+
+Refer to earlier work in a project ("do you remember yesterday, when we…") and the agent looks it up in that project's conversations, on this machine.
+`/recall off` ends that from the next conversation on, `/recall on` brings it back; in the desktop app it is a switch in **Settings → General**.
 
 | Task | Command |
 | --- | --- |

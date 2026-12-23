@@ -575,6 +575,14 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   less, no code block, table or list) is a quiet line in the fold, in its place; longer prose stays in the answer (and in
   Copy), so an answer followed by a to-do step is not folded away. A declined step says its plain verb ("Edit main.rs | declined"). A change of
   model that goes on in a new session is a quiet divider ("continued on Mock Coder 7B"); the conversation above it stays.
+- Earlier conversations the agent looked up (components/Earlier.tsx, lib/earlier.ts; `review/earlier.cjs` checks what follows)
+  are steps in words: "Searched earlier conversations | refund rounding | 3 conversations", "Read an earlier conversation",
+  its title and the message's number, with Open beside it; the fold says "looked up earlier conversations". Never the tool's
+  name, a conversation's short name or the instructions the model gets with a result. Unfolded, a search shows each
+  conversation once with its messages under it (time in one column, what you asked, the reply, the words found on
+  `accent-soft`), all six in view without a scroll; a message read in full is drawn as it went: yours beside a rule, the
+  answer as prose, a command over its output, an edit as lines out and in. Every row opens that conversation at that
+  message; one that is in no list any more says so. A hit in ⌘K's Messages opens at its message the same way.
 - A step unfolded draws its code as code (review 14, steps; components/Step.tsx, lib/steps.ts): an edit as a diff (the
   lines the old and new text share as context, the rest removed then added; a multi-edit's pieces under a thin rule),
   numbered as the review numbers the same lines: old numbers on removed and unchanged lines, new on added and unchanged
@@ -616,7 +624,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   says how many lines there are to scroll through, and the box takes the focus (review 39; cut at 400 characters, its last lines
   were allowed unseen).
 - A message answered by the router as a chat carries an `answered as a chat · send to agent` tag. One the agent answered in
-  a chat's place (the chat said it needs live data or this computer, or you sent it there)
+  a chat's place (the chat said it had to look something up, or you sent it there)
   carries `answered by the agent · why` the same way; a plain chat's answers have Send to agent beside Copy.
 - The work panel: Changes and Checks first (what the panel is opened for; design review 16), then Stats (this turn or the conversation: In, Out, Cost and Calls as tiles, a sparkline for time to first
   token, speed and the share cached per call (the In tile's share is "from cache overall"), the context against the model's window; data marks in `live`; the user, 2026-11-25,

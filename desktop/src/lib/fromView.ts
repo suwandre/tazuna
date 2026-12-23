@@ -443,10 +443,10 @@ export function demoView() {
   if (cached.join() !== "99.8" || usage({ ...v, usage: cu } as View).cachedPct !== 99.8) throw new Error(`cachedPct: ${JSON.stringify(cached)}`);
   // a plain chat: the agent's answer in the chat's place says why, the chat's own offers "Send to agent"
   const done = { kind: "done", ok: true, secs: 1, turns: 1, cost: 0, usage: u, stopped: false } as const;
-  const chat = messages({ ...v, profile: "chat", calls: [], blocks: [{ kind: "prompt", text: "rain tomorrow?" }, { kind: "notice", text: "answered by the agent: needs live data or this computer", error: false },
+  const chat = messages({ ...v, profile: "chat", calls: [], blocks: [{ kind: "prompt", text: "rain tomorrow?" }, { kind: "notice", text: "answered by the agent: needed to look something up", error: false },
     { kind: "text", text: "Yes.", live: false }, done, { kind: "prompt", text: "a sci-fi novel?" }, { kind: "text", text: "Dune.", live: false }, done] } as View)
     .flatMap((x) => (x.role === "agent" ? [[x.handedOff, x.chat, x.ask]] : []));
-  if (JSON.stringify(chat) !== JSON.stringify([["needs live data or this computer", undefined, undefined], [undefined, true, "a sci-fi novel?"]])) throw new Error(`chat: ${JSON.stringify(chat)}`);
+  if (JSON.stringify(chat) !== JSON.stringify([["needed to look something up", undefined, undefined], [undefined, true, "a sci-fi novel?"]])) throw new Error(`chat: ${JSON.stringify(chat)}`);
   const routed = messages({ ...v, profile: "repo", calls: [], blocks: [{ kind: "prompt", text: "a sci-fi novel?" },
     { kind: "text", text: "Dune.", live: false }, { ...done, routed_chat: true },
     { kind: "prompt", text: "Agent follow-up" }, { kind: "text", text: "Done.", live: false }, done] } as View)
