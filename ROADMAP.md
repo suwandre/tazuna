@@ -336,6 +336,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-23, review 41 (C4): in the terminal's lists a click marks a row and a click on the marked one takes it, as Enter would,
+  so a slip onto another row only marks that; `/rewind` is left to Enter. One model's providers stand together under its name, the
+  one in use first, then those that can run, then the list's own order: no "cheapest" or "best" mark, the prices are there. Under
+  70 columns one pane at a time, not two that are both too narrow. What a step costs and who sees the code are never what a small
+  window leaves out. A key is asked about before it is kept, by the same code as the window's.
 - 2026-12-22, review 40 (C3): Cockpit's figures are one column, not six boxes. A part shows once it has something to say, below those
   that are there, so nothing moves; that is why the cost stands second, and why spare rows stay empty. When rows are short, a fixed
   order says what gives way: the lists, then the chart, never the figures; a list that is cut says by how much. No other

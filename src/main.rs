@@ -1547,10 +1547,10 @@ fn trust_host(host: &str) -> Result<()> {
 }
 
 /// The price of a switch that rebuilds Claude's cache, for the switch's question and message: "the next message re-reads
-/// ~514k tokens without the cache (≈ $4.11 of plan usage)".
+/// ~514k tokens without the cache (≈$4.11 of plan usage)".
 fn rebuild_text(s: &session::Session) -> Option<String> {
     let (tokens, usd) = s.rebuild()?;
-    Some(format!("the next message re-reads ~{} tokens without the cache{}", ui::human(tokens), usd.map_or(String::new(), |u| format!(" (≈ ${u:.2} of plan usage)"))))
+    Some(format!("the next message re-reads ~{} tokens without the cache{}", ui::human(tokens), usd.map_or(String::new(), |u| format!(" (≈${u:.2} of plan usage)"))))
 }
 
 /// `/login`: the provider list (row 0 Claude, then `models::LOGINS`), and the key being typed on a provider's page.
@@ -1567,13 +1567,97 @@ struct LoginPick {
     shown: Option<Instant>,
     /// The model list it came from (enter on a model without a key): esc and a saved key go back to it.
     back: Option<Box<Picker>>,
+    /// The rows with a key or a sign-in when it opened: first in the list, and there to the end (a key taken out does not
+    /// move its row).
+    yours: Vec<usize>,
+    /// The provider is being asked about the typed key (the number of that question), and what it answered to it
+    /// (`models::Tried`): a key that changes since is another one.
+    asking: Option<u64>,
+    tried: Option<String>,
+    /// The question before the selected one's saved key is taken out (ctrl-x), while it stands.
+    removing: Option<String>,
+    /// What a removal did, or why a key was not saved.
+    said: Option<(String, bool)>,
 }
 
 impl LoginPick {
+    /// A click on a row: selects it; true: it was the selected one already (an enter).
+    fn click(&mut self, hit: ui::Hit) -> bool {
+        let ui::Hit::Row(k) = hit else { return false };
+        let Some(to) = self.rows().get(k).copied().filter(|_| self.form.is_none()) else { return false };
+        // a click is no yes to the question before a key goes
+        let asked = self.removing.take().is_some();
+        self.said = None;
+        std::mem::replace(&mut self.sel, to) == to && !asked
+    }
+
     /// The list, on its row `sel`.
     fn at(sel: usize) -> Self {
-        Self { sel, filter: String::new(), form: None, opened: false, shown: None, back: None }
+        let claude = accounts::claude_installed() && accounts::claude_logged_in() != Some(false);
+        let yours = claude.then_some(0).into_iter().chain(models::LOGINS.iter().enumerate().filter(|(_, l)| !models::key_source(l.vars).is_empty()).map(|(i, _)| i + 1)).collect();
+        Self { sel, filter: String::new(), form: None, opened: false, shown: None, back: None, yours, asking: None, tried: None, removing: None, said: None }
     }
+
+    /// The rows the search shows: the ones with a key or a sign-in first.
+    fn rows(&self) -> Vec<usize> {
+        let mut rows = login_shown(&self.filter);
+        rows.sort_by_key(|i| !self.yours.contains(i));
+        rows
+    }
+
+    /// The provider on, but for Claude's row.
+    fn login(&self) -> Option<&'static models::Login> {
+        models::LOGINS.get(self.sel.checked_sub(1)?)
+    }
+
+    /// What it shows depends on.
+    #[allow(clippy::type_complexity)]
+    fn stamp(&self) -> (usize, Option<String>, bool, String, bool, Option<String>, Option<(String, bool)>) {
+        (self.sel, self.form.clone(), self.opened, self.filter.clone(), self.asking.is_some(), self.removing.clone(), self.said.clone())
+    }
+
+    /// The typed key is another one now: what was asked or said about the last one goes.
+    fn edited(&mut self) {
+        (self.asking, self.tried, self.said, self.removing) = (None, None, None, None);
+    }
+}
+
+/// A key typed for a provider that can be asked about it before it is saved.
+fn can_ask(l: &models::Login, typed: &str) -> bool {
+    !typed.trim().is_empty() && l.url != models::ANTSEED && !models::gateway_here(l) && models::not_a_key(typed).is_none()
+}
+
+/// Asks `l` about `key` on a thread; `again` comes back through `tx` with the answer in "tried". Only a clear no keeps a key
+/// from being saved (review 36: any text was "Key saved"; the terminal asks since review 41).
+fn ask_about_key(l: &'static models::Login, key: String, mut again: serde_json::Value, tx: std::sync::mpsc::Sender<serde_json::Value>) {
+    std::thread::spawn(move || {
+        again["tried"] = match models::try_key(l, &key) {
+            models::Tried::Accepted => "accepted",
+            models::Tried::Refused => "refused",
+            models::Tried::Unsaid => "unsaid",
+            models::Tried::Silent => "silent",
+        }.into();
+        again["type"] = "tazuna_key_tried".into();
+        let _ = tx.send(again);
+    });
+}
+
+fn key_refused(l: &models::Login) -> String {
+    format!("{} refused this key: not saved{}", l.name, if models::key(l.vars[0]).is_some() { ", the one before stays" } else { "" })
+}
+
+/// What a provider answered to a key that was saved, where it says something.
+fn key_answer(l: &models::Login, tried: Option<&str>) -> Option<String> {
+    match tried {
+        Some("accepted") => Some(format!("{} accepted the key", l.name)),
+        Some("silent") => Some(format!("not checked, {} didn't answer", l.host())),
+        _ => None,
+    }
+}
+
+/// A saved key taken out, from `/login`'s ctrl-x or its row's Remove in the window.
+fn key_out(l: &models::Login) -> Result<String> {
+    if models::mistral_other(l).is_some() && l.plan { models::remove_old_vibe().map(|()| "the key from before is removed".to_string()) } else { key_remove(l) }
 }
 
 /// `/login`, enter on a provider's page (or the window's Settings): saves the key typed (nothing typed: keeps the one it
@@ -1715,32 +1799,16 @@ fn app_key_login(cmd: &serde_json::Value, tx: &std::sync::mpsc::Sender<serde_jso
     let name = cmd["provider"].as_str().unwrap_or_default();
     let l = models::LOGINS.iter().find(|l| l.name == name);
     let typed = cmd["key"].as_str().unwrap_or_default().trim();
-    // a key typed for a provider that can be asked: asked first, on a thread; the answer comes back here as
-    // `tazuna_key_tried` with this op, and only a clear no keeps it from being saved (review 36: any text was "Key saved")
-    if let Some(l) = l.filter(|l| cmd["type"].is_null() && !typed.is_empty() && l.url != models::ANTSEED && !models::gateway_here(l) && models::not_a_key(typed).is_none()) {
-        let (tx, mut again) = (tx.clone(), cmd.clone());
-        std::thread::spawn(move || {
-            again["tried"] = match models::try_key(l, again["key"].as_str().unwrap_or_default()) {
-                models::Tried::Accepted => "accepted",
-                models::Tried::Refused => "refused",
-                models::Tried::Unsaid => "unsaid",
-                models::Tried::Silent => "silent",
-            }.into();
-            again["type"] = "tazuna_key_tried".into();
-            let _ = tx.send(again);
-        });
+    // a key typed for a provider that can be asked: asked first; the answer comes back here as `tazuna_key_tried`, with this op
+    if let Some(l) = l.filter(|l| cmd["type"].is_null() && can_ask(l, typed)) {
+        ask_about_key(l, typed.to_string(), cmd.clone(), tx.clone());
         return;
     }
     let out = match l {
-        Some(l) if cmd["tried"] == "refused" => Err(anyhow::anyhow!("{} refused this key: not saved{}", l.name, if models::key(l.vars[0]).is_some() { ", the one before stays" } else { "" })),
-        Some(l) if cmd["remove"] == true && models::mistral_other(l).is_some() && l.plan => models::remove_old_vibe().map(|()| "the key from before is removed".to_string()),
-        Some(l) if cmd["remove"] == true => key_remove(l),
+        Some(l) if cmd["tried"] == "refused" => Err(anyhow::anyhow!(key_refused(l))),
+        Some(l) if cmd["remove"] == true => key_out(l),
         Some(l) if l.url == models::ANTSEED && cmd["url"].is_string() => antseed_login(l, cmd, tx),
-        Some(l) => login_save(l, typed, tx, true).map(|t| match cmd["tried"].as_str() {
-            Some("accepted") => format!("{t}; {} accepted it", l.name),
-            Some("silent") => format!("{t}; not checked, {} didn't answer", l.host()),
-            _ => t,
-        }),
+        Some(l) => login_save(l, typed, tx, true).map(|t| [Some(t), key_answer(l, cmd["tried"].as_str())].into_iter().flatten().collect::<Vec<_>>().join("; ")),
         None => Err(anyhow::anyhow!("no provider {name}")),
     };
     let (ok, text) = match out {
@@ -2185,7 +2253,7 @@ fn app_server(a: &Args) -> Result<()> {
                             let ids: Vec<String> = cmd["ids"].as_array().map_or_else(|| vec![s_("id")], |a| a.iter().filter_map(|i| i.as_str().map(String::from)).collect());
                             let done = labels::dir().and_then(|b| match cmd["op"].as_str() {
                                 Some("move") => move_conversations(&b, &ids, Path::new(&s_("from")), Path::new(&s_("to")), cmd["project"].as_str()).map(|()| ids),
-                                Some("pin") => pin_conversation(&b, &s_("id"), Path::new(&s_("dir")), cmd["pinned"] == true).map(|()| ids),
+                                Some("pin") => pin_conversation(&b, &s_("id"), Path::new(&s_("dir")), cmd["pinned"] == true).map(|_| ids),
                                 _ => project_op(&b, &s_("action"), Path::new(&s_("dir")), &s_("name"), &s_("to")),
                             });
                             let mut o = out.lock();
@@ -3238,7 +3306,7 @@ impl Fx {
 }
 
 fn view(design: Design, live: bool, speed: f64) -> View {
-    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None }
+    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None }
 }
 
 fn snapshot(mut replay: Replay, n: usize, (w, h): (u16, u16), design: Design) -> Result<()> {
@@ -4074,7 +4142,7 @@ fn shell_message(cmd: &str) -> Result<String> {
 fn keys_rows() -> Vec<(String, ui::Tone)> {
     use ui::Tone::{Head, Plain, Rule};
     let undo_key = if cfg!(target_os = "macos") { "ctrl-z or cmd-z" } else { "ctrl-z" };
-    let parts: [(&str, &[(&str, &str)]); 3] = [
+    let parts: [(&str, &[(&str, &str)]); 4] = [
         ("Writing", &[("enter", "send"), ("shift-⏎, ctrl-j", "a new line (\\⏎ everywhere)"), ("tab", "complete a /command or an @file"), ("@", "a file of this folder"),
             ("!cmd", "run cmd here; its output goes to the model"), ("ctrl-v", "paste an image"), ("ctrl-g", "write the message in your editor"), ("ctrl-x", "put the message aside, or back"),
             ("↑ ↓", "your earlier messages"), (undo_key, "undo (ctrl-_ too); with shift, redo"), ("drag in the box", "select and copy"),
@@ -4083,6 +4151,8 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
         ("The screen", &[("ctrl-t", "the other design (zen, cockpit)"), ("ctrl-o", "open or fold every step"), ("ctrl-l", "draw the screen again"),
             ("wheel, PgUp", "scroll the conversation (PgDn back down)"), ("drag", "select and copy"), ("click", "a line in full"),
             ("ctrl-s", "mouse off, for the terminal's own selection")]),
+        ("In a list", &[("↑ ↓, a click", "mark a row"), ("enter", "take it (or click it once more; not in /rewind)"), ("esc", "close it; so does a click outside"),
+            ("p", "in /resume: pin a conversation, or not any more"), ("ctrl-x", "in /login: take a saved key out")]),
     ];
     let mut rows = vec![];
     for (head, keys) in parts {
@@ -4095,7 +4165,7 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
     rows.extend([(String::new(), Plain), ("Commands".into(), Head), (String::new(), Rule)]);
     // shorter than the menu's descriptions: an 80-column terminal gives the overlay 72 columns of text
     for (c, what) in [
-        ("model", "Pick the model and its effort"), ("effort", "The model's effort level"), ("usage", "Plan use and API balance; track a provider"),
+        ("model", "Pick the model and its effort"), ("effort", "The model's effort level"), ("login", "Connect a provider, or take its key out"), ("usage", "Plan use and API balance; track a provider"),
         ("resume", "Continue an earlier conversation"), ("project", "File this conversation in a project (none: out of it)"), ("rewind", "Go back to before an earlier message"), ("diff", "What this conversation changed"),
         ("copy", "Copy last reply (or /copy code)"), ("desktop", "Open or focus tazuna Desktop"),
         ("new", "A fresh conversation"), ("mcp", "Your MCP servers (on, off, add)"), ("boss", "A lead model directs Haiku workers"),
@@ -4202,6 +4272,8 @@ struct Earlier {
     named: bool,
     /// the project of its folder it is filed in (conversations.json "project", projects.json), none when not in one
     project: Option<String>,
+    /// when it was pinned (ms since 1970; 0: it is not), by the window or `/resume`'s p
+    pinned: u64,
 }
 
 impl Earlier {
@@ -4223,12 +4295,16 @@ impl Earlier {
     }
 }
 
-/// `/resume` by project: the folder's projects in the order they were made (one it lost after them, by name), then the ones in
-/// none; newest first within each (a stable sort of a newest-first list).
+/// `/resume`'s order: the pinned ones in the order they were pinned (as in the window), then by project, the folder's in the
+/// order they were made (one it lost after them, by name), then the ones in none; newest first within each.
 fn by_project(list: &mut [Earlier], order: &[String]) {
-    list.sort_by_key(|e| match &e.project {
-        Some(p) => (0, order.iter().position(|o| o == p).unwrap_or(order.len()), if order.contains(p) { String::new() } else { p.clone() }),
-        None => (1, 0, String::new()),
+    list.sort_by_cached_key(|e| {
+        let (group, at, project) = match &e.project {
+            _ if e.pinned > 0 => (0, e.pinned as usize, String::new()),
+            Some(p) => (1, order.iter().position(|o| o == p).unwrap_or(order.len()), if order.contains(p) { String::new() } else { p.clone() }),
+            None => (2, 0, String::new()),
+        };
+        (group, at, project, std::cmp::Reverse(e.last_at))
     });
 }
 
@@ -4332,7 +4408,7 @@ impl SessionList {
             continues.insert(sid.to_string(), c.to_string());
         }
         let i = out.iter().position(|s| s.id == sid).unwrap_or_else(|| {
-            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: r["prompt"].as_str().unwrap_or_default().to_string(), last_at: ts, messages: 0, recordings: vec![], named: false, project: None });
+            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: r["prompt"].as_str().unwrap_or_default().to_string(), last_at: ts, messages: 0, recordings: vec![], named: false, project: None, pinned: 0 });
             last_line.push(0);
             out.len() - 1
         });
@@ -4379,6 +4455,7 @@ impl SessionList {
             }
             // "" on a later session: taken out of its project
             e.project = e.ids.iter().rev().find_map(|id| names[id]["project"].as_str()).filter(|p| !p.is_empty()).map(String::from);
+            e.pinned = e.ids.iter().rev().find_map(|id| names[id]["pinned"].as_u64()).unwrap_or(0);
             e
         }).collect()
     }
@@ -4456,7 +4533,7 @@ fn project_name(s: &str) -> String {
 fn sessions_reply(base: &Path, dirs: &[PathBuf], removed: bool, full: &[&str]) -> (Vec<serde_json::Value>, Vec<serde_json::Value>) {
     let folders: Vec<_> = dirs.iter().map(|d| session_folder(d)).collect();
     let names = conversation_names(base);
-    let pinned_at = |e: &Earlier| e.ids.iter().rev().find_map(|id| names[id]["pinned"].as_u64()).filter(|&t| t > 0 && !removed);
+    let pinned_at = |e: &Earlier| Some(e.pinned).filter(|&t| t > 0 && !removed);
     let mut all = folders.clone();
     for f in names.as_object().into_iter().flatten().filter(|(_, n)| n["pinned"].as_u64().is_some_and(|t| t > 0)).filter_map(|(_, n)| n["folder"].as_str()) {
         let f = session_folder(Path::new(f));
@@ -4561,12 +4638,14 @@ fn sessions_of_conversations(base: &Path, ids: &[String], dir: &PathBuf) -> Resu
 
 /// A conversation pinned to the top of the window's list, after the ones pinned before it, or taken from there. It keeps the
 /// folder it is listed in now, as a moved one does, so it is found when the window no longer lists that folder.
-fn pin_conversation(base: &Path, id: &str, dir: &Path, pinned: bool) -> Result<()> {
+fn pin_conversation(base: &Path, id: &str, dir: &Path, pinned: bool) -> Result<u64> {
     one_at_a_time(base, || {
         let dir = session_folder(dir);
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |d| d.as_millis() as u64);
         let sessions = sessions_of_conversations(base, &[id.to_string()], &dir)?;
-        name_conversations(base, &sessions, &[("folder", json!(dir.to_string_lossy())), ("pinned", json!(if pinned { now } else { 0 }))])
+        let at = if pinned { now } else { 0 };
+        name_conversations(base, &sessions, &[("folder", json!(dir.to_string_lossy())), ("pinned", json!(at))])?;
+        Ok(at)
     })
 }
 
@@ -5297,7 +5376,12 @@ fn run_live(
     let mut resume_gone: Vec<(usize, Earlier)> = vec![];
     // what /login and /model last drew from: their rows are built again only when it changes (each frame, some 3,000 rows
     // and 70 providers kept a core ~45% busy while /model was open, review 11)
-    let mut login_drawn: Option<(usize, Option<String>, bool, String)> = None;
+    let mut login_drawn = None;
+    // `/login` asking a provider about a typed key: how many it asked, so a late answer to an earlier one counts for nothing
+    let mut asked_keys = 0u64;
+    // an open picker's frame and what is under each place in it (ui::Areas), and where the button went down in it
+    let (mut picker_area, mut hits): (Option<ratatui::layout::Rect>, Vec<(ratatui::layout::Rect, ui::Hit)>) = (None, vec![]);
+    let mut pressed: Option<Option<ui::Hit>> = None;
     let mut models_drawn: Option<u64> = None;
     // /loop: the running loop (its stop flag, its progress), or the flags of one waiting for PRD.md and TODO.md; and
     // TODO.md's open items when the /loop hint last showed
@@ -5448,11 +5532,12 @@ fn run_live(
         v.sessions = resume_pick.as_ref().map(|(l, i)| {
             let q = resume_filter.as_deref().unwrap_or_default().to_ascii_lowercase();
             let shown: Vec<&Earlier> = l.iter().filter(|e| e.matches(&q)).collect();
-            ui::SessionsPanel { rows: shown.iter().map(|e| e.row()).collect(), groups: shown.iter().map(|e| e.project.clone().unwrap_or_default()).collect(), selected: *i,
+            ui::SessionsPanel { rows: shown.iter().map(|e| e.row()).collect(), groups: shown.iter().map(|e| e.project.clone().unwrap_or_default()).collect(),
+                pins: shown.iter().filter(|e| e.pinned > 0).count(), selected: *i,
                 rename: resume_name.clone(), filing: resume_file.clone(), gone: resume_gone.len(), filter: resume_filter.clone(), total: l.len() }
         });
         v.rewind = rewind_sel.map(|i| ui::RewindPanel { items: live.checkpoints.iter().map(|c| c.text.clone()).collect(), selected: i });
-        let login_now = login.as_ref().map(|lp| (lp.sel, lp.form.clone(), lp.opened, lp.filter.clone()));
+        let login_now = login.as_ref().map(LoginPick::stamp);
         if login_now != login_drawn {
             login_drawn = login_now;
             v.login = login.as_ref().map(|lp| login_panel(lp));
@@ -5631,6 +5716,18 @@ fn run_live(
                     let ms = e["models"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(String::from)).collect();
                     key_models.insert(e["var"].as_str().unwrap_or_default().to_string(), ms);
                 }
+                // what a provider said to the key typed on its page: a no stays there; anything else saves it, as that enter
+                // wanted
+                Some("tazuna_key_tried") => if let Some(lp) = login.as_mut().filter(|lp| lp.asking.is_some() && lp.asking == e["n"].as_u64()) {
+                    lp.asking = None;
+                    if e["tried"] == "refused" {
+                        lp.said = lp.login().map(|l| (format!("{}. Paste another.", key_refused(l)), false));
+                        lp.form = Some(String::new());
+                    } else {
+                        lp.tried = e["tried"].as_str().map(String::from);
+                        ahead = Some(ratatui::crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
+                    }
+                },
                 // a provider's list arrived after its key was saved (login_save): its rows join an open picker
                 Some("tazuna_lists") => {
                     if let Some(pk) = pick.as_mut() {
@@ -5696,6 +5793,7 @@ fn run_live(
                 cost_area = areas.cost;
                 (tool_rows, tokens_area, bars, top_line) = (areas.tool_rows, areas.tokens, areas.bars, areas.top_line);
                 (list_area, list_links, list_rows, task_rows) = (areas.list, areas.list_links, areas.list_rows, areas.task_rows);
+                (picker_area, hits) = (areas.picker, areas.hits);
                 list_top = areas.list_top;
                 diff_top = areas.diff_max_scroll;
                 composer_area = areas.composer;
@@ -5786,11 +5884,12 @@ fn run_live(
                 let clean = text.trim();
                 // route paste into whichever modal input is active, never leaking into the hidden composer
                 if let Some(lp) = login.as_mut() {
+                    lp.edited();
                     if let Some(typed) = lp.form.as_mut() {
                         typed.push_str(clean);
                     } else {
                         lp.filter.push_str(clean);
-                        lp.sel = login_shown(&lp.filter).first().copied().unwrap_or(lp.sel);
+                        lp.sel = lp.rows().first().copied().unwrap_or(lp.sel);
                     }
                     continue;
                 }
@@ -5803,7 +5902,8 @@ fn run_live(
                     continue;
                 }
                 if resume_pick.is_some() {
-                    if let Some(name) = resume_name.as_mut() {
+                    // (into the project being typed too: it went into the search, which opened over it)
+                    if let Some(name) = resume_name.as_mut().or(resume_file.as_mut()) {
                         name.push_str(&clean.replace('\n', " "));
                     } else {
                         let f = resume_filter.get_or_insert_with(String::new);
@@ -5826,47 +5926,78 @@ fn run_live(
                 // gate mouse events while a modal overlay is open so clicks/scrolls/hovers never bleed into dimmed panels behind it
                 let modal_open = pick.is_some() || login.is_some() || resume_pick.is_some() || rewind_sel.is_some();
                 if modal_open {
-                    v.hover = None;
-                    v.hover_call = None;
-                    if over_link {
-                        over_link = false;
-                        use std::io::Write;
-                        let _ = write!(std::io::stdout(), "\x1b]22;default\x1b\\");
-                        let _ = std::io::stdout().flush();
+                    (v.hover, v.hover_call, v.mouse, v.over) = (None, None, None, Some((m.column, m.row)));
+                    let at = ratatui::layout::Position::new(m.column, m.row);
+                    let on = hits.iter().find(|(r, _)| r.contains(at)).map(|h| h.1);
+                    if on.is_some() != over_link {
+                        over_link = on.is_some();
+                        pointer(over_link);
                     }
+                    let enter = Some(ratatui::crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
                     match m.kind {
+                        MouseEventKind::Down(MouseButton::Left) => pressed = Some(on),
+                        // a click, down and up on the same row: the first selects it, one on the selected row is an enter
+                        // (/rewind's changes files: only the key does that)
+                        MouseEventKind::Up(MouseButton::Left) if pressed.take() == Some(on) => match on {
+                            Some(ui::Hit::Page) => if let Some((lp, l)) = login.as_mut().and_then(|lp| lp.login().map(|l| (lp, l))) {
+                                lp.opened = platform::open_url(&models::login_page(l)).is_ok();
+                            },
+                            Some(hit) => {
+                                let again = if let Some(pk) = pick.as_mut() {
+                                    pk.click(hit, &live.model)
+                                } else if let Some(lp) = login.as_mut() {
+                                    lp.click(hit)
+                                } else if let (Some((_, i)), ui::Hit::Row(k)) = (resume_pick.as_mut(), hit) {
+                                    // (not away from a name being typed: it would land on another conversation)
+                                    resume_name.is_none() && resume_file.is_none() && std::mem::replace(i, k) == k
+                                } else {
+                                    if let (Some(i), ui::Hit::Row(k)) = (rewind_sel.as_mut(), hit) {
+                                        *i = k;
+                                    }
+                                    false
+                                };
+                                if again {
+                                    ahead = enter;
+                                }
+                            }
+                            // outside: a list closes, as every other panel does; a page or a name being typed stays
+                            None if picker_area.is_some_and(|r| !r.contains(at)) => {
+                                if login.as_ref().is_some_and(|lp| lp.form.is_none()) {
+                                    login = None;
+                                }
+                                if resume_name.is_none() && resume_file.is_none() {
+                                    (resume_pick, resume_filter) = (None, None);
+                                    resume_gone.clear();
+                                }
+                                (pick, rewind_sel) = (None, None);
+                            }
+                            None => {}
+                        },
                         MouseEventKind::ScrollUp | MouseEventKind::ScrollDown => {
                             let down = matches!(m.kind, MouseEventKind::ScrollDown);
+                            let step = |i: usize, n: usize| if down { (i + 3).min(n.saturating_sub(1)) } else { i.saturating_sub(3) };
                             if let Some(pk) = pick.as_mut() {
-                                if pk.effort_at.is_none() {
-                                    if !pk.in_models {
-                                        let n = pk.group_count().saturating_sub(1);
-                                        pk.psel = if down { (pk.psel + 3).min(n) } else { pk.psel.saturating_sub(3) };
-                                    } else {
-                                        let rows = pk.shown_rows();
-                                        pk.sel = if down { (pk.sel + 3).min(rows.len().saturating_sub(1)) } else { pk.sel.saturating_sub(3) };
-                                    }
-                                }
-                            } else if let Some(lp) = login.as_mut() {
-                                if lp.form.is_none() {
-                                    let sh = login_shown(&lp.filter);
-                                    let at = sh.iter().position(|&x| x == lp.sel).unwrap_or(0);
-                                    let to = if down { (at + 3).min(sh.len().saturating_sub(1)) } else { at.saturating_sub(3) };
-                                    lp.sel = sh.get(to).copied().unwrap_or(lp.sel);
-                                }
-                            } else if let Some((list, i)) = resume_pick.as_mut() {
+                                pk.confirm = false;
+                                let inside = picker_area.is_some_and(|r| r.contains(at));
+                                let left = hits.iter().any(|(r, h)| matches!(h, ui::Hit::Group(_)) && (r.x..r.right()).contains(&m.column));
+                                pk.wheel(if inside { left } else { !pk.in_models }, &live.model, step);
+                            } else if let Some(lp) = login.as_mut().filter(|lp| lp.form.is_none() && lp.removing.is_none()) {
+                                let rows = lp.rows();
+                                let to = step(rows.iter().position(|&x| x == lp.sel).unwrap_or(0), rows.len());
+                                lp.sel = rows.get(to).copied().unwrap_or(lp.sel);
+                                lp.said = None;
+                            } else if let Some((list, i)) = resume_pick.as_mut().filter(|_| resume_name.is_none() && resume_file.is_none()) {
                                 let q = resume_filter.as_deref().unwrap_or_default().to_ascii_lowercase();
-                                let n = list.iter().filter(|e| q.is_empty() || e.row().to_ascii_lowercase().contains(&q)).count();
-                                *i = if down { (*i + 3).min(n.saturating_sub(1)) } else { i.saturating_sub(3) };
+                                *i = step(*i, list.iter().filter(|e| e.matches(&q)).count());
                             } else if let Some(i) = rewind_sel.as_mut() {
-                                let last = live.checkpoints.len().saturating_sub(1);
-                                *i = if down { (*i + 3).min(last) } else { i.saturating_sub(3) };
+                                *i = step(*i, live.checkpoints.len());
                             }
                         }
                         _ => {}
                     }
                     continue;
                 }
+                v.over = None;
                 match m.kind {
                     // in the composer: the cursor goes under the click, and a drag from there selects typed text
                     MouseEventKind::Down(MouseButton::Left) if let Some(i) = composer_area
@@ -5998,9 +6129,7 @@ fn run_live(
                                 || (files_area.is_some_and(|r| r.contains(at)) && !v.changed.is_empty()) || cost_area.is_some_and(|r| r.contains(at))));
                         if over != over_link {
                             over_link = over;
-                            use std::io::Write;
-                            let _ = write!(std::io::stdout(), "\x1b]22;{}\x1b\\", if over { "pointer" } else { "default" });
-                            let _ = std::io::stdout().flush();
+                            pointer(over);
                         }
                     }
                     k if v.diff.is_some() => {
@@ -6062,6 +6191,7 @@ fn run_live(
             continue;
         }
         sel = None;
+        v.over = None; // the keys have the picker: no row lit under a mouse that rests
         // an open permission question owns the keyboard: only y(es), a(lways), n(o)/esc answer it, every other key is
         // ignored, and keys in the first moment after it appears or in a typing burst count for nothing (typing must not
         // approve by accident: answer_key_counts)
@@ -6069,12 +6199,37 @@ fn run_live(
         let stop_key = ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('d'));
         // /login owns the keyboard while open: the providers, then a provider's page with its key being typed
         if let (Some(lp), false) = (login.as_mut(), stop_key) {
+            // the question before a key goes: enter takes it out, any other key leaves it
+            if lp.removing.take().is_some() {
+                if let (KeyCode::Enter, Some(l)) = (key.code, lp.login()) {
+                    let out = key_out(l);
+                    lp.said = Some((format!("{}: {}", l.name, out.as_ref().map_or_else(|e| format!("{e:#}"), Clone::clone)), out.is_ok()));
+                    have = Have::now();
+                }
+                continue;
+            }
+            let take_out = key.code == KeyCode::Delete || (ctrl && key.code == KeyCode::Char('x'));
+            if take_out && lp.form.as_ref().is_none_or(String::is_empty) && let Some(l) = lp.login().filter(|l| models::saved_here(l)) {
+                let here = live.provider.as_ref().is_some_and(|p| l.vars.contains(&p.1.as_str()));
+                lp.edited();
+                lp.form = None;
+                lp.removing = Some(format!("Remove {}'s key from this machine?{}", l.name, if here { " This conversation runs on it: pick another model for its next message." } else { "" }));
+                continue;
+            }
+            if lp.form.is_none() {
+                lp.said = None;
+            }
+            let shown = if lp.form.is_none() { lp.rows() } else { vec![] };
             match (&mut lp.form, key.code) {
-                (Some(_), KeyCode::Esc) if lp.back.is_some() => {
+                (_, KeyCode::Esc) if lp.back.is_some() && lp.filter.is_empty() => {
                     pick = lp.back.take().map(|pk| *pk);
                     login = None;
                 }
-                (Some(_), KeyCode::Esc) => lp.form = None,
+                (Some(_), KeyCode::Esc) => {
+                    lp.edited();
+                    lp.form = None;
+                }
+                (Some(_), KeyCode::Enter) if lp.asking.is_some() => {}
                 // a sign-in's page (oauth.rs): enter signs in, s signs out
                 (Some(_), code) if !models::LOGINS[lp.sel - 1].sign_in().is_empty() => {
                     let early = lp.shown.is_some_and(|t| !answer_key_counts(t.elapsed(), since_key));
@@ -6083,25 +6238,28 @@ fn run_live(
                         login = None;
                     }
                 }
-                // Mistral Vibe's key kept from before (models::MistralUnsure::OldVibe): delete removes it
-                (Some(typed), KeyCode::Delete) if typed.is_empty() && models::LOGINS[lp.sel - 1].plan && models::mistral_other(&models::LOGINS[lp.sel - 1]).is_some()
-                    && models::mistral_unsure() == Some(models::MistralUnsure::OldVibe) => {
-                    let text = models::remove_old_vibe().map_or_else(|e| format!("{e:#}"), |()| "Mistral Vibe: the key from before is removed".into());
-                    s.apply(&json!({"type": "harness_info", "text": text}), live.elapsed_ms());
-                    login = None;
+                (Some(typed), KeyCode::Backspace | KeyCode::Char(_)) => {
+                    match key.code {
+                        KeyCode::Backspace => _ = typed.pop(),
+                        KeyCode::Char('u') if ctrl => typed.clear(),
+                        KeyCode::Char(c) if !ctrl => typed.push(c),
+                        _ => continue,
+                    }
+                    lp.edited();
                 }
-                (Some(typed), KeyCode::Backspace) => {
-                    typed.pop();
+                // the provider first (`tazuna_key_tried` comes back with its answer, and this enter again)
+                (Some(typed), KeyCode::Enter) if lp.tried.is_none() && can_ask(&models::LOGINS[lp.sel - 1], typed) => {
+                    asked_keys += 1;
+                    ask_about_key(&models::LOGINS[lp.sel - 1], typed.clone(), json!({"n": asked_keys}), status_tx.clone());
+                    (lp.asking, lp.said) = (Some(asked_keys), None);
                 }
-                (Some(typed), KeyCode::Char('u')) if ctrl => typed.clear(),
-                (Some(typed), KeyCode::Char(c)) if !ctrl => typed.push(c),
                 (Some(typed), KeyCode::Enter) => {
                     let l = &models::LOGINS[lp.sel - 1];
-                    match login_save(l, typed, &status_tx, false) {
+                    match login_save(l, typed, &status_tx, false).map(|t| [key_answer(l, lp.tried.take().as_deref()), Some(t)].into_iter().flatten().collect::<Vec<_>>().join("; ")) {
                         // Antseed's gateway saved: the page stays for its key
                         Ok(text) if gateway_typed(l, typed) => {
-                            s.apply(&json!({"type": "harness_info", "text": text}), live.elapsed_ms());
                             typed.clear();
+                            lp.said = Some((text, true));
                         }
                         // the key is there: on to its models, from /model where the row it was for waits, or while nothing
                         // can run, where picking one is the step left (review 38)
@@ -6118,12 +6276,11 @@ fn run_live(
                             have = Have::now();
                             login = None;
                         }
-                        Err(e) if typed.is_empty() => s.apply(&json!({"type": "harness_info", "text": format!("{e:#}: paste the key, or esc")}), live.elapsed_ms()),
-                        Err(e) => s.apply(&json!({"type": "harness_info", "text": format!("{e:#}")}), live.elapsed_ms()),
+                        // under the field: behind the page it was not seen
+                        Err(e) => lp.said = Some((if typed.is_empty() { format!("{e:#}: paste the key, or esc") } else { format!("{e:#}") }, false)),
                     }
                 }
                 (None, KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End) => {
-                    let shown = login_shown(&lp.filter);
                     let at = shown.iter().position(|&i| i == lp.sel).unwrap_or(0);
                     let last = shown.len().saturating_sub(1);
                     let to = match key.code {
@@ -6139,17 +6296,17 @@ fn run_live(
                 // type to search: the first match is picked; backspace edits, esc clears the search before it closes
                 (None, KeyCode::Char(c)) if !key.modifiers.contains(KeyModifiers::CONTROL) => {
                     lp.filter.push(c);
-                    lp.sel = login_shown(&lp.filter).first().copied().unwrap_or(lp.sel);
+                    lp.sel = lp.rows().first().copied().unwrap_or(lp.sel);
                 }
                 (None, KeyCode::Backspace) => {
                     lp.filter.pop();
-                    if !login_shown(&lp.filter).contains(&lp.sel) {
-                        lp.sel = login_shown(&lp.filter).first().copied().unwrap_or(1);
+                    if !lp.rows().contains(&lp.sel) {
+                        lp.sel = lp.rows().first().copied().unwrap_or(1);
                     }
                 }
                 (None, KeyCode::Esc) if !lp.filter.is_empty() => lp.filter.clear(),
                 (None, KeyCode::Esc) => login = None,
-                (None, KeyCode::Enter) if !login_shown(&lp.filter).contains(&lp.sel) => {}
+                (None, KeyCode::Enter) if !shown.contains(&lp.sel) => {}
                 (None, KeyCode::Enter) if lp.sel == 0 => {
                     let text = match (accounts::claude_installed(), accounts::claude_logged_in()) {
                         (false, _) => "Claude Code isn't installed: get it at https://claude.com/claude-code and sign in there, then come back here",
@@ -6210,15 +6367,14 @@ fn run_live(
                 let mut close = false;
                 match key.code {
                     KeyCode::Up | KeyCode::Down | KeyCode::PageUp | KeyCode::PageDown | KeyCode::Home | KeyCode::End => {
-                        pk.psel = match key.code {
+                        pk.to_group(match key.code {
                             KeyCode::Up => pk.psel.saturating_sub(1),
                             KeyCode::Down => (pk.psel + 1).min(n),
                             KeyCode::PageUp => pk.psel.saturating_sub(12),
                             KeyCode::PageDown => (pk.psel + 12).min(n),
                             KeyCode::Home => 0,
                             _ => n,
-                        };
-                        pk.sel = pk.shown_rows().iter().position(|&i| pk.cs[i].model == live.model).unwrap_or(0);
+                        }, &live.model);
                     }
                     KeyCode::Enter | KeyCode::Right | KeyCode::Tab => pk.in_models = true,
                     // typing from the providers searches every model (All models), as OMP's search box does
@@ -6487,6 +6643,20 @@ fn run_live(
                     }
                 }
                 KeyCode::Char('r') if !ctrl && *i < list.len() => resume_name = Some(if list[*i].named { list[*i].first.clone() } else { String::new() }),
+                // pinned, or not any more: its place changes, and the selection goes with it
+                KeyCode::Char('p') if !ctrl && *i < list.len() => {
+                    let (id, on, here) = (list[*i].id.clone(), list[*i].pinned == 0, std::env::current_dir().unwrap_or_default());
+                    let title = session::shown(list[*i].first.lines().next().unwrap_or_default(), 40);
+                    match labels::dir().and_then(|b| pin_conversation(&b, &id, &here, on).map(|at| (b, at))) {
+                        Ok((b, at)) => {
+                            list[*i].pinned = at;
+                            by_project(list, &folder_projects(&b, &here));
+                            *i = list.iter().position(|e| e.id == id).unwrap_or(0);
+                            v.toast = Some((format!("{} “{title}”", if on { "pinned" } else { "unpinned" }), Instant::now()));
+                        }
+                        Err(err) => v.toast = Some((format!("not {}: {err:#}", if on { "pinned" } else { "unpinned" }), Instant::now())),
+                    }
+                }
                 KeyCode::Char('m') if !ctrl && *i < list.len() => resume_file = Some(list[*i].project.clone().unwrap_or_default()),
                 KeyCode::Char('d') | KeyCode::Delete if !ctrl && *i < list.len() => {
                     let e = list.remove(*i);
@@ -6902,7 +7072,12 @@ fn run_live(
                 }
                 if text == "/login" {
                     // while nothing can run, on Claude or the provider whose key is there; else on the first with a key of its own
-                    login = Some(LoginPick::at(if v.cant_run.is_some() { have.login_row() } else { 1 }));
+                    let mut lp = LoginPick::at(have.login_row());
+                    // on the first of yours after Claude, or the first there is
+                    if v.cant_run.is_none() {
+                        lp.sel = lp.rows().into_iter().find(|&i| i > 0).unwrap_or(1);
+                    }
+                    login = Some(lp);
                     if v.cant_run.is_some() {
                         look_again(&status_tx, None);
                     }
@@ -7565,6 +7740,13 @@ struct PickerIndex {
     hays: Vec<String>,
     /// (base_model_name, tier_rank) per choice for Low -> Medium -> High -> XHigh -> Max (+ Fast/Lightning/Priority) sorting.
     level_keys: Vec<(String, u8)>,
+    /// Each choice's model id without its reseller's prefix or spelling (`models::id_of`), as a number: the same model at two
+    /// providers has the same one.
+    ids: Vec<usize>,
+    /// How far each is from running: 0 it does, 1 its key only has to be allowed, 2 it needs one, 3 its key does not have it.
+    away: Vec<u8>,
+    /// The row of the model in use, on the provider it runs on.
+    current: Option<usize>,
     /// Cached left-pane groups: All models, Free (runs now), then providers.
     groups: Vec<(String, usize, bool, String)>,
     /// Cached filtered+sorted indices for `(psel, filter)`.
@@ -7597,19 +7779,30 @@ impl PickerIndex {
             hays.push(hay);
             level_keys.push(lk);
         }
-        let usable = |i: usize| matches!(cs[i].state, models::State::Ready | models::State::Unchecked);
+        let mut known: HashMap<String, usize> = HashMap::with_capacity(cs.len());
+        let ids = cs.iter().map(|c| { let n = known.len(); *known.entry(models::id_of(&c.model)).or_insert(n) }).collect();
+        let away: Vec<u8> = cs.iter().map(|c| match c.state { models::State::Ready | models::State::Unchecked => 0, models::State::Untrusted => 1, models::State::NoKey => 2, models::State::NotOnKey => 3 }).collect();
         let free_count = free_flags.iter().filter(|&&f| f).count();
         let mut groups = vec![("All models".to_string(), cs.len(), true, String::new())];
         if free_count > 0 {
             groups.push((FREE_GROUP.to_string(), free_count, true, "Free models ready to run right now".into()));
         }
         groups.extend(models::providers(cs).into_iter().map(|(name, is)| {
-            let ok = is.iter().any(|&i| usable(i));
+            let ok = is.iter().any(|&i| away[i] == 0);
             let note = is.first().and_then(|&i| models::login_of(&cs[i])).map_or("", |l| l.note);
             let why = if ok { String::new() } else { is.first().and_then(|&i| models::why_not(&cs[i])).unwrap_or_default() };
             (name, is.len(), ok, [why.as_str(), note].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n"))
         }));
-        Self { providers, pretty_labels, even_prices, free_flags, hays, level_keys, groups, cache: std::cell::RefCell::new(None) }
+        Self { providers, pretty_labels, even_prices, free_flags, hays, level_keys, ids, away, current: None, groups, cache: std::cell::RefCell::new(None) }
+    }
+
+    /// The models among `rows` that two or more providers have.
+    fn mixed(&self, rows: &[usize]) -> std::collections::HashSet<usize> {
+        let mut first: HashMap<usize, usize> = HashMap::with_capacity(rows.len());
+        rows.iter().filter_map(|&i| {
+            let j = *first.entry(self.ids[i]).or_insert(i);
+            (self.providers[j] != self.providers[i]).then_some(self.ids[i])
+        }).collect()
     }
 
     fn shown(&self, psel: usize, filter: &str, group: Option<&str>) -> Vec<usize> {
@@ -7625,18 +7818,37 @@ impl PickerIndex {
             })
             .filter(|&i| words.is_empty() || words.iter().all(|w| self.hays[i].contains(w.as_str())))
             .collect();
-        let mut first_pos: std::collections::HashMap<&str, usize> = std::collections::HashMap::with_capacity(idxs.len());
-        let keys: Vec<(usize, u8, usize)> = idxs.iter().enumerate().map(|(pos, &i)| {
-            let (ref base, r) = self.level_keys[i];
-            let fp = *first_pos.entry(base.as_str()).or_insert(pos);
-            (fp, r, i)
+        // One model at several providers: its rows together (`mixed`), the one in use first, then those that can run or nearly do. Models in
+        // the catalogue's order, an effort's variants beside each other; in a list of several providers the models that run
+        // somewhere come before those that don't (a search began with rows without a key until review 41).
+        let mixed = self.mixed(&idxs);
+        let across = !matches!(group, Some(g) if g != FREE_GROUP);
+        // (a model's first row speaks for all of them: another provider may spell its name differently)
+        let mut first_of: HashMap<usize, usize> = HashMap::new();
+        let mut bases: HashMap<&str, (usize, u8)> = HashMap::with_capacity(idxs.len());
+        let speaks: Vec<usize> = idxs.iter().map(|&i| if mixed.contains(&self.ids[i]) { *first_of.entry(self.ids[i]).or_insert(i) } else { i }).collect();
+        for (pos, (&i, &r)) in idxs.iter().zip(&speaks).enumerate() {
+            let b = bases.entry(self.level_keys[r].0.as_str()).or_insert((pos, u8::MAX));
+            b.1 = b.1.min(self.away[i]);
+        }
+        let mut keys: Vec<_> = idxs.iter().zip(&speaks).enumerate().map(|(pos, (&i, &r))| {
+            let (base, rank) = &self.level_keys[r];
+            let (at, away) = bases[base.as_str()];
+            let own = mixed.contains(&self.ids[i]);
+            ((if across { away } else { 0 }, at, *rank, if own { r } else { usize::MAX }, own && self.current != Some(i), if own { self.away[i] } else { 0 }, pos), i)
         }).collect();
-        let mut order: Vec<usize> = (0..keys.len()).collect();
-        order.sort_by_key(|&k| (keys[k].0, keys[k].1, k));
-        let out: Vec<usize> = order.into_iter().map(|k| keys[k].2).collect();
+        keys.sort_unstable();
+        let out: Vec<usize> = keys.into_iter().map(|k| k.1).collect();
         *self.cache.borrow_mut() = Some((psel, filter.to_string(), out.clone()));
         out
     }
+}
+
+/// What tells `label` from the name its group stands under: nothing where it only adds a maker in front ("Claude Opus 5.6"
+/// under "Opus 5.6"), its last words where it adds some ("Fast"), else all of it.
+fn more_than(name: &str, label: &str) -> String {
+    let (n, l) = (name.to_lowercase(), label.to_lowercase());
+    if l.ends_with(&n) { String::new() } else { label.get(name.len()..).filter(|_| l.starts_with(&n)).map_or(label, str::trim).to_string() }
 }
 
 /// Groups & orders effort + speed/tier variants (Low → Medium → High → XHigh → Max, then Fast / Lightning / Priority)
@@ -7716,6 +7928,61 @@ impl Picker {
     fn shown_rows(&self) -> Vec<usize> {
         let g = self.group();
         self.index.shown(self.psel, &self.filter, g.as_deref())
+    }
+
+    /// The left pane on its row `i`, its models beside it from the one in use.
+    fn to_group(&mut self, i: usize, model: &str) {
+        self.psel = i;
+        self.sel = self.shown_rows().iter().position(|&i| self.cs[i].model == model).unwrap_or(0);
+    }
+
+    /// A click: the row or provider under it is selected and gets the keys; true: it was already (an enter).
+    fn click(&mut self, hit: ui::Hit, model: &str) -> bool {
+        self.want = None;
+        match (hit, self.effort_at) {
+            (ui::Hit::Level(k), Some(i)) => {
+                let same = std::mem::replace(&mut self.eff[i], k) == k;
+                self.confirm &= same;
+                same
+            }
+            (ui::Hit::Group(k), None) => {
+                let again = self.psel == k && !self.in_models;
+                if self.psel != k {
+                    self.to_group(k, model);
+                }
+                self.in_models = false;
+                again
+            }
+            (ui::Hit::Row(k), None) => {
+                let again = self.sel == k && self.in_models;
+                (self.sel, self.in_models) = (k, true);
+                again
+            }
+            _ => false,
+        }
+    }
+
+    /// The wheel over the providers (`left`) or the models: it moves in the pane it is over, and the keys follow it.
+    fn wheel(&mut self, left: bool, model: &str, step: impl Fn(usize, usize) -> usize) {
+        if self.effort_at.is_some() {
+            return;
+        }
+        self.want = None;
+        self.in_models = !left;
+        if left {
+            self.to_group(step(self.psel, self.group_count()), model);
+        } else {
+            self.sel = step(self.sel, self.shown_rows().len());
+        }
+    }
+
+    /// Where the row `r` is now, by its model and route: a new list may name it differently (its label counts only where one
+    /// route has the model twice). Gone from the list: the place it had, not the top (until review 41).
+    fn row_of(&self, r: Option<&models::Choice>, was: usize) -> usize {
+        let rows = self.shown_rows();
+        let route = |c: &models::Choice| c.route.as_ref().map(|r| (r.0.clone(), r.1.clone()));
+        let same = |i: usize, r: &models::Choice, label: bool| self.cs[i].model == r.model && route(&self.cs[i]) == route(r) && (!label || self.cs[i].label == r.label);
+        r.and_then(|r| [true, false].into_iter().find_map(|label| rows.iter().position(|&i| same(i, r, label)))).unwrap_or(was.min(rows.len().saturating_sub(1)))
     }
 
     /// On the provider waited for (`want`), once it has rows.
@@ -8120,7 +8387,7 @@ fn resume_on(sid: &str, e: &Earlier, cs: &[models::Choice]) -> Result<Option<mod
         return Ok((sid == e.id && e.key_env.is_empty()).then(|| models::claude_row(cs, &e.model)).flatten());
     }
     match resume_in(cs, &Earlier { id: sid.to_string(), ids: e.ids.clone(), model: e.model.clone(), provider: e.provider.clone(), key_env: e.key_env.clone(), effort: e.effort.clone(),
-        first: String::new(), last_at: 0, messages: 0, recordings: vec![], named: false, project: None }) {
+        first: String::new(), last_at: 0, messages: 0, recordings: vec![], named: false, project: None, pinned: 0 }) {
         Some(c) => Ok(Some(c)),
         None => bail!("this conversation ran on {} ({}): /resume shows it, and /model picks a model to go on with", ui::model_short(&e.model), unavailable_because(&e.model)),
     }
@@ -8462,11 +8729,17 @@ fn open_picker(live: &live::Live, keys: &models::KeyModels) -> Result<Picker> {
     }).collect();
     // it opens on the providers, the current one selected and its models beside it, the current model marked
     // on the provider it runs on: Claude's models are the subscription's and several providers' (2026-11-30)
-    let index = PickerIndex::build(&cs);
+    let mut index = PickerIndex::build(&cs);
+    index.current = cs.iter().position(|c| in_use(c, live));
     let psel = opens_on(&cs, &index, live);
     let mut p = Picker { cs, index, sel: 0, eff, prov, filter: String::new(), psel, in_models: false, effort_at: None, effort_only: false, confirm: false, want: None };
     p.sel = p.shown_rows().iter().position(|&i| p.cs[i].model == models::unpinned(&live.model)).unwrap_or(0);
     Ok(p)
+}
+
+/// The row is the model in use, on the provider it runs on.
+fn in_use(c: &models::Choice, live: &live::Live) -> bool {
+    models::same_model(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1))
 }
 
 /// The provider `/model` opens on (its place in `PickerIndex::groups`): the one in use. On Claude while Claude cannot run,
@@ -8515,6 +8788,13 @@ fn alert_question(q: &str, focused: bool) {
         let text: String = q.chars().take(180).collect();
         std::thread::spawn(move || platform::notify("tazuna needs you", &format!("allow {text}")));
     }
+}
+
+/// The mouse's shape over something a click acts on (OSC 22: kitty, Ghostty, foot, WezTerm, xterm; others ignore it).
+fn pointer(on: bool) {
+    use std::io::Write;
+    let _ = write!(std::io::stdout(), "\x1b]22;{}\x1b\\", if on { "pointer" } else { "default" });
+    let _ = std::io::stdout().flush();
 }
 
 /// Up and down in the composer: a row of the draft as drawn; from its first or last row, the message history.
@@ -8626,10 +8906,9 @@ fn login_shown(filter: &str) -> Vec<usize> {
 /// `/login`'s list and page as drawn (from `run_live`'s loop, only when the selection or the page changes).
 #[inline(never)]
 fn login_panel(lp: &LoginPick) -> ui::LoginPanel {
-    let shown = login_shown(&lp.filter);
-    ui::LoginPanel {
-        filter: lp.filter.clone(),
-        rows: std::iter::once(("Claude".to_string(), if !accounts::claude_installed() { "not installed: claude.com/claude-code" }
+    let shown = lp.rows();
+    let removable = lp.login().is_some_and(models::saved_here);
+    let mut rows: Vec<Option<(String, String, String)>> = std::iter::once(("Claude".to_string(), if !accounts::claude_installed() { "not installed: claude.com/claude-code" }
                 else if accounts::claude_logged_in() == Some(false) { "not signed in: `claude auth login` in a terminal" }
                 else { "subscription (the claude CLI's own login)" }.to_string(), String::new()))
             .chain(models::LOGINS.iter().map(|l| {
@@ -8643,13 +8922,18 @@ fn login_panel(lp: &LoginPick) -> ui::LoginPanel {
                 };
                 (l.name.to_string(), state, l.note.to_string())
             }))
-            .enumerate()
-            .filter(|(i, _)| shown.contains(i))
-            .map(|(_, r)| r)
-            .collect(),
+            .map(Some)
+            .collect();
+    ui::LoginPanel {
+        filter: lp.filter.clone(),
+        rows: shown.iter().filter_map(|&i| rows[i].take()).collect(),
+        yours: shown.iter().filter(|i| lp.yours.contains(i)).count(),
         selected: shown.iter().position(|&i| i == lp.sel).unwrap_or(usize::MAX),
+        removable,
+        ask: lp.removing.clone(),
+        said: lp.said.clone(),
         form: lp.form.as_ref().and_then(|typed| {
-            let l = models::LOGINS.get(lp.sel.checked_sub(1)?)?;
+            let l = lp.login()?;
             // a sign-in: how it goes (the browser, or a code to type), and its warning to confirm the first time
             let how = match l.sign_in() {
                 "" => String::new(),
@@ -8667,10 +8951,11 @@ fn login_panel(lp: &LoginPick) -> ui::LoginPanel {
                 other: l.sign_in() == "chatgpt", gateway: (l.url == models::ANTSEED).then(models::antseed_url),
                 // a gateway's address being typed shows as typed: it is no secret, and a typo in it should be seen
                 address: (l.url == models::ANTSEED && !typed.is_empty() && ["https://", "http://"].iter().any(|s| s.starts_with(typed.as_str()) || typed.starts_with(s)))
-                    .then(|| typed.clone()) })
+                    .then(|| typed.clone()), removable, asking: lp.asking.is_some(), said: lp.said.clone() })
         }),
     }
 }
+
 
 /// What `/model` shows depends on, hashed: its rows are built again only when it changes. `note`: the switch's price.
 #[inline(never)]
@@ -8689,8 +8974,17 @@ fn models_panel(pk: &Picker, live: &live::Live, note: String) -> ui::ModelsPanel
     let group = pk.group();
     let show_prov = group.is_none() || group.as_deref() == Some(FREE_GROUP);
     let rows_idx = index.shown(*psel, filter, group.as_deref());
+    let mixed = index.mixed(&rows_idx);
+    // the name a model's group stands under: its rows' shortest
+    let mut names: HashMap<usize, &str> = HashMap::new();
+    for &i in rows_idx.iter().filter(|&&i| mixed.contains(&index.ids[i])) {
+        let (name, l) = (names.entry(index.ids[i]).or_insert(&index.pretty_labels[i]), &index.pretty_labels[i]);
+        if l.chars().count() < name.chars().count() {
+            *name = l;
+        }
+    }
     ui::ModelsPanel {
-        rows: rows_idx.into_iter().map(|i| {
+        rows: rows_idx.iter().enumerate().map(|(at, &i)| {
             let pinned = prov[i] != 0;
             let owned;
             let c = if pinned { owned = models::pinned(&cs[i], prov[i]); &owned } else { &cs[i] };
@@ -8702,10 +8996,23 @@ fn models_panel(pk: &Picker, live: &live::Live, note: String) -> ui::ModelsPanel
                 index.pretty_labels[i].clone()
             };
             let price = if pinned { ui::even_price(&c.price) } else { index.even_prices[i].clone() };
-            let provider = if show_prov && whose != "Claude" && whose != "SubRouter" { whose } else { String::new() };
-            ui::ModelRow { label, provider, place: c.place.clone(), price, note: c.note.clone(), bench: c.bench.clone(), aa: c.aa.clone(),
+            // always said where the list mixes providers (Claude's own and SubRouter's rows were not told apart until review 41)
+            let provider = if show_prov { whose } else { String::new() };
+            let same = mixed.contains(&index.ids[i]).then_some(index.ids[i]);
+            let mut more = same.map_or(String::new(), |id| more_than(names[&id], &label));
+            if provider.to_lowercase().contains(more.trim_matches(['(', ')']).to_lowercase().as_str()) {
+                more.clear(); // "Mistral Vibe (mistral)"
+            }
+            // one provider's two rows of it, called the same: its own ids
+            let ours = |j: &&usize| index.ids[**j] == index.ids[i];
+            if same.is_some() && rows_idx[..at].iter().rev().take_while(ours).chain(rows_idx[at + 1..].iter().take_while(ours))
+                .any(|&j| index.providers[j] == index.providers[i] && index.pretty_labels[j] == index.pretty_labels[i] && cs[j].model != cs[i].model) {
+                more = c.model.clone();
+            }
+            let on = at == *sel;
+            ui::ModelRow { label, provider, same, more, levels: if on { models::levels_text(&c.efforts) } else { String::new() }, pins: on && !cs[i].pins.is_empty(), place: c.place.clone(), price, note: c.note.clone(), bench: c.bench.clone(), aa: c.aa.clone(),
                 state: match c.state { models::State::Ready => 0, models::State::NoKey => 1, models::State::Untrusted => 2, models::State::Unchecked => 3, models::State::NotOnKey => 4 },
-                why: models::why_not(c).unwrap_or_default(), stale: c.stale, current: models::same_model(c, &live.model) && c.route.as_ref().map(|r| (&r.0, &r.1)) == live.provider.as_ref().map(|p| (&p.0, &p.1)) }
+                why: models::why_not(c).unwrap_or_default(), stale: c.stale, current: in_use(c, live) }
         }).collect(),
         selected: *sel,
         filter: filter.clone(),
@@ -8733,15 +9040,13 @@ fn reload_picker(pk: &mut Picker, live: &live::Live, keys: &models::KeyModels) {
     let group = pk.group();
     // the row it was on, by its provider too: a list that arrived moved it to the first reseller of the same id (review 33)
     let row = pk.shown_rows().get(pk.sel).map(|&i| pk.cs[i].clone());
-    let route = |c: &models::Choice| c.route.as_ref().map(|r| (r.0.clone(), r.1.clone()));
     np.filter = std::mem::take(&mut pk.filter);
     np.in_models = pk.in_models;
     np.psel = match group.as_deref() {
         None => 0,
         Some(g) => np.index.groups.iter().position(|(n, ..)| n == g).unwrap_or(0),
     };
-    let rows = np.shown_rows();
-    np.sel = row.and_then(|r| rows.iter().position(|&i| np.cs[i].model == r.model && np.cs[i].label == r.label && route(&np.cs[i]) == route(&r))).unwrap_or(0);
+    np.sel = np.row_of(row.as_ref(), pk.sel);
     np.want = pk.want;
     np.go_to_wanted();
     *pk = np;
@@ -9020,7 +9325,7 @@ mod tests {
         s.apply(&json!({"type": "harness_user", "text": "before the resume"}), 0.0);
         s.apply(&json!({"type": "result", "subtype": "success", "duration_ms": 9_000, "total_cost_usd": 0.0}), 1.0);
         let earlier = super::Earlier { id: "earlier-1".into(), ids: vec!["earlier-1".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-            first: "the earlier task".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None };
+            first: "the earlier task".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0 };
         super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
         assert!(s.blocks.iter().any(|b| matches!(b, session::Block::Prompt(p) if p == "the earlier task")), "the earlier conversation is replayed");
         this_sitting(&mut s);
@@ -9061,7 +9366,7 @@ mod tests {
         };
         let recordings = vec![sitting(1, 27.0), sitting(2, 5.0)];
         let whole = super::Earlier { id: "twice".into(), ids: vec!["twice".into()], model: "claude-opus-5-6".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-            first: "part 1".into(), last_at: 0, messages: 2, recordings: recordings.clone(), named: false, project: None };
+            first: "part 1".into(), last_at: 0, messages: 2, recordings: recordings.clone(), named: false, project: None, pinned: 0 };
         let mut live = live::Live::new("claude-opus-5-6", "medium").unwrap();
         let (mut by_flag, mut by_command) = (Session::new("", "medium"), Session::new("", "medium"));
         super::continue_from(&mut by_flag, &mut live, recordings.last().cloned(), Some(&whole));
@@ -9120,7 +9425,7 @@ mod tests {
         let mut live = live::Live::new("", "").unwrap();
         for (id, warm_until) in [("conv-a", stamp as f64 * 1000.0 + 301_000.0), ("conv-b", b_wall + 300_000.0)] {
             let earlier = super::Earlier { id: id.into(), ids: ids(id), model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-                first: String::new(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None };
+                first: String::new(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0 };
             let mut s = Session::new("", "medium");
             super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
             let got = s.view()["cache"]["warm_until"].as_f64();
@@ -9150,7 +9455,7 @@ mod tests {
         let lines: Vec<_> = events.iter().map(|(t, e)| json!({"t": t, "e": e}).to_string()).collect();
         std::fs::write(&rec, lines.join("\n")).unwrap();
         let earlier = super::Earlier { id: "retry".into(), ids: vec!["retry".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-            first: "answer".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None };
+            first: "answer".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0 };
         let mut live = live::Live::new("", "").unwrap();
         let mut reopened = Session::new("", "medium");
         super::restart_session(&mut live, &mut reopened, Some(&earlier)).unwrap();
@@ -9447,7 +9752,7 @@ mod tests {
             note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let cs = [opus, row];
         let earlier = |model: &str| super::Earlier { id: "own-1-2".into(), ids: vec!["own-1-2".into()], model: model.into(), provider: "Antseed".into(),
-            key_env: "ANTSEED_API_KEY".into(), effort: String::new(), first: String::new(), last_at: 0, messages: 2, recordings: vec![], named: false, project: None };
+            key_env: "ANTSEED_API_KEY".into(), effort: String::new(), first: String::new(), last_at: 0, messages: 2, recordings: vec![], named: false, project: None, pinned: 0 };
         // the seller it ran on, pinned again
         let pinned = format!("{b}@glm-5.3-flash");
         let c = super::resume_in(&cs, &earlier(&pinned)).expect("its model's row");
@@ -9563,6 +9868,148 @@ mod tests {
         assert!(super::can_pick(&row("DeepSeek", "x", "1", Untrusted), &live) && !super::can_pick(&none[2], &live));
     }
 
+    /// One model at several providers stands together, each row by its provider: the one in use, those that run, those whose
+    /// key only has to be allowed, the rest (review 41).
+    #[test]
+    fn one_models_providers_stand_together_the_ones_that_run_first() {
+        use models::State::{NoKey, NotOnKey, Ready, Untrusted};
+        let route = |p: &str| models::LOGINS.iter().find(|l| l.name == p).map(|l| (l.url.to_string(), l.vars[0].to_string(), String::new()));
+        let row = |p: &str, model: &str, label: &str, state: models::State| models::Choice { model: model.into(), label: label.into(), route: route(p), place: p.into(),
+            efforts: ["low", "medium", "high"].map(String::from).to_vec(), price: "1 / 0.1 / 2".into(), note: String::new(), stale: false, state, bench: String::new(), aa: String::new(), pins: vec![] };
+        let cs = vec![row("Mistral", "mistral-large-4", "Mistral Large 4", NoKey), row("OpenRouter", "z-ai/glm-5.4", "GLM 5.4", NoKey), row("DeepInfra", "zai-org/GLM-5.4", "GLM 5.4", NotOnKey),
+            row("Kenari", "kimi-k4", "Kimi K4", Ready), row("Z.ai", "glm-5.4", "GLM 5.4", Ready), row("Novita", "glm-5-4", "GLM 5.4 Fast", Untrusted), row("Together", "glm-5.4", "GLM 5.4", Ready),
+            row("OpenRouter", "z-ai/glm-5.4:free", "GLM 5.4 Free", NoKey), row("Kenari", "solo", "Solo", NoKey), row("Kenari", "vendor/solo", "Solo", NoKey)];
+        let mut live = crate::live::Live::new("glm-5.4", "medium").unwrap();
+        live.provider = route("Together").map(|r| (r.0, r.1));
+        let mut index = super::PickerIndex::build(&cs);
+        index.current = cs.iter().position(|c| super::in_use(c, &live));
+        assert_eq!(index.current, Some(6));
+        let n = cs.len();
+        let mut pk = super::Picker { index, eff: vec![0; n], prov: vec![0; n], cs, sel: 0, filter: "glm".into(), psel: 0, in_models: true, effort_at: None, effort_only: false, confirm: false, want: None };
+        let p = super::models_panel(&pk, &live, String::new());
+        let said: Vec<(&str, bool, &str)> = p.rows.iter().map(|r| (r.provider.as_str(), r.same.is_some(), r.more.as_str())).collect();
+        assert_eq!(said, [("Together", true, ""), ("Z.ai", true, ""), ("Novita", true, "Fast"), ("OpenRouter", true, ""), ("DeepInfra", true, ""), ("OpenRouter", false, "")], "in use, runs, to allow, needs a key, not on it; a suffix is another model");
+        assert!(p.rows[0].current && !p.rows[1].current);
+        assert_eq!((p.rows[0].levels.as_str(), p.rows[1].levels.as_str()), ("effort low to high", ""), "the selected row's");
+        // the whole list: the models that run somewhere, in the catalogue's order, then the others; two rows of one provider are no group
+        pk.filter.clear();
+        let p = super::models_panel(&pk, &live, String::new());
+        let order: Vec<&str> = p.rows.iter().map(|r| r.label.as_str()).collect();
+        assert_eq!((order[0], order[5], &order[6..]), ("GLM 5.4", "Kimi K4", &["Mistral Large 4", "GLM 5.4 Free", "Solo", "Solo"][..]), "{order:?}");
+        assert!(p.rows[8..].iter().all(|r| r.same.is_none()));
+        // one provider's rows stay in its own order, and do not repeat its name
+        pk.psel = pk.index.groups.iter().position(|g| g.0 == "Kenari").unwrap();
+        let p = super::models_panel(&pk, &live, String::new());
+        assert_eq!(p.rows.iter().map(|r| (r.label.as_str(), r.provider.as_str())).collect::<Vec<_>>(), [("Kimi K4", ""), ("Solo", ""), ("Solo", "")]);
+        // one provider's two rows of a grouped model, called the same: their own ids
+        let mut cs = pk.cs.clone();
+        cs.push(row("Z.ai", "coding/glm-5.4", "GLM 5.4", Ready));
+        let pk = super::Picker { index: super::PickerIndex::build(&cs), eff: vec![0; n + 1], prov: vec![0; n + 1], cs, filter: "glm".into(), psel: 0, ..pk };
+        let p = super::models_panel(&pk, &live, String::new());
+        assert_eq!(p.rows.iter().filter(|r| r.provider == "Z.ai").map(|r| r.more.as_str()).collect::<Vec<_>>(), ["glm-5.4", "coding/glm-5.4"]);
+        // a list that comes in: the row keeps its model and route under another name, and its place when it is gone
+        let was = models::Choice { label: "another name".into(), ..pk.cs[4].clone() };
+        let at = |i: usize| pk.shown_rows().iter().position(|&x| x == i).unwrap();
+        assert_eq!(pk.row_of(Some(&was), 0), at(4));
+        assert_eq!(pk.row_of(Some(&models::Choice { model: "gone".into(), ..was.clone() }), 3), 3);
+        assert_eq!(pk.row_of(Some(&models::Choice { model: "gone".into(), ..was }), 99), pk.shown_rows().len() - 1);
+        assert_eq!(pk.row_of(None, 0), 0);
+    }
+
+    #[test]
+    fn what_a_groups_row_adds_to_its_name() {
+        for (name, label, more) in [("Opus 5.6", "Claude Opus 5.6", ""), ("GLM 5.4", "GLM 5.4", ""), ("GLM 5.4", "GLM 5.4 Fast", "Fast"), ("GLM 5.4", "glm 5.4 (fast)", "(fast)"), ("GLM 5.4", "Zhipu 5.4", "Zhipu 5.4"), ("é", "日本語", "日本語")] {
+            assert_eq!(super::more_than(name, label), more, "{label}");
+        }
+        let id = |s: &str| models::id_of(s);
+        assert!(["z-ai/glm-5.4", "GLM-5.4", " glm_5-4 ", &format!("{}@glm-5.4", "a".repeat(40))].iter().all(|s| id(s) == "glm-5-4"), "as routes.ts idOf");
+        assert_eq!((id("z-ai/glm-5.4:free"), id("me@home")), ("glm-5-4:free".into(), "me@home".into()));
+        let lv = |l: &str| models::levels_text(&l.split_whitespace().map(String::from).collect::<Vec<_>>());
+        assert_eq!(["", "high", "low high max", "low medium high xhigh max", "none low medium high", "off high max", "none minimal low"].map(lv),
+            ["no effort levels", "effort high only", "effort low, high, max", "effort low to max", "effort none, low to high", "effort off, high, max", "effort none to low"], "as routes.ts levelsText");
+    }
+
+    /// The mouse in `/model`: a click selects, one on what is selected is an enter, and the keys go where the mouse was.
+    #[test]
+    fn a_click_selects_and_the_next_one_enters() {
+        use crate::ui::Hit::{Group, Level, Page, Row};
+        let c = |model: &str, efforts: usize| models::Choice { model: model.into(), label: model.into(), route: None, place: String::new(), efforts: (0..efforts).map(|i| i.to_string()).collect(), price: "plan".into(), note: String::new(), stale: false,
+            state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
+        let cs = vec![c("one", 3), c("two", 3), c("three", 0), c("four", 0), c("five", 0)];
+        let mut pk = super::Picker { index: super::PickerIndex::build(&cs), eff: vec![0; 5], prov: vec![0; 5], cs, sel: 0, filter: String::new(), psel: 1, in_models: false, effort_at: None, effort_only: false, confirm: false, want: Some("DeepSeek") };
+        assert!(!pk.click(Row(0), "two") && pk.in_models && pk.want.is_none(), "the row was marked, but the keys were in the providers");
+        assert!(pk.click(Row(0), "two"));
+        assert!(!pk.click(Row(1), "two") && pk.sel == 1);
+        assert!(!pk.click(Group(1), "two") && !pk.in_models, "back to the providers");
+        assert!(!pk.click(Row(3), "two") && pk.sel == 3 && pk.in_models, "another row from there: marked by the first click");
+        assert!(!pk.click(Group(1), "two") && !pk.in_models);
+        assert!(pk.click(Group(1), "two"), "and into its models, as enter");
+        assert!(!pk.click(Group(0), "two") && pk.psel == 0 && pk.cs[pk.shown_rows()[pk.sel]].model == "two", "another provider, on the model in use");
+        assert!(!pk.click(Level(1), "two") && !pk.click(Page, "two"));
+        let down = |i: usize, n: usize| (i + 3).min(n - 1);
+        pk.wheel(false, "two", down);
+        assert!(pk.in_models && pk.sel == 4);
+        pk.wheel(true, "two", |i, _| i);
+        assert!(!pk.in_models && pk.psel == 0);
+        // the effort step: only its levels; another level takes back a first enter
+        (pk.effort_at, pk.confirm) = (Some(0), true);
+        assert!(!pk.click(Row(3), "two") && !pk.click(Group(1), "two") && pk.confirm);
+        assert!(pk.click(Level(0), "two") && pk.confirm, "the marked level: enter");
+        assert!(!pk.click(Level(2), "two") && pk.eff[0] == 2 && !pk.confirm);
+        pk.wheel(true, "two", down);
+        assert_eq!((pk.psel, pk.effort_at), (0, Some(0)));
+    }
+
+    /// `/login`: which are yours first, a click, and what goes when the key changes.
+    #[test]
+    fn the_provider_list_starts_with_yours() {
+        let mut lp = super::LoginPick::at(0);
+        let at = |n: &str| models::LOGINS.iter().position(|l| l.name == n).unwrap() + 1;
+        lp.yours = vec![0, at("Moonshot"), at("DeepSeek")];
+        let rows = lp.rows();
+        let mut first = [at("Moonshot"), at("DeepSeek")];
+        first.sort_unstable();
+        assert_eq!((rows.len(), rows[0], &rows[1..3]), (models::LOGINS.len() + 1, 0, &first[..]), "in the list's own order");
+        lp.filter = "deepseek".into();
+        assert_eq!(lp.rows().first(), Some(&at("DeepSeek")));
+        lp.filter.clear();
+        assert!(!lp.click(crate::ui::Hit::Row(2)) && lp.sel == first[1]);
+        assert!(lp.click(crate::ui::Hit::Row(2)));
+        assert!(!lp.click(crate::ui::Hit::Row(9_999)) && !lp.click(crate::ui::Hit::Page) && lp.sel == first[1]);
+        lp.removing = Some("Remove it?".into());
+        assert!(!lp.click(crate::ui::Hit::Row(2)) && lp.removing.is_none(), "a click is no yes");
+        lp.form = Some("sk-stand-in".into());
+        assert!(!lp.click(crate::ui::Hit::Row(1)), "a page is open: no list to click");
+        let was = lp.stamp();
+        (lp.asking, lp.tried, lp.said) = (Some(3), Some("accepted".into()), Some(("no".into(), false)));
+        assert_ne!(lp.stamp(), was);
+        lp.edited();
+        assert!(lp.asking.is_none() && lp.tried.is_none() && lp.said.is_none(), "another key: the answer was about the last one");
+        // who can be asked: a provider with a list, about something that can be a key
+        let l = |n: &str| models::LOGINS.iter().find(|l| l.name == n).unwrap();
+        assert!(super::can_ask(l("DeepSeek"), "sk-stand-in"));
+        assert!(!super::can_ask(l("DeepSeek"), "") && !super::can_ask(l("DeepSeek"), "two words") && !super::can_ask(l("DeepSeek"), "https://x") && !super::can_ask(l("Antseed"), "sk-stand-in") && !super::can_ask(l("OmniRoute"), "sk-stand-in"));
+        assert_eq!([Some("accepted"), Some("silent"), Some("unsaid"), None].map(|t| super::key_answer(l("DeepSeek"), t)), [Some("DeepSeek accepted the key".into()), Some("not checked, api.deepseek.com didn't answer".into()), None, None]);
+    }
+
+    /// `/resume`: the pinned ones first in the order they were pinned, as the window has them; one unpinned goes back to its place.
+    #[test]
+    fn pinned_conversations_come_first() {
+        let e = |id: &str, last_at: u64, pinned: u64, project: Option<&str>| super::Earlier { id: id.into(), ids: vec![id.into()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: id.into(), last_at,
+            messages: 1, recordings: vec![], named: false, project: project.map(String::from), pinned };
+        let mut l = vec![e("a", 9, 0, None), e("b", 8, 70, Some("ui")), e("c", 7, 0, Some("ui")), e("d", 6, 20, None), e("e", 5, 0, Some("lost")), e("f", 4, 0, Some("api"))];
+        let order = ["api".to_string(), "ui".into()];
+        let ids = |l: &[super::Earlier]| l.iter().map(|e| e.id.as_str()).collect::<String>();
+        super::by_project(&mut l, &order);
+        assert_eq!(ids(&l), "dbfcea");
+        l[1].pinned = 0;
+        super::by_project(&mut l, &order);
+        assert_eq!(ids(&l), "dfbcea", "back in its project, by age");
+        l[0].pinned = 0;
+        super::by_project(&mut l, &order);
+        assert_eq!(ids(&l), "fbcead");
+    }
+
     /// A key just saved: the list moves to its provider once that has rows that run, and only until then.
     #[test]
     fn the_model_list_waits_for_the_provider_just_added() {
@@ -9659,7 +10106,7 @@ mod tests {
         let own = id.starts_with("own-");
         super::Earlier { id: id.into(), ids: vec![id.into()], model: model.into(), provider: if own { "DeepSeek".into() } else { String::new() },
             key_env: if own { "DEEPSEEK_API_KEY".into() } else { String::new() }, effort: effort.into(), first: String::new(), last_at: 0, messages: 1,
-            recordings: vec![], named: false, project: None }
+            recordings: vec![], named: false, project: None, pinned: 0 }
     }
     const ALL: [&str; 5] = models::LEVELS;
 
@@ -9845,7 +10292,7 @@ mod tests {
         let row = |state| models::Choice { model: "glm-5".into(), label: "glm-5".into(), route: Some(("https://api.z.ai/api/paas/v4".into(), "ZAI_API_KEY".into(), "1,0.1,3".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state, bench: String::new(), aa: String::new(), pins: vec![] };
         let e = super::Earlier { id: "own-1-b".into(), ids: vec!["5f0c-claude".into(), "own-1-b".into()], model: "glm-5".into(), provider: "Z.ai".into(), key_env: String::new(), effort: String::new(),
-            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None };
+            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0 };
         assert!(super::resume_on("5f0c-claude", &e, &[row(models::State::Ready)]).unwrap().is_none(), "its claude session stays on claude");
         assert!(super::resume_on("own-1-b", &e, &[row(models::State::Unchecked)]).unwrap().is_some(), "an unchecked route as /model takes it");
         assert!(super::resume_on("own-1-b", &e, &[row(models::State::NoKey)]).is_err(), "no way back: the start says why, not claude --resume own-…");
@@ -9856,7 +10303,7 @@ mod tests {
         let row = |url: &str, var: &str| models::Choice { model: "glm-5".into(), label: "glm-5".into(), route: Some((url.into(), var.into(), "1,0.1,3".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let cs = [row("https://api.z.ai/api/paas/v4", "ZAI_API_KEY")];
-        let e = |provider: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "glm-5".into(), provider: provider.into(), key_env: String::new(), effort: String::new(), first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None };
+        let e = |provider: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "glm-5".into(), provider: provider.into(), key_env: String::new(), effort: String::new(), first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0 };
         // it ran on the Coding Plan, which is gone here: shown, not continued on pay-as-you-go Z.ai, which lists the same id
         assert!(super::resume_in(&cs, &e("Z.ai Coding Plan")).is_none());
         assert_eq!(super::resume_in(&cs, &e("Z.ai")).and_then(|c| c.route).map(|r| r.0).as_deref(), Some("https://api.z.ai/api/paas/v4"));
@@ -9941,7 +10388,7 @@ mod tests {
         let row = |var: &str| models::Choice { model: "codestral-2508".into(), label: "codestral-2508".into(), route: Some(("https://api.mistral.ai/v1".into(), var.into(), "0,0,0".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let e = |provider: &str, key_env: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "codestral-2508".into(), provider: provider.into(), key_env: key_env.into(), effort: String::new(),
-            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None };
+            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0 };
         let both = [row("MISTRAL_API_KEY"), row("MISTRAL_VIBE_API_KEY")];
         let var = |c: Option<models::Choice>| c.and_then(|c| c.route).map(|r| r.1);
         assert_eq!(var(super::resume_in(&both, &e("Mistral", "MISTRAL_API_KEY"))).as_deref(), Some("MISTRAL_API_KEY"));
@@ -10837,7 +11284,7 @@ not json"#;
         std::fs::write(&recording, lines).unwrap();
         let earlier = Earlier {
             id: "earlier".into(), ids: vec!["earlier".into()], model: live.model.clone(), provider: String::new(),
-            key_env: String::new(), effort: String::new(), first: "First message".into(), last_at: 0, messages: 1, recordings: vec![recording], named: false, project: None,
+            key_env: String::new(), effort: String::new(), first: "First message".into(), last_at: 0, messages: 1, recordings: vec![recording], named: false, project: None, pinned: 0,
         };
         let mut s = Session::new("", "high");
         for (mode, permission_mode, shown) in [("auto", "auto", "auto"), ("review", "acceptEdits", "review")] {
@@ -10927,7 +11374,7 @@ not json"#;
     #[test]
     fn the_vibe_login_warns_about_mistrals_terms() {
         let sel = |n: &str| crate::models::LOGINS.iter().position(|l| l.name == n).unwrap() + 1;
-        let page = |n: &str| super::login_panel(&super::LoginPick { filter: String::new(), sel: sel(n), form: Some(String::new()), opened: false, shown: None, back: None }).form.unwrap();
+        let page = |n: &str| super::login_panel(&super::LoginPick { form: Some(String::new()), ..super::LoginPick::at(sel(n)) }).form.unwrap();
         let vibe = page("Mistral Vibe");
         assert!(vibe.note.contains("may break its terms") && vibe.note.contains("API use"), "{}", vibe.note);
         assert!(crate::models::LOGINS[sel("Mistral Vibe") - 1].warns() && !crate::models::LOGINS[sel("Mistral") - 1].warns());

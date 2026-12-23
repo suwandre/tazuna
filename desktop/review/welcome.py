@@ -123,8 +123,8 @@ def envkey():
     t = start("--model", "claude-opus-5-5", h=(t.h, t.p)); ck("--model claude: its name stays", "Opus 5.5" in t.text().split("\n")[0], t); t.key("hi", .1); t.key("\r", .1); t.until("╭ model"); ck("--model claude, not there: kept, /model on what runs", "›● DeepSeek" in t.text() and "hi" in box(t), t); t.close()
 def many():
     t = start(env={"DEEPSEEK_API_KEY": "sk-stand-in-0", "OPENAI_API_KEY": "sk-stand-in-1", "MISTRAL_API_KEY": "stand-in-2"}); ck("three keys: counted", "3 keys found: /login to allow one" in t.text(), t); t.close()
-def picker():
-    t = start(); t.say("/model", .8); ck("/model opens on Claude with nothing set up", "›○ Claude" in t.text(), t); t.key("\x1b[C", .2); t.key("\r", .5); ck("enter on Claude's model says why, no effort", "claude not installed" in t.text() and "effort" not in t.text(), t)
+def picker():   # (a saved key is asked about first: of nobody here)
+    t = start(env={"TAZUNA_TRY_KEY_AT": "http://127.0.0.1:9"}); t.say("/model", .8); ck("/model opens on Claude with nothing set up", "›○ Claude" in t.text(), t); t.key("\x1b[C", .2); t.key("\r", .5); ck("enter on Claude's model says why, no effort", "claude not installed" in t.text() and "effort" not in t.text(), t)
     t.say("/model", .8); t.key("deepseek v4 pro", .3); s = t.text(); ck("the list says enter logs in", "enter logs in" in s, t); sel = row(t, "› DeepSeek"); t.key("\r", .5); s = t.text(); ck("enter on a model without a key: its provider's page", "╭ log in to" in s and "effort" not in s, t)
     who = (re.search(r"log in to ([^─]+?) ─", s) or [0, ""])[1]; ck("the page opens no browser by itself", not (pathlib.Path(t.h) / "stub/asked").exists(), t); t.key("\x1b", .4); ck("esc: back in the list, the search kept", "╭ model" in t.text() and "deepseek v4 pro" in t.text(), t)
     t.key("\x15", .1); t.key("\x1b", .3); t.say("/model", .6); down(t, "›○ DeepSeek"); t.key("\x1b[C", .2); t.key("\x1b[B", .2); t.key("\r", .5); t.key("sk-stand-in-000\r", 1.0); s = t.text()

@@ -1359,6 +1359,33 @@ pub fn runs_on(c: &Choice, model: &str) -> bool {
     same_model(c, model) || (unpinned(model) != model && c.model == unpinned(model) && c.route.as_ref().is_some_and(|r| is_antseed(&r.0)))
 }
 
+/// A model's id without its reseller's prefix or spelling, as the window's `idOf` (routes.ts): "z-ai/glm-5.4", "GLM-5.4" and
+/// "glm-5-4" are one id. A suffix (":free", "-fast") is another: a provider sells it as something else.
+pub fn id_of(model: &str) -> String {
+    let m = model.trim();
+    let m = m.split_once('@').filter(|(peer, _)| peer.len() == 40 && peer.chars().all(|c| c.is_ascii_hexdigit())).map_or(m, |(_, id)| id);
+    m.rsplit('/').next().unwrap_or(m).to_lowercase().replace(['.', '_'], "-")
+}
+
+/// A route's effort levels in a few words, as the window's `levelsText`: "effort low, high, max", "effort none, low to max"
+/// (three or more in a row are a range), "no effort levels".
+pub fn levels_text(levels: &[String]) -> String {
+    const SCALE: [&str; 7] = ["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+    let (mut out, mut i): (Vec<String>, usize) = (vec![], 0);
+    while i < levels.len() {
+        let at = SCALE.iter().position(|s| *s == levels[i]);
+        let n = at.map_or(1, |at| levels[i..].iter().zip(&SCALE[at..]).take_while(|(l, s)| l == *s).count());
+        if n >= 3 {
+            out.push(format!("{} to {}", levels[i], levels[i + n - 1]));
+            i += n;
+        } else {
+            out.push(levels[i].clone());
+            i += 1;
+        }
+    }
+    match levels.len() { 0 => "no effort levels".into(), 1 => format!("effort {} only", out[0]), _ => format!("effort {}", out.join(", ")) }
+}
+
 /// A model's name from its id: claude-opus-5-5 → Claude Opus 5.5, gemini-4-argon → Gemini 4 Argon, gpt-oss-120b →
 /// GPT OSS 120B.
 fn display_name(id: &str) -> String {
@@ -2358,7 +2385,11 @@ pub enum Tried {
 /// 9 of 11 providers answered a made-up key with 401 on 2026-12-22; OpenRouter's list is public, so its /key is asked, and
 /// xAI says it with a 400. Where the list answers, it is asked once more without the key: refused then, the key is good.
 pub fn try_key(l: &Login, key: &str) -> Tried {
-    let url = format!("{}/{}", l.url, if l.name == "OpenRouter" { "key" } else { "models" });
+    let base = l.url.to_string();
+    // the checks' stand-in for every provider (desktop/review/pickers.py): never in a release
+    #[cfg(debug_assertions)]
+    let base = std::env::var("TAZUNA_TRY_KEY_AT").unwrap_or(base);
+    let url = format!("{base}/{}", if l.name == "OpenRouter" { "key" } else { "models" });
     try_key_at(&url, l.api == "messages", key)
 }
 

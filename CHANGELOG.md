@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, and its figures are right
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, and its lists answer the mouse
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -39,7 +39,10 @@ shows all of it before you answer, in the terminal and in the window. In the ter
 where it is while the reply goes on, a click on "ran 8 tools" opens all eight, a table too wide for the screen becomes a
 block for each row, and `/diff` shows the changes whatever your git settings and folder are. Cockpit, the terminal's second
 design (Ctrl+T), is one column of figures that are whole at every size, and lists what it leaves out. A lost cache is counted
-only when it was lost, a step's time is the time it ran, and `tazuna -c` opens a conversation of several sittings whole.
+only when it was lost, a step's time is the time it ran, and `tazuna -c` opens a conversation of several sittings whole. The
+terminal's lists answer the mouse: a click marks a row, a second one takes it, a click outside closes the list. `/model` puts one
+model's providers under its name, `/resume` shows and sets your pins (`p`), and `/login` asks a key's provider before it keeps
+the key, and can take one out (Ctrl+X).
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -137,9 +140,9 @@ only when it was lost, a step's time is the time it ran, and `tazuna -c` opens a
   slip in `mcp.json` read as "No servers yet", and in `keys.json` as no key at all, without a word.
 - **Keys:** a key goes to its provider's own free list of models first; a clear no means it isn't saved and the one before
   stays. An address, or text with spaces, is refused. It said "Key saved" to anything. If nobody answers, the key is saved
-  and that is said. In the terminal, `/login` refuses an address or spaces; it doesn't ask the provider yet.
-- **Remove a key (desktop):** under Change key, after a question. Its provider no longer sees your code unless another key
-  uses the same address. There was no way to do it in the window.
+  and that is said. The same in the window and with `/login` in the terminal.
+- **Remove a key:** in the window under Change key, in the terminal with Ctrl+X in `/login`, each after a question. Its provider no
+  longer sees your code unless another key uses the same address. There was no way to do it in either.
 - **MCP servers:** a path in quotes stays one argument ("/Users/me/My Files"); it was cut at the space. In the window a
   removed server comes back with Undo, its login too, and adding one under a name that is taken says what is lost first.
 - **Plugins (desktop):** a plugin that can't be enabled says why; nothing happened. Its code shows at once, not after a
@@ -229,6 +232,19 @@ only when it was lost, a step's time is the time it ran, and `tazuna -c` opens a
   sittings, as `/resume` did; they showed the last one, with its cost alone. The elapsed time goes on from the earlier
   sittings and the files changed in them are listed. It began at 00:01 with "no file changed yet".
 - **Large counts (terminal)** change their unit where they round up: "1.00M", not "1000.0k".
+- **The mouse in lists (terminal):** in `/model`, `/effort`, `/login`, `/resume` and `/rewind` the row under the mouse is tinted, a
+  click marks it, a click on the marked one takes it, and the wheel moves the list it is over. Clicks did nothing. In `/rewind` only
+  Enter goes back, as that drops messages. A page where you type a key stays open when you click beside it.
+- **One model, several providers (terminal):** a search in `/model` shows them under the model's name, each named, those you can use
+  now first, each with its price. The marked one's effort levels are under the list; they showed only after Enter.
+- **`/model` in a small window (terminal):** under 70 columns it shows the providers or the models, not a list the keys moved
+  in while another was on screen. At least half its height is rows; a search with 191 hits showed one.
+- **Before you confirm (terminal):** the effort step shows all of what a switch costs. At 60 columns it broke off before the price.
+  `/login`'s page always says who will see your code; short windows cut that.
+- **`/resume` (terminal):** pinned conversations come first, then each project's, then the rest. `p` pins one, or takes the pin
+  back, for the window too. The key that removes a conversation is named; it wasn't, at any width. The wheel no longer moves the
+  list while you type a name, which gave that name to another conversation.
+- **Long searches (terminal)** show their end, where you type, not their start. What you paste goes into the field you are in.
 
 Mac arm64 builds, 0.10.1 → this: CLI 8,331,328 → 8,430,528 bytes; desktop JS + CSS, summed per-file gzip at level 9,
 376,493 → 382,785 bytes. A made-up log of 10,000 runs in 1,200 conversations and 60 folders, 95 MB of recordings,
@@ -283,6 +299,12 @@ with `-c` on a conversation of 400 calls 46.7 → 47.9 ms, both within noise. Wi
 three are read now, not only the last. CLI 8,645,424 → 8,678,512 bytes; the desktop's own files are unchanged. A new check in a real
 terminal (`desktop/review/cockpit.py`), 99, holds the figures against totals it adds up itself; the build before these changes passes
 29. 682 Rust tests passed, 6 ignored, and 34 for the desktop shell.
+
+The terminal's lists, before → now, Mac arm64, in turn: to the first screen 16.6 → 16.8 ms (40 starts each). `/model` over some
+3,500 rows opens in 82 → 84 ms, a letter typed is on screen after 1.9 → 2.2 ms, an arrow after 4.6 → 4.8 ms, all within
+noise; memory with it open 39.6 → 40.7 MB. CLI 8,678,512 → 8,794,208 bytes; the desktop's own files are unchanged. A key is checked
+with one free request. A new check in a real terminal (`desktop/review/pickers.py`), 266; the build before these changes
+passes 73, as parts of it stop at what that doesn't have. 695 Rust tests passed, 6 ignored, and 34 for the desktop shell.
 No prompt or tool change, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are

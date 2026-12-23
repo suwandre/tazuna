@@ -28,7 +28,7 @@ conversation in the desktop app or use `/resume` in the terminal to open a deskt
 
 ## Sessions
 
-Use `tazuna -c` to continue the latest session in this repository, or `/resume` to choose one. `/rewind` goes back
+Use `tazuna -c` to continue the latest session in this repository, or `/resume` to choose one; `p` there pins it. `/rewind` goes back
 to an earlier message. `/diff` shows the changes from this conversation. Click a line of steps to open it, or press
 Ctrl+O for all of them. PgUp and the mouse wheel scroll back; what you read stays in place while a reply goes on. Sessions are saved under
 `~/.local/share/tazuna/sessions/`. Replay a recording with `tazuna path/to/session.jsonl`.
@@ -62,7 +62,8 @@ off this automatic step. Use `--review-model` with a model ID for a separate rev
 For Claude, tazuna runs the official `claude` CLI. Sign in with `claude auth login`, before starting or in another
 terminal while tazuna is open. With nothing set up yet, the first screen names the ways to a model, and a message you
 send before one is ready stays in the box. With other providers, use `/login` to enter an API key or choose a supported sign-in. Type `/model` to search
-providers and choose a model. A greyed-out provider may need a key. You can switch models without starting over.
+providers and choose a model. A greyed-out provider may need a key. You can switch models without starting over. `/login` asks the
+provider about a key before it saves it, with one free request; Ctrl+X on a saved key takes it out.
 
 **Check what you share.** Selecting a provider sends it your prompts and relevant project context. Adding an API key
 normally marks the provider as trusted. The terminal stores keys in `~/.config/tazuna/keys.json`; a key set in your

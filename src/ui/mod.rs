@@ -979,6 +979,8 @@ pub struct View {
     pub hover: Option<usize>,
     /// Where the mouse is (column, row): a link under it is drawn highlighted.
     pub mouse: Option<(u16, u16)>,
+    /// The same while a picker is open (`mouse` is empty then: nothing behind it answers).
+    pub over: Option<(u16, u16)>,
     /// When the conversation on screen began (ms into tazuna's run): `/new` and `/resume` start the elapsed clock again.
     pub since_ms: f64,
     /// A short note in the composer for a moment ("copied 42 chars"), and when it came.
@@ -1080,7 +1082,27 @@ fn header_model(s: &Session, v: &View) -> (String, String) {
     }
 }
 
+/// What a click in an open picker is on (`Areas::hits`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Hit {
+    /// A row of its list, by its place in the panel's rows.
+    Row(usize),
+    /// `/model`: a provider.
+    Group(usize),
+    /// `/model`: an effort level.
+    Level(usize),
+    /// `/login`: the address where keys are made.
+    Page,
+}
+
+/// A picker as drawn: its frame (a click outside closes it), and what is under each place in it.
+struct Opened {
+    frame: Rect,
+    hits: Vec<(Rect, Hit)>,
+}
+
 /// `/login`: the providers (name, its state now), and a provider's page while its key is typed.
+#[derive(Default)]
 pub struct LoginPanel {
     /// Each provider: its name, its state, the line on its terms (empty: none). How each logs in went with 0.1.196's
     /// longer names: an API key for all but Claude, whose state says it, and the column cut the state at 80 columns.
@@ -1089,10 +1111,18 @@ pub struct LoginPanel {
     pub form: Option<LoginForm>,
     /// What was typed to find a provider (the rows are the ones it finds).
     pub filter: String,
+    /// How many of the first rows have a key or a sign-in already (a heading of their own, as the window's Yours).
+    pub yours: usize,
+    /// The selected one's key is saved here and can be taken out (ctrl-x); the question that asks before it is.
+    pub removable: bool,
+    pub ask: Option<String>,
+    /// What a key's removal did, and whether it went well.
+    pub said: Option<(String, bool)>,
 }
 
 /// A provider's login page, OMP-style: where keys are made (opened in the browser), the key typed so far (its length
 /// only: it shows masked), what saving it does.
+#[derive(Default)]
 pub struct LoginForm {
     pub name: String,
     pub page: String,
@@ -1116,6 +1146,11 @@ pub struct LoginForm {
     pub gateway: Option<String>,
     /// What is typed, shown as it is: a gateway's address, not a key (None: masked).
     pub address: Option<String>,
+    /// The key it has is saved here and can be taken out (ctrl-x).
+    pub removable: bool,
+    /// The provider is being asked about the typed key; what it said, or why nothing was saved (false: a refusal).
+    pub asking: bool,
+    pub said: Option<(String, bool)>,
 }
 
 /// `/resume`: this repo's earlier sessions, newest first ("8m ago · 2 messages · fix the login"), and the one selected.
@@ -1124,6 +1159,8 @@ pub struct SessionsPanel {
     pub rows: Vec<String>,
     /// each row's project ("" none): a heading starts each group when any row is in one
     pub groups: Vec<String>,
+    /// how many of the first rows are pinned (the window's or `p`'s): a group of their own
+    pub pins: usize,
     pub selected: usize,
     /// a new name being typed for the selected one (r)
     pub rename: Option<String>,
@@ -1159,10 +1196,18 @@ pub struct ModelsPanel {
     pub effort: Option<(String, Vec<String>, usize, &'static str, String)>,
 }
 
+#[derive(Default)]
 pub struct ModelRow {
     pub label: String,
     /// Whose it is, said after its name in faint where the list mixes providers ("Mistral"); empty: not said.
     pub provider: String,
+    /// One model at several providers: its rows stand together under its name (the number is the same for all of them), each
+    /// by its provider and, where that is not enough, what tells it from the others ("Fast", its own id).
+    pub same: Option<usize>,
+    pub more: String,
+    /// The selected row's effort levels ("effort low to max"), and whether tab pins one of several providers behind it.
+    pub levels: String,
+    pub pins: bool,
     pub place: String,
     pub price: String,
     pub note: String,
@@ -1239,6 +1284,9 @@ pub struct Areas {
     pub task_rows: Vec<(Rect, usize)>,
     /// Cockpit's pinned question over the stream, where it shows: the overlays still open over both.
     pub pin: Option<Rect>,
+    /// `/model`, `/login`, `/resume` or `/rewind`, while one is open: its frame, and what a click in it is on.
+    pub picker: Option<Rect>,
+    pub hits: Vec<(Rect, Hit)>,
 }
 
 /// One file this conversation changed, with its lines added and removed (git).
@@ -1380,11 +1428,12 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
     if let Some(p) = &v.tasks {
         areas.task_rows = draw_tasks(f, p, th, band);
     }
+    let mut picker = None;
     if let Some(p) = &v.rewind {
-        draw_rewind(f, p, th, band);
+        picker = Some(draw_rewind(f, p, th, band));
     }
     if let Some(p) = &v.sessions {
-        draw_sessions(f, p, th, band);
+        picker = Some(draw_sessions(f, p, th, band));
     }
     if let Some(p) = &v.diff {
         let (hits, max_scroll) = draw_diff(f, &v.changed, p, th, v.mouse, band);
@@ -1392,10 +1441,20 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
         areas.diff_max_scroll = Some(max_scroll);
     }
     if let Some(p) = &v.models {
-        draw_models(f, p, th, band);
+        picker = Some(draw_models(f, p, th, band));
     }
     if let Some(p) = &v.login {
-        draw_login(f, p, th, band);
+        picker = Some(draw_login(f, p, th, band));
+    }
+    if let Some(Opened { frame, hits }) = picker {
+        // the row under the mouse, lifted a little: a click selects it
+        let under = v.over.and_then(|(x, y)| hits.iter().find(|(r, _)| r.contains(ratatui::layout::Position::new(x, y))));
+        for (x, y) in under.into_iter().flat_map(|(r, _)| (r.y..r.bottom()).flat_map(|y| (r.x..r.right()).map(move |x| (x, y)))) {
+            if let Some(c) = f.buffer_mut().cell_mut((x, y)).filter(|c| !c.modifier.contains(Modifier::REVERSED)) {
+                c.set_bg(th.surface);
+            }
+        }
+        (areas.picker, areas.hits) = (Some(frame), hits);
     }
     if let Some(p) = &v.list {
         let top;
@@ -1469,6 +1528,70 @@ fn stable_first(slot: usize, selected: usize, len: usize, room: usize) -> usize 
         tops[slot] = top;
         top
     })
+}
+
+/// A list's rows with a heading over each group (`group`: the one a row is in; None: in none), as the lines they take: a
+/// row, or (with true) the heading of the row after it.
+fn with_heads<K: PartialEq>(len: usize, group: &dyn Fn(usize) -> Option<K>) -> Vec<(usize, bool)> {
+    (0..len).flat_map(|i| {
+        let g = group(i);
+        let starts = g.is_some() && (i == 0 || group(i - 1) != g);
+        [starts.then_some((i, true)), Some((i, false))]
+    }).flatten().collect()
+}
+
+/// The `room` of those lines that show: the selected row, with its heading over it when it is a group's first; a group that
+/// began further up is named on the first line, in place of a row.
+fn heads_in_view<K: PartialEq>(slot: usize, lines: &[(usize, bool)], group: &dyn Fn(usize) -> Option<K>, selected: usize, room: usize) -> Vec<(usize, bool)> {
+    let at = lines.iter().position(|l| *l == (selected, false)).unwrap_or(0);
+    let mut top = stable_first(slot, at, lines.len(), room);
+    let inside = |t: usize| room > 2 && lines.get(t).is_some_and(|l| !l.1 && group(l.0).is_some());
+    if at == top && inside(top) {
+        top -= 1;
+    }
+    let mut out: Vec<(usize, bool)> = lines.iter().skip(top).take(room).copied().collect();
+    if inside(top) {
+        out[0].1 = true;
+    }
+    out
+}
+
+/// What is typed in a field: too long for it, its end ("…the end"), where the typing goes on.
+fn typed_end(t: &str, room: usize) -> String {
+    if t.width() <= room {
+        return t.to_string();
+    }
+    let (mut used, mut from) = (1, t.len());
+    for (i, g) in t.grapheme_indices(true).rev() {
+        used += g.width();
+        if used > room {
+            break;
+        }
+        from = i;
+    }
+    format!("…{}", &t[from..])
+}
+
+/// A page's parts in `room` lines, each with how soon it goes when they are too many: the highest first, 0 never. What is
+/// still too long ends in "…".
+fn fit_parts(mut parts: Vec<(u8, Vec<Line<'static>>)>, room: usize, width: usize) -> Vec<Line<'static>> {
+    while parts.iter().map(|p| p.1.len()).sum::<usize>() > room {
+        let Some(k) = parts.iter().enumerate().rev().filter(|(_, p)| p.0 > 0).max_by_key(|(_, p)| p.0).map(|(k, _)| k) else { break };
+        parts.remove(k);
+    }
+    cut_lines(parts.into_iter().flat_map(|p| p.1).collect(), room, width)
+}
+
+/// The first `n` of `lines`; what follows them shows as a "…" at the end of the last one.
+fn cut_lines(mut lines: Vec<Line<'static>>, n: usize, width: usize) -> Vec<Line<'static>> {
+    if lines.len() > n {
+        lines.truncate(n);
+        if let Some(s) = lines.last_mut().and_then(|l| l.spans.last_mut()) {
+            let t = s.content.trim_end();
+            s.content = if t.width() < width { format!("{t}…") } else { ellipsis(&format!("{t}…"), width) }.into();
+        }
+    }
+    lines
 }
 
 /// An overlay's place in the band: `rows` of content high (as many as fit), from the band's top; a completion menu sits
@@ -2113,63 +2236,67 @@ pub fn files_n(n: usize) -> String {
     if n == 1 { "1 file".into() } else { format!("{n} files") }
 }
 
-fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) {
-    // by project once any is in one: a heading where each group starts (the rows come grouped, main.rs by_project)
-    let grouped = p.groups.iter().any(|g| !g.is_empty());
-    let starts = |i: usize, first: usize| grouped && (i == first || p.groups.get(i) != p.groups.get(i.wrapping_sub(1)));
-    let heads = (0..p.rows.len()).filter(|&i| starts(i, 0)).count();
-    let about = if band.height < 10 { vec![] } else {
-        wrap_words(if grouped { "By project, newest first. Enter resumes on the last model. c starts fresh with a summary." }
-            else { "Enter resumes on the last model. c starts fresh with a summary." }, (band.width as usize).saturating_sub(3).max(10))
+fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Opened {
+    // the pinned ones, then by project once any is in one: a heading where each group starts (the rows come in that order,
+    // main.rs by_project)
+    let filed = p.groups.iter().any(|g| !g.is_empty());
+    let group = |i: usize| (filed || p.pins > 0).then(|| (i < p.pins, if i < p.pins { "" } else { p.groups.get(i).map_or("", String::as_str) }));
+    let lines_all = with_heads(p.rows.len(), &group);
+    let keys = match (&p.rename, &p.filter, p.rows.is_empty(), p.gone > 0) {
+        _ if p.filing.is_some() => "enter files it in that project (none: out of its project)   esc keeps it".to_string(),
+        (Some(_), ..) => "enter saves the name   esc keeps the old one".into(),
+        (None, Some(_), true, _) => "esc clears search".into(),
+        (None, Some(_), ..) => "type to filter   ↑↓ move   enter opens   esc clears search".into(),
+        (None, None, true, true) => "u puts it back   esc closes".into(),
+        (None, None, true, false) => "esc closes".into(),
+        (None, None, false, gone) => format!("↑↓ move   enter opens{}   / find   p {}   r renames   m moves   d removes   esc closes",
+            if gone { "   u puts it back" } else { "" }, if p.selected < p.pins { "unpins" } else { "pins" }),
+    };
+    // the keys that found no room in the frame are said here (d, which removes one, was said at no width until 0.11)
+    let narrow = keys.width() > (band.width as usize).saturating_sub(4) || band.width < 80;
+    let about = match () {
+        _ if band.height < 10 => vec![],
+        _ if narrow && band.height < 16 => wrap_words("c fresh with a summary, / find, p pin, r rename, m move, d remove", (band.width as usize).saturating_sub(3).max(10)),
+        _ => wrap_words(if narrow { "c starts fresh with a summary, / finds, p pins, r renames, m moves, d removes." }
+            else if filed { "By project, newest first. Enter resumes on the last model. c starts fresh with a summary." }
+            else { "Enter resumes on the last model. c starts fresh with a summary." }, (band.width as usize).saturating_sub(3).max(10)),
     };
     let search_h = usize::from(p.filter.is_some());
-    let area = overlay_area(band, p.rows.len().max(1) + heads + about.len() + 1 + search_h, false);
+    let gap = usize::from(band.height >= 14);
+    let area = overlay_area(band, lines_all.len().max(1) + about.len() + gap + search_h, false);
     let count = if p.rows.is_empty() { String::new() } else if p.total > p.rows.len() { format!("{}/{} ({})", p.selected.min(p.rows.len() - 1) + 1, p.rows.len(), p.total) } else { format!("{}/{}", p.selected.min(p.rows.len() - 1) + 1, p.rows.len()) };
-    let keys = match (&p.rename, &p.filter, p.rows.is_empty(), p.gone > 0) {
-        _ if p.filing.is_some() => "enter files it in that project (none: out of its project)   esc keeps it",
-        (Some(_), ..) => "enter saves the name   esc keeps the old one",
-        (None, Some(_), true, _) => "esc clears search",
-        (None, Some(_), ..) => "type to filter   ↑↓ move   enter opens   esc clears search",
-        (None, None, true, true) => "u puts it back   esc closes",
-        (None, None, true, false) => "esc closes",
-        (None, None, false, true) => "↑↓ move   / search   enter opens   c new from it   u puts it back   r renames   m moves   d removes   esc closes",
-        (None, None, false, false) => "↑↓ move   / search   enter opens   c new from it   r renames   m moves   d removes   esc closes",
-    };
-    let inner = overlay(f, th, area, "resume a conversation", &count, keys);
-    let lines_room = inner.height.saturating_sub(about.len() as u16 + 1 + search_h as u16) as usize;
-    // the headings take lines of their own: fewer rows fit (at most half the room goes to them)
-    let room = lines_room.saturating_sub(heads.min(lines_room / 2)).max(1);
-    let first = stable_first(2, p.selected, p.rows.len(), room);
+    let inner = overlay(f, th, area, "resume a conversation", &count, &keys);
+    let room = (inner.height as usize).saturating_sub(about.len() + gap + search_h).max(1);
+    let iw = (inner.width as usize).saturating_sub(2);
     let mut lines: Vec<Line<'static>> = about.into_iter().map(|l| Line::from(Span::styled(format!(" {l}"), st(th.faint)))).collect();
     if let Some(q) = &p.filter {
-        lines.push(Line::from(vec![Span::styled(" › ", st(th.accent)), Span::styled(q.clone(), st(th.text)), Span::styled("▍", st(th.accent)),
+        lines.push(Line::from(vec![Span::styled(" › ", st(th.accent)), Span::styled(typed_end(q, iw.saturating_sub(3)), st(th.text)), Span::styled("▍", st(th.accent)),
             Span::styled(if q.is_empty() { "   type to filter" } else { "" }, st(th.faint))]));
     }
-    lines.push(Line::from(""));
+    if gap > 0 {
+        lines.push(Line::from(""));
+    }
     if p.rows.is_empty() {
         lines.push(Line::from(Span::styled(if p.filter.is_some() { " no conversation matches" } else { " no earlier conversation in this folder" }, st(th.faint))));
     }
-    let iw = (inner.width as usize).saturating_sub(2);
-    for (i, row) in p.rows.iter().enumerate().skip(first).take(room) {
-        if starts(i, first) {
-            let g = &p.groups[i];
-            lines.push(Line::from(Span::styled(format!(" {}", if g.is_empty() { "not in a project".to_string() } else { ellipsis(g, iw) }), st(if g.is_empty() { th.faint } else { th.accent }))));
+    let mut hits = vec![];
+    for (i, head) in heads_in_view(2, &lines_all, &group, p.selected, room) {
+        if head {
+            let (text, color) = match p.groups.get(i).map_or("", String::as_str) {
+                _ if i < p.pins => ("pinned".to_string(), th.accent),
+                "" => (if filed { "not in a project" } else { "newest first" }.to_string(), th.faint),
+                g => (ellipsis(g, iw), th.accent),
+            };
+            lines.push(Line::from(Span::styled(format!(" {text}"), st(color))));
+            continue;
         }
+        let row = &p.rows[i];
+        hits.push((Rect::new(inner.x, inner.y + lines.len() as u16, inner.width, 1), Hit::Row(i)));
         let on = i == p.selected;
         let mark = if on { "›" } else { " " };
         let style = if on { picked(th) } else { st(th.text) };
-        if let Some(name) = &p.filing && on {
-            let w = iw.saturating_sub(14);
-            let tail: String = name.chars().rev().take(w).collect::<Vec<_>>().into_iter().rev().collect();
-            let text = ellipsis(&format!("{mark} project: {tail}▍"), iw);
-            let pad = " ".repeat(iw.saturating_sub(text.width()));
-            lines.push(Line::from(vec![Span::raw(" "), Span::styled(format!("{text}{pad}"), style)]));
-            continue;
-        }
-        if let Some(name) = &p.rename && on {
-            let w = iw.saturating_sub(14);
-            let tail: String = name.chars().rev().take(w).collect::<Vec<_>>().into_iter().rev().collect();
-            let text = ellipsis(&format!("{mark} new name: {tail}▍"), iw);
+        if let Some((what, name)) = p.filing.as_ref().map(|n| ("project", n)).or(p.rename.as_ref().map(|n| ("new name", n))).filter(|_| on) {
+            let text = format!("{mark} {what}: {}▍", typed_end(name, iw.saturating_sub(what.len() + 5)));
             let pad = " ".repeat(iw.saturating_sub(text.width()));
             lines.push(Line::from(vec![Span::raw(" "), Span::styled(format!("{text}{pad}"), style)]));
             continue;
@@ -2204,109 +2331,157 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) {
         }
     }
     f.render_widget(Paragraph::new(lines), inner);
+    Opened { frame: area, hits }
 }
 
-fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
+fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) -> Opened {
     let iw = band.width.saturating_sub(4) as usize;
+    let high = band.height.saturating_sub(2) as usize;
     let wrapped = |text: &str, c: Color| -> Vec<Line<'static>> {
         wrap_words(&commas(text), iw).into_iter().map(|l| Line::from(Span::styled(l, st(c)))).collect()
     };
+    let blank = || (9, vec![Line::from("")]);
+    // what saving allows is said on every page, however short: whole where all of the page fits, else in a line or two
+    let page = |parts: Vec<(u8, Vec<Line<'static>>)>, whole: &str, short: &str, after: Vec<Line<'static>>| {
+        let (whole, short) = (wrapped(whole, th.dim), wrapped(short, th.dim));
+        let fits = parts.iter().map(|p| p.1.len()).sum::<usize>() + whole.len() + after.len() <= high;
+        fit_parts(parts.into_iter().chain([(0, if fits { whole } else { short }), (4, after)]).collect(), high, iw)
+    };
+    // each row's line, for a click
+    let mut rows: Vec<(usize, Hit)> = vec![];
     let (title, keys, lines) = match &p.form {
         // a sign-in's page: its warning first where it has one, how it goes, where the tokens stay
         Some(fm) if !fm.sign_in.is_empty() => {
-            let mut lines = vec![Line::from("")];
+            let mut parts = vec![blank()];
             if !fm.note.is_empty() {
-                lines.extend(wrapped(&fm.note, if fm.confirm { th.warn } else { th.faint }));
-                lines.push(Line::from(""));
+                parts.extend([(if fm.confirm { 0 } else { 5 }, wrapped(&fm.note, if fm.confirm { th.warn } else { th.faint })), blank()]);
             }
-            lines.extend(wrapped(&fm.sign_in, th.text));
+            parts.push((if fm.confirm { 3 } else { 1 }, wrapped(&fm.sign_in, th.text)));
             if fm.has == "signed in" {
-                lines.extend(wrapped(&format!("Signed in now: enter signs in again{}, s signs out.", if fm.other { ", a signs in with another account" } else { "" }), th.ok));
+                parts.push((2, wrapped(&format!("Signed in now: enter signs in again{}, s signs out.", if fm.other { ", a signs in with another account" } else { "" }), th.ok)));
             } else if fm.has.starts_with("signed in") {
-                lines.extend(wrapped("Signed in, but ChatGPT plan use was not allowed: enter signs in again and asks for it.", th.warn));
+                parts.push((2, wrapped("Signed in, but ChatGPT plan use was not allowed: enter signs in again and asks for it.", th.warn)));
             }
-            lines.push(Line::from(""));
-            lines.extend(wrapped(&format!("{} will see the code of the sessions you run on it, so signing in also puts {} on your trusted providers. \
-                The tokens stay in ~/.config/tazuna/logins/, readable by you only, never in the environment the agent's commands see.", fm.name, fm.host), th.dim));
+            parts.push(blank());
+            let lines = page(parts, &format!("{} will see the code of the sessions you run on it, so signing in also puts {} on your trusted providers. \
+                The tokens stay in ~/.config/tazuna/logins/, readable by you only, never in the environment the agent's commands see.", fm.name, fm.host),
+                &format!("{} will see the code you run on it (signing in trusts {}). The tokens stay on this machine, for you only.", fm.name, fm.host), vec![]);
             let keys = match (fm.confirm, fm.has.starts_with("signed in"), fm.other) {
+                (true, ..) if iw < 42 => "enter: yes, sign in   esc back",
                 (true, ..) => "enter: I understand, sign in   esc back",
-                (false, true, true) => "enter signs in again   a another account   s signs out   esc",
+                (false, true, true) => "enter signs in again   a another account   s signs out   esc back",
                 (false, true, false) => "enter signs in again   s signs out   esc back",
                 (false, false, _) => "enter signs in   esc back",
             };
             (format!("sign in to {}", fm.name), keys, lines)
         }
         Some(fm) => {
-            let mut lines = vec![Line::from(""), Line::from(Span::styled(fm.page.clone(), st(th.accent).add_modifier(Modifier::UNDERLINED)))];
-            lines.extend(wrapped(if fm.opened { "opened in your browser" } else { "open it in your browser" }, th.faint));
-            lines.push(Line::from(""));
-            lines.extend(wrapped(&format!("Create or copy your API key in {}.", fm.place), th.warn));
-            lines.push(Line::from(""));
-            lines.push(Line::from(Span::styled(format!("Paste your {} API key", fm.name), st(th.text).add_modifier(Modifier::BOLD))));
+            let link = Line::from(Span::styled(ellipsis(&fm.page, iw), st(th.accent).add_modifier(Modifier::UNDERLINED)));
+            let mut parts = vec![blank(), (1, vec![link]), (6, wrapped(if fm.opened { "opened in your browser" } else { "open it in your browser" }, th.faint)), blank(),
+                (7, wrapped(&format!("Create or copy your API key in {}.", fm.place), th.warn)), blank(),
+                (3, vec![Line::from(Span::styled(ellipsis(&format!("Paste your {} API key", fm.name), iw), st(th.text).add_modifier(Modifier::BOLD)))])];
             if !fm.example.is_empty() {
-                lines.push(Line::from(Span::styled(format!("e.g. {}", fm.example), st(th.faint))));
+                parts.push((8, vec![Line::from(Span::styled(format!("e.g. {}", fm.example), st(th.faint)))]));
             }
             if !fm.note.is_empty() {
-                lines.extend(wrapped(&fm.note, th.warn));
+                parts.push((2, wrapped(&fm.note, th.warn)));
             }
             // Antseed: the gateway the key is for, and how to use one elsewhere
             if let Some(gw) = &fm.gateway {
-                lines.extend(wrapped(&format!("Gateway: {gw}. A gateway on another machine: type its address (https://…) and enter first, \
-                    then its key; http://localhost:8379 goes back to this machine's."), th.faint));
+                parts.push((4, wrapped(&format!("Gateway: {gw}. A gateway on another machine: type its address (https://…) and enter first, \
+                    then its key; http://localhost:8379 goes back to this machine's."), th.faint)));
             }
             let typed = match &fm.address {
-                Some(a) => a.chars().rev().take(iw.saturating_sub(3)).collect::<Vec<_>>().into_iter().rev().collect(),
+                Some(a) => typed_end(a, iw.saturating_sub(3)),
                 None => "•".repeat(fm.typed.min(iw.saturating_sub(3))),
             };
-            lines.push(Line::from(vec![Span::styled("› ", st(th.accent)), Span::styled(typed, st(th.text)), Span::styled("▍", st(th.accent))]));
+            parts.push((0, vec![Line::from(vec![Span::styled("› ", st(th.accent)), Span::styled(typed, st(th.text)), Span::styled("▍", st(th.accent))])]));
+            // what came of the last enter stands under the field: it went into the transcript behind the page until 0.11
+            if fm.asking {
+                parts.push((0, wrapped(&format!("asking {} whether it takes this key…", fm.name), th.dim)));
+            } else if let Some((said, ok)) = &fm.said {
+                parts.push((0, wrapped(said, if *ok { th.ok } else { th.err })));
             // Mistral's unsure key: said where enter's meaning is, so it fits the page at 80x24
-            if fm.has.starts_with("same key as") {
-                lines.extend(wrapped("The same key is saved for Mistral and Mistral Vibe: tazuna cannot tell whether it bills per token or the \
-                    Vibe plan, so neither uses it. Enter with nothing typed keeps it as this provider's key and removes it from the other.", th.warn));
+            } else if fm.has.starts_with("same key as") {
+                parts.push((2, wrapped("The same key is saved for Mistral and Mistral Vibe: tazuna cannot tell whether it bills per token or the \
+                    Vibe plan, so neither uses it. Enter with nothing typed keeps it as this provider's key and removes it from the other.", th.warn)));
             } else if fm.has.starts_with("kept from before") {
-                lines.extend(wrapped("This key was saved for both Mistral and Mistral Vibe before; a new key replaced it under Mistral. Enter \
-                    with nothing typed keeps it as your Vibe key; delete removes it.", th.warn));
+                parts.push((2, wrapped("This key was saved for both Mistral and Mistral Vibe before; a new key replaced it under Mistral. Enter \
+                    with nothing typed keeps it as your Vibe key; ctrl-x removes it.", th.warn)));
             } else if !fm.has.is_empty() {
-                lines.push(Line::from(Span::styled("Enter with nothing typed keeps the key it has.", st(th.faint))));
+                parts.push((5, wrapped(&format!("Enter with nothing typed keeps the key it has{}.", if fm.removable { "; ctrl-x removes it" } else { "" }), th.faint)));
             }
-            lines.push(Line::from(""));
-            lines.extend(wrapped(&format!("{} will see the code of the sessions you run on it, so saving also puts {} on your trusted providers. \
-                The key stays in ~/.config/tazuna/keys.json, readable by you only, and out of the agent's commands.", fm.name, fm.host), th.dim));
-            if fm.has == "key in this terminal only" {
-                lines.extend(wrapped(&format!("{} is set in this terminal only: tazuna started in another terminal or folder does not see it. \
-                    Enter with nothing typed saves it for every folder.", fm.var), th.warn));
+            parts.push(blank());
+            let after = if fm.has == "key in this terminal only" {
+                wrapped(&format!("{} is set in this terminal only: tazuna started in another terminal or folder does not see it. \
+                    Enter with nothing typed saves it for every folder.", fm.var), th.warn)
             } else if fm.has.starts_with("key in the environment") {
-                lines.extend(wrapped(&format!("{} is set in your environment, and it wins over a key saved here.", fm.var), th.dim));
-            }
-            (format!("log in to {}", fm.name), "enter saves the key   esc cancels", lines)
+                wrapped(&format!("{} is set in your environment, and it wins over a key saved here.", fm.var), th.dim)
+            } else {
+                vec![]
+            };
+            let lines = page(parts, &format!("{} will see the code of the sessions you run on it, so saving also puts {} on your trusted providers. \
+                The key stays in ~/.config/tazuna/keys.json, readable by you only, and out of the agent's commands.", fm.name, fm.host),
+                &format!("{} will see the code you run on it (saving trusts {}). The key stays on this machine, for you only.", fm.name, fm.host), after);
+            rows.extend(lines.iter().position(|l| l.spans.first().is_some_and(|s| s.style.add_modifier.contains(Modifier::UNDERLINED))).map(|y| (y, Hit::Page)));
+            (format!("log in to {}", fm.name), if fm.asking { "esc cancels" } else { "enter saves the key   esc cancels" }, lines)
         }
         None => {
-            let mut lines = wrapped("Choose a provider to sign in or add an API key. Pick its model in /model.", th.faint);
-            lines.push(Line::from(""));
+            // (a short window's rows go to the providers)
+            let short = high < 14;
+            let mut lines = if short { vec![] } else { wrapped("Choose a provider to sign in or add an API key. Pick its model in /model.", th.faint) };
+            if !short {
+                lines.push(Line::from(""));
+            }
             // the search, as /model's: what was typed, or how to start one
             lines.push(if p.filter.is_empty() {
                 Line::from(Span::styled("  type to search", st(th.faint)))
             } else {
-                Line::from(vec![Span::styled("› ", st(th.accent)), Span::styled(p.filter.clone(), st(th.text)), Span::styled("▍", st(th.accent)),
-                    Span::styled(match p.rows.len() { 0 => "   no provider matches".to_string(), 1 => "   1 provider".to_string(), n => format!("   {n} providers") }, st(th.faint))])
+                let found = match p.rows.len() { 0 => "   no provider matches".to_string(), 1 => "   1 provider".to_string(), n => format!("   {n} providers") };
+                let found = if found.len() + 15 > iw { String::new() } else { found };
+                Line::from(vec![Span::styled("› ", st(th.accent)), Span::styled(typed_end(&p.filter, iw.saturating_sub(found.len() + 3)), st(th.text)), Span::styled("▍", st(th.accent)), Span::styled(found, st(th.faint))])
             });
-            lines.push(Line::from(""));
+            if !short {
+                lines.push(Line::from(""));
+            }
             if p.rows.is_empty() {
                 lines.extend(wrapped("Try a shorter name or press Esc to show all providers.", th.dim));
             }
-            let nw = p.rows.iter().map(|r| r.0.chars().count()).max().unwrap_or(0);
-            // the rows that fit (some 70 providers since 0.1.196), the selected one in view, its terms' line under them
-            let note = p.rows.get(p.selected).filter(|r| !r.2.is_empty()).map(|r| wrapped(&r.2, th.warn)).unwrap_or_default();
-            let avail = (band.height as usize).saturating_sub(lines.len() + 2 + note.len() + usize::from(!note.is_empty())).max(3);
-            let room = if p.rows.len() > avail { avail.saturating_sub(1).max(2) } else { avail };
-            let first = stable_first(3, p.selected, p.rows.len(), room);
-            for (i, (name, state, _)) in p.rows.iter().enumerate().skip(first).take(room) {
+            // under the rows: what is asked before a key goes, what came of it, else the selected one's terms
+            let tail = match (&p.ask, &p.said, p.rows.get(p.selected).filter(|r| !r.2.is_empty())) {
+                (Some(q), ..) => wrapped(q, th.warn),
+                (None, Some((said, ok)), _) => wrapped(said, if *ok { th.ok } else { th.err }),
+                (None, None, Some(r)) => wrapped(&r.2, th.warn),
+                _ => vec![],
+            };
+            let tail = cut_lines(tail, if p.ask.is_some() { high.saturating_sub(4) } else { (high / 3).max(2) }, iw);
+            // the ones with a key or a sign-in first, under a heading of their own (some 90 providers: which were yours showed
+            // nowhere without reading them all)
+            let group = |i: usize| (p.yours > 0).then_some(i < p.yours);
+            let all = with_heads(p.rows.len(), &group);
+            let avail = high.saturating_sub(lines.len() + tail.len() + usize::from(!tail.is_empty())).max(2);
+            let room = if all.len() > avail { avail.saturating_sub(1).max(2) } else { avail };
+            let shown = heads_in_view(3, &all, &group, p.selected, room);
+            // the state keeps its words beside a long name ("not l…" at 40 columns); two names cut alike keep their ends
+            let nw = p.rows.iter().map(|r| r.0.width()).max().unwrap_or(0).min(iw.saturating_sub(18)).max(8);
+            let name_of = |i: usize| {
+                let cut = ellipsis(&p.rows[i].0, nw);
+                let stem = cut.trim_end_matches('…');
+                if cut != p.rows[i].0 && p.rows.iter().enumerate().any(|(j, r)| j != i && r.0.starts_with(stem)) { mid_cut(&p.rows[i].0, nw, 0) } else { cut }
+            };
+            for &(i, head) in &shown {
+                if head {
+                    lines.push(Line::from(Span::styled(if i < p.yours { "  yours" } else { "  more providers" }, st(th.faint))));
+                    continue;
+                }
+                rows.push((lines.len(), Hit::Row(i)));
+                let (_, state, _) = &p.rows[i];
                 let on = i == p.selected;
                 let mark = if on { "›" } else { " " };
                 let ok = !state.contains("not ");
-                let row = format!("{mark} {name:<nw$}  ");
-                let left = row.chars().count();
-                let st_txt = ellipsis(&undot(state), iw.saturating_sub(left));
+                let name = name_of(i);
+                let row = format!("{mark} {name}{}  ", " ".repeat(nw.saturating_sub(name.width())));
+                let st_txt = ellipsis(&undot(state), iw.saturating_sub(row.width()));
                 if on {
                     let full = format!("{row}{st_txt}");
                     let pad = " ".repeat(iw.saturating_sub(full.width()));
@@ -2318,34 +2493,61 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) {
                     ]));
                 }
             }
-            let below = p.rows.len().saturating_sub(first + room);
+            let below = p.rows.len() - shown.iter().rev().find(|l| !l.1).map_or(0, |l| l.0 + 1).min(p.rows.len());
             if below > 0 {
-                lines.push(Line::from(Span::styled(format!("  ↓ {below} more providers (type to search)"), st(th.faint))));
+                lines.push(Line::from(Span::styled(format!("  ↓ {below} more"), st(th.faint))));
             }
-            if !note.is_empty() {
+            if !tail.is_empty() {
                 lines.push(Line::from(""));
-                lines.extend(note);
+                lines.extend(tail);
             }
-            ("login".to_string(), if p.rows.is_empty() { "esc clears the search" } else if p.filter.is_empty() { "type to search   ↑↓ move   enter logs in   esc closes" } else { "↑↓ move   enter logs in   esc clears the search" }, lines)
+            let keys = match (p.ask.is_some(), p.rows.is_empty(), p.filter.is_empty(), p.removable) {
+                (true, ..) => "enter removes it   esc keeps it",
+                (_, true, ..) => "esc clears the search",
+                (_, _, true, true) => "↑↓ move   enter opens   ctrl-x removes key   type to search   esc closes",
+                (_, _, true, false) => "↑↓ move   enter logs in   type to search   esc closes",
+                (_, _, false, true) if iw >= 66 => "↑↓ move   enter opens   ctrl-x removes key   esc clears the search",
+                _ if iw < 46 => "↑↓ move   enter opens   esc clears",
+                _ => "↑↓ move   enter logs in   esc clears the search",
+            };
+            ("login".to_string(), keys, lines)
         }
     };
-    let inner = overlay(f, th, overlay_area(band, lines.len(), false), &title, "", keys);
-    f.render_widget(Paragraph::new(lines), Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), inner.height));
+    let area = overlay_area(band, lines.len(), false);
+    let inner = overlay(f, th, area, &title, "", keys);
+    let text = Rect::new(inner.x + 1, inner.y, inner.width.saturating_sub(2), inner.height);
+    let hits = rows.into_iter().filter(|(y, _)| *y < text.height as usize).map(|(y, h)| {
+        let wide = if h == Hit::Page { lines[y].width() as u16 } else { text.width };
+        (Rect::new(text.x, text.y + y as u16, wide.min(text.width), 1), h)
+    }).collect();
+    f.render_widget(Paragraph::new(lines), text);
+    Opened { frame: area, hits }
 }
 
-fn draw_rewind(f: &mut Frame, p: &RewindPanel, th: &Theme, band: Rect) {
-    let area = overlay_area(band, p.items.len().max(1) + 2, false);
+fn draw_rewind(f: &mut Frame, p: &RewindPanel, th: &Theme, band: Rect) -> Opened {
+    let keys = "↑↓ move   enter files + conversation   f files   c conversation   esc closes";
+    // where the frame has no room for the keys, what each undoes is said over the list
+    let about = if keys.width() <= (band.width as usize).saturating_sub(4) { "Undo the chosen message and everything after it." }
+        else { "Undo from the chosen message on: enter files + conversation, f files, c conversation." };
+    let mut lines: Vec<Line<'static>> = wrap_words(about, (band.width as usize).saturating_sub(3).max(10)).into_iter().map(|l| Line::from(Span::styled(format!(" {l}"), st(th.faint)))).collect();
+    if band.height >= 14 {
+        lines.push(Line::from(""));
+    }
+    let area = overlay_area(band, p.items.len().max(1) + lines.len(), false);
     let count = if p.items.is_empty() { String::new() } else { format!("{}/{}", p.selected.min(p.items.len() - 1) + 1, p.items.len()) };
-    let inner = overlay(f, th, area, "rewind to before", &count, "↑↓ move   enter files + conversation   f files   c conversation   esc closes");
-    let room = inner.height.saturating_sub(2) as usize;
+    let inner = overlay(f, th, area, "rewind to before", &count, keys);
+    let room = (inner.height as usize).saturating_sub(lines.len()).max(1);
     let first = stable_first(5, p.selected, p.items.len(), room);
-    let mut lines: Vec<Line<'static>> = vec![Line::from(Span::styled(" Undo the chosen message and everything after it.", st(th.faint))), Line::from("")];
+    let mut hits = vec![];
     for (i, text) in p.items.iter().enumerate().skip(first).take(room) {
+        hits.push((Rect::new(inner.x, inner.y + lines.len() as u16, inner.width, 1), Hit::Row(i)));
         let on = i == p.selected;
         let row = ellipsis(&format!("{} {:>2}. {}", if on { "›" } else { " " }, i + 1, plain(text).replace('\n', " ⏎ ")), inner.width as usize);
-        lines.push(Line::from(Span::styled(format!("{row:<w$}", w = if on { inner.width as usize } else { 0 }), if on { picked(th) } else { st(th.text) })));
+        let pad = " ".repeat(if on { (inner.width as usize).saturating_sub(row.width()) } else { 0 });
+        lines.push(Line::from(Span::styled(format!("{row}{pad}"), if on { picked(th) } else { st(th.text) })));
     }
     f.render_widget(Paragraph::new(lines), inner);
+    Opened { frame: area, hits }
 }
 
 /// `name` cut in its middle to `room` characters: the head keeps at least `keep` of them where it can (what tells it from a
@@ -2406,12 +2608,16 @@ fn model_cells(rows: &[(&str, &str)], lw: usize) -> Vec<(String, String)> {
 /// The models list's price heading: USD per million tokens, input / cached input / output.
 const PRICE_HEAD: &str = "$/M in/cached/out";
 
-fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
-    // OMP's layout: the providers on the left, the selected one's models on the right; a narrow screen keeps the models
+fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) -> Opened {
+    // OMP's layout: the providers on the left, the selected one's models on the right. A narrow screen shows the one the
+    // keys are in: it kept the models until 0.11, and ↑↓ moved through providers nobody saw
     let two = band.width >= 70 && !p.groups.is_empty();
+    let solo = !two && !p.groups.is_empty() && !p.in_models && p.effort.is_none();
+    let mut hits: Vec<(Rect, Hit)> = vec![];
     // the providers' pane as wide as its longest row, but at 80 columns no wider than before 0.1.196's long names (they
     // took 11 columns from the models' names, review 11: 19, as then); wider screens give it more, up to 30
-    let gw = if two { p.groups.iter().map(|(n, c, ..)| n.chars().count() + c.to_string().len() + 6).max().unwrap_or(18).clamp(18, (band.width as usize).saturating_sub(60).clamp(19, 30)) } else { 0 };
+    let gw = if solo { band.width.saturating_sub(3) as usize }
+        else if two { p.groups.iter().map(|(n, c, ..)| n.chars().count() + c.to_string().len() + 6).max().unwrap_or(18).clamp(18, (band.width as usize).saturating_sub(60).clamp(19, 30)) } else { 0 };
     // our judge's score without its runs ("6.8", the runs are in the details under the list): two numbers to the right
     // under "bench" and "AA", where "bench (runs)" and "AA index" stood as one double heading (design review 11)
     let score = |b: &str| b.split(" (").next().unwrap_or_default().to_string();
@@ -2423,31 +2629,77 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
     let bw = width("bench", &|r| score(&r.bench).chars().count());
     let aw = width("AA", &|r| r.aa.chars().count());
     let longest = width("model", &|r| r.label.width() + if r.provider.is_empty() { 0 } else { r.provider.width() + 1 });
+    let clears = if band.width < 60 { "esc clears" } else { "esc clears the search" };
+    let on_row = p.rows.get(p.selected);
     let keys = if let Some((_, _, _, k, _)) = &p.effort {
-        k
+        k.to_string()
+    } else if solo {
+        "↑↓ move   → models   type to search   esc closes".into()
     } else if p.rows.is_empty() && !p.filter.is_empty() {
-        "esc clears the search"
-    } else if (p.in_models || !two) && p.rows.get(p.selected).is_some_and(|r| matches!(r.state, 1 | 2) && r.why.contains("/login")) {
-        // a model whose provider has no key (or is not trusted yet): enter goes to that provider's page (review 38)
-        if p.filter.is_empty() { "↑↓ move   enter logs in   ← providers   type to search   esc closes" } else { "↑↓ move   enter logs in   ← providers   esc clears the search" }
-    } else if !p.filter.is_empty() {
-        // esc empties the search first (it said "esc closes", design review 11)
-        "↑↓ move   enter chooses   ← providers   tab pins a provider   esc clears the search"
+        clears.into()
     } else if p.in_models || !two {
-        "↑↓ move   enter chooses   ← providers   tab pins a provider   type to search   esc closes"
+        // a model whose provider has no key (or is not trusted yet): enter goes to that provider's page (review 38)
+        let enter = if on_row.is_some_and(|r| matches!(r.state, 1 | 2) && r.why.contains("/login")) { "enter logs in" } else { "enter chooses" };
+        format!("↑↓ move   {enter}   ← providers{}{}   {}", if on_row.is_some_and(|r| r.pins) { "   tab pins a provider" } else { "" },
+            // esc empties the search first (it said "esc closes", design review 11)
+            if p.filter.is_empty() { "   type to search" } else { "" }, if p.filter.is_empty() { "esc closes" } else { clears })
     } else {
-        "↑↓ providers   → its models   type to search   esc closes"
+        "↑↓ providers   → its models   type to search   esc closes".into()
     };
     // the band's width and height while it is open: filtering does not make it jump
-    let body = overlay(f, th, band, "model", &format!("{} model{}", p.rows.len(), if p.rows.len() == 1 { "" } else { "s" }), keys);
+    let count = if solo { format!("{} providers", p.groups.len().saturating_sub(1)) } else { format!("{} model{}", p.rows.len(), if p.rows.len() == 1 { "" } else { "s" }) };
+    let body = overlay(f, th, band, "model", &count, &keys);
+    let (gname, _, gok, gwhy) = p.groups.get(p.group).cloned().unwrap_or_else(|| ("models".into(), p.rows.len(), true, String::new()));
+    let right = if two { Rect::new(body.x + gw as u16 + 2, body.y, body.width.saturating_sub(gw as u16 + 2), body.height) } else { body };
+    let iw = right.width as usize;
+    // the details under the list: the selected model in full, wrapped; with the providers in hand, the provider's state
+    let said = |text: &str, c: Color| wrap_words(&commas(text), iw.saturating_sub(1)).into_iter().map(|l| Line::from(Span::styled(format!(" {l}"), st(c)))).collect::<Vec<Line<'static>>>();
+    let detail: Vec<Line<'static>> = if !p.in_models && !p.groups.is_empty() {
+        let state = if gok || p.group == 0 { format!("{} models, enter or → to pick one", p.rows.len()) } else { gwhy.clone() };
+        let terms = if gok && p.group > 0 { gwhy.clone() } else { String::new() };
+        [(gname.clone(), th.text), (state, if gok || p.group == 0 { th.dim } else { th.warn }), (terms, th.warn)].into_iter().filter(|(t, _)| !t.is_empty())
+            // a provider's reasons (why it cannot be picked, its terms) a line each: as one wrapped row two sentences ran together
+            .flat_map(|(t, c)| t.split('\n').flat_map(|part| wrap_words(part, iw.saturating_sub(1))).map(|l| Line::from(Span::styled(format!(" {l}"), st(c)))).collect::<Vec<_>>()).collect()
+    } else {
+        on_row.map(|r| {
+            // "free", "free until Dec 9", "via OmniRoute" as they are; only prices in dollars
+            let price = match r.price.as_str() { "plan" => "on the plan".to_string(),
+                p if p.starts_with(crate::models::FROM) => format!("from ${} per M tokens (in / cached / out), by the provider that answers", p[crate::models::FROM.len()..].replace(" / ", " / $").replace("$–", "–")),
+                p if p.matches(" / ").count() == 2 => format!("${} per M tokens (in / cached / out)", p.replace(" / ", " / $").replace("$–", "–")),
+                p if p.contains(" / ") => format!("${} per M tokens (in / out)", p.replace(" / ", " / $")), p => p.to_string() };
+            let scores = [(!r.bench.is_empty()).then(|| format!("bench {}", r.bench)), (!r.aa.is_empty()).then(|| format!("AA {}", r.aa)), Some(r.levels.clone())];
+            let blocked = matches!(r.state, 1 | 2 | 4) && !r.why.is_empty();
+            let why = if blocked { r.why.clone() } else if r.stale { format!("stale: {}", r.note) } else { r.note.clone() };
+            let color = match r.state { 1 | 4 => th.faint, 2 => th.warn, _ if r.stale => th.warn, _ => th.dim };
+            // (in a model's group the row says the provider and the heading the name: both, here)
+            let whose = r.same.map(|_| r.provider.clone());
+            let head: Vec<String> = [Some(commas(&r.label)), whose, Some(price)].into_iter().chain(scores).flatten().filter(|t| !t.is_empty()).collect();
+            // what keeps it from running comes before where it is: a short screen has room for the first of them
+            let mut parts = [(head.join(", "), th.text), (r.place.clone(), th.dim), (why, color)];
+            if blocked {
+                parts.swap(1, 2);
+            }
+            parts.into_iter().filter(|(text, _)| !text.is_empty()).flat_map(|(text, c)| said(&text, c)).collect()
+        }).unwrap_or_default()
+    };
+    // Rows of one model at several providers stand under its name. The list keeps at least half the height (it was one row at
+    // 60x20 under a provider's long note, until 0.11): the details give way, cut with a "…".
+    let group = |i: usize| p.rows[i].same;
+    let all = if solo { vec![] } else { with_heads(p.rows.len(), &group) };
+    let high = right.height.saturating_sub(if solo { 1 } else { 2 }) as usize; // search, header; or the providers' heading
+    let keep = if solo { p.groups.len() } else { all.len() }.min(high.div_ceil(2)).max(1);
+    let detail = cut_lines(detail, high.saturating_sub(keep + 1), iw.saturating_sub(1));
+    let dh = detail.len() as u16;
+    let under = usize::from(dh) + usize::from(dh > 0); // (a gap before the details)
     // the left pane: All models, then the providers, ● usable now, ○ not (no key, not trusted)
-    if two {
+    if two || solo {
         let mut lines = vec![Line::from(Span::styled(" providers", st(th.faint)))];
         let total = p.groups.len();
-        let avail = (body.height as usize).saturating_sub(1).max(1);
+        let avail = (body.height as usize).saturating_sub(1 + if solo { under } else { 0 }).max(1);
         let room = if total > avail { avail.saturating_sub(1).max(1) } else { avail };
         let first = stable_first(0, p.group, total, room);
         for (i, (name, n, ok, _)) in p.groups.iter().enumerate().skip(first).take(room) {
+            hits.push((Rect::new(body.x, body.y + lines.len() as u16, gw as u16, 1), Hit::Group(i)));
             let mark = if i == p.group { "›" } else { " " };
             let dot = if i == 0 { "◆" } else if name == "Pinned & recent" { "★" } else if *ok { "●" } else { "○" };
             let count = if i == 0 { format!(" {n}") } else { format!("  {n}") };
@@ -2474,44 +2726,61 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
             lines.push(Line::from(Span::styled(format!("  ↓ {below} more"), st(th.faint))));
         }
         f.render_widget(Paragraph::new(lines), Rect::new(body.x, body.y, gw as u16, body.height));
-        let sep: Vec<Line<'static>> = (0..body.height).map(|_| Line::from(Span::styled("│", st(th.border)))).collect();
-        f.render_widget(Paragraph::new(sep), Rect::new(body.x + gw as u16, body.y, 1, body.height));
+        if two {
+            let sep: Vec<Line<'static>> = (0..body.height).map(|_| Line::from(Span::styled("│", st(th.border)))).collect();
+            f.render_widget(Paragraph::new(sep), Rect::new(body.x + gw as u16, body.y, 1, body.height));
+        }
     }
-    let right = if two { Rect::new(body.x + gw as u16 + 2, body.y, body.width.saturating_sub(gw as u16 + 2), body.height) } else { body };
-    let iw = right.width as usize;
-    let cut = |s: String| s.chars().take(iw).collect::<String>();
-    let (gname, _, gok, gwhy) = p.groups.get(p.group).cloned().unwrap_or_else(|| ("models".into(), p.rows.len(), true, String::new()));
-    // the details under the list: the selected model in full, wrapped; with the providers in hand, the provider's state
-    let detail: Vec<Line<'static>> = if !p.in_models && two {
-        let state = if gok || p.group == 0 { format!("{} models, enter or → to pick one", p.rows.len()) } else { gwhy.clone() };
-        let terms = if gok && p.group > 0 { gwhy.clone() } else { String::new() };
-        [(gname.clone(), th.text), (state, if gok || p.group == 0 { th.dim } else { th.warn }), (terms, th.warn)].into_iter().filter(|(t, _)| !t.is_empty())
-            // a provider's reasons (why it cannot be picked, its terms) a line each: as one wrapped row two sentences ran together
-            .flat_map(|(t, c)| t.split('\n').flat_map(|part| wrap_words(part, iw.saturating_sub(1))).map(|l| Line::from(Span::styled(format!(" {l}"), st(c)))).collect::<Vec<_>>()).collect()
-    } else {
-        p.rows.get(p.selected).map(|r| {
-            // "free", "free until Dec 9", "via OmniRoute" as they are; only prices in dollars
-            let price = match r.price.as_str() { "plan" => "on the plan".to_string(),
-                p if p.starts_with(crate::models::FROM) => format!("from ${} per M tokens (in / cached / out), by the provider that answers", p[crate::models::FROM.len()..].replace(" / ", " / $").replace("$–", "–")),
-                p if p.matches(" / ").count() == 2 => format!("${} per M tokens (in / cached / out)", p.replace(" / ", " / $").replace("$–", "–")),
-                p if p.contains(" / ") => format!("${} per M tokens (in / out)", p.replace(" / ", " / $")), p => p.to_string() };
-            let scores = [(!r.bench.is_empty()).then(|| format!("bench {}", r.bench)), (!r.aa.is_empty()).then(|| format!("AA {}", r.aa))];
-            let why = match r.state {
-                1 | 2 | 4 if !r.why.is_empty() => r.why.clone(),
-                _ if r.stale => format!("stale: {}", r.note),
-                _ => r.note.clone(),
-            };
-            let color = match r.state { 1 | 4 => th.faint, 2 => th.warn, _ if r.stale => th.warn, _ => th.dim };
-            let head: Vec<String> = [Some(commas(&r.label)), Some(price).filter(|p| !p.is_empty())].into_iter().chain(scores).flatten().collect();
-            [(head.join(", "), th.text), (r.place.clone(), th.dim), (why, color)].into_iter()
-                .filter(|(text, _)| !text.is_empty())
-                .flat_map(|(text, c)| wrap_words(&commas(&text), iw.saturating_sub(1)).into_iter().map(move |l| Line::from(Span::styled(format!(" {l}"), st(c)))))
-                .collect()
-        }).unwrap_or_default()
-    };
-    let dh = (detail.len() as u16).min(right.height.saturating_sub(4)); // at least one row stays
-    let room = right.height.saturating_sub(2 + dh + u16::from(dh > 0)) as usize; // search, header; a gap before the details
-    let first = stable_first(1, p.selected, p.rows.len(), room);
+    let details_at = Rect::new(right.x, right.bottom() - dh, right.width, dh);
+    if solo {
+        f.render_widget(Paragraph::new(detail), details_at);
+        return Opened { frame: band, hits };
+    }
+    // a model chosen: the right pane picks its effort (with Desktop's measured bench hints per level; review 24, C6)
+    if let Some((label, levels, at, _, note)) = &p.effort {
+        let hint = |l: &str| match l.to_ascii_lowercase().as_str() {
+            "default" => "Use the provider's default",
+            "none" | "off" => "No thinking: coding runs often go wrong",
+            "minimal" | "low" => "Much faster, less thorough",
+            "max" => "Slowest and dearest, rarely better",
+            _ => "",
+        };
+        let high = right.height as usize;
+        let wrapped = |t: &str, c: Color| wrap_words(t, iw).into_iter().map(|l| Line::from(Span::styled(l, st(c)))).collect::<Vec<Line<'static>>>();
+        let name = Line::from(vec![Span::styled(ellipsis(&commas(label), iw.saturating_sub(9)), st(th.text).add_modifier(Modifier::BOLD)), Span::styled("   effort", st(th.faint))]);
+        // what the switch costs stays on screen: it was the last line, and went first in a short window
+        let price = cut_lines(if note.is_empty() { vec![] } else { wrapped(&commas(note), th.warn) }, high.saturating_sub(4).max(1), iw);
+        let about = wrapped("A higher level thinks longer and costs more. /effort changes it later; the conversation goes on.", th.faint);
+        let rest = high.saturating_sub(1 + price.len());
+        let room = levels.len().min(rest).max(1);
+        let gaps = (rest - room.min(rest)).min(1 + usize::from(!price.is_empty()));
+        let about = if about.len() + 1 + room + gaps <= rest { about } else { vec![] };
+        let lw = levels.iter().map(|l| l.len()).max().unwrap_or(6);
+        let mut lines = vec![name];
+        lines.extend((gaps > 0).then(|| Line::from("")));
+        let first = stable_first(4, *at, levels.len(), room);
+        for (i, l) in levels.iter().enumerate().skip(first).take(room) {
+            hits.push((Rect::new(right.x, right.y + lines.len() as u16, right.width, 1), Hit::Level(i)));
+            let h = hint(l);
+            let style = if i == *at { picked(th) } else { st(th.text) };
+            let h_style = if i == *at { style.remove_modifier(Modifier::BOLD) } else if matches!(l.as_str(), "none" | "off" | "max") { st(th.warn) } else { st(th.faint) };
+            let head = format!("{} {l:<lw$}", if i == *at { "›" } else { " " });
+            let tail = if h.is_empty() { String::new() } else { format!("  {}", ellipsis(h, iw.saturating_sub(head.width() + 2))) };
+            let pad = if i == *at { " ".repeat(iw.saturating_sub(head.width() + tail.width())) } else { String::new() };
+            lines.push(Line::from(vec![Span::styled(head, style), Span::styled(tail, h_style), Span::styled(pad, style)]));
+        }
+        if !about.is_empty() {
+            lines.push(Line::from(""));
+            lines.extend(about);
+        }
+        if !price.is_empty() {
+            lines.extend((gaps > 1).then(|| Line::from("")));
+            lines.extend(price);
+        }
+        f.render_widget(Paragraph::new(lines), right);
+        return Opened { frame: band, hits };
+    }
+    let room = high.saturating_sub(under);
     let fixed = 2 + pw;
     // hide bench and AA columns when no row in the visible list has any score (matching Desktop)
     let has_scores = p.rows.iter().any(|r| !r.bench.is_empty() || !r.aa.is_empty());
@@ -2536,48 +2805,37 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
     let search = if p.filter.is_empty() {
         Line::from(Span::styled(ellipsis(&format!(" {gname}"), iw), st(th.faint)))
     } else {
-        Line::from(vec![Span::styled("› ", st(th.accent)), Span::styled(cut(p.filter.clone()), st(th.text)), Span::styled("▍", st(th.accent))])
+        Line::from(vec![Span::styled("› ", st(th.accent)), Span::styled(typed_end(&p.filter, iw.saturating_sub(3)), st(th.text)), Span::styled("▍", st(th.accent))])
     };
-    // a model chosen: the right pane picks its effort (with Desktop's measured bench hints per level; review 24, C6)
-    if let Some((label, levels, at, _, note)) = &p.effort {
-        let hint = |l: &str| match l.to_ascii_lowercase().as_str() {
-            "default" => "Use the provider's default",
-            "none" | "off" => "No thinking: coding runs often go wrong",
-            "minimal" | "low" => "Much faster, less thorough",
-            "max" => "Slowest and dearest, rarely better",
-            _ => "",
-        };
-        let lw = levels.iter().map(|l| l.len()).max().unwrap_or(6);
-        let mut lines = vec![Line::from(vec![Span::styled(cut(commas(label)), st(th.text).add_modifier(Modifier::BOLD)), Span::styled("   effort", st(th.faint))]), Line::from("")];
-        for (i, l) in levels.iter().enumerate() {
-            let h = hint(l);
-            let style = if i == *at { picked(th) } else { st(th.text) };
-            let h_style = if i == *at { style.remove_modifier(Modifier::BOLD) } else if matches!(l.as_str(), "none" | "off" | "max") { st(th.warn) } else { st(th.faint) };
-            let head = format!("{} {l:<lw$}", if i == *at { "›" } else { " " });
-            let tail = if h.is_empty() { String::new() } else { format!("  {}", ellipsis(h, iw.saturating_sub(head.width() + 2))) };
-            let pad = if i == *at { " ".repeat(iw.saturating_sub(head.width() + tail.width())) } else { String::new() };
-            lines.push(Line::from(vec![Span::styled(head, style), Span::styled(tail, h_style), Span::styled(pad, style)]));
-        }
-        lines.push(Line::from(""));
-        lines.extend(wrap_words("A higher level thinks longer and costs more. /effort changes it later; the conversation goes on.", iw)
-            .into_iter().map(|l| Line::from(Span::styled(l, st(th.faint)))));
-        if !note.is_empty() {
-            lines.push(Line::from(""));
-            lines.extend(wrap_words(&commas(note), iw).into_iter().map(|l| Line::from(Span::styled(l, st(th.warn)))));
-        }
-        f.render_widget(Paragraph::new(lines), right);
-        return;
-    }
     let mut lines: Vec<Line<'static>> = vec![search, cols(" ", "model", "", PRICE_HEAD, "bench", "AA", st(th.faint), false)];
+    let view = heads_in_view(1, &all, &group, p.selected, room);
     // a label from before 0.3.7 ("deepseek-v4.1-flash-1017 · fast") with a comma for its dot
-    let labels: Vec<String> = p.rows.iter().skip(first).take(room).map(|r| commas(&r.label)).collect();
-    let shown: Vec<(&str, &str)> = p.rows.iter().skip(first).take(room).zip(&labels).map(|(r, l)| (l.as_str(), r.provider.as_str())).collect();
-    for ((i, r), (name, prov)) in p.rows.iter().enumerate().skip(first).take(room).zip(model_cells(&shown, lw)) {
+    let labels: Vec<String> = view.iter().map(|l| commas(&p.rows[l.0].label)).collect();
+    // under a model's name a row is its provider's, a step in, and what tells it from the provider's other row
+    let shown: Vec<(&str, &str)> = view.iter().zip(&labels).map(|(l, label)| match &p.rows[l.0] { r if r.same.is_some() => (r.provider.as_str(), r.more.as_str()), r => (label.as_str(), r.provider.as_str()) }).collect();
+    let step = if iw < 36 { "" } else { "  " };
+    let (alone, grouped) = (model_cells(&shown, lw), model_cells(&shown, lw.saturating_sub(step.len())));
+    for (k, &(i, head)) in view.iter().enumerate() {
+        let r = &p.rows[i];
+        if head {
+            // the group's name: its shortest ("Opus 5.6" of "Claude Opus 5.6"), and how many providers have it
+            let ours = |x: &&ModelRow| x.same == r.same;
+            let mine = || p.rows[i..].iter().take_while(ours).chain(p.rows[..i].iter().rev().take_while(ours));
+            let name = mine().map(|x| commas(&x.label)).min_by_key(|l| l.chars().count()).unwrap_or_default();
+            let mut who: Vec<&str> = mine().map(|x| x.provider.as_str()).collect();
+            who.sort_unstable();
+            who.dedup();
+            let n = format!("  {}{}", who.len(), if name.width() + 16 <= iw { " providers" } else { "" });
+            lines.push(Line::from(vec![Span::styled(format!("  {}", ellipsis(&name, iw.saturating_sub(n.len() + 2))), st(th.text).add_modifier(Modifier::BOLD)), Span::styled(n, st(th.faint))]));
+            continue;
+        }
+        hits.push((Rect::new(right.x, right.y + lines.len() as u16, right.width, 1), Hit::Row(i)));
         let on = i == p.selected && (p.in_models || !two);
         let mark = if on { "›" } else if r.current { "•" } else { " " };
         let color = match r.state { 1 | 4 => th.faint, 2 => th.warn, 3 => th.dim, _ if r.stale => th.warn, _ => th.text };
+        let (name, prov) = if r.same.is_some() { (format!("{step}{}", grouped[k].0), &grouped[k].1) } else { (alone[k].0.clone(), &alone[k].1) };
         // the selected row as every list's: the accent fill (it was the row's own ink reversed)
-        lines.push(cols(mark, &name, &prov, &tight(&r.price), &score(&r.bench), &r.aa, if on { picked(th) } else { st(color) }, on));
+        lines.push(cols(mark, &name, prov, &tight(&r.price), &score(&r.bench), &r.aa, if on { picked(th) } else { st(color) }, on));
     }
     if p.rows.is_empty() {
         lines.truncate(1);
@@ -2588,10 +2846,8 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) {
         }
     }
     f.render_widget(Paragraph::new(lines), right);
-    if dh > 0 {
-        let at = Rect::new(right.x, right.y + right.height - dh, right.width, dh);
-        f.render_widget(Paragraph::new(detail), at);
-    }
+    f.render_widget(Paragraph::new(detail), details_at);
+    Opened { frame: band, hits }
 }
 
 /// `s` in lines of at most `w` characters, broken between words (a word longer than a line is split).
@@ -6102,7 +6358,7 @@ pub fn split_row(f: &mut Frame, area: Rect, left: Line<'static>, right: Line<'st
 mod tests {
     /// A live cockpit view with nothing open.
     fn live_view() -> View {
-        View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None }
+        View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None }
     }
 
     /// Finished blocks' rows come from the cache only while they are made of the same things: an edited reply, a fold, a
@@ -6179,7 +6435,7 @@ mod tests {
     #[test]
     fn the_narrow_header_puts_the_cost_after_the_status() {
         let s = Session::new("", "medium");
-        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         term.draw(|f| { draw(f, &s, &v); }).unwrap();
         let top = (0..80).map(|x| term.backend().buffer()[(x, 0)].symbol().to_string()).collect::<String>();
@@ -6191,7 +6447,7 @@ mod tests {
     fn replay_strip_keeps_state_and_real_keys_without_a_live_composer() {
         let mut s = Session::new("Why does the retry test fail?", "medium");
         for design in [Design::Cockpit, Design::Zen] {
-            let mut v = View { design, expand_all: false, scroll: 0, clock_ms: 18_000.0, speed: 0.25, paused: false, live: false, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+            let mut v = View { design, expand_all: false, scroll: 0, clock_ms: 18_000.0, speed: 0.25, paused: false, live: false, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
             for (width, height) in [(40, 12), (80, 24), (120, 34), (160, 40)] {
                 for paused in [false, true] { for expanded in [false, true] { for initialized in [false, true] {
                     (v.paused, v.expand_all) = (paused, expanded);
@@ -6464,9 +6720,9 @@ mod tests {
             assert_eq!(stable_first(slot, 40, 3, 2), 1);
             assert_eq!(stable_first(slot, 0, 50, 5), 0);
         }
-        let p = LoginPanel { filter: "no-such-provider".into(), rows: vec![], selected: usize::MAX, form: None };
+        let p = LoginPanel { filter: "no-such-provider".into(), rows: vec![], selected: usize::MAX, form: None, ..Default::default() };
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
-        term.draw(|f| draw_login(f, &p, Design::Zen.theme(), f.area())).unwrap();
+        term.draw(|f| { draw_login(f, &p, Design::Zen.theme(), f.area()); }).unwrap();
         let text = term.backend().buffer().content.iter().map(|c| c.symbol()).collect::<String>();
         assert!(text.contains("no provider matches") && text.contains("esc clears") && !text.contains("enter logs in"));
     }
@@ -6488,12 +6744,12 @@ mod tests {
                 1 => "no key: set the environment variable SUBROUTER_API_KEY before starting tazuna".into(),
                 2 => "not trusted: the code would go to subrouter.ai; add the line subrouter.ai to ~/.config/tazuna/trusted-providers".into(),
                 _ => String::new(),
-            }, stale, current: false };
+            }, stale, current: false, ..Default::default() };
         let mut p = ModelsPanel { rows: vec![row("Opus 5.5", 0, false), row("deepseek-v4.1-flash-1017 (fast)", 1, false), row("gpt-6.1-sol", 2, true), row("gpt-6-luna", 0, true)], selected: 0, filter: String::new(),
             groups: vec![("All models".into(), 4, true, String::new()), ("SubRouter".into(), 4, true, String::new())], group: 1, in_models: true, effort: None };
         let draw = |p: &ModelsPanel, w: u16| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 24)).unwrap();
-            term.draw(|f| draw_models(f, p, Design::Cockpit.theme(), f.area())).unwrap();
+            term.draw(|f| { draw_models(f, p, Design::Cockpit.theme(), f.area()); }).unwrap();
             let b = term.backend().buffer().clone();
             (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>()
         };
@@ -6560,7 +6816,7 @@ mod tests {
         assert!(text.contains("deepseek-v4.1-flash-1017   effort") && text.contains("› max") && text.contains("  high") && text.contains("esc models"), "{text}");
         // a Claude switch in a long conversation shows its price under the levels, and asks for a second enter
         p.effort = Some(("Opus 5.5".into(), vec!["medium".into(), "high".into()], 1, "enter again to switch   esc models",
-            "Enter again to switch: the next message re-reads ~514k tokens without the cache (≈ $4.11 of plan usage).".into()));
+            "Enter again to switch: the next message re-reads ~514k tokens without the cache (≈$4.11 of plan usage).".into()));
         let text = draw(&p, 120).join(" ");
         assert!(text.contains("Enter again to switch: the next") && text.contains("enter again to switch   esc models"), "{text}");
     }
@@ -6575,7 +6831,7 @@ mod tests {
 
     #[test]
     fn the_command_menu_lists_commands_over_the_box() {
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: "/re".into(), cursor: 3, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: "/re".into(), cursor: 3, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let cmds: Vec<String> = ["new", "resume", "review", "rewind", "security-review"].map(String::from).to_vec();
         v.menu = crate::editor::command_menu("re", &cmds, &[]);
         v.menu_sel = 1;
@@ -6605,24 +6861,24 @@ mod tests {
     fn login_lists_providers_then_a_page_that_asks_for_the_key() {
         let row = |n: &str, s: &str| (n.to_string(), s.to_string(), String::new());
         let mut p = LoginPanel { filter: String::new(), rows: vec![row("Claude", "subscription (the claude CLI's own login)"), row("SubRouter", "logged in"),
-            row("Mortera", "not logged in")], selected: 2, form: None };
+            row("Mortera", "not logged in")], selected: 2, form: None, ..Default::default() };
         let draw = |p: &LoginPanel, w: u16| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, 30)).unwrap();
-            term.draw(|f| draw_login(f, p, Design::Cockpit.theme(), f.area())).unwrap();
+            term.draw(|f| { draw_login(f, p, Design::Cockpit.theme(), f.area()); }).unwrap();
             let b = term.backend().buffer().clone();
             (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect::<String>().trim_end().to_string()).collect::<Vec<_>>()
         };
         let list = draw(&p, 100).join("\n");
-        assert!(list.contains("› Mortera") && list.contains("not logged in") && list.contains("↑↓ move   enter logs in   esc closes"), "{list}");
+        assert!(list.contains("› Mortera") && list.contains("not logged in") && list.contains("↑↓ move   enter logs in   type to search   esc closes"), "{list}");
         // 80 columns with 0.1.196's longest names: a state whole beside the longest name (it lost "trusted yet", review 11)
         let mut wide = LoginPanel { filter: String::new(), rows: vec![row("Alibaba Model Studio China", "key in this terminal only, not trusted yet"), row("DeepSeek", "logged in")],
-            selected: 1, form: None };
+            selected: 1, form: None, ..Default::default() };
         assert!(draw(&wide, 80).join("\n").contains("Alibaba Model Studio China  key in this terminal only, not trusted yet"), "{}", draw(&wide, 80).join("\n"));
         wide.rows[0].1 = "x".repeat(200);
         assert!(draw(&wide, 80).join("\n").contains("xxx…"), "longer still: cut with …");
         p.form = Some(LoginForm { name: "Mortera".into(), page: "https://mortera.cloud".into(), opened: true, place: "your Mortera dashboard".into(),
             example: String::new(), typed: 5, host: "mortera.cloud".into(), var: "MORTERA_API_KEY".into(), has: String::new(), note: String::new(),
-            sign_in: String::new(), confirm: false, other: false, gateway: None, address: None });
+            sign_in: String::new(), confirm: false, other: false, gateway: None, address: None, ..Default::default() });
         // 60 columns: nothing cut, the long lines wrap
         for w in [60u16, 100] {
             let page = draw(&p, w).join("\n");
@@ -6635,9 +6891,9 @@ mod tests {
         // Vibe's warning as it is written, on the page of the row it is on, at 80x24 where the page is tightest: whole
         let vibe = crate::models::LOGINS.iter().find(|l| l.name == "Mistral Vibe").unwrap();
         p.form = Some(LoginForm { name: vibe.name.into(), page: vibe.page.into(), opened: true, place: vibe.place.into(), example: vibe.example.into(),
-            typed: 5, host: vibe.host().into(), var: vibe.vars.join(" / "), has: String::new(), note: vibe.note.into(), sign_in: String::new(), confirm: false, other: false, gateway: None, address: None });
+            typed: 5, host: vibe.host().into(), var: vibe.vars.join(" / "), has: String::new(), note: vibe.note.into(), sign_in: String::new(), confirm: false, other: false, gateway: None, address: None, ..Default::default() });
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
-        term.draw(|f| draw_login(f, &p, Design::Cockpit.theme(), f.area())).unwrap();
+        term.draw(|f| { draw_login(f, &p, Design::Cockpit.theme(), f.area()); }).unwrap();
         let b = term.backend().buffer().clone();
         let page = (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n")
             .replace('│', " ").split_whitespace().collect::<Vec<_>>().join(" ");
@@ -6649,10 +6905,10 @@ mod tests {
         let shown = |typed: usize, address: Option<&str>| {
             let form = LoginForm { name: ant.name.into(), page: "http://localhost:8379/console".into(), opened: true, place: ant.place.into(),
                 example: ant.example.into(), typed, host: ant.host().into(), var: ant.vars.join(" / "), has: String::new(), note: ant.note.into(),
-                sign_in: String::new(), confirm: false, other: false, gateway: Some("http://localhost:8379/v1".into()), address: address.map(String::from) };
-            let p = LoginPanel { filter: String::new(), rows: vec![], selected: 1, form: Some(form) };
+                sign_in: String::new(), confirm: false, other: false, gateway: Some("http://localhost:8379/v1".into()), address: address.map(String::from), ..Default::default() };
+            let p = LoginPanel { filter: String::new(), rows: vec![], selected: 1, form: Some(form), ..Default::default() };
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
-            term.draw(|f| draw_login(f, &p, Design::Cockpit.theme(), f.area())).unwrap();
+            term.draw(|f| { draw_login(f, &p, Design::Cockpit.theme(), f.area()); }).unwrap();
             let b = term.backend().buffer().clone();
             (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n")
                 .replace('│', " ").split_whitespace().collect::<Vec<_>>().join(" ")
@@ -6668,10 +6924,10 @@ mod tests {
     fn a_sign_in_page_says_its_warning_how_it_goes_and_where_the_tokens_stay() {
         let mut p = LoginPanel { filter: String::new(), rows: vec![], selected: 1, form: Some(LoginForm { name: "SuperGrok".into(), page: "https://grok.com".into(), opened: false,
             place: String::new(), example: String::new(), typed: 0, host: "api.x.ai".into(), var: String::new(), has: String::new(),
-            note: "tazuna signs in as xAI's Grok CLI. Use at your own risk.".into(), sign_in: "Enter shows a code to type on SuperGrok's page.".into(), confirm: true, other: false, gateway: None, address: None }) };
+            note: "tazuna signs in as xAI's Grok CLI. Use at your own risk.".into(), sign_in: "Enter shows a code to type on SuperGrok's page.".into(), confirm: true, other: false, gateway: None, address: None, ..Default::default() }), ..Default::default() };
         let draw = |p: &LoginPanel| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
-            term.draw(|f| draw_login(f, p, Design::Cockpit.theme(), f.area())).unwrap();
+            term.draw(|f| { draw_login(f, p, Design::Cockpit.theme(), f.area()); }).unwrap();
             let b = term.backend().buffer().clone();
             (0..b.area.height).map(|y| (0..b.area.width).map(|x| b[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n")
                 .replace('│', " ").split_whitespace().collect::<Vec<_>>().join(" ")
@@ -6692,7 +6948,7 @@ mod tests {
         s.limits = Some((12.0, 14.0));
         s.balance = Some(8.816);
         for d in [Design::Cockpit, Design::Zen] {
-            let v = View { design: d, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+            let v = View { design: d, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 40)).unwrap();
             term.draw(|f| { draw(f, &s, &v); }).unwrap();
             let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
@@ -6703,7 +6959,7 @@ mod tests {
         // on SubRouter, both Cockpit and Zen show SubRouter's balance whole
         (s.provider, s.price_m, s.credits) = (Some("SubRouter".into()), Some((0.1, 0.01, 0.4)), vec![("SubRouter".into(), Some("$8.82 left".into()), false)]);
         for d in [Design::Cockpit, Design::Zen] {
-            let v = View { design: d, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+            let v = View { design: d, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 40)).unwrap();
             term.draw(|f| { draw(f, &s, &v); }).unwrap();
             let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
@@ -6720,7 +6976,7 @@ mod tests {
             result: Some("It runs sequentially.".into()), error: false, started_ms: 0.0, done_ms: Some(6700.0), sub: None, at: None }));
         s.blocks.push(Block::Tool(Tool { id: "b".into(), name: "Bash".into(), input: serde_json::json!({"command": format!("gh run view 1 --jq '{}'", "x".repeat(400))}),
             result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(4300.0), sub: None, at: None }));
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let text = |v: &View| { let (l, _, owners) = transcript(&s, v, Design::Cockpit.theme(), &cockpit::OPTS, 100); (l.iter().map(|l| l.spans.iter().map(|x| x.content.to_string()).collect::<String>()).collect::<Vec<_>>(), owners) };
         let (closed, owners) = text(&v);
         // closed: the subagent as who and what for (its 25-row prompt hidden), the long command cut, both marked ▸
@@ -7195,7 +7451,7 @@ mod tests {
         // a held message stays readable under the list that opened for it; without one the box fades as behind any list
         for design in [Design::Zen, Design::Cockpit] {
             let ink = |input: &str, why: Option<CantRun>| {
-                let v = View { design, cant_run: why, input: input.into(), cursor: input.len(), login: Some(LoginPanel { filter: String::new(), rows: vec![], selected: 0, form: None }), ..live_view() };
+                let v = View { design, cant_run: why, input: input.into(), cursor: input.len(), login: Some(LoginPanel { filter: String::new(), rows: vec![], selected: 0, form: None, ..Default::default() }), ..live_view() };
                 let buf = frame(&s, &v, 100, 30).0;
                 let (y, x) = (0..30).flat_map(|y| (0..99).map(move |x| (y, x))).rev().find(|&(y, x)| buf[(x, y)].symbol() == "›").unwrap();
                 buf[(x + 2, y)].fg
@@ -7279,7 +7535,7 @@ mod tests {
         assert!(links("[x](javascript:alert(1)) [y](https://a.b/\u{1b}]8;;)").iter().all(|(_, u)| u.is_none()), "only plain http(s) addresses");
         let mut s = Session::new("", "medium");
         s.blocks.push(Block::Text { text: "Sources: [GitHub changelog](https://github.blog/c)".into(), live: false });
-        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).unwrap();
         let mut areas = None;
         term.draw(|f| areas = Some(draw(f, &s, &v))).unwrap();
@@ -7303,7 +7559,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         s.apply(&serde_json::json!({"type": "harness_user", "text": "what changed since?"}), 0.0);
         s.apply(&serde_json::json!({"type": "harness_earlier", "id": "s-1", "title": "fix the login", "text": "x".repeat(4000)}), 1.0);
-        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
         term.draw(|f| { draw(f, &s, &v); }).unwrap();
         let b = term.backend().buffer();
@@ -7315,7 +7571,7 @@ mod tests {
     #[test]
     fn the_session_picker_lists_and_marks_the_selected_one() {
         let s = Session::new("", "medium");
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         v.sessions = Some(SessionsPanel { rows: vec!["8m ago   2 messages   review PR 1370  (4cb8a388)".into(), "2h ago   5 messages   fix the login  (aa11bb22)".into()], selected: 1, ..Default::default() });
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
         let screen = |term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, v: &View| -> String {
@@ -7325,11 +7581,11 @@ mod tests {
         };
         let text = screen(&mut term, &v);
         assert!(text.contains("╭ resume a conversation ─") && text.contains(" 2/2 ─╮") && text.contains("  8m ago   2 messages   review PR 1370") && text.contains("› 2h ago   5 messages   fix the login")
-            && text.contains("↑↓ move   / search   enter opens   c new from it   r renames   m moves"), "{text}");
+            && text.contains("↑↓ move   enter opens   / find   p pins   r renames   m moves   d removes   esc closes"), "{text}");
         assert!(text.contains("Enter resumes on the last model. c starts fresh with a summary."), "{text}");
         // a removal, then: u is offered right after the way in
         v.sessions.as_mut().unwrap().gone = 1;
-        assert!(screen(&mut term, &v).contains("↑↓ move   / search   enter opens   c new from it   u puts it back"), "{}", screen(&mut term, &v));
+        assert!(screen(&mut term, &v).contains("↑↓ move   enter opens   u puts it back   / find   p pins"), "{}", screen(&mut term, &v));
         // filed in projects (main.rs by_project groups them): a heading where each group starts, m types a project
         v.sessions = Some(SessionsPanel { rows: vec!["now\t3 msg\t123\topus".into(), "1h\t8 msg\tfix the login\topus".into(), "Tue\t2 msg\treadme typo\topus".into()],
             groups: vec!["project ABC".into(), "project ABC".into(), String::new()], selected: 2, ..Default::default() });
@@ -7351,7 +7607,7 @@ mod tests {
     #[test]
     fn background_tasks_show_live_under_the_transcript() {
         let s = Session::new("", "medium");
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 400.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 400.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let row = |agent: &str, kind: &str, secs, tokens, tools, doing: &str| TaskRow { kind: kind.into(), description: "Tick workflows loss window check".into(), status: "running".into(), secs, output: String::new(), agent: agent.into(), tokens, tools, doing: doing.into() };
         assert!(transcript(&s, &v, Design::Cockpit.theme(), &cockpit::OPTS, 100).0.is_empty(), "nothing while none run");
         v.running = vec![row("explorer", "local_agent", 72, 21_129, 3, "Running Show Ledger tick workflow"), row("", "local_bash", 12, 0, 0, "")];
@@ -7390,7 +7646,7 @@ mod tests {
     #[test]
     fn files_panel_totals_and_the_diff_view() {
         let s = Session::new("", "medium");
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         v.changed = (0..12).map(|i| Changed { path: format!("shared/src/testing/file{i}.ts"), added: 10 + i, removed: i, from: None, diff: None }).collect();
         let text = |v: &View| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).unwrap();
@@ -7412,7 +7668,7 @@ mod tests {
     fn key_hints_fit_whole_and_point_to_the_rest() {
         assert_eq!(fitted_keys("a   bb   cc", 100), "a   bb   cc");
         assert_eq!(fitted_keys("a   bb   cc", 16), "a   /keys all", "never a hint cut in half");
-        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let line: String = composer_line(&v, Design::Cockpit.theme(), "›", PLACEHOLDER, 90).spans.iter().map(|s| s.content.to_string()).collect();
         assert!(line.width() <= 90 && line.ends_with("/keys all"), "{line}");
         let mut v = v;
@@ -7441,7 +7697,7 @@ mod tests {
 
     #[test]
     fn composer_grows_with_lines_and_keeps_the_latest() {
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let th = Design::Cockpit.theme();
         assert_eq!(composer_height(&v, 40), 3, "empty: one row");
         v.input = "first\nsecond".into();
@@ -7469,7 +7725,7 @@ mod tests {
     fn up_and_down_walk_the_rows_a_long_line_wraps_into() {
         // the user's case: a long last line wrapping past the box's rows, the cursor at a row's end
         let th = Design::Cockpit.theme();
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let line = "abcdefghij".repeat(20); // 200 chars: 6 rows of 34 at width 38 (room 34)
         v.input = format!("one\ntwo\n{line}");
         v.cursor = 8 + 34; // the end of the long line's first row
@@ -7501,7 +7757,7 @@ mod tests {
 
     #[test]
     fn a_click_lands_where_the_text_is_drawn() {
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: "hello world\nsecond".into(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: "hello world\nsecond".into(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         // cursor at 0 is drawn as a cell before "h": columns 3 (cursor), 4 (h) ...
         assert_eq!(composer_index(&v, 38, 3, 0), Some(0));
         assert_eq!(composer_index(&v, 38, 4 + 6, 0), Some(6), "the w of world");
@@ -7535,7 +7791,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         s.blocks.push(Block::Text { text: "Read [the guide](https://example.com/guide).\n\n```rust\nlet answer = 42;\n```".into(), live: false });
         s.turn_usage.push(crate::session::Usage { input: 900, output: 30, ..Default::default() });
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         for width in [80, 109, 110, 120, 130, 131, 132, 140, 148, 175] {
             for live in [true, false] {
                 v.live = live;
@@ -7571,7 +7827,7 @@ mod tests {
         s.turn_usage = (0..40).map(|i| crate::session::Usage { input: 10, cache_write: 100, cache_read: 50_000, output: 200 + 300 * (i % 7) }).collect();
         s.usage.cache_write = 4_000;
         s.calls.push(crate::session::CallTime { ttft_ms: Some(1500.0), gen_ms: 10_000.0, out: 12_000, total_ms: 11_500.0 });
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let render = |s: &Session, v: &View, width: u16, height: u16| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
             let mut areas = Areas::default();
@@ -7634,7 +7890,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         let on = |s: &mut Session, e: serde_json::Value, at: f64| s.apply(&e, at);
         on(&mut s, serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "edit", "input": {"path": "main.rs", "old": "a", "new": "b"}}]}}), 1.0);
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let render = |s: &Session, v: &View| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
             term.draw(|f| { draw(f, s, v); }).unwrap();
@@ -7674,7 +7930,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         let on = |s: &mut Session, e: serde_json::Value, at: f64| s.apply(&e, at);
         on(&mut s, serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "edit", "input": {"path": "main.rs", "old": "old line", "new": "new line"}}]}}), 1.0);
-        let mut v = View { design: Design::Zen, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: Some("edit: main.rs".into()), mode: "ask".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut v = View { design: Design::Zen, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: Some("edit: main.rs".into()), mode: "ask".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let render = |s: &Session, v: &View| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
             term.draw(|f| { draw(f, s, v); }).unwrap();
@@ -7744,7 +8000,7 @@ mod tests {
     #[test]
     fn a_question_marks_its_own_call_and_small_screens_keep_what_matters() {
         let on = |s: &mut Session, e: serde_json::Value, at: f64| s.apply(&e, at);
-        let view = |d: Design| View { design: d, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "ask".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let view = |d: Design| View { design: d, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "ask".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let render = |s: &Session, v: &View, w: u16, h: u16| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
             term.draw(|f| { draw(f, s, v); }).unwrap();
@@ -7915,7 +8171,7 @@ mod tests {
         // a notice longer than NOTICE_CHARS: cut and clickable, opened all of it
         let mut s = Session::new("", "medium");
         s.blocks.push(Block::Notice { text: "x".repeat(300), error: false, ended: false });
-        let lines = |open: bool| block_lines(&s.blocks[0], 0, &s, &View { design: Design::Cockpit, expand_all: open, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None }, Design::Cockpit.theme(), &cockpit::OPTS, open, 400).iter().map(|(l, _)| l.to_string()).collect::<String>();
+        let lines = |open: bool| block_lines(&s.blocks[0], 0, &s, &View { design: Design::Cockpit, expand_all: open, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None }, Design::Cockpit.theme(), &cockpit::OPTS, open, 400).iter().map(|(l, _)| l.to_string()).collect::<String>();
         assert!(lines(false).contains("click to show") && !lines(true).contains("click to show"));
     }
 
@@ -8021,7 +8277,7 @@ mod tests {
     #[test]
     fn a_modal_fades_what_is_behind_it() {
         let s = Session::new("", "medium");
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None };
         let th = Design::Cockpit.theme();
         let cell = |v: &View| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
@@ -8944,37 +9200,37 @@ mod tests {
         let rows = screen(100, 12, &|f| { draw_list(f, &p, th, 0.0, f.area()); });
         assert!(rows[0].contains("0.4 s in all   0.4 s a call") && !rows[0].contains('·') && rows.iter().filter(|r| r.contains("echo 'a · b'")).count() == 2, "{}", rows.join("\n"));
         // /login: a provider's note wrapped with commas
-        let p = LoginPanel { filter: String::new(), rows: vec![("Kimi".into(), "not logged in".into(), "its terms bar other harnesses, use at your own risk".into())], selected: 0, form: None };
-        let rows = screen(60, 20, &|f| draw_login(f, &p, th, f.area())).join("\n");
+        let p = LoginPanel { filter: String::new(), rows: vec![("Kimi".into(), "not logged in".into(), "its terms bar other harnesses, use at your own risk".into())], selected: 0, form: None, ..Default::default() };
+        let rows = screen(60, 20, &|f| { draw_login(f, &p, th, f.area()); }).join("\n");
         assert!(rows.contains("its terms bar other harnesses, use at your own risk") && !rows.contains('·'), "{rows}");
         // a question's reason, wrapped with commas
         let text: Vec<String> = asking_rows("bash: ls  (once only: outside the project, the agent asked twice)", th, 98, false, false).iter().map(|l| l.to_string()).collect();
         assert_eq!(text[1], "   outside the project, the agent asked twice");
         // /model: the details with commas, the effort step's label too, the provider's reasons a line each
         let row = ModelRow { label: "deepseek-v4.1-flash-1017 (fast)".into(), provider: String::new(), place: "SubRouter (kriora)".into(), price: "0.0387 / 0.194".into(),
-            note: "cached 81%, checked today".into(), bench: "6.8 (308)".into(), aa: "32".into(), state: 0, current: false, stale: false, why: String::new() };
+            note: "cached 81%, checked today".into(), bench: "6.8 (308)".into(), aa: "32".into(), state: 0, current: false, stale: false, why: String::new(), ..Default::default() };
         let mut p = ModelsPanel { rows: vec![row], selected: 0, filter: String::new(), groups: vec![("All models".into(), 1, true, String::new()), ("SubRouter".into(), 1, true, String::new())],
             group: 1, in_models: true, effort: None };
-        let text = screen(120, 30, &|f| draw_models(f, &p, th, f.area())).join("\n");
+        let text = screen(120, 30, &|f| { draw_models(f, &p, th, f.area()); }).join("\n");
         assert!(text.contains("deepseek-v4.1-flash-1017 (fast), $0.0387 / $0.194 per M tokens (in / out), bench 6.8 (308), AA 32") && text.contains("SubRouter (kriora)")
             && text.contains("cached 81%, checked today") && !text.contains('·'), "{text}");
         // a warning that ends a sentence starts the next part ("…own risk., on your Devin subscription", the user,
         // 2026-12-01); a promotion's price said as it is, not in dollars
         let devin = ModelRow { label: "SWE-2.1".into(), provider: String::new(), place: "Devin".into(), price: "free until Dec 9".into(),
             note: "Cognition may suspend the account. Use at your own risk. On your Devin subscription, not checked yet: effort levels, cache and quality not measured".into(),
-            bench: String::new(), aa: String::new(), state: 0, current: false, stale: false, why: String::new() };
+            bench: String::new(), aa: String::new(), state: 0, current: false, stale: false, why: String::new(), ..Default::default() };
         let mut d = ModelsPanel { rows: vec![devin], selected: 0, filter: String::new(), groups: p.groups.clone(), group: 1, in_models: true, effort: None };
-        let text = screen(200, 30, &|f| draw_models(f, &d, th, f.area())).join("\n");
+        let text = screen(200, 30, &|f| { draw_models(f, &d, th, f.area()); }).join("\n");
         assert!(text.contains("SWE-2.1, free until Dec 9\n") || text.contains("SWE-2.1, free until Dec 9 "), "{text}");
         assert!(text.contains("Use at your own risk. On your Devin subscription, not checked yet: effort levels") && !text.contains(".,"), "{text}");
         d.rows[0].price = "5 / 25".into();
-        assert!(screen(200, 30, &|f| draw_models(f, &d, th, f.area())).join("\n").contains("SWE-2.1, $5 / $25 per M tokens (in / out)"));
+        assert!(screen(200, 30, &|f| { draw_models(f, &d, th, f.area()); }).join("\n").contains("SWE-2.1, $5 / $25 per M tokens (in / out)"));
         assert_eq!(commas("a! · b · c? · d. · e"), "a! B, c? D. E");
         p.effort = Some(("deepseek-v4.1-flash-1017 (fast)".into(), vec!["high".into(), "max".into()], 1, "↑↓ effort   enter use   esc models", String::new()));
-        let text = screen(120, 30, &|f| draw_models(f, &p, th, f.area())).join("\n");
+        let text = screen(120, 30, &|f| { draw_models(f, &p, th, f.area()); }).join("\n");
         assert!(text.contains("deepseek-v4.1-flash-1017 (fast)   effort") && !text.contains('·'), "{text}");
         (p.effort, p.in_models, p.groups[1]) = (None, false, ("Kimi".into(), 1, false, "no KIMI_API_KEY in this terminal\nits terms bar other harnesses".into()));
-        let rows = screen(120, 30, &|f| draw_models(f, &p, th, f.area()));
+        let rows = screen(120, 30, &|f| { draw_models(f, &p, th, f.area()); });
         let at = rows.iter().position(|r| r.contains("no KIMI_API_KEY in this terminal")).unwrap_or_else(|| panic!("{}", rows.join("\n")));
         assert!(rows[at + 1].contains("its terms bar other harnesses") && !rows.concat().contains('·'), "{}", rows.join("\n"));
         // a notice: closed with commas, opened as it came
@@ -9143,5 +9399,214 @@ mod tests {
     fn token_counts_change_their_unit_where_they_round_up() {
         assert_eq!([999, 1_000, 999_949, 999_950, 1_234_567, 9_994_999, 9_995_000, 127_108_566, 999_949_999, 999_950_000, 1_310_000_000].map(human),
             ["999", "1.0k", "999.9k", "1.00M", "1.23M", "9.99M", "10.0M", "127.1M", "999.9M", "1.00B", "1.31B"]);
+    }
+
+    /// A picker's panel drawn on `w`x`h`: its rows, and what is under each place in it (review 41).
+    fn picker(w: u16, h: u16, v: &View) -> (Vec<String>, Areas) {
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
+        let mut areas = Areas::default();
+        term.draw(|f| areas = draw(f, &Session::new("", ""), v)).unwrap();
+        (rows_of(term.backend().buffer()), areas)
+    }
+    fn under(rows: &[String], r: Rect) -> String {
+        rows[r.y as usize].chars().skip(r.x as usize).take(r.width as usize).collect()
+    }
+    const SIZES: [(u16, u16); 8] = [(30, 10), (40, 12), (60, 20), (69, 24), (70, 24), (80, 24), (100, 30), (200, 50)];
+
+    #[test]
+    fn headings_stand_over_their_rows_wherever_the_list_is() {
+        // rows 0-1 in no group, 2-6 in a, 7 in b, 8-19 in c
+        let group = |i: usize| match i { 0..=1 => None, 2..=6 => Some('a'), 7 => Some('b'), _ => Some('c') };
+        let all = with_heads(20, &group);
+        assert_eq!(all.len(), 23);
+        assert_eq!(all[..5], [(0, false), (1, false), (2, true), (2, false), (3, false)]);
+        for room in 1..25 {
+            for at in (0..20).chain((0..20).rev()) {
+                let v = heads_in_view(3, &all, &group, at, room);
+                assert!(v.len() <= room && v.contains(&(at, false)), "{room} {at}: {v:?}");
+                // every row that shows has its group's name above it, once there is room for one
+                if room > 2 {
+                    for (k, l) in v.iter().enumerate().filter(|(_, l)| !l.1 && group(l.0).is_some()) {
+                        assert!(v[..k].iter().any(|h| h.1 && group(h.0) == group(l.0)), "{room} {at}: {l:?} under no name in {v:?}");
+                    }
+                }
+            }
+        }
+        assert_eq!(with_heads(3, &|_| None::<u8>), [(0, false), (1, false), (2, false)]);
+        assert!(heads_in_view(3, &[], &group, 0, 5).is_empty());
+    }
+
+    #[test]
+    fn a_long_search_shows_where_the_typing_is() {
+        assert_eq!(typed_end("deepseek", 8), "deepseek");
+        assert_eq!(typed_end("a very long search", 9), "…g search");
+        assert_eq!(typed_end("設定ページの検索", 7), "…の検索");
+        assert_eq!(typed_end("", 3), "");
+        for (w, h) in SIZES {
+            let models = ModelsPanel { filter: "deepseek and a search that is far longer than any window is wide ".repeat(3) + "END", rows: vec![], selected: 0, groups: vec![("All models".into(), 0, true, String::new())], group: 0, in_models: true, effort: None };
+            let login = LoginPanel { filter: models.filter.clone(), selected: usize::MAX, ..Default::default() };
+            let resume = SessionsPanel { filter: Some(models.filter.clone()), total: 3, ..Default::default() };
+            let naming = SessionsPanel { rows: vec!["1m\t1 msg\tone\topus".into()], groups: vec![String::new()], rename: Some(models.filter.clone()), ..Default::default() };
+            for (n, v) in [("model", View { models: Some(models), ..live_view() }), ("login", View { login: Some(login), ..live_view() }), ("resume", View { sessions: Some(resume), ..live_view() }), ("name", View { sessions: Some(naming), ..live_view() })] {
+                let (rows, _) = picker(w, h, &v);
+                assert!(rows.iter().any(|r| r.contains("END▍")), "{n} {w}x{h}: {rows:#?}");
+            }
+        }
+    }
+
+    fn model_row(provider: &str, state: u8, same: Option<usize>) -> ModelRow {
+        ModelRow { label: "DeepSeek V4.1 Flash 1017".into(), provider: provider.into(), place: format!("{provider}'s own servers"), price: "0.0387 / 0.0039 / 0.194".into(), note: "cached 81%, checked today".into(), state, same,
+            why: match state { 1 => format!("no {provider} key. Two ways: make one in your account with tested providers for each model (it needs your account's access token); or bring your own key: /login, or set its variable (its provider settings decide where a model without a list lands)"), _ => String::new() },
+            levels: "effort low to max".into(), ..Default::default() }
+    }
+
+    /// Every size: one model's providers under its name, each named; the list keeps half the height; a click's place is the
+    /// row it says; a narrow window shows the pane the keys are in.
+    #[test]
+    fn the_model_list_reads_at_every_size() {
+        let names = ["SubRouter", "Mistral", "Alibaba Token Plan", "Alibaba Token Plan China", "DeepInfra", "Novita", "Chutes", "Baseten"];
+        let mut p = ModelsPanel { rows: names.iter().map(|n| model_row(n, 1, Some(7))).chain([ModelRow { label: "Kimi K4".into(), provider: "Moonshot".into(), ..model_row("Moonshot", 0, None) }]).collect(), selected: 2, filter: "e".into(),
+            groups: [("All models", true), ("DeepInfra", true), ("SubRouter", false), ("Novita", false)].map(|(n, ok)| (n.to_string(), 9, ok, if ok { String::new() } else { "no key".into() })).to_vec(), group: 0, in_models: true, effort: None };
+        for (w, h) in SIZES {
+            p.in_models = true;
+            let v = View { models: Some(ModelsPanel { rows: std::mem::take(&mut p.rows), groups: p.groups.clone(), filter: p.filter.clone(), effort: None, ..p }), ..live_view() };
+            let (rows, areas) = picker(w, h, &v);
+            let shown: Vec<(usize, String)> = areas.hits.iter().filter_map(|(r, h)| match h { Hit::Row(i) => Some((*i, under(&rows, *r))), _ => None }).collect();
+            let least = match h { 10 => 2, 12 => 3, 20 => 4, 24 => 6, _ => 8 };
+            assert!(shown.len() >= least, "{w}x{h}: {} rows: {rows:#?}", shown.len());
+            for (i, text) in &shown {
+                assert!(text.contains(&names.get(*i).unwrap_or(&"Kimi K4").chars().take(if w < 40 { 4 } else { 6 }).collect::<String>()), "{w}x{h}: {i} is {text:?}");
+                assert_eq!(text.contains('›'), *i == 2, "{w}x{h}: {text}");
+            }
+            assert!(rows.iter().any(|r| r.contains("DeepSeek V4.1") && r.contains(" 8") && !r.contains("0.039")), "{w}x{h}: the model's name over its providers: {rows:#?}");
+            if w >= 60 {
+                let read = rows.join(" ").replace(['│', '┃'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(read.contains("effort low to max"), "{w}x{h}: {rows:#?}");
+                let cells: Vec<&String> = shown.iter().map(|s| &s.1).filter(|t| t.contains("Alibaba")).collect();
+                assert!(cells.len() == 2 && cells[1].contains("China"), "{w}x{h}: two providers read alike: {cells:?}");
+            }
+            let q = v.models.unwrap();
+            assert_eq!(areas.hits.iter().any(|(_, h)| matches!(h, Hit::Group(_))), w >= 74, "{w}x{h}: two panes only where both fit");
+            // the keys in the providers: a narrow window shows those, alone
+            let v = View { models: Some(ModelsPanel { in_models: false, group: 1, ..q }), ..live_view() };
+            let (rows, areas) = picker(w, h, &v);
+            let on = areas.hits.iter().find(|(_, h)| *h == Hit::Group(1)).map(|(r, _)| under(&rows, *r));
+            assert!(on.as_ref().is_some_and(|t| t.contains("›● DeepInfra")), "{w}x{h}: {on:?} {rows:#?}");
+            assert_eq!(areas.hits.iter().any(|(_, h)| matches!(h, Hit::Row(_))), w >= 74, "{w}x{h}");
+            assert!(rows.iter().any(|r| r.contains("esc closes")), "{w}x{h}: the way out: {rows:#?}");
+            p.rows = v.models.unwrap().rows;
+        }
+    }
+
+    /// What a switch costs is on screen before it is confirmed, at every size (at 60x20 it ended at "the next").
+    #[test]
+    fn the_effort_step_shows_every_level_and_the_price() {
+        let price = "Enter again to switch: the next message re-reads ~514k tokens without the cache (≈$4.11 of plan usage).";
+        for (w, h) in &SIZES[1..] {
+            for at in 0..7 {
+                let levels: Vec<String> = ["none", "minimal", "low", "medium", "high", "xhigh", "max"].map(String::from).to_vec();
+                let p = ModelsPanel { rows: vec![], selected: 0, filter: String::new(), groups: vec![("All models".into(), 1, true, String::new())], group: 0, in_models: true, effort: Some(("Opus 5.6".into(), levels.clone(), at, "↑↓ move   enter uses it   esc closes", price.into())) };
+                let (rows, areas) = picker(*w, *h, &View { models: Some(p), ..live_view() });
+                let text = rows.iter().map(|r| r.trim_matches(['│', ' '])).collect::<Vec<_>>().join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+                assert!(text.contains("≈$4.11"), "{w}x{h}: {rows:#?}");
+                let on: Vec<String> = areas.hits.iter().filter(|(_, h)| *h == Hit::Level(at)).map(|(r, _)| under(&rows, *r)).collect();
+                assert!(on.len() == 1 && on[0].contains(&format!("› {}", levels[at])), "{w}x{h} {at}: {on:?}");
+            }
+        }
+    }
+
+    /// Every provider's page at every size: what saving a key or signing in allows is always said, the field and the answer too.
+    #[test]
+    fn a_login_page_always_says_who_sees_the_code() {
+        for l in crate::models::LOGINS {
+            for (w, h) in &SIZES[1..] {
+                for case in 0..4 {
+                    let sign_in = !l.sign_in().is_empty();
+                    let fm = LoginForm { name: l.name.into(), page: l.page.into(), opened: true, place: l.place.into(), example: l.example.into(), typed: 20, host: crate::models::login_hosts(l).join(" and "), var: l.vars.join(" / "), note: l.note.into(),
+                        has: if case == 3 { "logged in".into() } else { String::new() }, sign_in: if sign_in { "Enter shows a code to type on its page, which opens in your browser.".into() } else { String::new() }, confirm: sign_in && case == 0,
+                        removable: case == 3, asking: case == 1, said: (case == 2).then(|| (format!("{} refused this key: not saved, the one before stays. Paste another.", l.name), false)), ..Default::default() };
+                    let (rows, areas) = picker(*w, *h, &View { login: Some(LoginPanel { form: Some(fm), ..Default::default() }), ..live_view() });
+                    let text = rows.iter().map(|r| r.trim_matches(['│', ' '])).collect::<Vec<_>>().join(" ").split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert!(text.contains("will see the code"), "{} {w}x{h} {case}: {rows:#?}", l.name);
+                    assert!(text.contains("esc "), "{} {w}x{h} {case}: {rows:#?}", l.name);
+                    if sign_in {
+                        assert!(case != 0 || text.contains("enter: "), "{} {w}x{h}: what enter does: {rows:#?}", l.name);
+                        continue;
+                    }
+                    assert!(text.contains("••••"), "{} {w}x{h} {case}: {rows:#?}", l.name);
+                    assert!(case != 1 || text.contains("asking"), "{} {w}x{h}: {rows:#?}", l.name);
+                    assert!(case != 2 || text.contains("refused this key"), "{} {w}x{h}: {rows:#?}", l.name);
+                    if let Some((r, _)) = areas.hits.iter().find(|(_, h)| *h == Hit::Page) {
+                        assert!(under(&rows, *r).starts_with(&l.page.chars().take(20).collect::<String>()), "{}: {:?}", l.name, under(&rows, *r));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_provider_list_says_which_are_yours() {
+        let row = |n: &str, s: &str| (n.to_string(), s.to_string(), String::new());
+        let mut p = LoginPanel { rows: [row("Claude", "subscription (the claude CLI's own login)"), row("Alibaba Token Plan China", "logged in"), row("Alibaba Token Plan", "logged in")].into_iter().chain((0..40).map(|i| row(&format!("Provider {i}"), "not logged in"))).collect(), selected: 1, yours: 3, removable: true, ..Default::default() };
+        for (w, h) in &SIZES[1..] {
+            for ask in [false, true] {
+                p.ask = ask.then(|| "Remove Alibaba Token Plan China's key from this machine? This conversation runs on it: pick another model for its next message.".into());
+                let v = View { login: Some(p), ..live_view() };
+                let (rows, areas) = picker(*w, *h, &v);
+                p = v.login.unwrap();
+                let text = rows.join("\n");
+                assert!(text.contains("yours") && text.contains("not logged in") == text.contains("more providers"), "{w}x{h}: {rows:#?}");
+                assert!(areas.hits.iter().all(|(r, h)| matches!(h, Hit::Row(i) if under(&rows, *r).contains(p.rows[*i].0.split(' ').next().unwrap()))), "{w}x{h}: {rows:#?}");
+                assert!(!text.contains("China") || rows.iter().any(|r| r.contains("› Alibaba") && r.contains("ina") && r.contains("logged in")), "{w}x{h}: {rows:#?}");
+                let keys = if ask { "enter removes it   esc keeps it" } else if *w >= 69 { "ctrl-x removes key" } else { "enter opens" };
+                assert!(text.contains(keys), "{w}x{h}: {rows:#?}");
+                assert!(!ask || text.contains("Remove Alibaba"), "{w}x{h}: {rows:#?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_saved_conversations_say_which_are_pinned_and_every_key() {
+        let rows: Vec<String> = (0..20).map(|i| format!("{i}h\t{i} msg\ttitle {i}\topus")).collect();
+        let v = |pins: usize, filed: bool| View { sessions: Some(SessionsPanel { rows: rows.clone(), groups: (0..20).map(|i| if filed && i == pins { "billing".into() } else { String::new() }).collect(), pins, total: 20, ..Default::default() }), ..live_view() };
+        for (w, h) in &SIZES[1..] {
+            let (r, areas) = picker(*w, *h, &v(2, false));
+            let at = |what: &str| r.iter().position(|l| l.contains(what)).unwrap_or_else(|| panic!("{w}x{h}: no {what}: {r:#?}"));
+            assert!(at("pinned") < at("title 0") && at("title 1") < at("newest first") && at("newest first") < at("title 2"), "{w}x{h}: {r:#?}");
+            assert!(areas.hits.iter().all(|(a, h)| matches!(h, Hit::Row(i) if under(&r, *a).contains(&format!("title {i}")))), "{w}x{h}: {r:#?}");
+            // every key is told, in the frame or over the list (d was at no width)
+            let text = r.join(" ");
+            assert!(["remove", "rename", "move", "find", "fresh"].iter().all(|k| text.contains(k)) && text.contains("enter opens"), "{w}x{h}: {r:#?}");
+            let filed = picker(*w, *h, &v(2, true)).0.join("\n");
+            assert!(filed.contains("billing") && !filed.contains("newest first\n"), "{w}x{h}: {filed}");
+            assert!(!picker(*w, *h, &v(0, false)).0.join("\n").contains("pinned"), "nothing pinned: no heading");
+        }
+    }
+
+    #[test]
+    fn the_row_under_the_mouse_is_lifted_and_only_that() {
+        let th = Design::Cockpit.theme();
+        let at = |over: Option<(u16, u16)>| {
+            let v = View { rewind: Some(RewindPanel { items: (0..5).map(|i| format!("message {i}")).collect(), selected: 1 }), over, ..live_view() };
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+            let mut areas = Areas::default();
+            term.draw(|f| areas = draw(f, &Session::new("", ""), &v)).unwrap();
+            (term.backend().buffer().clone(), areas)
+        };
+        let (plain, areas) = at(None);
+        assert_eq!(areas.hits.iter().map(|h| h.1).collect::<Vec<_>>(), (0..5).map(Hit::Row).collect::<Vec<_>>());
+        assert!(areas.picker.is_some_and(|f| areas.hits.iter().all(|(r, _)| f.contains(ratatui::layout::Position::new(r.x, r.y)))));
+        for (i, (r, _)) in areas.hits.iter().enumerate() {
+            let (lit, _) = at(Some((r.x + 9, r.y)));
+            let changed: Vec<(u16, u16)> = (0..30).flat_map(|y| (0..100).map(move |x| (x, y))).filter(|&p| plain[p] != lit[p]).collect();
+            // the picked row keeps its fill
+            assert_eq!(changed.is_empty(), i == 1, "{i}");
+            assert!(changed.iter().all(|&(x, y)| y == r.y && (r.x..r.right()).contains(&x) && lit[(x, y)].bg == th.surface), "{i}: {changed:?}");
+        }
+        let (off, _) = at(Some((0, 0)));
+        assert_eq!(off, plain);
+        // with nothing open there is no picker to click in
+        let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
+        term.draw(|f| { let a = draw(f, &Session::new("", ""), &live_view()); assert!(a.picker.is_none() && a.hits.is_empty()); }).unwrap();
     }
 }

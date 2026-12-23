@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
 Resume here after review 39 (2026-12-22), which did C2; review 38 did C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
-28 P0. P0 to D3 went out in 0.10.0; D4 to D9 and C1 to C3 are not released. Next is C4. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+28 P0. P0 to D3 went out in 0.10.0; D4 to D9 and C1 to C4 are not released. Next is C5. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -65,10 +65,10 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   34: `/diff` under the user's git settings, and renames. Done in review 39: results below.
 - [x] **C3 · Cockpit.** Switch designs mid-scroll (what is read stays in place since review 39), wide empty dashboard
   alternatives and long-run metric accuracy. Done in review 40: results below.
-- [ ] **C4 · Pickers.** Mixed mouse and keyboard navigation, minimum-width forms, long provider filters and model
+- [x] **C4 · Pickers.** Mixed mouse and keyboard navigation, minimum-width forms, long provider filters and model
   disambiguation in very short panes. From review 32: `/resume` doesn't show which conversations are pinned. From review
   33: `/model` doesn't put one ID's providers together, and doesn't show each one's effort levels. From review 36:
-  `/login` saves a key without asking its provider first, and has no way to remove one.
+  `/login` saves a key without asking its provider first, and has no way to remove one. Done in review 41: results below.
 - [ ] **C5 · Writing.** Image visibility, paste expansion, word-wise Vim movement across combined characters,
   cursor styles and keyboard protocols.
 - [ ] **C6 · Working.** Prolonged waits, retry types, resuming stopped tools, queue permutations and parallel approvals.
@@ -80,7 +80,9 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
 - [ ] **S4 · Recovery.** Exit during provider wait, crash while editing, scroll position after closing a core and
   failed sends with partial attachments.
 - [ ] **S5 · Empty and error states.** First launch; no projects, provider, terminal, conversations or usage;
-  expired login, rate limit, offline, unavailable model, update failure, failed verification and interrupted work.
+  expired login, rate limit, offline, unavailable model, update failure, failed verification and interrupted work. From
+  review 41: a message sent in the first half second, before tazuna knows that Claude is signed out, fails with the reason but
+  doesn't go back into the box.
 - [ ] **Sign-off.** Native packaging, cross-harness measurements, CPU and memory profiles, manual screen-reader pass,
   independent frame review and native desktop competitor sessions. Record release smoke tests separately.
 
@@ -268,7 +270,7 @@ On the full list, opening the picker takes 48 ms in Chromium and 75 ms in WebKit
 
 Known limits: a provider may run its own version of a model under the same ID, and the picker can't tell. SubRouter's
 price is the lowest behind it, not the one you will pay (S1). The terminal has the prices and the remembered levels,
-not the groups (C4). A real provider's outage was not tried, only a machine without a network.
+and the groups since C4. A real provider's outage was not tried, only a machine without a network.
 
 `review/models.cjs` checks all of this (74 checks in each engine; D4's build passes 26). Workflows (80), journeys (66),
 navigation (69), P0's 64 checks, D1's 1,650, D2's 226 and D3's 67 pass in both engines; navigation's drag over a folded
@@ -535,6 +537,34 @@ model calls and 587 tool calls whose totals the check adds up itself; a scripted
 Under 110 columns or 22 rows Cockpit has no figures beside the text, as before. `review/cockpit.py` checks all of this (99
 checks; C2's build passes 29). On the same build: `transcript.py` 94, `welcome.py` 96, P0 in the terminal 25 without a failure, 682
 Rust tests. Played on a Mac; not on Linux or Windows.
+
+## C4 results (review 41, 2026-12-23)
+
+The real program in a terminal of its own, 40x12 to 200x50, light and dark, by keys, by mouse and by both; made-up conversations, and
+stand-in providers on 127.0.0.1 that accept, refuse, answer late or not at all. No key was shown to a real provider.
+
+| Case | C3's build | Now |
+|---|---|---|
+| A click on a row, in any list | Nothing | Marks it; again: takes it (`/rewind`: Enter only) |
+| The wheel over the other pane of `/model` | Moves the pane with the keys | Moves the one under it |
+| The wheel while a name is typed in `/resume` | The name goes to another conversation | Stays with its own |
+| Text pasted while a project is typed | Goes into the search | Goes into the project |
+| `/model` under 70 columns | The keys move providers that aren't on screen | One pane at a time, → and ← between them |
+| A search with 191 hits in a short window | One row | Half the window's height |
+| One model at eight providers | Rows alike, two without their provider | Under the model's name, each named |
+| Its effort levels | After Enter | Under the list |
+| What a switch costs, at 60x20 | "…once: the next" | Whole |
+| Who will see the code, on `/login`'s page | Cut in short windows | Always there |
+| A key the provider refuses | "Key saved" | Not saved, said on the page, the one before stays |
+| Nobody answers | "Key saved" | Saved, and said that it isn't checked |
+| Taking a key out | By hand, in its file | Ctrl+X, after a question |
+| Pins in `/resume` | Not shown | On top; `p` sets and unsets them |
+| The key that removes a conversation | Not named at any width | Named |
+| A long search | Its start | Its end, where the typing is |
+
+The row marked when a list opens is taken by one click, as Enter would. `review/pickers.py` checks all of this (266 checks; C3's build
+passes 73). On the same build: `cockpit.py` 99, `transcript.py` 94, `welcome.py` 96, P0 64 in both engines, P0 in the terminal 25
+without a failure, 695 Rust tests. Played on a Mac; not on Linux or Windows.
 
 ## Blocked or deliberately excluded
 
