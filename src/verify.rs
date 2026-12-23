@@ -238,7 +238,10 @@ pub fn check(cwd: &Path, tests: Option<String>, types: Option<(String, String)>,
             (cmd, new_type_errors(&before, &after), secs, missing)
         })
     });
-    let mut o = tests.map(|c| preexisting(run_for(cwd, &c, TIMEOUT, checks), |o| failing_before(cwd, &o.cmd, &o.failed, checks)));
+    let mut o = tests.map(|c| {
+        let (o, raw) = run_whole(cwd, &c, TIMEOUT, checks);
+        preexisting(o, &raw, |o| failing_before(cwd, &o.cmd, &o.failed, checks))
+    });
     let Some((cmd, errors, secs, missing)) = tc.and_then(|h| h.join().ok()) else {
         return o.unwrap_or_else(|| Outcome { cmd: String::new(), ok: true, no_tests: true, timed_out: false, cannot_run: false, code: None, secs: 0.0, output: String::new(), failed: vec![], preexisting: vec![] });
     };
@@ -297,13 +300,18 @@ pub fn run(cwd: &Path, cmd: &str) -> Outcome {
 }
 
 fn run_for(cwd: &Path, cmd: &str, limit: Duration, checks: &Checks) -> Outcome {
+    run_whole(cwd, cmd, limit, checks).0
+}
+
+/// The outcome and the whole output it was read from.
+fn run_whole(cwd: &Path, cmd: &str, limit: Duration, checks: &Checks) -> (Outcome, String) {
     let (code, output, secs) = run_limited(cwd, cmd, limit, checks);
     let no_tests = code == Some(5) && (cmd.contains("pytest") || cmd.contains("unittest"));
     let timed_out = code.is_none() && secs >= limit.as_secs_f64();
     let failed = go_failures(&output);
     let cannot_run = code == Some(127) && own_program_missing(cmd, &output)
         || code.is_some_and(|c| c != 0) && failed.iter().all(|t| t == "(build)") && environment_failed(&output);
-    Outcome { cmd: cmd.into(), ok: code == Some(0), no_tests, timed_out, cannot_run, code, secs, failed, preexisting: vec![], output: trim(&output) }
+    (Outcome { cmd: cmd.into(), ok: code == Some(0), no_tests, timed_out, cannot_run, code, secs, failed, preexisting: vec![], output: trim(&output) }, output)
 }
 
 /// Whether a failed run's output says the machine failed, not the code: Go could not set up its build or module cache or
@@ -371,20 +379,68 @@ pub fn failure_key(o: &Outcome) -> String {
 /// agent as "not yours", and when all of them do, the run counts as verified. k6's TestStdLogOutputIsSet times out
 /// behind the bench's proxy on untouched code too; tazuna sent it back twice in every run, the agent proved twice by hand
 /// that it failed without its change, and one run cleared the proxy variables in the test to make it pass (2026-11-10).
-fn preexisting(mut o: Outcome, before: impl FnOnce(&Outcome) -> Option<Vec<String>>) -> Outcome {
-    if o.ok || o.timed_out || o.failed.is_empty() || o.failed.iter().any(|t| t == "(build)") {
+fn preexisting(mut o: Outcome, raw: &str, before: impl FnOnce(&Outcome) -> Option<Vec<String>>) -> Outcome {
+    if o.ok || o.timed_out || o.cannot_run || o.failed.is_empty() {
         return o;
     }
-    let Some(old) = before(&o).filter(|old| !old.is_empty()) else { return o };
-    let new: Vec<&String> = o.failed.iter().filter(|t| !old.contains(t)).collect();
+    let old = if o.failed.iter().any(|t| t == "(build)") { vec![] } else { before(&o).unwrap_or_default() };
+    let new: Vec<&str> = o.failed.iter().filter(|t| !old.contains(t)).map(String::as_str).collect();
     if new.is_empty() {
         o.ok = true;
         o.output = format!("{} fail on the last commit too, without this change: left alone", old.join(", "));
     } else {
-        o.output = format!("{} also fail on the last commit, without your change: not yours to fix. Fix the others.\n\n{}", old.join(", "), o.output);
+        if let Some(own) = own_lines(raw, &new, &o.output) {
+            o.output = own;
+        }
+        if !old.is_empty() {
+            o.output = format!("{} also fail on the last commit, without your change: not yours to fix. Fix {}.\n\n{}", old.join(", "), listed(&new), o.output);
+        }
     }
     o.preexisting = old;
     o
+}
+
+fn listed(names: &[&str]) -> String {
+    const MAX: usize = 30;
+    let more = names.len().saturating_sub(MAX);
+    format!("{}{}", names[..names.len() - more].join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
+}
+
+/// The failures by name with their own lines, where `shown` (the output, cut) lost any of them. The head and tail of a long
+/// output need not hold the failure: Gitea's integration tests print on for thousands of lines after it, so 16 of 17 fix
+/// rounds asked for a fix and named no test. The agents ran the 7-minute suite again to find the name, or gave up ("the
+/// output you pasted doesn't name the failing test"), 2026-12-23.
+fn own_lines(raw: &str, names: &[&str], shown: &str) -> Option<String> {
+    let blocks: Vec<Vec<&str>> = names.iter().map(|n| failure_lines(raw, n)).collect();
+    if blocks.iter().flatten().all(|l| shown.contains(l)) {
+        return None;
+    }
+    let per = MAX_CHARS / blocks.len().clamp(1, 10);
+    let texts: Vec<String> = blocks.iter().take(10).map(|b| {
+        let b = b.join("\n");
+        crate::outcap::head_tail(&b, per, per * 2 / 3, |n| format!("[... {n} lines trimmed ...]")).unwrap_or(b)
+    }).collect();
+    Some(format!("Failing: {}\n\n{}", listed(names), texts.join("\n")))
+}
+
+/// What a `go test` output says about one failing test: its "--- FAIL" line, its log (indented) and, if it crashed, the
+/// trace. For "(build)": the compile errors of the packages that did not build.
+fn failure_lines<'a>(raw: &'a str, name: &str) -> Vec<&'a str> {
+    let (build, mut on, mut crash, mut v) = (name == "(build)", false, false, vec![]);
+    for l in raw.lines() {
+        let unbuilt = l.starts_with("FAIL") && (l.contains("[build failed]") || l.contains("[setup failed]"));
+        if if build { l.starts_with("# ") || unbuilt } else { l.strip_prefix("--- FAIL: ").and_then(|r| r.split(' ').next()) == Some(name) } {
+            (on, crash) = (!unbuilt, false);
+            v.push(l);
+            continue;
+        }
+        crash |= on && !build && (l.starts_with("panic: ") || l.starts_with("fatal error: "));
+        on &= !["--- ", "=== ", "FAIL", "ok  ", "?   "].iter().any(|p| l.starts_with(p)) && (build || crash || l.is_empty() || l.starts_with([' ', '\t']));
+        if on {
+            v.push(l);
+        }
+    }
+    v
 }
 
 /// Of `tests` (failing now), those that fail on the last commit as well: the same packages in a git worktree of HEAD.
@@ -406,12 +462,29 @@ fn failing_before(cwd: &Path, cmd: &str, tests: &[String], checks: &Checks) -> O
         if !git(&["worktree", "add", "--detach", "-q", &dir.to_string_lossy(), "HEAD"]).is_ok_and(|s| s.success()) {
             return None;
         }
-        let pattern = ask.iter().map(|t| t.as_str()).collect::<Vec<_>>().join("|");
-        let (_, out, _) = run_limited(&dir, &format!("go test -count=1 -run '^({pattern})$' {pkgs}"), TIMEOUT, checks);
+        // a test that crashes ends its package's run: those after it gave no result, which is not "passes there". They run
+        // again without it. Gitea's TestGitGeneral, which only fails in the agent's folder (no git-lfs there), panics in this
+        // fresh one: it needs the `gitea` program built beside it, which git ignores. So TestGitLFSSSH came back as the
+        // change's failure, and six fix rounds of 8 to 27 minutes had nothing to fix (2026-12-23).
+        // ponytail: a test that needs such a file fails here for that reason alone, and a real error in it reads as "not
+        // yours"; bringing ignored files along would close that
+        let (mut left, mut bad): (Vec<&String>, Vec<&String>) = (ask, vec![]);
+        for _ in 0..5 {
+            let pattern = left.iter().map(|t| t.as_str()).collect::<Vec<_>>().join("|");
+            let (_, out, _) = run_limited(&dir, &format!("go test -count=1 -run '^({pattern})$' {pkgs}"), TIMEOUT, checks);
+            let failed = go_failures(&out);
+            let (fails, rest): (Vec<&String>, Vec<&String>) = left.into_iter().partition(|t| failed.contains(t));
+            let crashed = out.lines().any(|l| l.starts_with("panic: ") || l.starts_with("fatal error: "));
+            left = rest;
+            let none = fails.is_empty();
+            bad.extend(fails);
+            if !crashed || none || left.is_empty() {
+                break;
+            }
+        }
         let _ = git(&["worktree", "remove", "--force", &dir.to_string_lossy()]);
-        let failed = go_failures(&out);
         let mut k = KNOWN.lock().ok()?;
-        for t in ask.into_iter().filter(|t| failed.contains(t)) {
+        for t in bad {
             k.push((cwd.to_path_buf(), t.clone()));
             old.push(t.clone());
         }
@@ -788,6 +861,24 @@ mod tests {
     }
 
     #[test]
+    fn a_test_after_a_crash_on_the_last_commit_is_asked_again() {
+        if Command::new("go").arg("version").stdout(Stdio::null()).status().is_err() {
+            return; // no Go here (some CI runners)
+        }
+        let dir = std::env::temp_dir().join(format!("tazuna-crash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let sh = |c: &str| assert!(crate::platform::shell(c, &[]).current_dir(&dir).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success(), "{c}");
+        std::fs::write(dir.join("go.mod"), "module x\n\ngo 1.21\n").unwrap();
+        std::fs::write(dir.join("a_test.go"), "package x\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) { var p *int; _ = *p }\n\nfunc TestB(t *testing.T) { t.Fatal(\"no git-lfs\") }\n\nfunc TestC(t *testing.T) {}\n").unwrap();
+        sh("git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm base");
+        let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let old = failing_before(&dir, "go test ./", &names(&["TestA", "TestB", "TestC", "TestNew"]), &Checks::default()).unwrap();
+        assert_eq!(old, ["TestA", "TestB"], "B fails there too, after A's crash; C passes, New is not there");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn the_baseline_names_what_already_fails() {
         let out = "--- FAIL: TestVimeo (0.10s)\nFAIL\nFAIL\tgithub.com/x/hugo/tpl/tplimpl\t1.2s\nok  \tgithub.com/x/hugo/common\t0.3s\n--- FAIL: TestNet (0.01s)\nFAIL\tgithub.com/x/hugo/deps\t0.4s\n";
         let n = super::baseline_note(Some(1), out, 95.0);
@@ -803,14 +894,40 @@ mod tests {
         let failed = |names: &[&str]| Outcome { cmd: "go test ./a/".into(), ok: false, no_tests: false, timed_out: false, cannot_run: false, code: Some(1), secs: 1.0,
             output: "the failure".into(), failed: names.iter().map(|s| s.to_string()).collect(), preexisting: vec![] };
         let old = |names: &[&str]| { let v: Vec<String> = names.iter().map(|s| s.to_string()).collect(); move |_: &Outcome| Some(v) };
-        let o = preexisting(failed(&["TestA"]), old(&["TestA"]));
+        let o = preexisting(failed(&["TestA"]), "", old(&["TestA"]));
         assert!(o.ok && o.preexisting == ["TestA"] && o.output.contains("left alone"), "{}", o.output);
-        let o = preexisting(failed(&["TestA", "TestB"]), old(&["TestA"]));
-        assert!(!o.ok && o.output.starts_with("TestA also fail on the last commit") && o.output.ends_with("the failure"), "{}", o.output);
-        let o = preexisting(failed(&["TestB"]), old(&[]));
+        let o = preexisting(failed(&["TestA", "TestB"]), "", old(&["TestA"]));
+        assert!(!o.ok && o.output.starts_with("TestA also fail on the last commit") && o.output.contains("Fix TestB.") && o.output.ends_with("the failure"), "{}", o.output);
+        let o = preexisting(failed(&["TestB"]), "", old(&[]));
         assert!(!o.ok && o.preexisting.is_empty() && o.output == "the failure", "new failures stay as they were");
-        let o = preexisting(failed(&["(build)", "TestA"]), |_| panic!("a build failure is never the last commit's"));
+        let o = preexisting(failed(&["(build)", "TestA"]), "", |_| panic!("a build failure is never the last commit's"));
         assert!(!o.ok);
+    }
+
+    #[test]
+    fn a_failure_the_cut_output_lost_is_still_named_and_shown() {
+        let noise = "=== TestOther (tests/integration/x_test.go:1)\n".repeat(3000);
+        let run = |out: &str| { let (failed, output) = (go_failures(out), trim(out));
+            Outcome { cmd: "go test ./a/".into(), ok: false, no_tests: false, timed_out: false, cannot_run: false, code: Some(1), secs: 1.0, output, failed, preexisting: vec![] } };
+        let out = format!("{noise}--- FAIL: TestOld (0.10s)\n    old_test.go:3: git lfs is not here\n--- FAIL: TestNew (0.20s)\n    new_test.go:9:\n        \tError:  not equal\n    --- FAIL: TestNew/sub (0.10s)\n        new_test.go:12: want 1\n{noise}FAIL\nFAIL\tx/tests\t462.4s\n");
+        assert!(!trim(&out).contains("TestNew"), "the cut loses it");
+        let o = preexisting(run(&out), &out, |_| Some(vec!["TestOld".into()]));
+        assert!(!o.ok && o.output.contains("Fix TestNew.") && o.output.contains("Failing: TestNew") && o.output.contains("\tError:  not equal") && o.output.contains("new_test.go:12: want 1"), "{}", o.output);
+        assert!(!o.output.contains("git lfs is not here") && !o.output.contains("TestOther") && o.output.len() < 700, "nothing else: {}", o.output);
+        // a crash with its trace, and a package that did not build
+        let out = format!("{noise}--- FAIL: TestCrash (0.00s)\npanic: boom [recovered]\n\ngoroutine 7 [running]:\nx.F()\n\t/x/f.go:3 +0x1\nFAIL\tx/a\t0.1s\n{noise}");
+        let o = preexisting(run(&out), &out, |_| None);
+        assert!(o.output.contains("Failing: TestCrash") && o.output.contains("panic: boom") && o.output.contains("/x/f.go:3"), "{}", o.output);
+        let out = format!("{noise}# x/a\na/a.go:3:1: undefined: Foo\nFAIL\tx/a [build failed]\n{noise}");
+        let o = preexisting(run(&out), &out, |_| panic!("a build failure is never the last commit's"));
+        assert!(o.output.contains("a/a.go:3:1: undefined: Foo") && o.output.contains("[build failed]") && !o.output.contains("TestOther"), "{}", o.output);
+        // many failures: every name, and no more text than before
+        let many: String = (0..40).map(|i| format!("--- FAIL: TestM{i} (0.00s)\n{}", "    m_test.go:1: a long line of a log\n".repeat(100))).collect();
+        let o = preexisting(run(&many), &many, |_| None);
+        assert!(o.output.contains("TestM29 and 10 more") && o.output.len() < MAX_CHARS + 1500, "{}", o.output.len());
+        // a short output stays as it is
+        let out = "--- FAIL: TestB (0.00s)\n    b_test.go:9: want 1\nFAIL\nFAIL\tx/b\t0.1s\n";
+        assert_eq!(preexisting(run(out), out, |_| None).output, trim(out));
     }
 
     #[test]
