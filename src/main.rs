@@ -654,6 +654,8 @@ fn main() -> Result<()> {
             if let Some((url, key, price)) = picked.and_then(|(c, _)| c.route) {
                 (live.provider, live.price) = (Some((url, key)), Some(price).filter(|p| !p.is_empty()));
             }
+            live.guess_unpicked();
+            live.effort_unpicked &= a.effort.is_none();
             live.project_instructions = a.project_instructions;
             live.cache_ttl = a.cache_ttl.clone();
             live.repo_map = a.repo_map;
@@ -891,9 +893,14 @@ fn exit_line(rec: &std::path::Path, ids: [Option<&str>; 2], found: impl Fn(&str)
 /// when the repo is not trusted (its hooks must stay off).
 fn lane(a: &Args, interactive: bool) -> Result<(route::Lane, Option<String>)> {
     let cwd = std::env::current_dir()?;
+    // `--run` has Haiku workers by default (`default_boss`), measured with Opus 5.5 at medium and never with 5.6: it stays there
+    let start = if a.run.is_some() { "claude-opus-5-5" } else { models::start_model() };
     let mut lane = match (&a.model, &a.effort) {
-        (None, None) => route::choose(&cwd),
-        (m, e) => route::manual(&cwd, m.as_deref().unwrap_or("claude-opus-5-5"), e.as_deref().unwrap_or("medium")),
+        (None, None) => route::choose(&cwd, start),
+        (m, e) => {
+            let m = m.as_deref().unwrap_or(start);
+            route::manual(&cwd, m, e.as_deref().unwrap_or_else(|| models::claude_start(m)))
+        }
     };
     let boss = default_boss(a, interactive, &lane.model);
     if let Some(p) = a.profile {
@@ -1931,6 +1938,8 @@ fn app_server(a: &Args) -> Result<()> {
     if let Some((url, key, price)) = start.and_then(|(c, _)| c.route) {
         (live.provider, live.price) = (Some((url, key)), Some(price).filter(|p| !p.is_empty()));
     }
+    live.guess_unpicked();
+    live.effort_unpicked &= a.effort.is_none();
     live.project_instructions = a.project_instructions;
     live.data_any = a.data_any;
     set_explorer(&mut live, a);
@@ -2347,6 +2356,7 @@ fn app_server(a: &Args) -> Result<()> {
                                                     live.effort = ef.clone();
                                                     s.effort = ef;
                                                 }
+                                                live.guess_unpicked();
                                             }
                                             live.fork_next = true;
                                             // Keep messages 0..=cp (rewind before cp + 1 when later turns exist).
@@ -2416,6 +2426,7 @@ fn app_server(a: &Args) -> Result<()> {
                                 if let Some(e) = effort {
                                     live.effort = e;
                                 }
+                                live.guess_unpicked();
                                 match live.restart(Some(id.to_string())) {
                                     Ok((t, _)) => {
                                         live.fork_next = true;
@@ -5249,6 +5260,7 @@ fn restart_session_saying(live: &mut live::Live, s: &mut Session, earlier: Optio
         if let Some((t, e)) = apply_choice(live, &c, effort)? {
             s.apply(&e, t);
         }
+        live.guess_unpicked();
     }
     // a conversation whose model cannot run here now (its key gone, the model gone) is shown, not continued: before 0.1.189
     // it opened empty, under "this conversation ran on the own loop: /model to the model it used first" (design review 9;
@@ -6741,6 +6753,7 @@ fn run_live(
                 let (t, e) = picked_in_terminal(live, &c, effort);
                 s.apply(&e, t);
                 if by_hand && live.provider.as_ref().map(|p| (&p.0, &p.1)) == c.route.as_ref().map(|r| (&r.0, &r.1)) {
+                    live.effort_unpicked = false;
                     effort_chosen(live);
                 }
             }
@@ -8568,12 +8581,16 @@ fn follow_price(live: &mut live::Live, s: &Session, cs: &[models::Choice]) -> Op
 }
 
 /// Between Claude's models the level in use goes along, and a switch back to Claude takes the one it last ran at: a
-/// switch from Opus 5.5 at xhigh to Opus 5.6 went to medium (the user, 2026-12-22).
+/// switch from Opus 5.5 at xhigh to Opus 5.6 went to medium (the user, 2026-12-22). A level nobody picked stays behind
+/// (`Live::effort_unpicked`): Opus 5.6's low is not for Opus 5.5.
 /// A provider's model starts at the level last chosen for it there (`kept`), once it is not the one in use; the same model at
 /// another reseller at the level in use, or the nearest that reseller lists.
 /// Don't carry a saved model server's effort to another destination with the same model ID.
 fn picker_effort(c: &models::Choice, live: &live::Live, kept: &models::Efforts) -> usize {
     if c.route.is_none() {
+        if live.provider.is_none() && live.effort_unpicked {
+            return models::start_effort(c, "", "");
+        }
         let last = if live.provider.is_none() { Some(live.effort.as_str()) } else { live.claude_effort.as_deref() };
         if let Some(i) = last.and_then(|e| models::level_at_or_below(&c.efforts, e)) {
             return i;
@@ -8930,13 +8947,16 @@ fn app_model_choice(cs: &[models::Choice], cmd: &serde_json::Value) -> Option<mo
 }
 
 fn app_pick_model(live: &mut live::Live, s: &mut Session, c: &models::Choice, cmd: &serde_json::Value) -> Result<()> {
-    let effort = cmd["effort"].as_str().filter(|e| c.efforts.iter().any(|x| x == e)).map(String::from)
-        .or_else(|| c.efforts.get(picker_effort(c, live, &models::efforts_kept())).cloned());
+    let offered = c.efforts.get(picker_effort(c, live, &models::efforts_kept())).cloned();
+    let asked = cmd["effort"].as_str().filter(|e| c.efforts.iter().any(|x| x == e)).map(String::from);
+    let by_hand = asked.is_some() && asked != offered;
+    let effort = asked.or(offered);
     // the window's pick of the model already in use (a saved pick restored onto the start's own choice): nothing to say
     if let Some((t, e)) = apply_choice(live, c, effort)? {
         s.apply(&e, t);
         continuity::keep_pick(live);
     }
+    live.effort_unpicked &= !by_hand;
     Ok(())
 }
 
@@ -8965,7 +8985,9 @@ fn restore_claude_pick(live: &mut live::Live, s: &mut Session, cs: &[models::Cho
         // claude's list does not have: Claude's levels then)
         None => {
             let levels = models::claude_row(cs, &live.model).map_or_else(|| models::LEVELS.map(String::from).to_vec(), |c| c.efforts);
-            request["effort"].as_str().filter(|e| *e != live.effort && levels.iter().any(|l| l == e))
+            let asked = request["effort"].as_str().filter(|e| levels.iter().any(|l| l == e));
+            live.effort_unpicked &= asked.is_none(); // an effort saved alone was picked, also at the start's own level
+            asked.filter(|e| *e != live.effort)
                 .map(|e| live.set_effort(e.to_string()).map(|(t, e)| s.apply(&e, t)))
         }
     };
@@ -10518,7 +10540,75 @@ mod tests {
         // a session that began on a provider's model has no Claude effort to go back to
         let mut began = crate::live::Live::new("deepseek-v4.1-flash", "max").unwrap();
         began.provider = Some(("https://api.deepseek.com/v1".into(), "DEEPSEEK_API_KEY".into()));
-        assert_eq!(level(&new, &began).as_deref(), Some("medium"));
+        assert_eq!([level(&new, &began).as_deref(), level(&claude("claude-opus-5-5", &ALL), &began).as_deref()], [Some("low"), Some("medium")], "each at its own start");
+    }
+
+    /// Opus 5.6 starts at low (the user, 2026-12-23) and only there: a level nobody picked stays with its model, one picked by
+    /// hand goes along, low or medium too, and a pick that names a level gets it.
+    #[test]
+    fn opus_5_6_starts_at_low_until_a_level_is_picked() {
+        let (new, old) = (claude("claude-opus-5-6", &ALL), claude("claude-opus-5-5", &ALL));
+        let session = |model: &str, effort: &str| {
+            let mut live = crate::live::Live::new(model, effort).unwrap();
+            live.guess_unpicked();
+            (live, Session::new("", effort))
+        };
+        let on = |live: &crate::live::Live| (live.model.clone(), live.effort.clone());
+        let is = |m: &str, e: &str| (m.to_string(), e.to_string());
+        // the start's own medium stays with Opus 5.5, and low with Opus 5.6, also by way of a provider's model
+        let (mut live, mut s) = session("claude-opus-5-5", "medium");
+        super::app_pick_model(&mut live, &mut s, &new, &json!({})).unwrap();
+        assert_eq!((on(&live), s.effort.as_str()), (is("claude-opus-5-6", "low"), "low"));
+        super::app_pick_model(&mut live, &mut s, &old, &json!({})).unwrap();
+        assert_eq!(on(&live), is("claude-opus-5-5", "medium"), "low was Opus 5.6's own");
+        super::app_pick_model(&mut live, &mut s, &on_deepseek(), &json!({})).unwrap();
+        super::app_pick_model(&mut live, &mut s, &new, &json!({})).unwrap();
+        assert_eq!(on(&live), is("claude-opus-5-6", "low"));
+        // every level picked by hand goes along both ways: with /effort, or with the pick itself
+        for e in ALL {
+            let (mut live, mut s) = session("claude-opus-5-5", "medium");
+            live.set_effort(e.into()).unwrap();
+            for c in [&new, &old, &new] {
+                super::app_pick_model(&mut live, &mut s, c, &json!({})).unwrap();
+                assert_eq!(on(&live), is(&c.model, e), "/effort");
+            }
+            let (mut live, mut s) = session("claude-opus-5-5", "medium");
+            super::app_pick_model(&mut live, &mut s, &new, &json!({"effort": e})).unwrap();
+            assert_eq!(on(&live), is("claude-opus-5-6", e), "named with the pick");
+            super::app_pick_model(&mut live, &mut s, &old, &json!({})).unwrap();
+            assert_eq!(on(&live), is("claude-opus-5-5", if e == "low" { "medium" } else { e }), "the level it was offered is no pick");
+        }
+        // the window's saved picks: a model with its level, a level alone (picked, also where it is the start's own)
+        let cs = [new.clone(), old.clone()];
+        let (mut live, mut s) = session("claude-opus-5-5", "medium");
+        super::restore_saved_model(&mut live, &mut s, &cs, json!({"model": "claude-opus-5-6", "url": null, "effort": "medium"}), &Default::default());
+        assert_eq!(on(&live), is("claude-opus-5-6", "medium"));
+        let (mut live, mut s) = session("claude-opus-5-5", "medium");
+        super::restore_saved_model(&mut live, &mut s, &cs, json!({"model": null, "url": null, "effort": "medium"}), &Default::default());
+        super::app_pick_model(&mut live, &mut s, &new, &json!({})).unwrap();
+        assert_eq!(on(&live), is("claude-opus-5-6", "medium"));
+    }
+
+    /// `--model` without `--effort` starts at the model's own level, `--effort` at that one.
+    #[test]
+    fn the_command_lines_effort_wins_over_the_models_start() {
+        let lane = |m: Option<&str>, e: Option<&str>| {
+            let flags = [("--model", m), ("--effort", e)];
+            let a = super::parse(flags.iter().filter_map(|(f, v)| v.map(|v| [f.to_string(), v.to_string()])).flatten().collect()).unwrap();
+            let (l, _) = super::lane(&a, false).unwrap();
+            (l.model, l.effort)
+        };
+        let is = |m: &str, e: &str| (m.to_string(), e.to_string());
+        assert_eq!([lane(Some("claude-opus-5-6"), None), lane(Some("claude-opus-5-6"), Some("medium")), lane(Some("claude-opus-5-5"), None), lane(None, Some("high"))],
+            [is("claude-opus-5-6", "low"), is("claude-opus-5-6", "medium"), is("claude-opus-5-5", "medium"), is("claude-opus-5-6", "high")]);
+        // `--run` keeps the start its Haiku workers were measured with
+        let run = |more: &[&str]| {
+            let a = super::parse(["--run", "t.txt"].iter().chain(more).map(|s| s.to_string()).collect()).unwrap();
+            let (l, _) = super::lane(&a, false).unwrap();
+            (l.model, l.effort)
+        };
+        assert_eq!([run(&[]), run(&["--effort", "high"]), run(&["--model", "claude-opus-5-6"])],
+            [is("claude-opus-5-5", "medium"), is("claude-opus-5-5", "high"), is("claude-opus-5-6", "low")]);
     }
 
     /// A level chosen by hand on a provider's model is where the next switch to it starts; another reseller of the same id

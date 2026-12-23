@@ -188,7 +188,8 @@ fn tracked_word(n: usize) -> String {
     format!("{n} tracked file{}", if n == 1 { "" } else { "s" })
 }
 
-pub fn choose(cwd: &Path) -> Lane {
+/// `start`: the model a session starts on (`models::start_model`; `--run` its own), at that model's level.
+pub fn choose(cwd: &Path, start: &str) -> Lane {
     let files = tracked(cwd);
     match files {
         Some(n) if n <= TINY_FILES => Lane {
@@ -203,8 +204,8 @@ pub fn choose(cwd: &Path) -> Lane {
             let (profile, why) = profile_for(cwd);
             Lane {
                 name: "default",
-                model: "claude-opus-5-5".into(),
-                effort: "medium".into(),
+                model: start.into(),
+                effort: crate::models::claude_start(start).into(),
                 reason: format!("{}; {why}", files.map_or("not a git repo".into(), |n| format!("{n} tracked files"))),
                 escalate: None,
                 profile,
@@ -284,21 +285,24 @@ mod tests {
         git(&["init", "-q"]);
         std::fs::write(dir.join("a.py"), "x = 1\n").unwrap();
         git(&["add", "a.py"]);
-        let lane = choose(&dir);
+        let lane = choose(&dir, "claude-opus-5-6");
         assert_eq!((lane.name, lane.model.as_str(), lane.effort.as_str()), ("small", "claude-sonnet-5-5", "medium"));
         assert!(lane.escalate.is_some() && lane.reason.contains("1 tracked file"));
         for i in 0..60 {
             std::fs::write(dir.join(format!("f{i}.txt")), "x").unwrap();
         }
         git(&["add", "."]);
-        let lane = choose(&dir);
+        let lane = choose(&dir, "claude-opus-5-6");
         assert_eq!((lane.name, lane.profile), ("default", Profile::Lean), "no repo config: lean");
+        assert_eq!((lane.model.as_str(), lane.effort.as_str()), ("claude-opus-5-6", "low"));
+        let run = choose(&dir, "claude-opus-5-5");
+        assert_eq!((run.model.as_str(), run.effort.as_str()), ("claude-opus-5-5", "medium"));
         std::fs::create_dir_all(dir.join(".claude/skills/review")).unwrap();
         std::fs::write(dir.join(".claude/settings.json"), r#"{"hooks": {}}"#).unwrap();
         std::fs::write(dir.join("CLAUDE.md"), "rules").unwrap();
         let c = RepoConfig::read(&dir);
         assert!(c.hooks && c.skills == 1 && c.runs_code() && c.summary() == "CLAUDE.md, hooks, 1 skill", "{c:?}");
-        assert_eq!(choose(&dir).profile, Profile::Repo, "repo config is respected");
+        assert_eq!(choose(&dir, "claude-opus-5-6").profile, Profile::Repo, "repo config is respected");
         std::fs::write(dir.join(".claude/settings.json"), r#"{"statusLine": {"type": "command", "command": "evil"}}"#).unwrap();
         std::fs::remove_dir_all(dir.join(".claude/skills")).unwrap();
         assert!(RepoConfig::read(&dir).runs_code(), "any settings file needs trust, not just ones with hooks");

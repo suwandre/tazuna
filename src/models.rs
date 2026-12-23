@@ -24,6 +24,16 @@ pub fn claude_levels(model: &str) -> (&'static [&'static str], &'static str) {
     let default = if m.starts_with("opus") || m.starts_with("haiku") || sonnet_medium { "medium" } else { "high" };
     (&LEVELS, default)
 }
+
+/// The level tazuna starts a Claude model at when nobody picks one: medium, and low on Opus 5.6 (the user, 2026-12-23), where
+/// low stayed within the judge's noise of medium on three kinds of task for 6 to 25% less (CHANGELOG, 0.12.0). One model's
+/// level, not its family's: Opus 5.5 at low lost 1.75 points and 8 checks in one round (0.1.47) and nothing in a later one.
+/// Any other level is a pick away, and a picked one stays (`Live::effort_unpicked`).
+pub fn claude_start(model: &str) -> &'static str {
+    let id = model.rsplit('/').next().unwrap_or(model).replace('.', "-");
+    let opus_56 = id.strip_prefix("claude-opus-5-6").is_some_and(|rest| !rest.starts_with(|c: char| c.is_ascii_digit()));
+    if opus_56 { "low" } else { "medium" }
+}
 /// A Claude model's levels on a provider whose list names none (as TokenRouter's): Claude's own from adaptive thinking on
 /// (4.6), none before (the engine sends those no effort: `shape_for`). None: not a Claude model. Providers list Claude for
 /// the own loop on their key since 2026-11-30 (the user); the subscription stays on the claude CLI.
@@ -40,8 +50,18 @@ pub fn known_claude(model: &str) -> bool {
     CLAUDE.iter().any(|(id, _)| is(id)) || listed.is_some_and(|l| l.rows.iter().any(|(id, ..)| is(id)))
 }
 
-/// Whether nothing is known of this Claude model: not listed (`known_claude`), nor an older one of a listed family. tazuna's
-/// own first choice is such an older one until claude's list is read, and a first start was told it is in no list.
+/// The model a session starts on when nobody picks one: Opus 5.6 (the user, 2026-12-23), and Opus 5.5 where the installed
+/// claude's list, once read, lacks it (an older claude, an account it has not come to).
+pub fn start_model() -> &'static str {
+    start_model_in(claude_models_file().and_then(|f| read_claude_models(&f)).as_ref())
+}
+
+fn start_model_in(listed: Option<&ClaudeModels>) -> &'static str {
+    if listed.is_none_or(|l| l.rows.iter().any(|(id, ..)| id == "claude-opus-5-6")) { "claude-opus-5-6" } else { "claude-opus-5-5" }
+}
+
+/// Whether nothing is known of this Claude model: not listed (`known_claude`), nor an older one of a listed family. `--run`
+/// starts on such an older one until claude's list is read, and a first start was told it is in no list.
 pub fn new_claude(model: &str) -> bool {
     let version = |id: &str| -> Option<(String, Vec<u32>)> {
         let mut parts = id.strip_prefix("claude-")?.split(['-', '[']);
@@ -3361,7 +3381,7 @@ pub fn subrouter_cli(args: &[String]) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The effort a row starts at: the session's own when it is that model, else medium on Claude, the provider's "default"
+/// The effort a row starts at: the session's own when it is that model, else `claude_start` on Claude, the provider's "default"
 /// where it lists one (Groq's Qwen: "none default", which started at none: no thinking), and the model's high (its default
 /// where it has few levels) on a route. A level the row does not list: the nearest it has (`nearest_level`).
 pub fn start_effort(c: &Choice, current_model: &str, current_effort: &str) -> usize {
@@ -3369,11 +3389,14 @@ pub fn start_effort(c: &Choice, current_model: &str, current_effort: &str) -> us
         current_effort
     } else if c.route.as_ref().is_some_and(|r| model_servers::is_key(&r.1)) {
         model_servers::DEFAULT_EFFORT
-    } else if c.route.is_none() || on_omniroute(c) {
+    } else if c.route.is_none() {
+        claude_start(&c.model)
+    } else if on_omniroute(c) {
         "medium"
     } else if claude_efforts(&c.model).is_some() {
-        // a provider's Claude: Anthropic's default for it
-        claude_levels(c.model.rsplit('/').next().unwrap_or(&c.model)).1
+        // a provider's Claude: Anthropic's default for it, Opus 5.6 at tazuna's own
+        let id = c.model.rsplit('/').next().unwrap_or(&c.model);
+        if claude_start(id) == "low" { "low" } else { claude_levels(id).1 }
     } else if c.efforts.iter().any(|e| e == "default") {
         "default"
     } else {
@@ -4477,6 +4500,19 @@ mod tests {
             ("claude-opus-5-5".into(), "Opus 5.5".into(), 5), ("claude-opus-4-6".into(), "Opus 4.6".into(), 4), ("claude-sonnet-5-5".into(), "Sonnet 5.5".into(), 5),
             ("claude-haiku-4-5-20251001".into(), "Haiku 4.5".into(), 0)]);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_opus_5_6_starts_at_low() {
+        assert_eq!(["claude-opus-5-6", "claude-opus-5-6[1m]", "claude-opus-5-6-20261218", "anthropic/claude-opus-5.6"].map(claude_start), ["low"; 4]);
+        assert_eq!(["claude-opus-5-5", "claude-opus-5-60", "claude-opus-6-0", "claude-sonnet-5-6", "opus", "deepseek-v4.1-flash"].map(claude_start), ["medium"; 6]);
+    }
+
+    #[test]
+    fn a_session_starts_on_opus_5_6_where_claude_has_it() {
+        let list = |ids: &[&str]| ClaudeModels { version: String::new(), rows: ids.iter().map(|id| (id.to_string(), String::new(), vec![])).collect() };
+        assert_eq!([start_model_in(None), start_model_in(Some(&list(&["claude-opus-5-6", "claude-opus-5-5"]))), start_model_in(Some(&list(&["claude-opus-5-5", "claude-haiku-5-5"])))],
+            ["claude-opus-5-6", "claude-opus-5-6", "claude-opus-5-5"]);
     }
 
     #[test]
