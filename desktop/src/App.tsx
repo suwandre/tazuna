@@ -1265,7 +1265,8 @@ export default function App() {
   const onHold = error ? "tazuna stopped" : !busyView(view) && failedLast(view) ? "the last reply failed" : undefined;
   const messages: Message[] = [...(view ? viewMessages(view, refused) : inTauri ? [] : demo.messages), ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
   // a conversation the agent looked up (components/Earlier.tsx), opened at the message it was about. It is named as the tool
-  // names it; one older than the list goes back to is asked for with all of its folder's, and found once they are here
+  // names it; one older than the list goes back to is asked for with all of its folder's, and found once they are here. Also one
+  // found by ⌘K's search inside messages
   const [lookBack, setLookBack] = useState<(OpenEarlier & { id?: string; at: number }) | null>(null);
   useEffect(() => {
     const on = (e: Event) => setLookBack({ ...(e as CustomEvent<OpenEarlier>).detail, at: Date.now() });
@@ -1918,7 +1919,7 @@ export default function App() {
       <Slot name="overlay" props={{ data }} />
       {overlay === "palette" && <Palette actions={actions()} query={paletteQ}
         searchDirs={[home, ...projects].filter((d): d is string => !!d)} placeName={(d) => (d === home ? "chat" : placeName(d))} home={home}
-        onOpenHit={inTauri ? (dir, id) => open(dir, id) : undefined} onClose={() => setOverlay(null)} />}
+        onOpenHit={inTauri ? (dir, h) => { open(dir, h.id); if (h.n) setLookBack({ handle: "", id: h.id, n: h.n, asked: h.asked ?? undefined, at: Date.now() }); } : undefined} onClose={() => setOverlay(null)} />}
       {peek && inTauri && folder && <FilePeek req={peek} cwd={folder} extraDirs={view?.add_dirs ?? []}
         editor={editorOf(openApps) && APP_NAMES[editorOf(openApps)!]}
         onOpenEditor={(abs, line) => { const ed = editorOf(openApps); if (ed) core.openFile(abs, line, ed, folder, view?.add_dirs ?? []).catch((e) => toast(`Could not open file: ${e}`, { kind: "error" })); }}

@@ -1702,8 +1702,7 @@ fn list_body(url: &str, key: Option<&str>, limit: u64) -> Result<String, String>
     }
     let data = gz_data(&bytes).ok_or_else(bad)?;
     let mut text = String::new();
-    let inflate = Inflate { data, state: miniz_oxide::inflate::stream::InflateState::new_boxed(miniz_oxide::DataFormat::Raw), end: false };
-    inflate.take(limit).read_to_string(&mut text).map_err(|_| bad())?;
+    Inflate::new(data).take(limit).read_to_string(&mut text).map_err(|_| bad())?;
     Ok(text)
 }
 
@@ -1814,7 +1813,7 @@ const MODELSDEV: &str = "modelsdev3.tsv";
 const MODELSDEV_BUILTIN: &[u8] = include_bytes!("modelsdev.tsv.gz");
 
 /// A gzip file's deflate data (RFC 1952: the header and its optional fields skipped).
-fn gz_data(b: &[u8]) -> Option<&[u8]> {
+pub(crate) fn gz_data(b: &[u8]) -> Option<&[u8]> {
     if b.len() < 18 || b[..3] != [0x1f, 0x8b, 8] {
         return None;
     }
@@ -1840,19 +1839,25 @@ pub(crate) fn gunzip(b: &[u8]) -> Option<Vec<u8>> {
 }
 
 /// Deflate data read as it inflates: the refresh parses models.dev's catalog from it without holding the 6.5 MB it
-/// inflates to (0.1.196's refresh peaked 13 MB over the start's, review 11).
-struct Inflate<'a> {
-    data: &'a [u8],
+/// inflates to (0.1.196's refresh peaked 13 MB over the start's, review 11). A packed recording is read this way too (rec.rs).
+pub(crate) struct Inflate<R> {
+    from: R,
     state: Box<miniz_oxide::inflate::stream::InflateState>,
     end: bool,
 }
 
-impl std::io::Read for Inflate<'_> {
+impl<R: std::io::BufRead> Inflate<R> {
+    pub(crate) fn new(from: R) -> Self {
+        Inflate { from, state: miniz_oxide::inflate::stream::InflateState::new_boxed(miniz_oxide::DataFormat::Raw), end: false }
+    }
+}
+
+impl<R: std::io::BufRead> std::io::Read for Inflate<R> {
     fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
         use miniz_oxide::{MZFlush, MZStatus, inflate::stream::inflate};
         while !self.end && !out.is_empty() {
-            let r = inflate(&mut self.state, self.data, out, MZFlush::None);
-            self.data = &self.data[r.bytes_consumed..];
+            let r = inflate(&mut self.state, self.from.fill_buf()?, out, MZFlush::None);
+            self.from.consume(r.bytes_consumed);
             match r.status {
                 Ok(MZStatus::StreamEnd) => self.end = true,
                 Ok(_) if r.bytes_written > 0 => {}
@@ -2018,7 +2023,7 @@ fn refresh_modelsdev_at(url: &str, dir: &Path) {
             let body = r.body_mut().with_config().limit(64 << 20);
             let t = if gz {
                 let Ok(bytes) = body.read_to_vec() else { return };
-                gz_data(&bytes).and_then(|data| trim_modelsdev(&mut Inflate { data, state: miniz_oxide::inflate::stream::InflateState::new_boxed(miniz_oxide::DataFormat::Raw), end: false }))
+                gz_data(&bytes).and_then(|data| trim_modelsdev(&mut Inflate::new(data)))
             } else {
                 // one reader type for both: each is a parser's worth of binary
                 trim_modelsdev(&mut body.reader())

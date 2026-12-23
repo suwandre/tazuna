@@ -19,7 +19,7 @@ pub struct Msg {
 
 /// Each recording's messages as last read, with its length and time: the usage page asks again on every finished turn while
 /// it is open, and reading every recording each time was 2,940 files, 515 MB (2026-11-26). A finished one never changes.
-type Read = HashMap<String, ((u64, Option<std::time::SystemTime>), Vec<(String, Msg)>)>;
+type Read = HashMap<String, ((u64, std::time::SystemTime), Vec<(String, Msg)>)>;
 static READ: std::sync::LazyLock<std::sync::Mutex<Read>> = std::sync::LazyLock::new(Default::default);
 
 /// The typed messages of these recordings, by (recording, the message's first line up to 200 characters), in order. Only
@@ -29,10 +29,9 @@ pub fn messages(recordings: &HashSet<String>) -> HashMap<(String, String), VecDe
     let mut out: HashMap<(String, String), VecDeque<Msg>> = HashMap::new();
     let mut read = READ.lock().unwrap_or_else(|e| e.into_inner());
     for path in recordings {
-        let Ok(meta) = std::fs::metadata(path) else { continue };
-        let stamp = (meta.len(), meta.modified().ok());
+        let Some(stamp) = crate::rec::stat(path.as_ref()) else { continue };
         if read.get(path).is_none_or(|(s, _)| *s != stamp) {
-            let Ok(text) = std::fs::read_to_string(path) else { continue };
+            let Ok(text) = crate::rec::read(path.as_ref()) else { continue };
             read.insert(path.clone(), (stamp, typed(&text)));
         }
         for (key, m) in &read[path].1 {

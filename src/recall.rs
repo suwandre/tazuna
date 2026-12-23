@@ -101,7 +101,7 @@ impl Talk {
 fn key(e: &Earlier) -> String {
     e.recordings.iter().map(|p| {
         let name = p.file_name().unwrap_or_default().to_string_lossy();
-        format!("{name}:{}", std::fs::metadata(p).map_or(0, |m| m.len()))
+        format!("{name}:{}", crate::rec::size(p))
     }).collect::<Vec<_>>().join(" ")
 }
 
@@ -111,12 +111,11 @@ const UNSAID: [&[u8]; 5] = [b"\"type\":\"control_response\"", b"\"type\":\"tool_
 /// A recording's events for a digest, at their wall clock (ms since 1970). Left out unread: the streamed pieces of a tool
 /// call's input and of thinking, and tool results, which together are nearly all of a recording and nothing of what was said.
 fn said_events(path: &Path) -> Vec<(f64, Value)> {
-    let Ok(file) = std::fs::File::open(path) else { return vec![] };
+    let Ok(mut input) = crate::rec::open(path) else { return vec![] };
     // the file's name starts with the second it was begun; a call's start carries the wall clock (`w`): `t` stands still
     // while the machine sleeps
     let began = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.split('-').next()?.parse::<f64>().ok()).unwrap_or(0.0) * 1000.0;
     let (mut ahead, mut last, mut out) = (began, 0.0, vec![]);
-    let mut input = std::io::BufReader::with_capacity(1 << 16, file);
     let mut line = Vec::new();
     while { line.clear(); input.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) } {
         let head = &line[..line.len().min(200)];
@@ -212,6 +211,23 @@ pub fn handle(id: &str) -> String {
     (0..5).map(|i| ABC[(h >> (i * 5) & 31) as usize] as char).collect()
 }
 
+/// `f` of each, at most four at a time; one that panics is left out. In no order.
+fn four<'a, A: Sync, B: Send>(all: &'a [A], f: impl Fn(&'a A) -> B + Sync) -> Vec<B> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let threads = std::thread::available_parallelism().map_or(1, usize::from).min(4).min(all.len());
+    std::thread::scope(|sc| {
+        let work = || {
+            let mut mine = vec![];
+            while let Some(a) = all.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
+                mine.push(f(a));
+            }
+            mine
+        };
+        let hands: Vec<_> = (0..threads).map(|_| sc.spawn(work)).collect();
+        hands.into_iter().filter_map(|h| h.join().ok()).flatten().collect()
+    })
+}
+
 /// Every conversation in `list` with its digest, from the project's file and, where that is missing or older, from the
 /// recordings (at most four at a time). The file is written whole or not at all. `helped`: the helper has just made it, so
 /// what it has is taken as it is (a conversation at work in another window has grown again by now).
@@ -220,23 +236,8 @@ fn digests(file: Option<&Path>, list: &[Earlier], helped: bool) -> Vec<Talk> {
     let had = kept.len();
     let mut out: Vec<Option<Talk>> = list.iter().map(|e| kept.remove(first_id(e)).filter(|t| helped || t.key == key(e))).collect();
     let missing: Vec<usize> = (0..list.len()).filter(|&i| out[i].is_none()).collect();
-    if !missing.is_empty() {
-        let next = std::sync::atomic::AtomicUsize::new(0);
-        let threads = std::thread::available_parallelism().map_or(1, usize::from).min(4).min(missing.len());
-        let made: Vec<(usize, Talk)> = std::thread::scope(|sc| {
-            let work = || {
-                let mut mine = vec![];
-                while let Some(&i) = missing.get(next.fetch_add(1, std::sync::atomic::Ordering::Relaxed)) {
-                    mine.push((i, digest(&list[i])));
-                }
-                mine
-            };
-            let hands: Vec<_> = (0..threads).map(|_| sc.spawn(work)).collect();
-            hands.into_iter().filter_map(|h| h.join().ok()).flatten().collect()
-        });
-        for (i, t) in made {
-            out[i] = Some(t);
-        }
+    for (i, t) in four(&missing, |&i| (i, digest(&list[i]))) {
+        out[i] = Some(t);
     }
     let out: Vec<Talk> = out.into_iter().flatten().collect();
     // (also when one was taken off the lists: its words go from the file too)
@@ -459,13 +460,15 @@ fn found(list: &[Earlier], talks: &[Talk], query: &str, now: u64) -> String {
 fn in_output(list: &[Earlier], q: &[String], now: u64) -> String {
     let (mut out, mut hits) = (String::new(), 0);
     let all = |text: &str| { let low = text.to_lowercase(); q.iter().all(|w| places(&low, w).next().is_some()) };
-    for e in list {
-        // most conversations have not a line with them: only one that has is replayed
-        let raw = |p: &PathBuf| std::fs::File::open(p).is_ok_and(|f| std::io::BufReader::with_capacity(1 << 16, f).split(b'\n').map_while(Result::ok)
-            .any(|l| has(&l, b"tool_result") && all(&String::from_utf8_lossy(&l))));
-        if !e.recordings.iter().any(raw) {
-            continue;
-        }
+    // most conversations have not a line with them: only one that has is replayed
+    let raw = |p: &PathBuf| crate::rec::open(p).is_ok_and(|f| f.split(b'\n').map_while(Result::ok)
+        .any(|l| has(&l, b"tool_result") && all(&String::from_utf8_lossy(&l))));
+    // (a few at a time, so that what a recent one has is found without reading the rest)
+    let with = list.chunks(8).flat_map(|some| {
+        let found: HashSet<&str> = four(some, |e| e.recordings.iter().any(raw).then(|| first_id(e))).into_iter().flatten().collect();
+        some.iter().filter(move |e| found.contains(first_id(e)))
+    });
+    for e in with {
         let s = crate::replayed(e);
         let (mut n, mut last) = (0, 0);
         for b in &s.blocks {
@@ -512,16 +515,67 @@ fn others(base: &Path, cwd: &Path) -> Vec<Earlier> {
     crate::sessions_of(base, cwd).into_iter().filter(|e| !e.ids.iter().any(|i| now.contains(i))).collect()
 }
 
-/// `tazuna recall-digest`: the project's digest brought up to date, in a process of its own. A tool server that read the
-/// recordings itself kept some 150 MB for the rest of the session; this one gives all of it back.
-pub fn digest_now() -> anyhow::Result<()> {
-    let cwd = std::env::current_dir()?;
-    digests(cache_file(&cwd).as_deref(), &others(&crate::labels::dir()?, &cwd), false);
+/// `tazuna recall-digest FOLDER`: the project's digest brought up to date, in a process of its own. A tool server that read
+/// the recordings itself kept some 150 MB for the rest of the session; this one gives all of it back.
+pub fn digest_now(folder: &Path) -> anyhow::Result<()> {
+    digests(cache_file(folder).as_deref(), &others(&crate::labels::dir()?, folder), false);
     Ok(())
+}
+
+/// The digests of `list`, the conversations of `folder`, brought up to date first where the file in `cache` is behind.
+fn ready(cache: Option<&Path>, folder: &Path, list: &[Earlier]) -> Vec<Talk> {
+    // the helper leaves the file ready; without one (a folder that cannot be written) it is all made here
+    let helped = cache.is_some_and(|f| !cfg!(test) && !up_to_date(f, list)) && {
+        let null = std::process::Stdio::null;
+        std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("recall-digest").arg(folder).stdin(null()).stdout(null()).stderr(null()).status()).is_ok_and(|s| s.success())
+    };
+    digests(cache, list, helped)
+}
+
+/// Where a conversation has a text: its latest message with it, counted from 1, how the question there begins, and the words
+/// around.
+#[derive(Debug, PartialEq)]
+pub struct Mention {
+    pub n: usize,
+    pub asked: String,
+    pub snippet: String,
+}
+
+/// The window's search inside messages: what was asked and said in the conversations of one folder.
+pub struct Spoken(HashMap<String, Talk>);
+
+impl Spoken {
+    pub fn of(folder: &Path, list: &[Earlier]) -> Spoken {
+        let cache = if cfg!(test) { None } else { cache_file(folder) };
+        // it asks again with each word typed: a file of the last seconds is taken as it is, though a reply goes on
+        let just = cache.as_ref().and_then(|f| std::fs::metadata(f).ok()?.modified().ok()?.elapsed().ok()).is_some_and(|e| e.as_secs() < 10);
+        let talks = if just { digests(cache.as_deref(), list, true) } else { ready(cache.as_deref(), folder, list) };
+        Spoken(talks.into_iter().map(|t| (t.id.clone(), t)).collect())
+    }
+
+    /// `q` in lower case, as it stands.
+    pub fn mention(&self, e: &Earlier, q: &str) -> Option<Mention> {
+        let t = self.0.get(first_id(e))?;
+        t.said.iter().enumerate().rev().find_map(|(i, x)| {
+            let snippet = passage(&x.asked, q).or_else(|| passage(&x.said, q))?;
+            Some(Mention { n: i + 1, asked: x.asked.chars().take(200).collect(), snippet })
+        })
+    }
+}
+
+/// The words around the first place `text` has `q` (in lower case).
+fn passage(text: &str, q: &str) -> Option<String> {
+    let at = text.to_ascii_lowercase().find(q)?;
+    let (lo, hi) = (text.floor_char_boundary(at.saturating_sub(42)), text.ceil_char_boundary((at + q.len() + 68).min(text.len())));
+    Some(format!("{}{}{}", if lo > 0 { "…" } else { "" }, text[lo..hi].replace(['\n', '\r'], " ").trim(), if hi < text.len() { "…" } else { "" }))
 }
 
 /// Whether every conversation in `list` is in the digest as it is now.
 fn up_to_date(file: &Path, list: &[Earlier]) -> bool {
+    // (a folder without conversations has no file)
+    if list.is_empty() {
+        return true;
+    }
     let Ok(f) = std::fs::File::open(file) else { return false };
     // the start of a line is enough: {"v":1,"id":"…","key":"…","x":[…
     let kept: HashSet<String> = std::io::BufReader::new(f).lines().map_while(Result::ok).filter_map(|l| l.split_once("\",\"x\":").map(|(head, _)| head.to_string())).collect();
@@ -552,12 +606,7 @@ fn answer(base: &Path, cwd: &Path, cache: Option<&Path>, picked: Option<&str>, i
     if list.is_empty() {
         return Ok("No earlier conversations in this project.".into());
     }
-    // the helper leaves the file ready; without one (a folder that cannot be written) it is all made here
-    let helped = cache.is_some_and(|f| !cfg!(test) && !up_to_date(f, &list)) && {
-        let null = std::process::Stdio::null;
-        std::env::current_exe().and_then(|exe| std::process::Command::new(exe).arg("recall-digest").current_dir(cwd).stdin(null()).stdout(null()).stderr(null()).status()).is_ok_and(|s| s.success())
-    };
-    let talks = digests(cache, &list, helped);
+    let talks = ready(cache, cwd, &list);
     let q = words(&dates(query).1);
     let out = found(&list, &talks, query, now);
     if !out.is_empty() {

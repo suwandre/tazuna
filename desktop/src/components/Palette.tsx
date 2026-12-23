@@ -2,7 +2,7 @@ import { base } from "../lib/folders";
 import { Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDialog } from "../lib/dialog";
-import { core, inTauri } from "../lib/tazuna";
+import { core, inTauri, type SearchHit } from "../lib/tazuna";
 import { keysOf, shortTitle } from "../lib/types";
 import { dialogShell, Segmented } from "./Controls";
 import { age } from "./Sidebar";
@@ -42,12 +42,10 @@ export function demo() {
   console.log("palette ok");
 }
 
-type SearchHit = { id: string; dir: string; title: string; named?: boolean; snippet: string; at: number };
-
 export function Palette({ actions, onClose, query = "", searchDirs = [], placeName = base, home, onOpenHit }: {
   actions: Action[]; onClose: () => void; query?: string;
   /** folders to scan when the user switches ⌘K to Messages full-text search (review 24, S3) */
-  searchDirs?: string[]; placeName?: (dir: string) => string; home?: string | null; onOpenHit?: (dir: string | null, id: string) => void;
+  searchDirs?: string[]; placeName?: (dir: string) => string; home?: string | null; onOpenHit?: (dir: string | null, hit: SearchHit) => void;
 }) {
   const [q, setQ] = useState(query);
   const [mode, setMode] = useState<"all" | "msgs">("all");
@@ -120,7 +118,7 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
     });
   };
   const run = (a?: Action) => { if (!a || a.unavailable) return; onClose(); a.run(); };
-  const openHit = (h?: SearchHit) => { if (!h || !onOpenHit) return; onClose(); onOpenHit(h.dir === home ? null : h.dir, h.id); };
+  const openHit = (h?: SearchHit) => { if (!h || !onOpenHit) return; onClose(); onOpenHit(h.dir === home ? null : h.dir, h); };
   return (
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-30 flex justify-center bg-scrim pt-[12vh]">
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Commands" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}

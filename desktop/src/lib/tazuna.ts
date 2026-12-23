@@ -231,6 +231,9 @@ export type ReviewFacts = { path: string; from?: string; left_out?: number; adde
  * file), so the core can tell that it is still the same. */
 export type ReviewAct = { do: "stage" | "unstage" | "revert"; path: string; from?: string; head: string; piece?: string };
 export type Diff = { turn: number; path: string; text: string };
+/** A conversation ⌘K found: its latest message with the words (`n`, from 1; `asked`, how its question begins), none when only
+ * its name has them. */
+export type SearchHit = { id: string; dir: string; title: string; named?: boolean; snippet: string; at: number; n?: number | null; asked?: string | null };
 export type SessionRow = { id: string; first: string; last_at: number; messages: number;
   /** its latest run's model (core 0.1.178 on; empty for an older core) */
   model?: string;
@@ -484,8 +487,7 @@ export const core = {
     on<{ cwd: string; instructions: { label: string; tokens: number }[]; instructions_tokens: number; mcp_on: boolean; mcp_servers: string[]; mcp_tokens: number; hook: string | null }>("context_info", cb),
   /** full-text search across saved conversations in `dirs` (review 24, S3) */
   searchSessions: (dirs: string[], query: string) => to("op", { msg: { op: "search_sessions", dirs, query } }),
-  onSessionSearch: (cb: (r: { query: string; hits: { id: string; dir: string; title: string; named?: boolean; snippet: string; at: number }[] }) => void) =>
-    on<{ query: string; hits: { id: string; dir: string; title: string; named?: boolean; snippet: string; at: number }[] }>("session_search", cb),
+  onSessionSearch: (cb: (r: { query: string; hits: SearchHit[] }) => void) => on<{ query: string; hits: SearchHit[] }>("session_search", cb),
   /** the branch checked out in a folder's repository (null outside one, or on a detached HEAD): the header's chip */
   gitBranch: (path: string) => invoke<string | null>("git_branch", { path }),
   onSettings: (cb: (s: Settings) => void) => on<Settings>("settings", cb),

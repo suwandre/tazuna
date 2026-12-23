@@ -1027,6 +1027,11 @@ It finished.
   window.__EARLIER__ = { moment: show };
   T.invoke = async (cmd, args) => {
     if (cmd === "op" && args.msg.op === "resume" && args.msg.id === "e1") { tid = args.tid; setTimeout(() => show(), 10); return null; }
+    // ⌘K's search inside messages, over the found one's own
+    if (cmd === "op" && args.msg.op === "search_sessions") {
+      const q = args.msg.query.toLowerCase(), asked = old.filter((b) => b.kind === "prompt"), i = asked.findLastIndex((b) => b.text.toLowerCase().includes(q));
+      return T.msg(args.tid, { type: "session_search", query: args.msg.query, hits: i < 0 ? [] : [{ id: "e0", dir: P, title: old[0].text, snippet: asked[i].text, at: now - 86_400, n: i + 1, asked: asked[i].text.slice(0, 200) }] }), null;
+    }
     if (cmd === "op" && args.msg.op === "resume" && args.msg.id === "e0") { setTimeout(() => T.view(args.tid, { ...base, session_id: "e0", blocks: old }), 60); return null; }
     return inv(cmd, args);
   };

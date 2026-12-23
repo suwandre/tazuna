@@ -478,6 +478,10 @@ mod job {
         pub fn CreateJobObjectW(security: *const c_void, name: *const u16) -> *mut c_void;
         pub fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
         pub fn TerminateJobObject(job: *mut c_void, code: u32) -> i32;
+        pub fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        pub fn GetExitCodeProcess(process: *mut c_void, code: *mut u32) -> i32;
+        pub fn GetCurrentProcess() -> *mut c_void;
+        pub fn SetPriorityClass(process: *mut c_void, class: u32) -> i32;
     }
     #[link(name = "ntdll")]
     unsafe extern "system" {
@@ -492,6 +496,50 @@ pub fn kill(pid: u32) {
     let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).stderr(std::process::Stdio::null()).status();
     #[cfg(windows)]
     let _ = Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).output();
+}
+
+/// Whether process `pid` is there now (one of another user counts).
+pub fn lives(pid: u32) -> bool {
+    #[cfg(unix)]
+    {
+        // SAFETY: signal 0 only asks; 0 and less would name a group of processes
+        libc::pid_t::try_from(pid).is_ok_and(|p| p > 0 && (unsafe { libc::kill(p, 0) } == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+        const PROCESS_QUERY_LIMITED_INFORMATION: u32 = 0x1000;
+        const STILL_ACTIVE: u32 = 259;
+        const ERROR_ACCESS_DENIED: i32 = 5;
+        // SAFETY: the handle is ours alone and closed at the end
+        let h = unsafe { job::OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+        if h.is_null() {
+            return std::io::Error::last_os_error().raw_os_error() == Some(ERROR_ACCESS_DENIED);
+        }
+        let h = unsafe { OwnedHandle::from_raw_handle(h) };
+        let mut code = 0;
+        unsafe { job::GetExitCodeProcess(h.as_raw_handle(), &mut code) != 0 && code == STILL_ACTIVE }
+    }
+}
+
+/// This process gives way to every other from now on, on the disk too where the system can (macOS: the efficiency cores).
+pub fn give_way() {
+    // SAFETY: each call changes this process's own priority, nothing else
+    #[cfg(target_os = "macos")]
+    unsafe {
+        const PRIO_DARWIN_PROCESS: libc::c_int = 4;
+        const PRIO_DARWIN_BG: libc::c_int = 0x1000;
+        libc::setpriority(PRIO_DARWIN_PROCESS, 0, PRIO_DARWIN_BG);
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    unsafe {
+        libc::setpriority(libc::PRIO_PROCESS, 0, 19);
+    }
+    #[cfg(windows)]
+    unsafe {
+        const PROCESS_MODE_BACKGROUND_BEGIN: u32 = 0x0010_0000;
+        job::SetPriorityClass(job::GetCurrentProcess(), PROCESS_MODE_BACKGROUND_BEGIN);
+    }
 }
 
 /// Whether a process a shell command started is still there, by the shell's own number for it (`$!`; Git Bash counts apart

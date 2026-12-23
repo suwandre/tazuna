@@ -901,7 +901,7 @@ pub fn last_limits(dir: &std::path::Path) -> Option<(f64, f64, u64, Option<u64>)
     // the newest files first; a file's name starts with the second it began, each line carries its offset in ms
     for f in files.iter().rev().take(200) {
         let began: u64 = f.file_name()?.to_str()?.split('-').next()?.parse().ok()?;
-        let text = std::fs::read_to_string(f).unwrap_or_default();
+        let text = crate::rec::read(f).unwrap_or_default();
         let Some(line) = text.lines().rev().find(|l| l.contains("\"rate_limit_event\"")) else { continue };
         let d: Value = serde_json::from_str(line).ok()?;
         let w = &d["e"]["rate_limit_info"]["unifiedWindows"];
@@ -3717,7 +3717,7 @@ mod tests {
         // model -> (calls, shown out, shown ms, formula out, formula ms, kept-back calls, burst calls, odd calls)
         let mut by: std::collections::BTreeMap<String, (u32, u64, f64, u64, f64, u32, u32, Vec<String>)> = Default::default();
         for f in std::fs::read_dir(&dir).unwrap().flatten() {
-            let Ok(text) = std::fs::read_to_string(f.path()) else { continue };
+            let Ok(text) = crate::rec::read(&f.path()) else { continue };
             let mut s = Session::new("", "medium");
             for l in text.lines() {
                 let Ok(d) = serde_json::from_str::<Value>(l) else { continue };

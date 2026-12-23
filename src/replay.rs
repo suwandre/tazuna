@@ -21,7 +21,7 @@ const MAX_GAP_MS: f64 = 1200.0;
 
 impl Replay {
     pub fn load(path: &Path, raw_timing: bool) -> Result<Self> {
-        let text = std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
+        let text = crate::rec::read(path).with_context(|| format!("reading {}", path.display()))?;
         let (mut events, mut walls, mut last) = (Vec::new(), Vec::new(), 0.0);
         let (mut prompt, mut effort) = (String::new(), String::from("?"));
         for line in text.lines().filter(|l| !l.trim().is_empty()) {

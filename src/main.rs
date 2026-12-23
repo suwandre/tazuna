@@ -61,6 +61,7 @@ mod create;
 mod continuity;
 mod realuse;
 mod recall;
+mod rec;
 mod recap;
 mod versions;
 mod worktree;
@@ -447,7 +448,10 @@ fn main() -> Result<()> {
         return mcp::serve();
     }
     if std::env::args().nth(1).as_deref() == Some("recall-digest") {
-        return recall::digest_now();
+        return recall::digest_now(&PathBuf::from(std::env::args_os().nth(2).context("tazuna recall-digest FOLDER")?));
+    }
+    if std::env::args().nth(1).as_deref() == Some("pack-recordings") {
+        return rec::pack_now();
     }
     if std::env::args().nth(1).as_deref() == Some("mcp-proxy") {
         // a remote MCP server as a local one for claude, with tazuna's login (mcpc.rs)
@@ -626,6 +630,7 @@ fn main() -> Result<()> {
             let (lb, here) = (base.clone(), std::env::current_dir()?);
             std::thread::spawn(move || {
                 let _ = labels::label_git(&lb, Some(&here));
+                rec::pack_later();
             });
             let mut live = live::Live::new("", "")?;
             live.user_settings = a.user_settings;
@@ -1982,7 +1987,10 @@ fn app_server(a: &Args) -> Result<()> {
     let (stale, lists) = models::lists_to_refresh(labels::dir().ok().as_deref(), |var| models::key(var).is_some());
     model_lists.refresh(lists, stale, &tx);
     // the model servers on this machine, at each start (a refused port answers at once); claude's login, for the pickers
-    std::thread::spawn(models::refresh_local);
+    std::thread::spawn(|| {
+        models::refresh_local();
+        rec::pack_later();
+    });
     // claude's models read again where claude changed since (an update): the picker's rows again when they changed
     let models_tx = tx.clone();
     std::thread::spawn(move || if models::refresh_claude_models(u64::MAX) {
@@ -4775,44 +4783,31 @@ fn sessions_reply(base: &Path, dirs: &[PathBuf], removed: bool, full: &[&str]) -
 }
 
 /// The conversations of some folders with `q` in their name or in what was said there, 25 at most: by name first, each part
-/// latest used first. None once a newer search began. (Until 2026-12-22 the newest 60 of a folder and the first 2,000 lines of
-/// a recording: a year's older half was not found, nor any by the name you gave it.)
+/// latest used first, each with its latest message that has it (`n` and `asked`, for the window to open it there). None once a
+/// newer search began. Read from the digests the `earlier` tool searches (recall.rs), not from every recording: a second and
+/// more for each word typed until 2026-12-24. (Until 2026-12-22 the newest 60 of a folder and the first 2,000 lines of a
+/// recording: a year's older half was not found, nor any by the name you gave it.)
 fn search_conversations(base: &Path, dirs: &[String], q: &str) -> Option<Vec<serde_json::Value>> {
     static NEWEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let mine = NEWEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    let over = || NEWEST.load(std::sync::atomic::Ordering::Relaxed) != mine;
     let q = q.to_ascii_lowercase();
     let folders: Vec<_> = dirs.iter().map(|d| session_folder(Path::new(d))).collect();
     let mut lists = sessions_by_folder(base, &folders, false);
-    let mut rows: Vec<(&String, Earlier)> = dirs.iter().zip(&folders).flat_map(|(d, f)| lists.remove(f.as_path()).unwrap_or_default().into_iter().map(move |e| (d, e))).collect();
     let named = |e: &Earlier| e.first.to_ascii_lowercase().contains(&q);
-    rows.sort_by_key(|(_, e)| (!named(e), std::cmp::Reverse(e.last_at)));
-    let mut hits = vec![];
-    for (d, e) in rows {
-        if NEWEST.load(std::sync::atomic::Ordering::Relaxed) != mine { return None; }
-        if hits.len() == 25 { break; }
-        let said = e.recordings.iter().rev().find_map(|p| said_in(&std::fs::read_to_string(p).ok()?, &q));
-        if let Some(snippet) = said.or_else(|| named(&e).then(|| e.first.chars().take(120).collect())) {
-            hits.push(json!({"id": e.id, "dir": d, "title": e.first, "named": e.named, "snippet": snippet, "at": e.last_at}));
-        }
+    let mut rows: Vec<(&String, Earlier, Option<recall::Mention>)> = vec![];
+    for (d, f) in dirs.iter().zip(&folders) {
+        if over() { return None; }
+        let list = lists.remove(f.as_path()).unwrap_or_default();
+        let spoken = recall::Spoken::of(f, &list);
+        rows.extend(list.into_iter().filter_map(|e| { let m = spoken.mention(&e, &q); (m.is_some() || named(&e)).then_some((d, e, m)) }));
     }
-    Some(hits)
-}
-
-/// The words around the first place a recording has `q` (in lower case): in a message, an answer or a result.
-fn said_in(recording: &str, q: &str) -> Option<String> {
-    recording.lines().filter(|l| l.to_ascii_lowercase().contains(q)).find_map(|line| {
-        let v: serde_json::Value = serde_json::from_str(line).ok()?;
-        let ev = v.get("e").unwrap_or(&v);
-        let said = match ev["type"].as_str()? {
-            "harness_user" => ev["text"].as_str()?.to_string(),
-            "assistant" => ev["message"]["content"].as_array()?.iter().filter_map(|c| c["text"].as_str()).collect::<Vec<_>>().join(" "),
-            "result" => ev["result"].as_str()?.to_string(),
-            _ => return None,
-        };
-        let at = said.to_ascii_lowercase().find(q)?;
-        let (lo, hi) = (said.floor_char_boundary(at.saturating_sub(42)), said.ceil_char_boundary((at + q.len() + 68).min(said.len())));
-        Some(format!("{}{}{}", if lo > 0 { "…" } else { "" }, said[lo..hi].replace(['\n', '\r'], " ").trim(), if hi < said.len() { "…" } else { "" }))
-    })
+    rows.sort_by_key(|(_, e, _)| (!named(e), std::cmp::Reverse(e.last_at)));
+    rows.truncate(25);
+    (!over()).then(|| rows.into_iter().map(|(d, e, m)| {
+        let (n, asked, snippet) = m.map_or((None, None, e.first.chars().take(120).collect()), |m| (Some(m.n), Some(m.asked), m.snippet));
+        json!({"id": e.id, "dir": d, "title": e.first, "named": e.named, "snippet": snippet, "at": e.last_at, "n": n, "asked": asked})
+    }).collect())
 }
 
 /// A conversation moved: listed under `to` from now on, its next message working there (claude --resume finds a session
@@ -11528,7 +11523,8 @@ not json"#;
         let said = |text: &str| json!({"t": 0, "e": {"type": "harness_user", "text": text}}).to_string();
         let rows: Vec<String> = (0..90).map(|i| {
             let rec = base.join(format!("r{i}.jsonl"));
-            std::fs::write(&rec, if i == 1 { [vec![said("filler"); 3000], vec![said("and then the ZÜRICH train, é, was late")]].concat().join("\n") } else { said(&format!("question {i} about the weather")) }).unwrap();
+            let began = json!({"t": 0, "e": {"type": "system", "subtype": "init", "session_id": format!("s{i}")}}).to_string();
+            std::fs::write(&rec, if i == 1 { [vec![began], vec![said("filler"); 3000], vec![said("and then the ZÜRICH train, é, was late")]].concat().join("\n") } else { began + "\n" + &said(&format!("question {i} about the weather")) }).unwrap();
             json!({"prompt": format!("question {i}"), "ts": i, "meta": {"cwd": &home, "session_id": format!("s{i}"), "recording": rec}}).to_string()
         }).collect();
         std::fs::write(base.join("runs.jsonl"), rows.join("\n")).unwrap();
@@ -11537,6 +11533,9 @@ not json"#;
         let hits = |q: &str| search_conversations(&base, &dirs, q).unwrap().iter().map(|h| (h["id"].as_str().unwrap().to_string(), h["snippet"].as_str().unwrap().to_string())).collect::<Vec<_>>();
         assert_eq!(hits("tax LETTER"), [("s0".to_string(), "Tax letter for the weather office".to_string())]);
         assert_eq!(hits("rich train, é"), [("s1".to_string(), "and then the ZÜRICH train, é, was late".to_string())]);
+        let at = |q: &str| { let h = &search_conversations(&base, &dirs, q).unwrap()[0]; (h["n"].clone(), h["asked"].clone()) };
+        assert_eq!(at("rich train"), (json!(3001), json!("and then the ZÜRICH train, é, was late")), "which message to open it at");
+        assert_eq!(at("tax letter"), (json!(null), json!(null)), "found by its name only");
         let many = hits("weather");
         assert!(many.len() == 25 && many[0].0 == "s0" && many[1].0 == "s89", "by name first, then the latest used: {many:?}");
         std::fs::remove_dir_all(&base).ok();

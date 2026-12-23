@@ -22,6 +22,7 @@ async function open(browser, { w = 1240, h = 860, theme = 'light' } = {}) {
     unfold: async () => { const f = page.locator('button[aria-expanded="false"]', { hasText: /^(Worked|Working)/ }).first(); if (await f.count()) { await f.click(); await p.waitForTimeout(300); } },
     step: (words) => page.locator('button[aria-expanded]', { hasText: words }).last(),
     show: async (words) => { const s = page.locator('button[aria-expanded]', { hasText: words }).last(); if (await s.getAttribute('aria-expanded') === 'false') await s.click(); await p.waitForTimeout(150); },
+    top: () => p.evaluate(() => { const r = document.querySelector('[data-find-root]').getBoundingClientRect(), m = [...document.querySelectorAll('[data-find-root] [data-msg]')].find((e) => { const b = e.getBoundingClientRect(); return b.bottom > r.top + 40; }); return m?.innerText.trim().split('\n')[0]; }),
     shot: async (name) => { if (shots) await p.screenshot({ path: path.join(shots, `${name}-${theme}.png`) }); } };
 }
 
@@ -56,8 +57,7 @@ async function open(browser, { w = 1240, h = 860, theme = 'light' } = {}) {
     await t.step('Read an earlier conversation').click(); await t.wait();
     await t.step('refund rounding').click(); await t.wait();
     await t.page.getByTitle('Open it at message 3').click(); await t.wait(700);
-    same('the click opens it at that message', await t.p.evaluate(() => { const r = document.querySelector('[data-find-root]').getBoundingClientRect(), m = [...document.querySelectorAll('[data-find-root] [data-msg]')].find((e) => { const b = e.getBoundingClientRect(); return b.bottom > r.top + 40; }); return m?.innerText.trim().split('\n')[0]; }),
-      'And do the same for partial refunds, but keep the old rounding for orders before the switch');
+    same('the click opens it at that message', await t.top(), 'And do the same for partial refunds, but keep the old rounding for orders before the switch');
     await t.shot('opened');
     same('no errors', t.errors, []);
     await t.context.close();
@@ -83,6 +83,19 @@ async function open(browser, { w = 1240, h = 860, theme = 'light' } = {}) {
     for (let i = 0; i < 3 && !on.startsWith('Open this'); i++) { await t.p.keyboard.press(engine === 'webkit' ? 'Alt+Tab' : 'Tab'); on = await t.p.evaluate(() => document.activeElement.title || document.activeElement.getAttribute('aria-description') || ''); }
     await t.p.keyboard.press('Enter'); await t.wait(700);
     check('the keyboard opens one', /^Open this conversation$/.test(on) && /Refunds are off by a cent/.test(await t.page.innerText()) && !/store credit/.test(await t.page.innerText()), on);
+    await t.context.close();
+  }, async () => {
+    // ⌘K, inside messages: the found conversation opens at the message with the words, also when it is open already
+    const t = await open(browser);
+    const search = async () => {
+      await t.p.keyboard.press('Control+k'); await t.wait(); await t.p.keyboard.press('Tab'); await t.wait();
+      await t.p.keyboard.type('partial refunds'); await t.p.getByRole('dialog').getByText('keep the old rounding').waitFor(); await t.shot('found');
+      await t.p.keyboard.press('Enter'); await t.wait(700);
+    };
+    const want = 'And do the same for partial refunds, but keep the old rounding for orders before the switch';
+    await search(); same('a message found with ⌘K opens at its place', await t.top(), want);
+    await t.page.evaluate((r) => r.scrollTo(0, 0)); await t.wait(300);
+    await search(); same('again, the conversation open', await t.top(), want);
     await t.context.close();
   }, async () => {
     const t = await open(browser, { w: 560, h: 780 });
