@@ -346,7 +346,7 @@ impl Run {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
         let mut line = json!({
             // what labels refer to: `tazuna --verdict good --id <id>`
-            "id": format!("{:x}", now.as_millis()),
+            "id": next_id(now.as_millis() as u64),
             "ts": now.as_secs(),
             "meta": meta,
             "prompt": first_line.chars().take(200).collect::<String>(),
@@ -395,6 +395,16 @@ pub fn add_to(line: &mut Value, add: f64) {
     if line["lane"].is_object() {
         add_to(&mut line["lane"], add);
     }
+}
+
+/// A run's id: when it ended, in milliseconds, and never one this process has given before. Two runs that ended in the same one
+/// shared an id, and a cost that came late (`amend`) went to the wrong one (2026-12-23).
+fn next_id(now_ms: u64) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static LAST: AtomicU64 = AtomicU64::new(0);
+    let next = |last: u64| now_ms.max(last + 1);
+    let last = LAST.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |l| Some(next(l))).unwrap_or_default();
+    format!("{:x}", next(last))
 }
 
 /// The same in the log itself: the line of run `id`, one of the last, is written again in its place and at its length, so a
@@ -649,6 +659,12 @@ mod tests {
 
     /// A cost that comes after its line: the line changes in its place and at its length, the others not at all, and no
     /// other window takes it for a new turn.
+    #[test]
+    fn two_runs_that_end_in_the_same_millisecond_have_their_own_ids() {
+        let ids: std::collections::HashSet<String> = (0..100).map(|_| next_id(1_798_000_000_000)).collect();
+        assert_eq!(ids.len(), 100);
+    }
+
     #[test]
     fn a_late_cost_changes_its_own_line_alone() {
         let dir = std::env::temp_dir().join(format!("tazuna-amend-{}", std::process::id()));
