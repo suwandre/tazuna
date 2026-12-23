@@ -3351,7 +3351,7 @@ impl Live {
             "project_instructions": {"bytes": self.instructions_used.0, "files": self.instructions_used.1},
             "lane": self.lane.0, "lane_reason": self.lane.1, "escalated": self.escalated,
             "claude_version": self.claude_version, "cwd": self.cwd, "session_id": self.session_id(), "recording": self.rec_path,
-            "host": host(),
+            "host": host(), "machine": machine(),
             // which API the own loop ran on, or who billed claude (none on the plan): the usage page names it. `plan`: the
             // run log called every claude run plan, so the start page counted an API key's runs as nothing paid; the own
             // loop on a plan's key is plan too, its cost a reference price (the user, 2026-11-25)
@@ -3982,6 +3982,32 @@ fn host() -> &'static str {
         Command::new("hostname").output().ok().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|h| !h.is_empty())
             .unwrap_or_else(|| "unknown".into())
     })
+}
+
+/// This machine in each run's log row, beside its name, which changes with the network (one Mac had four in ten weeks): a
+/// random number made once, so the runs of several machines can be added up without counting one twice. It is sent nowhere.
+fn machine() -> Option<&'static str> {
+    static ID: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    // (a test never writes to the user's own folder)
+    ID.get_or_init(|| if cfg!(test) { None } else { machine_in(&data_dir().ok()?) }).as_deref()
+}
+
+/// The number kept in `dir`, made where there is none. Two that start at once agree: the file comes whole, and the first stays.
+fn machine_in(dir: &Path) -> Option<String> {
+    let file = dir.join("machine");
+    let kept = || std::fs::read_to_string(&file).ok().map(|t| t.trim().to_string()).filter(|t| t.len() == 16 && t.bytes().all(|b| b.is_ascii_hexdigit()));
+    if let Some(id) = kept() {
+        return Some(id);
+    }
+    let id: String = crate::platform::random::<8>().iter().map(|b| format!("{b:02x}")).collect();
+    let new = dir.join(format!("machine.{id}"));
+    std::fs::write(&new, &id).ok()?;
+    // a link never replaces a file that is there; one that is there and damaged is replaced
+    if std::fs::hard_link(&new, &file).is_err() && kept().is_none() {
+        std::fs::rename(&new, &file).ok()?;
+    }
+    std::fs::remove_file(&new).ok();
+    kept()
 }
 
 fn data_dir() -> Result<PathBuf> {
@@ -6199,6 +6225,21 @@ mod tests {
             drop(live);
             std::fs::remove_dir_all(&dir).ok();
         }
+    }
+
+    /// The machine's number: made once, the same for all that start at once, made again only where its file is damaged.
+    #[test]
+    fn a_machine_keeps_the_number_it_was_given() {
+        let dir = std::env::temp_dir().join(format!("tazuna-machine-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ids: Vec<String> = std::thread::scope(|s| (0..16).map(|_| s.spawn(|| super::machine_in(&dir).unwrap())).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap()).collect());
+        assert!(ids[0].len() == 16 && ids.iter().all(|i| *i == ids[0]), "{ids:?}");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing else is left");
+        std::fs::write(dir.join("machine"), "").unwrap();
+        let again = super::machine_in(&dir).unwrap();
+        assert!(again != ids[0] && super::machine_in(&dir) == Some(again));
+        assert_eq!(super::machine_in(&dir.join("nowhere")), None);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A pick in a conversation under way that can look up any: the summary, and what to call that conversation.
