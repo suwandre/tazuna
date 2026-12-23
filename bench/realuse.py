@@ -15,7 +15,9 @@ Checked against 390 runs labelled by hand (2026-11-12): strong and soft together
 231 good runs were flagged (all "wait - ..." clarifications, now soft).
 The desktop's usage page runs the same rules in the core (src/realuse.rs, 0.1.147): change both together.
 """
-import argparse, collections, glob, json, os, re, statistics
+import argparse, collections, json, os, re, statistics
+
+import recordings
 
 DATA = os.path.expanduser("~/.local/share/tazuna")
 NEG_START = re.compile(r"^\s*(no\b(?!\s+(need|worries|problem|rush))|nope|wrong|stop\b|undo|revert|don'?t\b|do not\b|that'?s not|"
@@ -39,9 +41,9 @@ def vkey(v):
 def messages():
     """Each recording's typed messages in order, with the next one, the gap, and whether the run was stopped or rewound."""
     out = {}
-    for f in glob.glob(f"{DATA}/sessions/*.jsonl"):
+    for f in recordings.every(f"{DATA}/sessions"):
         ev = []
-        for line in open(f, errors="ignore"):
+        for line in recordings.read(f):
             try:
                 d = json.loads(line)
             except ValueError:

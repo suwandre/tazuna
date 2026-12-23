@@ -6137,6 +6137,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[cfg(unix)]
     fn picked() -> crate::recap::Recap {
         crate::recap::Recap { id: "old-1".into(), title: "fix the login".into(), text: "SUMMARY OF IT".into(), brief: "BRIEF OF IT".into(), handle: "k3f9a".into() }
     }

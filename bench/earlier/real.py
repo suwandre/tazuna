@@ -29,7 +29,8 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-sys.path.insert(0, str(HERE))
+sys.path[:0] = [str(HERE), str(HERE.parent)]
+import recordings  # noqa: E402
 import run  # noqa: E402
 
 DATA = Path.home() / ".local/share/tazuna"
@@ -79,7 +80,8 @@ def prepare(work, conv, claude_home=None):
     data = home / ".local/share/tazuna"
     (data / "sessions").mkdir(parents=True)
     rec = data / "sessions" / Path(conv["recording"]).name
-    shutil.copy(conv["recording"], rec)
+    with recordings.read(conv["recording"]) as packed, rec.open("wb") as plain:
+        shutil.copyfileobj(packed, plain)
     rows = []
     for r in conv["rows"]:
         r = json.loads(json.dumps(r))
