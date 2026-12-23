@@ -16,12 +16,53 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased
+## 0.12.0 (2026-12-23): sessions start on Opus 5.6 at low effort, and the final check names what to fix
 
+What changes for you, where you picked nothing:
+
+- **New sessions** in the terminal and the desktop app start on Opus 5.6 at low effort. They started on Opus 5.5 at medium. A model or effort you
+  pick still wins: in the picker, with `/effort`, or with `--model` and `--effort`. What the desktop app remembers from your last pick stays as it is.
+- **Opus 5.6** starts at low wherever you choose it without a level. It started at medium.
+- **A level nobody picked** stays with its model when you switch between Claude's models. A level you picked goes along, as before. After you open a
+  conversation again, a level that is its model's own start counts as not picked.
+- **Unchanged:** very small projects (up to 50 files) start on Sonnet 5.5, `tazuna --run` without a model on Opus 5.5 at medium with its Haiku workers, which
+  were never measured with Opus 5.6. Where your claude does not list Opus 5.6 yet, sessions start on Opus 5.5 at medium.
+
+And what is better:
+
+- **The final check says which tests failed** and shows their own lines, wherever they stand in the output. With a test suite that writes thousands of
+  lines the names were cut out, so the agent ran it all again to find them.
+- **The final check no longer blames a change for a test that failed before it,** when another test's crash had kept that one from running on the last commit.
+- **A pick shows at once (desktop),** and the list of models is there sooner. On a Windows PC a model pick took 414 to 434 ms, now 101 to 116; the list after it
+  760 to 787 ms, now 128 to 133.
 - **Esc stops a running command on Windows**, with everything it started, on tazuna's own loop and through the Claude CLI. Until now
   the shell ended and what it had started ran on, past tazuna's exit too. The same goes for a command or a check that runs out of
   time, the checks after a reply, and an MCP server with its helpers. Cause: `taskkill /T` follows parent ids, and a program
   that Git Bash starts names a parent that is already gone. Each command now runs in a Windows job, which ends as a whole.
+- **Outside a git repository** a reply's end no longer asks git what changed.
+- **A cost that comes late** from SubRouter is never booked to another run that ended in the same millisecond.
+
+Opus 5.6 at low against medium, tazuna 0.9.0 without the Haiku workers, Claude Code 2.1.354, blind judge GPT-6.3 Astra (noise ±0.75):
+
+| Tasks | Runs (low / medium) | Hidden checks | Judge | Cost per run | Minutes |
+|---|---|---|---|---|---|
+| Five very large tasks (200k to 344k of context) | 15 / 15 | all passed / all passed | 7.83 / 7.40 | $3.85 / $4.55 (-15%) | 19.2 / 24.5 |
+| Six Go fixes | 12 / 18 | 43 of 48 / 69 of 72 | 6.96 / 7.58 | $1.00 / $1.33 (-25%) | not comparable |
+| Eight build and analysis tasks | 24 / 24 | 408 of 408 / 408 of 408 | 8.83 / 8.94 | $0.38 / $0.40 (-6%) | 1.8 / 1.8 |
+
+On the Go fixes low is behind, inside the noise but on both judges: pick medium or higher where a miss costs you more than the tokens.
+
+Against the start until now, Opus 5.5 at medium (0.4.24, the same Go and build tasks, another day): 43 of 48 checks against 63 of 72 on Go, 408 of 408 both on
+build and analysis; $1.00 against $0.88 a run on Go (+14%), $0.38 against $0.43 on the others (-12%). About the same work for about the same money. Opus 5.6
+passed all of Terraform's checks in one run of two, Opus 5.5 in none of three. The judge's scores come from different days and are not set against each other. Opus 5.5 keeps medium: at low
+it lost 1.75 points in one round (0.1.47) and stayed inside the noise in a later one (0.4.24).
+
+The final check, read in 75 recorded runs on the very large tasks: 17 rounds went back to the agent, 16 of them named no failing test, and six had nothing to
+repair, at 8 to 27 minutes each. Two recorded Gitea patches were checked again with
+the old and the new code, 15 and 16 packages, no model: for a patch that was sent back for nothing the old check still blames `TestGitLFSSSH`, the new one
+passes. With a real error put back in, the old one names no test to fix and shows the names of passing ones; the new one says "Fix
+TestWebSearchRepoCommitStatus" and shows its lines.
+Not solved: a test that needs a file git ignores, such as a program built beside it, fails on the last commit for that reason alone, and a real error in it reads as "not yours".
 
 | Esc while a command runs, Windows ([rows](bench/realwork/pc-external-stop-windows.jsonl)) | 0.9.0 | now |
 |---|---:|---:|
@@ -29,6 +70,9 @@ counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 | command and its child gone, Claude CLI | 0 of 3 | 3 of 3, 58-62 ms |
 
 The two tests for this ran on macOS and Linux only; they run on Windows now, with one more for the checks.
+
+Before → now, Mac arm64, in turn, 24 starts each: to the first screen 172 → 171 ms (paired +0.7; the test terminal leaves tazuna's opening question unanswered, which
+takes 150 of them). CLI 9,108,384 → 9,124,912 bytes. 753 Rust tests passed, 6 ignored. Of what the model reads, only the final check's message changed.
 
 ## 0.11.0 (2026-12-23): one conversation in the terminal and the desktop app, what breaks off can be picked up, and a long one stays quick
 

@@ -336,6 +336,9 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-23, 0.12.0: sessions start on Opus 5.6 at low (the user), no longer on Opus 5.5 at medium. Low stayed inside the judge's noise of medium on three kinds of
+  task for 6 to 25% less; it is behind on small Go fixes (-0.62). A picked level still wins, one nobody picked no longer follows to another model. `--run` stays
+  on Opus 5.5 at medium: its Haiku workers were never measured with 5.6. That pair, and whether Opus 5.5 at low holds (it lost in 0.1.47, not in 0.4.24), are open.
 - 2026-12-23, 0.11.0 goes out at the user's word, with everything since 0.10.0's roadmap groups. A minor: Esc, `/exit`, `--run` and the lists' mouse mean something else than before. Kept as decided:
   after Esc "go on" knows the steps, which costs their input again; full access is not carried into the desktop app by `/desktop`; edited files are replaced whole, so a crash leaves
   no half a file, at the price of their Finder tags. In the same release: Auto-compact on Claude sets Claude's default window of 400K beside its percentage, as the percentage alone counts from 1M; and
