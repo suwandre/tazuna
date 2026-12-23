@@ -263,6 +263,7 @@ def trial(root, setup, case, *, smoke=False):
         if not all(c['stream'] and c['api'] == work.APIS.get(setup, 'chat') for c in fixture.calls):
             raise ValueError('unexpected simulator transport')
         result.pop('preview', None)
+        result['launch_peak_mib'] = result.pop('peak_mib', None)  # sampled up to the first input only
         if result['exit_ms'] is None:
             raise ValueError('CLI shutdown timed out')
         result['calls'] = len(fixture.calls)

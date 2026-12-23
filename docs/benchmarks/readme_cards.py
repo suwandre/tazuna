@@ -1,12 +1,10 @@
-"""Draw the README's Windows cards from the published 0.9.0 trials. No benchmark runs.
+"""Draw the README's PC cards from the published trials. No benchmark runs.
 
-    python docs/benchmarks/windows.py            both cards into docs/img/
-    python docs/benchmarks/windows.py --numbers  print the medians, draw nothing
+    python docs/benchmarks/readme_cards.py            the macOS and Linux overview, both Windows cards, into docs/img/
+    python docs/benchmarks/readme_cards.py --numbers  print the Windows medians, draw nothing
 
-The font, the mark and the single-machine card are those of tazuna-0424.html, drawn in a headless Edge or Chrome; the
-overview is that report's, for one machine. The metrics are snapshot.py's 17 but for two: `peak_mib` in the session and
-sustained rows is the launch's peak (pc_screen.startup stops sampling at the first input), so these two are the
-footprint at the session's end.
+Font, mark and drawing code are those of tazuna-0424.html, run in a headless Edge or Chrome; the Windows overview is that
+report's for one machine, over the same 17 metrics.
 """
 
 import base64
@@ -19,7 +17,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from snapshot import NAMES
+from snapshot import NAMES, at_end
 
 HERE = Path(__file__).resolve().parent
 ROWS = HERE.parents[1] / "bench" / "realwork" / "pc-090-windows"
@@ -47,9 +45,6 @@ def collect():
         assert "tazuna" in values and "claude" in values and min(values.values()) > 0
         metrics[key] = dict(label=label, unit=unit, note=note, n=n, values=values)
 
-    def at_end(row):
-        return row["checkpoints"][-1]["footprint_mib"]
-
     add("idle", "Idle memory", "MiB", "Private working set over 30 seconds with an empty prompt. Codex: 8 runs.",
         "ac-idle", "footprint_mib", 10)
     add("warm", "Warm startup", "ms", "Launch to first input sent, with the file cache warm. Input echo verified.",
@@ -76,7 +71,7 @@ def collect():
 OVERVIEW = r"""
 async function windowsOverview(){
   await document.fonts.ready;
-  const panels=featured.map(([key,label])=>[key,key==='turns'?'After 100 turns · memory':label]);
+  const panels=featured;
   const counts=[0,2,4].map(i=>Math.max(...panels.slice(i,i+2).map(([key])=>ordered(PC.windows[key]).length)));
   const gridTop=112,rowHs=counts.map(n=>58+n*25),rowYs=[gridTop,gridTop+rowHs[0],gridTop+rowHs[0]+rowHs[1]];
   const gridBottom=rowYs[2]+rowHs[2],W=1040,H=gridBottom+74,scale=2;
@@ -139,6 +134,7 @@ DRAW = r"""
 os='windows';selected='idle';
 (async()=>{
   await document.fonts.load('600 20px Geist');
+  await downloadSummary();
   await windowsOverview();
   await downloadPng();
   document.body.replaceChildren(...cards.map(([name,url])=>Object.assign(document.createElement('pre'),{id:name,textContent:url})));
@@ -159,6 +155,7 @@ def page(metrics):
     swap("TAZUNA   /   V0.4.24   /   DEC 18–19, 2026", "TAZUNA   /   V0.9.0   /   DEC 23, 2026")
     swap("Source: github.com/suwandre/tazuna · v0.4.24", "Source: github.com/suwandre/tazuna · v0.9.0")
     swap("savePng(c,`tazuna-pc-${os}-${selected}.png`)", "savePng(c,'pc090-windows.png')")
+    swap("savePng(c,'tazuna-readme.png')", "savePng(c,'pc0424-field.png')")
     swap("const platformLabel=()=>", "const platformLabel=()=>os==='windows'?'Windows 11':")
     swap("const machineLabel=()=>", "const machineLabel=()=>os==='windows'?'AMD Ryzen 9 9955HX3D · 16 cores':")
     data = json.dumps(metrics).replace("<", r"\u003c")
@@ -176,8 +173,8 @@ def draw(metrics):
         dom = subprocess.run([browser, "--headless=new", "--disable-gpu", "--no-first-run", f"--user-data-dir={tmp}/profile",
                               "--virtual-time-budget=10000", "--dump-dom", source.as_uri()],
                              capture_output=True, timeout=60).stdout.decode("utf-8")
-    cards = re.findall(r'<pre id="(pc090-[\w-]+\.png)">data:image/png;base64,([^<]+)</pre>', dom)
-    assert len(cards) == 2, f"the browser drew {len(cards)} of 2 cards"
+    cards = re.findall(r'<pre id="(pc0[\w-]+\.png)">data:image/png;base64,([^<]+)</pre>', dom)
+    assert len(cards) == 3, f"the browser drew {len(cards)} of 3 cards"
     for name, data in cards:
         (IMG / name).write_bytes(base64.b64decode(data))
         print(IMG / name)

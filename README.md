@@ -87,7 +87,7 @@ OMP passed the most checks. The five agents' average Go scores were within the b
 With its own agent loop, tazuna used **4.4 MiB at idle on macOS and 1.3 MiB on Linux**. The same local simulator
 supplied the replies, so these tests measure the tools rather than the models. The lineup varies by test.
 
-![Ten CLIs on macOS and Linux. tazuna had the lowest median in 14 of 17 metrics on each platform. pi used the least idle CPU. Codex used the least memory over 100 turns on macOS.](docs/img/pc0424-field.png)
+![Ten CLIs on macOS and Linux. tazuna had the lowest median in 15 of 17 metrics on macOS and 14 on Linux. pi used the least idle CPU. After 100 turns tazuna held 13.5 MiB on macOS and 6.9 on Linux.](docs/img/pc0424-field.png)
 
 On Windows, tazuna 0.9.0 used **2.2 MiB at idle** and took its first input after **194 ms**, against 39.2 MiB and 672 ms for
 Claude Code. It is behind in steady work: ten minutes took 24.0 s of CPU time, against Claude Code's 8.6 s. Nearly every tool

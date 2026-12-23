@@ -675,7 +675,7 @@ h1{font-size:clamp(42px,5.22vw,70px);line-height:.92;letter-spacing:-.062em;font
       <ul>
         <li>PC measurements are medians; lower is better. The number of setups varies by test. Highlights compare Tazuna to the next lowest median. The 17 metrics include related workloads, not 17 independent trials.</li>
         <li>Each CLI ran in a fresh repository. Launch order rotated between trials.</li>
-        <li>Idle memory is physical footprint on macOS and anonymous plus shared memory on Linux. Peak memory is sampled resident set size (RSS) on both.</li>
+        <li>Idle memory is physical footprint on macOS and anonymous plus shared memory on Linux. Memory after 100 turns and after 10 minutes is measured the same way. Peak memory is sampled resident set size (RSS) on both.</li>
         <li>The same local simulator supplied scripted workloads. Results measure the CLI, not the model. Platforms are never pooled.</li>
         <li>In the PC charts, <strong>Tazuna</strong> uses its own agent loop. <strong>Tazuna via Claude</strong> also runs the official Claude CLI.</li>
         <li>Only complete trial sets are compared. The field varies by test. On the shared Linux VM, treat small CPU differences with caution.</li>
@@ -926,30 +926,30 @@ const PC = {
       }
     },
     "turns": {
-      "label": "100 turns \u00b7 peak memory",
+      "label": "After 100 turns \u00b7 memory",
       "unit": "MiB",
-      "note": "Peak sampled RSS over a scripted 100-turn session.",
+      "note": "Physical footprint at the end of a scripted 100-turn session.",
       "path": "bench/realwork/pc-0424-mac/session.jsonl",
       "n": 3,
       "values": {
-        "tazuna": 58.094,
-        "tazuna-claude": 131.828,
-        "claude": 178.828,
-        "pi": 149.141,
-        "freehand": 55.25,
-        "codex": 49.594
+        "tazuna": 13.532,
+        "tazuna-claude": 54.439,
+        "claude": 53.595,
+        "pi": 101.639,
+        "freehand": 61.704,
+        "codex": 61.876
       }
     },
     "steady": {
-      "label": "10 minutes \u00b7 peak memory",
+      "label": "After 10 minutes \u00b7 memory",
       "unit": "MiB",
-      "note": "Peak sampled RSS with a reply every 10 seconds and a file read every fifth turn.",
+      "note": "Physical footprint after a reply every 10 seconds and a file read every fifth turn.",
       "path": "bench/realwork/pc-0424-mac/sustained-ac.jsonl",
       "n": 3,
       "values": {
-        "tazuna": 58.609,
-        "tazuna-claude": 132.25,
-        "claude": 178.594
+        "tazuna": 11.923,
+        "tazuna-claude": 52.971,
+        "claude": 55.064
       }
     },
     "steadyCPU": {
@@ -1188,30 +1188,30 @@ const PC = {
       }
     },
     "turns": {
-      "label": "100 turns \u00b7 peak memory",
+      "label": "After 100 turns \u00b7 memory",
       "unit": "MiB",
-      "note": "Peak sampled RSS over a scripted 100-turn session.",
+      "note": "Anonymous plus shared memory at the end of a scripted 100-turn session.",
       "path": "bench/realwork/pc-0424-linux/session.jsonl",
       "n": 3,
       "values": {
-        "tazuna": 29.656,
-        "tazuna-claude": 68.926,
-        "claude": 145.574,
-        "pi": 125.926,
-        "freehand": 47.383,
-        "codex": 72.875
+        "tazuna": 6.902,
+        "tazuna-claude": 38.305,
+        "claude": 46.785,
+        "pi": 153.746,
+        "freehand": 55.117,
+        "codex": 57.031
       }
     },
     "steady": {
-      "label": "10 minutes \u00b7 peak memory",
+      "label": "After 10 minutes \u00b7 memory",
       "unit": "MiB",
-      "note": "Peak sampled RSS with a reply every 10 seconds and a file read every fifth turn.",
+      "note": "Anonymous plus shared memory after a reply every 10 seconds and a file read every fifth turn.",
       "path": "bench/realwork/pc-0424-linux/sustained-ac.jsonl",
       "n": 3,
       "values": {
-        "tazuna": 24.902,
-        "tazuna-claude": 84.004,
-        "claude": 149.336
+        "tazuna": 5.27,
+        "tazuna-claude": 35.148,
+        "claude": 46.484
       }
     },
     "steadyCPU": {
@@ -2461,9 +2461,9 @@ async function downloadSummary(){
   x.font='500 15px Geist, sans-serif';x.fillStyle='#a29d95';
   x.fillText('Tazuna: lowest median in ',28,88);
   let keyX=28+x.measureText('Tazuna: lowest median in ').width;
-  x.fillStyle='#7fb0d0';x.font='650 15px Geist, sans-serif';x.fillText('14 of 17',keyX,88);
-  keyX+=x.measureText('14 of 17').width;
-  x.fillStyle='#a29d95';x.font='500 15px Geist, sans-serif';x.fillText(' metrics on each platform',keyX,88);
+  x.fillStyle='#7fb0d0';x.font='650 15px Geist, sans-serif';x.fillText(`${wins('mac')} of 17`,keyX,88);
+  keyX+=x.measureText(`${wins('mac')} of 17`).width;
+  x.fillStyle='#a29d95';x.font='500 15px Geist, sans-serif';x.fillText(` metrics on macOS, ${wins('linux')} on Linux`,keyX,88);
   x.textAlign='right';x.fillText('↓ Lower is better',1012,88);x.textAlign='left';
 
   const gridTop=112,rowCounts=[9,6,7],rowHs=rowCounts.map(n=>76+n*25),rowYs=[gridTop];
@@ -2686,7 +2686,7 @@ async function downloadScoreCost(){
   <script>
 let os='mac', selected='overview';
 const highlights=['idle','warm','p10'];
-const featured=[['idle','Idle memory'],['idleCPU','Idle CPU time (30 s)'],['warm','Warm startup'],['p10','10 sessions · peak RAM'],['replyCPU','One reply · CPU time'],['turns','100 turns · peak RAM']];
+const featured=[['idle','Idle memory'],['idleCPU','Idle CPU time (30 s)'],['warm','Warm startup'],['p10','10 sessions · peak RAM'],['replyCPU','One reply · CPU time'],['turns','After 100 turns · memory']];
 const ordered=m=>Object.entries(m.values).sort((a,b)=>a[1]-b[1]);
 const wins=system=>Object.values(PC[system]).filter(m=>m.values.tazuna===ordered(m)[0][1]).length;
 function lead(m){

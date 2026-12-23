@@ -22,8 +22,11 @@ IDLE = {"mac": "ac-idle-2", "linux": "ac-idle"}  # the Mac's clean rerun (its fi
 
 def rows(system, screen):
     out = []
-    for line in open(DATA / f"pc-0424-{system}/{screen}.jsonl"):
+    for line in open(DATA / f"pc-0424-{system}/{screen}.jsonl", encoding="utf-8"):
         r = json.loads(line)
+        # `peak_mib` in the session and sustained rows is the launch's peak: memory during the work is in the checkpoints
+        if "checkpoints" in r:
+            r["end_mib"] = r["checkpoints"][-1]["footprint_mib"]
         if not r.get("error"):
             out.append(r)
     return out
@@ -78,8 +81,8 @@ def collect():
             cold=medians(s, "cold", ["sent_ms"]),
             idle=medians(s, IDLE[s], ["footprint_mib", "idle_cpu_ms", "idle_interrupt_wakes", "idle_switches"]),
             work=medians(s, "work", ["cpu_ms", "peak_mib"]),
-            session=medians(s, "session", ["peak_mib"]),
-            sustained=medians(s, "sustained-ac", ["cpu_ms", "peak_mib"]),
+            session=medians(s, "session", ["end_mib"]),
+            sustained=medians(s, "sustained-ac", ["cpu_ms", "end_mib"]),
             versions=versions(s))
     return d
 
@@ -152,16 +155,17 @@ def report(d):
     out += [f"Rows: [Mac](../bench/realwork/pc-0424-mac/{IDLE['mac']}.jsonl), [Linux](../bench/realwork/pc-0424-linux/{IDLE['linux']}.jsonl).", "",
             "## Working", "",
             "**One reply**: a headless prompt answered by a streamed reply of 101 chunks, with and without one file read",
-            "(CPU and peak memory of the process tree). **100 turns**: peak memory over a 100-turn session. **Ten minutes**: steady work, a reply every 10 s and a file read every fifth",
-            "turn, three sessions per setup. tazuna appears twice: its own loop, and on the official Claude CLI, which",
+            "(CPU and peak memory of the process tree). **100 turns**: footprint at the end of a 100-turn session. **Ten",
+            "minutes**: steady work, a reply every 10 s and a file read every fifth turn, and the footprint at its end; three",
+            "sessions per setup. tazuna appears twice: its own loop, and on the official Claude CLI, which",
             "carries that CLI's own process.", ""]
     for s, label in SYSTEMS.items():
         w, se, su = d[s]["work"], d[s]["session"], d[s]["sustained"]
         keys = sorted(set(w) | set(se) | set(su), key=lambda k: w.get(k, {}).get("cpu_ms") or 1e9)
-        body = [(k, [fmt(w.get(k, {}).get("cpu_ms")), fmt(w.get(k, {}).get("peak_mib")), fmt(se.get(k, {}).get("peak_mib")),
-                     fmt((su.get(k, {}).get("cpu_ms") or 0) / 1000 or None, 1), fmt(su.get(k, {}).get("peak_mib"))]) for k in keys]
-        out += [f"**{label}**", ""] + table(["Setup", "Reply: CPU, ms", "Reply: peak, MiB", "100 turns: peak, MiB",
-                                             "Ten minutes: CPU, s", "Ten minutes: peak, MiB"], body) + [""]
+        body = [(k, [fmt(w.get(k, {}).get("cpu_ms")), fmt(w.get(k, {}).get("peak_mib")), fmt(se.get(k, {}).get("end_mib")),
+                     fmt((su.get(k, {}).get("cpu_ms") or 0) / 1000 or None, 1), fmt(su.get(k, {}).get("end_mib"))]) for k in keys]
+        out += [f"**{label}**", ""] + table(["Setup", "Reply: CPU, ms", "Reply: peak, MiB", "After 100 turns, MiB",
+                                             "Ten minutes: CPU, s", "After ten minutes, MiB"], body) + [""]
     out += ["Rows: [Mac work](../bench/realwork/pc-0424-mac/work.jsonl), [sessions](../bench/realwork/pc-0424-mac/session.jsonl),",
             "[ten minutes](../bench/realwork/pc-0424-mac/sustained-ac.jsonl); [Linux work](../bench/realwork/pc-0424-linux/work.jsonl),",
             "[sessions](../bench/realwork/pc-0424-linux/session.jsonl), [ten minutes](../bench/realwork/pc-0424-linux/sustained-ac.jsonl).", "",
@@ -171,6 +175,8 @@ def report(d):
             "  order of the CLIs; each launch gets a fresh home and repository.",
             "- Memory: the Mac's physical footprint, Linux's anonymous plus shared memory; peak is sampled resident memory.",
             "  CPU is the process tree's, from the kernel's per-thread counters.",
+            "- Corrected 2026-12-23: the memory of the 100 turns and of the ten minutes was the launch's peak under a wrong",
+            "  name. It is now the footprint at the end, from the same rows.",
             "- Not run: Cline and Qwen Code (no input box in time on either system). The launch rounds cover six CLIs,",
             "  the 100-turn session six setups, the ten minutes three; the idle windows nine.",
             "- Peak memory at launch is resident memory, shared pages included; the idle footprint counts the memory the",
@@ -209,8 +215,8 @@ def main():
         for theme in cards.THEMES:
             style = dark if theme == "dark" else {}
             svg = cards.render(name, height, parts, theme, **style)
-            (DOCS / "img" / f"{name}-{theme}.svg").write_text(svg)
-    (DOCS / "PC-0424.md").write_text(report(d))
+            (DOCS / "img" / f"{name}-{theme}.svg").write_text(svg, encoding="utf-8", newline="\n")
+    (DOCS / "PC-0424.md").write_text(report(d), encoding="utf-8", newline="\n")
     print("docs/PC-0424.md and docs/img/pc0424-*.svg")
 
 

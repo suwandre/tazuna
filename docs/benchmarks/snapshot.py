@@ -32,6 +32,12 @@ LOOPS = {
 }
 
 
+def at_end(row):
+    """Memory when the session's last turn is done. Not `peak_mib`: in these rows that is the launch's peak
+    (pc_screen.startup stops sampling at the first input), which this report showed as the session's until 2026-12-23."""
+    return row["checkpoints"][-1]["footprint_mib"]
+
+
 def rows(path):
     raw = subprocess.check_output(["git", "show", f"{REVISION}:{path}"], cwd=HERE)
     return list(map(json.loads, raw.splitlines()))
@@ -50,7 +56,7 @@ def collect(system):
                 continue
             if not all(row[k] == v for k, v in filters.items()):
                 continue
-            groups.setdefault(row["setup"], []).append(row[field])
+            groups.setdefault(row["setup"], []).append(field(row) if callable(field) else row[field])
         # Only compare complete sets of matching trials, never substitute missing cells.
         values = {k: statistics.median(v) for k, v in groups.items() if len(v) == n}
         assert "tazuna" in values and "claude" in values and min(values.values()) > 0
@@ -77,10 +83,10 @@ def collect(system):
         note = "One simulated reply in 101 chunks " + ("with a file read." if read else "without tools.")
         add(prefix, f"{task} · peak memory", "MiB", "Peak sampled RSS. " + note, "work", "peak_mib", 3, read=read)
         add(prefix + "CPU", f"{task} · CPU time", "ms", "Process tree CPU time. " + note, "work", "cpu_ms", 3, read=read)
-    add("turns", "100 turns · peak memory", "MiB", "Peak sampled RSS over a scripted 100-turn session.",
-        "session", "peak_mib", 3)
-    add("steady", "10 minutes · peak memory", "MiB", "Peak sampled RSS with a reply every 10 seconds and a file read every fifth turn.",
-        "sustained-ac", "peak_mib", 3)
+    add("turns", "After 100 turns · memory", "MiB", f"{footprint} at the end of a scripted 100-turn session.",
+        "session", at_end, 3)
+    add("steady", "After 10 minutes · memory", "MiB", f"{footprint} after a reply every 10 seconds and a file read every fifth turn.",
+        "sustained-ac", at_end, 3)
     add("steadyCPU", "10 minutes · CPU time", "ms", "Process tree CPU time with a reply every 10 seconds and a file read every fifth turn.",
         "sustained-ac", "cpu_ms", 3)
     return metrics
@@ -164,4 +170,4 @@ if __name__ == "__main__":
                 tasks={suite: tasks(suite) for suite in ("shapes", "go")},
                 costs={suite: score_cost(suite) for suite in ("shapes", "go")})
     report = HERE / "tazuna-0424.html"
-    report.write_text(embed_snapshot(report.read_text(encoding="utf-8"), data), encoding="utf-8")
+    report.write_text(embed_snapshot(report.read_text(encoding="utf-8"), data), encoding="utf-8", newline="\n")

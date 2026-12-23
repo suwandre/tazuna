@@ -22,10 +22,13 @@ class SessionTests(unittest.TestCase):
             workspace.return_value.__enter__.return_value = (root / 'pi', root, root, {'TMPDIR': tmp})
             sim = simulator.return_value.__enter__.return_value
             sim.url = 'http://127.0.0.1:49332'
-            launch.return_value = dict(exit_ms=12, remaining=0, preview='private')
+            launch.return_value = dict(exit_ms=12, remaining=0, preview='private', peak_mib=9)
             row = session.trial(root, 'pi', 2)
             self.assertNotIn('--no-session', launch.call_args.args[0])
             self.assertNotIn('preview', row)
+            # The launch's peak was published as the session's under its old name.
+            self.assertNotIn('peak_mib', row)
+            self.assertEqual(row['launch_peak_mib'], 9)
             self.assertGreater(row['home_after_exit'], 0)
             for bad in (dict(exit_ms=None, remaining=0), dict(exit_ms=12, remaining=1), dict(error='failed')):
                 launch.return_value = bad

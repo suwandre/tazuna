@@ -102,6 +102,7 @@ def trial(root, setup, turns=100):
         if result['exit_ms'] is None or (result['remaining'] and not screen.WINDOWS):  # there recorded in left_running
             raise ValueError('session did not exit cleanly')
         result.pop('preview', None)
+        result['launch_peak_mib'] = result.pop('peak_mib', None)  # sampled up to the first input only
         result['home_after_exit'] = size(home)
         return result
 

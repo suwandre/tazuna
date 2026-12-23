@@ -536,16 +536,17 @@ separate, and Linux "wakes" are voluntary context switches. Rows without screen 
 | OMP | | | 164.3 | 520.5 | | | 201.9 | 573.1 |
 | OpenCode | | | 281.8 | 665.4 | | | 248.7 | 703.4 |
 
-Work and sessions (median per setup; `tazuna-claude` is tazuna on the Claude CLI path):
+Work and sessions (median per setup; `tazuna-claude` is tazuna on the Claude CLI path). Memory after 100 turns and after
+ten minutes is the footprint at the end; until 2026-12-23 these columns showed the launch's peak under a wrong name:
 
-| Setup | Mac: work CPU | Mac: work peak | Mac: 100-turn peak | Mac: 10-min CPU | Mac: 10-min peak | Linux: work CPU | Linux: 100-turn peak | Linux: 10-min CPU | Linux: 10-min peak |
+| Setup | Mac: work CPU | Mac: work peak | Mac: after 100 turns | Mac: 10-min CPU | Mac: after 10 min | Linux: work CPU | Linux: after 100 turns | Linux: 10-min CPU | Linux: after 10 min |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **tazuna** | **38.7** | **14.5** | **58.1** | **11,885** | **58.6** | **50.2** | **29.7** | **15,384** | **24.9** |
-| tazuna-claude | 186.6 | 182.1 | 131.8 | 17,937 | 132.2 | 294.8 | 68.9 | 21,930 | 84.0 |
-| Claude Code | 143.5 | 168.7 | 178.8 | 13,113 | 178.6 | 260.3 | 145.6 | 14,518 | 149.3 |
-| Codex | 125.4 | 117.9 | 49.6 | | | 349.2 | 72.9 | | |
-| Freehand | 141.8 | 53.5 | 55.2 | | | 286.9 | 47.4 | | |
-| pi | 324.3 | 151.7 | 149.1 | | | 709.3 | 125.9 | | |
+| **tazuna** | **38.7** | **14.5** | **13.5** | **11,885** | **11.9** | **50.2** | **6.9** | **15,384** | **5.3** |
+| tazuna-claude | 186.6 | 182.1 | 54.4 | 17,937 | 53.0 | 294.8 | 38.3 | 21,930 | 35.1 |
+| Claude Code | 143.5 | 168.7 | 53.6 | 13,113 | 55.1 | 260.3 | 46.8 | 14,518 | 46.5 |
+| Codex | 125.4 | 117.9 | 61.9 | | | 349.2 | 57.0 | | |
+| Freehand | 141.8 | 53.5 | 61.7 | | | 286.9 | 55.1 | | |
+| pi | 324.3 | 151.7 | 101.6 | | | 709.3 | 153.7 | | |
 | OMP | 939.4 | 674.2 | | | | 2,389.6 | | | |
 
 - tazuna is first at launch on both systems (cold and warm) and has the smallest idle footprint; pi idles at the
@@ -604,10 +605,9 @@ Files stays in memory.
   no answer came later than 0.6 s in the nine sessions.
 - **Escape stops a running command on neither path** (0 of 6), and through the Claude CLI `sh` and `sleep` outlive tazuna.
 - **Large pastes fail on both paths** at 64 KiB and 1 MiB (12 of 12): they arrive key by key. Claude Code: 65 and 961 ms.
-- `peak_mib` in the `session` and `sustained` rows is the launch's peak: sampling for it stops at the first input. The 0.4.24
-  tables above, `docs/PC-0424.md` and its charts call it the peak of the 100 turns and of the ten minutes. Read the
-  checkpoints for memory during the work.
-- The README's cards are drawn from these rows by [`docs/benchmarks/windows.py`](../docs/benchmarks/windows.py).
+- `peak_mib` in the `session` and `sustained` rows is the launch's peak: sampling for it stops at the first input. Rows from
+  later runs call it `launch_peak_mib`. Memory during the work is in their checkpoints.
+- The README's cards are drawn from these rows by [`docs/benchmarks/readme_cards.py`](../docs/benchmarks/readme_cards.py).
 - tazuna's peak of about 100 MiB after a first message is a short start of Claude Code (92 MiB) for its model list.
 - Failures as on the Mac: OMP's ui, typing, large input and cancel; OpenCode's typing and 1 MiB paste; Codex's 1 MiB paste;
   Goose's network row; `large-read`, cut by every CLI's cap. Here only: pi's 1 MiB paste, OpenCode's 64 KiB one, and single
