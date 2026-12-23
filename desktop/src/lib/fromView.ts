@@ -267,7 +267,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     // happened; a turn that goes on after it does so in a block below it (its steps, notes and answer above it read as if
     // they came first), the part above done
     // what this conversation did in the terminal or another window meanwhile (the core's continuity.rs)
-    else if (b.kind === "notice" && !b.error && /^\d+ messages? came in from another window$|^This conversation is at work in another window/.test(b.text)) out.push({ role: "notice", text: b.text });
+    else if (b.kind === "notice" && !b.error && /^The last (\d+ messages|message) came in from another window$|^This conversation is at work in another window/.test(b.text)) out.push({ role: "notice", text: b.text });
     else if (b.kind === "notice" && !b.error && /^─+\s*context compacted/.test(b.text)) {
       // (set in `current`, a closure: the narrowing here does not see it)
       const was = agent as Extract<Message, { role: "agent" }> | null;
@@ -511,6 +511,11 @@ export function demoView() {
   // own, and a refusal standing before it stays (it hid one and the checks' status sat under it)
   const heldB = { kind: "prompt", text: "b", queued: true } as const, ver = { kind: "verify", cmd: "npm test", secs: 0 } as const;
   const holding = { ...v, calls: [], activity: "Verifying", blocks: [{ kind: "prompt", text: "a" }, { kind: "text", text: "Done.", live: false }, done, heldB, ver] } as View;
+  const P = (text: string, q?: boolean) => ({ kind: "prompt", text, ...(q && { queued: true }) }), D = end, N = { kind: "notice", text: "could not start", error: true, ended: true };
+  for (const blocks of [[], [P("a")], [P("a"), P("b")], [P("a"), P("b"), D], [P("a"), P("b"), P("c"), D], [P("a"), D, P("b")], [P("a"), P("b", true)], [P("a"), P("b"), N], [P("a"), P("b"), P("c"), N, P("d")], [D, P("a")], [P("a"), D, D, P("b"), P("c")]]) {
+    const w = { ...v, activity: "Writing", calls: [], blocks } as unknown as View, all = messages(w).flatMap((m) => (m.role === "user" && m.queued ? [m.text] : []));
+    if (queued(w).join() !== all.join()) throw new Error(`waiting: ${JSON.stringify([blocks, queued(w), all])}`);
+  }
   const drawn = messages(holding).map((m) => (m.role === "user" ? `${m.text}${m.queued ? "(queued)" : ""}` : m.role[0])).join(",");
   const refusedThen = { ...v, calls: [], blocks: [{ kind: "prompt", text: "a" }, done, lost, heldB] } as View;
   if (drawn !== "a,a,b(queued)" || asked(holding).join() !== "a" || promptsIn(holding) !== 1 || standingAt(refusedThen, new Map([[2, ""]])) !== 2
@@ -707,7 +712,17 @@ export const coreGone = (v: View, now = Date.now()): View => ({ ...v, activity: 
   subagents: v.subagents?.map((s) => (s.status === "running" ? { ...s, status: "stopped" as const, stopping: false, ended_at: now } : s)) });
 
 /** The messages waiting behind the reply now running (sent during it; the core holds them until it ends). */
-export const queued = (v: View) => messages(v).flatMap((m) => (m.role === "user" && m.queued ? [m.text] : []));
+export const queued = (v: View) => (mayWait(v) ? messages(v).flatMap((m) => (m.role === "user" && m.queued ? [m.text] : [])) : []);
+/** Asked of every view, ten a second while a reply streams: a count first, as there is mostly none (all messages of a long
+ * conversation were worked out each time to say so, a sixth of the page's work: Sign-off, 2026-12-23). */
+const mayWait = (v: View) => {
+  let open = false, waiting = 0;
+  for (const b of v.blocks) {
+    if (b.kind === "prompt") { if (b.queued) return true; if (open) waiting++; else open = true; }
+    else if (b.kind === "done" || (b.kind === "notice" && b.error && b.ended)) { if (waiting) waiting--; else open = false; }
+  }
+  return waiting > 0;
+};
 
 /** The window the context's share is of, said whole: "136k usable (200k window)" where that is less than the model's (the
  * own loop's input room), else "the model's 200k window". */

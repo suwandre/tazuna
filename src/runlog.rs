@@ -71,9 +71,10 @@ const FRESH: std::time::Duration = std::time::Duration::from_secs(1);
 pub type SharedBaseline = std::sync::Arc<std::sync::Mutex<Baseline>>;
 
 /// The work tree when a run starts (`git_snapshot`), read on a thread from just before the message goes out: at 100,000
-/// files git status held the screen 125 ms on each message (PC benchmark 0.4.11). A reader waits for it. The agent cannot
-/// edit before it has the message and answered with a tool call, longer than git takes; an edit that came first anyway
-/// would count as there before the run, as the type check's baseline already does.
+/// files git status held the screen 125 ms on each message (PC benchmark 0.4.11). A reader waits for it. The agent's first
+/// edit can come before git is through (a fast model, a slow disk): what was written since the reading began is not from
+/// before the run (`not_since`). Counted as there before it, the run "changed no files": no checks ran, and a headless one
+/// went on to the stronger model (review 48).
 #[derive(Clone)]
 pub struct Before(std::sync::Arc<std::sync::Mutex<Snapshot>>);
 
@@ -85,8 +86,10 @@ enum Snapshot {
 impl Before {
     /// The tree read now, on a thread.
     pub fn read(cwd: &Path) -> Before {
-        let cwd = cwd.to_path_buf();
-        Before(std::sync::Arc::new(std::sync::Mutex::new(Snapshot::Pending(std::thread::spawn(move || git_snapshot(&cwd))))))
+        let (cwd, began) = (cwd.to_path_buf(), std::time::SystemTime::now());
+        Before(std::sync::Arc::new(std::sync::Mutex::new(Snapshot::Pending(std::thread::spawn(move || {
+            git_snapshot(&cwd).map(|tree| not_since(tree, &cwd, began))
+        })))))
     }
 
     /// One known already (none for a chat, or a test's).
@@ -507,6 +510,23 @@ pub(crate) fn git_snapshot(cwd: &Path) -> Option<BTreeMap<String, String>> {
     Some(snap)
 }
 
+/// `tree` as far as it is from before `began`: a file written after it has that time in place of its hash, so it counts as
+/// changed since, and nobody says how it was before (a time still to come is a wrong clock's, and says nothing). A deleted
+/// file's folder has the time it went.
+fn not_since(mut tree: BTreeMap<String, String>, cwd: &Path, began: std::time::SystemTime) -> BTreeMap<String, String> {
+    if !tree.is_empty() {
+        let (root, now) = (crate::ui::repo_root(&cwd.to_string_lossy()).map_or(cwd.to_path_buf(), std::path::PathBuf::from), std::time::SystemTime::now());
+        for (p, h) in tree.iter_mut() {
+            let p = root.join(p);
+            let at = std::fs::symlink_metadata(&p).or_else(|_| std::fs::symlink_metadata(p.parent().unwrap_or(&root))).and_then(|m| m.modified());
+            if let Some(at) = at.ok().filter(|at| *at > began && *at <= now) {
+                *h = format!("{at:?}");
+            }
+        }
+    }
+    tree
+}
+
 pub(crate) fn changed<'a>(before: &'a BTreeMap<String, String>, after: &'a BTreeMap<String, String>) -> Vec<&'a String> {
     let mut v: Vec<&String> = after.iter().filter(|(p, h)| before.get(*p) != Some(h)).map(|(p, _)| p).collect();
     // files the run reverted to HEAD drop out of `git status`
@@ -602,6 +622,51 @@ mod tests {
         std::fs::write(repo.join("c.txt"), "c").unwrap();
         std::thread::sleep(FRESH);
         assert_eq!(run.changed_files(&repo).len(), 3, "too old: read again");
+        let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    /// An agent quicker than git: its first command has written, changed and deleted files before the start's tree is read.
+    #[test]
+    fn what_was_written_while_the_start_was_read_is_the_runs() {
+        let repo = std::env::temp_dir().join(format!("tazuna-since-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&repo);
+        for d in ["sub", "old"] {
+            std::fs::create_dir_all(repo.join(d)).unwrap();
+        }
+        let git = |a: &[&str]| assert!(std::process::Command::new("git").args(a).current_dir(&repo).output().unwrap().status.success());
+        let write = |p: &str, t: &str| std::fs::write(repo.join(p), t).unwrap();
+        for f in ["kept.txt", "mine.txt", "both.txt", "sub/gone.txt", "old/gone.txt"] {
+            write(f, "1\n");
+        }
+        git(&["init", "-q"]);
+        git(&["add", "-A"]);
+        git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
+        // the user's own, before the message
+        write("mine.txt", "2\n");
+        write("both.txt", "2\n");
+        write("tomorrow.txt", "a wrong clock\n");
+        std::fs::File::options().write(true).open(repo.join("tomorrow.txt")).unwrap().set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(86_400)).unwrap();
+        std::fs::remove_file(repo.join("old/gone.txt")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let began = std::time::SystemTime::now();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        // the run's
+        write("kept.txt", "3\n");
+        write("both.txt", "3\n");
+        write("sub/new.txt", "3\n");
+        std::fs::remove_file(repo.join("sub/gone.txt")).unwrap();
+        for at in [repo.clone(), repo.join("sub")] {
+            let mut run = Run::new("task", 0.0, &at);
+            run.git_before = Before::known(Some(not_since(git_snapshot(&at).unwrap(), &at, began)));
+            assert_eq!(run.changed_files(&at), ["both.txt", "kept.txt", "sub/gone.txt", "sub/new.txt"]);
+            // whether both.txt had changes of the user's before it is not known: no count of git's for it
+            assert!(run.written(&at).iter().all(|(_, clean)| !clean));
+        }
+        // the user's changes taken back right away are the run's doing too
+        let mut run = Run::new("task", 0.0, &repo);
+        run.git_before = Before::known(Some(not_since(git_snapshot(&repo).unwrap(), &repo, began)));
+        git(&["checkout", "both.txt"]);
+        assert!(run.changed_files(&repo).contains(&"both.txt".to_string()));
         let _ = std::fs::remove_dir_all(&repo);
     }
 

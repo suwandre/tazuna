@@ -72,10 +72,10 @@ class Term:
             time.sleep(0.03)
         return None
     def close(self):
-        self.closing = True
+        # (read on until it is gone: macOS holds a process that ends until its last output was read, for ever once in a while)
         try: os.kill(self.pid, signal.SIGKILL); os.waitpid(self.pid, 0)
         except (ProcessLookupError, ChildProcessError): pass
-        time.sleep(0.05); os.close(self.fd)
+        self.closing = True; time.sleep(0.05); os.close(self.fd)
 def home(git=True, files=3):
     h = os.path.realpath(tempfile.mkdtemp(prefix="tz-c1-")); atexit.register(shutil.rmtree, h, True); p = h + "/api-gateway"; os.mkdir(p)
     if git:

@@ -13,7 +13,7 @@ from welcome import Term, ck, home, OK, BAD
 CALC = "def add(a, b):\n    return a - b\n"
 TEST = "import unittest\nfrom calc import add\n\n\nclass Calc(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n"
 README = " && printf '# calc\\n\\nadd.\\n' > README.md"; EDIT = lambda op: f"sed -i.bak 's/a . b/a {op} b/' calc.py && rm -f calc.py.bak"
-SEEN, PAID, LOCK = {}, {}, threading.Lock()   # by key: the requests, what its account was charged [(when, dollars)]
+SEEN, PAID, READ, LOCK = {}, {}, {}, threading.Lock()   # by key: the requests, what its account was charged [(when, dollars)], how often it was read since a run's first call
 class Server(http.server.BaseHTTPRequestHandler):
     """SubRouter's shape: a chat that bills whichever provider it picked ($0.50 a call; the list says $0.14 to $1.40), the account's
     use and its unit. The key says how the account behaves: late (a call is booked 0.7 s after it), busy (another program spends
@@ -23,8 +23,8 @@ class Server(http.server.BaseHTTPRequestHandler):
     def key(self): return (self.headers.get("Authorization") or "").replace("Bearer sk-stand-in-", "")
     def do_GET(self):
         k = self.key(); late = .7 if "late" in k else 0
-        if "usage" in self.path and "down" in k: self.send_response(500); self.send_header("Content-Length", "0"); self.end_headers(); return
-        with LOCK: used = 12.5 + sum(d for t, d in PAID.get(k, []) if time.time() - t >= late)
+        if "usage" in self.path and "down" in k: READ[k] = 9; self.send_response(500); self.send_header("Content-Length", "0"); self.end_headers(); return
+        with LOCK: "usage" in self.path and READ.update({k: READ.get(k, 0) + 1}); used = 12.5 + sum(d for t, d in PAID.get(k, []) if time.time() - t >= late)
         b = json.dumps({"total_usage": used * 100} if "usage" in self.path else {"data": {"quota_display_type": "USD"}} if "status" in self.path else {"data": [{"id": "stand-in-1"}]}).encode()
         self.send_response(200); self.send_header("Content-Length", str(len(b))); self.end_headers(); self.wfile.write(b)
     def do_POST(self):
@@ -33,6 +33,11 @@ class Server(http.server.BaseHTTPRequestHandler):
         us = [i for i, m in enumerate(ms) if m.get("role") == "user"]; last = tx(ms[us[-1]]) if us else ""; n = sum(m.get("role") == "assistant" for m in ms[us[-1] if us else 0:])
         task = next((w for i in reversed(us) for w in re.findall(r"task: (\w+)", tx(ms[i]))), ""); back = "failed" in last and "task:" not in last
         route = "CODE or GENERAL" in last
+        # a model takes longer than the reading of the account beside its first call (a slower reading does not count: meter.rs tests it)
+        t0 = time.time(); after = 2 if PAID.get(k) else 1
+        while n == 0 and not route and READ.get(k, 0) < after and time.time() - t0 < 3: time.sleep(.01)
+        n == 0 and not route and time.sleep(.3)
+        READ[k] = 0
         with LOCK: SEEN.setdefault(k, []).append(last); route or PAID.setdefault(k, []).append((time.time(), .5 + (9 if "busy" in k else 0)))
         self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.send_header("Connection", "close"); self.end_headers()
         def sse(o): self.wfile.write(b"data: " + json.dumps(o).encode() + b"\n\n"); self.wfile.flush()
@@ -64,7 +69,14 @@ def term(key, *a, slow=0, rows=34, cols=100, model="stand-in-1", cap="off", hp=N
     t.until(["Stand In"], 15); time.sleep(.4); return t
 line = lambda t, w: next((l.strip() for l in reversed(t.text().split("\n")) if w in l), "")
 head = lambda t: t.text().split("\n")[0]
-ended = lambda t, s=20: (t.until(["✓ done", "✗ checks fail", "■ stopped"], s), time.sleep(.5))
+def ended(t, s=20):
+    # over: an end in the status, nothing left to stop, for half a second (a failed check's line is no end: a fix round follows)
+    end, since = time.time() + s, None
+    while time.time() < end:
+        x = t.text(); over = any(w in x for w in ("✓ done", "✗ checks fail", "■ stopped")) and "esc stops" not in x
+        since = (since or time.time()) if over else None
+        if since and time.time() - since > .5: return
+        time.sleep(.03)
 def passes():
     t = term("a"); t.say("task: right", .2); ended(t); s = t.text()
     ck("the files a command changed stand on the answer's line, with git's lines", "README.md +3" in line(t, "✓ Done") and "calc.py +1 −1" in line(t, "✓ Done"), t)
@@ -95,7 +107,9 @@ def account():
     def at(k, want, done, why):
         t = term(k); t.say("task: right", .3); t.until("Working", 2); mid = head(t); ended(t); ck(f"account, {k}: the header says {want}", want in head(t), t); ck(f"account, {k}: so does its answer", f"  {done}  " in line(t, "✓ Done") + "  ", t)
         ck(f"account, {k}: no exact price while it runs", "$" not in mid or "≥" in mid or "≈" in mid, t); t.key("\x0f", .5); ck(f"account, {k}: opened, it says why", why in t.text(), t); return t
-    t = at("exact", "≈$1.00", "≈$1.00", "your SubRouter balance went down by this"); t.say("task: right", .3); time.sleep(.5); ended(t); ck("account, exact: the second run adds up", "≈$2.00" in head(t), t); t.close()
+    t = at("exact", "≈$1.00", "≈$1.00", "your SubRouter balance went down by this"); t.say("task: right", .3); more = time.time() + 20
+    while len(PAID["exact"]) < 4 and time.time() < more: time.sleep(.05)
+    t.until("≈$2.00", 6); ended(t); ck("account, exact: the second run adds up", "≈$2.00" in head(t), t); t.close()
     at("late", "≈$1.00", "≈$1.00", "your SubRouter balance went down by this").close()
     at("busy", "≥$0.28", "≥$0.28", "at the cheapest price on SubRouter").close(); at("down", "≥$0.28", "≥$0.28", "at the cheapest price on SubRouter").close()
 def oneprice():

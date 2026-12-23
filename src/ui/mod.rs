@@ -1386,7 +1386,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
         Design::Zen => zen::draw(f, s, v, th),
     };
     let mut areas = areas;
-    areas.links = link_cells(f.buffer_mut(), areas.transcript, &links_in(s));
+    areas.links = link_cells(f.buffer_mut(), areas.transcript, &links_in(s, &areas.rows));
     // the link under the mouse, highlighted (reversed): it is clickable, and without a change it looked like plain text
     if let Some((x, y)) = v.mouse {
         let pos = ratatui::layout::Position::new(x, y);
@@ -3614,134 +3614,327 @@ const PROMPT_END: usize = 2;
 const PROMPT_ROWS: usize = 24;
 const TOOL_LINES: usize = 10;
 
-/// Builds the wrapped transcript; also returns how many rows the newest block takes and how many rows under it are not
-/// its own (the working row), for the effect that fades a new block in.
-pub fn transcript(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> (Vec<Line<'static>>, (usize, usize), Vec<Option<usize>>) {
-    let mut lines: Vec<Line<'static>> = Vec::new();
-    // the block each line belongs to (None: the gap between blocks)
-    let mut owners: Vec<Option<usize>> = Vec::new();
-    let mut last_rows = 0;
-    let mut i = 0;
+/// A transcript as drawn: the rows of what can no longer change, kept from frame to frame, then this frame's own.
+#[derive(Default)]
+pub struct Rows {
+    kept: std::rc::Rc<Settled>,
+    lines: Vec<Line<'static>>,
+    /// The block each of `lines` belongs to (None: the gap between blocks).
+    owners: Vec<Option<usize>>,
+    /// How many rows the newest block takes and how many rows under it are not its own (the working row), for the effect
+    /// that fades a new block in.
+    last: (usize, usize),
+    /// The rows under the mouse, by owner, and their shade: a click opens or closes them.
+    shade: Option<(usize, Color)>,
+}
+
+impl Rows {
+    pub fn len(&self) -> usize {
+        self.kept.lines.len() + self.lines.len()
+    }
+
+    /// The block row `i` belongs to.
+    pub fn owner(&self, i: usize) -> Option<usize> {
+        self.kept.owners.get(i).or_else(|| self.owners.get(i - self.kept.owners.len())).copied().flatten()
+    }
+
+    /// The first row of `range` whose owner is what `f` asks for.
+    pub fn find(&self, mut range: std::ops::Range<usize>, f: impl Fn(Option<usize>) -> bool) -> Option<usize> {
+        range.find(|&i| f(self.owner(i)))
+    }
+
+    fn line(&self, i: usize) -> Line<'static> {
+        let mut l = self.kept.lines.get(i).unwrap_or_else(|| &self.lines[i - self.kept.lines.len()]).clone();
+        if let Some((_, shade)) = self.shade.filter(|(o, _)| self.owner(i) == Some(*o)) {
+            l.style = l.style.bg(shade);
+        }
+        l
+    }
+
+    fn gap(&mut self, more: impl IntoIterator<Item = Line<'static>>) {
+        self.lines.push(Line::default());
+        self.lines.extend(more);
+        self.owners.resize(self.lines.len(), None);
+    }
+}
+
+/// The rows of the transcript's start, up to the first block that may still change them: item by item (a block, or a run of
+/// steps), with what they were made of. Every frame built all of them again, 25 times a second while a reply streamed: a
+/// quarter of a processor core at 150 messages, two thirds at 600 (Sign-off, 2026-12-23).
+#[derive(Default)]
+struct Settled {
+    of: (u64, usize, [bool; 6]),
+    theme: Option<Theme>,
+    cwd: String,
+    profile: String,
+    open: std::collections::HashSet<usize>,
+    check_at: Option<usize>,
+    /// The conversation's figures an opened "Done" shows (0: none is open).
+    sums: u64,
+    items: Vec<Item>,
+    lines: Vec<Line<'static>>,
+    owners: Vec<Option<usize>>,
+}
+
+struct Item {
+    /// The block after it.
+    end: usize,
+    /// Its first row.
+    row: usize,
+    run: bool,
+    /// What comes later in its message changes it (`waits`).
+    waits: bool,
+}
+
+thread_local! { static SETTLED: std::cell::RefCell<std::rc::Rc<Settled>> = std::cell::RefCell::default(); }
+
+/// Nothing but a change of the block itself changes it from here on: it doesn't stream, run, or count down.
+fn at_rest(b: &Block) -> bool {
+    match b {
+        Block::Text { live, .. } | Block::Thinking { live, .. } => !live,
+        Block::Tool(t) => !t.open(),
+        Block::Verify(x) => x.ok.is_some(),
+        Block::Retry(r) => r.next_ms.is_none(),
+        Block::Prompt(_) | Block::Done(_) | Block::Notice { .. } | Block::News(_) | Block::Earlier(_) => true,
+    }
+}
+
+/// What comes after it in its message changes how it is drawn: a later check folds a check, a notice hides a chat's hand-off.
+fn waits(b: &Block) -> bool {
+    match b {
+        Block::Verify(_) => true,
+        Block::Text { text, .. } => crate::session::may_hand_off(text, false),
+        _ => false,
+    }
+}
+
+impl Settled {
+    /// The items from the first that says yes on go.
+    fn cut(&mut self, f: impl FnMut(&Item) -> bool) {
+        if let Some(k) = self.items.iter().position(f) {
+            self.lines.truncate(self.items[k].row);
+            self.owners.truncate(self.items[k].row);
+            self.items.truncate(k);
+        }
+    }
+
+    /// Drops the rows that are no longer what a fresh render makes, then adds those of the items that have settled since.
+    fn follow(&mut self, s: &Session, v: &View, th: &Theme, o: &Opts, width: usize, whole: &Whole) {
+        let blocks = &s.blocks;
+        let light = LIGHT_ON.load(std::sync::atomic::Ordering::Relaxed);
+        let of = (blocks.id, width, [light, o.group_tools, o.durations, v.expand_all, v.live, free_now(s)]);
+        // (asked first: what changed counts from this frame on, whichever rows are kept)
+        let changed = blocks.take_drawn();
+        if self.of != of || self.theme.as_ref() != Some(th) || self.cwd != s.cwd || self.profile != s.profile {
+            *self = Settled { of, theme: Some(th.clone()), cwd: s.cwd.clone(), profile: s.profile.clone(), ..Default::default() };
+        }
+        // (a run's rows go on with what is beside it)
+        self.cut(|x| x.end > changed || x.end >= blocks.len() || x.end == changed && x.run && foldable(&blocks[x.end]));
+        let message = blocks[..changed].iter().rposition(|b| matches!(b, Block::Prompt(_))).unwrap_or(0);
+        self.cut(|x| x.waits && x.end > message);
+        if self.open != v.open {
+            let first = self.open.symmetric_difference(&v.open).map(|i| if *i >= RUN_ROW { i - RUN_ROW } else { *i }).min();
+            self.cut(|x| first.is_some_and(|i| x.end > i));
+            self.open = v.open.clone();
+        }
+        if self.check_at != s.check_at {
+            let first = self.check_at.into_iter().chain(s.check_at).min();
+            self.cut(|x| first.is_some_and(|i| x.end > i));
+            self.check_at = s.check_at;
+        }
+        let opened = if v.expand_all { Some(0) } else { v.open.iter().filter(|i| matches!(blocks.get(**i), Some(Block::Done(_)))).min().copied() };
+        let sums = opened.map_or(0, |_| {
+            use std::hash::{Hash, Hasher};
+            let (files, speed) = whole.get(s, v);
+            let mut h = std::hash::DefaultHasher::new();
+            (files, s.calls_sum(), [speed.0, speed.1, speed.2].map(|x| x.map(f64::to_bits))).hash(&mut h);
+            h.finish().max(1)
+        });
+        if self.sums != sums {
+            self.cut(|x| opened.is_some_and(|i| x.end > i));
+            self.sums = sums;
+        }
+        let was = self.items.last().map_or(0, |x| x.end);
+        let mut i = was;
+        while i < blocks.len() {
+            let (end, run) = item_end(s, v, o, i);
+            let waiting = blocks[i..end].iter().any(waits);
+            if end >= blocks.len() || !blocks[i..end].iter().all(at_rest) || waiting && !blocks[end..].iter().any(|b| matches!(b, Block::Prompt(_))) {
+                break;
+            }
+            self.items.push(Item { end, row: self.lines.len(), run, waits: waiting });
+            item_rows(i, end, run, s, v, th, o, width, whole, &mut self.lines, &mut self.owners);
+            i = end;
+        }
+        // their rows are here now
+        KEPT_ROWS.with_borrow_mut(|k| k.rows.iter_mut().take(i).skip(was).for_each(|r| *r = None));
+    }
+}
+
+/// The conversation's figures so far, which an opened "Done" shows: worked out once a frame, and only when one is open. Each
+/// closed one added them up again, over all calls (Sign-off, 2026-12-23).
+#[derive(Default)]
+struct Whole(std::cell::OnceCell<(usize, (Option<f64>, Option<f64>, Option<f64>))>);
+
+impl Whole {
+    /// The files changed, and the speed of the calls (`session::speed`).
+    fn get(&self, s: &Session, v: &View) -> (usize, (Option<f64>, Option<f64>, Option<f64>)) {
+        // the repo's changes when there are any (git); else the files an edit tool wrote: a path guessed from a command
+        // line counted grep patterns and /tmp scripts as files (2026-11-04)
+        *self.0.get_or_init(|| (if v.changed.is_empty() { files_touched(s).len() } else { v.changed.len() }, crate::session::speed(&s.calls)))
+    }
+}
+
+/// The model picked now costs nothing.
+fn free_now(s: &Session) -> bool {
+    s.price_m == Some((0.0, 0.0, 0.0)) && s.unpriced_plan_now().is_none()
+}
+
+/// Where the item at block `i` ends, and whether it is a run of steps: those collapse into one line in grouped designs.
+fn item_end(s: &Session, v: &View, o: &Opts, i: usize) -> (usize, bool) {
+    let run = o.group_tools && !v.expand_all && foldable(&s.blocks[i]);
+    (if run { run_end(&s.blocks, i) } else { i + 1 }, run)
+}
+
+/// The rows of the item of blocks `i..end`, with the gap over it; returns how many are its own.
+#[allow(clippy::too_many_arguments)]
+fn item_rows(i: usize, end: usize, run: bool, s: &Session, v: &View, th: &Theme, o: &Opts, width: usize, whole: &Whole, lines: &mut Vec<Line<'static>>, owners: &mut Vec<Option<usize>>) -> usize {
+    let b = &s.blocks[i];
+    // a run of one step opens as that step does; a longer one as its line with its steps under it, each to open itself
+    let steps = end - i > 1;
+    let unfolded = run && steps && run_open(v, i, end);
+    let grouped = run && !unfolded && (steps || !v.open.contains(&i));
+    let open = v.expand_all || v.open.contains(&i);
+    let after_tool = i > 0 && matches!((&s.blocks[i - 1], b), (Block::Tool(_), Block::Tool(_)));
+    if i > 0 && !after_tool {
+        lines.push(Line::default());
+        owners.push(None);
+    }
+    let before = lines.len();
+    let wrapped = |body: Vec<Prefixed>| body.into_iter().flat_map(|(l, cont)| wrap(l, width.max(10), &cont)).collect::<Vec<_>>();
+    if unfolded {
+        lines.extend(wrapped(group_lines(&s.blocks[i..end], s, v, th, o, true, width)));
+        owners.resize(lines.len(), Some(RUN_ROW + i));
+        for (k, step) in s.blocks[i..end].iter().enumerate().map(|(k, b)| (i + k, b)) {
+            let mut body = block_lines(step, k, s, v, th, o, v.open.contains(&k), width.saturating_sub(2), whole);
+            for (l, cont) in &mut body {
+                l.spans.insert(0, Span::raw("  "));
+                cont.insert(0, Span::raw("  "));
+            }
+            lines.extend(wrapped(body));
+            owners.resize(lines.len(), Some(k));
+        }
+        return lines.len() - before;
+    }
+    let rows = || wrapped(if grouped { group_lines(&s.blocks[i..end], s, v, th, o, false, width) } else { block_lines(b, i, s, v, th, o, open, width, whole) });
+    match steady(b, i, s, v, open).filter(|_| !grouped) {
+        Some(key) => lines.extend(kept_rows(i, key, th, width, s.blocks.len(), rows)),
+        None => lines.extend(rows()),
+    }
+    // your message on a band the column's width, so it stands out when you scroll back (design review 13)
+    if matches!(b, Block::Prompt(_)) {
+        for l in &mut lines[before..] {
+            l.spans.push(Span::raw(" ".repeat(width.saturating_sub(l.width()))));
+            l.style = l.style.bg(th.surface);
+        }
+    }
+    owners.resize(lines.len(), Some(if grouped && steps { RUN_ROW + i } else { i }));
+    lines.len() - before
+}
+
+/// Builds the wrapped transcript.
+pub fn transcript_rows(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> Rows {
+    let mut out = Rows::default();
+    let whole = Whole::default();
     // a live session before its first message opens on who and where it is, as Claude Code's does; the lane's notice
     // ("lane default: opus-5-5 medium · repo profile (…)") is in it (until 0.1.180 that debug line was the whole screen)
     // (once the lane is known, and only while nothing but notices has come)
-    let fresh = v.live && s.blocks.iter().all(|b| matches!(b, Block::Notice { .. } | Block::News(_)))
-        && s.blocks.iter().any(|b| matches!(b, Block::Notice { text, .. } if text.starts_with("lane ")));
+    let lane = |b: &Block| matches!(b, Block::Notice { text, .. } if text.starts_with("lane "));
+    let fresh = v.live && s.blocks.iter().all(|b| matches!(b, Block::Notice { .. } | Block::News(_))) && s.blocks.iter().any(lane);
+    let mut i = 0;
     if fresh {
-        for l in welcome(s, v, th, width) {
-            lines.push(l);
-            owners.push(None);
+        out.lines = welcome(s, v, th, width);
+        out.owners.resize(out.lines.len(), None);
+    } else {
+        SETTLED.with_borrow_mut(|k| {
+            if std::rc::Rc::get_mut(k).is_none() {
+                *k = Default::default();
+            }
+            if let Some(kept) = std::rc::Rc::get_mut(k) {
+                kept.follow(s, v, th, o, width, &whole);
+                i = kept.items.last().map_or(0, |x| x.end);
+            }
+            out.kept = k.clone();
+        });
+        #[cfg(debug_assertions)]
+        {
+            let (mut at, mut lines, mut owners) = (0, vec![], vec![]);
+            while at < i {
+                let (end, run) = item_end(s, v, o, at);
+                item_rows(at, end, run, s, v, th, o, width, &whole, &mut lines, &mut owners);
+                at = end;
+            }
+            assert!(at == i && lines == out.kept.lines && owners == out.kept.owners, "kept rows differ from a fresh render's");
         }
     }
     while i < s.blocks.len() {
-        let b = &s.blocks[i];
-        if fresh && matches!(b, Block::Notice { text, .. } if text.starts_with("lane ")) {
+        if fresh && lane(&s.blocks[i]) {
             i += 1;
             continue;
         }
-        // a run of tool calls collapses into one line in grouped designs
-        let run = o.group_tools && !v.expand_all && foldable(b);
-        let group_end = if run { run_end(&s.blocks, i) } else { i + 1 };
-        // a run of one step opens as that step does; a longer one as its line with its steps under it, each to open itself
-        let steps = group_end - i > 1;
-        let unfolded = run && steps && run_open(v, i, group_end);
-        let grouped = run && !unfolded && (steps || !v.open.contains(&i));
-        let open = v.expand_all || v.open.contains(&i);
-        let after_tool = i > 0 && matches!((&s.blocks[i - 1], b), (Block::Tool(_), Block::Tool(_)));
-        if i > 0 && !after_tool {
-            lines.push(Line::default());
-            owners.push(None);
-        }
-        let before = lines.len();
-        let wrapped = |body: Vec<Prefixed>| body.into_iter().flat_map(|(l, cont)| wrap(l, width.max(10), &cont)).collect::<Vec<_>>();
-        let hovered = |row: usize| v.hover == Some(row);
-        if unfolded {
-            lines.extend(wrapped(group_lines(&s.blocks[i..group_end], s, v, th, o, true, width)));
-            owners.resize(lines.len(), Some(RUN_ROW + i));
-            if hovered(RUN_ROW + i) {
-                lines[before..].iter_mut().for_each(|l| l.style = l.style.bg(th.surface));
-            }
-            for (k, step) in s.blocks[i..group_end].iter().enumerate().map(|(k, b)| (i + k, b)) {
-                let from = lines.len();
-                let mut body = block_lines(step, k, s, v, th, o, v.open.contains(&k), width.saturating_sub(2));
-                for (l, cont) in &mut body {
-                    l.spans.insert(0, Span::raw("  "));
-                    cont.insert(0, Span::raw("  "));
-                }
-                lines.extend(wrapped(body));
-                owners.resize(lines.len(), Some(k));
-                if hovered(k) {
-                    lines[from..].iter_mut().for_each(|l| l.style = l.style.bg(th.surface));
-                }
-            }
-            last_rows = lines.len() - before;
-            i = group_end;
-            continue;
-        }
-        let rows = || wrapped(if grouped { group_lines(&s.blocks[i..group_end], s, v, th, o, false, width) } else { block_lines(b, i, s, v, th, o, open, width) });
-        let owner = if grouped && steps { RUN_ROW + i } else { i };
-        match steady(b, i, s, v, open).filter(|_| !grouped) {
-            Some(key) => lines.extend(kept_rows(i, key, th, width, s.blocks.len(), rows)),
-            None => lines.extend(rows()),
-        }
-        // your message on a band the column's width, so it stands out when you scroll back (design review 13)
-        if matches!(b, Block::Prompt(_)) {
-            for l in &mut lines[before..] {
-                l.spans.push(Span::raw(" ".repeat(width.saturating_sub(l.width()))));
-                l.style = l.style.bg(th.surface);
-            }
-        }
-        // the block under the mouse is shaded: a click opens or closes it. Your message is on the surface already: a step
-        // past it, so a folded long one shows it opens (design review 13)
-        if hovered(owner) {
-            let shade = if matches!(b, Block::Prompt(_)) { th.field } else { th.surface };
-            for l in &mut lines[before..] {
-                l.style = l.style.bg(shade);
-            }
-        }
-        owners.resize(lines.len(), Some(owner));
-        last_rows = lines.len() - before;
-        i = group_end;
+        let (end, run) = item_end(s, v, o, i);
+        out.last.0 = item_rows(i, end, run, s, v, th, o, width, &whole, &mut out.lines, &mut out.owners);
+        i = end;
     }
+    // the block under the mouse is shaded: a click opens or closes it. Your message is on the surface already: a step
+    // past it, so a folded long one shows it opens (design review 13)
+    out.shade = v.hover.filter(|o| *o < TASK_ROW).map(|o| (o, if matches!(s.blocks.get(o), Some(Block::Prompt(_))) { th.field } else { th.surface }));
     // the run at work, at the live end: rows of no block, so a new block's fade leaves them be (design review 13)
-    let before = lines.len();
-    if working(s, v) && !lines.is_empty() {
-        lines.push(Line::default());
-        lines.extend(wrap(working_row(s, v, th), width.max(10), &[Span::raw("   ")]));
-        owners.resize(lines.len(), None);
+    let before = out.lines.len();
+    if working(s, v) && out.len() > 0 {
+        out.gap(wrap(working_row(s, v, th), width.max(10), &[Span::raw("   ")]));
     }
     // messages typed during the run wait under it, dim, until they go: they were drawn as sent, amid its retries (design
     // review 14)
     for (i, q) in s.queued.iter().enumerate() {
         let more = if q.trim_end().contains('\n') { " …" } else { "" };
         let first = ellipsis(q.lines().next().unwrap_or_default(), width.saturating_sub(4 + more.len()));
-        lines.push(Line::default());
-        lines.push(Line::from(vec![Span::styled(BAR, st(th.faint)), Span::styled(format!("{first}{more}"), st(th.dim))]));
+        let mut rows = vec![Line::from(vec![Span::styled(BAR, st(th.faint)), Span::styled(format!("{first}{more}"), st(th.dim))])];
         // claude takes what waits at its next step, where it can still change what it does; the own loop after the reply, and
         // tazuna after the tests
-        let when = if s.on_claude() && s.activity != Activity::Verifying { "queued, Claude reads it after this step" } else { "queued, goes after this reply" };
-        // (said once, under the last)
-        if i + 1 == s.queued.len() {
-            lines.push(Line::from(vec![Span::styled(BAR, st(th.faint)), Span::styled(when, st(th.faint))]));
+        let (claude, n) = (s.on_claude() && s.activity != Activity::Verifying, s.queued.len());
+        let when = match (claude, n) {
+            (true, 1) => "queued, Claude reads it after this step".to_string(),
+            (true, _) => format!("{n} queued, Claude reads them after this step"),
+            (_, 1) => "queued, goes after this reply".to_string(),
+            _ => format!("{n} queued, they go after this reply"),
+        };
+        // (said once, under the last, without the bar: beside it, it read as one more line you had typed, review 48)
+        if i + 1 == n {
+            rows.push(Line::from(vec![Span::raw("  "), Span::styled(when, st(th.faint).add_modifier(Modifier::ITALIC))]));
         }
-        owners.resize(lines.len(), None);
+        out.gap(rows);
     }
     if let Some(t) = asked_elsewhere(s, v) {
-        lines.push(Line::default());
-        lines.extend(tool_lines(&t, s, v, th, o, true, true, width).into_iter().flat_map(|(l, cont)| wrap(l, width.max(10), &cont)));
-        owners.resize(lines.len(), None);
+        out.gap(tool_lines(&t, s, v, th, o, true, true, width).into_iter().flat_map(|(l, cont)| wrap(l, width.max(10), &cont)));
     }
-    let tail = lines.len() - before;
+    out.last.1 = out.lines.len() - before;
     let footer = background_lines(s, v, th, width);
     if !footer.is_empty() {
-        last_rows = 0; // the newest block is no longer the bottom rows: no effect on them
-        owners.resize(lines.len(), None);
+        out.last.0 = 0; // the newest block is no longer the bottom rows: no effect on them
         for (line, owner) in footer {
-            lines.push(line);
-            owners.push(owner);
+            out.lines.push(line);
+            out.owners.push(owner);
         }
     }
-    (lines, (last_rows, tail), owners)
+    out
+}
+
+/// The same as whole lines: them, the newest block's rows and those under it, and the block each belongs to.
+#[cfg(test)]
+pub fn transcript(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize) -> (Vec<Line<'static>>, (usize, usize), Vec<Option<usize>>) {
+    let r = transcript_rows(s, v, th, o, width);
+    ((0..r.len()).map(|i| r.line(i)).collect(), r.last, (0..r.len()).map(|i| r.owner(i)).collect())
 }
 
 /// The call the question is about, where no step here is that call: an agent asks for one of its own. Its step is drawn at
@@ -3968,16 +4161,17 @@ thread_local! {
 /// The rows up from the end that keep what is being read where it is: scrolled up, a reply that went on ran away under the
 /// reader, a paragraph each 80 ms, and a step opened at the end pushed its own line out of sight (review 39). Never past the
 /// start, so that scrolling back down answers at once.
-fn stay(of: usize, area: Rect, owners: &[Option<usize>], scroll: usize) -> usize {
-    let (len, height) = (owners.len(), area.height as usize);
+fn stay(of: usize, area: Rect, rows: &Rows, scroll: usize) -> usize {
+    let (len, height) = (rows.len(), area.height as usize);
     let hold = HOLD.take();
     let clamped = |scroll: usize| if len <= height { 0 } else { scroll.min(len - height + usize::from(height > 2)) };
     let Some(was) = PLACE.get().filter(|p| p.of == of && (hold || p.scroll > 0 && scroll > 0)) else { return clamped(scroll) };
     let top = was.at.and_then(|(o, by)| {
         // a step alone, or in its run's line: zen folds what cockpit lists
-        let runs = |o: usize| owners.iter().rposition(|x| x.is_some_and(|x| x >= RUN_ROW && x < TASK_ROW && x - RUN_ROW <= o));
-        let from = owners.iter().position(|x| *x == Some(o)).or_else(|| if o >= RUN_ROW { owners.iter().position(|x| *x == Some(o - RUN_ROW)) } else { runs(o) })?;
-        let to = owners[from..].iter().position(|x| x.is_some() && *x != owners[from]).map_or(len, |k| from + k);
+        let runs = |o: usize| (0..len).rev().find(|k| rows.owner(*k).is_some_and(|x| (RUN_ROW..TASK_ROW).contains(&x) && x - RUN_ROW <= o));
+        let first = |o: usize| rows.find(0..len, |x| x == Some(o));
+        let from = first(o).or_else(|| if o >= RUN_ROW { first(o - RUN_ROW) } else { runs(o) })?;
+        let to = rows.find(from..len, |x| x.is_some() && x != rows.owner(from)).unwrap_or(len);
         Some((from + by).min(to.saturating_sub(1)))
     }).unwrap_or(was.top);
     if !hold && top == was.top && len == was.len && area == was.area {
@@ -3990,11 +4184,13 @@ fn stay(of: usize, area: Rect, owners: &[Option<usize>], scroll: usize) -> usize
 /// Draws the transcript's lines that fit, `scroll` rows up from the end, or what `stay` makes of that (`of`: whose
 /// transcript it is). Returns the newest block's rows (when at the bottom), the block on each screen row, the transcript
 /// line on the area's first row (a mouse selection holds lines, not rows), and the rows up from the end it stands at.
-pub fn render_transcript(f: &mut Frame, area: Rect, (lines, (last_rows, tail), owners): (Vec<Line<'static>>, (usize, usize), Vec<Option<usize>>), scroll: usize, of: usize, th: &Theme) -> (Option<Rect>, Vec<Option<usize>>, usize, usize) {
-    let scroll = stay(of, area, &owners, scroll);
-    let (start, h, marked) = transcript_window(lines.len(), area.height, scroll);
-    let max_scroll = lines.len().saturating_sub(h);
-    let visible: Vec<Line> = lines.into_iter().skip(start).take(h).collect();
+pub fn render_transcript(f: &mut Frame, area: Rect, all: Rows, scroll: usize, of: usize, th: &Theme) -> (Option<Rect>, Vec<Option<usize>>, usize, usize) {
+    let (len, (last_rows, tail)) = (all.len(), all.last);
+    let scroll = stay(of, area, &all, scroll);
+    let (start, h, marked) = transcript_window(len, area.height, scroll);
+    let max_scroll = len.saturating_sub(h);
+    let on_screen = start..len.min(start + h);
+    let visible: Vec<Line> = on_screen.clone().map(|i| all.line(i)).collect();
     let shown = visible.len();
     f.render_widget(Paragraph::new(visible), area);
     if marked {
@@ -4004,13 +4200,13 @@ pub fn render_transcript(f: &mut Frame, area: Rect, (lines, (last_rows, tail), o
         f.render_widget(Paragraph::new(Span::styled(pill, Style::new().fg(th.ink2).bg(th.field))), at);
     }
 
-    let at = (0..=start.min(owners.len().saturating_sub(1))).rev().find_map(|k| Some((k, (*owners.get(k)?)?))).map(|(k, o)| {
-        let from = (0..k).rev().find(|j| owners[*j].is_some_and(|x| x != o)).map_or(0, |j| j + 1);
-        let from = (from..=k).find(|j| owners[*j].is_some()).unwrap_or(k);
+    let at = (0..len.min(start + 1)).rev().find_map(|k| Some((k, all.owner(k)?))).map(|(k, o)| {
+        let from = (0..k).rev().find(|j| all.owner(*j).is_some_and(|x| x != o)).map_or(0, |j| j + 1);
+        let from = all.find(from..k + 1, |x| x.is_some()).unwrap_or(k);
         (o, start - from)
     });
-    PLACE.set(Some(Place { of, len: owners.len(), area, scroll, top: start, at }));
-    let rows = owners.into_iter().skip(start).take(h).collect();
+    PLACE.set(Some(Place { of, len, area, scroll, top: start, at }));
+    let rows = on_screen.map(|i| all.owner(i)).collect();
     // the newest block's rows, above the rows of no block under it
     let last = (scroll == 0 && last_rows > 0 && shown > tail).then(|| {
         let rows = last_rows.min(shown - tail) as u16;
@@ -4265,7 +4461,8 @@ pub fn transcript_lines(s: &Session, v: &View, width: u16) -> Vec<Line<'static>>
         Design::Cockpit => &cockpit::OPTS,
         Design::Zen => &zen::OPTS,
     };
-    transcript(s, v, th, o, width as usize).0
+    let r = transcript_rows(s, v, th, o, width as usize);
+    (0..r.len()).map(|i| r.line(i)).collect()
 }
 
 /// The update's block: "↑ updated to 0.1.199  from 0.1.197", up to three versions with their titles, then /changelog.
@@ -4304,7 +4501,7 @@ fn news_lines(n: &crate::versions::News, th: &Theme) -> Vec<Prefixed> {
     out
 }
 
-fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool, width: usize) -> Vec<Prefixed> {
+fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool, width: usize, whole_so_far: &Whole) -> Vec<Prefixed> {
     match b {
         Block::Prompt(p) => prompt_lines(p, th, open, width, v.live),
         Block::Verify(x) => {
@@ -4461,23 +4658,6 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                 (false, false) => ("✗", "Failed", th.err),
             };
             let u = &d.usage;
-            // the repo's changes when there are any (git); else the files an edit tool wrote: a path guessed from a command
-            // line counted grep patterns and /tmp scripts as files (2026-11-04)
-            let files = if v.changed.is_empty() { files_touched(s).len() } else { v.changed.len() };
-            // the session in one row: sent ↑, calls, the cache's share and size, output ↓, files, and how fast
-            let (ttft, tps, e2e) = crate::session::speed(&s.calls);
-            let mut facts = vec![format!("↑ {}", human(u.total_in())), format!("{} call{}", s.turns, if s.turns == 1 { "" } else { "s" }),
-                format!("cache {:.0}% ({})", u.cache_hit() * 100.0, human(u.cache_read)), format!("↓ {}", human(u.output)), files_n(files)];
-            if let Some(f) = ttft {
-                facts.push(format!("{} to first token", tenths(f / 1000.0)));
-            }
-            // writing (after the first token) and end to end (the waits included), each where known
-            match (tps, e2e) {
-                (Some(r), Some(e)) => facts.extend([format!("{r:.0} t/s writing"), format!("{e:.0} end to end")]),
-                (Some(r), None) => facts.push(format!("{r:.0} t/s writing")),
-                (None, Some(e)) => facts.push(format!("{e:.0} t/s end to end")),
-                (None, None) => {}
-            }
             // one short line under each answer: how long and what it cost (design review, 2026-11-19). The second
             // line of numbers was the whole conversation's so far, the same under every answer and wrapping onto two
             // lines: it shows when the line is clicked, or with everything expanded.
@@ -4485,7 +4665,7 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             let took = if d.secs < 10.0 { tenths(d.secs) } else if d.secs < 60.0 { format!("{:.0} s", d.secs) } else { format!("{} min {:02} s", d.secs as u64 / 60, d.secs as u64 % 60) };
             // an estimate says so, and a cost nobody can tell is not shown as one (design review 12); a plan without a
             // reference price: the plan, not "$0" (the user, 2026-11-25)
-            let is_free = d.run_cost == Some(0.0) && (d.bill.as_ref().is_some_and(|b| !b.plan && b.price_m == Some((0.0, 0.0, 0.0))) || (s.price_m == Some((0.0, 0.0, 0.0)) && s.unpriced_plan_now().is_none()));
+            let is_free = d.run_cost == Some(0.0) && (d.bill.as_ref().is_some_and(|b| !b.plan && b.price_m == Some((0.0, 0.0, 0.0))) || free_now(s));
             let cost = match d.bill.as_ref() {
                 Some(b) if b.unpriced_plan() => plan_word(b.plan_name().unwrap_or_default()),
                 _ if is_free => "free".into(),
@@ -4505,6 +4685,8 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                 let first = match d.need {
                     Some(crate::session::Need::Key) => "/login for its key   ",
                     Some(crate::session::Need::SignIn) => "/login to sign in again   ",
+                    // broken off after some steps: the model knows them (S4)
+                    _ if d.cut && s.blocks[..i].iter().rev().take_while(|b| !matches!(b, Block::Prompt(_))).any(|b| matches!(b, Block::Tool(_))) => "“go on” continues   ",
                     _ => "",
                 };
                 out.push((Line::from(Span::styled(format!("  {first}↑ your message again   /model to switch"), st(th.accent))), vec![Span::raw("  ")]));
@@ -4573,6 +4755,20 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                 };
                 if !from.is_empty() {
                     out.push((Line::from(Span::styled(format!("  {from}"), st(th.dim))), vec![Span::raw("  ")]));
+                }
+                // the session in one row: sent ↑, calls, the cache's share and size, output ↓, files, and how fast
+                let (files, (ttft, tps, e2e)) = whole_so_far.get(s, v);
+                let mut facts = vec![format!("↑ {}", human(u.total_in())), format!("{} call{}", s.turns, if s.turns == 1 { "" } else { "s" }),
+                    format!("cache {:.0}% ({})", u.cache_hit() * 100.0, human(u.cache_read)), format!("↓ {}", human(u.output)), files_n(files)];
+                if let Some(f) = ttft {
+                    facts.push(format!("{} to first token", tenths(f / 1000.0)));
+                }
+                // writing (after the first token) and end to end (the waits included), each where known
+                match (tps, e2e) {
+                    (Some(r), Some(e)) => facts.extend([format!("{r:.0} t/s writing"), format!("{e:.0} end to end")]),
+                    (Some(r), None) => facts.push(format!("{r:.0} t/s writing")),
+                    (None, Some(e)) => facts.push(format!("{e:.0} t/s end to end")),
+                    (None, None) => {}
                 }
                 // rows of whole facts, the separator between two on a row only: it wrapped as "· 424" / "tok/s end to end"
                 // (design review 13), then with a "·" left at a row's end (14)
@@ -5568,9 +5764,11 @@ pub fn safe_url(u: &str) -> bool {
     (u.starts_with("https://") || u.starts_with("http://")) && u.len() > 8 && u.len() < 2048 && u.bytes().all(|b| b.is_ascii_graphic())
 }
 
-/// Every link in the agent's replies: (what is shown, where it goes).
-fn links_in(s: &Session) -> Vec<(String, String)> {
-    s.blocks.iter().filter_map(|b| if let Block::Text { text, .. } = b { Some(reply_links(text)) } else { None }).flatten().collect()
+/// Every link in the agent's replies on screen (`rows`: the block on each row): (what is shown, where it goes).
+fn links_in(s: &Session, rows: &[Option<usize>]) -> Vec<(String, String)> {
+    let mut on: Vec<usize> = rows.iter().flatten().copied().collect();
+    on.dedup();
+    on.into_iter().filter_map(|i| if let Some(Block::Text { text, .. }) = s.blocks.get(i) { Some(reply_links(text)) } else { None }).flatten().collect()
 }
 
 /// A reply's links as drawn: bold marks out first, as `inline` takes them out before it finds links. A bare address in
@@ -6183,19 +6381,31 @@ fn asking_rows(q: &str, th: &Theme, width: u16, confirm: bool, typed: bool, (wai
         out.push(Line::from(vec![Span::raw("   "), Span::styled("… it goes on: all of it is above", st(th.warn))]));
     }
     // a destructive command auto asked about: y chooses "allow", enter confirms it (main.rs question_key)
-    let mut keys = vec![Span::raw("   ")];
-    if confirm {
-        keys.extend([Span::styled("allow", picked(th)), Span::styled("  enter", st(th.accent).add_modifier(Modifier::BOLD)), word(" confirms   ")]);
-    } else {
-        keys.extend([key("y"), word(" allow   ")]);
+    let answers = |all: &'static str| {
+        let mut keys = vec![Span::raw("   ")];
+        if confirm {
+            keys.extend([Span::styled("allow", picked(th)), Span::styled("  enter", st(th.accent).add_modifier(Modifier::BOLD)), word(" confirms   ")]);
+        } else {
+            keys.extend([key("y"), word(" allow   ")]);
+        }
+        if !q.contains("  (once only") {
+            keys.extend([key("a"), word(all)]);
+        }
+        keys.extend([key("n"), word(" decline")]);
+        // (all of them at once: the run stops, and each gets a no)
+        if waiting > 0 && !typed {
+            keys.extend([Span::raw("   "), key("ctrl-c"), word(" stops all")]);
+        }
+        keys
+    };
+    // how far "a" goes, as the window's button says it ("Allow for session"); in a narrow box "always" (review 48)
+    let fits = |k: &Vec<Span<'static>>| Line::from(k.clone()).width() <= width as usize;
+    let mut keys = answers(" allow for this session   ");
+    if !fits(&keys) {
+        keys = answers(" always   ");
     }
-    if !q.contains("  (once only") {
-        keys.extend([key("a"), word(" always   ")]);
-    }
-    keys.extend([key("n"), word(" decline")]);
-    // (all of them at once: the run stops, and each gets a no)
-    if waiting > 0 && !typed && Line::from(keys.clone()).width() + 16 <= width as usize {
-        keys.extend([Span::raw("   "), key("ctrl-c"), word(" stops all")]);
+    if waiting > 0 && !typed && !fits(&keys) {
+        keys.truncate(keys.len() - 3);
     }
     // with a draft in the box every key types (main.rs): the answers wait for it to be empty, said beside them, or on a row
     // of its own where it does not fit (it was cut at 80 columns beside "a always")
@@ -6590,6 +6800,7 @@ mod tests {
     fn kept_rows_draw_as_fresh_ones() {
         let fresh = |s: &Session, v: &View, width: usize| {
             KEPT_ROWS.with_borrow_mut(|k| *k = Kept::default());
+            SETTLED.with_borrow_mut(|k| *k = Default::default());
             transcript(s, v, Design::Zen.theme(), &zen::OPTS, width)
         };
         let text = |t: &(Vec<Line<'static>>, (usize, usize), Vec<Option<usize>>)| t.0.iter().map(|l| format!("{l:?}")).collect::<Vec<_>>();
@@ -6622,6 +6833,87 @@ mod tests {
         t.blocks.push(Block::Prompt("another session".into()));
         t.blocks.push(Block::Text { text: "its own reply".into(), live: false });
         assert_eq!(text(&draw(&t, &v, 100)), text(&fresh(&t, &v, 100)), "another session at the same places");
+        // the text after a run of steps was taken back and a step came in its place: the run goes on
+        let step = || Block::Tool(Tool { id: "t".into(), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None });
+        let words = || Block::Text { text: "words".into(), live: false };
+        t.blocks.extend([step(), words(), words()]);
+        draw(&t, &v, 100);
+        t.blocks.truncate(3);
+        t.blocks.extend([step(), words()]);
+        assert_eq!(text(&draw(&t, &v, 100)), text(&fresh(&t, &v, 100)), "a run that grew");
+    }
+
+    /// The rows kept from frame to frame are what a fresh render makes, whatever comes and whatever is opened, folded or
+    /// resized in between; and only the end of a conversation is drawn again.
+    #[test]
+    fn kept_rows_follow_a_conversation() {
+        let (mut kept, mut drawn) = (0, 0);
+        for seed in 1..=24u64 {
+            let mut v = live_view();
+            let (mut width, mut opts) = (90, &zen::OPTS);
+            crate::session::random_run(seed, |s, k, roll| {
+                let any = roll(s.blocks.len().max(1) as u64) as usize;
+                match roll(24) {
+                    0 | 1 => toggle(s, &mut v, any),
+                    2 => toggle(s, &mut v, RUN_ROW + any),
+                    3 => v.hover = [None, Some(any), Some(RUN_ROW + any)][roll(3) as usize],
+                    4 => v.expand_all = roll(3) == 0,
+                    5 => width = [90, 40][roll(2) as usize],
+                    6 => opts = [&zen::OPTS, &cockpit::OPTS][roll(2) as usize],
+                    7 => s.check_at = [None, Some(any)][roll(2) as usize],
+                    8 => s.cwd = ["", "/tmp"][roll(2) as usize].into(),
+                    9 => s.price_m = [None, Some((0.0, 0.0, 0.0))][roll(2) as usize],
+                    10 => v.changed = vec![],
+                    _ => {}
+                }
+                v.clock_ms = k as f64 * 10.0;
+                if roll(3) == 0 {
+                    return;
+                }
+                let th = [Design::Zen, Design::Cockpit][usize::from(roll(40) == 0)].theme();
+                let now = transcript_rows(s, &v, th, opts, width);
+                (kept, drawn) = (kept + now.kept.lines.len(), drawn + now.lines.len());
+                // (held on to, it would make the next one start anew)
+                drop(now);
+                let now = transcript(s, &v, th, opts, width);
+                let was = SETTLED.take();
+                let fresh = transcript(s, &v, th, opts, width);
+                SETTLED.set(was);
+                assert!(now == fresh, "seed {seed}, event {k}");
+            });
+        }
+        // (these runs leave checks and calls open for ever, which end what is kept)
+        assert!(kept > drawn / 2, "{kept} rows kept, {drawn} drawn again");
+    }
+
+    /// While a reply streams into a long conversation, a frame makes the rows of that reply and of nothing before it: the
+    /// messages before stay as they are, and so do the finished steps of the message at work.
+    #[test]
+    fn a_frame_makes_the_rows_of_the_live_end_only() {
+        let tool = |k: usize| Block::Tool(Tool { id: format!("t{k}"), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None });
+        let text = |t: &str, live: bool| Block::Text { text: t.into(), live };
+        for (o, th) in [(&zen::OPTS, Design::Zen.theme()), (&cockpit::OPTS, Design::Cockpit.theme())] {
+            let mut s = Session::new("", "medium");
+            for k in 0..50 {
+                s.blocks.extend([Block::Prompt(format!("message {k}")), tool(k), tool(k), text("A reply.", false)]);
+            }
+            s.blocks.push(Block::Prompt("the last".into()));
+            for k in 0..200 {
+                s.blocks.extend([text("Next.", false), tool(k), tool(k)]);
+            }
+            s.blocks.push(text("a", true));
+            let mut v = live_view();
+            for k in 0..4 {
+                if let Some(Block::Text { text, .. }) = s.blocks.last_mut() {
+                    text.push_str(" word");
+                }
+                let r = transcript_rows(&s, &v, th, o, 90);
+                assert!(r.lines.len() <= 4 && r.kept.lines.len() > 600, "frame {k}: {} kept, {} made", r.kept.lines.len(), r.lines.len());
+            }
+            // everything open: the same, the figures of the conversation being as they were
+            v.expand_all = true;
+            assert!(transcript_rows(&s, &v, th, o, 90).lines.len() <= 4);
+        }
     }
 
     /// What a frame costs as the conversation grows (`cargo test --release -- --ignored --nocapture frame_cost`).
@@ -7852,7 +8144,7 @@ mod tests {
         let draw = |n: usize, scroll: usize| {
             let lines: Vec<Line<'static>> = (0..n).map(|i| Line::from(format!("line {i}"))).collect();
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(30, 6)).unwrap();
-            term.draw(|f| { render_transcript(f, f.area(), (lines, (1, 0), vec![None; n]), scroll, 0, th); }).unwrap();
+            term.draw(|f| { render_transcript(f, f.area(), Rows { lines, owners: vec![None; n], last: (1, 0), ..Default::default() }, scroll, 0, th); }).unwrap();
             let b = term.backend().buffer().clone();
             (0..6).map(|y| (0..30).map(|x| b[(x, y)].symbol()).collect::<String>().trim().to_string()).collect::<Vec<_>>()
         };
@@ -8236,7 +8528,7 @@ mod tests {
         on(&mut s, serde_json::json!({"type": "harness_user", "text": "then stop", "queued": true}), 5700.0);
         let screen = render(&s, &v);
         assert!(screen.contains("ran 1 tool   bash ×1   1 line") && screen.contains("running make all, 1 more") && !screen.contains("thinking"), "one of three ended: {screen}");
-        assert!(screen.matches("queued, Claude reads it after this step").count() == 1 && screen.contains("and the changelog"), "{screen}");
+        assert!(screen.matches("2 queued, Claude reads them after this step").count() == 1 && screen.contains("and the changelog"), "{screen}");
         assert_eq!(activity(&s, &v, v.design.theme()).1, "running bash");
         done(&mut s, "a", "half\n\n[stopped by the user; the command and everything it started were killed]", 6000.0);
         on(&mut s, serde_json::json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": ""}), 6100.0);
@@ -8261,8 +8553,8 @@ mod tests {
         // a question of an agent's, with more behind it
         let q = "Bash: go test  (always = this command)";
         let text = |width, more, by: &str| asking_rows(q, v.design.theme(), width, false, false, (more, by)).iter().map(|l| l.to_string()).collect::<Vec<_>>();
-        assert_eq!(text(98, 3, "the agent “check the tests”"), [" ? Allow this command?   3 more waiting", "   asked by the agent “check the tests”", "   go test", "   y allow   a always   n decline   ctrl-c stops all"]);
-        assert_eq!(text(98, 0, ""), [" ? Allow this command?", "   go test", "   y allow   a always   n decline"]);
+        assert_eq!(text(98, 3, "the agent “check the tests”"), [" ? Allow this command?   3 more waiting", "   asked by the agent “check the tests”", "   go test", "   y allow   a allow for this session   n decline   ctrl-c stops all"]);
+        assert_eq!(text(98, 0, ""), [" ? Allow this command?", "   go test", "   y allow   a allow for this session   n decline"]);
         assert!(text(36, 3, "").iter().all(|l| l.width() <= 36), "{:?}", text(36, 3, ""));
     }
 
@@ -8443,7 +8735,7 @@ mod tests {
         // a notice longer than NOTICE_CHARS: cut and clickable, opened all of it
         let mut s = Session::new("", "medium");
         s.blocks.push(Block::Notice { text: "x".repeat(300), error: false, ended: false });
-        let lines = |open: bool| block_lines(&s.blocks[0], 0, &s, &View { design: Design::Cockpit, expand_all: open, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }, Design::Cockpit.theme(), &cockpit::OPTS, open, 400).iter().map(|(l, _)| l.to_string()).collect::<String>();
+        let lines = |open: bool| block_lines(&s.blocks[0], 0, &s, &View { design: Design::Cockpit, expand_all: open, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }, Design::Cockpit.theme(), &cockpit::OPTS, open, 400, &Whole::default()).iter().map(|(l, _)| l.to_string()).collect::<String>();
         assert!(lines(false).contains("click to show") && !lines(true).contains("click to show"));
     }
 
@@ -8496,7 +8788,7 @@ mod tests {
         // design review 14: the question alone on its row, the reason as a sentence, "y allow   n decline"
         let text = |q: &str| asking_rows(q, Design::Cockpit.theme(), 98, false, false, (0, "")).iter().map(|l| l.spans.iter().map(|s| s.content.to_string()).collect::<String>()).collect::<Vec<_>>();
         assert_eq!(text(q), [" ? Allow this command?", "   git push --force rewrites the remote's history", "   git push --force origin main", "   y allow   n decline"]);
-        assert_eq!(text("Edit: src/main.rs  (always = this tool)"), [" ? Allow this edit?", "   src/main.rs", "   y allow   a always   n decline"]);
+        assert_eq!(text("Edit: src/main.rs  (always = this tool)"), [" ? Allow this edit?", "   src/main.rs", "   y allow   a allow for this session   n decline"]);
         assert_eq!(text("WebFetch: https://x.dev  (always = this tool)")[0], " ? Allow WebFetch?");
         // the own loop's tools carry their reason in the name (engine.rs): said once, under the question
         assert_eq!(text("edit (outside the project): /etc/hosts  (once only: outside the project)"), [" ? Allow this edit?", "   outside the project", "   /etc/hosts", "   y allow   n decline"]);
@@ -9381,7 +9673,7 @@ mod tests {
             let rows = rows_of(&b);
             let screen = rows.join("\n");
             let y = rows.iter().position(|r| r.contains("? Allow this command?  psql -f migrate.sql")).unwrap_or_else(|| panic!("{w}: {screen}"));
-            assert!(rows[y + 1].contains("y allow   a always   n decline") && y + 3 == area.y as usize, "{w}: the pin over the stream: {screen}");
+            assert!(rows[y + 1].contains("y allow   a allow for this session   n decline") && y + 3 == area.y as usize, "{w}: the pin over the stream: {screen}");
             let corner = rows[y - 1].chars().position(|c| c == '╭').unwrap() as u16;
             assert_eq!(b[(corner, y as u16 - 1)].fg, th.warn, "{w}: its box in the question's colour");
             assert!(!screen.contains("waits for your answer") && !screen.contains('·'), "{w}: its step scrolled out of the stream: {screen}");

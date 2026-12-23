@@ -23,7 +23,8 @@ function Kbd({ children, always }: { children: string; always?: boolean }) {
  * pointer (a hand, Enter and Space), as the window's other buttons do. */
 /** A row's own buttons (rename, close): overlaid on the right edge with a feathered gradient mask so hovering never
  * reflows or clips the title horizontally (0px jump), while remaining Tab-reachable in the DOM. */
-const overlayActs = "absolute right-1.5 top-1/2 -translate-y-1/2 flex gap-0.5 pl-6 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:pointer-events-auto group-focus-within:opacity-100 group-focus-within:pointer-events-auto";
+// as high as its row: over the middle alone, the ends of the title's letters stood out above it (review 48)
+const overlayActs = "absolute inset-y-0 right-0 flex items-center gap-0.5 rounded-r-md pl-6 pr-1.5 opacity-0 pointer-events-none transition-opacity group-hover:opacity-100 group-hover:*:pointer-events-auto group-focus-within:opacity-100 group-focus-within:*:pointer-events-auto";
 const reach = "absolute opacity-0 pointer-events-none group-hover:static group-hover:opacity-100 group-hover:pointer-events-auto group-focus-visible:static group-focus-visible:opacity-100 group-focus-visible:pointer-events-auto";
 const press = (go?: () => void) => ({
   role: "button", tabIndex: go ? 0 : -1, "aria-disabled": !go || undefined,
@@ -186,7 +187,7 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, ed
     <div className="group relative min-w-0" data-flip={sub ? undefined : t.id}>
     <a ref={row} data-nav aria-current={active ? "page" : undefined} data-tip-clip={!lifted && (t.full ?? t.title).toLowerCase() === t.title.toLowerCase() ? "" : undefined} onClick={onClick} {...press(onClick)} tabIndex={-1}
       onPointerDown={onGrab} style={indent ? { paddingLeft: indent } : undefined}
-      onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={any ? "menu" : undefined} title={lifted ? `${t.title} (${STATE[o!.state][1]})` : onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors ${onClick ? "hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover" : "cursor-default"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""} ${dragged ? "opacity-45" : ""}`}>
+      onContextMenu={openMenu} onKeyDownCapture={openMenu} aria-haspopup={any ? "menu" : undefined} title={lifted ? `${t.title} (${STATE[o!.state][1]})` : onClick ? t.full ?? t.title : "Example conversation, in the desktop app"} className={`group relative flex items-center gap-2 truncate rounded-md px-[9px] ${twoLines ? "py-[5px]" : "py-1.5"} text-ink-2 transition-colors ${onClick ? "group-hover:bg-hover focus-visible:bg-hover has-[:focus-visible]:bg-hover" : "cursor-default"} ${sub ? "pl-7" : ""} ${active ? "bg-selected text-ink" : ""} ${dragged ? "opacity-45" : ""}`}>
       {sub && (working ? mark : <span className={`size-1.5 flex-none rounded-full ${t.running ? "bg-live shadow-[0_0_0_3px_var(--live-soft)]" : "bg-faint"}`} />)}
       {twoLines ? (
         <span className="min-w-0 flex-1">

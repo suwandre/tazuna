@@ -4,8 +4,9 @@
 //! tazuna counts the cheapest, so a receipt and the spend cap were far too low. What the account has used so far can be
 //! read with the key itself (`models::subrouter_used`, as its balance is): before a run and after it, the difference is
 //! what the run was charged. It is taken only when it lies between what the run's tokens cost at the cheapest and at the
-//! dearest provider (another program on the same account meanwhile, or a booking that comes late, does not); else the run
-//! counts as at the cheapest, and is said to be "at least" that.
+//! dearest provider (another program on the same account meanwhile, or a booking that comes late, does not), and only when
+//! the reading before it was in by the time the first call was charged; else the run counts as at the cheapest, or at the
+//! part such a late reading shows, and is said to be "at least" that.
 
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
@@ -23,6 +24,9 @@ struct Meter {
     /// The account's use before the run, being read.
     before: Option<Reading>,
     start: Option<f64>,
+    /// It came after the first call was charged, and may have that call in it: what was charged since is a part of the run's
+    /// ("about $0.50" stood at a run that cost $1.00, review 48).
+    late: bool,
     /// This run's calls: as counted, at the cheapest and at the dearest provider.
     counted: f64,
     least: f64,
@@ -44,7 +48,7 @@ thread_local! {
 pub fn route(url: &str, key: &str, model: &str) -> bool {
     let m = crate::models::subrouter_base(url).and_then(|b| Some((b, crate::models::subrouter_range(model)?)));
     let on = m.is_some();
-    METER.with_borrow_mut(|at| *at = m.map(|(b, range)| Meter { base: b.into(), key: key.into(), range, before: None, start: None, counted: 0.0, least: 0.0, most: 0.0, asked: None, seen: (0.0, 0.0) }));
+    METER.with_borrow_mut(|at| *at = m.map(|(b, range)| Meter { base: b.into(), key: key.into(), range, before: None, start: None, late: false, counted: 0.0, least: 0.0, most: 0.0, asked: None, seen: (0.0, 0.0) }));
     on
 }
 
@@ -62,7 +66,7 @@ pub fn switch(url: &str, key: &str, model: &str) -> (f64, bool) {
 pub fn begin() {
     LEFT.set(None);
     METER.with_borrow_mut(|m| if let Some(m) = m {
-        (m.counted, m.least, m.most, m.seen, m.start, m.asked) = (0.0, 0.0, 0.0, (0.0, 0.0), None, None);
+        (m.counted, m.least, m.most, m.seen, m.start, m.late, m.asked) = (0.0, 0.0, 0.0, (0.0, 0.0), None, false, None);
         m.before = Some(m.read());
     });
 }
@@ -70,6 +74,7 @@ pub fn begin() {
 /// A call answered: its uncached, cached and written tokens, and what it was counted at.
 pub fn call([input, cached, out]: [u64; 3], counted: f64) {
     METER.with_borrow_mut(|m| if let Some(m) = m {
+        m.late |= !m.began(false);
         let at = |p: &Price| input as f64 * p.0 + cached as f64 * p.1 + out as f64 * p.2;
         m.counted += counted;
         m.least += at(&m.range[0]).min(counted);
@@ -98,9 +103,10 @@ impl Meter {
     }
 }
 
-/// A charge the run's own tokens can explain, between the cheapest and the dearest provider (with room for rounding).
-fn fits(charged: f64, least: f64, most: f64) -> bool {
-    charged >= least * 0.98 && charged <= most * 1.02
+/// A charge the run's own tokens can explain, between the cheapest and the dearest provider (with room for rounding); a
+/// `part` of it may be less.
+fn fits(charged: f64, least: f64, most: f64, part: bool) -> bool {
+    (part || charged >= least * 0.98) && charged <= most * 1.02
 }
 
 /// Whether a run that counts `spent` so far has reached `cap` by the account's figure. The account is read beside the next
@@ -111,7 +117,7 @@ pub fn over(spent: f64, cap: f64) -> bool {
         let Some(m) = m else { return false };
         if let Some((h, least, most)) = m.asked.take_if(|a| a.0.is_finished()) {
             let now = h.join().ok().flatten();
-            if let Some(c) = m.charged(now).filter(|c| fits(*c, least, most)) {
+            if let Some(c) = m.charged(now).filter(|c| fits(*c, least, most, m.late)) {
                 m.seen = (c, most);
             }
         }
@@ -151,9 +157,13 @@ fn settle_here(stopped: bool) -> Option<(f64, &'static str)> {
             }
             std::thread::sleep(Duration::from_millis(400));
         };
-        let got = charged.filter(|c| fits(*c, m.least, m.most));
+        let got = charged.filter(|c| fits(*c, m.least, m.most, m.late));
         (m.counted, m.least, m.most) = (0.0, 0.0, 0.0);
-        Some(got.map_or((0.0, "at_least"), |c| (c - counted, "balance")))
+        Some(match got {
+            Some(c) if m.late => ((c - counted).max(0.0), "at_least"),
+            Some(c) => (c - counted, "balance"),
+            None => (0.0, "at_least"),
+        })
     })
 }
 
@@ -184,10 +194,17 @@ mod tests {
         at
     }
 
-    /// The cheapest provider asks $1, $0.10 and $4 per million, the dearest ten times that.
+    /// The cheapest provider asks $1, $0.10 and $4 per million, the dearest ten times that. The run's first reading is in.
     fn meter(base: String) {
+        started(base);
+        while METER.with_borrow(|m| m.as_ref().unwrap().before.as_ref().is_some_and(|h| !h.is_finished())) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    fn started(base: String) {
         let range = [(1e-6, 1e-7, 4e-6), (1e-5, 1e-6, 4e-5)];
-        METER.set(Some(Meter { base, key: "k".into(), range, before: None, start: None, counted: 0.0, least: 0.0, most: 0.0, asked: None, seen: (0.0, 0.0) }));
+        METER.set(Some(Meter { base, key: "k".into(), range, before: None, start: None, late: false, counted: 0.0, least: 0.0, most: 0.0, asked: None, seen: (0.0, 0.0) }));
         begin();
     }
 
@@ -216,11 +233,45 @@ mod tests {
         assert_eq!(settle(false), None, "no such route");
     }
 
+    /// The first call was charged before the account had said what was used before it: that figure may have the call in it.
+    #[test]
+    fn a_first_reading_that_comes_after_the_first_charge_shows_a_part() {
+        let (go, wait) = std::sync::mpsc::channel::<()>();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        let real = account(vec![1050.0, 1100.0]);
+        std::thread::spawn(move || {
+            // answers nobody until told to, then as the account does
+            let first = l.accept().unwrap().0;
+            wait.recv().unwrap();
+            for c in std::iter::once(first).chain(l.incoming().map_while(Result::ok)) {
+                let (mut c, mut up) = (c, std::net::TcpStream::connect(real.trim_start_matches("http://")).unwrap());
+                let mut b = [0u8; 2048];
+                let k = c.read(&mut b).unwrap_or(0);
+                let _ = up.write_all(&b[..k]);
+                let _ = std::io::copy(&mut up, &mut c);
+            }
+        });
+        started(at);
+        call([100_000, 0, 10_000], 0.14);
+        go.send(()).unwrap();
+        call([100_000, 0, 10_000], 0.14);
+        METER.with_borrow_mut(|m| m.as_mut().unwrap().began(true));
+        // the cap goes by that part, not by the cheapest price alone
+        assert!(!over(0.28, 0.5));
+        while METER.with_borrow(|m| m.as_ref().unwrap().asked.as_ref().is_some_and(|a| !a.0.is_finished())) {
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(over(0.28, 0.5));
+        let got = settle(false).unwrap();
+        assert!((got.0 - 0.22).abs() < 1e-9 && got.1 == "at_least", "the run cost $1.00, $0.50 of it after the reading: {got:?}");
+        METER.set(None);
+    }
+
     #[test]
     fn a_cap_goes_by_the_account_once_the_dearest_provider_would_reach_it() {
         meter(account(vec![1000.0, 1050.0]));
         call([100_000, 0, 10_000], 0.14);
-        METER.with_borrow_mut(|m| m.as_mut().unwrap().began(true));
         let asks = || METER.with_borrow(|m| m.as_ref().unwrap().asked.is_some());
         let answered = || while METER.with_borrow(|m| m.as_ref().unwrap().asked.as_ref().is_some_and(|a| !a.0.is_finished())) { std::thread::sleep(Duration::from_millis(2)) };
         assert!(!over(0.14, 2.0) && !asks(), "not even at the dearest");

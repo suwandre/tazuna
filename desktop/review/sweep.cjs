@@ -2138,7 +2138,7 @@ const log = [];
       await step(p, `${T}-no-window`, async () => {
         await own(p, 940_000, { model: "qwen3.8-flash", context_window: null }); await p.waitForTimeout(300);
         const s = await strip(p); log.push(`${T} no window: ${JSON.stringify(s)}`);
-        ok(!s.compact && !s.pct && /^942\.1k \$/.test(s.text), `no window: ${JSON.stringify(s)}`);
+        ok(!s.compact && !s.pct && /^942\.1k tokens \$/.test(s.text), `no window: ${JSON.stringify(s)}`);
         await box(p, `${T}-no-window-box`);
       });
       if (p.errs.length) log.push(`FAIL ${T} page errors: ${p.errs.join(" | ")}`);

@@ -48,7 +48,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         split_row(f, top, Line::from(Span::styled("tazuna", st(th.faint).add_modifier(Modifier::ITALIC))), Line::from(right), None);
         if !one_row && !extra.is_empty() { split_row(f, under, Line::default(), Line::from(extra), None); }
         draw_replay_metadata(f, metadata, v, th);
-        let (last_block, trows, top_line, scroll) = render_transcript(f, body, transcript(s, v, th, &OPTS, body.width as usize), v.scroll, std::ptr::from_ref(s).addr(), th);
+        let (last_block, trows, top_line, scroll) = render_transcript(f, body, transcript_rows(s, v, th, &OPTS, body.width as usize), v.scroll, std::ptr::from_ref(s).addr(), th);
         draw_replay_footer(f, footer, v, th);
         return Areas { pulse: top, last_block, transcript: body, rows: trows, top_line, scroll, ..Default::default() };
     }
@@ -126,7 +126,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         split_row(f, under, Line::default(), Line::from(extra), None);
     }
 
-    let (last_block, trows, top_line, scroll) = render_transcript(f, body, transcript(s, v, th, &OPTS, body.width as usize), v.scroll, std::ptr::from_ref(s).addr(), th);
+    let (last_block, trows, top_line, scroll) = render_transcript(f, body, transcript_rows(s, v, th, &OPTS, body.width as usize), v.scroll, std::ptr::from_ref(s).addr(), th);
     let above = above_note(top_line);
     if !above.is_empty() {
         f.render_widget(Paragraph::new(Span::styled(above, st(th.faint))).alignment(ratatui::layout::Alignment::Center), air);

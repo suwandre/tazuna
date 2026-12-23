@@ -175,7 +175,7 @@ export function Approval({ asking, onAnswer, onShow, keys = true, input, cwd }: 
             </button>
           )}
           <button disabled={!ready} onClick={() => answer(false, false)} className={`${btn} border border-line ${risky ? "text-ink" : "text-muted"}`}>Decline{keyLetters && <> <kbd className="ml-1 font-mono text-faint">n</kbd></>}</button>
-          {keys && inText && <span className="ml-1 text-[11.5px] text-faint">{keysOf("⇧Tab")}, then {always ? "y, a or n" : "y or n"}</span>}
+          {keys && inText && <span className="ml-1 text-[11.5px] text-faint">{keysOf("⇧Tab")} to answer by key</span>}
           {(asking.once || risky) && !why && <span className="ml-1 text-[11.5px] text-faint">{asking.note}</span>}
         </div>
       </div>

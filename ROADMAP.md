@@ -336,6 +336,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-23, review 48 (Sign-off): what can no longer change in a conversation is worked out once. The terminal keeps the rows of finished blocks and draws the
+  live end; the window's core sends from the first block that changed. The list of blocks notes every change itself, so nobody has to remember to. Debug
+  builds compare what was kept with a fresh render at every frame, so every test and every rig checks it. Ruled out: a shorter history on screen, and a slower
+  frame rate for long conversations; both would have hidden the cost, not removed it. A cache in the window's page was tried twice and brought nothing.
 - 2026-12-23, review 47 (S5): a failed turn carries what would set it right (a key, a sign-in, Claude's sign-in, a balance) from the core, so the window
   and the terminal offer the same way out and neither reads it out of the words. The provider's own message always stays beside tazuna's: ours can be wrong
   about the cause, theirs is what support asks for. No status page is asked and nothing is switched by itself.

@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, its lists answer the mouse, its message box takes the keys, pastes and images you give it, a stop, a wait and a retry say what they are, a run says all it changed, how its checks went and what it cost, one conversation goes on as one in the terminal and the desktop app, what breaks off can be picked up, and an error says what helps
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, its lists answer the mouse, its message box takes the keys, pastes and images you give it, a stop, a wait and a retry say what they are, a run says all it changed, how its checks went and what it cost, one conversation goes on as one in the terminal and the desktop app, what breaks off can be picked up, an error says what helps, and a long conversation costs little more than a short one
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -54,6 +54,7 @@ A conversation open in the terminal and in the desktop app is one conversation: 
 opens the one you are in there, and `tazuna --resume ID` goes to its folder.
 In the terminal, `/exit`, `/quit`, `exit` and `quit` on their own now leave tazuna, and a message you left without an answer is in the box when you come back.
 When a reply fails, tazuna says why in words and what helps: the desktop app has a button that opens the right setting.
+A long conversation no longer slows the terminal or warms the machine: it takes about as much of the processor as a short one.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -308,7 +309,7 @@ When a reply fails, tazuna says why in words and what helps: the desktop app has
 - **At your spend cap (both):** a run that reaches it says so and where to raise it. It said "$1.20 spent", what had been left of the
   cap, and the window called it a provider's failure.
 - **One conversation in two windows (both):** what you send in one, terminal or desktop app, shows in the other within about a second of its
-  end, with "1 message came in from another window", and the next message goes on from there. Each window had its own copy, so a message sent from
+  end, with "The last message came in from another window", and the next message goes on from there. Each window had its own copy, so a message sent from
   the one left behind went out without the newer turns, and on tazuna's own loop they were then lost to both.
 - **While the other one works (both):** the conversation says "at work in another window", and a message sent meanwhile goes back into the box
   with the reason. If you are scrolled up or in a list, what comes in waits until you are done reading.
@@ -350,6 +351,18 @@ When a reply fails, tazuna says why in words and what helps: the desktop app has
 - **tazuna without a terminal** (in a pipe or a script) says that it needs one, and how to run a task without. It crashed with a panic.
 - **`/update` without a network** says so. It said "the update failed: io: …" with a system error.
 - **A free model on your own server** still reads "free" after `/model`. It read "≈$0".
+- **Long conversations (both)** take far less of the processor. While a reply streamed into one of 150 messages the terminal used a quarter of a core,
+  and two thirds at 600 messages; it uses 3% in both. The desktop app's part that runs the conversation went from 19 to 1% at 150 messages.
+- **Everything opened with Ctrl+O (terminal)** stays quick in a long conversation. At 600 messages tazuna took a whole core and 830 MB.
+- **A check that ended with tazuna (both)** reads "checks stopped" when you open the conversation again. It read "checking", its spinner turning.
+- **A first edit quicker than git (both)** counts as the run's. A fast model or a slow disk could leave a run with "changed no files": no checks ran,
+  and `--run` handed the task to Claude.
+- **What a run on SubRouter cost (both)** reads "at least" when your account's figure from before the run came too late. It could say about half.
+- **Broken off after some steps (both):** says that the steps are kept and that "go on" continues. Only Retry was offered.
+- **"a" in a question (terminal):** says how far it goes, "allow for this session", as the desktop app's button does. It said "always". In a narrow window it still does.
+- **"effort" and Enter in the palette (desktop):** keeps the level in use, where the list now starts. It began on the lowest, so Enter took it.
+- **Smaller things (desktop):** the icons on a sidebar row cover the title's end cleanly, and the context reads "920 tokens" where the model's
+  limit isn't known; it was a bare number.
 
 Mac arm64 builds, 0.10.1 → this: CLI 8,331,328 → 8,430,528 bytes; desktop JS + CSS, summed per-file gzip at level 9,
 376,493 → 382,785 bytes. A made-up log of 10,000 runs in 1,200 conversations and 60 folders, 95 MB of recordings,
@@ -443,6 +456,12 @@ Empty and error states, before → now, Mac arm64, in turn: to the first screen 
 0.41 → 0.41 ms; memory at the start 7.08 → 7.11 MB. CLI 9,025,680 → 9,042,208 bytes. A new check of ten provider errors, nine of claude's, no
 network and every command with nothing to show (`desktop/review/states.py`), 73, half a minute; the build before these changes passes 31. 729 Rust
 tests passed, 6 ignored.
+
+Long conversations, before → now, Mac arm64, a made-up conversation with a stand-in claude that writes 40 pieces a second, share of one core. Terminal: 1 message
+2.8 → 2.4%, 150 messages (1,354 calls) 24 → 2.6%, 600 messages (5,444 calls) 66 → 3.4%; nothing going on 0.2, 1.8 and 6.0% → 0.2, 0.0 and 0.0%. With
+everything open: 150 messages 74.5 → 4.5%, 600 messages 97 → 10.5% and 829 → 467 MB. The window's core at 150 messages 18.8 → 1.0% and 83 → 70 MB, its page
+at 600 messages about 42 → 37% in WebKit. To the first screen 15.9 → 16.1 ms (paired +0.1) (24 starts each); a letter typed is on screen after 0.41 → 0.41 ms; memory
+at the start 7.10 → 7.06 MB. CLI 9,042,208 → 9,058,752 bytes. 735 Rust tests passed, 6 ignored.
 No prompt or tool change, except the two notes a stopped turn keeps, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are

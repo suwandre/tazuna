@@ -82,7 +82,8 @@ fn bring_in(live: &mut live::Live, s: &mut Session, n: usize) -> bool {
         live.seen_elsewhere();
         return false;
     };
-    let said = format!("{n} message{} came in from another window", if n == 1 { "" } else { "s" });
+    // (it stands under them: "1 message came in" was looked for below it, review 48)
+    let said = if n == 1 { "The last message came in from another window".to_string() } else { format!("The last {n} messages came in from another window") };
     let before = s.sitting;
     if let Err(err) = restart_session_saying(live, s, Some(&e), Some(said)) {
         live.seen_elsewhere();
@@ -255,7 +256,7 @@ mod tests {
         assert_eq!(look.look(&mut here, &mut s, false), Came::Nothing);
         look.looked = None;
         assert_eq!((look.look(&mut here, &mut s, true), prompts(&s)), (Came::Turns, vec!["one".to_string(), "two".into()]));
-        assert!(s.blocks.iter().any(|b| matches!(b, session::Block::Notice { text, .. } if text == "1 message came in from another window")));
+        assert!(s.blocks.iter().any(|b| matches!(b, session::Block::Notice { text, .. } if text == "The last message came in from another window")));
         // the next message from here goes to the session as it is now
         turn(&mut here, &mut s, "c-1", "three", true);
         assert_eq!(live::stub::flag(&live::stub::started(&dir), "--resume").as_deref(), Some("c-1"));

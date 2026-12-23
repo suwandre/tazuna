@@ -23,6 +23,11 @@ def sees(t, name, *what, s=6):
     ok = lambda: all(any(x in flat(t) for x in (w if isinstance(w, tuple) else (w,))) for w in what); end = time.time() + s
     while not ok() and time.time() < end: time.sleep(.04)
     ck(name, ok(), t); return flat(t)
+def left(t, name, what, s=2):
+    """`what` leaves the screen within `s` seconds (a frame can be read while half of it is drawn)."""
+    end = time.time() + s
+    while what in t.text() and time.time() < end: time.sleep(.04)
+    ck(name, what not in t.text(), t)
 def each(f, items, n=6):
     with concurrent.futures.ThreadPoolExecutor(n) as ex: list(ex.map(f, items))
 SPIN = re.compile("[⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏]")
@@ -40,20 +45,20 @@ def retries():
     each(lambda f: f[0](f[1]), [*((one, k) for k in KINDS), (up, "zen"), (up, "cockpit"), (half, 0)])
 def questions():
     def at(a):
-        d, c, r = a; n = f"{d} {c}x{r}"; t = claude(c, r, d); t.say("ask 4", .1); s = sees(t, f"{n}: four at once", "Allow this command?", "go test ./...", "3 more"); time.sleep(.6)
+        d, c, r = a; n = f"{d} {c}x{r}"; t = claude(c, r, d); t.say("ask 4", .1); s = sees(t, f"{n}: four at once", "Allow this command?", "go test ./...", "3 more"); time.sleep(.9)   # (a key in the first 0.6 s of a question does not count)
         t.key("y", .1); s = sees(t, f"{n}: the next, one less", "rm -rf build", "2 more"); time.sleep(1); t.key("n", .1); sees(t, f"{n}: and the next", "git push origin main")
         if r > 24: ck(f"{n}: each answer names its command", "allowed bash: go test ./..." in flat(t) and "declined bash: rm -rf build" in flat(t), t)
         ck(f"{n}: no row runs over", max(X.wide(l) for l in t.text().split("\n")) <= c, t); time.sleep(1); t.key(C3, .1); s = sees(t, f"{n}: ctrl-c stops all", ("■ Stopped", "stopped")); time.sleep(.4); s = flat(t)
         ck(f"{n}: no question is left, none declined by it", "Allow this command?" not in s and "declined bash: git push" not in s and "npm publish" not in s.split("Stopped")[-1], t); still(t, f"{n}: nothing spins"); t.close()
     def always(_):
         t = claude(); t.say("same 3", .1); sees(t, "three about one command", "2 more waiting"); time.sleep(1); t.key("a", .1); s = sees(t, "always answers all three", "Answers: yes, yes, yes.", "✓ Done"); ck("and says so once", s.count("allowed for this session: bash: go test ./... (2 more that waited with it)") == 1, t)
-        t.say("gone 1.5", .1); sees(t, "a question", "Allow this command?", "make all"); sees(t, "claude takes it back", "Your hook answered.", "✓ Done"); ck("the box is the box again", "Allow this command?" not in t.text(), t); t.close()
+        t.say("gone 1.5", .1); sees(t, "a question", "Allow this command?", "make all"); sees(t, "claude takes it back", "Your hook answered.", "✓ Done"); left(t, "the box is the box again", "Allow this command?"); t.close()
     def agents(_):
         t = claude(); t.say("agent 2", .1); s = sees(t, "whose question it is", ("asked by the agent “look at part 1”", "asked by the agent “look at part 2”"), "1 more waiting", "1 step"); ck("one step, not 1 steps", "1 steps" not in s, t); time.sleep(1); t.key("y", .8); t.key("y", .1); sees(t, "both answered", "Both looked."); t.close()
     each(lambda f: f[0](f[1]), [*((at, a) for a in (("zen", 40, 24), ("zen", 60, 24), ("zen", 100, 34), ("cockpit", 40, 24), ("cockpit", 80, 30), ("cockpit", 120, 36))), (always, 0), (agents, 0)], 8)
 def typed():
     def takes(d):
-        t = claude(96, 36, d); t.say("tool 3", .5); [t.say(m, .15) for m in ("and the linter", "then the docs")]; s = sees(t, f"{d}: they wait, and it says when they go", "queued, Claude reads it after this step", "▎ then the docs"); ck(f"{d}: said once for both", s.count("queued,") == 1, t)
+        t = claude(96, 36, d); t.say("tool 3", .5); [t.say(m, .15) for m in ("and the linter", "then the docs")]; s = sees(t, f"{d}: they wait, and it says when they go", "2 queued, Claude reads them after this step", "▎ then the docs"); ck(f"{d}: said once for both", s.count("queued,") == 1, t)
         ck(f"{d}: the command it runs, not thinking", "running make all" in s and "thinking" not in s, t); s = sees(t, f"{d}: taken into the turn, in order", "And about “and the linter”: noted.", "✓ Done"); a = [s.find(w) for w in ("▎ tool 3", "▎ and the linter", "▎ then the docs", "The build is through.")]; ck(f"{d}: the answer stands under them", a == sorted(a) and a[0] >= 0 and "queued," not in s, t)
         t.say("wait 1.5", .4); t.say("on its own", .1); sees(t, f"{d}: one waits", "queued, Claude"); sees(t, f"{d}: then its own turn", "You said: on its own"); ck(f"{d}: none left waiting", "queued," not in flat(t), t); t.close()
     def back(_):
@@ -105,7 +110,7 @@ def stops():
     t.say("go on", .1); sees(t, "on after a stop", "All of it ran: go on"); said = next((d for d in map(json.dumps, reversed(SEEN)) if "go on" in d), ""); ck("the model still knows the task and where it was stopped", "then after.txt" in said and "not run: the user stopped" in said and "The user stopped you here" in said, t); t.close()
     t = own("--mode", "ask"); t.say("run rm -rf a && rm -rf b", .1); sees(t, "it asks", "rm -rf a", "Allow this command?"); time.sleep(1); t.key(C3, .1); sees(t, "ctrl-c at a question", "■ Stopped"); time.sleep(.6); ck("the next call asks no more", "Allow this command?" not in t.text(), t); still(t, "nothing spins under it"); t.close()
 def behind():
-    t = own("--mode", "full"); t.say("run sleep 3", .6); [t.say(m, .15) for m in ("first after", "second after")]; s = sees(t, "own loop: they wait for the reply's end", "queued, goes after this reply"); ck("said once", s.count("queued,") == 1, t); s = sees(t, "each its own turn", "All of it ran: first after.", "All of it ran: second after.", s=9); t.close()
+    t = own("--mode", "full"); t.say("run sleep 3", .6); [t.say(m, .15) for m in ("first after", "second after")]; s = sees(t, "own loop: they wait for the reply's end", "2 queued, they go after this reply"); ck("said once", s.count("queued,") == 1, t); s = sees(t, "each its own turn", "All of it ran: first after.", "All of it ran: second after.", s=9); t.close()
 SERVED = ("limits", "breaks", "held", "stops", "behind"); CASES = {f.__name__: f for f in (retries, questions, typed, limits, breaks, held, stops, behind)}
 def run(n):
     try: CASES[n]()

@@ -2014,7 +2014,7 @@ fn app_server(a: &Args) -> Result<()> {
     // reply streamed (2026-11-16).
     // the model calls likewise (`calls_from`): a long session has hundreds, and only the one in flight changes
     // and the subagents (`subagents_from`): an ended one's steps and result stay as they were
-    let sent = std::cell::RefCell::new((Vec::<String>::new(), Vec::<String>::new(), Vec::<String>::new()));
+    let sent = std::cell::RefCell::new((Vec::<u64>::new(), Vec::<u64>::new(), Vec::<u64>::new()));
     // the subagent sheet open (the "agent" op, asked every 1.5 s while it runs) where its transcript is on disk: read on from
     // where the last read stopped, off this thread (a transcript reaches 30 MB), into a session of its own; only its changed
     // blocks go to the window
@@ -2022,15 +2022,22 @@ fn app_server(a: &Args) -> Result<()> {
     // the turn Redo takes back now (the newest undo, while nothing was sent since), for the cards' Redo
     let redo_top: std::cell::Cell<Option<usize>> = std::cell::Cell::new(None);
     let emit = |s: &Session, untrusted: &Option<String>, live: &live::Live, restore: Option<&SavedModelRestore>| {
-        let mut v = s.view();
+        let mut prev = sent.borrow_mut();
+        let (old_blocks, old_calls, old_subs) = &mut *prev;
+        let (mut at, mut v) = s.view_since(old_calls);
+        // (nothing sent yet, or the window asked for all of it: from the first)
+        if at > old_blocks.len() {
+            let calls = (v["calls"].take(), v["calls_from"].take());
+            (at, v) = (0, s.view());
+            (v["calls"], v["calls_from"]) = calls;
+        }
+        debug_assert!(s.view()["blocks"].as_array().unwrap()[..at].iter().map(sent_hash).eq(old_blocks[..at].iter().copied()), "a block changed unseen before {at}");
         if let Some(r) = restore {
             v["model_restore"] = json!({"model": r.request["model"], "waiting": r.waiting_for.is_some()});
         }
-        let mut prev = sent.borrow_mut();
-        let (old_blocks, old_calls, old_subs) = &mut *prev;
-        for (key, from_key, old) in [("blocks", "from", old_blocks), ("calls", "calls_from", old_calls), ("subagents", "subagents_from", old_subs)] {
+        for (key, from_key, old, at) in [("blocks", "from", old_blocks, at), ("subagents", "subagents_from", old_subs, 0)] {
             let items = v[key].take();
-            let (from, rest) = changed_from(old, items.as_array().map(Vec::as_slice).unwrap_or_default());
+            let (from, rest) = changed_from(old, at, items.as_array().map(Vec::as_slice).unwrap_or_default());
             (v[from_key], v[key]) = (json!(from), json!(rest));
         }
         drop(prev);
@@ -3450,7 +3457,7 @@ struct AgentFeed {
     start: Option<f64>,
     last: f64,
     session: Session,
-    sent: Vec<String>,
+    sent: Vec<u64>,
     ended: bool,
     shown: bool,
 }
@@ -3479,20 +3486,29 @@ impl AgentFeed {
             return None;
         }
         self.shown = true;
-        let mut v = self.session.view();
+        let (at, mut v) = self.session.view_since(&mut vec![]);
         let blocks = v["blocks"].take();
-        let (from, rest) = changed_from(&mut self.sent, blocks.as_array().map(Vec::as_slice).unwrap_or_default());
+        let (from, rest) = changed_from(&mut self.sent, at, blocks.as_array().map(Vec::as_slice).unwrap_or_default());
         v["blocks"] = json!(rest);
         Some(json!({"view": v, "from": from}))
     }
 }
 
-/// A list to send as only what changed: from the first item that is not as last sent (`old`, kept as the new list) on.
-fn changed_from(old: &mut Vec<String>, items: &[serde_json::Value]) -> (usize, Vec<serde_json::Value>) {
-    let strs: Vec<String> = items.iter().map(|b| b.to_string()).collect();
-    let from = old.iter().zip(&strs).take_while(|(a, b)| a == b).count();
-    *old = strs;
-    (from, items[from..].to_vec())
+fn sent_hash(v: &serde_json::Value) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    v.to_string().hash(&mut h);
+    h.finish()
+}
+
+/// A list to send as only what changed: its items from `at` on (those before it are as last sent), from the first one that is
+/// not as last sent on. `old` keeps a hash of each item sent: the items themselves were the whole conversation once more.
+fn changed_from(old: &mut Vec<u64>, at: usize, items: &[serde_json::Value]) -> (usize, Vec<serde_json::Value>) {
+    let now: Vec<u64> = items.iter().map(sent_hash).collect();
+    let same = old[at..].iter().zip(&now).take_while(|(a, b)| a == b).count();
+    old.truncate(at);
+    old.extend(now);
+    (at + same, items[same..].to_vec())
 }
 
 /// A permission question ignores keys for this long after it appears.
@@ -9701,7 +9717,7 @@ mod tests {
     fn every_tool_is_listed_with_its_failures_and_times() {
         let mut s = Session::new("", "");
         let tool = |name: &str, error: bool, done: Option<f64>| session::Block::Tool(session::Tool { id: String::new(), name: name.into(), input: json!({}), result: done.map(|_| "x".into()), error, started_ms: 0.0, done_ms: done, sub: None, at: None });
-        s.blocks = vec![tool("Read", false, Some(500.0)), tool("Bash", true, Some(4_000.0)), tool("Bash", false, Some(2_000.0)), tool("Bash", false, None), tool("mcp__issues__search", false, None)];
+        s.blocks = vec![tool("Read", false, Some(500.0)), tool("Bash", true, Some(4_000.0)), tool("Bash", false, Some(2_000.0)), tool("Bash", false, None), tool("mcp__issues__search", false, None)].into();
         let l = every_tool(&s);
         assert_eq!(l.title, "tools   3, 5 calls");
         assert_eq!(l.rows.iter().map(|r| r.0.split_whitespace().collect::<Vec<_>>().join(" ")).collect::<Vec<_>>(), ["3 1 6.0 s 3.0 s bash", "1 - 0.5 s 0.5 s read", "1 - - - search"]);
@@ -11184,10 +11200,14 @@ not json"#;
     fn a_list_goes_from_its_first_change() {
         let items = |xs: &[u32]| xs.iter().map(|x| json!({"n": x})).collect::<Vec<_>>();
         let mut old = vec![];
-        assert_eq!(changed_from(&mut old, &items(&[1, 2, 3])), (0, items(&[1, 2, 3])));
-        assert_eq!(changed_from(&mut old, &items(&[1, 2, 4, 5])), (2, items(&[4, 5])));
-        assert_eq!(changed_from(&mut old, &items(&[1, 2, 4, 5])), (4, vec![]));
-        assert_eq!(changed_from(&mut old, &items(&[9])), (0, items(&[9])), "a shorter list from its first item");
+        assert_eq!(changed_from(&mut old, 0, &items(&[1, 2, 3])), (0, items(&[1, 2, 3])));
+        assert_eq!(changed_from(&mut old, 0, &items(&[1, 2, 4, 5])), (2, items(&[4, 5])));
+        assert_eq!(changed_from(&mut old, 0, &items(&[1, 2, 4, 5])), (4, vec![]));
+        // only the end was built again: the same answer, counted from the list's start
+        assert_eq!(changed_from(&mut old, 3, &items(&[5, 6])), (4, items(&[6])));
+        assert_eq!(changed_from(&mut old, 5, &items(&[])), (5, vec![]));
+        assert_eq!(changed_from(&mut old, 3, &items(&[])), (3, vec![]), "a list that lost its end");
+        assert_eq!(changed_from(&mut old, 0, &items(&[9])), (0, items(&[9])), "a shorter list from its first item");
     }
 
     /// The open sheet of a subagent with a transcript reads on from where it stopped: a half-written line waits, only the

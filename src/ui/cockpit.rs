@@ -73,7 +73,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
         inner.width = READING_WIDTH;
     }
     f.render_widget(frame, main);
-    let lines = transcript(s, v, th, &OPTS, inner.width as usize);
+    let lines = transcript_rows(s, v, th, &OPTS, inner.width as usize);
     // a question that waits is pinned over the stream while its step is out of the stream's view, until it is answered
     // (design review 14, D10): every call is a row of its own here, and the calls after the one asked about scrolled its
     // step out of the panel. In view, the step and the box at the bottom say it already. Zen folds those calls into one
@@ -81,8 +81,8 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // three rows.
     // (its first row, where the question is: an edit's diff under it can be in view while the question is not)
     let hidden = |i: usize| {
-        let (start, h, _) = transcript_window(lines.0.len(), inner.height, v.scroll);
-        lines.2.iter().position(|o| *o == Some(i)).is_some_and(|k| k < start || k >= start + h)
+        let (start, h, _) = transcript_window(lines.len(), inner.height, v.scroll);
+        lines.find(0..lines.len(), |o| o == Some(i)).is_some_and(|k| k < start || k >= start + h)
     };
     let mut pinned = None;
     if let Some(q) = v.asking.as_ref().filter(|_| inner.height >= PIN_ROWS + 3 && s.asked_call().is_some_and(hidden)) {

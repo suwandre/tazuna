@@ -649,10 +649,12 @@ export function MessageFailure({ message: m, index }: { message: Message; index?
           <CircleAlert size={16} strokeWidth={1.5} className="mt-px flex-none text-bad" />
           <div className="min-w-0 flex-1">
             <div className="font-medium text-ink">{f.stopped ? (f.retrying ? "Stopped while retrying" : "Stopped after an error from the provider") : f.cut ? "This reply was cut off" : /^stopped: /i.test(f.text) ? "Stopped at a limit" : `${f.need === "claude" ? "Claude" : f.provider || "The provider"} could not answer`}</div>
-            <div className="mt-0.5 text-ink-2 [overflow-wrap:anywhere]">{inlineCode(f.text)}</div>
+            {/* broken off after some steps: the model knows them (S4), and Retry alone read as if they were lost (review 48) */}
+            <div className="mt-0.5 text-ink-2 [overflow-wrap:anywhere]">{f.cut && index === lastReply && m.tools?.length ? "The steps above are kept: send “go on” to continue." : inlineCode(f.text)}</div>
             {/* side by side, their first words under the message's (they read as one phrase, "Change model Show its reply") */}
-            <div className="-ml-1 mt-1 flex flex-wrap gap-x-3 text-[12px] empty:hidden">
-              {onProviders && f.need && !busy && index === lastReply && <button onClick={() => onProviders(f.need === "claude" ? "Claude" : f.provider)} title="Open Settings → Providers, then Retry" className={textAction}>{WAY_OUT[f.need]}</button>}
+            <div className="-ml-1 mt-1 flex flex-wrap items-center gap-x-3 text-[12px] empty:hidden">
+              {/* what helps is a button as Retry is: Retry alone looked like the way on, and cannot help before it (review 48) */}
+              {onProviders && f.need && !busy && index === lastReply && <button onClick={() => onProviders(f.need === "claude" ? "Claude" : f.provider)} title="Open Settings → Providers, then Retry" className={`my-1 ml-1 ${quietButton}`}>{WAY_OUT[f.need]}</button>}
               {onChooseModel && !f.cut && !busy && index === lastReply && <button onClick={onChooseModel} title="Choose another model, then Retry" className={textAction}>Change model</button>}
               {f.raw && f.raw.toLowerCase() !== f.text.toLowerCase() && <button onClick={() => setRaw(!raw)} aria-expanded={raw} className={textAction}>{raw ? "Hide" : "Show"} its reply <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`inline-block align-[-1px] transition-transform duration-150 ${raw ? "rotate-90" : ""}`} /></button>}
             </div>

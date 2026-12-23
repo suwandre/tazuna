@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 47 (2026-12-23), which did S5; review 46 did S4, 45 S3, 44 S1, 43 C6, 42 C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
-28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 to C6, S1 and S3 to S5 are not released. Next is Sign-off. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 48 (2026-12-23), which did what of Sign-off needs no person; review 47 did S5, 46 S4, 45 S3, 44 S1, 43 C6, 42 C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
+28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 to C6, S1, S3 to S5 and Sign-off are not released. Next are the steps that need the user (end of the review 48 results). Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -88,7 +88,8 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   doesn't go back into the box. Done in
   review 47: results below.
 - [ ] **Sign-off.** Native packaging, cross-harness measurements, CPU and memory profiles, manual screen-reader pass,
-  independent frame review and native desktop competitor sessions. Record release smoke tests separately.
+  independent frame review and native desktop competitor sessions. Record release smoke tests separately. Done in review 48 as far as it goes
+  without the user; what is left is at the end of its results below.
 
 ## P0 results (review 28, 2026-12-22)
 
@@ -664,7 +665,7 @@ scripted model that says what it was sent; Claude as a stand-in. The desktop app
 
 | Case | S1's build | Now |
 |---|---|---|
-| A turn sent in the second window | Never shown in the first | There about a second after it ends, "1 message came in from another window" |
+| A turn sent in the second window | Never shown in the first | There about a second after it ends, "The last message came in from another window" |
 | A message from the first one after it | Sent without that turn; on the own loop it then replaced it in the history | Goes on after it |
 | A message while the other one works | Both run, one of the two is lost | Refused with the reason, the text stays in the box |
 | That other one crashes | (nothing shown) | Its run is closed as a crash leaves it, and the next message goes out |
@@ -734,6 +735,63 @@ and 37 of the desktop's.
 
 Open: conversations of a folder that is gone leave the sidebar after a restart until the folder is back. An error of a kind nobody has seen yet is shown as
 the provider wrote it.
+
+## Sign-off results (review 48, 2026-12-23)
+
+**Processor and memory.** A made-up conversation of 1, 150 and 600 messages (1,354 and 5,444 calls), a stand-in claude that writes 40 pieces a second, $0. Share of one core:
+
+| Case | S5's build | Now |
+|---|---|---|
+| Terminal, a reply streams, 1 / 150 / 600 messages | 2.8 / 24 / 66% | 2.4 / 2.6 / 3.4% |
+| Terminal, nothing going on, 600 messages | 6.0% | 0.0% |
+| Terminal, everything open (Ctrl+O), a reply streams, 150 / 600 messages | 74.5 / 97% | 4.5 / 10.5% |
+| Memory of that at 600 messages | 829 MB | 467 MB |
+| The window's core, a reply streams, 150 / 600 messages | 18.8 / 38.8% (with opening) | 1.0 / 15.7% (with opening) |
+| The window's page at 600 messages, WebKit / Chromium | about 42 / 40% | about 37 / 35% |
+
+The page is what is left: at 600 messages it still takes a third of a core while a reply streams.
+
+**Beside the others.** Each started offline in a clean home, three times, in a terminal that answers what a program asks it. First text on screen, then idle:
+
+| Program | First text | Memory | Processor, idle |
+|---|---|---|---|
+| tazuna | 12 ms | 14.7 MB | 0.0% |
+| Claude Code 2.1.354 | 88 ms | 128 MB | 0.2% |
+| Freehand | 123 ms | 55 MB | 2.4% |
+| pi 1.10.0 | 150 ms | 139 MB | 0.0% |
+| opencode 2.5.1 | 268 ms | about 555 MB | 1.6% |
+| codex 0.177.4 | 273 ms | 102 MB | 2.3% |
+| omp 19.8.9 | about 1,030 ms | about 480 MB | 1.2% |
+
+**The packaged app.** Built here without a signature: 15.6 MB, it holds exactly this build's core, needs system libraries only, and its core answers in a clean
+home. It was not opened. Found: it says that it runs from macOS 10.13 on. Its programs need 11.0, and its page needs the WebKit of macOS 13.3 (Safari 16.4); on
+an older Mac the window would stay blank.
+
+**Found on the way.** A check that was cut off when tazuna closed or crashed read "checking" for good when the conversation was opened again; it reads "checks stopped".
+Two readings are taken beside a run's first call so that nobody waits for them, and both could come too late. The project's state: a file the run had already changed counted as there before
+it, so the run "changed no files", no checks ran, and a `--run` on another provider went on to Opus as it does after a run that changed nothing. What was written after the reading began
+counts as changed now. SubRouter's account: its figure "before" had the first call in it, and a run of $1.00 read "≈$0.50". It now counts in full only when it was in before the first call was charged; else it
+shows a part, the run reads "at least", and a spend cap still goes by it. Seen with ten checks at once, where 14 to 22 of 22 passed each time; now all 220 do.
+A second fresh reader went through this phase's Rust changes for faults: none in the kept rows or in what the window is sent, four in the smaller fixes (the cap no longer followed a late reading;
+a change taken back in the first moments; your own lines counted as the run's; a check at work in another window read as stopped), fixed before the build measured here.
+
+**Read by someone new.** A fresh reviewer got 34 pictures of both programs and nothing else, and reported 15 findings. Five came from the made-up data in the pictures (two titles
+for one conversation, a usage switch that is on without a source, "free on this machine" for a refused key, a live panel at zero, a price without "not billed"). Fixed: the question's keys ("a always" beside the
+window's "Allow for session"; the hint "then y, a or n" beside buttons without letters), Retry as the only real button after a refused key, a reply that was cut off without a word on
+its steps, "1 message came in" under the message it meant, the queue's note that looked typed, a sidebar row's icons over bits of letters, a bare "920", and the palette that lowered the
+effort on Enter. Left: the side chat's receipt wraps early, because it keeps room for Copy, which shows on hover; "extra usage $0.10 below zero" on the Usage page; the arrow at a subagent's prompt that has nothing more to show.
+
+**Checks on this build.** 735 Rust tests, the desktop's 37. In the terminal: receipts 44, working 144, transcript 94, welcome 96, cockpit 99, pickers 266, writing 129, continuity 40, recovery 46, states 73, P0's 25. In the window, in
+Chromium and WebKit: P0's 64, work 155, reading 76, navigation 69, settings 109, composer 226, models 74, review 98, looks 1,650, workflows 80, journeys 66, motion 104, and 15 of 15 demos.
+The design sweep (`review/sweep.cjs`) in its 16 parts, both engines: 128 of its steps fail in Chromium and 150 in WebKit. None of them is new: 0.10.1's window fails the same ones and more (151 and 159).
+They look for buttons and words from before 0.4.1; the sweep needs to be brought up to date or dropped, now that each area has its own checks.
+
+**Left for a person:**
+- VoiceOver through the window and the terminal.
+- Signing in with real accounts (Claude, ChatGPT, a provider's key).
+- Installing and opening the packaged app, and a conversation in it. `/desktop` and "Open conversation in CLI" with the real apps.
+- Which macOS the package names as its oldest.
+- The desktop apps of the others, side by side: they would have opened windows in the user's session.
 
 ## Blocked or deliberately excluded
 

@@ -94,7 +94,11 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
     }); }, 180);
     return () => { clearTimeout(t); latestQuery.current = ""; };
   }, [mode, q, searchDirs.join("|")]);
-  useEffect(() => setSel(0), [q, mode, hits.length]);
+  // on the one in use where the words name its kind only ("effort"): Enter lowered High to Low, the first row (review 48)
+  useEffect(() => {
+    const first = rows[0], word = q.trim().toLowerCase();
+    setSel(mode === "all" && word && first && !first.label.toLowerCase().includes(word) ? Math.max(0, rows.findIndex((a) => a.group === first.group && a.hint === "current")) : 0);
+  }, [q, mode, hits.length]);
   useEffect(() => { list.current?.querySelector(`[data-i="${sel}"]`)?.scrollIntoView({ block: "nearest" }); }, [sel]);
   const closeRef = useRef(onClose);
   closeRef.current = onClose;

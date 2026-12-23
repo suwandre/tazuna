@@ -2,6 +2,159 @@
 
 use serde_json::{Value, json};
 
+/// A session's blocks, and the first one that may have changed since the window's last view: the window's core built and
+/// compared the whole conversation ten times a second while a reply streamed, a fifth of a processor core on a long one
+/// (Sign-off, 2026-12-23). `drawn` is the same since the terminal's last frame. Reading is a `Vec`'s; every way to change one
+/// goes through here and is noted.
+pub struct Blocks {
+    list: Vec<Block>,
+    changed: std::cell::Cell<usize>,
+    drawn: std::cell::Cell<usize>,
+    /// Whose blocks these are: no two lists in a run have the same, wherever they are in memory.
+    pub id: u64,
+}
+
+impl Default for Blocks {
+    fn default() -> Blocks {
+        Vec::new().into()
+    }
+}
+
+impl std::ops::Deref for Blocks {
+    type Target = Vec<Block>;
+    fn deref(&self) -> &Vec<Block> {
+        &self.list
+    }
+}
+
+impl<I: std::slice::SliceIndex<[Block]>> std::ops::Index<I> for Blocks {
+    type Output = I::Output;
+    fn index(&self, i: I) -> &I::Output {
+        &self.list[i]
+    }
+}
+
+impl std::ops::IndexMut<usize> for Blocks {
+    fn index_mut(&mut self, i: usize) -> &mut Block {
+        self.touch(i);
+        &mut self.list[i]
+    }
+}
+
+impl<'a> IntoIterator for &'a Blocks {
+    type Item = &'a Block;
+    type IntoIter = std::slice::Iter<'a, Block>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.list.iter()
+    }
+}
+
+impl From<Vec<Block>> for Blocks {
+    fn from(list: Vec<Block>) -> Blocks {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        Blocks { list, changed: Default::default(), drawn: Default::default(), id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) }
+    }
+}
+
+impl Blocks {
+    fn touch(&self, i: usize) {
+        self.changed.set(self.changed.get().min(i));
+        self.drawn.set(self.drawn.get().min(i));
+    }
+
+    /// The first block that may have changed since this was asked last (the length: none did).
+    fn take_changed(&self) -> usize {
+        self.changed.replace(usize::MAX).min(self.list.len())
+    }
+
+    /// The same for the terminal's rows.
+    pub fn take_drawn(&self) -> usize {
+        self.drawn.replace(usize::MAX).min(self.list.len())
+    }
+
+    pub fn push(&mut self, b: Block) {
+        self.touch(self.list.len());
+        self.list.push(b);
+    }
+
+    pub fn insert(&mut self, i: usize, b: Block) {
+        self.touch(i);
+        self.list.insert(i, b);
+    }
+
+    pub fn remove(&mut self, i: usize) -> Block {
+        self.touch(i);
+        self.list.remove(i)
+    }
+
+    pub fn truncate(&mut self, n: usize) {
+        self.touch(n);
+        self.list.truncate(n);
+    }
+
+    pub fn drain(&mut self, r: std::ops::RangeInclusive<usize>) {
+        self.touch(*r.start());
+        self.list.drain(r);
+    }
+
+    pub fn retain(&mut self, keep: impl FnMut(&Block) -> bool) {
+        self.touch(0);
+        self.list.retain(keep);
+    }
+
+    pub fn pop_if(&mut self, f: impl FnOnce(&mut Block) -> bool) -> Option<Block> {
+        self.touch(self.list.len().saturating_sub(1));
+        self.list.pop_if(f)
+    }
+
+    pub fn get_mut(&mut self, i: usize) -> Option<&mut Block> {
+        self.touch(i);
+        self.list.get_mut(i)
+    }
+
+    pub fn last_mut(&mut self) -> Option<&mut Block> {
+        self.touch(self.list.len().saturating_sub(1));
+        self.list.last_mut()
+    }
+
+    /// The first block that `f` says yes to, to change.
+    fn first_mut(&mut self, f: impl FnMut(&Block) -> bool) -> Option<&mut Block> {
+        let i = self.list.iter().position(f)?;
+        self.touch(i);
+        self.list.get_mut(i)
+    }
+
+    /// The newest block that `f` says yes to, to change.
+    fn newest_mut(&mut self, f: impl FnMut(&Block) -> bool) -> Option<&mut Block> {
+        let i = self.list.iter().rposition(f)?;
+        self.touch(i);
+        self.list.get_mut(i)
+    }
+
+    /// The tool calls that are still open (`f`), each to be ended.
+    fn end_tools(&mut self, f: impl Fn(&Tool) -> bool, mut end: impl FnMut(&mut Tool)) {
+        for i in 0..self.list.len() {
+            if matches!(&self.list[i], Block::Tool(t) if f(t)) {
+                self.touch(i);
+                if let Block::Tool(t) = &mut self.list[i] {
+                    end(t);
+                }
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn iter_mut(&mut self) -> std::slice::IterMut<'_, Block> {
+        self.touch(0);
+        self.list.iter_mut()
+    }
+
+    #[cfg(test)]
+    pub fn extend(&mut self, more: impl IntoIterator<Item = Block>) {
+        more.into_iter().for_each(|b| self.push(b));
+    }
+}
+
 pub enum Block {
     Prompt(String),
     Text { text: String, live: bool },
@@ -483,7 +636,9 @@ pub enum Activity {
 }
 
 pub struct Session {
-    pub blocks: Vec<Block>,
+    pub blocks: Blocks,
+    /// What the blocks' view took from beside them last time (`view_since`).
+    seen: std::cell::RefCell<(String, Option<usize>, Vec<usize>, u64)>,
     /// Usage per model turn (index = turn - 1).
     pub turn_usage: Vec<Usage>,
     /// The own loop's model prices per million (uncached input, cached input, output), from its init event.
@@ -740,7 +895,8 @@ impl Session {
         Session {
             sitting: 0,
             // live sessions start empty; their messages arrive as `harness_user` events
-            blocks: if prompt.trim().is_empty() { vec![] } else { vec![Block::Prompt(prompt.trim().to_string())] },
+            blocks: if prompt.trim().is_empty() { vec![] } else { vec![Block::Prompt(prompt.trim().to_string())] }.into(),
+            seen: Default::default(),
             turn_usage: Vec::new(),
             price_m: None,
             provider: None,
@@ -1017,13 +1173,36 @@ impl Session {
     /// from the same state the terminal UI renders. An explicit shape rather than serde on the internals, so the app's
     /// protocol stays stable when this struct changes. ponytail: a full snapshot each time; diffs when long threads lag.
     pub fn view(&self) -> Value {
+        self.view_from(0, 0)
+    }
+
+    /// The view, its blocks only from the first on that may have changed since the last one asked for here, and which that
+    /// is. What a block shows is its own, but for a few things beside it (`seen`) and a hand-off marker, which later
+    /// blocks of its turn hide or show again (`hidden`). Its model calls likewise (`calls_from`; `calls` is kept for the next).
+    pub fn view_since(&self, calls: &mut Vec<u64>) -> (usize, Value) {
+        let mut from = self.blocks.take_changed();
+        let now = (self.profile.clone(), self.check_at, self.rejected.clone(), self.epoch_ms.to_bits());
+        if self.seen.replace(now.clone()) != now {
+            from = 0;
+        }
+        let turn = self.blocks[..from].iter().rposition(|b| matches!(b, Block::Prompt(_))).unwrap_or(0);
+        if let Some(i) = (turn..from).find(|&i| matches!(&self.blocks[i], Block::Text { text, live } if may_hand_off(text, *live))) {
+            from = i;
+        }
+        let calls_from = self.calls_changed(calls);
+        let mut v = self.view_from(from, calls_from);
+        v["calls_from"] = json!(calls_from);
+        (from, v)
+    }
+
+    fn view_from(&self, from: usize, calls_from: usize) -> Value {
         fn usage(u: &Usage) -> Value {
             json!({"input": u.input, "cache_write": u.cache_write, "cache_read": u.cache_read, "output": u.output})
         }
         fn cut(t: &str, n: usize) -> String {
             if t.chars().count() > n { format!("{}…", t.chars().take(n).collect::<String>()) } else { t.to_string() }
         }
-        let blocks: Vec<Value> = self.blocks.iter().enumerate().map(|(i, b)| match b {
+        let blocks: Vec<Value> = self.blocks.iter().enumerate().skip(from).map(|(i, b)| match b {
             Block::Prompt(text) => json!({"kind": "prompt", "text": text}),
             // the answer to the pass note apart (`check`), for the steps' fold
             Block::Text { text, live } => match self.check_split(i).filter(|_| !self.hidden(i)) {
@@ -1119,7 +1298,7 @@ impl Session {
         json!({"type": "view", "blocks": blocks, "model": self.model, "effort": self.effort, "cwd": self.cwd, "profile": self.profile,
             "mode": self.mode, "activity": format!("{:?}", self.activity), "cost": self.cost(), "usage": usage(&self.usage), "turns": self.turns,
             "context": self.context, "context_window": self.context_window, "context_window_full": self.context_window_full, "limits": self.limits, "limits_at": self.limits_at, "limits_reset": self.limits_reset, "balance": self.balance,
-            "calls": self.calls_view(), "live": self.live_view(), "cache": cache,
+            "calls": self.calls_view(calls_from), "live": self.live_view(), "cache": cache,
             // the provider holds the call open with no output yet (the core's keep-alive note): the window says so rather
             // than "thinking" (review 16: two minutes of "thinking" on a call that never started)
             "waiting": self.waiting_note,
@@ -1179,8 +1358,8 @@ impl Session {
     /// claude, and in older recordings, it is an estimate at list prices and the call says so (`estimate`): claude's exact
     /// total comes with the result alone. `provider`: who that call was paid to (the own loop can change route inside a
     /// run).
-    fn calls_view(&self) -> Vec<Value> {
-        self.turn_usage.iter().zip(&self.call_blocks).enumerate().map(|(i, (u, &block))| {
+    fn calls_view(&self, from: usize) -> Vec<Value> {
+        self.turn_usage.iter().zip(&self.call_blocks).enumerate().skip(from).map(|(i, (u, &block))| {
             let c = self.call_time(i);
             let b = self.call_bill.get(i);
             let price = b.map_or(self.price_m, |b| b.price);
@@ -1207,6 +1386,49 @@ impl Session {
             }
             v
         }).collect()
+    }
+
+    /// The first of `calls_view`'s rows that is not as it was when this was asked last, by the figures it is made of (`old`:
+    /// their hashes, kept for the next time). A long session has thousands of rows, and only the one in flight changes.
+    #[inline(never)]
+    fn calls_changed(&self, old: &mut Vec<u64>) -> usize {
+        use std::hash::Hasher;
+        let n = self.turn_usage.len().min(self.call_blocks.len());
+        let mut first = n.min(old.len());
+        old.resize(n, 0);
+        for (i, was) in old.iter_mut().enumerate() {
+            let mut h = std::hash::DefaultHasher::new();
+            self.hash_call(i, &mut h);
+            let now = h.finish();
+            if *was != now {
+                (*was, first) = (now, first.min(i));
+            }
+        }
+        first
+    }
+
+    /// The figures of the call in row `i`.
+    fn hash_call(&self, i: usize, h: &mut impl std::hash::Hasher) {
+        use std::hash::Hash;
+        let (u, c, b) = (&self.turn_usage[i], self.call_time(i), self.call_bill.get(i));
+        let bits = |x: Option<f64>| x.map(f64::to_bits);
+        let price = |p: Option<(f64, f64, f64)>| p.map(|p| [p.0.to_bits(), p.1.to_bits(), p.2.to_bits()]);
+        let flying = self.call_start.is_some() && i == self.call_row || self.chat_call.start.is_some() && i == self.chat_call.row;
+        (self.call_blocks[i], u.input, u.cache_write, u.cache_read, u.output, flying).hash(h);
+        c.map(|c| (bits(c.ttft_ms), c.gen_ms.to_bits(), c.out, c.total_ms.to_bits())).hash(h);
+        b.map(|b| (&b.model, &b.provider, b.role, price(b.price), bits(b.cost), b.unreported, b.plan)).hash(h);
+        if b.is_none() {
+            price(self.price_m).hash(h);
+        }
+    }
+
+    /// The figures of all calls as one number: what an opened "Done" shows of them is as it was while this is.
+    pub fn calls_sum(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::hash::DefaultHasher::new();
+        (&self.model, self.turns).hash(&mut h);
+        (0..self.turn_usage.len().min(self.call_blocks.len())).for_each(|i| self.hash_call(i, &mut h));
+        h.finish()
     }
 
     /// Model calls belonging to the turn ending at `done_block` (after the previous `Block::Done`), for CLI Zen's
@@ -1436,7 +1658,7 @@ impl Session {
             plan: runs.iter().all(|d| d.bill.as_ref().is_some_and(|b| b.plan)),
             secs: runs.iter().map(|d| d.secs).sum::<f64>() + checks.iter().map(|v| v.secs).sum::<f64>(),
         };
-        if let Some(Block::Verify(v)) = self.blocks.iter_mut().rev().find(|b| matches!(b, Block::Verify(_))) {
+        if let Some(Block::Verify(v)) = self.blocks.newest_mut(|b| matches!(b, Block::Verify(_))) {
             v.whole = Some(whole);
         }
     }
@@ -1520,6 +1742,10 @@ impl Session {
         if let Some(at) = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_))).filter(|&k| matches!(&self.blocks[k], Block::Done(d) if d.cut)) {
             self.blocks.remove(at);
         }
+        // the check it runs, which ended here with the recording so far
+        if let Some(Block::Verify(v)) = self.blocks.newest_mut(|b| matches!(b, Block::Verify(_) | Block::Prompt(_))).filter(|b| matches!(b, Block::Verify(v) if v.stopped)) {
+            (v.ok, v.stopped, v.secs) = (None, false, 0.0);
+        }
     }
 
     /// A run the process took with it (a hard stop, a crash): no result comes, so it ends here, with what it spent so far
@@ -1599,8 +1825,7 @@ impl Session {
 
     pub fn hidden(&self, i: usize) -> bool {
         let Some(Block::Text { text, live }) = self.blocks.get(i) else { return false };
-        let t = text.trim_start();
-        if !(t.starts_with(crate::live::HANDOFF) || (*live && !t.is_empty() && crate::live::HANDOFF.starts_with(t))) {
+        if !may_hand_off(text, *live) {
             return false;
         }
         // its turn: between the messages before and after it
@@ -1798,7 +2023,7 @@ impl Session {
     /// "copied 12 chars" can land after it mid-stream, and the stream then went into the notice: the thinking counter
     /// stopped and text written meanwhile was lost, 2026-11-02).
     fn live_block(&mut self) -> Option<&mut Block> {
-        self.blocks.iter_mut().rev().find(|b| matches!(b, Block::Text { live: true, .. } | Block::Thinking { live: true, .. }))
+        self.blocks.newest_mut(|b| matches!(b, Block::Text { live: true, .. } | Block::Thinking { live: true, .. }))
     }
 
     /// Apply one event that happened `at_ms` into the run.
@@ -2064,7 +2289,7 @@ impl Session {
                 self.activity = Activity::Verifying;
             }
             (Some("harness_verify_done"), _) => {
-                if let Some(v) = self.blocks.iter_mut().rev().find_map(|b| if let Block::Verify(v) = b { Some(v) } else { None }) {
+                if let Some(Block::Verify(v)) = self.blocks.newest_mut(|b| matches!(b, Block::Verify(_))) {
                     // (its paths from the project's folder, as every other here: whole ones were cut before the file's name)
                     let output = match self.cwd.trim_end_matches('/') {
                         "" => s(&e["output"]),
@@ -2164,7 +2389,7 @@ impl Session {
                 let also: Vec<usize> = e["also"].as_array().into_iter().flatten().filter_map(|i| i.as_u64().map(|i| i as usize)).collect();
                 for i in also.iter().copied().rev().chain([0]) {
                     let Some((tool, input)) = self.asked.remove(i) else { continue };
-                    if let Some(Block::Tool(t)) = self.blocks.iter_mut().rev().find(|b| matches!(b, Block::Tool(x) if x.open() && x.name == tool && x.input == input)) {
+                    if let Some(Block::Tool(t)) = self.blocks.newest_mut(|b| matches!(b, Block::Tool(x) if x.open() && x.name == tool && x.input == input)) {
                         t.started_ms = at_ms;
                     }
                 }
@@ -2288,9 +2513,9 @@ impl Session {
                 match streamed {
                     Some(at) => {
                         // a later row of the same call streamed part of the same text: it is in this one now, not twice
-                        for b in &mut self.blocks[at + 1..] {
-                            if let Block::Thinking { text: t, .. } = b
-                                && !t.trim().is_empty() && text.contains(t.trim())
+                        for i in at + 1..self.blocks.len() {
+                            if matches!(&self.blocks[i], Block::Thinking { text: t, .. } if !t.trim().is_empty() && text.contains(t.trim()))
+                                && let Block::Thinking { text: t, .. } = &mut self.blocks[i]
                             {
                                 t.clear();
                             }
@@ -2327,6 +2552,11 @@ impl Session {
                 crate::subagents::process_end(&mut self.subs, n, e["tazuna_w"].as_f64());
                 let cut = self.cut_call();
                 let secs = self.clock_off(at_ms, 0.0);
+                // a check it ran went with it
+                if let Some(Block::Verify(v)) = self.blocks.newest_mut(|b| matches!(b, Block::Verify(v) if v.ok.is_none())) {
+                    (v.ok, v.stopped, v.secs) = (Some(false), true, secs);
+                    self.activity = Activity::Done;
+                }
                 self.close_run(secs, false, cut);
                 self.close_process();
             }
@@ -2354,7 +2584,7 @@ impl Session {
                 // (a pick ends it, live.rs picked). It named the router's Sonnet and its escalation over an own-loop model
                 // (review 12)
                 let picked = !self.blocks.iter().any(|b| matches!(b, Block::Prompt(_)));
-                if picked && let Some(Block::Notice { text, .. }) = self.blocks.iter_mut().find(|b| matches!(b, Block::Notice { text, .. } if text.starts_with("lane "))) {
+                if picked && let Some(Block::Notice { text, .. }) = self.blocks.first_mut(|b| matches!(b, Block::Notice { text, .. } if text.starts_with("lane "))) {
                     let mut lane = self.lane.clone();
                     (lane["model"], lane["effort"], lane["escalate"]) = (e["model"].clone(), e["effort"].clone(), Value::Null);
                     *text = lane_text(&lane);
@@ -2400,13 +2630,7 @@ impl Session {
                 self.run_compacted = false;
                 // the process ended: its reported cost is final, the next one starts from $0
                 self.close_process();
-                for b in &mut self.blocks {
-                    if let Block::Tool(t) = b {
-                        if t.result.is_none() {
-                            (t.result, t.error, t.done_ms) = (Some("interrupted".into()), true, Some(at_ms));
-                        }
-                    }
-                }
+                self.blocks.end_tools(|t| t.result.is_none(), |t| (t.result, t.error, t.done_ms) = (Some("interrupted".into()), true, Some(at_ms)));
                 self.activity = Activity::Ready;
             }
             (Some("stream_event"), _) if e["tazuna_chat"] == true => self.chat_stream(&e["event"]),
@@ -2507,11 +2731,7 @@ impl Session {
                 // a call still open when the run ends was cut off (a stop, an error) and gets no result: it ends here, as
                 // stopped. It kept its spinner in the terminal and went on counting seconds in the window: "Asked a
                 // subagent 502 s" under a reply stopped 1.4 s after the call began (the user, 2026-11-20)
-                for b in &mut self.blocks {
-                    if let Block::Tool(t) = b && t.done_ms.is_none() {
-                        t.done_ms = Some(at_ms);
-                    }
-                }
+                self.blocks.end_tools(|t| t.done_ms.is_none(), |t| t.done_ms = Some(at_ms));
                 // a stopped call never ends with message_delta; a chat answer's result ends its own call, not the agent's
                 if e["tazuna_chat"] == true {
                     self.chat_call = Flight::default();
@@ -2880,10 +3100,10 @@ impl Session {
     }
 
     fn tool_mut(&mut self, id: &str) -> Option<&mut Tool> {
-        self.blocks.iter_mut().rev().find_map(|b| match b {
-            Block::Tool(t) if t.id == id => Some(t),
+        match self.blocks.newest_mut(|b| matches!(b, Block::Tool(t) if t.id == id)) {
+            Some(Block::Tool(t)) => Some(t),
             _ => None,
-        })
+        }
     }
 }
 
@@ -2997,6 +3217,12 @@ fn claude_refusal(text: &str) -> Option<(String, Option<Need>)> {
     // the commands of claude's own screen, the one for its credits by where it is
     let mine = text.split("Run /model to").next().unwrap_or_default().trim().replace(" · /usage-credits to ", ": `/usage-credits` in claude to ").replace(" · ", ", ");
     (mine != text.trim()).then(|| (plain_start(&mine), None))
+}
+
+/// Whether a text is the marker with which a chat hands its message to the agent, or may still become it.
+pub fn may_hand_off(text: &str, live: bool) -> bool {
+    let t = text.trim_start();
+    t.starts_with(crate::live::HANDOFF) || (live && !t.is_empty() && crate::live::HANDOFF.starts_with(t))
 }
 
 /// A provider's answer in an error ("[provider error: HTTP 401: Unauthorized (x_y)]"): its status and its own words, without
@@ -3135,6 +3361,65 @@ fn retry_words(why: &str) -> String {
 /// lean tool server ends a failed command's output with one).
 pub fn exit_line(output: &str) -> Option<&str> {
     output.trim_end().lines().last().filter(|l| l.starts_with("[exit ") || l.starts_with("[timed out after "))
+}
+
+/// 250 random events of a conversation, whatever a run may send, in whatever order; `then` after each (the event's number,
+/// and more of the same dice).
+#[cfg(test)]
+pub fn random_run(seed: u64, mut then: impl FnMut(&mut Session, usize, &mut dyn FnMut(u64) -> u64)) {
+    let st = |e: Value| json!({"type": "stream_event", "event": e, "parent_tool_use_id": null});
+    let text = |t: &str| st(json!({"type": "content_block_delta", "delta": {"type": "text_delta", "text": t}}));
+    let kinds = ["harness_info", "harness_notice"];
+    let notes = ["answered as a chat", "answered by the agent: needs it", "HTTP 500: boom"];
+    let mut x = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
+    let mut roll = |n: u64| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        x % n
+    };
+    let mut s = Session::new("", "high");
+    if seed % 3 == 0 {
+        s.apply(&json!({"type": "harness_profile", "profile": "chat"}), 0.0);
+    }
+    for k in 0..250 {
+        let (t, id) = (k as f64 * 10.0, format!("t{}", roll(12)));
+        let u = json!({"input_tokens": 9, "cache_read_input_tokens": roll(9000), "output_tokens": roll(400), "output_tokens_details": {"thinking_tokens": roll(50)}});
+        let e = match roll(43) {
+            0..=2 => json!({"type": "harness_user", "text": format!("message {}", roll(4))}),
+            3 => json!({"type": "harness_user", "text": format!("queued {k}"), "queued": true}),
+            4..=7 => st(json!({"type": "message_start", "message": {"id": format!("m{k}"), "usage": {}}})),
+            8..=9 => st(json!({"type": "content_block_start", "content_block": {"type": "text"}})),
+            10..=15 => text(["Some words. ", "\n\nMore of it.", "<think>first", "</think>then", crate::live::HANDOFF, "The check passes.\n\nThe answer."][roll(6) as usize]),
+            16 => st(json!({"type": "content_block_start", "content_block": {"type": "thinking"}})),
+            17 => st(json!({"type": "content_block_delta", "delta": {"type": "thinking_delta", "thinking": "a thought "}})),
+            18 => json!({"type": "reasoning", "text": "a thought about it"}),
+            19..=21 => json!({"type": "assistant", "message": {"id": format!("m{k}"), "content": [{"type": "tool_use", "id": id, "name": "Bash", "input": {"command": "ls"}}]}}),
+            22..=24 => json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": "ok", "is_error": roll(4) == 0}]}}),
+            25..=26 => st(json!({"type": "message_delta", "usage": u, "tazuna_cost": roll(9) as f64 / 100.0})),
+            27..=28 => st(json!({"type": "message_stop"})),
+            29..=30 => json!({"type": "result", "subtype": "success", "is_error": roll(4) == 0, "result": "done", "total_cost_usd": k as f64 / 100.0, "duration_ms": 9}),
+            31 => json!({"type": kinds[usize::from(roll(4) == 0)], "text": notes[roll(3) as usize], "error": roll(2) == 0}),
+            32 => json!({"type": "system", "subtype": "call_retry", "message": "HTTP 429: busy", "delay_s": 2, "model_call": true}),
+            33 => json!({"type": "harness_verify_start", "cmd": "make"}),
+            34 => json!({"type": "harness_verify_done", "ok": roll(2) == 0, "secs": 1.0, "output": "x", "round": 1}),
+            35 => json!({"type": "harness_verify_feedback", "round": 1, "max": 2}),
+            36 => json!({"type": "harness_undone", "turn": 0}),
+            37 => json!({"type": "harness_process_end"}),
+            38 => json!({"type": "harness_handoff", "text": "answered by the agent: needs it", "message": "message 1"}),
+            39 => json!({"type": "harness_mode", "mode": "ask"}),
+            40 => json!({"type": "harness_retry"}),
+            // a chat's answer that is the marker: what comes later in its turn hides it or shows it
+            41 => {
+                s.apply(&st(json!({"type": "message_start", "message": {"id": format!("m{k}"), "usage": {}}})), t);
+                s.apply(&st(json!({"type": "content_block_start", "content_block": {"type": "text"}})), t);
+                text(crate::live::HANDOFF)
+            }
+            _ => json!({"type": "harness_interrupt"}),
+        };
+        s.apply(&e, t);
+        then(&mut s, k, &mut roll);
+    }
 }
 
 #[cfg(test)]
@@ -3300,10 +3585,10 @@ mod tests {
         run(&mut s, "first", 100, 0.10, 0.0);
         let cut = s.blocks.len();
         run(&mut s, "second", 200, 0.30, 10.0);
-        assert_eq!((s.turn_usage.len(), s.calls.len(), s.calls_view().len()), (2, 2, 2));
+        assert_eq!((s.turn_usage.len(), s.calls.len(), s.calls_view(0).len()), (2, 2, 2));
         s.truncate(cut);
         assert_eq!((s.turn_usage.len(), s.call_blocks.len(), s.call_bill.len(), s.calls.len()), (1, 1, 1, 1));
-        assert_eq!(s.calls_view()[0]["out"], 100, "the first call's figures stay");
+        assert_eq!(s.calls_view(0)[0]["out"], 100, "the first call's figures stay");
         // the run after the cut: its own calls' tokens and cost, not the cut run's as well
         run(&mut s, "second, again", 50, 0.35, 20.0);
         let Some(Block::Done(d)) = s.blocks.last() else { panic!("a Done") };
@@ -3323,11 +3608,11 @@ mod tests {
         s.apply(&json!({"type": "harness_user", "text": "second"}), 600.0);
         s.apply(&start, 700.0);
         s.apply(&end, 1100.0);
-        let rows = s.calls_view();
+        let rows = s.calls_view(0);
         assert!(rows[0]["total_ms"].is_null());
         assert_eq!(rows[1]["total_ms"], 500.0);
         s.truncate(cut);
-        assert_eq!(s.calls_view().len(), 1);
+        assert_eq!(s.calls_view(0).len(), 1);
         assert!(s.calls.is_empty());
     }
 
@@ -4308,6 +4593,63 @@ mod tests {
         assert_eq!(say("You've hit your session limit, resets 3pm"), None, "said well already");
         // a certificate or a proxy is not a missing network
         assert!(say("API Error: Unable to connect to API: self signed certificate").is_none_or(|(w, _)| !w.contains("internet connection")));
+    }
+
+    /// The window's view is built from the first block and call that may have changed only (`view_since`). Whatever comes, in
+    /// whatever order, what the window puts together from it is the whole view.
+    #[test]
+    fn a_view_from_its_first_change_adds_up_to_the_whole_view() {
+        let mut sent = 0;
+        for seed in 1..=24u64 {
+            let (mut old, mut blocks, mut rows) = (vec![], Vec::<Value>::new(), Vec::<Value>::new());
+            super::random_run(seed, |s, k, roll| {
+                if roll(50) == 0 {
+                    s.mark_rejected(0);
+                }
+                if roll(3) != 0 {
+                    return;
+                }
+                let (from, v) = s.view_since(&mut old);
+                let (list, calls) = (v["blocks"].as_array().unwrap(), v["calls"].as_array().unwrap());
+                let calls_from = v["calls_from"].as_u64().unwrap() as usize;
+                assert!(from <= blocks.len() && calls_from <= rows.len(), "seed {seed}, event {k}: a gap");
+                blocks.truncate(from);
+                blocks.extend(list.iter().cloned());
+                rows.truncate(calls_from);
+                rows.extend(calls.iter().cloned());
+                sent += list.len();
+                let whole = s.view();
+                assert_eq!(json!(blocks), whole["blocks"], "seed {seed}, after event {k}");
+                assert_eq!(json!(rows), whole["calls"], "seed {seed}, after event {k}");
+                // (the messages waiting come after the blocks: they are sent again with each)
+                blocks.truncate(s.blocks.len());
+            });
+        }
+        assert!(sent > 2_000, "{sent}");
+    }
+
+    /// tazuna closed or died while the tests ran: the check read "checking", its spinner turning, whenever the conversation
+    /// was opened again (Sign-off, 2026-12-23).
+    #[test]
+    fn a_check_its_program_ended_with_is_not_running_when_the_conversation_is_opened_again() {
+        let mut s = Session::new("", "high");
+        s.apply(&json!({"type": "harness_user", "text": "fix it"}), 0.0);
+        s.apply(&json!({"type": "result", "subtype": "success", "result": "done", "total_cost_usd": 0.1, "duration_ms": 9}), 10.0);
+        s.apply(&json!({"type": "harness_verify_start", "cmd": "make test"}), 20.0);
+        s.apply(&json!({"type": "harness_process_end"}), 30.0);
+        assert_eq!(s.activity, Activity::Done);
+        let v = s.view();
+        let check = v["blocks"].as_array().unwrap().iter().find(|b| b["kind"] == "verify").unwrap().clone();
+        assert_eq!((check["ok"].clone(), check["stopped"].clone(), check["secs"].clone()), (json!(false), json!(true), json!(0.01)), "{check}");
+        // opened while another window runs it: still at it there
+        s.at_work_elsewhere();
+        let open = |s: &Session| s.blocks.iter().filter(|b| matches!(b, Block::Verify(v) if v.ok.is_none() && !v.stopped)).count();
+        assert_eq!(open(&s), 1);
+        // one stopped before the message that window is at now stays stopped
+        s.apply(&json!({"type": "harness_verify_done", "ok": false, "stopped": true, "secs": 1.0}), 40.0);
+        s.apply(&json!({"type": "harness_user", "text": "go on"}), 50.0);
+        s.at_work_elsewhere();
+        assert_eq!(open(&s), 0);
     }
 
     #[test]

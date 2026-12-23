@@ -138,7 +138,7 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
                   <span className="block truncate text-[11.5px] text-faint"><span className="flex min-w-0"><span className="truncate">{tilde(p.path, home)}</span>{p.count ? <span className="flex flex-none items-center"><Sep />{p.count} conversation{p.count === 1 ? "" : "s"}</span> : null}</span></span></span>
               </button>
             ))}
-            <button onClick={onFolder} className={`${row} ${projects.length ? "" : "border border-dashed border-line-strong bg-card py-4!"}`}>
+            <button onClick={onFolder} className={`${row} ${projects.length ? "" : "mx-2 w-[calc(100%-1rem)]! border border-dashed border-line-strong bg-card py-4!"}`}>
               <Plus size={14} strokeWidth={1.5} className="flex-none text-muted" />
               <span className="min-w-0 flex-1 text-ink">Open a folder…</span>
             </button>

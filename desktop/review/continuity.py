@@ -49,7 +49,7 @@ def quit(t):   # ctrl-d, and what it says as it ends
 def twice():
     hp = place(); a = first(hp); say(a, "say one", "I have: one."); b = term(hp, "-c"); ck("a second terminal opens it as it is", "say one" in b.text() and "stand-in-1" in b.text(), b)
     say(b, "say two", "I have: one, two."); t0 = time.time(); a.until("I have: one, two.", 6); ck(f"what ended in the second shows in the first by itself ({time.time() - t0:.1f} s)", "I have: one, two." in a.text() and time.time() - t0 < 3, a)
-    ck("and says where from", "1 message came in from another window" in a.text(), a); say(a, "say three", "I have: one, two, three."); ck("the first goes on after it, nothing lost", "I have: one, two, three." in a.text(), a)
+    ck("and says where from", "The last message came in from another window" in a.text(), a); say(a, "say three", "I have: one, two, three."); ck("the first goes on after it, nothing lost", "I have: one, two, three." in a.text(), a)
     b.until("two, three.", 6); ck("and back", "I have: one, two, three." in b.text(), b)
     for t in (a, b): t.key("\x1b[O", .1)
     a.key("half a thought", .2); say(b, "say four", "three, four."); a.until("three, four.", 6); ck("a draft in the box stays there", "half a thought" in box(a) and "three, four." in a.text(), a)
