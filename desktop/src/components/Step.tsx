@@ -1,4 +1,5 @@
 import { Brain, Check, ChevronRight, LoaderCircle, Square, X } from "lucide-react";
+import { EARLIER_NOW, EARLIER_WAIT, isEarlier } from "../lib/earlier";
 import { langOf, Markdown } from "../lib/markdown";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { tenths, type Change, type ToolStep } from "../lib/types";
@@ -7,6 +8,7 @@ import { editStart, linesOf, projectPath, readRange, resultCode, saysDone, short
 import { core } from "../lib/tazuna";
 import { CopyMark, useCopy } from "./Copied";
 import { CodeRow, MAX_ROWS, More } from "./DiffView";
+import { Looked, openEarlier } from "./Earlier";
 import { Sep } from "./Sep";
 
 const box = "mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 select-text";
@@ -265,8 +267,8 @@ export function Elapsed({ secs }: { secs: number }) {
 
 // a step still going says so: "Running npm test", then "Ran npm test"
 // a step that waits for your answer has not started: "Run npm install · waits for you"
-const WAIT: Record<string, string> = { Read: "Read", Ran: "Run", Edited: "Edit", Wrote: "Write", Searched: "Search", Listed: "List", Fetched: "Fetch" };
-const NOW: Record<string, string> = { Read: "Reading", Ran: "Running", Edited: "Editing", Wrote: "Writing", Searched: "Searching", Listed: "Listing", Fetched: "Fetching" };
+const WAIT: Record<string, string> = { Read: "Read", Ran: "Run", Edited: "Edit", Wrote: "Write", Searched: "Search", Listed: "List", Fetched: "Fetch", ...EARLIER_WAIT };
+const NOW: Record<string, string> = { Read: "Reading", Ran: "Running", Edited: "Editing", Wrote: "Writing", Searched: "Searching", Listed: "Listing", Fetched: "Fetching", ...EARLIER_NOW };
 
 // A step before the answer, one line; a click opens what it was given and what came back (or the reasoning, where the
 // model shows it). Steps with nothing more to show do not open.
@@ -302,7 +304,10 @@ export function Step({ t, solo }: { t: ToolStep;
   // the reply's only step, a thought with words: its fold ("Thought 3 s") opens straight to them, not to a second
   // "Thought · ~42 tokens" row with its own chevron (review 20)
   if (solo && thinking && t.text?.trim() && !t.running) return <div className={`${box} font-serif`}>{t.text}</div>;
-  const more = thinking ? !!t.text?.trim() : !!(t.input && Object.keys(t.input).length) || !!t.result;
+  // a look at earlier conversations: what it found as conversations to open; its words are in the row already
+  const past = !thinking && isEarlier(t.name ?? "") && !t.declined;
+  const handle = past && typeof t.input?.conversation === "string" ? t.input.conversation.replace(/^\[|\]$/g, "") : null;
+  const more = past ? !!t.result : thinking ? !!t.text?.trim() : !!(t.input && Object.keys(t.input).length) || !!t.result;
   const path = (k: string) => (typeof t.input?.[k] === "string" ? (t.input[k] as string) : null);
   const file = !thinking && /^(Read|read|Edit|edit|Write|write|MultiEdit|multi_edit)$/.test(bare(t.name ?? "")) ? path("file_path") ?? path("path") : null;
   // a subagent: its own conversation opens beside this one (App listens for "tazuna-agent")
@@ -324,9 +329,9 @@ export function Step({ t, solo }: { t: ToolStep;
         <span className="flex min-w-0 items-baseline gap-2 leading-[18px]">
         <span className={`flex-none whitespace-nowrap ${t.running && !t.waiting ? "tz-live" : ""}`}>{t.waiting ? `${WAIT[t.verb] ?? t.verb}: waits for you` : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
         {/* a file from the conversation's folder, its name in ink; anything else as the core named it */}
-        {file ? <PathLabel path={file} cwd={t.cwd} interactive={false} className="text-[11.5px]" /> : t.target && <span title={t.target} className="truncate font-mono text-[11.5px] text-ink-2">{t.target}</span>}
+        {file ? <PathLabel path={file} cwd={t.cwd} interactive={false} className="text-[11.5px]" /> : t.target && <span title={t.target} className={`truncate text-ink-2 ${handle ? "" : "font-mono text-[11.5px]"}`}>{t.target}</span>}
         {/* (-ml-2 takes back the row's gap: the hairline has the same room on both sides) */}
-        {t.detail && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">{t.detail}</span></span>}
+        {t.detail && <span className="-ml-2 flex flex-none items-center whitespace-nowrap text-faint"><Sep /><span className="self-baseline">{t.detail}</span></span>}
         {t.stopped && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">stopped</span></span>}
         {t.declined && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">declined</span></span>}
         {/* the time beside the step, not at the far right (the eye went 600 px for it) */}
@@ -338,11 +343,13 @@ export function Step({ t, solo }: { t: ToolStep;
         title={`Peek ${file}`} className="flex-none rounded px-1.5 py-0.5 text-[11.5px] text-faint hover:bg-hover hover:text-accent-ink">Peek</button>}
       {agent && <button onClick={() => window.dispatchEvent(new CustomEvent("tazuna-agent", { detail: t.id }))} title="See what this subagent did: its reasoning, steps and answers"
         className="flex-none rounded px-1.5 py-px text-[12px] text-accent-ink">{t.running ? "Watch" : "Open"}</button>}
+      {handle && t.ok && !t.running && <button onClick={() => openEarlier(handle, Number(t.input?.message) || undefined)} title="Open that conversation"
+        className="flex-none rounded px-1.5 py-px text-[12px] text-accent-ink hover:bg-hover">Open</button>}
       </div>
       {/* a thought still coming: its latest lines under the row; top fade activates ONLY once content overflows 5 lines
           so lines 1–5 are crisp full-contrast from token #1 (review 24: unconditional mask erased lines 1–2) */}
       {tail && <div ref={tailRef} aria-live="off" className={`${box} font-serif !max-h-[calc(16px+5lh)] !overflow-hidden flex flex-col justify-end ${tailOver ? "[mask-image:linear-gradient(to_bottom,transparent_4px,#000_28px)]" : ""}`}><div>{t.text!.trimStart()}</div></div>}
-      {shownOpen && (thinking ? <div className={`${box} font-serif`}>{t.text}</div> : <>
+      {shownOpen && (thinking ? <div className={`${box} font-serif`}>{t.text}</div> : past && t.ok ? <Looked result={t.result ?? ""} query={typeof t.input?.query === "string" ? t.input.query : ""} handle={handle} /> : <>
         {t.input && Object.keys(t.input).length > 0 && <Given name={t.name ?? ""} input={t.input} cwd={t.cwd} result={t.result} change={t.change} unsure={t.unsure} />}
         {/* an edit's or a write's "updated successfully" says nothing its diff does not */}
         {t.result && !(t.ok && drawsChange(t.name ?? "", t.input) && saysDone(t.result)) && <Result name={t.name ?? ""} text={t.result} ok={t.ok} input={t.input} cwd={t.cwd} />}

@@ -83,9 +83,9 @@ const dollars = (typed: string) => typed.trim().replace(/^\$\s*/, "").replace(/^
 const amountText = (n: number) => n.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 });
 
 /** The settings the core keeps, each as one word: what was asked and what came back are compared by it. */
-type Kept = "route" | "data" | "compact" | "reasoning" | "cap";
+type Kept = "route" | "data" | "compact" | "reasoning" | "recall" | "cap";
 const keptNow = (x: Settings): Record<Kept, string> => ({ route: x.route ? "on" : "off", data: x.data_any ? "any" : "trusted", compact: x.autocompact == null ? "default" : String(x.autocompact),
-  reasoning: x.reasoning_as_text === "off" ? "off" : "auto", cap: x.spend_cap == null ? "none" : String(x.spend_cap) });
+  reasoning: x.reasoning_as_text === "off" ? "off" : "auto", recall: x.recall === false ? "off" : "on", cap: x.spend_cap == null ? "none" : String(x.spend_cap) });
 
 /** What was typed and not saved when Settings closed: there again when it opens (a key never is). */
 const left: { cap?: string; hook?: { cwd: string; text: string }; keys?: string; server?: { name: string; target: string } } = {};
@@ -557,6 +557,10 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
                 {saving("route")}
                 <Switch label="Answer general questions as a chat" on={(waiting.route ?? (st.route ? "on" : "off")) === "on"} onChange={(on) => keep("route", on ? "on" : "off", () => core.setRoute(on))} />
               </Row>
+              {st.recall !== undefined && <Row title="Look up earlier conversations" note={<>When you refer to earlier work, the agent can search this project's past conversations. What it reads goes to the model you use. Applies to new conversations.{notSaved("recall")}</>}>
+                {saving("recall")}
+                <Switch label="Look up earlier conversations" on={(waiting.recall ?? keptNow(st).recall) === "on"} onChange={(on) => keep("recall", on ? "on" : "off", () => core.setRecall(on))} />
+              </Row>}
               {st.autocompact !== undefined && <Row title="Auto-compact" note={<>Summarise older turns automatically once context reaches this share of the window.{notSaved("compact")}</>}>
                 {saving("compact")}
                 {/* a percent of the user's own, written in its file, is a key of its own: nothing was chosen */}

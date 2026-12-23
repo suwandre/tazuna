@@ -60,6 +60,7 @@ mod changes;
 mod create;
 mod continuity;
 mod realuse;
+mod recall;
 mod recap;
 mod versions;
 mod worktree;
@@ -444,6 +445,9 @@ fn main() -> Result<()> {
     }
     if std::env::args().nth(1).as_deref() == Some("mcp") {
         return mcp::serve();
+    }
+    if std::env::args().nth(1).as_deref() == Some("recall-digest") {
+        return recall::digest_now();
     }
     if std::env::args().nth(1).as_deref() == Some("mcp-proxy") {
         // a remote MCP server as a local one for claude, with tazuna's login (mcpc.rs)
@@ -1993,8 +1997,8 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 67] = ["send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
-            "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text",
+        const OPS: [&str; 68] = ["send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+            "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
@@ -2911,7 +2915,7 @@ fn app_server(a: &Args) -> Result<()> {
                             let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on(),
                                 "unsaved": unsaved.take(), "keys_error": models::keys_unreadable(), "model_blocked": untrusted_in_use(&live).is_some(),
                                 "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&log, now.saturating_sub(86_400)),
-                                "autocompact": live::autocompact(), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
+                                "autocompact": live::autocompact(), "recall": recall::enabled(), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
                         }
                         // a provider's key from the settings page: saved and its host trusted, as /login does
@@ -3042,6 +3046,11 @@ fn app_server(a: &Args) -> Result<()> {
                         Some("route") => {
                             // kept for every conversation, open ones too, and for the next terminal session
                             unsaved = keep_setting(live::route_file(), (cmd["on"] != true).then_some("off")).err().map(|e| format!("{e:#}"));
+                        }
+                        // whether the agent may look up the project's earlier conversations: from the next conversation on (the
+                        // tools of one under way start its cached prompt)
+                        Some("recall") => {
+                            unsaved = keep_setting(recall::setting_file(), (cmd["on"] != true).then_some("off")).err().map(|e| format!("{e:#}"));
                         }
                         // MCP servers for every model (~/.config/tazuna/mcp.json), as the terminal's /mcp: the settings page lists
                         // them, adds, removes and checks one (logging in where it asks), and switches them on or off (remembered)
@@ -4517,7 +4526,7 @@ fn recap_for(base: &Path, here: &[&str], cwd: &Path, id: &str) -> Result<recap::
     let (e, s) = earlier_session(base, here, cwd, id)?;
     let title = e.first.lines().next().unwrap_or_default().chars().take(120).collect::<String>();
     let (text, brief) = (recap::summary(&s, &title, &e.ago(), &e.model), recap::brief(&s, &title, &e.ago(), &e.model));
-    Ok(recap::Recap { id: e.id.clone(), title, text, brief })
+    Ok(recap::Recap { handle: recall::handle(e.ids.first().unwrap_or(&e.id)), id: e.id.clone(), title, text, brief })
 }
 
 /// An earlier conversation of `cwd` by any of its ids, replayed into a session of its own: for its summary (`recap_for`),
@@ -4528,6 +4537,12 @@ fn earlier_session(base: &Path, here: &[&str], cwd: &Path, id: &str) -> Result<(
     if e.ids.iter().any(|i| here.contains(&i.as_str())) {
         anyhow::bail!("that is this conversation: pick an earlier one");
     }
+    let s = replayed(&e);
+    Ok((e, s))
+}
+
+/// A conversation's recordings played into a session of its own.
+fn replayed(e: &Earlier) -> Session {
     let mut s = Session::new("", "");
     s.replaying = true;
     for p in &e.recordings {
@@ -4540,7 +4555,7 @@ fn earlier_session(base: &Path, here: &[&str], cwd: &Path, id: &str) -> Result<(
             }
         }
     }
-    Ok((e, s))
+    s
 }
 
 /// The sessions the conversation in `live` is, for `recap_for`.
@@ -4731,6 +4746,8 @@ fn sessions_reply(base: &Path, dirs: &[PathBuf], removed: bool, full: &[&str]) -
     let lists = sessions_by_folder(base, &all, removed);
     let row = |e: &Earlier| json!({
         "id": e.id, "first": e.first.chars().take(120).collect::<String>(), "last_at": e.last_at, "messages": e.messages,
+        // what the `earlier` tool calls it: the window opens the conversations a search found
+        "handle": recall::handle(recall::first_id(e)),
         // its latest run's model: the desktop's sidebar marks each conversation with its provider
         "model": e.model,
         "named": e.named,
@@ -7465,6 +7482,21 @@ fn run_live(
                         _ => {}
                     }
                     s.apply(&json!({"type": "harness_info", "text": format!("route: {}, general questions inside a project are answered as a chat when on (/route on, /route off; /agent TEXT always goes to the agent)", if route_on { "on" } else { "off" })}), at);
+                    continue;
+                }
+                // /recall on|off: whether the agent may look up the project's earlier conversations. Kept, as in the app's
+                // Settings: the tools of the conversation under way start its cached prompt and stay as they are
+                if text == "/recall" || text.starts_with("/recall ") {
+                    let at = live.elapsed_ms();
+                    let saved = match text["/recall".len()..].trim() {
+                        "on" => keep_setting(recall::setting_file(), None),
+                        "off" => keep_setting(recall::setting_file(), Some("off")),
+                        _ => Ok(()),
+                    };
+                    s.apply(&json!({"type": "harness_info", "text": match saved {
+                        Ok(()) => format!("recall: {}, when you refer to earlier work the agent can look it up in this project's conversations (/recall on, /recall off; a new conversation follows it)", if recall::enabled() { "on" } else { "off" }),
+                        Err(e) => format!("recall: not saved: {e:#}"),
+                    }}), at);
                     continue;
                 }
                 // /explorer [on|off|MODEL], /verify [on|off], /review [on|off|MODEL]: as their flags at start, for the rest of
@@ -11525,6 +11557,7 @@ not json"#;
         assert_eq!(newest[0]["counts"], json!({"": 39, "Old": 1}), "the one in Old is too old for the list but counted");
         assert_eq!(newest[0]["projects"], json!(["Old"]));
         let all = sessions_reply(&base, &dirs, false, &[home.to_str().unwrap()]).0;
+        assert!(all[0]["list"].as_array().unwrap().iter().all(|r| r["handle"] == recall::handle(r["id"].as_str().unwrap())), "as the earlier tool names each: {all:?}");
         assert_eq!(all[0]["list"].as_array().unwrap().len(), 40);
         assert!(all[0]["list"].as_array().unwrap().iter().any(|r| r["project"] == "Old"));
         std::fs::remove_dir_all(&base).ok();

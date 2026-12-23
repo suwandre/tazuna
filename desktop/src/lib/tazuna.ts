@@ -205,6 +205,8 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   autocompact?: number | null;
   /** reasoning as text where a provider drops the reasoning field (auto: the core finds where; absent: a core before it) */
   reasoning_as_text?: "auto" | "off" | "on";
+  /** whether the agent may look up a project's earlier conversations (core 0.13.0 on) */
+  recall?: boolean;
   /** core 0.11 on: why the last setting sent was not kept (said once); why keys.json cannot be read; the model in use is not
    * one the data policy lets see the code, so nothing is sent */
   unsaved?: string | null; keys_error?: string | null; model_blocked?: boolean };
@@ -237,7 +239,9 @@ export type SessionRow = { id: string; first: string; last_at: number; messages:
   /** the project of its folder it is filed in (core 0.4.20 on) */
   project?: string | null;
   /** kept at the top of the list since then (core 0.11.0 on) */
-  pinned?: number | null };
+  pinned?: number | null;
+  /** what the agent's `earlier` tool calls it (core 0.13.0 on): a conversation it found is opened by it */
+  handle?: string };
 /** `removed`: the conversations taken off the lists, asked for with `removed` (core 0.2.0 on), for the Removed group;
  * `projects`: each folder's projects (core 0.4.20 on); `folder`: its one real path; `pinned`: the pinned ones in their order,
  * of any folder (`dir`; both core 0.11.0 on) */
@@ -424,6 +428,7 @@ export const core = {
   /** Claude's auto-compact threshold, a percent (null: Claude's default); taken as each claude process starts */
   setAutocompact: (value: number | null) => to("op", { msg: { op: "autocompact", value } }),
   /** reasoning as text where a provider drops it: auto (the default), off or on; taken as each own-loop engine starts */
+  setRecall: (on: boolean) => to("op", { msg: { op: "recall", on } }),
   setReasoningAsText: (value: "auto" | "off" | "on") => to("op", { msg: { op: "reasoning_as_text", value } }),
   /** MCP servers (src/mcpc.rs), as the terminal's /mcp: list, on or off, add (a URL, or a command and its arguments), remove,
    * check (login: log in again first) */

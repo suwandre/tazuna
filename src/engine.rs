@@ -302,10 +302,9 @@ fn tool_list(mode: &str, web: bool) -> Vec<Value> {
     if std::env::var_os("TAZUNA_SUBAGENTS").is_some() && mode != "handoff" {
         fns.push(agent_tool());
     }
-    // a conversation started with an earlier one picked (recap.rs, under measurement): the tool that reads it, run by the
-    // lean server's `call` as the other lean tools are; it reads only this project's recordings, so it never asks
-    if crate::mcp::earlier().is_some() && mode != "handoff" {
-        let t = crate::recap::tool();
+    // earlier conversations (recall.rs, or the one picked: recap.rs), run by the lean server's `call` as the other lean tools
+    // are; it reads only this project's recordings, so it never asks
+    if let Some(t) = crate::mcp::earlier_tool() {
         fns.push(json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}));
     }
     fns
@@ -3213,12 +3212,13 @@ impl Loop {
 /// text could make it send data out (security review, 2026-11-05), so it asks wherever bash asks, but in `handoff`: a
 /// chat's message handed to the agent (live.rs hand_off), alone in a fresh conversation. There everything else asks, a
 /// read and an MCP call too: a page could have the agent read a key and fetch a URL with it (review, 2026-11-21). `search`
-/// (there only: `tool_list`) sends a query alone, like fetch a URL.
+/// (there only: `tool_list`) sends a query alone, like fetch a URL. `earlier` reads this project's conversations here, and
+/// ends fetch for that turn (mcp.rs `recalled`).
 fn asks(mode: &str, tool: &str) -> bool {
     match mode {
         "default" | "plan" => matches!(tool, "bash" | "write" | "edit" | "fetch"),
         "acceptEdits" => matches!(tool, "bash" | "fetch"),
-        "handoff" => !matches!(tool, "fetch" | "search"),
+        "handoff" => !matches!(tool, "fetch" | "search" | "earlier"),
         _ => false,
     }
 }
@@ -7342,6 +7342,7 @@ session: "s".into(),
         for tool in ["bash", "write", "edit", "read", "grep", "glob", "mcp"] {
             assert!(super::asks("handoff", tool), "{tool}: a page could have it read a key and send it out");
         }
+        assert!(!super::asks("handoff", "earlier"), "it ends fetch for the turn instead (mcp.rs `recalled`)");
         assert!(super::asks("default", "fetch") && super::asks("acceptEdits", "fetch"), "elsewhere fetch asks wherever bash does");
         assert!(!super::asks("bypassPermissions", "bash") && !super::asks("default", "read"));
         // through the loop: a read of a key asks, and a no is honoured

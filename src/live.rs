@@ -314,6 +314,10 @@ const BOSS_RULE: &str = "You are the lead engineer. You do not touch the reposit
 - tester: runs the tests, type checks or builds you name and reports only the failures.
 Work like this: ask the explorer until you understand the task and the code (independent questions in parallel); decide the change and hand it to the implementer with precise instructions (parallel implementers only for parts in different files); have the tester run the relevant checks; review the reports and delegate fixes until the task is done. Keep your own messages short.";
 
+/// What tells the `earlier` tool's process what it offers (mcp.rs, recall.rs): set for the conversation that has it, taken
+/// out of an inherited environment everywhere else.
+const EARLIER_VARS: [&str; 3] = ["LEAN_RECALL", "LEAN_HERE", "LEAN_EARLIER"];
+
 /// `tazuna boss-hook`: denies the main agent every tool but delegation (subagent calls carry an `agent_id`).
 pub fn boss_hook() -> Result<()> {
     let mut input = String::new();
@@ -953,6 +957,9 @@ pub struct Live {
     /// TAZUNA_EARLIER_TOOL (recap.rs): the picked conversation's summary with the `earlier` tool (the default), alone
     /// (`off`), or a brief and the tool (`pointer`).
     pub lookup: crate::recap::Lookup,
+    /// The setting "Look up earlier conversations" (recall.rs) as this conversation began: a change holds from the next one,
+    /// so the tools its cached prompt starts with stay as they are.
+    pub recall: bool,
     /// The picked conversation the agent is started with the `earlier` tool for (LEAN_EARLIER): set when a conversation's
     /// first message takes it, kept for the conversation (a respawn keeps the tool), cleared by `restart`.
     earlier_tool: Option<String>,
@@ -1116,6 +1123,7 @@ impl Live {
             recap_sent: None,
             recap_kept: None,
             lookup: crate::recap::Lookup::from_env(),
+            recall: crate::recall::enabled(),
             earlier_tool: None,
             continues: None,
             earlier: Vec::new(),
@@ -1526,6 +1534,31 @@ impl Live {
         self.earlier_tool.as_deref().filter(|_| self.handoff.is_none() && self.profile != Profile::Chat)
     }
 
+    /// Whether this agent process can look up the project's earlier conversations (recall.rs), as LEAN_RECALL says it: every
+    /// live session but a chat, which has no tools, from its first message on (the tool list starts the cached prompt, so it
+    /// never comes or goes later), and a turn a chat handed over. A headless run is a task, not a conversation: only where
+    /// TAZUNA_RECALL asks for it (bench/earlier).
+    fn recall_for_spawn(&self) -> Option<&'static str> {
+        let task = self.mode == "headless" && std::env::var("TAZUNA_RECALL").is_ok_and(|v| v.trim() == "1");
+        match (self.handoff.is_some(), self.profile) {
+            _ if !self.recall || self.lookup == crate::recap::Lookup::Off || (self.mode == "headless" && !task) => None,
+            (true, _) => Some("handoff"),
+            (false, Profile::Chat) => None,
+            (false, _) => Some("1"),
+        }
+    }
+
+    /// The variables of the `earlier` tool's process: the looking up (with the recording being written, to leave this
+    /// conversation out) and the picked conversation. Empty: no such tool.
+    fn earlier_env(&self) -> Vec<(&'static str, String)> {
+        let mut env = vec![];
+        if let Some(how) = self.recall_for_spawn() {
+            env.extend([("LEAN_RECALL", how.to_string()), ("LEAN_HERE", self.rec_path.to_string_lossy().into_owned())]);
+        }
+        env.extend(self.earlier_for_spawn().map(|id| ("LEAN_EARLIER", id.to_string())));
+        env
+    }
+
     /// `sent`: what the model gets instead of `text` (a handed-over turn's message with the chat's exchanges before it).
     fn start_run(&mut self, text: &str, attach: bool, sent: Option<&str>) -> Result<()> {
         // the first artifact link on the claude path: claude again with its Artifact tool, resuming the session (one cache
@@ -1582,7 +1615,12 @@ impl Live {
             self.earlier_tool = Some(r.id.clone());
         }
         // what goes (the card shows it); the checkpoint keeps the pick itself, so a retry decides again
-        let went = recap.as_ref().map(|r| r.sent(self.lookup, self.earlier_tool.as_deref() == Some(r.id.as_str())));
+        // (a pick in a conversation under way: its tool is there already where it can look up any, and the hint names this one)
+        let named = self.lookup != crate::recap::Lookup::Off && self.recall_for_spawn() == Some("1");
+        let went = recap.as_ref().map(|r| match self.earlier_tool.as_deref() == Some(r.id.as_str()) {
+            false if named => r.sent_named(),
+            tool => r.sent(self.lookup, tool),
+        });
         let sent = first.as_deref().unwrap_or(text);
         let sent = match &went {
             Some(r) => crate::recap::with_recap(r, sent),
@@ -1941,6 +1979,7 @@ impl Live {
         self.add_dirs.clear();
         (self.carry, self.continues, self.earlier, self.resume_at, self.pending_resume) = (Vec::new(), None, Vec::new(), None, None);
         (self.recap, self.recap_sent, self.earlier_tool) = (None, None, None);
+        self.recall = crate::recall::enabled();
         self.mapped = resume.is_some(); // a new conversation's first message gets the map
         let text = match &resume {
             Some(id) => format!("── resumed session {} ──", id.chars().take(8).collect::<String>()),
@@ -3578,11 +3617,11 @@ impl Live {
             if self.connectors {
                 cmd.env("TAZUNA_MCP", "1");
             }
-            // the picked conversation's `earlier` tool (recap.rs), for this conversation only: never one inherited
-            match self.earlier_for_spawn() {
-                Some(id) => cmd.env("LEAN_EARLIER", id),
-                None => cmd.env_remove("LEAN_EARLIER"),
-            };
+            // the `earlier` tool (recall.rs, recap.rs), for this conversation only: never one inherited
+            for k in EARLIER_VARS {
+                cmd.env_remove(k);
+            }
+            cmd.envs(self.earlier_env());
             // the added folders count as the project in its permission checks (engine.rs `added_dirs`)
             if !self.add_dirs.is_empty() && let Ok(dirs) = std::env::join_paths(&self.add_dirs) {
                 cmd.env("TAZUNA_ADD_DIRS", dirs);
@@ -3637,15 +3676,18 @@ impl Live {
             cmd.arg("--add-dir").arg(d);
         }
         // the `earlier` tool only reads this project's recordings: it never asks
-        let allowed = match (self.turn_mode().1, self.earlier_for_spawn()) {
-            ("", Some(_)) => "mcp__lean__earlier".to_string(),
-            (a, Some(_)) => format!("{a},mcp__lean__earlier"),
-            (a, None) => a.to_string(),
+        let earlier = self.earlier_env();
+        let allowed = match (self.turn_mode().1, earlier.is_empty()) {
+            ("", false) => "mcp__lean__earlier".to_string(),
+            (a, false) => format!("{a},mcp__lean__earlier"),
+            (a, true) => a.to_string(),
         };
         if !allowed.is_empty() {
             cmd.args(["--allowedTools", &allowed]);
         }
-        cmd.env_remove("LEAN_EARLIER");
+        for k in EARLIER_VARS {
+            cmd.env_remove(k);
+        }
         // the user's commands and skills made with /create (behave.rs), as a plugin where claude runs them itself
         if self.claude_commands() && let Some(d) = crate::behave::plugin_dir() {
             cmd.arg("--plugin-dir").arg(d);
@@ -3766,9 +3808,9 @@ impl Live {
                 if self.handoff.is_some() {
                     env["LEAN_FETCH"] = json!("1");
                 }
-                // a conversation started with an earlier one picked: the tool that reads it (recap.rs, under measurement)
-                if let Some(id) = self.earlier_for_spawn() {
-                    env["LEAN_EARLIER"] = json!(id);
+                // earlier conversations: the tool that finds and reads them
+                for (k, v) in &earlier {
+                    env[*k] = json!(v);
                 }
                 let mcp = json!({"mcpServers": {"lean": {"type": "stdio", "command": exe, "args": ["mcp"], "env": env}}}).to_string();
                 // cc-mid: lean prompt and tools, no skills or other MCP servers
@@ -3794,9 +3836,12 @@ impl Live {
             cmd.arg("--mcp-config").arg(c);
         }
         // the repo profiles have Claude Code's tools, not the lean ones: the lean server with the `earlier` tool alone
-        if matches!(self.profile, Profile::Repo | Profile::RepoLean) && let Some(id) = self.earlier_for_spawn() {
+        if matches!(self.profile, Profile::Repo | Profile::RepoLean) && !earlier.is_empty() {
             let exe = std::env::current_exe().context("locating the tazuna binary")?;
-            let env = json!({"LEAN_EARLIER": id, "LEAN_TOOLS": "earlier"});
+            let mut env = json!({"LEAN_TOOLS": "earlier"});
+            for (k, v) in &earlier {
+                env[*k] = json!(v);
+            }
             cmd.arg("--mcp-config").arg(json!({"mcpServers": {"lean": {"type": "stdio", "command": exe, "args": ["mcp"], "env": env}}}).to_string());
         }
         let mut settings = json!({});
@@ -4672,12 +4717,15 @@ mod tests {
     fn a_handed_over_turn_on_claude_is_the_lean_agent_with_only_the_web_allowed() {
         for (profile, connectors) in [(Profile::Chat, false), (Profile::Lean, true), (Profile::Repo, false), (Profile::RepoLean, false)] {
             let (mut live, dir) = stub::live(&format!("handoff-tools-{}", profile.name()));
-            (live.profile, live.permission_mode, live.connectors) = (profile, "bypassPermissions".into(), connectors);
-            (live.boss, live.explorer) = (Some("haiku".into()), Some("sonnet".into()));
+            (live.profile, live.permission_mode, live.connectors, live.mode) = (profile, "bypassPermissions".into(), connectors, "live");
+            (live.boss, live.explorer, live.recall) = (Some("haiku".into()), Some("sonnet".into()), profile != Profile::RepoLean);
             live.hand_off("weather in Berlin now?", "weather in Berlin now?", HANDOFF_NEEDS).unwrap();
             let a = stub::started(&dir);
             let f = |name: &str| stub::flag(&a, name);
-            assert_eq!((f("--permission-mode").as_deref(), f("--allowedTools").as_deref()), (Some("default"), Some("mcp__lean__fetch,WebSearch")), "{profile:?}");
+            // earlier conversations too, where the setting is on: reading them ends fetch for the turn (mcp.rs `recalled`)
+            let allowed = if live.recall { "mcp__lean__fetch,WebSearch,mcp__lean__earlier" } else { "mcp__lean__fetch,WebSearch" };
+            assert_eq!((f("--permission-mode").as_deref(), f("--allowedTools").as_deref()), (Some("default"), Some(allowed)), "{profile:?}");
+            assert_eq!(f("--mcp-config").is_some_and(|c| c.contains(r#""LEAN_RECALL":"handoff""#)), live.recall, "{profile:?}: {a:?}");
             assert_eq!(f("--tools").as_deref(), Some(if connectors { "WebSearch,ToolSearch" } else { "WebSearch" }), "{profile:?}: no Read, Grep or Glob");
             assert!(f("--mcp-config").is_some_and(|c| c.contains("LEAN_FETCH")) && f("--resume").is_none(), "{profile:?}: the lean tools with fetch, a fresh conversation: {a:?}");
             assert!(!a.iter().any(|x| x == "--agents" || x == "--plugin-dir" || x.contains("boss-hook") || x == "--append-system-prompt"), "{profile:?}: one plain agent: {a:?}");
@@ -6064,7 +6112,7 @@ mod tests {
     }
 
     fn picked() -> crate::recap::Recap {
-        crate::recap::Recap { id: "old-1".into(), title: "fix the login".into(), text: "SUMMARY OF IT".into(), brief: "BRIEF OF IT".into() }
+        crate::recap::Recap { id: "old-1".into(), title: "fix the login".into(), text: "SUMMARY OF IT".into(), brief: "BRIEF OF IT".into(), handle: "k3f9a".into() }
     }
 
     /// A conversation that starts with a pick gets the `earlier` tool (pre-allowed: it only reads the project's
@@ -6122,6 +6170,52 @@ mod tests {
         assert!(a.iter().any(|x| x.contains(r#""LEAN_EARLIER":"old-1""#) && x.contains(r#""LEAN_TOOLS":"earlier""#)), "{a:?}");
         let f = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
         assert_eq!(f("--allowedTools").as_deref(), Some("mcp__lean__earlier"), "it alone, where nothing else is pre-allowed");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A live session can look up the project's earlier conversations on its own from its first message on, in every profile
+    /// but a chat, and after a restart too: the tools its cached prompt starts with never change. A headless run, and one with
+    /// the setting off, has none.
+    #[cfg(unix)]
+    #[test]
+    fn a_live_session_can_look_up_earlier_conversations_from_its_start() {
+        let offered = |a: &[String]| (a.iter().any(|x| x.contains(r#""LEAN_RECALL":"1""#) && x.contains(r#""LEAN_HERE":""#)),
+            a.iter().position(|x| x == "--allowedTools").is_some_and(|i| a[i + 1].split(',').any(|t| t == "mcp__lean__earlier")));
+        for (profile, mode, on, want) in [(Profile::Repo, "live", true, true), (Profile::RepoLean, "live", true, true), (Profile::Lean, "live", true, true),
+            (Profile::Chat, "live", true, false), (Profile::Repo, "headless", true, false), (Profile::Repo, "live", false, false)]
+        {
+            let (mut live, dir) = stub::live("recall");
+            (live.profile, live.mode, live.recall) = (profile, mode, on);
+            live.send_typed("do you remember yesterday?").unwrap();
+            assert_eq!(offered(&stub::started(&dir)), (want, want), "{} {mode} {on}", profile.name());
+            stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
+            stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.01}));
+            live.poll();
+            // claude again in the same conversation (another model): the same tools
+            let (m, e) = (live.model.clone(), live.effort.clone());
+            live.respawn(m, e);
+            live.send_typed("go on").unwrap();
+            assert_eq!(offered(&stub::started(&dir)), (want, want), "resumed: {} {mode} {on}", profile.name());
+            drop(live);
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+
+    /// A pick in a conversation under way that can look up any: the summary, and what to call that conversation.
+    #[cfg(unix)]
+    #[test]
+    fn a_later_pick_names_its_conversation_for_the_tool() {
+        let (mut live, dir) = stub::live("recall-pick");
+        (live.mode, live.recall) = ("live", true);
+        live.send_typed("first").unwrap();
+        stub::started(&dir);
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.01}));
+        live.poll();
+        live.recap = Some(picked());
+        live.send_typed("and now this").unwrap();
+        assert!(stub::sent(&dir, "SUMMARY OF IT\nAny of its messages in full") && stub::sent(&dir, "the `earlier` tool with conversation k3f9a."));
+        drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -6265,6 +6359,8 @@ pub(crate) mod stub {
         let _ = std::fs::remove_file(&live.rec_path);
         live.rec_path = dir.join(rec);
         live.rec = File::create(&live.rec_path).unwrap();
+        // not the user's own setting: a test that wants it on says so
+        live.recall = false;
         live
     }
 

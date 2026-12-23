@@ -8,6 +8,8 @@ import { DiffView } from "./components/DiffView";
 import { FilePeek, PEEK_FILE, type PeekRequest } from "./components/FilePeek";
 import { ReviewView } from "./components/ReviewView";
 import { Palette, Shortcuts, type Action } from "./components/Palette";
+import { OPEN_EARLIER, type OpenEarlier } from "./components/Earlier";
+import { messageAt } from "./lib/earlier";
 import { creatorMessage, dryRun, summary, widgetData, widgetId, widgets, type UserWidget } from "./lib/widgets";
 import { footprint, load, onPaletteChange, pluginActions, safeMode, setActions, setData, unload } from "./lib/plugins";
 import { SettingsView, TAB } from "./components/SettingsView";
@@ -1262,6 +1264,31 @@ export default function App() {
   // why the queue does not go on by itself
   const onHold = error ? "tazuna stopped" : !busyView(view) && failedLast(view) ? "the last reply failed" : undefined;
   const messages: Message[] = [...(view ? viewMessages(view, refused) : inTauri ? [] : demo.messages), ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
+  // a conversation the agent looked up (components/Earlier.tsx), opened at the message it was about. It is named as the tool
+  // names it; one older than the list goes back to is asked for with all of its folder's, and found once they are here
+  const [lookBack, setLookBack] = useState<(OpenEarlier & { id?: string; at: number }) | null>(null);
+  useEffect(() => {
+    const on = (e: Event) => setLookBack({ ...(e as CustomEvent<OpenEarlier>).detail, at: Date.now() });
+    window.addEventListener(OPEN_EARLIER, on);
+    return () => window.removeEventListener(OPEN_EARLIER, on);
+  }, []);
+  useEffect(() => {
+    if (!lookBack) return;
+    if (lookBack.id == null) {
+      const hit = Object.entries(sessions).flatMap(([dir, rows]) => rows.map((r) => ({ dir, id: r.id, handle: r.handle }))).find((r) => r.handle === lookBack.handle) ?? pinned.find((r) => r.handle === lookBack.handle);
+      if (hit) { open(hit.dir === home ? null : hit.dir, hit.id); setLookBack({ ...lookBack, id: hit.id }); return; }
+      const dir = folder ?? home;
+      if (dir) setFull((f) => (f.includes(dir) ? f : [...f, dir]));
+      const t = setTimeout(() => { setLookBack(null); toast("That conversation is not in your list any more", { kind: "error" }); }, 4000);
+      return () => clearTimeout(t);
+    }
+    // (gone elsewhere meanwhile: it does not jump the next time it is opened)
+    if (Date.now() - lookBack.at > 15_000) { setLookBack(null); return; }
+    if (!view?.blocks.length || !(threads.find((t) => t.tid === active)?.resume === lookBack.id || sessionIds(view).includes(lookBack.id))) return;
+    const at = lookBack.n ? messageAt(messages, lookBack.n, lookBack.asked) : -1;
+    if (at >= 0) window.dispatchEvent(new CustomEvent("tazuna-jump", { detail: at }));
+    setLookBack(null);
+  }, [lookBack, sessions, pinned, active, messages.length]);
   /** Stop: the reply ends, and what waited behind it goes back into the box (it went to the agent at once). */
   // your Stop or Send now, until the reply ends: "Stopping…" at once, not only once the core's view says so (a stop of
   // 8.7 s looked like clicks that did nothing, 2026-12-12)
@@ -1508,6 +1535,7 @@ export default function App() {
     login: ["Save a provider's API key", () => settingsAt("Providers")],
     data: ["Which providers may see your code", () => settingsAt("Privacy & spend")],
     route: ["Whether general questions may go to a chat", () => settingsAt("General")],
+    recall: ["Whether the agent may look up earlier conversations", () => settingsAt("General")],
     usage: ["Cost by day and model, cache, plan", () => setOverlay("usage")],
     keys: ["All keyboard shortcuts", () => setOverlay("shortcuts")],
     ...(folder ? {

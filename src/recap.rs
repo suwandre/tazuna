@@ -23,6 +23,8 @@ pub struct Recap {
     pub text: String,
     /// What `Lookup::Only` sends instead of `text`: the conversation named, its contents left to the tool.
     pub brief: String,
+    /// The conversation's name in the `earlier` tool (recall.rs), for a pick the tool was not started with.
+    pub handle: String,
 }
 
 /// How a picked conversation reaches the model (TAZUNA_EARLIER_TOOL).
@@ -54,6 +56,13 @@ impl Lookup {
 const TOOL_HINT: &str = "Any of its messages in full (the steps, command output, whole answers, and messages left out above): the `earlier` tool.";
 
 impl Recap {
+    /// What goes to an agent that has the tool for any conversation of the project (recall.rs) but was not started with this
+    /// one: the summary, and the tool with the conversation's name.
+    pub fn sent_named(&self) -> Recap {
+        let hint = TOOL_HINT.replace("the `earlier` tool", &format!("the `earlier` tool with conversation {}", self.handle));
+        Recap { text: format!("{}\n{hint}", self.text), ..self.clone() }
+    }
+
     /// What goes to the model; `tool`: the agent has the `earlier` tool for this conversation.
     pub fn sent(&self, lookup: Lookup, tool: bool) -> Recap {
         let text = match (lookup, tool) {
@@ -315,13 +324,68 @@ pub fn lookup(id: &str, input: &Value) -> Result<String, String> {
     let base = crate::labels::dir().map_err(|e| format!("{e:#}"))?;
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     let (_, s) = crate::earlier_session(&base, &[], &cwd, id).map_err(|e| format!("{e:#}"))?;
-    match &input["message"] {
-        Value::Null => Ok(index(&s)),
+    read(&s, &input["message"])
+}
+
+/// The conversation's messages, or the one whose number `wanted` is, in full.
+pub fn read(s: &Session, wanted: &Value) -> Result<String, String> {
+    match wanted {
+        Value::Null => Ok(index(s)),
         m => match m.as_u64().or_else(|| m.as_str()?.trim().parse().ok()) {
-            Some(n) => message(&s, n as usize),
+            Some(n) => message(s, n as usize),
             None => Err("message is a message's number, from 1; leave it out for the list".into()),
         },
     }
+}
+
+/// One message as a search reads it (recall.rs).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Words {
+    pub asked: String,
+    /// everything said in reply, between the steps too, which a summary leaves out
+    pub said: String,
+    /// where in `said` the answer begins: what came after the last step
+    pub answer: usize,
+    /// the files changed and commands run, one a line
+    pub did: String,
+}
+
+pub fn said(s: &Session) -> Vec<Words> {
+    let mut text: Vec<String> = vec![];
+    let mut answer: Vec<usize> = vec![];
+    // the files its edits named: a receipt has them too, but not in a digest, which reads no tool results
+    let mut edited: Vec<Vec<String>> = vec![];
+    for b in s.blocks.iter() {
+        match b {
+            Block::Prompt(_) => {
+                text.push(String::new());
+                answer.push(0);
+                edited.push(vec![]);
+            }
+            Block::Tool(t) if let (Some(files), Some(at), Some(x)) = (edited.last_mut(), answer.last_mut(), text.last()) => {
+                *at = x.len();
+                if !matches!(crate::ui::short_name(&t.name), "write" | "edit" | "NotebookEdit") {
+                    continue;
+                }
+                let path = crate::ui::tool_arg(t, "path");
+                let path = path.strip_prefix(s.cwd.as_str()).filter(|_| !s.cwd.is_empty()).unwrap_or(path).trim_start_matches(['/', '\\']).to_string();
+                if !path.is_empty() && !files.contains(&path) {
+                    files.push(path);
+                }
+            }
+            Block::Text { text: t, .. } if let Some(x) = text.last_mut() => {
+                if !x.is_empty() {
+                    x.push('\n');
+                }
+                x.push_str(t.trim());
+            }
+            _ => {}
+        }
+    }
+    exchanges(s).into_iter().zip(text).zip(answer).zip(edited).map(|(((x, said), answer), files)| {
+        let ran = x.commands.iter().map(|c| cut(c, 300));
+        Words { asked: x.asked, said, answer, did: files.into_iter().chain(ran).collect::<Vec<_>>().join("\n") }
+    }).collect()
 }
 
 /// What the model gets: the summary, then the user's message.
@@ -412,7 +476,7 @@ mod tests {
     /// TAZUNA_EARLIER_TOOL: the tool's hint after the summary, or the brief instead, only where the agent has the tool.
     #[test]
     fn what_goes_depends_on_the_lookup_and_the_tool() {
-        let r = Recap { id: "s1".into(), title: "t".into(), text: "SUMMARY".into(), brief: "BRIEF".into() };
+        let r = Recap { id: "s1".into(), title: "t".into(), text: "SUMMARY".into(), brief: "BRIEF".into(), ..Default::default() };
         assert_eq!(r.sent(Lookup::Off, true).text, "SUMMARY");
         assert_eq!(r.sent(Lookup::With, true).text, format!("SUMMARY\n{TOOL_HINT}"));
         assert_eq!(r.sent(Lookup::Only, true).text, "BRIEF");

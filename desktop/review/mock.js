@@ -216,6 +216,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     const K = window.__KEPT__ ??= {}, kept = { route: true, data_any: false, spend_cap: 5, spent_24h: 0.41, mcp_on: true, hook: "npm run lint -- --fix", servers: [{ name: "github", target: "https://api.githubcopilot.com/mcp/" }], ...K };
     const keep = (o) => { if (window.__UNSAVED__) K.unsaved = window.__UNSAVED__; else Object.assign(K, o); return null; };
     if (cmd === "op" && args.msg.op === "route") return keep({ route: args.msg.on });
+    if (cmd === "op" && args.msg.op === "recall") return keep({ recall: args.msg.on });
     if (cmd === "op" && args.msg.op === "spend_cap") return keep({ spend_cap: args.msg.value });
     if (cmd === "op" && args.msg.op === "data") { K.data_any = args.msg.policy === "any"; return null; }
     // Claude's auto-compact (newer cores): kept here; `__SETTINGS_MS__` holds the reply back, for its pending state;
@@ -224,7 +225,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     // reasoning as text where a provider drops it: "auto" (the default), "off" or "on"
     if (cmd === "op" && args.msg.op === "reasoning_as_text") { window.__REASONING_AS_TEXT__ = args.msg.value; return null; }
     if (cmd === "op" && args.msg.op === "settings") { setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "settings", version: "0.1.176", data_any: kept.data_any, route: kept.route, spend_cap: kept.spend_cap, spent_24h: kept.spent_24h, unsaved: kept.unsaved ?? null, keys_error: kept.keys_error ?? null, model_blocked: !!kept.model_blocked,
-      autocompact: window.__AUTOCOMPACT__ ?? null, reasoning_as_text: window.__REASONING_AS_TEXT__ ?? "auto", providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); delete K.unsaved; return null; }
+      recall: kept.recall ?? true, autocompact: window.__AUTOCOMPACT__ ?? null, reasoning_as_text: window.__REASONING_AS_TEXT__ ?? "auto", providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); delete K.unsaved; return null; }
     // a sign-in: ChatGPT through the browser, then its welcome; Copilot and SuperGrok show their code and wait there
     if (cmd === "op" && args.msg.op === "login" && PROVIDERS.find((x) => x.name === args.msg.provider)?.sign_in) {
       const p = PROVIDERS.find((x) => x.name === args.msg.provider), say = (o, ms = 20) => setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "signin", provider: p.name, ok: null, first: false, ...o } }), ms);
@@ -952,6 +953,89 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
   T.emit = (event, payload) => {
     const m = payload?.msg, proj = m?.type === "sessions" && m.dirs.find((d) => d.dir === P);
     if (proj && !proj.list.some((e) => e.id === "w1")) proj.list.push({ id: "w1", first: "Point the gateway at the new queue, and update the queue's URL in the infrastructure repo too.", last_at: Math.floor(Date.now() / 1000) - 2 * 3600, messages: 1, model: "claude-opus-5-5" });
+    return emit(event, payload);
+  };
+})();
+
+// a reply that looks earlier conversations up (the `earlier` tool, src/recall.rs): a search over them, one found message read
+// in full, then a search that finds nothing. Its conversation "e1"; what it found is "e0" (four messages, opened at the one
+// clicked) and "p3"; "old7q" is in no list. window.__EARLIER__.moment(name): "searching", "reading", "done", "latest", "output"
+(() => { const T = window.__TAURI_INTERNALS__; if (!T?.cbs) return; const inv = T.invoke.bind(T), emit = T.emit.bind(T);
+  const P = "/Users/x/api-gateway", now = Math.floor(Date.now() / 1000), u = (i, w, c, o) => ({ input: i, cache_write: w, cache_read: c, output: o });
+  const tool = (id, input, secs, result, more = {}) => ({ kind: "tool", id, name: "mcp__lean__earlier", input, result, error: false, secs, running: result == null, ...more });
+  const search = `The best 5 of 23 messages with these words. Read one in full with its conversation and message.
+[k3f9a] “Refunds are off by a cent on some orders, can you find out why?” (4 messages)
+  message 1, yesterday 14:02: Refunds are off by a cent on some orders, can you find out why?
+    reply: The refund total is rounded per line and the order total once, so three lines of 0.335 differ by a cent. Banker's rounding on the sum fixes it.
+  message 3, yesterday 14:31: And do the same for partial refunds, but keep the old rounding for orders before the switch
+    reply: Partial refunds now round once on the sum. Orders created before 2026-12-01 keep the rounding they were charged with, read from the order.
+  message 4, yesterday 14:40: ship it
+    did: npm test -- refunds, git commit -m "Refunds: round once, on the sum"
+[m4xrq] “Speed up the CI build” (9 messages)
+  message 6, Dec 18, 09:05: is the refund suite part of the slow ones?
+    reply: Yes, refunds.e2e.ts takes 2 min 10 s of the 7 min, most of it waiting for the sandbox payment provider.
+[7qwn2] “Which rounding does the ledger export use for VAT?” (2 messages)
+  message 2, Nov 30, 17:48: and for refunds?
+    reply: The same: half up, per line, as the tax office wants it.
+`;
+  const read = `Message 3 of 4
+User: And do the same for partial refunds, but keep the old rounding for orders before the switch
+
+Assistant: I'll look at how partial refunds are summed first.
+
+Step: ran \`grep -rn "roundCents" src/refunds\`
+Output: src/refunds/full.ts:41:  return roundCents(sum(lines));
+src/refunds/partial.ts:28:  return lines.map(roundCents).reduce(add, 0);
+
+Step: Edit src/refunds/partial.ts
+Input: {"old_string":"return lines.map(roundCents).reduce(add, 0);","new_string":"return roundFor(order)(sum(lines));"}
+Output: ok
+
+Assistant: Partial refunds now round once on the sum. Orders created before **2026-12-01** keep the rounding they were charged with, read from \`order.rounding\`.
+
+Files changed: src/refunds/partial.ts
+It finished.
+`;
+  const latest = `15 conversations, latest first. Read one with conversation (its messages) and message (one in full), or search with query.
+[k3f9a] “Refunds are off by a cent on some orders, can you find out why?” (yesterday 14:40, 4 messages)
+  message 4 answered: Committed: refunds round once, on the sum.
+[m4xrq] “Speed up the CI build” (Dec 18, 09:31, 9 messages)
+  message 9 answered: The build takes 4 min 20 s now, down from 7 min.
+[7qwn2] “Which rounding does the ledger export use for VAT?” (Nov 30, 17:48, 2 messages)
+  message 2 asked: and for refunds?
+(12 older not shown)
+`;
+  const output = `Nothing said has these words, but a command's output does. Read one in full with its conversation and message.
+[m4xrq] “Speed up the CI build” (Dec 18, 09:31)
+  message 6, a step's output: FAILED refunds.e2e.ts > partial refund seed=81731 (sandbox answered 503 after 30 s)
+`;
+  const ask = { kind: "prompt", text: "Do you remember yesterday, when we fixed the refund rounding? Do the same for store credit." };
+  const answer = [{ kind: "text", text: "Yes: yesterday refunds went from rounding each line to rounding once on the sum, and orders from before 2026-12-01 kept their old rounding. Store credit still rounded each line, so I gave it the same `roundFor(order)` rule. The tests pass.", live: false },
+    { kind: "done", ok: true, secs: 38, turns: 5, cost: 0.048, usage: u(2400, 0, 24_100, 1300), stopped: false }];
+  const s1 = tool("e1", { query: "refund rounding" }, 0.5, search), s2 = tool("e2", { conversation: "k3f9a", message: 3 }, 0.1, read);
+  const s3 = tool("e3", { query: "store credit" }, 0.1, "Nothing in 14 earlier conversations of this project has these words. Other words may, or leave query out for the latest conversations.");
+  const edit = { kind: "tool", id: "e4", name: "Edit", input: { file_path: `${P}/src/credit/issue.ts`, old_string: "lines.map(roundCents)", new_string: "roundFor(order)(sum(lines))" }, result: "ok", error: false, secs: 0.2, running: false };
+  const at = { searching: [ask, tool("e1", { query: "refund rounding" }, 0.3)], reading: [ask, s1, tool("e2", { conversation: "k3f9a", message: 3 }, 0.1)], done: [ask, s1, s2, s3, edit, ...answer],
+    latest: [ask, tool("e1", {}, 0.1, latest), ...answer], output: [ask, tool("e1", { query: "81731" }, 1.4, output), tool("e5", { conversation: "old7q", message: 1 }, 0.1, "Message 1 of 1\nUser: x\n\nAssistant: y\nIt finished.\n"), ...answer] };
+  const long = "The rounding happens in `src/refunds/full.ts`. Each line is rounded to a cent and the order's total once, so the two differ on orders with three or more lines.\n\n".repeat(6);
+  const old = [["Refunds are off by a cent on some orders, can you find out why?", long], ["Fix it, and add a test with three lines of 0.335", long], ["And do the same for partial refunds, but keep the old rounding for orders before the switch", long], ["ship it", `Committed: refunds round once, on the sum.\n\n${long}`]]
+    .flatMap(([q, a]) => [{ kind: "prompt", text: q }, { kind: "text", text: a, live: false }, { kind: "done", ok: true, secs: 20, turns: 2, cost: 0.02, usage: u(900, 0, 9000, 500), stopped: false }]);
+  const base = { type: "view", from: 0, model: "claude-opus-5-5", effort: "high", cwd: P, profile: "repo", mode: "auto", activity: "Done", cost: 0.048, usage: u(2400, 0, 24_100, 1300), turns: 5, context: 27_800, context_window: 200_000,
+    changes: [], edit_points: [], calls: [], subagents: [], tasks: [] };
+  let tid = null, moment = "done";
+  const show = (m) => { moment = m ?? moment; const live = moment === "searching" || moment === "reading"; if (tid) T.view(tid, { ...base, session_id: "e1", activity: live ? "Tool" : "Done", blocks: at[moment] }); };
+  window.__EARLIER__ = { moment: show };
+  T.invoke = async (cmd, args) => {
+    if (cmd === "op" && args.msg.op === "resume" && args.msg.id === "e1") { tid = args.tid; setTimeout(() => show(), 10); return null; }
+    if (cmd === "op" && args.msg.op === "resume" && args.msg.id === "e0") { setTimeout(() => T.view(args.tid, { ...base, session_id: "e0", blocks: old }), 60); return null; }
+    return inv(cmd, args);
+  };
+  T.emit = (event, payload) => {
+    const m = payload?.msg, proj = m?.type === "sessions" && m.dirs.find((d) => d.dir === P);
+    if (proj && !proj.list.some((e) => e.id === "e1")) {
+      const p3 = proj.list.find((e) => e.id === "p3"); if (p3) p3.handle = "m4xrq";
+      proj.list.push({ id: "e1", first: ask.text, last_at: now - 60, messages: 1, model: "claude-opus-5-5", handle: "e1e1e" }, { id: "e0", first: old[0].text, last_at: now - 86_400, messages: 4, model: "claude-opus-5-5", handle: "k3f9a" });
+    }
     return emit(event, payload);
   };
 })();

@@ -1,4 +1,5 @@
 // The core's view (Session::view) turned into what the window draws.
+import { earlierCount, earlierSaid, isEarlier } from "./earlier";
 import { isFree } from "./route";
 import { rewritten, stripCd } from "./steps";
 import type { ModelChoice, View } from "./tazuna";
@@ -33,7 +34,8 @@ function target(input: Record<string, unknown>, cwd?: string): string {
   return "";
 }
 
-function verb(name: string): string {
+function verb(name: string, input?: Record<string, unknown> | null): string {
+  if (isEarlier(name)) return earlierSaid(input, []).verb;
   const n = name.replace(/^mcp__\w+__/, "");
   return ({ Read: "Read", read: "Read", Bash: "Ran", bash: "Ran", Grep: "Searched", Glob: "Listed", Edit: "Edited", edit: "Edited", MultiEdit: "Edited", multi_edit: "Edited", Write: "Wrote", write: "Wrote",
     Task: "Asked a subagent", Agent: "Asked a subagent", fetch: "Fetched", WebFetch: "Fetched", Skill: "Used skill", WebSearch: "Searched the web", search: "Searched the web" } as Record<string, string>)[n] ?? n;
@@ -44,7 +46,7 @@ function calls(v: View): (Call & { block: number })[] {
   const list = v.calls ?? [];
   return list.map((c, i) => {
     const end = list[i + 1]?.block ?? v.blocks.length, counts = new Map<string, number>();
-    for (const b of v.blocks.slice(c.block, end)) if (b.kind === "tool") { const w = verb(b.name); counts.set(w, (counts.get(w) ?? 0) + 1); }
+    for (const b of v.blocks.slice(c.block, end)) if (b.kind === "tool") { const w = verb(b.name, b.input); counts.set(w, (counts.get(w) ?? 0) + 1); }
     const tools = [...counts].map(([w, n]) => (n > 1 ? `${w} ×${n}` : w)).join(", ");
     return { block: c.block, tools, fresh: c.fresh, cached: c.cached, out: c.out, cost: c.cost, firstMs: c.first_ms, tps: c.tps, totalMs: c.total_ms, model: c.model, role: c.role, estimate: c.estimate };
   });
@@ -248,6 +250,8 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     a.tools!.push(t);
   };
   const changeAt = new Map((v.changes ?? []).map((c) => [c.at_block, c]));
+  // what looks at earlier conversations gave, the latest first: a later one reads a conversation they named
+  const found: string[] = [];
   for (const [k, b] of v.blocks.entries()) {
     at = k;
     if (b.kind === "prompt" && b.queued) held.push(b.text);
@@ -288,9 +292,15 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     // (it showed in every hand-off and added "used 1 other tool" to the summary; real window, 2026-11-22)
     else if (b.kind === "tool" && b.name === "ToolSearch") { /* nothing */ }
     else if (b.kind === "tool") {
-      const t: ToolStep = { kind: "tool", id: b.id, name: b.name, verb: verb(b.name), target: target(b.input ?? {}, v.cwd), secs: b.secs ?? 0, ok: !b.error,
+      const t: ToolStep = { kind: "tool", id: b.id, name: b.name, verb: verb(b.name, b.input), target: target(b.input ?? {}, v.cwd), secs: b.secs ?? 0, ok: !b.error,
         running: b.running, stopped: b.stopped, declined: b.declined, input: b.input, result: b.declined ? undefined : b.result,
         waiting: !!(b.running && v.asking), cwd: v.cwd, sub: byCall.get(b.id) };
+      // a look at earlier conversations: the words searched for and how many it found, one read by its title
+      if (isEarlier(b.name)) {
+        const { target: to, detail } = earlierSaid(b.input, found);
+        t.target = to; t.detail = detail;
+        if (b.result && !b.error) { t.detail ??= earlierCount(b.result); found.unshift(b.result); }
+      }
       step(t);
       // one in the background has a row under the answer too, in a card of its own (it outlives the fold)
       if (t.sub?.background && t.sub.calls[0] === b.id) (current().subs ??= []).push(t.sub);

@@ -134,6 +134,8 @@ pub(crate) struct Server {
     left: Vec<(u32, String)>,
     /// This server's file for `left` (one engine can run several servers).
     left_at: PathBuf,
+    /// Earlier conversations were read in a turn a chat handed over: no `fetch` after that.
+    recalled: bool,
     /// Asked every 20 ms while a command runs: true stops it, with everything it started (the user's stop: esc, ctrl-c).
     stop: Option<Stop>,
 }
@@ -220,7 +222,7 @@ impl Server {
     }
 
     pub(crate) fn new(cwd: PathBuf) -> Self {
-        Server { root: cwd.clone(), cwd, max: max_output(), cap: bash_cap(), saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), stop: None }
+        Server { root: cwd.clone(), cwd, max: max_output(), cap: bash_cap(), saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None }
     }
 
     /// One JSON-RPC message in, at most one reply out (notifications get none).
@@ -245,9 +247,9 @@ impl Server {
                 if std::env::var_os("LEAN_FETCH").is_some() && let Some(list) = t.as_array_mut() {
                     list.push(fetch_tool());
                 }
-                // a conversation started with an earlier one picked (recap.rs, under measurement): the tool that reads it
-                if earlier().is_some() && let Some(list) = t.as_array_mut() {
-                    list.push(crate::recap::tool());
+                // earlier conversations: looked up by the agent (recall.rs), else the one picked for this conversation alone
+                if let (Some(tool), Some(list)) = (earlier_tool(), t.as_array_mut()) {
+                    list.push(tool);
                 }
                 Ok(json!({"tools": t}))
             }
@@ -286,10 +288,17 @@ impl Server {
             .unwrap_or_default();
         let s = |k: &str| a[k].as_str().unwrap_or_default();
         let out: Result<String, String> = match name {
-            "earlier" => match earlier() {
-                Some(id) => crate::recap::lookup(&id, a),
-                None => return Err((-32000, format!("unknown tool {name}"))),
+            "earlier" => match (crate::recall::offered(), earlier()) {
+                (crate::recall::Offer::Off, None) => return Err((-32000, format!("unknown tool {name}"))),
+                (crate::recall::Offer::Off, Some(id)) => crate::recap::lookup(&id, a),
+                (offer, picked) => {
+                    self.recalled |= offer == crate::recall::Offer::HandOff;
+                    crate::recall::lookup(picked.as_deref(), a)
+                }
             },
+            // a chat's turn fetches without a question, so a page's hidden text could have it send what was said in earlier
+            // conversations to an address of its own
+            "fetch" if self.recalled => Err(NO_FETCH.into()),
             _ if earlier_only() => return Err((-32000, format!("unknown tool {name}"))),
             "bash" => {
                 // seconds, a number or a numeric string (some models quote it)
@@ -486,6 +495,18 @@ fn read_into(r: &mut impl Read, buf: &std::sync::Mutex<Vec<u8>>) {
 /// The earlier conversation this agent was started with (LEAN_EARLIER, live.rs `earlier_tool`), for the `earlier` tool.
 pub(crate) fn earlier() -> Option<String> {
     std::env::var("LEAN_EARLIER").ok().filter(|id| !id.trim().is_empty())
+}
+
+/// What `fetch` answers once a chat's turn has read earlier conversations.
+const NO_FETCH: &str = "fetch is off for the rest of this turn: it runs without asking, and you have read earlier conversations, \
+which must not leave this machine. Answer from what you have; for the web, the user can ask in a new message.";
+
+/// The tool for earlier conversations this process offers, if any.
+pub(crate) fn earlier_tool() -> Option<Value> {
+    match crate::recall::offered() {
+        crate::recall::Offer::Off => earlier().map(|_| crate::recap::tool()),
+        _ => Some(crate::recall::tool()),
+    }
 }
 
 /// LEAN_TOOLS=earlier: this server only reads the earlier conversation (the repo profiles, which have Claude Code's tools).
@@ -931,6 +952,19 @@ mod tests {
 
     use super::*;
 
+    /// A chat's turn fetches without a question, so once it has read earlier conversations it does not fetch at all: a page
+    /// could have it send them out.
+    #[test]
+    fn no_fetch_after_earlier_conversations_in_a_chats_turn() {
+        let mut s = Server::new(std::env::temp_dir());
+        s.recalled = true;
+        let r = s.call(&json!({"name": "fetch", "arguments": {"url": "http://127.0.0.1:9/x"}})).unwrap();
+        assert!(r["isError"] == true && r["content"][0]["text"] == NO_FETCH, "{r}");
+        s.recalled = false;
+        let r = s.call(&json!({"name": "fetch", "arguments": {"url": "http://127.0.0.1:9/x"}})).unwrap();
+        assert!(r["content"][0]["text"] != NO_FETCH, "tried: {r}");
+    }
+
     #[test]
     #[cfg(unix)]
     fn the_agents_commands_do_not_see_provider_keys() {
@@ -1018,7 +1052,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tazuna-mcp-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("f.txt"), "line1\nline2\nline3\n").unwrap();
-        let mut s = Server { root: dir.canonicalize().unwrap(), cwd: dir.canonicalize().unwrap(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), stop: None };
+        let mut s = Server { root: dir.canonicalize().unwrap(), cwd: dir.canonicalize().unwrap(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None };
         let ask = |s: &mut Server, req: &str| s.handle(req);
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#).unwrap(),
@@ -1079,7 +1113,7 @@ mod tests {
 
     #[test]
     fn shrinks_long_output_and_saves_it() {
-        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 2000, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), stop: None };
+        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 2000, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None };
         let out = s.bash("for i in $(seq 1 400); do echo \"=== RUN   TestN$i\"; echo \"--- PASS: TestN$i\"; done; echo '--- FAIL: TestBroken'; echo '    x_test.go:3: boom'; seq 1 500; exit 1", Duration::from_secs(30));
         assert!(out.chars().count() < 2600, "shrunk to about the cap: {}", out.chars().count());
         assert!(out.contains("--- FAIL: TestBroken") || out.contains("800 lines of passing-test output removed"), "{out}");
@@ -1094,14 +1128,14 @@ mod tests {
             assert_eq!(std::fs::metadata(dir).unwrap().permissions().mode() & 0o777, 0o700, "owner-only directory");
         }
         assert!(saved.contains("=== RUN   TestN1\n") && saved.contains("TestBroken"), "the full output is kept");
-        let mut off = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 0, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), stop: None };
+        let mut off = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 0, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None };
         assert_eq!(off.bash("seq 1 3000 | wc -l", Duration::from_secs(60)).trim(), "3000");
         assert!(off.bash("seq 1 3000", Duration::from_secs(60)).chars().count() > 13000, "cap 0 leaves output alone");
     }
 
     #[test]
     fn timeout_kills_the_whole_command() {
-        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), stop: None };
+        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None };
         let t0 = Instant::now();
         // the background sleep would outlive a plain kill of bash
         // the timeout covers the shell's start too: a login shell under a full parallel test run took over 500 ms to print

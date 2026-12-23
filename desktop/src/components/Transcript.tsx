@@ -2,6 +2,7 @@ import { ArrowDown, Check, CircleAlert, ChevronRight, FileText, GitFork, Info, L
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Slot } from "../lib/slots";
 import { CopyWords, useCopy } from "./Copied";
+import { EARLIER_NOW } from "../lib/earlier";
 import { foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
 import { ImageLightbox } from "./Composer";
@@ -214,6 +215,8 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
     if (jump == null) return;
     const target = page.box.current?.querySelector<HTMLElement>(`[data-msg="${jump}"]`);
     target?.scrollIntoView({ block: "start" });
+    // (again: drawn at its end the page follows, and the next drawing took it back there: a jump from the end went nowhere)
+    page.stay();
     target?.focus({ preventScroll: true });
     setJump(null);
   }, [jump]);
@@ -324,6 +327,10 @@ export function workSummary(tools: ToolStep[]): string {
   for (const k of ["Read", "Ran", "Searched", "Listed"]) n.delete(k);
   // tools without a verb of their own (an MCP server's "toolsearch", a skill's "guide") as a count, not their raw names
   // (design review 5: "ran 15 commands, toolsearch ×3, guide")
+  // (however it looked: searched, listed, then read two of them)
+  let back = 0;
+  for (const v of Object.keys(EARLIER_NOW)) { back += n.get(v) ?? 0; n.delete(v); }
+  if (back) parts.push("looked up earlier conversations");
   const known = ["Asked a subagent", "Fetched", "Used skill", "Searched the web"];
   for (const [verb, count] of n) if (known.includes(verb)) parts.push(`${verb.toLowerCase()}${count > 1 ? ` ×${count}` : ""}`);
   const other = [...n].filter(([v]) => !known.includes(v)).reduce((a, [, c]) => a + c, 0);

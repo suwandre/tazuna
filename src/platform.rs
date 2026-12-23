@@ -98,6 +98,32 @@ fn real_git(path: &std::ffi::OsStr) -> Option<PathBuf> {
         .filter(|_| ["cmd", "bin"].iter().any(|n| dir.file_name().is_some_and(|d| d.eq_ignore_ascii_case(n))))
 }
 
+/// This machine's offset from UTC in seconds at `at` (seconds since 1970), summer time counted; 0 where it cannot be told.
+pub fn utc_offset(at: i64) -> i64 {
+    #[cfg(unix)]
+    return crate::accounts::local_offset(at).unwrap_or(0);
+    #[cfg(windows)]
+    {
+        // the C runtime's own (std links it): the local time read back as if it were UTC is off by the offset
+        #[repr(C)]
+        struct Tm([i32; 9]);
+        unsafe extern "C" {
+            fn _localtime64_s(tm: *mut Tm, at: *const i64) -> i32;
+            fn _mkgmtime64(tm: *mut Tm) -> i64;
+        }
+        let mut tm = Tm([0; 9]);
+        // SAFETY: both only read `at` and write into `tm`, which live here and are laid out as the C runtime's
+        unsafe {
+            if _localtime64_s(&mut tm, &at) != 0 {
+                return 0;
+            }
+            match _mkgmtime64(&mut tm) { -1 => 0, t => t - at }
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    return 0;
+}
+
 /// The work tree's top folder and its git folder above `cwd` (`git rev-parse --show-toplevel --absolute-git-dir`), worked
 /// out once per folder (that is one). Found by looking for `.git` upward where that is sure to agree with git; else git is asked. Each
 /// `git rev-parse` took about 5 ms, and a session's start asked four times before its first frame (2026-12-16).

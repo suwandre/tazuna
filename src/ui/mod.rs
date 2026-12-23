@@ -3519,6 +3519,7 @@ pub fn tool_summary(t: &Tool, s: &Session) -> String {
         "WebSearch" | "ToolSearch" | "search" => i["query"].as_str().unwrap_or_default().to_string(),
         "fetch" | "WebFetch" => fetch_label(t),
         "Skill" => i["skill"].as_str().or(i["name"].as_str()).unwrap_or_default().to_string(),
+        "earlier" => earlier_label(t, s),
         _ => i.to_string(),
     }
 }
@@ -3576,6 +3577,24 @@ pub fn fetch_label(t: &Tool) -> String {
         let bare = bare.split(['?', '#']).next().unwrap_or(bare).trim_end_matches('/');
         bare.chars().take(80).collect()
     })
+}
+
+/// A look at earlier conversations: the words searched for, or the conversation read by its title (a search before it in this
+/// one named it) and the message, not the code the tool calls it by. The window says the same (desktop lib/earlier.ts).
+fn earlier_label(t: &Tool, s: &Session) -> String {
+    let i = &t.input;
+    let said = |k: &str| i[k].as_str().map(str::trim).filter(|x| !x.is_empty());
+    let message = i["message"].as_u64().map(|n| n.to_string()).or(said("message").map(String::from)).map(|n| format!("message {n}"));
+    let title = said("conversation").map(|c| c.trim_matches(['[', ']'])).map(|c| {
+        let named = format!("[{c}] “");
+        s.blocks.iter().filter_map(|b| if let Block::Tool(x) = b { x.result.as_deref() } else { None })
+            .find_map(|r| r.split_once(&named)?.1.split_once('”')).map_or("an earlier conversation".to_string(), |(title, _)| format!("“{title}”"))
+    });
+    match (title, message) {
+        (Some(t), Some(m)) => format!("{t}, {m}"),
+        (Some(x), None) | (None, Some(x)) => x,
+        (None, None) => said("query").unwrap_or("the latest").to_string(),
+    }
 }
 
 /// A closed notice shows this many characters; opened, all of it.
@@ -4071,6 +4090,7 @@ fn doing(s: &Session) -> String {
                 "bash" => "running",
                 "Grep" | "Glob" | "search" | "WebSearch" => "searching",
                 "fetch" | "WebFetch" => "fetching",
+                "earlier" => "looking up earlier work:",
                 _ => name,
             };
             let more = if open.len() > 1 { format!(", {} more", open.len() - 1) } else { String::new() };
@@ -8688,6 +8708,24 @@ mod tests {
             let bar = |t: &str| screen.iter().find(|l| l.contains(t)).and_then(|l| l.find('━').or(l.find('─')));
             assert_eq!(bar("5-hour session"), bar("Week, all models"), "the bars still line up: {shown}");
         }
+    }
+
+    /// A look at earlier conversations reads as what was looked for, a conversation by its title, never as raw JSON or the
+    /// code the tool names it by.
+    #[test]
+    fn earlier_rows_say_what_was_looked_for() {
+        let mut s = Session::new("claude-opus-5-5", "high");
+        let tool = |input: serde_json::Value, result: Option<&str>| Tool { id: "e".into(), name: "mcp__lean__earlier".into(), input, result: result.map(String::from), error: false, started_ms: 0.0, done_ms: result.map(|_| 1.0), sub: None, at: None };
+        let read = |c: serde_json::Value| tool(c, None);
+        assert_eq!(tool_summary(&read(serde_json::json!({"query": " refund rounding "})), &s), "refund rounding");
+        assert_eq!(tool_summary(&read(serde_json::json!({})), &s), "the latest");
+        assert_eq!(tool_summary(&read(serde_json::json!({"message": 3})), &s), "message 3", "of the picked one");
+        assert_eq!(tool_summary(&read(serde_json::json!({"conversation": "k3f9a"})), &s), "an earlier conversation");
+        s.blocks.push(Block::Tool(tool(serde_json::json!({"query": "refund"}), Some("1 message with these words.\n[k3f9a] “why is refund rounding off?” (2 messages)\n"))));
+        assert_eq!(tool_summary(&read(serde_json::json!({"conversation": "[k3f9a]", "message": "2"})), &s), "“why is refund rounding off?”, message 2");
+        s.activity = Activity::Tool;
+        s.blocks.push(Block::Tool(read(serde_json::json!({"query": "refund"}))));
+        assert_eq!(doing(&s), "looking up earlier work: refund");
     }
 
     #[test]
