@@ -472,7 +472,7 @@ pub fn why_not(c: &Choice) -> Option<String> {
 /// call pays its seller.
 pub fn paid_to(url: &str, var: &str) -> Option<String> {
     let antseed = is_antseed(url);
-    (url != OMNIROUTE && !model_servers::is_key(var) && (antseed || !own_machine(host_of(url)))).then(|| provider_name(url, var))
+    (url != OMNIROUTE && !model_servers::is_key(var) && (antseed || subrouter_base(url).is_some() || !own_machine(host_of(url)))).then(|| provider_name(url, var))
 }
 
 /// Who sees the code a call to `url` sends, as the trusted list names it: the provider's `sees` where a gateway on this
@@ -1019,7 +1019,14 @@ pub fn antseed_now(url: &str) -> String {
 /// `url` as `LOGINS` lists it: Antseed's own (`ANTSEED`) for its gateway wherever that runs, else `url` without a
 /// trailing slash.
 fn listed(url: &str) -> &str {
-    if is_antseed(url) { ANTSEED } else { url.trim_end_matches('/') }
+    if is_antseed(url) { ANTSEED } else if subrouter_base(url).is_some() { "https://subrouter.ai/v1" } else { url.trim_end_matches('/') }
+}
+
+/// SubRouter's address without "/v1", for a route on it. Debug builds take a stand-in for it (`TAZUNA_SUBROUTER_AT`).
+pub fn subrouter_base(url: &str) -> Option<&str> {
+    let b = url.trim_end_matches('/').trim_end_matches("/v1");
+    let stand_in = cfg!(debug_assertions) && std::env::var("TAZUNA_SUBROUTER_AT").is_ok_and(|at| at == b);
+    (b == "https://subrouter.ai" || stand_in).then_some(b)
 }
 
 /// The host of Antseed's gateway where it is not one of the user's machines: the gateway reads each call before a seller
@@ -2301,6 +2308,52 @@ pub fn newapi_balance(host: &str, key: &str) -> Option<f64> {
     newapi_left(&get("/v1/dashboard/billing/subscription")?, &get("/v1/dashboard/billing/usage")?, &get("/api/status").unwrap_or_default())
 }
 
+/// What SubRouter has charged the account so far, in USD: the usage part of `newapi_balance`, which an unlimited key has
+/// too. Its unit is read once (`in_usd`).
+pub fn subrouter_used(base: &str, key: &str) -> Option<f64> {
+    static STATUS: std::sync::OnceLock<Value> = std::sync::OnceLock::new();
+    let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(4))).build().into();
+    let get = |path: &str, key: Option<&str>| -> Option<Value> {
+        let r = http.get(format!("{base}{path}"));
+        let mut r = if let Some(k) = key { r.header("Authorization", format!("Bearer {}", k.trim())) } else { r }.call().ok()?;
+        serde_json::from_str(&r.body_mut().read_to_string().ok()?).ok()
+    };
+    let used = get("/v1/dashboard/billing/usage", Some(key))?["total_usage"].as_f64()? / 100.0;
+    let status = match STATUS.get() {
+        Some(s) => s,
+        None => {
+            let s = get("/api/status", None)?;
+            STATUS.get_or_init(|| s)
+        }
+    };
+    Some(in_usd(used, status))
+}
+
+/// A model's lowest and highest price (input, cached, output, per token) among SubRouter's providers that state one per
+/// token, from its kept list. None: not listed, or its providers all ask the same.
+pub fn subrouter_range(model: &str) -> Option<[(f64, f64, f64); 2]> {
+    let list = std::fs::read_to_string(crate::labels::dir().ok()?.join("subrouter-pricing.json")).ok()?;
+    price_range(&list, model)
+}
+
+fn price_range(list: &str, model: &str) -> Option<[(f64, f64, f64); 2]> {
+    #[derive(serde::Deserialize)]
+    struct List { data: Vec<Model> }
+    #[derive(serde::Deserialize)]
+    struct Model { #[serde(default)] model_name: String, #[serde(default)] provider_prices: Option<Vec<Offer>> }
+    #[derive(serde::Deserialize)]
+    struct Offer { input_price: Option<f64>, output_price: Option<f64>, cache_read_price: Option<f64> }
+    let list: List = serde_json::from_str(list).ok()?;
+    let offers: Vec<(f64, f64, f64)> = list.data.into_iter().find(|m| m.model_name == model)?.provider_prices?.into_iter().filter_map(|p| {
+        let (i, o) = (p.input_price?, p.output_price?);
+        // no cache price: read at the input's
+        (i > 0.0 || o > 0.0).then(|| (i / 1e6, p.cache_read_price.filter(|c| *c > 0.0).unwrap_or(i) / 1e6, o / 1e6))
+    }).collect();
+    let of = |f: fn(f64, f64) -> f64| offers.iter().copied().reduce(|a, b| (f(a.0, b.0), f(a.1, b.1), f(a.2, b.2)));
+    let (low, high) = (of(f64::min)?, of(f64::max)?);
+    (high != low).then_some([low, high])
+}
+
 /// The balance from new-api's subscription (`hard_limit_usd`), usage (`total_usage`, in cents) and status.
 fn newapi_left(sub: &Value, usage: &Value, status: &Value) -> Option<f64> {
     let granted = sub["hard_limit_usd"].as_f64().filter(|g| *g < 1e7)?;
@@ -3300,6 +3353,20 @@ mod tests {
     /// A plan's address runs with no price listed (the plan pays); an address that is not all plans, or unknown, does not.
     /// A key as it is typed and as a provider answers it: what cannot be one is told before anything is sent; only a clear
     /// no counts as refused, and only a list that is closed without the key says it is good.
+    #[test]
+    fn subrouters_price_runs_from_the_cheapest_to_the_dearest_provider() {
+        let offer = |i: f64, c: f64, o: f64| serde_json::json!({"input_price": i, "cache_read_price": c, "output_price": o});
+        let list = serde_json::json!({"data": [
+            {"model_name": "other"}, {"model_name": "one", "provider_prices": [offer(1.0, 0.1, 2.0)]}, {"model_name": "none", "provider_prices": null},
+            {"model_name": "m", "provider_prices": [offer(2.0, 0.0, 3.0), offer(1.0, 0.2, 9.0), offer(0.0, 0.0, 0.0), {"input_price": null}]},
+        ]}).to_string();
+        let per_m = |p: (f64, f64, f64)| [p.0, p.1, p.2].map(|x| (x * 1e9).round() / 1e3);
+        // free ones and ones without a price aside; no cache price is the input's
+        assert_eq!(super::price_range(&list, "m").unwrap().map(per_m), [[1.0, 0.2, 3.0], [2.0, 2.0, 9.0]]);
+        assert!(["one", "none", "other", "not there"].iter().all(|m| super::price_range(&list, m).is_none()), "one price, or none");
+        assert!(super::price_range("not json", "m").is_none());
+    }
+
     #[test]
     fn a_key_is_tried_before_it_is_saved() {
         use super::{Tried, not_a_key, try_key_at};

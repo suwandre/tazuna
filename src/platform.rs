@@ -280,7 +280,7 @@ pub fn own_group(cmd: &mut Command) -> &mut Command {
 /// Stops a process started with `own_group` and everything under it.
 pub fn kill_tree(pid: u32) {
     #[cfg(unix)]
-    let _ = Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).status();
+    let _ = Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).stderr(std::process::Stdio::null()).status(); // (it said "No such process" over the screen)
     #[cfg(windows)]
     let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).output();
 }
@@ -288,7 +288,7 @@ pub fn kill_tree(pid: u32) {
 /// Stops one process.
 pub fn kill(pid: u32) {
     #[cfg(unix)]
-    let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+    let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).stderr(std::process::Stdio::null()).status();
     #[cfg(windows)]
     let _ = Command::new("taskkill").args(["/F", "/PID", &pid.to_string()]).output();
 }

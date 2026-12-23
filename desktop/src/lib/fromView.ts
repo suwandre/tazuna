@@ -3,7 +3,7 @@ import { isFree } from "./route";
 import { rewritten, stripCd } from "./steps";
 import type { ModelChoice, View } from "./tazuna";
 import { planName } from "./usage";
-import { generated, median, paidTo, pct1, usd, writing, type Call, type Message, type ToolStep, type Usage } from "./types";
+import { generated, median, paidTo, pct1, usd, writing, type Call, type Checked, type Message, type ToolStep, type Usage } from "./types";
 
 /** Words before a later step that are an aside, not an answer: one short paragraph, no code block, table or list. */
 export const interim = (text: string) => { const t = text.trim(); return t.length <= 280 && !/\n\s*\n/.test(t) && !/^\s*(```|\||[-*+]\s|\d+[.)]\s|#)/m.test(t); };
@@ -130,6 +130,19 @@ export function stats(v: View, scope: "turn" | "all") {
  * Counting that part hid the Working row of every later reply in a conversation that once compacted mid-turn: a /compact
  * there showed nothing but Stop for a minute (the user, 2026-12-01). */
 export const foldWorks = (messages: Message[], busy: boolean) => busy && messages.some((m) => m.role === "agent" && !m.meta && !m.cut && (m.tools?.length ?? 0) > 0);
+
+/** One of tazuna's own checks, as every place in the window says it. */
+export function checkedOf(b: Extract<View["blocks"][number], { kind: "verify" }>): Checked {
+  const why = b.cannot_run ? "Checks can't run here, not verified" : b.timed_out ? `Checks stopped after ${Math.max(1, Math.round(b.secs / 60))} min, not verified` : b.no_tests ? "No tests found" : undefined;
+  const state = b.stopped ? "stopped" : why ? "none" : b.ok == null ? "running" : b.ok ? "passed" : "failed", w = b.whole;
+  return { cmd: b.cmd, state, why, secs: b.secs, output: state === "failed" && b.output?.trim() ? b.output : undefined,
+    whole: w ? { fixes: w.fixes, cost: w.cost, plan: w.plan, secs: w.secs, estimate: w.estimate, basis: w.basis ?? undefined } : undefined };
+}
+/** The last message's checks failed, and nothing fixed them. */
+export function checksFail(v: View): boolean {
+  for (let k = v.blocks.length - 1; k >= 0; k--) { const b = v.blocks[k]; if (b.kind === "verify") return checkedOf(b).state === "failed"; if (went(b)) return false; }
+  return false;
+}
 
 /** A message that went: a prompt the core has started, not one it still holds (`queued`, core 0.1.228: held while a reply
  * or its checks run, at the end of the view until it starts). Only these open a turn, name a conversation or count. */
@@ -299,7 +312,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
         // how the turn was paid comes from the turn itself or not at all (the conversation's model of now said "not billed"
         // under answers a provider had billed, design review 11); a `plan` not sent is not known, not false
         billing: b.model === undefined ? undefined : { plan: b.plan ?? undefined, provider: b.provider ?? undefined, perM: b.price_m ?? undefined, providers: b.providers },
-        subCalls: b.sub_calls, estimate: b.estimate, uncounted: b.uncounted, unknownCalls: unknown || undefined, compaction: b.compaction ? (worked ? "also" : "only") : undefined };
+        subCalls: b.sub_calls, estimate: b.estimate, basis: b.basis, uncounted: b.uncounted, unknownCalls: unknown || undefined, compaction: b.compaction ? (worked ? "also" : "only") : undefined };
       // a reply that ended without its answer says why, where a provider's error before it said (until desktop 0.1.74 the
       // error was its raw JSON, as the answer's text, and a failed reply ended with nothing)
       if (!b.ok || b.stopped) {
@@ -331,6 +344,12 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       open = false;
       const next = queue.shift();
       if (next !== undefined) prompt(next);
+    }
+    // tazuna's check of the reply that just ended, and whether its failure went back (the reply under it is the fix)
+    else if (b.kind === "verify" || (b.kind === "notice" && b.text.startsWith("↻ sent the fail"))) {
+      const last = [...out].reverse().find((m) => m.role === "agent") as Extract<Message, { role: "agent" }> | undefined;
+      if (last && b.kind === "verify") last.checked = checkedOf(b);
+      else if (last?.checked) last.checked.sentBack = true;
     }
     // a call tried again (the core's retry notice): said while the reply runs, in its place; once the reply ends it goes
     // (past it, or into the error card). In a plain chat it showed only once the reply had failed, 55 s later
@@ -392,6 +411,15 @@ export function demoView() {
     && m[1].cost === 0.1 && m[1].billing?.plan === false && m[1].uncounted === 2 && m[1].calls?.[0].cost === 0.1 && m[1].cached === 0
     && m[2].cost === 0.2 && m[2].billing === undefined;
   if (!ok) throw new Error(`view: ${JSON.stringify(m)}`);
+  // tazuna's checks stand on the reply they checked: the first failed and went back, the second passed and carries the sum
+  const check = (ok: boolean | null, more = {}) => ({ kind: "verify", cmd: "cargo test", ok, secs: 1.5, output: ok === false ? "FAILED" : "", ...more }), end = { kind: "done", ok: true, secs: 1, turns: 1, cost: 0.1, usage: u, stopped: false };
+  const twice = { ...v, calls: [], blocks: [{ kind: "prompt", text: "fix" }, end, check(false), { kind: "notice", text: "↻ sent the failure back to be fixed (round 1 of 2)", error: false }, end,
+    check(true, { whole: { fixes: 1, cost: 0.2, plan: false, secs: 5, estimate: false } })] } as View;
+  const told = messages(twice).flatMap((x) => (x.role === "agent" ? [`${x.checked?.state}/${!!x.checked?.sentBack}/${x.checked?.output ?? ""}/${x.checked?.whole?.fixes ?? 0}`] : [])).join(" ");
+  if (told !== "failed/true/FAILED/0 passed/false//1" || checksFail(twice) || !checksFail({ ...twice, blocks: twice.blocks.slice(0, 3) } as View)) throw new Error(`checks: ${told}`);
+  const none = [check(false, { stopped: true }), check(false, { timed_out: true, secs: 600 }), check(false, { cannot_run: true }), check(true, { no_tests: true }), check(null)]
+    .map((b) => checkedOf(b as Parameters<typeof checkedOf>[0])).map((c) => c.why ?? c.state).join(", ");
+  if (none !== "stopped, Checks stopped after 10 min, not verified, Checks can't run here, not verified, No tests found, running") throw new Error(`no result: ${none}`);
   // the cache's share to a tenth (the user, 2026-11-26): the receipt's line, the bar and the strip read the same figure
   const cu = { input: 2, cache_write: 0, cache_read: 998, output: 10 };
   const cdone = { kind: "done", ok: true, secs: 1, turns: 1, cost: 0, usage: cu, run_usage: cu, stopped: false };

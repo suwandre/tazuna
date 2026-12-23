@@ -76,6 +76,8 @@ export type ViewBlock =
       /** `run_cost` is tazuna's estimate at list prices (nobody reported it: a stopped turn, a hard stop, a crash);
        * `uncounted`: tries the provider may have billed that are not in it (empty replies sent again, timed-out ones) */
       estimate?: boolean; uncounted?: number;
+      /** on a provider that names neither who answered nor the cost (SubRouter): the account's balance before and after, or
+       * the cheapest price there */ basis?: "balance" | "at_least";
       /** how this turn was paid, as it ran (a receipt takes nothing from the conversation's model of now): the model's id,
        * whether it ran on the Claude plan (not billed), who was paid, and the dollars per million input, cached input and
        * output tokens (a cache write's surcharge is not in them: each call's `cost` holds it). Absent from a core before
@@ -91,7 +93,9 @@ export type ViewBlock =
       /** a retry notice while the retry is on: the next try (epoch ms) and the tries so far (newer cores) */
       retry_at?: number; tries?: number;
       /** how many tries there are at most, where the core knows (claude says so) */ of?: number }
-  | { kind: "verify"; cmd: string; ok?: boolean; secs: number; timed_out?: boolean; cannot_run?: boolean; no_tests?: boolean };
+  /** tazuna's own check of a reply; `stopped` and `whole` (its last check after fix rounds: what all rounds came to): newer cores */
+  | { kind: "verify"; cmd: string; ok?: boolean | null; secs: number; round?: number; timed_out?: boolean; cannot_run?: boolean; no_tests?: boolean; stopped?: boolean; output?: string;
+      whole?: { fixes: number; cost: number | null; plan: boolean; secs: number; estimate: boolean; basis?: "balance" | "at_least" | null } };
 type Usage = { input: number; cache_write: number; cache_read: number; output: number };
 export type View = {
   blocks: ViewBlock[]; model: string; effort: string; cwd: string; profile: string; mode: string; activity: string;

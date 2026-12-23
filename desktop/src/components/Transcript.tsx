@@ -1,12 +1,12 @@
-import { ArrowDown, CircleAlert, ChevronRight, FileText, GitFork, Info, MessageCircle, Pencil, RotateCcw, Square, SquareTerminal } from "lucide-react";
+import { ArrowDown, Check, CircleAlert, ChevronRight, FileText, GitFork, Info, LoaderCircle, MessageCircle, Minus, Pencil, RotateCcw, Square, SquareTerminal, X } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Slot } from "../lib/slots";
 import { CopyWords, useCopy } from "./Copied";
 import { foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
 import { ImageLightbox } from "./Composer";
-import { attachments, generated, IMAGE_FILE, pctText, usd, usdExact, type Change, type Message, type ToolStep } from "../lib/types";
-import { AnswerSlip, dur, priceSaid, refless, tok } from "./Receipt";
+import { attachments, generated, IMAGE_FILE, pctText, tenths, usd, usdExact, type Change, type Checked, type Message, type ToolStep } from "../lib/types";
+import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep } from "./Sep";
 import { timeName } from "../lib/usage";
 import { quietButton } from "./Controls";
@@ -73,8 +73,34 @@ const STATUS: Record<string, string> = { A: "added", D: "deleted", M: "changed" 
 /** A quiet action in a line of text ("Send now", a retry's Stop): words, underlined on hover. */
 const textAction = "rounded px-1 text-muted underline-offset-2 hover:text-ink hover:underline";
 
+/** tazuna's check of a reply, one row: how it went, the command, its time; a failure's output on request. `undone`: the change
+ * it checked is not there any more. */
+function CheckRow({ c, undone, className = "" }: { c: Checked; undone?: boolean; className?: string }) {
+  const [open, setOpen] = useState(false), bad = c.state === "failed" && !undone;
+  const said = c.why ?? (c.state === "running" ? "Checking" : c.state === "stopped" ? "Checks stopped" : c.state === "passed" ? "Checks passed" : c.whole ? "Checks still fail" : "Checks failed");
+  return (
+    <div className={`text-[12.5px] ${className}`}>
+      <div className="flex min-h-[41px] items-center gap-2 px-3 py-[7px]">
+        {c.state === "passed" ? <Check size={14} strokeWidth={1.75} className={`flex-none ${undone ? "text-faint" : "text-ok"}`} />
+          : c.state === "failed" ? <X size={14} strokeWidth={1.75} className={`flex-none ${undone ? "text-faint" : "text-bad"}`} />
+          : c.state === "running" ? <LoaderCircle size={14} strokeWidth={1.75} className="flex-none animate-spin text-live" />
+          : c.state === "stopped" ? <Square size={11} strokeWidth={2} className="mx-[1.5px] flex-none fill-current text-warn" /> : <Minus size={14} strokeWidth={1.75} className="flex-none text-faint" />}
+        <span className={`flex-none ${bad ? "font-medium text-bad" : undone ? "text-faint" : "text-ink-2"}`}>{said}{undone ? ", before the undo" : c.sentBack ? ", sent back to be fixed" : ""}</span>
+        <code title={c.cmd} className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-faint">{c.cmd}</code>
+        {(c.state === "passed" || c.state === "failed" || c.state === "stopped") && <span className="flex-none text-[12px] tabular-nums text-faint">{c.secs < 10 ? tenths(c.secs) : dur(c.secs)}</span>}
+        {c.output && !undone && <button onClick={() => setOpen(!open)} aria-expanded={open} className={quietButton}>{open ? "Hide output" : "Show output"}</button>}
+      </div>
+      {open && !undone && <pre className="mx-3 mb-2.5 max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]">{c.output}</pre>}
+    </div>
+  );
+}
+
+/** What a message came to over its fix rounds: "1 fix round | $0.03 and 1 min 2 s in all". */
+const Whole = ({ w }: { w: NonNullable<Checked["whole"]> }) => <>{w.fixes} fix round{w.fixes === 1 ? "" : "s"}<Sep />
+  {w.cost == null ? "cost not known" : <>{priceSaid(w.cost, nearOf(w))}{w.plan && " at API prices"}</>} and {dur(w.secs)} in all</>;
+
 /** What a turn changed: each file with its lines added and removed and its diff; undo for the last turn. */
-function ChangeCard({ change, busy, onDiff, onUndo, onRedo, onReview }: { change: Change; busy?: boolean; onDiff?: Props["onDiff"]; onUndo?: Props["onUndo"]; onRedo?: Props["onRedo"]; onReview?: Props["onReview"] }) {
+function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }: { change: Change; checked?: Checked; busy?: boolean; onDiff?: Props["onDiff"]; onUndo?: Props["onUndo"]; onRedo?: Props["onRedo"]; onReview?: Props["onReview"] }) {
   const [all, setAll] = useState(false);
   // what a build or test run wrote (bytecode, caches) after the files the turn edited, folded into one row until opened
   const made = change.files.filter((f) => !generated(f.path)), side = change.files.filter((f) => generated(f.path));
@@ -105,8 +131,9 @@ function ChangeCard({ change, busy, onDiff, onUndo, onRedo, onReview }: { change
           className="flex w-full items-center gap-2.5 border-b border-line-soft px-3 py-[7px] text-left text-[12px] text-faint hover:bg-hover">
           <span className="flex-1">{side.length} generated file{side.length === 1 ? "" : "s"} (caches, build output)</span><span className="text-accent-ink">Show</span>
         </button>)}
+      {checked && <CheckRow c={checked} undone={change.undone} className="border-b border-line-soft" />}
       <div className="flex items-center gap-2 px-3 py-[7px] text-[12px] text-muted">
-        <span className="flex-1">{made.length || change.files.length} file{(made.length || change.files.length) === 1 ? "" : "s"} changed in this turn
+        <span className="flex-1">{made.length || change.files.length} file{(made.length || change.files.length) === 1 ? "" : "s"} changed in this turn{checked?.whole && <><Sep /><Whole w={checked.whole} /></>}
           {listed.length > 6 && !all && <button data-more onClick={() => setAll(true)} className="ml-2 text-accent-ink">Show all</button>}</span>
         {!change.undone && onReview && <button onClick={() => onReview(change.turn)} title="Go through this turn's changes piece by piece"
           className={quietButton}>Review</button>}
@@ -608,7 +635,7 @@ export function MessageFailure({ message: m, index }: { message: Message; index?
         <div className="flex items-start gap-2.5">
           <CircleAlert size={16} strokeWidth={1.5} className="mt-px flex-none text-bad" />
           <div className="min-w-0 flex-1">
-            <div className="font-medium text-ink">{f.stopped ? (f.retrying ? "Stopped while retrying" : "Stopped after an error from the provider") : f.cut ? "This reply was cut off" : "The provider could not answer"}</div>
+            <div className="font-medium text-ink">{f.stopped ? (f.retrying ? "Stopped while retrying" : "Stopped after an error from the provider") : f.cut ? "This reply was cut off" : /^stopped: /i.test(f.text) ? "Stopped at a limit" : "The provider could not answer"}</div>
             <div className="mt-0.5 text-ink-2 [overflow-wrap:anywhere]">{inlineCode(f.text)}</div>
             {/* side by side, their first words under the message's (they read as one phrase, "Change model Show its reply") */}
             <div className="-ml-1 mt-1 flex flex-wrap gap-x-3 text-[12px] empty:hidden">
@@ -627,7 +654,11 @@ export function MessageFailure({ message: m, index }: { message: Message; index?
 
 export function MessageChange({ message: m }: { message: Message }) {
   const { busy, onDiff, onUndo, onRedo, onReview } = useTranscript();
-  return m.role === "agent" && m.change ? <ChangeCard change={m.change} busy={busy} onDiff={onDiff} onUndo={onUndo} onRedo={onRedo} onReview={onReview} /> : null;
+  // (while it runs the live status says so)
+  if (m.role === "agent" && !m.change && m.checked && m.checked.state !== "running") return (
+    <div className="mt-1 rounded-lg border border-line bg-card"><CheckRow c={m.checked} />
+      {m.checked.whole && <div className="border-t border-line-soft px-3 py-[7px] text-[12px] text-muted"><Whole w={m.checked.whole} /></div>}</div>);
+  return m.role === "agent" && m.change ? <ChangeCard change={m.change} checked={m.checked} busy={busy} onDiff={onDiff} onUndo={onUndo} onRedo={onRedo} onReview={onReview} /> : null;
 }
 
 /** Copies an answer's text as markdown (DeepSeek Harness puts copy under each answer; tazuna had only selecting it). */
@@ -695,7 +726,7 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
           {/* what a compaction's turn paid for, said first: its line was "$0.344 | 1 min 2 s" alone (the user, 2026-12-01) */}
           {a.compaction === "only" && <><span className="text-muted">Compacting the conversation</span><Sep /></>}
           {/* a plan without a reference price: no "$0" (the user, 2026-11-25) */}
-          <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.cost, a.estimate)}{a.billing?.plan && !refless(a.billing) && " at API prices, not billed"}</span>
+          <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.cost, nearOf(a))}{a.billing?.plan && !refless(a.billing) && " at API prices, not billed"}</span>
           {/* (nothing cached, a conversation's first call: no "(0% cached)") */}
           {a.in ? <><Sep /><span>{tok(a.in)} in{a.cachedPct != null && a.cachedPct > 0 && <span className="ml-1">({pctText(a.cachedPct)}% cached)</span>}</span><Sep /><span>{tok(a.out ?? 0)} out</span></> : null}
           <Sep />{dur(a.secs)}

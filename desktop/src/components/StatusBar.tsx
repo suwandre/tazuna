@@ -2,7 +2,7 @@ import { ArrowUpCircle, Check, LoaderCircle, RefreshCw } from "lucide-react";
 import { openUsage } from "./Rail";
 import { pctText, usd, usdExact, type Usage, keysOf } from "../lib/types";
 import { useEffect, useRef, useState } from "react";
-import { ChatSlip, priceSaid, type Turn } from "./Receipt";
+import { ChatSlip, nearOf, priceSaid, type Turn } from "./Receipt";
 import { exactly, untilShort, urgent, whenReset, worst, type Item, type Level } from "../lib/health";
 import { Sep } from "./Sep";
 import { checkUpdate, useUpdate } from "../lib/update";
@@ -247,7 +247,7 @@ export function StatusBar({ usage: u, version, idle, numbers = true, accounts = 
           narrow bar it goes last, after the context */}
       {cache && warm != null && <span className={`${item} max-[800px]:hidden ${warm < 1 ? "text-warn" : ""}`} title={warmSaid(cache, warm)}>
         {warm < 0 ? "cold" : <>warm <span className={warm < 1 ? "font-medium" : b}>{warm < 1 ? "<1m" : `${warm}m`}</span></>}</span>}
-      {numbers && u.threadCost > 0 && (turns.length ? <ChatCost cost={u.threadCost} turns={turns} busy={busy} className={button}>this chat <span className={b}>{priceSaid(u.threadCost, turns.some((t) => t.estimate))}</span></ChatCost>
+      {numbers && u.threadCost > 0 && (turns.length ? <ChatCost cost={u.threadCost} turns={turns} busy={busy} className={button}>this chat <span className={b}>{priceSaid(u.threadCost, nearOf(...turns))}</span></ChatCost>
         : <button onClick={openUsage} title={`This conversation's cost${usd(u.threadCost) !== usdExact(u.threadCost) ? `, ${usdExact(u.threadCost)}` : ""}`} className={button}>this chat <span className={b}>{usd(u.threadCost)}</span></button>)}
       {version && <Version version={version} compact={numbers} />}
     </footer>

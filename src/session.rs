@@ -47,11 +47,15 @@ pub struct Verify {
     pub timed_out: bool,
     /// The test command is not on this machine (the shell's exit 127): no result.
     pub cannot_run: bool,
+    /// The user stopped it: no result.
+    pub stopped: bool,
     pub round: u64,
     /// None while the tests run.
     pub ok: Option<bool>,
     pub secs: f64,
     pub output: String,
+    /// The last check of a message that took more than one round: what it all came to.
+    pub whole: Option<Whole>,
 }
 
 pub struct Tool {
@@ -106,12 +110,31 @@ pub fn change_counts(old: &str, new: &str) -> (u64, u64) {
 
 /// A file a run changed with its edit tools (the line under its answer): the lines added and removed, or written over
 /// whole (a write onto a file that was there: its lines are all new, "+200" said nothing of what changed).
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileChange {
     pub path: String,
     pub added: u64,
     pub removed: u64,
     pub rewritten: bool,
+    /// Its lines are not known: a command wrote it, and git showed changes in it before.
+    pub uncounted: bool,
+    /// Git showed no change in it before the run: git's count of its lines is the run's (`count_files`).
+    pub clean: bool,
+}
+
+/// What all rounds of a message came to, under its last check: its answer, the fixes that failing checks asked for.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Whole {
+    pub files: Vec<FileChange>,
+    /// The rounds that fixed a failed check.
+    pub fixes: u64,
+    /// None: one of the rounds' cost is not known.
+    pub cost: Option<f64>,
+    pub estimate: bool,
+    pub basis: Basis,
+    /// On a plan: nothing of it was billed.
+    pub plan: bool,
+    pub secs: f64,
 }
 
 impl Tool {
@@ -197,6 +220,8 @@ pub struct Summary {
     /// `run_cost` is tazuna's estimate at list prices: nobody reported it (a stopped turn: claude says $0; a hard stop or a
     /// crash: no result at all).
     pub estimate: bool,
+    /// Where `run_cost` is from on SubRouter, whose price depends on the provider it picks (meter.rs).
+    pub basis: Basis,
     /// Tries the provider may have billed that are not in `run_cost`: empty replies sent again, timed-out or cut-off
     /// replies tried again (the own loop says so).
     pub uncounted: u32,
@@ -209,6 +234,35 @@ pub struct Summary {
     pub compaction: bool,
     /// When it ended, Unix ms (None: not known, a recording without its start in its name).
     pub ended_at: Option<f64>,
+}
+
+/// What a run's cost rests on, where that is neither the provider's figure nor its one price.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Basis {
+    #[default]
+    Told,
+    /// What the account's balance went down by while it ran.
+    Balance,
+    /// Counted at the cheapest provider's price: it cost that or more.
+    AtLeast,
+}
+
+impl Basis {
+    fn name(self) -> Option<&'static str> {
+        match self {
+            Self::Told => None,
+            Self::Balance => Some("balance"),
+            Self::AtLeast => Some("at_least"),
+        }
+    }
+
+    fn of(e: &Value) -> Self {
+        match e["tazuna_basis"].as_str() {
+            Some("balance") => Self::Balance,
+            Some("at_least") => Self::AtLeast,
+            _ => Self::Told,
+        }
+    }
 }
 
 /// How one run was paid, fixed when it ended: a receipt under an answer says this, not what the conversation's model of
@@ -452,6 +506,10 @@ pub struct Session {
     pub credits: Vec<(String, Option<String>, bool)>,
     /// Part of the cost is priced at list rates: a stopped turn reported $0.
     pub estimated: bool,
+    /// Part of the cost is counted at the cheapest provider's price: all of it is that or more. `floor`: the calls in
+    /// progress are.
+    pub at_least: bool,
+    pub floor: bool,
     /// Time the agent spent working (message to its last token, the tests), summed over finished runs; `run_since`: when
     /// the work in progress began (ms into the session), what "Working N s" counts from. Set and cleared in `clock_on` and
     /// `clock_off` alone: only a message set it, so the tests, the rounds that fix them and a message queued behind
@@ -675,6 +733,8 @@ impl Session {
             balance: None,
             credits: Vec::new(),
             estimated: false,
+            at_least: false,
+            floor: false,
             busy_ms: 0.0,
             run_since: None,
             claude_billed: false,
@@ -953,6 +1013,9 @@ impl Session {
                 if d.estimate {
                     v["estimate"] = json!(true);
                 }
+                if d.basis != Basis::Told {
+                    v["basis"] = json!(d.basis.name());
+                }
                 if d.uncounted > 0 {
                     v["uncounted"] = json!(d.uncounted);
                 }
@@ -989,8 +1052,14 @@ impl Session {
                 }
                 v
             }
-            Block::Verify(v) => json!({"kind": "verify", "cmd": v.cmd, "ok": v.ok, "secs": v.secs, "round": v.round, "no_tests": v.no_tests,
-                "timed_out": v.timed_out, "cannot_run": v.cannot_run, "output": cut(&v.output, 4000)}),
+            Block::Verify(v) => {
+                let mut e = json!({"kind": "verify", "cmd": v.cmd, "ok": v.ok, "secs": v.secs, "round": v.round, "no_tests": v.no_tests,
+                    "timed_out": v.timed_out, "cannot_run": v.cannot_run, "stopped": v.stopped, "output": cut(&v.output, 4000)});
+                if let Some(w) = &v.whole {
+                    e["whole"] = json!({"fixes": w.fixes, "cost": w.cost, "plan": w.plan, "secs": w.secs, "estimate": w.estimate, "basis": w.basis.name()});
+                }
+                e
+            }
         }).collect();
         // the messages waiting their turn, after what runs now
         let blocks: Vec<Value> = blocks.into_iter().chain(self.queued.iter().map(|t| json!({"kind": "prompt", "text": t, "queued": true}))).collect();
@@ -1195,6 +1264,11 @@ impl Session {
         marked || self.price_m.is_some() || !self.model.is_empty() && !self.model.starts_with("claude-")
     }
 
+    /// The conversation runs on claude, not on tazuna's own loop.
+    pub fn on_claude(&self) -> bool {
+        !self.own_loop(false)
+    }
+
     /// The plan route in use, when it has no reference price: its provider, for the header before its first result.
     pub fn unpriced_plan_now(&self) -> Option<&str> {
         self.provider.as_deref().filter(|_| self.plan_route && self.price_m.is_none_or(|p| p == (0.0, 0.0, 0.0)))
@@ -1204,11 +1278,6 @@ impl Session {
     /// nothing that bills it elsewhere (models::claude_payer). The receipt and the header's split ask this alone; the run
     /// log asks claude_payer and models::on_plan too (live.rs).
     #[inline(never)]
-    /// The conversation runs on claude, not on tazuna's own loop.
-    pub fn on_claude(&self) -> bool {
-        !self.own_loop(false)
-    }
-
     fn on_plan(&self, marked: bool) -> bool {
         self.plan_route || !self.own_loop(marked) && !self.claude_billed
     }
@@ -1241,7 +1310,7 @@ impl Session {
     /// calls and tries not in the total (its calls', and `lost`: those of a call that never answered); the calls from here
     /// on are the next run's.
     #[inline(never)]
-    fn end_run(&mut self, ok: bool, secs: f64, turns: u64, stopped: bool, marked: bool, priced: bool, estimate: bool, lost: u32, routed_chat: bool) {
+    fn end_run(&mut self, ok: bool, secs: f64, turns: u64, stopped: bool, marked: bool, priced: bool, (estimate, basis): (bool, Basis), lost: u32, routed_chat: bool) {
         let (cost, usage) = (self.cost(), self.usage);
         // after a cut, from where it was cut (the Done left is older than that)
         let (run_cost, run_usage) = run_share(&self.blocks, cost, usage, self.cut_at.take());
@@ -1258,7 +1327,7 @@ impl Session {
         let compaction = !routed_chat && std::mem::take(&mut self.run_compacted);
         // when it ended, for the window's receipt (the user, 2026-12-09): now, or the recording's start plus its time
         let ended_at = if self.replaying { self.replay_base.map(|b| b + self.now_ms) } else { Some(wall_ms()) };
-        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, uncounted, sub_calls, changes, compaction, ended_at }));
+        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, compaction, ended_at }));
     }
 
     /// The files the run ending now changed with its edit tools, in the order first changed (design review 13). A write
@@ -1278,7 +1347,7 @@ impl Session {
             let seen = || self.blocks[..i].iter().any(|b| matches!(b, Block::Tool(x) if path_of(x) == path && matches!(crate::ui::short_name(&x.name), "read" | "edit" | "write")));
             let rewritten = write && !result.starts_with("File created") && (result.contains("has been updated") || seen());
             let k = out.iter().position(|c| c.path == rel).unwrap_or_else(|| {
-                out.push(FileChange { path: rel, added: 0, removed: 0, rewritten: false });
+                out.push(FileChange { path: rel, added: 0, removed: 0, rewritten: false, uncounted: false, clean: false });
                 out.len() - 1
             });
             out[k].rewritten |= rewritten;
@@ -1288,6 +1357,89 @@ impl Session {
             }
         }
         out
+    }
+
+    /// The blocks of the message in progress or just done.
+    fn asked_from(&self) -> usize {
+        self.blocks.iter().rposition(|b| matches!(b, Block::Prompt(_))).map_or(0, |k| k + 1)
+    }
+
+    /// The last check has its result: with more than one round behind it, what they all came to stands under it.
+    fn sum_up(&mut self) {
+        let from = self.asked_from();
+        let runs: Vec<&Summary> = self.blocks[from..].iter().filter_map(|b| if let Block::Done(d) = b { Some(d) } else { None }).collect();
+        let checks: Vec<&Verify> = self.blocks[from..].iter().filter_map(|b| if let Block::Verify(v) = b { Some(v) } else { None }).collect();
+        if runs.len() < 2 || checks.len() < 2 {
+            return;
+        }
+        let mut files: Vec<FileChange> = vec![];
+        for c in runs.iter().flat_map(|d| &d.changes) {
+            match files.iter_mut().find(|f| f.path == c.path) {
+                Some(f) => (f.added, f.removed, f.rewritten) = (f.added + c.added, f.removed + c.removed, f.rewritten || c.rewritten),
+                None => files.push(c.clone()),
+            }
+        }
+        let whole = Whole {
+            files,
+            fixes: checks.len() as u64 - 1,
+            cost: runs.iter().map(|d| d.run_cost).sum(),
+            estimate: runs.iter().any(|d| d.estimate),
+            basis: [Basis::AtLeast, Basis::Balance].into_iter().find(|b| runs.iter().any(|d| d.basis == *b)).unwrap_or_default(),
+            plan: runs.iter().all(|d| d.bill.as_ref().is_some_and(|b| b.plan)),
+            secs: runs.iter().map(|d| d.secs).sum::<f64>() + checks.iter().map(|v| v.secs).sum::<f64>(),
+        };
+        if let Some(Block::Verify(v)) = self.blocks.iter_mut().rev().find(|b| matches!(b, Block::Verify(_))) {
+            v.whole = Some(whole);
+        }
+    }
+
+    /// The last message's checks failed and nothing fixed them.
+    pub fn checks_fail(&self) -> bool {
+        self.blocks[self.asked_from()..].iter().rev().find_map(|b| if let Block::Verify(v) = b { Some(v) } else { None })
+            .is_some_and(|v| v.ok == Some(false) && !v.timed_out && !v.cannot_run && !v.stopped)
+    }
+
+    /// Where the files of the message just done stand: under its last check when it took rounds, else on its answer's line.
+    fn files_told(&mut self) -> Option<&mut Vec<FileChange>> {
+        let from = self.asked_from();
+        let at = self.blocks[from..].iter().rposition(|b| matches!(b, Block::Verify(v) if v.whole.is_some()))
+            .or_else(|| self.blocks[from..].iter().rposition(|b| matches!(b, Block::Done(_))))?;
+        match &mut self.blocks[from + at] {
+            Block::Verify(v) => v.whole.as_mut().map(|w| &mut w.files),
+            Block::Done(d) => Some(&mut d.changes),
+            _ => None,
+        }
+    }
+
+    /// `harness_files`: the files a message changed, those its commands wrote too (its edit tools' alone were named).
+    fn report(&mut self, e: &Value) {
+        let told: Vec<(String, bool)> = e["files"].as_array().into_iter().flatten().filter_map(|f| Some((f[0].as_str()?.to_string(), f[1] == true))).collect();
+        // those an earlier round's line names already stay there
+        let from = self.asked_from();
+        let mut dones: Vec<&Summary> = self.blocks[from..].iter().filter_map(|b| if let Block::Done(d) = b { Some(d) } else { None }).collect();
+        dones.pop();
+        let named: Vec<String> = dones.iter().flat_map(|d| &d.changes).map(|c| c.path.clone()).collect();
+        let whole = self.blocks[from..].iter().any(|b| matches!(b, Block::Verify(v) if v.whole.is_some()));
+        let Some(files) = self.files_told() else { return };
+        for (path, clean) in told.into_iter().filter(|f| whole || !named.contains(&f.0)) {
+            match files.iter_mut().find(|f| f.path == path) {
+                Some(f) => f.clean = clean,
+                None => files.push(FileChange { path, added: 0, removed: 0, rewritten: false, uncounted: true, clean }),
+            }
+        }
+    }
+
+    /// Git's count of the lines changed since the last commit (path, added, removed), for the files of the message just
+    /// done that had no change before it. True when one of them was told now.
+    pub fn count_files(&mut self, counts: &[(&str, u64, u64)]) -> bool {
+        let mut new = false;
+        for f in self.files_told().into_iter().flatten().filter(|f| f.clean) {
+            if let Some((_, a, r)) = counts.iter().find(|c| c.0 == f.path) {
+                new |= f.uncounted || (f.added, f.removed) != (*a, *r);
+                (f.added, f.removed, f.uncounted, f.rewritten) = (*a, *r, false, false);
+            }
+        }
+        new
     }
 
     /// The end of a recording being replayed: its process is gone, and the messages it still held never went. One that
@@ -1319,7 +1471,10 @@ impl Session {
         self.usage_at_result = self.usage;
         self.estimated |= estimate;
         let turns = (self.call_bill.len() - self.billed) as u64;
-        self.end_run(false, secs, turns, stopped, false, spent.is_some(), estimate || spent.is_none(), 0, false);
+        // on SubRouter what ran is counted at the cheapest price; nobody asked its account
+        self.at_least |= self.floor;
+        let basis = if self.floor { Basis::AtLeast } else { Basis::Told };
+        self.end_run(false, secs, turns, stopped, false, spent.is_some(), (estimate || spent.is_none(), basis), 0, false);
     }
 
     /// How the run that just ended was paid. Paid as its cost was split (`on_plan`).
@@ -1625,6 +1780,7 @@ impl Session {
                 let (plan, payer) = crate::models::claude_payer(e["apiKeySource"].as_str(), |k| set.contains(&k));
                 self.claude_billed = self.model.starts_with("claude-") && self.price_m.is_none() && !plan;
                 self.plan_route = e["plan"] == true;
+                self.floor = e["price_floor"] == true;
                 self.provider = e["provider"].as_str().map(String::from).or_else(|| payer.filter(|_| self.claude_billed).map(String::from));
                 // claude reports another folder than the worktree it was in: it left it
                 let cwd = s(&e["cwd"]);
@@ -1715,6 +1871,7 @@ impl Session {
                 // the own loop moved to another route: its prices and who is paid, for the calls from here on
                 if sub == "route_switch" && e["price_per_m"].is_array() {
                     (self.price_m, self.provider, self.plan_route) = (price_of(e), e["provider"].as_str().map(String::from), e["plan"] == true);
+                    self.floor = e["price_floor"] == true;
                 }
                 let what = match sub {
                     "route_switch" => "route",
@@ -1821,22 +1978,34 @@ impl Session {
             }
             (Some("harness_verify_start"), _) => {
                 self.clock_on(at_ms);
-                self.push(Block::Verify(Verify { cmd: s(&e["cmd"]), no_tests: false, timed_out: false, cannot_run: false, round: e["round"].as_u64().unwrap_or(1), ok: None, secs: 0.0, output: String::new() }));
+                self.push(Block::Verify(Verify { cmd: s(&e["cmd"]), no_tests: false, timed_out: false, cannot_run: false, stopped: false, round: e["round"].as_u64().unwrap_or(1), ok: None, secs: 0.0, output: String::new(), whole: None }));
                 self.activity = Activity::Verifying;
             }
             (Some("harness_verify_done"), _) => {
                 if let Some(v) = self.blocks.iter_mut().rev().find_map(|b| if let Block::Verify(v) = b { Some(v) } else { None }) {
-                    (v.ok, v.secs, v.output) = (e["ok"].as_bool(), e["secs"].as_f64().unwrap_or(0.0), s(&e["output"]));
+                    // (its paths from the project's folder, as every other here: whole ones were cut before the file's name)
+                    let output = match self.cwd.trim_end_matches('/') {
+                        "" => s(&e["output"]),
+                        here => s(&e["output"]).replace(&format!("/private{here}/"), "").replace(&format!("{here}/"), ""),
+                    };
+                    (v.ok, v.secs, v.output) = (e["ok"].as_bool(), e["secs"].as_f64().unwrap_or(0.0), output);
                     v.no_tests = e["no_tests"] == true;
                     v.timed_out = e["timed_out"] == true;
                     v.cannot_run = e["cannot_run"] == true;
+                    v.stopped = e["stopped"] == true;
                 }
                 self.finished_tools += 1; // pulse like a finished tool
                 self.clock_off(at_ms, 0.0);
                 self.activity = if e["final"] == true { Activity::Done } else { Activity::Waiting };
+                if e["final"] == true {
+                    self.sum_up();
+                }
             }
+            // the message is done with, its checks and their fixes too: every file it changed
+            (Some("harness_files"), _) => self.report(e),
             (Some("harness_verify_feedback"), _) => {
-                let text = format!("↻ sent the failing tests back to claude (round {} of {})", e["round"], e["max"]);
+                // (to whichever model runs: it said "to claude" on every one)
+                let text = format!("↻ sent the failure back to be fixed (round {} of {})", e["round"], e["max"]);
                 self.push(Block::Notice { text, error: false, ended: false });
                 self.clock_on(at_ms);
                 self.activity = Activity::Waiting;
@@ -1862,7 +2031,6 @@ impl Session {
                 self.push(Block::Notice { text, error: false, ended: false });
             }
             (Some("harness_verify_cancel"), _) => {
-                self.push(Block::Notice { text: "verification cancelled, the run ends when the tests return".into(), error: false, ended: false });
                 self.activity = Activity::Ready;
                 self.verify_cancelled = true;
             }
@@ -2338,7 +2506,10 @@ impl Session {
                     }
                 }
                 let routed_chat = e["tazuna_chat"] == true && e["tazuna_session_id"].is_string();
-                self.end_run(ok, secs, turns, stopped, e["tazuna_paid"] == true, priced, estimate, e["tazuna_uncounted"].as_u64().unwrap_or(0) as u32, routed_chat);
+                let basis = Basis::of(e);
+                self.estimated |= basis == Basis::Balance;
+                self.at_least |= basis == Basis::AtLeast;
+                self.end_run(ok, secs, turns, stopped, e["tazuna_paid"] == true, priced, (estimate, basis), e["tazuna_uncounted"].as_u64().unwrap_or(0) as u32, routed_chat);
                 self.activity = Activity::Done;
                 self.results += 1;
             }
@@ -4590,6 +4761,57 @@ mod tests {
         assert_eq!(s.working_for(12_500.0), 0.0);
         s.apply(&json!({"type": "harness_held_start"}), 13_000.0);
         assert_eq!(s.working_for(14_000.0), 1_000.0);
+    }
+
+    /// S1: a message whose checks failed once, was fixed and passed: the last check carries what both rounds came to, its
+    /// commands' files too, with git's lines where git showed no change in them before.
+    #[test]
+    fn the_last_check_says_what_all_rounds_came_to() {
+        let mut s = Session::new("", "");
+        let mut t = 0.0;
+        let mut on = |s: &mut Session, e: Value| { t += 1_000.0; s.apply(&e, t) };
+        let result = |c: f64, basis: Option<&str>| json!({"type": "result", "subtype": "success", "total_cost_usd": c, "duration_ms": 2_000, "tazuna_basis": basis});
+        let check = |ok: bool, last: bool| json!({"type": "harness_verify_done", "cmd": "cargo test", "ok": ok, "secs": 1.5, "output": if ok { "" } else { "FAILED" }, "final": last});
+        let start = |n: u64| json!({"type": "harness_verify_start", "cmd": "cargo test", "round": n});
+        let whole = |s: &Session| s.blocks.iter().rev().find_map(|b| if let Block::Verify(v) = b { Some(v.whole.clone()) } else { None }).flatten();
+        on(&mut s, json!({"type": "harness_user", "text": "fix it"}));
+        on(&mut s, result(0.01, None));
+        on(&mut s, start(1));
+        on(&mut s, check(false, false));
+        assert!(s.checks_fail() && whole(&s).is_none(), "a fix round is under way");
+        on(&mut s, json!({"type": "harness_verify_feedback", "round": 1, "max": 2}));
+        on(&mut s, result(0.03, Some("at_least")));
+        on(&mut s, start(2));
+        on(&mut s, check(true, true));
+        assert!(!s.checks_fail());
+        on(&mut s, json!({"type": "harness_files", "files": [["src/a.rs", true], ["notes.md", false]]}));
+        let w = whole(&s).expect("the last check's");
+        assert_eq!((w.fixes, w.basis, w.files.len()), (1, Basis::AtLeast, 2));
+        assert!((w.cost.unwrap() - 0.04).abs() < 1e-9 || (w.cost.unwrap() - 0.03).abs() < 1e-9, "{:?}", w.cost);
+        assert!(w.files.iter().all(|f| f.uncounted), "no lines before git said them");
+        // git's own count: for the file that had no change before the run only
+        assert!(s.count_files(&[("src/a.rs", 4, 1), ("notes.md", 90, 2), ("other.rs", 5, 5)]));
+        let w = whole(&s).unwrap();
+        assert_eq!(w.files.iter().map(|f| (f.path.as_str(), f.added, f.removed, f.uncounted)).collect::<Vec<_>>(), [("src/a.rs", 4, 1, false), ("notes.md", 0, 0, true)]);
+        assert!(!s.count_files(&[("src/a.rs", 4, 1)]), "nothing new");
+        let v = s.view();
+        let last = v["blocks"].as_array().unwrap().iter().rfind(|b| b["kind"] == "verify").unwrap().clone();
+        assert_eq!((last["whole"]["fixes"].as_u64(), last["whole"]["basis"].as_str()), (Some(1), Some("at_least")), "{last}");
+        // a message with one round has no sum, and its files stand on its answer's line
+        on(&mut s, json!({"type": "harness_user", "text": "and b"}));
+        on(&mut s, result(0.05, None));
+        on(&mut s, start(1));
+        on(&mut s, check(true, true));
+        on(&mut s, json!({"type": "harness_files", "files": [["src/b.rs", true]]}));
+        assert!(whole(&s).is_none());
+        assert!(matches!(s.blocks.iter().rev().find(|b| matches!(b, Block::Done(_))), Some(Block::Done(d)) if d.changes[0].path == "src/b.rs"));
+        // a stopped check is no failure
+        on(&mut s, json!({"type": "harness_user", "text": "c"}));
+        on(&mut s, result(0.06, None));
+        on(&mut s, start(1));
+        on(&mut s, json!({"type": "harness_verify_cancel"}));
+        on(&mut s, json!({"type": "harness_verify_done", "cmd": "cargo test", "ok": false, "stopped": true, "secs": 0.4, "output": "", "final": true}));
+        assert!(!s.checks_fail() && s.view()["blocks"].as_array().unwrap().iter().rfind(|b| b["kind"] == "verify").unwrap()["stopped"] == true);
     }
 
     #[test]

@@ -336,6 +336,12 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-23, review 44 (S1): one report per message: its files (from git and the times its tools ran, so a command's too), tazuna's
+  checks, and the sum of its fix rounds under the last one. An unfixed failure is the status, not "done". What a run on
+  SubRouter cost is what its account was charged between the run's start and end, taken only when the run's own tokens can explain it
+  between the cheapest and the dearest provider's price; else the figure is a floor and says so ("≥"). SubRouter names no provider and
+  no price in a reply or a header (its documentation, 2026-12-23); its request log would, and nothing there says how to read that with a key. Not tried
+  against a real account: only against a stand-in of its shape. No estimate from an average price: it would be wrong both ways.
 - 2026-12-23, review 43 (C6): a stop is a stop: no later step of the reply starts, on either loop. What a stopped run had done stays in
   the own loop's history, closed with a line that says the user stopped there. This narrows the rule of 2026-12-01 (#76, a small
   model answered the stopped message): only a message stopped before any step is dropped now, since "go on" needs the rest. It is a

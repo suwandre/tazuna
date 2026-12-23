@@ -845,6 +845,8 @@ pub struct Live {
     pub checkpoints: Vec<Checkpoint>,
     /// The tree at the last run's start and the type check baseline taken there (`start_run`).
     types_last: Option<(crate::runlog::Before, crate::runlog::SharedBaseline)>,
+    /// The checks at work, for a stop to end.
+    checks: verify::Checks,
     /// The uuid of claude's latest top-level reply.
     last_assistant: Option<String>,
     /// A conversation rewind waiting for the file rewind's answer: where to resume.
@@ -1033,6 +1035,7 @@ impl Live {
             bg: Vec::new(),
             checkpoints: Vec::new(),
             types_last: None,
+            checks: verify::Checks::stoppable(),
             last_assistant: None,
             pending_resume: None,
             resume_at: None,
@@ -1480,13 +1483,13 @@ impl Live {
         // `npm install` in between keeps the old baseline
         // the trees are compared on the check's thread: the one at this start is still being read
         run.types_before = verify::typecheck_command(&self.verify, &self.cwd).map(|cmd| {
-            let (cwd, tree, last) = (self.cwd.clone(), run.git_before.clone(), self.types_last.clone());
+            let (cwd, tree, last, checks) = (self.cwd.clone(), run.git_before.clone(), self.types_last.clone(), self.checks());
             std::sync::Arc::new(std::sync::Mutex::new(crate::runlog::Baseline::Pending(std::thread::spawn(move || {
                 let same = last.as_ref().is_some_and(|(was, _)| tree.with(|t| t.is_some() && was.with(|w| w == t)));
                 if let Some((_, b)) = last.filter(|_| same) && let Some(out) = b.lock().unwrap_or_else(|e| e.into_inner()).get() {
-                    return out;
+                    return Some(out);
                 }
-                verify::run_raw(&cwd, &cmd).1
+                verify::known_types(&cwd, &cmd, &checks)
             }))))
         });
         self.types_last = run.types_before.clone().map(|b| (run.git_before.clone(), b));
@@ -2264,6 +2267,9 @@ impl Live {
             return;
         }
         self.left = Some(!self.runs.is_empty());
+        // a check or a type check's first reading at work does not outlive the conversation
+        self.checks.stop();
+        self.checks.may_run();
         let mut unsent: Vec<String> = vec![];
         if !self.runs.is_empty() || !self.held.is_empty() {
             let logged = self.logs.len();
@@ -2362,8 +2368,9 @@ impl Live {
             self.outbox.push(e);
         }
         if self.verifying {
-            // claude is idle while tests run: nothing to interrupt there, the run ends when the tests return
+            // claude is idle while the checks run: they are what stops
             self.runs.front_mut()?.interrupted();
+            self.checks.stop();
             return Some(self.record(json!({"type": "harness_verify_cancel"})));
         }
         // a second esc or ctrl-c while the first waits for an answer: stop now. Each press sent the stop again and started
@@ -2930,12 +2937,14 @@ impl Live {
             return self.finish_front();
         }
         self.verifying = true;
+        self.checks.may_run();
+        let checks = if self.mode == "headless" { verify::Checks::default() } else { self.checks.clone() };
         let round = run.failed_rounds() + 1;
         let cmd = [tests.clone(), types.as_ref().map(|t| t.0.clone())].into_iter().flatten().collect::<Vec<_>>().join(" + ");
         let (tx, g, cwd) = (self.tx.clone(), self.generation, self.cwd.clone());
         std::thread::spawn(move || {
             let types = types.and_then(|(cmd, b)| Some((cmd, b.lock().ok()?.get()?)));
-            let _ = tx.send((g, Msg::Verified(verify::check(&cwd, tests, types))));
+            let _ = tx.send((g, Msg::Verified(verify::check(&cwd, tests, types, &checks))));
         });
         vec![self.record(json!({"type": "harness_verify_start", "cmd": cmd, "round": round}))]
     }
@@ -2962,9 +2971,21 @@ impl Live {
         out
     }
 
+    /// Where a check that starts now is noted: a headless run's are not for anyone to stop.
+    fn checks(&self) -> verify::Checks {
+        if self.mode == "headless" { verify::Checks::default() } else { self.checks.clone() }
+    }
+
     /// Tests are back: pass ends the run; a failure goes back to claude while rounds remain.
     fn after_verify(&mut self, o: verify::Outcome) -> Vec<(f64, Value)> {
         self.verifying = false;
+        self.checks.may_run();
+        if !o.ok && self.runs.front().is_some_and(|r| r.is_interrupted()) {
+            // stopped: no result, neither verified nor failed
+            let mut out = vec![self.record(json!({"type": "harness_verify_done", "cmd": o.cmd, "ok": false, "stopped": true, "secs": o.secs, "output": "", "final": true}))];
+            out.extend(self.finish_front());
+            return out;
+        }
         if o.no_tests || o.timed_out || o.cannot_run {
             // the runner found nothing to run, the tests outran the time limit, or the command is not on this machine: not
             // verified, not failed
@@ -3035,7 +3056,13 @@ impl Live {
 
     /// Logs the front run, then sends any message typed while it was busy.
     fn finish_front(&mut self) -> Vec<(f64, Value)> {
+        let mut out = vec![];
         if let Some(run) = self.runs.pop_front() {
+            // what all of it changed, its fix rounds and its commands' files included (session.rs `report`)
+            let wrote = if self.mode == "headless" { vec![] } else { run.written(&self.cwd) };
+            if !wrote.is_empty() {
+                out.push(self.record(json!({"type": "harness_files", "files": wrote})));
+            }
             // read here, so the log's line below takes it from the run's cache
             self.tree_at_end = run.git_before.with(|b| b.is_some()).then(|| run.snapshot(&self.cwd)).flatten().map(|t| (Instant::now(), t));
             let line = run.finish(self.last_result.as_ref(), self.elapsed_ms(), &self.meta(), &self.cwd);
@@ -3051,7 +3078,8 @@ impl Live {
         if self.runs.is_empty() {
             self.stop_wait = None;
         }
-        self.send_held()
+        out.extend(self.send_held());
+        out
     }
 
     /// Nothing runs: the session's own conversation again after a turn a chat handed over, then what was held meanwhile, in
@@ -4216,7 +4244,7 @@ mod tests {
         // the baseline of a slow type check, still running when the reply comes
         let slow = std::thread::spawn(|| {
             std::thread::sleep(Duration::from_secs(3));
-            String::new()
+            Some(String::new())
         });
         run.types_before = Some(std::sync::Arc::new(std::sync::Mutex::new(crate::runlog::Baseline::Pending(slow))));
         live.runs.push_back(run);
@@ -5430,6 +5458,73 @@ mod tests {
         let kinds: Vec<_> = live.poll().iter().map(|(_, e)| e["type"].as_str().unwrap_or_default().to_string()).collect();
         assert_eq!(kinds, ["harness_handoff", "result", "harness_process_end"]);
         assert!(live.idle() && !live.escalated);
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// S1: esc while tazuna's checks run ends them with what they started, at once; the run says "stopped", not "failed",
+    /// and nothing goes back to the model. The files a command wrote are told as the message ends.
+    #[cfg(unix)]
+    #[test]
+    fn a_stop_ends_the_checks_and_what_a_command_wrote_is_told() {
+        let (mut live, dir) = stub::live("stop-checks");
+        let git = |a: &[&str]| assert!(std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(a).current_dir(&dir).output().unwrap().status.success());
+        std::fs::write(dir.join(".gitignore"), "*\n!*.txt\n").unwrap();
+        std::fs::write(dir.join("old.txt"), "a\n").unwrap();
+        git(&["init", "-q"]);
+        git(&["add", "-f", ".gitignore", "old.txt"]);
+        git(&["commit", "-qm", "base"]);
+        // the check starts a child of its own and says so
+        live.verify = verify::Mode::Command("sleep 41 & echo $! > child; wait".into());
+        let mut said: Vec<Value> = vec![];
+        let mut until = |live: &mut Live, kind: &str| {
+            for _ in 0..400 {
+                said.extend(live.poll().into_iter().map(|(_, e)| e));
+                if said.iter().any(|e| e["type"] == kind) {
+                    return std::mem::take(&mut said);
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("no {kind} in {said:?}")
+        };
+        live.send("change it").unwrap();
+        stub::started(&dir);
+        stub::feed(&live, json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "sed"}}]}}));
+        until(&mut live, "assistant");
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(dir.join("old.txt"), "b\n").unwrap();
+        std::fs::write(dir.join("new.txt"), "n\n").unwrap();
+        stub::feed(&live, json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": ""}]}}));
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "done", "total_cost_usd": 0.0}));
+        until(&mut live, "harness_verify_start");
+        for _ in 0..200 {
+            if std::fs::read_to_string(dir.join("child")).is_ok_and(|s| s.ends_with('\n')) { break }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let child: i32 = std::fs::read_to_string(dir.join("child")).unwrap().trim().parse().unwrap();
+        // SAFETY: asks whether a process is there
+        let there = || unsafe { libc::kill(child, 0) } == 0;
+        assert!(there());
+        let t0 = Instant::now();
+        live.interrupt();
+        let e = until(&mut live, "harness_verify_done");
+        assert!(t0.elapsed() < Duration::from_secs(2), "it ended with the stop: {:?}", t0.elapsed());
+        let done = e.iter().find(|e| e["type"] == "harness_verify_done").unwrap();
+        assert!(done["stopped"] == true && done["final"] == true && !e.iter().any(|e| e["type"] == "harness_verify_feedback"), "{e:?}");
+        let files = e.iter().find(|e| e["type"] == "harness_files").map(|e| e["files"].clone());
+        assert_eq!(files, Some(json!([["new.txt", true], ["old.txt", true]])));
+        for _ in 0..100 {
+            if !there() { break }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!there(), "what the check started is gone too");
+        assert!(live.idle());
+        // the next message's checks run as ever
+        live.verify = verify::Mode::Command("true".into());
+        live.send("again").unwrap();
+        std::fs::write(dir.join("old.txt"), "c\n").unwrap();
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "done", "total_cost_usd": 0.0}));
+        assert!(until(&mut live, "harness_verify_done").iter().any(|e| e["type"] == "harness_verify_done" && e["ok"] == true));
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }

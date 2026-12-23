@@ -175,6 +175,7 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, ed
     : o ? <span title="Open" className="size-1.5 flex-none rounded-full bg-live" /> : null;
   const time = !lifted && !sub && !busy && <span className="ml-auto flex-none text-[11.5px] transition-opacity tabular-nums text-faint group-hover:opacity-0 group-focus-visible:opacity-0 group-has-[:focus-visible]:opacity-0">{t.unsent ? <span className="text-live-ink" title="A message of yours here was not sent: it waits in the box">Unsent</span>
     : t.news === "failed" ? <span className="font-medium text-bad" title="Its reply could not finish: open it to see why">Failed</span>
+    : t.news === "checks" ? <span className="font-medium text-bad" title="Its reply ended, but the checks fail">Checks fail</span>
     : t.news ? <span className="font-medium text-live-ink" title="A reply you have not seen">New</span> : when(t.at)}</span>;
   const name = <span data-tip-text className="truncate">{t.title}</span>;
   const shut = () => (busy ? ask("stop") : onClose?.());

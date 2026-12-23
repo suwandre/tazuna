@@ -4,7 +4,7 @@
 pub mod cockpit;
 mod zen;
 
-use crate::session::{Activity, Block, Located, Session, Tool, change_counts, common_ends};
+use crate::session::{Activity, Basis, Block, Located, Session, Tool, change_counts, common_ends};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -3015,6 +3015,8 @@ pub fn activity(s: &Session, v: &View, th: &Theme) -> (&'static str, String, Col
         // stopped with esc: the row above says "■ Stopped", and the status said a green "✓ done" (design review 11)
         // (esc while the tests ran too: the reply's own end row is a finished one)
         Activity::Done if s.verify_cancelled || matches!(s.blocks.iter().rev().find_map(|b| if let Block::Done(d) = b { Some(d) } else { None }), Some(d) if d.stopped) => ("■", "stopped".into(), th.dim),
+        // the answer ended, its checks fail: a green "✓ done" stood under them (review 44)
+        Activity::Done if s.checks_fail() => ("✗", "checks fail".into(), th.err),
         Activity::Done => ("✓", "done".into(), th.ok),
     }
 }
@@ -3056,7 +3058,9 @@ fn asked(t: &Tool, s: &Session, v: &View) -> bool {
 /// A plan's own loop says its plan ("$0.12 on Mistral Vibe plan"), and the plan alone where it has no reference price.
 pub fn cost_str(s: &Session) -> String {
     let (paid, plan) = s.split_cost();
-    let about = if s.estimated { "≈" } else { "" };
+    // "≥": counted at the cheapest of the providers SubRouter picks from, until its account has said more
+    let working = s.floor && !matches!(s.activity, Activity::Ready | Activity::Done);
+    let about = if s.at_least || working { "≥" } else if s.estimated { "≈" } else { "" };
     let (word, unpriced) = plan_label(&s.plans);
     let is_free = s.price_m == Some((0.0, 0.0, 0.0)) && s.unpriced_plan_now().is_none() && paid == 0.0 && plan == 0.0;
     if is_free {
@@ -3064,7 +3068,7 @@ pub fn cost_str(s: &Session) -> String {
     }
     match s.exact_cost {
         // before the first result: an unpriced plan's estimate is no price either
-        None => s.unpriced_plan_now().map_or_else(|| format!("≈{}", usd(s.cost())), plan_word),
+        None => s.unpriced_plan_now().map_or_else(|| format!("{}{}", if s.floor { "≥" } else { "≈" }, usd(s.cost())), plan_word),
         Some(_) if paid > 0.0 && plan > 0.0 => format!("{about}{} + {} {word}", usd(paid), usd(plan)),
         Some(_) if paid > 0.0 => format!("{about}{}", usd(paid)),
         Some(c) if plan > 0.0 => format!("{about}{} {word}", usd(c)),
@@ -4049,7 +4053,7 @@ pub fn recap(s: &Session, git: &[Changed]) -> Option<String> {
         parts.push(format!("{} changed +{added} −{removed}", files_n(files.len())));
     }
     let known: Vec<(f64, bool)> = runs.iter().filter_map(|d| d.run_cost.map(|c| (c, d.bill.as_ref().is_some_and(|b| b.plan)))).collect();
-    let about = if runs.iter().any(|d| d.estimate || d.run_cost.is_none()) { "≈" } else { "" };
+    let about = if runs.iter().any(|d| d.basis == Basis::AtLeast) { "≥" } else if runs.iter().any(|d| d.estimate || d.basis == Basis::Balance || d.run_cost.is_none()) { "≈" } else { "" };
     let (paid, plan): (f64, f64) = (known.iter().filter(|k| !k.1).map(|k| k.0).sum(), known.iter().filter(|k| k.1).map(|k| k.0).sum());
     let plans: Vec<(String, bool)> = runs.iter().filter_map(|d| d.bill.as_ref()).filter_map(|b| Some((b.plan_name()?.to_string(), b.unpriced_plan()))).collect();
     let (word, unpriced) = plan_label(&plans);
@@ -4298,7 +4302,11 @@ fn news_lines(n: &crate::versions::News, th: &Theme) -> Vec<Prefixed> {
 fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool, width: usize) -> Vec<Prefixed> {
     match b {
         Block::Prompt(p) => prompt_lines(p, th, open, width, v.live),
-        Block::Verify(x) => verify_lines(x, v, th),
+        Block::Verify(x) => {
+            // a later check of the same message says how it is now: this one's output folds
+            let later = s.blocks[i + 1..].iter().take_while(|b| !matches!(b, Block::Prompt(_))).any(|b| matches!(b, Block::Verify(y) if y.ok.is_some()));
+            verify_lines(x, v, th, later, open, width)
+        }
         // a long notice (a provider's error) shows its start until clicked, then all of it
         // a provider's error reads as its message ("provider error: [404] … not found"), the raw reply on a click
         Block::Notice { text, error, .. } => {
@@ -4475,27 +4483,11 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             let cost = match d.bill.as_ref() {
                 Some(b) if b.unpriced_plan() => plan_word(b.plan_name().unwrap_or_default()),
                 _ if is_free => "free".into(),
-                _ => d.run_cost.map_or("cost not known".into(), |c| format!("{}{}", if d.estimate { "≈" } else { "" }, usd(c))),
+                _ => d.run_cost.map_or("cost not known".into(), |c| format!("{}{}", near(d.estimate, d.basis), usd(c))),
             };
             let mut first = vec![Span::styled(format!("{glyph} {word}"), st(color).add_modifier(Modifier::BOLD)), Span::styled(format!("  {}  {}", whole(&took), whole(&cost)), st(th.dim))];
             let files = &d.changes;
-            const SHOWN: usize = 4;
-            for (k, c) in files.iter().take(SHOWN).enumerate() {
-                first.push(Span::styled(format!("{}{}", if k == 0 { "   " } else { "  " }, whole(&c.path)), st(th.text)));
-                if c.rewritten {
-                    first.push(Span::styled("\u{a0}rewritten", st(th.dim)));
-                } else {
-                    if c.added > 0 || c.removed == 0 {
-                        first.push(Span::styled(format!("\u{a0}+{}", c.added), st(th.ok)));
-                    }
-                    if c.removed > 0 {
-                        first.push(Span::styled(format!("\u{a0}−{}", c.removed), st(th.err)));
-                    }
-                }
-            }
-            if files.len() > SHOWN {
-                first.push(Span::styled(format!("  {}", whole(&format!("+{} more", files.len() - SHOWN))), st(th.faint)));
-            }
+            first.extend(file_spans(files, th));
             if !files.is_empty() && !v.expand_all {
                 first.push(Span::styled(format!("   {}", whole(if v.live { "ctrl-o steps" } else { "e steps" })), st(th.faint)));
             } else if files.is_empty() && !open {
@@ -4561,6 +4553,15 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                         }
                     }
                 }
+                let who = d.bill.as_ref().and_then(|b| b.provider.as_deref()).unwrap_or("the provider");
+                let from = match d.basis {
+                    Basis::Balance => format!("≈: your {who} balance went down by this while it ran; the calls are at its cheapest price"),
+                    Basis::AtLeast => format!("≥: at the cheapest price on {who}, which doesn't say what it charged"),
+                    Basis::Told => String::new(),
+                };
+                if !from.is_empty() {
+                    out.push((Line::from(Span::styled(format!("  {from}"), st(th.dim))), vec![Span::raw("  ")]));
+                }
                 // rows of whole facts, the separator between two on a row only: it wrapped as "· 424" / "tok/s end to end"
                 // (design review 13), then with a "·" left at a row's end (14)
                 for row in fact_rows("so far:", &facts, width.saturating_sub(2)) {
@@ -4572,33 +4573,82 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
     }
 }
 
+/// The files a run changed, for the line under it: the first four by name with their lines, then how many more.
+fn file_spans(files: &[crate::session::FileChange], th: &Theme) -> Vec<Span<'static>> {
+    const SHOWN: usize = 4;
+    let mut out = vec![];
+    for (k, c) in files.iter().take(SHOWN).enumerate() {
+        out.push(Span::styled(format!("{}{}", if k == 0 { "   " } else { "  " }, whole(&c.path)), st(th.text)));
+        if c.rewritten {
+            out.push(Span::styled("\u{a0}rewritten", st(th.dim)));
+        } else if !c.uncounted {
+            if c.added > 0 || c.removed == 0 {
+                out.push(Span::styled(format!("\u{a0}+{}", c.added), st(th.ok)));
+            }
+            if c.removed > 0 {
+                out.push(Span::styled(format!("\u{a0}−{}", c.removed), st(th.err)));
+            }
+        }
+    }
+    if files.len() > SHOWN {
+        out.push(Span::styled(format!("  {}", whole(&format!("+{} more", files.len() - SHOWN))), st(th.faint)));
+    }
+    out
+}
+
+/// "≈", "≥" or nothing before an amount: how near it is.
+fn near(estimate: bool, basis: Basis) -> &'static str {
+    match basis {
+        Basis::AtLeast => "≥",
+        Basis::Balance => "≈",
+        Basis::Told => if estimate { "≈" } else { "" },
+    }
+}
+
 const VERIFY_FAIL_LINES: usize = 8;
 
-fn verify_lines(x: &crate::session::Verify, v: &View, th: &Theme) -> Vec<Prefixed> {
-    let (glyph, color, state) = match x.ok {
-        _ if x.no_tests => ("·", th.faint, "no tests found".to_string()),
-        _ if x.timed_out => ("·", th.faint, format!("timed out after {:.0}s, not verified", x.secs)),
-        _ if x.cannot_run => ("·", th.faint, "could not run here, not verified".to_string()),
-        None => (spinner(v.clock_ms), th.accent, "running…".to_string()),
-        Some(true) => ("✓", th.ok, format!("passed in {}", tenths(x.secs))),
-        Some(false) => ("✗", th.err, format!("failed in {}", tenths(x.secs))),
+/// tazuna's own checks after an answer (its tests, a type check): how they went, then the command; the end of a failure's
+/// output; and under the last one what all rounds came to. `later`: another check has said more since, so this one is its
+/// line alone until clicked.
+fn verify_lines(x: &crate::session::Verify, v: &View, th: &Theme, later: bool, open: bool, width: usize) -> Vec<Prefixed> {
+    let fixes = x.whole.as_ref().map_or(0, |w| w.fixes);
+    let (glyph, color, state, took) = match x.ok {
+        _ if x.stopped => ("■", th.dim, "checks stopped".to_string(), true),
+        _ if x.no_tests => ("·", th.faint, "no tests found".to_string(), false),
+        _ if x.timed_out => ("·", th.faint, format!("checks stopped after {}, not verified", wait_str(x.secs)), false),
+        _ if x.cannot_run => ("·", th.faint, "checks can't run here, not verified".to_string(), false),
+        None => (spinner(v.clock_ms), th.accent, "checking".to_string(), false),
+        Some(true) => ("✓", th.ok, "checks passed".to_string(), true),
+        Some(false) => ("✗", th.err, if fixes > 0 { "checks still fail" } else { "checks failed" }.to_string(), true),
     };
-    let round = if x.round > 1 { format!(" (round {})", x.round) } else { String::new() };
-    let mut out = vec![(
-        Line::from(vec![
-            Span::styled(format!("{glyph} "), st(color)),
-            Span::styled("verify", st(th.ink2).add_modifier(Modifier::BOLD)),
-            Span::styled(format!(" {}{round}", x.cmd), st(th.dim)),
-            Span::styled(format!("   {state}"), st(th.faint)),
-        ]),
-        vec![Span::raw("         ")],
-    )];
-    if x.ok == Some(false) {
-        let lines: Vec<&str> = x.output.lines().filter(|l| !l.trim().is_empty()).collect();
-        let shown = if v.expand_all { lines.len() } else { VERIFY_FAIL_LINES.min(lines.len()) };
-        for l in &lines[lines.len() - shown..] {
-            out.push((Line::from(vec![Span::raw("    "), Span::styled(BAR, st(th.faint)), Span::styled(l.replace('\t', "    "), st(th.err))]), vec![Span::raw("      ")]));
+    let lines: Vec<&str> = x.output.lines().filter(|l| !l.trim().is_empty()).collect();
+    let more = x.ok == Some(false) && !later && lines.len() > VERIFY_FAIL_LINES;
+    let mut first = vec![Span::styled(format!("{glyph} "), st(color)), Span::styled(whole(&state), st(if x.ok == Some(false) && !x.stopped { th.err } else { th.ink2 }).add_modifier(Modifier::BOLD))];
+    if took {
+        first.push(Span::styled(format!("  {}", whole(&tenths(x.secs))), st(th.dim)));
+    }
+    first.push(Span::styled(format!("   {}", x.cmd), st(th.faint)));
+    if later || more {
+        first.push(Span::styled(if open { FOLD_OPEN } else { FOLD_SHUT }, st(th.faint)));
+    }
+    let mut out = vec![(Line::from(first), vec![Span::raw("  ")])];
+    if x.ok == Some(false) && !x.stopped && (!later || open) {
+        // a runner's rules ("-----", "=====") say nothing; its last lines, whole once it is open
+        let said: Vec<&&str> = lines.iter().filter(|l| open || !l.trim().chars().all(|c| "-=_".contains(c))).collect();
+        for l in &said[if open { 0 } else { said.len().saturating_sub(VERIFY_FAIL_LINES) }..] {
+            let l = l.replace('\t', "    ");
+            let l = if open { l } else { ellipsis(&l, width.saturating_sub(6)) };
+            out.push((Line::from(vec![Span::raw("    "), Span::styled(BAR, st(th.faint)), Span::styled(l, st(th.err))]), vec![Span::raw("      ")]));
         }
+    }
+    if let Some(w) = &x.whole {
+        let mut all = vec![Span::styled("  in\u{a0}all", st(th.dim))];
+        all.extend(file_spans(&w.files, th));
+        let cost = w.cost.map_or("cost not known".into(), |c| if c == 0.0 && !w.plan { "free".into() } else { format!("{}{}", near(w.estimate, w.basis), usd(c)) });
+        for fact in [format!("{} fix round{}", w.fixes, if w.fixes == 1 { "" } else { "s" }), cost, if w.secs < 10.0 { tenths(w.secs) } else { wait_str(w.secs) }] {
+            all.push(Span::styled(format!("   {}", whole(&fact)), st(th.dim)));
+        }
+        out.push((Line::from(all), vec![Span::raw("  ")]));
     }
     out
 }
@@ -9140,9 +9190,9 @@ mod tests {
     fn leaving_says_what_the_conversation_came_to() {
         let mut s = Session::new("", "medium");
         assert_eq!(recap(&s, &[]), None);
-        let file = |path: &str, added: u64, removed: u64| crate::session::FileChange { path: path.into(), added, removed, rewritten: false };
+        let file = |path: &str, added: u64, removed: u64| crate::session::FileChange { path: path.into(), added, removed, ..Default::default() };
         let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ended_at: None, ok: true, secs, turns: 1, compaction: false,
-            cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: cost, run_usage: Default::default(), estimate: false, uncounted: 0, sub_calls: 0, changes,
+            cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: cost, run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0, changes,
             bill: Some(crate::session::Bill { model: "m".into(), plan, provider: None, price_m: None, providers: vec![] }) });
         s.blocks.extend([run(60.0, Some(0.01), false, vec![file("notes.txt", 3, 0)]), run(90.0, Some(0.03), true, vec![file("main.rs", 1, 1)]), run(90.0, Some(0.02), false, vec![])]);
         let git = [Changed { path: "main.rs".into(), from: None, added: 2, removed: 1, diff: None }];
@@ -9163,7 +9213,7 @@ mod tests {
         assert_eq!([plan_word("Mistral Vibe"), plan_word("Alibaba Coding Plan China"), plan_word("MiniMax Plan"), plan_word("Xiaomi Token Plan Europe")],
             ["on Mistral Vibe plan", "on Alibaba Coding Plan China", "on MiniMax Plan", "on Xiaomi Token Plan Europe"]);
         let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ended_at: None, ok: true, secs: 60.0, turns: 1, compaction: false,
-            cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: Some(cost), run_usage: Default::default(), estimate: false, uncounted: 0, sub_calls: 0,
+            cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: Some(cost), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,
             changes: vec![], bill: Some(crate::session::Bill { model: "m".into(), plan: true, provider: provider.map(String::from), price_m, providers: vec![] }) });
         let mut s = Session::new("", "medium");
         s.blocks.push(run(0.05, Some("Mistral Vibe"), Some((0.3, 0.007, 1.2))));
@@ -9421,8 +9471,8 @@ mod tests {
         let mut sd = Session::new("", "medium");
         sd.blocks.push(Block::Done(crate::session::Summary {
             ended_at: None, ok: true, secs: 2.0, turns: 1, compaction: false, cost: 0.0, usage: Default::default(), stopped: false,
-            routed_chat: false, run_cost: Some(0.0), run_usage: Default::default(), estimate: false, uncounted: 0, sub_calls: 0,
-            changes: vec![crate::session::FileChange { path: "src/calc.py".into(), added: 1, removed: 2, rewritten: false }], bill: None,
+            routed_chat: false, run_cost: Some(0.0), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,
+            changes: vec![crate::session::FileChange { path: "src/calc.py".into(), added: 1, removed: 2, ..Default::default() }], bill: None,
         }));
         let (buf, _) = frame(&sd, &View { design: Design::Zen, ..live_view() }, 100, 20);
         let rs = rows_of(&buf);

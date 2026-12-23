@@ -98,6 +98,26 @@ pub fn by_agent(cwd: &Path, files: Vec<File>, runs: &[(std::time::SystemTime, Op
     }).collect()
 }
 
+/// Each tool call's id, start and end.
+pub type ToolRuns = Vec<(String, std::time::SystemTime, Option<std::time::SystemTime>)>;
+
+/// Each tool call's start (its `tool_use` came) and end (its result came), for the turn's change card.
+pub fn note_tool_runs(runs: &mut ToolRuns, e: &serde_json::Value) {
+    let now = std::time::SystemTime::now();
+    let kind = e["type"].as_str();
+    for c in e["message"]["content"].as_array().into_iter().flatten() {
+        match (kind, c["type"].as_str(), c["id"].as_str().or(c["tool_use_id"].as_str())) {
+            (Some("assistant"), Some("tool_use"), Some(id)) if !runs.iter().any(|r| r.0 == id) => runs.push((id.to_string(), now, None)),
+            (Some("user"), Some("tool_result"), Some(id)) => {
+                if let Some(r) = runs.iter_mut().find(|r| r.0 == id && r.2.is_none()) {
+                    r.2 = Some(now);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// Which of `paths` git ignores now (`git check-ignore` exits 1 when none is, so not through `git`; `-z` needs `--stdin`).
 fn ignored(cwd: &Path, paths: &[String]) -> std::collections::HashSet<String> {
     use std::io::Write;

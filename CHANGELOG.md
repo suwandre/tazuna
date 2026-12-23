@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, its lists answer the mouse, its message box takes the keys, pastes and images you give it, and a stop, a wait and a retry say what they are
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, its lists answer the mouse, its message box takes the keys, pastes and images you give it, a stop, a wait and a retry say what they are, and a run says all it changed, how its checks went and what it cost
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -47,7 +47,9 @@ words, a pasted image is one short name, a long paste says how much of it isn't 
 has the commands you would expect. An image too large for a provider is made smaller on a Mac, and one that can't be sent is said.
 Esc stops everything a reply had planned, not only the step at work, and after it "go on" goes on: the model remembers what it was
 doing. When Claude is overloaded or limits you, tazuna says so and counts down to the next try, where it said "thinking". A
-message sent while Claude works waits at the bottom until Claude takes it.
+message sent while Claude works waits at the bottom until Claude takes it. A run ends with one report: every file it changed, how
+tazuna's checks of it went, and what the rounds that fixed them came to. A run whose checks still fail no longer reads "✓ done",
+and Esc ends the checks as well. What a run on SubRouter cost comes from your account there; the figure was the lowest possible one.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -287,6 +289,20 @@ message sent while Claude works waits at the bottom until Claude takes it.
   question that Claude takes back goes away.
 - **Steps (terminal):** the working line names the command that runs, not "thinking", and how many wait behind it. A stopped
   step says so and no longer spins under "■ Stopped".
+- **Changes and checks in one place (both):** the line under an answer names every file the run changed, with its lines, also those
+  a command wrote; only the edit tools' were there. tazuna's own checks say "checks passed" or "checks failed" with the command and
+  the time. When a failure went back to be fixed, the last check says what all of it came to: the files, the fix rounds, the cost and
+  the time. The window shows the check on the change card, a failure's output one click away; it was only in the side panel.
+- **Checks that still fail (both):** the terminal's status says "✗ checks fail"; it said a green "✓ done". A conversation in the
+  background says "Checks fail" in the sidebar and in its notification.
+- **Esc during the checks (both):** they stop at once, with everything they had started. They ran on, up to ten minutes, and so they
+  did after you left. A check that takes too long now ends whole as well.
+- **What SubRouter charged (both):** SubRouter answers with whichever of a model's providers it picks, and doesn't say which. tazuna
+  counted the cheapest, and the dearest costs a median of 11 times that. It now reads what your account used before and after a run and
+  shows that, as "≈" or "about". Where that can't be told, the cost says "≥" or "at least". The spend cap goes by the account
+  too. The reading is free and uses the key you already have there.
+- **At your spend cap (both):** a run that reaches it says so and where to raise it. It said "$1.20 spent", what had been left of the
+  cap, and the window called it a provider's failure.
 
 Mac arm64 builds, 0.10.1 → this: CLI 8,331,328 → 8,430,528 bytes; desktop JS + CSS, summed per-file gzip at level 9,
 376,493 → 382,785 bytes. A made-up log of 10,000 runs in 1,200 conversations and 60 folders, 95 MB of recordings,
@@ -358,6 +374,13 @@ after 0.4 → 0.3 ms, both within noise; memory at the start 6.8 → 7.0 MB. CLI
 stays in what the next message sends: its steps cost input again, cached where the provider caches. That is what "go on"
 needs; a message stopped before any step costs nothing, as before. A new check in a real terminal (`desktop/review/working.py`), 144; the build before
 these changes passes 66. 712 Rust tests passed, 6 ignored.
+
+Receipts, before → now, Mac arm64, in turn: to the first screen 16.8 → 16.4 ms (24 starts each); a letter typed is on screen after
+0.42 → 0.41 ms; memory at the start 6.97 → 7.00 MB, all within noise. CLI 8,893,376 → 8,943,024 bytes. A run on SubRouter asks its account
+for a figure twice (once more per call while your spend cap could be reached), beside the model's calls. SubRouter's public list on
+2026-12-23 has 158 models with several paid providers; the dearest costs a median of 10.8 times the cheapest, 90 times at the 90th
+percentile. A new check in a real terminal (`desktop/review/receipts.py`), 44, half a minute; of the 23 the build before these
+changes can be asked, it passes 5. 718 Rust tests passed, 6 ignored.
 No prompt or tool change, except the two notes a stopped turn keeps, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are

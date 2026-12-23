@@ -24,6 +24,8 @@ pub struct Run {
     /// tool_use id -> tool name, to attribute failures
     ids: BTreeMap<String, String>,
     interrupted: bool,
+    /// When its tools ran (`written`).
+    tool_runs: crate::turns::ToolRuns,
     /// Content hashes of the files that differed from HEAD when the run started.
     pub git_before: Before,
     /// The work tree as `changed_files` last read it, and when: the end of a turn asked git status of the whole tree twice
@@ -106,14 +108,15 @@ impl Before {
 
 /// Output of a command that started with the run: pending until the first verification needs it.
 pub enum Baseline {
-    Pending(std::thread::JoinHandle<String>),
+    /// None from the thread: it was stopped or ran out of time, so its list of errors is not whole.
+    Pending(std::thread::JoinHandle<Option<String>>),
     Done(Option<String>),
 }
 
 impl Baseline {
     pub fn get(&mut self) -> Option<String> {
         let output = match std::mem::replace(self, Baseline::Done(None)) {
-            Baseline::Pending(h) => h.join().ok(),
+            Baseline::Pending(h) => h.join().ok().flatten(),
             Baseline::Done(v) => v,
         };
         *self = Baseline::Done(output.clone());
@@ -147,6 +150,7 @@ impl Run {
             tools: BTreeMap::new(),
             ids: BTreeMap::new(),
             interrupted: false,
+            tool_runs: Vec::new(),
             git_before,
             after: Default::default(),
             cost: 0.0,
@@ -214,6 +218,16 @@ impl Run {
         })
     }
 
+    /// The files its tools wrote, whichever they were (a shell command too), for the report under its answer: each path from
+    /// the repository's root, and whether git showed no change in it before the run (its lines against HEAD are the run's then).
+    pub fn written(&self, cwd: &Path) -> Vec<(String, bool)> {
+        let files = self.changed_files(cwd).into_iter().filter(|p| !crate::ui::is_generated(p))
+            .map(|path| crate::turns::File { path, added: None, removed: None, status: 'M' }).collect();
+        let runs: Vec<_> = self.tool_runs.iter().map(|(_, a, b)| (*a, *b)).collect();
+        let files = crate::turns::by_agent(cwd, files, &runs);
+        self.git_before.with(|before| files.into_iter().map(|f| { let clean = before.is_some_and(|b| !b.contains_key(&f.path)); (f.path, clean) }).collect())
+    }
+
     /// The work tree now: the one `changed_files` read if it is under FRESH old and nothing came from the run since.
     pub fn snapshot(&self, cwd: &Path) -> Option<BTreeMap<String, String>> {
         if let Some((_, snap)) = self.after.borrow().as_ref().filter(|(at, _)| at.elapsed() < FRESH) {
@@ -232,6 +246,7 @@ impl Run {
     pub fn observe(&mut self, e: &Value) {
         // the run is at work again: the tree may change
         *self.after.get_mut() = None;
+        crate::turns::note_tool_runs(&mut self.tool_runs, e);
         match e["type"].as_str() {
             Some("stream_event") if e["event"]["type"] == "message_delta" => {
                 let u = &e["event"]["usage"];
@@ -511,7 +526,7 @@ mod tests {
 
     #[test]
     fn baseline_keeps_the_joined_output_for_later_checks() {
-        let mut baseline = Baseline::Pending(std::thread::spawn(|| "known error".to_string()));
+        let mut baseline = Baseline::Pending(std::thread::spawn(|| Some("known error".to_string())));
         assert_eq!(baseline.get().as_deref(), Some("known error"));
         assert_eq!(baseline.get().as_deref(), Some("known error"));
     }

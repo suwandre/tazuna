@@ -153,6 +153,15 @@ fn task_cap() -> f64 {
     cap_left(crate::live::spend_cap(), &std::fs::read_to_string(log).unwrap_or_default(), now)
 }
 
+/// Why a run ended at its dollar cap. A live session's is the user's own per 24 hours, and says where it is set (it said
+/// "$1.20 spent", what had been left of the cap, under a run that cost $2; review 44).
+fn cap_said(cap: f64) -> String {
+    if cfg!(test) || std::env::var_os("TAZUNA_MAX_USD").is_some() || std::env::var_os("TAZUNA_CAP_LOG").is_none() {
+        return format!("[stopped: ${cap:.2} spent]");
+    }
+    "[stopped: your cap on API spend in 24 hours is reached. Raise it in the desktop's Settings or ~/.config/tazuna/spend-cap (\"off\" for none)]".into()
+}
+
 /// What is left of a cap per 24 hours after the paid runs in `log` (none: no cap).
 fn cap_left(cap: Option<f64>, log: &str, now: u64) -> f64 {
     cap.map_or(f64::INFINITY, |cap| (cap - crate::live::paid_since(log, now.saturating_sub(86_400))).max(0.0))
@@ -406,6 +415,8 @@ pub fn serve(args: &[String]) -> Result<()> {
     } else {
         std::env::var(&key_env).ok()
     });
+    // on SubRouter a call's price depends on the provider it picks: the account is asked what a run was charged (meter.rs)
+    let floor = std::env::var(&key_env).is_ok_and(|k| crate::meter::route(&url, &k, &model));
     let (call, api, price) = connect(&url, &key_env, &model)?;
 
     let (tx, rx) = std::sync::mpsc::channel();
@@ -476,7 +487,7 @@ pub fn serve(args: &[String]) -> Result<()> {
     // the plan without a price
     // `compact`: tazuna's own /compact (`compact_command`), listed as claude lists its commands
     let plan = plan && crate::models::signed_listed(&key_env, &model) != Some((0.0, 0.0, 0.0));
-    emit(&json!({"type": "system", "subtype": "init", "session_id": session, "model": model, "cwd": cwd, "tools": names, "slash_commands": ["compact"],
+    emit(&json!({"type": "system", "subtype": "init", "session_id": session, "model": model, "cwd": cwd, "tools": names, "slash_commands": ["compact"], "price_floor": floor,
                  "price_per_m": (!PRICE_VARIES.load(Ordering::Relaxed)).then(|| [price.0 * 1e6, price.1 * 1e6, price.2 * 1e6]),
                  "provider": crate::models::paid_to(&url, &key_env), "plan": plan, "mcp_servers": mcp_status(hub.as_ref()), "context_window": usable,
                  "context_window_full": window.map(|w| w.0)}));
@@ -1338,6 +1349,8 @@ impl Loop {
                 Ok((call, api, price)) if api == self.api => {
                     self.call = call;
                     self.price = price;
+                    let (add, floor) = crate::meter::switch(&url, &key, &self.model);
+                    self.cost += add;
                     // subagents from here on on this route too (a route's key is a key, never a sign-in)
                     if self.spawn.is_some() {
                         self.spawn = spawner(&url, "", Some(key.clone()), &self.model, api);
@@ -1350,7 +1363,7 @@ impl Loop {
                     self.mistral = host(&url) == "api.mistral.ai";
                     self.route_calls.clear();
                     // the new route's prices and who is paid there: a receipt for the calls from here on says them
-                    (self.out)(&json!({"type": "system", "subtype": "route_switch", "message": format!("now {url}: {why}"),
+                    (self.out)(&json!({"type": "system", "subtype": "route_switch", "message": format!("now {url}: {why}"), "price_floor": floor,
                         "price_per_m": [price.0 * 1e6, price.1 * 1e6, price.2 * 1e6], "provider": crate::models::paid_to(&url, "")}));
                     return true;
                 }
@@ -1532,6 +1545,9 @@ impl Loop {
         let charged = u["cost"].as_f64().filter(|_| !self.plan).unwrap_or((prompt - cached) as f64 * self.price.0 + written as f64 * self.price.0 * 0.25
             + cached as f64 * self.price.1 + out as f64 * self.price.2);
         self.cost += charged;
+        if !u["cost"].is_number() && !self.plan {
+            crate::meter::call([prompt - cached, cached, out], charged);
+        }
         SUBAGENT.with_borrow(|b| if let Some((_, spent)) = b {
             let _ = spent.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |s| Some((f64::from_bits(s) + charged).to_bits()));
         });
@@ -1765,6 +1781,7 @@ impl Loop {
             self.task = (std::time::Instant::now(), self.cost);
         }
         let ((began, start), mut turns, mut usage) = (self.task, 0, [0u64; 3]);
+        crate::meter::begin();
         // `acted`: this run called a tool (a chat that says what it does next and stops there is nudged on only then)
         // `carry_ons`: the nudges on a stopped announcement, each after a tool call since the one before
         let (mut nudges, mut answered, mut acted, mut carry_ons) = (0, String::new(), false, 0);
@@ -1818,9 +1835,16 @@ impl Loop {
                 }
                 s.comp.last_input = input;
             }
+            let took = began.elapsed().as_millis() as u64;
+            // on SubRouter: what its account says the run was charged (meter.rs)
+            let settled = crate::meter::settle(subtype == "error_during_execution");
+            s.cost += settled.map_or(0.0, |x| x.0);
             let mut r = json!({"type": "result", "subtype": subtype, "is_error": subtype != "success", "result": text,
-                "num_turns": turns, "total_cost_usd": s.cost, "session_id": s.session, "duration_ms": began.elapsed().as_millis() as u64,
+                "num_turns": turns, "total_cost_usd": s.cost, "session_id": s.session, "duration_ms": took,
                 "usage": {"input_tokens": usage[0], "cache_creation_input_tokens": 0, "cache_read_input_tokens": usage[1], "output_tokens": usage[2]}});
+            if let Some((_, from)) = settled {
+                r["tazuna_basis"] = json!(from);
+            }
             // the tries of a call that never answered: in this run, not the next one's first call
             if UNCOUNTED.get() > 0 {
                 r["tazuna_uncounted"] = json!(UNCOUNTED.replace(0));
@@ -1841,7 +1865,7 @@ impl Loop {
         // spent reaches no cap, so a free model still runs when a live session's cap is used up (`task_cap` 0)
         let spent = |s: &Self| !s.plan && {
             let d = SUBAGENT.with_borrow(|b| b.as_ref().map(|(base, n)| base + f64::from_bits(n.load(Ordering::SeqCst)))).unwrap_or(s.cost) - start;
-            d > 0.0 && d >= cap
+            d > 0.0 && (d >= cap || crate::meter::over(d, cap))
         };
         // auto-compaction between runs: the conversation before this message, which follows the summary as it was typed
         // (its mark goes with it, or back where it was when the compaction fails); none on a spent cap (the run ends below)
@@ -1928,7 +1952,7 @@ impl Loop {
                 }
             }
             if spent(self) {
-                return end(self, "error_max_budget_usd", format!("[stopped: ${cap:.2} spent]"), turns, usage);
+                return end(self, "error_max_budget_usd", cap_said(cap), turns, usage);
             }
             // a route that has slowed down or stopped caching is left before the next call (0.0.79)
             if let Some(why) = (!self.routes.is_empty()).then(|| route_trouble(&self.route_calls)).flatten() {
@@ -1939,7 +1963,7 @@ impl Loop {
             if turns > 0 && !compacted && self.due() && compact(self, true, &mut usage) {
                 compacted = true;
                 if spent(self) {
-                    return end(self, "error_max_budget_usd", format!("[stopped: ${cap:.2} spent]"), turns, usage);
+                    return end(self, "error_max_budget_usd", cap_said(cap), turns, usage);
                 }
             }
             let msgs = if self.api == Api::Chat { self.chat_messages() } else { json!(self.msgs) };
@@ -1958,7 +1982,7 @@ impl Loop {
                 Err(e) if !compacted && !stop_pending() && too_long(&format!("{e:#}")) && compact(self, turns > 0, &mut usage) => {
                     compacted = true;
                     if spent(self) {
-                        return end(self, "error_max_budget_usd", format!("[stopped: ${cap:.2} spent]"), turns, usage);
+                        return end(self, "error_max_budget_usd", cap_said(cap), turns, usage);
                     }
                     continue;
                 }
@@ -2848,7 +2872,11 @@ impl Loop {
                 // session), and the call in the run's totals
                 (_, Some("message_delta")) => {
                     let d = &e["event"];
-                    self.cost += d["tazuna_cost"].as_f64().unwrap_or(0.0);
+                    let n = |k: &str| d["usage"][k].as_u64().unwrap_or(0);
+                    if let Some(c) = d["tazuna_cost"].as_f64() {
+                        self.cost += c;
+                        crate::meter::call([n("input_tokens"), n("cache_read_input_tokens"), n("output_tokens")], c);
+                    }
                     for (sum, k) in usage.iter_mut().zip(["input_tokens", "cache_read_input_tokens", "output_tokens"]) {
                         *sum += d["usage"][k].as_u64().unwrap_or(0);
                     }

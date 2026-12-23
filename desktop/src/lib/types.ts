@@ -12,7 +12,7 @@ export type Thread = { id: string; title: string; project?: string; running?: bo
   /** words of yours that never went wait in its box (the window closed or crashed with them), until it is opened */
   unsent?: boolean;
   /** how a reply here ended while you were elsewhere, until it is opened */
-  news?: "new" | "failed";
+  news?: "new" | "failed" | "checks";
   /** how many messages it holds (the saved list's count) */
   messages?: number;
   /** what tells it from a row with the same title (the model, else its length), said on its second line (review 16) */
@@ -54,6 +54,12 @@ export type Change = { turn: number; files: ChangedFile[]; undone: boolean; canU
   canRedo?: boolean;
   /** the turn as its card is (where, what it lists): its diff is kept under it for a step's line numbers */
   key?: string };
+/** tazuna's own check of a reply (its tests, a type check). `none`: it gave no result, and why (`why`). */
+export type Checked = { cmd: string; state: "running" | "passed" | "failed" | "stopped" | "none"; why?: string; secs: number;
+  /** the end of a failure's output */ output?: string;
+  /** it failed and went back to the model: the reply under it is the fix */ sentBack?: boolean;
+  /** the last check after fix rounds: how many, and what all of the replies came to */
+  whole?: { fixes: number; cost: number | null; plan: boolean; secs: number; estimate?: boolean; basis?: Meta["basis"] } };
 /** One model call of a reply: what it called (tool verbs, or empty for the answer alone), its tokens, timing and cost. */
 /** `model`, `role`: the call's own, where the core sends them; only then is `cost` the call's price as charged (else an
  * estimate at the conversation's prices of now: not shown). `cost` null: not known (no usage reported, or cut off by a stop) */
@@ -79,6 +85,7 @@ export function demoBilling() {
  * billed that are not in it; `unknownCalls`: calls whose cost is not known, not in it either */
 export type Meta = { /** when the reply ended, Unix ms */ endedAt?: number; cost: number | null; tokens: number; in?: number; cached?: number; out?: number; cachedPct?: number; secs: number; calls?: Call[]; billing?: Billing; subCalls?: number;
   estimate?: boolean; uncounted?: number; unknownCalls?: number;
+  /** on a provider that names neither who answered nor the cost: what the balance went down by, or its cheapest price */ basis?: "balance" | "at_least";
   /** the turn compacted the conversation: all it did ("only": a /compact), or beside its other work ("also": claude's or
    * the own loop's own compaction mid-turn). Its receipt says what the cost went into */
   compaction?: "only" | "also" };
@@ -110,7 +117,7 @@ export type Message =
       held?: boolean;
       /** the queue does not go on by itself, and why ("the last reply failed") */
       hold?: string }
-  | { role: "agent"; prose: string[]; tools?: ToolStep[]; change?: Change; meta?: Meta; routedChat?: boolean; ask?: string;
+  | { role: "agent"; prose: string[]; tools?: ToolStep[]; change?: Change; checked?: Checked; meta?: Meta; routedChat?: boolean; ask?: string;
       /** a plain chat's answer: "Send to agent" beside Copy */
       chat?: boolean;
       /** the agent answered in the chat's place: why ("needs live data or this computer"; empty when you sent it there) */

@@ -34,6 +34,7 @@ mod live;
 mod looprun;
 mod mcp;
 mod mcpc;
+mod meter;
 mod oauth;
 mod model_servers;
 mod models;
@@ -2050,7 +2051,7 @@ fn app_server(a: &Args) -> Result<()> {
     let mut turn: Option<(String, bool)> = None;
     // when each of the turn's tool calls ran (id, start, end): its change card holds the files written meanwhile only
     // (turns::by_agent)
-    let mut tool_runs: Vec<(String, std::time::SystemTime, Option<std::time::SystemTime>)> = Vec::new();
+    let mut tool_runs: turns::ToolRuns = Vec::new();
     let mut undo_note: Option<String> = None;
     // the undos Redo can take back, newest last, each with the note the model gets for it: only while nothing was sent since
     // (the note still waits); a message sent clears them
@@ -3123,7 +3124,7 @@ fn app_server(a: &Args) -> Result<()> {
             if e["type"] == "result" && let Some(t) = turn.as_mut() {
                 t.1 = true;
             }
-            note_tool_runs(&mut tool_runs, &e);
+            turns::note_tool_runs(&mut tool_runs, &e);
             if e["type"] == "result" && e["tazuna_paid"] == true {
                 // the run spent some of its provider's credit: that one read again
                 if let Some(p) = s.provider.clone() {
@@ -4112,6 +4113,11 @@ fn changed_since(start: Option<&std::collections::BTreeMap<String, String>>, cwd
         let c = counts.remove(&p);
         ui::Changed { path: p, added: c.as_ref().map_or(0, |c| c.added), removed: c.as_ref().map_or(0, |c| c.removed), from: c.and_then(|c| c.from), diff: None }
     }).collect()
+}
+
+/// The files on the last answer's line get git's count of their lines (`Session::count_files`).
+fn count_files(s: &mut Session, changed: &[ui::Changed]) {
+    s.count_files(&changed.iter().filter(|c| c.diff.is_none()).map(|c| (c.path.as_str(), c.added, c.removed)).collect::<Vec<_>>());
 }
 
 /// Opens a changed file (`ui::Changed`'s path) at `line` in the user's editor; the toast says how it went.
@@ -5551,6 +5557,7 @@ fn run_live(
         // the files panel's list is back from its thread
         if let Some(list) = changes.as_mut().and_then(|c| c.ready()).cloned() {
             v.changed = with_tools(list, &s);
+            count_files(&mut s, &v.changed);
             changes = changes_again.then(|| changes_later(git_start.get().clone(), None));
             (changes_again, redraw) = (false, true);
         }
@@ -5706,6 +5713,9 @@ fn run_live(
             {
                 hook_mark = Some(Some(now));
                 hooks::spawn(dir, cmd, status_tx.clone());
+            }
+            if e["type"] == "harness_files" {
+                count_files(&mut s, &v.changed);
             }
             // what the conversation changed: after each run, after each edit's result (cockpit's files panel said "no file
             // changed yet" under an edit until the turn ended, design review 10), else while one runs at most every 5 s (a
@@ -8185,23 +8195,6 @@ impl Picker {
 fn creator_yes(live: &mut live::Live, root: Option<&std::path::Path>) -> Option<(f64, serde_json::Value)> {
     let yes = !live.handing_off() && root.is_some_and(|r| live.pending.front().is_some_and(|req| inside_root(req, r)));
     if yes { live.answer(true, false) } else { None }
-}
-
-/// Each tool call's start (its `tool_use` came) and end (its result came), for the turn's change card.
-fn note_tool_runs(runs: &mut Vec<(String, std::time::SystemTime, Option<std::time::SystemTime>)>, e: &serde_json::Value) {
-    let now = std::time::SystemTime::now();
-    let kind = e["type"].as_str();
-    for c in e["message"]["content"].as_array().into_iter().flatten() {
-        match (kind, c["type"].as_str(), c["id"].as_str().or(c["tool_use_id"].as_str())) {
-            (Some("assistant"), Some("tool_use"), Some(id)) if !runs.iter().any(|r| r.0 == id) => runs.push((id.to_string(), now, None)),
-            (Some("user"), Some("tool_result"), Some(id)) => {
-                if let Some(r) = runs.iter_mut().find(|r| r.0 == id && r.2.is_none()) {
-                    r.2 = Some(now);
-                }
-            }
-            _ => {}
-        }
-    }
 }
 
 /// A turn a chat handed to the agent (the router's, "send to agent" in a chat): the tree before it, as agent_send keeps

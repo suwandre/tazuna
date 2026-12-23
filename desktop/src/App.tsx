@@ -36,7 +36,7 @@ import { ConvNumbers } from "./components/Stats";
 import { StatusBar } from "./components/StatusBar";
 import { getVersion } from "@tauri-apps/api/app";
 import * as demo from "./lib/demo";
-import { asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock } from "./lib/fromView";
+import { checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock } from "./lib/fromView";
 import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
 import { base, folderNames, isWorktree } from "./lib/folders";
 import { isFree, price, priceSaid } from "./components/ModelPicker";
@@ -93,8 +93,8 @@ function checksOf(view: View | null): Work["checks"] {
   const blocks = view?.blocks ?? [];
   const turnOf = (at: number) => { let p = -1; blocks.forEach((b, i) => { if (b.kind === "prompt" && i < at) p = i; }); return p; };
   const undone = new Set((view?.changes ?? []).filter((c) => c.undone).map((c) => turnOf(c.at_block)));
-  return blocks.flatMap((b, i) => (b.kind === "verify" ? [{ cmd: b.cmd, ok: b.ok, secs: b.secs, undone: undone.has(turnOf(i)),
-    none: b.cannot_run ? "Could not run" : b.timed_out ? "Timed out" : b.no_tests ? "No tests found" : undefined }] : [])).reverse();
+  return blocks.flatMap((b, i) => (b.kind === "verify" ? [{ cmd: b.cmd, ok: b.ok ?? undefined, secs: b.secs, undone: undone.has(turnOf(i)),
+    none: b.stopped ? "Stopped" : b.cannot_run ? "Could not run" : b.timed_out ? "Timed out" : b.no_tests ? "No tests found" : undefined }] : [])).reverse();
 }
 
 /** An open conversation: its own core, folder (null: a chat) and latest view. */
@@ -110,12 +110,12 @@ type Held = { text: string; agent: boolean; draft?: SendDraft };
 /** The core of a conversation ended by itself (a crash, killed from outside). */
 const STOPPED = "tazuna stopped in this conversation. Everything up to here is kept.", REOPENING = "Opening it again…";
 const busyView = (v: View | null) => !!v && !["Ready", "Done"].includes(v.activity);
-/** How its last reply ended; null: you stopped it. */
-function endOf(v: View): "new" | "failed" | null {
+/** How its last reply ended ("checks": it did, and tazuna's checks of it fail); null: you stopped it. */
+function endOf(v: View): "new" | "failed" | "checks" | null {
   let at = v.blocks.length - 1;
   while (at >= 0 && v.blocks[at].kind !== "done" && v.blocks[at].kind !== "prompt") at--;
   const b = v.blocks[at];
-  if (b?.kind === "done") return b.stopped ? null : b.ok ? "new" : "failed";
+  if (b?.kind === "done") return b.stopped ? null : !b.ok ? "failed" : checksFail(v) ? "checks" : "new";
   return v.blocks.slice(at + 1).some((x) => x.kind === "notice" && x.error) ? "failed" : "new";
 }
 /** Whether closing its core would end work: a reply, or subagents and commands a finished turn left running in the
@@ -242,7 +242,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   };
   // a conversation out of sight that finishes, fails or asks for an answer says so with a system notification; one that ended
   // while another was on screen keeps a word on its row too, until it is opened (three finished at once told nothing apart)
-  const [news, setNews] = useState<Record<string, "new" | "failed">>({});
+  const [news, setNews] = useState<Record<string, "new" | "failed" | "checks">>({});
   const was = useRef<Record<string, string>>({});
   const namesRef = useRef<Map<string, string>>(new Map());
   const called = (tid: string, v: View) => {
@@ -263,7 +263,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
       if (!how || (how === "new" && heldRef.current[tid]?.length)) return;
       if (tid !== activeRef.current) setNews((m) => ({ ...m, [tid]: how }));
       const why = how === "failed" ? [...v.blocks].reverse().find((b) => b.kind === "notice" && b.error) : undefined;
-      core.notify(how === "failed" ? "tazuna could not finish" : "tazuna is done", why?.kind === "notice" ? `${title}: ${readableError(why.text).split("\n")[0]}` : title).catch(() => {});
+      core.notify(how === "failed" ? "tazuna could not finish" : how === "checks" ? "tazuna is done, but the checks fail" : "tazuna is done", why?.kind === "notice" ? `${title}: ${readableError(why.text).split("\n")[0]}` : title).catch(() => {});
     }
   };
   // where each queue is saved now, while it holds anything; dropped once it empties in this window (not on a first view)

@@ -51,7 +51,8 @@ Ctrl+O for all of them. PgUp and the mouse wheel scroll back; what you read stay
 
 By default, tazuna looks at changed files to pick tests. For example, a change to a Go file can trigger tests for
 its package. To choose your own command, start a session with `tazuna --verify "cargo test"`. `--no-verify` turns
-off this automatic step. Use `--review-model` with a model ID for a separate review.
+off this automatic step. A failure goes back to the model twice at most; the last check says what all rounds came to.
+Esc stops the checks. Use `--review-model` with a model ID for a separate review.
 
 `tazuna --run task.txt` reads a prompt from a file and prints JSON. It runs without interactive approvals, even if
 `--mode ask` is set. Use it only in a trusted checkout. `/loop` works through `TODO.md`. The command-line version,
@@ -87,7 +88,7 @@ Devin CLI sessions and Windsurf-issued keys are separate from tazuna's local sig
 
 ### API providers
 
-- **SubRouter:** Use a key you manage or `tazuna subrouter --manage` to create one with tested providers. `tazuna subrouter --apply` changes the provider selection on your key.
+- **SubRouter:** Use a key you manage or `tazuna subrouter --manage` to create one with tested providers. `tazuna subrouter --apply` changes the provider selection on your key. SubRouter doesn't say what a call cost, so tazuna reads what your account used before and after each run: `≈` is that figure, `≥` the least it can have been.
 - **Mistral:** The API bills per token. Vibe uses a separate plan key. Mistral reserves the Vibe allowance for its own tools, so third-party use may violate its terms.
 - **Mortera and Kenari:** The picker shows models from the provider's catalog. A listing doesn't mean tazuna has tested that model.
 - **OpenRouter:** The picker includes models that support tools. Free endpoints may rate-limit requests and retain or train on submitted code.

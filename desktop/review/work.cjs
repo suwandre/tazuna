@@ -285,6 +285,31 @@ const tests = {
     const card = await t.p.locator('[data-asking]').innerText(); check('whose question it is', /Asked by the agent “check the tests”/.test(card), card);
     await t.done();
   },
+  // tazuna's checks of a reply (review 44): on the change card, a failure's output on request, the rounds and their sum; none
+  // while they run (the live status says so), and a conversation out of sight whose checks fail says that
+  async checks(b) {
+    const W = 'retry test', t = await open(b), main = () => t.p.locator('main').innerText().then((s) => s.replace(/\s+/g, ' '));
+    const put = (blocks, more = {}) => t.core(([w, blocks, more]) => window.__core.change(w, (v) => { const u = { input: 1, cache_write: 0, cache_read: 1, output: 1 };
+      v.blocks = [{ kind: 'prompt', text: 'fix the retry test' }, ...blocks.map((b) => (b.kind === 'done' ? { ok: true, stopped: false, secs: 12, turns: 2, cost: 0.05, usage: u, run_cost: 0.02, run_usage: u, model: 'claude-opus-5-5', plan: false, provider: null, price_m: null, ...b } : b))];
+      v.changes = more.no ? [] : [{ turn: 0, at_block: v.blocks.map((b) => b.kind).lastIndexOf('done'), undone: !!more.undone, can_undo: !more.undone, files: [{ path: 'src/retry.ts', added: 3, removed: 1, status: 'M' }] }];
+      v.activity = more.activity ?? 'Done'; v.calls = []; return v; }), [W, blocks, more]).then(() => t.wait(200));
+    const text = (s) => ({ kind: 'text', text: s, live: false }), verify = (ok, more = {}) => ({ kind: 'verify', cmd: 'npm test --silent', ok, secs: 1.4, round: 1, output: ok === false ? 'FAIL tests/retry.test.ts\nexpected 3, got 2' : '', ...more }), end = { kind: 'done' }, back = { kind: 'notice', text: '↻ sent the failure back to be fixed (round 1 of 2)', error: false };
+    const whole = { fixes: 1, cost: 0.04, plan: false, secs: 27, estimate: false, basis: null };
+    await put([text('Fixed.'), end, verify(true)]); check('passed: on the change card, no sum', /src\/retry\.ts \+3 −1 Diff Checks passed npm test --silent 1\.4 s 1 file changed in this turn Review Undo/.test(await main()), (await main()).slice(-300));
+    await put([text('Fixed.'), end, verify(null)], { activity: 'Verifying', no: true }); check('while it runs the live status says so, once', /running the checks/i.test(await main()) && !/Checking/.test(await main()), (await main()).slice(-300));
+    await put([text('Fixed.'), end, verify(false), back, text('Now it is.'), end, verify(true, { whole })]); let s = await main();
+    check('a failed round says it went back', /Checks failed, sent back to be fixed npm test --silent 1\.4 s Show output/.test(s), s.slice(-500)); check('the last card: the rounds and their sum', /1 file changed in this turn 1 fix round \$0\.04\d* and 27 s in all/.test(s), s.slice(-300));
+    const show = t.p.getByRole('button', { name: 'Show output' }); same('one failure to look at', await show.count(), 1); check('its output waits', !/expected 3, got 2/.test(s)); await show.click(); await t.wait(100); check('its output', /FAIL tests\/retry\.test\.ts expected 3, got 2/.test(await main())); await t.p.getByRole('button', { name: 'Hide output' }).focus(); await t.k.press('Enter'); await t.wait(100); check('and shut with the keyboard', !/expected 3/.test(await main()));
+    await put([text('Fixed.'), end, verify(false), back, text('Tried.'), end, verify(false, { whole })]); check('still failing after the rounds', /Checks still fail/.test(await main()));
+    await put([text('Fixed.'), end, verify(true)], { undone: true }); check('undone: what passed was the change', /Checks passed, before the undo/.test(await main()), (await main()).slice(-300));
+    await put([text('Fixed.'), end, verify(false, { stopped: true, output: '' })]); check('stopped is no failure', /Checks stopped npm test/.test(await main()) && !/fail/i.test((await main()).split('Checks stopped')[1]), (await main()).slice(-300));
+    await put([text('Fixed.'), end, verify(false, { cannot_run: true, output: '' })]); check('no result', /Checks can't run here, not verified/.test(await main()));
+    await put([text('Fixed.'), end, verify(false)], { no: true }); check('nothing changed: a card of its own', /Checks failed npm test --silent 1\.4 s Show output/.test(await main()));
+    // elsewhere while its checks fail
+    await t.core((w) => window.__core.change(w, (v) => { v.activity = 'Verifying'; return v; }), W); await t.list('Bump the TLS').click(); await t.wait(400); await t.core((w) => { window.__core.notes.length = 0; window.__core.change(w, (v) => { v.activity = 'Done'; return v; }); }, W); await t.wait(200);
+    const notes = await t.core(() => window.__core.notes); check('out of sight: the notice says the checks fail', notes.length === 1 && /checks fail/.test(notes[0][0]), notes); check('and its row', /Checks fail/.test(await t.p.locator('aside a', { hasText: 'Fix the flaky retry test' }).first().innerText()));
+    await t.done();
+  },
   // a subagent's detail from a list scrolled down, and back to the same row
   async subagent(b) {
     const t = await open(b, { row: 'The upload e2e test', tab: /Subagents/, h: 560 }), s = t.p.locator('#tz-panel-subs'), box = s.locator('.overflow-y-auto').first(), top = () => box.evaluate((x) => x.scrollTop);

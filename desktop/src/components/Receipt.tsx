@@ -16,20 +16,26 @@ const gutter = (most: number) => ({ minWidth: `${String(Math.max(1, most)).lengt
  * instead of the cached one. Null where that cannot be told: no prices with the turn (none known, or several providers),
  * its subagents' calls in its cost, its cost not known. Its tokens at list prices were set beside a provider's billed
  * figure until design review 12 ("$1.00 without the cache" under a $0.70 total with nothing cached). */
-export function withoutCache(t: { cost: number | null; cached?: number; billing?: Billing; subCalls?: number }): number | null {
+export function withoutCache(t: { cost: number | null; cached?: number; billing?: Billing; subCalls?: number; basis?: Meta["basis"] }): number | null {
   const p = t.billing?.perM;
-  return p && t.cost != null && t.cached != null && !t.subCalls ? t.cost + (t.cached * (p[0] - p[1])) / 1e6 : null;
+  return p && t.cost != null && t.cached != null && !t.subCalls && !t.basis ? t.cost + (t.cached * (p[0] - p[1])) / 1e6 : null;
 }
 
+/** How near a cost is: true, about (tazuna's estimate, or what the account went down by); "at least", counted at the
+ * cheapest of the providers it may have run on; false, as told. Of several, the loosest. */
+export type Near = boolean | "at least";
+export const nearOf = (...ts: { estimate?: boolean; basis?: Meta["basis"] }[]): Near => ts.some((t) => t.basis === "at_least") ? "at least" : ts.some((t) => t.estimate || t.basis === "balance");
 /** A price in words: "about" where it is tazuna's estimate (nobody reported one), "not known" where nobody can tell (never
  * $0 for that). `exact`: a slip's own cell, the figure as it is (`usdExact`); else said short (`usd`). */
-export const priceSaid = (cost: number | null, estimate?: boolean, exact = false) => (cost == null ? "not known" : `${estimate ? "about " : ""}${(exact ? usdExact : usd)(cost)}`);
+export const priceSaid = (cost: number | null, near?: Near, exact = false) => (cost == null ? "not known" : `${near === "at least" ? "at least " : near ? "about " : ""}${(exact ? usdExact : usd)(cost)}`);
 
 /** Why a total is "about" or not known, and what is not in it: calls whose cost is not known, tries the provider may have
  * billed. */
-export function gaps(m: { cost: number | null; estimate?: boolean; uncounted?: number; unknownCalls?: number }): string[] {
-  const n = m.unknownCalls ?? 0, t = m.uncounted ?? 0;
+export function gaps(m: { cost: number | null; estimate?: boolean; basis?: Meta["basis"]; billing?: Billing; uncounted?: number; unknownCalls?: number }): string[] {
+  const n = m.unknownCalls ?? 0, t = m.uncounted ?? 0, who = m.billing?.provider ?? "The provider";
   return [
+    m.basis === "at_least" ? `${who} picks who answers and doesn't say what it charged: counted at the cheapest price there. It may have cost more.`
+      : m.basis === "balance" ? `${who} doesn't say what a call cost. Your balance there went down by this much while the reply ran, anything else you ran on it included.` : "",
     m.cost == null ? "No cost was reported for this turn, and tazuna has no list prices for its model." : m.estimate ? "No cost was reported for this turn: an estimate at list prices." : "",
     n ? `${n} call${n === 1 ? "'s cost is" : "s' costs are"} not known (no usage reported, or cut off by a stop): not in the total.` : "",
     t ? `${t} ${t === 1 ? "try is" : "tries are"} not in the total (sent again after an empty or timed-out reply; the provider may bill ${t === 1 ? "it" : "them"}).` : "",
@@ -39,7 +45,7 @@ export function gaps(m: { cost: number | null; estimate?: boolean; uncounted?: n
 /** A conversation's sums from its turns: the plan's part and each provider's, where every turn says how it was paid;
  * `known` is false as soon as one turn (or a part still running) does not, and then only the total stands. A turn whose
  * cost is not known adds nothing (nor is it in the core's total) and is counted in `unknown`. */
-export function sumsOf(turns: Turn[], rest = 0): { total: number; known: boolean; plan: number; paid: [string, number][]; bare: number | null; about: boolean; unknown: number; unknownCalls: number; uncounted: number } {
+export function sumsOf(turns: Turn[], rest = 0): { total: number; known: boolean; plan: number; paid: [string, number, Near][]; bare: number | null; about: Near; unknown: number; unknownCalls: number; uncounted: number } {
   const cost = (t: Turn) => t.cost ?? 0;
   const total = turns.reduce((a, t) => a + cost(t), 0) + rest, known = rest === 0 && turns.length > 0 && turns.every((t) => t.billing && (t.billing.plan === true || paidTo(t.billing)));
   const paid = new Map<string, number>();
@@ -48,7 +54,9 @@ export function sumsOf(turns: Turn[], rest = 0): { total: number; known: boolean
   if (known) for (const t of turns) { if (t.billing!.plan) plan += cost(t); else paid.set(paidTo(t.billing)!, (paid.get(paidTo(t.billing)!) ?? 0) + cost(t)); }
   const bares = turns.map(withoutCache), bare = known && bares.every((b) => b != null) ? bares.reduce((a, b) => a! + b!, 0) : null;
   const sum = (f: (t: Turn) => number | undefined) => turns.reduce((a, t) => a + (f(t) ?? 0), 0);
-  return { total, known, plan, paid: [...paid], bare, about: turns.some((t) => t.estimate), unknown: turns.filter((t) => t.cost == null).length,
+  // each part by its own: one provider's estimate made every line "about"
+  const near = (who: string) => nearOf(...turns.filter((t) => t.billing && paidTo(t.billing) === who));
+  return { total, known, plan, paid: [...paid].map(([who, n]) => [who, n, near(who)]), bare, about: nearOf(...turns), unknown: turns.filter((t) => t.cost == null).length,
     unknownCalls: sum((t) => t.unknownCalls), uncounted: sum((t) => t.uncounted) };
 }
 
@@ -79,6 +87,11 @@ export function demoReceipt() {
     && priceSaid(0.18, true) === "about $0.18" && priceSaid(null) === "not known" && priceSaid(0) === "$0"
     && gaps({ cost: 0, unknownCalls: 1, uncounted: 2 }).join(" ") === "1 call's cost is not known (no usage reported, or cut off by a stop): not in the total. 2 tries are not in the total (sent again after an empty or timed-out reply; the provider may bill them)."
     && gaps({ cost: null, estimate: true })[0].startsWith("No cost was reported for this turn, and tazuna has no list prices") && gaps({ cost: 0.1 }).length === 0
+    // a provider that names no cost: at least, or by the balance, and only its own line says so
+    && nearOf({ basis: "at_least" }, { estimate: true }) === "at least" && nearOf({ basis: "balance" }) === true && nearOf({}) === false
+    && priceSaid(0.18, "at least") === "at least $0.18" && gaps({ cost: 1, basis: "at_least", billing: sub })[0].startsWith("SubRouter picks who answers")
+    && sumsOf([t(0.02, sub, { basis: "at_least" }), t(0.03, { plan: false, provider: "OpenRouter" })]).paid.map((p) => p[2]).join() === "at least,false"
+    && withoutCache(t(0.02, sub, { basis: "balance" })) === null && note([], 0, false, true) === "The rows are at the cheapest price there."
     && note([], 0) === undefined && note([{ estimate: false }], 3) === "3 subagent calls are in the total, not in the rows."
     && note([{ estimate: true }], 1) === "1 subagent call is in the total, not in the rows; the rows are at list prices."
     && note([{ estimate: true }], 0, true) === "The total is the CLI's exact one; the rows are at list prices.";
@@ -151,7 +164,7 @@ function Sums({ meta, note, rows }: { meta: Meta; /** why the rows above do not 
   rows?: boolean }) {
   const { cost, billing } = meta, bare = withoutCache(meta);
   // a provider that reported no usage for any call: not "Paid to X $0"
-  const said = cost === 0 && meta.unknownCalls ? "not reported" : priceSaid(cost, meta.estimate);
+  const said = cost === 0 && meta.unknownCalls ? "not reported" : priceSaid(cost, nearOf(meta));
   const notes = [note, ...gaps(meta)].filter(Boolean), cheaper = bare != null && cost != null && bare > cost * 1.005;
   if (rows && billing?.plan !== true && !paidTo(billing) && !notes.length && !cheaper) return null;
   return <>
@@ -171,8 +184,8 @@ function Sums({ meta, note, rows }: { meta: Meta; /** why the rows above do not 
           <Rule />
           <div className="pt-0.5">
             <div className="flex justify-between gap-4 text-[12px]">
-              <span className="font-medium text-ok">Saved {priceSaid(saved, meta.estimate)} with cache</span>
-              <span className="text-faint">{priceSaid(bare, meta.estimate)} without cache</span>
+              <span className="font-medium text-ok">Saved {priceSaid(saved, nearOf(meta))} with cache</span>
+              <span className="text-faint">{priceSaid(bare, nearOf(meta))} without cache</span>
             </div>
             <div aria-hidden="true" className="mt-1 flex h-[5px] overflow-hidden rounded-[3px] bg-field">
               <i className="block h-full bg-live" style={{ width: `${paidPct}%` }} />
@@ -196,8 +209,9 @@ function CopyReceipt({ text }: { text: string }) {
 /** Why a reply's rows do not add up to its total: its subagents' calls are in the total and not among the rows (boss mode's
  * workers too), and claude's rows are at list prices against the CLI's exact total; the own loop's rows are what it was
  * charged. */
-export function note(calls: { estimate?: boolean }[], subs: number, plan = false): string | undefined {
+export function note(calls: { estimate?: boolean }[], subs: number, plan = false, balance = false): string | undefined {
   const listed = calls.some((c) => c.estimate);
+  if (balance) return `The rows are at the cheapest price there${subs > 0 ? `; ${subs} subagent call${subs === 1 ? " is" : "s are"} in the total alone` : ""}.`;
   if (subs > 0) return `${subs} subagent call${subs === 1 ? " is" : "s are"} in the total, not in the rows${listed ? "; the rows are at list prices" : ""}.`;
   if (listed) return plan ? "The total is the CLI's exact one; the rows are at list prices." : "The total is as reported; the rows are at list prices.";
   return undefined;
@@ -225,12 +239,12 @@ export function AnswerSlip({ meta, tools = [], toolsSaid }: { meta: Meta; tools?
   // a compaction's turn says what it paid for: its title when that was all it did (a /compact), else a line under the rows
   // where the summary call has no row of its own (claude streams none of it; the own loop's is its "Compaction" row)
   const compacted = meta.compaction === "also" && !calls.some((c) => c.role === "Compaction") ? "Compacting the conversation is in the total, not in the rows." : undefined;
-  const why = [off ? note(calls, meta.subCalls ?? 0, meta.billing?.plan === true) : undefined, compacted].filter(Boolean).join(" ") || undefined;
+  const why = [off ? note(calls, meta.subCalls ?? 0, meta.billing?.plan === true, meta.basis === "balance") : undefined, compacted].filter(Boolean).join(" ") || undefined;
   const copyText = [
     `tazuna receipt (${calls.length} call${calls.length === 1 ? "" : "s"}, ${dur(meta.secs)})`,
     ...calls.map((c, i) => `  ${i + 1}. ${c.model ? modelLabel(c.model) : "call"} ${c.role || c.tools || "Answer"} — ${tok(c.fresh + c.cached)} in (${tok(c.cached)} cached), ${tok(c.out)} out${priced && c.cost != null ? `, ${usdExact(c.cost)}` : ""}`),
     ...(ran.length ? [`Tools: ${toolsSaid || ran.length} (${took(toolMs)})`] : []),
-    `Total: ${refless(meta.billing) ? "not billed" : priceSaid(meta.cost, meta.estimate)}${meta.billing?.plan && !refless(meta.billing) ? " at API prices, not billed" : ""}${meta.in ? ` (${tok(meta.in)} in, ${tok(meta.out ?? 0)} out)` : ""}`,
+    `Total: ${refless(meta.billing) ? "not billed" : priceSaid(meta.cost, nearOf(meta))}${meta.billing?.plan && !refless(meta.billing) ? " at API prices, not billed" : ""}${meta.in ? ` (${tok(meta.in)} in, ${tok(meta.out ?? 0)} out)` : ""}`,
     ...gaps(meta), ...(why ? [why] : []),
   ].join("\n");
   return (
@@ -289,18 +303,18 @@ export type Turn = Omit<Meta, "calls" | "tokens"> & { title: string; calls?: num
 export function ChatSlip({ turns, cost, busy, children }: { turns: Turn[]; /** the conversation's cost so far, the running reply's estimate included */ cost: number; busy?: boolean;
   /** under the sums: the way on to the usage page */ children?: ReactNode }) {
   const listed = turns.reduce((a, t) => a + (t.cost ?? 0), 0), rest = cost - listed > Math.max(0.0005, cost * 0.005) ? cost - listed : 0;
-  const s = sumsOf(turns, rest);
+  const s = sumsOf(turns, rest), loose = turns.find((t) => t.basis === "at_least") ?? turns.find((t) => t.basis);
   // whose plans: one by its name, several as plans (a Mistral Vibe turn read "On your Claude plan", the user, 2026-11-25)
   const plans = [...new Set(turns.flatMap((t) => (t.billing?.plan === true ? [planOf(t.billing)] : [])))];
   // a short window (the smallest one at the largest text size is 384 px tall) lists fewer turns: the slip has no scroll
   const last = Math.max(2, Math.min(8, Math.floor((window.innerHeight - 300) / 22)));
   const copyText = [
     `tazuna conversation receipt (${turns.length} turn${turns.length === 1 ? "" : "s"})`,
-    ...turns.map((t, i) => `  ${i + 1}. ${t.title} — ${dur(t.secs)}, ${refless(t.billing) ? "not billed" : priceSaid(t.cost, t.estimate, true)}${t.billing?.plan && !refless(t.billing) ? " at API prices, not billed" : ""}`),
+    ...turns.map((t, i) => `  ${i + 1}. ${t.title} — ${dur(t.secs)}, ${refless(t.billing) ? "not billed" : priceSaid(t.cost, nearOf(t), true)}${t.billing?.plan && !refless(t.billing) ? " at API prices, not billed" : ""}`),
     `Total: ${priceSaid(s.total, s.about)}${plans.length ? " (includes plan usage at API prices, not billed)" : ""}`,
-    ...s.paid.map(([provider, cost]) => `  ${provider}: ${priceSaid(cost, s.about)}`),
+    ...s.paid.map(([provider, cost, near]) => `  ${provider}: ${priceSaid(cost, near)}`),
     ...(s.unknown ? [`${s.unknown} turn(s) with unknown costs excluded.`] : []),
-    ...gaps({ cost: 0, unknownCalls: s.unknownCalls, uncounted: s.uncounted }),
+    ...gaps({ cost: 0, basis: loose?.basis, billing: loose?.billing, unknownCalls: s.unknownCalls, uncounted: s.uncounted }),
   ].join("\n");
   return (
     <Slip float title="This conversation" right={<span className="inline-flex items-center">{turns.length} turn{turns.length === 1 ? "" : "s"}<CopyReceipt text={copyText} /></span>}>
@@ -309,11 +323,11 @@ export function ChatSlip({ turns, cost, busy, children }: { turns: Turn[]; /** t
         <tbody>
           {/* a long conversation: its last turns, the earlier ones as one row */}
           {turns.length > last && <tr className="text-faint"><td className={first} colSpan={3}>{turns.length - last} earlier turn{turns.length - last === 1 ? "" : "s"}</td>
-            <td className={num}>{priceSaid(turns.slice(0, -last).reduce((a, t) => a + (t.cost ?? 0), 0), turns.slice(0, -last).some((t) => t.estimate), true)}</td></tr>}
+            <td className={num}>{priceSaid(turns.slice(0, -last).reduce((a, t) => a + (t.cost ?? 0), 0), nearOf(...turns.slice(0, -last)), true)}</td></tr>}
           {turns.slice(-last).map((t, i) => (
             <tr key={i}>
               <td className={`w-full max-w-0 ${first}`} title={t.title}><span className="inline-block text-faint" style={gutter(turns.length)}>{Math.max(0, turns.length - last) + i + 1}</span>{t.title}</td>
-              <td className={num}>{t.calls ?? "–"}</td><td className={num}>{dur(t.secs)}</td><td className={num}>{refless(t.billing) ? "not billed" : priceSaid(t.cost, t.estimate, true)}</td>
+              <td className={num}>{t.calls ?? "–"}</td><td className={num}>{dur(t.secs)}</td><td className={num}>{refless(t.billing) ? "not billed" : priceSaid(t.cost, nearOf(t), true)}</td>
             </tr>
           ))}
           {rest > 0 && <tr className="text-faint"><td className={first} colSpan={3}><span className="inline-block" style={gutter(turns.length)} />{busy ? "Running now, so far" : "Not in a finished turn"}</td><td className={num}>{usdExact(rest)}</td></tr>}
@@ -324,12 +338,12 @@ export function ChatSlip({ turns, cost, busy, children }: { turns: Turn[]; /** t
       {s.known && <>
         {/* a plan with no reference price keeps its line, without an amount (the review of 2026-11-25) */}
         {plans.length > 0 && <Sum what={plans.length === 1 ? onYour(plans[0]) : "On your plans"}>{s.paid.length && s.plan > 0 ? `${usd(s.plan)}, not billed` : "not billed"}</Sum>}
-        {s.paid.map(([who, n]) => <Sum key={who} what={`${n === 0 && !s.unknownCalls ? "Free on" : "Paid to"} ${who}`}>{n === 0 && s.unknownCalls ? "not reported" : usd(n)}</Sum>)}
+        {s.paid.map(([who, n, near]) => <Sum key={who} what={`${n === 0 && !s.unknownCalls ? "Free on" : "Paid to"} ${who}`}>{n === 0 && s.unknownCalls ? "not reported" : priceSaid(n, near)}</Sum>)}
         {!s.paid.length && <Sum what="Paid">$0</Sum>}
         {s.bare != null && s.bare > s.total * 1.005 && <><Rule /><Sum what="The same without the cache" quiet>{priceSaid(s.bare, s.about)}</Sum></>}
       </>}
       {/* what is not in the total, said under it */}
-      {[s.unknown ? `${s.unknown} turn${s.unknown === 1 ? "'s cost is" : "s' costs are"} not known: not in the total.` : "", ...gaps({ cost: 0, unknownCalls: s.unknownCalls, uncounted: s.uncounted })]
+      {[s.unknown ? `${s.unknown} turn${s.unknown === 1 ? "'s cost is" : "s' costs are"} not known: not in the total.` : "", ...gaps({ cost: 0, basis: loose?.basis, billing: loose?.billing, unknownCalls: s.unknownCalls, uncounted: s.uncounted })]
         .filter(Boolean).map((n) => <div key={n} className="pt-px text-[11.5px] text-faint">{n}</div>)}
       {children}
     </Slip>

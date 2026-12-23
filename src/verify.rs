@@ -119,7 +119,7 @@ fn detect(cwd: &Path, changed: &[String]) -> Option<String> {
 fn go_importers(cwd: &Path, pkgs: &[String]) -> Vec<String> {
     const MAX: usize = 8;
     let f = "{{.ImportPath}}|{{.Dir}}|{{len .TestGoFiles}}{{len .XTestGoFiles}}|{{join .Imports \",\"}},{{join .TestImports \",\"}},{{join .XTestImports \",\"}}";
-    let (code, out, _) = run_limited(cwd, &format!("go list -e -f '{f}' ./..."), Duration::from_secs(120));
+    let (code, out, _) = run_limited(cwd, &format!("go list -e -f '{f}' ./..."), Duration::from_secs(120), &Checks::default());
     if code != Some(0) {
         return vec![];
     }
@@ -199,19 +199,46 @@ pub fn new_type_errors(before: &str, after: &str) -> Vec<String> {
         .collect()
 }
 
+/// The checks of a conversation at work, and whether the user stopped them. Until review 44 a stop left them running, up to
+/// ten minutes. The default: nobody can stop them (a headless run: ctrl-c reaches them with tazuna, so they stay in its
+/// process group; here each has its own, as the terminal's keys are tazuna's).
+#[derive(Clone, Default)]
+pub struct Checks(Option<std::sync::Arc<std::sync::Mutex<(bool, Vec<u32>)>>>);
+
+impl Checks {
+    pub fn stoppable() -> Self {
+        Self(Some(Default::default()))
+    }
+
+    /// Ends the checks at work and everything they started; none starts until `may_run`.
+    pub fn stop(&self) {
+        if let Some(c) = &self.0 {
+            let mut c = c.lock().unwrap_or_else(|e| e.into_inner());
+            c.0 = true;
+            c.1.iter().for_each(|pid| crate::platform::kill_tree(*pid));
+        }
+    }
+
+    pub fn may_run(&self) {
+        if let Some(c) = &self.0 {
+            c.lock().unwrap_or_else(|e| e.into_inner()).0 = false;
+        }
+    }
+}
+
 /// Runs the tests and the type check side by side and folds them into one outcome. `types` is the type check command
 /// and its output from before the run.
-pub fn check(cwd: &Path, tests: Option<String>, types: Option<(String, String)>) -> Outcome {
+pub fn check(cwd: &Path, tests: Option<String>, types: Option<(String, String)>, checks: &Checks) -> Outcome {
     let tc = types.map(|(cmd, before)| {
-        let cwd = cwd.to_path_buf();
+        let (cwd, checks) = (cwd.to_path_buf(), checks.clone());
         std::thread::spawn(move || {
-            let (code, after, secs) = run_raw(&cwd, &cmd);
+            let (code, after, secs) = run_limited(&cwd, &cmd, TIMEOUT, &checks);
             // the type checker is not on this machine: no result (its "command not found" holds no TS error, and read as a pass)
             let missing = code == Some(127) && own_program_missing(&cmd, &after);
             (cmd, new_type_errors(&before, &after), secs, missing)
         })
     });
-    let mut o = tests.map(|c| preexisting(run(cwd, &c), |o| failing_before(cwd, &o.cmd, &o.failed)));
+    let mut o = tests.map(|c| preexisting(run_for(cwd, &c, TIMEOUT, checks), |o| failing_before(cwd, &o.cmd, &o.failed, checks)));
     let Some((cmd, errors, secs, missing)) = tc.and_then(|h| h.join().ok()) else {
         return o.unwrap_or_else(|| Outcome { cmd: String::new(), ok: true, no_tests: true, timed_out: false, cannot_run: false, code: None, secs: 0.0, output: String::new(), failed: vec![], preexisting: vec![] });
     };
@@ -266,11 +293,11 @@ pub(crate) fn safe_path(p: &str) -> bool {
 
 /// Runs the command (blocking; call from a thread) with a timeout.
 pub fn run(cwd: &Path, cmd: &str) -> Outcome {
-    run_for(cwd, cmd, TIMEOUT)
+    run_for(cwd, cmd, TIMEOUT, &Checks::default())
 }
 
-fn run_for(cwd: &Path, cmd: &str, limit: Duration) -> Outcome {
-    let (code, output, secs) = run_limited(cwd, cmd, limit);
+fn run_for(cwd: &Path, cmd: &str, limit: Duration, checks: &Checks) -> Outcome {
+    let (code, output, secs) = run_limited(cwd, cmd, limit, checks);
     let no_tests = code == Some(5) && (cmd.contains("pytest") || cmd.contains("unittest"));
     let timed_out = code.is_none() && secs >= limit.as_secs_f64();
     let failed = go_failures(&output);
@@ -364,7 +391,7 @@ fn preexisting(mut o: Outcome, before: impl FnOnce(&Outcome) -> Option<Vec<Strin
 /// Only for verify's own `go test ./pkg/` commands; None where it cannot tell (no git, no worktree). Remembered for the
 /// session: the next fix round does not check the same test again.
 // ponytail: HEAD, not the tree as the session found it; changes the user had not committed count as the agent's
-fn failing_before(cwd: &Path, cmd: &str, tests: &[String]) -> Option<Vec<String>> {
+fn failing_before(cwd: &Path, cmd: &str, tests: &[String], checks: &Checks) -> Option<Vec<String>> {
     static KNOWN: std::sync::Mutex<Vec<(std::path::PathBuf, String)>> = std::sync::Mutex::new(Vec::new());
     let pkgs = cmd.strip_prefix("go test ").filter(|p| p.split(' ').all(|p| p.starts_with("./") && safe_path(p)))?;
     if !tests.iter().all(|t| !t.is_empty() && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')) {
@@ -380,7 +407,7 @@ fn failing_before(cwd: &Path, cmd: &str, tests: &[String]) -> Option<Vec<String>
             return None;
         }
         let pattern = ask.iter().map(|t| t.as_str()).collect::<Vec<_>>().join("|");
-        let (_, out, _) = run_limited(&dir, &format!("go test -count=1 -run '^({pattern})$' {pkgs}"), TIMEOUT);
+        let (_, out, _) = run_limited(&dir, &format!("go test -count=1 -run '^({pattern})$' {pkgs}"), TIMEOUT, checks);
         let _ = git(&["worktree", "remove", "--force", &dir.to_string_lossy()]);
         let failed = go_failures(&out);
         let mut k = KNOWN.lock().ok()?;
@@ -405,7 +432,7 @@ pub fn suite_baseline(cwd: &Path) -> Option<String> {
     if !git(&["worktree", "add", "--detach", "-q", &dir.to_string_lossy(), "HEAD"]).is_ok_and(|s| s.success()) {
         return None;
     }
-    let (code, out, secs) = run_limited(&dir, "go test ./...", Duration::from_secs(1200));
+    let (code, out, secs) = run_limited(&dir, "go test ./...", Duration::from_secs(1200), &Checks::default());
     let _ = git(&["worktree", "remove", "--force", &dir.to_string_lossy()]);
     Some(baseline_note(code, &out, secs))
 }
@@ -425,13 +452,31 @@ fn baseline_note(code: Option<i32>, out: &str, secs: f64) -> String {
 
 /// Exit code (None: did not start or timed out), full output, seconds.
 pub fn run_raw(cwd: &Path, cmd: &str) -> (Option<i32>, String, f64) {
-    run_limited(cwd, cmd, TIMEOUT)
+    run_limited(cwd, cmd, TIMEOUT, &Checks::default())
 }
 
-fn run_limited(cwd: &Path, cmd: &str, limit: Duration) -> (Option<i32>, String, f64) {
+/// The type check's output before a run; None when it was stopped or ran out of time: its list of errors is not whole.
+pub fn known_types(cwd: &Path, cmd: &str, checks: &Checks) -> Option<String> {
+    let (code, out, _) = run_limited(cwd, cmd, TIMEOUT, checks);
+    code.map(|_| out)
+}
+
+fn run_limited(cwd: &Path, cmd: &str, limit: Duration, checks: &Checks) -> (Option<i32>, String, f64) {
     let t0 = Instant::now();
-    let spawned = crate::platform::shell(&format!("{cmd} 2>&1"), &[]).current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped()).spawn();
-    let mut child = match spawned {
+    let mut command = crate::platform::shell(&format!("{cmd} 2>&1"), &[]);
+    command.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped());
+    let child = match &checks.0 {
+        None => command.spawn(),
+        Some(c) => {
+            // started and noted in one step: a stop finds it, or it does not start
+            let mut c = c.lock().unwrap_or_else(|e| e.into_inner());
+            if c.0 {
+                return (None, String::new(), 0.0);
+            }
+            crate::platform::own_group(&mut command).spawn().inspect(|p| c.1.push(p.id()))
+        }
+    };
+    let mut child = match child {
         Ok(c) => c,
         Err(e) => return (None, format!("could not start: {e}"), 0.0),
     };
@@ -446,12 +491,19 @@ fn run_limited(cwd: &Path, cmd: &str, limit: Duration) -> (Option<i32>, String, 
             break Some(st);
         }
         if t0.elapsed() > limit {
+            // with what it started: the shell alone left the tests running, and its output open until they ended
+            if checks.0.is_some() {
+                crate::platform::kill_tree(child.id());
+            }
             let _ = child.kill();
             let _ = child.wait();
             break None;
         }
         std::thread::sleep(Duration::from_millis(100));
     };
+    if let Some(c) = &checks.0 {
+        c.lock().unwrap_or_else(|e| e.into_inner()).1.retain(|p| *p != child.id());
+    }
     let mut output = reader.join().unwrap_or_default();
     if status.is_none() {
         output.push_str(&format!("\n[tazuna: killed after {}s]", limit.as_secs()));
@@ -642,10 +694,10 @@ mod tests {
         std::fs::write(dir.join("a_test.go"), "package x\n\nimport \"testing\"\n\nfunc TestOld(t *testing.T) { t.Fatal(\"broken before\") }\n").unwrap();
         sh("git init -q && git add -A && git -c user.email=a@b -c user.name=a commit -qm base");
         std::fs::write(dir.join("b_test.go"), "package x\n\nimport \"testing\"\n\nfunc TestNew(t *testing.T) { t.Fatal(\"broken by the change\") }\n").unwrap();
-        let o = check(&dir, Some("go test ./".into()), None);
+        let o = check(&dir, Some("go test ./".into()), None, &Checks::default());
         assert!(!o.ok && o.preexisting == ["TestOld"] && o.output.starts_with("TestOld also fail on the last commit"), "{}", o.output);
         std::fs::remove_file(dir.join("b_test.go")).unwrap();
-        let o = check(&dir, Some("go test ./".into()), None);
+        let o = check(&dir, Some("go test ./".into()), None, &Checks::default());
         assert!(o.ok && o.preexisting == ["TestOld"], "only the old failure left: {}", o.output);
         let wt = String::from_utf8(Command::new("git").args(["worktree", "list"]).current_dir(&dir).output().unwrap().stdout).unwrap();
         assert_eq!(wt.lines().count(), 1, "the worktree is gone: {wt}");
@@ -809,13 +861,13 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let before = "a.ts(1,1): error TS1: old".to_string();
         let tc = |out: &str| Some((format!("printf '{out}\\n'; exit 2"), before.clone()));
-        let o = check(&dir, Some("true".into()), tc("a.ts(5,1): error TS1: old"));
+        let o = check(&dir, Some("true".into()), tc("a.ts(5,1): error TS1: old"), &Checks::default());
         assert!(o.ok, "a known error is not a failure even though the type check exits non-zero");
         assert_eq!(o.cmd, format!("true + printf 'a.ts(5,1): error TS1: old\\n'; exit 2"));
-        let o = check(&dir, Some("true".into()), tc("a.ts(5,1): error TS2: new"));
+        let o = check(&dir, Some("true".into()), tc("a.ts(5,1): error TS2: new"), &Checks::default());
         assert!(!o.ok);
         assert!(o.output.starts_with("1 new type error(s):\na.ts(5,1): error TS2: new"), "{}", o.output);
-        let o = check(&dir, None, tc(""));
+        let o = check(&dir, None, tc(""), &Checks::default());
         assert!(o.ok && !o.no_tests, "the type check alone verifies");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -849,22 +901,22 @@ mod tests {
 
     #[test]
     fn a_run_past_the_limit_is_no_result_not_a_failure() {
-        let o = run_for(Path::new("."), "sleep 5", Duration::from_millis(300));
+        let o = run_for(Path::new("."), "sleep 5", Duration::from_millis(300), &Checks::default());
         assert!(o.timed_out && !o.ok && o.code.is_none(), "killed at the limit");
-        assert!(!run_for(Path::new("."), "exit 1", Duration::from_secs(5)).timed_out, "a failure is a failure");
+        assert!(!run_for(Path::new("."), "exit 1", Duration::from_secs(5), &Checks::default()).timed_out, "a failure is a failure");
     }
 
     #[test]
     fn a_command_that_is_not_there_is_no_result_not_a_failure() {
-        let o = run_for(Path::new("."), "tazuna-no-such-test-runner test", Duration::from_secs(5));
+        let o = run_for(Path::new("."), "tazuna-no-such-test-runner test", Duration::from_secs(5), &Checks::default());
         assert!(o.cannot_run && !o.ok && o.code == Some(127), "the shell found no such program: {:?} {}", o.code, o.output);
-        assert!(!run_for(Path::new("."), "exit 1", Duration::from_secs(5)).cannot_run, "a failure is a failure");
-        assert!(run_for(Path::new("."), "cd . && X=1 tazuna-no-such-test-runner test", Duration::from_secs(5)).cannot_run, "after cd and a variable too");
+        assert!(!run_for(Path::new("."), "exit 1", Duration::from_secs(5), &Checks::default()).cannot_run, "a failure is a failure");
+        assert!(run_for(Path::new("."), "cd . && X=1 tazuna-no-such-test-runner test", Duration::from_secs(5), &Checks::default()).cannot_run, "after cd and a variable too");
         // a 127 from inside the command is a failure the model has to hear about: a script that calls a binary the change
         // renamed, a package script whose tool was never installed
-        let inside = run_for(Path::new("."), "sh -c 'tazuna-no-such-tool --selftest'", Duration::from_secs(5));
+        let inside = run_for(Path::new("."), "sh -c 'tazuna-no-such-tool --selftest'", Duration::from_secs(5), &Checks::default());
         assert!(inside.code == Some(127) && !inside.cannot_run, "a tool missing inside a script: {}", inside.output);
-        assert!(!run_for(Path::new("."), "exit 127", Duration::from_secs(5)).cannot_run, "a bare 127");
+        assert!(!run_for(Path::new("."), "exit 127", Duration::from_secs(5), &Checks::default()).cannot_run, "a bare 127");
         // each shell's words for it
         assert!(own_program_missing("cargo test --quiet", "sh: cargo: command not found\n"));
         assert!(own_program_missing("cargo test", "bash: line 1: cargo: command not found\n"));
@@ -888,7 +940,7 @@ mod tests {
         ];
         for out in broken {
             assert!(environment_failed(out), "{out}");
-            let o = run_for(Path::new("."), &format!("printf '%s' '{out}'; exit 1"), Duration::from_secs(5));
+            let o = run_for(Path::new("."), &format!("printf '%s' '{out}'; exit 1"), Duration::from_secs(5), &Checks::default());
             assert!(o.cannot_run && !o.ok, "no fix round: {out}");
         }
         // the code's failures stay failures
@@ -899,23 +951,23 @@ mod tests {
             "--- FAIL: TestOpen (0.00s)\n    open /etc/shadow: permission denied\nFAIL\n",
         ];
         for out in real {
-            let o = run_for(Path::new("."), &format!("printf '%s' '{out}'; exit 1"), Duration::from_secs(5));
+            let o = run_for(Path::new("."), &format!("printf '%s' '{out}'; exit 1"), Duration::from_secs(5), &Checks::default());
             assert!(!o.cannot_run && !o.ok, "a failure to fix: {out}");
         }
-        assert!(!run_for(Path::new("."), "echo 'no space left on device'", Duration::from_secs(5)).cannot_run, "a pass is a pass");
+        assert!(!run_for(Path::new("."), "echo 'no space left on device'", Duration::from_secs(5), &Checks::default()).cannot_run, "a pass is a pass");
     }
 
     #[test]
     fn a_type_check_that_is_not_installed_is_no_pass() {
         let dir = std::env::temp_dir();
         // no tests, the type checker missing: no result (it read as "verified": its output holds no TS error)
-        let o = check(&dir, None, Some(("tazuna-no-such-tsc --noEmit".into(), String::new())));
+        let o = check(&dir, None, Some(("tazuna-no-such-tsc --noEmit".into(), String::new())), &Checks::default());
         assert!(o.cannot_run && !o.ok, "types alone: {:?}", o.code);
         // the tests pass, the type checker is missing: not verified
-        let o = check(&dir, Some("true".into()), Some(("tazuna-no-such-tsc --noEmit".into(), String::new())));
+        let o = check(&dir, Some("true".into()), Some(("tazuna-no-such-tsc --noEmit".into(), String::new())), &Checks::default());
         assert!(o.cannot_run && !o.ok && o.cmd == "true + tazuna-no-such-tsc --noEmit", "{}", o.cmd);
         // the tests fail: their failure stands
-        let o = check(&dir, Some("exit 1".into()), Some(("tazuna-no-such-tsc --noEmit".into(), String::new())));
+        let o = check(&dir, Some("exit 1".into()), Some(("tazuna-no-such-tsc --noEmit".into(), String::new())), &Checks::default());
         assert!(!o.cannot_run && !o.ok && o.code == Some(1));
     }
 }

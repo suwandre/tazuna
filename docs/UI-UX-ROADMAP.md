@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 43 (2026-12-23), which did C6; review 42 did C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
-28 P0. P0 to D3 went out in 0.10.0; D4 to D9 and C1 to C6 are not released. Next is S1. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 44 (2026-12-23), which did S1; review 43 did C6, 42 C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
+28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 to C6 and S1 are not released. Next is S3. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -73,9 +73,10 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   cursor styles and keyboard protocols. Done in review 42: results below.
 - [x] **C6 · Working.** Prolonged waits, retry types, resuming stopped tools, queue permutations and parallel approvals. Done
   in review 43: results below.
-- [ ] **S1 · Receipts.** Combined change and verification report; exact paid totals with mixed price sources. From review
+- [x] **S1 · Receipts.** Combined change and verification report; exact paid totals with mixed price sources. From review
   33: a run on SubRouter is counted at the lowest price of the providers behind it, so its receipt and the spend cap can
-  be too low.
+  be too low. Done in
+  review 44: results below.
 - [ ] **S3 · Continuity.** Handoffs both ways with directory and effort intact, last task, concurrent edits and an
   explicit CLI-to-desktop shortcut.
 - [ ] **S4 · Recovery.** Exit during provider wait, crash while editing, scroll position after closing a core and
@@ -626,6 +627,33 @@ The real program in a terminal of its own, both designs, 40x24 to 120x36, on bot
 
 Open, for the user: a stopped turn's steps stay in the model's history (it reverses part of #78, and is a commit of its own). A message
 stopped before any step is still forgotten.
+
+## S1 results (review 44, 2026-12-23)
+
+Runs that change files on tazuna's own loop with a scripted model, in a terminal (both designs, 60 to 120 columns) and in the window on
+the real core (Chromium and WebKit); SubRouter as a stand-in with the shape of its real account pages. $0.
+
+| Case | C6's build | Now |
+|---|---|---|
+| A file a command wrote | Not on the answer's line | Named, with git's lines; one with changes of yours before, without a count |
+| Checks that fail to the end | A green "✓ done" | "✗ checks fail"; the background row and its notification say it too |
+| Two rounds | Each its own line and cost, the first failure's output still open | The first folds; the last says the files, "1 fix round", cost and time |
+| A failure's paths | From the root, cut before the file's name | From the project's folder |
+| "sent the failing tests back to claude" | Said on every model | "sent the failure back to be fixed" |
+| Esc during the checks | They run on, up to ten minutes | Ended within a second, with what they started |
+| Leaving during the checks | They run on | Ended |
+| A type check's first reading cut off by a stop | (new with the stop) | Not kept: later errors would have read as new |
+| The window | The check only in the side panel | On the change card, its output on request |
+| A run on SubRouter charged $1.00 | $0.28, as if exact | "≈$1.00", from the account; "≥$0.28" where the account can't tell |
+| The spend cap on SubRouter | Counted at the cheapest: 9 calls of $0.50 under a cap of $1.20 | 4 or 5 |
+| At the cap | "stopped: $1.20 spent" | "your cap on API spend in 24 hours is reached", and where to raise it |
+
+`review/receipts.py` checks this (44 checks), `review/work.cjs` the window's side (16 more, both engines). On the same build: `working.py`
+144, `writing.py` 129, `pickers.py` 266, `cockpit.py` 99, `transcript.py` 94, `welcome.py` 96, 718 Rust tests, P0 64 in both engines and 25 in the
+terminal without a failure.
+
+Open, for the user: the SubRouter figure against a real account (two runs and a look at its request log settle it). Anything else that spends
+on the same account during a run is counted with it when the run's tokens could have cost that much; the opened receipt says so.
 
 ## Blocked or deliberately excluded
 
