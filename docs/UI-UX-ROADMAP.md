@@ -605,6 +605,7 @@ The real program in a terminal of its own, both designs, 40x24 to 120x36, on bot
 | Case | C5's build | Now |
 |---|---|---|
 | Esc during the first of three steps (own loop) | The other two still run; a file is written after the stop | None starts |
+| "Go on" after a stop (own loop) | The model gets "go on" alone | The message, its steps, and that the user stopped there |
 | Claude overloaded, limited, failing or silent | "thinking", for minutes | What is wrong, try 2 of 11, the countdown, "failing for 1 min 20 s" |
 | An answer that breaks off and starts over | Its half above the whole one | The whole one |
 | A connection that closes mid-answer (own loop) | "✓ Done" under half an answer | Asked for once more |
@@ -620,8 +621,11 @@ The real program in a terminal of its own, both designs, 40x24 to 120x36, on bot
 | A stopped step in a folded line | Spins on under "■ Stopped" | "stopped bash" |
 | The working line while a command runs | "thinking" after you type, or once one of several ends | "running make all, 1 more" |
 
-`review/working.py` checks all of this (143 checks; C5's build passes 66). On the same build: `writing.py` 129, `pickers.py` 266,
+`review/working.py` checks all of this (144 checks; C5's build passes 66). On the same build: `writing.py` 129, `pickers.py` 266,
 `cockpit.py` 99, `transcript.py` 94, `welcome.py` 96, 712 Rust tests, P0 64 in both engines and 25 in the terminal without a failure.
+
+Open, for the user: a stopped turn's steps stay in the model's history (it reverses part of #78, and is a commit of its own). A message
+stopped before any step is still forgotten.
 
 ## Blocked or deliberately excluded
 

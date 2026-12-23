@@ -45,7 +45,8 @@ model's providers under its name, `/resume` shows and sets your pins (`p`), and 
 the key, and can take one out (Ctrl+X). In the terminal's message box, Option (Ctrl on Linux and Windows) with an arrow or ⌫ goes by
 words, a pasted image is one short name, a long paste says how much of it isn't on screen, and Ctrl+V pastes text too. `/vim`
 has the commands you would expect. An image too large for a provider is made smaller on a Mac, and one that can't be sent is said.
-Esc stops everything a reply had planned, not only the step at work. When Claude is overloaded or limits you, tazuna says so and counts down to the next try, where it said "thinking". A
+Esc stops everything a reply had planned, not only the step at work, and after it "go on" goes on: the model remembers what it was
+doing. When Claude is overloaded or limits you, tazuna says so and counts down to the next try, where it said "thinking". A
 message sent while Claude works waits at the bottom until Claude takes it.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
@@ -270,6 +271,8 @@ message sent while Claude works waits at the bottom until Claude takes it.
   and Hindi are words. Once a message is sent, the next one starts by typing.
 - **Esc stops what comes next, too (both, tazuna's own models):** no further step of a reply starts after a stop. When a model
   had asked for three steps at once, Esc ended the first and the other two still ran: a file was written two seconds later.
+- **"Go on" after a stop (both, tazuna's own models):** the model still knows your message and the steps it had taken, and that
+  you stopped it there. The whole turn was gone from its memory, so "go on" reached a model that knew of nothing.
 - **When Claude can't answer (both):** Claude Code tries again up to ten times, over minutes, and tazuna said "thinking" all
   along. It now says what is wrong (overloaded, rate limited, no answer, sign-in refused, your plan's limit reached), which try
   it is of how many, when the next one comes and how long it has been failing.
@@ -351,9 +354,11 @@ screen after 0.4 → 0.4 ms, and under a pasted text of 100 KB after 2.6 to 3.7 
 (`desktop/review/writing.py`), 129; the build before these changes passes 58. 703 Rust tests passed, 6 ignored.
 
 Working states, before → now, Mac arm64, in turn: to the first screen 15.5 → 15.4 ms (24 starts each); a letter typed is on screen
-after 0.4 → 0.3 ms, both within noise; memory at the start 6.8 → 7.0 MB. CLI 8,843,808 → 8,893,376 bytes. A new check in a real terminal (`desktop/review/working.py`), 143; the build before
+after 0.4 → 0.3 ms, both within noise; memory at the start 6.8 → 7.0 MB. CLI 8,843,808 → 8,893,376 bytes. A stopped turn that had taken steps now
+stays in what the next message sends: its steps cost input again, cached where the provider caches. That is what "go on"
+needs; a message stopped before any step costs nothing, as before. A new check in a real terminal (`desktop/review/working.py`), 144; the build before
 these changes passes 66. 712 Rust tests passed, 6 ignored.
-No prompt or tool change, so no token or quality run. No paid model calls.
+No prompt or tool change, except the two notes a stopped turn keeps, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are
 

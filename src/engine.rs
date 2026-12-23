@@ -1783,6 +1783,8 @@ impl Loop {
         });
         let mut baseline_told = false;
         let turn_start = Cell::new(None::<(usize, u64)>);
+        // this run took a step (each answered in `msgs`): what a stop leaves of it (`end`)
+        let worked = Cell::new(false);
         let before_compact = std::cell::RefCell::new(None::<(Vec<Value>, Vec<(String, usize)>, Compaction)>);
         let end = |s: &mut Self, subtype: &str, text: String, turns: usize, usage: [u64; 3]| {
             // a stop that ended a model call or a wait: its message is still queued; taken out here, it cannot stop the
@@ -1800,7 +1802,12 @@ impl Loop {
             } else {
                 (subtype, text)
             };
-            if subtype == "error_during_execution" && text == "[interrupted]" && let Some((at, input)) = turn_start.get() {
+            // a stop: the steps taken stay in what the model knows, closed with a line that says so, and the next message goes on
+            // from them ("go on" reached a model that knew neither the task nor what it had done, review 43). A message with no
+            // step taken for it goes, as an unanswered one confused a small model (#76)
+            if subtype == "error_during_execution" && text == "[interrupted]" && worked.get() {
+                s.stopped_here();
+            } else if subtype == "error_during_execution" && text == "[interrupted]" && let Some((at, input)) = turn_start.get() {
                 if s.msgs.len() > at + 1 || before_compact.borrow().is_some() {
                     s.server.forget_reads();
                 }
@@ -2216,6 +2223,7 @@ impl Loop {
                 // stopped during the step before: none after it starts (a file was written two seconds after Esc, review 43)
                 if stop_pending() {
                     self.not_run(&parsed[k..], results);
+                    worked.set(true);
                     return end(self, "error_during_execution", "[interrupted]".into(), turns, usage);
                 }
                 if let Some(spawn) = spawn.as_ref().filter(|_| is_agent(&parsed[k]) && (k == 0 || !is_agent(&parsed[k - 1]))) {
@@ -2231,6 +2239,7 @@ impl Loop {
                             }
                             Some(Permit::Stop) => {
                                 self.not_run(&parsed[k..], results);
+                                worked.set(true);
                                 return end(self, "error_during_execution", "[interrupted]".into(), turns, usage);
                             }
                             None => {}
@@ -2242,6 +2251,7 @@ impl Loop {
                             Some(done) => by_agents.extend(jobs.iter().map(|j| j.0).zip(done)),
                             None => {
                                 self.not_run(&parsed[k..], results);
+                                worked.set(true);
                                 return end(self, "error_during_execution", "[interrupted]".into(), turns, usage);
                             }
                         }
@@ -2272,6 +2282,7 @@ impl Loop {
                         Permit::Deny(why) => (why, true),
                         Permit::Stop => {
                             self.not_run(&parsed[k..], results);
+                            worked.set(true);
                             return end(self, "error_during_execution", "[interrupted]".into(), turns, usage);
                         }
                     },
@@ -2303,6 +2314,7 @@ impl Loop {
             if self.api == Api::Messages {
                 self.msgs.push(json!({"role": "user", "content": results}));
             }
+            worked.set(true);
             (self.out)(&json!({"type": "user", "message": {"role": "user", "content": results}}));
             if let (false, Some(n)) = (self.api == Api::Messages, note) {
                 (self.out)(&json!({"type": "user", "message": {"role": "user", "content": [n]}}));
@@ -2989,6 +3001,18 @@ impl Loop {
         }
         if self.api == Api::Messages {
             self.msgs.push(json!({"role": "user", "content": results}));
+        }
+    }
+
+    /// The end of a stopped run's steps, for the model: in the last result, so the next message follows it as typed.
+    fn stopped_here(&mut self) {
+        const STOPPED: &str = "[The user stopped you here. What the steps above did still stands. Their next message says how to go on.]";
+        let Some(last) = self.msgs.last_mut() else { return };
+        let key = if last["type"] == "function_call_output" { "output" } else { "content" };
+        match &mut last[key] {
+            Value::String(t) => *t = format!("{}\n\n{STOPPED}", t.trim_end()).trim_start().to_string(),
+            Value::Array(parts) => parts.push(json!({"type": "text", "text": STOPPED})),
+            _ => self.msgs.push(json!({"role": "user", "content": STOPPED})),
         }
     }
 
@@ -7800,21 +7824,60 @@ session: "s".into(),
         }
     }
 
+    /// A message stopped before a step was taken for it goes (#76: a small model answered it in place of the next one).
     #[test]
-    fn the_next_request_skips_the_interrupted_turn() {
-        for (case, compacted) in [("in-flight", false), ("compacted", true)] {
-            let dir = std::env::temp_dir().join(format!("tazuna-stop-history-{case}-{}", std::process::id()));
-            let api = Api::Chat;
+    fn the_next_request_skips_a_message_stopped_unanswered() {
+        let dir = std::env::temp_dir().join(format!("tazuna-stop-history-{}", std::process::id()));
+        let api = Api::Chat;
+        let (mut l, sent, events) = compact_loop(api, vec![], &dir);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let s = sent.clone();
+        l.call = Box::new(move |b: &Value| {
+            s.borrow_mut().push(b.clone());
+            match s.borrow().len() {
+                1 => Ok(say_reply(api, "earlier answer", 20)),
+                2 => {
+                    tx.send(json!({"type": "control_request", "request": {"subtype": "interrupt"}})).unwrap();
+                    TEST_STOP.set(true);
+                    anyhow::bail!("stopped")
+                }
+                _ => Ok(say_reply(api, "new answer", 30)),
+            }
+        });
+        l.run(&json!("earlier prompt"), false, &rx);
+        let prior = l.msgs.clone();
+        l.marks.push(("stopped".into(), prior.len() - l.skip()));
+        l.saved = Some(dir.join("history.json"));
+        l.run(&json!("stopped prompt"), false, &rx);
+        TEST_STOP.set(false);
+        assert_eq!(events.borrow().last().unwrap()["result"], "[interrupted]");
+        l.save();
+        let mut saved = History::read(&serde_json::from_str(&std::fs::read_to_string(l.saved.as_ref().unwrap()).unwrap()).unwrap());
+        assert_eq!(saved.msgs, prior[1..]);
+        assert!(saved.cut_before("stopped"));
+        assert_eq!(saved.msgs, prior[1..]);
+        l.run(&json!("new prompt"), false, &rx);
+        let mut expected = prior;
+        expected.push(json!({"role": "user", "content": "new prompt"}));
+        assert_eq!(history(sent.borrow().last().unwrap()), expected);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// Review 43: a run stopped after some steps keeps them, on every API, and across a compaction in it: "go on" reached a
+    /// model that knew neither the task nor what it had done. Each call has its result, and the last one says who stopped.
+    #[test]
+    fn a_stopped_run_keeps_the_steps_it_took() {
+        for (api, compacted) in [(Api::Chat, false), (Api::Chat, true), (Api::Messages, false), (Api::Responses, false)] {
+            let dir = std::env::temp_dir().join(format!("tazuna-stop-kept-{api:?}-{compacted}-{}", std::process::id()));
             let (mut l, sent, events) = compact_loop(api, vec![], &dir);
             let (tx, rx) = std::sync::mpsc::channel();
             let s = sent.clone();
             l.call = Box::new(move |b: &Value| {
                 s.borrow_mut().push(b.clone());
                 match (compacted, s.borrow().len()) {
-                    (_, 1) => Ok(say_reply(api, "earlier answer", 20)),
-                    (_, 2) => Ok(read_reply(api, 1000)),
-                    (true, 3) => Ok(say_reply(api, "summary with the stopped prompt", 100)),
-                    (false, 3) | (true, 4) => {
+                    (_, 1) => Ok(read_reply(api, 1000)),
+                    (true, 2) => Ok(say_reply(api, "summary of the read", 100)),
+                    (false, 2) | (true, 3) => {
                         tx.send(json!({"type": "control_request", "request": {"subtype": "interrupt"}})).unwrap();
                         TEST_STOP.set(true);
                         anyhow::bail!("stopped")
@@ -7822,26 +7885,18 @@ session: "s".into(),
                     _ => Ok(say_reply(api, "new answer", 30)),
                 }
             });
-            l.run(&json!("earlier prompt"), false, &rx);
-            let prior = l.msgs.clone();
-            l.marks.push(("stopped".into(), prior.len() - l.skip()));
-            l.saved = Some(dir.join("history.json"));
             if compacted {
                 l.comp.at = Some(500);
             }
-            l.run(&json!("stopped prompt"), false, &rx);
+            l.run(&json!("read a.txt and fix it"), false, &rx);
             TEST_STOP.set(false);
             assert_eq!(events.borrow().last().unwrap()["result"], "[interrupted]");
-            assert_eq!(!boundaries(&events.borrow()).is_empty(), compacted);
-            l.save();
-            let mut saved = History::read(&serde_json::from_str(&std::fs::read_to_string(l.saved.as_ref().unwrap()).unwrap()).unwrap());
-            assert_eq!(saved.msgs, prior[1..]);
-            assert!(saved.cut_before("stopped"));
-            assert_eq!(saved.msgs, prior[1..]);
-            l.run(&json!("new prompt"), false, &rx);
-            let mut expected = prior;
-            expected.push(json!({"role": "user", "content": "new prompt"}));
-            assert_eq!(history(sent.borrow().last().unwrap()), expected, "{case}");
+            l.run(&json!("go on"), false, &rx);
+            let last = history(sent.borrow().last().unwrap());
+            let text = json!(last).to_string();
+            assert!(text.contains(if compacted { "summary of the read" } else { "read a.txt and fix it" }), "{api:?} {text}");
+            assert!(text.contains("The user stopped you here") && text.matches("The user stopped you here").count() == 1, "{api:?} {text}");
+            assert_eq!(last.last().unwrap()["content"], shaped_user_content(&json!("go on"), api, false), "as typed, after it: {text}");
             std::fs::remove_dir_all(dir).unwrap();
         }
     }
@@ -7866,6 +7921,7 @@ session: "s".into(),
             TEST_STOP.set(false);
             assert!(!file.exists(), "{api:?}: written after the stop");
             assert_eq!(events.borrow().last().unwrap()["result"], "[interrupted]");
+            assert_eq!(json!(l.msgs).to_string().matches("not run: the user stopped").count(), 2, "{api:?}: every call has its result: {}", json!(l.msgs));
             std::fs::remove_dir_all(dir).ok();
         }
     }
