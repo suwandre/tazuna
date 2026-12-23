@@ -141,7 +141,7 @@ export function Approval({ asking, onAnswer, onShow, keys = true, input, cwd }: 
   }, [ready, asking, onAnswer, keys]);
   // the core sends the tool, what it would do and the note apart (each made safe): shown whole, nothing cut (an edit's path
   // from the project's folder, wrapped where it is long: PathLabel's `wrap`)
-  const tool = asking.tool.replace(/^mcp__lean__/, "");
+  const tool = asking.tool.replace(/^mcp__(lean|tazuna_history)__/, "");
   const what = asking.what;
   const btn = "rounded-md px-2.5 py-1 text-[12px] font-medium disabled:opacity-60";
   // a command without its `cd <project> &&` (review 16: half of it at 80 columns was the folder it already runs in); a cd

@@ -6,6 +6,9 @@ Arms (TAZUNA_EARLIER_TOOL):
   summary  the summary alone (today's default)
   with     the summary and the `earlier` tool (TAZUNA_EARLIER_TOOL=1)
   pointer  a brief naming the conversation, and the tool (TAZUNA_EARLIER_TOOL=pointer)
+Nothing picked, the user only refers to earlier work (cases r-*; the project has other conversations too):
+  today    no tool: the agent may look wherever it can (claude's own transcripts are in its HOME, as on a real machine)
+  search   the `earlier` tool searches the project's conversations (TAZUNA_RECALL=1, src/recall.rs)
 
 Every run gets a HOME and a repo of its own: the fixture repo (cases.py) and the same synthetic earlier session in its
 run log, then `tazuna --run PROMPT --earlier earlier-ledger-1`. Scored by the facts the answer must state (cases.py
@@ -34,7 +37,8 @@ BENCH = HERE.parent
 sys.path.insert(0, str(HERE))
 import cases  # noqa: E402
 
-ARMS = {"none": None, "summary": "off", "with": "1", "pointer": "pointer"}
+ARMS = {"none": None, "summary": "off", "with": "1", "pointer": "pointer", "today": None, "search": None}
+UNPICKED = ("none", "today", "search")  # nothing picked
 RESULTS = HERE / "results.jsonl"
 # the user's time to notice a bad result and redo it (docs/WORKING.md): answers about code, code changes
 REDO = {"answer": 6.67, "change": 10.0}
@@ -57,8 +61,9 @@ def build_repo(repo):
         subprocess.run(cmd, cwd=repo, env=env, check=True, capture_output=True)
 
 
-def recording(repo, session):
+def recording(repo, session, messages=None):
     """The earlier session as tazuna records one: claude's stream events, the user's messages as tazuna's own."""
+    messages = messages or cases.SESSIONS[session]
     t, n, lines = 0, 0, [{"t": 0, "prompt": cases.TITLE, "effort": "medium", "model": cases.MODEL, "cwd": str(repo)}]
 
     def ev(e):
@@ -67,7 +72,7 @@ def recording(repo, session):
         lines.append({"t": t, "e": e})
 
     ev({"type": "system", "subtype": "init", "session_id": session, "model": cases.MODEL})
-    for asked, steps, answer in cases.SESSIONS[session]:
+    for asked, steps, answer in messages:
         ev({"type": "harness_user", "text": asked})
         for tool, args, out in steps:
             n += 1
@@ -79,6 +84,35 @@ def recording(repo, session):
         ev({"type": "result", "subtype": "success", "is_error": False, "result": answer, "session_id": session, "num_turns": len(steps) + 1,
             "duration_ms": 1000 * (len(steps) + 1), "total_cost_usd": 0.05, "usage": {}})
     return lines
+
+
+def build_history(home, repo):
+    """The project's other conversations, and for every one the transcript claude keeps of it (~/.claude/projects)."""
+    data, now = home / ".local/share/tazuna", int(time.time())
+    log = data / "runs.jsonl"
+    folder = home / ".claude/projects" / re.sub(r"[^A-Za-z0-9]", "-", str(repo))
+    folder.mkdir(parents=True, exist_ok=True)
+    rows = log.read_text()
+    for i, (session, days, messages) in enumerate([(cases.SESSION, 2, cases.MESSAGES), *cases.OTHERS]):
+        ts = now - days * 86400
+        lines = recording(repo, session, messages)
+        if session != cases.SESSION:
+            rec = data / "sessions" / f"{ts}-repo-{i + 1}.jsonl"
+            rec.write_text("".join(json.dumps(line) + "\n" for line in lines))
+            rows += json.dumps({"ts": ts, "prompt": messages[0][0], "cost_usd": 0.1, "meta": {"session_id": session, "cwd": str(repo), "recording": str(rec), "model": cases.MODEL}}) + "\n"
+        out, last = [], None
+        for n, line in enumerate(lines):
+            e = line.get("e") or {}
+            kind = {"harness_user": "user"}.get(e.get("type"), e.get("type"))
+            if kind not in ("user", "assistant"):
+                continue
+            uuid = f"{session}-{n:04d}"
+            message = e.get("message") or {"role": "user", "content": e["text"]}
+            out.append({"parentUuid": last, "type": kind, "uuid": uuid, "sessionId": session, "cwd": str(repo), "message": message,
+                        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(ts + line["t"] // 1000))})
+            last = uuid
+        (folder / f"{session}.jsonl").write_text("".join(json.dumps(line) + "\n" for line in out))
+    log.write_text(rows)
 
 
 def build_home(home, repo, claude_home, session):
@@ -114,7 +148,7 @@ def devin_login(home, model):
     link.symlink_to(creds)
 
 
-def prepare(work, claude_home, session=cases.SESSION, signin=None, model=None):
+def prepare(work, claude_home, session=cases.SESSION, signin=None, model=None, history=False):
     """A run's own folder: HOME, repo (canonical path: tazuna keys conversations by it) and the prompt outside the repo."""
     shutil.rmtree(work, ignore_errors=True)
     (work / "repo").mkdir(parents=True)
@@ -122,6 +156,8 @@ def prepare(work, claude_home, session=cases.SESSION, signin=None, model=None):
     repo = Path(os.path.realpath(work / "repo"))
     build_repo(repo)
     build_home(work / "home", repo, claude_home, session)
+    if history:
+        build_history(work / "home", repo)
     if signin == "devin":
         devin_login(work / "home", model)
     return repo
@@ -146,6 +182,7 @@ def bench_login():
 def env_for(home, arm, extra=None):
     env = {**os.environ, "HOME": str(home), "TAZUNA_NO_WEB": "1", **(extra or {})}
     env.pop("TAZUNA_EARLIER_TOOL", None)
+    env["TAZUNA_RECALL"] = "1" if arm == "search" else "0"
     if ARMS[arm]:
         env["TAZUNA_EARLIER_TOOL"] = ARMS[arm]
     return env
@@ -154,7 +191,8 @@ def env_for(home, arm, extra=None):
 def follow_up(home):
     """The follow-up run's recording, from its HOME's run log (the earlier session's line is the first)."""
     rows = [json.loads(line) for line in (home / ".local/share/tazuna/runs.jsonl").read_text().splitlines() if line.strip()]
-    rows = [r for r in rows if r.get("meta", {}).get("session_id") not in cases.SESSIONS]
+    planted = {*cases.SESSIONS, *(session for session, _, _ in cases.OTHERS)}
+    rows = [r for r in rows if r.get("meta", {}).get("session_id") not in planted]
     recs = [r["meta"]["recording"] for r in rows if r.get("meta", {}).get("recording")]
     return rows, recs
 
@@ -167,19 +205,24 @@ def _text(content):
 
 
 # The earlier session's recording seen from a tool: its folder named, or its lines (each starts {"t": N, "e": {...})
-RECORDING = re.compile(r'\.local/share/tazuna|"e": \{"type"')
+RECORDING = re.compile(r'\.local/share/tazuna|\.claude/projects|"e": \{"type"')
 
 
 def trace(rows, recs):
     """From the follow-up's run log rows and recordings: the card (what went, tool offered), and tool calls by name as
     tazuna counts them (the lead's and its subagents', with the failed ones: a boss hook once refused the lead's)."""
     card, calls, failed, leak = None, {}, {}, None
+    seen = {"tools": [], "first": None}  # the tools claude started with, and its first call's whole prompt in tokens
     lookups = set()  # the earlier tool's own calls: its output is the earlier conversation, which may name the folder
     for rec in dict.fromkeys(recs):
         for line in Path(rec).read_text().splitlines():
             e = json.loads(line).get("e") or {}
             if e.get("type") == "harness_earlier":
                 card = e
+            if e.get("type") == "system" and e.get("subtype") == "init":
+                seen["tools"] = seen["tools"] or e.get("tools") or []
+            if e.get("type") == "assistant" and seen["first"] is None and (u := (e.get("message") or {}).get("usage")):
+                seen["first"] = sum(u.get(k) or 0 for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
             # a run that reads tazuna's own data folder finds the earlier session's recording there (the no-pick arm did,
             # 2026-12-21): a leak, left out of the report
             # (the input check alone missed `grep -r 81731 ..`, 2026-12-21: its output has the lines, not its input)
@@ -194,10 +237,10 @@ def trace(rows, recs):
                     leak = f"a tool's output: {_text(b.get('content'))[:200]}"
     for r in rows:
         for name, c in (r.get("tools") or {}).items():
-            name = name.removeprefix("mcp__lean__")
+            name = re.sub(r"^mcp__(lean|tazuna_history)__", "", name)
             calls[name] = calls.get(name, 0) + c.get("calls", 0)
             failed[name] = failed.get(name, 0) + c.get("failed", 0)
-    return card, calls, failed, leak
+    return card, calls, failed, leak, seen
 
 
 def score(case, answer, repo):
@@ -206,17 +249,20 @@ def score(case, answer, repo):
         p = subprocess.run([sys.executable, "-c", c["check"]], cwd=repo, capture_output=True, text=True, timeout=60)
         return p.returncode == 0, {"check": (p.stdout + p.stderr)[-400:]}
     hits = [bool(re.search(m, answer or "", re.I)) for m in c["must"]]
+    if "mustnt" in c:
+        hits.append(not re.search(c["mustnt"], answer or "", re.I))
     return all(hits), {"must": hits}
 
 
 def run_one(a, case, arm, rep):
     work = Path(a.root) / a.round / f"{case}-{arm}-{rep}"
     session = cases.session_of(case)
-    repo = prepare(work, a.claude_home, session, a.signin, a.model)
+    unpicked = case.startswith("r-")
+    repo = prepare(work, a.claude_home, session, a.signin, a.model, history=unpicked)
     prompt = work / "prompt.md"
     prompt.write_text(cases.CASES[case]["prompt"] + "\n")
     cmd = [a.bin, "--run", str(prompt), "--model", a.model, "--effort", a.effort, *a.extra.split()]
-    if arm != "none":
+    if arm not in UNPICKED:
         cmd += ["--earlier", session]
     t0 = time.time()
     row = {"round": a.round, "case": case, "kind": kind(case), "arm": arm, "rep": rep, "model": a.model, "effort": a.effort, "extra": a.extra}
@@ -239,17 +285,20 @@ def run_one(a, case, arm, rep):
     row.update(answer=answer, inp=u.get("input_tokens"), cache_w=u.get("cache_creation_input_tokens"), cache_r=u.get("cache_read_input_tokens"),
                out=u.get("output_tokens"), turns=r.get("num_turns"), cost=r.get("total_cost_usd"))
     rows, recs = follow_up(work / "home")
-    card, calls, failed, leak = trace(rows, recs)
+    card, calls, failed, leak, seen = trace(rows, recs)
     if leak:
-        row["leak"] = leak
+        # (where nothing is picked, looking there is what an agent does today: no leak, but said)
+        row["dug" if unpicked else "leak"] = leak
     row.update(sent_chars=len(card["text"]) if card else 0, tool_offered=bool(card and card.get("tool")), earlier_calls=calls.get("earlier", 0),
                earlier_failed=failed.get("earlier", 0), tool_calls=sum(calls.values()), tools=calls,
                profile=next((r["meta"].get("profile") for r in rows if r.get("meta", {}).get("profile")), None))
     # the arm ran as planned: a pick went (or none), the tool offered where the arm has it
-    row["arm_ok"] = (card is None) if arm == "none" else (card is not None and row["tool_offered"] == (arm in ("with", "pointer")))
+    offered = any(str(t).endswith("earlier") for t in seen["tools"])
+    row.update(first_prompt=seen["first"], search_offered=offered, misnamed=sum(n for t, n in calls.items() if t.startswith("mcp__") and t.endswith("__earlier")))
+    row["arm_ok"] = (card is None and offered == (arm == "search")) if arm in UNPICKED else (card is not None and row["tool_offered"] == (arm in ("with", "pointer")))
     row["ok"], detail = score(case, answer, repo)
     row.update(detail)
-    if row["ok"] and not row.get("leak") and ((arm == "none" and case not in cases.WITHOUT_PICK) or (arm == "summary" and cases.IN_SUMMARY.get(case) is False)):
+    if not unpicked and row["ok"] and not row.get("leak") and ((arm == "none" and case not in cases.WITHOUT_PICK) or (arm == "summary" and cases.IN_SUMMARY.get(case) is False)):
         row["leak"] = "passed with no way to the fact: the recording read by a way the trace does not see"
     if not a.keep:
         shutil.rmtree(work, ignore_errors=True)
@@ -352,6 +401,49 @@ def own_loop(a, arm, n):
     return seen
 
 
+def offline_search(a, fake):
+    """Nothing picked: the tool offered in the search arm alone, the prompt the same in both, and each case's fact found by
+    words an agent would search for, then read in full."""
+    failures, sent = [], {}
+    print("== nothing picked, the project's own history")
+    for arm in ("today", "search"):
+        work = Path(tempfile.mkdtemp(prefix=f"earlier-{arm}-"))
+        repo = prepare(work, None, history=True)
+        (work / "prompt.md").write_text("go on\n")
+        out = work / "fake"
+        out.mkdir()
+        env = {**env_for(work / "home", arm, {"EARLIER_FAKE_DIR": str(out)}), "PATH": f"{fake}:{os.environ['PATH']}", "PWD": str(repo)}
+        subprocess.run([a.bin, "--run", str(work / "prompt.md"), "--model", "claude-opus-5-5", "--effort", "medium", "--no-verify"], cwd=repo, env=env, capture_output=True, text=True, timeout=120)
+        args = json.loads((out / "args.json").read_text())
+        sent[arm] = json.loads((out / "sent.json").read_text())
+        offered = any("LEAN_RECALL" in x for x in args) and any(t.endswith("__earlier") for t in next((args[i + 1] for i, x in enumerate(args[:-1]) if x == "--allowedTools"), "").split(","))
+        print(f"{arm:8} earlier tool offered: {'yes' if offered else 'no'}")
+        if offered != (arm == "search"):
+            failures.append(f"{arm}: tool offered {offered}")
+        shutil.rmtree(work, ignore_errors=True)
+    if sent["today"] != sent["search"]:
+        failures.append("the two arms send different messages")
+    work = Path(tempfile.mkdtemp(prefix="earlier-search-"))
+    repo = prepare(work, None, history=True)
+    env = {"LEAN_RECALL": "1", "LEAN_TOOLS": "earlier"}
+    for case, (fact, query) in cases.SEARCHES.items():
+        _, (found,) = mcp_call(a, work / "home", repo, env, [{"query": query}])
+        if fact is None:
+            print(f"{case:10} “{query}”: {found.splitlines()[0][:90]}")
+            continue
+        n, pat = cases.planted()[fact]
+        talk = next((m[1] for m in re.finditer(r"^\[(\w+)\] “(.+?)”", found, re.M) if m[2][:40] == cases.TITLE[:40]), None)
+        named = talk is not None and bool(re.search(rf"^  message {n}\b", found.split(f"[{talk}]")[1].split("\n[")[0], re.M))
+        _, (read,) = mcp_call(a, work / "home", repo, env, [{"conversation": talk or "", "message": n}])
+        there = bool(re.search(pat, read))
+        print(f"{case:10} “{query}”: {len(found):,} chars, message {n} named: {'yes' if named else 'no'}; the fact in it: {'yes' if there else 'no'}, read in full {len(read):,} chars")
+        if not there or not named:
+            failures.append(f"{case}: named {named}, fact in the message {there}")
+    shutil.rmtree(work, ignore_errors=True)
+    print()
+    return failures
+
+
 def offline(a):
     fake = Path(tempfile.mkdtemp(prefix="earlier-fake-"))
     shutil.copy(HERE / "fake-claude", fake / "claude")
@@ -362,7 +454,7 @@ def offline(a):
         print(f"== earlier session {session} ({len(messages)} messages)")
         # 1. what each arm sends, through the real headless path to a stand-in claude
         sent = {}
-        for arm in ARMS:
+        for arm in (x for x in ARMS if x not in ("today", "search")):
             work = Path(tempfile.mkdtemp(prefix=f"earlier-{arm}-"))
             repo = prepare(work, None, session)
             (work / "prompt.md").write_text("go on\n")
@@ -383,7 +475,7 @@ def offline(a):
             mcp = next((args[i + 1] for i, x in enumerate(args[:-1]) if x == "--mcp-config" and "LEAN_EARLIER" in args[i + 1]), None)
             allowed = next((args[i + 1] for i, x in enumerate(args[:-1]) if x == "--allowedTools"), "")
             sent[arm] = text
-            tool = mcp is not None and "mcp__lean__earlier" in allowed.split(",")
+            tool = mcp is not None and any(t.endswith("__earlier") for t in allowed.split(","))
             want = arm in ("with", "pointer")
             print(f"{arm:8} sent {len(text):6,} chars   earlier tool offered: {'yes' if tool else 'no'}")
             if tool != want:
@@ -419,6 +511,7 @@ def offline(a):
             if in_sum != cases.IN_SUMMARY[case]:
                 failures.append(f"{case}: fact {'in' if in_sum else 'not in'} the summary, so the case does not test what it says")
         print()
+    failures += offline_search(a, fake)
     shutil.rmtree(fake, ignore_errors=True)
     # 4. the own loop: offered the tool only in the tool arms, and the call goes through to the recording
     n, pat = planted["middle"]
@@ -456,6 +549,8 @@ def report(a):
             cells.append(f"{sum(r['ok'] for r in rs)}/{len(rs)} ${mean([r['cost'] or 0 for r in rs]):.3f} e{mean([r['earlier_calls'] for r in rs]):.1f}" if rs else "-")
         print(f"{case:12}" + "".join(f"{c:>22}" for c in cells))
     print("\n(per cell: passed/runs, mean cost, mean `earlier` calls)\n")
+    if dug := [r for r in good if r.get("dug")]:
+        print("looked into tazuna's or claude's own files: " + ", ".join(f"{x} {sum(r['arm'] == x for r in dug)}/{sum(r['arm'] == x for r in good)}" for x in arms) + "\n")
     print(f"{'arm':8} {'pass':>6} {'cost':>8} {'effective':>10} {'input':>8} {'cache w':>8} {'cache r':>9} {'output':>7} {'calls':>6} {'secs':>6}")
     for x in arms:
         rs = [r for r in good if r["arm"] == x]
@@ -476,8 +571,8 @@ def main():
     ap.add_argument("--model", default="claude-opus-5-5")
     ap.add_argument("--effort", default="medium")
     ap.add_argument("--extra", default="", help="more tazuna flags, as --extra='--no-boss' (with =: they start with --)")
-    ap.add_argument("--arms", default="none,summary,with,pointer")
-    ap.add_argument("--cases", default=",".join(cases.CASES))
+    ap.add_argument("--arms", default="none,summary,with,pointer", help="today,search for the r-* cases")
+    ap.add_argument("--cases", default=",".join(c for c in cases.CASES if not c.startswith("r-")))
     ap.add_argument("--runs", type=int, default=2)
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--timeout", type=int, default=900)

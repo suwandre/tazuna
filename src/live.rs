@@ -4,6 +4,7 @@
 //! interrupt control request the official Agent SDK uses; if claude does not answer, the process is killed and the
 //! next message resumes the session with `--resume`.
 
+use crate::session::HISTORY;
 use crate::{diag, review, route::{Lane, Profile}, runlog::{self, Run}, verify};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -332,8 +333,8 @@ pub fn boss_hook() -> Result<()> {
 fn boss_denies(v: &Value) -> Option<&'static str> {
     // the picked earlier conversation's `earlier` tool too (recap.rs): the lead has its summary already, and a Haiku worker
     // sent to read it relayed it at a subagent's cost (bench/earlier smoke, 2026-12-21)
-    const LEAD: [&str; 9] = ["Agent", "Task", "TaskOutput", "TaskStop", "TodoWrite", "ToolSearch", "ScheduleWakeup", "ExitPlanMode", "mcp__lean__earlier"];
-    let tool = v["tool_name"].as_str().unwrap_or_default();
+    const LEAD: [&str; 9] = ["Agent", "Task", "TaskOutput", "TaskStop", "TodoWrite", "ToolSearch", "ScheduleWakeup", "ExitPlanMode", "earlier"];
+    let tool = crate::session::own_name(v["tool_name"].as_str().unwrap_or_default());
     (v.get("agent_id").is_none() && !LEAD.contains(&tool))
         .then_some("You are the lead: delegate this. Ask the explorer to read or search, the implementer to edit, the tester to run checks.")
 }
@@ -3677,9 +3678,11 @@ impl Live {
         }
         // the `earlier` tool only reads this project's recordings: it never asks
         let earlier = self.earlier_env();
+        let alone = matches!(self.profile, Profile::Repo | Profile::RepoLean);
+        let its = format!("mcp__{}__earlier", if alone { HISTORY } else { "lean" });
         let allowed = match (self.turn_mode().1, earlier.is_empty()) {
-            ("", false) => "mcp__lean__earlier".to_string(),
-            (a, false) => format!("{a},mcp__lean__earlier"),
+            ("", false) => its,
+            (a, false) => format!("{a},{its}"),
             (a, true) => a.to_string(),
         };
         if !allowed.is_empty() {
@@ -3835,14 +3838,14 @@ impl Live {
         if let Some(c) = self.connectors.then(crate::mcpc::claude_config).flatten() {
             cmd.arg("--mcp-config").arg(c);
         }
-        // the repo profiles have Claude Code's tools, not the lean ones: the lean server with the `earlier` tool alone
-        if matches!(self.profile, Profile::Repo | Profile::RepoLean) && !earlier.is_empty() {
+        // the repo profiles have Claude Code's tools, not the lean ones: a server with the `earlier` tool alone
+        if alone && !earlier.is_empty() {
             let exe = std::env::current_exe().context("locating the tazuna binary")?;
             let mut env = json!({"LEAN_TOOLS": "earlier"});
             for (k, v) in &earlier {
                 env[*k] = json!(v);
             }
-            cmd.arg("--mcp-config").arg(json!({"mcpServers": {"lean": {"type": "stdio", "command": exe, "args": ["mcp"], "env": env}}}).to_string());
+            cmd.arg("--mcp-config").arg(json!({"mcpServers": {HISTORY: {"type": "stdio", "command": exe, "args": ["mcp"], "env": env}}}).to_string());
         }
         let mut settings = json!({});
         if self.diagnostics && self.profile != Profile::Chat {
@@ -4279,7 +4282,9 @@ mod tests {
         assert!(boss_denies(&json!({"tool_name": "Read"})).is_some());
         assert!(boss_denies(&json!({"tool_name": "Bash"})).is_some());
         assert!(boss_denies(&json!({"tool_name": "Agent"})).is_none());
-        assert!(boss_denies(&json!({"tool_name": "mcp__lean__earlier"})).is_none(), "the lead reads the picked conversation itself");
+        for t in ["mcp__lean__earlier", "mcp__tazuna_history__earlier"] {
+            assert!(boss_denies(&json!({"tool_name": t})).is_none(), "the lead reads the picked conversation itself");
+        }
         assert!(boss_denies(&json!({"tool_name": "Read", "agent_id": "a1", "agent_type": "explorer"})).is_none());
     }
 
@@ -6196,7 +6201,8 @@ mod tests {
         let a = stub::started(&dir);
         assert!(a.iter().any(|x| x.contains(r#""LEAN_EARLIER":"old-1""#) && x.contains(r#""LEAN_TOOLS":"earlier""#)), "{a:?}");
         let f = |k: &str| a.iter().position(|x| x == k).map(|i| a[i + 1].clone());
-        assert_eq!(f("--allowedTools").as_deref(), Some("mcp__lean__earlier"), "it alone, where nothing else is pre-allowed");
+        assert_eq!(f("--allowedTools").as_deref(), Some("mcp__tazuna_history__earlier"), "it alone, where nothing else is pre-allowed");
+        assert!(a.iter().any(|x| x.contains(r#"{"tazuna_history":{"#)), "{a:?}");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -6206,15 +6212,15 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_live_session_can_look_up_earlier_conversations_from_its_start() {
-        let offered = |a: &[String]| (a.iter().any(|x| x.contains(r#""LEAN_RECALL":"1""#) && x.contains(r#""LEAN_HERE":""#)),
-            a.iter().position(|x| x == "--allowedTools").is_some_and(|i| a[i + 1].split(',').any(|t| t == "mcp__lean__earlier")));
+        let offered = |a: &[String], p: Profile| (a.iter().any(|x| x.contains(r#""LEAN_RECALL":"1""#) && x.contains(r#""LEAN_HERE":""#)),
+            a.iter().position(|x| x == "--allowedTools").is_some_and(|i| a[i + 1].split(',').any(|t| t == if p == Profile::Lean { "mcp__lean__earlier" } else { "mcp__tazuna_history__earlier" })));
         for (profile, mode, on, want) in [(Profile::Repo, "live", true, true), (Profile::RepoLean, "live", true, true), (Profile::Lean, "live", true, true),
             (Profile::Chat, "live", true, false), (Profile::Repo, "headless", true, false), (Profile::Repo, "live", false, false)]
         {
             let (mut live, dir) = stub::live("recall");
             (live.profile, live.mode, live.recall) = (profile, mode, on);
             live.send_typed("do you remember yesterday?").unwrap();
-            assert_eq!(offered(&stub::started(&dir)), (want, want), "{} {mode} {on}", profile.name());
+            assert_eq!(offered(&stub::started(&dir), profile), (want, want), "{} {mode} {on}", profile.name());
             stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
             stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.01}));
             live.poll();
@@ -6222,7 +6228,7 @@ mod tests {
             let (m, e) = (live.model.clone(), live.effort.clone());
             live.respawn(m, e);
             live.send_typed("go on").unwrap();
-            assert_eq!(offered(&stub::started(&dir)), (want, want), "resumed: {} {mode} {on}", profile.name());
+            assert_eq!(offered(&stub::started(&dir), profile), (want, want), "resumed: {} {mode} {on}", profile.name());
             drop(live);
             std::fs::remove_dir_all(&dir).ok();
         }
@@ -6376,7 +6382,7 @@ pub(crate) mod stub {
             use std::os::unix::fs::PermissionsExt;
             let bin = std::env::temp_dir().join(format!("tazuna-stub-claude-{}", std::process::id()));
             std::fs::create_dir_all(&bin).unwrap();
-            std::fs::write(bin.join("claude"), "#!/bin/sh\n[ -e stub ] || exec cat > /dev/null\nprintf '%s' \"$CLAUDE_CODE_ARTIFACT\" > artifact_env\nprintf '%s\\n' \"$@\" > args.tmp && mv args.tmp args\nexec cat >> stdin\n").unwrap();
+            std::fs::write(bin.join("claude"), "#!/bin/sh\n[ -e stub ] || exec cat > /dev/null\nprintf '%s' \"$CLAUDE_CODE_ARTIFACT\" > artifact_env\nprintf '%s\\n' \"$@\" > args.$$ && mv args.$$ args\nexec cat >> stdin\n").unwrap();
             std::fs::set_permissions(bin.join("claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
             // SAFETY: set once, and only prepended: everything else is found as before
             unsafe { std::env::set_var("PATH", format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default())) };

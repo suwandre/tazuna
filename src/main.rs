@@ -4073,7 +4073,7 @@ fn question_parts(req: &serde_json::Value) -> (String, String, String) {
     let r = &req["request"];
     // the lean tools by their own names ("bash", not "mcp__lean__bash")
     let name = r["tool_name"].as_str().unwrap_or_default();
-    let tool = session::shown(name.strip_prefix("mcp__lean__").unwrap_or(name), 60);
+    let tool = session::shown(session::own_name(name), 60);
     let i = &r["input"];
     let what = match ["command", "file_path", "path", "pattern", "url"].iter().find_map(|k| i[*k].as_str()) {
         _ if tool == "ExitPlanMode" => "approve this plan and start editing".to_string(),

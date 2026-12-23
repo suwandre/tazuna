@@ -131,7 +131,7 @@ fn cut(text: &str, max: usize) -> String {
 
 /// The command a tool call ran (claude's Bash, the own loop's bash), if it is one.
 fn command(t: &crate::session::Tool) -> Option<String> {
-    matches!(t.name.strip_prefix("mcp__lean__").unwrap_or(&t.name), "Bash" | "bash")
+    matches!(crate::session::own_name(&t.name), "Bash" | "bash")
         .then(|| t.input["command"].as_str().map(|c| c.lines().next().unwrap_or_default().trim().to_string()))
         .flatten().filter(|c| !c.is_empty())
 }
@@ -298,7 +298,7 @@ pub fn message(s: &Session, n: usize) -> Result<String, String> {
 
 /// One step of `message`: the command, or the tool and its file and other input, then its output.
 fn step(t: &crate::session::Tool) -> String {
-    let name = t.name.strip_prefix("mcp__lean__").unwrap_or(&t.name);
+    let name = crate::session::own_name(&t.name);
     let mut s = match command(t) {
         Some(_) => format!("\nStep: ran `{}`\n", t.input["command"].as_str().unwrap_or_default().trim()),
         None => {

@@ -290,6 +290,16 @@ pub struct Whole {
     pub secs: f64,
 }
 
+/// The repo profiles' server with the `earlier` tool alone. Its own name, not the lean tools' "lean": claude shows a model
+/// that tool by name only until it asks for more, so the name says what it is for; and Opus 5.6 wrote "mcp__lane__earlier" in
+/// three first calls of five (bench/earlier, 2026-12-24).
+pub const HISTORY: &str = "tazuna_history";
+
+/// One of tazuna's own tools by its own name ("bash", not "mcp__lean__bash"); any other as it is.
+pub fn own_name(name: &str) -> &str {
+    ["lean", HISTORY].iter().find_map(|s| name.strip_prefix("mcp__")?.strip_prefix(s)?.strip_prefix("__")).unwrap_or(name)
+}
+
 impl Tool {
     /// What an edit tool replaced, as (old, new) pairs, borrowed from its input: a write or a notebook cell all new. None
     /// for any other tool.
@@ -297,7 +307,7 @@ impl Tool {
         fn s(v: &Value) -> &str {
             v.as_str().unwrap_or_default()
         }
-        Some(match self.name.strip_prefix("mcp__lean__").unwrap_or(&self.name) {
+        Some(match own_name(&self.name) {
             "Edit" | "edit" => vec![(crate::ui::tool_arg(self, "old"), crate::ui::tool_arg(self, "new"))],
             "MultiEdit" => self.input["edits"].as_array().into_iter().flatten().map(|e| (s(&e["old_string"]), s(&e["new_string"]))).collect(),
             "Write" | "write" => vec![("", s(&self.input["content"]))],
@@ -3502,6 +3512,13 @@ pub fn random_run(seed: u64, mut then: impl FnMut(&mut Session, usize, &mut dyn 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_tazunas_own_tools_lose_their_prefix() {
+        for (name, own) in [("mcp__lean__bash", "bash"), ("mcp__tazuna_history__earlier", "earlier"), ("mcp__github__search", "mcp__github__search"), ("mcp__leaner__bash", "mcp__leaner__bash"), ("Bash", "Bash"), ("mcp__lean", "mcp__lean")] {
+            assert_eq!(own_name(name), own);
+        }
+    }
 
     /// A call that streamed a little, failed and was tried again: its time to first token counts from the new try's
     /// first token, never from the failed try's (that came out negative and drew the chart far below its card).

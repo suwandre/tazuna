@@ -203,7 +203,7 @@ pub fn add(name: &str, target: &[&str]) -> Result<()> {
         bail!("a server name takes letters, digits, - and _ (claude puts it in the tool names)");
     }
     // tazuna's own servers on the claude path
-    if matches!(name, "lean" | "explore") {
+    if matches!(name, "lean" | "explore" | crate::session::HISTORY) {
         bail!("{name} is taken by tazuna's own tools: pick another name");
     }
     let spec = match target {

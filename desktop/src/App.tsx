@@ -258,7 +258,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     was.current[tid] = now;
     if (now === before || (tid === activeRef.current && document.hasFocus())) return;
     const title = called(tid, v);
-    if (now === "asking") core.notify("tazuna asks", `${title}: ${v.asking!.tool.replace(/^mcp__lean__/, "")} ${v.asking!.what}`).catch(() => {});
+    if (now === "asking") core.notify("tazuna asks", `${title}: ${v.asking!.tool.replace(/^mcp__(lean|tazuna_history)__/, "")} ${v.asking!.what}`).catch(() => {});
     else if (now === "idle" && before === "working") {
       const how = endOf(v);
       // nothing to say of one you stopped, nor of one whose next message of yours goes now

@@ -284,7 +284,7 @@ impl Run {
             Some("assistant") => {
                 for c in e["message"]["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "tool_use") {
                     let name = c["name"].as_str().unwrap_or_default();
-                    let name = name.strip_prefix("mcp__lean__").unwrap_or(name).to_string();
+                    let name = crate::session::own_name(name).to_string();
                     self.ids.insert(c["id"].as_str().unwrap_or_default().to_string(), name.clone());
                     self.tools.entry(name).or_default().0 += 1;
                 }

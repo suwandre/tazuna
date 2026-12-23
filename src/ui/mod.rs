@@ -3269,7 +3269,7 @@ pub fn human(n: u64) -> String {
 
 /// One name per kind of tool, whichever profile ran it: the lean tools (`mcp__lean__edit`) and Claude Code's own (`Edit`).
 pub fn short_name(name: &str) -> &str {
-    match name.strip_prefix("mcp__lean__").unwrap_or(name) {
+    match crate::session::own_name(name) {
         "Edit" | "MultiEdit" => "edit",
         "Write" => "write",
         "Read" => "read",
@@ -8715,7 +8715,7 @@ mod tests {
     #[test]
     fn earlier_rows_say_what_was_looked_for() {
         let mut s = Session::new("claude-opus-5-5", "high");
-        let tool = |input: serde_json::Value, result: Option<&str>| Tool { id: "e".into(), name: "mcp__lean__earlier".into(), input, result: result.map(String::from), error: false, started_ms: 0.0, done_ms: result.map(|_| 1.0), sub: None, at: None };
+        let tool = |input: serde_json::Value, result: Option<&str>| Tool { id: "e".into(), name: "mcp__tazuna_history__earlier".into(), input, result: result.map(String::from), error: false, started_ms: 0.0, done_ms: result.map(|_| 1.0), sub: None, at: None };
         let read = |c: serde_json::Value| tool(c, None);
         assert_eq!(tool_summary(&read(serde_json::json!({"query": " refund rounding "})), &s), "refund rounding");
         assert_eq!(tool_summary(&read(serde_json::json!({})), &s), "the latest");

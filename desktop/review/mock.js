@@ -962,7 +962,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
 // clicked) and "p3"; "old7q" is in no list. window.__EARLIER__.moment(name): "searching", "reading", "done", "latest", "output"
 (() => { const T = window.__TAURI_INTERNALS__; if (!T?.cbs) return; const inv = T.invoke.bind(T), emit = T.emit.bind(T);
   const P = "/Users/x/api-gateway", now = Math.floor(Date.now() / 1000), u = (i, w, c, o) => ({ input: i, cache_write: w, cache_read: c, output: o });
-  const tool = (id, input, secs, result, more = {}) => ({ kind: "tool", id, name: "mcp__lean__earlier", input, result, error: false, secs, running: result == null, ...more });
+  const tool = (id, input, secs, result, more = {}) => ({ kind: "tool", id, name: "mcp__tazuna_history__earlier", input, result, error: false, secs, running: result == null, ...more });
   const search = `The best 5 of 23 messages with these words. Read one in full with its conversation and message.
 [k3f9a] “Refunds are off by a cent on some orders, can you find out why?” (4 messages)
   message 1, yesterday 14:02: Refunds are off by a cent on some orders, can you find out why?

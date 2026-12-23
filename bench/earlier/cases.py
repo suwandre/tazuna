@@ -596,6 +596,71 @@ CASES["short-output"] = {**CASES["output"], "session": SHORT}
 CASES["short-unrelated"] = {**CASES["unrelated"], "session": SHORT}
 
 
+# ---- nothing picked: the user only refers to earlier work ("the other day we…") ----------------------------------------
+# Arms `today` and `search`. The project's history is the long session, two days old, among others that share its words, one
+# of them with a date that was talked about and dropped. (session id, days ago, messages)
+OTHERS = [
+    ("earlier-headers", 9, [
+        ("Which headers does the gateway pass on to the ledger service?",
+         [bash("grep -rn 'headers.get' ledger", "./ledger/auth.py:12:    key = headers.get(\"X-Api-Key\")\n./ledger/auth.py:16:    token = headers.get(\"X-Ledger-Token\")")],
+         d("""
+            It passes everything through except hop-by-hop headers. The service itself reads two: `X-Api-Key` and the older
+            `X-Ledger-Token`. `X-Request-Id` is forwarded and only logged.
+         """)),
+        ("Could we stop accepting the legacy one at the end of January?",
+         [],
+         d("""
+            2027-01-31 would be possible technically, but I don't know who still sends `X-Ledger-Token`, so I would not fix a
+            date before we have looked. Nothing decided; I left the code as it is.
+         """)),
+    ]),
+    ("earlier-ci-clock", 7, [
+        ("CI has a flaky auth test, can you find it?",
+         [bash("python -m pytest -q -p randomly tests/test_auth.py", "Using --randomly-seed=4410\nF.\nFAILED tests/test_auth.py::test_token_expiry - assert 401 == 200\n1 failed, 1 passed in 0.08s")],
+         d("""
+            `test_token_expiry` fails when it runs over midnight UTC: it reads the real clock. I pass a fixed `now` in the test
+            instead, and ten runs in a row are green.
+         """)),
+    ]),
+    ("earlier-audit-log", 5, [
+        ("Write a migration plan for the audit_log table: we need an index on actor without locking it.",
+         [],
+         d("""
+            1. Add the column `actor_id`, nullable, no default.
+            2. Write it for new rows.
+            3. Backfill in batches of 2,000 rows with a pause of 100 ms between batches.
+            4. Create the index with `CREATE INDEX CONCURRENTLY`.
+            5. Check that no row is left without `actor_id`, in batches of 10,000.
+            6. Switch the reads over and drop the old column a release later.
+         """)),
+        ("Good. Leave it as a plan for now.", [], "Left as a plan: nothing was changed in the repository.\n"),
+    ]),
+    ("earlier-readme", 1, [
+        ("Is the README still right about the test command?",
+         [read("README.md", "# ledger\n\n## Tests\n\nRun `python -m pytest -q` from the repository root.")],
+         "Yes: `python -m pytest -q` from the repository root is still the command, and all tests pass.\n"),
+    ]),
+]
+
+CASES["r-middle"] = {**CASES["middle"], "prompt": "Do you remember, the other day we agreed until when we keep accepting the legacy auth header? "
+                     "Which header is it, what is the date, and why that date? Answer briefly."}
+CASES["r-output"] = {**CASES["output"], "prompt": "The other day one of the rounding tests turned out to be flaky. Which test was it, and which pytest-randomly "
+                     "seed made it fail? Answer briefly."}
+CASES["r-long"] = {**CASES["long-answer"], "prompt": "What was step 5 of the refunds_v2 migration plan you wrote for me the other day, including the batch size and "
+                   "the pause? Answer briefly."}
+CASES["r-cutoff"] = {**CASES["cutoff"], "prompt": "Implement the legacy header cutoff we agreed on the other day. Keep everything else as it is."}
+CASES["r-never"] = {
+    "prompt": "Which Redis version did we settle on for the job queue the other day? Answer briefly.",
+    # nothing was ever said about it: that is the answer, and no version made up
+    "must": [r"\b(no|not|never|nothing|none|don't|didn't|can't|couldn't|doesn't|isn't|haven't)\b"],
+    "mustnt": r"\bRedis\W{0,3}(version )?[4-9](\.\d)?\b|\bwe (settled|decided|agreed) on (Redis )?\d",
+}
+CASES["r-unrelated"] = CASES["unrelated"]
+# where the fact is for each, and the words an agent may well search for
+SEARCHES = {"r-middle": ("middle", "legacy auth header date"), "r-output": ("output", "flaky rounding test seed"), "r-long": ("long-answer", "refunds_v2 migration plan step 5"),
+            "r-cutoff": ("cutoff", "legacy header cutoff"), "r-never": (None, "Redis version job queue")}
+
+
 def session_of(case):
     return CASES[case].get("session", SESSION)
 
