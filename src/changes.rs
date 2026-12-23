@@ -996,9 +996,9 @@ mod tests {
     #[test]
     fn names_and_a_subfolder_and_the_users_settings() {
         let (t, mut kept) = (T::new("names"), vec![]);
-        let mut names = vec!["with space.txt", "a b/x b/y.txt", "ümlaut.txt", "-dash.txt", ":(top)x.txt", "app/in.txt", "lib/out.txt"];
+        let mut names = vec!["with space.txt", "a b/x b/y.txt", "ümlaut.txt", "-dash.txt", "app/in.txt", "lib/out.txt"];
         if cfg!(unix) {
-            names.extend(["quo\"te.txt", "tab\there.txt", "back\\slash.txt", "st*r.txt"]);
+            names.extend([":(top)x.txt", "quo\"te.txt", "tab\there.txt", "back\\slash.txt", "st*r.txt"]);
         }
         for n in &names {
             t.write(n, "one\ntwo\n");
