@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 44 (2026-12-23), which did S1; review 43 did C6, 42 C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
-28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 to C6 and S1 are not released. Next is S3. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 45 (2026-12-23), which did S3; review 44 did S1, 43 C6, 42 C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
+28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 to C6, S1 and S3 are not released. Next is S4. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -77,8 +77,8 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   33: a run on SubRouter is counted at the lowest price of the providers behind it, so its receipt and the spend cap can
   be too low. Done in
   review 44: results below.
-- [ ] **S3 · Continuity.** Handoffs both ways with directory and effort intact, last task, concurrent edits and an
-  explicit CLI-to-desktop shortcut.
+- [x] **S3 · Continuity.** Handoffs both ways with directory and effort intact, last task, concurrent edits and an
+  explicit CLI-to-desktop shortcut. Done in review 45: results below.
 - [ ] **S4 · Recovery.** Exit during provider wait, crash while editing, scroll position after closing a core and
   failed sends with partial attachments.
 - [ ] **S5 · Empty and error states.** First launch; no projects, provider, terminal, conversations or usage;
@@ -654,6 +654,31 @@ terminal without a failure.
 
 Open, for the user: the SubRouter figure against a real account (two runs and a look at its request log settle it). Anything else that spends
 on the same account during a run is counted with it when the run's tokens could have cost that much; the opened receipt says so.
+
+## S3 results (review 45, 2026-12-23)
+
+Two real terminals on one conversation, and the window on the real core (Chromium and WebKit) beside a real terminal, on tazuna's own loop with a
+scripted model that says what it was sent; Claude as a stand-in. The desktop app itself is a stand-in program there. $0.
+
+| Case | S1's build | Now |
+|---|---|---|
+| A turn sent in the second window | Never shown in the first | There about a second after it ends, "1 message came in from another window" |
+| A message from the first one after it | Sent without that turn; on the own loop it then replaced it in the history | Goes on after it |
+| A message while the other one works | Both run, one of the two is lost | Refused with the reason, the text stays in the box |
+| That other one crashes | (nothing shown) | Its run is closed as a crash leaves it, and the next message goes out |
+| Reading further up, or a list open | (nothing shown) | What came in waits until you are back |
+| `/desktop` | The app to the front, on whatever it showed; "unknown command" before the first message | This conversation there, in its folder and mode |
+| Open conversation in CLI | Mode lost; after a change of model a new conversation | The same one, its mode and model |
+| `--resume ID` from another folder | Ran in that folder | In the conversation's own, and says so; gone: says why |
+| A model picked after the last message | Back to the one before when opened again | Kept, over providers too |
+| The start screen in a folder used before | Only how to continue | "Last here, 2h ago: …" |
+
+`review/continuity.py` checks this (40 checks). On the same build: `receipts.py` 44, `working.py` 144, `writing.py` 129,
+`pickers.py` 266, `cockpit.py` 99, `transcript.py` 94, `welcome.py` 96, `work.cjs` 155 in both engines, 723 Rust tests and 37 of the desktop's, P0 64 in
+both engines and 25 in the terminal without a failure.
+
+Open, for the user: opening the installed app from `/desktop`, and iTerm, Ghostty and Windows Terminal from the app, can't be tried without
+starting programs in your session (what they are told is tested). After turns came in, the terminal's `/rewind` has no points from before them.
 
 ## Blocked or deliberately excluded
 

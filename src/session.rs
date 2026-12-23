@@ -620,6 +620,8 @@ pub struct Session {
     /// then the box's text (`harness_left`). Back in the box when the conversation is opened again (main.rs); a message sent
     /// since means the user has seen it.
     pub unsent: Vec<String>,
+    /// The finished runs it opened with (`-c`, /resume): what tazuna says as it ends counts from there (ui `recap`).
+    pub sitting: usize,
     /// The worktree claude keeps this session in (its refusal of a command or an edit outside it, EnterWorktree's result,
     /// or its `activeWorktreeSession` in ~/.claude.json, live.rs `claude_worktree`); None once it left (ExitWorktree, an
     /// init in another folder) or where nothing says so. The view's `worktree_isolated`.
@@ -702,6 +704,7 @@ pub const OWN_COMMANDS: [&str; 34] = ["add-dir", "agent", "good", "bad", "boss",
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
         Session {
+            sitting: 0,
             // live sessions start empty; their messages arrive as `harness_user` events
             blocks: if prompt.trim().is_empty() { vec![] } else { vec![Block::Prompt(prompt.trim().to_string())] },
             turn_usage: Vec::new(),
@@ -791,7 +794,7 @@ impl Session {
             profile: String::new(),
             lane: Value::Null,
             mode: "auto".into(),
-            commands: vec!["add-dir".into(), "agent".into(), "bad".into(), "boss".into(), "changelog".into(), "chat".into(), "create".into(), "data".into(), "diff".into(), "effort".into(), "explorer".into(), "good".into(), "hook".into(), "jira".into(), "keys".into(), "login".into(), "loop".into(), "mcp".into(), "model".into(), "new".into(), "preset".into(), "profile".into(), "project".into(), "resume".into(), "review".into(), "route".into(), "rewind".into(), "update".into(), "usage".into(), "verify".into(), "vim".into()],
+            commands: OWN_COMMANDS.map(String::from).to_vec(),
             todos: Vec::new(),
             changes: Vec::new(),
             rejected: Vec::new(),
@@ -891,6 +894,11 @@ impl Session {
             (self.last_call_ms, self.cold_since) = (cut, None);
         }
         cut.is_some()
+    }
+
+    /// The runs with a result on screen.
+    pub fn runs_ended(&self) -> usize {
+        self.blocks.iter().filter(|b| matches!(b, Block::Done(_))).count()
     }
 
     /// A conversation read back from its recordings (main.rs restart_session) at `now_ms`: their times are relative to
@@ -1559,6 +1567,7 @@ impl Session {
     /// from there on with it: the window's receipts and token counts kept the calls of the cut part (design review 13).
     pub fn truncate(&mut self, n: usize) {
         self.blocks.truncate(n);
+        self.sitting = self.sitting.min(self.runs_ended());
         self.unmark(|i| i >= n);
         let k = self.call_blocks.partition_point(|&b| b < n);
         self.call_blocks.truncate(k);
@@ -2011,10 +2020,15 @@ impl Session {
                 self.activity = Activity::Waiting;
             }
             (Some("harness_route"), _) => {
+                // a conversation opened again as it was: "started on …" once, not once for each time it was opened
+                let again = self.replaying && (s(&e["model"]), s(&e["effort"]), s(&e["profile"])) == (self.model.clone(), self.effort.clone(), self.profile.clone())
+                    && self.blocks.iter().any(|b| matches!(b, Block::Prompt(_)));
                 (self.model, self.effort) = (s(&e["model"]), s(&e["effort"]));
                 self.profile = s(&e["profile"]);
                 self.lane = e.clone();
-                self.push(Block::Notice { text: lane_text(e), error: false, ended: false });
+                if !again {
+                    self.push(Block::Notice { text: lane_text(e), error: false, ended: false });
+                }
             }
             (Some("harness_profile"), _) => {
                 self.profile = s(&e["profile"]);

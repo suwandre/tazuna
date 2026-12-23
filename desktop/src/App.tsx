@@ -376,9 +376,29 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     if (!opts.keepActive && was && !was.creator && !was.side && !was.error && !unsaved(was.view, refusedIn(was.tid, was.view)) && !unsentIn(was.tid) && (!was.view || (!keepsWorking(was.view) && !was.view.asking))) close(was.tid);
     show(tid);
     core.start(tid, path ?? undefined, path ? undefined : "chat", resume ? null : startModel(path))
-      .then((dir) => { if (!path) setHome(dir); if (resume) return core.resumeIn(tid, resume); opts.then?.(tid); })
+      .then((dir) => { if (!path) setHome(dir); if (resume) return core.resumeIn(tid, resume).then(() => opts.then?.(tid)); opts.then?.(tid); })
       .catch((e) => patch(tid, { error: String(e) }));
     trim(tid);
+  };
+  /** A conversation the terminal's /desktop handed over: opened in its folder and mode (its model comes with it), or a new
+   * one there on the model the terminal had. False: none was. */
+  const takeHanded = async () => {
+    const h = await core.handed().catch(() => null);
+    if (!h) return false;
+    open(h.home ? null : h.dir, h.id ?? undefined, { then: (tid) => {
+      if (!h.id) core.opIn(tid, { op: "model", model: h.model, url: h.url, key_env: h.key_env, effort: h.effort }).catch(() => {});
+      core.modeIn(tid, h.mode).catch(() => {});
+    } });
+    return true;
+  };
+  const handedRef = useRef(takeHanded);
+  handedRef.current = takeHanded;
+  /** The conversation `id`, or the one on screen, in the user's terminal, as it is set here. */
+  const toTerminal = (path: string | null, id?: string) => {
+    const t = id ? Object.values(live.current).find((x) => idsOf(x).includes(id)) : live.current[activeRef.current];
+    const c = t && modelsBy.current[t.tid]?.choices.find((x) => x.current), v = t?.view;
+    core.openCli(path, id ?? (t && (idsOf(t)[0] ?? t.resume)), { mode: v?.mode, model: c?.model, effort: v?.effort, url: c?.url, key_env: c?.key_env })
+      .catch((e) => toast(`Could not open it in a terminal: ${e}`, { kind: "error" }));
   };
   useEffect(() => {
     if (!inTauri) return;
@@ -430,7 +450,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
         if (twice.length) keepFolders((p) => p.filter((x) => !twice.includes(x)));
       }),
     ];
-    Promise.all(offs).then(() => { setWaiting(recover()); open(null); }).catch(() => {});
+    Promise.all(offs).then(async () => { setWaiting(recover()); if (!await handedRef.current()) open(null); }).catch(() => {});
     core.hotkey(localStorage.getItem(HOTKEY) ?? defaultHotkey).catch((e) => console.error(`quick-chat shortcut: ${e}`));
     return () => offs.forEach((p) => p.then((off) => off()));
   }, []);
@@ -474,7 +494,8 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   // renamed, moved or removed meanwhile in the terminal or another window: read again when this one comes back
   const again = useRef(refreshSessions);
   again.current = refreshSessions;
-  useEffect(() => { const back = () => again.current(); window.addEventListener("focus", back); return () => window.removeEventListener("focus", back); }, []);
+  // (the terminal's /desktop brings it to the front too: the conversation it handed over)
+  useEffect(() => { const back = () => { if (inTauri) handedRef.current().catch(() => {}); again.current(); }; window.addEventListener("focus", back); return () => window.removeEventListener("focus", back); }, []);
   const list = Object.values(threads).filter((t) => !t.side).sort((a, b) => b.used - a.used);
   const side = Object.values(threads).find((t) => t.side === active);
   /** The thread on screen started again in its folder (after trusting the folder: its settings load at start). */
@@ -536,7 +557,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   namesRef.current = names;
   const nameOf = (t?: Thread) => (t ? idsOf(t).map((id) => names.get(id)).find(Boolean) ?? (t.resume ? names.get(t.resume) : undefined) : undefined);
   const sinceOf = (tid: string) => { const c = clocks.current[tid]; return c && c.start + c.paused; };
-  return { view, error, folder, projects, open, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf, news };
+  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf, news };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -633,7 +654,7 @@ export default function App() {
     });
     return () => { off.then((f) => f()); };
   }, []);
-  const { view, error, folder, projects, open, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf, news } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
+  const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf, news } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
   // Never show the previous thread's diff (or its Send button) in a different conversation.
   const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
   const setReviewing = (target: ReviewTarget | null) => setReviewTarget(target && { tid: active, target });
@@ -1635,7 +1656,7 @@ export default function App() {
     // its key, not only handed to the box on screen: an empty one already open is shown in the same render, and its box
     // mounts with the draft already there and takes it for an old one (the chip went missing, 2026-12-18)
     onContinue={inTauri ? (t) => open(t.project ?? null, undefined, { then: (tid) => restoreDraft(tid, { text: "", earlier: { id: t.id, title: t.title } }) }) : undefined}
-    onOpenCli={inTauri ? (t) => { core.openCli(t.project ?? null, t.id).catch((e) => toast(`Could not open CLI: ${e}`, { kind: "error" })); } : undefined}
+    onOpenCli={inTauri ? (t) => toTerminal(t.project ?? null, t.id) : undefined}
     onReveal={openApps.includes("files") ? (path) => { core.openIn(path, "files").catch((e) => console.error(e)); } : undefined}
     // the conversation removed is closed where it is open: it stayed on screen, and a message sent there brought it back to
     // the list (the user, 2026-11-24); on screen, a new one in its place takes over
@@ -1685,7 +1706,7 @@ export default function App() {
           <div className="flex min-w-0 flex-1 items-center gap-2 font-medium">
             {narrow && <button onClick={(e) => { e.currentTarget.focus(); setNavOpen(true); }} aria-label={needYou ? `Conversations, ${needYou}` : "Conversations"} aria-haspopup="dialog" aria-controls="conversation-drawer" title={needYou ? `Conversations: ${needYou}` : "Conversations"} className={`${macOverlay ? "" : "-ml-3"} relative grid size-7 flex-none place-items-center rounded-md text-muted hover:text-ink`}><PanelLeft size={16} strokeWidth={1.5} />{needYou && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-[7px] rounded-full bg-warn shadow-[0_0_0_2px_var(--main)]" />}</button>}
             {inTauri && folder ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} apps={openApps} home={home} title={title} onTerminal={side ? undefined : openTerminal}
-              onOpenCli={() => { core.openCli(folder, view?.session_id ?? null).catch((e) => toast(`Could not open CLI: ${e}`, { kind: "error" })); }}
+              onOpenCli={() => toTerminal(folder)}
               dirs={view?.add_dirs ?? []} onAddDir={side ? undefined : addFolder} onRemoveDir={side ? undefined : removeFolder} />
               : <span className="min-w-0 max-w-[30%] truncate text-muted">{place}</span>}
             {inTauri && folder && view && <ContextChip profile={view.profile} dirs={view.add_dirs ?? []} untrusted={view.untrusted}

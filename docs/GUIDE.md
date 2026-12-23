@@ -23,12 +23,14 @@ The desktop app includes the agent. You don't need to install the tazuna CLI sep
 - **Windows:** Run the `.msi` or `-setup.exe` installer.
 - **Linux:** Choose the AppImage, `.deb` or `.rpm` for your system.
 
-Open a folder and select a model. To add a provider, open **Settings → Providers**. You can resume a terminal
-conversation in the desktop app or use `/resume` in the terminal to open a desktop conversation.
+Open a folder and select a model. To add a provider, open **Settings → Providers**. The terminal and the desktop app share their
+conversations: `/desktop` in the terminal opens the one you are in there, and **Open conversation in CLI** in the folder's menu goes the other way.
+It can stay open in both. What you send in one shows in the other; while one works, the other keeps your message in the box.
 
 ## Sessions
 
-Use `tazuna -c` to continue the latest session in this repository, or `/resume` to choose one; `p` there pins it. `/rewind` goes back
+Use `tazuna -c` to continue the latest session in this repository, or `/resume` to choose one; `p` there pins it. `tazuna --resume ID`
+goes on with that one in its own folder, wherever you are. `/rewind` goes back
 to an earlier message. `/diff` shows the changes from this conversation. Click a line of steps to open it, or press
 Ctrl+O for all of them. PgUp and the mouse wheel scroll back; what you read stays in place while a reply goes on. Sessions are saved under
 `~/.local/share/tazuna/sessions/`. Replay a recording with `tazuna path/to/session.jsonl`.

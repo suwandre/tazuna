@@ -720,6 +720,13 @@ enum Msg {
     Reviewed(review::Review),
 }
 
+/// `Live::elsewhere`: nothing new, a reply on its way in another process, or so many messages that ended there.
+pub enum Elsewhere {
+    Nothing,
+    AtWork,
+    Turns(usize),
+}
+
 pub struct Live {
     pub model: String,
     pub effort: String,
@@ -753,6 +760,8 @@ pub struct Live {
     interrupts_sent: u64,
     /// The front run's row on disk while it runs (`note_open`), for the lists after a crash.
     open_run: crate::runlog::OpenRun,
+    /// How much of the run log this conversation knows (`elsewhere`): its length when it was last read here.
+    log_seen: u64,
     /// tazuna is closing (`leave`), and whether a run was at work then: its engine gets a moment to save its history.
     left: Option<bool>,
     /// How many messages behind the run it left unsent.
@@ -992,6 +1001,7 @@ impl Live {
             stop_wait: None,
             interrupts_sent: 0,
             open_run: Default::default(),
+            log_seen: std::fs::metadata(data.join("runs.jsonl")).map_or(0, |m| m.len()),
             left: None,
             unsent: 0,
             rec,
@@ -1847,6 +1857,7 @@ impl Live {
         }
         self.respawn(self.model.clone(), self.effort.clone());
         self.checkpoints.clear();
+        self.seen_elsewhere(); // the caller reads all of it now
         // a conversation's own: a resumed one gets its folders back from its recordings (`heard_before`)
         self.add_dirs.clear();
         (self.carry, self.continues, self.earlier, self.resume_at, self.pending_resume) = (Vec::new(), None, Vec::new(), None, None);
@@ -2307,8 +2318,43 @@ impl Live {
             return;
         }
         let line = self.runs.front().filter(|r| !is_command(&r.prompt) && self.session_id().is_some()).map(|r| r.cut(self.elapsed_ms(), &self.meta()));
-        let name = self.rec_path.file_stem().map(|n| format!("{}.json", n.to_string_lossy())).unwrap_or_default();
-        self.open_run.set(&self.runs_log.with_file_name("open").join(name), line);
+        // the conversation in the name (its session, and the one it continues): another process reads it there (`at_work`)
+        let ids = self.session_id().into_iter().chain(self.continues.as_deref()).map(|id| format!("@{id}")).collect::<String>();
+        self.open_run.set(&self.runs_log.with_file_name("open").join(format!("{}{ids}.json", self.stem())), line);
+    }
+
+    /// The recording's name, this process's own.
+    fn stem(&self) -> String {
+        self.rec_path.file_stem().unwrap_or_default().to_string_lossy().into_owned()
+    }
+
+    /// What became of this conversation in another tazuna process, looked up while nothing runs here (continuity.rs): the
+    /// run log's length and the names in `open/`, and the log's new lines only where there are some.
+    pub fn elsewhere(&mut self) -> Elsewhere {
+        if !self.idle() || self.fork_next || self.mode == "headless" {
+            return Elsewhere::Nothing;
+        }
+        let Some(id) = self.conversation_id().map(String::from) else { return Elsewhere::Nothing };
+        if crate::runlog::at_work(&self.runs_log.with_file_name("open"), &id, &self.stem()) {
+            return Elsewhere::AtWork;
+        }
+        match crate::runlog::newer(&self.runs_log, self.log_seen, &id, &self.rec_path) {
+            (0, end) => {
+                self.log_seen = end;
+                Elsewhere::Nothing
+            }
+            (n, _) => Elsewhere::Turns(n),
+        }
+    }
+
+    /// tazuna's data folder as this conversation has it (its run log's), and the folder it works in.
+    pub fn places(&self) -> (&Path, &Path) {
+        (self.runs_log.parent().unwrap_or(Path::new("")), &self.cwd)
+    }
+
+    /// The conversation here knows all the run log has of it now.
+    pub fn seen_elsewhere(&mut self) {
+        self.log_seen = std::fs::metadata(&self.runs_log).map_or(0, |m| m.len());
     }
 
     /// The messages queued behind the run in front, taken out before a restart drops claude's queue: never run, so not
@@ -4725,7 +4771,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn leaving_logs_the_run_and_keeps_what_was_not_sent() {
-        let open = |dir: &Path| std::fs::read_to_string(dir.join("open/rec.json")).unwrap_or_default();
+        // named after the recording and the conversation
+        let open = |dir: &Path| std::fs::read_to_string(dir.join("open/rec@s-1.json")).unwrap_or_default();
         let left = |dir: &Path| std::fs::read_to_string(dir.join("rec.jsonl")).unwrap().lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
             .filter(|l| l["e"]["type"] == "harness_left").map(|l| l["e"]["unsent"].clone()).collect::<Vec<_>>();
         let (mut live, dir) = stub::live("leave");

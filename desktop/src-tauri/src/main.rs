@@ -1026,27 +1026,68 @@ fn cli_bin_for_terminal() -> String {
     on_path("tazuna").map(|p| p.to_string_lossy().into_owned()).unwrap_or_else(tazuna_bin)
 }
 
+/// What tazuna gets in the user's terminal: the conversation by its id (its folder, model and effort come with it, the
+/// core's continuity.rs), or for one that has sent nothing yet the model picked for it (`start`: mode, model, effort, url,
+/// key_env). The mode goes along, but for full, which is chosen where it is used, and review, whose reviewer the terminal
+/// has yet to set up: it asks. Only words that mean the same in every shell.
+fn cli_args(session_id: Option<&str>, start: &serde_json::Value) -> Result<Vec<String>, String> {
+    let word = |k: &str, also: &[char]| start[k].as_str().filter(|v| !v.is_empty() && v.len() <= 200 && !v.starts_with('-')
+        && v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.') || also.contains(&c)));
+    let mut args: Vec<String> = vec![];
+    if let Some(id) = session_id {
+        if id.is_empty() || id.len() > 128 || id.starts_with('-') || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
+            return Err("invalid session id".into());
+        }
+        args.extend(["--resume".into(), id.into()]);
+    } else if let Some(model) = word("model", &['/', ':']) {
+        // a model server saved in tazuna is found by the model's name; a provider by its URL and key
+        let route = (word("url", &['/', ':']), word("key_env", &[]));
+        if let (Some(url), Some(key)) = route {
+            args.extend(["--provider".into(), url.into(), "--key-env".into(), key.into()]);
+        }
+        if start["url"].is_null() || route.1.is_some() {
+            args.extend(["--model".into(), model.into()]);
+            args.extend(word("effort", &[]).into_iter().flat_map(|e| ["--effort".to_string(), e.into()]));
+        }
+    }
+    if let Some(m) = start["mode"].as_str().and_then(|m| match m { "ask" | "edits" | "plan" => Some(m), "review" => Some("ask"), "auto" | "full" => Some("auto"), _ => None }) {
+        args.extend(["--mode".into(), m.into()]);
+    }
+    Ok(args)
+}
+
+/// A conversation the terminal's /desktop handed over (the core's continuity.rs `hand_over`), once, and only just now: one
+/// the app never came up for is not opened hours later.
+#[tauri::command]
+fn handed() -> Option<serde_json::Value> {
+    take_handed(&desktop_dir().join("open.json"), now_ms())
+}
+
+fn take_handed(file: &std::path::Path, now_ms: u64) -> Option<serde_json::Value> {
+    let text = std::fs::read_to_string(file).ok()?;
+    let _ = std::fs::remove_file(file);
+    let mut v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    // the home folder's conversations are the window's chats
+    v["home"] = v["dir"].as_str().is_some_and(|d| std::fs::canonicalize(d).ok() == std::fs::canonicalize(home_dir()).ok()).into();
+    let fresh = v["at"].as_u64().is_some_and(|at| at <= now_ms + 5_000 && now_ms < at + 120_000);
+    (fresh && v["dir"].as_str().is_some_and(|d| std::path::Path::new(d).is_dir())).then_some(v)
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
 /// Opens the current conversation in the user's terminal running `tazuna --resume <id>` (review 24 S6 + review 25 X4).
 #[tauri::command]
-fn open_cli(path: Option<String>, session_id: Option<String>) -> Result<(), String> {
+fn open_cli(path: Option<String>, session_id: Option<String>, start: Option<serde_json::Value>) -> Result<(), String> {
     let dir = path.map(std::path::PathBuf::from).unwrap_or_else(home_dir);
     let real = std::fs::canonicalize(&dir).map_err(|e| e.to_string())?;
     if !real.is_dir() { return Err("folder does not exist".into()); }
-    if let Some(id) = session_id.as_deref() {
-        if id.is_empty() || id.len() > 128 || !id.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')) {
-            return Err("invalid session id".into());
-        }
-    }
+    let args = cli_args(session_id.as_deref(), &start.unwrap_or_default())?;
     let bin = cli_bin_for_terminal();
     let dir_s = real.to_string_lossy().into_owned();
     #[cfg(unix)]
-    let cmd_str = {
-        let sh_q = |s: &str| format!("'{}'", s.replace('\'', "'\\''"));
-        match session_id.as_deref() {
-            Some(id) => format!("cd {} && {} --resume {}", sh_q(&dir_s), sh_q(&bin), sh_q(id)),
-            None => format!("cd {} && {}", sh_q(&dir_s), sh_q(&bin)),
-        }
-    };
+    let cmd_str = sh_line(&dir_s, &bin, &args);
     #[cfg(target_os = "macos")]
     {
         // Prefer modern terminals (Ghostty, WezTerm, kitty) directly without AppleScript privacy popups;
@@ -1062,8 +1103,7 @@ fn open_cli(path: Option<String>, session_id: Option<String>) -> Result<(), Stri
             }
         }
         if mac_app_installed("iTerm") {
-            let script = format!("tell application \"iTerm\"\nactivate\ncreate window with default profile command \"/bin/sh -lc {}\"\nend tell",
-                cmd_str.replace('\\', "\\\\").replace('"', "\\\""));
+            let script = iterm_script(&cmd_str);
             let mut child = Command::new("/usr/bin/osascript").args(["-e", &script]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
             std::thread::spawn(move || { let _ = child.wait(); });
             return Ok(());
@@ -1095,19 +1135,14 @@ fn open_cli(path: Option<String>, session_id: Option<String>) -> Result<(), Stri
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-        let resume_args = match session_id.as_deref() {
-            Some(id) => format!("\"{bin}\" --resume {id}"),
-            None => format!("\"{bin}\""),
-        };
+        // (`cli_args` passes only plain words)
+        let resume_args = std::iter::once(format!("\"{bin}\"")).chain(args.iter().cloned()).collect::<Vec<_>>().join(" ");
         if let Some(wt) = on_path("wt") {
             let mut c = Command::new(wt);
             c.args(["-d", &dir_s]);
             if let Some(pwsh) = on_path("pwsh") {
                 let pwsh_s = pwsh.to_string_lossy().into_owned();
-                let ps_cmd = match session_id.as_deref() {
-                    Some(id) => format!("& '{}' --resume '{}'", bin.replace('\'', "''"), id),
-                    None => format!("& '{}'", bin.replace('\'', "''")),
-                };
+                let ps_cmd = std::iter::once(format!("& '{}'", bin.replace('\'', "''"))).chain(args.iter().map(|a| format!("'{a}'"))).collect::<Vec<_>>().join(" ");
                 c.args([pwsh_s.as_str(), "-NoLogo", "-NoExit", "-Command", ps_cmd.as_str()]);
             } else {
                 c.args(["cmd.exe", "/K", &resume_args]);
@@ -1119,6 +1154,26 @@ fn open_cli(path: Option<String>, session_id: Option<String>) -> Result<(), Stri
             Command::new(comspec).current_dir(&real).args(["/K", &resume_args]).creation_flags(CREATE_NEW_CONSOLE).spawn().map(|_| ()).map_err(|e| e.to_string())
         }
     }
+}
+
+/// `cd DIR && tazuna …` for `sh -lc`, each part quoted.
+#[cfg(unix)]
+fn sh_line(dir: &str, bin: &str, args: &[String]) -> String {
+    let words: Vec<String> = std::iter::once(bin).chain(args.iter().map(String::as_str)).map(sh_q).collect();
+    format!("cd {} && {}", sh_q(dir), words.join(" "))
+}
+
+#[cfg(unix)]
+fn sh_q(s: &str) -> String {
+    format!("'{}'", s.replace('\'', "'\\''"))
+}
+
+/// iTerm splits the command it is given into words as a shell does: the whole line is one word for `sh -lc`. Unquoted, sh
+/// got "cd" alone and the window closed at once (review 45).
+#[cfg(target_os = "macos")]
+fn iterm_script(line: &str) -> String {
+    let command = format!("/bin/sh -lc {}", sh_q(line));
+    format!("tell application \"iTerm\"\nactivate\ncreate window with default profile command \"{}\"\nend tell", command.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 fn paste_bytes(body: &tauri::ipc::InvokeBody) -> Result<Cow<'_, [u8]>, String> {
@@ -2222,7 +2277,7 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 }
 
 fn main() {
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_local, open_cli, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
@@ -2333,6 +2388,64 @@ mod tests {
         for op in ops {
             assert!(super::is_window_op(&serde_json::json!({"op": op})), "the window sends {op:?} and the bridge refuses it");
         }
+    }
+
+    /// "Open in CLI": the conversation by its id with its mode, a new one with the model picked for it; words that would mean
+    /// something to a shell never go.
+    #[test]
+    fn the_terminal_gets_the_conversation_and_its_mode() {
+        use serde_json::json;
+        let args = |id: Option<&str>, v: serde_json::Value| super::cli_args(id, &v).map(|a| a.join(" "));
+        assert_eq!(args(Some("own-12-ab"), json!({"mode": "plan", "model": "x", "effort": "high"})).unwrap(), "--resume own-12-ab --mode plan");
+        assert_eq!(args(Some("5f-1"), json!({"mode": "full"})).unwrap(), "--resume 5f-1 --mode auto");
+        assert_eq!(args(Some("5f-1"), json!({"mode": "review"})).unwrap(), "--resume 5f-1 --mode ask");
+        assert_eq!(args(Some("5f-1"), json!(null)).unwrap(), "--resume 5f-1");
+        assert_eq!(args(None, json!({"mode": "ask", "model": "claude-opus-5-5", "effort": "high", "url": null})).unwrap(), "--model claude-opus-5-5 --effort high --mode ask");
+        assert_eq!(args(None, json!({"model": "a/b:free", "effort": "", "url": "https://x.example/v1", "key_env": "X_KEY"})).unwrap(), "--provider https://x.example/v1 --key-env X_KEY --model a/b:free");
+        // a route the terminal cannot be given: its own start, never that model somewhere else
+        assert_eq!(args(None, json!({"model": "m", "url": "http://127.0.0.1:9/v1", "key_env": "server:1"})).unwrap(), "");
+        for bad in ["m; rm -rf x", "$(x)", "--run", "a b", "a&b", "%x%"] {
+            assert_eq!(args(None, json!({"model": bad, "mode": bad})).unwrap(), "", "{bad}");
+            assert!(args(Some(bad), json!(null)).is_err(), "{bad}");
+        }
+    }
+
+    /// What iTerm and `sh` make of the line: run here with a stand-in for tazuna in a folder with quotes in its name.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_line_for_the_terminal_runs_in_its_folder() {
+        let dir = std::env::temp_dir().join(format!("tazuna \"cli\" it's {}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("say");
+        std::fs::write(&bin, "#!/bin/sh\npwd -P\necho \"$@\"\n").unwrap();
+        std::process::Command::new("chmod").arg("+x").arg(&bin).status().unwrap();
+        let line = super::sh_line(&dir.to_string_lossy(), &bin.to_string_lossy(), &["--resume".into(), "c-1".into()]);
+        let want = format!("{}\n--resume c-1\n", dir.canonicalize().unwrap().display());
+        let ran = |c: &mut std::process::Command| String::from_utf8_lossy(&c.output().unwrap().stdout).into_owned();
+        assert_eq!(ran(std::process::Command::new("/bin/sh").args(["-c", &line])), want);
+        // the command as AppleScript hands it to iTerm, split into words by a shell as iTerm splits it
+        let script = super::iterm_script(&line);
+        let command = script.split("command \"").nth(1).unwrap().rsplit_once("\"\nend tell").unwrap().0.replace("\\\"", "\"").replace("\\\\", "\\");
+        assert_eq!(ran(std::process::Command::new("/bin/sh").args(["-c", &command])), want);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_conversation_handed_over_is_taken_once_and_only_fresh() {
+        let dir = std::env::temp_dir().join(format!("tazuna-handed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (file, now) = (dir.join("open.json"), 1_000_000_000);
+        let put = |at: u64, d: &std::path::Path| std::fs::write(&file, serde_json::json!({"at": at, "id": "c-1", "dir": d}).to_string()).unwrap();
+        put(now - 3_000, &dir);
+        assert_eq!(super::take_handed(&file, now).unwrap()["id"], "c-1");
+        assert!(super::take_handed(&file, now).is_none() && !file.exists(), "once");
+        put(now - 600_000, &dir);
+        assert!(super::take_handed(&file, now).is_none() && !file.exists(), "an old one goes unopened");
+        put(now, &dir.join("gone"));
+        assert!(super::take_handed(&file, now).is_none());
+        std::fs::write(&file, "{").unwrap();
+        assert!(super::take_handed(&file, now).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The window's saved picks (lib/startPick.ts) as the core gets them: a provider's model whole, Claude's without a URL, an

@@ -375,6 +375,10 @@ impl OpenRun {
     /// `line`: the front run's, None when nothing runs. `at`: this session's file.
     pub fn set(&mut self, at: &Path, line: Option<Value>) {
         use std::io::{Seek, Write};
+        // another conversation in this process, or its next session: a file of its own (its name says whose it is)
+        if line.is_some() && self.0.as_ref().is_some_and(|(p, _)| p != at) {
+            drop(std::mem::take(self));
+        }
         let Some(line) = line else {
             if let Some((_, f)) = &self.0 {
                 let _ = f.set_len(0);
@@ -400,6 +404,44 @@ impl Drop for OpenRun {
             let _ = std::fs::remove_file(p);
         }
     }
+}
+
+/// Whether another process than `mine` (its recording's name) is at work on conversation `id` now: a file in `open/` with the
+/// conversation in its name, something in it, and locked. By the name: Windows lets nobody read a locked file.
+pub fn at_work(open: &Path, id: &str, mine: &str) -> bool {
+    std::fs::read_dir(open).into_iter().flatten().flatten().any(|e| {
+        let name = e.file_name().to_string_lossy().into_owned();
+        // (its folder's name is in it, which may hold an @)
+        let its_own = name.strip_prefix(mine).is_some_and(|r| r.starts_with(['@', '.']));
+        !its_own && name.strip_suffix(".json").unwrap_or_default().split('@').any(|p| p == id) && e.metadata().is_ok_and(|m| m.len() > 0)
+            && std::fs::OpenOptions::new().read(true).write(true).open(e.path()).is_ok_and(|f| f.try_lock().is_err())
+    })
+}
+
+/// The messages of conversation `id` that other processes than this one (`mine`: its recording) logged after byte `from` of
+/// the run log, those of a session that goes on from it too; and where its whole lines end.
+pub fn newer(log: &Path, from: u64, id: &str, mine: &Path) -> (usize, u64) {
+    use std::io::{Read, Seek};
+    let len = std::fs::metadata(log).map_or(0, |m| m.len());
+    if len <= from {
+        return (0, len); // (shorter: another log in its place)
+    }
+    let mut new = Vec::new();
+    let read = std::fs::File::open(log).and_then(|mut f| f.seek(std::io::SeekFrom::Start(from)).and_then(|_| f.read_to_end(&mut new)));
+    let whole = new.iter().rposition(|b| *b == b'\n').map_or(0, |i| i + 1);
+    if read.is_err() || whole == 0 {
+        return (0, from);
+    }
+    let (mut ids, mut n) = (vec![id.to_string()], 0);
+    for r in String::from_utf8_lossy(&new[..whole]).lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+        let m = &r["meta"];
+        let known = |k: &str| m[k].as_str().is_some_and(|s| ids.iter().any(|i| i == s));
+        if (known("session_id") || known("continues")) && m["recording"].as_str().map(Path::new) != Some(mine) {
+            n += 1;
+            ids.extend(m["session_id"].as_str().map(String::from));
+        }
+    }
+    (n, from + whole as u64)
 }
 
 /// The runs of tazuna processes that are gone without logging them (a crash, a power cut), into the run log. A file another
@@ -612,6 +654,38 @@ mod tests {
         recover_open(&base);
         assert_eq!(logged().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()).collect::<Vec<_>>(), [row("s-2")]);
         assert!(!left("a.json").exists() && !left("c.json").exists() && left("d.json").exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// Another process's work on a conversation is seen by its file's name while it is locked and holds a run, never this
+    /// process's own; and its finished messages by the run log's new whole lines, a session that goes on from it included.
+    #[test]
+    fn another_process_on_the_same_conversation_is_seen() {
+        use std::io::Write;
+        let base = std::env::temp_dir().join(format!("tazuna-elsewhere-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let open = base.join("open");
+        assert!(!at_work(&open, "c-1", "1-app-7"), "no folder yet");
+        let mut run = OpenRun::default();
+        run.set(&open.join("1-my@app-7@c-2@c-1.json"), Some(json!({"prompt": "hi"})));
+        assert!(at_work(&open, "c-1", "1-app-7") && at_work(&open, "c-2", "1-my@app-70") && !at_work(&open, "c-3", "x"));
+        assert!(!at_work(&open, "c-1", "1-my@app-7"), "its own");
+        run.set(&open.join("1-my@app-7@c-2@c-1.json"), None);
+        assert!(!at_work(&open, "c-1", "x"), "open there, nothing running");
+        run.set(&open.join("1-my@app-7@c-5.json"), Some(json!({"prompt": "hi"})));
+        assert!(!at_work(&open, "c-1", "x") && at_work(&open, "c-5", "x") && std::fs::read_dir(&open).unwrap().count() == 1, "another conversation there now");
+        drop(run);
+        let log = base.join("runs.jsonl");
+        let row = |sid: &str, from: Option<&str>, rec: &str| format!("{}\n", json!({"prompt": "hi", "meta": {"session_id": sid, "continues": from, "recording": rec}}));
+        std::fs::write(&log, row("c-1", None, "other")).unwrap();
+        let (n, end) = newer(&log, 0, "c-1", Path::new("mine"));
+        assert_eq!((n, newer(&log, end, "c-1", Path::new("mine"))), (1, (0, end)));
+        let more = [row("c-1", None, "mine"), row("c-7", None, "other"), row("c-2", Some("c-1"), "other"), row("c-3", Some("c-2"), "other")].concat();
+        std::fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(format!("{more}{{\"cut").as_bytes()).unwrap();
+        let (n, to) = newer(&log, end, "c-1", Path::new("mine"));
+        assert_eq!((n, to), (2, end + more.len() as u64), "the line being written waits");
+        assert_eq!(newer(&log, to + 1_000, "c-1", Path::new("mine")).0, 0, "a shorter log is another one");
         let _ = std::fs::remove_dir_all(&base);
     }
 

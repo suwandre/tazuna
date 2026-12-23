@@ -336,6 +336,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-23, review 45 (S3): one conversation has one history, whichever windows it is open in. No server and no lock: the run log and the names in
+  `open/` already say who ran what, so an idle conversation looks at the log's length and that folder once a second (too little to
+  measure) and reads itself again when another process's turn has ended there. A message is refused, and kept in the box, while the other window works;
+  running both would fork the history. The hand-off carries folder, mode, model and effort, but never full access: that is chosen where it is used. The
+  model picked is kept with the conversation, not only with the run that used it.
 - 2026-12-23, review 44 (S1): one report per message: its files (from git and the times its tools ran, so a command's too), tazuna's
   checks, and the sum of its fix rounds under the last one. An unfixed failure is the status, not "done". What a run on
   SubRouter cost is what its account was charged between the run's start and end, taken only when the run's own tokens can explain it

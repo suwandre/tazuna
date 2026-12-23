@@ -15,6 +15,8 @@ export type Earlier = { id: string; title: string };
 /** The thread commands go to: the one on screen. */
 let current = "";
 const to = <T = unknown>(cmd: string, args: Record<string, unknown> = {}) => invoke<T>(cmd, { tid: current, ...args });
+export type Handed = { id: string | null; dir: string; home?: boolean; mode: string; model: string; effort: string; url: string | null; key_env: string | null };
+
 /** A message from a thread's core, unwrapped: `type` says what it is (view, models, diff, settings, sessions). */
 type Tagged<T> = { tid: string; msg: T & { type?: string } };
 const on = <T,>(type: string, cb: (m: T, tid: string) => void) =>
@@ -459,8 +461,12 @@ export const core = {
   openLocal: (path: string, cwd?: string | null, extraDirs?: string[]) => invoke("open_local", { path, cwd: cwd ?? undefined, extraDirs }),
   /** a project's folder in the file manager ("files"), a terminal or an editor; without an app, the ids of those here */
   openIn: (path?: string, app?: string) => invoke<string[]>("open_in", { path, app }),
-  /** open this conversation in the user's terminal CLI (`tazuna --resume <id>`; review 24, S6) */
-  openCli: (path?: string | null, sessionId?: string | null) => invoke("open_cli", { path: path ?? undefined, sessionId: sessionId ?? undefined }),
+  /** open this conversation in the user's terminal CLI (`tazuna --resume <id>`; review 24, S6) in its mode; one that has
+   * sent nothing yet as a new one there, on the model picked for it */
+  openCli: (path?: string | null, sessionId?: string | null, start?: { mode?: string; model?: string; effort?: string; url?: string | null; key_env?: string | null }) =>
+    invoke("open_cli", { path: path ?? undefined, sessionId: sessionId ?? undefined, start }),
+  /** a conversation the terminal's /desktop handed over just now (once): its id (null: a new one on that model), its folder */
+  handed: () => invoke<Handed | null>("handed"),
   /** read-only UTF-8 text file preview inside `cwd` or `extraDirs` (`Add folder…`) for Quick File Peek (review 24 S1 + review 25 D3) */
   readFile: (path: string, cwd?: string, extraDirs?: string[]) => invoke<{ path: string; abs: string; text: string; lines: number }>("read_file", { path, cwd, extraDirs }),
   /** open a project file directly at `line` in an installed editor (review 25, D3) */

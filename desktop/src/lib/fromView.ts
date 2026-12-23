@@ -266,6 +266,8 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     // the context compacted (claude's /compact or its own, the own loop's since 2026-11-27): the same divider where it
     // happened; a turn that goes on after it does so in a block below it (its steps, notes and answer above it read as if
     // they came first), the part above done
+    // what this conversation did in the terminal or another window meanwhile (the core's continuity.rs)
+    else if (b.kind === "notice" && !b.error && /^\d+ messages? came in from another window$|^This conversation is at work in another window/.test(b.text)) out.push({ role: "notice", text: b.text });
     else if (b.kind === "notice" && !b.error && /^─+\s*context compacted/.test(b.text)) {
       // (set in `current`, a closure: the narrowing here does not see it)
       const was = agent as Extract<Message, { role: "agent" }> | null;
