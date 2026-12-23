@@ -589,13 +589,13 @@ marker on the screen; times in ms, memory in MiB, CPU in ms unless marked.
 Input and CPU: 20 launches for the six with a cold figure, 5 for the rest. pi's cold launch is not one: node.exe in Program
 Files stays in memory.
 
-| Setup | One reply, CPU | 100 turns, peak | 10 min, CPU | 10 min, footprint at the end | Ten at once, idle footprint | Key shown, at rest / streaming | Escape stops a command |
+| Setup | One reply, CPU | 100 turns, footprint at the end | 10 min, CPU | 10 min, footprint at the end | Ten at once, idle footprint | Key shown, at rest / streaming | Escape stops a command |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| **tazuna** | 539 | 36.3 | 23,959 | **8.0** | 23.0 | 0.4 / 0.5 | **no** |
-| tazuna-claude | 1,603 | 24.2 | 29,153 | 54.1 | 21.4 | 0.4 / 0.5 | **no** |
-| Claude Code | 662 | 150.1 | **8,572** | 65.4 | 396.5 | 1.3 / 1.3 | 238 ms |
-| pi | 423 | 95.3 | | | 540.7 | 1.9 / 2.3 | |
-| Codex | 1,570 | 68.4 | | | 371.4 | 33.7 / 32.2 | |
+| **tazuna** | 539 | **9.6** | 23,959 | **8.0** | 23.0 | 0.4 / 0.5 | **no** |
+| tazuna-claude | 1,603 | 55.9 | 29,153 | 54.1 | 21.4 | 0.4 / 0.5 | **no** |
+| Claude Code | 662 | 62.6 | **8,572** | 65.4 | 396.5 | 1.3 / 1.3 | 238 ms |
+| pi | 423 | 95.5 | | | 540.7 | 1.9 / 2.3 | |
+| Codex | 1,570 | 71.5 | | | 371.4 | 33.7 / 32.2 | |
 
 - tazuna has the first input of the 15, cold too, and the smallest idle footprint.
 - **It is behind in ten minutes of steady work: 2.8 times Claude Code's CPU on its own loop, 3.4 times through the Claude
@@ -604,6 +604,10 @@ Files stays in memory.
   no answer came later than 0.6 s in the nine sessions.
 - **Escape stops a running command on neither path** (0 of 6), and through the Claude CLI `sh` and `sleep` outlive tazuna.
 - **Large pastes fail on both paths** at 64 KiB and 1 MiB (12 of 12): they arrive key by key. Claude Code: 65 and 961 ms.
+- `peak_mib` in the `session` and `sustained` rows is the launch's peak: sampling for it stops at the first input. The 0.4.24
+  tables above, `docs/PC-0424.md` and its charts call it the peak of the 100 turns and of the ten minutes. Read the
+  checkpoints for memory during the work.
+- The README's cards are drawn from these rows by [`docs/benchmarks/windows.py`](../docs/benchmarks/windows.py).
 - tazuna's peak of about 100 MiB after a first message is a short start of Claude Code (92 MiB) for its model list.
 - Failures as on the Mac: OMP's ui, typing, large input and cancel; OpenCode's typing and 1 MiB paste; Codex's 1 MiB paste;
   Goose's network row; `large-read`, cut by every CLI's cap. Here only: pi's 1 MiB paste, OpenCode's 64 KiB one, and single

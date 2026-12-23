@@ -62,9 +62,10 @@ Type `/diff` to review the change. To pick up where you left off, run `tazuna -c
 
 ## Results
 
-These measurements are from **tazuna 0.4.24**, December 18–19, 2026. Indigo marks tazuna, regardless of rank.
+These measurements are from **tazuna 0.4.24**, December 18–19, 2026, and on Windows from **0.9.0**, December 23.
+Indigo marks tazuna, regardless of rank.
 
-[Interactive report](docs/benchmarks/tazuna-0424.html) (download the HTML and open it locally) · [macOS chart](docs/img/pc0424-mac.png) · [Linux chart](docs/img/pc0424-linux.png)
+[Interactive report](docs/benchmarks/tazuna-0424.html) (download the HTML and open it locally) · [macOS chart](docs/img/pc0424-mac.png) · [Linux chart](docs/img/pc0424-linux.png) · [Windows chart](docs/img/pc090-windows.png)
 
 ### Claude: score and cost
 
@@ -88,7 +89,13 @@ supplied the replies, so these tests measure the tools rather than the models. T
 
 ![Ten CLIs on macOS and Linux. tazuna had the lowest median in 14 of 17 metrics on each platform. pi used the least idle CPU. Codex used the least memory over 100 turns on macOS.](docs/img/pc0424-field.png)
 
-[PC measurements](docs/PC-0424.md) · [Scores and methodology](CHANGELOG.md#tazuna-0424-against-claude-code-on-the-claude-plan-and-five-own-loops-on-deepseek-v41-flash-2026-12-18-to-12-19-bench-only) · [Raw runs](bench/realwork/round-0424/) · [Benchmark kit](bench/README.md)
+On Windows, tazuna 0.9.0 used **2.2 MiB at idle** and took its first input after **194 ms**, against 39.2 MiB and 672 ms for
+Claude Code. It is behind in steady work: ten minutes took 24.0 s of CPU time, against Claude Code's 8.6 s. Nearly every tool
+here is a newer version than in the chart above, so don't compare the two.
+
+![Nine CLIs on Windows. tazuna 0.9.0 had the lowest median in 13 of 17 metrics. pi used the least CPU for one reply: 422.6 ms, against tazuna's 538.8.](docs/img/pc090-windows-field.png)
+
+[PC measurements](docs/PC-0424.md) · [Windows measurements](bench/PC.md#090-round-windows-2026-12-23) · [Scores and methodology](CHANGELOG.md#tazuna-0424-against-claude-code-on-the-claude-plan-and-five-own-loops-on-deepseek-v41-flash-2026-12-18-to-12-19-bench-only) · [Raw runs](bench/realwork/round-0424/) · [Benchmark kit](bench/README.md)
 
 ## Models beyond Claude
 
