@@ -681,11 +681,10 @@ fn run_update(cli: &Cli) -> (bool, String) {
     if let Some(h) = crate::platform::home() {
         cmd.current_dir(h);
     }
-    let child = match crate::platform::own_group(&mut cmd).spawn() {
+    let (child, tree) = match crate::platform::spawn_tree(&mut cmd) {
         Ok(c) => c,
         Err(e) => return (false, format!("could not start {}: {e}", cli.bin)),
     };
-    let id = child.id();
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || { let _ = tx.send(child.wait_with_output()); });
     match rx.recv_timeout(std::time::Duration::from_secs(15 * 60)) {
@@ -696,7 +695,7 @@ fn run_update(cli: &Cli) -> (bool, String) {
         }
         Ok(Err(e)) => (false, e.to_string()),
         Err(_) => {
-            crate::platform::kill_tree(id);
+            tree.kill();
             (false, format!("`{} {}` took over 15 minutes and was stopped", cli.bin, cli.update.join(" ")))
         }
     }

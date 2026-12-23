@@ -358,7 +358,7 @@ pub struct Client {
 }
 
 enum Transport {
-    Stdio { child: Child, stdin: ChildStdin, lines: Receiver<String> },
+    Stdio { child: Child, tree: crate::platform::Tree, stdin: ChildStdin, lines: Receiver<String> },
     Http { agent: ureq::Agent, url: String, headers: Vec<(String, String)>, session: Option<String>, token: Option<String> },
 }
 
@@ -366,8 +366,8 @@ impl Drop for Client {
     /// The server and whatever it started (npx runs node). An engine that is killed never gets here: its servers see
     /// their stdin close, and MCP servers end then.
     fn drop(&mut self) {
-        if let Transport::Stdio { child, .. } = &mut self.t {
-            crate::platform::kill_tree(child.id());
+        if let Transport::Stdio { child, tree, .. } = &mut self.t {
+            tree.kill();
             let _ = child.wait();
         }
     }
@@ -399,8 +399,7 @@ impl Client {
                         c.env(k, expand(v));
                     }
                 }
-                crate::platform::own_group(&mut c);
-                let mut child = c.spawn().with_context(|| format!("{name}: starting {cmd}"))?;
+                let (mut child, tree) = crate::platform::spawn_tree(&mut c).with_context(|| format!("{name}: starting {cmd}"))?;
                 let out = child.stdout.take().context("no stdout")?;
                 let (tx, lines) = channel();
                 std::thread::spawn(move || {
@@ -410,7 +409,7 @@ impl Client {
                         }
                     }
                 });
-                Transport::Stdio { stdin: child.stdin.take().context("no stdin")?, child, lines }
+                Transport::Stdio { stdin: child.stdin.take().context("no stdin")?, child, tree, lines }
             }
         };
         let cap = spec["timeout"].as_u64().map_or(CALL_TIMEOUT, Duration::from_secs);

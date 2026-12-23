@@ -16,6 +16,20 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased
+
+- **Esc stops a running command on Windows**, with everything it started, on tazuna's own loop and through the Claude CLI. Until now
+  the shell ended and what it had started ran on, past tazuna's exit too. The same goes for a command or a check that runs out of
+  time, the checks after a reply, and an MCP server with its helpers. Cause: `taskkill /T` follows parent ids, and a program
+  that Git Bash starts names a parent that is already gone. Each command now runs in a Windows job, which ends as a whole.
+
+| Esc while a command runs, Windows ([rows](bench/realwork/pc-external-stop-windows.jsonl)) | 0.9.0 | now |
+|---|---:|---:|
+| command and its child gone, own loop | 0 of 3 | 3 of 3, 55-59 ms |
+| command and its child gone, Claude CLI | 0 of 3 | 3 of 3, 58-62 ms |
+
+The two tests for this ran on macOS and Linux only; they run on Windows now, with one more for the checks.
+
 ## 0.11.0 (2026-12-23): one conversation in the terminal and the desktop app, what breaks off can be picked up, and a long one stays quick
 
 What changes for you, first where something you do now means something else:

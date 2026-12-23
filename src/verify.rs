@@ -203,7 +203,7 @@ pub fn new_type_errors(before: &str, after: &str) -> Vec<String> {
 /// ten minutes. The default: nobody can stop them (a headless run: ctrl-c reaches them with tazuna, so they stay in its
 /// process group; here each has its own, as the terminal's keys are tazuna's).
 #[derive(Clone, Default)]
-pub struct Checks(Option<std::sync::Arc<std::sync::Mutex<(bool, Vec<u32>)>>>);
+pub struct Checks(Option<std::sync::Arc<std::sync::Mutex<(bool, Vec<crate::platform::Tree>)>>>);
 
 impl Checks {
     pub fn stoppable() -> Self {
@@ -215,7 +215,7 @@ impl Checks {
         if let Some(c) = &self.0 {
             let mut c = c.lock().unwrap_or_else(|e| e.into_inner());
             c.0 = true;
-            c.1.iter().for_each(|pid| crate::platform::kill_tree(*pid));
+            c.1.iter().for_each(|t| t.kill());
         }
     }
 
@@ -466,17 +466,17 @@ fn run_limited(cwd: &Path, cmd: &str, limit: Duration, checks: &Checks) -> (Opti
     let mut command = crate::platform::shell(&format!("{cmd} 2>&1"), &[]);
     command.current_dir(cwd).stdin(Stdio::null()).stdout(Stdio::piped());
     let child = match &checks.0 {
-        None => command.spawn(),
+        None => command.spawn().map(|p| (p, None)),
         Some(c) => {
             // started and noted in one step: a stop finds it, or it does not start
             let mut c = c.lock().unwrap_or_else(|e| e.into_inner());
             if c.0 {
                 return (None, String::new(), 0.0);
             }
-            crate::platform::own_group(&mut command).spawn().inspect(|p| c.1.push(p.id()))
+            crate::platform::spawn_tree(&mut command).map(|(p, t)| { c.1.push(t.clone()); (p, Some(t)) })
         }
     };
-    let mut child = match child {
+    let (mut child, tree) = match child {
         Ok(c) => c,
         Err(e) => return (None, format!("could not start: {e}"), 0.0),
     };
@@ -492,8 +492,8 @@ fn run_limited(cwd: &Path, cmd: &str, limit: Duration, checks: &Checks) -> (Opti
         }
         if t0.elapsed() > limit {
             // with what it started: the shell alone left the tests running, and its output open until they ended
-            if checks.0.is_some() {
-                crate::platform::kill_tree(child.id());
+            if let Some(t) = &tree {
+                t.kill();
             }
             let _ = child.kill();
             let _ = child.wait();
@@ -502,7 +502,7 @@ fn run_limited(cwd: &Path, cmd: &str, limit: Duration, checks: &Checks) -> (Opti
         std::thread::sleep(Duration::from_millis(100));
     };
     if let Some(c) = &checks.0 {
-        c.lock().unwrap_or_else(|e| e.into_inner()).1.retain(|p| *p != child.id());
+        c.lock().unwrap_or_else(|e| e.into_inner()).1.retain(|t| t.pid != child.id());
     }
     let mut output = reader.join().unwrap_or_default();
     if status.is_none() {
@@ -656,6 +656,36 @@ const FIX_CODE: &str = " A test that existed before your change and fails now pr
 
 #[cfg(test)]
 mod tests {
+    /// The user's stop ends a check with what it started, and one that runs out of time goes the same way; none starts after a
+    /// stop until one may again. On Windows the test runner ran on (until 0.11.0).
+    #[test]
+    fn a_stopped_check_ends_with_all_it_started() {
+        let dir = std::env::temp_dir().join(format!("tazuna-check-stop-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let checks = super::Checks::stoppable();
+        let long = std::time::Duration::from_secs(60);
+        let run = |limit| super::run_limited(&dir, "sleep 30 & echo $! > pid; wait", limit, &checks);
+        let pid = || std::fs::read_to_string(dir.join("pid")).ok().filter(|p| p.ends_with('\n'));
+        std::thread::scope(|s| {
+            let running = s.spawn(|| run(long));
+            while pid().is_none() && !running.is_finished() {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            assert!(crate::platform::pid_lives(&pid().unwrap()), "the check runs");
+            checks.stop();
+            let (_, _, secs) = running.join().unwrap();
+            assert!(secs < 25.0, "it waited for the sleep: {secs}");
+        });
+        assert!(!crate::platform::pid_lives(&pid().unwrap()), "gone with the check");
+        assert_eq!(run(long), (None, String::new(), 0.0), "stopped: none starts");
+        checks.may_run();
+        std::fs::remove_file(dir.join("pid")).unwrap();
+        let (code, out, _) = run(std::time::Duration::from_secs(5));
+        assert!(code.is_none() && out.contains("killed after 5s"), "{out}");
+        assert!(!crate::platform::pid_lives(&pid().unwrap()), "out of time: gone too");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     #[test]
     fn go_importers_are_the_modules_packages_with_tests_that_use_a_changed_one() {
         if std::process::Command::new("go").arg("version").output().is_err() {

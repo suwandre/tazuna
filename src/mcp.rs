@@ -364,15 +364,14 @@ impl Server {
         for k in &keys {
             bash.env_remove(k);
         }
-        let spawned = crate::platform::own_group(&mut bash)
-            .current_dir(&self.cwd)
+        bash.current_dir(&self.cwd)
             // commands the agent runs must not see the auth token claude was started with
             .env_remove("CLAUDE_CODE_OAUTH_TOKEN")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn(); // in a group of its own, so a timeout can kill everything the command started
-        let mut child = match spawned {
+            .stderr(Stdio::piped());
+        // so that a stop or a timeout can kill everything the command started
+        let (mut child, tree) = match crate::platform::spawn_tree(&mut bash) {
             Ok(c) => c,
             Err(e) => return cap(&format!("\n[{e}]"), self.max),
         };
@@ -388,7 +387,7 @@ impl Server {
                 Ok(Some(st)) => break Some(st),
                 Ok(None) if t0.elapsed() >= timeout || stopped() => {
                     by_user = t0.elapsed() < timeout;
-                    crate::platform::kill_tree(child.id());
+                    tree.kill();
                     let _ = child.wait();
                     break None;
                 }
@@ -1150,17 +1149,22 @@ mod tests {
         assert_eq!(super::page_title("<html><head><TITLE> Bitcoin  &amp; \"more\" </TITLE></head>").as_deref(), Some("Bitcoin & 'more'"));
     }
 
-    /// A command that starts a long sleep in the background and waits for it, its pid in `pid` (unix: checked after).
-    #[cfg(unix)]
+    /// A command that starts a long sleep in the background and waits for it, its pid in `pid` (checked after).
     const WAITS: &str = "sleep 30 & echo $! > pid; wait";
 
-    #[cfg(unix)]
     fn alive(dir: &Path) -> bool {
-        let pid = std::fs::read_to_string(dir.join("pid")).unwrap();
-        Command::new("kill").args(["-0", pid.trim()]).status().unwrap().success()
+        crate::platform::pid_lives(&std::fs::read_to_string(dir.join("pid")).unwrap())
     }
 
-    #[cfg(unix)]
+    /// Waits until the command has written its sleep's pid: a login Git Bash takes a second or more to get there.
+    fn started(dir: &Path) {
+        let t0 = Instant::now();
+        while !std::fs::read_to_string(dir.join("pid")).is_ok_and(|p| p.ends_with('\n')) {
+            assert!(t0.elapsed() < Duration::from_secs(20), "the command did not start");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn scratch(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("tazuna-mcp-{name}-{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
@@ -1168,21 +1172,21 @@ mod tests {
     }
 
     /// The own loop's stop (esc, ctrl-c) ends a running command and what it started, not only the turn after it
-    /// (until 0.4.10 the command ran to its end, past tazuna's exit).
-    #[cfg(unix)]
+    /// (until 0.4.10 the command ran to its end, past tazuna's exit; on Windows until 0.11.0, where this test did not run).
     #[test]
     fn a_stop_kills_the_running_command() {
         let dir = scratch("stop");
         let flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let f = flag.clone();
         let mut s = Server::new(dir.clone()).with_stop(Arc::new(move || f.load(std::sync::atomic::Ordering::SeqCst)));
-        let f = flag.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(400));
+        let (f, d) = (flag.clone(), dir.clone());
+        let pressed = std::thread::spawn(move || {
+            started(&d);
             f.store(true, std::sync::atomic::Ordering::SeqCst);
+            Instant::now()
         });
-        let t0 = Instant::now();
         let out = s.call(&json!({"name": "bash", "arguments": {"command": WAITS}})).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
+        let t0 = pressed.join().unwrap();
         assert!(t0.elapsed() < Duration::from_secs(5), "stopped at once, not after the sleep: {:?}", t0.elapsed());
         assert!(out.contains("stopped by the user") && !out.contains("timed out"), "{out}");
         assert!(!alive(&dir), "what the command started is gone too");
@@ -1195,7 +1199,6 @@ mod tests {
 
     /// The claude path: claude's `notifications/cancelled` reaches the command while it runs, the cancelled request gets
     /// no answer, the next one does, and claude going away (stdin closed) ends a command too.
-    #[cfg(unix)]
     #[test]
     fn claude_cancelling_or_leaving_kills_the_running_command() {
         let dir = scratch("cancel");
@@ -1208,7 +1211,7 @@ mod tests {
         let send = |w: &mut std::io::PipeWriter, v: Value| writeln!(w, "{v}").unwrap();
         let call = |id: u64, command: &str| json!({"jsonrpc": "2.0", "id": id, "method": "tools/call", "params": {"name": "bash", "arguments": {"command": command}}});
         send(&mut to_server, call(1, WAITS));
-        std::thread::sleep(Duration::from_millis(500));
+        started(&dir);
         assert!(alive(&dir), "the command runs");
         let t0 = Instant::now();
         send(&mut to_server, json!({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}}));
@@ -1220,8 +1223,9 @@ mod tests {
         assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
         assert!(!alive(&dir), "the cancelled command and its sleep are gone");
         // claude ends while a command runs
+        std::fs::remove_file(dir.join("pid")).unwrap();
         send(&mut to_server, call(3, WAITS));
-        std::thread::sleep(Duration::from_millis(500));
+        started(&dir);
         assert!(alive(&dir));
         let t0 = Instant::now();
         drop(to_server);

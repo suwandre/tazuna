@@ -604,6 +604,7 @@ Files stays in memory.
   the likely cause, not measured apart. `after_result` runs git on the thread that draws, so a reply's end waits for it;
   no answer came later than 0.6 s in the nine sessions.
 - **Escape stops a running command on neither path** (0 of 6), and through the Claude CLI `sh` and `sleep` outlive tazuna.
+  Fixed after 0.11.0: 6 of 6, both processes gone 55-62 ms after the key ([rows](realwork/pc-external-stop-windows.jsonl)).
 - **Large pastes fail on both paths** at 64 KiB and 1 MiB (12 of 12): they arrive key by key. Claude Code: 65 and 961 ms.
 - `peak_mib` in the `session` and `sustained` rows is the launch's peak: sampling for it stops at the first input. Rows from
   later runs call it `launch_peak_mib`. Memory during the work is in their checkpoints.
