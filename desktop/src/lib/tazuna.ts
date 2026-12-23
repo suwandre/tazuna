@@ -81,7 +81,7 @@ export type ViewBlock =
        * `uncounted`: tries the provider may have billed that are not in it (empty replies sent again, timed-out ones) */
       estimate?: boolean; uncounted?: number;
       /** on a provider that names neither who answered nor the cost (SubRouter): the account's balance before and after, or
-       * the cheapest price there */ basis?: "balance" | "at_least";
+       * the cheapest price there */ basis?: "balance" | "at_least" | "rest_next";
       /** how this turn was paid, as it ran (a receipt takes nothing from the conversation's model of now): the model's id,
        * whether it ran on the Claude plan (not billed), who was paid, and the dollars per million input, cached input and
        * output tokens (a cache write's surcharge is not in them: each call's `cost` holds it). Absent from a core before

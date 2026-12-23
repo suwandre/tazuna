@@ -2343,8 +2343,16 @@ pub fn subrouter_used(base: &str, key: &str) -> Option<f64> {
 /// A model's lowest and highest price (input, cached, output, per token) among SubRouter's providers that state one per
 /// token, from its kept list. None: not listed, or its providers all ask the same.
 pub fn subrouter_range(model: &str) -> Option<[(f64, f64, f64); 2]> {
-    let list = std::fs::read_to_string(crate::labels::dir().ok()?.join("subrouter-pricing.json")).ok()?;
-    price_range(&list, model)
+    price_range(&subrouter_list()?, model).filter(|[low, high]| low != high)
+}
+
+/// The lowest price there, which a call is counted at (its `/models` states none).
+pub fn subrouter_price(model: &str) -> Option<(f64, f64, f64)> {
+    price_range(&subrouter_list()?, model).map(|r| r[0])
+}
+
+fn subrouter_list() -> Option<String> {
+    std::fs::read_to_string(crate::labels::dir().ok()?.join("subrouter-pricing.json")).ok()
 }
 
 fn price_range(list: &str, model: &str) -> Option<[(f64, f64, f64); 2]> {
@@ -2361,8 +2369,7 @@ fn price_range(list: &str, model: &str) -> Option<[(f64, f64, f64); 2]> {
         (i > 0.0 || o > 0.0).then(|| (i / 1e6, p.cache_read_price.filter(|c| *c > 0.0).unwrap_or(i) / 1e6, o / 1e6))
     }).collect();
     let of = |f: fn(f64, f64) -> f64| offers.iter().copied().reduce(|a, b| (f(a.0, b.0), f(a.1, b.1), f(a.2, b.2)));
-    let (low, high) = (of(f64::min)?, of(f64::max)?);
-    (high != low).then_some([low, high])
+    Some([of(f64::min)?, of(f64::max)?])
 }
 
 /// The balance from new-api's subscription (`hard_limit_usd`), usage (`total_usage`, in cents) and status.
@@ -3374,7 +3381,8 @@ mod tests {
         let per_m = |p: (f64, f64, f64)| [p.0, p.1, p.2].map(|x| (x * 1e9).round() / 1e3);
         // free ones and ones without a price aside; no cache price is the input's
         assert_eq!(super::price_range(&list, "m").unwrap().map(per_m), [[1.0, 0.2, 3.0], [2.0, 2.0, 9.0]]);
-        assert!(["one", "none", "other", "not there"].iter().all(|m| super::price_range(&list, m).is_none()), "one price, or none");
+        assert_eq!(super::price_range(&list, "one").unwrap().map(per_m), [[1.0, 0.1, 2.0]; 2], "one price: no spread");
+        assert!(["none", "other", "not there"].iter().all(|m| super::price_range(&list, m).is_none()), "no price");
         assert!(super::price_range("not json", "m").is_none());
     }
 

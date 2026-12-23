@@ -160,10 +160,9 @@ struct Args {
     /// `--pick`: open the model picker before the first message.
     pick: bool,
     advisor: Option<String>,
+    /// `--escalate`: the model a run hands over to. Never by itself: a run on `--provider` stays with the model it was given
+    /// (review 49; until then a headless one that failed or changed no file went on to Opus, a plain question too).
     escalate: Option<(String, String)>,
-    /// True only when `--escalate` was explicitly passed on the CLI (interactive own-loop sessions don't auto-escalate; review 25, C4).
-    escalate_explicit: bool,
-    no_escalate: bool,
     /// `--data trusted|any`: with `trusted` (default) only providers on the trusted list may see the code.
     data_any: bool,
     review_effort: String,
@@ -184,8 +183,8 @@ struct Args {
 /// the reviewer caught DeepSeek's blind spot (terraform, hidden tests 2/3 to 3/3) and flagged nothing on good diffs at
 /// medium (2026-10-29). No `--data any`: SubRouter has to be on the trusted list, so a work repo's code does not go there
 /// by accident. DeepSeek at high: the same judge as max, 41% faster, 32% cheaper (2026-10-31, measured as "xhigh", which
-/// DeepSeek does not have and runs as high, its default; bench/effortprobe.py, 2026-11-01). It replaced `cascade` (DeepSeek V4.1 Flash on CheaperInference with `--data any`, 2026-10-29): the same
-/// hand-over to Opus when tests fail, a newer model, the reviewer, and the data check. SubRouter's model list has no prices,
+/// DeepSeek does not have and runs as high, its default; bench/effortprobe.py, 2026-11-01). It replaced `cascade` (DeepSeek V4.1 Flash on CheaperInference with `--data any`, 2026-10-29): a
+/// newer model, the reviewer, and the data check; no hand-over to Opus since review 49 (add `--escalate claude-opus-5-5`). SubRouter's model list has no prices,
 /// so the preset carries the one its dollar cap counts with (SubRouter's for 1017, 2026-10-31; without it every run
 /// stopped at the start: the bench always set one, real use did not). The key is a checked route (bench/routes.py; LingAI,
 /// where every DeepSeek measurement ran): SUBROUTER_API_KEY let SubRouter pick any provider, among them ones that cached
@@ -198,18 +197,6 @@ const PRESETS: [(&str, &str); 4] = [
 ];
 
 /// Replaces `--preset NAME` with the preset's flags, placed first so the user's own flags override them.
-/// The cascade's strong model: where a task goes that the own loop could not finish.
-const CASCADE_TO: (&str, &str) = ("claude-opus-5-5", "medium");
-
-/// The own loop hands a failed task to Opus on claude by default (the cascade: 13 of 14 October runs solved at about a
-/// fifth of tazuna-on-Opus's cost); `--no-escalate` keeps the own loop's result as it is.
-fn escalation(provider: bool, escalate: Option<(String, String)>, no_escalate: bool) -> Option<(String, String)> {
-    if no_escalate {
-        return None;
-    }
-    escalate.or_else(|| provider.then(|| (CASCADE_TO.0.to_string(), CASCADE_TO.1.to_string())))
-}
-
 fn with_preset(args: Vec<String>) -> Result<Vec<String>> {
     let Some(i) = args.iter().position(|a| a == "--preset") else { return Ok(args) };
     let name = args.get(i + 1).context("--preset needs a name")?.clone();
@@ -280,8 +267,6 @@ fn parse(argv: Vec<String>) -> Result<Args> {
         pick: false,
         advisor: None,
         escalate: None,
-        escalate_explicit: false,
-        no_escalate: false,
         data_any: false,
         review_effort: "medium".into(),
         project_instructions: true,
@@ -376,7 +361,8 @@ fn parse(argv: Vec<String>) -> Result<Args> {
                 // SAFETY: flags are parsed before any thread starts; the own loop (a child process) reads it
                 unsafe { std::env::set_var("TAZUNA_PRICE", v) };
             }
-            "--no-escalate" => a.no_escalate = true,
+            // takes back an --escalate before it (a preset's); alone it is what a run does anyway
+            "--no-escalate" => a.escalate = None,
             // own loop: grep and glob tools of its own (the engine, a child process, reads it); under measurement
             // SAFETY: flags are parsed before any thread starts
             "--search-tools" => unsafe { std::env::set_var("TAZUNA_SEARCH_TOOLS", "1") },
@@ -390,7 +376,6 @@ fn parse(argv: Vec<String>) -> Result<Args> {
                 let v = val()?;
                 let (m, e) = v.split_once(':').unwrap_or((&v, "medium"));
                 a.escalate = Some((m.to_string(), e.to_string()));
-                a.escalate_explicit = true;
             }
             "--cache-ttl" => {
                 a.cache_ttl = Some(match val()?.as_str() {
@@ -432,7 +417,7 @@ fn parse(argv: Vec<String>) -> Result<Args> {
                 std::process::exit(0);
             }
             "--help-all" => {
-                println!("{}\n\nAdvanced, subagent & benchmark flags:\n  --bash-cap N                  Shrink bash output over N chars (default 8000; 0 = off)\n  --no-diagnostics              Skip type/compile error feedback after edits\n  --self-review                 Run one self-review turn before verification\n  --explorer MODEL[@URL]        Subagent for repo reading/search (--no-explorer disables)\n  --advisor MODEL               Claude Code advisor consulted when stuck\n  --boss MODEL [--boss-effort E] [--boss-pick] [--boss-escalate] [--no-boss]\n  --tester MODEL                Subagent that runs tests and reports failures only\n  --review-model M [--review-effort E] [--review-key-env VAR] [--review-only]\n  --escalate MODEL[:EFFORT]     Fix-round or cascade hand-over model (--no-escalate disables)\n  --cache-ttl 5m|1h             Prompt cache lifetime\n  --repo-map | --history | --lessons | --no-test-scope | --no-project-instructions\n  --repo-tools core|all | --rtk | --batch-calls | --search-tools | --batch-own | --subagents\n  --price IN,CACHED,OUT | --max-minutes N | --no-route\n  --snapshot N [--size WxH] [--raw-timing] | mcp | engine",
+                println!("{}\n\nAdvanced, subagent & benchmark flags:\n  --bash-cap N                  Shrink bash output over N chars (default 8000; 0 = off)\n  --no-diagnostics              Skip type/compile error feedback after edits\n  --self-review                 Run one self-review turn before verification\n  --explorer MODEL[@URL]        Subagent for repo reading/search (--no-explorer disables)\n  --advisor MODEL               Claude Code advisor consulted when stuck\n  --boss MODEL [--boss-effort E] [--boss-pick] [--boss-escalate] [--no-boss]\n  --tester MODEL                Subagent that runs tests and reports failures only\n  --review-model M [--review-effort E] [--review-key-env VAR] [--review-only]\n  --escalate MODEL[:EFFORT]     Hand over to MODEL when the run fails or changes no file\n  --cache-ttl 5m|1h             Prompt cache lifetime\n  --repo-map | --history | --lessons | --no-test-scope | --no-project-instructions\n  --repo-tools core|all | --rtk | --batch-calls | --search-tools | --batch-own | --subagents\n  --price IN,CACHED,OUT | --max-minutes N | --no-route\n  --snapshot N [--size WxH] [--raw-timing] | mcp | engine",
                     include_str!("main.rs").lines().take_while(|l| l.starts_with("//!")).map(|l| l.strip_prefix("//! ").or_else(|| l.strip_prefix("//!")).unwrap_or(l)).collect::<Vec<_>>().join("\n"));
                 std::process::exit(0);
             }
@@ -440,7 +425,6 @@ fn parse(argv: Vec<String>) -> Result<Args> {
             _ => a.path = Some(arg.into()),
         }
     }
-    a.escalate = escalation(a.provider.is_some(), a.escalate.take(), a.no_escalate);
     Ok(a)
 }
 
@@ -681,9 +665,7 @@ fn main() -> Result<()> {
             live.boss_pick = a.boss_pick;
             live.boss_escalate = a.boss_escalate;
             live.advisor = a.advisor.clone();
-            // Interactive sessions on an external --provider do not silently escalate pure questions to Opus
-            // unless the user explicitly passed --escalate (headless --run keeps cascade default; review 25, C4).
-            if let Some((m, e)) = a.escalate.clone() && (a.provider.is_none() || a.escalate_explicit) {
+            if let Some((m, e)) = a.escalate.clone() {
                 live.set_escalate(m, e);
             }
             live.permission_mode = a.mode.clone();
@@ -1314,6 +1296,10 @@ fn chat_turn(c: RouteCtx, text: String, prior: Option<ChatLast>, tx: std::sync::
                     if ev["e"]["type"] == "result" {
                         ev["sent"] = json!(sent);
                     }
+                    // seconds after its answer, which ended it for `AppChats`
+                    if ev["e"]["subtype"] == "cost_settled" {
+                        ev["chat_id"] = json!(null);
+                    }
                     let _ = tx.send(ev);
                 }
             }
@@ -1327,10 +1313,11 @@ fn chat_turn(c: RouteCtx, text: String, prior: Option<ChatLast>, tx: std::sync::
 /// Which of a chat answer's events reach the screen. Not its start-up event: it would replace the session's model and tools
 /// there; it runs as the session does (its model, route and key), so the session's says how it is paid. Its result is its
 /// own process's whole cost (`tazuna_chat`), beside the conversation's process and not part of its count. The own loop's
-/// tries and waits do: a rate-limited chat answer said only "thinking…" for 2 minutes (review 12).
+/// tries and waits do: a rate-limited chat answer said only "thinking…" for 2 minutes (review 12). So does what its account
+/// booked for it (`cost_settled`).
 #[inline(never)]
 fn chat_shows(e: &serde_json::Value) -> bool {
-    e["type"] != "system" || matches!(e["subtype"].as_str(), Some("call_retry" | "call_waiting"))
+    e["type"] != "system" || matches!(e["subtype"].as_str(), Some("call_retry" | "call_waiting" | "cost_settled"))
 }
 
 /// The router's and the reviewer's two bodies: the answer without reasoning, and with the model's own thinking where it
@@ -1360,6 +1347,9 @@ fn chat_event(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, c
     let mut rec = e.clone();
     if e["type"] == "result" {
         rec["tazuna_prompt"] = cmd["q"].clone(); // the message it answers (live.rs track)
+    }
+    if e["subtype"] == "cost_settled" {
+        live.settled(e);
     }
     let (t, ev) = if let Some(q) = cmd["q"].as_str().filter(|_| e["type"] == "result" && e["subtype"] == "success"
         && e["is_error"] != true && e["result"].as_str().is_some_and(|r| !r.trim().is_empty() && !live::hands_off(r))) {
@@ -3163,11 +3153,9 @@ fn app_server(a: &Args) -> Result<()> {
                 t.1 = true;
             }
             turns::note_tool_runs(&mut tool_runs, &e);
-            if e["type"] == "result" && e["tazuna_paid"] == true {
-                // the run spent some of its provider's credit: that one read again
-                if let Some(p) = s.provider.clone() {
-                    fetch_balance(&tx, Some(p));
-                }
+            // the run spent some of its provider's credit: that one read again
+            if let Some(p) = spent_at(&e, &s) {
+                fetch_balance(&tx, Some(p));
             }
             s.apply(&e, t);
             changed = true;
@@ -3292,6 +3280,12 @@ fn headless(prompt_file: &PathBuf, a: &Args) -> Result<()> {
             std::thread::sleep(Duration::from_millis(50));
         }
         answers.push(live.last_result.as_ref().and_then(|r| r["result"].as_str()).unwrap_or_default().to_string());
+    }
+    // what SubRouter booked for the last run shows seconds later (meter.rs), and this command's one line says what it cost
+    let until = Instant::now() + Duration::from_secs(20);
+    while live.is_settling() && Instant::now() < until {
+        live.poll();
+        std::thread::sleep(Duration::from_millis(50));
     }
     // claude's last result, with usage, turns and cost summed over every run of the session: the task's run, plus any run
     // claude started on its own after a background command finished
@@ -5816,11 +5810,9 @@ fn run_live(
                 // the agent answered: a follow-up continues its work, unless it answered a chat's question (live.rs handed)
                 chat_last = live.handed().map(|(q, a)| ChatLast { q, a });
             }
-            if e["type"] == "result" && e["tazuna_paid"] == true {
-                // the run spent some of its provider's credit: that one read again
-                if let Some(p) = s.provider.clone() {
-                    fetch_balance(&status_tx, Some(p));
-                }
+            // the run spent some of its provider's credit: that one read again
+            if let Some(p) = spent_at(&e, &s) {
+                fetch_balance(&status_tx, Some(p));
             }
             // the project's hook after a turn that changed files (hooks.rs): on a thread, at no token cost
             if e["type"] == "result" && let Ok(dir) = std::env::current_dir() && let Some(cmd) = hooks::after_turn(&dir)
@@ -8066,6 +8058,12 @@ fn open_usage(v: &mut ui::View, tx: &std::sync::mpsc::Sender<serde_json::Value>)
     std::thread::spawn(move || {
         let _ = tx.send(json!({"type": "tazuna_accounts", "v": accounts::all()}));
     });
+}
+
+/// The provider whose credit went down with `e`: a paid run's end, on SubRouter once its account has booked the run.
+fn spent_at(e: &serde_json::Value, s: &Session) -> Option<String> {
+    let ended = e["type"] == "result" && e["tazuna_paid"] == true && e["tazuna_settling"].is_null();
+    if ended { s.provider.clone() } else { (e["subtype"] == "cost_settled").then(|| "SubRouter".into()) }
 }
 
 /// The keyed providers' readings (SubRouter's balance among them; `only`: just that provider's, after a run on it), read
@@ -11100,14 +11098,27 @@ not json"#;
     }
 
     #[test]
-    fn the_own_loop_escalates_unless_told_not_to() {
-        let opus = Some(("claude-opus-5-5".to_string(), "medium".to_string()));
-        let mine = Some(("claude-sonnet-5-5".to_string(), "high".to_string()));
-        assert_eq!(super::escalation(true, None, false), opus);
-        assert_eq!(super::escalation(true, mine.clone(), false), mine);
-        assert_eq!(super::escalation(true, None, true), None);
-        assert_eq!(super::escalation(false, None, false), None); // claude alone: no default hand-over
-        assert_eq!(super::escalation(false, mine.clone(), false), mine);
+    fn a_balance_is_read_once_the_account_has_booked_the_run() {
+        let mut s = crate::session::Session::new("", "");
+        s.provider = Some("OpenRouter".into());
+        let at = |e: serde_json::Value| super::spent_at(&e, &s);
+        assert_eq!(at(json!({"type": "result", "tazuna_paid": true})), Some("OpenRouter".into()));
+        assert_eq!(at(json!({"type": "result", "tazuna_paid": true, "tazuna_settling": "1-1"})), None, "its calls are not booked yet");
+        assert_eq!(at(json!({"type": "system", "subtype": "cost_settled", "of": "1-1"})), Some("SubRouter".into()));
+        assert_eq!((at(json!({"type": "result"})), at(json!({"type": "assistant"}))), (None, None), "on a plan, and no end");
+    }
+
+    #[test]
+    fn a_run_hands_over_only_when_told_to() {
+        let to = |a: &[&str]| super::parse(a.iter().map(|s| s.to_string()).collect()).unwrap().escalate;
+        let own = ["--provider", "https://api.example.com/v1", "--key-env", "K", "--model", "m", "--price", "1,1,1"];
+        let with = |more: &[&str]| to(&[&own[..], more].concat());
+        assert_eq!(with(&[]), None, "the model picked is the one that answers");
+        assert_eq!(to(&["--preset", "reviewed"]), None);
+        assert_eq!(with(&["--escalate", "claude-opus-5-5"]), Some(("claude-opus-5-5".into(), "medium".into())));
+        assert_eq!(with(&["--escalate", "claude-sonnet-5-5:high"]), Some(("claude-sonnet-5-5".into(), "high".into())));
+        assert_eq!(with(&["--escalate", "claude-opus-5-5", "--no-escalate"]), None);
+        assert_eq!(with(&["--no-escalate"]), None, "old scripts keep working");
     }
 
     #[test]

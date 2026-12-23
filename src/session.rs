@@ -391,6 +391,8 @@ pub struct Summary {
     pub cut: bool,
     /// It failed on something only the user can set right, and where.
     pub need: Option<Need>,
+    /// Its figure is still to come (`cost_settled`): the name it comes under.
+    pub settling: Option<String>,
 }
 
 /// What a failed turn waits for: the way out under it, before another model.
@@ -426,6 +428,8 @@ pub enum Basis {
     Balance,
     /// Counted at the cheapest provider's price: it cost that or more.
     AtLeast,
+    /// The same alone; what is missing is in the figure of the run after it, which began before the account had booked all.
+    RestNext,
 }
 
 impl Basis {
@@ -434,6 +438,7 @@ impl Basis {
             Self::Told => None,
             Self::Balance => Some("balance"),
             Self::AtLeast => Some("at_least"),
+            Self::RestNext => Some("rest_next"),
         }
     }
 
@@ -441,8 +446,24 @@ impl Basis {
         match e["tazuna_basis"].as_str() {
             Some("balance") => Self::Balance,
             Some("at_least") => Self::AtLeast,
+            Some("rest_next") => Self::RestNext,
             _ => Self::Told,
         }
+    }
+
+    /// How near the sum of several runs is, in their order.
+    pub fn of_sum<'a>(runs: impl Iterator<Item = &'a Summary>) -> Self {
+        let mut sum = Self::Told;
+        let mut last = Self::Told;
+        for d in runs {
+            last = d.basis;
+            sum = match (sum, last) {
+                (Self::AtLeast, _) | (_, Self::AtLeast) => Self::AtLeast,
+                (s, Self::Told) => s,
+                _ => Self::Balance,
+            };
+        }
+        if last == Self::RestNext { Self::AtLeast } else { sum }
     }
 }
 
@@ -693,6 +714,8 @@ pub struct Session {
     /// progress are.
     pub at_least: bool,
     pub floor: bool,
+    /// Runs whose figure is still to come (`cost_settled`): at the cheapest price until then.
+    settling: Vec<String>,
     /// Time the agent spent working (message to its last token, the tests), summed over finished runs; `run_since`: when
     /// the work in progress began (ms into the session), what "Working N s" counts from. Set and cleared in `clock_on` and
     /// `clock_off` alone: only a message set it, so the tests, the rounds that fix them and a message queued behind
@@ -854,8 +877,12 @@ pub fn unix_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// The newest plan reading in the session recordings under `dir` (claude's rate_limit_event): (5-hour %, 7-day %, read
-/// at, when the 5-hour window resets). A window whose reset time has passed since counts from 0.
+/// What the runs in `blocks` cost together (None: one of them nobody knows), and how near that is.
+fn spent_in(blocks: &[Block]) -> (Option<f64>, Basis) {
+    let runs = || blocks.iter().filter_map(|b| if let Block::Done(d) = b { Some(d) } else { None });
+    (runs().map(|d| d.run_cost).sum(), Basis::of_sum(runs()))
+}
+
 /// A run's own share of the session's totals: `cost` and `usage` less those at the previous run's end. The totals only
 /// grow (a new conversation is a new Session, a /clear's restarted count is folded in): where they went down, a turn's
 /// share was the whole conversation's ("$0 … the same without the cache $4.14" after /clear, design review 12).
@@ -865,6 +892,8 @@ fn run_share(blocks: &[Block], cost: f64, usage: Usage, cut: Option<(f64, Usage)
         cache_read: usage.cache_read.saturating_sub(pu.cache_read), output: usage.output.saturating_sub(pu.output) })
 }
 
+/// The newest plan reading in the session recordings under `dir` (claude's rate_limit_event): (5-hour %, 7-day %, read
+/// at, when the 5-hour window resets). A window whose reset time has passed since counts from 0.
 pub fn last_limits(dir: &std::path::Path) -> Option<(f64, f64, u64, Option<u64>)> {
     let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok().map(|e| e.path())).collect();
     files.sort();
@@ -927,6 +956,7 @@ impl Session {
             credits: Vec::new(),
             estimated: false,
             at_least: false,
+            settling: vec![],
             floor: false,
             busy_ms: 0.0,
             run_since: None,
@@ -1597,7 +1627,7 @@ impl Session {
         // when it ended, for the window's receipt (the user, 2026-12-09): now, or the recording's start plus its time
         let ended_at = if self.replaying { self.replay_base.map(|b| b + self.now_ms) } else { Some(wall_ms()) };
         let need = self.need.take();
-        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, compaction, ended_at, cut: false, need }));
+        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, compaction, ended_at, cut: false, need, settling: None }));
     }
 
     /// The files the run ending now changed with its edit tools, in the order first changed (design review 13). A write
@@ -1649,12 +1679,13 @@ impl Session {
                 None => files.push(c.clone()),
             }
         }
+        let (cost, basis) = spent_in(&self.blocks[from..]);
         let whole = Whole {
             files,
             fixes: checks.len() as u64 - 1,
-            cost: runs.iter().map(|d| d.run_cost).sum(),
+            cost,
             estimate: runs.iter().any(|d| d.estimate),
-            basis: [Basis::AtLeast, Basis::Balance].into_iter().find(|b| runs.iter().any(|d| d.basis == *b)).unwrap_or_default(),
+            basis,
             plan: runs.iter().all(|d| d.bill.as_ref().is_some_and(|b| b.plan)),
             secs: runs.iter().map(|d| d.secs).sum::<f64>() + checks.iter().map(|v| v.secs).sum::<f64>(),
         };
@@ -2043,7 +2074,7 @@ impl Session {
     pub fn apply(&mut self, e: &Value, at_ms: f64) {
         self.now_ms = at_ms;
         // (a provider's keep-alive is no output; nor is what the user or tazuna does beside the run)
-        if e["subtype"] != "call_waiting" && e["queued"] != true && !matches!(e["type"].as_str(), Some("harness_info" | "harness_mode" | "rate_limit_event")) {
+        if !matches!(e["subtype"].as_str(), Some("call_waiting" | "cost_settled")) && e["queued"] != true && !matches!(e["type"].as_str(), Some("harness_info" | "harness_mode" | "rate_limit_event")) {
             self.heard_ms = at_ms;
         }
         if let Some(parent) = e["parent_tool_use_id"].as_str() {
@@ -2108,6 +2139,7 @@ impl Session {
                 self.mcp_failures(e);
             }
             (Some("system"), Some("mcp_status")) => self.mcp_failures(e),
+            (Some("system"), Some("cost_settled")) => self.settled(e),
             (Some("system"), Some("call_waiting")) => self.waiting_note = e["message"].as_str().map(String::from),
             (Some("system"), Some("status")) => {
                 // repeated every ~30 s while it runs: the first one is its start. A status null that only reports a mode
@@ -2822,13 +2854,58 @@ impl Session {
                 let routed_chat = e["tazuna_chat"] == true && e["tazuna_session_id"].is_string();
                 let basis = Basis::of(e);
                 self.estimated |= basis == Basis::Balance;
-                self.at_least |= basis == Basis::AtLeast;
+                let settling = e["tazuna_settling"].as_str().map(String::from);
+                self.at_least |= basis == Basis::AtLeast && settling.is_none();
+                self.settling.extend(settling.clone());
                 self.end_run(ok, secs, turns, stopped, e["tazuna_paid"] == true, priced, (estimate, basis), e["tazuna_uncounted"].as_u64().unwrap_or(0) as u32, routed_chat);
+                if let Some(Block::Done(d)) = self.blocks.last_mut() {
+                    d.settling = settling;
+                }
                 self.activity = Activity::Done;
                 self.results += 1;
             }
             _ => {}
         }
+    }
+
+    /// The run's figure from the provider's account has come, seconds after its end: its receipt, the last check's sum that
+    /// has it in, and the conversation's total.
+    #[inline(never)]
+    fn settled(&mut self, e: &Value) {
+        let Some(k) = self.settling.iter().position(|s| Some(s.as_str()) == e["of"].as_str()) else { return };
+        let (id, add, basis) = (self.settling.remove(k), e["add"].as_f64().unwrap_or(0.0), Basis::of(e));
+        self.at_least |= basis == Basis::AtLeast;
+        self.estimated |= matches!(basis, Basis::Balance | Basis::RestNext);
+        // (on top of what the process reports: its count goes on at the cheapest price)
+        self.cost_base += add;
+        self.paid_base += add;
+        self.exact_cost = self.exact_cost.map(|c| c + add);
+        if let Some(c) = &mut self.cut_at {
+            c.0 += add; // (the next run's share counts from here)
+        }
+        let Some(at) = self.blocks.iter().rposition(|b| matches!(b, Block::Done(d) if d.settling.as_ref() == Some(&id))) else { return };
+        if let Some(Block::Done(d)) = self.blocks.get_mut(at) {
+            (d.settling, d.basis, d.run_cost) = (None, basis, d.run_cost.map(|c| c + add));
+        }
+        // the conversation's total at its end and at each end since
+        for i in at..self.blocks.len() {
+            if matches!(self.blocks[i], Block::Done(_)) && let Some(Block::Done(d)) = self.blocks.get_mut(i) {
+                d.cost += add;
+            }
+        }
+        let from = self.blocks[..at].iter().rposition(|b| matches!(b, Block::Prompt(_))).map_or(0, |k| k + 1);
+        let sum = self.blocks[at..].iter().take_while(|b| !matches!(b, Block::Prompt(_))).position(|b| matches!(b, Block::Verify(v) if v.whole.is_some()));
+        if let Some(n) = sum.map(|n| at + n) {
+            let (cost, basis) = spent_in(&self.blocks[from..n]);
+            if let Some(Block::Verify(v)) = self.blocks.get_mut(n) && let Some(w) = &mut v.whole {
+                (w.cost, w.basis) = (cost, basis);
+            }
+        }
+    }
+
+    /// Part of the conversation's cost is a floor, for good or until its figure comes.
+    pub fn is_floor(&self) -> bool {
+        self.at_least || !self.settling.is_empty()
     }
 
     /// The calls that lost the prompt cache (`misses`, the run log's rule too): each sent the context again at full price.
@@ -5353,6 +5430,58 @@ mod tests {
         assert_eq!(s.working_for(12_500.0), 0.0);
         s.apply(&json!({"type": "harness_held_start"}), 13_000.0);
         assert_eq!(s.working_for(14_000.0), 1_000.0);
+    }
+
+    /// SubRouter's account books a run's calls after it has ended (engine.rs): it says "at least" until its figure comes, and
+    /// that goes to its receipt, the sum under its checks and the conversation's total, whatever has begun since.
+    #[test]
+    fn a_figure_that_comes_after_the_run_goes_where_it_belongs() {
+        let mut s = Session::new("", "");
+        let mut t = 0.0;
+        let mut on = |s: &mut Session, e: Value| { t += 1_000.0; s.apply(&e, t) };
+        let result = |c: f64, of: Option<&str>| json!({"type": "result", "subtype": "success", "total_cost_usd": c, "duration_ms": 2_000, "tazuna_paid": true, "tazuna_basis": of.map(|_| "at_least"), "tazuna_settling": of});
+        let settled = |of: &str, add: f64, basis: &str| json!({"type": "system", "subtype": "cost_settled", "of": of, "add": add, "tazuna_basis": basis});
+        let check = |ok: bool| json!({"type": "harness_verify_done", "cmd": "cargo test", "ok": ok, "secs": 1.5, "output": "", "final": ok});
+        let done = |s: &Session| s.blocks.iter().filter_map(|b| if let Block::Done(d) = b { Some((d.run_cost.unwrap(), d.basis)) } else { None }).collect::<Vec<_>>();
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        on(&mut s, json!({"type": "harness_user", "text": "fix it"}));
+        on(&mut s, result(0.01, Some("1-1")));
+        assert!(s.is_floor() && done(&s) == [(0.01, Basis::AtLeast)]);
+        let start = |n: u64| json!({"type": "harness_verify_start", "cmd": "cargo test", "round": n});
+        on(&mut s, start(1));
+        on(&mut s, check(false));
+        on(&mut s, result(0.03, Some("1-2")));
+        on(&mut s, start(2));
+        on(&mut s, check(true));
+        let whole = |s: &Session| s.blocks.iter().rev().find_map(|b| if let Block::Verify(v) = b { v.whole.clone() } else { None }).map(|w| (w.cost.unwrap(), w.basis)).unwrap();
+        assert_eq!(whole(&s), (0.03, Basis::AtLeast));
+        // the next message is at work; one that nobody waits for is no one's
+        on(&mut s, json!({"type": "harness_user", "text": "and b"}));
+        on(&mut s, settled("9-9", 5.0, "balance"));
+        on(&mut s, settled("1-1", 0.04, "balance"));
+        assert!(s.is_floor() && near(whole(&s).0, 0.07) && whole(&s).1 == Basis::AtLeast, "the second round's is still to come");
+        on(&mut s, settled("1-2", 0.0, "balance"));
+        assert!(!s.is_floor() && s.estimated && whole(&s).1 == Basis::Balance);
+        assert!(near(s.exact_cost.unwrap(), 0.07) && near(s.split_cost().0, 0.07), "{:?}", s.exact_cost);
+        // the process counts on from its own figure: the next answer costs what it adds to that
+        on(&mut s, result(0.05, Some("1-3")));
+        let d = done(&s);
+        assert!(near(d[0].0, 0.05) && d[0].1 == Basis::Balance && near(d[1].0, 0.02) && near(d[2].0, 0.02) && near(s.exact_cost.unwrap(), 0.09), "{d:?}");
+        // the next message went out before all of one was booked: alone it is a floor, together they are not
+        on(&mut s, json!({"type": "harness_user", "text": "and c"}));
+        on(&mut s, result(0.07, Some("1-4")));
+        on(&mut s, settled("1-3", 0.0, "rest_next"));
+        assert!(s.is_floor(), "the last one's is to come");
+        on(&mut s, settled("1-4", 0.02, "balance"));
+        let last = |s: &Session, n: usize| Basis::of_sum(s.blocks.iter().filter_map(|b| if let Block::Done(d) = b { Some(d) } else { None }).skip(2).take(n));
+        assert!(!s.is_floor() && s.estimated && last(&s, 1) == Basis::AtLeast && last(&s, 2) == Basis::Balance);
+        // the account never said it: a floor for good
+        on(&mut s, result(0.09, Some("1-5")));
+        on(&mut s, settled("1-5", 0.01, "at_least"));
+        let d = done(&s);
+        assert!(s.is_floor() && near(d[4].0, 0.03) && d[4].1 == Basis::AtLeast && last(&s, 9) == Basis::AtLeast);
+        assert_eq!(s.view()["blocks"].as_array().unwrap().iter().rfind(|b| b["kind"] == "done").unwrap()["basis"], "at_least");
+        assert_eq!(s.activity, Activity::Done, "it is no work");
     }
 
     /// S1: a message whose checks failed once, was fixed and passed: the last check carries what both rounds came to, its

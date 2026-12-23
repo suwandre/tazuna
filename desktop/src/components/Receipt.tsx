@@ -22,9 +22,10 @@ export function withoutCache(t: { cost: number | null; cached?: number; billing?
 }
 
 /** How near a cost is: true, about (tazuna's estimate, or what the account went down by); "at least", counted at the
- * cheapest of the providers it may have run on; false, as told. Of several, the loosest. */
+ * cheapest of the providers it may have run on; false, as told. Of several, in their order, the loosest (what one passed on
+ * to the next is in the sum). */
 export type Near = boolean | "at least";
-export const nearOf = (...ts: { estimate?: boolean; basis?: Meta["basis"] }[]): Near => ts.some((t) => t.basis === "at_least") ? "at least" : ts.some((t) => t.estimate || t.basis === "balance");
+export const nearOf = (...ts: { estimate?: boolean; basis?: Meta["basis"] }[]): Near => ts.some((t) => t.basis === "at_least") || ts[ts.length - 1]?.basis === "rest_next" ? "at least" : ts.some((t) => t.estimate || t.basis);
 /** A price in words: "about" where it is tazuna's estimate (nobody reported one), "not known" where nobody can tell (never
  * $0 for that). `exact`: a slip's own cell, the figure as it is (`usdExact`); else said short (`usd`). */
 export const priceSaid = (cost: number | null, near?: Near, exact = false) => (cost == null ? "not known" : `${near === "at least" ? "at least " : near ? "about " : ""}${(exact ? usdExact : usd)(cost)}`);
@@ -35,6 +36,7 @@ export function gaps(m: { cost: number | null; estimate?: boolean; basis?: Meta[
   const n = m.unknownCalls ?? 0, t = m.uncounted ?? 0, who = m.billing?.provider ?? "The provider";
   return [
     m.basis === "at_least" ? `${who} picks who answers and doesn't say what it charged: counted at the cheapest price there. It may have cost more.`
+      : m.basis === "rest_next" ? `The next message went out before ${who} had booked all of this one: the rest is in that one's cost.`
       : m.basis === "balance" ? `${who} doesn't say what a call cost. Your balance there went down by this much while the reply ran, anything else you ran on it included.` : "",
     m.cost == null ? "No cost was reported for this turn, and tazuna has no list prices for its model." : m.estimate ? "No cost was reported for this turn: an estimate at list prices." : "",
     n ? `${n} call${n === 1 ? "'s cost is" : "s' costs are"} not known (no usage reported, or cut off by a stop): not in the total.` : "",
@@ -88,6 +90,7 @@ export function demoReceipt() {
     && gaps({ cost: 0, unknownCalls: 1, uncounted: 2 }).join(" ") === "1 call's cost is not known (no usage reported, or cut off by a stop): not in the total. 2 tries are not in the total (sent again after an empty or timed-out reply; the provider may bill them)."
     && gaps({ cost: null, estimate: true })[0].startsWith("No cost was reported for this turn, and tazuna has no list prices") && gaps({ cost: 0.1 }).length === 0
     // a provider that names no cost: at least, or by the balance, and only its own line says so
+    && nearOf({ basis: "rest_next" }) === "at least" && nearOf({ basis: "rest_next" }, { basis: "balance" }) === true && nearOf({ basis: "balance" }, { basis: "rest_next" }) === "at least"
     && nearOf({ basis: "at_least" }, { estimate: true }) === "at least" && nearOf({ basis: "balance" }) === true && nearOf({}) === false
     && priceSaid(0.18, "at least") === "at least $0.18" && gaps({ cost: 1, basis: "at_least", billing: sub })[0].startsWith("SubRouter picks who answers")
     && sumsOf([t(0.02, sub, { basis: "at_least" }), t(0.03, { plan: false, provider: "OpenRouter" })]).paid.map((p) => p[2]).join() === "at least,false"
@@ -303,7 +306,7 @@ export type Turn = Omit<Meta, "calls" | "tokens"> & { title: string; calls?: num
 export function ChatSlip({ turns, cost, busy, children }: { turns: Turn[]; /** the conversation's cost so far, the running reply's estimate included */ cost: number; busy?: boolean;
   /** under the sums: the way on to the usage page */ children?: ReactNode }) {
   const listed = turns.reduce((a, t) => a + (t.cost ?? 0), 0), rest = cost - listed > Math.max(0.0005, cost * 0.005) ? cost - listed : 0;
-  const s = sumsOf(turns, rest), loose = turns.find((t) => t.basis === "at_least") ?? turns.find((t) => t.basis);
+  const s = sumsOf(turns, rest), loose = turns.find((t) => t.basis === "at_least") ?? turns.find((t) => t.basis === "balance") ?? turns.find((t) => t.basis);
   // whose plans: one by its name, several as plans (a Mistral Vibe turn read "On your Claude plan", the user, 2026-11-25)
   const plans = [...new Set(turns.flatMap((t) => (t.billing?.plan === true ? [planOf(t.billing)] : [])))];
   // a short window (the smallest one at the largest text size is 384 px tall) lists fewer turns: the slip has no scroll

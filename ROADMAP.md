@@ -336,6 +336,15 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-23, review 49 (the user's answers to Sign-off): SubRouter's figure was tried on the real account, two short runs, $0.0002 together. The account books
+  a call up to 5.3 s after it ended, so the figure read at "Done" missed the last call and had held "Done" up by 1.3 s. A run now ends at once as "at least", and
+  the engine reads on beside whatever comes next until two readings two seconds apart agree, six seconds or more after the last call (15 s at most). A run that begins before that
+  takes over what was not booked yet: every dollar is counted once, and only the split between the two stays open. An engine that is replaced meanwhile (a
+  model switch, a new conversation) lives on for the seconds it needs. The run log's line is corrected in place, at
+  its length, so a run stays one line and no other window takes it for a new turn. Ruled out: a longer wait before "Done", and holding the line back. Not solved: two tazuna processes
+  on one account at the same moment count each other's calls, as any program there does; the receipt says that the figure is the account's.
+  `--run` hands a task to a stronger model only when told to (`--escalate`): it spent plan or money on a model nobody had picked, and every bench that
+  wants it already says so. The desktop app's oldest macOS is 13.3, what its page needs.
 - 2026-12-23, review 48 (Sign-off): what can no longer change in a conversation is worked out once. The terminal keeps the rows of finished blocks and draws the
   live end; the window's core sends from the first block that changed. The list of blocks notes every change itself, so nobody has to remember to. Debug
   builds compare what was kept with a fresh render at every frame, so every test and every rig checks it. Ruled out: a shorter history on screen, and a slower

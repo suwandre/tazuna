@@ -320,15 +320,18 @@ export function Step({ t, solo }: { t: ToolStep;
           : t.stopped || t.declined ? <Square size={10} strokeWidth={2} fill="currentColor" className="mx-0.5 flex-none text-faint" aria-label={t.declined ? "declined" : "stopped"} />
           : t.ok ? <Check size={14} strokeWidth={1.5} className="flex-none text-ok" />
           : <X size={14} strokeWidth={1.75} className="flex-none text-bad" aria-label="failed" />}
+        {/* one baseline for its words, whatever their font (Transcript.tsx, CheckRow) */}
+        <span className="flex min-w-0 items-baseline gap-2 leading-[18px]">
         <span className={`flex-none whitespace-nowrap ${t.running && !t.waiting ? "tz-live" : ""}`}>{t.waiting ? `${WAIT[t.verb] ?? t.verb}: waits for you` : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
         {/* a file from the conversation's folder, its name in ink; anything else as the core named it */}
         {file ? <PathLabel path={file} cwd={t.cwd} interactive={false} className="text-[11.5px]" /> : t.target && <span title={t.target} className="truncate font-mono text-[11.5px] text-ink-2">{t.target}</span>}
         {/* (-ml-2 takes back the row's gap: the hairline has the same room on both sides) */}
-        {t.detail && <span className="-ml-2 flex items-center text-faint"><Sep />{t.detail}</span>}
-        {t.stopped && <span className="-ml-2 flex items-center text-faint"><Sep />stopped</span>}
-        {t.declined && <span className="-ml-2 flex items-center text-faint"><Sep />declined</span>}
+        {t.detail && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">{t.detail}</span></span>}
+        {t.stopped && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">stopped</span></span>}
+        {t.declined && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">declined</span></span>}
         {/* the time beside the step, not at the far right (the eye went 600 px for it) */}
         {!thinking && !t.waiting && <span className="flex-none whitespace-nowrap text-[12px] tabular-nums text-faint">{t.running ? <Elapsed secs={t.secs} /> : tenths(t.secs)}</span>}
+        </span>
         {more && <ChevronRight size={13} strokeWidth={1.5} className={`flex-none text-faint transition-transform duration-150 ${expanded ? "rotate-90" : ""}`} />}
       </button>
       {file && t.cwd && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path: file } }))}

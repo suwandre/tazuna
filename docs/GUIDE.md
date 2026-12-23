@@ -19,7 +19,7 @@ Use `tazuna update` for a newer release.
 Find the latest `desktop-v` entry in [Releases](https://github.com/suwandre/tazuna/releases).
 The desktop app includes the agent. You don't need to install the tazuna CLI separately.
 
-- **macOS (Apple silicon):** Open the `.dmg` and drag tazuna to Applications. The build isn't notarized. If macOS reports it as damaged, verify that the image came from the official release before following the [release instructions](https://github.com/suwandre/tazuna/releases).
+- **macOS 13.3 or later (Apple silicon):** Open the `.dmg` and drag tazuna to Applications. The build isn't notarized. If macOS reports it as damaged, verify that the image came from the official release before following the [release instructions](https://github.com/suwandre/tazuna/releases).
 - **Windows:** Run the `.msi` or `-setup.exe` installer.
 - **Linux:** Choose the AppImage, `.deb` or `.rpm` for your system.
 
@@ -91,7 +91,7 @@ Devin CLI sessions and Windsurf-issued keys are separate from tazuna's local sig
 
 ### API providers
 
-- **SubRouter:** Use a key you manage or `tazuna subrouter --manage` to create one with tested providers. `tazuna subrouter --apply` changes the provider selection on your key. SubRouter doesn't say what a call cost, so tazuna reads what your account used before and after each run: `≈` is that figure, `≥` the least it can have been.
+- **SubRouter:** Use a key you manage or `tazuna subrouter --manage` to create one with tested providers. `tazuna subrouter --apply` changes the provider selection on your key. SubRouter doesn't say what a call cost, so tazuna reads what your account used before and after each run. A reply ends with `≥`, the least it can have cost; about ten seconds later, once SubRouter has booked it, that turns into `≈`, what your account was charged. `--run` waits for that figure before it prints its result.
 - **Mistral:** The API bills per token. Vibe uses a separate plan key. Mistral reserves the Vibe allowance for its own tools, so third-party use may violate its terms.
 - **Mortera and Kenari:** The picker shows models from the provider's catalog. A listing doesn't mean tazuna has tested that model.
 - **OpenRouter:** The picker includes models that support tools. Free endpoints may rate-limit requests and retain or train on submitted code.
@@ -118,7 +118,8 @@ Server authors can include `"reasoning_effort_levels":["none","low","high","xhig
 An empty list disables the override. Omit `default`; tazuna adds it.
 
 For a one-off terminal connection, use `tazuna --provider URL --key-env VAR --model ID` with a trusted host or saved server.
-Use `--no-escalate` to disable escalation to another model in headless runs.
+A headless run (`--run`) stays with that model. Add `--escalate MODEL[:EFFORT]` to hand the task over when the run fails
+or changes no file, for example `--escalate claude-opus-5-5`.
 
 ## Permissions and data
 

@@ -4,7 +4,7 @@
 //! interrupt control request the official Agent SDK uses; if claude does not answer, the process is killed and the
 //! next message resumes the session with `--resume`.
 
-use crate::{diag, review, route::{Lane, Profile}, runlog::Run, verify};
+use crate::{diag, review, route::{Lane, Profile}, runlog::{self, Run}, verify};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
 use std::{
@@ -778,6 +778,9 @@ pub struct Live {
     runs: VecDeque<Run>,
     /// claude reports cost cumulatively per process; this is the last total seen.
     proc_cost: f64,
+    /// Runs whose cost the own loop still asks SubRouter's account for (engine.rs `cost_settled`): its name for each, the
+    /// run's id in the log once it is there, and the `generation` of the process that asks (None: a router's chat answer's own).
+    settling: Vec<(String, Option<String>, Option<u64>)>,
     runs_log: PathBuf,
     /// "live" or "headless", recorded in the run log.
     pub mode: &'static str,
@@ -1016,6 +1019,7 @@ impl Live {
             t0: Instant::now(),
             runs: VecDeque::new(),
             proc_cost: 0.0,
+            settling: vec![],
             runs_log: data.join("runs.jsonl"),
             mode: "live",
             cache_ttl: None,
@@ -1629,14 +1633,28 @@ impl Live {
     }
 
     fn respawn(&mut self, model: String, effort: String) {
-        if let Some(mut c) = self.child.take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
-        self.stdin = None;
-        self.generation += 1;
+        self.end_child();
         self.proc_cost = 0.0;
         (self.model, self.effort) = (model, effort);
+    }
+
+    /// The process ends, another one follows. One that still asks SubRouter's account what its last run cost goes on with that
+    /// alone, its input closed (engine.rs `serve`), and `poll` takes the figure.
+    fn end_child(&mut self) {
+        let asks = self.own_engine && self.settling.iter().any(|s| s.2 == Some(self.generation));
+        self.stdin = None;
+        if let Some(mut c) = self.child.take() {
+            let until = Instant::now() + std::time::Duration::from_secs(if asks { 20 } else { 0 });
+            let mut end = move || {
+                while Instant::now() < until && matches!(c.try_wait(), Ok(None)) {
+                    std::thread::sleep(std::time::Duration::from_millis(100));
+                }
+                let _ = c.kill();
+                let _ = c.wait();
+            };
+            if asks { drop(std::thread::spawn(end)) } else { end() }
+        }
+        self.generation += 1;
     }
 
     /// `/model`: the rest of the session on another model. Between Claude models the conversation goes on, resumed on the
@@ -2213,12 +2231,7 @@ impl Live {
     /// the whole session again.
     fn resume_before(&mut self) {
         let Some(before) = self.pending_resume.take() else { return };
-        if let Some(mut c) = self.child.take() {
-            let _ = c.kill();
-            let _ = c.wait();
-        }
-        self.stdin = None;
-        self.generation += 1;
+        self.end_child();
         match before {
             Back::At(at) => {
                 // the reply it resumes at is the last one again: a message sent next goes back there (a second retry, an
@@ -2504,6 +2517,8 @@ impl Live {
         }
         let rest = Instant::now();
         self.stdin = None;
+        let gone = Some(self.generation);
+        self.settling.retain(|s| s.2 != gone);
         self.generation += 1;
         (self.interrupting, self.stop_wait) = (None, None);
         // its background commands went with it, and their end will never be reported (the old generation's messages are
@@ -2523,6 +2538,11 @@ impl Live {
         let mut out = std::mem::take(&mut self.outbox);
         while let Ok((generation, msg)) = self.rx.try_recv() {
             if generation != self.generation {
+                // a process that was left with that alone (`end_child`)
+                if let Msg::Line(l) = &msg && let Ok(e) = serde_json::from_str::<Value>(l) && e["type"] == "system" && e["subtype"] == "cost_settled" {
+                    self.settled(&e);
+                    out.push(self.record(e));
+                }
                 continue;
             }
             match msg {
@@ -2781,6 +2801,12 @@ impl Live {
                         }
                         _ => {}
                     }
+                    // what SubRouter booked for a run that ended seconds ago: no part of what runs now
+                    if e["subtype"] == "cost_settled" {
+                        self.settled(&e);
+                        out.push(self.record(e));
+                        continue;
+                    }
                     if self.runs.is_empty() && !self.verifying && starts_turn(&e) {
                         // claude woke up without a message from us (a background command it started has finished):
                         // its turns and cost get a run of their own instead of going unlogged
@@ -2827,6 +2853,9 @@ impl Live {
                             run.add_cost(if total >= self.proc_cost { total - self.proc_cost } else { total });
                         }
                         self.proc_cost = total;
+                        if let Some(id) = e["tazuna_settling"].as_str() {
+                            self.settling.push((id.into(), None, Some(self.generation)));
+                        }
                         // the message it answers, for the conversation's exchanges (`track`)
                         if let Some(run) = self.runs.front().filter(|r| r.prompt != BACKGROUND_PROMPT) {
                             e["tazuna_prompt"] = json!(run.prompt);
@@ -3221,6 +3250,8 @@ impl Live {
             self.log(line);
         }
         self.note_open();
+        let gone = Some(self.generation);
+        self.settling.retain(|s| s.2 != gone);
         self.proc_cost = 0.0;
         self.verifying = false;
         let out = self.send_held();
@@ -3249,7 +3280,36 @@ impl Live {
         })
     }
 
+    /// The figure for a run that has ended (engine.rs `cost_settled`): on top of what it counted, in the run at work (its
+    /// checks go on) or in its line of the log.
+    pub fn settled(&mut self, e: &Value) {
+        let Some(i) = self.settling.iter().position(|s| Some(s.0.as_str()) == e["of"].as_str()) else { return };
+        let add = e["add"].as_f64().unwrap_or(0.0);
+        match self.settling.remove(i).1 {
+            None => if let Some(run) = self.runs.front_mut() { run.add_late(add) },
+            Some(id) => {
+                for l in self.logs.iter_mut().chain(&mut self.last_log).filter(|l| l["id"] == id.as_str()) {
+                    runlog::add_to(l, add);
+                }
+                runlog::amend(&self.runs_log, &id, add);
+            }
+        }
+        // `--run` prints its last result
+        if let Some(r) = self.last_result.as_mut().filter(|r| r["tazuna_settling"] == e["of"]) {
+            r["tazuna_basis"] = e["tazuna_basis"].clone();
+            r.as_object_mut().map(|r| r.remove("tazuna_settling"));
+        }
+    }
+
+    /// A run's cost is still on its way.
+    pub fn is_settling(&self) -> bool {
+        self.settling.iter().any(|s| s.2.is_some())
+    }
+
     fn log(&mut self, line: Value) {
+        for s in self.settling.iter_mut().filter(|s| s.1.is_none()) {
+            s.1 = line["id"].as_str().map(String::from);
+        }
         // a slash command alone (/cost, /clear, /mcp) is no agent work: it stays out of the run log, where it counted as a
         // run, stopped or at a negative cost (9 of 517 live runs, 2026-11-12)
         if line["prompt"].as_str().is_some_and(is_command) {
@@ -3262,8 +3322,10 @@ impl Live {
     }
 
     fn append_log(&self, line: &Value) {
-        // one write per line: parallel tazuna runs append to the same log without interleaving
-        let appended = std::fs::OpenOptions::new().create(true).append(true).open(&self.runs_log).and_then(|mut f| f.write_all(format!("{line}\n").as_bytes()));
+        // one write per line: parallel tazuna runs append to the same log without interleaving. Room at the end of one whose
+        // cost comes later (runlog.rs `amend`)
+        let room = if self.settling.iter().any(|s| s.1.as_deref() == line["id"].as_str()) { runlog::ROOM } else { "" };
+        let appended = std::fs::OpenOptions::new().create(true).append(true).open(&self.runs_log).and_then(|mut f| f.write_all(format!("{line}{room}\n").as_bytes()));
         if let Err(e) = appended {
             eprintln!("run log: {e}");
         }
@@ -3280,8 +3342,13 @@ impl Live {
         meta["mode"] = json!("routed_chat");
         meta["verify"] = json!("off");
         let began = t - e["duration_ms"].as_f64().unwrap_or_default();
-        let run = Run::chat(prompt, began);
-        self.append_log(&run.finish(Some(&e), t, &meta, &self.cwd));
+        let mut run = Run::chat(prompt, began);
+        run.add_cost(e["total_cost_usd"].as_f64().unwrap_or(0.0));
+        let line = run.finish(Some(&e), t, &meta, &self.cwd);
+        if let (Some(of), Some(id)) = (e["tazuna_settling"].as_str(), line["id"].as_str()) {
+            self.settling.push((of.into(), Some(id.into()), None));
+        }
+        self.append_log(&line);
         if fresh {
             self.continue_from(id);
         }
@@ -5308,6 +5375,65 @@ mod tests {
         let last: Value = serde_json::from_str(log.lines().last().unwrap()).unwrap();
         assert_eq!((last["prompt"].as_str(), last["meta"]["session_id"].as_str()), (Some("weather in Berlin now?"), Some("proj-1")));
         assert_eq!(live.session_id(), Some("proj-1"));
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A run ends and is logged at once; what SubRouter booked for it comes seconds later, on its line or, while its checks
+    /// go on, on the run itself, and never on the run after it.
+    #[cfg(unix)]
+    #[test]
+    fn a_cost_that_comes_late_lands_on_its_own_run() {
+        let (mut live, dir) = stub::live("settle");
+        let result = |c: f64, of: &str| json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": c, "tazuna_basis": "at_least", "tazuna_settling": of});
+        let settled = |of: &str, add: f64| json!({"type": "system", "subtype": "cost_settled", "of": of, "add": add, "tazuna_basis": "balance"});
+        let costs = |dir: &Path| std::fs::read_to_string(dir.join("runs.jsonl")).unwrap().lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap()["cost_usd"].as_f64().unwrap()).collect::<Vec<_>>();
+        live.send("one").unwrap();
+        stub::feed(&live, result(0.01, "1-1"));
+        live.poll();
+        assert!(live.idle() && live.is_settling() && costs(&dir) == [0.01], "the run waits for nothing");
+        live.send("two").unwrap();
+        stub::feed(&live, settled("1-1", 0.02));
+        let out = live.poll();
+        assert!(out.iter().any(|(_, e)| e["subtype"] == "cost_settled") && !live.is_settling());
+        assert_eq!((costs(&dir), live.logs[0]["cost_usd"].as_f64(), live.last_log.as_ref().unwrap()["cost_usd"].as_f64()), (vec![0.03], Some(0.03), Some(0.03)));
+        let r = live.last_result.as_ref().unwrap();
+        assert_eq!((r["tazuna_basis"].as_str(), r.get("tazuna_settling")), (Some("balance"), None));
+        // its count goes on from what the process said; one that comes before the run has ended (its checks run) is in it
+        stub::feed(&live, result(0.05, "1-2"));
+        live.verify = verify::Mode::Command("sleep 0.3".into());
+        live.self_review = false;
+        live.poll();
+        stub::feed(&live, settled("1-2", 0.5));
+        let until = Instant::now() + std::time::Duration::from_secs(5);
+        while (!live.idle() || live.is_settling()) && Instant::now() < until {
+            live.poll();
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(costs(&dir), [0.03, 0.54]);
+        // a process left for another one (a model switch) still says it; a router's chat answer has a process of its own, and
+        // one that crashed says nothing more
+        live.verify = verify::Mode::Off;
+        live.send("three").unwrap();
+        stub::feed(&live, result(0.06, "1-3"));
+        live.poll();
+        live.note_chat_answer("what is a haiku?", { let mut e = result(0.2, "2-1"); e["tazuna_chat"] = json!(true); e });
+        let old = live.generation;
+        live.respawn("claude-opus-5-5".into(), "low".into());
+        live.tx.send((old, Msg::Line(settled("1-3", 0.2).to_string()))).unwrap();
+        live.tx.send((old, Msg::Line(result(9.0, "1-9").to_string()))).unwrap();
+        assert_eq!(live.poll().iter().filter(|(_, e)| e["subtype"] == "cost_settled").count(), 1);
+        assert!(!live.is_settling() && live.idle());
+        live.settled(&settled("2-1", 0.1));
+        assert_eq!(costs(&dir).last_chunk(), Some(&[0.21, 0.3]));
+        live.send("four").unwrap();
+        stub::feed(&live, result(0.01, "3-1"));
+        live.poll();
+        live.end_runs();
+        assert!(!live.is_settling());
+        live.settled(&settled("3-1", 9.0));
+        assert_eq!(costs(&dir).last(), Some(&0.01));
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }

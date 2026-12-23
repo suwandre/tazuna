@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 48 (2026-12-23), which did what of Sign-off needs no person; review 47 did S5, 46 S4, 45 S3, 44 S1, 43 C6, 42 C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
-28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 to C6, S1, S3 to S5 and Sign-off are not released. Next are the steps that need the user (end of the review 48 results). Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 49 (2026-12-23), the user's answers to Sign-off; review 48 did what of Sign-off needs no person, 47 S5, 46 S4, 45 S3, 44 S1, 43 C6, 42 C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
+28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 to C6, S1, S3 to S5 and Sign-off are not released. The user has approved all of them. Next are the steps that need the user (end of the review 49 results). Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -655,7 +655,7 @@ the real core (Chromium and WebKit); SubRouter as a stand-in with the shape of i
 144, `writing.py` 129, `pickers.py` 266, `cockpit.py` 99, `transcript.py` 94, `welcome.py` 96, 718 Rust tests, P0 64 in both engines and 25 in the
 terminal without a failure.
 
-Open, for the user: the SubRouter figure against a real account (two runs and a look at its request log settle it). Anything else that spends
+The figure against a real account: review 49, below. Anything else that spends
 on the same account during a run is counted with it when the run's tokens could have cost that much; the opened receipt says so.
 
 ## S3 results (review 45, 2026-12-23)
@@ -790,8 +790,37 @@ They look for buttons and words from before 0.4.1; the sweep needs to be brought
 - VoiceOver through the window and the terminal.
 - Signing in with real accounts (Claude, ChatGPT, a provider's key).
 - Installing and opening the packaged app, and a conversation in it. `/desktop` and "Open conversation in CLI" with the real apps.
-- Which macOS the package names as its oldest.
+- Which macOS the package names as its oldest: 13.3 (review 49).
 - The desktop apps of the others, side by side: they would have opened windows in the user's session.
+
+## Review 49: the user's answers (2026-12-23)
+
+All phases from C5 to Sign-off are kept. What was asked for with that:
+
+| Asked | Before | Now |
+|---|---|---|
+| "Checks failed" sits above its ✕ and its command | In Chromium (the Windows app) 1 px above the command and up to 1.5 px above the ✕, in WebKit up to half a pixel | One baseline in both, the ✕ within half a pixel of their middle; step rows too |
+| SubRouter: check the delay | "Done" 1.3 s after the last reply on the real account, 4 s and more when it is slow; the figure missed the last call ($0.000084 for $0.000104) | "Done" at once with "≥"; "≈" with every call in it 8 to 9 s later |
+| The oldest macOS | 10.13 in the package, a blank window below 13.3 | 13.3 |
+| `--run` going on to Opus by itself | After a failure or a run without changes, on any other provider | Only with `--escalate` |
+
+**SubRouter's account, measured** in two real runs of 5 and 4 calls (deepseek-v4.1-flash-1214, $0.0002 together): it answers in 0.3 to 0.9 s in the middle case, nine of ten in under 2 s, once in 7 s. It books a call 0 to
+5.3 s after its end. Its request log can't be read with the key, only on the website. The new way was then checked against a stand-in that books after 5.2 s and answers after 1.5 s:
+"Done" 0.1 s after the last reply, the figure 8 to 9 s after it, also with a second message sent meanwhile, a fix round, an exit right after the answer, a new conversation, a
+router's chat, the window's core and `--run`. It has not run against the real account since the change.
+
+A fresh reader went through the change for faults and found five, all fixed: a fallback to another key of the same account counted calls twice; a model switch, a hand-off or `--escalate`
+within those seconds lost the figure; a run whose start the account didn't tell made the next one too cheap; the spend cap missed what came after the next message had begun, in a fix
+round without an answer from the account, and in subagents. A sixth stays, as before: two tazuna processes on one account at the same moment count each other's calls.
+
+**Found on the way.** A run on SubRouter without `--price` ended after 6 s on "without a price", though tazuna keeps SubRouter's list: it is used now, and that request is gone. A
+question the router answered as a chat stood in the run log at $0, so neither today's spend nor the spend cap had it.
+
+**Checks on this build.** 741 Rust tests. In the terminal: receipts 68 (44 before), working 144, transcript 94, welcome 96, cockpit 99, pickers 266, writing 129, continuity 40, recovery 46,
+states 73, P0's 25. In the window, in Chromium and WebKit: P0's 64, work 155, reading 76, navigation 69, settings 109, composer 226, models 74, review 98, looks 1,650, workflows 80, journeys 66,
+motion 104. The package, built again without a signature, says macOS 13.3.
+
+**Left for a person:** what review 48 lists, without the macOS question.
 
 ## Blocked or deliberately excluded
 

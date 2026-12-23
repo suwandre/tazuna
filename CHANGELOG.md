@@ -49,7 +49,9 @@ Esc stops everything a reply had planned, not only the step at work, and after i
 doing. When Claude is overloaded or limits you, tazuna says so and counts down to the next try, where it said "thinking". A
 message sent while Claude works waits at the bottom until Claude takes it. A run ends with one report: every file it changed, how
 tazuna's checks of it went, and what the rounds that fixed them came to. A run whose checks still fail no longer reads "✓ done",
-and Esc ends the checks as well. What a run on SubRouter cost comes from your account there; the figure was the lowest possible one.
+and Esc ends the checks as well. What a run on SubRouter cost comes from your account there, a few seconds after the reply; the figure was the lowest
+possible one. `tazuna --run` stays with the model you gave it: it no longer goes on to Claude Opus when that model fails or changes no file, unless you
+add `--escalate claude-opus-5-5`. The desktop app needs macOS 13.3, and says so instead of staying blank.
 A conversation open in the terminal and in the desktop app is one conversation: what you send in one shows in the other. `/desktop`
 opens the one you are in there, and `tazuna --resume ID` goes to its folder.
 In the terminal, `/exit`, `/quit`, `exit` and `quit` on their own now leave tazuna, and a message you left without an answer is in the box when you come back.
@@ -305,7 +307,11 @@ A long conversation no longer slows the terminal or warms the machine: it takes 
 - **What SubRouter charged (both):** SubRouter answers with whichever of a model's providers it picks, and doesn't say which. tazuna
   counted the cheapest, and the dearest costs a median of 11 times that. It now reads what your account used before and after a run and
   shows that, as "≈" or "about". Where that can't be told, the cost says "≥" or "at least". The spend cap goes by the account
-  too. The reading is free and uses the key you already have there.
+  too. The reading is free and uses the key you already have there. Nothing waits for it: a reply ends at once with "≥", and "≈" follows
+  about ten seconds later, as SubRouter books a call up to five seconds after it. `--run` waits for it, since its one line says the cost.
+- **Today's spend and SubRouter's balance (both)** are read again once a run is booked. They were read at its end, without its last calls.
+- **SubRouter without `--price` (terminal):** a run there starts at the lowest listed price. It ended after six seconds on "without a price".
+- **A question answered as a chat (both)** counts in today's spend and towards your spend cap. The run log had it at $0.
 - **At your spend cap (both):** a run that reaches it says so and where to raise it. It said "$1.20 spent", what had been left of the
   cap, and the window called it a provider's failure.
 - **One conversation in two windows (both):** what you send in one, terminal or desktop app, shows in the other within about a second of its
@@ -361,6 +367,9 @@ A long conversation no longer slows the terminal or warms the machine: it takes 
 - **Broken off after some steps (both):** says that the steps are kept and that "go on" continues. Only Retry was offered.
 - **"a" in a question (terminal):** says how far it goes, "allow for this session", as the desktop app's button does. It said "always". In a narrow window it still does.
 - **"effort" and Enter in the palette (desktop):** keeps the level in use, where the list now starts. It began on the lowest, so Enter took it.
+- **`--run` keeps your model (terminal):** a run on another provider that failed or changed no file went on to Claude Opus by itself. It now does that only
+  with `--escalate MODEL[:EFFORT]`. `--no-escalate` still works and changes nothing.
+- **A step and its command on one line (desktop):** in the Windows app a check's title stood a pixel above its command, and so did the words of a step.
 - **Smaller things (desktop):** the icons on a sidebar row cover the title's end cleanly, and the context reads "920 tokens" where the model's
   limit isn't known; it was a bare number.
 
@@ -462,7 +471,15 @@ Long conversations, before → now, Mac arm64, a made-up conversation with a sta
 everything open: 150 messages 74.5 → 4.5%, 600 messages 97 → 10.5% and 829 → 467 MB. The window's core at 150 messages 18.8 → 1.0% and 83 → 70 MB, its page
 at 600 messages about 42 → 37% in WebKit. To the first screen 15.9 → 16.1 ms (paired +0.1) (24 starts each); a letter typed is on screen after 0.41 → 0.41 ms; memory
 at the start 7.10 → 7.06 MB. CLI 9,042,208 → 9,058,752 bytes. 735 Rust tests passed, 6 ignored.
-No prompt or tool change, except the two notes a stopped turn keeps, so no token or quality run. No paid model calls.
+
+SubRouter's figure, two real runs on 2026-12-23 (deepseek-v4.1-flash-1214, 5 and 4 calls, about $0.0002 together): the account answers in 0.3 to
+0.9 s in the middle, nine in ten under 2 s, once in 7 s, and books a call up to 5.3 s after it ends. Read at the run's end, as first built, that held
+"Done" back by 1.3 s and still missed the last call ($0.000084 of $0.000104, and $0.000064 of $0.000084). Now, against a stand-in as slow as the
+slowest seen, "Done" comes 0.1 s after the last reply and the whole figure 8 to 9 s later; not yet run against the real account. Before → now, Mac
+arm64, in turn, 24 each: to the first screen 15.4 → 15.5 ms (paired +0.1, spread 0.4); a letter typed is on screen after 0.47 → 0.43 ms; memory at the
+start 6.80 → 6.95 MB (paired +0.02), all within noise. CLI 9,058,752 → 9,108,368 bytes. `desktop/review/receipts.py` grew from 44 to 68. 741 Rust
+tests passed, 6 ignored.
+No prompt or tool change, except the two notes a stopped turn keeps, so no token or quality run. No paid model calls but those two.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are
 

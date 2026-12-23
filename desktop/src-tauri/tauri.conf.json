@@ -39,7 +39,10 @@
     ],
     "externalBin": [
       "binaries/tazuna"
-    ]
+    ],
+    "macOS": {
+      "minimumSystemVersion": "13.3"
+    }
   },
   "plugins": {
     "updater": {

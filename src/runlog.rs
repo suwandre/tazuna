@@ -196,6 +196,14 @@ impl Run {
         self.cost += usd;
     }
 
+    /// The same for a call that ended before: the cheaper lane's, where the run has moved on from it.
+    pub fn add_late(&mut self, usd: f64) {
+        self.cost += usd;
+        if let Some(l) = &mut self.lane {
+            add_to(l, usd);
+        }
+    }
+
     /// The tests gave no result (`why`: "could_not_run" or "timed_out"): the command is kept, no round is counted.
     pub fn no_verify(&mut self, cmd: &str, why: &'static str) {
         self.verify_cmd = Some(cmd.to_string());
@@ -373,6 +381,48 @@ impl Run {
             line["lane"] = l.clone();
         }
         line
+    }
+}
+
+/// Spaces after a line whose cost is still to come: the figure may take more digits (`amend`).
+pub const ROOM: &str = "                        ";
+
+/// More was charged for a run than its line counted: the cheaper lane's part too, where it moved on to claude.
+pub fn add_to(line: &mut Value, add: f64) {
+    line["cost_usd"] = json!(((line["cost_usd"].as_f64().unwrap_or(0.0) + add) * 1e6).round() / 1e6);
+    if line["lane"].is_object() {
+        add_to(&mut line["lane"], add);
+    }
+}
+
+/// The same in the log itself: the line of run `id`, one of the last, is written again in its place and at its length, so a
+/// run stays one line, whoever reads or appends meanwhile, and no other window takes it for a new turn (`newer`).
+pub fn amend(log: &Path, id: &str, add: f64) {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::OpenOptions::new().read(true).write(true).open(log)?;
+        let from = f.metadata()?.len().saturating_sub(4 << 20);
+        f.seek(SeekFrom::Start(from))?;
+        let mut tail = vec![];
+        f.read_to_end(&mut tail)?;
+        let mut at = tail.len();
+        for l in tail.rsplit(|b| *b == b'\n') {
+            at -= l.len();
+            if let Some(mut line) = serde_json::from_slice::<Value>(l).ok().filter(|v| v["id"] == id) {
+                add_to(&mut line, add);
+                let text = line.to_string();
+                if text.len() <= l.len() {
+                    f.seek(SeekFrom::Start(from + at as u64))?;
+                    f.write_all(format!("{text}{}", " ".repeat(l.len() - text.len())).as_bytes())?;
+                }
+                break;
+            }
+            at = at.saturating_sub(1);
+        }
+        Ok(())
+    };
+    if add != 0.0 && let Err(e) = write() {
+        eprintln!("run log: {e}");
     }
 }
 
@@ -593,6 +643,42 @@ pub fn print_recent(base: &Path, n: usize) -> anyhow::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cost that comes after its line: the line changes in its place and at its length, the others not at all, and no
+    /// other window takes it for a new turn.
+    #[test]
+    fn a_late_cost_changes_its_own_line_alone() {
+        let dir = std::env::temp_dir().join(format!("tazuna-amend-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let log = dir.join("runs.jsonl");
+        let line = |id: &str, prompt: &str| json!({"id": id, "prompt": prompt, "cost_usd": 0.5, "meta": {"session_id": "s", "recording": "other"}}).to_string();
+        std::fs::write(&log, format!("{}\n{}{ROOM}\n{}\n", line("a", "one"), line("b", "zwei – ünï"), line("c", "three"))).unwrap();
+        let (before, len) = (std::fs::read_to_string(&log).unwrap(), std::fs::metadata(&log).unwrap().len());
+        amend(&log, "b", 0.123456789);
+        let after = std::fs::read_to_string(&log).unwrap();
+        let rows: Vec<Value> = after.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        assert_eq!((rows.len(), after.len() as u64, rows[1]["cost_usd"].as_f64(), rows[1]["prompt"].as_str()), (3, len, Some(0.623457), Some("zwei – ünï")));
+        assert_eq!((after.lines().next(), after.lines().last()), (before.lines().next(), before.lines().last()));
+        assert_eq!(newer(&log, len, "s", Path::new("mine")), (0, len));
+        // a run that moved on to claude: the cheaper lane's part of it too
+        let mut run = Run::chat("t", 0.0);
+        run.add_cost(0.1);
+        run.escalated(false, Some(("SubRouter".into(), "K".into())));
+        run.add_cost(1.0);
+        run.add_late(0.2);
+        let mut l = run.cut(0.0, &json!({}));
+        assert_eq!((l["cost_usd"].as_f64(), l["lane"]["cost_usd"].as_f64()), (Some(1.3), Some(0.3)));
+        add_to(&mut l, 0.1);
+        assert_eq!((l["cost_usd"].as_f64(), l["lane"]["cost_usd"].as_f64()), (Some(1.4), Some(0.4)));
+        // a line without room for more digits, a run that is not there, a log that is gone: nothing is written
+        for id in ["a", "x"] {
+            amend(&log, id, 0.123456789);
+        }
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), after);
+        std::fs::remove_dir_all(&dir).unwrap();
+        amend(&log, "a", 1.0);
+        assert!(!log.exists());
+    }
 
     #[test]
     fn baseline_keeps_the_joined_output_for_later_checks() {

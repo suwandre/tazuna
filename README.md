@@ -22,7 +22,7 @@ curl -fsSL https://raw.githubusercontent.com/suwandre/tazuna/main/install.sh | s
 irm https://raw.githubusercontent.com/suwandre/tazuna/main/install.ps1 | iex
 ```
 
-**Prefer a desktop app?** Pick a `desktop-v` build on the [releases page](https://github.com/suwandre/tazuna/releases).
+**Prefer a desktop app?** Pick a `desktop-v` build on the [releases page](https://github.com/suwandre/tazuna/releases). On a Mac it needs macOS 13.3 or later.
 [Desktop setup](docs/GUIDE.md#desktop) · [Manual install and updates](docs/GUIDE.md#terminal)
 
 ## Start

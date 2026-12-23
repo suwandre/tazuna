@@ -536,7 +536,13 @@ pub fn serve(args: &[String]) -> Result<()> {
             Some(m) => m,
             None => match rx.recv() {
                 Ok(m) => m,
-                Err(_) => return Ok(()), // stdin closed: tazuna is done with us
+                Err(_) => {
+                    // stdin closed: tazuna is done with us, but for what the last run cost (a chat's one answer; live.rs
+                    // `end_child`)
+                    drop(loop_);
+                    crate::meter::wait();
+                    return Ok(());
+                }
             },
         };
         if msg["type"] == "user" {
@@ -1385,8 +1391,7 @@ impl Loop {
                 Ok((call, api, price)) if api == self.api => {
                     self.call = call;
                     self.price = price;
-                    let (add, floor) = crate::meter::switch(&url, &key, &self.model);
-                    self.cost += add;
+                    let floor = crate::meter::switch(&url, &key, &self.model);
                     // subagents from here on on this route too (a route's key is a key, never a sign-in)
                     if self.spawn.is_some() {
                         self.spawn = spawner(&url, "", Some(key.clone()), &self.model, api);
@@ -1845,7 +1850,7 @@ impl Loop {
             self.task = (std::time::Instant::now(), self.cost);
         }
         let ((began, start), mut turns, mut usage) = (self.task, 0, [0u64; 3]);
-        crate::meter::begin();
+        crate::meter::begin(followup);
         // `acted`: this run called a tool (a chat that says what it does next and stops there is nudged on only then)
         // `carry_ons`: the nudges on a stopped announcement, each after a tool call since the one before
         let (mut nudges, mut answered, mut acted, mut carry_ons) = (0, String::new(), false, 0);
@@ -1900,20 +1905,23 @@ impl Loop {
                 s.comp.last_input = input;
             }
             let took = began.elapsed().as_millis() as u64;
-            // on SubRouter: what its account says the run was charged (meter.rs)
-            let settled = crate::meter::settle(subtype == "error_during_execution");
-            s.cost += settled.map_or(0.0, |x| x.0);
             let mut r = json!({"type": "result", "subtype": subtype, "is_error": subtype != "success", "result": text,
                 "num_turns": turns, "total_cost_usd": s.cost, "session_id": s.session, "duration_ms": took,
                 "usage": {"input_tokens": usage[0], "cache_creation_input_tokens": 0, "cache_read_input_tokens": usage[1], "output_tokens": usage[2]}});
-            if let Some((_, from)) = settled {
-                r["tazuna_basis"] = json!(from);
+            // on SubRouter it is at the cheapest price for now: `cost_settled` says what the account booked, seconds later and
+            // on top of this count (meter.rs)
+            let settling = crate::meter::settles().then(|| format!("{}-{}", std::process::id(), RESULTS.fetch_add(1, Ordering::Relaxed)));
+            if let Some(id) = &settling {
+                (r["tazuna_basis"], r["tazuna_settling"]) = (json!("at_least"), json!(id));
             }
             // the tries of a call that never answered: in this run, not the next one's first call
             if UNCOUNTED.get() > 0 {
                 r["tazuna_uncounted"] = json!(UNCOUNTED.replace(0));
             }
             (s.out)(&r);
+            if let Some(id) = settling {
+                crate::meter::settle(move |add, from| emit(&json!({"type": "system", "subtype": "cost_settled", "of": id, "add": add, "tazuna_basis": from})));
+            }
         };
         if let Some(focus) = manual {
             return match self.compact("manual", None, false, focus, &mut usage) {
@@ -2877,7 +2885,7 @@ impl Loop {
         // per subagent: where the answers to its questions go (and a permission mode's change, to a writer)
         let mut answers: Vec<Option<std::sync::mpsc::Sender<Value>>> = vec![None; calls.len()];
         let spent = Arc::new(std::sync::atomic::AtomicU64::new(0.0f64.to_bits()));
-        let (base, mut running, mut stops) = (self.cost, 0, 0);
+        let (base, mut running, mut stops) = (self.cost + crate::meter::more(), 0, 0);
         while done.iter().any(Option::is_none) {
             // a stop: none starts any more, one waiting for an answer gets none; the others' calls hear it (`stop_pending`)
             if stops > 0 || stop_pending() {
@@ -4417,6 +4425,10 @@ fn price(http: &ureq::Agent, url: &str, key: &str, model: &str) -> Result<(Price
     if let Ok(v) = std::env::var("TAZUNA_PRICE") {
         return Ok((price_override(&v)?, api(model.starts_with("gpt-"))));
     }
+    // nor does SubRouter, whose own names no price: tazuna's kept one does (a run there ended on "without a price" after 6 s)
+    if crate::models::subrouter_base(url).is_some() && let Some(p) = crate::models::subrouter_price(model) {
+        return Ok((p, api(model.starts_with("gpt-"))));
+    }
     let mut r = http.get(format!("{url}/models")).header("Authorization", format!("Bearer {key}")).call()?;
     let status = r.status().as_u16();
     let list: Value = serde_json::from_str(&r.body_mut().with_config().limit(50 << 20).read_to_string()?)?;
@@ -4456,6 +4468,9 @@ fn price(http: &ureq::Agent, url: &str, key: &str, model: &str) -> Result<(Price
     };
     Ok((p, api(openai)))
 }
+
+/// Runs ended here, a number for the one a `cost_settled` is about.
+static RESULTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 /// The model's price is its router's pick's, call by call: no list price goes to the screen, where 0 would read "free".
 static PRICE_VARIES: AtomicBool = AtomicBool::new(false);

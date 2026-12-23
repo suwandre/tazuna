@@ -89,9 +89,13 @@ function CheckRow({ c, undone, className = "" }: { c: Checked; undone?: boolean;
           : c.state === "failed" ? <X size={14} strokeWidth={1.75} className={`flex-none ${undone ? "text-faint" : "text-bad"}`} />
           : c.state === "running" ? <LoaderCircle size={14} strokeWidth={1.75} className="flex-none animate-spin text-live" />
           : c.state === "stopped" ? <Square size={11} strokeWidth={2} className="mx-[1.5px] flex-none fill-current text-warn" /> : <Minus size={14} strokeWidth={1.75} className="flex-none text-faint" />}
+        {/* one baseline for its words: centred each for itself, the system font stood a pixel above Geist Mono. As even in
+            height as the icon, so both are rounded to the same pixel */}
+        <span className="flex min-w-0 flex-1 items-baseline gap-2 leading-[18px]">
         <span className={`flex-none ${bad ? "font-medium text-bad" : undone ? "text-faint" : "text-ink-2"}`}>{said}{undone ? ", before the undo" : c.sentBack ? ", sent back to be fixed" : ""}</span>
         <code title={c.cmd} className="min-w-0 flex-1 truncate font-mono text-[11.5px] text-faint">{c.cmd}</code>
         {(c.state === "passed" || c.state === "failed" || c.state === "stopped") && <span className="flex-none text-[12px] tabular-nums text-faint">{c.secs < 10 ? tenths(c.secs) : dur(c.secs)}</span>}
+        </span>
         {c.output && !undone && <button onClick={() => setOpen(!open)} aria-expanded={open} className={quietButton}>{open ? "Hide output" : "Show output"}</button>}
       </div>
       {open && !undone && <pre className="mx-3 mb-2.5 max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]">{c.output}</pre>}
