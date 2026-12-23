@@ -16,47 +16,49 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, its lists answer the mouse, its message box takes the keys, pastes and images you give it, a stop, a wait and a retry say what they are, a run says all it changed, how its checks went and what it cost, one conversation goes on as one in the terminal and the desktop app, what breaks off can be picked up, an error says what helps, and a long conversation costs little more than a short one
+## 0.11.0 (2026-12-23): one conversation in the terminal and the desktop app, what breaks off can be picked up, and a long one stays quick
 
-What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
-order of name and no longer move when you open a conversation, and two of the same name say which is which
-("client-a/app", "client-b/app"). Search finds every conversation by its name, however old. Every menu in the sidebar
-has one order, with what takes something away last. Clicking elsewhere while you rename keeps the new name; Esc drops
-it. In the model picker, a search shows one model's providers together, each with its effort levels and price, and your
-pins are rows with the same. An effort you choose stays with that model on that provider. Nine models that cost money
-were listed as free: they no longer are. Review says what is staged, takes a revert back with Undo, and never writes over
-a file that changed since you opened it. Comments stay with their line when the file changes. No key answers a question
-of tazuna's that something covers; Review shows the question under the diff. A conversation that ends while you are
-elsewhere says New or Failed in the sidebar. A terminal that ends badly stays and says why, and a program that ignores
-Stop can be ended with **Force stop**. On Windows, Ctrl+C in the terminal copies when text is selected, and Ctrl+V pastes.
-Settings says "Saved" only for what was saved, and why where it wasn't. A key is checked with its provider before it is
-kept, and can be removed. Turning off "Answer general questions as a chat" now holds for new conversations too; it was
-forgotten by the next one. ⌘+, ⌘- and ⌘0 (Ctrl elsewhere) change the text size. Rows in the sidebar, the end of a reply
-and what closes move or fade instead of jumping, and a working window uses about a quarter less of a processor core.
-In the terminal, a first start with nothing set up says so and names the ways to a model. A message sent before one is
-ready stays in the box, and a model that becomes ready while tazuna is open is noticed. A question about a long command
-shows all of it before you answer, in the terminal and in the window. In the terminal, what you scrolled up to read stays
-where it is while the reply goes on, a click on "ran 8 tools" opens all eight, a table too wide for the screen becomes a
-block for each row, and `/diff` shows the changes whatever your git settings and folder are. Cockpit, the terminal's second
-design (Ctrl+T), is one column of figures that are whole at every size, and lists what it leaves out. A lost cache is counted
-only when it was lost, a step's time is the time it ran, and `tazuna -c` opens a conversation of several sittings whole. The
-terminal's lists answer the mouse: a click marks a row, a second one takes it, a click outside closes the list. `/model` puts one
-model's providers under its name, `/resume` shows and sets your pins (`p`), and `/login` asks a key's provider before it keeps
-the key, and can take one out (Ctrl+X). In the terminal's message box, Option (Ctrl on Linux and Windows) with an arrow or ⌫ goes by
-words, a pasted image is one short name, a long paste says how much of it isn't on screen, and Ctrl+V pastes text too. `/vim`
-has the commands you would expect. An image too large for a provider is made smaller on a Mac, and one that can't be sent is said.
-Esc stops everything a reply had planned, not only the step at work, and after it "go on" goes on: the model remembers what it was
-doing. When Claude is overloaded or limits you, tazuna says so and counts down to the next try, where it said "thinking". A
-message sent while Claude works waits at the bottom until Claude takes it. A run ends with one report: every file it changed, how
-tazuna's checks of it went, and what the rounds that fixed them came to. A run whose checks still fail no longer reads "✓ done",
-and Esc ends the checks as well. What a run on SubRouter cost comes from your account there, a few seconds after the reply; the figure was the lowest
-possible one. `tazuna --run` stays with the model you gave it: it no longer goes on to Claude Opus when that model fails or changes no file, unless you
-add `--escalate claude-opus-5-5`. The desktop app needs macOS 13.3, and says so instead of staying blank.
-A conversation open in the terminal and in the desktop app is one conversation: what you send in one shows in the other. `/desktop`
-opens the one you are in there, and `tazuna --resume ID` goes to its folder.
-In the terminal, `/exit`, `/quit`, `exit` and `quit` on their own now leave tazuna, and a message you left without an answer is in the box when you come back.
-When a reply fails, tazuna says why in words and what helps: the desktop app has a button that opens the right setting.
-A long conversation no longer slows the terminal or warms the machine: it takes about as much of the processor as a short one.
+What changes for you, first where something you do now means something else:
+
+- **Esc** stops everything a reply had planned, not only the step at work, and a run's checks too. "go on" after it goes on: the model remembers
+  what it was doing.
+- **`/exit`, `/quit`, `exit` and `quit`** on their own leave tazuna.
+- **`tazuna --run`** stays with the model you gave it. It no longer goes on to Claude Opus when that model fails or changes no file, unless you
+  add `--escalate claude-opus-5-5`.
+- **`tazuna --resume ID`** goes to that conversation's folder, and `tazuna -c` opens a conversation of several sittings whole.
+- **Auto-compact on Claude** summarizes earlier than without a setting, as its percentage says. It summarized later.
+- **In the terminal's lists** a click marks a row, a second one takes it, a click outside closes the list. In its message box, Option (Ctrl on
+  Linux and Windows) with an arrow or ⌫ goes by words, and Ctrl+V pastes text too.
+- **In the desktop app's terminal on Windows** Ctrl+C copies when text is selected, and Ctrl+V pastes.
+- **Folders in the sidebar** are in order of name and no longer move when you open a conversation. Clicking elsewhere while you rename keeps the
+  new name; Esc drops it.
+- **The desktop app needs macOS 13.3** and says so. On an older one it stayed blank.
+
+And what is better:
+
+- **One conversation in both:** open in the terminal and in the desktop app, what you send in one shows in the other. `/desktop` opens the one you
+  are in there.
+- **Nothing lost:** a run that breaks off can be picked up. A message without an answer is back in the box when you come back.
+- **A stop, a wait and an error say what they are:** when Claude is overloaded or limits you, tazuna says so and counts down to the next try. A
+  reply that fails says why in words and what helps, in the desktop app with a button that opens the right setting.
+- **One report at a run's end:** every file it changed, how the checks went, what the rounds that fixed them came to. A run whose checks still fail no
+  longer reads "✓ done". What a run on SubRouter cost comes from your account there, a few seconds after the reply; the figure was the lowest possible one.
+- **Models:** a search shows one model's providers together, with effort levels and prices, in the desktop app and in `/model`. An effort you choose stays
+  with that model on that provider. Nine models that cost money were listed as free: they no longer are. A key is checked with its provider before it
+  is kept, and can be removed.
+- **Conversations:** a right click pins one to the top of the sidebar, `p` in `/resume` does the same, and search finds every one by its name, however old.
+- **Review (desktop)** says what is staged, takes a revert back with Undo, and never writes over a file that changed since you opened it. Comments
+  stay with their line when the file changes.
+- **Questions:** a long command is shown whole before you answer. No key answers a question that something covers.
+- **Settings (desktop)** says "Saved" only for what was saved, and why where it wasn't. ⌘+, ⌘- and ⌘0 (Ctrl elsewhere) change the text size.
+- **Reading in the terminal:** what you scrolled up to read stays where it is, a click on "ran 8 tools" opens all eight, a table too wide for the
+  screen becomes a block for each row. Cockpit (Ctrl+T) is one column of figures that are whole at every size.
+- **Images and pastes in the terminal:** a pasted image is one short name, a long paste says how much of it isn't on screen, and an image too large for a
+  provider is made smaller on a Mac.
+- **A first start** with nothing set up says so and names the ways to a model.
+- **Long conversations** take about as much of the processor as short ones, and rows, closing panels and the end of a reply no longer jump.
+
+All of it:
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -367,9 +369,16 @@ A long conversation no longer slows the terminal or warms the machine: it takes 
 - **Broken off after some steps (both):** says that the steps are kept and that "go on" continues. Only Retry was offered.
 - **"a" in a question (terminal):** says how far it goes, "allow for this session", as the desktop app's button does. It said "always". In a narrow window it still does.
 - **"effort" and Enter in the palette (desktop):** keeps the level in use, where the list now starts. It began on the lowest, so Enter took it.
+- **Auto-compact on Claude (both):** a percentage you set counts from Claude's default window of 400K tokens, or from the one you set in claude itself.
+  It counted from 1M, so 50% summarized after 400K, later than no setting at all (about 367K). Now 50% summarizes between 170K and 190K, 90% between 320K
+  and 365K.
+- **A reply that thought until its output limit (both, tazuna's own models):** ends the run with the reason and what helps, a lower effort or another model. tazuna sent the
+  same request up to three times more, uncounted, and then began again.
 - **`--run` keeps your model (terminal):** a run on another provider that failed or changed no file went on to Claude Opus by itself. It now does that only
   with `--escalate MODEL[:EFFORT]`. `--no-escalate` still works and changes nothing.
 - **A step and its command on one line (desktop):** in the Windows app a check's title stood a pixel above its command, and so did the words of a step.
+- **The conversation's numbers in the status bar (desktop):** with a nearly full context and Claude's cache time both there, a window of 1100 to 1115 px, or 900 to 920, cut the
+  last figure off. The cache's share and the context give way a little earlier now.
 - **Smaller things (desktop):** the icons on a sidebar row cover the title's end cleanly, and the context reads "920 tokens" where the model's
   limit isn't known; it was a bare number.
 
@@ -475,11 +484,16 @@ at the start 7.10 → 7.06 MB. CLI 9,042,208 → 9,058,752 bytes. 735 Rust tests
 SubRouter's figure, two real runs on 2026-12-23 (deepseek-v4.1-flash-1214, 5 and 4 calls, about $0.0002 together): the account answers in 0.3 to
 0.9 s in the middle, nine in ten under 2 s, once in 7 s, and books a call up to 5.3 s after it ends. Read at the run's end, as first built, that held
 "Done" back by 1.3 s and still missed the last call ($0.000084 of $0.000104, and $0.000064 of $0.000084). Now, against a stand-in as slow as the
-slowest seen, "Done" comes 0.1 s after the last reply and the whole figure 8 to 9 s later; not yet run against the real account. Before → now, Mac
+slowest seen, "Done" comes 0.1 s after the last reply and the whole figure 8 to 9 s later. A third real run (4 calls) says the same: "≥$0.000030" with the last
+reply, 6.5 s later "≈$0.000098", what the account went down by. Before → now, Mac
 arm64, in turn, 24 each: to the first screen 15.4 → 15.5 ms (paired +0.1, spread 0.4); a letter typed is on screen after 0.47 → 0.43 ms; memory at the
 start 6.80 → 6.95 MB (paired +0.02), all within noise. CLI 9,058,752 → 9,108,368 bytes. `desktop/review/receipts.py` grew from 44 to 68. 741 Rust
 tests passed, 6 ignored.
-No prompt or tool change, except the two notes a stopped turn keeps, so no token or quality run. No paid model calls but those two.
+
+Auto-compact on Claude and the output limit, on scripted local servers with Claude Code 2.1.354: at 50% a conversation was summarized between 400K and 520K tokens,
+now between 170K and 190K; at 90% after 400K, now between 320K and 365K; without a setting at about 367K, as before. A reply that thought until its limit went
+out again: six calls in 56 s and still going, now one. 745 Rust tests passed, 6 ignored.
+No prompt or tool change, except the two notes a stopped turn keeps, so no token or quality run. The three short runs on SubRouter were the only paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are
 

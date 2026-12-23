@@ -336,6 +336,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-23, 0.11.0 goes out at the user's word, with everything since 0.10.0's roadmap groups. A minor: Esc, `/exit`, `--run` and the lists' mouse mean something else than before. Kept as decided:
+  after Esc "go on" knows the steps, which costs their input again; full access is not carried into the desktop app by `/desktop`; edited files are replaced whole, so a crash leaves
+  no half a file, at the price of their Finder tags. In the same release: Auto-compact on Claude sets Claude's default window of 400K beside its percentage, as the percentage alone counts from 1M; and
+  a reply that spends its output limit on thinking ends the run, as the same request again would do the same.
 - 2026-12-23, review 49 (the user's answers to Sign-off): SubRouter's figure was tried on the real account, two short runs, $0.0002 together. The account books
   a call up to 5.3 s after it ended, so the figure read at "Done" missed the last call and had held "Done" up by 1.3 s. A run now ends at once as "at least", and
   the engine reads on beside whatever comes next until two readings two seconds apart agree, six seconds or more after the last call (15 s at most). A run that begins before that

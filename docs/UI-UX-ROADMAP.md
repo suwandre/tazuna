@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 49 (2026-12-23), the user's answers to Sign-off; review 48 did what of Sign-off needs no person, 47 S5, 46 S4, 45 S3, 44 S1, 43 C6, 42 C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
-28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 to C6, S1, S3 to S5 and Sign-off are not released. The user has approved all of them. Next are the steps that need the user (end of the review 49 results). Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 49 (2026-12-23), the user's answers to Sign-off. All 21 groups are done, approved and released: P0 to D3 in 0.10.0, D4 to D9, C1 to C6, S1, S3 to S5
+and Sign-off in 0.11.0. What needs a person is left (end of the review 49 results); then comes a time of using the app, and another round after it. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -819,6 +819,10 @@ question the router answered as a chat stood in the run log at $0, so neither to
 **Checks on this build.** 741 Rust tests. In the terminal: receipts 68 (44 before), working 144, transcript 94, welcome 96, cockpit 99, pickers 266, writing 129, continuity 40, recovery 46,
 states 73, P0's 25. In the window, in Chromium and WebKit: P0's 64, work 155, reading 76, navigation 69, settings 109, composer 226, models 74, review 98, looks 1,650, workflows 80, journeys 66,
 motion 104. The package, built again without a signature, says macOS 13.3.
+
+**After it, for 0.11.0** (2026-12-23): a third real run on SubRouter, 4 calls, $0.0001: "≥$0.000030" with the last reply, "≈$0.000098" 6.5 s later, exactly what the account went
+down by. The user keeps what was open: "go on" remembers the steps, `/desktop` opens on Auto from a conversation with full access, and edited files are replaced whole (Finder tags on them go).
+Two finished fixes came along: Auto-compact on Claude counts from 400K, and a reply that thought until its output limit ends the run.
 
 **Left for a person:** what review 48 lists, without the macOS question.
 

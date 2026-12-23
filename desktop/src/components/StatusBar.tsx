@@ -24,7 +24,7 @@ export function useCompact(blocks: number, busy: boolean, send?: () => Promise<u
  * not, and a press in one showed "Compacting…" in the next); "Compacting…" too while a compaction runs (`running`). */
 function BarCompact({ blocks, busy, send, running }: { blocks: number; busy: boolean; send?: () => Promise<unknown>; running?: boolean }) {
   const [pending, press] = useCompact(blocks, busy, send);
-  return <span className="-ml-2 flex max-[900px]:hidden"><CompactButton pending={pending || !!running} onClick={running ? () => {} : press} className="h-5 px-1.5 text-[11.5px]" /></span>;
+  return <span className="-ml-2 flex max-[960px]:hidden"><CompactButton pending={pending || !!running} onClick={running ? () => {} : press} className="h-5 px-1.5 text-[11.5px]" /></span>;
 }
 
 /** The Compact button: small and quiet, "Compacting…" with a spinner while pending and then while the compaction runs,
@@ -159,7 +159,7 @@ function Version({ version, compact }: { version: string; compact?: boolean }) {
   if (newer) return <button onClick={() => checkUpdate(true)} title={`tazuna desktop ${up.version} is out: see what changed and install`} className={`${base} font-medium text-accent-ink`}>
     <ArrowUpCircle size={12} strokeWidth={1.75} aria-hidden="true" />Update to {up.version}</button>;
   return (
-    <button onClick={check} title="Check for updates" aria-live="polite" className={`${base} text-faint hover:text-ink ${compact ? "max-[1100px]:hidden" : "max-[720px]:hidden"}`}>
+    <button onClick={check} title="Check for updates" aria-live="polite" className={`${base} text-faint hover:text-ink ${compact ? "max-[1160px]:hidden" : "max-[720px]:hidden"}`}>
       {said === "checking" ? <><LoaderCircle size={11} strokeWidth={2} className="animate-spin" aria-hidden="true" />checking</>
         : said === "none" ? <><Check size={12} strokeWidth={2} className="text-ok" aria-hidden="true" />up to date</>
         : <>tazuna {version}</>}
@@ -239,10 +239,10 @@ export function StatusBar({ usage: u, version, idle, numbers = true, accounts = 
       )}
       <span className="flex-1" />
       {/* a zero says nothing yet (a conversation before its first reply, a provider that reports no cache): not shown */}
-      {numbers && !idle && u.contextPct > 0 && <span className={`${item} max-[900px]:hidden`} title={u.contextFull ? `This conversation's context, of ${windowSaid(u)}` : "This conversation's context"}>context <span className={u.contextPct >= CONTEXT_WARN ? "font-medium text-warn" : b}>{u.contextPct}%</span> of {u.contextMax}</span>}
+      {numbers && !idle && u.contextPct > 0 && <span className={`${item} max-[960px]:hidden`} title={u.contextFull ? `This conversation's context, of ${windowSaid(u)}` : "This conversation's context"}>context <span className={u.contextPct >= CONTEXT_WARN ? "font-medium text-warn" : b}>{u.contextPct}%</span> of {u.contextMax}</span>}
       {/* compaction by the context it frees, gone with it on a narrow bar */}
       {numbers && !idle && (compacting || onCompact && compactable(canCompact, u, !!busy)) && <BarCompact key={thread} blocks={blocks} busy={!!busy} send={onCompact} running={compacting} />}
-      {numbers && !idle && u.cachedPct > 0 && <span className={`${item} max-[1100px]:hidden`} title="Input read from the cache in this conversation">cache <span className={b}>{pctText(u.cachedPct)}%</span></span>}
+      {numbers && !idle && u.cachedPct > 0 && <span className={`${item} max-[1160px]:hidden`} title="Input read from the cache in this conversation">cache <span className={b}>{pctText(u.cachedPct)}%</span></span>}
       {/* Claude's cache: under a minute and cold in the warning colour (the next message re-reads the whole context); on a
           narrow bar it goes last, after the context */}
       {cache && warm != null && <span className={`${item} max-[800px]:hidden ${warm < 1 ? "text-warn" : ""}`} title={warmSaid(cache, warm)}>
