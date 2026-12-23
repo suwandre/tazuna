@@ -82,6 +82,10 @@ Two paths, chosen by where the code may go (`--data trusted|any`):
 
 ## Next
 
+**The user's next features** (2026-12-24, order and reasons in the decision log): finding earlier conversations (built,
+unreleased); automations, prompts on a schedule; the phone, with a way to this computer from any network; the website, with
+sign-in and synced stats and settings. Each is designed first, and measured where it touches tokens or quality.
+
 1. **Daily-driver gaps** (the user's bar for real use: "not comfortable yet"). Done in 0.0.18: permission modes and plan
    mode, input editing and history, resume, subagents under their call. Done after 0.0.18: slash commands (claude runs
    them in stream mode; tazuna shows their output, marks /clear and /compact, completes them with tab), `@` file

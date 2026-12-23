@@ -89,7 +89,7 @@ async function open(browser, { w = 1240, h = 860, theme = 'light' } = {}) {
     const t = await open(browser);
     const search = async () => {
       await t.p.keyboard.press('Control+k'); await t.wait(); await t.p.keyboard.press('Tab'); await t.wait();
-      await t.p.keyboard.type('partial refunds'); await t.p.getByRole('dialog').getByText('keep the old rounding').waitFor(); await t.shot('found');
+      await t.p.keyboard.type('partial refunds'); await t.p.getByRole('dialog').getByText('keep the old rounding').waitFor(); await t.shot('palette');
       await t.p.keyboard.press('Enter'); await t.wait(700);
     };
     const want = 'And do the same for partial refunds, but keep the old rounding for orders before the switch';
