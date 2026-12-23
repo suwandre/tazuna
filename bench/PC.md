@@ -560,6 +560,60 @@ Work and sessions (median per setup; `tazuna-claude` is tazuna on the Claude CLI
   that stop spun a core for 10 hours (an ignored SIGHUP under `nohup`), fixed in 0.4.26.
 - Linux: the leftover processes the round ended are in the rows' `left_running` (omp's worker daemon, Cline's hub).
 
+## 0.9.0 round, Windows, 2026-12-23
+
+The first Windows baseline: a laptop with a Ryzen 9 9955HX3D (32 threads) and 96 GB, Windows 11 26200 on AC, Defender on,
+behind the loopback-only firewall ([Windows](#windows)). tazuna 0.9.0, Claude Code 2.1.355, the others as pinned in
+[`windows/install.sh`](windows/install.sh), node 24.4.0. Not to be set beside the 0.4.24 tables: other versions, and Windows
+counts differently. [Rows](realwork/pc-090-windows/), without screen previews. Medians; "input" is `ready_ms`, the typed
+marker on the screen; times in ms, memory in MiB, CPU in ms unless marked.
+
+| CLI | Input | Cold input | CPU to start | Idle footprint | Idle CPU |
+|---|---:|---:|---:|---:|---:|
+| **tazuna 0.9.0** | **209** | **243** | **127** | **2.1** | 0.18% |
+| Maki | 410 | 607 | 161 | 39.1 | 1.44% |
+| pi | 450 | (451) | 406 | 48.7 | 0.44% |
+| Dirge | 529 | 668 | 247 | 11.2 | 3.87% |
+| Goose | 535 | 814 | 170 | 23.0 | 0.00% |
+| Codex | 728 | | 576 | 40.2 | 1.11% |
+| Claude Code | 748 | 1,524 | 667 | 39.5 | 0.44% |
+| OMP | 943 | | 590 | 314.1 | 2.44% |
+| OpenCode | 1,059 | | 1,520 | 300.7 | 2.43% |
+| Crush | 1,068 | | 260 | 40.4 | 0.13% |
+| Vibe | 1,157 | | 495 | 281.9 | 14.26% |
+| Gemini CLI | 2,553 | | 6,604 | 231.3 | 1.82% |
+| Copilot | 2,898 | | 2,887 | 129.2 | 1.73% |
+| Aider | 3,293 | | 2,438 | 157.2 | 0.04% |
+| Kilo Code | 5,864 | | 7,370 | 793.9 | 6.33% |
+
+Input and CPU: 20 launches for the six with a cold figure, 5 for the rest. pi's cold launch is not one: node.exe in Program
+Files stays in memory.
+
+| Setup | One reply, CPU | 100 turns, peak | 10 min, CPU | 10 min, footprint at the end | Ten at once, idle footprint | Key shown, at rest / streaming | Escape stops a command |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **tazuna** | 539 | 36.3 | 23,959 | **8.0** | 23.0 | 0.4 / 0.5 | **no** |
+| tazuna-claude | 1,603 | 24.2 | 29,153 | 54.1 | 21.4 | 0.4 / 0.5 | **no** |
+| Claude Code | 662 | 150.1 | **8,572** | 65.4 | 396.5 | 1.3 / 1.3 | 238 ms |
+| pi | 423 | 95.3 | | | 540.7 | 1.9 / 2.3 | |
+| Codex | 1,570 | 68.4 | | | 371.4 | 33.7 / 32.2 | |
+
+- tazuna has the first input of the 15, cold too, and the smallest idle footprint.
+- **It is behind in ten minutes of steady work: 2.8 times Claude Code's CPU on its own loop, 3.4 times through the Claude
+  CLI** (level on the Mac since 0.4.12). It starts about ten processes a turn, git for the most part, each dear on Windows:
+  the likely cause, not measured apart. `after_result` runs git on the thread that draws, so a reply's end waits for it;
+  no answer came later than 0.6 s in the nine sessions.
+- **Escape stops a running command on neither path** (0 of 6), and through the Claude CLI `sh` and `sleep` outlive tazuna.
+- **Large pastes fail on both paths** at 64 KiB and 1 MiB (12 of 12): they arrive key by key. Claude Code: 65 and 961 ms.
+- tazuna's peak of about 100 MiB after a first message is a short start of Claude Code (92 MiB) for its model list.
+- Failures as on the Mac: OMP's ui, typing, large input and cancel; OpenCode's typing and 1 MiB paste; Codex's 1 MiB paste;
+  Goose's network row; `large-read`, cut by every CLI's cap. Here only: pi's 1 MiB paste, OpenCode's 64 KiB one, and single
+  runs of Claude Code (first launch after a boot, input not cleared), pi (cancel) and Codex (two slow exits).
+- The round paused after 100 of the 120 cold launches; the PC was forced off and Defender updated its definitions before the
+  rest. Those 20 were slower for every CLI (Claude Code cold 1.80 s against 1.51); they are in the medians, which move by at
+  most 7%.
+- A first round on 2026-12-22 is not kept: ended processes counted as alive (their handles lacked SYNCHRONIZE), which
+  added 33 KB and a slower sample each. The self-test now covers it.
+
 ## Reproduce
 
 Use Python 3.14 with `pyte==0.8.2` and the staged layout above. The inventory assumes the tested install channels in `pc_storage.py`. Use a fresh filename for a new experiment. Repeating the same screen command resumes recorded rows, including failures, and rejects a changed reported version. Do **not** use `taskpolicy -b` for timed launches.
@@ -645,6 +699,43 @@ runs the whole round as that user. What differs from the Mac:
   round instead. On Linux omp leaves `__omp_worker_daemon` and Cline its hub (`--cline-hub-daemon`) after quitting.
 - No energy screens. A VM shares its host: record the size, region and the host's load, and never pool with the Mac.
 
+### Windows
+
+The screens run on Windows 11 too ([`pc_windows.py`](pc_windows.py), the twin of `pc_mac.py`), since 2026-12-22;
+results in the [0.9.0 round](#090-round-windows-2026-12-23). In Git Bash, then PowerShell:
+
+```sh
+bash bench/windows/install.sh                          # the CLIs at the pinned versions, in C:\tz-bench; no admin
+# in a PowerShell window opened as administrator: the `bench` user and its loopback-only firewall rule, tested
+powershell -ExecutionPolicy Bypass -File bench\windows\setup.ps1 close      # `remove` undoes it
+# as yourself again: every screen once, then the round (overnight, plugged in, PC left alone)
+powershell -ExecutionPolicy Bypass -File bench\windows\as_bench.ps1 windows\check.py C:\tz-bench\stage   # `--only KIND,KIND` before the stage for some
+powershell -ExecutionPolicy Bypass -File bench\windows\as_bench.ps1 -Background windows\round.py
+```
+
+Windows applies the firewall rule to the `bench` user alone: tested 2026-12-22, loopback answers and 1.1.1.1 and 8.8.8.8 do
+not. The screens refuse to start while a public address answers. `PC_OPEN_NETWORK=1` tries the scripts without the block; the
+rows then say `"network": "open"` and are not results. What differs from the Mac:
+
+- The CLIs run on a pseudoconsole (ConPTY). It keeps a screen of its own and sends its changes at most every 15 ms or so: the
+  first after a pause goes at once (a key at rest shows in under 1 ms), one during a stream can wait that long, for every
+  CLI. Terminal bytes are the console's, not the CLI's. Its process (conhost) is not counted. The input marker is
+  looked for on the rendered screen, as it can arrive in two redraws.
+- CPU time is the cycle counter over its rate (GetProcessTimes moves in 15.6 ms steps); the footprint is the private
+  working set; "wakeups" are context switches, up to 0.2 s late; read and written count pipes and the console too.
+- Each CLI runs in a job object. `left_running` lists what outlived it by 0.3 s (OMP's worker, every time); the job then
+  ends it.
+- A CLI has 25 s to show its input, as Aider's first start took 8.6 s.
+- Codex and Dirge ignore USERPROFILE: `CODEX_HOME`, `DIRGE_CONFIG_DIR` and `DIRGE_DATA_DIR` keep them in the trial's home.
+- Cold starts purge a CLI's files by opening them unbuffered; `hard_faults` (pages read from the disk) shows it worked:
+  about 9,900 for Claude Code cold, 2 warm. node.exe in Program Files cannot be purged: `kept_bytes`.
+- **Defender stays on**, as it is for users, and is part of every launch. Creating the same signed node.exe took 7 ms in
+  Program Files and 110 ms as a copy elsewhere, 371 ms with its signature broken; tazuna 0.9.0 (unsigned) 115-130 ms,
+  Claude Code (signed, 313 MB) 371 ms (2026-12-22, median of nine).
+- node is the PC's own, not staged: record its version with a round.
+- Freehand 0.1.6 has no Windows version: left out.
+- No energy screens.
+
 ### Regression check (2026-12-16)
 
 Each change since 0.4.9 that moved a metric is listed in [`docs/pc_history.py`](../docs/pc_history.py) with its A/B files
@@ -664,7 +755,7 @@ do not apply to Windows or Linux: those get their own once their baselines exist
 
 ## Remaining
 
-[Phase tracker in ROADMAP.md](../ROADMAP.md#pc-benchmark-phases-2026-12-14-v049). Mac edge cases done 2026-12-15. Linux VM round done (0.4.24, 2026-12-19). Next: **Windows**, then a frozen baseline per machine before any tuning.
+[Phase tracker in ROADMAP.md](../ROADMAP.md#pc-benchmark-phases-2026-12-14-v049). Mac edge cases done 2026-12-15. Linux VM round done (0.4.24, 2026-12-19). Windows round done on 0.9.0 ([results](#090-round-windows-2026-12-23), 2026-12-23). Next: the Mac and Linux again on the versions pinned in [`windows/install.sh`](windows/install.sh), a frozen baseline per machine before any tuning.
 
 Mac edge cases, run on AC with the local simulator only: tazuna own loop, tazuna via the official Claude CLI, and stock Claude Code.
 

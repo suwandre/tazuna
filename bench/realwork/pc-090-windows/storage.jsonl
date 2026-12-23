@@ -1,0 +1,15 @@
+{"setup": "tazuna", "entry_bytes": 13212672, "installed_bytes": 13212672, "external_runtime_bytes": 0, "archive_bytes": null}
+{"setup": "claude", "entry_bytes": 328425120, "installed_bytes": 328645369, "external_runtime_bytes": 0, "archive_bytes": null}
+{"setup": "codex", "entry_bytes": 9290, "installed_bytes": 508860928, "external_runtime_bytes": 88909808, "archive_bytes": null}
+{"setup": "opencode", "entry_bytes": 273401224, "installed_bytes": 273401224, "external_runtime_bytes": 0, "archive_bytes": null}
+{"setup": "pi", "entry_bytes": 160, "installed_bytes": 125214131, "external_runtime_bytes": 88909808, "archive_bytes": null}
+{"setup": "omp", "entry_bytes": 387465472, "installed_bytes": 387465472, "external_runtime_bytes": 0, "archive_bytes": null}
+{"setup": "vibe", "entry_bytes": 47616, "installed_bytes": 299355064, "external_runtime_bytes": 64061263, "archive_bytes": null}
+{"setup": "maki", "entry_bytes": 116567040, "installed_bytes": 116567040, "external_runtime_bytes": 0, "archive_bytes": null}
+{"setup": "dirge", "entry_bytes": 82363904, "installed_bytes": 82363904, "external_runtime_bytes": 0, "archive_bytes": null}
+{"setup": "kilo", "entry_bytes": 6307, "installed_bytes": 698587809, "external_runtime_bytes": 88909808, "archive_bytes": null}
+{"setup": "aider", "entry_bytes": 47616, "installed_bytes": 524866614, "external_runtime_bytes": 64860759, "archive_bytes": null}
+{"setup": "crush", "entry_bytes": 111715328, "installed_bytes": 111762031, "external_runtime_bytes": 0, "archive_bytes": null}
+{"setup": "goose", "entry_bytes": 175036416, "installed_bytes": 175036416, "external_runtime_bytes": 0, "archive_bytes": null}
+{"setup": "gemini", "entry_bytes": 6068, "installed_bytes": 135387591, "external_runtime_bytes": 88909808, "archive_bytes": null}
+{"setup": "copilot", "entry_bytes": 2354, "installed_bytes": 217506144, "external_runtime_bytes": 88909808, "archive_bytes": null}
