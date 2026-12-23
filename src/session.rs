@@ -234,6 +234,8 @@ pub struct Summary {
     pub compaction: bool,
     /// When it ended, Unix ms (None: not known, a recording without its start in its name).
     pub ended_at: Option<f64>,
+    /// No result came: the process that ran it went (a crash, a kill), which is no failure of the model's.
+    pub cut: bool,
 }
 
 /// What a run's cost rests on, where that is neither the provider's figure nor its one price.
@@ -620,6 +622,10 @@ pub struct Session {
     /// then the box's text (`harness_left`). Back in the box when the conversation is opened again (main.rs); a message sent
     /// since means the user has seen it.
     pub unsent: Vec<String>,
+    /// The message a tazuna process that is gone was still waiting on, with nothing of an answer yet (`harness_left`, or a
+    /// recording that just ends). In the terminal it is in the box again too: it stood there as stopped, and "go on" went to
+    /// a model that never got it. The window has its Retry.
+    pub unanswered: Option<String>,
     /// The finished runs it opened with (`-c`, /resume): what tazuna says as it ends counts from there (ui `recap`).
     pub sitting: usize,
     /// The worktree claude keeps this session in (its refusal of a command or an edit outside it, EnterWorktree's result,
@@ -699,7 +705,7 @@ pub fn last_limits(dir: &std::path::Path) -> Option<(f64, f64, u64, Option<u64>)
 
 /// tazuna's own slash commands, beside claude's in a session's list. Most are the terminal's (panels, switches): the
 /// window lists only the ones a sent message runs (main.rs, "complete").
-pub const OWN_COMMANDS: [&str; 34] = ["add-dir", "agent", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "explorer", "hook", "jira", "keys", "login", "loop", "mcp", "mode", "model", "new", "preset", "profile", "project", "resume", "review", "route", "verify", "rewind", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 35] = ["add-dir", "agent", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "hook", "jira", "keys", "login", "loop", "mcp", "mode", "model", "new", "preset", "profile", "project", "resume", "review", "route", "verify", "rewind", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -784,6 +790,7 @@ impl Session {
             asked_ms: 0.0,
             queued: Default::default(),
             unsent: vec![],
+            unanswered: None,
             worktree: None,
             add_dirs: Vec::new(),
             epoch_ms: 0.0,
@@ -1335,7 +1342,7 @@ impl Session {
         let compaction = !routed_chat && std::mem::take(&mut self.run_compacted);
         // when it ended, for the window's receipt (the user, 2026-12-09): now, or the recording's start plus its time
         let ended_at = if self.replaying { self.replay_base.map(|b| b + self.now_ms) } else { Some(wall_ms()) };
-        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, compaction, ended_at }));
+        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, compaction, ended_at, cut: false }));
     }
 
     /// The files the run ending now changed with its edit tools, in the order first changed (design review 13). A write
@@ -1454,6 +1461,32 @@ impl Session {
     /// closed in order said so itself (`harness_left`); a crash left them queued.
     pub fn process_gone(&mut self) {
         self.unsent.extend(self.queued.drain(..));
+        if self.blocks.iter().rev().find_map(|b| if let Block::Done(d) = b { Some(d.cut) } else { None }) == Some(true) {
+            self.unanswered = self.no_answer_yet();
+        }
+    }
+
+    /// The last message, with no word and no step of an answer after it.
+    pub fn no_answer_yet(&self) -> Option<String> {
+        let at = self.blocks.iter().rposition(|b| matches!(b, Block::Prompt(_)))?;
+        let Block::Prompt(p) = &self.blocks[at] else { return None };
+        let some = self.blocks[at..].iter().any(|b| matches!(b, Block::Text { .. } | Block::Tool(_)));
+        (!some && !crate::live::is_command(p)).then(|| p.clone())
+    }
+
+    /// The message last put on screen did not go: it is back in the box.
+    pub fn taken_back(&mut self, text: &str) {
+        self.blocks.pop_if(|b| matches!(b, Block::Prompt(p) if p == text));
+    }
+
+    /// Opened while another window works on it: what that one still waits on or has not sent is its own, and its run has not
+    /// ended (main.rs `continue_from`).
+    pub fn at_work_elsewhere(&mut self) {
+        self.unsent.clear();
+        self.unanswered = None;
+        if let Some(at) = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_))).filter(|&k| matches!(&self.blocks[k], Block::Done(d) if d.cut)) {
+            self.blocks.remove(at);
+        }
     }
 
     /// A run the process took with it (a hard stop, a crash): no result comes, so it ends here, with what it spent so far
@@ -1483,6 +1516,9 @@ impl Session {
         self.at_least |= self.floor;
         let basis = if self.floor { Basis::AtLeast } else { Basis::Told };
         self.end_run(false, secs, turns, stopped, false, spent.is_some(), (estimate || spent.is_none(), basis), 0, false);
+        if let Some(Block::Done(d)) = self.blocks.last_mut() {
+            d.cut = !stopped;
+        }
     }
 
     /// How the run that just ended was paid. Paid as its cost was split (`on_plan`).
@@ -1909,6 +1945,7 @@ impl Session {
             (Some("harness_user"), _) if e["queued"] == true => self.queued.push_back(s(&e["text"])),
             (Some("harness_user"), _) => {
                 self.unsent.clear();
+                self.unanswered = None;
                 self.clock_on(at_ms);
                 self.ready_at = Some(at_ms);
                 self.last_prompt = s(&e["text"]);
@@ -1916,7 +1953,10 @@ impl Session {
                 self.activity = Activity::Waiting;
                 self.verify_cancelled = false;
             }
-            (Some("harness_left"), _) => self.unsent = e["unsent"].as_array().into_iter().flatten().map(s).collect(),
+            (Some("harness_left"), _) => {
+                self.unsent = e["unsent"].as_array().into_iter().flatten().map(s).collect();
+                self.unanswered = e["unanswered"].as_str().and_then(|_| self.no_answer_yet());
+            }
             (Some("harness_earlier"), _) => self.push(Block::Earlier(crate::recap::Recap { id: s(&e["id"]), title: s(&e["title"]), text: s(&e["text"]), ..Default::default() })),
             (Some("harness_interrupt"), _) => {
                 self.stopping = true;
@@ -3010,6 +3050,26 @@ mod tests {
         assert_eq!(s.unsent, ["two", "half typed"], "closed in order");
         s.apply(&user("two, half typed", false), 2.0);
         assert!(s.unsent.is_empty(), "sent since");
+        // the message at work, where nothing of an answer came: left in order, and a recording that just ends
+        let left = json!({"type": "harness_left", "unsent": [], "unanswered": "one"});
+        let end = json!({"type": "harness_process_end"});
+        let word = json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Well"}]}});
+        let after = |es: &[&serde_json::Value]| {
+            let mut s = Session::new("", "medium");
+            s.apply(&user("one", false), 0.0);
+            es.iter().for_each(|e| s.apply(e, 1.0));
+            s.process_gone();
+            s
+        };
+        assert_eq!(after(&[&left, &end]).unanswered.as_deref(), Some("one"));
+        let mut cut = after(&[&end]);
+        assert!(cut.unanswered.as_deref() == Some("one") && matches!(cut.blocks.last(), Some(Block::Done(d)) if d.cut && !d.stopped));
+        assert!(after(&[&word, &end]).unanswered.is_none() && after(&[&word, &left, &end]).unanswered.is_none(), "it had begun");
+        // open in another window that works on it: that one's, and no end of it here
+        cut.at_work_elsewhere();
+        assert!(cut.unanswered.is_none() && matches!(cut.blocks[..], [Block::Prompt(_)]));
+        cut.taken_back("one");
+        assert!(cut.blocks.is_empty());
     }
 
     /// A mode change after the reply: claude reports it as a status with nothing in it, which left the finished session

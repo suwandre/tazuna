@@ -767,7 +767,8 @@ pub fn command_menu(prefix: &str, commands: &[String], mine: &[(String, String)]
     let starts = all.iter().filter(|c| c.starts_with(&p));
     let inside = all.iter().filter(|c| !c.starts_with(&p) && c.contains(&p));
     let mut rows: Vec<(String, String)> = starts.chain(inside).map(|c| (format!("/{c}"), about(c))).collect();
-    rows.sort_by_key(|r| claude_row(&r.1).is_some()); // stable: the matches' order within each group
+    // stable: the matches' order within each group; the way out last, where "/ex" and enter meant /explorer
+    rows.sort_by_key(|r| (claude_row(&r.1).is_some(), r.0 == "/exit"));
     rows.truncate(60);
     rows
 }
@@ -800,6 +801,7 @@ pub fn describe(cmd: &str) -> &'static str {
         "diff" => "What this conversation changed, file by file",
         "effort" => "The model's effort level",
         "mode" => "The permission mode: auto, full, ask, edits, review or plan",
+        "exit" => "Leave tazuna (ctrl-d too); tazuna -c comes back to it",
         "explorer" => "The model that searches the repo for the main one",
         "jira" => "A ticket's text as the message: /jira KEY [request]",
         "keys" => "All keyboard shortcuts",

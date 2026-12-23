@@ -766,6 +766,11 @@ pub struct Live {
     left: Option<bool>,
     /// How many messages behind the run it left unsent.
     pub unsent: usize,
+    /// The last message of the conversation as it was opened, claude's reply before it, and whether images went with it
+    /// (`retry`).
+    last_heard: Option<(String, Option<String>, bool)>,
+    /// The message it waited on with nothing of an answer yet (`leave`).
+    pub unanswered: Option<String>,
     rec: File,
     pub rec_path: PathBuf,
     t0: Instant,
@@ -1004,6 +1009,8 @@ impl Live {
             log_seen: std::fs::metadata(data.join("runs.jsonl")).map_or(0, |m| m.len()),
             left: None,
             unsent: 0,
+            unanswered: None,
+            last_heard: None,
             rec,
             rec_path,
             t0: Instant::now(),
@@ -1260,6 +1267,9 @@ impl Live {
     #[inline(never)]
     pub fn heard_before(&mut self, e: &Value) {
         // the folders it had added, as they were last
+        if e["type"] == "harness_user" {
+            self.last_heard = e["text"].as_str().map(|t| (t.to_string(), self.last_assistant.clone(), e["images"] == true));
+        }
         if e["type"] == "harness_dirs" {
             self.add_dirs = e["dirs"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(PathBuf::from)).collect();
         }
@@ -1443,6 +1453,11 @@ impl Live {
         if held || waits {
             e["queued"] = json!(true);
         }
+        // images went with it: what a Retry in another process may attach again (`heard_before`), never a path that only
+        // stands in a command's output
+        if !held && attach && self.runs.back().is_some_and(|r| r.images) {
+            e["images"] = json!(true);
+        }
         let e = self.record(e);
         if let Some(n) = self.recap_note() {
             self.outbox.push(n);
@@ -1546,6 +1561,7 @@ impl Live {
         }
         // the images the user's own words name (not the earlier messages' or a repo map's), with all that is sent
         let (mut content, notes) = if attach { user_content(text, &self.cwd) } else { (Value::Null, vec![]) };
+        run.images = content.is_array();
         match content.as_array_mut().and_then(|parts| parts.last_mut()) {
             Some(t) => t["text"] = json!(sent),
             None => content = json!(sent),
@@ -2119,14 +2135,25 @@ impl Live {
         }
         // its checkpoint: a message this process sent to the model (one sent before the window opened the conversation, or
         // handed to the agent in a turn of its own, has none: the history could not go back before it)
-        let cp = self.checkpoints.last().filter(|c| c.text == text).cloned().context("that message cannot be sent again from here \
-            (it was sent before this window opened the conversation, or handed to the agent): send it again")?;
+        let cp = self.checkpoints.last().filter(|c| c.text == text).cloned();
+        // the conversation opened again after a crash or a quit: every message in it is from before (the button said "cannot be
+        // sent again from here", review 46). Claude goes back to the reply before it; the own loop, whose history has no
+        // unanswered message and names none of these, takes it after the steps of the first try
+        let (before, images) = self.last_heard.clone().filter(|h| h.0 == text).map_or((None, false), |h| (h.1, h.2));
+        let again = self.checkpoints.is_empty() && self.session_id.is_some() && self.profile != Profile::Chat;
+        let cp = cp.or_else(|| (again && self.provider.is_none()).then(|| Checkpoint { uuid: String::new(), text: text.to_string(), before, carry: vec![], attach: images, epoch: self.switches, recap: None, continued: true }));
+        if cp.is_none() && !again {
+            bail!("that message cannot be sent again from here (it was handed to the agent): send it again");
+        }
         self.within_cap()?;
-        self.checkpoints.pop();
-        self.back_before(&cp);
-        self.resume_before();
+        if let Some(cp) = &cp {
+            self.checkpoints.pop();
+            self.back_before(cp);
+            self.resume_before();
+        }
+        let attach = cp.map_or(images, |c| c.attach);
         // its message stays in `conv`, unanswered, for this try's answer
-        self.start_run(text, cp.attach, None)?;
+        self.start_run(text, attach, None)?;
         let e = self.record(json!({"type": "harness_retry"}));
         if let Some(n) = self.recap_note() {
             self.outbox.push(n);
@@ -2282,6 +2309,7 @@ impl Live {
         self.checks.stop();
         self.checks.may_run();
         let mut unsent: Vec<String> = vec![];
+        self.unanswered = self.runs.front().filter(|r| r.unanswered() && !is_command(&r.prompt)).map(|r| r.prompt.clone());
         if !self.runs.is_empty() || !self.held.is_empty() {
             let logged = self.logs.len();
             let _ = self.stop();
@@ -2307,8 +2335,8 @@ impl Live {
         }
         self.unsent = unsent.len();
         unsent.extend(Some(draft).filter(|d| !d.trim().is_empty()).map(String::from));
-        if !unsent.is_empty() {
-            self.record(json!({"type": "harness_left", "unsent": unsent}));
+        if !unsent.is_empty() || self.unanswered.is_some() {
+            self.record(json!({"type": "harness_left", "unsent": unsent, "unanswered": self.unanswered}));
         }
     }
 
@@ -2335,7 +2363,7 @@ impl Live {
             return Elsewhere::Nothing;
         }
         let Some(id) = self.conversation_id().map(String::from) else { return Elsewhere::Nothing };
-        if crate::runlog::at_work(&self.runs_log.with_file_name("open"), &id, &self.stem()) {
+        if self.at_work_elsewhere() {
             return Elsewhere::AtWork;
         }
         match crate::runlog::newer(&self.runs_log, self.log_seen, &id, &self.rec_path) {
@@ -2345,6 +2373,11 @@ impl Live {
             }
             (n, _) => Elsewhere::Turns(n),
         }
+    }
+
+    /// Another tazuna process works on this conversation right now.
+    pub fn at_work_elsewhere(&self) -> bool {
+        self.conversation_id().is_some_and(|id| crate::runlog::at_work(&self.runs_log.with_file_name("open"), id, &self.stem()))
     }
 
     /// tazuna's data folder as this conversation has it (its run log's), and the folder it works in.
@@ -4787,6 +4820,7 @@ mod tests {
         live.leave("half typed");
         live.leave("half typed");
         assert_eq!((live.unsent, left(&dir)), (1, vec![json!(["two", "half typed"])]));
+        assert_eq!(live.unanswered.as_deref(), Some("one"), "claude had begun nothing");
         drop(live);
         let log = std::fs::read_to_string(dir.join("runs.jsonl")).unwrap();
         assert!(log.lines().count() == 1 && log.contains(r#""prompt":"one""#) && log.contains("s-1"), "{log}");
@@ -5675,6 +5709,23 @@ mod tests {
         let a = stub::started(&dir);
         assert_eq!((stub::flag(&a, "--resume").as_deref(), stub::flag(&a, "--resume-session-at").as_deref()), (Some("c-1"), Some("u-1")));
         assert!(a.contains(&"--fork-session".to_string()) && live.continues.as_deref() == Some("c-1"));
+        std::fs::remove_dir_all(&dir).ok();
+        // the last message itself from before (tazuna quit or crashed as it was answered): from the reply before it, also
+        // where the first try had begun
+        let (mut live, dir) = stub::live("retry-reopened-last");
+        live.resume("c-1");
+        for e in [
+            json!({"type": "harness_user", "text": "what is a haiku?"}),
+            json!({"type": "assistant", "session_id": "c-1", "parent_tool_use_id": null, "uuid": "u-1", "message": {"content": [{"type": "text", "text": "A poem."}]}}),
+            json!({"type": "harness_user", "text": "and a limerick?"}),
+            json!({"type": "assistant", "session_id": "c-1", "parent_tool_use_id": null, "uuid": "u-2", "message": {"content": [{"type": "text", "text": "There"}]}}),
+        ] {
+            live.heard_before(&e);
+        }
+        live.retry("and a limerick?").unwrap();
+        let a = stub::started(&dir);
+        assert_eq!((stub::flag(&a, "--resume").as_deref(), stub::flag(&a, "--resume-session-at").as_deref()), (Some("c-1"), Some("u-1")));
+        assert!(stub::sent(&dir, "and a limerick?") && live.checkpoints.len() == 1);
         std::fs::remove_dir_all(&dir).ok();
     }
 

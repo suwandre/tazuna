@@ -6,15 +6,28 @@ import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type M
 
 const PRESS_MS = 400; // a fold's own time to open or shut, and some
 
-/** `busy`: a reply is being written, so a step opened at the end takes the page off it only when it is no small one. */
-export function useFollow(busy: boolean) {
+/** What a reader has at the top of the page: a message, the block of its answer (-1: the message itself), and how far down it
+ * stands. */
+type Place = { msg: number; block: number; off: number };
+// where each conversation was left, while the window is open: gone to another one and back, or its core closed or crashed
+// meanwhile, it opened at its end (review 46). One left at its end has none
+const PLACES = new Map<string, Place>();
+const BLOCKS = ":scope > .prose-answer > *";
+
+/** `busy`: a reply is being written, so a step opened at the end takes the page off it only when it is no small one. `id`: the
+ * conversation, for its place. */
+export function useFollow(busy: boolean, id?: string) {
   const box = useRef<HTMLElement>(null), body = useRef<HTMLDivElement>(null);
   // scrolled well up from the end: a way back down (new output no longer pulls the page there)
   const [away, setAway] = useState(false);
   // `kept`: what is in view and where it stands in the content (not on screen, so a scroll whose event is still to come is
   // no movement). `press`: a control just clicked, which stays under the pointer. `down`: a press or a drag going on.
   // `picked`: the words selected in it, as getSelection() has them
-  const at = useRef({ follow: true, top: 0, kept: [] as [Element, number][], press: null as Element | null, down: false, picked: null as [Node, number, Node, number] | null }).current;
+  const at = useRef({ follow: true, top: 0, kept: [] as [Element, number][], press: null as Element | null, down: false, picked: null as [Node, number, Node, number] | null,
+    // the scroll position `kept` was taken at, and the place to go back to once its message is there
+    from: 0, want: (id ? PLACES.get(id) : undefined) ?? null as Place | null }).current;
+  const named = useRef(id);
+  named.current = id;
   const gap = () => { const el = box.current!; return el.scrollHeight - el.scrollTop - el.clientHeight; };
   const selected = () => !!at.picked?.[0].isConnected;
   const stand = (e: Element) => e.getBoundingClientRect().top - box.current!.getBoundingClientRect().top + box.current!.scrollTop;
@@ -22,8 +35,18 @@ export function useFollow(busy: boolean) {
     const r = box.current!.getBoundingClientRect(), seen = (e: Element) => { const b = e.getBoundingClientRect(); return b.height > 0 && b.bottom > r.top && b.top < r.bottom; };
     const rows = [...box.current!.querySelectorAll("[data-msg]")].filter(seen);
     // an answer's blocks first: its message starts above its steps, and those fold
-    const parts = rows.flatMap((m) => [...m.querySelectorAll(":scope > .prose-answer > *")].filter(seen)).slice(0, 4);
+    const parts = rows.flatMap((m) => [...m.querySelectorAll(BLOCKS)].filter(seen)).slice(0, 4);
     at.kept = [...(at.press ? [at.press] : []), ...parts, ...rows].map((e) => [e, stand(e) - off]);
+    at.from = box.current!.scrollTop;
+  };
+  /** Where the reader is, from what was in view (also when that is no longer drawn); null at the end. */
+  const place = (): Place | null => {
+    if (at.follow) return null;
+    for (const [e, top] of at.kept) {
+      const m = e.closest<HTMLElement>("[data-msg]"), block = m ? [...m.querySelectorAll(BLOCKS)].indexOf(e) : -1;
+      if (m && (m === e || block >= 0)) return { msg: Number(m.dataset.msg), block, off: top - at.from };
+    }
+    return null;
   };
   /** The page back to where what is read stands on screen. A part of a pixel it could not go waits for the next time (a
    * fold's eleven frames added up to 5 px). */
@@ -42,6 +65,8 @@ export function useFollow(busy: boolean) {
   const settle = () => {
     const el = box.current;
     if (!el) return;
+    // all of it gone from under the reader (its core starts again): back there once it is drawn again
+    if (at.kept.length && at.kept.every(([e]) => !e.isConnected)) at.want = place() ?? at.want;
     reselect();
     if (at.follow && !at.press && !at.down && !selected()) el.scrollTop = el.scrollHeight;
     else {
@@ -58,6 +83,10 @@ export function useFollow(busy: boolean) {
   now.current = settle;
   // before the paint, so nothing is drawn where it will not stay
   useLayoutEffect(settle);
+  useLayoutEffect(() => () => {
+    const p = at.want ?? place(), of = named.current;
+    if (of) { if (p) PLACES.set(of, p); else PLACES.delete(of); }
+  }, []);
   // and when the page or what is in it changes size with no render here: a fold, a picture, the work panel sliding open
   useEffect(() => {
     const ro = new ResizeObserver(() => now.current()), up = () => { at.down = false; }, ends = ["pointerup", "pointercancel", "dragend", "blur"];
@@ -81,11 +110,22 @@ export function useFollow(busy: boolean) {
     box, body, away,
     /** what is drawn may change under the reader (older messages dropped): only while the page follows */
     free: () => at.follow && !at.press && !at.down && !selected(),
+    /** the message to have drawn before `back` (null: nowhere to go back to) */
+    want: () => at.want?.msg ?? null,
+    /** to where this conversation was left */
+    back: () => {
+      const p = at.want, el = box.current, m = p && el?.querySelector(`[data-msg="${p.msg}"]`);
+      if (!p || !el || !m) return;
+      const e = m.querySelectorAll(BLOCKS)[p.block] ?? m;
+      at.want = null; at.follow = false;
+      el.scrollTop += e.getBoundingClientRect().top - el.getBoundingClientRect().top - p.off;
+      keep(); at.top = el.scrollTop; setAway(gap() > 240);
+    },
     /** the page stays here (earlier messages asked for, a jump to one) */
-    stay: () => { at.follow = false; at.press = null; },
+    stay: () => { at.follow = false; at.press = null; at.want = null; },
     /** to the end and following; `glide` where nothing is being written */
     toEnd: (glide = false) => {
-      at.follow = true; at.press = null;
+      at.follow = true; at.press = null; at.want = null;
       box.current?.scrollTo({ top: box.current.scrollHeight, behavior: glide && !matchMedia("(prefers-reduced-motion: reduce)").matches ? "smooth" : "auto" });
     },
     on: {

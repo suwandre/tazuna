@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, its lists answer the mouse, its message box takes the keys, pastes and images you give it, a stop, a wait and a retry say what they are, a run says all it changed, how its checks went and what it cost, and one conversation goes on as one in the terminal and the desktop app
+## Unreleased: every conversation can be found, one model on several providers is easy to compare, Review shows what is there, the work panel says what went wrong, Settings says what it kept, nothing jumps, a first start leads to a model, the terminal shows all of a reply, a question and a change, its figures are right, its lists answer the mouse, its message box takes the keys, pastes and images you give it, a stop, a wait and a retry say what they are, a run says all it changed, how its checks went and what it cost, one conversation goes on as one in the terminal and the desktop app, and what breaks off can be picked up
 
 What changes for you: a right click on a conversation pins it to the top of the sidebar, where it stays. Folders are in
 order of name and no longer move when you open a conversation, and two of the same name say which is which
@@ -52,6 +52,7 @@ tazuna's checks of it went, and what the rounds that fixed them came to. A run w
 and Esc ends the checks as well. What a run on SubRouter cost comes from your account there; the figure was the lowest possible one.
 A conversation open in the terminal and in the desktop app is one conversation: what you send in one shows in the other. `/desktop`
 opens the one you are in there, and `tazuna --resume ID` goes to its folder.
+In the terminal, `/exit`, `/quit`, `exit` and `quit` on their own now leave tazuna, and a message you left without an answer is in the box when you come back.
 
 - **Pinned (desktop):** pinned conversations keep their place while they work, over a restart, and when their folder is
   no longer listed. One that needs an answer still goes up to Needs you.
@@ -319,6 +320,19 @@ opens the one you are in there, and `tazuna --resume ID` goes to its folder.
 - **Last here (terminal):** the start screen names this folder's last conversation and when it was, over the line about `tazuna -c`.
 - **What a sitting did (terminal):** the line on leaving a continued conversation counts from when you sat down; it counted
   everything since the conversation began. "started on …" is no longer repeated at each time it was continued.
+- **Broken off in the middle (both):** when tazuna or the Mac goes down during a long run on tazuna's own loop, the conversation keeps
+  every step it had done and "go on" continues there. It was saved only at the run's end, so the model came back knowing nothing. The run
+  reads "Cut off", not "Failed".
+- **A message without an answer (terminal):** leave while the model keeps you waiting, or lose the connection, and the message is back in the
+  box when you open the conversation again. tazuna says so as it closes and as it opens. The desktop app shows Retry.
+- **A message that could not be sent (both):** its text is back in the box, with the reason: over the spend cap, a provider that isn't trusted here,
+  a `/jira` ticket that can't be read, the router down. In the terminal it was gone; the desktop app put it back without a word.
+- **Retry after opening again (both):** sends the message once more, with its images. It said the message can't be sent again.
+- **Where you were reading (desktop):** a conversation opens where you left it, also after its process ended or crashed. It jumped to the end.
+- **An attached file that is gone (desktop):** the answer says which one went as a path and not as an image. Only the terminal said it.
+- **Edited files (both):** a file the agent writes is replaced whole. A full disk or a crash halfway left it empty or cut short.
+- **`/exit`, `/quit`, `exit` (terminal):** leave tazuna, as Ctrl+D does. They were unknown, or went to the model as a message.
+- **`tazuna --run --resume`** on a conversation another window works on refuses with the reason; both ran and one was lost.
 
 Mac arm64 builds, 0.10.1 → this: CLI 8,331,328 → 8,430,528 bytes; desktop JS + CSS, summed per-file gzip at level 9,
 376,493 → 382,785 bytes. A made-up log of 10,000 runs in 1,200 conversations and 60 folders, 95 MB of recordings,
@@ -402,6 +416,11 @@ Continuity, before → now, Mac arm64, in turn: to the first screen 16.4 → 16.
 0.18 → 0.19 ms; memory at the start 6.97 → 7.11 MB; an open conversation nobody uses, which now looks for news once a second, 0.03 → 0.04% of
 a core (3 each, 40 s). CLI 8,943,024 → 8,992,624 bytes. A new check with two real terminals and the app's hand-off files
 (`desktop/review/continuity.py`), 40, a quarter of a minute; of the 37 the build before these changes can be asked, it passes 12. 723 Rust tests passed, 6 ignored.
+
+Recovery, before → now, Mac arm64, in turn: to the first screen 16.6 → 16.7 ms (24 starts each); a letter typed is on screen after
+0.20 → 0.20 ms; memory at the start 7.05 → 6.91 MB. Saving each step of a run costs about 0.1 ms: 60 steps that write 1.4 MB of history took 226 → 234 ms in all
+(6 runs each). CLI 8,992,624 → 9,025,680 bytes. A new check that kills, closes and leaves the real terminal in the middle of a run
+(`desktop/review/recovery.py`), 46, a quarter of a minute; the build before these changes passes 20. 725 Rust tests passed, 6 ignored.
 No prompt or tool change, except the two notes a stopped turn keeps, so no token or quality run. No paid model calls.
 
 ## 0.10.2 (2026-12-22): desktop only, the two cache shares in Stats say what they are

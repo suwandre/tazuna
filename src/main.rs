@@ -705,7 +705,7 @@ fn main() -> Result<()> {
                 execute!(std::io::stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES))?;
             }
             let r = run_live(&mut term, &mut live, &a, route, earlier, went, probe);
-            let (rec, sid, unsent) = (live.rec_path.clone(), live.session_id().map(String::from), live.unsent);
+            let (rec, sid, unsent, unanswered) = (live.rec_path.clone(), live.session_id().map(String::from), live.unsent, live.unanswered.is_some());
             let logged = live.logs.last().and_then(|l| l["meta"]["session_id"].as_str()).map(String::from);
             // its recording closed, so Windows can remove it (`exit_line`). With the terminal gone the agent ends before
             // anything is written there, which can fail
@@ -738,8 +738,10 @@ fn main() -> Result<()> {
             }
             if let Some(line) = exit_line(&rec, [sid.as_deref(), logged.as_deref()], found) {
                 let _ = writeln!(said, "{line}");
-                if unsent > 0 {
-                    let _ = writeln!(said, "{} not sent: back in the box when you resume", if unsent == 1 { "1 queued message was".into() } else { format!("{unsent} queued messages were") });
+                let queued = match unsent { 0 => None, 1 => Some("1 queued message was not sent".to_string()), n => Some(format!("{n} queued messages were not sent")) };
+                let left: Vec<String> = unanswered.then(|| "your last message was not answered".to_string()).into_iter().chain(queued).collect();
+                if !left.is_empty() {
+                    let _ = writeln!(said, "{}: back in the box when you resume", left.join(", "));
                 }
             }
             r.map(|_| ())
@@ -809,6 +811,9 @@ fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::pa
     // a notice also closes the old process's cost: the resumed process reports from $0
     s.apply(&json!({"type": "harness_notice", "text": "── continued from here ──", "error": false}), 0.0);
     s.process_gone();
+    if live.at_work_elsewhere() {
+        s.at_work_elsewhere();
+    }
     s.replayed(live.elapsed_ms(), last);
     s.sitting = s.runs_ended();
 }
@@ -3245,6 +3250,10 @@ fn headless(prompt_file: &PathBuf, a: &Args) -> Result<()> {
     if let Some(id) = &a.resume {
         let (sid, _) = previous_session(&labels::dir()?, &std::env::current_dir()?, id.as_deref()).context("no earlier tazuna session in this repo to continue")?;
         live.resume(&sid);
+        // (two at once: each would go on without the other's turn, and on the own loop one of the two would be lost)
+        if live.at_work_elsewhere() {
+            bail!("this conversation is at work in another window: run this when its reply is done");
+        }
     }
     if let Some(id) = &a.earlier {
         live.recap = Some(recap_for(&labels::dir()?, &here_ids(&live), &std::env::current_dir()?, id)?);
@@ -4295,7 +4304,7 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
         ("With /vim on", &[("esc", "normal mode; i a o I A O, enter: back to typing"), ("h l w b e 0 ^ $", "move (W B E: between spaces; j k gg G: by lines)"),
             ("f t F T", "to a letter of the line, or next to it"), ("d c y", "with one of these, iw, aw, or twice: cut, change, copy"), ("x r p P u", "a letter out, another for it, put back, undo")]),
         ("While it works", &[("esc", "stop"), ("ctrl-b", "the tasks running in the background")]),
-        ("The screen", &[("ctrl-t", "the other design (zen, cockpit)"), ("ctrl-o", "open or fold every step"), ("ctrl-l", "draw the screen again"),
+        ("The screen", &[("ctrl-t", "the other design (zen, cockpit)"), ("ctrl-o", "open or fold every step"), ("ctrl-l", "draw the screen again"), ("ctrl-d, /exit", "leave (tazuna -c comes back)"),
             ("wheel, PgUp", "scroll the conversation (PgDn back down)"), ("drag", "select and copy"), ("click", "a line in full"),
             ("ctrl-s", "mouse off, for the terminal's own selection")]),
         ("In a list", &[("↑ ↓, a click", "mark a row"), ("enter", "take it (or click it once more; not in /rewind)"), ("esc", "close it; so does a click outside"),
@@ -5238,6 +5247,9 @@ fn restart_session_saying(live: &mut live::Live, s: &mut Session, earlier: Optio
     *s = s.fresh();
     if let Some(e) = earlier {
         let last = replay_earlier(s, live, e);
+        if live.at_work_elsewhere() {
+            s.at_work_elsewhere();
+        }
         // the replay's calls began "now" on its clock: the cache counts from when its last call began instead (an old
         // conversation read as warm for 5 minutes), the run log's last run where its recordings do not say; none where a
         // message from here starts a new conversation
@@ -5613,10 +5625,15 @@ fn run_live(
             live.leave(&draft);
             return lost.filter(|_| !platform::told_to_leave()).map_or(Ok(None), |e| Err(e.into()));
         }
-        if !s.unsent.is_empty() {
-            let back = std::mem::take(&mut s.unsent).join("\n");
+        if !s.unsent.is_empty() || s.unanswered.is_some() {
+            let said = match (s.unanswered.is_some(), s.unsent.is_empty()) {
+                (true, true) => "your last message was not answered: it is back in the box",
+                (true, false) => "what was not answered or not sent is back in the box",
+                _ => "what you had not sent is back in the box",
+            };
+            let back = s.unanswered.take().into_iter().chain(std::mem::take(&mut s.unsent)).collect::<Vec<_>>().join("\n");
             ed.set(if ed.text.is_empty() { back } else { format!("{}\n{back}", ed.text) });
-            s.apply(&json!({"type": "harness_info", "text": "what you had not sent is back in the box"}), live.elapsed_ms());
+            s.apply(&json!({"type": "harness_info", "text": said}), live.elapsed_ms());
         }
         // a run may change the work tree: what it began from is read before it starts (not while the session only starts up:
         // the first key waited for git status)
@@ -5843,7 +5860,9 @@ fn run_live(
                         live.note(json!({"type": "harness_user", "text": text}));
                         chat_answer(live, &mut s, text, "answered as a chat: not about this project (/agent TEXT sends it to the agent, /route off stops this)", chat_last.clone(), &status_tx);
                     } else if let Err(err) = live.send_typed(&text) {
+                        s.taken_back(&text);
                         s.apply(&not_started(format!("{err:#}")), live.elapsed_ms());
+                        ed.untake(text);
                     }
                 }
                 Some("tazuna_review") => review_done(live, &mut s, &e),
@@ -6067,6 +6086,7 @@ fn run_live(
         if let Some(t) = quit_at {
             if t.elapsed().as_millis() > QUIT_MS {
                 live.leave("");
+                live.unanswered = live.unanswered.take().filter(|_| s.no_answer_yet().is_some());
                 // git's files since the conversation began; the recap adds what its runs' tools wrote outside git
                 return Ok(ui::recap(&s, &changed_since(git_start.get().as_ref(), &std::env::current_dir().unwrap_or_default(), None)));
             }
@@ -7243,6 +7263,7 @@ fn run_live(
                     v.menu.clear();
                 }
                 let mut text = ed.take().trim().to_string();
+                let typed_as = text.clone(); // for a message that does not go: back in the box as it was typed
                 clip = None;
                 normal = false; // vim: the next message starts by typing, as a shell's next line does
                 // a command typed short ("/res") runs the first suggestion shown under the input, as in Claude Code
@@ -7253,6 +7274,11 @@ fn run_live(
                 // /help is what everyone types first: the key list (until 0.1.180 "unknown command /help")
                 if text == "/help" || text == "/?" {
                     text = "/keys".into();
+                }
+                // the ways out other programs have; "exit" alone went to the model as a message
+                if matches!(text.as_str(), "/exit" | "/quit" | "exit" | "quit") {
+                    quit_at = Some(Instant::now());
+                    continue;
                 }
                 // /upgrade is the CLI's word for it (`tazuna upgrade`)
                 if text == "/upgrade" {
@@ -7869,6 +7895,7 @@ fn run_live(
                         Ok(ticket) => text = format!("{ticket}\nMy request: {}", ask.trim()),
                         Err(e) => {
                             s.apply(&note(format!("/jira: {e}"), true), live.elapsed_ms());
+                            ed.untake(typed_as);
                             continue;
                         }
                     }
@@ -7883,13 +7910,14 @@ fn run_live(
                     Ok(_) => {}
                     Err(why) => {
                         s.apply(&note(why, false), live.elapsed_ms());
-                        ed.untake(text);
+                        ed.untake(typed_as);
                         continue;
                     }
                 }
                 // before `!cmd` runs: its output is a message to the model, which must be one the code may go to
                 if let Some(why) = untrusted_in_use(live) {
                     s.apply(&note(why, true), live.elapsed_ms());
+                    ed.untake(typed_as);
                     continue;
                 }
                 // `!cmd`: run it here and hand the command and its output to the model as your message (like Claude Code's
@@ -7935,7 +7963,11 @@ fn run_live(
                 // /agent in a chat-profile session: its lean agent (live.rs send_agent)
                 match if forced { live.send_agent(&text) } else if typed { live.send_typed(&text) } else { live.send(&text) } {
                     Ok((t, e)) => s.apply(&e, t),
-                    Err(err) => s.apply(&note(format!("{err:#}"), true), live.elapsed_ms()),
+                    // it did not go (the spend cap, claude not found): the words were in ↑ alone
+                    Err(err) => {
+                        s.apply(&note(format!("{err:#}"), true), live.elapsed_ms());
+                        ed.untake(typed_as);
+                    }
                 }
                 v.scroll = 0;
             }
@@ -9419,7 +9451,7 @@ fn short_command<'a>(word: &str, commands: &'a [String]) -> Option<&'a String> {
     if commands.iter().any(|c| c == word) {
         return None;
     }
-    commands.iter().find(|c| c.starts_with(word))
+    commands.iter().find(|c| c.starts_with(word) && *c != "exit").or_else(|| commands.iter().find(|c| c.starts_with(word)))
 }
 
 #[cfg(test)]

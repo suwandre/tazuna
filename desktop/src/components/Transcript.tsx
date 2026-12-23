@@ -26,6 +26,8 @@ const doing: Record<string, string> = { Starting: "thinking", Waiting: "thinking
 
 type Props = {
   messages: Message[]; busy?: boolean; activity?: string;
+  /** the conversation, by the id its place in it is kept under (lib/follow.ts); none: opened at its end */
+  place?: string;
   /** your Stop or Send now went and the reply has not ended yet: Send now says "Stopping…" */
   stopping?: boolean;
   /** the reply running waits for your answer (an approval): its fold says so */
@@ -181,12 +183,18 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
     ? <Working what={retry ? "waiting to retry" : stalled ? `waiting for ${props.provider ?? "the provider"}` : doing[activity ?? ""]} since={stalledSince} out={rest.out} live={rest.live} retryAt={retry?.retryAt} above={queuedFrom < messages.length}
         stalled={!!stalled} onStop={props.onStop} onChangeModel={props.onChangeModel} /> : null;
   // at its end the page follows new output, elsewhere it stays on what is being read (lib/follow.ts)
-  const page = useFollow(!!busy);
+  const page = useFollow(!!busy, props.place);
   // a long conversation draws its latest messages; earlier ones on request (a three-day session is ~1,900 blocks). While
   // one further up is read, a new message takes none of the drawn ones away
   const [limit, setLimit] = useState(40);
   const drawn = useRef(Infinity), latest = Math.max(0, messages.length - limit);
   const hidden = (drawn.current = page.free() ? latest : Math.min(drawn.current, latest));
+  // opened again: where it was left, its message drawn first (after the follow's own effect, before the paint)
+  useLayoutEffect(() => {
+    const m = page.want();
+    if (m == null || messages.length <= m) return;
+    if (hidden > m) setLimit(messages.length - m); else page.back();
+  });
   // the rail's list of your messages (or a plugin) asks for message i with a "tazuna-jump" event: drawn if it was not, then
   // scrolled to
   const [jump, setJump] = useState<number | null>(null);

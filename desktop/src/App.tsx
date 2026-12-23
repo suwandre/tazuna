@@ -1026,8 +1026,9 @@ export default function App() {
     if (error && view) { hold(active, text, agent, draft); sendHeldNow(active, text); return; }
     if (busy) { hold(active, text, agent, draft); return; }
     const tid = active;
-    deliver(tid, text, { agent, draft }).catch((e) => { restoreDraft(tid, draft ?? { text }); console.error(e); });
+    deliver(tid, text, { agent, draft }).catch((e) => { restoreDraft(tid, draft ?? { text }); notSent(e); });
   };
+  const notSent = (e: unknown) => { console.error(e); toast("Not sent. Your message is back in the box.", { kind: "error", key: "send" }); };
   /** The box's model picker (it opens once no reply runs). */
   const chooseModel = () => window.dispatchEvent(new Event(PICK_MODEL));
   // the palette's actions that have a place of their own too (the model picker, the where-it-runs menu: design review 14)
@@ -1230,7 +1231,7 @@ export default function App() {
     const { cp, keep } = editing, tid = active;
     setEditing(null);
     window.dispatchEvent(new Event("tazuna-sent"));
-    core.rewind(cp, keep).then(() => deliver(tid, text, { draft, prompts: null })).catch((e) => { restoreDraft(tid, draft); console.error(e); });
+    core.rewind(cp, keep).then(() => deliver(tid, text, { draft, prompts: null })).catch((e) => { restoreDraft(tid, draft); notSent(e); });
   };
   const refused = refusedIn(active, view);
   // why the queue does not go on by itself
@@ -1738,7 +1739,7 @@ export default function App() {
             projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: placeName(p), count: Object.values(totals[p] ?? {}).reduce((a, b) => a + b, 0) || (sessions[p]?.length ?? 0) }))} onProject={(p) => open(p)} />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was
-        : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
+        : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} place={side ? undefined : draftKey} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
           onEditHeld={inTauri ? (text) => { removeHeld(active, text); setDraft({ text, append: true, n: Date.now() }); } : undefined}
           onRemoveHeld={inTauri ? (text) => removeHeld(active, text) : undefined}
           onFork={inTauri && view?.session_id ? forkFrom : undefined}

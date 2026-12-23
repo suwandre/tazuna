@@ -37,7 +37,7 @@ async function open(browser, { w = 1440, h = 900 } = {}) {
   await p.locator('aside a', { hasText: 'Fix the flaky retry test' }).first().click(); await p.waitForTimeout(400);
   await p.evaluate((S) => {
     const T = window.__TAURI_INTERNALS__, tid = [...window.__SENT__].reverse().find((x) => x[0] === 'start')[1].tid, real = T.view.bind(T); T.view = () => {};
-    window.__put = (blocks, activity = 'Ready') => real(tid, { type: 'view', from: 0, model: 'claude-opus-5-5', effort: 'high', cwd: '/Users/x/api-gateway', profile: 'repo', session_id: 'p1', mode: 'auto', cost: 0.05,
+    window.__put = (blocks, activity = 'Ready') => real(window.__tid ?? tid, { type: 'view', from: 0, model: 'claude-opus-5-5', effort: 'high', cwd: '/Users/x/api-gateway', profile: 'repo', session_id: 'p1', mode: 'auto', cost: 0.05,
       usage: { input: 2600, cache_write: 0, cache_read: 15100, output: 1700 }, turns: 6, context: 68000, context_window: 200000, changes: [], edit_points: [], calls: [], limits: [36, 79], limits_reset: Math.floor(Date.now() / 1000) + 8000, balance: 12.4, activity, blocks });
     window.__box = () => document.querySelector(S); window.__drawn = () => new Promise((r) => requestAnimationFrame(() => setTimeout(r, 0)));
     // the first block of an answer in view below the top edge, and where it stands on screen
@@ -52,6 +52,21 @@ async function open(browser, { w = 1440, h = 900 } = {}) {
 }
 
 const parts = {
+  // gone to another conversation and back: where it was read, also in a message that was not drawn at first; one left at its
+  // end opens at its end, and a message sent goes there
+  async place(t) {
+    const away = async () => { await t.p.locator('aside a', { hasText: 'Upload retries twice' }).or(t.p.locator('aside a:not(:has-text("Fix the flaky"))')).first().click(); await t.wait(500); await t.p.locator('aside a', { hasText: 'Fix the flaky retry test' }).first().click(); await t.wait(300);
+      // (its core was closed meanwhile: the new one sends the conversation again)
+      await t.p.evaluate(() => { window.__tid = [...window.__SENT__].reverse().find((x) => x[0] === 'op' && x[1].msg.op === 'resume' && x[1].msg.id === 'p1')?.[1].tid; }); await t.put(turns(30)); await t.wait(200); };
+    const seen = () => t.p.evaluate(() => { const c = window.__box(), top = c.getBoundingClientRect().top, e = [...c.querySelectorAll('[data-msg] > .prose-answer > *')].find((e) => e.getBoundingClientRect().top > top + 40), m = e.closest('[data-msg]'); return [Number(m.dataset.msg), [...m.querySelectorAll(':scope > .prose-answer > *')].indexOf(e), Math.round(e.getBoundingClientRect().top)]; });
+    // (a part of a pixel may round the other way)
+    const there = (name, got, want) => check(name, got[0] === want[0] && got[1] === want[1] && Math.abs(got[2] - want[2]) <= 1, `${got}, wanted ${want}`);
+    await t.put(turns(30)); await t.wait(200); await away(); near('left at its end: opened at its end', await t.gap(), 0);
+    await t.up(9000); let was = await seen(); await away(); there('left while reading further up: the same line in the same place', await seen(), was);
+    await t.p.getByRole('button', { name: /earlier messages/ }).first().evaluate((e) => e.click()); await t.wait(200); await t.p.evaluate(() => { const c = window.__box(); c.scrollTop = 1500; }); await t.wait(150); was = await seen(); check('in a message drawn on request', was[0] < 18, was);
+    await away(); there('and there too', await seen(), was); for (let i = 0; i < 4; i++) await away(); there('five times over: no creeping', await seen(), was); await t.put([]); await t.wait(150); await t.put(turns(30)); await t.wait(200); there('its core started again: the same', await seen(), was);
+    await t.p.evaluate(() => window.dispatchEvent(new Event('tazuna-sent'))); await t.wait(200); near('a message sent: to the end', await t.gap(), 0); await away(); near('and it stays there', await t.gap(), 0);
+  },
   // an answer a few characters at a time: no raw mark is seen, it never gets shorter, no word is drawn and then moved
   async live(t) {
     const texts = { bold: 'Here is **something important that runs on** and more after it.', link: 'See [the long name of a page](https://example.com/a/very/long/path.html) for more on this.', 'code word': 'Use `retry.max_attempts_per_second` in the config, *not* the env.',

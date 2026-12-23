@@ -14,6 +14,8 @@ pub struct Run {
     pub prompt: String,
     /// Sent while the run before it was at work, and not taken by claude yet: on screen it waits (live.rs `taken`).
     pub waiting: bool,
+    /// Images went with its message.
+    pub images: bool,
     turns: Vec<Turn>,
     /// The turns that are an own-loop subagent's calls (engine.rs `agents`) or a compaction's summary call.
     sub_turns: Vec<usize>,
@@ -144,6 +146,7 @@ impl Run {
             started_ms: at_ms,
             prompt: prompt.to_string(),
             waiting: false,
+            images: false,
             turns: Vec::new(),
             sub_turns: Vec::new(),
             cuts: Vec::new(),
@@ -240,6 +243,11 @@ impl Run {
 
     pub fn interrupted(&mut self) {
         self.interrupted = true;
+    }
+
+    /// Nothing of an answer has come: no call has ended, no step begun.
+    pub fn unanswered(&self) -> bool {
+        self.turns.is_empty() && self.tools.is_empty()
     }
 
     /// Feed every claude event that belongs to this run.

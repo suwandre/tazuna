@@ -37,6 +37,10 @@ def term(hp, *a, at=None, rows=32, cols=100, env=None, wait="Stand In", **k):
 def first(hp, *a, **k): return term(hp, "--model", "stand-in-1", "--effort", "low", *a, **k)
 def say(t, s, reply=None, s_=12): t.say(s, .1); return t.until(reply, s_) if reply else None
 flat = lambda t: re.sub(r"[\s│▎]+", " ", t.text())
+def settled(t):   # what is on screen once it has stood still for a moment
+    s = None
+    while s != (s := t.text()): time.sleep(.3)
+    return s
 ids = lambda hp: [json.loads(l)["meta"]["session_id"] for l in open(hp[0] + "/.local/share/tazuna/runs.jsonl")]
 def quit(t):   # ctrl-d, and what it says as it ends
     t.key("\x04", .1); end = time.time() + 5
@@ -59,7 +63,7 @@ def busy():
 def reading():
     hp = place(); a = first(hp, rows=16)
     for w in ("one", "two", "three", "four"): say(a, f"say {w}", f"{w}. On")
-    b = term(hp, "-c"); a.key("\x1b[5~", .3); a.key("\x1b[5~", .5); was = a.text(); say(b, "say five", "four, five."); time.sleep(2.2); ck("scrolled up, the page under your eyes stays", a.text() == was, a)
+    b = term(hp, "-c"); a.key("\x1b[5~", .3); a.key("\x1b[5~", .5); was = settled(a); say(b, "say five", "four, five."); time.sleep(2.2); ck("scrolled up, the page under your eyes stays", a.text() == was, a)
     a.key("\x1b[6~", .1); a.key("\x1b[6~", .1); a.key("\x1b[6~", .1); a.until("four, five.", 5); ck("back at the end, it is there", "four, five." in flat(a), a); a.close(); b.close()
 def crash():
     hp = place(); a = first(hp); say(a, "say one", "I have: one."); b = term(hp, "-c"); b.say("slow, say two", 1.2); a.until("at work in another window", 4); b.close(); a.until("say two", 8)
@@ -74,7 +78,7 @@ def folder():
     b = term(hp, "--resume", "5f0c", at=hp[0] + "/elsewhere", wait="Claude goes on"); ck("a Claude conversation whose folder is gone: why it can't", "this conversation ran in ~/api-gateway, which cannot be opened" in flat(b) and "Claude goes on with it only there" in flat(b), b); b.close()
 def picks():
     hp = place(); a = first(hp); say(a, "say one", "at low"); a.say("/effort high", .5); quit(a); a = term(hp, "-c"); say(a, "say two", "one, two."); ck("a level picked after the last message is kept", "one, two. On stand-in-1 at high" in flat(a), a)
-    a.say("/model", .8); a.key("stand-in-2", .4); a.key("\r", .5); a.key("\r", .6); ck("(another model picked)", "continues on Stand In 2" in a.text(), a); quit(a); a = term(hp, "-c"); say(a, "say three", "three. On"); ck("so is another model, the conversation with it", "one, two, three. On stand-in-2" in flat(a), a); a.close()
+    a.say("/model", .8); a.key("stand-in-2", .4); a.key("\r", .5); a.key("\r", .1); ck("(another model picked)", a.until("continues on Stand In 2", 4), a); quit(a); a = term(hp, "-c"); say(a, "say three", "three. On"); ck("so is another model, the conversation with it", "one, two, three. On stand-in-2" in flat(a), a); a.close()
 def start():
     hp = place(); a = first(hp); ck("a folder's first start names no last conversation", "Last here" not in a.text(), a); say(a, "say one and fix the parser", "I have: one."); quit(a)
     a = first(hp); a.until("Last here", 3); s = a.text(); ck("the next one says what was going on", "Last here, just now: say one and fix the parser" in s, a); rows = [i for i, l in enumerate(s.split("\n")) if "/resume" in l or "Last here" in l]; ck("under the commands that go on with it", len(rows) == 2 and rows[0] < rows[1], a)
@@ -85,9 +89,14 @@ def desktop():
     def got():
         try: return json.loads(at.read_text())
         except OSError: return dict.fromkeys(("id", "dir", "mode", "model", "effort", "url", "key_env"), "nothing handed over")
-    a = first(hp, env=env); a.say("/mode", .4); a.say("/copy", .4); ck("no command of tazuna's own is unknown before the first message", "unknown command" not in a.text(), a); a.say("/desktop", .1); a.until("opened", 5); v = got(); ck("/desktop before the first message: a new one there, on this model", v["id"] is None and (v["dir"], v["model"], v["effort"], v["url"], v["key_env"]) == (hp[1], "stand-in-1", "low", URL, VAR) and "opened the desktop app in this folder" in a.text(), a)
-    say(a, "say one", "I have: one."); a.say("/mode plan", .9); a.say("/desktop", .1); a.until("opened", 5); v = got(); ck("after it: this conversation, its folder and mode", (v["id"], v["dir"], v["mode"]) == (ids(hp)[0], hp[1], "plan") and "opened in the desktop app: what you send there shows here too" in a.text(), a)
-    a.say("/mode full", .9); a.say("/desktop", .1); a.until("opened", 5); ck("full access isn't handed over", got()["mode"] == "auto", a); ck("the app was asked each time", pathlib.Path(hp[0], "app-asked").read_text().count("asked") == 3, a); a.close()
+    asked = lambda: pathlib.Path(hp[0], "app-asked").read_text().count("asked") if pathlib.Path(hp[0], "app-asked").exists() else 0
+    def hand(n, want):   # the n-th /desktop: the app asked, then what it says (the last one's words are still on screen as it begins)
+        a.say("/desktop", .1); end = time.time() + 6
+        while asked() < n and time.time() < end: time.sleep(.03)
+        a.until(want, 3); return got()
+    a = first(hp, env=env); a.say("/mode", .4); a.say("/copy", .4); ck("no command of tazuna's own is unknown before the first message", "unknown command" not in a.text(), a); v = hand(1, "opened the desktop app in this folder"); ck("/desktop before the first message: a new one there, on this model", v["id"] is None and (v["dir"], v["model"], v["effort"], v["url"], v["key_env"]) == (hp[1], "stand-in-1", "low", URL, VAR) and "opened the desktop app in this folder" in a.text(), a)
+    say(a, "say one", "I have: one."); a.say("/mode plan", .9); v = hand(2, "what you send there shows here too"); ck("after it: this conversation, its folder and mode", (v["id"], v["dir"], v["mode"]) == (ids(hp)[0], hp[1], "plan") and "opened in the desktop app: what you send there shows here too" in a.text(), a)
+    a.say("/mode full", .9); v = hand(3, "what you send there shows here too"); ck("full access isn't handed over", v["mode"] == "auto", a); ck("the app was asked each time", asked() == 3, a); a.close()
     a = term(hp, "-c", env={"TAZUNA_DESKTOP_APP": "/usr/bin/false"}); at.unlink(); a.say("/desktop", .1); a.until("not found", 5); ck("no app: said, and nothing left behind", "not found" in a.text() and not at.exists(), a); a.close()
 CASES = {f.__name__: f for f in (twice, busy, reading, crash, folder, picks, start, desktop)}
 if __name__ == "__main__":

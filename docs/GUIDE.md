@@ -30,7 +30,8 @@ It can stay open in both. What you send in one shows in the other; while one wor
 ## Sessions
 
 Use `tazuna -c` to continue the latest session in this repository, or `/resume` to choose one; `p` there pins it. `tazuna --resume ID`
-goes on with that one in its own folder, wherever you are. `/rewind` goes back
+goes on with that one in its own folder, wherever you are. `/exit` or Ctrl+D leaves, also while a model works.
+A message left without an answer is in the box when you come back. `/rewind` goes back
 to an earlier message. `/diff` shows the changes from this conversation. Click a line of steps to open it, or press
 Ctrl+O for all of them. PgUp and the mouse wheel scroll back; what you read stays in place while a reply goes on. Sessions are saved under
 `~/.local/share/tazuna/sessions/`. Replay a recording with `tazuna path/to/session.jsonl`.

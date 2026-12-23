@@ -336,6 +336,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-23, review 46 (S4): what a run has done is on disk after each step. Only the step's own messages are added, to a file beside the history that the
+  next full save clears: writing all of it each time, the first try, cost 64 ms a step at 1.4 MB of history on a busy disk. An unanswered message goes back into the
+  terminal's box and is never sent again by itself (it may cost money, and hours may have passed); the desktop app has Retry in its
+  place. Files are written beside and renamed, except where that would change what they are: hard links, another owner, a folder that takes no new file.
 - 2026-12-23, review 45 (S3): one conversation has one history, whichever windows it is open in. No server and no lock: the run log and the names in
   `open/` already say who ran what, so an idle conversation looks at the log's length and that folder once a second (too little to
   measure) and reads itself again when another process's turn has ended there. A message is refused, and kept in the box, while the other window works;

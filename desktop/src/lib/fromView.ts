@@ -277,6 +277,8 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     }
     // the own loop's auto-compaction gone off for the conversation: a quiet line under the turn, no error
     else if (b.kind === "notice" && !b.error && b.text.startsWith("Auto-compact off")) { (current().info ??= []).push(b.text); }
+    // an attachment that did not go as one, and why (the terminal said so, the window did not: review 46)
+    else if (b.kind === "notice" && !b.error && b.text.includes("went as its path, not as an image")) { (current().info ??= []).push(b.text); }
     else if (b.kind === "text") {
       // the check the pass note asked for, then the answer: the check a quiet line in the fold (review 16)
       if (b.check?.trim()) current().tools!.push({ kind: "said", verb: "", target: "", secs: 0, ok: true, text: b.check });

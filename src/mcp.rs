@@ -820,8 +820,38 @@ fn write(path: &Path, content: &str) -> Result<String, String> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).map_err(|e| io_err(dir, e))?;
     }
-    std::fs::write(path, content).map_err(|e| io_err(path, e))?;
+    put(path, content).map_err(|e| io_err(path, e))?;
     Ok("ok".into())
+}
+
+/// A file's new content, whole or not at all: written in place, a full disk or a crash halfway left it empty. The new one goes
+/// beside it and takes its place, with its rights; a link stays one. In place as before where that can't be done as it
+/// was: a file with several names, another user's, one no neighbour can be made for, or no plain file.
+fn put(path: &Path, content: &str) -> std::io::Result<()> {
+    let real = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let Some(meta) = std::fs::metadata(&real).ok().filter(|m| m.is_file()) else { return std::fs::write(path, content) };
+    std::fs::OpenOptions::new().write(true).open(&real)?; // one that may not be written says so
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid only reads this process's user.
+        if meta.nlink() > 1 || meta.uid() != unsafe { libc::geteuid() } {
+            return std::fs::write(&real, content);
+        }
+    }
+    let tmp = real.with_file_name(format!(".{}.tazuna-{}", real.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
+    let new = std::fs::OpenOptions::new().write(true).create_new(true).open(&tmp).and_then(|mut f| {
+        std::io::Write::write_all(&mut f, content.as_bytes())?;
+        f.set_permissions(meta.permissions())
+    });
+    match new.and_then(|()| std::fs::rename(&tmp, &real)) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            // (no room for it: what is there stays)
+            if matches!(e.kind(), std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded) { Err(e) } else { std::fs::write(&real, content) }
+        }
+    }
 }
 
 fn edit(path: &Path, old: &str, new: &str) -> Result<String, String> {
@@ -844,7 +874,7 @@ fn edit(path: &Path, old: &str, new: &str) -> Result<String, String> {
             None => "old text not found, nor its first line: read the file again, it may have changed".into(),
         });
     }
-    std::fs::write(path, text.replacen(old, new, 1)).map_err(|e| io_err(path, e))?;
+    put(path, &text.replacen(old, new, 1)).map_err(|e| io_err(path, e))?;
     Ok("ok".into())
 }
 
@@ -860,6 +890,43 @@ fn cap(s: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    /// A write is whole or not at all, and the file stays what it was: its rights, a link to it, its other names.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_is_replaced_whole_and_stays_what_it_was() {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let d = std::env::temp_dir().join(format!("tz-put-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        let (run, link, twin) = (d.join("run.sh"), d.join("link.sh"), d.join("twin.txt"));
+        std::fs::write(&run, "old").unwrap();
+        std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o750)).unwrap();
+        std::os::unix::fs::symlink("run.sh", &link).unwrap();
+        let read = |p: &std::path::Path| std::fs::read_to_string(p).unwrap();
+        super::write(&link, "new\n").unwrap();
+        assert!(read(&run) == "new\n" && link.symlink_metadata().unwrap().is_symlink(), "through the link, which stays");
+        assert_eq!(std::fs::metadata(&run).unwrap().mode() & 0o777, 0o750);
+        super::edit(&run, "new", "newer").unwrap();
+        assert_eq!((read(&run).as_str(), std::fs::metadata(&run).unwrap().mode() & 0o777), ("newer\n", 0o750));
+        // two names of one file: both go on being it
+        std::fs::hard_link(&run, &twin).unwrap();
+        super::write(&run, "both").unwrap();
+        assert_eq!(read(&twin), "both");
+        std::fs::remove_file(&twin).unwrap();
+        // one that may not be written is not written, though its folder could take another in its place
+        std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o440)).unwrap();
+        assert!(super::write(&run, "no").is_err() && read(&run) == "both");
+        // a folder that takes no new file: in place
+        std::fs::set_permissions(&run, std::fs::Permissions::from_mode(0o640)).unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o550)).unwrap();
+        super::write(&run, "in place").unwrap();
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o750)).unwrap();
+        assert_eq!(read(&run), "in place");
+        super::write(&d.join("a/b/new.txt"), "made").unwrap();
+        assert_eq!(read(&d.join("a/b/new.txt")), "made");
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), 3, "nothing left beside them");
+        std::fs::remove_dir_all(&d).ok();
+    }
+
     use super::*;
 
     #[test]

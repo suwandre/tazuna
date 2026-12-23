@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 45 (2026-12-23), which did S3; review 44 did S1, 43 C6, 42 C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
-28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 to C6, S1 and S3 are not released. Next is S4. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
+Resume here after review 46 (2026-12-23), which did S4; review 45 did S3, 44 S1, 43 C6, 42 C5, 41 C4, 40 C3, 39 C2, 38 C1, 37 D9, 36 D8, 35 D7, 34 D6, 33 D5, 32 D4, 31 D3, 30 D2, 29 D1 and
+28 P0. P0 to D3 went out in 0.10.0; D4 to D9, C1 to C6, S1, S3 and S4 are not released. Next is S5. Work through the remaining desktop (D), CLI (C) and shared (S) checks. Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -79,8 +79,9 @@ Review 27 counted 118 outstanding items, grouped below. The starting point is 0.
   review 44: results below.
 - [x] **S3 · Continuity.** Handoffs both ways with directory and effort intact, last task, concurrent edits and an
   explicit CLI-to-desktop shortcut. Done in review 45: results below.
-- [ ] **S4 · Recovery.** Exit during provider wait, crash while editing, scroll position after closing a core and
-  failed sends with partial attachments.
+- [x] **S4 · Recovery.** Exit during provider wait, crash while editing, scroll position after closing a core and
+  failed sends with partial attachments. Done in
+  review 46: results below.
 - [ ] **S5 · Empty and error states.** First launch; no projects, provider, terminal, conversations or usage;
   expired login, rate limit, offline, unavailable model, update failure, failed verification and interrupted work. From
   review 41: a message sent in the first half second, before tazuna knows that Claude is signed out, fails with the reason but
@@ -679,6 +680,32 @@ both engines and 25 in the terminal without a failure.
 
 Open, for the user: opening the installed app from `/desktop`, and iTerm, Ghostty and Windows Terminal from the app, can't be tried without
 starting programs in your session (what they are told is tested). After turns came in, the terminal's `/rewind` has no points from before them.
+
+## S4 results (review 46, 2026-12-23)
+
+The real terminal, killed, closed and left at every point of a run on tazuna's own loop with a scripted model that says what it was sent, and
+the window on the real core in Chromium and WebKit. $0.
+
+| Case | S3's build | Now |
+|---|---|---|
+| Everything killed after three steps | "✗ Failed"; the model knows nothing of them | "✗ Cut off"; "go on" continues after the third |
+| Left, closed or killed while the model keeps you waiting | The message is in the history without an answer and forgotten by the model | Back in the box when opened again, and said so on leaving |
+| Retry in a conversation opened again | "cannot be sent again from here" | Sends it, images too |
+| A message the spend cap, an untrusted provider, `/jira` or the router stops | Gone from the terminal's box | Back in it, under the reason |
+| A failed send with three attachments (window) | All back, without a word | All back: "Not sent. Your message is back in the box." |
+| Two attachments whose files are gone (window) | An answer as if it had seen them | Says which ones went as a path |
+| Reading further up, then another conversation, or a crash | At the end | At the same line |
+| A full disk while a file is edited | An empty file | The file as it was |
+| `/exit` | "no command matches" | Leaves |
+| `--run --resume` beside a working window | Both run, one is lost | Refused with the reason |
+
+`review/recovery.py` checks this (46 checks, the build before passes 20), and `reading.cjs` has a part for the reading place (9 checks; the build
+before passes 5 of 8). On the same build: `receipts.py` 44, `working.py` 144, `writing.py` 129, `pickers.py` 266, `cockpit.py` 99,
+`transcript.py` 94, `welcome.py` 96, `continuity.py` 40, `work.cjs` 155 in both engines, 725 Rust tests and 37 of the desktop's, P0 64 in
+both engines and 25 in the terminal without a failure.
+
+Open: a message stopped with Esc before the model did anything is still not part of what the model knows (the run is left out on purpose).
+A replaced file loses extended attributes such as Finder tags.
 
 ## Blocked or deliberately excluded
 

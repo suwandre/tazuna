@@ -506,7 +506,7 @@ pub fn serve(args: &[String]) -> Result<()> {
             .chain(resumed.map(|r| r.1.msgs).unwrap_or_default()).collect(),
         marks,
         max_out: CHAT_MAX_OUT.get().copied(),
-        saved: history_file(&session),
+        saved: Saved::at(&session),
         // esc and ctrl-c reach a command while it runs, not only once it has ended (0.4.10)
         server: crate::mcp::Server::new(cwd).with_read_dedupe().with_stop(Arc::new(stop_pending)),
         hub,
@@ -582,6 +582,21 @@ impl History {
         History { msgs, marks, before: v["before"].as_str().map(String::from) }
     }
 
+    /// The steps a run saved before it was cut off, one a line: `[where its messages begin, the messages, the marks from
+    /// there on]`. One that does not begin where the history ends is from before a later full save, or half written: it and
+    /// what follows it are left out.
+    fn add_steps(&mut self, lines: &str) {
+        for l in lines.lines() {
+            let Ok(mut v) = serde_json::from_str::<Value>(l) else { return };
+            if v[0].as_u64() != Some(self.msgs.len() as u64) {
+                return;
+            }
+            self.marks.retain(|m| m.1 < self.msgs.len());
+            self.msgs.extend(v[1].as_array_mut().map(std::mem::take).unwrap_or_default());
+            self.marks.extend(serde_json::from_value::<Vec<(String, usize)>>(v[2].take()).unwrap_or_default().into_iter().filter(|m| m.1 <= self.msgs.len()));
+        }
+    }
+
     /// Back to before the typed message `uuid`: one from before a compaction brings back the conversation as it was then,
     /// up to that message. An id it never saw (a history from before 0.1.141) leaves it whole; false then.
     fn cut_before(&mut self, uuid: &str) -> bool {
@@ -623,8 +638,29 @@ fn sweep_befores(id: &str, head: Option<&str>) {
 
 /// A saved history, when it was written for the same API (a Chat history means nothing to Responses or Messages).
 fn load_history(session: &str, api: Api) -> Option<History> {
-    let v: Value = serde_json::from_str(&std::fs::read_to_string(history_file(session)?).ok()?).ok()?;
-    (v["api"] == format!("{api:?}")).then(|| History::read(&v))
+    let file = history_file(session)?;
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(&file).ok()?).ok()?;
+    let mut h = (v["api"] == format!("{api:?}")).then(|| History::read(&v))?;
+    h.add_steps(&std::fs::read_to_string(steps_file(&file)).unwrap_or_default());
+    Some(h)
+}
+
+/// Beside a history: the steps of a run that has not ended (`Loop::save_step`).
+fn steps_file(history: &std::path::Path) -> std::path::PathBuf {
+    history.with_extension("steps")
+}
+
+/// The file a history goes to, and how many of its messages are there as they are here (`save_step` adds what is new to
+/// them); None: written whole next.
+struct Saved {
+    path: std::path::PathBuf,
+    msgs: Option<usize>,
+}
+
+impl Saved {
+    fn at(session: &str) -> Option<Saved> {
+        Some(Saved { path: history_file(session)?, msgs: None })
+    }
 }
 
 struct Loop {
@@ -643,7 +679,7 @@ struct Loop {
     max_out: Option<u32>,
     /// Where the history goes after each run, for a later `--resume` (the session id it started with; a moved
     /// conversation's cache key changes `session`, not this).
-    saved: Option<std::path::PathBuf>,
+    saved: Option<Saved>,
     server: crate::mcp::Server,
     /// The user's MCP servers while MCP is on (`/mcp on`): the `mcp` tool.
     hub: Option<crate::mcpc::Hub>,
@@ -1357,6 +1393,7 @@ impl Loop {
                     }
                     drop_thinking(&mut self.msgs);
                     self.msgs.retain(|m| m["type"] != "reasoning");
+                    self.rewritten();
                     self.cache_key = std::env::var_os("TAZUNA_NO_CACHE_KEY").is_none();
                     self.send_reasoning = reasoning_back(&url, &self.model);
                     self.as_text = AsText::new(&url, &self.model);
@@ -1427,12 +1464,39 @@ impl Loop {
     }
 
     /// The history after a run, for `--resume` (the system prompt is rebuilt at start, so a Chat history leaves it out).
-    fn save(&self) {
-        let Some(p) = &self.saved else { return };
+    /// In place whole or not at all: a full disk or a crash halfway left half a file, which reads as no conversation.
+    fn save(&mut self) {
+        let skip = self.skip();
+        let Some(s) = &mut self.saved else { return };
+        let (p, msgs) = (&s.path, &self.msgs[skip..]);
         if let Some(d) = p.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        let _ = std::fs::write(p, json!({"api": format!("{:?}", self.api), "msgs": &self.msgs[self.skip()..], "marks": self.marks, "before": self.comp.before}).to_string());
+        let all = serde_json::to_string(msgs).map(|msgs| format!(r#"{{"api":"{:?}","msgs":{msgs},"marks":{},"before":{}}}"#, self.api, json!(self.marks), json!(self.comp.before)));
+        let tmp = p.with_extension("json.tmp");
+        let ok = all.is_ok_and(|t| std::fs::write(&tmp, t).is_ok()) && std::fs::rename(&tmp, p).is_ok();
+        let _ = std::fs::remove_file(if ok { steps_file(p) } else { tmp });
+        s.msgs = ok.then_some(msgs.len());
+    }
+
+    /// What a step of the run added: the power gone or everything killed in the middle of a long run, and what it had done
+    /// was in no history. Only what is new, to a file beside it (the whole of it, at a megabyte, took each step 60 ms on a
+    /// busy disk), which the next full save clears.
+    fn save_step(&mut self) {
+        let skip = self.skip();
+        let Some(s) = &mut self.saved else { return };
+        let Some((from, new)) = s.msgs.and_then(|n| Some((n, self.msgs.get(skip + n..)?))) else { return self.save() };
+        let marks: Vec<_> = self.marks.iter().filter(|m| m.1 >= from).collect();
+        let line = json!([from, new, marks]).to_string() + "\n";
+        let added = std::fs::OpenOptions::new().create(true).append(true).open(steps_file(&s.path)).and_then(|mut f| std::io::Write::write_all(&mut f, line.as_bytes()));
+        s.msgs = added.is_ok().then_some(from + new.len());
+    }
+
+    /// Messages that may be on disk have changed: the next save writes them all.
+    fn rewritten(&mut self) {
+        if let Some(s) = &mut self.saved {
+            s.msgs = None;
+        }
     }
 
     /// A conversation of its own (the explorer's each question): no messages, marks, compaction state or old history left.
@@ -1742,7 +1806,7 @@ impl Loop {
     /// name: a 1M window's history is ~4 MB, rewritten after every message until 2026-11-27's review). Nothing without a
     /// session file (a rewind needs one).
     fn keep_before(&mut self, old: Vec<Value>, marks: Vec<(String, usize)>) {
-        let stem = self.saved.as_ref().and_then(|p| p.file_stem()).map(|s| s.to_string_lossy().into_owned());
+        let stem = self.saved.as_ref().and_then(|s| s.path.file_stem()).map(|s| s.to_string_lossy().into_owned());
         let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
         let Some((name, file)) = stem.map(|s| format!("{s}-b{nanos:x}")).and_then(|n| Some((n.clone(), history_file(&n)?))) else {
             self.comp.before = None;
@@ -2003,6 +2067,7 @@ impl Loop {
                     }
                 }
                 Err(e) if self.api == Api::Messages && format!("{e:#}").contains("400") && drop_thinking(&mut self.msgs) => {
+                    self.rewritten();
                     if let Some((msgs, _, _)) = before_compact.borrow_mut().as_mut() {
                         drop_thinking(msgs);
                     }
@@ -2020,6 +2085,7 @@ impl Loop {
                 Err(e) if self.api == Api::Responses && pinned_away(&format!("{e:#}")) => {
                     drop_route_history(without_reasoning(self), false);
                     self.msgs.retain(|m| m["type"] != "reasoning");
+                    self.rewritten();
                     self.session.push_str("-moved");
                     (self.out)(&json!({"type": "system", "subtype": "conversation_moved", "message": format!("{e:#}")}));
                     body["input"] = json!(self.msgs);
@@ -2079,6 +2145,7 @@ impl Loop {
                 // since the model answers blind where they pasted one
                 Err(e) if !self.drop_images && refused_images(&format!("{e:#}")) && strip_images(&mut self.msgs) => {
                     self.drop_images = true;
+                    self.rewritten();
                     (self.out)(&json!({"type": "system", "subtype": "images_dropped", "message": format!("{e:#}")}));
                     continue;
                 }
@@ -2339,6 +2406,7 @@ impl Loop {
                 self.msgs.push(json!({"role": "user", "content": results}));
             }
             worked.set(true);
+            self.save_step();
             (self.out)(&json!({"type": "user", "message": {"role": "user", "content": results}}));
             if let (false, Some(n)) = (self.api == Api::Messages, note) {
                 (self.out)(&json!({"type": "user", "message": {"role": "user", "content": [n]}}));
@@ -7366,7 +7434,7 @@ session: "s".into(),
     /// A session file for the loop (the old history goes beside it); the files' stem, for `drop_files`.
     fn with_file(l: &mut Loop, tag: &str) -> String {
         let id = format!("own-test-{tag}-{}", std::process::id());
-        l.saved = super::history_file(&id);
+        l.saved = super::Saved::at(&id);
         id
     }
 
@@ -7377,6 +7445,61 @@ session: "s".into(),
             if e.file_name().to_string_lossy().starts_with(id) {
                 std::fs::remove_file(e.path()).ok();
             }
+        }
+    }
+
+    /// What a run had done is on disk after each of its steps, only the new part written, and the conversation opens with it.
+    #[test]
+    fn a_runs_steps_are_on_disk_as_they_end() {
+        for api in [Api::Chat, Api::Messages] {
+            let dir = std::env::temp_dir().join(format!("tazuna-steps-{}", std::process::id()));
+            let (mut l, ..) = compact_loop(api, vec![], &dir);
+            let id = with_file(&mut l, &format!("steps-{api:?}"));
+            let (main, steps) = (super::history_file(&id).unwrap(), super::steps_file(&super::history_file(&id).unwrap()));
+            let say = |t: &str| json!({"role": "user", "content": t});
+            let is = |l: &Loop, when: &str| {
+                let h = super::load_history(&id, api).expect(when);
+                assert!(h.msgs == l.msgs[l.skip()..] && h.marks == l.marks, "{api:?}, {when}: {h:?}");
+            };
+            l.msgs.extend([say("one"), say("did one")]);
+            l.marks.push(("u1".into(), 0));
+            l.save_step();
+            assert!(main.exists() && !steps.exists(), "a new conversation: whole");
+            is(&l, "the first step");
+            let whole = std::fs::read(&main).unwrap();
+            for t in ["did two", "did three"] {
+                l.msgs.push(say(t));
+                l.save_step();
+                is(&l, t);
+            }
+            // a message typed meanwhile, with a mark of its own
+            l.marks.push(("u2".into(), 4));
+            l.msgs.extend([say("two"), say("did four")]);
+            l.save_step();
+            is(&l, "a message in the middle");
+            assert_eq!(std::fs::read(&main).unwrap(), whole, "only what is new was written");
+            // half a line at its end: what stands before it
+            let all = std::fs::read_to_string(&steps).unwrap();
+            std::fs::write(&steps, &all[..all.len() - 9]).unwrap();
+            assert_eq!(super::load_history(&id, api).unwrap().msgs.len(), 4);
+            std::fs::write(&steps, &all).unwrap();
+            // the run's end: one file again; steps from before it that a crash left there are not read twice
+            l.msgs.push(say("done"));
+            l.save();
+            assert!(!steps.exists());
+            is(&l, "the end");
+            std::fs::write(&steps, &all).unwrap();
+            is(&l, "old steps beside it");
+            // earlier messages changed: written whole, not added to
+            let at = 1 + l.skip();
+            l.msgs[at] = say("did one, shorter");
+            l.rewritten();
+            l.msgs.push(say("more"));
+            l.save_step();
+            assert!(!steps.exists());
+            is(&l, "earlier ones changed");
+            drop_files(&id);
+            std::fs::remove_dir_all(&dir).ok();
         }
     }
 
@@ -7875,12 +7998,12 @@ session: "s".into(),
         l.run(&json!("earlier prompt"), false, &rx);
         let prior = l.msgs.clone();
         l.marks.push(("stopped".into(), prior.len() - l.skip()));
-        l.saved = Some(dir.join("history.json"));
+        l.saved = Some(super::Saved { path: dir.join("history.json"), msgs: None });
         l.run(&json!("stopped prompt"), false, &rx);
         TEST_STOP.set(false);
         assert_eq!(events.borrow().last().unwrap()["result"], "[interrupted]");
         l.save();
-        let mut saved = History::read(&serde_json::from_str(&std::fs::read_to_string(l.saved.as_ref().unwrap()).unwrap()).unwrap());
+        let mut saved = History::read(&serde_json::from_str(&std::fs::read_to_string(&l.saved.as_ref().unwrap().path).unwrap()).unwrap());
         assert_eq!(saved.msgs, prior[1..]);
         assert!(saved.cut_before("stopped"));
         assert_eq!(saved.msgs, prior[1..]);
