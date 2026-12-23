@@ -9,7 +9,6 @@ import argparse
 import json
 import os
 from pathlib import Path
-import select
 from statistics import median
 import subprocess
 import sys
@@ -73,8 +72,8 @@ def phase(samples, start, stop):
 
 
 def pump(clients, budget, duration, sent=None):
-    terminals = {tty.fd: tty for tty, *_ in clients}
-    frames = {fd: [(time.monotonic(), len(tty.data))] for fd, tty in terminals.items()}
+    terminals = [tty for tty, *_ in clients]
+    frames = {tty: [(time.monotonic(), len(tty.data))] for tty in terminals}
     samples = []
     until = time.monotonic() + duration
     while time.monotonic() < until:
@@ -87,19 +86,18 @@ def pump(clients, budget, duration, sent=None):
             calls = [fixture.calls[0] for _, _, _, fixture in clients if fixture.calls]
             if len(calls) == len(clients):
                 if not sent and all('first' in c for c in calls) and now >= max(c['first'] for c in calls) + .5:
-                    for fd in terminals:
-                        if not screen.raw(fd):
+                    for tty in terminals:
+                        if not tty.raw():
                             raise ValueError('terminal echo enabled')
-                        sent[fd] = time.monotonic()
-                        os.write(fd, b'rb3p')
+                        sent[tty] = time.monotonic()
+                        tty.write(b'rb3p')
                 if all('end' in c for c in calls) and now >= max(c['end'] for c in calls) + .6:
                     break
             if any(f.errors for _, _, _, f in clients):
                 raise ValueError('unexpected simulator request')
-        for fd in select.select(list(terminals), [], [], .01)[0]:
-            tty = terminals[fd]
+        for tty in screen.readable(terminals, .01):
             if tty.read(0):
-                frames[fd].append((time.monotonic(), len(tty.data)))
+                frames[tty].append((time.monotonic(), len(tty.data)))
     else:
         if sent is not None:
             raise TimeoutError('missing simultaneous reply')
@@ -114,21 +112,36 @@ def shared_window(calls):
     return start, stop
 
 
+def shown(tty, fixture):
+    try:
+        work.visible_answer(screen.display(bytes(tty.data)), fixture.answer)
+    except ValueError:
+        return False
+    return True
+
+
 def stream(clients, budget, setup):
     for tty, _, _, fixture in clients:
-        if not screen.raw(tty.fd) or screen.MARK.decode() in screen.display(bytes(tty.data)):
+        if not tty.raw() or screen.MARK.decode() in screen.display(bytes(tty.data)):
             raise ValueError('composer not cleared')
-        os.write(tty.fd, fixture.prompt.encode())
+        tty.write(fixture.prompt.encode())
     pump(clients, budget, .5)
     for tty, _, _, fixture in clients:
-        if not screen.raw(tty.fd) or fixture.prompt not in screen.display(bytes(tty.data)):
+        if not tty.raw() or fixture.prompt not in screen.display(bytes(tty.data)):
             raise ValueError('prompt not displayed')
     for tty, *_ in clients:
-        os.write(tty.fd, b'\r')
+        tty.write(b'\r')
     sent = {}
     samples, frames = pump(clients, budget, 18, sent)
     calls = [fixture.calls[0] for _, _, _, fixture in clients]
     start, stop = shared_window(calls)
+    # A screen still behind 0.6 s after the last reply's end is slow, not wrong (as pc_edges.answer): up to 5 s more.
+    late, ended = None, max(c['end'] for c in calls)
+    while not all(shown(tty, fixture) for tty, _, _, fixture in clients):
+        if time.monotonic() - ended > 5.6:
+            raise ValueError('final answer mismatch')
+        pump(clients, budget, .05)
+        late = round(1000 * (time.monotonic() - ended))
     latencies, partial, traffic = [], 0, 0
     for tty, _, _, fixture in clients:
         fixture.check_calls()
@@ -137,16 +150,16 @@ def stream(clients, budget, setup):
             raise ValueError('unexpected transport')
         data = bytes(tty.data)
         work.visible_answer(screen.display(data), fixture.answer)
-        if tty.fd not in sent or not start <= sent[tty.fd] < stop:
+        if tty not in sent or not start <= sent[tty] < stop:
             raise ValueError('missed typing probe')
-        trace = frames[tty.fd]
-        latencies.append(work.echo_ms(data, trace, b'rb3p', sent[tty.fd], stop))
+        trace = frames[tty]
+        latencies.append(work.echo_ms(data, trace, b'rb3p', sent[tty], stop))
         middle = screen.display(data[:max(n for t, n in trace if t <= (start + stop) / 2)])
         partial += 'pc-0000' in middle and 'pc-done' not in middle
         traffic += sum(n - prev for (_, prev), (t, n) in zip(trace, trace[1:]) if start <= t <= stop)
-        os.write(tty.fd, b'\x7f' * 4)
+        tty.write(b'\x7f' * 4)
     return dict(stream=phase(samples, start, stop), echo_ms=latencies, partial=partial, terminal_bytes=traffic,
-                overlap_s=round(stop - start, 3), auxiliary=sum(len(f.auxiliary) for *_, f in clients))
+                overlap_s=round(stop - start, 3), late_ms=late, auxiliary=sum(len(f.auxiliary) for *_, f in clients))
 
 
 def command(setup, fixture, exe, home, repo, env):
@@ -193,9 +206,9 @@ def trial(root, setup, count):
             if screen.shutdown(tty, pid)['exit_ms'] is None:
                 raise ValueError('shutdown timeout')
     time.sleep(.3)
-    result['remaining'] = sum(tree.remaining() for _, tree, _, _ in clients)
-    # Linux: recorded, and the next check_staging ends it (omp's worker, Cline's hub); the Mac stops
-    if result['remaining'] and sys.platform != 'linux':
+    result['remaining'] = sum(len(tty.io.left) if screen.WINDOWS else tree.remaining() for tty, tree, _, _ in clients)
+    # Linux: recorded, and the next check_staging ends it (omp's worker, Cline's hub); Windows: its job did; the Mac stops
+    if result['remaining'] and sys.platform == 'darwin':
         raise RuntimeError('stopping: observed a surviving process')
     result.update(sampled_peak_mib=round(budget.peak, 2), busiest_cores=max(budget.load, default=None))
     return result
@@ -242,7 +255,7 @@ def run(root, output, setups, *, rounds=3):
                         row['error'] = str(e)
                     screen.check_staging(root)
                     rows[key] = row
-                    print(json.dumps(row), file=out, flush=True)
+                    print(json.dumps(pc.stamp(row)), file=out, flush=True)
                     print(*key, row.get('error') or row.get('stream_error') or 'ok', flush=True)
 
 
@@ -253,7 +266,7 @@ def main(args):
     parser.add_argument('setups', nargs='*')
     parser.add_argument('--rounds', type=int, choices=(1, 2, 3), default=3)
     opts = parser.parse_args(args)
-    if sys.platform not in ('darwin', 'linux') or not (opts.stage / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux', 'win32') or not (opts.stage / 'bin').is_dir():
         parser.error('requires macOS and a staging directory with bin/')
     run(opts.stage.resolve(), opts.output, opts.setups or list(SETUPS), rounds=opts.rounds)
 

@@ -74,10 +74,10 @@ class PreflightTests(unittest.TestCase):
             proc.communicate.return_value = (b'not available', None)
             proc.returncode = 1
             with self.assertRaises(ValueError):
-                pc.version('cli', '.', {})
+                pc.version(Path('cli'), '.', {})
             proc.communicate.side_effect = subprocess.TimeoutExpired('cli', 20)
             with self.assertRaises(TimeoutError):
-                pc.version('cli', '.', {})
+                pc.version(Path('cli'), '.', {})
             kill.assert_called_once_with(proc.pid, pc.signal.SIGKILL)
             proc.wait.assert_called_once()
 

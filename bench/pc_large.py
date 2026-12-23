@@ -2,14 +2,11 @@
 
 CASE: lines, diff, read, pages, paste64, paste1024. Use a separate output for each case.
 """
-import fcntl
 import os
 from pathlib import Path
 import re
 import select
-import struct
 import sys
-import termios
 import time
 
 import pyte
@@ -127,7 +124,7 @@ class Monitor:
     def send(self, data):
         # Do not block on a full PTY while the CLI is also writing output.
         fd = self.tty.fd
-        if not screen.raw(fd):
+        if not self.tty.raw():
             raise ValueError('terminal echo enabled')
         remaining = memoryview(data)
         deadline = CLOCK() + 10
@@ -135,6 +132,11 @@ class Monitor:
             self.sample()
             if CLOCK() > deadline:
                 raise TimeoutError('input backpressure')
+            if screen.WINDOWS:
+                # a thread of its own empties the output, so a write only waits for conhost to take the input
+                remaining = remaining[self.tty.write(remaining[:4096]):]
+                self.tty.read(0)
+                continue
             read, write, _ = select.select([fd], [fd], [], .01)
             if read:
                 self.tty.read(0)
@@ -149,7 +151,12 @@ class Monitor:
 
     def submit(self, prompt):
         self.send(prompt.encode())
-        if prompt not in self.drain(.35):
+        text = self.drain(.35)
+        # tazuna on Windows takes in one or two keys a redraw (0.9.0): 47 characters are not there in 0.35 s.
+        until = CLOCK() + 3
+        while screen.WINDOWS and prompt not in text and CLOCK() < until:
+            text = self.drain(.05)
+        if prompt not in text:
             raise ValueError('prompt not displayed')
         self.send(b'\r')
 
@@ -199,7 +206,7 @@ def large_output(m, fixture):
     resized = []
     for width, height in ((96, 30), (120, 40)):
         m.screen.resize(lines=height, columns=width)
-        fcntl.ioctl(m.tty.fd, termios.TIOCSWINSZ, struct.pack('HHHH', height, width, 0, 0))
+        m.tty.resize(height, width)
         resized.append(999 in rows(m.drain(.4)))
     result['tail_after_resize'] = all(resized)
     # A terminal viewport cannot prove 1,000 lines were retained. Require the next
@@ -263,13 +270,13 @@ def trial(root, setup, case):
             factory=Large, case=case, defer_start=True) as fixture:
         cmd = concurrent.command(setup, fixture, exe, home, repo, env)
         if fixture.read:
-            (repo / sim.FILE).write_text(''.join(f'check{i:05d}!\n' for i in range(10000)))
+            (repo / sim.FILE).write_text(''.join(f'check{i:05d}!\n' for i in range(10000)), newline='\n')
         result = screen.launch(cmd[3:], repo, env, False, sandbox=cmd[:3], exercise=lambda tty, tree, pid:
                                exercise(tty, tree, pid, fixture, setup, budget))
         if result.get('error'):
             raise ValueError(result['error'])
         fixture.check_calls()
-        if result['remaining'] or result['exit_ms'] is None:
+        if (result['remaining'] and not screen.WINDOWS) or result['exit_ms'] is None:
             raise ValueError('unclean shutdown')
         result.pop('preview', None)
         if fixture.read and not result['complete']:
@@ -278,7 +285,7 @@ def trial(root, setup, case):
 
 
 def main(args):
-    if sys.platform not in ('darwin', 'linux') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir() or args[2] not in CASES:
+    if sys.platform not in ('darwin', 'linux', 'win32') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir() or args[2] not in CASES:
         sys.exit(__doc__)
     root, path, case = Path(args[0]).resolve(), Path(args[1]), args[2]
     supported = READERS if case in READS else concurrent.SETUPS

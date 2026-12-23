@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Linux bench machine: a `bench` user, the CLIs at the Mac round's versions in /home/bench/stage, and a firewall that
+# Linux bench machine: a `bench` user, the CLIs at the versions of windows/install.sh in /home/bench/stage, and a firewall that
 # lets the bench user reach loopback only (the Linux stand-in for the Mac screens' sandbox-exec profile).
 #
 #   bash bench/linux/setup.sh install     # as a sudoer, network open: user, Node, Python, the CLIs
@@ -9,7 +9,7 @@
 # Run the screens as the bench user: sudo -iu bench, then cd ~/tz and the commands in bench/PC.md with STAGE=~/stage.
 set -euo pipefail
 
-TAZUNA=0.4.24
+TAZUNA=0.9.0
 NODE=26.9.0
 U=bench
 H=/home/$U
@@ -33,31 +33,31 @@ install() {
     # single-binary releases
     fetch $(gh_asset suwandre/tazuna v$TAZUNA tazuna-x86_64-unknown-linux-gnu.tar.gz) tazuna.tar.gz
     tar xzf setup/tazuna.tar.gz -C setup && install -m755 \$(find setup -name tazuna -type f | head -1) bin/tazuna
-    fetch $(gh_asset charmbracelet/crush v1.0.0 crush_1.0.0_Linux_x86_64.tar.gz) crush_1.0.0_Linux_x86_64.tar.gz
-    tar xzf setup/crush_1.0.0_Linux_x86_64.tar.gz -C setup && install -m755 \$(find setup -name crush -type f | head -1) bin/crush
-    fetch $(gh_asset aaif-goose/goose v1.63.0 goose-x86_64-unknown-linux-gnu.tar.gz) goose-x86_64-unknown-linux-gnu.tar.gz
+    fetch $(gh_asset charmbracelet/crush v1.1.0 crush_1.1.0_Linux_x86_64.tar.gz) crush_1.1.0_Linux_x86_64.tar.gz
+    tar xzf setup/crush_1.1.0_Linux_x86_64.tar.gz -C setup && install -m755 \$(find setup -name crush -type f | head -1) bin/crush
+    fetch $(gh_asset aaif-goose/goose v1.64.0 goose-x86_64-unknown-linux-gnu.tar.gz) goose-x86_64-unknown-linux-gnu.tar.gz
     tar xzf setup/goose-x86_64-unknown-linux-gnu.tar.gz -C setup && install -m755 \$(find setup -name goose -type f | head -1) bin/goose
     fetch $(gh_asset dirge-code/dirge v0.27.1 dirge-x86_64-unknown-linux-gnu.tar.gz) dirge-x86_64-unknown-linux-gnu.tar.gz
     tar xzf setup/dirge-x86_64-unknown-linux-gnu.tar.gz -C setup && install -m755 \$(find setup -name dirge -type f | head -1) bin/dirge
-    fetch $(gh_asset tontinton/maki v0.7.4 maki-v0.7.4-x86_64-unknown-linux-musl.tar.gz) maki.tar.gz
+    fetch $(gh_asset tontinton/maki v0.8.1 maki-v0.8.1-x86_64-unknown-linux-musl.tar.gz) maki.tar.gz
     tar xzf setup/maki.tar.gz -C setup && install -m755 \$(find setup -name maki -type f | head -1) bin/maki
-    fetch $(gh_asset can1357/oh-my-pi v19.6.1 omp-linux-x64) omp && install -m755 setup/omp bin/omp
-    fetch https://opencode.ai/files/bin/2.5.1/opencode-linux-x64-baseline.tar.gz opencode.tar.gz
+    fetch $(gh_asset can1357/oh-my-pi v19.8.9 omp-linux-x64) omp && install -m755 setup/omp bin/omp
+    fetch https://opencode.ai/files/bin/2.6.7/opencode-linux-x64-baseline.tar.gz opencode.tar.gz
     mkdir -p tools/opencode/bin && tar xzf setup/opencode.tar.gz -C tools/opencode/bin && ln -sf ../tools/opencode/bin/opencode bin/opencode
     # Claude Code: the official installer, pinned
-    curl -fsSL https://claude.ai/install.sh | bash -s 2.1.346 >/dev/null && ln -sf $H/.local/bin/claude bin/claude
+    curl -fsSL https://claude.ai/install.sh | bash -s 2.1.355 >/dev/null && ln -sf $H/.local/bin/claude bin/claude
     # npm CLIs, one prefix each
     npmi() { mkdir -p tools/\$1 && (cd tools/\$1 && npm init -y >/dev/null && npm i --no-fund --no-audit \$2 >/dev/null) && ln -sf ../tools/\$1/node_modules/.bin/\$3 bin/\$3; }
-    npmi codex @openai/codex@0.177.4 codex
-    npmi pi @earendil-works/pi-coding-agent@1.10.0 pi
-    npmi kilo @kilocode/cli@7.8.40 kilo
-    npmi gemini-cli @google/gemini-cli@0.73.0 gemini
-    npmi copilot @github/copilot@1.0.125 copilot
+    npmi codex @openai/codex@0.179.0 codex
+    npmi pi @earendil-works/pi-coding-agent@1.11.0 pi
+    npmi kilo @kilocode/cli@7.10.0 kilo
+    npmi gemini-cli @google/gemini-cli@0.74.1 gemini
+    npmi copilot @github/copilot@1.0.129 copilot
     # Python CLIs
     export UV_TOOL_DIR=$S/tools/uv UV_TOOL_BIN_DIR=$S/tools/uv/bin
     uv tool install -q aider-chat==0.86.2 --python 3.12 && ln -sf ../tools/uv/bin/aider bin/aider
-    uv tool install -q mistral-vibe==3.2.3 && ln -sf ../tools/uv/bin/vibe bin/vibe
-    uv tool install -q freehand-ai==0.1.5 && ln -sf ../tools/uv/bin/freehand bin/freehand
+    uv tool install -q mistral-vibe==3.2.7 && ln -sf ../tools/uv/bin/vibe bin/vibe
+    uv tool install -q freehand-ai==0.1.6 && ln -sf ../tools/uv/bin/freehand bin/freehand
     # the screens' interpreter and pyte, cached before the network closes
     uv run -q --no-project --python 3.14 --with pyte==0.8.2 python -c 'import pyte'
   "

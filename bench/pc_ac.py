@@ -19,7 +19,7 @@ import pc_work as work
 TIMING = {'cancel': dict(delay=.2, interval=.04, chunks=151),
           'session': dict(delay=2, interval=.03, chunks=101),
           'idle': dict(settle=5, seconds=30)}
-IDLE = ('tazuna', 'claude', 'codex', 'pi', 'freehand', 'maki', 'dirge', 'omp', 'opencode')
+IDLE = pc.native(('tazuna', 'claude', 'codex', 'pi', 'freehand', 'maki', 'dirge', 'omp', 'opencode'))
 READERS = ('tazuna', 'tazuna-claude', 'claude', 'pi', 'opencode')
 
 
@@ -164,7 +164,7 @@ def trial(root, setup, case):
     budget = concurrent.Headroom()
     with pc.workspace(root, setup.split('-')[0]) as (exe, home, repo, env):
         if case == 'idle':
-            cmd = [str(exe), *pc.profile(setup, home, repo, env)]
+            cmd = [*pc.argv(exe), *pc.profile(setup, home, repo, env)]
             result = screen.launch(cmd, repo, env, False, exercise=lambda tty, tree, pid: idle(tty, tree, pid, budget))
         else:
             with sim.simulate(defer_start=True, factory=Cancel if case == 'cancel' else Session) as fixture:
@@ -183,7 +183,7 @@ def trial(root, setup, case):
                     result['auxiliary'] = len(fixture.auxiliary)
         if result.get('error'):
             raise ValueError(result['error'])
-        if result['remaining']:
+        if result['remaining'] and not screen.WINDOWS:  # there recorded in left_running and ended with the job
             raise RuntimeError('surviving benchmark process')
         if result['exit_ms'] is None:
             raise ValueError('shutdown timeout')
@@ -201,7 +201,7 @@ def main(args):
     opts = parser.parse_args(args)
     supported = {'idle': IDLE, 'cancel': concurrent.SETUPS, 'session': READERS}[opts.case]
     names = opts.setups or list(supported)
-    if sys.platform not in ('darwin', 'linux') or not (opts.stage / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux', 'win32') or not (opts.stage / 'bin').is_dir():
         parser.error('requires macOS and a staged bin/')
     if len(set(names)) != len(names) or set(names) - set(supported):
         parser.error('choose distinct supported setups: ' + ', '.join(supported))

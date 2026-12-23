@@ -1,5 +1,4 @@
 """100 single-key input probes per phase: python3 bench/pc_typing.py STAGE OUTPUT.jsonl [SETUP ...]"""
-import os
 from pathlib import Path
 import random
 import re
@@ -22,10 +21,10 @@ KEYS = ''.join(random.Random(49).choices('abcdefghijkmnoprstuvwxyz', k=100))
 def press(m, text):
     # Check the suffix of the growing draft, not a raw byte match: a TUI can
     # move the cursor or change colour between adjacent keys.
-    if not screen.raw(m.tty.fd):
+    if not m.tty.raw():
         raise ValueError('terminal echo enabled')
     sent = time.monotonic()
-    os.write(m.tty.fd, text[-1:].encode())
+    m.tty.write(text[-1:].encode())
     while time.monotonic() - sent < 1:
         if m.tty.read(.01):
             arrived = time.monotonic()
@@ -100,14 +99,14 @@ def trial(root, setup):
         call = fixture.calls[0]
         if call['api'] != work.APIS.get(setup, 'chat') or not call['stream']:
             raise ValueError('unexpected transport')
-        if row['remaining'] or row['exit_ms'] is None:
+        if (row['remaining'] and not screen.WINDOWS) or row['exit_ms'] is None:
             raise ValueError('unclean shutdown')
         return dict(echo_ms=row['echo_ms'], partial=row['partial'], host_busy_cores=row['host_busy_cores'],
                     wait_s=round(call['first'] - call['start'], 3), stream_s=round(call['end'] - call['first'], 3))
 
 
 def main(args):
-    if sys.platform not in ('darwin', 'linux') or len(args) < 2 or not (Path(args[0]) / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux', 'win32') or len(args) < 2 or not (Path(args[0]) / 'bin').is_dir():
         sys.exit(__doc__)
     root = Path(args[0]).resolve()
     setups = args[2:] or list(concurrent.SETUPS)

@@ -4,11 +4,9 @@ Use an output per experiment. Resume with the same CLI list; keep screen preview
 Never submit a prompt. Requires pyte for the independent screen check.
 """
 from contextlib import contextmanager
-import fcntl
 import json
 import os
 from pathlib import Path
-import pty
 import re
 import select
 import signal
@@ -16,7 +14,6 @@ from statistics import median
 import struct
 import subprocess
 import sys
-import termios
 import time
 
 import pyte
@@ -26,14 +23,24 @@ import pc_preflight as pc
 if sys.platform == 'linux':
     from pc_linux import Tree, check_clock
     import pc_linux
+elif sys.platform == 'win32':
+    from pc_windows import Tree, check_clock
+    import pc_windows
 else:
     from pc_mac import Tree, check_clock
+if sys.platform != 'win32':
+    import fcntl
+    import pty
+    import termios
 from pc_storage import size
 
 
 MARK = b'zqv8'
 PROTOCOL = 'single-marker-v1'
 CLOCK = time.monotonic
+WINDOWS = sys.platform == 'win32'
+# What a failed trial raises; the row records it and the round goes on.
+TRIAL_ERRORS = (EOFError, OSError, ValueError, OverflowError, subprocess.SubprocessError) + (() if WINDOWS else (termios.error,))
 
 
 def drawing(data):
@@ -64,25 +71,60 @@ def idle_metrics(samples, elapsed, output):
     return row
 
 
-class Terminal:
-    def __init__(self, fd):
-        self.fd = fd
-        self.tail = b''
-        self.data = bytearray()
-        self.count = 0
+class Pty:
+    """A POSIX terminal and the CLI on it; pc_windows.Pty is its twin."""
 
-    def read(self, timeout):
-        if not select.select([self.fd], [], [], max(timeout, 0))[0]:
-            return False
+    def __init__(self, fd, pid):
+        self.fd, self.pid = fd, pid
+
+    def wait(self, timeout):
+        return bool(select.select([self.fd], [], [], max(timeout, 0))[0])
+
+    def recv(self):
         try:
             block = os.read(self.fd, 65536)
         except OSError as e:
             raise EOFError('terminal closed') from e
         if not block:
             raise EOFError('terminal closed')
+        return block
+
+    def write(self, data):
+        return os.write(self.fd, data)
+
+    def raw(self):
+        return raw(self.fd)
+
+    def resize(self, rows, columns):
+        fcntl.ioctl(self.fd, termios.TIOCSWINSZ, struct.pack('HHHH', rows, columns, 0, 0))
+
+    def exited(self):
+        return bool(os.waitpid(self.pid, os.WNOHANG)[0])
+
+
+def readable(terminals, timeout):
+    if WINDOWS:
+        ready = pc_windows.wait_any([t.io for t in terminals], timeout)
+        return [t for t in terminals if t.io in ready]
+    ready = select.select([t.fd for t in terminals], [], [], timeout)[0]
+    return [t for t in terminals if t.fd in ready]
+
+
+class Terminal:
+    def __init__(self, io):
+        self.io, self.fd = io, getattr(io, 'fd', None)
+        self.write, self.raw, self.resize, self.exited = io.write, io.raw, io.resize, io.exited
+        self.tail = b''
+        self.data = bytearray()
+        self.count = 0
+
+    def read(self, timeout):
+        if not self.io.wait(timeout):
+            return False
+        block = self.io.recv()
         self.tail, answer = idle.terminal_reply(self.tail, block, True)
         if answer:
-            os.write(self.fd, answer)
+            self.write(answer)
         self.count += len(block)
         if len(self.data) < 4 * 1024 * 1024:
             self.data.extend(block)
@@ -100,16 +142,18 @@ def startup(tty, tree, pid, start, timeout, probe_delay=0):
             peak = max(peak, sample['rss_mib'])
             next_sample = now + .025
         # Re-sending a dropped marker measures our retry interval, not readiness.
-        if first is not None and sent is None and now - first >= probe_delay and raw(tty.fd):
+        if first is not None and sent is None and now - first >= probe_delay and tty.raw():
             offset = len(tty.data)
-            os.write(tty.fd, MARK)
+            tty.write(MARK)
             sent = CLOCK()
         if not tty.read(min(.01, next_sample - CLOCK())):
             continue
-        arrived = CLOCK()
+        arrived = tty.io.at if WINDOWS else CLOCK()
         if first is None and idle.visible(tty.data):
             first = arrived
-        if sent and MARK.decode() in idle.visible(tty.data[max(offset, len(tty.data) - 65536):]) and raw(tty.fd):
+        # ConPTY can send the marker in two redraws with other cells between them: only the screen has it whole.
+        shown = sent and (display(bytes(tty.data)) if WINDOWS else idle.visible(tty.data[max(offset, len(tty.data) - 65536):]))
+        if shown and MARK.decode() in shown and tty.raw():
             found = arrived
             break
     last = tree.sample(pid)
@@ -124,10 +168,12 @@ def startup(tty, tree, pid, start, timeout, probe_delay=0):
         return {**row, 'error': 'no visible input marker', 'preview': preview[-300:]}
     row.update(ready_ms=round((found - start) * 1000, 1), peak_mib=round(max(peak, last['rss_mib']), 3),
                startup_cpu_ms=round(last['cpu_ms'], 3), startup_read=last['read'], startup_written=last['written'])
+    if WINDOWS:
+        row['hard_faults'] = last['hard_faults']  # pages read from the disk: tells a cold launch from a warm one
     # Leave a blank composer for idle and exit checks. Never press Enter.
-    if not raw(tty.fd):
+    if not tty.raw():
         raise ValueError('terminal left raw mode')
-    os.write(tty.fd, b'\x7f' * len(MARK))
+    tty.write(b'\x7f' * len(MARK))
     idx = preview.index(MARK.decode())
     row['preview'] = preview[max(0, idx - 80):idx + 100]
     return row
@@ -151,10 +197,10 @@ def settled(tty, tree, pid, settle_until):
 def shutdown(tty, pid):
     start, sent = CLOCK(), 0
     while CLOCK() - start < 2:
-        if os.waitpid(pid, os.WNOHANG)[0]:
+        if tty.exited():
             return {'exit_ms': round((CLOCK() - start) * 1000, 1), 'interrupts': sent}
         if sent < 2 and CLOCK() - start >= .25 * sent:
-            os.write(tty.fd, b'\x03')
+            tty.write(b'\x03')
             sent += 1
         try:
             tty.read(.005)
@@ -165,6 +211,13 @@ def shutdown(tty, pid):
 
 @contextmanager
 def terminal(cmd, work, env, sandbox):
+    if WINDOWS:
+        io = pc_windows.Pty(cmd, work, env)
+        try:
+            yield Terminal(io), io.pid
+        finally:
+            io.close()
+        return
     pid, fd = pty.fork()
     if not pid:
         try:
@@ -174,7 +227,7 @@ def terminal(cmd, work, env, sandbox):
         finally:
             os._exit(127)
     try:
-        yield Terminal(fd), pid
+        yield Terminal(Pty(fd, pid)), pid
     finally:
         os.close(fd)
         try:
@@ -217,6 +270,12 @@ def launch(cmd, work, env, measure_idle, timeout=10, probe_delay=0, *, exercise=
         after = ticks()
         row['host_busy_cores'] = pc.busy_cores(before, after, os.cpu_count()) if before != after else None
         row.update(shutdown(tty, pid))
+    if WINDOWS:
+        # counted by close() from the job, before it ended them
+        row['remaining'] = len(tty.io.left)
+        if tty.io.left:
+            row['left_running'] = tty.io.left
+        return row
     time.sleep(.3)
     row['remaining'] = tree.remaining()
     return row
@@ -248,8 +307,8 @@ def trial(root, name, number, probe_delay=0, *, startup_only=False):
             env.update(GIT_AUTHOR_NAME='Bench', GIT_COMMITTER_NAME='Bench', GIT_AUTHOR_EMAIL='bench@example.org',
                        GIT_COMMITTER_EMAIL='bench@example.org', LITELLM_LOCAL_MODEL_COST_MAP='True')
         before = size(home) if name != 'hermes' else None
-        row = launch([str(exe), *args], work, env, not startup_only and number <= 3,
-                     25 if name == 'kilo' else 10, probe_delay)
+        row = launch([*pc.argv(exe), *args], work, env, not startup_only and number <= 3,
+                     25 if name == 'kilo' or WINDOWS else 10, probe_delay)  # Aider's first start on Windows: 8.6 s
         if before is not None:
             row['home_delta'] = size(home) - before
         row['scratch_bytes'] = size(Path(env['TMPDIR']))
@@ -259,12 +318,16 @@ def trial(root, name, number, probe_delay=0, *, startup_only=False):
 def pressure():
     if sys.platform == 'linux':
         return pc_linux.pressure()
+    if WINDOWS:
+        return pc_windows.pressure()
     return int(subprocess.check_output(['sysctl', '-n', 'kern.memorystatus_vm_pressure_level']))
 
 
 def power_source():
     if sys.platform == 'linux':
         return pc_linux.power_source()
+    if WINDOWS:
+        return pc_windows.power_source()
     status = subprocess.check_output(['pmset', '-g', 'batt'], text=True).splitlines()[0]
     for source in ('AC Power', 'Battery Power', 'UPS Power'):
         if source in status:
@@ -277,6 +340,11 @@ def check_staging(root):
     unrelated process by name, and never record the user's processes. On Linux (a bench machine and user of its own)
     a staged process left running is ended and returned, so the row records it: omp leaves `__omp_worker_daemon`
     there (2026-12-18). Only the bench user's processes started from the stage (or a script in it) are touched."""
+    if WINDOWS:
+        pc_windows.check_network()
+        if running := pc_windows.staged(root):
+            raise RuntimeError('staged process still running; inspect before continuing this round: ' + ', '.join(running))
+        return []
     if sys.platform != 'linux':
         commands = subprocess.check_output(['ps', '-axo', 'comm='], text=True)
         if any(cmd.strip().startswith(str(root) + '/') for cmd in commands.splitlines()):
@@ -326,7 +394,7 @@ def run(root, output, names, *, startup_only=False):
             if not any(setup == name for setup, _ in done):
                 try:
                     trial(root, name, 0, startup_only=True)
-                except (EOFError, OSError, ValueError, OverflowError, subprocess.SubprocessError, termios.error):
+                except TRIAL_ERRORS:
                     pass
                 check_staging(root)
     with output.open('a') as stream:
@@ -344,11 +412,11 @@ def run(root, output, names, *, startup_only=False):
                     row['power_after'] = power_source()
                     if row['power_before'] != row['power_after']:
                         row['error'] = 'power source changed during trial'
-                except (EOFError, OSError, ValueError, OverflowError, subprocess.SubprocessError, termios.error) as e:
+                except TRIAL_ERRORS as e:
                     row['error'] = str(e)
                 if left := check_staging(root):
                     row['left_running'] = left
-                print(json.dumps(row, ensure_ascii=False), file=stream, flush=True)
+                print(json.dumps(pc.stamp(row), ensure_ascii=False), file=stream, flush=True)
                 if 'error' in row:
                     print(name, number, row['error'], flush=True)
 
@@ -357,7 +425,7 @@ def main(args):
     startup = args[:1] == ['--startup']
     if startup:
         args = args[1:]
-    if sys.platform not in ('darwin', 'linux') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux', 'win32') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir():
         sys.exit(__doc__)
     run(Path(args[0]).resolve(), Path(args[1]), args[2:], startup_only=startup)
 

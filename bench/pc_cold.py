@@ -11,6 +11,9 @@ either. The system libraries stay in memory (the shared cache), so "cold" is the
 they left memory, close to a first launch of the day but not a reboot. A file another running process maps (a running
 `claude` while measuring Claude Code) can be faulted back in at once: `resident` shows it.
 
+Windows has no mincore without rights: `resident` is null there, and `hard_faults` (pages the launch read from the disk)
+tells cold from warm. What the bench user may not write stays in memory (node.exe in Program Files): `kept_bytes`.
+
 STAGE/bin holds the CLIs as in pc_screen. Rows add `mode` (cold or warm), `resident`, `evicted_bytes` and the busy cores
 before the launch; each launch waits for the host to be quiet. AC only; stops on unplug."""
 import ctypes
@@ -28,13 +31,16 @@ import pc_screen as screen  # noqa: E402
 
 MS_INVALIDATE = 0x2
 PROTOCOL = 'cold-start-v1'
-libc = ctypes.CDLL(None, use_errno=True)
-libc.mmap.restype = ctypes.c_void_p
-libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_longlong]
-libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
-libc.msync.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
-libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_ubyte)]
-PAGE = os.sysconf('SC_PAGE_SIZE')
+if sys.platform == 'win32':
+    import pc_windows
+else:
+    libc = ctypes.CDLL(None, use_errno=True)
+    libc.mmap.restype = ctypes.c_void_p
+    libc.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_longlong]
+    libc.munmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    libc.msync.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int]
+    libc.mincore.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.POINTER(ctypes.c_ubyte)]
+    PAGE = os.sysconf('SC_PAGE_SIZE')
 TICKS = pc.host_clock()
 
 
@@ -62,6 +68,12 @@ def resident(path):
 
 def files_of(stage, name):
     """The CLI's own files: its binary, or for a script its package and the interpreter it names."""
+    if sys.platform == 'win32':
+        argv = [Path(part) for part in pc.argv(pc.staged(stage, name))]
+        if len(argv) == 1:
+            return argv
+        package = next(p for p in argv[1].parents if (p / 'package.json').is_file())
+        return [argv[0]] + sorted(p for p in package.rglob('*') if p.is_file())
     exe = (stage / 'bin' / name).resolve()
     with open(exe, 'rb') as f:
         head = f.readline()
@@ -103,6 +115,8 @@ def evict(path):
 
 
 def share(files):
+    if sys.platform == 'win32':
+        return None
     shown = total = 0
     for f in files:
         r, p = resident(f)
@@ -152,8 +166,11 @@ def run(stage, output, names, rounds):
                     try:
                         row['busy_before'] = quiet()
                         if mode == 'cold':
-                            for f in files[name]:
-                                evict(f)
+                            if sys.platform == 'win32':
+                                row['kept_bytes'] = sum(f.stat().st_size for f in files[name] if not pc_windows.evict(f))
+                            else:
+                                for f in files[name]:
+                                    evict(f)
                         row['evicted_bytes'] = sum(f.stat().st_size for f in files[name]) if mode == 'cold' else 0
                         row['resident'] = share(files[name])
                         row['power_before'] = screen.power_source()
@@ -166,7 +183,7 @@ def run(stage, output, names, rounds):
                     except (EOFError, OSError, ValueError, OverflowError, subprocess.SubprocessError) as e:
                         row['error'] = str(e)
                     screen.check_staging(stage)
-                    print(json.dumps(row, ensure_ascii=False), file=stream, flush=True)
+                    print(json.dumps(pc.stamp(row), ensure_ascii=False), file=stream, flush=True)
                     print(name, number, mode, row.get('ready_ms'), row.get('resident'), row.get('error', ''), flush=True)
 
 
@@ -174,7 +191,7 @@ def main(args):
     rounds = 8
     if args[:1] == ['--rounds']:
         rounds, args = int(args[1]), args[2:]
-    if sys.platform not in ('darwin', 'linux') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir() or not 1 <= rounds <= 20:
+    if sys.platform not in ('darwin', 'linux', 'win32') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir() or not 1 <= rounds <= 20:
         sys.exit(__doc__)
     run(Path(args[0]).resolve(), Path(args[1]), args[2:], rounds)
 

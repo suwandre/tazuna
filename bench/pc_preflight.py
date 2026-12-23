@@ -34,6 +34,9 @@ def host_clock():
     if sys.platform == 'linux':
         import pc_linux
         return pc_linux.host_clock()
+    if sys.platform == 'win32':
+        import pc_windows
+        return pc_windows.host_clock()
     lib = ctypes.CDLL(None)
     host = lib.mach_host_self()
 
@@ -59,8 +62,34 @@ def ambient():
     return {'logical_cpus': cores, 'busy_cores': windows}
 
 
+def native(names):
+    """Freehand 0.1.6 has no Windows version (it exits and points to WSL)."""
+    return tuple(name for name in names if sys.platform != 'win32' or name != 'freehand')
+
+
+def stamp(row):
+    """A Windows row measured without the network block says so: a check of the scripts, never a result."""
+    if sys.platform == 'win32':
+        import pc_windows
+        if pc_windows.OPEN:
+            row['network'] = 'open'
+    return row
+
+
+def staged(root, name):
+    """STAGE/bin/NAME; on Windows NAME.exe, or a NAME.json holding the command (node and its script, an exe with DLLs)."""
+    if sys.platform != 'win32':
+        return root / 'bin' / name
+    exe = root / 'bin' / (name + '.exe')
+    return exe if exe.is_file() else exe.with_suffix('.json')
+
+
+def argv(exe):
+    return json.loads(exe.read_text()) if exe.suffix == '.json' else [str(exe)]
+
+
 def version(exe, work, env):
-    p = subprocess.Popen(idle.SANDBOX + [str(exe), '--version'], cwd=work, env=env,
+    p = subprocess.Popen(idle.sandboxed([*argv(exe), '--version']), cwd=work, env=env,
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                          start_new_session=True)
     try:
@@ -68,7 +97,10 @@ def version(exe, work, env):
         output = out or err
     except subprocess.TimeoutExpired:
         try:
-            os.killpg(p.pid, signal.SIGKILL)
+            if sys.platform == 'win32':
+                p.kill()
+            else:
+                os.killpg(p.pid, signal.SIGKILL)
         except ProcessLookupError:
             pass
         p.wait()
@@ -106,11 +138,29 @@ TAZUNA = 'tazuna ' + os.environ.get('PC_TAZUNA', '0.4.9')
 
 
 @contextmanager
+def temporary(**where):
+    """tempfile.TemporaryDirectory; on Windows a file can stay locked for a moment after its process or a scan of it."""
+    folder = tempfile.TemporaryDirectory(**where)
+    try:
+        yield folder.name
+    finally:
+        until = time.monotonic() + (5 if sys.platform == 'win32' else 0)
+        while True:
+            try:
+                folder.cleanup()
+                break
+            except PermissionError:
+                if time.monotonic() > until:
+                    raise
+                time.sleep(.1)
+
+
+@contextmanager
 def workspace(root, name):
-    exe = root / 'bin' / name
+    exe = staged(root, name)
     if not exe.is_file() or not os.access(exe, os.X_OK):
         raise FileNotFoundError('missing executable')
-    with tempfile.TemporaryDirectory(dir=root) as tmp, tempfile.TemporaryDirectory() as repo:
+    with temporary(dir=root) as tmp, temporary() as repo:
         home, work = Path(tmp) / 'home', Path(repo).resolve()
         home.mkdir()
         # Codex refuses to create its helpers when HOME is inside TMPDIR.
@@ -120,6 +170,9 @@ def workspace(root, name):
                    TMPDIR=str(scratch) + '/', LANG='en_US.UTF-8', TERM='xterm-256color', PI_TELEMETRY='0',
                    PI_SKIP_VERSION_CHECK='1', OPENCODE_DISABLE_AUTOUPDATE='1',
                    DISABLE_AUTOUPDATER='1', DISABLE_TELEMETRY='1')
+        if sys.platform == 'win32':
+            import pc_windows
+            env.update(pc_windows.profile_env(home, scratch))
         if name == 'hermes':
             # The launcher rewrites its interpreter path under HOME. Keep the dedicated
             # benchmark home across probes, never symlink its runtime into a temporary one.

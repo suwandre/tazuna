@@ -36,7 +36,7 @@ def checked_launch(cmd, repo, env, callback):
     result = screen.launch(cmd[3:], repo, env, False, sandbox=cmd[:3], exercise=callback)
     if result.get('error'):
         raise ValueError(result['error'])
-    if result['remaining'] or result['exit_ms'] is None:
+    if (result['remaining'] and not screen.WINDOWS) or result['exit_ms'] is None:
         raise ValueError('unclean session shutdown')
     return result
 
@@ -80,7 +80,7 @@ def trial(root, setup, turns=100):
 
 
 def main(args):
-    if sys.platform not in ('darwin', 'linux') or len(args) < 2 or not (Path(args[0]) / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux', 'win32') or len(args) < 2 or not (Path(args[0]) / 'bin').is_dir():
         sys.exit(__doc__)
     setups = args[2:] or list(session.SETUPS)
     if len(setups) != len(set(setups)) or set(setups) - set(session.SETUPS):

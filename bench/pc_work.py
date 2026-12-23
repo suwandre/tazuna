@@ -17,15 +17,17 @@ import guard
 import pc_preflight as pc
 from pc_screen import check_clock, check_staging, display, idle_metrics, launch, power_source, pressure, raw, Tree
 from pc_sim import FILE, PROOF, simulate
+if sys.platform == 'win32':
+    import pc_windows
 
 
 OWN = {'tazuna': 'pc-fixture', 'tazuna-responses': 'gpt-fixture', 'tazuna-messages': 'claude-fixture'}
-SETUPS = (*OWN, 'tazuna-claude', 'claude', 'pi', 'omp', 'freehand', 'codex')
+SETUPS = pc.native((*OWN, 'tazuna-claude', 'claude', 'pi', 'omp', 'freehand', 'codex'))
 # No shell emulation for clients without a dedicated file reader.
 READERS = (set(SETUPS) | {'opencode'}) - {'freehand', 'codex'}
 TIMING = dict(delay=2, interval=.02, chunks=101)
 PROTOCOL = 'local-text-v2'
-INTERACTIVE = ('tazuna', 'tazuna-claude', 'claude', 'pi', 'omp', 'freehand', 'codex')
+INTERACTIVE = pc.native(('tazuna', 'tazuna-claude', 'claude', 'pi', 'omp', 'freehand', 'codex'))
 APIS = {'tazuna-responses': 'responses', 'codex': 'responses', 'tazuna-messages': 'messages',
         'tazuna-claude': 'messages', 'claude': 'messages'}
 
@@ -38,7 +40,7 @@ def command(setup, fixture, exe, home, work, env, interactive=False):
     prompt, url = fixture.prompt, fixture.url + '/v1'
     model = 'pc-fixture'
     env.update(ANTHROPIC_BASE_URL=fixture.url, TAZUNA_NO_NUDGE='1', OPENAI_API_KEY='sk-offline-footprint')
-    (work / FILE).write_text(PROOF + '\n')
+    (work / FILE).write_text(PROOF + '\n', newline='\n')
     if cli == 'tazuna':
         (work / 'task.txt').write_text(prompt)
         args = ([] if interactive else ['--run', 'task.txt']) + ['--no-escalate', '--model', OWN.get(setup, 'claude-haiku-4-5')]
@@ -78,8 +80,8 @@ def command(setup, fixture, exe, home, work, env, interactive=False):
         raise ValueError('unknown setup')
     port = int(fixture.url.removeprefix('http://127.0.0.1:'))
     policy = f'(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:{port}"))'
-    if sys.platform == 'linux':
-        return [*pc.idle.SANDBOX, str(exe), *args]
+    if sys.platform in ('linux', 'win32'):
+        return [*pc.idle.SANDBOX, *pc.argv(exe), *args]
     return ['sandbox-exec', '-p', policy, str(exe), *args]
 
 
@@ -116,8 +118,11 @@ def collect(cmd, work, env, timeout=30):
     samples, tree = [], Tree()
     with tempfile.TemporaryFile() as out:
         start = time.monotonic()
-        p = subprocess.Popen(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=out,
-                             stderr=subprocess.DEVNULL, start_new_session=True)
+        io = dict(cwd=work, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.DEVNULL)
+        if sys.platform == 'win32':
+            p, job = pc_windows.popen(cmd[3:], **io)
+        else:
+            p, job = subprocess.Popen(cmd, start_new_session=True, **io), None
         try:
             while p.poll() is None:
                 now = time.monotonic()
@@ -135,6 +140,9 @@ def collect(cmd, work, env, timeout=30):
                     break
                 time.sleep(.025)
         finally:
+            if job:
+                job.end()
+                p.wait(timeout=3)
             if p.poll() is None:
                 try:
                     os.killpg(p.pid, signal.SIGKILL)
@@ -178,15 +186,15 @@ def exercise(tty, tree, pid, fixture):
     until = time.monotonic() + .3
     while time.monotonic() < until:
         tty.read(until - time.monotonic())
-    if not raw(tty.fd) or 'zqv8' in display(bytes(tty.data)):
+    if not tty.raw() or 'zqv8' in display(bytes(tty.data)):
         raise ValueError('not an empty composer')
-    os.write(tty.fd, fixture.prompt.encode())
+    tty.write(fixture.prompt.encode())
     until = time.monotonic() + .5
     while time.monotonic() < until:
         tty.read(until - time.monotonic())
-    if fixture.prompt not in display(bytes(tty.data)) or not raw(tty.fd):
+    if fixture.prompt not in display(bytes(tty.data)) or not tty.raw():
         raise ValueError('prompt not displayed')
-    os.write(tty.fd, b'\r')
+    tty.write(b'\r')
     samples, frames, probes = [], [(time.monotonic(), len(tty.data))], {}
     until = time.monotonic() + 15
     while time.monotonic() < until:
@@ -198,10 +206,10 @@ def exercise(tty, tree, pid, fixture):
             break
         for key, marker in [('start', b'vq7x'), ('first', b'rb3p')]:
             if key in call and key not in probes and now - call[key] >= .5:
-                if not raw(tty.fd):
+                if not tty.raw():
                     raise ValueError('terminal echo enabled during reply')
                 probes[key] = (now, marker)
-                os.write(tty.fd, marker)
+                tty.write(marker)
         if tty.read(.01):
             frames.append((time.monotonic(), len(tty.data)))
     else:
@@ -225,7 +233,7 @@ def exercise(tty, tree, pid, fixture):
     mid = (call['first'] + call['end']) / 2
     partial = display(data[:max(n for t, n in frames if t <= mid)])
     result['partial_text'] = 'pc-0000' in partial and 'pc-done' not in partial
-    os.write(tty.fd, b'\x7f' * 8)
+    tty.write(b'\x7f' * 8)
     return result
 
 
@@ -286,7 +294,7 @@ def setup_versions(root, setups):
             if cli == 'tazuna' and versions[setup] != pc.TAZUNA:
                 raise ValueError(f'expected {pc.TAZUNA}')
             if setup == 'tazuna-claude':
-                versions[setup] += ' / ' + pc.version(root / 'bin/claude', work, env)
+                versions[setup] += ' / ' + pc.version(pc.staged(root, 'claude'), work, env)
     return versions
 
 
@@ -319,7 +327,7 @@ def run_matrix(root, path, setups, protocol, timing, workloads, measure, *, roun
                     except (OSError, ValueError, EOFError, subprocess.SubprocessError) as e:
                         row['error'] = str(e)
                     check_staging(root)
-                    print(json.dumps(row), file=out, flush=True)
+                    print(json.dumps(pc.stamp(row)), file=out, flush=True)
                     print(setup, 'read' if read else 'text', number, row.get('error', 'ok'), flush=True)
                     if max_new is not None:
                         max_new -= 1
@@ -331,7 +339,7 @@ def main(args):
     interactive = args[:1] == ['--ui']
     if interactive:
         args = args[1:]
-    if sys.platform not in ('darwin', 'linux') or len(args) < 2 or not (Path(args[0]) / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux', 'win32') or len(args) < 2 or not (Path(args[0]) / 'bin').is_dir():
         sys.exit(__doc__)
     defaults = INTERACTIVE if interactive else SETUPS
     run(Path(args[0]).resolve(), Path(args[1]), args[2:] or list(defaults), interactive=interactive)

@@ -9,7 +9,7 @@ import shutil
 import stat
 import sys
 
-from pc_preflight import CLIS
+from pc_preflight import CLIS, argv, staged
 
 
 def size(*paths):
@@ -28,7 +28,21 @@ def size(*paths):
     return sum(visit(path) for path in paths)
 
 
+def windows_inventory(root, name):
+    """windows/install.sh gives each CLI a folder of its own; node and Python are shared, so apart."""
+    command = [Path(part) for part in argv(staged(root, name))]
+    folder = root / 'tools' / name
+    runtime = command[0] if len(command) > 1 else None
+    if config := next(folder.glob('*/pyvenv.cfg'), None):
+        home = dict(line.split(' = ', 1) for line in config.read_text().splitlines() if ' = ' in line)['home']
+        runtime = Path(home).resolve()
+    return {'setup': name, 'entry_bytes': command[-1].stat().st_size, 'installed_bytes': size(folder),
+            'external_runtime_bytes': size(runtime) if runtime else 0, 'archive_bytes': None}
+
+
 def inventory(root, name):
+    if sys.platform == 'win32':
+        return windows_inventory(root, name)
     exe = (root / 'bin' / name).resolve(strict=True)
     tools = root / 'tools'
     paths = [exe]
@@ -65,4 +79,6 @@ if __name__ == '__main__':
     if len(sys.argv) != 2 or not (Path(sys.argv[1]) / 'bin').is_dir():
         sys.exit(__doc__)
     for cli in CLIS:
+        if sys.platform == 'win32' and not staged(Path(sys.argv[1]), cli).is_file():
+            continue  # not part of the Windows round
         print(json.dumps(inventory(Path(sys.argv[1]), cli)), flush=True)

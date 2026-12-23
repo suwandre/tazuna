@@ -18,7 +18,7 @@ import pc_work as work
 
 
 CASES = {'small': (1, 1), 'files': (100000, 1), 'history': (1, 10000)}
-CLIS = ('tazuna', 'claude', 'codex', 'pi', 'freehand', 'maki', 'dirge', 'omp', 'opencode')
+CLIS = pc.native(('tazuna', 'claude', 'codex', 'pi', 'freehand', 'maki', 'dirge', 'omp', 'opencode'))
 
 
 def commits(files, count):
@@ -37,7 +37,10 @@ def commits(files, count):
 
 def prepare(repo, files, count, env):
     def git(*args, data=None):
-        return subprocess.check_output(['git', *args], cwd=repo, env=env, input=data, text=True, timeout=90)
+        # bytes: text mode would send git CRLF on Windows, where 100,000 files also take longer to write
+        data = None if data is None else data.encode()
+        limit = 600 if sys.platform == 'win32' else 90
+        return subprocess.check_output(['git', *args], cwd=repo, env=env, input=data, timeout=limit).decode()
     git('init', '-q', '-b', 'main')
     git('fast-import', '--quiet', data=''.join(commits(files, count)))
     git('read-tree', 'HEAD')
@@ -64,10 +67,10 @@ def trial(root, cli, repo):
             if screen.MARK.decode() in screen.display(bytes(tty.data)):
                 raise ValueError('input not cleared')
             return dict(settled=work.phase(samples, start + 3, samples[-1][0]))
-        row = screen.launch([str(exe), *args], repo, env, False, exercise=settle)
+        row = screen.launch([*pc.argv(exe), *args], repo, env, False, exercise=settle)
         if row.get('error'):
             raise ValueError(row['error'])
-        if row['remaining']:
+        if row['remaining'] and not screen.WINDOWS:  # there recorded in left_running and ended with the job
             raise RuntimeError('surviving workspace process')
         row.pop('preview', None)
         return row
@@ -90,7 +93,7 @@ def isolated_trial(root, cli, repo, env):
 
 
 def main(args):
-    if sys.platform not in ('darwin', 'linux') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir() or args[2] not in CASES:
+    if sys.platform not in ('darwin', 'linux', 'win32') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir() or args[2] not in CASES:
         sys.exit(__doc__)
     root, output, case = Path(args[0]).resolve(), Path(args[1]), args[2]
     names = args[3:] or list(CLIS)
@@ -103,6 +106,9 @@ def main(args):
         if shutil.disk_usage(repo).free < 10 * 2**30:
             sys.exit('less than 10 GiB available')
         env = dict(HOME=tmp, PATH=os.environ['PATH'], GIT_CONFIG_NOSYSTEM='1')
+        if sys.platform == 'win32':
+            import pc_windows
+            env.update(pc_windows.profile_env(Path(tmp) / 'home', Path(tmp)))
         prepare(repo, *CASES[case], env)
         budget.check(0, force=True)
         before = size(repo / '.git')

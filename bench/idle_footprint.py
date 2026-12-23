@@ -4,12 +4,19 @@ Starts each installed CLI without a prompt in a 120x40 PTY, in a clean HOME and 
 (sandbox-exec), no credentials inherited. One process tree at a time. Rotates the starting CLI each repetition. Prints
 one JSON row per launch; screen_hint is diagnostic, not proof that a composer accepted input.
 """
-import fcntl, json, os, platform, pty, re, select, shutil, signal, statistics, struct, subprocess, sys, tempfile, termios, time
+import json, os, platform, re, select, shutil, signal, statistics, struct, subprocess, sys, tempfile, time
 from pathlib import Path
+if sys.platform != 'win32':
+    import fcntl, pty, termios
 
-SANDBOX = ['env', '-u', 'TZ_BENCH_UNSET'] if sys.platform == 'linux' else ['sandbox-exec', '-p', '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))']
+# On Windows the firewall does it (pc_windows.check_network): three placeholders, never run (`sandboxed`).
+SANDBOX = ['env', '-u', 'TZ_BENCH_UNSET'] if sys.platform == 'linux' else ['', '', ''] if sys.platform == 'win32' else ['sandbox-exec', '-p', '(version 1)(allow default)(deny network-outbound (remote ip "*:*"))(allow network-outbound (remote ip "localhost:*"))']
 # Strip terminal control strings including incomplete sequences at the end of the buffer. A cursor query is not a frame.
 CONTROL = re.compile(rb'\x1b\][^\x07\x1b]*(?:\x07|\x1b\\|$)|\x1b[P_^].*?(?:\x1b\\|$)|\x1b\[[0-?]*[ -/]*[@-~]?|\x1b[()][A-Z0-9]?|\x1b.|[\x00-\x1f\x7f]', re.S)
+
+
+def sandboxed(cmd):
+    return cmd if sys.platform == 'win32' else SANDBOX + cmd
 
 
 def visible(data):
@@ -124,12 +131,17 @@ def profile(name, home, work, env):
         cfg = Path(env['CLAUDE_CONFIG_DIR']); cfg.mkdir(exist_ok=True)
         (cfg / '.claude.json').write_text(json.dumps({'hasCompletedOnboarding': True, 'theme': 'dark',
             'customApiKeyResponses': {'approved': [env['ANTHROPIC_API_KEY'][-20:]]},
-            'projects': {str(work): {'hasTrustDialogAccepted': True}}}))
+            # Claude Code writes Windows paths with forward slashes here
+            'projects': {p: {'hasTrustDialogAccepted': True} for p in {str(work), work.as_posix()}}}))
     elif name == 'codex':
         cfg = home / '.codex'; cfg.mkdir(exist_ok=True)
+        if sys.platform == 'win32':
+            env['CODEX_HOME'] = str(cfg)  # it asks Windows for the user's folder, not USERPROFILE
         (cfg / 'auth.json').write_text(json.dumps({'OPENAI_API_KEY': 'sk-offline-footprint'}))
         (cfg / 'config.toml').write_text(f'[projects.{json.dumps(str(work))}]\ntrust_level = "trusted"\n')
     elif name in ('hax', 'dirge'):
+        if sys.platform == 'win32':  # as codex
+            env.update(DIRGE_CONFIG_DIR=str(home / '.config/dirge'), DIRGE_DATA_DIR=str(home / '.local/share/dirge'))
         env['OPENAI_API_KEY'] = 'sk-offline-footprint'
         return ['--provider=openai', '--model=gpt-6']
     elif name in ('fx', 'pz', 'orcacode', 'maki'):

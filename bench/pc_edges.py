@@ -31,6 +31,11 @@ if wait "$child"; then printf done > pc-completed; fi
 '''
 
 
+if sys.platform == 'win32':
+    # Git Bash numbers processes itself; /proc maps them to Windows's ids, final once sleep has replaced its fork.
+    SLEEP = SLEEP.replace('printf \'%s %s\\n\' "$$" "$child"', 'sleep .3\nprintf \'%s %s\\n\' "$(cat /proc/$$/winpid)" "$(cat /proc/$child/winpid)"')
+
+
 class External(sim.Fixture):
     def __init__(self):
         super().__init__(turns=2, interactive=True, **CASES['external'])
@@ -153,8 +158,27 @@ def checkpoint(m, home, turn):
     return dict(turn=turn, home_bytes=size(home), **values)
 
 
+def answer(m, fixture, call, turn, late):
+    """The reply on the screen. One not there 0.6 s after its end is a slow screen, not a wrong answer: up to 5 s more,
+    and how late it came is kept (tazuna 0.9.0 on Windows, about one turn in 50)."""
+    text, expected = m.receive(fixture, call), ''.join(fixture.parts_at(call))
+    waited = False
+    while True:
+        after = time.monotonic() - fixture.calls[-1]['end']
+        try:
+            work.visible_answer(text, expected)
+        except ValueError:
+            if after > 5.6:
+                raise
+            waited, text = True, m.drain(.05)
+        else:
+            if waited:
+                late.append(dict(turn=turn, ms=round(1000 * after)))
+            return
+
+
 def sustained(m, fixture, home, setup, smoke=False):
-    spacing = 3 if smoke else 10
+    spacing, late = 3 if smoke else 10, []
     points = [checkpoint(m, home, 0)]
     start = time.monotonic()
     before = m.samples[-1][1]
@@ -163,7 +187,7 @@ def sustained(m, fixture, home, setup, smoke=False):
             raise RuntimeError('AC disconnected; resume on AC')
         m.submit(fixture.prompt_at(turn))
         call = turn + turn // 5
-        work.visible_answer(m.receive(fixture, call), ''.join(fixture.parts_at(call)))
+        answer(m, fixture, call, turn, late)
         save = turn in (5, 15, 30, 45, fixture.work_turns)
         left = start + turn * spacing - time.monotonic() - (.75 if save else 0)
         if left < 0:
@@ -179,8 +203,8 @@ def sustained(m, fixture, home, setup, smoke=False):
     cleared = checkpoint(m, home, 'clear')
     # Check the actual next request, not just a blanked screen.
     m.submit(fixture.prompt_at(fixture.turns))
-    work.visible_answer(m.receive(fixture, call + 1), ''.join(fixture.parts_at(call + 1)))
-    return dict(seconds=round(end - start, 2), checkpoints=points, cleared=cleared,
+    answer(m, fixture, call + 1, fixture.turns, late)
+    return dict(seconds=round(end - start, 2), checkpoints=points, cleared=cleared, late=late,
                 cpu_ms=round(after['cpu_ms'] - before['cpu_ms'], 2),
                 wakeups=after['interrupt_wakes'] - before['interrupt_wakes'])
 
@@ -198,12 +222,12 @@ def trial(root, setup, case, *, smoke=False):
             factory=factory, defer_start=True, **options) as fixture:
         cmd = work.command(setup, fixture, exe, home, repo, env, interactive=True)
         if case == 'external':
-            (repo / 'pc_wait.sh').write_text(SLEEP)
+            (repo / 'pc_wait.sh').write_text(SLEEP, newline='\n')
             if setup == 'claude':
                 cmd += ['--allowedTools', 'Bash(sh pc_wait.sh)']
         else:
             for i in range(5, fixture.work_turns + 1, 5):
-                (repo / f'pc-{i:03d}.txt').write_text(f'PC-file-{i:03d}\n')
+                (repo / f'pc-{i:03d}.txt').write_text(f'PC-file-{i:03d}\n', newline='\n')
 
         tracker = None
 
@@ -263,7 +287,7 @@ def main(args):
     parser.add_argument('--smoke', action='store_true', help='short functional checks only, including on battery')
     parser.add_argument('--max-new', type=int, choices=range(1, 10), help='stop after this many new rows')
     opts = parser.parse_args(args)
-    if sys.platform not in ('darwin', 'linux') or not (opts.stage / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux', 'win32') or not (opts.stage / 'bin').is_dir():
         parser.error('requires a Mac with staged CLIs')
     if not opts.smoke and screen.power_source() != 'AC Power':
         parser.error('AC required; plug in before running')

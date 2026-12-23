@@ -82,8 +82,8 @@ class Proxy:
 
 def blocked(since, until, pids):
     """Sandbox network denials logged between since and until by the given processes: [process, port, count]."""
-    if sys.platform == 'linux':
-        return None  # the firewall's rejects carry no process: on Linux only the proxy's record counts
+    if sys.platform in ('linux', 'win32'):
+        return None  # the firewall's rejects carry no process: there only the proxy's record counts
     fmt = '%Y-%m-%d %H:%M:%S'
     out = subprocess.run(['/usr/bin/log', 'show', '--style', 'compact', '--start', since.strftime(fmt), '--end',
                           (until + timedelta(seconds=2)).strftime(fmt), '--predicate',
@@ -120,7 +120,7 @@ def trial(stage, name, proxy, seconds):
 
         since = datetime.now() - timedelta(seconds=1)
         proxy.reset()
-        row = screen.launch([str(exe), *args], work, env, False, 10, exercise=wait)
+        row = screen.launch([*pc.argv(exe), *args], work, env, False, 10, exercise=wait)
         row['proxied'] = list(proxy.seen)
         time.sleep(3)  # the log arrives a moment later
         row['blocked'] = blocked(since, datetime.now(), pids)
@@ -155,7 +155,7 @@ def run(stage, output, names, rounds, seconds):
                     except (EOFError, OSError, ValueError, OverflowError, subprocess.SubprocessError) as e:
                         row['error'] = str(e)
                     screen.check_staging(stage)
-                    print(json.dumps(row, ensure_ascii=False), file=stream, flush=True)
+                    print(json.dumps(pc.stamp(row), ensure_ascii=False), file=stream, flush=True)
                     print(name, number, len(row.get('proxied', [])), row.get('blocked'), row.get('error', ''), flush=True)
     finally:
         proxy.close()
@@ -169,7 +169,7 @@ def main(args):
         else:
             seconds = int(args[1])
         args = args[2:]
-    if sys.platform not in ('darwin', 'linux') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux', 'win32') or len(args) < 3 or not (Path(args[0]) / 'bin').is_dir():
         sys.exit(__doc__)
     run(Path(args[0]).resolve(), Path(args[1]), args[2:], rounds, seconds)
 

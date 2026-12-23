@@ -17,7 +17,7 @@ from pc_storage import size
 import pc_work as work
 
 
-SETUPS = ('tazuna', 'tazuna-claude', 'claude', 'pi', 'freehand', 'codex')
+SETUPS = pc.native(('tazuna', 'tazuna-claude', 'claude', 'pi', 'freehand', 'codex'))
 CHECKPOINTS = (0, 1, 10, 25, 50, 100)
 PROTOCOL = 'pc-session-v1'
 TIMING = dict(delay=.05, interval=.001, chunks=101)
@@ -49,17 +49,17 @@ def conversation(tty, tree, pid, fixture, home, scratch, api, *, budget=None):
                 raise ValueError('initial input not cleared')
         else:
             prompt = fixture.prompt_at(turn)
-            if not screen.raw(tty.fd):
+            if not tty.raw():
                 raise ValueError('terminal echo enabled')
-            os.write(tty.fd, prompt.encode())
+            tty.write(prompt.encode())
             until = time.monotonic() + 2
             # Allow the CLI to finish paste detection before sending a separate Enter.
             while prompt not in drain(.25):
                 if time.monotonic() > until:
                     raise ValueError(f'prompt not displayed at turn {turn}')
-            if not screen.raw(tty.fd):
+            if not tty.raw():
                 raise ValueError('left raw mode')
-            os.write(tty.fd, b'\r')
+            tty.write(b'\r')
             expected = ''.join(fixture.parts_at(turn))
             until = time.monotonic() + 12
             while True:
@@ -99,7 +99,7 @@ def trial(root, setup, turns=100):
         if result.get('error'):
             raise ValueError(result['error'])
         fixture.check_calls()
-        if result['exit_ms'] is None or result['remaining']:
+        if result['exit_ms'] is None or (result['remaining'] and not screen.WINDOWS):  # there recorded in left_running
             raise ValueError('session did not exit cleanly')
         result.pop('preview', None)
         result['home_after_exit'] = size(home)
@@ -113,6 +113,6 @@ def run(root, output, setups):
 
 
 if __name__ == '__main__':
-    if sys.platform not in ('darwin', 'linux') or len(sys.argv) < 3 or not (Path(sys.argv[1]) / 'bin').is_dir():
+    if sys.platform not in ('darwin', 'linux', 'win32') or len(sys.argv) < 3 or not (Path(sys.argv[1]) / 'bin').is_dir():
         sys.exit(__doc__)
     run(Path(sys.argv[1]).resolve(), Path(sys.argv[2]), sys.argv[3:] or list(SETUPS))

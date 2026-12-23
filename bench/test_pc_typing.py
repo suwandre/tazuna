@@ -16,17 +16,16 @@ class TypingTests(unittest.TestCase):
 
     def test_waits_for_the_correct_rendered_key(self):
         monitor = Mock()
-        monitor.tty.fd = 5
         monitor.render.side_effect = ['old', 'key│ startw']
-        with patch.object(typing.screen, 'raw', return_value=True), patch.object(typing.os, 'write') as write:
-            start, end = typing.press(monitor, 'keystartw')
-            self.assertGreaterEqual(end, start)
-            write.assert_called_once_with(5, b'w')
-            self.assertEqual(monitor.render.call_count, 2)
-        with patch.object(typing.screen, 'raw', return_value=False), self.assertRaises(ValueError):
+        start, end = typing.press(monitor, 'keystartw')
+        self.assertGreaterEqual(end, start)
+        monitor.tty.write.assert_called_once_with(b'w')
+        self.assertEqual(monitor.render.call_count, 2)
+        monitor.tty.raw.return_value = False
+        with self.assertRaises(ValueError):
             typing.press(monitor, 'w')
-        with patch.object(typing.screen, 'raw', return_value=True), patch.object(typing.os, 'write'), \
-                patch.object(typing.time, 'monotonic', side_effect=[0, 2]), self.assertRaises(TimeoutError):
+        monitor.tty.raw.return_value = True
+        with patch.object(typing.time, 'monotonic', side_effect=[0, 2]), self.assertRaises(TimeoutError):
             typing.press(monitor, 'w')
 
     def test_no_results_for_overlapping_phases(self):

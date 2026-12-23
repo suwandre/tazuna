@@ -80,8 +80,7 @@ class LargeTests(unittest.TestCase):
     def test_partial_pty_writes_and_backpressure(self):
         monitor = large.Monitor(Mock(fd=7), Mock(), 1, Mock())
         monitor.sample = Mock()
-        with patch.object(large.screen, 'raw', return_value=True), \
-                patch.object(large.select, 'select', return_value=([], [7], [])), \
+        with patch.object(large.select, 'select', return_value=([], [7], [])), \
                 patch.object(large.os, 'set_blocking') as blocking, \
                 patch.object(large.os, 'write', side_effect=[2, BlockingIOError(), 3]) as send:
             monitor.send(b'hello')
@@ -89,7 +88,8 @@ class LargeTests(unittest.TestCase):
             blocking.assert_called_with(7, True)
             with patch.object(large, 'CLOCK', side_effect=[0, 11]), self.assertRaises(TimeoutError):
                 monitor.send(b'blocked')
-        with patch.object(large.screen, 'raw', return_value=False), self.assertRaises(ValueError):
+        monitor.tty.raw.return_value = False
+        with self.assertRaises(ValueError):
             monitor.send(b'no')
 
     def test_cli_and_scenario_selection(self):
