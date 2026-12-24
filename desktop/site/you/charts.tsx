@@ -59,7 +59,7 @@ export function Ridges({ rows }: { rows: Sum["ridges"] }) {
     {w > 0 && <svg width={w} height={H + 28} aria-hidden="true">
       {rows.map((r, i) => <g key={r.label} class={i === rows.length - 1 ? "ridge last" : "ridge"}><path class="fill" d={`${line(i)}L${L + W} ${base(i) + 2}L${L} ${base(i) + 2}z`} /><path class="edge" d={line(i)} /><text x={0} y={base(i) - 1}>{r.label}</text></g>)}
       {at && <><line class="rule" x1={hx} x2={hx} y1={0} y2={H} /><circle cx={hx} cy={dot} r={5} class={at[0] === rows.length - 1 ? "last" : ""} /></>}
-      {[0, 6, 12, 18, 24].map((h) => <text key={h} class={at && Math.abs(L + (h / 24) * W - hx) < 44 ? "tick off" : "tick"} x={Math.min(w - 16, L + (h / 24) * W + (h ? 0 : 14))} y={H + 22}>{String(h).padStart(2, "0")}:00</text>)}
+      {(w < 420 ? [0, 12, 24] : [0, 6, 12, 18, 24]).map((h) => <text key={h} class={at && Math.abs(L + (h / 24) * W - hx) < 44 ? "tick off" : "tick"} x={Math.min(w - 16, L + (h / 24) * W + (h ? 0 : 14))} y={H + 22}>{String(h).padStart(2, "0")}:00</text>)}
     </svg>}
     {at && <><span class="pill" style={{ left: Math.min(w - 34, hx), top: H + 6 }}>{String(at[1]).padStart(2, "0")}:00</span><div class="tip one" role="status" style={{ left: Math.min(w - 84, Math.max(84, hx)), top: Math.max(-14, dot - 62) }}><p><strong>{rows[at[0]].hours[at[1]]}</strong> {rows[at[0]].hours[at[1]] === 1 ? "reply" : "replies"}</p><p class="quiet-n">{rows[at[0]].label}</p></div></>}
   </div>;

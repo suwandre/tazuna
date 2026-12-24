@@ -1,10 +1,10 @@
 """Cuts the site's fonts down to what it writes: `uv run --with fonttools --with brotli python cut.py FONT OUT UNICODES axis=value ...`
 
 From desktop/node_modules, with T = U+20-7E,U+A0,U+A9,U+D7,U+2013,U+2014,U+2018,U+2019,U+201C,U+201D,U+2026,U+2190-2193,U+2212,U+2318,U+21E7:
-  @fontsource-variable/source-serif-4 (latin-opsz-normal)  serif-display T opsz=60 wght=400, serif-text T opsz=20 wght=400
-  geist (Geist-Variable.ttf)                               sans T wght=400:600
-  geist (GeistMono-Variable.ttf)                           mono T,U+2500-257F,U+2580-259F,U+2301,U+25B8,U+203A,U+2713 wght=400
-kanji.woff2 is Shippori Mincho's two characters of the name, from Google Fonts. All of them are under the SIL Open Font License."""
+  geist (Geist-Variable.ttf)      sans T wght=400:600
+  geist (GeistMono-Variable.ttf)  mono T,U+2500-257F,U+2580-259F,U+2301,U+25B8,U+203A,U+2713 wght=400
+Both are under the SIL Open Font License.
+"""
 import sys
 from fontTools.ttLib import TTFont
 from fontTools.varLib import instancer

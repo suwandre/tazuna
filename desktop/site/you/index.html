@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Your tazuna</title>
 <meta name="robots" content="noindex">
-<meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#121110" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#000000">
 <link rel="icon" href="../../phone/public/icon.svg" type="image/svg+xml">
-<script>try { const t = localStorage.getItem("look"); if (t) document.documentElement.dataset.look = t; } catch {}</script>
+<script>try { if (localStorage.getItem("look") === "light") document.documentElement.dataset.look = "light"; } catch {}</script>
 <link rel="stylesheet" href="../base.css"><link rel="stylesheet" href="./you.css">
 </head>
 <body><div id="you"></div><script type="module" src="./main.tsx"></script></body>

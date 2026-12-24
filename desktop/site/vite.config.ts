@@ -14,7 +14,7 @@ const weight: Plugin = { name: "weight", apply: "build", closeBundle() {
   const css = used.filter((f) => f.endsWith(".css")).map((f) => readFileSync(`${out}/${f}`, "utf8")).join(""), fonts = [...css.matchAll(/url\((?:\.\/|\/assets\/)?([^)]+\.woff2)\)/g)].map((m) => `assets/${m[1].split("/").at(-1)}`);
   const js = readdirSync(`${out}/assets`).filter((f) => f.endsWith(".js") && page.includes(f));
   const size = (f: string) => (/\.(css|js|html)$/.test(f) ? gzipSync(readFileSync(`${out}/${f}`), { level: 9 }).length : statSync(`${out}/${f}`).size);
-  const all = [...new Set(["index.html", ...used, ...fonts, ...js.map((f) => `assets/${f}`)])].filter((f) => !/-dark-/.test(f) && !/\/you/.test(f));
+  const all = [...new Set(["index.html", ...used, ...fonts, ...js.map((f) => `assets/${f}`)])].filter((f) => !/-light-|silk.*avif/.test(f) && !/\/you/.test(f));
   const kb = Math.round(all.reduce((n, f) => n + size(f), 0) / 1000);
   writeFileSync(`${out}/index.html`, page.replaceAll("<!--weight-->", String(kb)));
   console.log(`the page: ${kb} KB`, Object.fromEntries(all.map((f) => [f.split("/").at(-1), size(f)])));

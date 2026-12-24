@@ -1,12 +1,12 @@
 import { render } from "preact";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { threads } from "../threads.ts";
+import { RIBBON, silk, type View } from "../silk.ts";
 import { Ridges, Tiles, calm, useGo } from "./charts.tsx";
 import { ago, long, many, mine, month, sample, sum, usd, type Computer, type Data, type Range } from "./data.ts";
 
 type Kids = { children?: preact.ComponentChildren };
 const Mark = () => <svg class="mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5h3V4h3v1h-3v1h-3zM5.5 7h3v1h-3zM4.5 9h4v1h-4zM9.5 6h1v6h-4v-1h3z" /></svg>;
-const Look = () => <button class="look" type="button" aria-label="Switch between light and dark" onClick={() => { const r = document.documentElement, dark = r.dataset.look ? r.dataset.look === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; r.dataset.look = dark ? "light" : "dark"; try { localStorage.setItem("look", r.dataset.look); } catch { /* not kept then */ } }}><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.25" /><path d="M10 3.75a6.25 6.25 0 0 1 0 12.5z" /></svg></button>;
+const Look = () => <button class="look" type="button" aria-label="Switch between dark and light" onClick={() => { const r = document.documentElement; if (r.dataset.look) delete r.dataset.look; else r.dataset.look = "light"; try { localStorage.setItem("look", r.dataset.look ?? "dark"); } catch { /* not kept then */ } }}><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.25" /><path d="M10 3.75a6.25 6.25 0 0 1 0 12.5z" /></svg></button>;
 
 /** One of a few, with the ground that slides to the chosen one. */
 function Pick<T extends string>({ of, value, on, label, kind = "" }: { of: [T, string][]; value: T; on: (v: T) => void; label: string; kind?: string }) {
@@ -28,7 +28,7 @@ function Usage({ d }: { d: Data }) {
   const [plan, paid, fresh, cached, out] = useGo([s.plan, s.paid, s.fresh, s.cached, s.out]), all = Math.max(1, s.fresh + s.cached + s.out), head = s.models.slice(0, 6), rest = s.models.slice(6), most = Math.max(0.01, ...s.models.map((m) => m.usd)), when = { 7: "In the last seven days", 30: "In the last thirty days", 12: "In the last twelve months" }[range];
   const sizes = useGo([...head, ...Array(6 - head.length).fill({ usd: 0 })].map((m) => m.usd / most));
   return <>
-    <div class="over"><Pick kind="field" label="How far back" value={range} on={setRange} of={[["7", "7 days"], ["30", "30 days"], ["12", "12 months"]]} />{d.computers.length > 1 && <Pick kind="plain" label="Computer" value={only} on={setOnly} of={[["all", "All computers"], ...d.computers.map((c, i) => [String(i), c.name] as [string, string])]} />}</div>
+    <div class="over"><Pick kind="seg" label="How far back" value={range} on={setRange} of={[["7", "7 days"], ["30", "30 days"], ["12", "12 months"]]} />{d.computers.length > 1 && <Pick kind="plain" label="Computer" value={only} on={setOnly} of={[["all", "All computers"], ...d.computers.map((c, i) => [String(i), c.name] as [string, string])]} />}</div>
     <h1 class="said">{when} your plans covered <span class="sum"><i class="key plan" />{usd(plan)}</span> and you paid <span class="sum"><i class="key paid" />{usd(paid)}</span>.</h1>
     <p class="note">Both at the providers' API prices. A plan costs what it costs, however much of this it covers.</p>
     <Tiles bars={s.bars} every={5} />
@@ -77,7 +77,7 @@ function Matrix({ names }: { names: string[] }) {
 function Sealed() {
   const [server, set] = useState(false), [cut, setCut] = useState(""), text = `{ "hour": "2026-12-24 21:00",\n  "computer": "MacBook Pro",\n  "model": "Opus 5.6",\n  "covered": 3.18,\n  "new": 48210, "cache": 1204388,\n  "written": 9127, "replies": 4 }`;
   useEffect(() => { void (async () => { const k = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, false, ["encrypt"]), b = new Uint8Array(await crypto.subtle.encrypt({ name: "AES-GCM", iv: crypto.getRandomValues(new Uint8Array(12)) }, k, new TextEncoder().encode(text))); setCut(btoa(String.fromCharCode(...b)).slice(0, 204)); })(); }, []);
-  return <div class="sealed"><Pick kind="field" label="Seen by" value={server ? "s" : "y"} on={(v) => set(v === "s")} of={[["y", "What you see"], ["s", "What the server has"]]} /><pre key={String(server)}>{server ? cut.replace(/(.{34})/g, "$1\n") : text}</pre></div>;
+  return <div class="sealed"><Pick kind="seg" label="Seen by" value={server ? "s" : "y"} on={(v) => set(v === "s")} of={[["y", "What you see"], ["s", "What the server has"]]} /><pre key={String(server)}>{server ? cut.replace(/(.{34})/g, "$1\n") : text}</pre></div>;
 }
 function Settings({ d }: { d: Data }) {
   const [on, set] = useState<Record<string, boolean>>({ usage: true, settings: true, automations: false, chats: false }), row = (k: string, name: string, what: string) => <li key={k}><div><b>{name}</b><p class="sub">{what}</p></div><Switch label={name} on={on[k]} set={(v) => set({ ...on, [k]: v })} /></li>;
@@ -97,8 +97,9 @@ function Account({ d, leave }: { d: Data; leave: () => void }) {
 
 function Door({ enter }: { enter: () => void }) {
   const cloth = useRef<HTMLDivElement>(null), at = useRef<HTMLButtonElement>(null), [busy, set] = useState(false);
-  useEffect(() => threads(cloth.current!, cloth.current!.querySelector("canvas")!, () => { const r = at.current!.getBoundingClientRect(), b = cloth.current!.getBoundingClientRect(); if (b.width < 700) return { x: -10, y: b.height * 0.86, line: -10, up: 0.72, down: 0.95 }; return { x: r.right - b.left, y: r.top - b.top + r.height / 2, line: r.right - b.left }; }, 60, -0.05, 1.08), []);
-  return <div class="cloth door" ref={cloth}><canvas class="threads" aria-hidden="true" /><header><a class="name" href="../index.html"><Mark />tazuna</a><span class="gap" /><Look /></header>
+  useEffect(() => silk(cloth.current!.querySelector("canvas")!, (): View => { const r = at.current!.getBoundingClientRect(), w = innerWidth, h = innerHeight, y = r.top + r.height / 2, small = w < 700;
+    return { a: RIBBON, b: RIBBON, t: 0, alpha: 1, light: document.documentElement.dataset.look === "light", cord: [0, 0, 0], bands: [{ y: 0, h: 0, n: 620, lit: 1, x: 0 }], guide: small ? [-60, h * 0.1, w * 0.7, -h * 0.04, w * 0.4, h * 0.36, w * 1.3, h * 0.16] : [r.right - 4, y, r.right + w * 0.3, y, w * 0.62, h * 0.1, w * 1.14, h * 0.42], wide: small ? [h * 0.3, h * 0.05, h * 0.3] : [2, h * 0.17, h * 0.62] }; }, (e) => e.button === 0 && e.pointerType === "mouse" && !(e.target as Element).closest("a, button, p, h1, aside")).stop, []);
+  return <div class="door" ref={cloth}><canvas aria-hidden="true" /><header><a class="name" href="../index.html"><Mark />tazuna</a><span class="gap" /><Look /></header>
     <div class="in-here"><h1>Sign in</h1><p>With your fingerprint, your face or your computer's PIN. There is no email to give and no password to lose.</p><button class="btn thread" type="button" ref={at} disabled={busy} onClick={() => { set(true); setTimeout(enter, calm.matches ? 0 : 420); }}>{busy ? "Opening" : "Continue with a passkey"}</button><p class="first">New here? The same button makes your account.</p></div></div>;
 }
 
@@ -111,6 +112,6 @@ function App() {
   return <>{state === "out" ? <Door enter={() => go("in")} /> : <>
     <header class="bar"><a class="name" href="../index.html" aria-label="tazuna"><Mark /><span>tazuna</span></a><nav aria-label="Your tazuna">{(Object.keys(TABS) as Tab[]).map((t) => <a key={t} href={`#${t}`} aria-current={t === tab && state !== "new" ? "page" : undefined}>{TABS[t]}</a>)}</nav><Look /></header>
     {Page({ children: state === "new" ? <><h1 class="said">Nothing here yet. Link the computer you work on.</h1><p class="note">It sends what it has used so far, sealed, and from then on each new hour.</p><Link done={() => go("in")} /></> : tab === "usage" ? <Usage d={known} /> : tab === "computers" ? <Computers d={known} set={setPcs} /> : tab === "settings" ? <Settings d={d} /> : <Account d={d} leave={() => go("out")} /> })}</>}
-    <aside class="preview"><span>Preview</span><Pick kind="field" label="Show" value={state} on={go} of={[["out", "Signed out"], ["new", "First time"], ["in", innerWidth < 620 ? "Made-up" : "Made-up numbers"], ...(own ? [["own", innerWidth < 620 ? "Yours" : "Your numbers"] as ["own", string]] : [])]} /></aside></>;
+    <aside class="preview"><span>Preview</span><Pick kind="seg" label="Show" value={state} on={go} of={[["out", "Signed out"], ["new", "First time"], ["in", innerWidth < 620 ? "Made-up" : "Made-up numbers"], ...(own ? [["own", innerWidth < 620 ? "Yours" : "Your numbers"] as ["own", string]] : [])]} /></aside></>;
 }
 render(<App />, document.getElementById("you")!);
