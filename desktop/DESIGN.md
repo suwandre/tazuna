@@ -586,7 +586,8 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - Automations (components/Automations.tsx, lib/automations.ts; `review/automations.cjs` checks what follows) have no form. One
   is a message box as everywhere, and under it one sentence that says when, where and how it runs; its words are its controls
   (`tz-word`: ink over a dashed line, `accent` under the pointer and while open), each opening a menu with a line on what a
-  choice means. The same sentence reads back what is set. The page lies over the conversation as the review does: Esc goes
+  choice means. A day and a time are words too ("Fri, Dec 25 at 5:30 PM") and the system's field only while they are edited: its
+  width differs by engine and clock. The same sentence reads back what is set. The page lies over the conversation as the review does: Esc goes
   one step back, from a menu, from one automation to the list, from the list to the conversation. The list has the next one
   first, each with its last result in one line; one's own page has its runs, a result in two lines at most. Marks: a dot for
   a new result, a tick for one read, the red sign for a failed one, a dash for a run that was skipped or had nothing to

@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## 0.14.0 (unreleased): automations, messages that send themselves
+## 0.14.0 (2026-12-24): automations, messages that send themselves, and large pastes on Windows at once
 
 What changes for you:
 
@@ -33,6 +33,9 @@ What changes for you:
   system starts it for that run alone, and nothing stays running between. Off takes the entry away.
 - Results come as one line each: new ones are counted in the sidebar, and "Nothing to report" stays quiet. Runs are not among your conversations until you write in one.
 - The agent asks before it sets up, starts or changes an automation, in auto too.
+- **A large paste on Windows is there at once.** Windows hands a paste over as single keys, and tazuna took one a frame: 64 KiB ran for over 45 s
+  and never got into a message. tazuna now takes what is waiting as one paste, in the message box, the model search and the other fields.
+- **`€` and joined emoji** arrive whole when pasted there. Windows sends some characters in a way that dropped them.
 - **Auto reads command lines better,** in every session: redirects without a space (`>file`), a command behind `env -u`, `xargs -I`, `timeout -s` or `find -exec`, one named in a variable
   or a setting (`GIT_PAGER=…`, `git -c core.pager=…`), one inside `$(…)` with quotes or a `case`, a script fed to a shell as its input, and what Claude's Monitor tool runs.
   Risky ones among them went through without a question before. None of 23,956 recorded commands is judged differently.
@@ -48,7 +51,7 @@ count as reading alone, and the 2,234 that edited files through a script typed o
 
 Nothing sent to a model changed outside these runs; a run's instructions end with about 150 tokens on where it is. Tier 0 (M-series Mac, alternating):
 
-| | 0.13.0 | now |
+| | 0.13.0 | 0.14.0 |
 |---|---:|---:|
 | binary | 9,323,568 bytes | 9,703,920 bytes |
 | startup to the first frame (120 runs each) | 4.18 ms | 4.15 ms |
@@ -56,12 +59,6 @@ Nothing sent to a model changed outside these runs; a run's instructions end wit
 | terminal interface, memory | 9.3 MB | 9.3 MB |
 | tool server, idle | 2.7 MB | 2.7 MB |
 | idle terminal, ten automations and 1,000 runs, CPU per second | 1.8 to 2.0 ms | 1.8 to 2.5 ms |
-
-## Unreleased
-
-- **A large paste on Windows is there at once.** Windows hands a paste over as single keys, and tazuna took one a frame: 64 KiB ran for over 45 s
-  and never got into a message. tazuna now takes what is waiting as one paste, in the message box, the model search and the other fields.
-- **`€` and joined emoji** arrive whole when pasted there. Windows sends some characters in a way that dropped them.
 
 | Paste on Windows, until it is on screen ([rows](bench/realwork/pc-large-paste-windows.jsonl), [how](bench/PC.md#large-pastes-on-windows-2026-12-24)) | before | now | Claude Code 2.1.355 |
 |---|---:|---:|---:|
