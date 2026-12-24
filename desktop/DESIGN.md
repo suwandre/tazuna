@@ -544,6 +544,8 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   last, where a narrow row cuts it; the hover has all of it. Two lines a pin showed two and a half on the start page. In a
   search, one ID on several providers is a group under the model's name ("GLM-5.4 | 4 providers"), the current one first;
   a provider named in the search keeps its own group. No row is marked best, cheapest or fastest (design review 33).
+  300 rows are drawn at most, the current model's providers always among them. If the picker fails, its button stays and a
+  small menu in its place says so, with "Open it again" (0.15.2: it went without a word, and its button with it).
 - Prices in words: "from" where a gateway picks among several providers and this is the lowest, "varies" for a router,
   "free" only where nothing is charged. "was …" (input and output; the hover has all three) beside a
   price that moved by a tenth or more since you last looked, in `warn` when it rose, once. "none" is an effort level, "no effort levels" the lack of them.
