@@ -22,6 +22,7 @@ ap.add_argument("--host", default="172.17.0.1", help="docker's bridge: reached f
 ap.add_argument("--log", required=True)
 ap.add_argument("--upstream", default="https://openrouter.ai/api/v1")
 ap.add_argument("--key-file", help="the real key; several, comma-separated: the next one is for a call the first refused twice (a backup seller)")
+ap.add_argument("--max-tokens", type=int, help="the longest answer asked for on every call: a seller has its own cap where a request names none (16,384 and 32,768 seen)")
 ap.add_argument("--patience", type=float, default=0, help="seconds a refused call (429, 5xx, no connection) is asked again before the agent hears of it")
 ap.add_argument("--quiet", type=float, default=900, help="seconds upstream may send nothing before the call counts as broken")
 ap.add_argument("--only", help="upstream provider(s), comma-separated")
@@ -184,6 +185,9 @@ class H(BaseHTTPRequestHandler):
         if A.effort:
             q.pop("reasoning_effort", None)
             q["reasoning"] = {"effort": A.effort}
+        if A.max_tokens:
+            q.pop("max_completion_tokens", None)
+            q["max_tokens"] = A.max_tokens
         if q.get("stream"):
             q["stream_options"] = {"include_usage": True}
         if not A.price:
