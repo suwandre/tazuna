@@ -16,6 +16,20 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.16.5 (2026-12-25): a message sent during a reply stands above its answer
+
+What changes for you:
+
+- **The desktop app shows your messages in the right order again.** A message sent from the terminal while Claude works can be taken in at the reply's next step. The desktop app still
+  held it back until that reply had ended and drew it under its own answer. Each message after it was then drawn one reply too late as well, marked "Queued" while Claude was already
+  working on it, until Claude next went on by itself. Now a message stands where Claude took it in. Conversations this happened to read right when you open them again.
+- **A message Claude has taken in no longer comes back in the box** when the app is closed during that reply: it counted as still waiting.
+
+The window kept a rule from before the core said which messages still wait (`queued`, 0.1.228): any message during a reply waits for its end. `messages`, `batchOf`, `standingAt` and
+`queued` (desktop/src/lib/fromView.ts) now go by the core's word alone. No Edit on such a message, as before: the reply's files would go back to before both messages. In recordings from
+before 0.1.228 a message sent during a reply stands where it was sent, as the terminal shows it. Checked on 60 real conversations, old rule beside new: one differs, the one with such a
+message, and no message is lost or doubled. Desktop only, no core metric moves.
+
 ## 0.16.4 (2026-12-24): the weekly usage window counts down to the right day
 
 The desktop usage bar read the Claude plan's weekly reset a day early (it showed "4h 11m" for a window that reset the next
