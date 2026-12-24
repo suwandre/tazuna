@@ -41,6 +41,45 @@ Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds
 
 The binary grows by 10%: 0.7 MB of code and 0.27 MB for the phone's page and its fonts.
 
+## 0.16.1 (2026-12-24): a conversation on your own model server no longer ends because its context is full
+
+What changes for you:
+
+- **Long conversations with your own model go on.** With a server you added (or Ollama, LM Studio, llama.cpp or vLLM on this computer), tazuna did not know how much the model can
+  hold, so it never compacted in time. Near the end the reply had no room left and stopped with "The model hit its output token limit". tazuna now reads the size from the server's
+  model list when a conversation starts, and compacts before it is full.
+- **There is room for the answer.** A quarter of the context stays free for it, 16,384 tokens at most: a 65,536-token model compacts at about 44,000.
+- **A reply cut off by a full context is asked again.** tazuna compacts once and sends the same turn again, also where the server does not say its size.
+- **The summary keeps the whole conversation.** Its request left out what the last tool had returned, so a server that counts the answer's room with the input refused it, and tazuna
+  summarised a shortened copy instead: the model lost what it had read and started over.
+- **If it still does not fit, the message says so,** with the numbers: "The model's context is full (65,528 of 65,536 tokens), which left no room for an answer."
+- **The share of the context used shows for these models too.**
+
+The size is read from `context_length`, `max_model_len` (vLLM) or `meta.n_ctx` (llama.cpp). A server that is off when the conversation starts is asked once more after its first reply;
+one that never answers holds the start for two seconds. Nothing else is sent to it, and no output limit. A reply that reached a real output limit ends as before: such a limit stops at a
+round number (4,096, 32,000), a full context does not.
+
+On the user's own model (65,536 tokens, effort low), a task that reads 17 files of 4,600 tokens each and reports a code from each, one run per version:
+
+| | 0.15.0 | 0.16.1 |
+|---|---|---|
+| result | not done after 3 compactions and 102 s, reading from the first file again each time; stopped | done in 43 s, 17 of 17 right |
+| compacts at | 64,841 tokens, when a request is refused | 46,428 |
+| requests the server refused | 6 | 0 |
+
+Compacting earlier costs time where a task would just have fitted: 12 files took 66 s with it and 23 s without, all codes right both times.
+
+The same two cores against a stand-in server that counts prompt and reply together, a task of 12 files with 6,100 tokens written per turn:
+
+| server | 0.15.0 | 0.16.1 |
+|---|---|---|
+| 65,536 tokens, listed, two messages | both end with the error, at turns 10 and 1 | both done, 3 compactions |
+| 65,536 tokens, not listed | ends with the error at turn 10 | done, 1 compaction |
+| 32,768 tokens, listed, two messages | both end with the error, at turns 5 and 1 | both done, 6 compactions |
+
+Other providers: the summary's room counts the newest tool result there too, and an answer cut off by a full context is asked again; prompt and tools are unchanged. Terminal, Mac build,
+0.16.0 → 0.16.1: 9,770,032 → 9,770,048 bytes; startup, CPU while drawing and memory within noise. 808 Rust tests pass, 7 are ignored. The window itself is unchanged. No paid model calls.
+
 ## 0.16.0 (2026-12-24): answers in the desktop app show pictures and diagrams, and their tables sort and chart
 
 What changes for you:

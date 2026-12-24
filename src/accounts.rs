@@ -549,7 +549,7 @@ fn num(v: &Value) -> Option<f64> {
 }
 
 /// Whole units with their thousands grouped: 48000 is "48,000".
-fn grouped(x: f64) -> String {
+pub(crate) fn grouped(x: f64) -> String {
     let d = format!("{:.0}", x.abs());
     d.chars().enumerate().fold(String::new(), |mut out, (i, c)| {
         if i > 0 && (d.len() - i) % 3 == 0 {

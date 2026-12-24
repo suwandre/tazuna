@@ -416,6 +416,7 @@ pub fn serve(args: &[String]) -> Result<()> {
     });
     // on SubRouter a call's price depends on the provider it picks: the account is asked what a run was charged (meter.rs)
     let floor = std::env::var(&key_env).is_ok_and(|k| crate::meter::route(&url, &k, &model));
+    let own_window = (saved_server || crate::models::local_server(&url)).then(|| own_window(&url, &key_env, &model));
     let (call, api, price) = connect(&url, &key_env, &model)?;
 
     let (tx, rx) = std::sync::mpsc::channel();
@@ -461,12 +462,15 @@ pub fn serve(args: &[String]) -> Result<()> {
     if !fork && resumed.is_some() {
         sweep_befores(&session, before.as_deref());
     }
-    // the model's input window (the view's share of it, auto-compaction): set, as its provider lists it, else models.dev's
-    let window = std::env::var("TAZUNA_CONTEXT_WINDOW").ok().and_then(|v| v.trim().parse().ok()).map(|w| (w, false)).or(LISTED_WINDOW.get().copied())
-        .or_else(|| crate::models::context_window(&url, &model));
-    // the setting's share in a conversation; a headless task keeps the default, as claude's do (live.rs autocompact_env)
-    let usable = usable_window(window, api, CHAT_MAX_OUT.get().copied());
-    let compact_at = compact_at(usable, if headless() { None } else { crate::live::autocompact() }, std::env::var("TAZUNA_COMPACT_AT_TOKENS").ok().as_deref());
+    // the model's input window (the view's share of it, auto-compaction): set, as its provider lists it, as the user's own
+    // server does, else models.dev's
+    let known = std::env::var("TAZUNA_CONTEXT_WINDOW").ok().and_then(|v| v.trim().parse().ok()).map(|w| (w, false)).or(LISTED_WINDOW.get().copied());
+    let says = own_window.as_ref().filter(|_| known.is_none()).map(|read| read());
+    let unread = own_window.clone().filter(|_| matches!(says, Some(Err(_))));
+    let known = known.or(says.and_then(Result::ok).flatten());
+    let window = known.or_else(|| crate::models::context_window(&url, &model));
+    let max_out = CHAT_MAX_OUT.get().copied().or_else(|| own_window.as_ref().and_then(|_| own_room(window)));
+    let (usable, compact_at) = limits(window, api, max_out);
     let mut fns = tool_list(&mode, std::env::var_os("TAZUNA_NO_WEB").is_none());
     // the user's MCP servers (`/mcp on`, 0.1.80): one tool for all of them, the same all session
     let hub = std::env::var_os("TAZUNA_MCP").is_some().then(crate::mcpc::Hub::connect);
@@ -525,7 +529,8 @@ pub fn serve(args: &[String]) -> Result<()> {
         route_calls: vec![],
         connector: connect_key,
         spawn,
-        comp: Compaction { at: compact_at, window, before, ..Default::default() },
+        // models.dev's figure is a guess for a server of the user's own, which can hold less (`context_full`)
+        comp: Compaction { at: compact_at, window: if own_window.is_some() { known } else { window }, before, unread, ..Default::default() },
         out: Box::new(|e: &Value| emit(e)),
     };
     // the session's own engine: its streamed replies reach the screen as they come (not the explorer's server or `ask`)
@@ -739,10 +744,29 @@ struct Compaction {
     window: Option<(u64, bool)>,
     /// The last call's input tokens, cached ones included; after a compaction, the new history's estimated size.
     last_input: u64,
+    /// How much of the history that input held: what stands after it came since (`next_input`).
+    sent: usize,
     /// The input at the last failed auto-compaction (`due`).
     failed_at: Option<u64>,
     /// The file of the conversation before its last compaction (`History::before`).
     before: Option<String>,
+    /// Reads the window from the user's own server, whose list did not answer at the start (`read_window`).
+    unread: Option<OwnWindow>,
+}
+
+/// The context size the user's own server lists for the session's model, read as it is called (`own_window`).
+type OwnWindow = std::rc::Rc<dyn Fn() -> Result<Option<(u64, bool)>>>;
+
+/// For a server of the user's own (saved, or one of the local ones): it is called without reading its list, so nothing
+/// told the loop how much it holds. A 65,536-token server went uncompacted until it refused a request or stopped a reply
+/// after 379 tokens (2026-12-24). Made before `connect` takes a local server's key from the environment.
+fn own_window(url: &str, key_env: &str, model: &str) -> OwnWindow {
+    let (url, var, model) = (url.to_string(), key_env.to_string(), model.to_string());
+    let key = std::env::var(key_env).ok().filter(|_| !crate::model_servers::is_key(key_env));
+    std::rc::Rc::new(move || {
+        let key = key.clone().or_else(|| crate::model_servers::get(&var).filter(|s| s.url == url).map(|s| s.key)).unwrap_or_default();
+        crate::model_servers::window(&url, &key, &model)
+    })
 }
 
 /// A provider's refusal of requests that carry `prompt_cache_key`: SubRouter's "no available channel" (503
@@ -850,6 +874,20 @@ fn usable_window(window: Option<(u64, bool)>, api: Api, chat_max_out: Option<u32
 /// `share` percent of the model's window (Settings › Auto-compact; 90 without one); None where the window is unknown.
 fn compact_at(window: Option<u64>, share: Option<u8>, tokens: Option<&str>) -> Option<u64> {
     tokens.and_then(|t| t.trim().parse().ok()).or_else(|| window.map(|w| w * u64::from(share.unwrap_or(90)) / 100))
+}
+
+/// The room a server of the user's own needs for a reply, which its list does not say: no cap is sent there, and a reply
+/// ends where the context does. A quarter of the window, at most 16k: at 90% of 65,536 some 6.5k were left, and one reply
+/// of the model there took 10,206 (2026-12-24).
+fn own_room(window: Option<(u64, bool)>) -> Option<u32> {
+    window.filter(|w| !w.1).map(|(w, _)| (w / 4).min(16_384) as u32)
+}
+
+/// What of the window a request may fill (`usable_window`) and where auto-compaction begins (`compact_at`): the setting's
+/// share in a conversation; a headless task keeps the default, as claude's do (live.rs autocompact_env).
+fn limits(window: Option<(u64, bool)>, api: Api, max_out: Option<u32>) -> (Option<u64>, Option<u64>) {
+    let usable = usable_window(window, api, max_out);
+    (usable, compact_at(usable, if headless() { None } else { crate::live::autocompact() }, std::env::var("TAZUNA_COMPACT_AT_TOKENS").ok().as_deref()))
 }
 
 /// The window the model list named (`price`) and whether it is input alone, for `serve`.
@@ -989,6 +1027,15 @@ fn output_capped(reply: &Value, api: Api) -> bool {
         Api::Chat | Api::Gemini => matches!(reply["choices"][0]["finish_reason"].as_str(), Some("length" | "max_tokens")),
         Api::Messages => reply["stop_reason"] == "max_tokens",
         Api::Responses => reply["status"] == "incomplete" && reply["incomplete_details"]["reason"] == "max_output_tokens",
+    }
+}
+
+/// Whether a reply calls tools, in the API's own shape.
+fn has_calls(r: &Value, api: Api) -> bool {
+    match api {
+        Api::Responses => r["output"].as_array().is_some_and(|o| o.iter().any(|i| i["type"] == "function_call")),
+        Api::Messages => r["content"].as_array().is_some_and(|c| c.iter().any(|b| b["type"] == "tool_use")),
+        Api::Chat | Api::Gemini => r["choices"][0]["message"]["tool_calls"].as_array().is_some_and(|c| !c.is_empty()),
     }
 }
 
@@ -1641,9 +1688,48 @@ impl Loop {
         // the conversation's size; a summary call's input is another request's (a rejected text form read 45k and the
         // backoff waited from there)
         if !summary {
-            self.comp.last_input = prompt;
+            (self.comp.last_input, self.comp.sent) = (prompt, self.msgs.len());
         }
         prompt
+    }
+
+    /// The user's own server has answered, and its list had not at the start: its context size is read once more, and said
+    /// to the view as `init` says it.
+    fn read_window(&mut self) {
+        let Some(Ok(Some(w))) = self.comp.unread.take().map(|read| read()) else { return };
+        let (usable, at) = limits(Some(w), self.api, self.max_out.or(own_room(Some(w))));
+        (self.comp.window, self.comp.at) = (Some(w), at);
+        (self.out)(&json!({"type": "system", "subtype": "context_window", "context_window": usable, "context_window_full": w.0}));
+    }
+
+    /// Of a reply cut off at a limit (`output_capped`): whether the conversation filling the model's context did it, not an
+    /// output limit, as the words for the user, and whether the window is known. Input and output reach a known window (2%
+    /// short of it: servers keep some back); without one, a reply to a long input that ends at no round count, as every
+    /// output limit does (4,096, 32,000). `input` as `account` counted it; `more`: there is something to compact.
+    fn context_full(&self, body: &Value, reply: &Value, input: u64, more: bool) -> Option<(bool, String)> {
+        let u = &reply["usage"];
+        let out = u["completion_tokens"].as_u64().or(u["output_tokens"].as_u64()).unwrap_or(0);
+        if ["max_tokens", "max_output_tokens"].iter().any(|k| body[*k].as_u64().is_some_and(|cap| out >= cap)) {
+            return None;
+        }
+        let n = |x: u64| crate::accounts::grouped(x as f64);
+        let is = match self.comp.window {
+            Some((w, false)) if input + out + w / 50 >= w => format!("is full ({} of {} tokens)", n(input + out), n(w)),
+            None if input >= 4096 && [256, 500].iter().all(|k| (out + 1) % k > 2) => format!("looks full ({} tokens)", n(input + out)),
+            _ => return None,
+        };
+        let fix = if more { "Send /compact to shorten the conversation, start a new chat," } else { "Start a new chat with a shorter message" };
+        Some((self.comp.window.is_some(), format!("The model's context {is}, which left no room for an answer. {fix} or run the model with a larger context.")))
+    }
+
+    /// The next request's input as well as it can be told before it goes: the last call's, and what came since (its reply,
+    /// what the tools returned) at as many tokens a byte as the conversation before it; a third where no call has said.
+    fn next_input(&self) -> u64 {
+        let size = |msgs: &[Value]| msgs.iter().map(|m| m.to_string().len()).sum::<usize>() as f64;
+        let (before, since) = self.msgs.split_at(self.comp.sent.min(self.msgs.len()));
+        let (input, was) = (self.comp.last_input as f64, size(before));
+        let per_byte = if input > 0.0 && was > 0.0 { (input / was).min(0.5) } else { 1.0 / 3.0 };
+        (input + size(since) * per_byte).round() as u64
     }
 
     /// The summary's output cap: `SUMMARY_MAX_OUT`, the session's own where lower, and what a whole-context window leaves
@@ -1661,7 +1747,9 @@ impl Loop {
     /// One summary call, a call like any (`account`), its row marked as the compaction's, its text kept off the screen
     /// (it is no reply; retries, keep-alive waits and the stall limit as for any call). A refusal that names a field the
     /// summary added (`tool_choice`, the output cap: ChatGPT's Codex backend takes no max_output_tokens) goes again without
-    /// it. Its reply, its input tokens and the request's length in bytes.
+    /// it; one for the length that names the cap too, which such a server counts with the input ("prompt (50862 tokens) +
+    /// max tokens (15798) exceeds the context (65536)", Basalt, 2026-12-24), but on Messages, which needs one. Its reply, its
+    /// input tokens and the request's length in bytes.
     fn summary_call(&mut self, body: &Value, usage: &mut [u64; 3]) -> Result<(Value, u64, usize)> {
         if stop_pending() {
             bail!("stopped");
@@ -1681,7 +1769,7 @@ impl Loop {
                 Err(e) => {
                     let t = format!("{e:#}");
                     let named = ["tool_choice", "max_output_tokens", "max_completion_tokens", "max_tokens"].into_iter()
-                        .find(|k| t.contains("400") && t.contains(k) && body.get(k).is_some() && !too_long(&t));
+                        .find(|k| t.contains("400") && t.contains(k) && body.get(k).is_some() && (!too_long(&t) || *k != "tool_choice" && self.api != Api::Messages));
                     match (named, body.as_object_mut()) {
                         (Some(k), Some(o)) => {
                             o.remove(k);
@@ -1699,13 +1787,14 @@ impl Loop {
     fn summary_of(&self, r: &Value) -> Option<String> {
         let text = reply_text(r, self.api);
         let names: Vec<&str> = self.tools.iter().filter_map(|t| t["function"]["name"].as_str()).collect();
-        let called = match self.api {
-            Api::Responses => r["output"].as_array().is_some_and(|o| o.iter().any(|i| i["type"] == "function_call")),
-            Api::Messages => r["content"].as_array().is_some_and(|c| c.iter().any(|b| b["type"] == "tool_use")),
-            Api::Chat | Api::Gemini => r["choices"][0]["message"]["tool_calls"].as_array().is_some_and(|c| !c.is_empty()),
-        } || !text_tool_calls(&text, &names).1.is_empty();
+        let called = has_calls(r, self.api) || !text_tool_calls(&text, &names).1.is_empty();
         let cut = r["choices"][0]["finish_reason"] == "length" || r["stop_reason"] == "max_tokens" || r["status"] == "incomplete";
         (!called && !cut && !text.trim().is_empty()).then_some(text)
+    }
+
+    /// The turns a summary would replace: all but the system prompt, an earlier summary and `kept`, the run's own message.
+    fn to_compact(&self, kept: Option<usize>) -> usize {
+        self.msgs.iter().enumerate().skip(self.skip()).filter(|(i, m)| Some(*i) != kept && !summary_turn(m) && m["content"] != SUMMARY_ACK).count()
     }
 
     /// The conversation replaced by a summary of it, written by the same model in one call (2026-11-27; design:
@@ -1722,8 +1811,7 @@ impl Loop {
     fn compact(&mut self, trigger: &str, keep: Option<usize>, go_on: bool, focus: &str, usage: &mut [u64; 3]) -> Result<(), String> {
         let skip = self.skip();
         let kept = keep.filter(|k| (skip..self.msgs.len()).contains(k));
-        let rest = self.msgs.iter().enumerate().skip(skip).filter(|(i, m)| Some(*i) != kept && !summary_turn(m) && m["content"] != SUMMARY_ACK).count();
-        if rest == 0 {
+        if self.to_compact(kept) == 0 {
             return Err("nothing to compact yet".into());
         }
         self.as_text.base = None; // the history it points into is replaced
@@ -1737,7 +1825,7 @@ impl Loop {
         if matches!(self.api, Api::Chat | Api::Responses) && !self.tools.is_empty() {
             body["tool_choice"] = json!("none");
         }
-        self.cap_summary(&mut body, pre + 1000);
+        self.cap_summary(&mut body, self.next_input() + 1000);
         let mut got = self.summary_call(&body, usage).map(|(r, p, b)| (self.summary_of(&r), p, b));
         if !matches!(got, Ok((Some(_), _, _))) && !stop_pending() {
             let mut parts = transcript(&self.msgs[skip..], 1000);
@@ -1802,7 +1890,7 @@ impl Loop {
         let now = self.request(msgs, &self.system, &self.tools).to_string().len() as f64;
         let per_byte = if prompt > 0 && bytes > 0 { (prompt as f64 / bytes as f64).min(1.0) } else { 0.25 };
         let post = (now * per_byte).round() as u64;
-        (self.comp.last_input, self.comp.failed_at) = (post, None);
+        (self.comp.last_input, self.comp.sent, self.comp.failed_at) = (post, self.msgs.len(), None);
         // the main file names the old history now, not after the run: a crash mid-run leaves no file nothing names
         self.save();
         (self.out)(&json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": trigger, "pre_tokens": pre, "post_tokens": post}}));
@@ -2169,9 +2257,9 @@ impl Loop {
                 Err(e) => return end(self, "error_during_execution", format!("[provider error: {e:#}]"), turns, usage),
             };
             // An unexplained empty reply may be a provider hiccup. A reply that spent its output budget without
-            // answering is not: count that call and stop instead of silently asking for the same reasoning again.
+            // answering is not (below).
             let mut waits = [5, 15, 30].into_iter();
-            let empty = loop {
+            let (empty, capped) = loop {
                 let capped = output_capped(&reply, self.api);
                 let empty = empty_reply(&reply, self.api);
                 if !capped && empty && let Some(wait) = waits.next() {
@@ -2186,26 +2274,45 @@ impl Loop {
                 if self.api == Api::Chat {
                     inline_think(&mut reply);
                 }
-                if capped {
-                    let no_output = if self.api == Api::Responses {
-                        reply_text(&reply, self.api).trim().is_empty() && !reply["output"].as_array().into_iter().flatten().any(|i| i["type"] == "function_call")
-                    } else {
-                        empty_reply(&reply, self.api)
-                    };
-                    if no_output {
-                        self.account(&reply, t0.elapsed().as_secs_f64(), &mut usage, false);
-                        return end(self, "error_during_execution", "The model hit its output token limit before returning an answer or tool call. Try a lower reasoning effort or a different model.".into(), turns + 1, usage);
-                    }
-                }
-                break empty && !capped;
+                break (empty && !capped, capped);
             };
+            self.read_window();
+            let mut counted = None;
+            if capped {
+                let no_output = if self.api == Api::Responses {
+                    reply_text(&reply, self.api).trim().is_empty() && !has_calls(&reply, self.api)
+                } else {
+                    empty_reply(&reply, self.api)
+                };
+                let input = self.account(&reply, t0.elapsed().as_secs_f64(), &mut usage, false);
+                counted = Some(input);
+                // guessed from the numbers and compacted already: cut off again with less in it, so an output limit after all
+                let more = self.to_compact(own(self)) > 0;
+                let full = self.context_full(&body, &reply, input, more).filter(|(known, _)| *known || !compacted);
+                // the conversation left no room for the reply: compacted once and the same turn sent again, as after a
+                // refusal for its length. An answer cut off there too, where the window is known; a call goes on as it
+                // came, and the next call compacts first (`due`)
+                let again = full.as_ref().is_some_and(|(known, _)| no_output || *known && !has_calls(&reply, self.api));
+                if again && more && !compacted && !stop_pending() && compact(self, turns > 0, &mut usage) {
+                    (compacted, turns) = (true, turns + 1);
+                    if spent(self) {
+                        return end(self, "error_max_budget_usd", cap_said(cap), turns, usage);
+                    }
+                    continue;
+                }
+                // an output limit, or full after compacting too: stop instead of silently asking for the same reasoning again
+                if no_output {
+                    let why = full.map_or_else(|| "The model hit its output token limit before returning an answer or tool call. Try a lower reasoning effort or a different model.".into(), |f| f.1);
+                    return end(self, "error_during_execution", why, turns + 1, usage);
+                }
+            }
             if empty && switch(self, "empty replies") {
                 UNCOUNTED.set(UNCOUNTED.get() + 1);
                 continue;
             }
             turns += 1;
             compacted = false;
-            let prompt = self.account(&reply, t0.elapsed().as_secs_f64(), &mut usage, false);
+            let prompt = counted.unwrap_or_else(|| self.account(&reply, t0.elapsed().as_secs_f64(), &mut usage, false));
 
             // the step's reasoning, for the transcript only (0.0.95): which steps the model deliberates on, and why, could
             // not be read before (41 of tazuna's 176 calls wrote over 5K tokens against Claude Code's 8 of 190, 2026-10-27)
@@ -3029,7 +3136,7 @@ impl Loop {
         let (api, model, effort, price, max_out, session) = (self.api, self.model.clone(), self.effort.clone(), self.price, self.max_out, format!("{}-{id}", self.session));
         let (cost, task, plan, connector, root) = (batch.0, self.task, self.plan, self.connector, self.server.root().to_path_buf());
         let (send_reasoning, mistral, cache_key, call) = (self.send_reasoning, self.mistral, self.cache_key, format!("{id}/{i}"));
-        let as_text = self.as_text.follow();
+        let (as_text, window) = (self.as_text.follow(), self.comp.window);
         std::thread::spawn(move || {
             SUBAGENT.set(Some(batch));
             let ended = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<Value> {
@@ -3065,7 +3172,7 @@ impl Loop {
                     route_calls: vec![],
                     connector,
                     spawn: None,
-                    comp: Compaction::default(),
+                    comp: Compaction { window, ..Default::default() },
                     out: Box::new(move |e: &Value| {
                         if e["type"] == "result" {
                             *keep.borrow_mut() = Some(e.clone());
@@ -7567,6 +7674,158 @@ session: "s".into(),
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// A reply cut off with nothing in it (reasoning alone), in `api`'s shape: `input` tokens in, `out` written.
+    fn cut_reply(api: Api, input: u64, out: u64) -> Value {
+        let mut r = match api {
+            Api::Responses => json!({"output": [{"type": "reasoning"}], "usage": {"input_tokens": input, "output_tokens": out}}),
+            Api::Messages => json!({"content": [{"type": "thinking", "thinking": "plan"}], "usage": {"input_tokens": input, "output_tokens": out}}),
+            _ => json!({"choices": [{"message": {"content": "", "reasoning_content": "plan"}}], "usage": {"prompt_tokens": input, "completion_tokens": out}}),
+        };
+        mark_output_cap(api, &mut r);
+        r
+    }
+
+    /// The conversation fills the context, so a reply ends with nothing in it (the user's PC, 2026-12-24: 65,149 tokens in
+    /// and 379 out of 65,536): compacted once and the same turn sent again, on each API with the window known and without.
+    #[test]
+    fn a_reply_the_full_context_cut_off_is_compacted_and_sent_again() {
+        let dir = std::env::temp_dir().join(format!("tazuna-context-full-{}", std::process::id()));
+        for (api, window, input, out) in [(Api::Chat, Some((65_536, false)), 65_149, 379), (Api::Chat, None, 65_149, 379), (Api::Chat, None, 62_375, 3_161),
+            (Api::Responses, Some((65_536, false)), 65_149, 379), (Api::Messages, Some((65_536, false)), 65_149, 379)] {
+            let replies = vec![Ok(read_reply(api, 60_000)), Ok(cut_reply(api, input, out)), Ok(say_reply(api, "Requests: read a.txt", 62_000)), Ok(say_reply(api, "it says hello", 3_000))];
+            let (mut l, sent, events) = compact_loop(api, replies, &dir);
+            let id = with_file(&mut l, &format!("full-{api:?}-{}", window.is_some()));
+            l.comp.window = window;
+            let (_tx, rx) = std::sync::mpsc::channel();
+            l.run(&json!("what is in a.txt?"), false, &rx);
+            let (sent, events) = (sent.borrow(), events.borrow());
+            assert_eq!(sent.len(), 4, "{api:?} {window:?}");
+            assert_eq!(history(&sent[2]).last().unwrap()["content"].as_str(), Some(SUMMARY_PROMPT));
+            let last = history(&sent[3]).last().unwrap().clone();
+            assert_eq!(last, json!({"role": "user", "content": format!("what is in a.txt?\n\n{SUMMARY_GO_ON}")}), "{api:?}: the run's own message, to go on with");
+            assert_eq!((boundaries(&events).len(), failures(&events).len()), (1, 0), "{api:?}");
+            let r = events.last().unwrap();
+            assert_eq!((&r["is_error"], &r["result"], &r["num_turns"]), (&json!(false), &json!("it says hello"), &json!(3)), "{api:?}");
+            // each call once in the totals, the cut-off one and the summary too
+            assert_eq!(r["usage"]["input_tokens"].as_u64().unwrap() + r["usage"]["cache_read_input_tokens"].as_u64().unwrap(), 60_000 + input + 62_000 + 3_000);
+            assert_eq!(events.iter().filter(|e| e["event"]["type"] == "message_delta").count(), 4);
+            drop_files(&id);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Full after compacting too, or nothing to compact: the run ends once, and says the context is full with its numbers.
+    /// An output cap is told from it: one it reached, a window far from full, a window of input alone; and with the window
+    /// not known a second short reply, after a compaction, is an output limit after all.
+    #[test]
+    fn a_full_context_is_named_and_told_from_an_output_limit() {
+        let dir = std::env::temp_dir().join(format!("tazuna-context-named-{}", std::process::id()));
+        let whole = Some((65_536, false));
+        let summary = || Ok(say_reply(Api::Chat, "Requests: read a.txt", 62_000));
+        let read = || Ok(read_reply(Api::Chat, 60_000));
+        let cut = |input, out| Ok(cut_reply(Api::Chat, input, out));
+        let full = "The model's context is full (65,528 of 65,536 tokens), which left no room for an answer. Start a new chat with a shorter message or run";
+        let failed = [read(), cut(65_149, 379), Err("HTTP 500: gone".into()), Err("HTTP 500: gone".into())];
+        for (what, window, cap, replies, calls, compactions, want) in [
+            ("full after compacting too", whole, None, vec![read(), cut(65_149, 379), summary(), cut(65_149, 379)], 4, 1, full),
+            ("the first message fills it", whole, None, vec![cut(65_149, 379)], 1, 0, full),
+            ("the same, window not known", None, None, vec![cut(65_149, 379)], 1, 0, "The model's context looks full (65,528 tokens), which left no room for an answer. Start"),
+            ("the summary failed", whole, None, failed.to_vec(), 4, 0, "no room for an answer. Send /compact to shorten the conversation, start a new chat, or run"),
+            ("far from full", whole, None, vec![read(), cut(20_000, 8_192)], 2, 0, "output token limit"),
+            ("the cap sent, reached", whole, Some(4_096), vec![read(), cut(61_000, 4_096)], 2, 0, "output token limit"),
+            ("a window of input alone", Some((65_536, true)), None, vec![read(), cut(65_149, 379)], 2, 0, "output token limit"),
+            ("a limit's round count, window not known", None, None, vec![read(), cut(60_000, 4_096)], 2, 0, "output token limit"),
+            ("another", None, None, vec![read(), cut(60_000, 31_999)], 2, 0, "output token limit"),
+            ("short again, window not known", None, None, vec![read(), cut(65_149, 379), summary(), cut(9_000, 379)], 4, 1, "output token limit"),
+        ] {
+            let (mut l, sent, events) = compact_loop(Api::Chat, replies, &dir);
+            let id = with_file(&mut l, "named");
+            (l.comp.window, l.max_out) = (window, cap);
+            let (_tx, rx) = std::sync::mpsc::channel();
+            l.run(&json!("what is in a.txt?"), false, &rx);
+            let events = events.borrow();
+            assert_eq!((sent.borrow().len(), boundaries(&events).len()), (calls, compactions), "{what}");
+            let r = events.last().unwrap();
+            assert_eq!(r["is_error"], true, "{what}");
+            assert!(r["result"].as_str().unwrap().contains(want), "{what}: {r}");
+            assert_eq!(failures(&events).len(), usize::from(what == "the summary failed"), "{what}: nothing to compact is not tried");
+            assert_eq!(events.iter().filter(|e| e["type"] == "result").count(), 1, "{what}");
+            drop_files(&id);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An answer the full context cut off mid-way is no answer: compacted and asked again. Kept as it came where the window is
+    /// not known, or when it is cut off again; a call cut off there runs, and the next call compacts first.
+    #[test]
+    fn an_answer_the_full_context_cut_off_is_asked_again() {
+        let dir = std::env::temp_dir().join(format!("tazuna-context-text-{}", std::process::id()));
+        let cut = |mut r: Value, out: u64| {
+            mark_output_cap(Api::Chat, &mut r);
+            r["usage"]["completion_tokens"] = json!(out);
+            Ok(r)
+        };
+        let half = || cut(say_reply(Api::Chat, "it says hel", 63_000), 2_500);
+        let (read, summary) = (|| Ok(read_reply(Api::Chat, 40_000)), || Ok(say_reply(Api::Chat, "Requests: read a.txt", 62_000)));
+        for (what, window, replies, calls, compactions, answer) in [
+            ("known", Some((65_536, false)), vec![read(), half(), summary(), Ok(say_reply(Api::Chat, "it says hello", 3_000))], 4, 1, "it says hello"),
+            ("cut off again", Some((65_536, false)), vec![read(), half(), summary(), half()], 4, 1, "it says hel"),
+            ("not known", None, vec![read(), half()], 2, 0, "it says hel"),
+            ("a call", Some((65_536, false)), vec![cut(read_reply(Api::Chat, 65_000), 500), summary(), Ok(say_reply(Api::Chat, "it says hello", 3_000))], 3, 1, "it says hello"),
+        ] {
+            let (mut l, sent, events) = compact_loop(Api::Chat, replies, &dir);
+            let id = with_file(&mut l, "text");
+            (l.comp.window, l.comp.at) = (window, window.map(|_| 44_236));
+            let (_tx, rx) = std::sync::mpsc::channel();
+            l.run(&json!("what is in a.txt?"), false, &rx);
+            let events = events.borrow();
+            assert_eq!((sent.borrow().len(), boundaries(&events).len()), (calls, compactions), "{what}");
+            let r = events.last().unwrap();
+            assert_eq!((&r["is_error"], r["result"].as_str()), (&json!(false), Some(answer)), "{what}");
+            assert!(what != "a call" || events.iter().any(|e| e["type"] == "user" && e.to_string().contains("hello")), "the call ran");
+            drop_files(&id);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The user's own server: room kept for the reply; its list read again after the first reply when it did not answer at
+    /// the start, once, and what it says used from the next call on and said to the view.
+    #[test]
+    fn the_users_own_server_says_its_context_size() {
+        assert_eq!([4_096, 32_768, 65_536, 262_144].map(|w| own_room(Some((w, false)))), [Some(1_024), Some(8_192), Some(16_384), Some(16_384)]);
+        assert_eq!((own_room(None), own_room(Some((65_536, true)))), (None, None));
+        let window = Some((65_536, false));
+        assert_eq!(usable_window(window, Api::Chat, own_room(window)), Some(49_152));
+        assert_eq!(compact_at(Some(49_152), None, None), Some(44_236), "21,300 left for the reply and what the tools return");
+
+        let dir = std::env::temp_dir().join(format!("tazuna-own-window-{}", std::process::id()));
+        for (says, calls, compactions) in [(Some(Some((65_536, false))), 4, 1), (Some(None), 3, 0), (None, 3, 0)] {
+            let mut replies = vec![Ok(read_reply(Api::Chat, 60_000)), Ok(read_reply(Api::Chat, 5_000)), Ok(say_reply(Api::Chat, "done", 6_000))];
+            if compactions > 0 {
+                replies.insert(1, Ok(say_reply(Api::Chat, "Requests: read a.txt", 60_500)));
+            }
+            let (mut l, sent, events) = compact_loop(Api::Chat, replies, &dir);
+            let id = with_file(&mut l, "own-window");
+            let reads = Rc::new(std::cell::Cell::new(0));
+            let n = reads.clone();
+            l.comp.unread = Some(Rc::new(move || {
+                n.set(n.get() + 1);
+                says.context("the server is off")
+            }));
+            let (_tx, rx) = std::sync::mpsc::channel();
+            l.run(&json!("what is in a.txt?"), false, &rx);
+            let events = events.borrow();
+            assert_eq!((reads.get(), sent.borrow().len(), boundaries(&events).len()), (1, calls, compactions), "{says:?}");
+            assert_eq!(l.comp.window, says.flatten());
+            assert!(sent.borrow().iter().all(|b| b["tool_choice"] == "none" || b.get("max_tokens").is_none()), "no cap goes out with the turns");
+            let said: Vec<_> = events.iter().filter(|e| e["subtype"] == "context_window").collect();
+            assert_eq!(said.len(), compactions);
+            assert!(said.iter().all(|e| e["context_window"] == 49_152 && e["context_window_full"] == 65_536), "{said:?}");
+            drop_files(&id);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_capped_reply_can_still_supply_text_or_a_tool_call() {
         let dir = std::env::temp_dir().join(format!("tazuna-cap-with-output-{}", std::process::id()));
@@ -8086,6 +8345,33 @@ session: "s".into(),
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A stop while a cut-off reply's conversation is compacted: interrupted, not an error about the context, the history as
+    /// it was before the message.
+    #[test]
+    fn a_stop_while_a_full_context_is_compacted_ends_it() {
+        let dir = std::env::temp_dir().join(format!("tazuna-context-stop-{}", std::process::id()));
+        let (mut l, sent, events) = compact_loop(Api::Chat, vec![], &dir);
+        let s = sent.clone();
+        l.call = Box::new(move |b: &Value| {
+            s.borrow_mut().push(b.clone());
+            if s.borrow().len() == 1 {
+                return Ok(cut_reply(Api::Chat, 65_149, 379));
+            }
+            TEST_STOP.set(true);
+            anyhow::bail!("stopped")
+        });
+        l.comp.window = Some((65_536, false));
+        l.msgs.extend([json!({"role": "user", "content": "fix it"}), json!({"role": "assistant", "content": "done"})]);
+        let was = l.msgs.clone();
+        let (_tx, rx) = std::sync::mpsc::channel();
+        l.run(&json!("and now?"), false, &rx);
+        TEST_STOP.set(false);
+        let events = events.borrow();
+        assert_eq!((sent.borrow().len(), &l.msgs), (2, &was));
+        assert_eq!((events.last().unwrap()["result"].as_str(), failures(&events).len(), boundaries(&events).len()), (Some("[interrupted]"), 0, 0));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// A stop during the summary call: no text form after it, no second row, the run interrupted.
     #[test]
     fn a_stop_during_the_summary_ends_it() {
@@ -8334,7 +8620,7 @@ session: "s".into(),
             Err("HTTP 400: Unsupported parameter: max_tokens (invalid_request_error)".to_string()), Ok(say_reply(Api::Chat, "S", 12_000))];
         let (mut l, sent, events) = compact_loop(Api::Chat, replies, &dir);
         l.msgs.extend([json!({"role": "user", "content": "fix it"}), json!({"role": "assistant", "content": "done"})]);
-        (l.comp.window, l.comp.last_input) = (Some((60_000, false)), 40_000);
+        (l.comp.window, l.comp.last_input, l.comp.sent) = (Some((60_000, false)), 40_000, 3);
         let (_tx, rx) = std::sync::mpsc::channel();
         l.run(&json!("/compact"), false, &rx);
         let sent = sent.borrow();
@@ -8352,6 +8638,38 @@ session: "s".into(),
             body["max_tokens"].as_u64().unwrap()
         };
         assert_eq!((cap((16_000, false), 12_000), cap((272_000, true), 270_000), cap((1_000_000, false), 100_000)), (8_000, SUMMARY_MAX_OUT, SUMMARY_MAX_OUT));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// What the tools returned since the last call counts for the summary's cap too, which a server adds to the input (the
+    /// user's PC, 2026-12-24: 46,428 tokens at the last call, 50,862 in the summary's request with one file more, 15,798 for
+    /// the summary: refused, and the text form cut the files short). Refused for its cap all the same, it goes again without
+    /// one and in full, but on Messages, which needs a cap: there and on a refusal that does not name it, the text form.
+    #[test]
+    fn the_summary_counts_what_came_since_the_last_call() {
+        let dir = std::env::temp_dir().join(format!("tazuna-compact-since-{}", std::process::id()));
+        let refused = "HTTP 400: request exceeds the context window: prompt (50862 tokens) + max tokens (15798) exceeds the context (65536); requests are never truncated. Send a smaller max_tokens (at most 14666 here)";
+        let other = "HTTP 400: This model's maximum context length is 65536 tokens.";
+        for (api, refusal, whole) in [(Api::Chat, None, true), (Api::Chat, Some(refused), true), (Api::Messages, Some(refused), false), (Api::Chat, Some(other), false)] {
+            let mut replies = vec![Ok(read_reply(api, 46_428)), Ok(say_reply(api, "Requests: read a.txt", 50_862)), Ok(say_reply(api, "it says hello", 3_000))];
+            if let Some(e) = refusal {
+                replies.insert(1, Err(e.to_string()));
+            }
+            let (mut l, sent, events) = compact_loop(api, replies, &dir);
+            // 300 KB before the last call for its 46,428 tokens, and a file of about 28 KB read after it
+            std::fs::write(dir.join("a.txt"), "hello river stone lamp\n".repeat(1_250)).unwrap();
+            l.msgs.extend([json!({"role": "user", "content": "river stone lamp ".repeat(17_600)}), json!({"role": "assistant", "content": "ok"})]);
+            (l.comp.window, l.comp.at) = (Some((65_536, false)), Some(44_236));
+            let (_tx, rx) = std::sync::mpsc::channel();
+            l.run(&json!("what is in a.txt?"), false, &rx);
+            let sent = sent.borrow();
+            assert_eq!((sent.len(), boundaries(&events.borrow()).len()), (3 + usize::from(refusal.is_some()), 1), "{api:?} {refusal:?}");
+            let cap = sent[1]["max_tokens"].as_u64().unwrap();
+            assert!((9_000..=14_666).contains(&cap), "{api:?}: {cap} fits beside 50,862");
+            let last = &sent[sent.len() - 2];
+            assert_eq!(history(last).len() > 3, whole, "{api:?} {refusal:?}: the conversation itself, or as text");
+            assert_eq!(last.get("max_tokens").is_none(), whole && refusal.is_some(), "{api:?} {refusal:?}");
+        }
         std::fs::remove_dir_all(&dir).ok();
     }
 

@@ -145,8 +145,9 @@ pub(crate) fn http(timeout: Duration) -> ureq::Agent {
         .timeout_global(Some(timeout)).http_status_as_error(false).build().into()
 }
 
-fn discover(url: &str, key: &str) -> Result<(Vec<String>, BTreeMap<String, Vec<String>>)> {
-    let http = http(Duration::from_secs(5));
+/// The server's model list, as `GET /models` answers it.
+fn list(url: &str, key: &str, timeout: Duration) -> Result<Value> {
+    let http = http(timeout);
     let mut req = http.get(format!("{url}/models"));
     if !key.is_empty() {
         req = req.header("Authorization", format!("Bearer {key}"));
@@ -158,13 +159,24 @@ fn discover(url: &str, key: &str) -> Result<(Vec<String>, BTreeMap<String, Vec<S
     if !r.status().is_success() {
         bail!("The model list returned HTTP {}. Check the API base URL or enter a model ID manually.", r.status().as_u16());
     }
-    let invalid = || anyhow::anyhow!("The server did not return an OpenAI-compatible model list. Enter a model ID manually.");
-    let text = r.body_mut().with_config().limit(1 << 20).read_to_string().map_err(|_| invalid())?;
-    let list: Value = serde_json::from_str(&text).map_err(|_| invalid())?;
+    let text = r.body_mut().with_config().limit(1 << 20).read_to_string().unwrap_or_default();
+    serde_json::from_str(&text).ok().filter(|l: &Value| l["data"].is_array())
+        .context("The server did not return an OpenAI-compatible model list. Enter a model ID manually.")
+}
+
+/// The context `model` runs with on the server, as its list says now (models.rs `listed_window`); None: it lists none.
+/// The server's start decides it, so each session reads it and the saved record keeps none. Err: no list to read it from.
+pub(crate) fn window(url: &str, key: &str, model: &str) -> Result<Option<(u64, bool)>> {
+    let list = list(url, key, Duration::from_secs(2))?;
+    Ok(list["data"].as_array().into_iter().flatten().find(|m| m["id"] == model).and_then(crate::models::listed_window))
+}
+
+fn discover(url: &str, key: &str) -> Result<(Vec<String>, BTreeMap<String, Vec<String>>)> {
+    let list = list(url, key, Duration::from_secs(5))?;
     let mut seen = HashSet::new();
     let mut models = Vec::new();
     let mut model_efforts = BTreeMap::new();
-    for m in list["data"].as_array().ok_or_else(invalid)? {
+    for m in list["data"].as_array().into_iter().flatten() {
         let Some(id) = m["id"].as_str().filter(|id| valid_id(id) && seen.insert(*id)) else { continue };
         models.push(id.to_string());
         // Surplus Intelligence names them under `reasoning.supported_efforts` instead (2026-12-16).
@@ -283,6 +295,36 @@ mod tests {
             assert_eq!(std::fs::metadata(record(&base, &var)).unwrap().permissions().mode() & 0o777, 0o600);
         }
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// The context size as servers list it: vLLM's and llama.cpp's fields, what the server was started with before the
+    /// model's most; none listed or another model is an answer, no list is not.
+    #[test]
+    fn model_server_says_its_context_size() {
+        for (body, want) in [
+            (r#"{"data":[{"id":"other","context_length":8192},{"id":"nano","meta":{"n_ctx":65536},"context_length":65536}]}"#, Some((65_536, false))),
+            (r#"{"data":[{"id":"nano","meta":{"n_ctx":32768,"n_ctx_train":262144},"context_length":262144}]}"#, Some((32_768, false))),
+            (r#"{"data":[{"id":"nano","max_model_len":16384}]}"#, Some((16_384, false))),
+            (r#"{"data":[{"id":"nano","meta":{"n_ctx_train":262144}}]}"#, None),
+            (r#"{"data":[{"id":"nano","meta":null}]}"#, None),
+            (r#"{"data":[{"id":"other","context_length":8192}]}"#, None),
+        ] {
+            let (url, request) = mock("200 OK", "", body);
+            assert_eq!(window(&url, "key-for-pc", "nano").unwrap(), want, "{body}");
+            let req = request.join().unwrap().to_lowercase();
+            assert!(req.starts_with("get /proxy/v1/models http/1.1\n") && req.contains("authorization: bearer key-for-pc\n"), "{req}");
+        }
+        for (status, body) in [("503 Service Unavailable", r#"{"error":"Loading model"}"#), ("401 Unauthorized", ""), ("404 Not Found", ""), ("200 OK", "<html>"), ("200 OK", "{}")] {
+            let (url, request) = mock(status, "", body);
+            assert!(window(&url, "", "nano").is_err(), "{status} {body}");
+            assert!(!request.join().unwrap().to_lowercase().contains("authorization:"));
+        }
+        assert!(window("http://127.0.0.1:1/v1", "", "nano").is_err(), "a server that is off");
+        // one that takes the connection and never answers holds a session's start for two seconds, no longer
+        let hangs = TcpListener::bind("127.0.0.1:0").unwrap();
+        let began = std::time::Instant::now();
+        assert!(window(&format!("http://{}/v1", hangs.local_addr().unwrap()), "", "nano").is_err());
+        assert!(began.elapsed() < Duration::from_secs(4), "{:?}", began.elapsed());
     }
 
     #[test]

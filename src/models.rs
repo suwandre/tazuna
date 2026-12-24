@@ -2265,7 +2265,8 @@ fn list_choices(l: &Login, list: &Value, md: &str, file: &Value, trusted: &impl 
 /// `url` (its own section), else the entry in the provider's model list as tazuna keeps it (OpenRouter, Kenari, OmniRoute,
 /// Mortera, CheaperInference and the `Source::List` providers), else the largest models.dev lists for the id anywhere (a
 /// small one would compact early: OpenRouter's llama-3.3-70b read 12,288 from another provider's section against its
-/// 131,072, review of 2026-11-27); None for a server on this machine (its own setting decides) or where none is listed.
+/// 131,072, review of 2026-11-27); None for a server on this machine (its own setting decides: engine.rs `own_window`) or
+/// where none is listed.
 pub fn context_window(url: &str, model: &str) -> Option<(u64, bool)> {
     let url = url.trim_end_matches('/');
     let host = url.split("://").nth(1).unwrap_or(url);
@@ -2312,12 +2313,13 @@ fn window_in(tsv: &str, own: Option<&str>, model: &str) -> (Option<(u64, bool)>,
 
 /// The model's window from a provider's model list entry, and whether it counts input alone: an input cap where one is
 /// named (`max_input_tokens`: OmniRoute, Anthropic), else a whole context: OpenRouter's `context_length` (and its top
-/// provider's), others' `context_window`, Mistral's `max_context_length`, vLLM's `max_model_len`.
+/// provider's), others' `context_window`, Mistral's `max_context_length`, vLLM's `max_model_len`. A llama.cpp-style
+/// server's `meta.n_ctx` comes before those: what it was started with, where a length beside it can be the model's most.
 pub fn listed_window(m: &Value) -> Option<(u64, bool)> {
     if let Some(n) = m["max_input_tokens"].as_u64().filter(|n| *n > 0) {
         return Some((n, true));
     }
-    [&m["context_length"], &m["top_provider"]["context_length"], &m["context_window"], &m["max_context_length"], &m["max_model_len"]]
+    [&m["meta"]["n_ctx"], &m["context_length"], &m["top_provider"]["context_length"], &m["context_window"], &m["max_context_length"], &m["max_model_len"]]
         .iter().find_map(|v| v.as_u64().filter(|n| *n > 0)).map(|n| (n, false))
 }
 
