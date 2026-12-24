@@ -152,7 +152,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - A ```mermaid block is drawn in the code block's frame, with Diagram or Source and Copy source (components/Diagram.tsx,
   lib/mermaid.ts): flowchart, sequence, state, class, ER and Gantt. Every colour is a token of the window, set by name:
   Mermaid's own fall back to yellow and white. The drawing is a picture, so nothing in it can run or load. While it is written it is its
-  source; one with a mistake stays source and names the line. Mermaid is read with the first diagram, not at start.
+  source; one with a mistake stays source and names the line. Mermaid is read with the first diagram, not at start. It is shown
+  at three quarters of its size or more, and scrolls sideways past that: a sequence too wide for the column is drawn closer
+  first, its messages in lines, and a schema's rows keep the distance that leaves its line ends clear of the words on them.
 - TeX in answers is drawn as MathML by the system (`lib/math.tsx`): `$…$` by pandoc's rule (the opening $ has no space
   after it, the closing one none before it and no digit after it: `$O(k)$` and `$k$` are math, "$5 per month, or $12"
   stays money), `\(…\)`, `$$…$$` (in a line too, read before `$…$`) and `\[…\]` (design review 12). A formula is drawn

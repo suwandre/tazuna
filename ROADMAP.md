@@ -345,8 +345,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   since a picture's address can carry out what the agent has read, and tells its server that you read the answer. They wait for a click, with the whole address shown. The size was
   picked from how others do it: as wide as the column, at most 400 px high, never enlarged. Only the desktop window does this; the terminal keeps its text.
   Mermaid is the slim package with those six kinds, read with the first diagram: the window's own code grows by 20 kB (909.7 to 930.3), Mermaid's 292 kB wait. Ready in 136 ms against 134 and 6.20 MB of memory
-  against 6.06 (medians of 12), the download 0.4 MB larger. A drawing is a picture, so nothing in it runs or loads. The agent is told in one sentence of about 70 tokens (cached), in the window alone: never in the terminal, `--run` or a benchmark. Not measured with a model yet: whether it draws too
-  often. Later, if wanted: status cards from real data (a pull request, checks) and an explicit `/image`.
+  against 6.06 (medians of 12), the download 0.4 MB larger. A drawing is a picture, so nothing in it runs or loads. The agent is told in one sentence of about 95 tokens (cached), in the window alone: never in the terminal, `--run` or a benchmark.
+  Measured the same day (bench/drawings: 8 questions on a small shop service, 72 runs, all answers right): with the sentence every answer a diagram helps had one (15 of 15, without it 0 of 12), every chart asked for was
+  shown in place (5 of 5; without it 0 of 4, and Opus opened the browser instead), and none of the 20 on a yes or no, a place, a fix or a list drew anything. Opus 5.6 low, mean of 24 each: $0.128 with it, $0.139 without,
+  nearly all of it the chart question ($0.112 against $0.114 without that one); answers as long. What models draw is larger than the samples the layout was made with: a sequence between seven parts was 1,706 px wide, half of it out of the column, so a wide one is drawn closer with its messages in lines
+  (885 px, in sight whole), and a schema's cells are closer (1,308 to 1,004 px high). Later, if wanted: status cards from real data (a pull request, checks) and an explicit `/image`.
 - 2026-12-24, 0.14.0 goes out at the user's word, after they had clicked through the page on example data. A minor: it starts work without being asked.
 - 2026-12-24, automations: what a run may do with nobody there goes by a list of what is known to only read, no longer by a list of what is known to change something. A
   deny-list lets through whatever it does not know: of 23,956 commands agents had run on one machine, 2,234 edited files with a script typed on the command line, and all of them

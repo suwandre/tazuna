@@ -14,6 +14,11 @@ const kinds = registerPlugins([
 
 export type Drawing = { src: string; w: number; h: number };
 let n = 0;
+// A sequence between seven parts was 1,700 px wide, half of it out of sight: one wider than the column shows at its least
+// size (Diagram.tsx) is drawn closer, long messages in lines (2026-12-24, what models wrote: bench/drawings). Said at the
+// source's end, so a mistake keeps its line and what comes before a diagram stays before it.
+const FITS = 888, CLOSER = `\n%%{init: ${JSON.stringify({ sequence: { actorMargin: 20, width: 95, wrap: true, messageMargin: 28 } })}}%%`;
+const wide = (svg: string) => Number(/viewBox="[-\d.]+ [-\d.]+ ([\d.]+)/.exec(svg)?.[1]) > FITS;
 
 /** `source` drawn in `colours`, the window's of now (Diagram.tsx `COLOURS`). Fails with Mermaid's own error: a mistake names its line. */
 export async function draw(source: string, colours: string[]): Promise<Drawing> {
@@ -24,6 +29,7 @@ export async function draw(source: string, colours: string[]): Promise<Drawing> 
   initialize({
     startOnLoad: false, securityLevel: "strict", theme: "base",
     flowchart: { padding: 10, nodeSpacing: 30, rankSpacing: 30 }, sequence: { mirrorActors: false, actorMargin: 90, messageMargin: 34, height: 40 },
+    er: { entityPadding: 8, nodeSpacing: 40, diagramPadding: 8 }, // (its rows no closer than Mermaid's own 80: the names covered the lines' ends, "zero or many" read "many")
     gantt: { useWidth: 680, fontSize: 12, sectionFontSize: 12, axisFormat: "%d %b" }, // (a column's width: at its own 1,200 the dates were 8 px)
     themeVariables: {
       ...words, darkMode: document.documentElement.classList.contains("dark"), fontFamily: "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif", fontSize: "14px",
@@ -34,7 +40,8 @@ export async function draw(source: string, colours: string[]): Promise<Drawing> 
       taskBkgColor: line, taskBorderColor: line, taskTextColor: ink, taskTextDarkColor: ink, taskTextLightColor: ink, taskTextOutsideColor: ink, activeTaskBkgColor: note, activeTaskBorderColor: live, doneTaskBkgColor: field, doneTaskBorderColor: line, critBkgColor: field, critBorderColor: bad,
     },
   });
-  const { svg } = await render(`tz-d${n++}`, source);
+  let { svg, diagramType } = await render(`tz-d${n++}`, source);
+  if (diagramType === "sequence" && wide(svg)) ({ svg } = await render(`tz-d${n++}`, source + CLOSER));
   const el = new DOMParser().parseFromString(svg, "image/svg+xml").documentElement, [, , w, h] = (el.getAttribute("viewBox") ?? "0 0 600 300").split(/[\s,]+/).map(Number);
   el.setAttribute("width", String(w)); el.setAttribute("height", String(h));
   el.style.removeProperty("max-width"); // (its colours are variables in the same attribute)

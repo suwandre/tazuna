@@ -1966,7 +1966,7 @@ fn app_server(a: &Args) -> Result<()> {
     live.effort_unpicked &= a.effort.is_none();
     live.project_instructions = a.project_instructions;
     live.data_any = a.data_any;
-    live.window = true;
+    live.window = std::env::var("TAZUNA_WINDOW_RULE").as_deref() != Ok("0"); // (0: the other arm of bench/drawings)
     set_explorer(&mut live, a);
     let mut s = Session::new("", &live.effort);
     s.cwd = std::env::current_dir()?.to_string_lossy().into_owned();
