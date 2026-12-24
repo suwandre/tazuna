@@ -8,7 +8,7 @@ import { CheckRow, MenuRule, PopMenu, accentButton, menuItem, menuRow, quietButt
 import { Mark } from "./Mark";
 import { Menu, ModelPicker } from "./ModelPicker";
 import { Sep } from "./Sep";
-import { SidebarCtx, macOverlay } from "./Sidebar";
+import { SidebarCtx } from "./Sidebar";
 import { Switch } from "./SettingsView";
 
 // Automations: messages that send themselves. A pane over the conversation as the review is, with two pages: all of them,
@@ -66,7 +66,7 @@ export function AutomationsView({ data, start, models, places, onModels, onClose
   return (
     <section ref={pane} tabIndex={-1} aria-label="Automations" className="tz-enter absolute inset-0 z-20 flex min-h-0 flex-col bg-main outline-none"
       onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); back(); } }}>
-      <div data-tauri-drag-region="deep" className={`flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center gap-2.5 border-b border-line-soft pl-3 pr-4 ${macOverlay ? "max-[1000px]:pl-[calc(92*var(--tz-pt)-8px)]" : ""}`}>
+      <div data-tauri-drag-region="deep" className="flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center gap-2.5 border-b border-line-soft pl-[max(12px,var(--tz-lights,0px))] pr-4">
         <button onClick={back} title={page ? "All automations (Esc)" : "Back to the conversation (Esc)"} className="flex min-h-7 flex-none items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-muted hover:bg-hover hover:text-ink">
           <ChevronLeft size={14} strokeWidth={1.5} />{page ? "Automations" : "Conversation"}<kbd className="rounded-[5px] border border-line px-[5px] font-mono text-[11px] text-faint">Esc</kbd></button>
         {/* one's own page has its name in it, large */}

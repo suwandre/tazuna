@@ -160,6 +160,16 @@ function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }:
 export const TranscriptCtx = createContext<Omit<Props, "messages" | "activity">>({});
 export const useTranscript = () => useContext(TranscriptCtx);
 
+/** An earlier conversation on its way for the first time: the shape of one, once it takes longer than a moment. */
+export const Coming = () => (
+  <div role="status" aria-label="Opening the conversation" className="tz-late tz-col min-h-0 flex-1 overflow-hidden pt-7">
+    <div className="mx-auto max-w-[756px] px-7">
+      <div className="mb-8 h-10 w-2/5 rounded-xl bg-field" />
+      {["w-[94%]", "w-[88%]", "w-[91%]", "w-[46%]"].map((w) => <div key={w} className={`mb-3.5 h-3 rounded bg-field ${w}`} />)}
+    </div>
+  </div>
+);
+
 /** No first token for this long: the live status says the provider is silent, with Stop and Change model (review 20). */
 const SILENT_MS = 30_000;
 

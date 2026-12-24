@@ -645,7 +645,7 @@ export function ModePill({ composer: c }: { composer: ComposerBag }) {
     <span className="relative">
       {/* full never asks: warn-tinted, its shield filled and its words saying so where the row has room, so it is never on
           unnoticed; plan, which only reads, in the live ai-iro (design review 13, D4 of mockups/v10.html; styles.css) */}
-      <button disabled={!c.onMode} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title={c.readOnly ? "Permission mode — available in the desktop app" : `Permission mode (${keysOf("⌘⇧M")})`}
+      <button disabled={!c.onMode || !c.session.mode} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title={c.readOnly ? "Permission mode — available in the desktop app" : `Permission mode (${keysOf("⌘⇧M")})`}
         className={`${pill} ${full ? "tz-mode-full" : c.session.mode === "plan" ? "tz-mode-plan" : ""}`}>
         <Shield size={14} strokeWidth={1.5} fill={full ? "currentColor" : "none"} />
         <span>{capital(c.session.mode)}{full && <span className="hidden @min-[520px]:inline">, never asks</span>}</span><ChevronDown size={13} strokeWidth={1.5} className={full ? undefined : "text-faint"} />

@@ -10,7 +10,6 @@ import { EAGER, partKey, ReviewFile, Said, type Ops } from "./ReviewFile";
 import { Counts, Parts } from "./Sep";
 import { generated } from "../lib/types";
 import { accentButton, menuItem, PopMenu, Segmented, quietButton } from "./Controls";
-import { macOverlay } from "./Sidebar";
 
 const SPLIT = "tazuna.review.split";
 // Comments and drafts not sent yet, kept while the window runs: over an accidental Esc (review 24, D3), and over a diff that
@@ -369,7 +368,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   return (
     <section ref={pane} tabIndex={-1} aria-label="Review changes" className="tz-enter @container/review absolute inset-0 z-20 flex min-h-0 flex-col bg-main outline-none">
       {/* on the conversation's header's row (a drag region as it is), clear of the traffic lights in a narrow window */}
-      <div data-tauri-drag-region="deep" className={`flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center gap-2.5 border-b border-line-soft pl-3 pr-4 ${macOverlay ? "max-[1000px]:pl-[calc(92*var(--tz-pt)-8px)]" : ""}`}>
+      <div data-tauri-drag-region="deep" className="flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center gap-2.5 border-b border-line-soft pl-[max(12px,var(--tz-lights,0px))] pr-4">
         <button onClick={closeWithNotice} aria-label="Back to the conversation" title="Back to the conversation (Esc)" className="flex min-h-7 flex-none items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-muted hover:bg-hover hover:text-ink">
           <ChevronLeft size={14} strokeWidth={1.5} /><span className="@max-[900px]/review:hidden">Conversation</span><kbd className="rounded-[5px] border border-line px-[5px] font-mono text-[11px] text-faint @max-[800px]/review:hidden">Esc</kbd></button>
         <span className="h-4 w-px bg-line-strong" aria-hidden="true" />

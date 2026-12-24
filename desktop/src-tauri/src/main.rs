@@ -8,7 +8,7 @@ use std::borrow::Cow;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -1530,7 +1530,7 @@ const CONSOLE_JS: &str = include_str!("console.js");
 /// The console windows' state: whether a hidden reading runs (one at a time), and who waits for its report.
 #[derive(Default)]
 struct Consoles {
-    hidden: std::sync::atomic::AtomicBool,
+    hidden: AtomicBool,
     waiting: Mutex<Option<(String, std::sync::mpsc::Sender<&'static str>)>>,
     /// held around a learn file's read, merge and write: reports arrive on several threads at once
     learning: Mutex<()>,
@@ -2265,6 +2265,85 @@ async fn console_learned(app: AppHandle, provider: String) -> Result<Option<serd
     }))
 }
 
+/// Closing the main window ends every reply and terminal in it, and until 0.18 it did without a word (review 55). The page
+/// says when something begins or ends to run (`busy`); while something does, a close (the window's button, ⌘W, ⌘Q, Quit in
+/// the Dock, logging out) is asked about in the page first (`leaving`), which says what is to happen (`leave`).
+/// `asked`: how often it was; `heard`: the last ask the page took.
+#[derive(Default)]
+struct Leaving {
+    busy: AtomicBool,
+    asked: AtomicU64,
+    heard: AtomicU64,
+}
+
+/// How long the page has to take an ask. One that is gone or hangs cannot keep the window: it closes by itself then.
+const HEARD: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether the window may go now; false: the page has been asked.
+fn may_leave(app: &AppHandle) -> bool {
+    let leaving = app.state::<Leaving>();
+    let Some(w) = app.get_webview_window("main") else { return true };
+    if !leaving.busy.load(Ordering::SeqCst) {
+        return true;
+    }
+    let n = leaving.asked.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = app.emit_to("main", "leaving", n);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(HEARD);
+        if app.state::<Leaving>().heard.load(Ordering::SeqCst) < n {
+            let _ = w.destroy();
+        }
+    });
+    false
+}
+
+/// Something runs in the window (a reply, a command in a terminal), or nothing does any more.
+#[tauri::command]
+fn busy(leaving: State<'_, Leaving>, on: bool) {
+    leaving.busy.store(on, Ordering::SeqCst);
+}
+
+/// The page took the last ask: `close` says the window may go (the user said so, or all is done now); else it asks the user,
+/// so the window comes to the front (⌘Q from a console window, or with this one minimized).
+#[tauri::command]
+fn leave(app: AppHandle, leaving: State<'_, Leaving>, close: bool) {
+    leaving.heard.store(leaving.asked.load(Ordering::SeqCst), Ordering::SeqCst);
+    let Some(w) = app.get_webview_window("main") else { return };
+    if close {
+        let _ = w.destroy();
+    } else {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+/// Quit in the Dock, logging out and shutting down end the app past its windows: AppKit asks the app's delegate first, where
+/// it answers `applicationShouldTerminate:`, which Tauri's does not. Added to its class, the answer is `may_leave`'s.
+#[cfg(target_os = "macos")]
+fn ask_at_quit(app: &AppHandle) {
+    use objc2::{class, ffi, msg_send, runtime::{AnyObject, Imp, Sel}, sel};
+    static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+    extern "C-unwind" fn should(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+        // NSTerminateNow, NSTerminateCancel
+        usize::from(APP.get().is_none_or(may_leave))
+    }
+    if APP.set(app.clone()).is_err() {
+        return;
+    }
+    // SAFETY: on the main thread (Tauri's setup), with the method's own signature (`Q@:@`); the delegate is Tauri's, alive as
+    // long as the app
+    unsafe {
+        let ns: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let delegate: *mut AnyObject = msg_send![ns, delegate];
+        let Some(d) = delegate.as_ref() else { return };
+        let imp: extern "C-unwind" fn(&'static AnyObject, Sel, *mut AnyObject) -> usize = should;
+        ffi::class_addMethod(std::ptr::from_ref(d.class()).cast_mut(), sel!(applicationShouldTerminate:), std::mem::transmute::<_, Imp>(imp), c"Q@:@".as_ptr());
+        // (AppKit notes what a delegate answers when it is set)
+        let _: () = msg_send![ns, setDelegate: delegate];
+    }
+}
+
 /// A window gone: the main one takes the cores and the console windows with it (until the console reader, any window's end
 /// stopped every core); a console window's end tells Settings, which shows what was learned.
 #[inline(never)]
@@ -2312,24 +2391,24 @@ fn main_only(invoke: tauri::ipc::Invoke, commands: fn(tauri::ipc::Invoke) -> boo
     true
 }
 
-/// The macOS menu bar: the system's own items (Quit, Hide, the Edit menu that copy and paste need) and tazuna's (new chat,
-/// open folder, the palette, the shortcuts, light or dark). tazuna's send a `menu` event with their id; their shortcuts
-/// are the window's (docs/DESKTOP.md "Desktop habits").
+/// The macOS menu bar: the system's own items (Hide, the Edit menu that copy and paste need) and tazuna's. tazuna's send a
+/// `menu` event with their id; their shortcuts are the window's (docs/DESKTOP.md "Desktop habits").
 #[cfg(target_os = "macos")]
 fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem as P, Submenu};
-    let item = |id: &str, text: &str, keys: &str| MenuItem::with_id(app, id, text, true, Some(keys));
+    let item = |id: &str, text: &str, keys: &str| MenuItem::with_id(app, id, text, true, (!keys.is_empty()).then_some(keys));
     let sep = || P::separator(app);
     Menu::with_items(app, &[
         &Submenu::with_items(app, "tazuna", true, &[
-            &P::about(app, None, None)?, &MenuItem::with_id(app, "update", "Check for Updates…", true, None::<&str>)?, &sep()?,
+            &P::about(app, None, None)?, &item("update", "Check for Updates…", "")?, &sep()?,
             &item("settings", "Settings…", "CmdOrCtrl+,")?, &sep()?, &P::services(app, None)?, &sep()?,
-            &P::hide(app, None)?, &P::hide_others(app, None)?, &P::show_all(app, None)?, &sep()?, &P::quit(app, None)?,
+            // (Quit is tazuna's own: the system's ends the app before anything can be asked)
+            &P::hide(app, None)?, &P::hide_others(app, None)?, &P::show_all(app, None)?, &sep()?, &item("quit", "Quit tazuna", "CmdOrCtrl+Q")?,
         ])?,
         &Submenu::with_items(app, "File", true, &[
             &item("new-chat", "New Chat", "CmdOrCtrl+N")?, &item("open-folder", "Open Folder…", "CmdOrCtrl+O")?, &sep()?,
-            // ⌘W is the window's: in the terminal it closes the terminal's session, elsewhere the window (App.tsx)
-            &item("close", "Close Window", "CmdOrCtrl+W")?,
+            // ⌘W is the page's: the terminal's session, a page over the conversation, the conversation, then the window (App.tsx)
+            &item("close", "Close", "CmdOrCtrl+W")?,
         ])?,
         &Submenu::with_items(app, "Edit", true, &[
             &P::undo(app, None)?, &P::redo(app, None)?, &sep()?,
@@ -2338,10 +2417,20 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
             &item("find", "Find…", "CmdOrCtrl+F")?,
         ])?,
         &Submenu::with_items(app, "View", true, &[
-            &item("palette", "Command Palette", "CmdOrCtrl+K")?, &item("shortcuts", "Keyboard Shortcuts", "CmdOrCtrl+/")?,
-            &item("theme", "Light or Dark", "CmdOrCtrl+Shift+L")?, &item("usage", "Usage", "CmdOrCtrl+Shift+U")?, &sep()?, &P::fullscreen(app, None)?,
+            &item("palette", "Command Palette", "CmdOrCtrl+K")?, &sep()?,
+            &item("sidebar", "Sidebar", "CmdOrCtrl+B")?, &item("panel", "Work Panel", "CmdOrCtrl+Backslash")?,
+            &item("terminal", "Terminal", "CmdOrCtrl+J")?, &item("review", "Review", "Ctrl+Shift+G")?, &item("usage", "Usage", "CmdOrCtrl+Shift+U")?, &sep()?,
+            // (their keys are the page's: a keyboard's + is on another key in each country)
+            &item("larger", "Larger Text", "")?, &item("smaller", "Smaller Text", "")?, &item("actual", "Actual Size", "")?, &sep()?,
+            &item("theme", "Light or Dark", "CmdOrCtrl+Shift+L")?, &P::fullscreen(app, None)?,
         ])?,
-        &Submenu::with_items(app, "Window", true, &[&P::minimize(app, None)?, &P::maximize(app, None)?])?,
+        &Submenu::with_items(app, "Window", true, &[
+            &P::minimize(app, None)?, &P::maximize(app, None)?, &sep()?,
+            &item("next", "Next Conversation", "Ctrl+Tab")?, &item("previous", "Previous Conversation", "Ctrl+Shift+Tab")?,
+        ])?,
+        &Submenu::with_items(app, "Help", true, &[
+            &item("shortcuts", "Keyboard Shortcuts", "CmdOrCtrl+/")?, &item("guide", "tazuna Guide", "")?, &item("changes", "What's New", "")?, &item("issue", "Report a Problem…", "")?,
+        ])?,
     ])
 }
 
@@ -2349,7 +2438,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--automations-due") {
         std::process::exit(automations_due());
     }
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
@@ -2391,9 +2480,16 @@ fn main() {
             {
                 let handle = app.handle().clone();
                 app.set_menu(menu(&handle)?)?;
+                ask_at_quit(&handle);
                 app.on_menu_event(|app, e| {
+                    if e.id().0 == "quit" {
+                        if may_leave(app) {
+                            app.exit(0);
+                        }
+                        return;
+                    }
                     // ⌘W is the focused window's: a console reader's or a sign-in popup closes itself, the main window's
-                    // page decides (its terminal's session, or the window)
+                    // page decides
                     if e.id().0 == "close" {
                         match app.webview_windows().into_values().find(|w| w.is_focused().unwrap_or(false)) {
                             Some(w) if w.label() != "main" => { let _ = w.close(); }
@@ -2411,6 +2507,7 @@ fn main() {
         .manage(Core::default())
         .manage(Downloaded::default())
         .manage(Consoles::default())
+        .manage(Leaving::default())
         .manage(std::sync::Arc::new(pty::Ptys::default()))
         // the page loading again (Settings' safe mode, WebKit bringing back a crashed page, a development reload) can reach
         // none of the old page's terminals and conversations: they end. A conversation's process went on without a window,
@@ -2424,10 +2521,14 @@ fn main() {
             }
         })
         .invoke_handler(move |invoke| main_only(invoke, commands))
-        .on_window_event(|w, e| {
-            if let tauri::WindowEvent::Destroyed = e {
-                window_gone(w);
+        .on_window_event(|w, e| match e {
+            tauri::WindowEvent::CloseRequested { api, .. } if w.label() == "main" => {
+                if !may_leave(w.app_handle()) {
+                    api.prevent_close();
+                }
             }
+            tauri::WindowEvent::Destroyed => window_gone(w),
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("tazuna desktop failed to start")

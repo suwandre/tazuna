@@ -119,7 +119,7 @@ export function Toaster() {
           <span className={`min-w-0 flex-1 ${dragging ? "" : "select-text"}`}>{t.text}</span>
           {t.action && <button onClick={() => { dismiss(t.id); t.action!.run(); }}
             className={`flex-none ${accentButton}`}>{t.action.label}</button>}
-          <button onClick={() => dismiss(t.id)} aria-label="Dismiss" className="grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover hover:text-ink"><X size={14} strokeWidth={1.5} /></button>
+          <button onClick={() => { dismiss(t.id); t.shut?.(); }} aria-label="Dismiss" className="grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover hover:text-ink"><X size={14} strokeWidth={1.5} /></button>
         </div>
       ))}
      </div>

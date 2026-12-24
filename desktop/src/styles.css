@@ -172,6 +172,8 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 /* what went wrong shows itself the same way, wherever it stands (it was there from one frame to the next, and moved what is
    under it); its own entry stands where it has one */
 .tz-fade, [role=alert]:not(.tz-enter) { animation: tz-fade .15s ease-out; }
+/* what stands in for something on its way: only once it takes longer than a moment */
+.tz-late { animation: tz-fade .25s ease-out .2s both; }
 /* a dialog comes up over its backdrop, a menu or popover opens from its button (until desktop 0.1.74 they appeared at once,
    while toasts and the side panel moved) */
 @keyframes tz-dialog { from { opacity: 0; transform: translateY(8px) scale(.985); } }
@@ -504,7 +506,15 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
 /* the work panel's edge while it is dragged (PanelEdge, Rail.tsx): the cursor stays a resize one wherever the pointer goes,
    nothing is selected, and nothing transitions, so the reading column follows the width each frame (the open and shut slide
    is the grid's transition, App) */
+.tz-sizing.tz-sizing-up, .tz-sizing.tz-sizing-up * { cursor: row-resize !important; }
 .tz-sizing, .tz-sizing * { cursor: col-resize !important; -webkit-user-select: none !important; user-select: none !important; transition: none !important; }
+
+/* the sidebar's first nine rows say the number that opens them while ⌘ is held (App `data-keys`, Sidebar.tsx `nth`), in the
+   time's place */
+.tz-nth { position: absolute; right: 8px; top: 50%; display: none; padding: 0 5px; transform: translateY(-50%); border: 1px solid var(--line-strong); border-radius: 5px; background: var(--card); color: var(--ink-2);
+  font: 11px/17px var(--font-mono); pointer-events: none; }
+[data-keys] .tz-nth { display: block; animation: tz-fade .12s ease-out; }
+[data-keys] [data-nth] :is(.tz-when, .bg-gradient-to-r) { opacity: 0; }
 
 /* the window under a dialog is frosted, not just tinted (review 16) */
 .bg-scrim { -webkit-backdrop-filter: blur(5px) saturate(0.85); backdrop-filter: blur(5px) saturate(0.85); }

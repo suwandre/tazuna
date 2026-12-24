@@ -555,6 +555,9 @@ export const core = {
   onSendRejected: (cb: (m: SendDraft, tid: string) => void) => on<SendDraft>("send_rejected", cb),
   /** what the terminal had not sent in a conversation resumed here, for its box (newer cores) */
   onUnsent: (cb: (m: { text: string }, tid: string) => void) => on<{ text: string }>("unsent", cb),
+  /** The earlier conversation asked for (`resumeIn`) has been read, or is not there: the next view has it, or says why (core
+   * 0.18.0 on). */
+  onResumed: (cb: (tid: string) => void) => on<{ id: string }>("resumed", (_, tid) => cb(tid)),
   trust: () => to("trust"),
   /** the automations (lib/automations.ts): the list, answered as `automations` and sent again whenever one changes or runs;
    * saved (with no id a new one: the answer has its id), switched, run now, a run stopped, one taken off and put back, a
@@ -609,8 +612,14 @@ export const core = {
   onModels: (cb: (m: Models, tid: string) => void) => on<Models>("models", cb),
   /** how the model lists stand while they are renewed; the rows follow with the last one */
   onModelLists: (cb: (m: { catalogs: Catalog[] }, tid: string) => void) => on<{ catalogs: Catalog[] }>("model_lists", cb),
-  /** a menu bar item (macOS): new-chat, open-folder, palette, shortcuts, theme */
+  /** a menu bar item (macOS): new-chat, open-folder, palette, shortcuts, theme and the rest (main.rs `menu`) */
   onMenu: (cb: (id: string) => void) => listen<string>("menu", (e) => cb(e.payload)),
+  /** something runs in the window, or nothing does any more: while something does, the shell asks before it closes */
+  busy: (on: boolean) => invoke("busy", { on }),
+  /** the window is to close (its button, ⌘Q, Quit in the Dock) while something runs: what happens is the page's to say, by
+   * `leave` (`close`: it may go) */
+  onLeaving: (cb: () => void) => listen<number>("leaving", () => cb()),
+  leave: (close: boolean) => invoke("leave", { close }),
   onExit: (cb: (tid: string) => void) => listen<string>("tazuna-exit", (e) => cb(e.payload)),
   /** Each thread's session as its core sends it: a view carries the blocks from `from` on (the ones that changed), merged
    * here with that thread's blocks from before. */

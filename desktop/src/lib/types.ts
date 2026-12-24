@@ -379,15 +379,15 @@ export const onMac = typeof navigator !== "undefined" && navigator.userAgent.inc
  * and Linux, where the window showed ⌘ on keyboards that have none (design review 11). */
 /** A word as a label starts: "Auto", "High" (a mode, an effort: their values stay lower case). */
 export const capital = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
-export const keysOf = (k: string, mac = onMac) => (mac ? k : k.replace(/⌘/g, "Ctrl+").replace(/⇧/g, "Shift+").replace(/↵/g, "Enter"));
+export const keysOf = (k: string, mac = onMac) => (mac ? k : k.replace(/[⌘⌃]/g, "Ctrl+").replace(/⇧/g, "Shift+").replace(/↵/g, "Enter"));
 /** The file manager as this system names it: "Finder", "Explorer", the file manager elsewhere ("Open in Finder"). */
 export const filesApp = typeof navigator === "undefined" ? "Finder" : onMac ? "Finder" : navigator.userAgent.includes("Windows") ? "Explorer" : "the file manager";
 /** A path from the home folder: "~/code/shop-web"; whole where the home is not known yet, or the path is not in it. */
 export const tilde = (path: string, home?: string | null) =>
   home && (path === home || (path.startsWith(home) && /[\\/]/.test(path[home.length]))) ? `~${path.slice(home.length)}` : path;
 export function demoKeys() {
-  const got = [keysOf("⌘⇧U", false), keysOf("⌘K", false), keysOf("⇧Tab", false), keysOf("⌘↵", false), keysOf("⌘\\", true)].join(" ");
-  if (got !== "Ctrl+Shift+U Ctrl+K Shift+Tab Ctrl+Enter ⌘\\") throw new Error(`keys: ${got}`);
+  const got = [keysOf("⌘⇧U", false), keysOf("⌘K", false), keysOf("⇧Tab", false), keysOf("⌘↵", false), keysOf("⌃⇧Tab", false), keysOf("⌘\\", true)].join(" ");
+  if (got !== "Ctrl+Shift+U Ctrl+K Shift+Tab Ctrl+Enter Ctrl+Shift+Tab ⌘\\") throw new Error(`keys: ${got}`);
   const homes = [["/Users/x/code/shop-web", "/Users/x"], ["/Users/x", "/Users/x"], ["C:\\Users\\x\\code", "C:\\Users\\x"], ["/Users/xavier/a", "/Users/x"],
     ["/Users/Shared/build", "/Users/x"], ["/Users/x/a", null]].map(([p, h]) => tilde(p!, h)).join(" ");
   if (homes !== "~/code/shop-web ~ ~\\code /Users/xavier/a /Users/Shared/build /Users/x/a") throw new Error(`tilde: ${homes}`);
@@ -413,8 +413,23 @@ export function demoKeys() {
  * it needs room: 45% alone. Beside or over is the window's choice, not the width's: a width that decided it would flip the
  * panel onto the conversation in the middle of a drag. */
 export const PANEL = { min: 260, base: 300 };
-export function panelState(a: { project: boolean; width: number; choice?: boolean; pane?: boolean; panel?: number; sbw?: number }): { open: boolean; tab: boolean; over: boolean; left: number; w: number; max: number } {
-  const sheet = a.width - (a.width < 1000 ? 16 : 256);   // the sheet with the panel shut: 8 px from the window's edges, the sidebar's 248 px
+/** The sidebar's width, the user's too (dragged by its edge, kept for the window): 248 px at first, 208 at the least, at the
+ * most 400 and a third of the window. */
+export const SIDE = { min: 208, base: 248, most: 400 };
+export const sideSize = (kept: number, width: number) => {
+  const max = Math.max(SIDE.min, Math.min(SIDE.most, Math.floor(width / 3)));
+  return { w: Math.round(Math.min(max, Math.max(SIDE.min, kept || SIDE.base))), max };
+};
+/** The terminal's height at the foot of the conversation, in the same way: 280 px at first, 120 at the least, at the most
+ * what leaves the conversation over it 300 px (its top row, its box and some lines). */
+export const TERM = { min: 120, base: 280, above: 300 };
+export const termSize = (kept: number, height: number) => {
+  const max = Math.max(TERM.min, height - 44 - TERM.above);
+  return { h: Math.round(Math.min(max, Math.max(TERM.min, kept || TERM.base))), max };
+};
+/** `side`: the sidebar's width beside the sheet, 0 with it hidden (under 1000 px there is none). */
+export function panelState(a: { project: boolean; width: number; choice?: boolean; pane?: boolean; panel?: number; sbw?: number; side?: number }): { open: boolean; tab: boolean; over: boolean; left: number; w: number; max: number } {
+  const side = a.width < 1000 ? 0 : a.side ?? SIDE.base, sheet = a.width - (side ? side + 8 : 16);   // the sheet with the panel shut: 8 px from the window's edges
   const over = sheet - PANEL.base < 816;                   // a panel of 300 px would leave the sheet under 816 px
   const tab = a.project && a.width >= 1280, open = !!a.choice && !a.pane;
   const max = Math.max(PANEL.min, Math.floor(Math.min(a.width * 0.45, over ? Infinity : sheet - 636 - (a.sbw ?? 0))));
@@ -447,6 +462,11 @@ export function demoPanel() {
     ["the opened one closed again: its tab is back", st({ ...P, choice: panelChoice(true) }), "shut+tab"],
     ["a side chat or a subagent has the column", st({ ...P, choice: true, pane: true }), "shut"],
     ["1440 px: beside, the column centred 64 px in (700 px of text, 92 px each side of it)", st({ project: true, width: 1440, choice: true }), "open@64"],
+    ["1440 px, the sidebar hidden: beside, centred 184 px in", st({ project: true, width: 1440, choice: true, side: 0 }), "open@184"],
+    ["1280 px, the sidebar hidden: beside now, centred 104 px in", st({ project: true, width: 1280, choice: true, side: 0 }), "open@104"],
+    ["1440 px, the sidebar dragged to 400: over", st({ project: true, width: 1440, choice: true, side: 400 }), "open+tab+over"],
+    ["the sidebar: 248 at first, held between 208 and 400 or a third of the window", [[0, 1440], [100, 1440], [900, 1440], [900, 1020], [NaN, 1440]].map(([k, w]) => sideSize(k, w).w).join(" "), "248 208 400 340 248"],
+    ["the terminal at the foot: 280 at first, 300 px of conversation left over it", [[0, 900], [50, 900], [2000, 900], [2000, 400]].map(([k, h]) => termSize(k, h).h).join(" "), "280 120 556 120"],
     ["1440 px, shut: centred 214 px in", `${panelState({ project: true, width: 1440 }).left}`, "214"],
     ["1600 px: beside, centred 144 px in", st({ project: true, width: 1600, choice: true }), "open@144"],
     ["1372 px: an 816 px sheet, still beside, centred 30 px in", st({ project: true, width: 1372, choice: true }), "open@30"],

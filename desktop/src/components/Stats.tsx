@@ -278,6 +278,9 @@ function Numbers({ view: core, scope, live, rows }: { view: View; scope: Scope; 
   );
 }
 
+const strip = (top?: boolean) => `-ml-4 -mr-3 flex h-8 items-center whitespace-nowrap bg-[color-mix(in_srgb,var(--field)_40%,var(--card))] pl-[9px] pr-[5px] text-[12.5px] tabular-nums text-muted ${top ? "-mt-3 mb-2.5 rounded-t-[calc(var(--radius-xl)-1px)] border-b border-line" : "-mb-2 mt-2 rounded-b-[calc(var(--radius-xl)-1px)] border-t border-line"}`;
+/** The strip's place while its conversation is still on its way: the box keeps its height. */
+export const NumbersSoon = ({ top }: { top?: boolean }) => <div aria-hidden="true" className={strip(top)} />;
 /** The conversation's numbers in the composer's own strip, along its lower edge or its top (design review 14, M-A of
  * mockups/v13.html; Settings › Appearance › Conversation numbers): its context against the model's window, its cost
  * (`costSaid`), the cache's share, and a speed, appended last so nothing moves when it comes: while a call streams (Live
@@ -345,7 +348,7 @@ export function ConvNumbers({ view: core, choice, busy, turns, top, onCompact }:
   const part = "flex h-6 items-center gap-1.5 rounded-md px-[7px] hover:bg-hover hover:text-ink-2";
   return (
     <div ref={row} aria-label="This conversation's numbers" role="group"
-      className={`tz-nums -ml-4 -mr-3 flex h-8 items-center whitespace-nowrap bg-[color-mix(in_srgb,var(--field)_40%,var(--card))] pl-[9px] pr-[5px] text-[12.5px] tabular-nums text-muted ${top ? "-mt-3 mb-2.5 rounded-t-[calc(var(--radius-xl)-1px)] border-b border-line" : "-mb-2 mt-2 rounded-b-[calc(var(--radius-xl)-1px)] border-t border-line"}`}>
+      className={`tz-nums ${strip(top)}`}>
       {parts.map(([k, title, inner], i) => (
         <span key={k} className={`flex flex-none items-center ${k === "cache" ? "tz-n1" : k === "warm" ? "tz-n4" : ""}`}>
           {i > 0 && k !== "compact" && <i aria-hidden="true" className="mx-[3px] h-3.5 w-px bg-line" />}

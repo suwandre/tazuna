@@ -2357,6 +2357,11 @@ fn app_server(a: &Args) -> Result<()> {
                                 }
                                 None => info(&mut s, format!("no session {id} in this folder")),
                             }
+                            // said before the view that has it: until then the window's page is not this core's empty start
+                            // (a new chat on the default model, seen for a moment at each switch)
+                            let mut o = out.lock();
+                            let _ = writeln!(o, "{}", json!({"type": "resumed", "id": id}));
+                            let _ = o.flush();
                         }
                         // True non-destructive conversation branch ("Fork from here"; review 25, D1): replays the
                         // parent conversation's full transcript, preserves its permission mode (never forces plan),
