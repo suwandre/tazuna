@@ -1223,6 +1223,10 @@ mod tests {
         let t0 = pressed.join().unwrap();
         assert!(t0.elapsed() < Duration::from_secs(5), "stopped at once, not after the sleep: {:?}", t0.elapsed());
         assert!(out.contains("stopped by the user") && !out.contains("timed out"), "{out}");
+        // (Linux lists a process that was just ended until its parent has heard of it)
+        while alive(&dir) && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
         assert!(!alive(&dir), "what the command started is gone too");
         // the next call runs as before
         flag.store(false, std::sync::atomic::Ordering::SeqCst);

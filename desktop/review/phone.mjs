@@ -264,6 +264,18 @@ async function phone(name, type, device, dark) {
       ok("also where the page was closed", (await p.evaluate(() => window.app.sheet?.is)) === "use" && !(await p.evaluate(() => location.hash)));
     }
 
+    // what is at work has the ring in the list, and loses it at its end
+    const z = s.openWindow();
+    await wait("another window", () => z.view);
+    for (const v of [{ op: "model", ...MODEL }, { op: "mode", mode: "auto" }, { op: "send", text: `${name} waits SLOW` }]) z.say(v);
+    await p.evaluate(() => { window.app.set({ sheet: null }); window.app.go({ page: "home" }, "", false); });
+    const its = p.locator(".page:not([data-gone]) .row", { hasText: `${name} waits` }), ring = its.locator(".ring");
+    await wait("what works has a ring that turns", async () => (await ring.count()) === 1 && (await ring.evaluate((e) => e.getAnimations().length)) === 1);
+    await looks("at work");
+    z.say({ op: "interrupt" });
+    await wait("and none once it ended", async () => (await its.count()) === 1 && (await ring.count()) === 0);
+    z.say({ op: "quit" });
+
     // nothing moves where the phone asks for that
     const still = await c.newPage();
     await still.emulateMedia({ reducedMotion: "reduce" });

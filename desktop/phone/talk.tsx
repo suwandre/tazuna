@@ -7,7 +7,7 @@ import type { View } from "../src/lib/tazuna";
 import { sameRun, workSummary } from "../src/lib/worked";
 import { app, sameTalk, useApp, type Asking, type Waiting } from "./app";
 import { Dock } from "./ask";
-import { Away, Composer, doing, folderOf, Icon, ModelChip, nameOf, Parts, Pic, Sep } from "./bits";
+import { Away, Composer, doing, folderOf, Icon, ModelChip, nameOf, Parts, Pic, Ring, Sep } from "./bits";
 import { idOf, type Att } from "./files";
 import { accountsOf } from "./home";
 import { In, isCalm, Stay } from "./move";
@@ -54,7 +54,7 @@ function Reply({ m, live, off, c, at, now }: { m: Agent; live: boolean; off: boo
     {m.notes?.filter((n) => n !== f?.raw).map((n, i) => <p key={i} className="fail"><Icon n="warn" size={17} /><span>{readableError(n)}</span></p>)}
     {m.info?.map((n, i) => <p key={i} className="cap">{n}</p>)}
     {m.checked && <p className="step"><Icon n={m.checked.state === "passed" ? "check" : m.checked.state === "running" ? "steps" : "warn"} size={17} /><span className={m.checked.state === "failed" ? "m" : ""}>{m.checked.state === "running" ? "Checking" : m.checked.state === "passed" ? "Checked" : m.checked.state === "failed" ? "The check failed" : "Not checked"}: <code>{m.checked.cmd}</code></span></p>}
-    {live && now && <div className="step now" role="status"><span className="pulse"><Icon n="steps" size={17} /></span><span className="live pulse cut">{now}</span></div>}
+    {live && now && <div className="step now" role="status"><Ring size={17} /><span className="live cut">{now}</span></div>}
     {f && !f.stopped && <div className="fail card"><Icon n="warn" size={18} /><span>{f.text || "It ended before its answer was done."}{f.ask && !off && <button onClick={() => void app.do(c, { op: "retry" })}>Try again</button>}</span></div>}
     {f?.stopped && <p className="cap">You stopped it{f.text ? `: ${f.text}` : ""}</p>}
     {meta && !live && !f && meta.secs > 0 && <button className="rc" onClick={() => app.set({ sheet: { is: "use" } })}><Parts of={[dur(meta.secs), plan ? meta.cost != null && meta.cost > 0 && `${usd(meta.cost)} at API prices` : price != null && (price > 0 ? usd(price) : "free")]} /></button>}
@@ -117,7 +117,7 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
           : m.role === "notice" ? <p className="div"><span>{m.text}</span></p>
             : <Reply m={m} live={busy && k === last && agentLast} off={off} c={c} at={at} now={k === last && agentLast ? now : null} />}</In>;
       }), ...waits.map((w) => <In key={`w${w.id}`} way="rise"><Me text={w.text} own={w.files} queued={!w.gone} note={w.gone ? undefined : off ? "Goes when your computer is back" : a.there[w.id] != null ? `Sending ${w.files!.length > 1 ? `${w.files!.length} files` : w.files![0].name}, ${Math.round(a.there[w.id] * 100)}%` : undefined} onBack={off && !w.gone ? () => a.unsend(w) : undefined} /></In>)]}</Stay>
-      {busy && !agentLast && now && <div className="step now" role="status"><span className="pulse"><Icon n="steps" size={17} /></span><span className="live pulse cut">{now}</span></div>}
+      {busy && !agentLast && now && <div className="step now" role="status"><Ring size={17} /><span className="live cut">{now}</span></div>}
       {!t && <p className="cap mid">{waits.length ? (off ? "" : "Starting on your computer") : off ? "This conversation was not open here yet. It is on your computer." : "Opening it on your computer"}</p>}
       <div className="end-room" />
     </div>

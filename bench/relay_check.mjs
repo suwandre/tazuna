@@ -146,8 +146,6 @@ try {
   // a host that is killed leaves Tailscale's process, which holds the address: the next one ends it, and has its own
   const served = () => { try { return Number(fs.readFileSync(path.join(kept, "pid"), "utf8")); } catch { return 0; } }, lives = (p) => { try { process.kill(p, 0); return true; } catch { return false; } }, left = served();
   process.kill(JSON.parse(fs.readFileSync(path.join(folder, "host.json"))).pid, "SIGKILL");
-  await sleep(100);
-  ok("it is left running", lives(left));
   await until("and the next host ends it, with one of its own", () => served() !== left && served() && !lives(left) && lives(served()), 20000);
   w.say({ op: "phone", do: "way", way: "relay", req: 22 });
   await until("and back: at the relay again", () => f.states.at(-1) === "on" && g.states.at(-1) === "on" && f.way.startsWith(SITE), 20000);

@@ -117,7 +117,8 @@ export async function stage(exe, web, more = {}) {
   fs.mkdirSync(cache, { recursive: true });
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(cache, "tazuna-phone-"))), home = path.join(tmp, "home"), repo = path.join(tmp, "work", "proj"), kept = path.join(home, ".local/share/tazuna/phone");
   for (const d of [home, repo]) fs.mkdirSync(d, { recursive: true });
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(TAZUNA|CLAUDE|ANTHROPIC|OPENAI)/.test(k))), HOME: home, USERPROFILE: home, TAZUNA_PHONE_PORT: String(PORT), VLLM_API_KEY: "x", ...(web ? { TAZUNA_PHONE_WEB: path.resolve(web) } : {}), ...more };
+  // (the real relay hears nothing of a check)
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(TAZUNA|CLAUDE|ANTHROPIC|OPENAI)/.test(k))), HOME: home, USERPROFILE: home, TAZUNA_PHONE_PORT: String(PORT), TAZUNA_PHONE_RELAY: "", VLLM_API_KEY: "x", ...(web ? { TAZUNA_PHONE_WEB: path.resolve(web) } : {}), ...more };
   const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, env });
   git("init", "-q", "-b", "main");
   fs.writeFileSync(path.join(repo, "a.txt"), "a\n");

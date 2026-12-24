@@ -29,8 +29,8 @@ const QUIET: Duration = Duration::from_secs(28);
 const ALONE: Duration = Duration::from_secs(60);
 /// The conversations in a phone's list.
 const LISTED: usize = 60;
-/// A build whose relay has no address (phone.rs `RELAY`).
-const NO_RELAY: &str = "This tazuna has no relay yet. Go through Tailscale, or set up a relay of your own.";
+/// The relay is switched off (phone.rs `relay_of`).
+const NO_RELAY: &str = "This tazuna has no relay. Go through Tailscale, or set up a relay of your own.";
 /// What a way is, as the window and the terminal say it: who is in between, and whose page the phone runs.
 fn about(direct: bool, page: bool) -> &'static str {
     match (direct, page) {
@@ -1420,11 +1420,10 @@ mod tests {
     fn a_way_that_is_not_there_says_so() {
         let mut h = host("way", json!([]));
         h.pairing = Some(Pairing { secret: vec![1; 16], code: "ABCDEF23".into(), until: Instant::now() + CODE, asked: 0 });
+        assert!(relay_of(&h.conf).is_some_and(|r| r.starts_with("https://")), "a build has a relay");
+        h.conf["relay"] = json!("");
         let v = h.settings_view();
-        // (a build whose relay has its address says nothing here)
-        if relay_of(&h.conf).is_none() {
-            assert_eq!((v["off"].as_str(), v["code"]["link"].as_str(), v["code"]["wait"].as_str()), (Some(NO_RELAY), None, None));
-        }
+        assert_eq!((v["off"].as_str(), v["code"]["link"].as_str(), v["code"]["wait"].as_str()), (Some(NO_RELAY), None, None));
         h.conf["way"] = json!(TAILSCALE);
         let v = h.settings_view();
         assert_eq!((v["off"].as_str(), v["code"]["link"].as_str()), (Some(""), None));
