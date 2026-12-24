@@ -655,6 +655,36 @@ fn load_history(session: &str, api: Api) -> Option<History> {
     Some(h)
 }
 
+/// A typed message of a saved session (`points`).
+pub(crate) struct Point {
+    /// The id tazuna gave it, which `--resume-before` takes.
+    pub id: String,
+    /// As the model got it: what the user typed stands at its end.
+    pub words: String,
+    /// Nothing stands before it in the session.
+    pub first: bool,
+}
+
+/// The typed messages of an own-loop session as its history on disk has them, oldest first: also those from before a
+/// compaction, whose history went to a file of its own (`History::before`). None of them where it left no history.
+pub(crate) fn points(session: &str) -> Vec<Point> {
+    let words = |m: &Value| match &m["content"] {
+        Value::String(s) => s.clone(),
+        parts => parts.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
+    };
+    let (mut out, mut seen, mut at) = (vec![], std::collections::HashSet::new(), Some(session.to_string()));
+    while let Some(id) = at.filter(|n| seen.insert(n.clone())) {
+        let Some(file) = history_file(&id) else { break };
+        let Some(v) = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { break };
+        let mut h = History::read(&v);
+        h.add_steps(&std::fs::read_to_string(steps_file(&file)).unwrap_or_default());
+        let whole = h.before.is_none();
+        out.splice(0..0, h.marks.iter().filter_map(|(id, i)| Some(Point { id: id.clone(), words: words(h.msgs.get(*i)?), first: whole && *i == 0 })));
+        at = h.before;
+    }
+    out
+}
+
 /// Beside a history: the steps of a run that has not ended (`Loop::save_step`).
 fn steps_file(history: &std::path::Path) -> std::path::PathBuf {
     history.with_extension("steps")
@@ -8704,6 +8734,10 @@ session: "s".into(),
         assert_eq!(cut("u2"), (true, vec!["one".to_string(), "1".into()]));
         assert_eq!(cut("u1"), (true, vec![]));
         assert_eq!(cut("never"), (false, vec!["S2".to_string(), "ack".into()]), "an id it never saw leaves it whole");
+        // the messages a reopened conversation can go back to, those from before both compactions too (u2 and u4 have none:
+        // the /compact came there)
+        assert_eq!(super::points(&id).into_iter().map(|p| (p.id, p.words, p.first)).collect::<Vec<_>>(), [("u1".to_string(), "one".to_string(), true), ("u3".into(), "two".into(), false)]);
+        assert!(super::points("own-never").is_empty() && super::points("../x").is_empty());
         drop_files(&id);
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -5282,6 +5282,17 @@ fn unavailable_because(model: &str) -> String {
     }
 }
 
+/// A part of a conversation that begins where an earlier message was edited (its rewind notice, `q` that message): it and all
+/// that came after it are not in the conversation any more. Opened again, it showed them between the messages before and
+/// the edited one (review 55).
+fn edited_away(s: &mut Session, first: Option<&serde_json::Value>) {
+    let Some(q) = first.filter(|e| e["type"] == "harness_notice" && e["text"].as_str().is_some_and(|t| t.starts_with("── rewound "))).and_then(|e| e["q"].as_str()) else { return };
+    if let Some(at) = s.blocks.iter().rposition(|b| matches!(b, session::Block::Prompt(t) if t == q)) {
+        s.truncate(at);
+        s.changes.retain(|c| c.at_block < at);
+    }
+}
+
 /// An earlier conversation read back into `s` from every recording of it, at its events' own times, and when its last call
 /// began (Unix ms). `-c` and `--resume` read the last recording alone: opened a second time, a conversation showed that
 /// sitting's 43 calls and $5.41 of its 156 and $33 (review 40).
@@ -5293,6 +5304,7 @@ fn replay_earlier(s: &mut Session, live: &mut live::Live, e: &Earlier) -> Option
         if let Ok(r) = Replay::load(p, true) {
             last = [last, last_call_in(&r, p, Some(&e.ids))].into_iter().flatten().reduce(f64::max);
             for part in conversation(r.events(), &e.ids) {
+                edited_away(s, part.first().map(|f| &f.1));
                 open += part.last().map_or(0.0, |l| l.0) - part.first().map_or(0.0, |f| f.0);
                 read_back(s, live, &r, p, part.iter().copied());
                 // its costs are final: without this, the next part's restart at $0 read as a stopped turn
@@ -5360,6 +5372,7 @@ fn restart_session_saying(live: &mut live::Live, s: &mut Session, earlier: Optio
         }
         // the sessions before the one it goes on in (`earlier_sessions`)
         if shown_only.is_none() {
+            live.reopened();
             let n = e.ids.len().saturating_sub(usize::from(!live::Live::is_chat_session(&e.id)));
             live.set_earlier(&e.ids[..n]);
         }
@@ -11762,6 +11775,15 @@ not json"#;
             ev(json!({"type": "harness_user", "text": "c"})), ev(json!({"type": "system", "subtype": "init", "session_id": "f1"}))];
         assert_eq!(texts(&rec, "s1"), vec!["a", "b"]);
         assert_eq!(texts(&rec, "f1"), vec!["── rewound conversation to before: b ──", "c"]);
+        // read back: the edited message and what came after it are gone, the ones before it stay
+        let mut s = Session::new("", "high");
+        for t in ["a", "b", "b2"] {
+            s.apply(&json!({"type": "harness_user", "text": t}), 0.0);
+        }
+        super::edited_away(&mut s, Some(&json!({"type": "harness_notice", "text": "── resumed session ──", "q": "b"})));
+        assert_eq!(s.blocks.len(), 3);
+        super::edited_away(&mut s, Some(&json!({"type": "harness_notice", "text": "── rewound conversation to before: b ──", "q": "b"})));
+        assert!(matches!(&s.blocks[..], [session::Block::Prompt(t)] if t == "a"));
         std::fs::remove_dir_all(&base).ok();
     }
 
