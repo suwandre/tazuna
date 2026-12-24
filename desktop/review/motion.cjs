@@ -101,7 +101,7 @@ const tests = {
   // the sidebar: one change slides rows and headings together; six in 420 ms never jump; nor does a list scrolled down, nor
   // one whose folder was unfolded since; a heading that comes fades in
   async rows(b) {
-    const t = await open(b, { rows: [LOGGER, RETRY], h: 1000 }), rows = { row: ['aside [data-flip], aside [data-slide]', '', 'data-flip'] }, box = await t.core(() => { const r = document.querySelector('aside .tz-edges').getBoundingClientRect(); return [r.top, r.bottom - 40]; });
+    const t = await open(b, { rows: [LOGGER, RETRY], h: 1040 }), rows = { row: ['aside [data-flip], aside [data-slide]', '', 'data-flip'] }, box = await t.core(() => { const r = document.querySelector('aside .tz-edges').getBoundingClientRect(); return [r.top, r.bottom - 40]; });
     let f = await t.film(rows, 450, () => t.core((w) => __core.end(w), RETRY)); const one = step(f, 'row', box), tops = (x) => Object.fromEntries(x.row.map((r) => [r.id, r.top])), from = tops(f[0]), to = tops(f.at(-1)), most = Math.max(one.d, 27) * 1.35 + 2; // (27: one change at 60 frames a second)
     const at = (i, id) => f[i]?.row.find((x) => x.id === id)?.top, mid = f.findIndex((x) => x.t > 60);
     check('a row moves over several frames', one.d > 3 && one.d < 45, one);

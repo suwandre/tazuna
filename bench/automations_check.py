@@ -79,7 +79,14 @@ home, repo = tmp / "home", tmp / "work" / "proj"
 data = home / ".local/share/tazuna"
 for d in (home, repo):
     d.mkdir(parents=True)
-env = {k: v for k, v in os.environ.items() if not k.startswith(("TAZUNA", "CLAUDE", "ANTHROPIC", "OPENAI"))} | {"HOME": str(home), "USERPROFILE": str(home), "TAZUNA_NO_NOTIFY": "1"}
+env = {k: v for k, v in os.environ.items() if not k.startswith(("TAZUNA", "CLAUDE", "ANTHROPIC", "OPENAI"))} | {"HOME": str(home), "USERPROFILE": str(home)}
+# the system's notifications land in a file, not on the screen
+stubs, said_by_system = tmp / "stubs", tmp / "notified"
+stubs.mkdir()
+for n in ("osascript", "notify-send"):
+    (stubs / n).write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" >> "{said_by_system}"\n')
+    (stubs / n).chmod(0o755)
+env["PATH"] = f"{stubs}{os.pathsep}{env['PATH']}"
 git = lambda *a, cwd=repo: subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=cwd, env=env, check=True, capture_output=True, text=True).stdout.strip()
 git("init", "-q", "-b", "main")
 (repo / "a.txt").write_text("a\n")
@@ -140,7 +147,7 @@ try:
     ok("no such time is said now", "is no time" in tz("add", "25:00", "x", right=False))
     ok("no message is said now", "no message" in tz("add", "daily 09:00", right=False))
     said = add("daily 09:00", "--name", "Brief", "Read what came in")
-    ok("a new one says when", '"Brief" is on: every day at 09:00, next 20' in said, said)
+    ok("a new one says when", '"Brief" is on: every day at 09:00, next to' in said, said)
 
     tz("run", "brief")
     r = wait(1)[0]
@@ -150,6 +157,9 @@ try:
     first = asked[0]["messages"]
     ok("the message is the user's own words", [m for m in first if m["role"] == "user"][-1]["content"] in ("Read what came in", [{"type": "text", "text": "Read what came in"}]), first[-1])
     ok("its instructions say that nobody is there", "Nobody is there to answer" in json.dumps(first[0]), "")
+    time.sleep(0.3)
+    if os.name != "nt":
+        ok("nothing of tazuna open: the system says it", "Two commits came in" in (said_by_system.read_text() if said_by_system.exists() else ""), "")
     ok("the list shows how it went", "Two commits came in" in tz() and "left for you: git push --force" in tz("runs", "Brief"))
 
     # due, and what is asked without a model
@@ -214,6 +224,13 @@ try:
     change("Fix it", prompt="QUIET", since=long_ago)
     r = wait(10)[9]
     ok("an open tazuna starts it", r["how"] == "quiet", r)
+    before = said_by_system.read_text() if said_by_system.exists() else ""
+    change("Fix it", prompt="Read what came in")
+    tz("run", "fix")
+    wait(11)
+    time.sleep(0.3)
+    ok("and tells of it itself", (said_by_system.read_text() if said_by_system.exists() else "") == before, "")
+    change("Fix it", prompt="QUIET")
     core.stdin.write(json.dumps({"op": "sessions"}) + "\n")
     core.stdin.flush()
     time.sleep(2)
@@ -226,11 +243,11 @@ try:
     s = runs()[0]["session"]
     change("Brief", talk={"id": s, "title": "x"}, prompt="QUIET, and go on")
     tz("run", "brief")
-    r = wait(11)[10]
+    r = wait(12)[11]
     ok("it goes on with a conversation", r["how"] == "quiet" and r["session"] == s and "Two commits came in" in json.dumps(asked[-1]["messages"]), (r, s))
     change("Brief", talk={"id": "11111111-1111-4111-8111-111111111111", "title": "x"})
     tz("run", "brief")
-    r = wait(12)[11]
+    r = wait(13)[12]
     ok("a conversation that is gone is said", r["how"] == "failed" and "gone" in r["line"], r)
     tz("remove", "brief")
     ok("removed", len(listed()) == 2)

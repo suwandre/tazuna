@@ -6,7 +6,9 @@
 use crate::{automations, platform};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
 use std::process::Command;
 
 /// Windows takes 48 triggers a task.

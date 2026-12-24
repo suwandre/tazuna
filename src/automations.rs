@@ -134,6 +134,19 @@ pub fn moment(t: i64) -> String {
     format!("{y}-{m:02}-{d:02} {:02}:{:02}", s / 3600, s % 3600 / 60)
 }
 
+/// "today 09:00", "tomorrow 09:00", "Mon 09:00", further off by its date (lib/automations.ts `soon`).
+fn soon(t: i64, now: i64) -> String {
+    let (day, words) = (here(t).0, moment(t));
+    let clock = words.split_once(' ').map_or("", |w| w.1);
+    match day - here(now).0 {
+        0 => format!("today {clock}"),
+        1 => format!("tomorrow {clock}"),
+        -1 => format!("yesterday {clock}"),
+        -6..=6 => format!("{} {clock}", &DAYS[(day + 3).rem_euclid(7) as usize][..3]),
+        _ => words,
+    }
+}
+
 // ---- the list ----
 
 fn list(v: &Value) -> impl Iterator<Item = &Value> {
@@ -452,7 +465,7 @@ pub struct Watch {
     looked: Option<Instant>,
     seen: [Option<(std::time::SystemTime, u64)>; 2],
     next: Option<i64>,
-    /// the runs that had ended when it began, and those it told of since
+    /// the runs that had ended at the first look, and those it told of since
     told: std::collections::HashSet<String>,
     /// held as long as this tazuna is open: the runs then leave their notification to it
     _here: Option<File>,
@@ -461,7 +474,7 @@ pub struct Watch {
 impl Watch {
     pub fn new(base: &Path) -> Self {
         let here = platform::private_dir(base, true).ok().and_then(|_| lock_file(base, "automations.open").ok()).filter(|f| f.lock_shared().is_ok());
-        Watch { base: base.to_path_buf(), looked: None, seen: [None; 2], next: None, told: runs(base).iter().filter(|r| r["how"] != "running").filter_map(|r| r["id"].as_str().map(String::from)).collect(), _here: here }
+        Watch { base: base.to_path_buf(), looked: None, seen: [None; 2], next: None, told: Default::default(), _here: here }
     }
 
     pub fn base(&self) -> &Path {
@@ -482,6 +495,8 @@ impl Watch {
             return false;
         }
         if self.looked.replace(Instant::now()).is_none() {
+            // (not in `new`: the first frame does not wait for it)
+            self.told = runs(&self.base).iter().filter(|r| r["how"] != "running").filter_map(|r| r["id"].as_str().map(String::from)).collect();
             let _ = wake::sync(&self.base, false);
         }
         let seen = [LIST, RUNS].map(|f| std::fs::metadata(self.base.join(f)).ok().and_then(|m| Some((m.modified().ok()?, m.len()))));
@@ -975,7 +990,8 @@ pub fn went(r: &Value) -> String {
     }
 }
 
-/// `args` as typed after `tazuna automations` or `/automations`, in folder `here`; `on`: the session's own model.
+/// `args` as typed after `tazuna automations` or `/automations`, in folder `here`; `on`: the session's own model, and
+/// whether it is a `chat`.
 pub fn cli(base: &Path, args: &[String], here: &Path, on: Option<Value>) -> Result<String> {
     let rest = args.get(1..).unwrap_or_default();
     let name = || rest.join(" ");
@@ -984,8 +1000,8 @@ pub fn cli(base: &Path, args: &[String], here: &Path, on: Option<Value>) -> Resu
             let v = view(base);
             let rows: Vec<String> = list(&v).map(|a| {
                 let place = a["dir"].as_str().map_or("chat".into(), |d| Path::new(d).file_name().unwrap_or_default().to_string_lossy().into_owned());
-                let when = match a["next"].as_i64() { _ if a["on"] != true => "off".into(), Some(t) => format!("next {}", moment(t)), None => "over".into() };
-                let last = a["runs"].as_array().and_then(|r| r.first()).map_or(String::new(), |r| format!("\n  {}  {}", moment(r["at"].as_i64().unwrap_or(0)), went(r)));
+                let when = match a["next"].as_i64() { _ if a["on"] != true => "off".into(), Some(t) => format!("next {}", soon(t, now())), None => "over".into() };
+                let last = a["runs"].as_array().and_then(|r| r.first()).map_or(String::new(), |r| format!("\n  {}  {}", soon(r["at"].as_i64().unwrap_or(0), now()), went(r)));
                 format!("{}\n  {}, {place}, {when}{last}", a["name"].as_str().unwrap_or_default(), when_words(&a["when"]))
             }).collect();
             if rows.is_empty() {
@@ -997,7 +1013,7 @@ pub fn cli(base: &Path, args: &[String], here: &Path, on: Option<Value>) -> Resu
             let when = typed(rest.first().context("when? tazuna automations help")?, now())?;
             let model = crate::models::start_model();
             let mut c = on.unwrap_or_else(|| json!({"model": model, "effort": crate::models::claude_start(model)}));
-            (c["op"], c["when"], c["dir"], c["may"], c["on"]) = (json!("automation_save"), when, json!(here), json!("read"), json!(true));
+            (c["op"], c["when"], c["dir"], c["may"], c["on"]) = (json!("automation_save"), when, if c["chat"] == true { Value::Null } else { json!(here) }, json!("read"), json!(true));
             let (mut words, mut it) = (vec![], rest[1..].iter());
             while let Some(a) = it.next() {
                 let mut val = || it.next().cloned().with_context(|| format!("{a} needs a value"));
@@ -1018,7 +1034,7 @@ pub fn cli(base: &Path, args: &[String], here: &Path, on: Option<Value>) -> Resu
             let id = op(base, &c)?.pop().unwrap_or_default();
             let v = view(base);
             let a = list(&v).find(|a| a["id"] == id).context("it was not kept")?;
-            Ok(format!("\"{}\" is on: {}, next {}.{}", a["name"].as_str().unwrap_or_default(), when_words(&a["when"]), a["next"].as_i64().map_or("now".into(), moment),
+            Ok(format!("\"{}\" is on: {}, next {}.{}", a["name"].as_str().unwrap_or_default(), when_words(&a["when"]), a["next"].as_i64().map_or("now".into(), |t| soon(t, now())),
                 if v["closed"] == true { "" } else { " It runs while tazuna is open; while it is closed too: tazuna automations closed on" }))
         }
         "run" => {
@@ -1042,7 +1058,7 @@ pub fn cli(base: &Path, args: &[String], here: &Path, on: Option<Value>) -> Resu
                 let cost = r["cost"].as_f64().filter(|c| *c > 0.0).map_or(String::new(), |c| format!("  ${c:.3}"));
                 let left: String = r["left_out"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|l| format!("\n  left for you: {l}")).collect();
                 let open = r["session"].as_str().map_or(String::new(), |s| format!("\n  tazuna --resume {s}"));
-                format!("{}  {}{cost}{left}{open}", moment(r["at"].as_i64().unwrap_or(0)), went(r))
+                format!("{}  {}{cost}{left}{open}", soon(r["at"].as_i64().unwrap_or(0), now()), went(r))
             }).collect();
             Ok(if rows.is_empty() { "Not run yet.".into() } else { rows.join("\n") })
         }
@@ -1111,6 +1127,13 @@ mod tests {
             assert!(n > at && n - at <= 7200 && here(n).1 % 3600 == 0, "{} after {}", moment(n), moment(at));
             at = n;
         }
+    }
+
+    #[test]
+    fn a_near_time_is_said_by_its_day() {
+        let now = t(2026, 12, 24, 10, 30);
+        assert_eq!([t(2026, 12, 24, 23, 59), t(2026, 12, 25, 0, 0), t(2026, 12, 23, 9, 5), t(2026, 12, 28, 9, 0), t(2026, 12, 20, 9, 0), t(2026, 12, 31, 9, 0)].map(|t| soon(t, now)),
+            ["today 23:59", "tomorrow 00:00", "yesterday 09:05", "Mon 09:00", "Sun 09:00", "2026-12-31 09:00"]);
     }
 
     #[test]

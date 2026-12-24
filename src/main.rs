@@ -7531,7 +7531,7 @@ fn run_live(
                 }
                 // /automations [add|run|on|off|remove|runs|closed ...]: as `tazuna automations`, on this session's model
                 if text == "/automations" || text.starts_with("/automations ") {
-                    let on = json!({"model": live.model, "effort": live.effort, "url": live.provider.as_ref().map(|p| &p.0), "key_env": live.provider.as_ref().map(|p| &p.1)});
+                    let on = json!({"chat": live.profile == route::Profile::Chat, "model": live.model, "effort": live.effort, "url": live.provider.as_ref().map(|p| &p.0), "key_env": live.provider.as_ref().map(|p| &p.1)});
                     let said = labels::dir().and_then(|b| automations::cli(&b, &mcpc::words(&text["/automations".len()..]), &std::env::current_dir()?, Some(on)));
                     v.list = Some(info_panel(" automations ", match said {
                         Ok(t) => t.lines().map(|l| (l.replace("tazuna automations", "/automations"), if l.starts_with("  ") { ui::Tone::Dim } else { ui::Tone::Plain })).collect(),

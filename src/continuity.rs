@@ -176,11 +176,15 @@ pub fn last_here(base: &Path, cwd: &Path) -> Option<(String, String)> {
     f.seek(std::io::SeekFrom::Start(len.saturating_sub(512 * 1024))).ok()?;
     let mut tail = Vec::new();
     f.read_to_end(&mut tail).ok()?;
-    let (names, here) = (conversation_names(base), session_folder(cwd));
+    let (names, here, runs) = (conversation_names(base), session_folder(cwd), crate::automations::sessions(base));
     let mut known = HashMap::new();
     String::from_utf8_lossy(&tail).lines().rev().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).find_map(|r| {
         let m = &r["meta"];
         let sid = m["session_id"].as_str().filter(|_| m["mode"] != "headless")?;
+        // (an automation's run is not where the user was)
+        if runs.get(sid).is_some_and(|end| r["ts"].as_u64().is_some_and(|t| t <= *end)) {
+            return None;
+        }
         let at = names[sid]["folder"].as_str().or(m["cwd"].as_str())?.to_string();
         let folder = known.entry(at.clone()).or_insert_with(|| session_folder(Path::new(&at)));
         if *folder != here || names[sid]["hidden"] == true {
@@ -314,6 +318,12 @@ mod tests {
         assert_eq!(last_here(&base, &a).unwrap().1, "Parser");
         names(json!({"c-4": {"title": "Back again"}, "c-5": {"folder": a}}));
         assert_eq!((last_here(&base, &a).unwrap().1, last_here(&base, &b).unwrap().1), ("moved here".into(), "elsewhere".into()));
+        // an automation's run is not the user's last one, until they go on with it
+        let ran = |at: u64| std::fs::write(base.join("automation-runs.jsonl"), format!("{}\n", json!({"id": "1", "auto": "x", "at": at, "how": "done", "secs": 5, "session": "c-5"}))).unwrap();
+        ran(ago - 5);
+        assert_eq!(last_here(&base, &a).unwrap().1, "Back again");
+        ran(ago - 3600);
+        assert_eq!(last_here(&base, &a).unwrap().1, "moved here");
         std::fs::remove_dir_all(&base).unwrap();
     }
 
