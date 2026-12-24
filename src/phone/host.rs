@@ -1012,7 +1012,9 @@ impl Host {
     }
 
     fn setting(&mut self, id: u64, v: &Value) -> Result<Value> {
-        self.settings.insert(id);
+        if v["do"] != "start" {
+            self.settings.insert(id);
+        }
         match v["do"].as_str() {
             Some("look") => {}
             Some("leave") => {
@@ -1020,7 +1022,6 @@ impl Host {
             }
             // the model and effort new conversations start on in the window: a phone's do too, until one is picked there
             Some("start") => {
-                self.settings.remove(&id);
                 update(&self.base, |c| {
                     c["start"] = v["pick"].clone();
                     Ok(())

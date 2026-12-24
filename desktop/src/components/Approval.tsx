@@ -1,5 +1,7 @@
-import { ShieldQuestion } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ListChecks, MessageCircleQuestion, ShieldQuestion } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { useQuestions } from "../lib/asking";
+import { Markdown } from "../lib/markdown";
 import type { View } from "../lib/tazuna";
 import { dismiss, toast } from "../lib/toast";
 import { keysOf } from "../lib/types";
@@ -64,32 +66,32 @@ function Whole({ text }: { text: string }) {
   );
 }
 
-// tazuna's permission question over the composer: allow once, always (this command or tool, for the session), or
-// decline. y / a / n answer from the keyboard (see `answers`); nothing answers in the first 600 ms of each question, so a
-// key meant for something else cannot approve a question that just appeared (the terminal's ANSWER_DELAY_MS).
-export function Approval({ asking, onAnswer, onShow, keys = true, input, cwd }: { asking: NonNullable<View["asking"]>; onAnswer: (allow: boolean, always: boolean) => void;
-  /** what lies over it goes away: offered where it cannot be seen */ onShow?: () => void;
-  /** y / a / n answer it (the side chat's question and Review's take clicks only: keys there are the conversation's, and
-   * the diff's) */ keys?: boolean;
-  /** what the asked call was given (its step's input): an edit or a write shows what would change */
-  input?: Record<string, unknown> | null;
-  /** the conversation's folder: the file's path is shown from it */ cwd?: string }) {
-  // auto asks before a destructive command alone (the core's `risky` and `risky_why`; an older core's note says so):
-  // why, under the title, as the terminal says it; Allow then no filled button, as plain as Decline, so a reflex click
-  // does not take it, and never "always" (design review 13). Risky with no reason said: its note, as before
-  const why = asking.risky_why ?? asking.note.match(/auto asks: (.+?)(?: · always = .*)?$/)?.[1];
-  const risky = asking.risky ?? !!why;
-  const always = !asking.once && !risky;
-  const card = useRef<HTMLDivElement>(null);
-  // each question its own: the same command asked again after an answer waits its 600 ms again. Ready only once that
-  // question's own timer ran, set before paint, so no frame shows the buttons enabled
-  const [answered, setAnswered] = useState(0);
-  const key = `${asking.tool}\n${asking.what}\n${answered}`;
+/** Asked while something lies over the card (Settings, the palette, a dialog): said over that, once for each question. The
+ * reply waited there with nothing to see (the window has the focus, so no notification came either). */
+function useSaid(card: RefObject<HTMLDivElement | null>, key: string, keys: boolean, onShow?: () => void) {
+  useEffect(() => {
+    if (!keys) return;
+    let said: number | null = null, told = false;
+    const look = setInterval(() => {
+      const seen = inSight(card.current);
+      if (!seen && !told) { told = true; said = toast("tazuna is waiting for your answer", { key: "asking", sticky: true, action: onShow && { label: "Show", run: onShow } }); }
+      else if (seen && said != null) { dismiss(said); said = null; }
+    }, 700);
+    return () => { clearInterval(look); if (said != null) dismiss(said); };
+  }, [key, keys]);
+}
+
+/** Whether question `key` was there for 600 ms, before which nothing answers it. Ready only once its own timer ran, set
+ * before paint, so no frame shows the buttons enabled. */
+function useReady(key: string) {
   const [readyFor, setReadyFor] = useState<string | null>(null);
   useLayoutEffect(() => { const t = setTimeout(() => setReadyFor(key), 600); return () => clearTimeout(t); }, [key]);
-  const ready = readyFor === key;
-  // y / a / n never answer while a text field has the focus (`answers`): say how the keys are reached instead of
-  // advertising letters that would type into the field. Focusin/out capture: focus does not bubble.
+  return readyFor === key;
+}
+
+/** Whether a text field has the focus: no key answers then (`answers`), and the card says how they are reached instead of
+ * advertising letters that would type into the field. Focusin/out capture: focus does not bubble. */
+function useInText() {
   const [inText, setInText] = useState(textFocused);
   useEffect(() => {
     const read = () => setInText(textFocused());
@@ -105,28 +107,111 @@ export function Approval({ asking, onAnswer, onShow, keys = true, input, cwd }: 
       window.removeEventListener("blur", read);
     };
   }, []);
+  return inText;
+}
+
+/** Answered from the card's buttons (or with nothing focused): the focus goes to the box, not to the page, where the next
+ * words typed answered the next question ("yes but use npm ci" allowed it). The box's own textarea: a hidden mirror comes
+ * first. */
+function toBox(card: HTMLElement | null) {
+  const at = document.activeElement;
+  if (!at || at === document.body || card?.contains(at)) document.querySelector<HTMLTextAreaElement>("[data-composer] textarea:not([aria-hidden])")?.focus();
+}
+
+const cardShell = "rounded-lg border border-[color-mix(in_srgb,var(--warn)_55%,var(--line-strong))] bg-card px-3.5 py-3 shadow-[var(--shadow-composer)]";
+const cardButton = "rounded-md px-2.5 py-1 text-[12px] font-medium disabled:opacity-60";
+
+type AskProps = { asking: NonNullable<View["asking"]>; onAnswer: (allow: boolean, always: boolean) => void;
+  /** Claude's own questions: an answer for each */ onChoices: (answers: string[]) => void;
+  /** what lies over it goes away: offered where it cannot be seen */ onShow?: () => void;
+  /** y / a / n answer it (the side chat's question and Review's take clicks only: keys there are the conversation's, and
+   * the diff's) */ keys?: boolean;
+  /** what the asked call was given (its step's input): an edit or a write shows what would change */
+  input?: Record<string, unknown> | null;
+  /** the conversation's folder: the file's path is shown from it */ cwd?: string };
+
+export const Approval = (p: AskProps) => (p.asking.questions?.length ? <Questions {...p} key={JSON.stringify(p.asking.questions)} /> : <YesNo {...p} />);
+
+/** Claude's questions with their choices, one after another (until 0.15 their JSON, and an Allow that answered nothing). A
+ * number picks, Enter goes on; one's own words instead of a choice. */
+function Questions({ asking, onAnswer, onChoices, onShow, keys = true }: AskProps) {
+  const qs = asking.questions!, card = useRef<HTMLDivElement>(null);
+  const s = useQuestions(qs, (answers) => { onChoices(answers); if (keys) toBox(card.current); }), { q } = s, key = `${JSON.stringify(q)}${s.at}`, ready = useReady(key), numbers = !useInText() && keys;
+  // the last key this card took: the next one is meant for it too, without a pause before it
+  const took = useRef(-Infinity);
+  useSaid(card, key, keys, onShow);
+  useEffect(() => {
+    if (!ready || !keys) return;
+    const press = (e: KeyboardEvent) => {
+      if (!answers(e, !!card.current?.contains(e.target as Node) || e.timeStamp - took.current < 5000) || !inSight(card.current)) return;
+      const o = /^[1-9]$/.test(e.key) && !s.writing ? q.options[+e.key - 1] : null;
+      if (!o && !(e.key === "Enter" && !(e.target instanceof HTMLButtonElement) && s.can)) return;
+      e.preventDefault();
+      took.current = e.timeStamp;
+      if (o) s.pick(o.label); else s.go();
+    };
+    window.addEventListener("keydown", press);
+    return () => window.removeEventListener("keydown", press);
+  });
+  return (
+    <div ref={card} data-asking={keys || undefined} className="tz-enter mx-auto mb-2 w-full max-w-[756px] px-7">
+      <div className={cardShell} role="group" aria-label={q.question}>
+        <div key={s.at} className={s.at ? "tz-fade" : undefined}>
+          <div className="mb-2 flex items-baseline gap-2 text-[13px] font-medium text-ink">
+            <MessageCircleQuestion size={15} strokeWidth={1.5} className="flex-none translate-y-[2.5px] text-warn" /><span className="min-w-0 flex-1 select-text">{q.question}</span>
+            {qs.length > 1 && <span className="flex-none text-[12px] font-normal text-faint">{s.at + 1} of {qs.length}</span>}
+          </div>
+          {asking.by && <div className="-mt-1 mb-2 pl-[23px] text-[12px] text-muted">Asked by {asking.by}</div>}
+          {s.writing ? <textarea autoFocus rows={3} aria-label="Your own answer" placeholder="Your own answer" value={s.own} onChange={(e) => s.write(e.target.value)}
+              onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (ready) s.go(); } }}
+              className="mb-2.5 block w-full resize-none rounded-md border border-line-strong bg-field px-2.5 py-2 text-[13px] leading-relaxed text-ink outline-none focus:border-accent" />
+            : <div role={q.multi ? "group" : "radiogroup"} aria-label={q.question} className="mb-2.5 max-h-[min(20rem,40vh)] overflow-auto rounded-md border border-line-soft">{q.options.map((o, i) => {
+              const on = s.has(o.label);
+              return <button key={o.label} role={q.multi ? "checkbox" : "radio"} aria-checked={on} onClick={() => ready && s.pick(o.label)}
+                className={`flex w-full items-baseline gap-2.5 border-t border-line-soft px-2.5 py-[7px] text-left first:border-t-0 ${on ? "bg-accent-soft" : "hover:bg-hover"}`}>
+                <span aria-hidden="true" className={`size-3.5 flex-none translate-y-[2.5px] ${q.multi ? "rounded-[4px]" : "rounded-full"} ${on ? `bg-accent ${q.multi ? "" : "shadow-[inset_0_0_0_3px_var(--accent),inset_0_0_0_9px_var(--on-accent)]"}` : "shadow-[inset_0_0_0_1.5px_var(--control)]"}`}>
+                  {on && q.multi && <svg viewBox="0 0 14 14" fill="none" stroke="var(--on-accent)" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M3.8 7.3l2.2 2.2 4.3-4.7" /></svg>}</span>
+                <span className="min-w-0 flex-1 text-[13px] text-ink">{o.label}{o.description && <span className="block text-[12px] leading-relaxed text-muted">{o.description}</span>}</span>
+                {numbers && <kbd className="flex-none font-mono text-[11.5px] text-faint">{i + 1}</kbd>}
+              </button>;
+            })}</div>}
+        </div>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button disabled={!ready || !s.can} onClick={s.go} className={`${cardButton} border border-transparent bg-accent text-on-accent`}>{s.last ? "Answer" : "Next"}</button>
+          {s.at > 0 && <button onClick={s.back} className={`${cardButton} border border-line text-ink`}>Back</button>}
+          <button onClick={s.turn} className={`${cardButton} border border-line text-ink`}>{s.writing ? "Show the choices" : "Something else"}</button>
+          <button disabled={!ready} onClick={() => { onAnswer(false, false); if (keys) toBox(card.current); }} className={`${cardButton} border border-line text-muted`}>Skip</button>
+          {keys && !numbers && !s.writing && <span className="ml-1 text-[11.5px] text-faint">{keysOf("⇧Tab")} to answer by key</span>}
+          {q.multi && !s.writing && <span className="ml-1 text-[11.5px] text-faint">More than one can be right</span>}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// tazuna's permission question over the composer: allow once, always (this command or tool, for the session), or
+// decline. y / a / n answer from the keyboard (see `answers`); nothing answers in the first 600 ms of each question, so a
+// key meant for something else cannot approve a question that just appeared (the terminal's ANSWER_DELAY_MS).
+function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd }: AskProps) {
+  // auto asks before a destructive command alone (the core's `risky` and `risky_why`; an older core's note says so):
+  // why, under the title, as the terminal says it; Allow then no filled button, as plain as Decline, so a reflex click
+  // does not take it, and never "always" (design review 13). Risky with no reason said: its note, as before
+  const why = asking.risky_why ?? asking.note.match(/auto asks: (.+?)(?: · always = .*)?$/)?.[1];
+  const risky = asking.risky ?? !!why;
+  const always = !asking.once && !risky && asking.plan == null;
+  const card = useRef<HTMLDivElement>(null);
+  // each question its own: the same command asked again after an answer waits its 600 ms again
+  const [answered, setAnswered] = useState(0);
+  const key = `${asking.tool}\n${asking.what}\n${answered}`;
+  const ready = useReady(key);
+  const inText = useInText();
   const keyLetters = keys && !inText;
-  // answered from the card's buttons (or with nothing focused): the focus goes to the box, not to the page, where the
-  // next words typed answered the next question ("yes but use npm ci" allowed it). The box's own textarea: a hidden
-  // mirror comes first
   const answer = (allow: boolean, all: boolean) => {
-    const at = document.activeElement;
     setAnswered((n) => n + 1);
     onAnswer(allow, all);
-    if (keys && (!at || at === document.body || card.current?.contains(at))) document.querySelector<HTMLTextAreaElement>("[data-composer] textarea:not([aria-hidden])")?.focus();
+    if (keys) toBox(card.current);
   };
-  // asked while something lies over the card (Settings, the palette, a dialog): said over that, once for each question. The
-  // reply waited there with nothing to see (the window has the focus, so no notification came either)
-  useEffect(() => {
-    if (!keys) return;
-    let said: number | null = null, told = false;
-    const look = setInterval(() => {
-      const seen = inSight(card.current);
-      if (!seen && !told) { told = true; said = toast("tazuna is waiting for your answer", { key: "asking", sticky: true, action: onShow && { label: "Show", run: onShow } }); }
-      else if (seen && said != null) { dismiss(said); said = null; }
-    }, 700);
-    return () => { clearInterval(look); if (said != null) dismiss(said); };
-  }, [key, keys]);
+  useSaid(card, key, keys, onShow);
   useEffect(() => {
     if (!ready || !keys) return;
     const press = (e: KeyboardEvent) => {
@@ -143,17 +228,17 @@ export function Approval({ asking, onAnswer, onShow, keys = true, input, cwd }: 
   // from the project's folder, wrapped where it is long: PathLabel's `wrap`)
   const tool = asking.tool.replace(/^mcp__(lean|tazuna_history)__/, "");
   const what = asking.what;
-  const btn = "rounded-md px-2.5 py-1 text-[12px] font-medium disabled:opacity-60";
+  const btn = cardButton, plan = asking.plan;
   // a command without its `cd <project> &&` (review 16: half of it at 80 columns was the folder it already runs in); a cd
   // into a folder inside the project is said under it, one elsewhere stays in the command
   const cd = /^bash$/i.test(tool) ? stripCd(what, cwd) : null, shown = cd ? cd.cmd : what, dirSaid = cd?.dir || null;
   return (
     <div ref={card} data-asking={keys || undefined} className="tz-enter mx-auto mb-2 w-full max-w-[756px] px-7">
       {/* the one thing waiting on you: the warn colour on its edge, its words in ink (it read as one more card) */}
-      <div className="rounded-lg border border-[color-mix(in_srgb,var(--warn)_55%,var(--line-strong))] bg-card px-3.5 py-3 shadow-[var(--shadow-composer)]">
+      <div className={cardShell}>
         <div className="mb-1.5 flex items-center gap-2 text-[12.5px] font-medium text-ink">
-          <ShieldQuestion size={15} strokeWidth={1.5} className="text-warn" />
-          {/^bash$/i.test(tool) ? "Allow a shell command?" : writes(asking.tool) ? "Allow this edit?" : `Allow ${tool}?`}
+          {plan != null ? <ListChecks size={15} strokeWidth={1.5} className="text-warn" /> : <ShieldQuestion size={15} strokeWidth={1.5} className="text-warn" />}
+          {plan != null ? "Go ahead with this plan?" : /^bash$/i.test(tool) ? "Allow a shell command?" : writes(asking.tool) ? "Allow this edit?" : `Allow ${tool}?`}
           {asking.queued > 0 && <span className="flex items-center text-faint"><Sep />{asking.queued} more waiting</span>}
           {asking.reviewing && <span role="status" className="flex items-center text-muted"><Sep />the reviewer is checking it; you can answer first</span>}
         </div>
@@ -162,19 +247,20 @@ export function Approval({ asking, onAnswer, onShow, keys = true, input, cwd }: 
         {why && <div className="-mt-0.5 mb-1.5 pl-[23px] text-[12px] text-warn">{why}</div>}
         {/* an edit or a write: the file, then what would change in it, as the step shows it (it showed the file's name
             alone, design review 12); its own scroll, so the buttons stay in sight */}
-        {input && writes(asking.tool) ? <div className="mb-2.5"><PathLabel path={what} cwd={cwd} wrap className="text-[12px] select-text" />
+        {plan != null ? <div tabIndex={0} role="region" aria-label="The plan" className="prose-answer mb-2.5 max-h-[min(26rem,45vh)] overflow-auto rounded-md border border-line-soft bg-main px-3.5 py-2.5 select-text"><Markdown text={plan} /></div>
+          : input && writes(asking.tool) ? <div className="mb-2.5"><PathLabel path={what} cwd={cwd} wrap className="text-[12px] select-text" />
           <Given name={asking.tool} input={input} cap="max-h-[min(14rem,28vh)]" cwd={cwd} /></div>
           : <Whole text={shown} />}
         {dirSaid && <div className="-mt-1.5 mb-2.5 text-[11.5px] text-faint">in {dirSaid}</div>}
         <div className="flex flex-wrap items-center gap-1.5">
-          <button disabled={!ready} onClick={() => answer(true, false)} className={`${btn} border ${risky ? "border-line text-ink" : "border-transparent bg-accent text-on-accent"}`}>Allow{keyLetters && <> <kbd className={`ml-1 font-mono ${risky ? "text-faint" : "opacity-70"}`}>y</kbd></>}</button>
+          <button disabled={!ready} onClick={() => answer(true, false)} className={`${btn} border ${risky ? "border-line text-ink" : "border-transparent bg-accent text-on-accent"}`}>{plan != null ? "Go ahead" : "Allow"}{keyLetters && <> <kbd className={`ml-1 font-mono ${risky ? "text-faint" : "opacity-70"}`}>y</kbd></>}</button>
           {always && (
             <button disabled={!ready} onClick={() => answer(true, true)} className={`${btn} border border-line text-ink`}
               title={`${asking.note ? `${asking.note}, ` : ""}for the rest of the session`}>
               Allow for session{keyLetters && <> <kbd className="ml-1 font-mono text-faint">a</kbd></>}
             </button>
           )}
-          <button disabled={!ready} onClick={() => answer(false, false)} className={`${btn} border border-line ${risky ? "text-ink" : "text-muted"}`}>Decline{keyLetters && <> <kbd className="ml-1 font-mono text-faint">n</kbd></>}</button>
+          <button disabled={!ready} onClick={() => answer(false, false)} className={`${btn} border border-line ${risky ? "text-ink" : "text-muted"}`}>{plan != null ? "Keep planning" : "Decline"}{keyLetters && <> <kbd className="ml-1 font-mono text-faint">n</kbd></>}</button>
           {keys && inText && <span className="ml-1 text-[11.5px] text-faint">{keysOf("⇧Tab")} to answer by key</span>}
           {(asking.once || risky) && !why && <span className="ml-1 text-[11.5px] text-faint">{asking.note}</span>}
         </div>

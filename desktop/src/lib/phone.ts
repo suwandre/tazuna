@@ -1,0 +1,24 @@
+// Settings > Phone: what the phone host (the core's phone/host.rs) says about this computer's phones.
+import { timeSaid } from "./automations";
+
+export type Phone = { id: string; name: string; /** when it was here last (seconds) */ seen: number; may: "write" | "read"; /** connected now */ here: boolean };
+export type PhoneState = {
+  /** a phone is set up, or a code is shown: before that nothing of it runs */
+  on: boolean; phones: Phone[];
+  /** a phone that knew the code, and the number it shows */
+  asks?: { id: number; name: string; number: string } | null;
+  code?: { code: string; link: string | null; /** the link as a picture, a row of 0 and 1 each */ qr: string[] | null; secs: number } | null;
+  way?: "relay" | "tailscale";
+  /** null: phones can come; else why not ("": it is just being opened) */
+  off?: string | null;
+  closed?: boolean; awake?: boolean;
+};
+
+/** When a phone was here: "today 14:07", "yesterday", "on 3 Dec". */
+export function seenSaid(sec: number, now = new Date()): string {
+  const d = new Date(sec * 1000), day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(), days = Math.round((day(now) - day(d)) / 86_400_000);
+  return days <= 0 ? `today ${timeSaid(d)}` : days === 1 ? "yesterday" : `on ${d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(d.getFullYear() !== now.getFullYear() && { year: "numeric" }) })}`;
+}
+
+/** The dark fields of a picture to scan as one path, `quiet` fields around it. */
+export const qrPath = (rows: string[], quiet = 2) => rows.map((r, y) => [...r.matchAll(/1+/g)].map((m) => `M${m.index + quiet} ${y + quiet}h${m[0].length}v1h-${m[0].length}z`).join("")).join("");

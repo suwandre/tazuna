@@ -2,7 +2,9 @@
 // Commands go to the thread on screen (`use`); views come from every thread, tagged. Outside the Tauri window (a plain
 // browser preview) there is no core: the app shows its demo data instead.
 import type { Automations, Draft } from "./automations";
-import type { StartPick } from "./startPick";
+import { savedPick, type StartPick } from "./startPick";
+import type { Question } from "./asking";
+import type { PhoneState } from "./phone";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -120,7 +122,8 @@ export type View = {
   /** the oldest open permission question (text made safe by the core) */
   /** `risky`: one auto asks about because the command is destructive, `risky_why` why (newer cores; the note says so
    * before them) */
-  asking?: { tool: string; what: string; note: string; once: boolean; queued: number; reviewing?: boolean; risky?: boolean; risky_why?: string; /** the agent that asks: "the agent “check the tests”" */ by?: string } | null;
+  asking?: { tool: string; what: string; note: string; once: boolean; queued: number; reviewing?: boolean; risky?: boolean; risky_why?: string; /** the agent that asks: "the agent “check the tests”" */ by?: string;
+    /** Claude's own questions, answered with a choice for each (`answerWith`), and a plan to be read before it is approved */ questions?: Question[]; plan?: string } | null;
   /** the turns that changed files: where their card goes (`at_block`, a done block) and what they changed */
   changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string }[] }[];
   /** the messages "edit from here" can go back to: checkpoint and the message's block */
@@ -353,6 +356,13 @@ export const core = {
   allowRootIn: (tid: string, path: string) => invoke("op", { tid, msg: { op: "allow_root", path } }),
   setMode: (mode: string) => to("op", { msg: { op: "mode", mode } }),
   answer: (allow: boolean, always = false) => to("op", { msg: { op: "answer", allow, always } }),
+  answerWith: (answers: string[]) => to("op", { msg: { op: "answer", answers } }),
+  /** Settings > Phone (lib/phone.ts): `do` look, leave, pair, pair_stop, allow, remove, may, way, closed, awake; how it stands
+   * comes back as `phone`, and again whenever it changes while the page is open */
+  phone: (msg: Record<string, unknown>) => to("op", { msg: { op: "phone", ...msg } }),
+  onPhone: (cb: (p: PhoneState & { error?: string }) => void) => on<PhoneState & { error?: string }>("phone", cb),
+  /** what new conversations start on here, for those a phone starts */
+  phoneStart: () => void to("op", { msg: { op: "phone", do: "start", pick: savedPick("project") ?? savedPick("chat") } }).catch(() => {}),
   diff: (turn: number, path: string) => to("op", { msg: { op: "diff", turn, path } }),
   undo: (turn: number) => (forgetDiffs(current), to("op", { msg: { op: "undo", turn } })),
   /** takes the latest undo back while nothing was sent since (newer cores) */

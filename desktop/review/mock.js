@@ -1081,3 +1081,33 @@ T.invoke = async (cmd, args) => {
   return prev(cmd, args);
 };
 })();
+
+// Settings > Phone: a host as the core has it. `window.__PHONE__` is what it says; `phoneAsks()` a phone that scanned the code
+(() => {
+const T = window.__TAURI_INTERNALS__, prev = T.invoke.bind(T), now = () => Math.floor(Date.now() / 1000);
+const QR = Array.from({ length: 33 }, (_, y) => Array.from({ length: 33 }, (_, x) => { const eye = (a, b) => { const i = x - a, j = y - b; return i >= 0 && j >= 0 && i < 7 && j < 7 ? (i % 6 === 0 || j % 6 === 0 || (i > 1 && i < 5 && j > 1 && j < 5) ? "1" : "0") : null; }; return eye(0, 0) ?? eye(26, 0) ?? eye(0, 26) ?? ((x * 7 + y * 13 + ((x * y) % 5)) % 3 ? "0" : "1"); }).join(""));
+const P = window.__PHONE__ = { on: false, phones: [], way: "relay", off: null, closed: false, awake: false, code: null, asks: null };
+if (sessionStorage.getItem("tz.phones")) Object.assign(P, { on: true, phones: [{ id: "d1", name: "iPhone", seen: now(), may: "write", here: true }, { id: "d2", name: "Pixel 11", seen: now() - 2 * 86400, may: "read", here: false }] });
+let tid = null;
+const tell = (req = null) => T.msg(tid, { type: "phone", req, ...P });
+window.phoneAsks = (name = "iPhone") => { P.code = null; P.asks = { id: 7, name, number: "471 920" }; tell(); };
+window.phoneTell = (v) => { Object.assign(P, v); tell(); };
+T.invoke = async (cmd, args) => {
+  const m = cmd === "op" ? args.msg : null;
+  if (m?.op !== "phone") return prev(cmd, args);
+  window.__SENT__.push([cmd, args]);
+  if (m.do === "start" || m.do === "leave") return null;
+  tid = args.tid;
+  const link = `https://tazuna-phone.example.dev/#c=AAAAAAAAAAAAAAAAAAAAAA&${P.way === "relay" ? "r=BBBBBBBBBBBBBBBBBBBBBB" : "w=studio.tail1a2b.ts.net:7443"}`;
+  if (m.do === "pair") Object.assign(P, { on: true, code: { code: "K7QM4XTR", link, qr: QR, secs: 600 } });
+  if (m.do === "pair_stop") Object.assign(P, { code: null, on: P.phones.length > 0 });
+  if (m.do === "allow") { if (m.yes) P.phones = [...P.phones, { id: `n${m.phone}`, name: P.asks.name, seen: now(), may: "write", here: true }]; P.asks = null; P.on = P.phones.length > 0; }
+  if (m.do === "remove") { P.phones = P.phones.filter((p) => p.id !== m.phone); P.on = P.phones.length > 0; }
+  if (m.do === "may") P.phones = P.phones.map((p) => (p.id === m.phone ? { ...p, may: m.may } : p));
+  if (m.do === "way") { P.way = m.way; P.off = ""; if (P.code) P.code = { ...P.code, link: null, qr: null }; setTimeout(() => { P.off = window.__TAIL__ && m.way === "tailscale" ? window.__TAIL__ : null; if (P.code) P.code = { ...P.code, qr: QR, link: link.replace(/&.*/, m.way === "relay" ? "&r=BBBBBBBBBBBBBBBBBBBBBB" : "&w=studio.tail1a2b.ts.net:7443") }; tell(); }, 400); }
+  if (m.do === "closed") P.closed = m.on;
+  if (m.do === "awake") P.awake = m.on;
+  tell(m.req ?? null);
+  return null;
+};
+})();

@@ -68,7 +68,7 @@ const ROUTE_LINE = typeof localStorage !== "undefined" && localStorage.getItem("
 const NO_USAGE: Usage = { contextPct: 0, contextUsed: "0", contextMax: "", plan5h: null, plan5hReset: "", planWeek: null, threadCost: 0, threadTurns: 0, cachedPct: 0, saved: 0, today: 0, todayTurns: 0, todaySeries: [], balance: null };
 import { ACCENT, ACCENTS, NUMBERS, THEME, accentNow, applyLooks, darkNow, look, stepZoom, useLook } from "./lib/chrome";
 import { HOTKEY, composed, core, defaultHotkey, inTauri, menuKeys, mergeAgent, mergeSub, type SubFull, type Accounts, type ClaudeSetup, type Diff, type ModelChoice, type Models, type SendDraft, type SessionRow, type Sessions, type UsageSource, type View } from "./lib/tazuna";
-import { startPick, withEffort, withModel, type StartPick } from "./lib/startPick";
+import { keepPick, savedPick, startPick, withEffort, withModel } from "./lib/startPick";
 import { listen } from "@tauri-apps/api/event";
 import { CheckRow, MenuRule, PopMenu, Segmented, accentButton, menuItem, quietButton } from "./components/Controls";
 // the work panel's Terminal tab: xterm.js and its shells load the first time it shows (components/Terminal.tsx)
@@ -82,13 +82,11 @@ const recent = (): string[] => { try { return JSON.parse(localStorage.getItem(RE
 // chat started on Opus 5.5 right after the user had picked another model, and failed while Claude was signed out (design
 // review 12). Until 2026-12-22 a Claude pick was not kept (Claude's were the router's choice per task): with Opus 5.6 at xhigh
 // picked, each new conversation was back on Opus 5.5 at medium. Nothing picked: the router's choice still.
-const START_MODEL = "tazuna.start-model.";
 // With Claude signed out, a kind with no pick of its own takes the other kind's: the first project after a chat on another
 // model started on Sonnet and failed (review 12's own check).
 let claudeSignedOut = false;  // the last setup reading said claude is signed out (set in App)
 /** Set once a message went on a model picked because Claude could not run: the "…, so this starts on X" line is said then. */
 const STARTED_SEEN = "tazuna.started-on.seen";
-const savedPick = (kind: string): StartPick | null => { try { return JSON.parse(localStorage.getItem(START_MODEL + kind) ?? "null"); } catch { return null; } };
 const startModel = (folder: string | null) => startPick(savedPick(folder ? "project" : "chat"), savedPick(folder ? "chat" : "project"), claudeSignedOut);
 
 /** The work panel's checks, newest first; a check of a turn whose change was undone says so (review 16: "Passed" stood
@@ -843,7 +841,8 @@ export default function App() {
   }, [models, view?.effort]);
   /** A model picked by hand: new conversations of this kind start on it, at the effort it runs at here (START_MODEL). */
   const pickModel = (c: ModelChoice) => {
-    localStorage.setItem(START_MODEL + (folder ? "project" : "chat"), JSON.stringify(withModel(c)));
+    keepPick(folder ? "project" : "chat", withModel(c));
+    core.phoneStart();
     setShownPick({ tid: active, at: Date.now(), choice: c });
     // Two saved servers can serve the same ID at the same effort; the view's model name won't change on that switch.
     return core.setModel(c).then(() => core.opIn(active, { op: "models" }));
@@ -851,7 +850,7 @@ export default function App() {
   /** An effort picked by hand: kept for new conversations of this kind too (`withEffort`). */
   const pickEffort = (e: string) => {
     const kind = folder ? "project" : "chat", on = mine?.choice ?? choice, next = on && withEffort(savedPick(kind), on, e);
-    if (next) localStorage.setItem(START_MODEL + kind, JSON.stringify(next));
+    if (next) { keepPick(kind, next); core.phoneStart(); }
     setShownPick((p) => ({ tid: active, at: Date.now(), choice: p?.tid === active ? p.choice : undefined, effort: e }));
     return core.setEffort(e);
   };
@@ -1848,7 +1847,7 @@ export default function App() {
         {diff && <DiffView diff={diff} onClose={() => setDiff(null)} />}
         {reviewing && <ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
           work={`${busy} ${view?.changes?.length ?? 0} ${view?.blocks.length ?? 0}`} onClose={() => setReviewing(null)} onSend={(text) => say(text)}
-          foot={view?.asking && <Approval keys={false} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)} />} />}
+          foot={view?.asking && <Approval keys={false} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)} onChoices={core.answerWith} />} />}
         {auto && <AutomationsView key={JSON.stringify(auto)} data={autos} start={auto} models={models} onModels={() => { core.models().catch(() => {}); }} onClose={() => setAuto(null)}
           places={[{ label: "Chat", hint: "No folder: a general question", path: null }, ...projects.map((p) => ({ label: placeName(p), hint: tilde(p, home), path: p }))]}
           onSave={(id, d, on) => { core.automationSave(id, d, on).then(() => toast(id ? `Saved “${d.name}”` : `“${d.name}” is on`, { kind: "ok", key: "auto" })).catch(couldNot("save it")); }}
@@ -1932,7 +1931,7 @@ export default function App() {
               until the next message goes */}
           {batch.length > 0 && !fresh && !failed && <Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
             onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense>}
-          {view?.asking && !reviewing && <Approval asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)}
+          {view?.asking && !reviewing && <Approval asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)} onChoices={core.answerWith}
             onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} />}
           {laterHere.length > 0 && <Later list={laterHere} onNow={(a) => { core.automationRemove(a.id).then(() => deliver(active, a.prompt, { draft: { text: a.prompt }, prompts: null })).catch(notSent); }}
             onChange={(a) => openAuto({ id: a.id })} onRemove={(a) => { core.automationRemove(a.id).then(() => setDraft({ text: a.prompt, n: Date.now() })).catch(couldNot("take it back")); }} />}
@@ -1943,7 +1942,7 @@ export default function App() {
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></div>
         : side && !col.over ? <div data-fades="under" className="flex min-h-0 justify-end overflow-hidden"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
-          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} /></div>
+          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers })} /></div>
         : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="flex min-h-0 min-w-0 flex-1 justify-end overflow-hidden"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} subs={subsTab} narrow={col.w < 300}>
             <WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} /></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
@@ -1953,7 +1952,7 @@ export default function App() {
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} />}
       {!agentHere && side && col.over && !reviewing && !auto && <SideChat over key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
-          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} />}
+          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers })} />}
       {/* the panel over the conversation, under its tab (design review 12, B2 of mockups/v9.html): where the sheet beside a
           300 px panel would be under 816 px; as wide as the panel beside (to 45% of the window); nothing under it moves */}
       {floating && <div ref={popRef} data-panel tabIndex={-1} aria-label="The work panel" className={`tz-pop fixed right-5 top-[calc(48*var(--tz-pt)+47px)] z-30 flex max-h-[calc(100vh-48*var(--tz-pt)-88px)] w-[var(--tz-panel,300px)] flex-col overflow-hidden rounded-xl border border-line-strong outline-none ${panelTab === "term" ? "h-[calc(100vh-48*var(--tz-pt)-88px)]" : ""}`}>

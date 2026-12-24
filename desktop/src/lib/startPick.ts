@@ -1,9 +1,14 @@
-// What new conversations of a kind (a chat, a project) start on: the model and effort last picked by hand (App.tsx START_MODEL).
+// What new conversations of a kind (a chat, a project) start on: the model and effort last picked by hand.
 import type { ModelChoice } from "./tazuna";
 
 /** A saved pick: a model (`url` null: one of Claude's) and its effort, or an effort alone, for the model the core starts on. */
 export type StartPick = { model?: string | null; url?: string | null; key_env?: string | null; effort?: string | null };
 type On = Pick<ModelChoice, "model" | "url" | "key_env">;
+
+/** Kept in the window, for each kind. */
+const START_MODEL = "tazuna.start-model.";
+export const savedPick = (kind: string): StartPick | null => { try { return JSON.parse(localStorage.getItem(START_MODEL + kind) ?? "null"); } catch { return null; } };
+export const keepPick = (kind: string, p: StartPick) => localStorage.setItem(START_MODEL + kind, JSON.stringify(p));
 
 /** A model picked: it and the effort it runs at from here. */
 export const withModel = (c: On & Pick<ModelChoice, "effort">): StartPick => ({ model: c.model, url: c.url ?? null, key_env: c.key_env ?? null, effort: c.effort ?? null });

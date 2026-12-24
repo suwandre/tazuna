@@ -1,4 +1,4 @@
-import { Blocks, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, X } from "lucide-react";
+import { Blocks, ChevronRight, ExternalLink, Info, KeyRound, LoaderCircle, Palette, RefreshCw, Search, Shield, SlidersHorizontal, Smartphone, X } from "lucide-react";
 import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useDialog } from "../lib/dialog";
@@ -10,6 +10,7 @@ import { andList, matchesWords, usd } from "../lib/types";
 import { dryRun, summary, widgets, type UserWidget } from "../lib/widgets";
 import { ACCENT, ACCENTS, LIVE, NUMBERS, PROSE, STATS, TEXT_SIZES, THEME, ZOOM, accentNow, look } from "../lib/chrome";
 import { Parts } from "./Sep";
+import { PhoneSettings } from "./PhoneSettings";
 import { CopyMark, useCopy } from "./Copied";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton } from "./Controls";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
@@ -37,6 +38,7 @@ const SETTINGS_TABS = [
   ["General", SlidersHorizontal],
   ["Appearance", Palette],
   ["Providers", KeyRound],
+  ["Phone", Smartphone],
   ["Privacy & spend", Shield],
   ["Tools & plugins", Blocks],
   ["About", Info],
@@ -51,6 +53,7 @@ function normalizeTab(raw: string | null): string {
     case "Privacy & spend": case "Privacy and routing": case "Paid API spend": return "Privacy & spend";
     case "Tools & plugins": case "Tools from MCP servers": case "Panels and plugins": return "Tools & plugins";
     case "About": return "About";
+    case "Phone": return "Phone";
     default: return "Appearance";
   }
 }
@@ -511,6 +514,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
         </div>
         <div key={tab} className="flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
           <TabCtx.Provider value={tab}>
+          {tab === "Phone" && <PhoneSettings />}
           {tab === "Appearance" && <div className="mb-4 flex items-center gap-3 rounded-lg border border-line bg-card px-3.5 py-3">
             <Mark size={24} />
             <div className="min-w-0 flex-1">
@@ -798,7 +802,7 @@ function PlanWelcome({ onClose }: { onClose: () => void }) {
 }
 
 /** A part of the page: its heading, a line on what it is for, and its rows in one card, a line between each. */
-function Section({ title, note, label, children }: { title: string; note?: React.ReactNode; label?: React.ReactNode; children: React.ReactNode }) {
+export function Section({ title, note, label, children }: { title: string; note?: React.ReactNode; label?: React.ReactNode; children: React.ReactNode }) {
   // the part chosen on the left is the one on screen; its name is the page's heading
   if (useContext(TabCtx) !== title) return null;
   return (
@@ -812,7 +816,7 @@ function Section({ title, note, label, children }: { title: string; note?: React
 }
 
 /** One setting: its name and what it does on the left, its control on the right. */
-function Row({ title, note, children, below }: { title: React.ReactNode; note?: React.ReactNode; children?: React.ReactNode;
+export function Row({ title, note, children, below }: { title: React.ReactNode; note?: React.ReactNode; children?: React.ReactNode;
   /** a line of its own under the row, the card's width (a provider's usage) */
   below?: React.ReactNode }) {
   return (

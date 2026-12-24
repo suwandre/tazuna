@@ -1,6 +1,7 @@
 // What tazuna asks: may it run a command or change a file, a question with choices, a plan to approve. Nothing answers in
 // the first 600 ms of a question, so a tap meant for something else cannot allow one that just came.
 import { useEffect, useState } from "react";
+import { useQuestions } from "../src/lib/asking";
 import { stripCd } from "../src/lib/steps";
 import { Markdown } from "../src/lib/markdown";
 import { app, type Asking, type Brief } from "./app";
@@ -56,22 +57,19 @@ function Edit({ c, given, what }: { c: string; given?: { name: string; i: number
 
 /** Claude's questions, one after another, each with its choices and one's own words. */
 function Questions({ c, a }: { c: string; a: Asking }) {
-  const qs = a.questions!, [n, setN] = useState(0), [picks, setPicks] = useState<Record<number, string[]>>({}), [own, setOwn] = useState<Record<number, string>>({}), [writing, setWriting] = useState(false);
-  const ready = useReady(`${a.id}${n}`), q = qs[Math.min(n, qs.length - 1)], picked = picks[n] ?? [], last = n >= qs.length - 1;
-  const said = (i: number) => (own[i] != null ? own[i].trim() : (picks[i] ?? []).join(", "));
-  const go = () => { if (!ready || !said(n)) return; if (!last) { setN(n + 1); setWriting(own[n + 1] != null); } else void app.answer(c, a, { allow: true, answers: qs.map((_, i) => said(i)) }); };
+  const qs = a.questions!, s = useQuestions(qs, (answers) => void app.answer(c, a, { allow: true, answers })), { q } = s, ready = useReady(`${a.id}${s.at}`);
   return (
     <div className="dock" role="dialog" aria-label={q.question}>
-      {qs.length > 1 && <p className="sub in">{n > 0 && <button className="chip was" aria-label="The question before" onClick={() => { setN(n - 1); setWriting(own[n - 1] != null); }}><Icon n="back" size={16} w={2} /></button>}Question {n + 1} of {qs.length}</p>}
+      {qs.length > 1 && <p className="sub in">{s.at > 0 && <button className="chip was" aria-label="The question before" onClick={s.back}><Icon n="back" size={16} w={2} /></button>}Question {s.at + 1} of {qs.length}</p>}
       <h3>{q.question}</h3>
-      {writing ? <textarea className="own" autoFocus rows={3} aria-label="Your own answer" placeholder="Your own answer" value={own[n] ?? ""} onChange={(e) => setOwn({ ...own, [n]: e.currentTarget.value })} />
+      {s.writing ? <textarea className="own" autoFocus rows={3} aria-label="Your own answer" placeholder="Your own answer" value={s.own} onChange={(e) => s.write(e.currentTarget.value)} />
         : <div className="opts" role={q.multi ? "group" : "radiogroup"} aria-label={q.question}>{q.options.map((o) => {
-          const on = picked.includes(o.label);
+          const on = s.has(o.label);
           return <button key={o.label} role={q.multi ? "checkbox" : "radio"} aria-checked={on} className={`opt ${q.multi ? "many" : ""} ${on ? "on" : ""}`}
-            onClick={() => ready && setPicks({ ...picks, [n]: q.multi ? (on ? picked.filter((p) => p !== o.label) : [...picked, o.label]) : [o.label] })}><i>{q.multi && on && <Icon n="check" size={14} w={3} />}</i><span><b>{o.label}</b>{o.description && <span>{o.description}</span>}</span></button>;
+            onClick={() => ready && s.pick(o.label)}><i>{q.multi && on && <Icon n="check" size={14} w={3} />}</i><span><b>{o.label}</b>{o.description && <span>{o.description}</span>}</span></button>;
         })}</div>}
-      <div className="two auto"><button className="link" onClick={() => { setWriting(!writing); const { [n]: _, ...rest } = own; setOwn(writing ? rest : { ...own, [n]: "" }); }}>{writing ? "Show the choices" : "Something else"}</button>
-        <button className="btn go" disabled={!said(n)} onClick={go}>{last ? "Answer" : "Next"}</button></div>
+      <div className="two auto"><button className="link" onClick={s.turn}>{s.writing ? "Show the choices" : "Something else"}</button>
+        <button className="btn go" disabled={!s.can} onClick={() => ready && s.go()}>{s.last ? "Answer" : "Next"}</button></div>
     </div>
   );
 }

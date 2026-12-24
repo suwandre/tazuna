@@ -8,7 +8,7 @@ import { makeMe, type Me } from "./seal.ts";
 import { apply, type Talk } from "./state.ts";
 
 /** A question tazuna waits on (main.rs `asking_view`). */
-export type Asking = NonNullable<View["asking"]> & { id: string; plan?: string; questions?: { question: string; header: string; multi: boolean; options: { label: string; description: string }[] }[] };
+export type Asking = NonNullable<View["asking"]> & { id: string };
 /** How a running conversation stands (link.rs `brief`). */
 export type Brief = { id: string | null; ids: string[]; of?: string | null; dir: string; model: string; effort: string; mode: string; busy: boolean; stopping?: boolean; asking?: Asking | null; last: string; said?: string | null;
   doing?: { name: string; input: Record<string, unknown> | null } | null; ended_at?: number | null; ok?: boolean | null; secs?: number | null; files: number; title: string };
