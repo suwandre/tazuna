@@ -5,7 +5,7 @@
 # committed and pushed.
 set -euo pipefail
 cd "$(dirname "$0")"
-v=$(python3 -c 'import json; print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
+v=$(node -p 'require("./src-tauri/tauri.conf.json").version')  # node, not python3: python3 is not on Windows Git Bash
 [ "$(node -p 'require("./package.json").version')" = "$v" ] || { echo "package.json is not at $v"; exit 1; }
 grep -q "^version = \"$v\"" src-tauri/Cargo.toml || { echo "src-tauri/Cargo.toml is not at $v"; exit 1; }
 [ "$(git branch --show-current)" = main ] || { echo "release from main"; exit 1; }
