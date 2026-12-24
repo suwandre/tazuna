@@ -24,6 +24,7 @@ ap.add_argument("--upstream", default="https://openrouter.ai/api/v1")
 ap.add_argument("--key-file")
 ap.add_argument("--only", help="upstream provider(s), comma-separated")
 ap.add_argument("--effort")
+ap.add_argument("--model", help="the model asked for upstream, whatever the agent names: for a pinned Antseed seller PEER@MODEL")
 ap.add_argument("--price", type=lambda v: [float(x) for x in v.split(",")], help="USD per million: input,cached,output")
 ap.add_argument("--max-usd", type=float, default=1.0)
 ap.add_argument("--repair", type=int, default=0)
@@ -87,6 +88,8 @@ class H(BaseHTTPRequestHandler):
         if SPENT[0] >= A.max_usd:
             row(trial=trial, status=402, error="budget")
             return self.send(402, b'{"error":{"message":"the bench budget is used up","code":402}}')
+        if A.model:
+            q["model"] = A.model
         if A.only:
             q["provider"] = {"only": A.only.split(","), "allow_fallbacks": False}
         if A.effort:
@@ -103,9 +106,16 @@ class H(BaseHTTPRequestHandler):
             t0, usage, who, why = time.time(), {}, None, None
             req = urllib.request.Request(A.upstream + "/chat/completions", data, {"content-type": "application/json", "authorization": "Bearer " + KEY})
             try:
-                r = urllib.request.urlopen(req, timeout=900)
+                for full in range(40, -1, -1):  # Antseed's gateway holds money for each request in flight: 402 until some are charged
+                    try:
+                        r = urllib.request.urlopen(req, timeout=900)
+                        break
+                    except urllib.error.HTTPError as e:
+                        body = e.read()
+                        if not full or e.code != 402 or b"in flight" not in body:
+                            raise
+                        time.sleep(15)
             except urllib.error.HTTPError as e:
-                body = e.read()
                 row(trial=trial, status=e.code, error=body[:300].decode("utf-8", "replace"), s=round(time.time() - t0, 1))
                 if begun and left:
                     time.sleep(3)
