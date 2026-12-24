@@ -148,8 +148,8 @@ function All({ data, places, onOpen, onOn, onClosed }: { data: Automations; plac
           const last = a.runs[0];
           return (
             <div key={a.id} className="relative px-4 py-3.5 hover:bg-hover">
-              {/* the whole row opens it; the switch stands over it */}
-              <button onClick={() => onOpen(a.id)} aria-label={a.name} className="absolute inset-0 outline-offset-[-2px]" />
+              {/* the whole row opens it; the switch stands over it. It lies over the words: a background of its own on hover would cover them */}
+              <button onClick={() => onOpen(a.id)} aria-label={a.name} className="absolute inset-0 outline-offset-[-2px] hover:bg-transparent" />
               <div className="flex items-center gap-3.5">
                 <span className={`min-w-0 flex-1 truncate font-medium ${a.on ? "text-ink" : "text-muted"}`}>{a.name}</span>
                 <span className="flex-none text-[12.5px] tabular-nums text-muted">{!a.on ? "Off" : a.next ? capital(soon(a.next)) : a.when.kind === "reset" ? "At the reset" : "Over"}</span>

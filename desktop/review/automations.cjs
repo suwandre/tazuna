@@ -26,6 +26,8 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     sent: (op) => p.evaluate((op) => window.__SENT__.filter((x) => x[1]?.msg?.op === op).map((x) => x[1].msg), op),
     toast: (words) => p.getByText(words).last().waitFor({ timeout: 4000 }).then(() => true, () => false),
     sideways: () => view.locator('.tz-scroller').evaluate((r) => r.scrollWidth - r.clientWidth),
+    // how far apart the lightest and the darkest point of a piece of the page are, as drawn (0 to 255): words that something covers have none
+    contrast: async (at) => { const png = (await at.screenshot()).toString('base64'); return p.evaluate(async (png) => { const i = new Image(); i.src = `data:image/png;base64,${png}`; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data; let lo = 255, hi = 0; for (let k = 0; k < d.length; k += 4) { const v = (d[k] + d[k + 1] + d[k + 2]) / 3; lo = Math.min(lo, v); hi = Math.max(hi, v); } return Math.round(hi - lo); }, png); },
     shot: async (name) => { if (shots) { await p.waitForTimeout(250); await p.screenshot({ path: path.join(shots, `${name}-${w < 1000 ? 'narrow-' : ''}${theme}.png`) }); } } };
 }
 
@@ -38,7 +40,13 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     check('each with when, where and how it went', /Morning brief[\s\S]*Every weekday at 09:00[\s\S]*api-gateway[\s\S]*11 commits by 3 people/.test(text) && /1 of 412 failed/.test(text) && /Skipped: your check said no/.test(text), text);
     check('the ones that are off last', text.indexOf('Dependencies') > text.indexOf('Reviews waiting') && /Dependencies\s*Off/.test(text), text);
     await t.shot('list');
+    for (const name of ['Nightly tests', 'Morning brief', 'Dependencies']) {
+      const words = t.view.getByText(name, { exact: true }).last(); await words.hover({ force: true }); await t.wait(200);
+      const apart = await t.contrast(words); check(`under the pointer the words of ${name} can be read`, apart > 90, apart);
+    }
     await t.one('Nightly tests'); await t.wait();
+    const ran = t.view.getByText(/^1 of 412 failed/).last(); await ran.hover({ force: true }); await t.wait(200);
+    { const apart = await t.contrast(ran); check('and those of a run', apart > 90, apart); }
     const one = await t.text();
     check('a copy says its branch, and what is left for you', /On its branch\s*tazuna\/nightly-tests-1f0a9c/.test(one) && /Left for you:\s*git push --force origin main/.test(one), one);
     check('the month in a line', /9 runs[\s\S]*\$2\.37[\s\S]*14 skipped, free/.test(one), one);
