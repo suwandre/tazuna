@@ -32,12 +32,19 @@ const ANSWER: Duration = Duration::from_secs(8);
 #[derive(Clone)]
 pub struct Relay {
     to: Sender<Post>,
+    ended: Arc<AtomicBool>,
 }
 
 impl Relay {
     /// The code shown here begins with `start` ("": none is shown): a phone that types it finds this computer by that.
     pub fn code(&self, start: &str) {
         let _ = self.to.send(Post::plain(0, Got::Text(start.into())));
+    }
+
+    /// Phones come another way from now on.
+    pub fn end(&self) {
+        self.ended.store(true, Ordering::Relaxed);
+        let _ = self.to.send(Post::plain(0, WAKE));
     }
 
     /// The computer slept: a new connection now, whatever the old one looks like.
@@ -49,19 +56,20 @@ impl Relay {
 /// Connects to the relay at `url` and stays connected for as long as this process lives.
 pub fn keep(url: String, key: seal::Key, tx: &Sender<Ev>, next: &Arc<AtomicUsize>) -> Relay {
     let (to, rx) = channel();
-    let (tx, next, back) = (tx.clone(), next.clone(), to.clone());
+    let (tx, next, back, ended) = (tx.clone(), next.clone(), to.clone(), Arc::new(AtomicBool::new(false)));
+    let relay = Relay { to, ended: ended.clone() };
     std::thread::spawn(move || {
         let (mut tries, mut skew) = (0, 0);
-        loop {
+        while !ended.load(Ordering::Relaxed) {
             let began = Instant::now();
             let why = match open(&url, &key, &mut skew) {
                 Ok((w, r)) => {
                     let _ = tx.send(Ev::Relay(None));
-                    talk(w, r, &rx, &back, &tx, &next)
+                    talk(w, r, &rx, &back, &tx, &next, &ended)
                 }
                 Err(e) => format!("{e:#}"),
             };
-            if tx.send(Ev::Relay(Some(why.clone()))).is_err() {
+            if ended.load(Ordering::Relaxed) || tx.send(Ev::Relay(Some(why.clone()))).is_err() {
                 return;
             }
             tries = if began.elapsed() > EACH { 0 } else { (tries + 1).min(6) };
@@ -78,6 +86,7 @@ pub fn keep(url: String, key: seal::Key, tx: &Sender<Ev>, next: &Arc<AtomicUsize
                         tries = 0;
                         break;
                     }
+                    Ok(_) if ended.load(Ordering::Relaxed) => return,
                     Ok(_) => {}
                     Err(RecvTimeoutError::Timeout) => break,
                     Err(RecvTimeoutError::Disconnected) => return,
@@ -85,12 +94,14 @@ pub fn keep(url: String, key: seal::Key, tx: &Sender<Ev>, next: &Arc<AtomicUsize
             }
         }
     });
-    Relay { to }
+    relay
 }
 
 /// (one whose files were copied here with its key: no race with it)
 const TAKEN: &str = "another computer took this one's place";
 const SLEPT: &str = "this computer slept";
+/// Only wakes who waits for something to write.
+const WAKE: Got = Got::Close;
 
 fn open(url: &str, key: &seal::Key, skew: &mut i64) -> Result<(Wire, Wire)> {
     let uri: Uri = url.parse().ok().with_context(|| format!("{url:?} is no address"))?;
@@ -112,7 +123,7 @@ fn open(url: &str, key: &seal::Key, skew: &mut i64) -> Result<(Wire, Wire)> {
 }
 
 /// Carries it all until the connection ends: why it did.
-fn talk(mut w: Wire, r: Wire, rx: &Receiver<Post>, back: &Sender<Post>, tx: &Sender<Ev>, next: &Arc<AtomicUsize>) -> String {
+fn talk(mut w: Wire, r: Wire, rx: &Receiver<Post>, back: &Sender<Post>, tx: &Sender<Ev>, next: &Arc<AtomicUsize>, ended: &AtomicBool) -> String {
     // it ended; it said something since it was last asked; another one took its place
     let [over, heard, taken] = [false, true, false].map(|b| Arc::new(AtomicBool::new(b)));
     let hears = {
@@ -157,14 +168,13 @@ fn talk(mut w: Wire, r: Wire, rx: &Receiver<Post>, back: &Sender<Post>, tx: &Sen
             }
             phones.into_values().for_each(|(id, _)| drop(tx.send(Ev::Gone(id))));
             over.store(true, Ordering::Relaxed);
-            // (wakes the writer below)
-            let _ = back.send(Post::plain(0, Got::Close));
+            let _ = back.send(Post::plain(0, WAKE));
         })
     };
-    let (mut asked, mut slept) = (Instant::now(), false);
+    let (mut asked, mut why) = (Instant::now(), "the connection to the relay broke off");
     loop {
         let post = rx.recv_timeout(if heard.load(Ordering::Relaxed) { EACH } else { ANSWER }.saturating_sub(asked.elapsed()));
-        if over.load(Ordering::Relaxed) {
+        if over.load(Ordering::Relaxed) || ended.load(Ordering::Relaxed) {
             break;
         }
         let frame = match post.as_ref().map(|p| (p.which, &p.what)) {
@@ -179,12 +189,13 @@ fn talk(mut w: Wire, r: Wire, rx: &Receiver<Post>, back: &Sender<Post>, tx: &Sen
             Ok((0, Got::Text(start))) => packet(0, CODE, start.as_bytes()),
             Ok((0, Got::Ping(p))) => ws::pong(p, true),
             Ok((0, Got::Pong)) => {
-                slept = true;
+                why = SLEPT;
                 break;
             }
+            Ok((0, Got::Close)) => continue,
             Ok((n, Got::Text(t))) => packet(n, TEXT, t.as_bytes()),
             Ok((n, Got::Bytes(b))) => packet(n, BYTES, b),
-            Ok((n, Got::Close)) if n != 0 => packet(n, GONE, b""),
+            Ok((n, Got::Close)) => packet(n, GONE, b""),
             Ok(_) => continue,
         };
         if w.write_all(&frame).is_err() {
@@ -195,7 +206,7 @@ fn talk(mut w: Wire, r: Wire, rx: &Receiver<Post>, back: &Sender<Post>, tx: &Sen
     let _ = hears.join();
     // what was for the phones of this connection goes to none of the next
     while rx.try_recv().is_ok() {}
-    (if slept { SLEPT } else if taken.load(Ordering::Relaxed) { TAKEN } else { "the connection to the relay broke off" }).into()
+    if taken.load(Ordering::Relaxed) { TAKEN } else { why }.into()
 }
 
 fn packet(which: u32, kind: u8, data: &[u8]) -> Vec<u8> {

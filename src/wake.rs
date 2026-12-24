@@ -73,6 +73,22 @@ fn program(v: &Value) -> Result<Vec<String>> {
     Ok(vec![me.to_string_lossy().into_owned(), "automations".into(), "due".into()])
 }
 
+/// The phone host (phone/host.rs) started at login, and again when it broke or an update takes its place: "Reachable while
+/// tazuna is closed". The desktop app where it is there, as above.
+pub fn at_login(on: bool) -> Result<()> {
+    if !on {
+        return forget_login(PHONE);
+    }
+    let by = match std::env::var("TAZUNA_APP").ok().filter(|p| Path::new(p).is_file()) {
+        Some(app) => vec![app, "--phone-host".into()],
+        None => vec![std::env::current_exe().context("locating the tazuna binary")?.to_string_lossy().into_owned(), "phone".into(), "host".into(), "--stay".into()],
+    };
+    login(PHONE, &by)
+}
+
+/// (in the form each system names such things)
+const PHONE: &str = if cfg!(target_os = "macos") { "dev.tazuna.phone" } else { "tazuna-phone" };
+
 fn run(program: &str, args: &[&str]) -> Result<()> {
     let o = Command::new(program).args(args).output().with_context(|| format!("running {program}"))?;
     if !o.status.success() {
@@ -129,9 +145,32 @@ fn install(by: &[String], times: &[i64]) -> Result<()> {
 
 #[cfg(target_os = "macos")]
 fn install_as(label: &str, by: &[String], times: &[i64]) -> Result<()> {
+    bootstrap(label, plist(label, by, times))
+}
+
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn login_plist(label: &str, by: &[String]) -> String {
+    // SuccessfulExit false: started again only when it did not end by itself
+    let timed = plist(label, by, &[]);
+    let (head, _) = timed.split_once("  <key>StartCalendarInterval</key>").expect("in there");
+    format!("{head}  <key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>\n</dict></plist>\n")
+}
+
+#[cfg(target_os = "macos")]
+fn login(label: &str, by: &[String]) -> Result<()> {
+    bootstrap(label, login_plist(label, by))
+}
+
+#[cfg(target_os = "macos")]
+fn forget_login(label: &str) -> Result<()> {
+    remove_as(label)
+}
+
+#[cfg(target_os = "macos")]
+fn bootstrap(label: &str, plist: String) -> Result<()> {
     let path = agent(label)?;
     std::fs::create_dir_all(path.parent().context("no folder")?)?;
-    std::fs::write(&path, plist(label, by, times))?;
+    std::fs::write(&path, plist)?;
     // SAFETY: only asks
     let me = format!("gui/{}", unsafe { libc::getuid() });
     let _ = run("launchctl", &["bootout", &format!("{me}/{label}")]);
@@ -155,11 +194,12 @@ fn remove() -> Result<()> {
 #[cfg(target_os = "macos")]
 fn remove_as(label: &str) -> Result<()> {
     let path = agent(label)?;
-    // SAFETY: only asks
-    let _ = run("launchctl", &["bootout", &format!("gui/{}/{label}", unsafe { libc::getuid() })]);
+    // (the file first: what launchd ends may be this process)
     if path.exists() {
         std::fs::remove_file(path)?;
     }
+    // SAFETY: only asks
+    let _ = run("launchctl", &["bootout", &format!("gui/{}/{label}", unsafe { libc::getuid() })]);
     Ok(())
 }
 
@@ -193,6 +233,33 @@ fn install(by: &[String], times: &[i64]) -> Result<()> {
     run("systemctl", &["--user", "daemon-reload"])?;
     run("systemctl", &["--user", "enable", &timer])?;
     run("systemctl", &["--user", "restart", &timer])
+}
+
+#[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+fn login_unit(by: &[String]) -> String {
+    let (timed, _) = units(by, &[]);
+    let start = timed.lines().find(|l| l.starts_with("ExecStart=")).unwrap_or_default();
+    format!("[Unit]\nDescription=tazuna: your phone reaches this computer\n\n[Service]\n{start}\nRestart=on-failure\nRestartSec=2\n\n[Install]\nWantedBy=default.target\n")
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn login(name: &str, by: &[String]) -> Result<()> {
+    can()?;
+    let dir = unit_dir()?;
+    std::fs::create_dir_all(&dir)?;
+    std::fs::write(dir.join(format!("{name}.service")), login_unit(by))?;
+    run("systemctl", &["--user", "daemon-reload"])?;
+    run("systemctl", &["--user", "enable", "--now", &format!("{name}.service")])
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn forget_login(name: &str) -> Result<()> {
+    let _ = std::fs::remove_file(unit_dir()?.join(format!("{name}.service")));
+    let _ = std::fs::remove_file(unit_dir()?.join(format!("default.target.wants/{name}.service")));
+    let _ = run("systemctl", &["--user", "daemon-reload"]);
+    // (last: it may be this very process)
+    let _ = run("systemctl", &["--user", "stop", &format!("{name}.service")]);
+    Ok(())
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -236,12 +303,39 @@ fn install(by: &[String], times: &[i64]) -> Result<()> {
     install_as(NAME, by, times)
 }
 
+/// Windows' own list of what starts at login: the Task Scheduler takes such an entry from an administrator alone.
+#[cfg(windows)]
+const RUN: &str = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+
+#[cfg(windows)]
+fn login(name: &str, by: &[String]) -> Result<()> {
+    let line = unseen(by).iter().map(|a| if a.contains(' ') { format!("\"{a}\"") } else { a.clone() }).collect::<Vec<_>>().join(" ");
+    run("reg", &["add", RUN, "/v", name, "/t", "REG_SZ", "/d", &line, "/f"])
+}
+
+#[cfg(windows)]
+fn forget_login(name: &str) -> Result<()> {
+    if run("reg", &["query", RUN, "/v", name]).is_ok() {
+        run("reg", &["delete", RUN, "/v", name, "/f"])?;
+    }
+    Ok(())
+}
+
+/// The terminal's own program would open a console window at each start: conhost keeps it unseen.
+#[cfg(windows)]
+fn unseen(by: &[String]) -> Vec<String> {
+    if by.len() > 2 { [vec!["conhost.exe".to_string(), "--headless".into()], by.to_vec()].concat() } else { by.to_vec() }
+}
+
 #[cfg(windows)]
 fn install_as(name: &str, by: &[String], times: &[i64]) -> Result<()> {
-    // the terminal's own program would open a console window at each start: conhost keeps it unseen
-    let by = if by.iter().any(|a| a == "due") { [vec!["conhost.exe".to_string(), "--headless".into()], by.to_vec()].concat() } else { by.to_vec() };
+    install_xml(name, task(&unseen(by), times))
+}
+
+#[cfg(windows)]
+fn install_xml(name: &str, xml: String) -> Result<()> {
     let file = std::env::temp_dir().join(format!("{name}-{}.xml", std::process::id()));
-    let text: Vec<u8> = std::iter::once(0xFEFFu16).chain(task(&by, times).encode_utf16()).flat_map(u16::to_le_bytes).collect();
+    let text: Vec<u8> = std::iter::once(0xFEFFu16).chain(xml.encode_utf16()).flat_map(u16::to_le_bytes).collect();
     std::fs::write(&file, text)?;
     let r = run("schtasks", &["/Create", "/F", "/TN", name, "/XML", &file.to_string_lossy()]);
     let _ = std::fs::remove_file(&file);
@@ -267,6 +361,14 @@ mod tests {
 
     fn by() -> Vec<String> {
         vec!["/Applications/A & B/tazuna 100%".into(), "automations".into(), "due".into()]
+    }
+
+    #[test]
+    fn the_phone_host_starts_at_login_and_again_when_it_broke() {
+        let p = login_plist("x.y", &by());
+        assert!(p.contains("<key>RunAtLoad</key><true/>") && p.contains("<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>") && !p.contains("Calendar") && p.trim_end().ends_with("</dict></plist>"), "{p}");
+        let u = login_unit(&by());
+        assert!(u.contains("ExecStart=\"/Applications/A & B/tazuna 100%%\" \"automations\" \"due\"\nRestart=on-failure\n") && u.contains("WantedBy=default.target"), "{u}");
     }
 
     #[test]
@@ -298,5 +400,16 @@ mod tests {
         install_as(&name, &y, &[soon]).unwrap(); // over the one there
         remove_as(&name).unwrap();
         remove_as(&name).unwrap(); // gone already: nothing to say
+        // and one at login, which a Mac starts at once and again when it breaks (`false` ends with 1)
+        login(&name, &["/usr/bin/false".into()]).unwrap();
+        #[cfg(target_os = "macos")]
+        {
+            std::thread::sleep(std::time::Duration::from_millis(700));
+            let o = Command::new("launchctl").args(["print", &format!("gui/{}/{name}", unsafe { libc::getuid() })]).output().unwrap();
+            let said = String::from_utf8_lossy(&o.stdout).into_owned();
+            assert!(said.contains("last exit code = 1") && said.contains("spawn scheduled"), "{said}");
+        }
+        forget_login(&name).unwrap();
+        forget_login(&name).unwrap();
     }
 }

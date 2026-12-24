@@ -135,6 +135,9 @@ class App {
       const c = "c" in this.at ? this.at.c : "";
       this.sent = this.sent.filter((w) => w.c !== c || w.text !== m.text);
       this.draft(c, [m.text, this.drafts[c]].filter(Boolean).join("\n"));
+    } else if (m.t === "way") {
+      // the computer is reached another way from now on: kept, and taken when this connection ends
+      if (this.pc && this.pc.url !== m.url) { this.pc.url = m.url; void put("pcs", this.pcs).catch(() => {}); }
     } else if (m.t === "lost") {
       this.say(m.why);
       if ("c" in this.at && this.at.c === m.c && !this.talks.has(m.c)) this.go({ page: "home" }, "back");

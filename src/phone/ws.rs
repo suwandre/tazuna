@@ -5,7 +5,7 @@ use crate::mcp::base64;
 use anyhow::{Context, Result, bail, ensure};
 use std::io::{Read, Write};
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum Got {
     Text(String),
     Bytes(Vec<u8>),

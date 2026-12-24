@@ -63,9 +63,28 @@ fn writer(mut s: TcpStream) -> SyncSender<String> {
     tx
 }
 
-/// The host's side: it listens, and each tazuna that proves itself comes to `f`; what that gives back hears its lines, and
-/// None at its end.
-pub fn listen<S: FnMut(Option<Value>)>(base: &Path, f: impl Fn(SyncSender<String>) -> S + Send + Sync + 'static) -> Result<()> {
+/// Whether version `a` is a later one than `b`.
+pub fn later(a: &str, b: &str) -> bool {
+    let n = |v: &str| v.split(['.', '-']).map(|p| p.parse::<u32>().unwrap_or(0)).collect::<Vec<_>>();
+    n(a) > n(b)
+}
+
+/// A host that ended for a later tazuna says so here, so that no earlier one that is still open starts it again.
+const LATER: &str = "host.later";
+
+pub fn make_way(base: &Path, v: &str) {
+    let _ = std::fs::write(dir(base).join(LATER), v);
+}
+
+fn leaves_it(base: &Path) -> bool {
+    let p = dir(base).join(LATER);
+    let new = std::fs::metadata(&p).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d < Duration::from_secs(20)));
+    new && std::fs::read_to_string(p).is_ok_and(|v| later(&v, env!("CARGO_PKG_VERSION")))
+}
+
+/// The host's side: it listens, and each tazuna that proves itself comes to `f`, with a sign of a later version if it is
+/// one; what that gives back hears its lines, and None at its end.
+pub fn listen<S: FnMut(Option<Value>)>(base: &Path, f: impl Fn(SyncSender<String>, Option<String>) -> S + Send + Sync + 'static) -> Result<()> {
     let l = TcpListener::bind("127.0.0.1:0")?;
     let token = seal::random::<32>();
     let path = dir(base).join(PLACE);
@@ -86,7 +105,7 @@ pub fn listen<S: FnMut(Option<Value>)>(base: &Path, f: impl Fn(SyncSender<String
                 proves(&token, b"core", &nonce, &m["m"])?;
                 writeln!(w, "{}", json!({"m": proof(&token, b"host", &m["n"])?}))?;
                 r.get_ref().set_read_timeout(None)?;
-                let mut hear = f(writer(w));
+                let mut hear = f(writer(w), m["v"].as_str().filter(|v| later(v, env!("CARGO_PKG_VERSION"))).map(String::from));
                 for l in r.lines().map_while(Result::ok) {
                     if let Ok(v) = serde_json::from_str(&l) {
                         hear(Some(v));
@@ -111,7 +130,7 @@ fn connect(base: &Path) -> Result<(TcpStream, BufReader<TcpStream>)> {
     let mut r = BufReader::new(w.try_clone()?);
     let theirs = line(&mut r)?;
     let nonce = b64url(&seal::random::<16>());
-    writeln!(w, "{}", json!({"n": nonce, "m": proof(&token, b"core", &theirs["n"])?}))?;
+    writeln!(w, "{}", json!({"n": nonce, "m": proof(&token, b"core", &theirs["n"])?, "v": env!("CARGO_PKG_VERSION")}))?;
     proves(&token, b"host", &nonce, &line(&mut r)?["m"])?;
     w.set_read_timeout(None)?;
     Ok((w, r))
@@ -169,7 +188,7 @@ impl Link {
                 let (out, rx) = sync_channel::<String>(WAITING);
                 self.up = Some((out, flags.clone()));
                 std::thread::spawn(move || {
-                    if carry(&base, rx, &flags, &tx).is_err() {
+                    if carry(&base, rx, &flags, &tx).is_err() && !leaves_it(&base) {
                         start_host(&base);
                     }
                     flags.gone.store(true, Ordering::Relaxed);
@@ -312,6 +331,18 @@ mod tests {
     }
 
     #[test]
+    fn an_earlier_tazuna_leaves_the_host_to_a_later_one() {
+        assert!(later("0.15.0", "0.14.9") && later("0.14.10", "0.14.9") && later("1.0.0", "0.99.1") && !later("0.14.1", "0.14.1") && !later("0.9.0", "0.14.1"));
+        let b = base("later");
+        assert!(!leaves_it(&b));
+        make_way(&b, "99.0.0");
+        assert!(leaves_it(&b));
+        make_way(&b, env!("CARGO_PKG_VERSION"));
+        assert!(!leaves_it(&b), "that later one is this");
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    #[test]
     fn a_tazuna_finds_the_host_and_each_hears_the_other() {
         let b = base("both");
         let (tx, rx) = channel();
@@ -319,7 +350,8 @@ mod tests {
         link.look(&tx);
         assert!(!link.is_up(), "no phone set up: nothing");
         let (met, cores) = channel();
-        listen(&b, move |out| {
+        listen(&b, move |out, later| {
+            assert_eq!(later, None);
             let (tx, rx) = channel();
             met.send((out, rx)).unwrap();
             move |v: Option<Value>| if let Some(v) = v { let _ = tx.send(v); }
@@ -349,7 +381,7 @@ mod tests {
     fn who_cannot_read_the_folder_hears_nothing() {
         let b = base("stranger");
         let (met, cores) = channel::<()>();
-        listen(&b, move |_| { met.send(()).unwrap(); |_| () }).unwrap();
+        listen(&b, move |_, _| { met.send(()).unwrap(); |_| () }).unwrap();
         let v: Value = serde_json::from_slice(&std::fs::read(dir(&b).join(PLACE)).unwrap()).unwrap();
         let port = v["port"].as_u64().unwrap() as u16;
         for word in ["GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", "{\"n\":\"x\",\"m\":\"AAAA\"}\n", "{}\n"] {

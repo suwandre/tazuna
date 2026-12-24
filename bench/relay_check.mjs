@@ -19,15 +19,21 @@ const up = async () => {
   await until("the relay is up", () => fetch(`http://127.0.0.1:${PORT}/`).then((r) => r.ok, () => false), 40000);
 };
 const down = async () => { const w = worker; worker = null; if (!w) return; const end = new Promise((r) => w.once("exit", r)); process.kill(-w.pid, "SIGTERM"); await Promise.race([end, sleep(5000)]); };
-const { openWindow, stop, kept: folder, repo } = await stage(process.argv[2] ?? "target/debug/tazuna", null, { TAZUNA_PHONE_RELAY: `http://127.0.0.1:${PORT}` });
+// (a stand-in for Tailscale: the real one would make a certificate, which names this computer in public)
+const tail = path.join(kept, "tailscale");
+fs.writeFileSync(tail, `#!/bin/sh
+if [ "$1" = status ]; then echo '{"BackendState":"Running","Self":{"DNSName":"pc.a-b.ts.net."},"CertDomains":["pc.a-b.ts.net"]}'; exit; fi
+echo "$@" > ${kept}/served; echo $$ > ${kept}/pid; echo "Available within your tailnet:"; echo; echo "https://pc.a-b.ts.net:7443/"; exec sleep 600
+`, { mode: 0o755 });
+const { openWindow, stop, kept: folder } = await stage(process.argv[2] ?? "target/debug/tazuna", null, { TAZUNA_PHONE_RELAY: `http://127.0.0.1:${PORT}`, TAZUNA_TAILSCALE: tail });
 const said = async (p) => { try { await p; return "came in"; } catch (e) { return e.message; } };
-const phoneOf = (pc, me) => { const f = { home: null, states: [], c: null }; f.line = new Line(pc, me, (m) => { if (m.t === "home") f.home = { ...f.home, ...m }; }, (s, why) => { f.states.push(s); f.why = why; }); return f; };
+const phoneOf = (pc, me) => { const f = { home: null, states: [], c: null }; f.line = new Line(pc, me, (m) => { if (m.t === "home") f.home = { ...f.home, ...m }; else if (m.t === "way") f.way = m.url; }, (s, why) => { f.states.push(s); f.why = why; }); return f; };
 
 try {
   await up();
   const w = openWindow();
   await until("the window is up", () => w.view);
-  const show = async () => { w.phone = null; w.say({ op: "phone", do: "pair", req: 1 }); return (await until("a code", () => w.phone?.code && w.phone.relay?.off === null && w.phone)).code; };
+  const show = async () => { w.phone = null; w.say({ op: "phone", do: "pair", req: 1 }); return (await until("a code", () => w.phone?.code?.link && w.phone.off === null && w.phone)).code; };
   const allow = async (yes = true) => { const p = await until("the computer asks", () => w.phone?.asks); w.say({ op: "phone", do: "allow", phone: p.id, yes, req: 2 }); return p.number; };
 
   // scanned
@@ -71,7 +77,7 @@ try {
   // the relay goes, and comes back: everyone finds each other again
   await down();
   await until("the phone notices", () => f.states.at(-1) !== "on");
-  await until("the window hears why", () => (w.say({ op: "phone", do: "look", req: 9 }), typeof w.phone?.relay?.off === "string"));
+  await until("the window hears why", () => (w.say({ op: "phone", do: "look", req: 9 }), typeof w.phone?.off === "string"));
   f.home = null;
   await up();
   await until("and all is there again", () => f.states.at(-1) === "on" && g.states.at(-1) === "on" && f.home, 30000);
@@ -101,6 +107,19 @@ try {
     await until("awake, it is there again", () => f.states.at(-1) === "on", 30000);
     console.log(`      back ${((Date.now() - t1) / 1000).toFixed(1)} s after it woke`);
   }
+
+  // Tailscale instead: the phones here hear where, and the relay is let go
+  w.say({ op: "phone", do: "way", way: "tailscale", req: 20 });
+  await until("the phones hear of it", () => [f, g].every((p) => p.way === "wss://pc.a-b.ts.net:7443/ws"));
+  ok("it hands on to a door on this computer", /^serve --yes --https=7443 http:\/\/127\.0\.0\.1:\d+$/.test(fs.readFileSync(path.join(kept, "served"), "utf8").trim()));
+  w.phone = null;
+  w.say({ op: "phone", do: "pair", req: 21 });
+  const direct = await until("a code", () => w.phone?.code?.link && w.phone.code);
+  ok("whose link names it", direct.link.endsWith("&w=pc.a-b.ts.net:7443") && direct.link.startsWith(`http://127.0.0.1:${PORT}/#c=`), direct.link);
+  await until("the relay is let go", () => f.states.at(-1) === "off", 8000);
+  w.say({ op: "phone", do: "way", way: "relay", req: 22 });
+  await until("and back: at the relay again", () => f.states.at(-1) === "on" && g.states.at(-1) === "on" && f.way.startsWith(SITE), 20000);
+  await until("Tailscale hands on no more", () => { try { process.kill(Number(fs.readFileSync(path.join(kept, "pid"), "utf8")), 0); return false; } catch { return true; } });
 
   // removed
   w.say({ op: "phone", do: "remove", phone: pc.dev, req: 11 });

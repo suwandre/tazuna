@@ -34,7 +34,7 @@ function lines(ws: WebSocket) {
 }
 
 /** Longer than this no answer takes, over a slow network too. */
-const PATIENT = 8000, EACH = 45_000;
+const PATIENT = 8000, EACH = 20_000;
 const within = <T>(ms: number, p: Promise<T>) => { let t: ReturnType<typeof setTimeout>; return Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error(GONE)), ms); })]).finally(() => clearTimeout(t)); };
 
 /** Where a computer is reached whose code was typed: at the relay by the code's first half, which is all it hears of it. */

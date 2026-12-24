@@ -9,6 +9,7 @@ pub mod link;
 pub mod relay;
 pub mod seal;
 pub mod serve;
+pub mod tail;
 pub mod view;
 pub mod ws;
 
@@ -106,7 +107,8 @@ pub fn start_host(_base: &Path) {
 pub fn main(args: &[String]) -> Result<()> {
     let base = crate::labels::dir()?;
     match args.first().map(String::as_str) {
-        Some("host") => host::run(&base),
+        // --stay: the system started it at login (wake.rs): one that runs already is waited for, not left alone
+        Some("host") => host::run(&base, args.get(1).is_some_and(|a| a == "--stay")),
         _ => bail!("tazuna phone host"),
     }
 }
@@ -123,9 +125,13 @@ pub fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs())
 }
 
-/// One lock on `name` in the phone's folder, held while the file lives; None: another has it.
-pub fn only_one(base: &Path, name: &str) -> Result<Option<File>> {
+/// One lock on `name` in the phone's folder, held while the file lives; None: another has it (`wait`: until it has not).
+pub fn only_one(base: &Path, name: &str, wait: bool) -> Result<Option<File>> {
     platform::private_dir(&dir(base), true)?;
     let f = File::options().create(true).truncate(false).write(true).open(dir(base).join(name)).with_context(|| format!("opening {name}"))?;
+    if wait {
+        f.lock()?;
+        return Ok(Some(f));
+    }
     Ok(f.try_lock().is_ok().then_some(f))
 }

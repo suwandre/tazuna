@@ -55,8 +55,13 @@ fn app_file() -> Option<PathBuf> {
 /// `--automations-due`: the system started the app for the automations that are due (the core's wake.rs), so that on a Mac
 /// they have the folders the user gave the app and on Windows no console flashes. No window: the core runs them, then it ends.
 fn automations_due() -> i32 {
+    unseen(&["automations", "due"])
+}
+
+/// The core with `args` and no window, until it ends: its exit code.
+fn unseen(args: &[&str]) -> i32 {
     let mut cmd = Command::new(tazuna_bin());
-    cmd.args(["automations", "due"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     if let Some(p) = app_file() {
         cmd.env("TAZUNA_APP", p);
     }
@@ -2306,6 +2311,10 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 fn main() {
     if std::env::args().nth(1).as_deref() == Some("--automations-due") {
         std::process::exit(automations_due());
+    }
+    // the same for the phone host, which the system starts at login ("Reachable while tazuna is closed")
+    if std::env::args().nth(1).as_deref() == Some("--phone-host") {
+        std::process::exit(unseen(&["phone", "host", "--stay"]));
     }
     let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()

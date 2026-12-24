@@ -9,27 +9,34 @@ import { unb64 } from "./seal.ts";
 
 const nav = navigator as Navigator & { standalone?: boolean };
 const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1), installed = nav.standalone === true || matchMedia("(display-mode: standalone)").matches;
-/** The code a scanned link carries, after its `#`: it never leaves the phone with a request. `r`: the room of the relay. */
-export const linked = () => { const p = new URLSearchParams(location.hash.slice(1)), c = p.get("c"); return c ? { secret: c, room: p.get("r") } : null; };
 const site = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`;
+/** The code a scanned link carries, after its `#`: it never leaves the phone with a request. Beside it where the computer is
+ *  reached: `r`, its room at the relay, or `w`, its name in the user's Tailscale network; neither: where this page is from. */
+const read = (hash: string) => { const p = new URLSearchParams(hash.replace(/^[^#]*#/, "")), c = p.get("c"), r = p.get("r"), w = p.get("w"); return c && /^[\w-]{22}$/.test(c) ? { secret: c, at: w && /^[\w.-]+(:\d+)?$/.test(w) ? `wss://${w}/ws` : `${site}/ws${r ? `?r=${encodeURIComponent(r)}` : ""}` } : null; };
+export const linked = () => read(location.hash);
 const phoneName = () => { const u = navigator.userAgent, m = /Android[^;)]*;\s*([^;)]+?)(?:\s+Build|[;)])/.exec(u)?.[1]; return /iPhone/.test(u) ? "iPhone" : iPhone ? "iPad" : m && m !== "K" ? m : /Android/.test(u) ? "Android phone" : /Mac/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows PC" : "Browser"; };
 
 export function Pair() {
   const a = useApp(), [link] = useState(linked), [code, setCode] = useState(""), [number, setNumber] = useState<string | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false), [done, setDone] = useState<Pc | null>(null), begun = useRef(false);
   const install = iPhone && !installed && !new URLSearchParams(location.search).has("here");
-  const go = async (secret: Uint8Array<ArrayBuffer>, typed: boolean) => {
+  /** `at`: from a link; without, it was typed, and the relay knows where */
+  const go = async (secret: Uint8Array<ArrayBuffer>, at?: string) => {
     setBusy(true); setError("");
     try {
-      const at = !typed ? `${site}/ws${link?.room ? `?r=${link.room}` : ""}` : await whereIs(site, new TextDecoder().decode(secret));
-      const pc = await connectNew(at, a.me!, phoneName(), secret, typed, setNumber);
+      const pc = await connectNew(at ?? (await whereIs(site, new TextDecoder().decode(secret))), a.me!, phoneName(), secret, !at, setNumber);
       history.replaceState(history.state, "", location.pathname + location.search);
       await a.added(pc);
       setDone(pc);
     } catch (e) { setError((e as Error).message); }
     setBusy(false); setNumber(null);
   };
-  useEffect(() => { if (link && !install && !begun.current && a.me) { begun.current = true; void go(unb64(link.secret), false); } }, [a.me]);
-  const type = (v: string) => { const t = v.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8); setCode(t); setError(""); if (t.length === 8 && !busy) void go(new TextEncoder().encode(t), true); };
+  useEffect(() => { if (link && !install && !begun.current && a.me) { begun.current = true; void go(unb64(link.secret), link.at); } }, [a.me]);
+  const type = (v: string) => {
+    // (the whole link pasted: an app on an iPhone's Home Screen does not get it from the browser)
+    const l = v.includes("#") ? read(v) : null;
+    if (l) { setCode(""); setError(""); if (!busy) void go(unb64(l.secret), l.at); return; }
+    const t = v.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8); setCode(t); setError(""); if (t.length === 8 && !busy) void go(new TextEncoder().encode(t));
+  };
   const step = install ? "install" : done ? "done" : number ? "number" : "code";
   return (<>
     {a.pcs.length > 0 && !done && <header><button className="ib" aria-label="Back" onClick={() => a.back()}><Icon n="back" size={24} /></button></header>}
