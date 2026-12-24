@@ -1431,10 +1431,17 @@ fn headless() -> bool {
     std::env::var_os("TAZUNA_HEADLESS").is_some()
 }
 
-/// Uncommitted changes in the working tree (outside a git repo: assume yes, so nothing is nudged).
-fn repo_changed() -> bool {
-    std::process::Command::new("git").args(["status", "--porcelain"]).output()
-        .map_or(true, |o| !o.status.success() || !o.stdout.is_empty())
+/// The commit `dir` stands on; None outside a git repo and before its first commit.
+fn head_of(dir: &std::path::Path) -> Option<String> {
+    std::process::Command::new("git").arg("-C").arg(dir).args(["rev-parse", "--verify", "-q", "HEAD"]).output().ok()
+        .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// Uncommitted changes in the working tree, or commits made since `start` (outside a git repo: assume yes, so nothing is
+/// nudged). A task that asks for a commit leaves a clean tree, and was told twice that it had changed nothing (2026-12-24).
+fn repo_changed(dir: &std::path::Path, start: Option<&str>) -> bool {
+    std::process::Command::new("git").arg("-C").arg(dir).args(["status", "--porcelain"]).output()
+        .map_or(true, |o| !o.status.success() || !o.stdout.is_empty()) || head_of(dir).as_deref() != start
 }
 
 impl Loop {
@@ -1952,6 +1959,8 @@ impl Loop {
         // `acted`: this run called a tool (a chat that says what it does next and stops there is nudged on only then)
         // `carry_ons`: the nudges on a stopped announcement, each after a tool call since the one before
         let (mut nudges, mut answered, mut acted, mut carry_ons) = (0, String::new(), false, 0);
+        let here = std::env::current_dir().unwrap_or_default();
+        let head = if headless() && !followup { head_of(&here) } else { None };
         let (mut green, mut told) = (None, false);
         // experiment (TAZUNA_BASELINE): what already fails on the last commit, found while the agent starts reading; told
         // once, with the first test run after it is known (verify.rs suite_baseline)
@@ -2429,7 +2438,7 @@ impl Loop {
                 // in one turn, 90 s apart, and one nudge left it at the second (2026-12-09)
                 let stalled = !headless() && acted && carry_ons < 5 && announces(&text);
                 if (nudges < 2 || stalled) && !followup && !done && std::env::var_os("TAZUNA_NO_NUDGE").is_none()
-                    && (text.trim().is_empty() || (headless() && !repo_changed()) || stalled) {
+                    && (text.trim().is_empty() || (headless() && !repo_changed(&here, head.as_deref())) || stalled) {
                     nudges += 1;
                     if !text.trim().is_empty() && !text.trim_start().starts_with("DONE") {
                         answered = text.clone();
@@ -4851,6 +4860,29 @@ mod tests {
         unsafe { std::env::set_var("TAZUNA_NO_METADATA", "1") };
         assert!(super::attributed("https://api.mistral.ai/v1", body)["metadata"].is_null());
         unsafe { std::env::remove_var("TAZUNA_NO_METADATA") };
+    }
+
+    #[test]
+    fn a_commit_counts_as_a_change() {
+        let dir = std::env::temp_dir().join(format!("tazuna-committed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(super::repo_changed(&dir, None), "outside git: assume yes");
+        let git = |a: &[&str]| std::process::Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(a).output().unwrap();
+        git(&["init", "-q"]);
+        assert!(!super::repo_changed(&dir, super::head_of(&dir).as_deref()), "no commit yet, nothing written");
+        std::fs::write(dir.join("a.go"), "package a\n").unwrap();
+        assert!(super::repo_changed(&dir, None), "a new file");
+        git(&["add", "."]);
+        git(&["commit", "-qm", "base"]);
+        assert!(super::repo_changed(&dir, None), "the first commit");
+        let start = super::head_of(&dir);
+        assert!(start.is_some() && !super::repo_changed(&dir, start.as_deref()), "nothing since the start");
+        git(&["checkout", "-qb", "work"]);
+        assert!(!super::repo_changed(&dir, start.as_deref()), "a new branch alone is no change");
+        std::fs::write(dir.join("a.go"), "package a\n\nfunc F() {}\n").unwrap();
+        git(&["commit", "-qam", "work"]);
+        assert!(super::repo_changed(&dir, start.as_deref()), "committed on the branch, clean tree");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
