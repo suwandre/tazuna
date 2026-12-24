@@ -21,7 +21,7 @@ export function useFollow(busy: boolean, id?: string) {
   // scrolled well up from the end: a way back down (new output no longer pulls the page there)
   const [away, setAway] = useState(false);
   // `kept`: what is in view and where it stands in the content (not on screen, so a scroll whose event is still to come is
-  // no movement). `press`: a control just clicked, which stays under the pointer. `down`: a press or a drag going on.
+  // no movement). `press`: a control just clicked (`data-holds`: or what it is in), which stays under the pointer. `down`: a press or a drag going on.
   // `picked`: the words selected in it, as getSelection() has them
   const at = useRef({ follow: true, top: 0, kept: [] as [Element, number][], press: null as Element | null, down: false, picked: null as [Node, number, Node, number] | null,
     // the scroll position `kept` was taken at, and the place to go back to once its message is there
@@ -143,7 +143,7 @@ export function useFollow(busy: boolean, id?: string) {
       // (not on the scrollbar: Chromium does not say when it is let go)
       onPointerDown: (e: PointerEvent) => { if (e.button === 0 && e.clientX < box.current!.getBoundingClientRect().left + box.current!.clientWidth) { at.down = true; keep(); } },
       onClickCapture: (e: MouseEvent) => {
-        const b = (e.target as Element).closest("[aria-expanded], [data-more]");
+        const b = (e.target as Element).closest("[aria-expanded], [data-more], [data-holds]");
         if (!b) return;
         at.press = b;
         keep();

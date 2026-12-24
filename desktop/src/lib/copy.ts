@@ -1,7 +1,8 @@
 // What a copy from the conversation holds: the words selected as they read on the page. The browser's own left out what is
 // drawn and not written (a list's numbers and bullets, a ticked box), broke a formula into a line for each letter, ran one
 // answer into the next question, and took a code block's "Wrap" and "Copy" along (review 31). As text: numbers, bullets,
-// [x], TeX between $, a table's cells with tabs between them (they paste into a sheet's), an empty line between paragraphs.
+// [x], TeX between $, a table's cells with tabs between them (they paste into a sheet's; its chart is copied as them too), a
+// diagram's source, a picture's words, an empty line between paragraphs.
 // As HTML for a mail or a document: the same words in plain tags, none of the window's fonts and colours.
 
 type Said = { text: string; html: string };
@@ -12,7 +13,7 @@ const escape = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};
 /** The line ends an element keeps between itself and what is beside it: 2 is an empty line. */
 function apart(n: Node): number {
   if (!(n instanceof Element)) return 0;
-  if (/^(?:P|H[1-6]|PRE|BLOCKQUOTE|TABLE|HR)$/.test(n.tagName) || n.matches("[data-msg], .code-block, .table-wrap, .math-block, .prose-answer")) return 2;
+  if (/^(?:P|H[1-6]|PRE|BLOCKQUOTE|TABLE|HR|FIGURE)$/.test(n.tagName) || n.matches("[data-msg], .code-block, .table-wrap, .tz-table, .math-block, .prose-answer")) return 2;
   if (/^[UO]L$/.test(n.tagName)) return n.parentElement?.tagName === "LI" ? 1 : 2;
   return n instanceof HTMLElement && !/^T[HD]$/.test(n.tagName) && !/^(?:inline|contents|none)/.test(getComputedStyle(n).display) ? 1 : 0;
 }
@@ -30,6 +31,8 @@ function said(n: Node, r: Range): Said {
   if (n.tagName === "HR") return { text: "---", html: "<hr>" };
   const tex = n.getAttribute("data-tex");
   if (tex != null) { const mark = n.closest(".math-block") ? "$$" : "$", text = mark + tex + mark; return { text, html: escape(text) }; }
+  const as = n.getAttribute("data-copy"); // what is drawn from text is copied as that text
+  if (as != null) return { text: as, html: `<pre>${escape(as)}</pre>` };
   let text = "", html = "", before = 0;
   for (const c of n.childNodes) {
     const s = said(c, r), gap = apart(c);

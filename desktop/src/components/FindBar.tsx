@@ -10,6 +10,8 @@ const marks = typeof CSS !== "undefined" && "highlights" in CSS;
 
 // the blocks a match does not run across: within one, its text is searched whole, whatever its spans (review 18: "green tea"
 // was no match in "Fresh **green** tea")
+// (what is no part of it: hidden words, and the window's own on a code block and under a table)
+const OWN = "[aria-hidden=true], .code-head, .tz-table-tools, .tz-chart-by";
 const BLOCK = "p,li,pre,h1,h2,h3,h4,h5,h6,td,th,blockquote,summary,button,dt,dd,figcaption,div";
 
 /** `s` folded for a match (lower case, any space a space), and each folded unit's start and end in `s`. A letter whose
@@ -132,7 +134,7 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
       text_ = ""; nodes = []; from = []; to = [];
     };
     const read = (el: Element) => {
-      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (nd) => (nd.parentElement?.closest("[aria-hidden=true]") ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+      const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT, { acceptNode: (nd) => (nd.parentElement?.closest(OWN) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
       for (let nd = walk.nextNode(); nd; nd = walk.nextNode()) {
         const b = nd.parentElement?.closest(BLOCK) ?? null;
         if (b !== block) { flush(); block = b; }

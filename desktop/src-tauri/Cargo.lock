@@ -4363,6 +4363,8 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "portable-pty",
+ "reqwest",
+ "rustls",
  "serde_json",
  "tauri",
  "tauri-build",

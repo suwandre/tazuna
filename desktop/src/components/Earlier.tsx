@@ -1,6 +1,7 @@
 import { Fragment, useMemo, type ReactNode } from "react";
 import { looked, searchedWords, type FoundMessage, type FoundTalk, type ReadPart } from "../lib/earlier";
 import { Markdown } from "../lib/markdown";
+import { PicturesCtx } from "./Pictures";
 
 /** Opens an earlier conversation by the name the tool gives it, at its message `n` whose words are `asked` (App listens). */
 export const OPEN_EARLIER = "tazuna-earlier";
@@ -83,7 +84,7 @@ function Found({ m, t, words }: { m: FoundMessage; t: FoundTalk; words: string[]
 /** A part of a message read in full: yours beside a rule, the answer as prose, a step as its command over what it printed. */
 function Part({ p }: { p: ReadPart }) {
   if (p.who === "you") return <div className="whitespace-pre-wrap break-words border-l-2 border-line-strong pl-2.5 text-ink">{p.text}</div>;
-  if (p.who === "agent") return <div className="prose-answer !font-sans !text-[12.5px] !leading-[1.55] [&>*:last-child]:!mb-0"><Markdown text={p.text} /></div>;
+  if (p.who === "agent") return <div className="prose-answer !font-sans !text-[12.5px] !leading-[1.55] [&>*:last-child]:!mb-0">{/* (its folder is not this one's: a path here may be another file) */}<PicturesCtx.Provider value={null}><Markdown text={p.text} /></PicturesCtx.Provider></div>;
   if (p.who === "step") return (
     <div className="whitespace-pre-wrap break-words font-mono text-[11.5px]">
       {p.text}

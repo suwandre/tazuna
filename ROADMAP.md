@@ -340,6 +340,13 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-24, pictures, diagrams and tables in answers (the user asked whether tazuna should show what chatgpt.com does). Taken: what helps with code. Pictures where the answer names
+  them, Mermaid's six kinds that fit code, tables that sort, copy and turn into bars. Left out: shopping carts, badges as decoration, and pictures from the web that load by themselves,
+  since a picture's address can carry out what the agent has read, and tells its server that you read the answer. They wait for a click, with the whole address shown. The size was
+  picked from how others do it: as wide as the column, at most 400 px high, never enlarged. Only the desktop window does this; the terminal keeps its text.
+  Mermaid is the slim package with those six kinds, read with the first diagram: the window's own code grows by 20 kB (909.7 to 930.3), Mermaid's 292 kB wait. Ready in 136 ms against 134 and 6.20 MB of memory
+  against 6.06 (medians of 12), the download 0.4 MB larger. A drawing is a picture, so nothing in it runs or loads. The agent is told in one sentence of about 70 tokens (cached), in the window alone: never in the terminal, `--run` or a benchmark. Not measured with a model yet: whether it draws too
+  often. Later, if wanted: status cards from real data (a pull request, checks) and an explicit `/image`.
 - 2026-12-24, 0.14.0 goes out at the user's word, after they had clicked through the page on example data. A minor: it starts work without being asked.
 - 2026-12-24, automations: what a run may do with nobody there goes by a list of what is known to only read, no longer by a list of what is known to change something. A
   deny-list lets through whatever it does not know: of 23,956 commands agents had run on one machine, 2,234 edited files with a script typed on the command line, and all of them

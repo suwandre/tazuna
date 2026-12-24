@@ -909,19 +909,61 @@ async fn pick_files(app: AppHandle) -> Vec<String> {
         .filter_map(|p| p.into_path().ok()).map(|p| p.to_string_lossy().into_owned()).collect()
 }
 
+/// The largest picture the window shows.
+const IMAGE_MAX: usize = 8 << 20;
+
 /// An image file as a data URL, for an attachment's thumbnail and an image an answer names (the page's own policy lets it
 /// load nothing from disk). Images only, by their extension, and up to 8 MB; `cwd` is the folder a relative path is from.
 #[tauri::command]
 async fn image_data(path: String, cwd: Option<String>) -> Result<String, String> {
     let p = std::path::Path::new(&path);
-    let p = if p.is_absolute() { p.to_path_buf() } else { std::path::Path::new(&cwd.ok_or("a relative path needs its folder")?).join(p) };
+    let p = if let Ok(rest) = p.strip_prefix("~") { home_dir().join(rest) } else if p.is_absolute() { p.to_path_buf() } else { std::path::Path::new(&cwd.ok_or("a relative path needs its folder")?).join(p) };
     let mime = match p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
         Some("png") => "image/png", Some("jpg" | "jpeg") => "image/jpeg", Some("gif") => "image/gif", Some("webp") => "image/webp",
         Some("svg") => "image/svg+xml", Some("bmp") => "image/bmp", Some("avif") => "image/avif",
         _ => return Err("not an image".into()),
     };
-    if std::fs::metadata(&p).map_err(|e| e.to_string())?.len() > 8 << 20 { return Err("larger than 8 MB".into()); }
+    if std::fs::metadata(&p).map_err(|e| e.to_string())?.len() > IMAGE_MAX as u64 { return Err("larger than 8 MB".into()); }
     Ok(format!("data:{mime};base64,{}", base64(&std::fs::read(&p).map_err(|e| e.to_string())?)))
+}
+
+/// What kind of picture these bytes begin as.
+fn image_kind(b: &[u8]) -> Option<&'static str> {
+    match b {
+        [0x89, b'P', b'N', b'G', ..] => Some("image/png"),
+        [0xff, 0xd8, 0xff, ..] => Some("image/jpeg"),
+        [b'G', b'I', b'F', b'8', ..] => Some("image/gif"),
+        [b'B', b'M', ..] => Some("image/bmp"),
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => Some("image/webp"),
+        [_, _, _, _, b'f', b't', b'y', b'p', b'a', b'v', b'i', b'f' | b's', ..] => Some("image/avif"),
+        _ => None,
+    }
+}
+
+/// A picture on the web as a data URL, on the user's click alone (an answer's pictures never load by themselves: that tells
+/// their server who reads it, and an address can carry words out). Nothing goes along but tazuna's name: no cookies, no page
+/// it came from. What comes has to be a picture by its first bytes (an SVG by its type), up to 8 MB, within 20 seconds; the
+/// page shows it as one, so nothing in it runs.
+#[tauri::command]
+async fn web_image(url: String) -> Result<String, String> {
+    if !(url.starts_with("https://") || url.starts_with("http://")) || url.len() > 4096 { return Err("not a web address".into()); }
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default(); // (fails only where one is there already: the updater's)
+    }
+    let said = |e: reqwest::Error| if e.is_timeout() { "the site did not answer in time" } else if e.is_connect() { "the site could not be reached" } else { "the site's answer could not be read" }.to_string();
+    let client = reqwest::Client::builder().user_agent(concat!("tazuna/", env!("CARGO_PKG_VERSION"))).referer(false)
+        .redirect(reqwest::redirect::Policy::limited(5)).timeout(std::time::Duration::from_secs(20)).build().map_err(said)?;
+    let mut r = client.get(&url).header("accept", "image/*").send().await.map_err(said)?;
+    if !r.status().is_success() { return Err(format!("the site answered with an error ({})", r.status().as_u16())); }
+    let svg = r.headers().get("content-type").and_then(|t| t.to_str().ok()).is_some_and(|t| t.starts_with("image/svg+xml"));
+    if r.content_length().is_some_and(|n| n > IMAGE_MAX as u64) { return Err("larger than 8 MB".into()); }
+    let mut bytes = vec![];
+    while let Some(part) = r.chunk().await.map_err(said)? {
+        if bytes.len() + part.len() > IMAGE_MAX { return Err("larger than 8 MB".into()); }
+        bytes.extend_from_slice(&part);
+    }
+    let mime = image_kind(&bytes).or(svg.then_some("image/svg+xml")).ok_or("there is no picture at that address")?;
+    Ok(format!("data:{mime};base64,{}", base64(&bytes)))
 }
 
 /// Resolves `path` inside canonicalized `cwd` or any canonicalized `extra_dirs` (added folders; review 25, D3).
@@ -2307,7 +2349,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--automations-due") {
         std::process::exit(automations_due());
     }
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
@@ -2399,6 +2441,60 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    /// A picture on the web: one by its bytes, whatever its name or type; a page, an error, a huge one and another scheme are
+    /// refused in words; nothing but tazuna's name goes along.
+    #[test]
+    fn a_web_picture_is_one() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = format!("http://{}", server.local_addr().unwrap());
+        let asked = std::thread::spawn(move || (0..7).map(|_| {
+            let (mut s, _) = server.accept().unwrap();
+            let mut b = [0u8; 4096];
+            let n = s.read(&mut b).unwrap();
+            let asked = String::from_utf8_lossy(&b[..n]).to_string();
+            let (status, kind, body): (&str, &str, Vec<u8>) = match asked.split(' ').nth(1).unwrap() {
+                "/a" => ("200 OK", "text/plain", b"\x89PNG\r\n\x1a\nrest".to_vec()),
+                "/b" => ("200 OK", "image/svg+xml; charset=utf-8", b"<svg/>".to_vec()),
+                "/page.png" => ("200 OK", "text/html", b"<html>sign in</html>".to_vec()),
+                "/big" => ("200 OK", "image/png", vec![0x89; (8 << 20) + 1]),
+                "/away" => ("302 Found\r\nLocation: /a", "text/plain", vec![]),
+                _ => ("404 Not Found", "text/plain", vec![]),
+            };
+            let _ = s.write_all(format!("HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes());
+            let _ = s.write_all(&body);
+            asked.to_lowercase()
+        }).collect::<Vec<_>>());
+        let get = |u: &str| tauri::async_runtime::block_on(super::web_image(u.to_string()));
+        assert!(get(&format!("{at}/a")).unwrap().starts_with("data:image/png;base64,iVBORw0KGgpyZXN0"));
+        assert_eq!(get(&format!("{at}/b")).unwrap(), "data:image/svg+xml;base64,PHN2Zy8+");
+        assert_eq!(get(&format!("{at}/page.png")).unwrap_err(), "there is no picture at that address");
+        assert_eq!(get(&format!("{at}/big")).unwrap_err(), "larger than 8 MB");
+        assert_eq!(get(&format!("{at}/none")).unwrap_err(), "the site answered with an error (404)");
+        assert!(get(&format!("{at}/away")).unwrap().starts_with("data:image/png"));
+        for sent in asked.join().unwrap() {
+            assert!(sent.contains("user-agent: tazuna/") && !sent.contains("cookie") && !sent.contains("referer"), "{sent}");
+        }
+        for u in ["file:///etc/hosts", "ftp://x/y.png", "javascript:1", ""] { assert_eq!(get(u).unwrap_err(), "not a web address"); }
+        assert_eq!(get("http://127.0.0.1:1/x.png").unwrap_err(), "the site could not be reached");
+    }
+
+    /// A picture's path as an answer writes it: from the folder, whole, or from the home folder.
+    #[test]
+    fn a_picture_by_its_path() {
+        let dir = std::env::temp_dir().join(format!("tz-picture-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a b.png"), b"x").unwrap();
+        let get = |p: &str, cwd: Option<&str>| tauri::async_runtime::block_on(super::image_data(p.to_string(), cwd.map(String::from)));
+        let here = dir.to_str().unwrap();
+        assert_eq!(get("a b.png", Some(here)).unwrap(), "data:image/png;base64,eA==");
+        assert_eq!(get(&format!("{here}/a b.png"), None).unwrap(), "data:image/png;base64,eA==");
+        assert!(get("a b.png", None).is_err() && get("a.txt", Some(here)).is_err());
+        let none = get("~/no-such-folder-of-tazuna/x.png", Some(here)).unwrap_err();
+        assert!(none.contains("os error"), "{none}"); // (looked for at home, not in a folder named ~)
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn the_window_can_request_completions() {
         assert!(super::is_window_op(&serde_json::json!({"op": "complete"})));

@@ -5,7 +5,7 @@ import { CopyWords, useCopy } from "./Copied";
 import { EARLIER_NOW } from "../lib/earlier";
 import { foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
-import { ImageLightbox } from "./Composer";
+import { answerPics, elsewhere, Viewer, type Pic } from "./Pictures";
 import { attachments, generated, IMAGE_FILE, pctText, tenths, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep } from "./Sep";
@@ -620,8 +620,8 @@ function Attachments({ files }: { files: string[] }) {
           </span>
         ))}
       </div>
-      {/* unified focus-trapped ImageLightbox matching Composer attachment preview (review 25, P2) */}
-      {big && src[big] && <ImageLightbox src={src[big]} name={name(big)} path={big} onClose={() => setBig(null)} />}
+      {/* in the window's one viewer, the message's other pictures an arrow away */}
+      {big && src[big] && <Viewer pics={files.filter((f) => src[f]).map((f) => ({ src: src[f], name: name(f), path: f }))} at={files.filter((f) => src[f]).indexOf(big)} onClose={() => setBig(null)} />}
     </>
   );
 }
@@ -696,25 +696,27 @@ function CopyAnswer({ text }: { text: string }) {
   );
 }
 
-/** The image files an answer names (`out/chart.png` in code marks, or a markdown image), shown under it: up to four, each
- * only if it is there to read. Until desktop 0.1.87 a picture the agent made was a line of path. A click shows it whole. */
+/** The image files an answer only names (`out/chart.png` in code marks), shown under it: up to four, each only if it is there
+ * to read; one put into the answer as a picture stands where it is (Pictures.tsx). A click opens the viewer, on all of the
+ * answer's pictures. Until desktop 0.1.87 a picture the agent made was a line of path. */
 export function MessageImages({ message: m }: { message: Message }) {
   const { onImage } = useTranscript();
-  const paths = m.role === "agent" ? [...new Set([...m.prose.join("\n").matchAll(/`([^`\s]+\.(?:png|jpe?g|gif|webp|svg))`|!\[[^\]\n]*\]\(([^)\s]+\.(?:png|jpe?g|gif|webp|svg))\)/gi)]
-    .map((x) => x[1] ?? x[2]).filter((p) => !/^(https?|data):/.test(p)))].slice(0, 4) : [];
-  const [got, setGot] = useState<Record<string, string>>({}), [big, setBig] = useState<string | null>(null);
+  const prose = m.role === "agent" ? m.prose.join("\n") : "";
+  const paths = [...new Set([...prose.matchAll(/`([^`\s]+\.(?:png|jpe?g|gif|webp|svg))`/gi)].map((x) => x[1]).filter((p) => !/^(https?|data):/.test(p) && !elsewhere(p) && !prose.includes(`](${p})`)))].slice(0, 4);
+  const [got, setGot] = useState<Record<string, string>>({}), [show, setShow] = useState<{ pics: Pic[]; at: number } | null>(null);
   useEffect(() => { for (const p of paths) if (onImage && !got[p]) onImage(p).then((src) => setGot((g) => ({ ...g, [p]: src }))).catch(() => {}); }, [paths.join("|")]);
   const shown = paths.filter((p) => got[p]);
   if (!shown.length) return null;
   return (
     <div className="mt-1 flex flex-wrap gap-2">
       {shown.map((p) => (
-        <button key={p} onClick={() => setBig(big === p ? null : p)} title={big === p ? "Smaller" : "Show it whole"} aria-label={`${p}: ${big === p ? "smaller" : "show it whole"}`}
-          className={`overflow-hidden rounded-lg border border-line bg-card p-0 text-left hover:border-line-strong ${big === p ? "w-full" : ""}`}>
-          <img src={got[p]} alt={p} className={big === p ? "block w-full" : "block max-h-[180px] max-w-[320px] object-contain"} />
+        <button key={p} onClick={(e) => setShow(answerPics(e.currentTarget))} data-pic={p} data-name={p} title="Show it larger" aria-label={`${p}: show it larger`}
+          className="overflow-hidden rounded-lg border border-line bg-card p-0 text-left hover:border-line-strong">
+          <img src={got[p]} alt={p} className="block max-h-[180px] max-w-[320px] object-contain" />
           <span className="block truncate border-t border-line-soft px-2 py-1 font-mono text-[11.5px] text-faint">{p}</span>
         </button>
       ))}
+      {show && <Viewer {...show} onClose={() => setShow(null)} />}
     </div>
   );
 }

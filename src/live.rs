@@ -261,6 +261,10 @@ const ANSWER_REVIEW: &str = "Before you finish, check your answer against the co
 
 const COVER_ALL_RULE: &str = "Make your change, and its tests, cover every command, flag or API the task names, and each one's error cases, not only the main path: read the code behind each one before you change it.";
 
+/// The desktop app's conversations (2026-12-24, `Live::window`): its answers draw a picture where it is named and a Mermaid
+/// block as a diagram; without a word of it the agent said where the file was. About 70 tokens a request, cached.
+const WINDOW_RULE: &str = "Your answers show in a window that draws pictures and diagrams in place: write an image file as ![what it shows](path) on a line of its own, and a diagram as a ```mermaid block (flowchart, sequence, state, class, ER or Gantt). Use them only where seeing says more than reading.";
+
 /// Live sessions in the repo profile (2026-12-01): claude refused git and edits outside a worktree it had entered, and the
 /// agent told the user to open a session in the other repository and paste a prompt there. ExitWorktree (keep) leaves the
 /// isolation and keeps the worktree. About 40 tokens a request, cached.
@@ -946,6 +950,9 @@ pub struct Live {
     pub alone: Option<String>,
     /// What its instructions say of that ("" where it goes on with a conversation).
     pub alone_note: String,
+    /// The conversation shows in the desktop app (`tazuna app-server`), whose answers draw pictures and diagrams: the agent is
+    /// told so (`WINDOW_RULE`), or it names a file and leaves you to open it. Never in the terminal, nor in a benchmark's run.
+    pub window: bool,
     pub left_out: Vec<String>,
     requests_sent: u64,
     /// Commands claude started that have not finished: claude wakes up again for background ones, so the session is
@@ -1174,6 +1181,7 @@ impl Live {
             side_trust: false,
             alone: None,
             alone_note: String::new(),
+            window: false,
             left_out: vec![],
             requests_sent: 0,
             tasks_done: None,
@@ -3608,6 +3616,10 @@ impl Live {
             p.push_str("\n- ");
             p.push_str(FINISH_RULES);
         }
+        if self.window {
+            p.push_str("\n- ");
+            p.push_str(WINDOW_RULE);
+        }
         self.with_note(p)
     }
 
@@ -3863,7 +3875,7 @@ impl Live {
                 let quick = (!scoped && std::env::var_os("TAZUNA_QUICK_BUILD").is_some()).then_some(QUICK_BUILD_RULE);
                 // live only (a bench task stays in its repository), where claude has its worktree tools
                 let worktree = (self.mode != "headless" && !boss && !self.repo_tools_core).then_some(WORKTREE_RULE);
-                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), (scoped && std::env::var_os("TAZUNA_TEST_SCOPE_RULE").is_some()).then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE), worktree, Some(self.alone_note.as_str()).filter(|n| !n.is_empty())]
+                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), (scoped && std::env::var_os("TAZUNA_TEST_SCOPE_RULE").is_some()).then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE), worktree, self.window.then_some(WINDOW_RULE), Some(self.alone_note.as_str()).filter(|n| !n.is_empty())]
                     .into_iter()
                     .flatten()
                     .collect();
@@ -5728,6 +5740,25 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// The desktop app's agent knows that its answers draw pictures, on every path; a terminal's or a benchmark's never hears it.
+    #[cfg(unix)]
+    #[test]
+    fn only_the_window_is_told_of_its_pictures() {
+        for (profile, says) in [(Profile::Repo, true), (Profile::Repo, false), (Profile::Lean, true), (Profile::Lean, false), (Profile::Chat, true)] {
+            let (mut live, dir) = stub::live(&format!("window-{profile:?}-{says}"));
+            (live.profile, live.window) = (profile, says);
+            assert_eq!(live.mid_prompt().matches(WINDOW_RULE).count(), usize::from(says));
+            live.send_typed("draw the chart").unwrap();
+            let a = stub::started(&dir);
+            // (the lean profile's prompt goes as a file; a chat has no tools, so no picture to show)
+            let told = match profile {
+                Profile::Lean => std::fs::read_to_string(stub::flag(&a, "--system-prompt-file").unwrap()).unwrap().contains(WINDOW_RULE),
+                _ => a.iter().any(|x| x.contains(WINDOW_RULE)),
+            };
+            assert_eq!(told, says && profile != Profile::Chat, "{profile:?} {says}: {a:?}");
+        }
+    }
+
     /// /add-dir: claude starts again with each added folder as `--add-dir` and resumes the conversation; a resumed one gets
     /// them back from its recording; a live repo-profile session's prompt has the worktree line, a headless one's not.
     #[cfg(unix)]
@@ -5748,6 +5779,8 @@ mod tests {
         assert_eq!((stub::flag(&a, "--add-dir"), stub::flag(&a, "--resume").as_deref()), (Some(real.display().to_string()), Some("proj-1")));
         // (the stand-in writes an argument a line: the prompt's last line is the rule)
         assert!(a.iter().any(|x| x == WORKTREE_RULE) && a.contains(&"--append-system-prompt".to_string()), "{a:?}");
+        // the window's sentence only in the window: the desktop app draws pictures, a terminal shows their text
+        assert!(!a.iter().any(|x| x == WINDOW_RULE) && !live.mid_prompt().contains(WINDOW_RULE));
         // a resume: restarted (nothing carried), then its recording replayed
         let mut again = stub::in_dir(&dir, "rec2.jsonl");
         again.restart(Some("proj-1".into())).unwrap();
