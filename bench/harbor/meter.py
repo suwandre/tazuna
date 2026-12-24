@@ -21,7 +21,9 @@ ap.add_argument("--port", type=int, default=8790)
 ap.add_argument("--host", default="172.17.0.1", help="docker's bridge: reached from the containers, not from outside")
 ap.add_argument("--log", required=True)
 ap.add_argument("--upstream", default="https://openrouter.ai/api/v1")
-ap.add_argument("--key-file")
+ap.add_argument("--key-file", help="the real key; several, comma-separated: the next one is for a call the first refused twice (a backup seller)")
+ap.add_argument("--patience", type=float, default=0, help="seconds a refused call (429, 5xx, no connection) is asked again before the agent hears of it")
+ap.add_argument("--quiet", type=float, default=900, help="seconds upstream may send nothing before the call counts as broken")
 ap.add_argument("--only", help="upstream provider(s), comma-separated")
 ap.add_argument("--effort")
 ap.add_argument("--model", help="the model asked for upstream, whatever the agent names: for a pinned Antseed seller PEER@MODEL")
@@ -32,10 +34,11 @@ ap.add_argument("--wait", type=float, default=5, help="seconds before the second
 ap.add_argument("--dump", help="a folder for the raw stream of every lost answer")
 ap.add_argument("--replay")
 A = ap.parse_args()
-KEY = Path(A.key_file).expanduser().read_text().strip() if A.key_file else ""
+KEYS = [Path(f).expanduser().read_text().strip() for f in A.key_file.split(",")] if A.key_file else []
 SCRIPT = Path(A.replay).read_text() if A.replay else None
-assert SCRIPT is not None or KEY, "--key-file or --replay"
-LOCK, SPENT = threading.Lock(), [0.0]
+assert SCRIPT is not None or KEYS and all(KEYS), "--key-file or --replay"
+LOCK, SPENT, SWITCH = threading.Lock(), [0.0], [0, 0.0]
+ZERO = "\u200b"  # an invisible character two of SubRouter's sellers put before every answer's text (2026-12-24): taken off
 
 
 def row(**r):
@@ -63,6 +66,45 @@ def lost(said, thought, tools, fin, usage):
         return "empty"
     cut = re.search(r"(:|<(t|to|too|tool\w*))$", said.strip()) or len(said) + thought < 1.5 * (usage.get("completion_tokens") or 0)
     return "cut" if cut else None
+
+
+def ask(data, trial):
+    """The upstream's answer to one call, and which key got it. A refusal waits and goes again for --patience seconds, from the
+    third try on with the next key, where the calls of the next ten minutes start too: the board runs a trial again when its
+    provider turned it away, here it is not turned away in the first place. Each refusal has its row. An empty account (not a
+    seller's own empty one) ends the bench: every later call gets 402."""
+    t0, n, full, first = time.time(), 0, 40, SWITCH[0] if time.time() < SWITCH[1] else 0
+    while True:
+        k = (first + n // 2) % len(KEYS)
+        req = urllib.request.Request(A.upstream + "/chat/completions", data, {"content-type": "application/json", "authorization": "Bearer " + KEYS[k], "user-agent": "tazuna-bench"})
+        s = time.time()
+        try:
+            r = urllib.request.urlopen(req, timeout=A.quiet)
+            if k != first:
+                SWITCH[:] = k, time.time() + 600
+            return r, k
+        except urllib.error.HTTPError as e:
+            code, body = e.code, e.read()
+        except OSError as e:
+            code, body = 502, json.dumps({"error": {"message": "upstream unreachable: " + str(e)[:200]}}).encode()
+        if code == 402 and full and b"in flight" in body:  # Antseed's gateway holds money for each request in flight
+            full -= 1
+            time.sleep(15)
+            continue
+        if re.search(rb"insufficient_user_quota|pre_consume_token_quota_failed", body):
+            with LOCK:
+                SPENT[0] = max(SPENT[0], A.max_usd)
+            code = 402
+        row(trial=trial, status=code, key=k, error=body[:300].decode("utf-8", "replace"), s=round(time.time() - s, 1))
+        wait, again = min(3 * 2 ** n, 30), code in (408, 409, 429) or code >= 500 or len(KEYS) > 1 and code in (401, 402, 403, 404)
+        if not again or SPENT[0] >= A.max_usd or time.time() - t0 + wait > A.patience:
+            raise Refused(code, body)
+        n += 1
+        time.sleep(wait)
+
+
+class Refused(Exception):
+    pass
 
 
 class H(BaseHTTPRequestHandler):
@@ -104,29 +146,13 @@ class H(BaseHTTPRequestHandler):
             if left < A.repair - 1:
                 time.sleep(A.wait)
             t0, usage, who, why = time.time(), {}, None, None
-            req = urllib.request.Request(A.upstream + "/chat/completions", data, {"content-type": "application/json", "authorization": "Bearer " + KEY})
             try:
-                for full in range(40, -1, -1):  # Antseed's gateway holds money for each request in flight: 402 until some are charged
-                    try:
-                        r = urllib.request.urlopen(req, timeout=900)
-                        break
-                    except urllib.error.HTTPError as e:
-                        body = e.read()
-                        if not full or e.code != 402 or b"in flight" not in body:
-                            raise
-                        time.sleep(15)
-            except urllib.error.HTTPError as e:
-                row(trial=trial, status=e.code, error=body[:300].decode("utf-8", "replace"), s=round(time.time() - t0, 1))
+                r, k = ask(data, trial)
+            except Refused as e:
                 if begun and left:
                     time.sleep(3)
                     continue
-                return None if begun else self.send(e.code, body)
-            except OSError as e:
-                row(trial=trial, status=502, error=str(e)[:300])
-                if begun and left:
-                    time.sleep(3)
-                    continue
-                return None if begun else self.send(502, b'{"error":{"message":"upstream unreachable"}}')
+                return None if begun else self.send(*e.args)
             try:
                 if q.get("stream"):
                     if not begun:
@@ -141,11 +167,14 @@ class H(BaseHTTPRequestHandler):
                     usage, who = d.get("usage") or {}, d.get("provider")
                     c = (d.get("choices") or [{}])[0]
                     m = c.get("message") or {}
+                    if (m.get("content") or "").startswith(ZERO):
+                        m["content"] = m["content"].lstrip(ZERO)
+                        body = json.dumps(d).encode()
                     why = lost(m.get("content") or "", len(m.get("reasoning_content") or m.get("reasoning") or ""), m.get("tool_calls"), c.get("finish_reason"), usage)
                     if not (why and left):
                         self.send(200, body)
             finally:  # a container that is gone mid-answer still cost what it cost
-                row(trial=trial, status=200, provider=who, input=usage.get("prompt_tokens"), output=usage.get("completion_tokens"),
+                row(trial=trial, status=200, key=k, provider=who, input=usage.get("prompt_tokens"), output=usage.get("completion_tokens"),
                     effort=q.get("reasoning_effort") or q.get("reasoning"), cached=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
                     cost=cost(usage, len(data)), s=round(time.time() - t0, 1), **({"lost": why} if why else {}))
             if not why:
@@ -173,6 +202,9 @@ class H(BaseHTTPRequestHandler):
                     usage, who, broke = d.get("usage") or usage, d.get("provider") or who, d.get("error") or broke
                     for c in d.get("choices") or []:
                         m = c.get("delta") or {}
+                        if not said and (m.get("content") or "").startswith(ZERO):
+                            m["content"] = m["content"].lstrip(ZERO)
+                            line = b"data: " + json.dumps(d).encode() + b"\n"
                         said, tools = said + (m.get("content") or ""), tools or bool(m.get("tool_calls"))
                         thought += len(m.get("reasoning_content") or m.get("reasoning") or "")
                         fin = c.get("finish_reason") or fin
