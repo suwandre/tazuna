@@ -17,6 +17,8 @@ async function run(browser, theme) {
   await p.addInitScript(fixture);
   await p.addInitScript(() => {
     if (!sessionStorage.getItem('seeded')) localStorage.setItem('tazuna.draft-files.new', JSON.stringify(Array.from({ length: 18 }, (_, i) => `/workspace/analysis/week-${i + 1}-summary.md`)));
+    // (the terminal as a tab of the work panel, where the bridge of this file looks for it)
+    localStorage.setItem('tazuna.terminal-at', 'side');
     sessionStorage.setItem('seeded', '1');
   });
   await p.goto(url);

@@ -44,7 +44,7 @@ async function open(browser, { w = 1440, h = 900, theme = 'light', panel = 300, 
   // (the mock says Linux: the system asked for stands)
   await context.addInitScript((ua) => { const d = Object.defineProperty; d(navigator, 'userAgent', { get: () => ua }); Object.defineProperty = (o, k, v) => (o === navigator && k === 'userAgent' ? o : d(o, k, v)); }, ua);
   await context.addInitScript(fs.readFileSync(path.join(__dirname, 'mock.js'), 'utf8')); await context.addInitScript(core);
-  await context.addInitScript((n) => { localStorage.setItem('tazuna.panel-width', String(n)); localStorage.setItem('tazuna.panel-open', '1'); }, panel);
+  await context.addInitScript((n) => { localStorage.setItem('tazuna.panel-width', String(n)); localStorage.setItem('tazuna.panel-open', '1'); localStorage.setItem('tazuna.terminal-at', 'side'); }, panel);
   const p = await context.newPage(), errors = []; p.setDefaultTimeout(6000);
   p.on('pageerror', (e) => errors.push(String(e).split('\n')[0])); p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text().slice(0, 300)); });
   await p.goto(url);

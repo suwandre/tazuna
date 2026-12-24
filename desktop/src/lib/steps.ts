@@ -120,18 +120,26 @@ export function readRange(offset: unknown, limit: unknown): { from: number; coun
   return r && Number(r[2]) >= Number(r[1]) ? { from: Math.max(1, Number(r[1])), count: count ?? Number(r[2]) - Number(r[1]) + 1 } : null;
 }
 
-// the own loop's notes around a result: before it ("[read #2]", "[the same call 3 times in a row: …]"), after it ("[lines
-// 1-40 of 90; …]", "[truncated 120 chars]"), or in its place ("[unchanged since read #2 above: …]")
-const LEAD = /^\[(read #\d+|the same call \d+ times in a row\b.*|unchanged since read #\d+\b.*)\]$/, TAIL = /^\[(lines \d+-\d+ of \d+\b.*|truncated \d+ chars)\]$/;
+// the own loop's notes around a result, written for the model: before it ("[read #2]", "[the same call 3 times in a row: …]"),
+// in its place ("[unchanged since read #2 above: …]"), after it ("[lines 1-40 of 90; read with offset=41 for more]",
+// "[truncated 120 chars]"). Those that say something to you are said in words, the others go (review 55)
+const LEAD: [RegExp, string][] = [[/^\[read #\d+\]$/, ""], [/^\[the same call \d+ times in a row\b.*\]$/, ""], [/^\[unchanged since read #\d+\b.*\]$/, "Unchanged since it was read above"]];
+const TAIL: [RegExp, string][] = [[/^\[lines (\d+)-(\d+) of (\d+)\b.*\]$/, "Lines $1–$2 of $3"], [/^\[truncated (\d+) chars\]$/, "$1 more characters, not shown"]];
+function noted(text: string): { before: string[]; lines: string[]; after: string[] } {
+  const lines = linesOf(text), of = (l: string, all: [RegExp, string][]) => { const hit = all.find(([r]) => r.test(l)); return hit && l.replace(...hit); };
+  const before: string[] = [], after: string[] = [];
+  for (let s = lines.length ? of(lines[0], LEAD) : undefined; s !== undefined; s = lines.length ? of(lines[0], LEAD) : undefined) { lines.shift(); if (s) before.push(s); }
+  for (let s = lines.length ? of(lines.at(-1)!, TAIL) : undefined; s !== undefined; s = lines.length ? of(lines.at(-1)!, TAIL) : undefined) { lines.pop(); after.unshift(s); }
+  return { before, lines, after };
+}
+/** What a command printed, its notes said in words. */
+export const withNotes = (text: string) => (/^\[|\]\s*$/.test(text) ? (({ before, lines, after }) => [...before, ...lines, ...after].join("\n"))(noted(text)) : text);
 /** The own loop's read: the file's text alone (never "12→" numbers: a TSV's first column is its own), numbered from line
  * `from` (null: not known, no numbers), its notes before and after it unnumbered. */
 export function fromLine(text: string, from: number | null): Row[] {
-  const lines = linesOf(text), note = (code: string): Row => ({ n: null, code, plain: true });
-  let i = 0, end = lines.length;
-  while (i < end && LEAD.test(lines[i])) i++;
-  while (end > i && TAIL.test(lines[end - 1])) end--;
+  const { before, lines, after } = noted(text), note = (code: string): Row => ({ n: null, code, plain: true });
   let n = from ?? 0;
-  return [...lines.slice(0, i).map(note), ...lines.slice(i, end).map((code) => ({ n: from == null ? null : n++, code })), ...lines.slice(end).map(note)];
+  return [...before.map(note), ...lines.map((code) => ({ n: from == null ? null : n++, code })), ...after.map(note)];
 }
 
 /** grep -n and rg -n output: "12:code" (one file), "path:12:code" (several), a context line with "-" for ":", "--" between
@@ -244,12 +252,14 @@ export function demo() {
   // a read's and a search's numbers into the gutter
   eq(numberedRows("   988→  // clearing holds.\n   989→}\n\n<system-reminder>x</system-reminder>"), [{ n: 988, code: "  // clearing holds." }, { n: 989, code: "}" }, { n: null, code: "", plain: true }, { n: null, code: "<system-reminder>x</system-reminder>", plain: true }], "Read's numbers");
   eq(numberedRows("     7\tlet a = 1;")?.[0], { n: 7, code: "let a = 1;" }, "cat -n's");
-  eq(fromLine("[read #2]\nfn a() {}\n}\n[lines 40-41 of 90; read with offset=42 for more]", 40).map((r) => r.n), [null, 40, 41, null], "the own loop's read");
+  eq(fromLine("[read #2]\nfn a() {}\n}\n[lines 40-41 of 90; read with offset=42 for more]", 40).map((r) => r.n ?? r.code), [40, 41, "Lines 40–41 of 90"], "the own loop's read");
+  eq([fromLine("[unchanged since read #2 above: same lines, same content]", 1).map((r) => r.code), withNotes("[the same call 3 times in a row: use what it returned, or do something different]\n[a] b\n[truncated 120 chars]"), withNotes("[ok]\n1 [x]")],
+    [["Unchanged since it was read above"], "[a] b\n120 more characters, not shown", "[ok]\n1 [x]"], "the loop's notes, in words");
   // review: the own loop's offsets as the core reads them, its notes unnumbered, a TSV's first column its own, CRLF
   eq([readRange("100,140", undefined), readRange(" 7 ", 5), readRange("100-90", undefined), readRange(undefined, "x"), readRange(0, undefined)],
     [{ from: 100, count: 41 }, { from: 7, count: 5 }, null, null, { from: 1, count: null }], "readRange");
   eq(resultCode("read", { path: "a.ts", offset: "100,140" }, "[the same call 3 times in a row: use what it returned, or do something different]\n[read #4]\nlet a;\nlet b;")?.rows.map((r) => r.n),
-    [null, null, 100, 101], "the own loop's notes and string offset");
+    [100, 101], "the own loop's notes and string offset");
   eq(resultCode("read", { path: "fruit.tsv" }, "1\tapple\t3\n2\tpear\t5")?.rows[0], { n: 1, code: "1\tapple\t3" }, "a TSV read by the own loop keeps its first column");
   eq(resultCode("read", { path: "Cargo.toml" }, "[package]\nname = \"x\"")?.rows.map((r) => r.n), [1, 2], "a TOML table is line 1, not a note");
   eq([numberedRows("     1→a\r\n     2→b\r\n")?.map((r) => r.code), grepRows("3:x\r\n4:y").map((r) => r.code), editPiece("a\r\nb\r\n", "a\r\nc\r\n").lines],

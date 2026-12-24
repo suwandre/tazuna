@@ -5,6 +5,7 @@ import { CopyWords, useCopy } from "./Copied";
 import { EARLIER_NOW } from "../lib/earlier";
 import { foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
+import { Printed } from "./Printed";
 import { answerPics, elsewhere, Viewer, type Pic } from "./Pictures";
 import { attachments, generated, IMAGE_FILE, pctText, tenths, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
@@ -99,7 +100,7 @@ function CheckRow({ c, undone, className = "" }: { c: Checked; undone?: boolean;
         </span>
         {c.output && !undone && <button onClick={() => setOpen(!open)} aria-expanded={open} className={quietButton}>{open ? "Hide output" : "Show output"}</button>}
       </div>
-      {open && !undone && <pre className="mx-3 mb-2.5 max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]">{c.output}</pre>}
+      {open && !undone && <pre className="mx-3 mb-2.5 max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]"><Printed text={c.output ?? ""} /></pre>}
     </div>
   );
 }

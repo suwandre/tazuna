@@ -92,7 +92,7 @@ const recent = (): string[] => { try { return JSON.parse(localStorage.getItem(RE
 const START_MODEL = "tazuna.start-model.";
 // With Claude signed out, a kind with no pick of its own takes the other kind's: the first project after a chat on another
 // model started on Sonnet and failed (review 12's own check).
-let claudeSignedOut = false;  // the last setup reading said claude is signed out (set in App)
+let claudeSignedOut = false;  // the last setup reading said claude is signed out or not installed (set in App)
 /** Set once a message went on a model picked because Claude could not run: the "…, so this starts on X" line is said then. */
 const STARTED_SEEN = "tazuna.started-on.seen";
 const savedPick = (kind: string): StartPick | null => { try { return JSON.parse(localStorage.getItem(START_MODEL + kind) ?? "null"); } catch { return null; } };
@@ -887,7 +887,7 @@ export default function App() {
       // signed in or out since: the catalog's Claude rows change with it
       if (claudeRef.current && claudeRef.current.claude_login !== s.claude_login) core.models().catch(() => {});
       setClaude(s);
-      claudeSignedOut = s.claude_login === false;
+      claudeSignedOut = s.claude === null || s.claude_login === false;
     });
     const back = () => { if (claudeRef.current?.claude_login === false) core.setup().catch(() => {}); };
     window.addEventListener("focus", back);
@@ -896,7 +896,8 @@ export default function App() {
   useEffect(() => { if (inTauri && up) core.setup().catch(() => {}); }, [up]);
   // signed in in a terminal, then Retry: the answer came, and "Claude isn't signed in" still stood under it
   useEffect(() => { if (inTauri && claudeRef.current?.claude_login === false) core.setup().catch(() => {}); }, [allTurns]);
-  const noneRuns = !!models && !models.choices.some((c) => !c.why_not && !c.model_server);
+  // (a model server of your own runs them too: with one saved, "No model can run yet" stood under it, review 55)
+  const noneRuns = !!models && !models.choices.some((c) => !c.why_not);
   const line = inTauri ? routeLine(choice, view, rows, models?.choices ?? []) : null;
   // where the conversation's numbers stand (Settings › Appearance): the composer's strip under the box (the default) or
   // above it, the status bar, or nowhere; each number once (design review 14, M-A of mockups/v13.html)
@@ -1534,13 +1535,17 @@ export default function App() {
   useEffect(() => {
     if (!fresh || !view || !models || !claude || autoPicked.current.has(active)) return;
     const why = claude.claude === null ? "Claude Code isn't installed" : claude.claude_login === false ? "Claude isn't signed in" : "";
-    if (!why || choice?.url || !/^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model) || startModel(folder)?.url) return;
-    const runs = models.choices.filter((c) => !c.model_server && !c.why_not && c.url), free = runs.filter(isFree);
-    const best = [...(free.length ? free : runs)].sort((a, b) => (parseFloat(b.bench ?? "") || 0) - (parseFloat(a.bench ?? "") || 0))[0];
+    if (!why || choice?.url || !/^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model)) return;
+    // the one last picked for this kind of conversation, or for the other (this core started before it was known that Claude
+    // is out); then a server of your own, a free one, any with a key
+    const left = startModel(folder), runs = models.choices.filter((c) => !c.why_not && c.url);
+    const top = (all: ModelChoice[]) => [...all].sort((a, b) => (parseFloat(b.bench ?? "") || 0) - (parseFloat(a.bench ?? "") || 0))[0];
+    const mine = left?.url ? runs.find((c) => c.model === left.model && c.url === left.url && (c.key_env ?? null) === (left.key_env ?? null)) : undefined;
+    const best = mine ?? top(runs.filter((c) => c.model_server)) ?? top(runs.filter(isFree)) ?? top(runs);
     if (!best) return;
     autoPicked.current.add(active);
     const label = modelLabel(best.model);
-    core.setModel(best).then(() => setStartedOn({ tid: active, model: best.model, label, free: isFree(best) && !/\bfree\b/i.test(label), why })).catch(() => {});
+    core.setModel(best, (mine && left?.effort) || undefined).then(() => setStartedOn({ tid: active, model: best.model, label, free: isFree(best) && !/\bfree\b/i.test(label), why })).catch(() => {});
   }, [fresh, view?.model, models, claude, active]);
   // the subagents: the pill's batch (since your last message) and the tab's body (every one of the conversation)
   const batch = batchOf(view, refused);
@@ -1562,8 +1567,9 @@ export default function App() {
     if (!(key in shownOn.current)) shownOn.current[key] = modelNow; else if (shownOn.current[key] !== modelNow) shownOn.current[key] = null;
     return shownOn.current[key] === modelNow;
   };
-  const refusal = (refusedAt >= 0 && stands(`${active}:r${refusedAt}`) ? (view!.blocks[refusedAt] as { text: string }).text : undefined)
-    ?? (freshError?.kind === "notice" && stands(`${active}:f${view!.blocks.indexOf(freshError)}`) ? freshError.text : undefined);
+  // (both asked every time: the second, looked at only once the first was gone, stood on the model picked instead)
+  const refusedNow = refusedAt >= 0 && stands(`${active}:r${refusedAt}`), errorNow = freshError?.kind === "notice" && stands(`${active}:f${view!.blocks.indexOf(freshError)}`);
+  const refusal = refusedNow ? (view!.blocks[refusedAt] as { text: string }).text : errorNow ? freshError.text : undefined;
   // the start page's ledger reads the run log again when the page shows and when the day turns: yesterday's numbers stood
   // there overnight as "Today", and runs made in the terminal never came (design review 11)
   const [day, setDay] = useState(0);
@@ -1746,7 +1752,7 @@ export default function App() {
             ) : !choice?.model_server && fresh && startedOn?.tid === active && view?.model === startedOn.model && !localStorage.getItem(STARTED_SEEN) ? (
               <div role="status" className="flex items-center text-[11.5px] text-faint">{startedOn.why}, so this starts on {startedOn.label}{startedOn.free ? " (free)" : ""}<Sep />
                 <button onClick={chooseModel} className="font-medium text-accent-ink">Choose another</button></div>
-            ) : claudeOut ? (
+            ) : claudeOut && refusal ? null : claudeOut ? (
               // a conversation on Claude while it is signed out: every message would fail (design review 12)
               // (with no other model either, a first start: all of the ways to one)
               <div className="flex items-center text-[11.5px] text-faint">{noneRuns ? "No model can run yet: " : ""}{claude?.claude === null ? "Claude Code isn't installed" : "Claude isn't signed in"}<Sep />
@@ -1778,7 +1784,7 @@ export default function App() {
                   {editing.files > 0 && <div className="-mx-2 mt-1"><CheckRow on={editing.keep} onChange={() => setEditing({ ...editing, keep: !editing.keep })}><span className="text-ink">Also put back the {editing.files} file{editing.files === 1 ? "" : "s"} tazuna changed since</span></CheckRow></div>}</span>
                 <button onClick={() => { setEditing(null); setDraft({ text: "", n: Date.now() }); }} className={quietButton}>Cancel</button>
               </div>
-            ) : refusal && <Refusal text={refusal} onModel={chooseModel} />} onStop={stop}
+            ) : refusal && <Refusal text={refusal} onModel={chooseModel} onSetup={noneRuns ? () => setOverlay("setup") : undefined} />} onStop={stop}
             models={shownModels} onModels={inTauri ? () => core.models() : undefined}
             onRefreshModelList={inTauri ? (p?: string) => { core.refreshModelList(p).catch(() => {}); } : undefined}
             onModelServers={inTauri ? () => setManageServers(true) : undefined}
@@ -2444,17 +2450,17 @@ function LanesChip({ lanes, views, activeTid, onSwitch, onCompare }: {
 
 /** A send the core refused, as a notice over the box (design review 14: raw red text with backticks and a CLI hint): Claude
  * Code missing in words with its install page, any other refusal in its own words made readable; "Choose another model"
- * where the model is the cause. */
-function Refusal({ text, onModel }: { text: string; onModel: () => void }) {
+ * where the model is the cause (`onSetup`: none can run, so the ways to one). */
+function Refusal({ text, onModel, onSetup }: { text: string; onModel: () => void; onSetup?: () => void }) {
   const missing = /Claude Code \(the `claude` command\) is not installed|\bclaude not installed|starting claude[^:]*: (program not found|No such file)/i.test(text);
   const said = readableError(text);
   const model = missing || /\/model\b|claude|not signed in|no key|api key|provider/i.test(text);
   return (
     <div role="alert" className="mx-auto mb-2 flex max-w-[700px] items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-2 text-[12.5px] text-ink-2">
-      <span className="min-w-0 flex-1">{missing ? <span className="text-ink">Claude Code isn't installed.</span>
+      <span className="min-w-0 flex-1">{missing ? <span className="text-ink">{onSetup ? "Not sent: no model can run yet. Claude Code isn't installed." : "Claude Code isn't installed."}</span>
         : said.split(/(`[^`]+`)/).map((p, i) => (p.startsWith("`") ? <code key={i} className="font-mono text-[11.5px] text-ink">{p.slice(1, -1)}</code> : p))}</span>
       {missing && <button onClick={() => core.openLink("https://claude.com/claude-code").catch(() => {})} className={`flex-none ${quietButton}`}>Install page</button>}
-      {model && <button onClick={onModel} className={`flex-none ${quietButton}`}>Choose another model</button>}
+      {model && <button onClick={onSetup ?? onModel} className={`flex-none ${onSetup ? accentButton : quietButton}`}>{onSetup ? "Set up a model" : "Choose another model"}</button>}
     </div>
   );
 }

@@ -92,7 +92,8 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     const t = await open(browser);
     await t.one('Morning brief');
     await t.pick('How often', /^Every week\b/); await t.word('On which days').click();
-    for (const d of ['Monday', 'Friday']) await t.view.getByText(d, { exact: true }).click();
+    // (today's weekday is chosen from the start: a second click would take it away, each Monday and Friday)
+    for (const d of ['Monday', 'Friday']) { const box = t.view.getByRole('checkbox', { name: d, exact: true }); if (await box.getAttribute('aria-checked') !== 'true') await box.click(); }
     await t.p.keyboard.press('Escape'); await t.wait();
     await t.view.getByLabel('At what time').fill('07:45');
     await t.pick('Where it runs', /^Chat/);

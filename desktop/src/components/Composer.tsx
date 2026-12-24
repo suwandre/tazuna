@@ -308,12 +308,15 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     window.addEventListener("resize", resize);
     return () => { observer.disconnect(); cancelAnimationFrame(frame); window.removeEventListener("resize", resize); };
   }, [resize]);
-  // draft recovery: what is in the box is saved as it changes, under the conversation's key
-  const savedAt = useRef(draftKey);
+  // draft recovery: what is in the box is saved as it changes, under the conversation's key. Not as it comes: this runs a
+  // moment after the box is drawn, and a refused first message put back under its key in that moment was wiped by the empty
+  // box it left behind (review 55: with no model to run, the first message was gone)
+  const savedAt = useRef(draftKey), saved = useRef<unknown[]>([text, files, from]);
   useEffect(() => {
     if (!draftKey) return;
+    if (savedAt.current === draftKey && [text, files, from].every((x, i) => x === saved.current[i])) return;
     if (savedAt.current && savedAt.current !== draftKey) moveDraft(savedAt.current, draftKey);
-    savedAt.current = draftKey;
+    [savedAt.current, saved.current] = [draftKey, [text, files, from]];
     keep(DRAFT + draftKey, text);
     saveDraftFiles(draftKey, files);
     saveDraftFrom(draftKey, from);

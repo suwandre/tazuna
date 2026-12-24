@@ -9,7 +9,7 @@ async function run(browser, theme) {
   const p = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: theme });
   p.setDefaultTimeout(3200);
   p.on('pageerror', err => errors.push(err.message));
-  await p.addInitScript(fixture + `\n;localStorage.setItem('tazuna.theme','${theme}');`);
+  await p.addInitScript(fixture + `\n;localStorage.setItem('tazuna.theme','${theme}');localStorage.setItem('tazuna.terminal-at','side');`);
   await p.goto(url);
   const wait = (ms = 240) => p.waitForTimeout(ms), key = async k => { await p.keyboard.press(k); await wait(); };
   const click = async el => { await el.first().click(); await wait(); };

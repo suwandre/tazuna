@@ -33,6 +33,8 @@ const log = [];
     // `win`: a Windows agent (the terminal's Windows ways)
     await ctx.addInitScript(mac ? MOCK.replace("X11; Linux x86_64) Chrome/140", "Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15") + (process.env.LIGHTS === "0" ? "" : LIGHTS)
       : win ? MOCK.replace("X11; Linux x86_64", "Windows NT 10.0; Win64; x64") : MOCK);
+    // the terminal as a tab of the work panel (its place under the conversation: around.cjs)
+    await ctx.addInitScript('if (window === window.top) localStorage.getItem("tazuna.terminal-at") ?? localStorage.setItem("tazuna.terminal-at", "side")');
     if (extra) await ctx.addInitScript(extra);
     const p = await ctx.newPage(); p.errs = [];
     p.on("pageerror", (e) => p.errs.push(String(e)));

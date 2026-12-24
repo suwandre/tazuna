@@ -4,7 +4,9 @@ import { langOf, Markdown } from "../lib/markdown";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { tenths, type Change, type ToolStep } from "../lib/types";
 import { editPiece, numbered, parse, placeEdit, wordMarks, type FileDiff, type Piece } from "../lib/unidiff";
-import { editStart, linesOf, projectPath, readRange, resultCode, saysDone, shortPath, stripCd, type Row } from "../lib/steps";
+import { editStart, linesOf, projectPath, readRange, resultCode, saysDone, shortPath, stripCd, withNotes, type Row } from "../lib/steps";
+import { plain } from "../lib/ansi";
+import { Printed } from "./Printed";
 import { core } from "../lib/tazuna";
 import { CopyMark, useCopy } from "./Copied";
 import { CodeRow, MAX_ROWS, More } from "./DiffView";
@@ -237,8 +239,8 @@ function Result(props: { name: string; text: string; ok: boolean; input?: Record
 function result({ name, text, ok, input, cwd }: Parameters<typeof Result>[0]): ReactNode {
   if (RAW.test(bare(name))) {
     // a file's text (a read, a command that prints one file, a numbered search): as code, its numbers in a gutter
-    const file = ok ? resultCode(name, input, text) : null;
-    return file ? rowsBox(file.rows, file.lang ?? "text", cwd) : <div className={`${box} ${ok ? "" : "text-bad"}`}>{text}</div>;
+    const file = ok ? resultCode(name, input, plain(text)) : null;
+    return file ? rowsBox(file.rows, file.lang ?? "text", cwd) : <div className={`${box} ${ok ? "" : "text-bad"}`}><Printed text={withNotes(text)} /></div>;
   }
   try {
     const v = JSON.parse(text);
