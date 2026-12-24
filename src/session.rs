@@ -557,7 +557,7 @@ fn claude_list(model: &str) -> Option<(f64, f64, f64)> {
 
 /// The wall clock in Unix ms.
 #[inline(never)]
-fn wall_ms() -> f64 {
+pub fn wall_ms() -> f64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_millis() as f64)
 }
 

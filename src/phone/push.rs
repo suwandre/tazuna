@@ -183,8 +183,8 @@ const LONG: f64 = 120.0;
 pub struct News {
     /// open questions: since when, and which phones know
     asked: HashMap<String, (Instant, HashSet<String>)>,
-    /// conversations a phone wrote in, and which
-    wrote: HashMap<String, String>,
+    /// conversations a phone wrote in: which phone, and when (epoch ms)
+    wrote: HashMap<String, (String, u64)>,
     /// replies that ended: when, how the conversation stands since, and who may be told
     ended: Vec<(Instant, Value, Vec<String>)>,
     idle: Option<(Instant, Option<u64>)>,
@@ -196,16 +196,19 @@ impl News {
         !self.asked.is_empty() || !self.ended.is_empty()
     }
 
-    pub fn wrote(&mut self, c: &str, dev: &str) {
-        self.wrote.insert(c.into(), dev.into());
+    /// `came`: when its message reached this computer.
+    pub fn wrote(&mut self, c: &str, dev: &str, came: u64) {
+        self.wrote.insert(c.into(), (dev.into(), came));
     }
 
     /// A conversation's brief is `new` now, and was `old`; `names`: what a phone may call it.
     pub fn changed(&mut self, old: &Value, new: &Value, names: &HashSet<String>, conf: &Value) {
-        if old["busy"] != true || new["busy"] == true || new["ended_at"].is_null() || new["ended_at"] == old["ended_at"] {
+        let Some(end) = new["ended_at"].as_u64().filter(|_| new["busy"] != true && new["ended_at"] != old["ended_at"]) else { return };
+        // (a short reply can be over before a brief said that it runs: what a phone wrote before its end is answered by it)
+        if old["busy"] != true && !names.iter().any(|n| self.wrote.get(n).is_some_and(|w| w.1 <= end)) {
             return;
         }
-        let by: Vec<String> = names.iter().filter_map(|n| self.wrote.remove(n)).collect();
+        let by: Vec<String> = names.iter().filter_map(|n| self.wrote.remove(n)).map(|w| w.0).collect();
         let who = phones(conf).filter(|p| p.2["done"] == true).map(|p| p.0.to_string());
         let who: Vec<String> = if by.is_empty() {
             if new["secs"].as_f64().unwrap_or(0.0) < LONG || self.at(Duration::ZERO) < Some(120) { return }
@@ -430,7 +433,15 @@ mod tests {
         n.changed(&json!({"id": "s1", "busy": false, "ended_at": 1}), &done, &names, &conf());
         n.changed(&busy, &done, &names, &conf());
         assert!(!n.any(), "short, and nobody asked for it from a phone");
-        n.wrote("s1", "b");
+        // over before a brief said that it runs: told too, and only what ended after it was written
+        n.wrote("s1", "b", 3);
+        n.changed(&json!({"id": "s1", "busy": false, "ended_at": 1}), &done, &names, &conf());
+        assert!(!n.any(), "that one was over before");
+        n.wrote("s1", "b", 2);
+        n.changed(&json!({"id": "s1", "busy": false, "ended_at": 1}), &done, &names, &conf());
+        assert!(n.ended.len() == 1 && n.wrote.is_empty());
+        n.ended.clear();
+        n.wrote("s1", "b", 1);
         n.changed(&busy, &done, &names, &conf());
         n.ended[0].0 = Instant::now().checked_sub(Duration::from_secs(2)).unwrap();
         let d = n.due(&conf(), "PC", &[(done.clone(), "The name".into())], |_, _| Looks::No);

@@ -867,16 +867,18 @@ impl Host {
             Some("talk" | "start" | "file") if !writes => answer(Err(anyhow::anyhow!("This phone may only read. You can change that on your computer."))),
             Some("talk") => {
                 // (a message may be for a conversation closed meanwhile, or not up yet: it is opened, and it goes then)
+                let came = crate::session::wall_ms() as u64;
                 let r = if v["do"]["op"] == "send" { self.bring(&key, &text(v, "dir")) } else { Ok(()) }.and_then(|()| match self.core_of(&key) {
                     Some(c) => self.cores[&c].out.try_send(v["do"].to_string()).ok().context("tazuna does not answer on your computer"),
                     None => self.mine.get_mut(&key).map(|m| m.first.push(v["do"].clone())).context("Your computer is still opening this conversation."),
                 });
                 if r.is_ok() && v["do"]["op"] == "send" {
-                    self.news.wrote(&key, &dev);
+                    self.news.wrote(&key, &dev, came);
                 }
                 answer(self.did(v, r.map(|()| json!(true))))
             }
             Some("start") => {
+                let came = crate::session::wall_ms() as u64;
                 self.started += 1;
                 let key = format!("new-{}-{}", now(), self.started);
                 let mut first = vec![];
@@ -889,7 +891,7 @@ impl Host {
                 let known = !v["dir"].is_string() || self.folders().contains(&folder);
                 let r = if known { self.start(&key, &folder, None, first) } else { Err(anyhow::anyhow!("tazuna has not worked in that folder yet. Start there on your computer once.")) };
                 if r.is_ok() {
-                    self.news.wrote(&key, &dev);
+                    self.news.wrote(&key, &dev, came);
                 }
                 answer(self.did(v, r.map(|()| json!({"c": key}))))
             }
