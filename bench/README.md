@@ -73,3 +73,11 @@ date and protocol/sample expectations in `docs/pc_report.py`, not the generated 
 
 Tokens stay outside the repo: `~/.bench-token` (`CLAUDE_CODE_OAUTH_TOKEN`), `~/.ci-key` (CheaperInference),
 `~/.el-key` (Experiential Labs). Company tickets (`company/`) and cloned plugins (`addons/`) are never committed.
+
+## Harness Leaderboard (`harbor/`)
+
+Hugging Face's [Harness Leaderboard](https://huggingface.co/spaces/harness-hub/harness-leaderboard) runs coding agents on Terminal-Bench 2.1 and
+DeepSWE v1.1 through Harbor and publishes every trial, so our own run on the same tasks can be laid beside them.
+`harbor/tazuna_agent.py` is tazuna as a Harbor agent, `harbor/meter.py` holds the key on the host, pins provider and effort and stops at a budget
+(`--replay` runs a script through tazuna with no model, free), `harbor/rank.py` places our trials among the board's. It needs docker and an x86-64
+machine: a VM, not the Mac. DeepSWE runs offline: add `--allow-agent-host 172.17.0.1`.
