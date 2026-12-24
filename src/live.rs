@@ -3929,6 +3929,9 @@ impl Live {
                 let exe = std::env::current_exe().context("locating the tazuna binary")?;
                 // a handed-over turn may need the web (a chat's question about live data): the lean tools' fetch
                 let mut env = json!({"LEAN_BASH_CAP": self.bash_cap.to_string()});
+                if self.mode == "headless" {
+                    env["TAZUNA_HEADLESS"] = json!("1"); // a server the task is to leave running stays (mcp.rs `keep`)
+                }
                 if self.handoff.is_some() {
                     env["LEAN_FETCH"] = json!("1");
                 }

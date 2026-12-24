@@ -134,6 +134,8 @@ pub(crate) struct Server {
     left: Vec<(u32, String)>,
     /// This server's file for `left` (one engine can run several servers).
     left_at: PathBuf,
+    /// `--run`: what a command started with `nohup` stays when the task ends (`KEPT`), as the task may be to start a server.
+    keep: bool,
     /// Earlier conversations were read in a turn a chat handed over: no `fetch` after that.
     recalled: bool,
     /// Asked every 20 ms while a command runs: true stops it, with everything it started (the user's stop: esc, ctrl-c).
@@ -167,6 +169,31 @@ fn kill_matching(left: &[(u32, String)]) {
             crate::platform::kill(pid);
         }
     }
+}
+
+/// Said to the model in `--run`, after bash's description (engine.rs `tool_list`, `serve`): most of the servers models start
+/// have a plain `&` (166 of 212 background commands in the user's own-loop sessions, 2026-12-24).
+pub(crate) const KEEP_RULE: &str = " A server that must still run after you finish: start it with `nohup CMD > LOG 2>&1 &`.";
+
+/// What `--run` leaves running, by (pid, start time), from every server of this process (a subagent's ends before the run).
+static KEPT: std::sync::Mutex<Vec<(u32, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// A command that says its background processes are to outlive it. (`setsid` puts them in a group of their own, which is
+/// never looked at.)
+fn detaches(command: &str) -> bool {
+    command.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == '.')).any(|w| w == "nohup" || w == "disown")
+}
+
+/// The kept processes that still run, for the end of `--run`: (pid, command line).
+pub(crate) fn still_running() -> Vec<(u32, String)> {
+    let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if kept.is_empty() {
+        return vec![];
+    }
+    processes().into_iter().filter(|(pid, _, start)| kept.iter().any(|(p, s)| p == pid && s == start)).map(|(pid, ..)| {
+        let args = Command::new("ps").args(["-o", "args=", "-p", &pid.to_string()]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        (pid, args.unwrap_or_default())
+    }).collect()
 }
 
 /// Owner-only, under the user's own data directory: never a shared /tmp, where another user could plant a list or a
@@ -222,7 +249,8 @@ impl Server {
     }
 
     pub(crate) fn new(cwd: PathBuf) -> Self {
-        Server { root: cwd.clone(), cwd, max: max_output(), cap: bash_cap(), saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None }
+        let keep = std::env::var_os("TAZUNA_HEADLESS").is_some();
+        Server { root: cwd.clone(), cwd, max: max_output(), cap: bash_cap(), saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep, recalled: false, stop: None }
     }
 
     /// One JSON-RPC message in, at most one reply out (notifications get none).
@@ -244,6 +272,9 @@ impl Server {
             "tools/list" => {
                 // a turn a chat handed to the agent (live.rs hand_off) may need the web: fetch too
                 let mut t = if earlier_only() { json!([]) } else { tools() };
+                if self.keep && let Some(d) = t[0]["description"].as_str().map(|d| format!("{d}{KEEP_RULE}")) {
+                    t[0]["description"] = json!(d);
+                }
                 if std::env::var_os("LEAN_FETCH").is_some() && let Some(list) = t.as_array_mut() {
                     list.push(fetch_tool());
                 }
@@ -408,7 +439,12 @@ impl Server {
             // the command finished; anything still in its process group was started in the background
             let group = child.id();
             let before = self.left.len();
-            self.left.extend(processes().into_iter().filter(|p| p.1 == group).map(|p| (p.0, p.2)));
+            let running = processes().into_iter().filter(|p| p.1 == group).map(|p| (p.0, p.2));
+            if self.keep && detaches(command) {
+                KEPT.lock().unwrap_or_else(|e| e.into_inner()).extend(running);
+            } else {
+                self.left.extend(running);
+            }
             if self.left.len() > before {
                 let lines: String = self.left.iter().map(|(p, s)| format!("{p} {s}\n")).collect();
                 let _ = std::fs::write(&self.left_at, lines);
@@ -966,6 +1002,44 @@ mod tests {
     }
 
     #[test]
+    fn nohup_and_disown_ask_to_outlive_the_command() {
+        for c in ["nohup python3 -m http.server > /tmp/log 2>&1 &", "cd app && nohup ./run.sh &", "(nohup x &)", "/usr/bin/nohup x &", "npm start & disown"] {
+            assert!(detaches(c), "{c}");
+        }
+        for c in ["python3 server.py &", "cat nohup.out", "tail -f app-nohup.log &", "grep -r no-hup ."] {
+            assert!(!detaches(c), "{c}");
+        }
+    }
+
+    /// A server the task was to start was ended by the next tazuna to start (own loop: `--run` kills its engine, which leaves
+    /// the list for `reap_left`; 6 of 6 runs, 2026-12-24) or with claude (its lean tool server ends by itself). Without
+    /// `nohup`, and in a live session, what is left still ends that way.
+    #[test]
+    #[cfg(unix)]
+    fn a_run_leaves_what_it_started_with_nohup() {
+        let runs = |pid: u32| processes().iter().any(|p| p.0 == pid);
+        let pid_of = |out: &str| out.lines().find_map(|l| l.strip_prefix("pid ")).and_then(|p| p.trim().parse::<u32>().ok()).unwrap();
+        for (keep, command, stays) in [(true, "nohup sleep 300 > /dev/null 2>&1 & echo pid $!", true), (true, "sleep 300 > /dev/null 2>&1 & echo pid $!", false),
+            (false, "nohup sleep 300 > /dev/null 2>&1 & echo pid $!", false)] {
+            let mut s = Server::new(std::env::temp_dir());
+            s.keep = keep;
+            let pid = pid_of(&s.bash(command, BASH_TIMEOUT));
+            assert!(runs(pid), "started: {command}");
+            let file = s.left_at.clone();
+            assert_eq!(file.exists(), !stays, "a later tazuna ends what the file names, so a kept one is not in it");
+            drop(s);
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(runs(pid), stays, "keep {keep}: {command}");
+            assert_eq!(still_running().iter().any(|(p, cmd)| *p == pid && cmd == "sleep 300"), stays, "named at the end of the run");
+            if stays {
+                crate::platform::kill(pid);
+                std::thread::sleep(Duration::from_millis(300));
+                assert!(!still_running().iter().any(|(p, _)| *p == pid), "one that ended since is not");
+            }
+        }
+    }
+
+    #[test]
     #[cfg(unix)]
     fn the_agents_commands_do_not_see_provider_keys() {
         // SAFETY: a name no other test reads
@@ -1052,7 +1126,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tazuna-mcp-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("f.txt"), "line1\nline2\nline3\n").unwrap();
-        let mut s = Server { root: dir.canonicalize().unwrap(), cwd: dir.canonicalize().unwrap(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None };
+        let mut s = Server { root: dir.canonicalize().unwrap(), cwd: dir.canonicalize().unwrap(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         let ask = |s: &mut Server, req: &str| s.handle(req);
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#).unwrap(),
@@ -1113,7 +1187,7 @@ mod tests {
 
     #[test]
     fn shrinks_long_output_and_saves_it() {
-        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 2000, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None };
+        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 2000, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         let out = s.bash("for i in $(seq 1 400); do echo \"=== RUN   TestN$i\"; echo \"--- PASS: TestN$i\"; done; echo '--- FAIL: TestBroken'; echo '    x_test.go:3: boom'; seq 1 500; exit 1", Duration::from_secs(30));
         assert!(out.chars().count() < 2600, "shrunk to about the cap: {}", out.chars().count());
         assert!(out.contains("--- FAIL: TestBroken") || out.contains("800 lines of passing-test output removed"), "{out}");
@@ -1128,14 +1202,14 @@ mod tests {
             assert_eq!(std::fs::metadata(dir).unwrap().permissions().mode() & 0o777, 0o700, "owner-only directory");
         }
         assert!(saved.contains("=== RUN   TestN1\n") && saved.contains("TestBroken"), "the full output is kept");
-        let mut off = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 0, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None };
+        let mut off = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 0, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         assert_eq!(off.bash("seq 1 3000 | wc -l", Duration::from_secs(60)).trim(), "3000");
         assert!(off.bash("seq 1 3000", Duration::from_secs(60)).chars().count() > 13000, "cap 0 leaves output alone");
     }
 
     #[test]
     fn timeout_kills_the_whole_command() {
-        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None };
+        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         let t0 = Instant::now();
         // the background sleep would outlive a plain kill of bash
         // the timeout covers the shell's start too: a login shell under a full parallel test run took over 500 ms to print

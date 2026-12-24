@@ -280,6 +280,9 @@ fn tool_list(mode: &str, web: bool) -> Vec<Value> {
         if search && t["name"] == "bash" {
             d.push_str(" Search with grep, find files with glob and read with read: not through bash (no grep, find, ls, cat, head, tail or sed -n here).");
         }
+        if t["name"] == "bash" && headless() {
+            d.push_str(crate::mcp::KEEP_RULE);
+        }
         json!({"type": "function", "function": {"name": t["name"], "description": d, "parameters": t["inputSchema"]}})
     }).collect();
     if search {
@@ -2012,6 +2015,11 @@ impl Loop {
             // the tries of a call that never answered: in this run, not the next one's first call
             if UNCOUNTED.get() > 0 {
                 r["tazuna_uncounted"] = json!(UNCOUNTED.replace(0));
+            }
+            // servers the task was to leave behind: `--run` ends here, and nobody else knows of them
+            let kept = crate::mcp::still_running();
+            if !kept.is_empty() {
+                r["left_running"] = kept.iter().map(|(pid, cmd)| json!({"pid": pid, "command": cmd})).collect();
             }
             (s.out)(&r);
             if let Some(id) = settling {

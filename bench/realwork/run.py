@@ -487,6 +487,18 @@ def descendants(root):
     return out
 
 
+def left_running(out):
+    """What `tazuna --run` says it left running (`nohup`, 0.13.1): it would sit beside the hidden tests and the next runs."""
+    pids = []
+    for line in out.splitlines():
+        if '"left_running"' in line:
+            try:
+                pids += [p["pid"] for p in json.loads(line).get("left_running") or []]
+            except (ValueError, AttributeError, KeyError, TypeError):
+                pass
+    return pids
+
+
 def sh(cmd, cwd, timeout=900, env=None, shell=False, stamp=None):
     # own session: on a timeout the whole tree goes (the harness, its engine, servers the agent left running), not only
     # the direct child; an orphaned engine once kept running for a day and a half
@@ -519,6 +531,14 @@ def sh(cmd, cwd, timeout=900, env=None, shell=False, stamp=None):
                 pass
         p.communicate()
         raise
+    else:
+        # in the Linux jail they ended with it, and their numbers there are other processes' here
+        if not (env.get("BENCH_JAIL") and sys.platform == "linux"):
+            for pid in {q for k in left_running(out) for q in [k, *descendants(k)]}:
+                try:
+                    os.kill(pid, 9)
+                except (ProcessLookupError, PermissionError):
+                    pass
     finally:
         for fresh, real in back:  # the run's own transcripts into the harness's log directory, as on the Mac
             shutil.copytree(fresh, real, dirs_exist_ok=True)
