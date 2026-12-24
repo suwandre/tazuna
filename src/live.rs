@@ -3298,7 +3298,7 @@ impl Live {
             "type": "harness_verify_done", "cmd": o.cmd, "ok": o.ok, "code": o.code, "secs": o.secs, "output": o.output, "final": !retry,
         }))];
         if !o.preexisting.is_empty() {
-            let text = format!("tests: {} fail on the last commit too, without this change: not counted against it", o.preexisting.join(", "));
+            let text = format!("tests: {} fail on the last commit too, without this change: not counted against it", verify::listed(&o.preexisting));
             out.push(self.record(json!({"type": "harness_info", "text": text})));
         }
         if more && repeated {
