@@ -16,6 +16,22 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.16.2 (2026-12-24): a continued chat reads its summary as this conversation, not as repo background
+
+When a plain chat continues an earlier conversation (the desktop's `@` and "Continue from…", the terminal's `c` in
+/resume), the summary tazuna puts in front of your first message is now framed as the earlier part of this conversation,
+rather than as background to check against the code. A chat has no tools and no code, so the repo wording ("it is not in
+your history… check the code before you rely on it") made the model answer as if the summary were untrusted: asked "you
+have context of this chat right?", a local model replied it would "treat that summary as background rather than verified
+history" (the user, 2026-12-24). A repo or agent conversation is unchanged — it keeps the wording its benchmarks ran on,
+and the `earlier` tool that reads the picked conversation in full.
+
+The new chat wording ends by inviting a look-up when a specific detail matters, which is how a chat already escalates:
+the model replies `[[agent]]` and tazuna hands the turn to the agent. No routing or tool change, so no benchmark covers
+it and no measured metric moves. Eyeballed on the local model that surfaced it (Nano Heretic): the same question now gets
+a plain "yes… I can see the earlier messages included here", and a question needing live data ("the weather this weekend")
+still hands over to the agent. 745 Rust tests pass.
+
 ## 0.16.1 (2026-12-24): a conversation on your own model server no longer ends because its context is full
 
 What changes for you:

@@ -5,6 +5,11 @@
 //! chat's conversation holds it (live.rs `handed_text`): the agent's conversation is its own. Nothing goes without being
 //! picked: every conversation still starts clean (ROADMAP: always-on memory layers cost 1.2 judge points).
 //!
+//! The summary's framing turns on where it goes (`summary`'s `chat`): a repo/agent conversation is told it is background to
+//! check against the code (it has the tool and the files), as its benchmarks ran it; a chat, which has neither, is told the
+//! summary is the earlier part of this conversation, so the model does not answer as if it were untrusted (a chat read the
+//! repo wording back to the user, 2026-12-24).
+//!
 //! With the summary, an `earlier` tool that reads any of its messages in full, for what the summary leaves out (the
 //! middle of a long conversation, the middle of a long answer, command output). Offered only to a conversation that
 //! starts with the pick: the tool list is part of the cached prompt, so a running conversation keeps its own and gets the
@@ -179,8 +184,11 @@ fn exchanges(s: &Session) -> Vec<Exchange> {
 }
 
 /// The summary of a replayed conversation: `title` and `when` (e.g. "2d ago") as the lists show it, `model` the one it
-/// ran on last.
-pub fn summary(s: &Session, title: &str, when: &str, model: &str) -> String {
+/// ran on last. `chat`: the conversation it goes into is a chat (no tools, no code), so the summary is framed as the
+/// earlier part of this conversation, not as repo background to check against the code (a chat model read the repo wording
+/// back and answered as if the summary were untrusted: the user, 2026-12-24). A repo/agent conversation keeps the wording
+/// its benchmarks ran on.
+pub fn summary(s: &Session, title: &str, when: &str, model: &str, chat: bool) -> String {
     let xs = exchanges(s);
     let texts: Vec<String> = xs.iter().enumerate().map(|(i, x)| x.text(i + 1)).collect();
     // the first message (what it was about) and the latest ones that fit
@@ -212,9 +220,15 @@ pub fn summary(s: &Session, title: &str, when: &str, model: &str) -> String {
     if xs.is_empty() {
         body = "(no messages were recorded)\n".into();
     }
-    format!("{} tazuna wrote this summary from its saved messages; it is not in your history. Use it as background, and check \
-        the code before you rely on it: things may have changed since.\n\n<earlier-conversation>\n{}</earlier-conversation>",
-        picked(title, when, model, xs.len()), body)
+    let framing = if chat {
+        "tazuna wrote this from the saved messages of that conversation (long answers shortened, command output left out). \
+Treat it as the earlier part of this conversation. If a specific detail matters and you are not sure of it, say so and it \
+can be looked up — things may have changed since."
+    } else {
+        "tazuna wrote this summary from its saved messages; it is not in your history. Use it as background, and check \
+the code before you rely on it: things may have changed since."
+    };
+    format!("{} {framing}\n\n<earlier-conversation>\n{}</earlier-conversation>", picked(title, when, model, xs.len()), body)
 }
 
 /// The sentence both the summary and the brief start with.
@@ -415,7 +429,7 @@ mod tests {
             json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "Fixed: the token was read twice."}]}}),
             json!({"type": "result", "subtype": "success", "is_error": false, "duration_ms": 1000, "num_turns": 2, "total_cost_usd": 0.01, "result": "Fixed: the token was read twice.", "usage": {}}),
         ]);
-        let t = summary(&s, "fix the login", "2d ago", "");
+        let t = summary(&s, "fix the login", "2d ago", "", false);
         assert!(t.contains("“fix the login” (2d ago, 1 message)"), "{t}");
         assert!(t.contains("User: fix the login\nAnswer: Fixed: the token was read twice.\n"), "the last answer, not the words between steps: {t}");
         assert!(!t.contains("Looking."), "{t}");
@@ -425,13 +439,30 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_summary_is_framed_as_this_conversation_not_as_repo_background() {
+        let s = played(&[
+            json!({"type": "harness_user", "text": "what did we decide?"}),
+            json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "To use the summary path."}]}}),
+            json!({"type": "result", "subtype": "success", "is_error": false, "result": "To use the summary path.", "total_cost_usd": 0.01}),
+        ]);
+        let chat = summary(&s, "a plan", "1h ago", "", true);
+        assert!(chat.contains("the earlier part of this conversation"), "{chat}");
+        assert!(!chat.contains("check the code") && !chat.contains("not in your history"), "no repo wording in a chat: {chat}");
+        // the same conversation, repo framing: the wording the agent benchmarks ran on
+        let repo = summary(&s, "a plan", "1h ago", "", false);
+        assert!(repo.contains("check the code before you rely on it") && repo.contains("it is not in your history"), "{repo}");
+        // both still carry the body
+        assert!(chat.contains("User: what did we decide?") && repo.contains("Answer: To use the summary path."));
+    }
+
+    #[test]
     fn a_long_conversation_keeps_its_first_and_latest_messages() {
         let mut events = vec![];
         for i in 0..40 {
             events.push(json!({"type": "harness_user", "text": format!("question {i} {}", "x".repeat(1400))}));
             events.push(json!({"type": "assistant", "message": {"content": [{"type": "text", "text": format!("answer {i}")}]}}));
         }
-        let t = summary(&played(&events), "long", "now", "");
+        let t = summary(&played(&events), "long", "now", "", false);
         assert!(t.chars().count() < ROOM + 1_000, "{}", t.chars().count());
         assert!(t.contains("User: question 0 ") && t.contains("User: question 39 "));
         assert!(!t.contains("User: question 1 ") && t.contains("messages in between left out"));
