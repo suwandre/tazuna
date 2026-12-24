@@ -32,3 +32,6 @@ export const from: Record<string, { lines: Line[]; note: string }> = {
   pi: { lines: [[TESTS, 816, 806, "", "more"], [GO, 113, 109, "", "level"], ["Cost of a task, newest round", 0.0152, 0.0181, "$", "level"], [READY, 10.3, 180.4, "ms", "faster"], [REST, 4.4, 98.3, "MiB", "less"], [LONG, 13.5, 101.6, "MiB", "less"], [IDLE, 28.7, 1.1, "ms", "them"]], note: "Cost counts as level: counting each task the same, tazuna's is 7% higher, not lower." },
   Freehand: { lines: [[TESTS, 816, 802, "", "more"], [GO, 113, 114, "", "level"], [REST, 4.4, 42.1, "MiB", "less"], [LONG, 13.5, 61.7, "MiB", "less"], [REPLY, 38.7, 141.8, "ms", "less"], [IDLE, 28.7, 836.1, "ms", "less"]], note: "Tests are from the round of December 18 with DeepSeek V4.1 Flash in both." },
 };
+
+/** The desktop app's newest release: its files carry the number in their names (set it when one comes out, before the site is built). */
+export const app = "0.16.1";

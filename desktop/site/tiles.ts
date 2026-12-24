@@ -42,11 +42,11 @@ export function tiles(canvas: HTMLCanvasElement, areas: () => { box: DOMRect; fl
     } return busy;
   };
   const draw = () => { g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); for (const t of all) { if (t.s < 0.5 || t.o < 0.01) continue; const cut = 1 - t.p, y = t.y + t.s * cut; for (const [pic, a] of [[dim, 1], [lit, t.l]] as const) { if (a < 0.02) continue; g.globalAlpha = a * t.o; g.drawImage(pic, 0, pic.height * cut, pic.width, Math.max(1, pic.height * t.p), t.x, y, t.s, t.s * t.p); } } };
-  const run = (now: number) => { frame = 0; let left = Math.min(0.05, Math.max(0.008, (now - before) / 1000)), busy = false; // (a frame can be dated before the wake that asked for it)
+  const run = (now: number) => { frame = 0; let left = calm.matches ? 3 : Math.min(0.05, Math.max(0.008, (now - before) / 1000)), busy = false; // (a frame can be dated before the wake that asked for it)
     before = now; while (left > 0) { busy = step(Math.min(left, 0.009)); left -= 0.009; } draw(); if (busy) frame = requestAnimationFrame(run); }, wake = () => { if (frame || !all.length) return; before = performance.now(); frame = requestAnimationFrame(run); };
   const settle = () => { for (const t of all) { t.wait = 0; Object.assign(t, up ? { x: t.tx, y: t.ty, s: t.ts, p: t.full } : { x: t.hx, y: t.hy, s: t.hs, p: 1 }); } };
   const size = () => { const r = canvas.getBoundingClientRect(); if (!r.width || !counts.length) return; d = Math.min(devicePixelRatio, 2.5); canvas.width = Math.round(r.width * d); canvas.height = Math.round(r.height * d); aim(); settle(); wake(); };
-  new ResizeObserver(size).observe(canvas); new MutationObserver(() => { sprites(); wake(); }).observe(document.documentElement, { attributeFilter: ["data-look", "data-ground"] });
+  new ResizeObserver(size).observe(canvas); new MutationObserver(() => { sprites(); wake(); }).observe(document.documentElement, { attributeFilter: ["data-look"] });
   return {
     /** Other numbers: the tiles walk from the old piles to the new. */
     count(n: number[]) { const first = !counts.length; counts = n; if (first) return size(); aim(); if (calm.matches) settle(); wake(); },
@@ -66,7 +66,7 @@ export function dots(canvas: HTMLCanvasElement, missed: Set<number>, ours: boole
     for (let i = 0; i < n; i++) { const half = i < n / 2 ? 0 : 1, j = i - (half * n) / 2, x = Math.floor(j / 17), y = (j % 17) + half * 17, gone = missed.has(i), s = Math.min(1, Math.max(0, (t - (x / W) * 0.55 - (y / H) * 0.5 - (gone ? 0.75 : 0)) / 0.32)); if (!s) continue; const pop = s < 1 ? 1 - Math.pow(1 - s, 3) * Math.cos(s * 7) : 1; g.fillStyle = gone ? bad : ink; g.beginPath(); g.arc((x + 0.5) * k, (y + 0.5) * k + half * gap, Math.max(0, k * (gone ? 0.42 : 0.3) * pop), 0, 7); g.fill(); }
   };
   const run = (now: number) => { frame = 0; t += Math.min(0.05, Math.max(0, now - before) / 1000); before = now; draw(); if (t < 2.4) frame = requestAnimationFrame(run); };
-  new ResizeObserver(draw).observe(canvas); new MutationObserver(() => requestAnimationFrame(draw)).observe(document.documentElement, { attributeFilter: ["data-look", "data-ground"] });
+  new ResizeObserver(draw).observe(canvas); new MutationObserver(() => requestAnimationFrame(draw)).observe(document.documentElement, { attributeFilter: ["data-look"] });
   return { play() { if (on) return; on = true; before = performance.now(); if (!frame) frame = requestAnimationFrame(run); }, at(x: number, y: number) { const k = canvas.clientWidth / W, gap = canvas.clientHeight - k * H, half = y > canvas.clientHeight / 2 ? 1 : 0, r = Math.floor((y - half * gap) / k) - half * 17, c = Math.floor(x / k); return r < 0 || r > 16 || c < 0 || c >= W ? -1 : (half * n) / 2 + c * 17 + r; } };
 }
 

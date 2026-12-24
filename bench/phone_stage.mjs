@@ -40,7 +40,7 @@ export const PLAY = {
   PUSH: [[["bash", { command: "git push --force origin fix/retry-clock" }]], "Pushed. The checks have started."], BREAK: null,
 };
 const model = createServer((req, res) => {
-  if (req.method === "GET") { res.setHeader("content-type", "application/json"); return res.end(JSON.stringify({ object: "list", data: [{ id: "stand-in", object: "model", owned_by: "vllm", max_model_len: 200000 }] })); }
+  if (req.method === "GET") { res.setHeader("content-type", "application/json"); return res.end(JSON.stringify({ object: "list", data: [{ id: MODEL.model, object: "model", owned_by: "vllm", max_model_len: 200000 }] })); }
   let b = "";
   req.on("data", (d) => (b += d));
   req.on("end", async () => {

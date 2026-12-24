@@ -4,7 +4,8 @@ JSON line each time it changes, and what comes in is typed.
 
   uv run --with pyte==0.8.2 python3 bench/pty_screen.py ROWS COLS PROGRAM ARGS…
 
-In: {"key": "text or keys"}, {"size": [rows, cols]}, {"page": "file.html"} (the screen with its colours, to look at).
+In: {"key": "text or keys"}, {"size": [rows, cols]}, {"page": "file.html"} (the screen with its colours, to look at),
+{"film": "file.jsonl"} (from now on every screen with its colours and its time, a line each, for desktop/site/film.mjs).
 Out: {"text": "the screen"}, and {"ended": status} last.
 """
 import fcntl, html, json, os, pty, select, signal, struct, sys, termios, time
@@ -45,7 +46,25 @@ def say(v):
     sys.stdout.flush()
 
 
-last, inbox, status = None, b"", None
+def cells():
+    """The screen's lines as runs of one look: [text, colour, ground, bold]."""
+    out = []
+    for y in range(screen.lines):
+        runs = []
+        for x in range(screen.columns):
+            c = screen.buffer[y][x]
+            look = [NAMED.get(c.fg, c.fg), NAMED.get(c.bg, c.bg), int(c.bold)]
+            if c.reverse:
+                look[:2] = look[1::-1]
+            if runs and runs[-1][1:] == look:
+                runs[-1][0] += c.data or " "
+            else:
+                runs.append([c.data or " ", *look])
+        out.append(runs)
+    return out
+
+
+last, inbox, status, film, shown = None, b"", None, None, None
 while True:
     ready = select.select([fd, 0], [], [], 0.5)[0]
     if fd in ready:
@@ -63,6 +82,10 @@ while True:
         if not select.select([fd], [], [], 0.01)[0] and (text := "\n".join(l.rstrip() for l in screen.display)) != last:
             last = text
             say({"text": text})
+        if film and not select.select([fd], [], [], 0.004)[0] and (now := cells()) != shown:
+            shown = now
+            film.write(json.dumps({"t": time.time(), "cur": [screen.cursor.y, screen.cursor.x, screen.cursor.hidden], "lines": now}) + "\n")
+            film.flush()
     if 0 in ready:
         d = os.read(0, 65536)
         if not d:
@@ -74,6 +97,8 @@ while True:
             v = json.loads(l)
             if "key" in v:
                 os.write(fd, v["key"].encode())
+            if "film" in v:
+                film, shown = open(v["film"], "w"), None
             if "size" in v:
                 screen.resize(*v["size"])
                 screen.reset()

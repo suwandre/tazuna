@@ -17,27 +17,58 @@
 
 <header>
   <a class="name" href="#top" aria-label="tazuna, to the top"><svg class="mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5h3V4h3v1h-3v1h-3zM5.5 7h3v1h-3zM4.5 9h4v1h-4zM9.5 6h1v6h-4v-1h3z"/></svg>tazuna</a>
-  <nav aria-label="This page"><a href="#cost">Cost</a><a href="#tests">Tests</a><a href="#memory">Memory</a><a href="#places">Places</a><a href="#work">Features</a><a href="https://github.com/suwandre/tazuna/blob/main/docs/GUIDE.md">Guide</a></nav>
+  <nav aria-label="This page"><a href="#places">Places</a><a href="#work">Features</a><a href="#cost">Cost</a><a href="#tests">Tests</a><a href="#memory">Memory</a><a href="https://github.com/suwandre/tazuna/blob/main/docs/GUIDE.md">Guide</a></nav>
   <span class="gap"></span>
   <button class="look" type="button" aria-label="Switch between dark and light"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.25"/><path d="M10 3.75a6.25 6.25 0 0 1 0 12.5z"/></svg></button>
   <a class="btn line" href="https://github.com/suwandre/tazuna">GitHub</a><a class="btn full" href="./you/index.html">Sign in</a>
 </header>
 
 <main id="main">
-<section class="hero" id="top">
-  <p class="pull" aria-hidden="true">Go on, pull them.</p>
+<section class="ride" id="top">
   <h1 aria-label="Hold the reins."><span>Hold</span> <span>the</span> <span>reins.</span></h1>
-  <div class="under">
-    <div class="get" data-get>
-      <p class="lead">The coding agent that gets more out of your model. In your terminal, on your desktop and on your phone.</p>
-      <div class="tabs" role="tablist" aria-label="Your system"><button role="tab" data-os="unix">macOS and Linux</button><button role="tab" data-os="win">Windows</button><button role="tab" data-os="app">Desktop app</button></div>
-      <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/suwandre/tazuna/main/install.sh | sh</code><button class="copy" type="button"><span>Copy</span></button></div><p class="hint">A 4.8 MB download. Nothing else runs until you start it.</p>
+  <div class="cols">
+    <div class="open">
+      <p class="lead">The coding agent that gets more out of your model, and stops where you want a say. In your terminal, on your desktop and on your phone.</p>
+      <div class="get">
+        <a class="btn full app" href="https://github.com/suwandre/tazuna/releases"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span>Download the app</span></a>
+        <div class="cmd"><button class="os" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Your system"><span>macOS</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg></button><ul class="pick" role="listbox" aria-label="Your system" tabindex="-1" hidden></ul><code>curl -fsSL https://raw.githubusercontent.com/suwandre/tazuna/main/install.sh | sh</code><button class="copy" type="button"><span>Copy</span></button></div>
+        <p class="hint">Or in your terminal, a 4.8 MB download.</p>
+      </div>
+      <ul class="why">
+        <li><a href="#cost"><b>18 to 27%</b><i class="mini two"><s></s><s></s></i><span>cheaper than Claude Code for the same work with the same model</span></a></li>
+        <li><a href="#tests"><b>816 of 816</b><i class="mini gone"></i><span>hidden tests passed. Four other agents missed 8 to 18</span></a></li>
+        <li><a href="#memory"><b>9.7 times</b><i class="mini tens"></i><span>less memory at rest than Claude Code: 4.4 MiB, not 42.8</span></a></li>
+      </ul>
     </div>
-    <ul class="why">
-      <li><a href="#cost"><b>18 to 27%</b><span>less than Claude Code for the same work, with the same model</span></a></li>
-      <li><a href="#tests"><b>816 of 816</b><span>hidden tests passed. Four other agents on the same model missed some</span></a></li>
-      <li><a href="#memory"><b>4.4 MiB</b><span>of memory while it waits. Claude Code takes 42.8, OpenCode 281.8</span></a></li>
-    </ul>
+    <div class="device" data-at="0">
+      <div class="glass">
+        <div class="face term"><p class="title"><i></i><i></i><i></i><span>api-gateway</span></p><pre role="img" aria-label="tazuna in a terminal. Asked to fix a failing test and push it, it found the cause, changed the test and ran it. The push was turned down, and now it wants to force it: Allow this command? git push --force rewrites the remote's history."><!--terminal--></pre></div>
+        <figure class="face desk"><img class="l" loading="lazy" src="./img/window-light.avif" width="2240" height="1400" alt=""><img class="d" loading="lazy" src="./img/window-dark.avif" width="2240" height="1400" alt="The same conversation in tazuna's desktop window, with the lines it changed."></figure>
+        <figure class="face hand"><span class="clock" aria-hidden="true">12:07</span><img class="l" loading="lazy" src="./img/phone-light.avif" width="786" height="1624" alt=""><img class="d" loading="lazy" src="./img/phone-dark.avif" width="786" height="1624" alt="The same conversation on a phone. It asks whether it may merge the branch: Decline or Allow."></figure>
+      </div>
+      <div class="ask" role="group" aria-label="Your answer"><p aria-live="polite"></p><span></span></div>
+    </div>
+    <div class="steps" id="places">
+      <div class="stay">
+        <h2>One conversation. <span>Three places.</span></h2>
+        <ol>
+          <li class="now"><time>09:12</time><div><h3>You ask in the terminal</h3><p>It finds why the test fails, mends it and runs it again. When it wants to rewrite your branch, it asks.</p></div></li>
+          <li><time>09:14</time><div><h3>You look on the desktop</h3><p>The conversation is already there, with its diff. Write on a line and it goes back as your next message.</p></div></li>
+          <li><time>12:07</time><div><h3>You answer from the train</h3><p>It wants to merge, so it asks your phone. What passes between them is sealed; the relay cannot read it.</p></div></li>
+        </ol>
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="work" id="work">
+  <div class="top"><h2>It works. <span>You steer.</span></h2></div>
+  <div class="grid">
+    <article class="card wide" data-play="models"><div class="show wheel" aria-hidden="true"><p class="typed"><b>/model</b><i></i></p><ul></ul></div><h3>Any model</h3><p>The Claude plan you already pay for, more than 80 providers, or a model on your own computer. Change it in the middle of a conversation.</p></article>
+    <article class="card" data-play="checks"><div class="show checks" aria-hidden="true"><p><i class="ok"></i>Edited <b>retry.test.js</b></p><p><i class="no"></i>npm test <b>1 failed</b></p><p><i class="ok"></i>Edited again</p><p><i class="ok"></i>npm test <b>passed</b></p></div><h3>It checks, not the model</h3><p>tazuna runs the tests itself, so nobody has to take the model's word. What an edit broke goes back; what was broken before does not count against it.</p></article>
+    <article class="card"><div class="show modes"><div class="tabs seg" role="tablist" aria-label="Permission mode"><button role="tab" data-mode="plan">Plan</button><button role="tab" data-mode="ask">Ask</button><button role="tab" data-mode="auto">Auto</button><button role="tab" data-mode="full">Full</button></div><p><code>edit src/retry.js</code><b></b></p><p><code>git push --force</code><b></b></p></div><h3>You say how far</h3><p>Four modes, one key. Even in Auto it stops before a command that looks destructive.</p></article>
+    <article class="card" data-play="recall"><div class="show recall" aria-hidden="true"><p class="you">Do you remember yesterday, when we fixed the upload?</p><p class="it">Yes. The token expired halfway, so you had it renewed before each part.</p></div><h3>It remembers</h3><p>Ask about earlier work and it looks it up in this project's conversations, on your computer.</p></article>
+    <article class="card" data-play="clock"><div class="show auto" aria-hidden="true"><p>On <b>weekdays</b> at <b>09:00</b>, when <b>something came in</b></p><ol><li>Mon</li><li>Tue</li><li>Wed</li><li>Thu</li><li>Fri</li><li>Sat</li><li>Sun</li></ol></div><h3>It works while you are away</h3><p>A message that sends itself: a brief in the morning, tests at night, a fix on a branch of its own.</p></article>
   </div>
 </section>
 
@@ -71,43 +102,13 @@
   <p class="fine"></p>
 </section>
 
-<section class="places" id="places" aria-label="One conversation, three places">
-  <div class="stage">
-    <div class="told">
-      <h2>One conversation. <span>Three places.</span></h2>
-      <ol>
-        <li class="now"><time>09:12</time><div><h3>You ask in the terminal</h3><p>It reads two files, sees the test fail, changes four lines and runs your tests again.</p></div></li>
-        <li><time>09:14</time><div><h3>You look on the desktop</h3><p>The conversation is already there, with its diff. Write on a line and it goes back as your next message.</p></div></li>
-        <li><time>12:07</time><div><h3>You answer from the train</h3><p>It wants to commit, so it asks your phone. What passes between them is sealed; the relay cannot read it.</p></div></li>
-      </ol>
-    </div>
-    <div class="device" data-at="0">
-      <div class="glass">
-        <div class="face term" role="img" aria-label="The terminal: the message, five steps, the answer, and the checks that passed."><pre><!--terminal--></pre></div>
-        <figure class="face desk"><img class="l" loading="lazy" src="./img/window-light.avif" width="2240" height="1400" alt=""><img class="d" loading="lazy" src="./img/window-dark.avif" width="2240" height="1400" alt="The same conversation in tazuna's desktop window, with the four changed lines."></figure>
-        <figure class="face hand"><span class="clock" aria-hidden="true">12:07</span><img class="l" loading="lazy" src="./img/phone-light.avif" width="786" height="1624" alt=""><img class="d" loading="lazy" src="./img/phone-dark.avif" width="786" height="1624" alt="The same conversation on a phone. It asks whether it may commit the change: Decline or Allow."></figure>
-      </div>
-    </div>
-  </div>
-</section>
-
-<section class="work" id="work">
-  <div class="top"><h2>It works. <span>You steer.</span></h2></div>
-  <div class="grid">
-    <article class="card wide" data-play="models"><div class="show wheel" aria-hidden="true"><p class="typed"><b>/model</b><i></i></p><ul></ul></div><h3>Any model</h3><p>The Claude plan you already pay for, more than 80 providers, or a model on your own computer. Change it in the middle of a conversation.</p></article>
-    <article class="card" data-play="checks"><div class="show checks" aria-hidden="true"><p><i class="ok"></i>Edited <b>retry.test.js</b></p><p><i class="no"></i>npm test <b>1 failed</b></p><p><i class="ok"></i>Edited again</p><p><i class="ok"></i>npm test <b>passed</b></p></div><h3>It checks, not the model</h3><p>tazuna runs the tests itself, so nobody has to take the model's word. What an edit broke goes back; what was broken before does not count against it.</p></article>
-    <article class="card"><div class="show modes"><div class="tabs seg" role="tablist" aria-label="Permission mode"><button role="tab" data-mode="plan">Plan</button><button role="tab" data-mode="ask">Ask</button><button role="tab" data-mode="auto">Auto</button><button role="tab" data-mode="full">Full</button></div><p><code>edit src/retry.js</code><b></b></p><p><code>git push --force</code><b></b></p></div><h3>You say how far</h3><p>Four modes, one key. Even in Auto it stops before a command that looks destructive.</p></article>
-    <article class="card" data-play="recall"><div class="show recall" aria-hidden="true"><p class="you">Do you remember yesterday, when we fixed the upload?</p><p class="it">Yes. The token expired halfway, so you had it renewed before each part.</p></div><h3>It remembers</h3><p>Ask about earlier work and it looks it up in this project's conversations, on your computer.</p></article>
-    <article class="card" data-play="clock"><div class="show auto" aria-hidden="true"><p>On <b>weekdays</b> at <b>09:00</b>, when <b>something came in</b></p><ol><li>Mon</li><li>Tue</li><li>Wed</li><li>Thu</li><li>Fri</li><li>Sat</li><li>Sun</li></ol></div><h3>It works while you are away</h3><p>A message that sends itself: a brief in the morning, tests at night, a fix on a branch of its own.</p></article>
-  </div>
-</section>
-
 <section class="last">
   <h2>Take them.</h2>
   <p class="lead">In Japanese a <i>tazuna</i> is a rein: the line between a hand and what does the pulling.</p>
-  <div class="get" data-get>
-      <div class="tabs" role="tablist" aria-label="Your system"><button role="tab" data-os="unix">macOS and Linux</button><button role="tab" data-os="win">Windows</button><button role="tab" data-os="app">Desktop app</button></div>
-      <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/suwandre/tazuna/main/install.sh | sh</code><button class="copy" type="button"><span>Copy</span></button></div>
+  <div class="get">
+      <a class="btn full app" href="https://github.com/suwandre/tazuna/releases"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span>Download the app</span></a>
+      <div class="cmd"><button class="os" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Your system"><span>macOS</span><svg viewBox="0 0 12 12" aria-hidden="true"><path d="M3 4.5 6 7.5 9 4.5"/></svg></button><ul class="pick" role="listbox" aria-label="Your system" tabindex="-1" hidden></ul><code>curl -fsSL https://raw.githubusercontent.com/suwandre/tazuna/main/install.sh | sh</code><button class="copy" type="button"><span>Copy</span></button></div>
+      <p class="hint">Or in your terminal, a 4.8 MB download.</p>
     </div>
 </section>
 </main>
