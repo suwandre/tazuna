@@ -157,6 +157,9 @@ export type View = {
   /** the provider holds the call open with nothing out yet (the core's keep-alive note, "… no output yet (60 s)"; null
    * otherwise; newer cores): the Working row says so instead of "thinking" (review 16) */
   waiting?: string | null;
+  /** since when the running reply has had no word (epoch ms), while no answer has begun (`live` null: Claude says a call only
+   * once its answer starts) and nothing of its own runs, a command or a compaction; null otherwise (newer cores) */
+  quiet_since?: number | null;
   /** your Stop went and the reply has not ended yet (newer cores): Stop and Send now say "Stopping…" */
   stopping?: boolean;
   /** the worktree claude keeps this session in (its refusals, EnterWorktree, its ~/.claude.json; newer cores): git and edits

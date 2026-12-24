@@ -16,6 +16,26 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.16.3 (2026-12-24): the desktop app says when Claude has gone silent
+
+What changes for you:
+
+- **A long wait for Claude is said.** After 30 seconds with nothing coming, the desktop app shows "waiting for Claude, no output for 1 min 5 s", with Stop and Change model beside it.
+  It only knew of a call to Claude once the answer had begun, so until then it said "thinking", however long that took. Other providers and the terminal had this already; both now
+  also say it when Claude goes on by itself after a background task and its first word does not come.
+- **The line under your message no longer goes missing.** If you sent a message while Claude was going on by itself (a background task had ended) and Claude took it in on the way, the
+  older reply counted as running for good. Every later wait in that conversation then showed nothing at all, and an old reply further up said "Working". Conversations this happened to
+  are right again once the app is updated.
+- **The desktop app also gets 0.16.2's change,** which was published for the terminal only: a plain chat that continues an earlier one reads its summary as part of the conversation.
+
+Found on a real conversation: the request went out, Claude's first word came 249 seconds later, and the window stayed empty (the user, 2026-12-24). In the recordings of the last three
+weeks, 51 of 11,367 calls to Claude waited longer than 30 seconds with no command or compaction running (0.45%), and that one was the longest; the median is 0.9 seconds. A message was
+taken in by a reply Claude had begun by itself once in 778 messages.
+
+Both were played through the whole window on the real core, with a stand-in for `claude` that does the same: 0.16.2's shows no line under the message, this one "thinking" and from
+30 seconds on the wait. Nothing the model reads changes. Terminal, Mac build, 0.16.2 → 0.16.3: 9,770,048 bytes both, a recorded session drawn in 7 ms both; startup
+6.6 and 7.0 ms, CPU while drawing 1.7% and 1.8%, memory 9.2 and 9.4 MB (one run each, with other work on the machine). 809 Rust tests pass, 7 are ignored. No paid model calls.
+
 ## 0.16.2 (2026-12-24): a continued chat reads its summary as this conversation, not as repo background
 
 When a plain chat continues an earlier conversation (the desktop's `@` and "Continue from…", the terminal's `c` in

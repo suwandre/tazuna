@@ -72,6 +72,8 @@ type Props = {
   /** the provider holds the call open with no output yet (the view's `waiting`), and who that provider is: the Working
    * row says so in the warning colour, with Stop and Change model, not "thinking" (review 16) */
   waiting?: string | null; provider?: string;
+  /** since when the running reply has had no word, while no answer has begun (epoch ms, the core's `quiet_since`) */
+  quietSince?: number | null;
 };
 
 const STATUS: Record<string, string> = { A: "added", D: "deleted", M: "changed" };
@@ -182,9 +184,12 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
   // `waiting` note, and "thinking" ran for minutes with nothing coming. A call with no first token after 30 s is waiting.
   const [now, setNow] = useState(Date.now);
   useEffect(() => { if (!busy) return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [busy]);
-  const quiet = busy && rest.live && rest.live.first == null && !(rest.live.out > 0) && now - rest.live.started > SILENT_MS ? "no output yet" : null;
+  // Claude's calls are not known before their answer begins: the core says since when nothing came (2026-12-24: four
+  // minutes of it, said nowhere)
+  const began = rest.live ? (rest.live.first == null && !(rest.live.out > 0) ? rest.live.started : null) : props.quietSince ?? null;
+  const quiet = busy && began != null && now - began > SILENT_MS ? "no output yet" : null;
   const stalled = busy && !retry && (props.waiting || quiet) ? props.waiting || quiet : null;
-  const stalledSince = quiet && !props.waiting && rest.live ? rest.live.started : rest.since;
+  const stalledSince = quiet && !props.waiting && began != null ? began : rest.since;
   // when a reply already has a live WorkFold, stalled state renders INSIDE that fold (never a 2nd mark + 2nd clock below it; review 24, D7)
   const working = busy && !folded && (stalled || (activity && doing[activity]))
     ? <Working what={retry ? "waiting to retry" : stalled ? `waiting for ${props.provider ?? "the provider"}` : doing[activity ?? ""]} since={stalledSince} out={rest.out} live={rest.live} retryAt={retry?.retryAt} above={queuedFrom < messages.length}

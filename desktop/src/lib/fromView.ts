@@ -128,7 +128,8 @@ export function stats(v: View, scope: "turn" | "all") {
 }
 
 /** The running reply has steps, so its fold says it is working and the line under the transcript does not: a reply with
- * no done yet and steps, never the part of a turn above a "Context compacted" divider (`cut`: done, its fold not live).
+ * no done yet and steps, never the part of a turn above a "Context compacted" divider or above a message claude took in
+ * during a reply it began by itself (`cut`: done, its fold not live).
  * Counting that part hid the Working row of every later reply in a conversation that once compacted mid-turn: a /compact
  * there showed nothing but Stop for a minute (the user, 2026-12-01). */
 export const foldWorks = (messages: Message[], busy: boolean) => busy && messages.some((m) => m.role === "agent" && !m.meta && !m.cut && (m.tools?.length ?? 0) > 0);
@@ -215,7 +216,13 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
   const gone = orphans(v, refused);
   // where the turn now drawn began (its message, or claude going on by itself): the "N subagents ended" divider's from
   let turnAt = -1;
-  const prompt = (text: string, block = at) => { out.push({ role: "user", text, edit: edits.get(block) }); agent = null; ask = text; open = true; lastError = ""; turnAt = block; };
+  const prompt = (text: string, block = at) => {
+    // claude took this message in during a reply it had begun by itself (a background task ended): one done for both, which
+    // goes to the part below, so the part above is done with it. Left open it counted as running for good, and hid the
+    // Working row of every later reply: 4 minutes of waiting for Claude showed nothing at all (the user, 2026-12-24)
+    if (agent && !agent.meta) agent.cut = true;
+    out.push({ role: "user", text, edit: edits.get(block) }); agent = null; ask = text; open = true; lastError = ""; turnAt = block;
+  };
   // the subagents by the calls that started them (core subagents.rs); claude going on by itself after background ones ended
   // (no message of yours between): a quiet divider before it, "2 subagents ended" (mockups/v15.html, E)
   // (those that ended since the turn before began, each counted once: one that ends during a later reply and wakes claude
@@ -477,6 +484,13 @@ export function demoView() {
   const later = messages({ ...v, activity: "Waiting", calls: [], blocks: [{ kind: "prompt", text: "a" }, bash, { kind: "notice", text: "── context compacted: earlier turns are now a summary ──", error: false },
     { kind: "text", text: "Done.", live: false }, kdone, { kind: "prompt", text: "/compact" }] } as View);
   if (foldWorks(later, true) || !foldWorks(messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "a" }, bash] } as View), true)) throw new Error("a reply's fold: the cut part counted as the running reply's");
+  // a message claude took in during a reply it had begun by itself (a background task ended): one done for both, so the part
+  // above that message is done with it. The next message still has its Working row, and the message's own steps their fold
+  const taken = [{ kind: "prompt", text: "a" }, done, bash, { kind: "prompt", text: "b" }], next = (blocks: unknown[]) => messages({ ...v, activity: "Waiting", calls: [], blocks } as View);
+  const joined = next([...taken, { ...bash, id: "2" }, { kind: "text", text: "Done.", live: false }, done, { kind: "prompt", text: "c" }]);
+  const rows = joined.map((x) => (x.role === "agent" ? `agent:${x.tools!.length}${x.cut ? "cut" : ""}${x.meta ? "done" : ""}` : `${x.role}:${x.text}`)).join(" / ");
+  if (rows !== "user:a / agent:0done / agent:1cut / user:b / agent:1done / user:c" || foldWorks(joined, true) || foldWorks(next(taken), true) || !foldWorks(next([...taken, { ...bash, id: "2" }]), true))
+    throw new Error(`a message taken in by a reply claude began itself: ${rows}`);
   // a step's title drops a cd into the project or a folder in it, and keeps one elsewhere (review of review 14)
   const cmd = (id: string, command: string) => ({ ...bash, id, input: { command } });
   const titles = messages({ ...v, cwd: "/p", calls: [], blocks: [{ kind: "prompt", text: "a" }, cmd("1", 'cd "/p" && ls'), cmd("2", "cd /p/src && make"), cmd("3", "cd /tmp && rm -rf build"), done] } as View)

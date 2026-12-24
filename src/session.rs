@@ -688,6 +688,9 @@ pub struct Session {
     now_ms: f64,
     /// When the harness last said anything (ms into the session): "no output for 45 s" counts from there (`silent_for`).
     heard_ms: f64,
+    /// The wall clock (Unix ms) then: `epoch_ms` is from the last call's start, so none before the first call and hours early
+    /// after the Mac slept.
+    heard_wall: f64,
     pub model: String,
     pub effort: String,
     pub cwd: String,
@@ -947,6 +950,7 @@ impl Session {
             think_from: (0, 0.0),
             now_ms: 0.0,
             heard_ms: 0.0,
+            heard_wall: 0.0,
             model: String::new(),
             effort: effort.to_string(),
             cwd: String::new(),
@@ -1334,12 +1338,16 @@ impl Session {
         // ms), what the next message re-reads once it is cold (`rebuild`; null where that gives none), and whether the plan
         // pays (not an API key, Bedrock or a gateway)
         let rebuild = self.rebuild();
+        let live = self.live_view();
+        // claude says a call only once its answer begins, so until then `live` is null: since when nothing came (Unix ms), or
+        // the window said nothing of a call Claude held for four minutes (2026-12-24)
+        let quiet = self.quiet_since().filter(|_| live.is_null()).map(|at| (self.heard_wall + at - self.heard_ms).round() as u64);
         let cache = self.warm_until().map(|until| json!({"ttl_ms": self.cache_ttl_ms, "warm_until": (self.epoch_ms + until).round() as u64,
             "rebuild": rebuild.map(|r| r.0), "rebuild_usd": rebuild.and_then(|r| r.1), "plan": !self.claude_billed}));
         json!({"type": "view", "blocks": blocks, "model": self.model, "effort": self.effort, "cwd": self.cwd, "profile": self.profile,
             "mode": self.mode, "activity": format!("{:?}", self.activity), "cost": self.cost(), "usage": usage(&self.usage), "turns": self.turns,
             "context": self.context, "context_window": self.context_window, "context_window_full": self.context_window_full, "limits": self.limits, "limits_at": self.limits_at, "limits_reset": self.limits_reset, "balance": self.balance,
-            "calls": self.calls_view(calls_from), "live": self.live_view(), "cache": cache,
+            "calls": self.calls_view(calls_from), "live": live, "quiet_since": quiet, "cache": cache,
             // the provider holds the call open with no output yet (the core's keep-alive note): the window says so rather
             // than "thinking" (review 16: two minutes of "thinking" on a call that never started)
             "waiting": self.waiting_note,
@@ -1983,9 +1991,16 @@ impl Session {
     /// a command, a compaction or the tests run: those take their time.
     pub fn silent_for(&self, now_ms: f64) -> Option<f64> {
         const SILENT_MS: f64 = 30_000.0;
-        let ms = now_ms - self.heard_ms.max(self.run_since?);
-        (ms >= SILENT_MS && self.compacting.is_none() && self.retry_in(now_ms).is_none() && matches!(self.activity, Activity::Starting | Activity::Waiting | Activity::Thinking | Activity::Writing)
-            && self.open_calls().is_empty()).then_some(ms / 1000.0)
+        let ms = now_ms - self.quiet_since()?;
+        (ms >= SILENT_MS).then_some(ms / 1000.0)
+    }
+
+    /// The last word of the run (ms into the session), while its silence is one to count (`silent_for`'s cases).
+    fn quiet_since(&self) -> Option<f64> {
+        // (claude going on by itself, a background task ended: its call is out, and no message or answer began the run yet)
+        let at = self.heard_ms.max(self.run_since.or((self.activity == Activity::Waiting).then_some(0.0))?);
+        (self.compacting.is_none() && self.retry_in(at).is_none() && matches!(self.activity, Activity::Starting | Activity::Waiting | Activity::Thinking | Activity::Writing)
+            && self.open_calls().is_empty()).then_some(at)
     }
 
     /// Seconds until the own loop tries a refused model call again; None while no call is being retried.
@@ -2093,7 +2108,7 @@ impl Session {
         self.now_ms = at_ms;
         // (a provider's keep-alive is no output; nor is what the user or tazuna does beside the run)
         if !matches!(e["subtype"].as_str(), Some("call_waiting" | "cost_settled")) && e["queued"] != true && !matches!(e["type"].as_str(), Some("harness_info" | "harness_mode" | "rate_limit_event")) {
-            self.heard_ms = at_ms;
+            (self.heard_ms, self.heard_wall) = (at_ms, wall_ms());
         }
         if let Some(parent) = e["parent_tool_use_id"].as_str() {
             // a subagent's own messages: they belong under the call that started it, not in the main transcript
@@ -3907,15 +3922,31 @@ mod tests {
         let mut s = Session::new("", "medium");
         s.apply(&json!({"type": "harness_user", "text": "go"}), 1000.0);
         assert_eq!((s.silent_for(30_000.0), s.silent_for(31_000.0)), (None, Some(30.0)));
+        // the window counts for itself, from the same word: said while no answer has begun, never beside a call in flight. By
+        // the wall clock before any call has set the epoch, and with one from before the Mac slept
+        let quiet = |s: &Session| s.view()["quiet_since"].as_f64();
+        let now = |q: Option<f64>| q.is_some_and(|at| (wall_ms() - at).abs() < 5000.0);
+        assert!(s.epoch_ms == 0.0 && now(quiet(&s)), "claude has the message and says nothing: {:?}", quiet(&s));
+        let mut slept = Session::new("", "medium");
+        slept.set_epoch(0.0);
+        slept.epoch_ms -= 3_600_000.0;
+        slept.apply(&json!({"type": "harness_user", "text": "good morning"}), 1000.0);
+        assert!(now(quiet(&slept)), "not an hour of silence: {:?}", quiet(&slept));
+        let mut c = Session::new("", "medium");
+        c.apply(&json!({"type": "harness_user", "text": "go"}), 1000.0);
+        c.apply(&json!({"type": "stream_event", "event": {"type": "message_start"}}), 20_000.0);
+        assert!(quiet(&c).is_none() && !c.view()["live"].is_null(), "its answer began: `live` says the rest");
         s.apply(&json!({"type": "harness_user", "text": "and this", "queued": true}), 32_000.0);
         s.apply(&json!({"type": "system", "subtype": "call_waiting", "message": "x"}), 33_000.0);
         assert_eq!(s.silent_for(41_000.0), Some(40.0), "neither what is typed nor a keep-alive is output");
         s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "bash", "input": {"command": "sleep 99"}}, {"type": "tool_use", "id": "c2", "name": "bash", "input": {"command": "ls"}}]}}), 42_000.0);
-        assert!(s.silent_for(99_000.0).is_none(), "a command runs");
+        assert!(s.silent_for(99_000.0).is_none() && quiet(&s).is_none(), "a command runs");
         s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}), 100_000.0);
         assert!(s.open_calls().iter().map(|t| t.id.as_str()).eq(["c2"]) && s.silent_for(200_000.0).is_none(), "the other still does");
         s.apply(&json!({"type": "result", "subtype": "success", "result": "ok"}), 201_000.0);
-        assert!(s.silent_for(999_000.0).is_none(), "nothing runs");
+        assert!(s.silent_for(999_000.0).is_none() && quiet(&s).is_none(), "nothing runs");
+        s.apply(&json!({"type": "system", "subtype": "status", "status": "requesting"}), 1_000_000.0);
+        assert!(s.silent_for(1_031_000.0) == Some(31.0) && now(quiet(&s)), "claude goes on by itself and says nothing");
     }
 
     /// Several questions at once: each answer names its command, an "always" takes those it covers with it, a question claude
