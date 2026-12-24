@@ -16,6 +16,19 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.16.4 (2026-12-24): the weekly usage window counts down to the right day
+
+The desktop usage bar read the Claude plan's weekly reset a day early (it showed "4h 11m" for a window that reset the next
+evening, "1d 4h"), and showed a different wrong time every day. Claude's `/usage` now writes the reset as "Dec 26, 3am
+(Europe/Berlin)", a comma between the date and the time; the bar still looked for the older "Dec 26 at 3am", so the date
+did not parse and it counted down to the next day's clock time instead. The 5-hour window hid the same bug, its reset
+always being less than a day off. `parseReset` (desktop/src/lib/health.ts) now reads the comma form and the "at" form, so
+it is right whichever the installed Claude CLI writes (an older one on one machine is why it looked right there and not on
+another).
+
+Desktop-only; no core metric moves. Verified against the real `/usage` text captured on the affected machine: "Dec 26,
+3am" now reads as Dec 26, not the next day. `tsc --noEmit` passes.
+
 ## 0.16.3 (2026-12-24): the desktop app says when Claude has gone silent
 
 What changes for you:
