@@ -60,8 +60,8 @@ fn start_model_in(listed: Option<&ClaudeModels>) -> &'static str {
     if listed.is_none_or(|l| l.rows.iter().any(|(id, ..)| id == "claude-opus-5-6")) { "claude-opus-5-6" } else { "claude-opus-5-5" }
 }
 
-/// Whether nothing is known of this Claude model: not listed (`known_claude`), nor an older one of a listed family. `--run`
-/// starts on such an older one until claude's list is read, and a first start was told it is in no list.
+/// Whether nothing is known of this Claude model: not listed (`known_claude`), nor an older one of a listed family. Before
+/// claude's list is read, a first run on Opus 5.5 was told that it is in no list.
 pub fn new_claude(model: &str) -> bool {
     let version = |id: &str| -> Option<(String, Vec<u32>)> {
         let mut parts = id.strip_prefix("claude-")?.split(['-', '[']);

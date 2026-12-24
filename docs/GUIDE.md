@@ -93,7 +93,8 @@ off this automatic step. A failure goes back to the model twice at most; the las
 Esc stops the checks. Use `--review-model` with a model ID for a separate review.
 
 `tazuna --run task.txt` reads a prompt from a file and prints JSON. It runs without interactive approvals, even if
-`--mode ask` is set. Use it only in a trusted checkout. `/loop` works through `TODO.md`. The command-line version,
+`--mode ask` is set. Use it only in a trusted checkout. It starts on the same model and effort as a session, or on the ones
+you name with `--model` and `--effort`. `/loop` works through `TODO.md`. The command-line version,
 `tazuna --loop`, commits each item.
 
 `/boss` lets Opus delegate work to Haiku. For tools, add a server with `/mcp add NAME URL` and enable it with
