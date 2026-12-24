@@ -14,7 +14,7 @@ ap.add_argument("jobs"), ap.add_argument("trials")
 ap.add_argument("--model", default="DeepSeek-V4.1-Flash"), ap.add_argument("--effort", default="low"), ap.add_argument("--calls")
 A = ap.parse_args()
 mean = lambda x: sum(x) / len(x)
-ours, void = collections.defaultdict(list), []
+ours, void = collections.defaultdict(lambda: collections.defaultdict(list)), []
 for f in sorted(Path(A.jobs).glob("*/*__*/result.json")):
     r = json.loads(f.read_text())
     org, task = r["task_name"].split("/")
@@ -22,14 +22,15 @@ for f in sorted(Path(A.jobs).glob("*/*__*/result.json")):
     error = (r.get("exception_info") or {}).get("exception_type")
     # out of time is the agent's own failure and was graded; any other error is looked at by hand before it counts
     if reward is None or error not in (None, "AgentTimeoutError"):
-        void.append((f.parent.name, error))
+        void.append((r["agent_info"]["name"], f.parent.name, error))
         continue
-    ours[("deep-swe" if org == "datacurve" else "terminal-bench-2.1", task)].append(reward == 1)
+    ours[r["agent_info"]["name"]][("deep-swe" if org == "datacurve" else "terminal-bench-2.1", task)].append(reward == 1)
 board = collections.defaultdict(lambda: collections.defaultdict(list))
 for r in csv.DictReader(gzip.open(A.trials, "rt")):
     if r["model"].endswith("/" + A.model) and r["effort"] == A.effort and r["verdict"] in ("pass", "fail"):
         board[r["harness"]][(r["benchmark"], r["task"])].append(r["verdict"] == "pass")
-tasks = [t for t in ours if any(t in b for b in board.values())]
+# with a control beside tazuna (grid.py), the tasks both have a score on
+tasks = [t for t in next(iter(ours.values()), {}) if all(t in o for o in ours.values()) and any(t in b for b in board.values())]
 if not tasks:
     raise SystemExit(f"no scored trial of ours is on the board; not scored: {void}")
 
@@ -39,10 +40,10 @@ def score(of):
     return mean(rates) * 100, [round(x * 100, 1) for x in rates]
 
 
-rows = sorted([(*score(ours), "tazuna", len(tasks))] + [(*score(b), h, sum(t in b for t in tasks)) for h, b in board.items()], reverse=True)
-print(f"{len(tasks)} tasks, {dict(collections.Counter(t[0] for t in tasks))}, {A.model} {A.effort}; ours {sum(map(len, ours.values()))} trials")
+rows = sorted([(*score(o), f"{a} (ours)", len(tasks)) for a, o in ours.items()] + [(*score(b), h, sum(t in b for t in tasks)) for h, b in board.items()], reverse=True)
+print(f"{len(tasks)} tasks, {dict(collections.Counter(t[0] for t in tasks))}, {A.model} {A.effort}; ours {', '.join(f'{a} {sum(len(o[t]) for t in tasks)}' for a, o in ours.items())} trials")
 for i, (s, rates, h, n) in enumerate(rows, 1):
-    print(f"{i:3} {s:5.1f}  {str(rates):16} {h}{'' if n == len(tasks) else f'  ({n} of {len(tasks)} tasks)'}{'   <--' if h == 'tazuna' else ''}")
+    print(f"{i:3} {s:5.1f}  {str(rates):16} {h}{'' if n == len(tasks) else f'  ({n} of {len(tasks)} tasks)'}{'   <--' if h.endswith('(ours)') else ''}")
 if void:
     print("not scored:", *void, sep="\n  ")
 if A.calls:
