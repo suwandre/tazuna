@@ -33,6 +33,9 @@ try {
   w.say({ op: "phone", do: "allow", phone: asks.id, yes: true, req: 3 });
   const pc = await pairing;
   ok("it is paired", pc.dev && pc.host.length === 65, pc);
+  // (one that says nothing: let go after 20 seconds, and not before)
+  const quiet = { at: Date.now(), s: new WebSocket(url) };
+  quiet.s.onclose = () => (quiet.for = Date.now() - quiet.at);
   const mode = process.platform === "win32" ? 0o600 : fs.statSync(path.join(kept, "phone.json")).mode & 0o777;
   ok("the keys are for this user only", mode === 0o600, mode.toString(8));
 
@@ -182,6 +185,9 @@ try {
   await until("and answered", () => f.talk && prompts(f).at(-1) === "Say hello late" && f.talk.blocks.at(-1).kind === "done" && f.texts().at(-1) === "Hello from the stand-in.", 30000);
   const found = await f.line.ask({ op: "search", q: "from my phone" });
   ok("the search finds the other", JSON.stringify(found).includes("from my phone"), found);
+
+  await until("a connection that says nothing is let go", () => quiet.for, 22000);
+  ok("but not at once", quiet.for > 18000, `${quiet.for} ms`);
 
   // only reading, and taken away
   const w2 = openWindow();

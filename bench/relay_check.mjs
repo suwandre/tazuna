@@ -2,8 +2,9 @@
 // client. What phone_check.mjs has about the conversations is not looked at again: here is only what lies in between.
 //
 //     (cd relay && npm install) && cargo build && node bench/relay_check.mjs [target/debug/tazuna]
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { Line, connectNew, whereIs } from "../desktop/phone/net.ts";
 import { makeMe, unb64 } from "../desktop/phone/seal.ts";
@@ -12,13 +13,13 @@ import { MODEL, ok, sleep, stage, until, wrong } from "./phone_stage.mjs";
 const PORT = 8787, SITE = `ws://127.0.0.1:${PORT}`, relay = path.resolve("relay");
 if (!fs.existsSync("desktop/dist-phone/index.html")) throw new Error("first: npm --prefix desktop run phone");
 let worker = null;
-const kept = fs.mkdtempSync("/tmp/tazuna-relay-");
+const windows = process.platform === "win32", kept = fs.mkdtempSync(path.join(windows ? os.tmpdir() : "/tmp", "tazuna-relay-"));
 /** Wrangler's own processes are ended with it: a group of their own. */
 const up = async () => {
-  worker = spawn(path.join(relay, "node_modules/.bin/wrangler"), ["dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", kept], { cwd: relay, detached: true, stdio: "ignore", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
+  worker = spawn(process.execPath, [path.join(relay, "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", kept], { cwd: relay, detached: !windows, stdio: "ignore", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
   await until("the relay is up", () => fetch(`http://127.0.0.1:${PORT}/`).then((r) => r.ok, () => false), 40000);
 };
-const down = async () => { const w = worker; worker = null; if (!w) return; const end = new Promise((r) => w.once("exit", r)); process.kill(-w.pid, "SIGTERM"); await Promise.race([end, sleep(5000)]); };
+const down = async () => { const w = worker; worker = null; if (!w) return; const end = new Promise((r) => w.once("exit", r)); if (windows) execFileSync("taskkill", ["/T", "/F", "/PID", String(w.pid)], { stdio: "ignore" }); else process.kill(-w.pid, "SIGTERM"); await Promise.race([end, sleep(5000)]); };
 // (a stand-in for Tailscale: the real one would make a certificate, which names this computer in public)
 const tail = path.join(kept, "tailscale");
 fs.writeFileSync(tail, `#!/bin/sh
@@ -65,6 +66,14 @@ try {
   g.line.send({ op: "home" });
   ok("one asks, and it is answered", (await f.line.ask({ op: "usage" })).day.in > 0);
 
+  // nothing is said for a while: everyone stays (longer than either side waits for a first answer)
+  const were = [f, g].map((p) => p.states.length);
+  await sleep(11_000);
+  w.phone = null;
+  w.say({ op: "phone", do: "look", req: 8 });
+  await until("the window's line is still up", () => w.phone, 500);
+  ok("quiet is not gone", [f, g].every((p, i) => p.states.length === were[i]) && w.phone?.off === null, [f.states, g.states, w.phone?.off]);
+
   // nobody else's
   const http = (p, h = {}) => fetch(`http://127.0.0.1:${PORT}${p}`, { headers: { Connection: "Upgrade", ...h } }).then((r) => r.status);
   const opened = (u) => new Promise((r) => { const s = new WebSocket(u); s.onopen = () => { r("open"); s.close(); }; s.onerror = () => r("refused"); });
@@ -108,7 +117,8 @@ try {
     console.log(`      back ${((Date.now() - t1) / 1000).toFixed(1)} s after it woke`);
   }
 
-  // Tailscale instead: a phone that is not here keeps the relay open until it has heard where
+  // Tailscale instead: a phone that is not here keeps the relay open until it has heard where (its stand-in is a shell script)
+  if (!windows) {
   const at = "wss://pc.a-b.ts.net:7443/ws";
   g.line.close();
   await until("one phone is gone", () => (w.say({ op: "phone", do: "look", req: 19 }), w.phone?.phones?.filter((p) => p.here).length === 1));
@@ -134,6 +144,7 @@ try {
   w.say({ op: "phone", do: "way", way: "relay", req: 22 });
   await until("and back: at the relay again", () => f.states.at(-1) === "on" && g.states.at(-1) === "on" && f.way.startsWith(SITE), 20000);
   await until("Tailscale hands on no more", () => { try { process.kill(Number(fs.readFileSync(path.join(kept, "pid"), "utf8")), 0); return false; } catch { return true; } });
+  }
 
   // removed
   w.say({ op: "phone", do: "remove", phone: pc.dev, req: 11 });

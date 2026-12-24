@@ -62,8 +62,9 @@ fn one(mut s: TcpStream, tx: &Sender<Ev>, next: &AtomicUsize) -> Result<()> {
     };
     write!(s, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {}\r\n\r\n", ws::accept(key))?;
     s.set_nodelay(true)?;
-    // (a phone that went out of reach says nothing any more: the pings below, unanswered, end it)
-    s.set_read_timeout(Some(Duration::from_secs(70)))?;
+    // (a phone that went out of reach says nothing any more: the pings below, unanswered, end it; said to the side that
+    // reads: on Windows a copy of a connection has limits of its own)
+    r.get_ref().set_read_timeout(Some(Duration::from_secs(70)))?;
     let id = next.fetch_add(1, Ordering::Relaxed) as u64;
     let (to, rx) = channel::<Post>();
     let out = Out::new(to, 0);

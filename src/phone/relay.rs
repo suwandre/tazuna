@@ -113,7 +113,11 @@ fn open(url: &str, key: &seal::Key, skew: &mut i64) -> Result<(Wire, Wire)> {
         let sig = key.sign(&[format!("relay\n{here}\n{room}\n{at}").as_bytes()])?;
         let (status, h) = ws::open(&mut w, &here, &format!("/host?r={room}"), &format!("X-Tazuna: {}.{at}.{}\r\n", b64url(&key.public()), b64url(&sig)))?;
         match (status, ws::header(&h, "x-now").and_then(|t| t.parse::<i64>().ok())) {
-            (101, _) => return Ok((w, r)),
+            (101, _) => {
+                // (`talk` looks whether it lives; on Windows a copy of a connection has limits of its own)
+                r.tcp.set_read_timeout(None)?;
+                return Ok((w, r));
+            }
             // (this computer's clock is wrong)
             (401, Some(t)) => *skew = t - now() as i64,
             _ => bail!("the relay said {status}"),
@@ -258,8 +262,6 @@ fn dial(uri: &Uri) -> Result<(Wire, Wire)> {
         None
     };
     let other = Wire { tcp: tcp.try_clone()?, tls: tls.clone(), plain: VecDeque::new() };
-    // (`talk` looks whether it lives)
-    tcp.set_read_timeout(None)?;
     Ok((Wire { tcp, tls, plain: VecDeque::new() }, other))
 }
 
@@ -364,7 +366,9 @@ mod tests {
         let key = seal::Key::from(&seal::Key::make().unwrap()).unwrap();
         let open_ = |a: Vec<String>, skew: &mut i64| {
             let (url, asked) = stand_in(a);
-            (open(&url, &key, skew).map(drop).map_err(|e| e.to_string()), asked.join().unwrap())
+            // (its answer is waited for only so long, and then it may be quiet)
+            let r = open(&url, &key, skew).map(|(_, r)| assert_eq!(r.tcp.read_timeout().unwrap(), None)).map_err(|e| e.to_string());
+            (r, asked.join().unwrap())
         };
         let yes = "HTTP/1.1 101 x\r\nSec-WebSocket-Accept: KEY\r\n\r\n".to_string();
         let at = |a: &str| a.rsplit('.').nth(1).unwrap().parse::<u64>().unwrap();
@@ -377,6 +381,9 @@ mod tests {
         let no = format!("HTTP/1.1 401 x\r\nX-Now: {}\r\n\r\n", now());
         assert!(open_(vec![no.clone(), no], &mut skew).0.is_err());
         assert_eq!(open_(vec!["HTTP/1.1 429 x\r\n\r\n".into()], &mut skew).0, Err("the relay said 429".into()));
+        let quiet = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let (w, r) = dial(&format!("http://{}", quiet.local_addr().unwrap()).parse().unwrap()).unwrap();
+        assert_eq!([w, r].map(|x| x.tcp.read_timeout().unwrap()), [Some(ANSWER); 2], "one that takes the call and says nothing");
         assert!(open("http://example.com", &key, &mut skew).is_err_and(|e| e.to_string().contains("https://")), "nothing goes out without TLS");
     }
 

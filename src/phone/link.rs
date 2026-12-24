@@ -134,7 +134,8 @@ fn connect(base: &Path) -> Result<(TcpStream, BufReader<TcpStream>)> {
     let nonce = b64url(&seal::random::<16>());
     writeln!(w, "{}", json!({"n": nonce, "m": proof(&token, b"core", &theirs["n"])?, "v": env!("CARGO_PKG_VERSION")}))?;
     proves(&token, b"host", &nonce, &line(&mut r)?["m"])?;
-    w.set_read_timeout(None)?;
+    // (on the side that reads: on Windows a copy of a connection has limits of its own, and a quiet host would end this one)
+    r.get_ref().set_read_timeout(None)?;
     Ok((w, r))
 }
 
@@ -398,6 +399,18 @@ mod tests {
         }
         assert!(!link.is_up());
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [json!({"type": "tazuna_phone", "v": {"type": "phone", "req": null, "on": false, "phones": []}})], "said once, also where the host is gone already");
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn a_quiet_host_is_waited_for() {
+        let b = base("quiet");
+        listen(&b, |_, _| |_| ()).unwrap();
+        let (w, r) = connect(&b).unwrap();
+        assert_eq!(r.get_ref().read_timeout().unwrap(), None);
+        // what makes it matter which of the two it is said to
+        w.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        assert_eq!(r.get_ref().read_timeout().unwrap().is_none(), cfg!(windows));
         let _ = std::fs::remove_dir_all(&b);
     }
 
