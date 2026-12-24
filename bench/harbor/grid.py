@@ -17,6 +17,7 @@ ap.add_argument("tasks"), ap.add_argument("--out", required=True), ap.add_argume
 ap.add_argument("--slots", type=int, default=5), ap.add_argument("--model", default="glm-5.3-flash"), ap.add_argument("--effort", default="low")
 ap.add_argument("--meter", default="http://172.17.0.1:8800/mortera.cloud/v1"), ap.add_argument("--price", default="0.014,0.00276,0.0466")
 ap.add_argument("--agents", default="tazuna,pi")
+ap.add_argument("--longer", type=float, default=1.0, help="Terminal-Bench's time limits times this, for a slow route: rank.py --calls then takes the route's waits off each trial's time and holds it to the task's own limit")
 A = ap.parse_args()
 OUT = Path(A.out).expanduser()
 WHERE = {"terminal-bench-2.1": HOME / "tb21/tasks", "deep-swe": HOME / "deepswe/tasks"}
@@ -60,7 +61,7 @@ def trial(bench, task, agent):
         if done or broke():
             return words
         cfg = {"job_name": job, "jobs_dir": str(OUT), "agent_setup_timeout_multiplier": 3.0, "environment_build_timeout_multiplier": 3.0,
-               "n_concurrent_trials": 1, "quiet": True, "agents": [dict(AGENTS[agent], **({"extra_allowed_hosts": ["172.17.0.1"]} if bench == "deep-swe" else {}))],
+               "agent_timeout_multiplier": A.longer if bench != "deep-swe" else 1.0, "n_concurrent_trials": 1, "quiet": True, "agents": [dict(AGENTS[agent], **({"extra_allowed_hosts": ["172.17.0.1"]} if bench == "deep-swe" else {}))],
                "tasks": [{"path": str(WHERE[bench] / task)}]}
         f = OUT / "configs" / f"{job}.json"
         f.write_text(json.dumps(cfg))

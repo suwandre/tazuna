@@ -114,6 +114,7 @@ class Line:
 
     def __init__(self, h):
         self.h, self.lock, self.begun, self.gone, self.over, self.last = h, threading.Lock(), False, False, threading.Event(), time.time()
+        self.asked, self.first = self.last, None  # when the agent asked, when the answer it got began: what it waited for upstream
         threading.Thread(target=self.beat, daemon=True).start()
 
     def beat(self):
@@ -225,7 +226,8 @@ class H(BaseHTTPRequestHandler):
                 gone = bool(line and line.gone)
                 row(trial=trial, status=200, key=k, provider=who, input=usage.get("prompt_tokens"), output=usage.get("completion_tokens"),
                     effort=q.get("reasoning_effort") or q.get("reasoning"), cached=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
-                    cost=cost(usage, len(data)), s=round(time.time() - t0, 1), **({"gone": True} if gone else {"lost": why} if why else {}))
+                    cost=cost(usage, len(data)), s=round(time.time() - t0, 1), **({"gone": True} if gone else {"lost": why} if why else {}),
+                    **({"wait": round((line.first or time.time()) - line.asked, 1)} if line and (gone or not (why and left)) else {}))
             if not why or gone:
                 return
 
@@ -233,7 +235,7 @@ class H(BaseHTTPRequestHandler):
         """Passes a stream on as it comes. A tool call and the end (finish_reason, usage, DONE) wait until the answer is known to be
         whole: a lost one with tries left ends without an end, and the next try goes on in the same stream."""
         usage, who, fin, broke, raw, held, lines = {}, None, None, None, [], [], iter(r)
-        said, thought, tools = "", 0, False
+        said, thought, tools, back.first = "", 0, False, None
         while True:
             try:
                 line = next(lines, None)
@@ -251,6 +253,8 @@ class H(BaseHTTPRequestHandler):
                     usage, who, broke = d.get("usage") or usage, d.get("provider") or who, d.get("error") or broke
                     for c in d.get("choices") or []:
                         m = c.get("delta") or {}
+                        if not back.first and any(m.get(x) for x in ("content", "reasoning_content", "reasoning", "tool_calls")):
+                            back.first = time.time()
                         if not said and (m.get("content") or "").startswith(ZERO):
                             m["content"] = m["content"].lstrip(ZERO)
                             line = b"data: " + json.dumps(d).encode() + b"\n"
