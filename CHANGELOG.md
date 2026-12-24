@@ -33,22 +33,29 @@ What changes for you:
   system starts it for that run alone, and nothing stays running between. Off takes the entry away.
 - Results come as one line each: new ones are counted in the sidebar, and "Nothing to report" stays quiet. Runs are not among your conversations until you write in one.
 - The agent asks before it sets up, starts or changes an automation, in auto too.
+- **Auto reads command lines better,** in every session: redirects without a space (`>file`), a command behind `env -u`, `xargs -I`, `timeout -s` or `find -exec`, one named in a variable
+  or a setting (`GIT_PAGER=…`, `git -c core.pager=…`), one inside `$(…)` with quotes or a `case`, a script fed to a shell as its input, and what Claude's Monitor tool runs.
+  Risky ones among them went through without a question before. None of 23,956 recorded commands is judged differently.
 
 Checked with the official `claude` CLI and Opus 5.6 at low, four runs for $0.14: a brief (12 s, $0.025), a bug found, fixed and committed on its own branch (11 s, $0.055), a
 look with nothing to report (10 s, $0.050) and a message going on with the first conversation (4 s, $0.005). Told to write, edit and force push where it may only read, nothing
-changed. [bench/automations_check.py](bench/automations_check.py) goes through 27 steps with a stand-in model, for nothing: four processes at once run a due one once, no new
-commits means no model call, a stop, a copy that goes when nothing came of it.
+changed, also in a project whose own Claude settings allow all three. [bench/automations_check.py](bench/automations_check.py) goes through 31 steps with a stand-in model,
+for nothing: four processes at once run a due one once, no new commits means no model call, a stop, a copy that goes when nothing came of it. The system's own timers started
+runs at the minute on macOS (launchd) and Debian 12 (systemd).
+
+"Only reads" is a list of what is known to change nothing, not of what is known to change something. Read against 23,956 commands agents had run on one machine: 16,667
+count as reading alone, and the 2,234 that edited files through a script typed on the command line are left out. 0.03 ms a command.
 
 Nothing sent to a model changed outside these runs; a run's instructions end with about 150 tokens on where it is. Tier 0 (M-series Mac, alternating):
 
 | | 0.13.0 | now |
 |---|---:|---:|
-| binary | 9,323,568 bytes | 9,588,080 bytes |
-| startup to the first frame (120 runs each) | 4.56 ms | 4.53 ms |
+| binary | 9,323,568 bytes | 9,703,920 bytes |
+| startup to the first frame (120 runs each) | 4.18 ms | 4.15 ms |
 | terminal interface, CPU | 2.2% | 2.3% |
 | terminal interface, memory | 9.3 MB | 9.3 MB |
 | tool server, idle | 2.7 MB | 2.7 MB |
-| idle terminal, ten automations and 1,000 runs, CPU per second | 1.0 to 3.5 ms | 2.0 to 3.3 ms |
+| idle terminal, ten automations and 1,000 runs, CPU per second | 1.8 to 2.0 ms | 1.8 to 2.5 ms |
 
 ## Unreleased
 

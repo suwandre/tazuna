@@ -340,6 +340,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-24, automations: what a run may do with nobody there goes by a list of what is known to only read, no longer by a list of what is known to change something. A
+  deny-list lets through whatever it does not know: of 23,956 commands agents had run on one machine, 2,234 edited files with a script typed on the command line, and all of them
+  passed. An unknown command is now left out and listed on the run, which costs a run at worst; the other way round it cost files. Every call of such a run goes to the same
+  judge on both engines, since a project's own Claude settings could allow a write before tazuna was asked. No sandbox yet: only macOS has one here (review mode), and tests need to write.
 - 2026-12-24, automations: a run drives a core of its own exactly as the window does (`tazuna app-server` with the ops of a typed message), not `--run`, which works with other
   prompts and rules. So quality, cost and record are those of a typed message, and a run is a conversation one can go on with. Decided for the unattended case: no question
   waits, what may not be done is left out and listed; reading alone is the default; the check whether a run is worth it asks no model; a used-up plan waits for its reset.

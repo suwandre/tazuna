@@ -50,6 +50,7 @@ Trust boundaries:
 ## Existing controls
 - Trust prompt per repo before its hooks/skills/commands/MCP servers run (`src/trust.rs`); hooks live only in the user's config (`src/hooks.rs`).
 - `auto` mode asks before risky commands via a lexical parse (`src/risky.rs`; documented gaps: symlinks, aliases, scripts the agent wrote, PowerShell).
+- An automation's run has nobody to ask, so every tool call but in `all` goes to one judge (`alone_refuses` in `src/live.rs`), whatever a project's own Claude settings allow. `read`, the default: only commands known to change nothing (`src/risky/reads.rs`), no edits, of connected services only what says it reads. `copy` and `folder`: nothing written outside the folder but temporary folders. It is no sandbox: a test or script runs with the user's rights, and in `copy` and `folder` connected services can be written to. When the agent wants to set one up, start or change one, tazuna asks the user first, in `auto` too.
 - Review mode on macOS runs commands in a Seatbelt sandbox: no network, writes only to project/temp, no credential stores, no writes to `.git` or run-later files, secret env vars unset (`src/sandbox.rs`).
 - Credential files written 0600 via create-new + rename (`src/platform.rs`); OAuth tokens never put in the environment; MCP OAuth uses PKCE and binds tokens to server URL.
 - Desktop CSP restricts scripts to `self` + `tzplugin:`; panels sandboxed without same origin; plugin code only served while the exact enabled code matches; dry run before enabling agent-written plugins.

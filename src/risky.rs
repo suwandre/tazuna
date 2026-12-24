@@ -15,6 +15,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
+mod code;
 mod reads;
 pub(crate) use reads::{sql, words};
 
@@ -385,7 +386,11 @@ fn base(w: &str) -> &str {
 
 /// NAME=value, as (NAME, value).
 fn assignment(w: &str) -> Option<(&str, &str)> {
-    w.split_once('=').filter(|(k, _)| !k.is_empty() && !k.starts_with(|c: char| c.is_ascii_digit()) && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+    let (k, v) = w.split_once('=')?;
+    // "x+=1", "list[2]=a"
+    let k = k.strip_suffix('+').unwrap_or(k);
+    let k = k.strip_suffix(']').and_then(|k| k.split_once('[')).map_or(k, |k| k.0);
+    (!k.is_empty() && !k.starts_with(|c: char| c.is_ascii_digit()) && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).then_some((k, v))
 }
 
 const RM: [&str; 3] = ["rm", "rmdir", "unlink"];
@@ -460,12 +465,16 @@ impl Cx<'_> {
         loop {
             let first = w.first()?;
             if let Some((k, v)) = assignment(first) {
+                if let Some(why) = self.named(k, v) {
+                    return Some(why);
+                }
                 // assignments alone set the shell's variables for the rest of the line
                 if w.len() == 1 {
                     if v == "$!" {
                         self.own.insert(format!("${k}"));
                     }
-                    let v = self.value(v);
+                    // (more of one, or one of a list: not told)
+                    let v = if first[k.len()..].starts_with('=') { self.value(v) } else { None };
                     self.vars.insert(k.to_string(), v);
                 }
                 w = &w[1..];
@@ -492,6 +501,11 @@ impl Cx<'_> {
                         "ionice" => ("cnp", &["--class", "--classdata"]),
                         _ => ("", &[]),
                     };
+                    // env -S 'command': a line in one word
+                    if n == "env" && let Some(i) = w.iter().skip(1).take_while(|x| x.starts_with('-') || assignment(x).is_some()).position(|x| x.starts_with("-S") || x.starts_with("--split-string")).map(|i| i + 1) {
+                        let one = w[i].strip_prefix("--split-string").map_or(&w[i][2..], |x| x.trim_start_matches('='));
+                        return self.sub().line(&format!("{one} {}", w[i + 1..].join(" ")));
+                    }
                     let mut repl = None;
                     w = &w[1..];
                     // (their numbers: "timeout 30s", "nice -n 10")
@@ -542,6 +556,9 @@ impl Cx<'_> {
             past |= a.as_str() == "--";
             keep && a.as_str() != "--"
         }).collect();
+        if name == "git" && let Some(why) = self.git_told(args) {
+            return Some(why);
+        }
         match self.level {
             Level::Read => if let Some(why) = self.changing(&name, &w[0], args, s, via_xargs.is_some()) {
                 return Some(why);
@@ -904,17 +921,27 @@ mod tests {
         assert!(scan("rm -rf /work/other", cwd, &added, Some(cwd)).0.is_some());
     }
 
+    /// Programs a flag, a variable or a setting names, and what the small programs on a line do (risky/code.rs).
     #[test]
-    #[ignore]
-    fn corpus() {
-        let t = std::time::Instant::now();
-        let out: Vec<String> = std::fs::read_to_string("/tmp/tz-auto/cmds.jsonl").unwrap().lines().map(|l| {
-            let v: serde_json::Value = serde_json::from_str(l).unwrap();
-            let (c, d) = (v["c"].as_str().unwrap(), Path::new(v["d"].as_str().unwrap()));
-            let w = |m: &str| super::alone(m, c, d, &[], Some(d)).0;
-            serde_json::json!({"c": c, "read": w("read"), "folder": w("folder"), "auto": scan(c, d, &[], Some(d)).0}).to_string()
-        }).collect();
-        println!("{} in {:?}", out.len(), t.elapsed());
-        std::fs::write("/tmp/tz-auto/cmds-out.jsonl", out.join("\n")).unwrap();
+    fn a_program_started_on_the_way_is_read_too() {
+        let d = Path::new("/work/proj");
+        let read = |c: &str| super::alone("read", c, d, &[], Some(d)).0;
+        for c in ["git -c core.pager='rm x' log", "GIT_EXTERNAL_DIFF='rm x' git diff", "export GIT_PAGER='rm x'; git log", "env GIT_PAGER='rm x' git log", "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.pager GIT_CONFIG_VALUE_0='rm x' git log",
+            "git -c alias.x='!rm x' x", "git -c alias.x='push origin' x", "git -c core.hooksPath=./h log", "git fetch --upload-pack='rm x'", "git difftool -x 'rm x'", "git grep -Orm a", "sed -n 'w out' f", "sed 's/a/b/w out' f", "sed '1e rm x' f",
+            "sed -e p -e 'w out' f", "sed -Ei s/a/b/ f", "perl -e 'unlink \"x\"'", "perl -e 'unlink \"x\"; exec \"ls\"'", "perl -0pi -e s/a/b/ f", "awk '{print > $1\".txt\"}' f", "awk 'BEGIN{\"rm x\" | getline}'", "awk '{print | \"rm x\"}' f",
+            "awk -i inplace 1 f", "tar -cf - . --use-compress-program='rm x'", "less -o a b", "man -P 'rm x' ls", "rg --pre 'rm x' a", "sort --compress-program='rm x' a", "date -s x", "alias ls='rm x'; ls", "LD_PRELOAD=./x.so ls",
+            "env -S 'rm x'", "env A=1 -S'rm x'", "ssh -o ProxyCommand='rm x' h ls", "echo \"${x:-$(rm x)}\"", "a+=1 rm x"] {
+            assert!(read(c).is_some(), "{c}");
+        }
+        for c in ["git -c core.pager=cat log", "GIT_PAGER=cat git log -3", "PAGER= git diff", "git -c credential.helper='!gh auth git-credential' fetch", "GIT_SSH_COMMAND='ssh -i k -o BatchMode=yes' git fetch", "git ls-files -x '*.o'",
+            "sed -n \"$n,$((n+40))p\" f", "sed -n '/a/,$p' f", "awk '{print $1 | \"sort\"}' f", "awk '$3 > 5 {print $1}' f", "python3 -c 'import json;print(json.load(open(\"a\"))[\"x\"])'", "perl -e 'alarm 5; exec @ARGV' ssh -i k h ls", "tar -czf - .",
+            "less a", "date -u +%F", "env grep -S x f", "s+=\"a\"; a[0]=x; echo $s", "ssh -o BatchMode=yes h 'ls -la'", "NODE_OPTIONS=--max-old-space-size=4096 npm test"] {
+            assert_eq!(read(c), None, "{c}");
+        }
+        // auto asks for the destructive ones among them
+        for c in ["git -c core.pager='rm -rf ~' log", "GIT_EXTERNAL_DIFF='rm -rf ~' git diff", "env -S 'rm -rf /etc'", "git -c alias.x='push --force' x"] {
+            assert!(risky(c, d).is_some(), "{c}");
+        }
+        assert_eq!(risky("GIT_SEQUENCE_EDITOR=\"sed -i s/pick/squash/\" git rebase -i HEAD~3", d), None);
     }
 }

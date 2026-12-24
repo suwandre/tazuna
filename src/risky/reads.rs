@@ -5,7 +5,7 @@
 //! A program's own code is looked at only for the plain ways to write a file (`python - <<EOF`); a script of the project
 //! runs, unless its name says that it changes something ("deploy.sh"). It is no sandbox.
 
-use super::{Cx, Seg, base};
+use super::{Cx, Level, Seg, base, code};
 use std::path::PathBuf;
 
 /// Whatever they are told. The shell's own words too.
@@ -165,22 +165,6 @@ pub(crate) fn sql(text: &str) -> bool {
     some
 }
 
-/// Whether a program's text writes a file or starts something, in the plain ways to.
-fn code(text: &str) -> bool {
-    let plain = ["write_text(", "write_bytes(", "writeFile", "appendFile", "createWriteStream", "unlink(", "unlinkSync", "rmSync", "rmdir", "rmtree", "os.remove", "os.rename", "os.replace", "os.makedirs", "os.mkdir", ".mkdir(", ".touch(",
-        ".rename(", "renameSync", "mkdirSync", "copyFile", "shutil.", "File.write", "FileUtils", "file_put_contents", "subprocess", "os.system", "os.popen", "child_process", "execSync", "spawnSync", "Bun.write", "requests.post",
-        "requests.put", "requests.patch", "requests.delete", "'POST'", "\"POST\"", "'PUT'", "\"PUT\"", "'DELETE'", "\"DELETE\"", "'PATCH'", "\"PATCH\""];
-    // open(path, "w")
-    let opens = text.match_indices("open(").any(|(i, _)| {
-        let call: String = text[i..].chars().take(300).take_while(|c| *c != '\n').collect();
-        call.split([',', ')', '=', '(']).map(str::trim).any(|p| {
-            let mode = p.trim_matches(['\'', '"']);
-            mode.len() + 2 == p.len() && (1..=3).contains(&mode.len()) && mode.chars().all(|c| "rwaxbt+".contains(c)) && mode.contains(['w', 'a', 'x', '+'])
-        })
-    });
-    opens || plain.iter().any(|m| text.contains(m))
-}
-
 impl Cx<'_> {
     /// In a temporary folder, but not a project that is itself in one.
     pub(super) fn temporary(&self, path: &str) -> bool {
@@ -206,6 +190,61 @@ impl Cx<'_> {
         (!self.inside(self.resolve(path).as_deref(), false)).then(|| format!("{path}: a program outside the project"))
     }
 
+    /// The program a command is told to start by a flag of its own ("rg --pre CMD"), read as a line.
+    fn told(&self, args: &[String], names: &[&str]) -> Option<String> {
+        args.iter().enumerate().find_map(|(i, a)| {
+            let (flag, line) = a.split_once('=').map_or((a.as_str(), args.get(i + 1).map(String::as_str)), |(k, v)| (k, Some(v)));
+            if names.contains(&flag) { self.sub().line(line.unwrap_or_default()) } else { None }
+        })
+    }
+
+    /// What a variable has other programs start ("GIT_PAGER=...", "LD_PRELOAD=...").
+    pub(super) fn named(&self, name: &str, value: &str) -> Option<String> {
+        let alone = |not: bool| (not && self.level == Level::Read).then(|| format!("{name}: has other programs load something"));
+        match name {
+            _ if value.is_empty() => None,
+            "PAGER" | "MANPAGER" | "GIT_PAGER" | "GIT_EXTERNAL_DIFF" | "GIT_EDITOR" | "GIT_SEQUENCE_EDITOR" | "GIT_ASKPASS" | "SSH_ASKPASS" | "GIT_PROXY_COMMAND" | "EDITOR" | "VISUAL" | "LESSOPEN" | "LESSCLOSE" | "PROMPT_COMMAND" => self.sub().line(value),
+            "GIT_SSH" | "GIT_SSH_COMMAND" => self.connects(value),
+            "NODE_OPTIONS" => alone(["-r ", "--require", "--import", "loader"].iter().any(|f| value.contains(f))),
+            "LD_PRELOAD" | "DYLD_INSERT_LIBRARIES" | "BASH_ENV" | "PYTHONSTARTUP" | "PERL5OPT" | "RUBYOPT" | "GIT_CONFIG_PARAMETERS" => alone(true),
+            _ if name.starts_with("GIT_CONFIG_KEY_") => alone(self.setting(value, "!a program").is_some()),
+            _ => None,
+        }
+    }
+
+    /// "ssh -i key": git's own way to the server, unless it is told to start something else on the way.
+    fn connects(&self, line: &str) -> Option<String> {
+        if line.split_whitespace().next().is_some_and(|w| base(w) == "ssh") && !line.to_ascii_lowercase().contains("command") { None } else { self.sub().line(line) }
+    }
+
+    /// What a setting of git's has it start ("-c core.pager=...").
+    fn setting(&self, key: &str, value: &str) -> Option<String> {
+        let key = key.to_ascii_lowercase();
+        let last = key.rsplit('.').next().unwrap_or_default();
+        let line = value.trim_start_matches('!');
+        match key.as_str() {
+            _ if matches!(value, "" | "true" | "false") => None,
+            _ if key.starts_with("alias.") => self.sub().line(&if line == value { format!("git {value}") } else { line.to_string() }),
+            "core.sshcommand" => self.connects(value),
+            // (a name is one of git's own helpers)
+            _ if last == "helper" && !value.starts_with(['!', '/', '~', '.']) => None,
+            "core.pager" | "core.editor" | "sequence.editor" | "core.askpass" | "core.fsmonitor" | "core.gitproxy" | "diff.external" | "interactive.difffilter" => self.sub().line(line),
+            _ if key.starts_with("pager.") || matches!(last, "helper" | "textconv" | "cmd" | "command" | "clean" | "smudge" | "process" | "driver" | "program" | "uploadpack" | "receivepack") => self.sub().line(line),
+            "core.hookspath" | "include.path" if self.level == Level::Read && value != "/dev/null" => Some(format!("git: {key} has it load something")),
+            _ => None,
+        }
+    }
+
+    /// git's own options before its command: what they have it start.
+    pub(super) fn git_told(&self, args: &[String]) -> Option<String> {
+        let own = &args[..self.git_at(args).0.min(args.len())];
+        own.iter().enumerate().find_map(|(i, a)| match a.as_str() {
+            "-c" => own.get(i + 1)?.split_once('=').and_then(|(k, v)| self.setting(k, v)),
+            _ if a.starts_with("--exec-path=") && self.level == Level::Read => Some("git: with programs from elsewhere".into()),
+            _ => None,
+        })
+    }
+
     /// The rest of a line as a command of its own (`npx X`, `uv run X`, `ssh host X`).
     fn rest(&self, words: &[String]) -> Option<String> {
         self.sub().check(words, &Seg::default(), None)
@@ -223,7 +262,16 @@ impl Cx<'_> {
         let name = name.split_once('@').map_or(name, |n| if n.0.is_empty() { name } else { n.0 });
         let plain = opts(args, "", &[]);
         if READERS.contains(&name) {
-            return None;
+            // but for a program or a file they are told to use
+            return self.told(args, &["--pager", "--pre", "--hostname-bin", "--compress-program"]).or_else(|| match name {
+                "less" => writes(&opts(args, "oOpPjkbhtTxyz", &["--log-file", "--LOG-FILE"]).values(&["-o", "-O", "--log-file", "--LOG-FILE"])),
+                "man" => self.told(args, &["-P"]),
+                "date" => changes(flag(&["-s", "--set"])),
+                "hostname" => changes(!plain.words.is_empty()),
+                "export" | "declare" | "typeset" | "local" | "readonly" => args.iter().filter_map(|a| super::assignment(a)).find_map(|(k, v)| self.named(k, v)),
+                "alias" => args.iter().filter_map(|a| a.split_once('=')).find_map(|(_, v)| self.sub().line(v)),
+                _ => None,
+            });
         }
         // in a temporary folder a package's tools are free, but for what leaves it
         let free = matches!(name, "npm" | "pnpm" | "yarn" | "bun" | "go" | "cargo" | "make" | "black" | "isort" | "ruff" | "rustfmt" | "patch") || CHECKS.contains(&name);
@@ -248,19 +296,40 @@ impl Cx<'_> {
                 let to = o.values(&["-t", "--target-directory"]).into_iter().next().or(o.words.last().copied().filter(|_| !xargs));
                 to.map_or_else(|| changes(true), |t| writes(&[t]))
             }
-            "sed" if flag(&["--in-place"]) || args.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.contains('i')) => {
-                let files: Vec<&str> = plain.words.iter().copied().filter(|w| !w.is_empty()).skip(1).collect();
+            "sed" | "gsed" => {
+                let o = opts(args, "ef", &["--expression", "--file"]);
+                let mut script = o.values(&["-e", "--expression"]).join("\n");
+                let apart = !script.is_empty() || o.has(&["-f", "--file"]);
+                let mut files = o.words.iter().copied().filter(|w| !w.is_empty());
+                if !apart {
+                    script = files.next().unwrap_or_default().to_string();
+                }
+                let Some(to) = code::sed(&script) else { return Some("sed: its script starts a command, or cannot be read".into()) };
+                let more = writes(&to.iter().map(String::as_str).collect::<Vec<_>>()).or_else(|| o.values(&["-f", "--file"]).iter().find_map(|f| self.script(f)));
+                if more.is_some() || !(flag(&["--in-place"]) || args.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.split('e').next().unwrap_or(a).contains(['i', 'I']))) {
+                    return more;
+                }
+                let files: Vec<&str> = files.collect();
                 if files.is_empty() { changes(true) } else { writes(&files) }
             }
-            "sed" => None,
             "awk" | "gawk" | "mawk" | "nawk" => {
-                // print > "file", | "command": its strings as one sign
-                let text: String = args.iter().map(|a| a.replace("\\\"", "").split('"').enumerate().map(|(i, t)| if i % 2 == 0 { t.replace(' ', "") } else { "\"".into() }).collect::<String>()).collect();
-                changes(text.contains("system(") || text.contains(">\"") || text.contains("|\"") || text.contains("inplace"))
+                let o = opts(args, "fvFieE", &["--file", "--assign", "--field-separator", "--include", "--source"]);
+                let files = o.values(&["-f", "-E", "--file"]);
+                let mut said = o.values(&["-e", "--source"]);
+                if files.is_empty() && said.is_empty() {
+                    said.extend(o.words.first());
+                }
+                if o.values(&["-i", "--include"]).iter().any(|f| f.contains("inplace")) {
+                    return changes(true);
+                }
+                files.iter().find_map(|f| self.script(f)).or_else(|| said.iter().find_map(|t| match code::awk(t) {
+                    Some((to, runs)) => writes(&to.iter().map(String::as_str).collect::<Vec<_>>()).or_else(|| runs.iter().find_map(|r| self.sub().line(r))),
+                    None => Some(format!("{name}: its program writes or starts something")),
+                }))
             }
-            "sort" | "tree" | "pandoc" | "dot" | "base64" => writes(&opts(args, "oktSTIPL", &["--output"]).values(&["-o", "--output"])),
+            "sort" | "tree" | "pandoc" | "dot" | "base64" => self.told(args, &["--compress-program"]).or_else(|| writes(&opts(args, "oktSTIPL", &["--output"]).values(&["-o", "--output"]))),
             "uniq" | "xxd" => writes(opts(args, "fswcglos", &[]).words.get(1..).unwrap_or_default()),
-            "yq" if plain.has(&["-i", "--inplace"]) => changes(true),
+            "yq" if plain.has(&["-i", "--inplace", "-s", "--split-exp"]) => changes(true),
             "yq" => None,
             "openssl" => writes(&after(&["-out", "-keyout"])),
             "pdftotext" => writes(&[plain.words.get(1).copied().unwrap_or("text beside it")]),
@@ -278,6 +347,9 @@ impl Cx<'_> {
             }
             "fd" | "fdfind" => args.iter().position(|a| matches!(a.as_str(), "-x" | "-X" | "--exec" | "--exec-batch")).and_then(|i| self.rest(&args[i + 1..])),
             "tar" | "bsdtar" | "gtar" => {
+                if let Some(why) = self.told(args, &["-I", "--use-compress-program", "--to-command", "--checkpoint-action", "--rsh-command", "--info-script"]) {
+                    return Some(why);
+                }
                 let mode = args.first().map_or("", |a| a.trim_start_matches('-'));
                 let has = |c: char, long: &str| (mode.contains(c) && !args[0].starts_with("--")) || flag(&[long]);
                 let to = [after(&["-C", "--directory"]), after(&["-f", "--file"])];
@@ -322,6 +394,9 @@ impl Cx<'_> {
             "http" | "https" | "xh" => changes(plain.words.iter().enumerate().any(|(i, w)| (i == 0 && !matches!(*w, "GET" | "HEAD" | "OPTIONS") && w.chars().all(|c| c.is_ascii_uppercase())) || (i > 0 && w.contains('=') && !w.contains("==") && !w.contains("://")))),
             "ssh" => {
                 let o = opts(args, "bcDEeFIiJLlmOopQRSWw", &[]);
+                if let Some(why) = o.values(&["-o"]).iter().filter_map(|v| v.split_once(['=', ' '])).filter(|(k, _)| k.to_ascii_lowercase().ends_with("command")).find_map(|(_, v)| self.sub().line(v)) {
+                    return Some(why);
+                }
                 // over there no path is the project's
                 let mut there = Cx { project: &PathBuf::from("/nowhere"), dir: None, ..self.sub() };
                 match (o.words.get(1..).filter(|r| !r.is_empty()), &s.text) {
@@ -362,7 +437,7 @@ impl Cx<'_> {
                 match two {
                     "download" => if to.is_empty() { changes(!self.here()) } else { writes(&to) },
                     "clone" => changes(!self.here() && !o.words.get(3).is_some_and(|d| self.temporary(d))),
-                    _ => changes(!(matches!(one, "" | "search" | "status" | "version" | "help") || matches!(two, "list" | "ls" | "view" | "status" | "diff" | "checks" | "watch" | "show" | "get" | "trace" | "verify") || flag(&["--help"]))),
+                    _ => changes(!(matches!(one, "" | "search" | "status" | "version" | "help") || matches!(two, "list" | "ls" | "view" | "status" | "diff" | "checks" | "watch" | "show" | "get" | "trace" | "verify" | "git-credential") || flag(&["--help"]))),
                 }
             }
             // ---- packages and builds ----
@@ -430,7 +505,7 @@ impl Cx<'_> {
                 "test" | "check" | "lint" | "info" | "bench" | "doc" | "coverage" | "" => changes(flag(&["--fix"])),
                 "fmt" => changes(!flag(&["--check"])),
                 "run" => self.script(plain.word(1)),
-                "eval" => changes(args.iter().any(|a| code(a))),
+                "eval" => changes(args.iter().any(|a| code::writes(name, a))),
                 _ => changes(true),
             },
             // ---- programs ----
@@ -440,7 +515,10 @@ impl Cx<'_> {
                     return None;
                 }
                 // perl -pi -e; "-MList::Util" is no -i
-                if matches!(n, "perl" | "ruby") && args.iter().filter_map(|a| a.strip_prefix('-')).any(|a| !a.starts_with(['-', 'M', 'm', 'I', 'e', 'E', 'r']) && a.contains('i')) {
+                // (its own: behind `-e 'exec @ARGV'` come another command's)
+                let mut own = args.iter();
+                let own = std::iter::from_fn(|| own.next().filter(|a| a.starts_with('-') && a.len() > 1).inspect(|a| if a.ends_with(['e', 'E']) { own.next(); }).cloned()).collect::<Vec<_>>();
+                if matches!(n, "perl" | "ruby") && own.iter().filter_map(|a| a.strip_prefix('-')).any(|a| !a.starts_with(['-', 'M', 'm', 'I', 'e', 'E', 'r']) && a.contains('i')) {
                     let files: Vec<&str> = opts(args, "eE", &[]).words;
                     return if files.is_empty() { changes(true) } else { writes(&files) };
                 }
@@ -453,16 +531,16 @@ impl Cx<'_> {
                 let inline = opts(args, if python { "cWX" } else if n == "php" { "r" } else { "epErl" }, &["--eval", "--print", "--require", "--import", "--loader"]);
                 let text = inline.values(if python { &["-c"] } else if n == "php" { &["-r"] } else { &["-e", "-p", "-E", "--eval", "--print"] });
                 // perl -e 'alarm 60; exec @ARGV' command: a time limit
-                if n == "perl" && text.iter().any(|t| t.contains("exec")) {
+                if n == "perl" && text.iter().any(|t| t.contains("exec")) && !text.iter().any(|t| code::writes(n, &t.replace("exec", ""))) {
                     return self.rest(&args[args.iter().position(|a| a.contains("exec")).map_or(0, |i| i + 1)..]);
                 }
                 if !text.is_empty() {
-                    return text.iter().any(|t| code(t)).then(|| format!("{n}: its code writes or starts something"));
+                    return text.iter().any(|t| code::writes(n, t)).then(|| format!("{n}: its code writes or starts something"));
                 }
                 // ("python3 - FILE <<EOF": its text comes in, the words are the text's)
                 match (inline.words.first().copied().filter(|w| *w != "-").or(s.from.as_deref()), &s.text) {
                     (Some(f), _) => self.script(f),
-                    (None, Some(t)) => code(t).then(|| format!("{n}: its code writes or starts something")),
+                    (None, Some(t)) => code::writes(n, t).then(|| format!("{n}: its code writes or starts something")),
                     (None, None) => (inline.flags.is_empty() || !flag(&["--version", "-V", "-v", "--test", "--help", "-h"])).then(|| format!("{n}: runs what it is given")),
                 }
             }
@@ -517,6 +595,13 @@ impl Cx<'_> {
         let to: Vec<&str> = rest.iter().filter_map(|a| a.strip_prefix("--output=").or(a.strip_prefix("--output-directory="))).chain(rest.windows(2).filter(|w| w[0].starts_with("--output") && !w[0].contains('=') || w[0] == "-o" && matches!(verb, "archive" | "format-patch")).map(|w| w[1].as_str())).collect();
         if let Some(f) = to.iter().find(|f| !self.may_write(f)) {
             return Some(format!("git {verb}: writes {f}"));
+        }
+        // a program of its own ("difftool -x", "fetch --upload-pack")
+        if let Some(why) = self.told(rest, &["--extcmd", "--upload-pack", "--exec", "--open-files-in-pager"]).or_else(|| if verb == "difftool" { self.told(rest, &["-x"]) } else { None }) {
+            return Some(why);
+        }
+        if verb == "grep" && rest.iter().any(|a| a.starts_with("-O")) {
+            return Some("git grep: opens what it finds".into());
         }
         let lists = has(&["-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--show-current", "--get", "--get-all", "--get-regexp", "-a", "-r", "-v", "-vv"]);
         let changes = has(&["-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy", "-f", "--force", "--unset", "--unset-all", "--add", "--replace-all", "-e", "--edit", "-u", "--set-upstream-to"]);

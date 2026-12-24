@@ -72,15 +72,17 @@ An automation is a message that sends itself. In the desktop app, open **Automat
 
 | `--may` | |
 | --- | --- |
-| `read` (the default) | Files, the web, tests and other commands that change nothing |
-| `copy` | Works in a copy of the repository on a branch of its own, for you to look at and merge |
-| `folder` | Edits the folder itself and runs commands, but no risky ones |
+| `read` (the default) | Files, the web, tests and commands known to change nothing; any other is left out |
+| `copy` | Works in a copy of the repository on a branch of its own, for you to look at and merge. Files git ignores go when the copy goes |
+| `folder` | Edits the folder itself and runs commands, but no risky ones and nothing that writes outside it (temporary folders are fine) |
 | `all` | Risky commands too, such as a force push |
 
-What it may not do is left out and listed on the run. `read` goes by a reading of the command line, not by a sandbox: a script that writes files still can.
+What it may not do is left out and listed on the run. tazuna reads each command line before it runs; that is not a sandbox. A test or a script of yours runs with your
+rights, whatever it does inside. In `copy` and `folder`, connected services such as Slack or Jira can be written to, as in auto; in `read` only looked at.
 
 Automations run while a tazuna is open, in any window or terminal. To have them run while it is closed, switch on **Run while tazuna is closed** on that page, or
 `tazuna automations closed on`: your computer then starts tazuna at the minute and it ends after the run. A run missed while the computer slept is made up once, when it wakes.
+A Mac on power stays awake for the length of a run; on battery, or when you close the lid, it can still fall asleep in the middle of one.
 On Windows a run that ended while tazuna was closed shows when you open it, without a notification. Off again takes the entry out of the system.
 
 ### Tests and automation

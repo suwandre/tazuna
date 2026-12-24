@@ -654,6 +654,7 @@ fn go(base: &Path, id: &str, rid: &str, due: bool) -> Result<End> {
     if runs(base).iter().any(|r| r["auto"] == id && r["id"] != rid && r["how"] == "running") {
         return Ok(end("skipped", "the run before was still at work"));
     }
+    let _awake = awake();
     // worth a run? asked without a model, and not where the user asked for this one
     let commits = a["only_if"]["kind"] == "commits";
     if commits && due {
@@ -677,7 +678,6 @@ fn go(base: &Path, id: &str, rid: &str, due: bool) -> Result<End> {
         set(base, id, json!({"retry_at": again}));
         return Ok(end("skipped", format!("{why}, it goes at {}", moment(again))));
     }
-    let _awake = awake();
     let copy = if a["may"] == "copy" {
         let name: String = a["name"].as_str().unwrap_or("automation").to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).take(5).collect::<Vec<_>>().join("-");
         let made = worktree::create(&project, &worktree::root(base), &format!("{}-{rid}", if name.is_empty() { "automation" } else { &name })).context("No copy to work in")?;
@@ -895,12 +895,13 @@ fn follow(base: &Path, a: &Value, rid: &str, talk: Option<&str>, rx: &std::sync:
     }
 }
 
-/// The computer stays awake for the run (macOS alone: elsewhere a desktop sleeps on input alone, and a run is short).
+/// The computer stays awake for the run (macOS alone: elsewhere a desktop sleeps on input alone, and a run is short). -s: on
+/// power also a Mac that is only half awake, as at night for 45 seconds at a time, which -i does not hold.
 fn awake() -> Option<Kept> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    Command::new("caffeinate").args(["-i", "-w", &std::process::id().to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok().map(Kept)
+    Command::new("caffeinate").args(["-i", "-s", "-w", &std::process::id().to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().ok().map(Kept)
 }
 struct Kept(std::process::Child);
 impl Drop for Kept {
