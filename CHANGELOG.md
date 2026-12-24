@@ -16,6 +16,23 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.14.1 (2026-12-24): a reopened conversation shows when its replies really ended
+
+What changes for you:
+
+- **Replies in a reopened conversation keep their time.** After an update, a restart or `/resume`, a reply of 11:35am could read 7:44am: the time was worked out from a clock that
+  stands still while the computer sleeps, so every sleep since the conversation was opened was missing. Nothing in your conversations was damaged, and those you have show the right
+  times as soon as they are opened again. The oldest recordings never held the real time and can still be off.
+- **The agent's search of earlier conversations dates messages right too.** The first message after a sleep had the time from before it, so one of this morning could be found under
+  yesterday.
+
+Recordings held the wall clock at the start of each model call, and only the cache timer read it. Both now go by it, and a reply's end is recorded with it from this version on, for a
+sleep in the middle of a reply. Three real recordings of a night with about 4 hours of sleep: all 29 replies end within a second of the run log's own time, where the last of each
+was 3 h 51 min early. Earlier conversations are read once more for the search, the first time it is used in a project.
+
+Prompts and tools are unchanged; no paid model calls. Mac builds, 0.14.0 → 0.14.1: 9,703,920 → 9,720,432 bytes; startup, CPU while animating and memory within noise. 796 Rust tests
+passed, 7 ignored.
+
 ## 0.14.0 (2026-12-24): automations, messages that send themselves, and large pastes on Windows at once
 
 What changes for you:

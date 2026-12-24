@@ -60,7 +60,7 @@ pub fn tool() -> Value {
 // ---------------------------------------------------------------- the digest
 
 /// Raised when what a digest holds changes: older files are built again.
-const VERSION: u64 = 1;
+const VERSION: u64 = 2;
 
 /// One message of a conversation, sent at `at` (seconds since 1970).
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -112,18 +112,23 @@ const UNSAID: [&[u8]; 5] = [b"\"type\":\"control_response\"", b"\"type\":\"tool_
 /// call's input and of thinking, and tool results, which together are nearly all of a recording and nothing of what was said.
 fn said_events(path: &Path) -> Vec<(f64, Value)> {
     let Ok(mut input) = crate::rec::open(path) else { return vec![] };
-    // the file's name starts with the second it was begun; a call's start carries the wall clock (`w`): `t` stands still
-    // while the machine sleeps
+    // the file's name starts with the second it was begun; a call's start and a reply's end carry the wall clock (`w`): `t`
+    // stands still while the machine sleeps
     let began = path.file_name().and_then(|n| n.to_str()).and_then(|n| n.split('-').next()?.parse::<f64>().ok()).unwrap_or(0.0) * 1000.0;
     let (mut ahead, mut last, mut out) = (began, 0.0, vec![]);
+    // where the events since the last such line, or since the last reply's end, begin: they go by the next line's, a message
+    // by its call's just after it (by the one before, a message sent after a night's sleep was the evening's)
+    let mut since = 0;
     let mut line = Vec::new();
     while { line.clear(); input.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) } {
         let head = &line[..line.len().min(200)];
         let is = |what: &[u8]| has(head, what);
+        if let Some((t, w)) = clocks(head) {
+            let slept = w - t - ahead;
+            out[since..].iter_mut().for_each(|e: &mut (f64, Value)| e.0 += slept);
+            (ahead, since) = (w - t, out.len());
+        }
         if is(b"\"type\":\"stream_event\"") {
-            if is(b"\"w\":") && let Some((t, w)) = clocks(head) {
-                ahead = w - t;
-            }
             if !(is(b"text_delta") || is(b"content_block_start") || is(b"content_block_stop") || is(b"message_start") || is(b"message_stop") || is(b"message_delta")) {
                 continue;
             }
@@ -154,7 +159,11 @@ fn said_events(path: &Path) -> Vec<(f64, Value)> {
         {
             all.push_str(more);
         } else if !e.is_null() {
+            let ended = e["type"] == "result";
             out.push((ahead + t, e));
+            if ended {
+                since = out.len();
+            }
         }
     }
     out
@@ -164,11 +173,12 @@ fn has(text: &[u8], what: &[u8]) -> bool {
     text.windows(what.len()).any(|w| w == what)
 }
 
-/// `t` and `w` of a line's start: {"t":12,"w":1766500000000,…
+/// `t` and `w` of a line that starts with both: {"t":12,"w":1766500000000,…
 fn clocks(head: &[u8]) -> Option<(f64, f64)> {
-    let head = std::str::from_utf8(head).ok().or_else(|| std::str::from_utf8(&head[..60.min(head.len())]).ok())?;
-    let n = |k: &str| head.split_once(k)?.1.split([',', '}']).next()?.trim().parse::<f64>().ok();
-    Some((n("\"t\":")?, n("\"w\":")?))
+    let head = head.strip_prefix(b"{\"t\":")?;
+    let head = String::from_utf8_lossy(&head[..60.min(head.len())]);
+    let (t, rest) = head.split_once(',')?;
+    Some((t.parse().ok()?, rest.strip_prefix("\"w\":")?.split([',', '}']).next()?.parse().ok()?))
 }
 
 fn digest(e: &Earlier) -> Talk {
@@ -577,7 +587,7 @@ fn up_to_date(file: &Path, list: &[Earlier]) -> bool {
         return true;
     }
     let Ok(f) = std::fs::File::open(file) else { return false };
-    // the start of a line is enough: {"v":1,"id":"…","key":"…","x":[…
+    // the start of a line is enough: {"v":2,"id":"…","key":"…","x":[…
     let kept: HashSet<String> = std::io::BufReader::new(f).lines().map_while(Result::ok).filter_map(|l| l.split_once("\",\"x\":").map(|(head, _)| head.to_string())).collect();
     list.iter().all(|e| kept.contains(Talk { id: first_id(e).into(), key: key(e), said: vec![] }.line().to_string().split_once("\",\"x\":").map_or("", |(h, _)| h)))
 }
@@ -765,6 +775,31 @@ mod tests {
         assert_eq!((d.said[0].said.as_str(), &d.said[0].said[d.said[0].answer..], d.said[0].did.as_str()), ("Looking.\nFixed.", "\nFixed.", "src/a.rs\ncargo test"));
         assert_eq!(d.said[1].said, "Because the cache was st");
         assert_eq!((d.said[0].at, d.said[1].at), (NOW - 900 + 1, NOW - 900 + 8), "each at its own time");
+    }
+
+    /// A message keeps the time it was sent at however long the Mac slept before it: the recording's own clock stands still
+    /// meanwhile, and the next line that says the wall clock (`w`) is its call's, just after it. One sent in the morning was
+    /// the evening's before (2026-12-24).
+    #[test]
+    fn a_message_after_a_sleep_has_its_own_time() {
+        let mut s = Store::new("slept");
+        let call = json!({"type": "stream_event", "event": {"type": "message_start", "message": {"usage": {}}}});
+        let (began, hour) = (NOW - 90_000, 3_600);
+        // seconds by the recording's clock, the wall clock where the line says it, and the event
+        let lines = [(0, None, init("s-1")), (1, None, user("fix it")), (2, Some(began + 2), call.clone()), (3, None, text("Fixed.")), (4, None, done("Fixed.", "s-1")),
+            // one whose reply ended before a call, 8 hours asleep, then a message
+            (4, None, user("again")), (5, None, done("", "s-1")),
+            (5, None, user("and explain")), (7, Some(began + 8 * hour + 7), call.clone()), (8, None, text("Because.")), (9, Some(began + 8 * hour + 9), done("Because.", "s-1")),
+            // 2 more, from a line of the reply's end on
+            (10, None, user("thanks")), (12, Some(began + 10 * hour + 12), call), (13, None, text("Sure.")), (14, None, done("Sure.", "s-1")),
+            // no call came after this one: as the last line before it has it
+            (15, None, user("one more"))];
+        let rec = s.base.join(format!("{began}-repo-1.jsonl"));
+        std::fs::write(&rec, lines.iter().map(|(t, w, e)| format!("{{\"t\":{},{}\"e\":{e}}}\n", t * 1000, w.map_or(String::new(), |w: u64| format!("\"w\":{},", w * 1000)))).collect::<String>()).unwrap();
+        s.row("s-1", 100, "fix it", &rec);
+        let d = digest(&others(&s.base, &s.repo)[0]);
+        assert_eq!(d.said.iter().map(|x| (x.asked.as_str(), x.at - began)).collect::<Vec<_>>(),
+            [("fix it", 1), ("again", 4), ("and explain", 8 * hour + 5), ("thanks", 10 * hour + 10), ("one more", 10 * hour + 15)]);
     }
 
     /// The conversation the agent is in is no earlier one, whatever of it is in the log; the one before it in the same
