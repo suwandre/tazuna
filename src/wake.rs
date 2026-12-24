@@ -74,16 +74,16 @@ fn program(v: &Value) -> Result<Vec<String>> {
 }
 
 /// The phone host (phone/host.rs) started at login, and again when it broke or an update takes its place: "Reachable while
-/// tazuna is closed". The desktop app where it is there, as above.
-pub fn at_login(on: bool) -> Result<()> {
+/// tazuna is closed". The desktop app where it is there, as above. Gives the file that is started ("": none any more).
+pub fn at_login(on: bool) -> Result<String> {
     if !on {
-        return forget_login(PHONE);
+        return forget_login(PHONE).map(|()| String::new());
     }
     let by = match std::env::var("TAZUNA_APP").ok().filter(|p| Path::new(p).is_file()) {
         Some(app) => vec![app, "--phone-host".into()],
         None => vec![std::env::current_exe().context("locating the tazuna binary")?.to_string_lossy().into_owned(), "phone".into(), "host".into(), "--stay".into()],
     };
-    login(PHONE, &by)
+    login(PHONE, &by).map(|()| by[0].clone())
 }
 
 /// (in the form each system names such things)

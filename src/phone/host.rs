@@ -240,6 +240,9 @@ pub fn run(base: &Path, stay: bool) -> Result<()> {
     }
     h.ways();
     h.stay_awake();
+    if !stay && unwakeable(&h.conf) {
+        rewake(base);
+    }
     files::clean(base);
     h.go(&rx)?;
     let over = h.over;
@@ -1252,11 +1255,10 @@ impl Host {
             }
             Some("closed") => {
                 let on = v["on"] == true;
-                if on {
-                    wake::at_login(true)?;
-                }
+                let by = if on { wake::at_login(true)? } else { String::new() };
                 update(&self.base, |c| {
                     c["closed"] = json!(on);
+                    c["closed_by"] = json!(by);
                     Ok(())
                 })?;
                 if !on {
@@ -1285,6 +1287,24 @@ impl Host {
         self.tell_settings();
         Ok(self.settings_view())
     }
+}
+
+/// Whether what the system starts at login ("Reachable while tazuna is closed") is gone: tazuna was moved, or installed another
+/// way. Until somebody opened tazuna there, a computer that was started again would be out of reach.
+fn unwakeable(conf: &Value) -> bool {
+    conf["closed"] == true && conf["closed_by"].as_str().is_none_or(|p| !Path::new(p).is_file())
+}
+
+/// It starts this one from now on.
+fn rewake(base: &Path) {
+    let base = base.to_path_buf();
+    std::thread::spawn(move || {
+        let by = wake::at_login(true)?;
+        update(&base, |c| {
+            c["closed_by"] = json!(by);
+            Ok(())
+        })
+    });
 }
 
 /// Whether phone `d`, as it heard last, comes through Tailscale, or through the relay.
@@ -1415,6 +1435,13 @@ mod tests {
     }
 
     use crate::phone::seal::phone as other;
+
+    #[test]
+    fn a_start_at_login_that_leads_nowhere_is_seen() {
+        let me = std::env::current_exe().unwrap();
+        assert!(!unwakeable(&json!({"closed": true, "closed_by": me})) && !unwakeable(&json!({"closed": false, "closed_by": "/gone/tazuna"})) && !unwakeable(&json!({})));
+        assert!(unwakeable(&json!({"closed": true, "closed_by": "/gone/tazuna"})) && unwakeable(&json!({"closed": true})));
+    }
 
     #[test]
     fn a_way_that_is_not_there_says_so() {
