@@ -625,6 +625,10 @@ fn own_tool(tool: &str) -> &str {
 /// The run-log prompt of a run claude started on its own.
 const BACKGROUND_PROMPT: &str = "(claude continued on its own after a background command finished)";
 
+/// How long a recording that ends inside a reply may be silent and still count as at work (`Live::cut_there`): a command
+/// claude waits for ends after 10 minutes at the latest.
+const CUT_THERE: Duration = Duration::from_secs(660);
+
 /// The first event of a model turn.
 fn starts_turn(e: &Value) -> bool {
     (e["type"] == "stream_event" && e["event"]["type"] == "message_start") || e["type"] == "assistant"
@@ -864,6 +868,10 @@ pub struct Live {
     open_run: crate::runlog::OpenRun,
     /// How much of the run log this conversation knows (`elsewhere`): its length when it was last read here.
     log_seen: u64,
+    /// The recording this conversation was read from, where that ends inside a reply: with another process still on the
+    /// conversation, the reply is on its way there. ponytail: for tazunas before 0.17.0, which put no mark in `open/` for the
+    /// replies claude starts by itself; goes once nobody runs those next to a newer one.
+    pub cut_there: Option<PathBuf>,
     /// tazuna is closing (`leave`), and whether a run was at work then: its engine gets a moment to save its history.
     left: Option<bool>,
     /// How many messages behind the run it left unsent.
@@ -1127,6 +1135,7 @@ impl Live {
             interrupts_sent: 0,
             open_run: Default::default(),
             log_seen: std::fs::metadata(data.join("runs.jsonl")).map_or(0, |m| m.len()),
+            cut_there: None,
             left: None,
             unsent: 0,
             unanswered: None,
@@ -2566,6 +2575,9 @@ impl Live {
             return Elsewhere::Nothing;
         }
         let Some(id) = self.conversation_id().map(String::from) else { return Elsewhere::Nothing };
+        if self.cut_there.is_some() && crate::runlog::newer(&self.runs_log, self.log_seen, &id, &self.rec_path).0 > 0 {
+            self.cut_there = None; // that reply has ended
+        }
         if self.at_work_elsewhere() {
             return Elsewhere::AtWork;
         }
@@ -2580,7 +2592,12 @@ impl Live {
 
     /// Another tazuna process works on this conversation right now.
     pub fn at_work_elsewhere(&self) -> bool {
-        self.conversation_id().is_some_and(|id| crate::runlog::at_work(&self.runs_log.with_file_name("open"), id, &self.stem()))
+        let open = self.runs_log.with_file_name("open");
+        self.conversation_id().is_some_and(|id| crate::runlog::at_work(&open, id, &self.stem())
+            || self.cut_there.as_ref().is_some_and(|rec| {
+                std::fs::metadata(rec).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().map_or(true, |d| d < CUT_THERE))
+                    && crate::runlog::held(&open, id, &self.stem())
+            }))
     }
 
     /// tazuna's data folder as this conversation has it (its run log's), and the folder it works in.
@@ -3017,6 +3034,7 @@ impl Live {
                         let run = Run::new(BACKGROUND_PROMPT, self.elapsed_ms(), &self.cwd);
                         self.runs.push_back(run);
                         self.tasks_done = None;
+                        self.note_open();
                     }
                     // its turn has begun, whether claude's echo of it came or not
                     if (starts_turn(&e) || e["type"] == "result") && e["parent_tool_use_id"].is_null() {

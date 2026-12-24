@@ -27,6 +27,8 @@ What changes for you:
 - **Sealed between the two.** The relay in between cannot read what passes. Through your own Tailscale nothing of ours is in between, and the page itself comes from your computer. [Who is trusted with what](docs/PHONE.md#who-is-trusted-with-what)
 - **Claude's questions can be answered in the terminal too,** with the arrows or a number. Until now it offered only yes or no there, not the choices.
 - **`/keys` and longer notes wrap** in a narrow terminal, such as one on a phone over SSH.
+- **A reply Claude starts by itself is shown as running in a second window too.** When a background command ends, Claude goes on without a message. Another window on that conversation, or a
+  phone, said "It ended before its answer was done." and let you send a message beside it. Now it says that the conversation is at work, and shows the reply when it is there.
 
 Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds against 0.16.1:
 

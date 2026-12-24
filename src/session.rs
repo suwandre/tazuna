@@ -1781,6 +1781,11 @@ impl Session {
         self.blocks.pop_if(|b| matches!(b, Block::Prompt(p) if p == text));
     }
 
+    /// It ends inside a reply: no result came for the last one, and nobody stopped it.
+    pub fn ends_cut(&self) -> bool {
+        self.blocks.iter().rev().find_map(|b| if let Block::Done(d) = b { Some(d.cut) } else { None }).unwrap_or(false)
+    }
+
     /// Opened while another window works on it: what that one still waits on or has not sent is its own, and its run has not
     /// ended (main.rs `continue_from`).
     pub fn at_work_elsewhere(&mut self) {

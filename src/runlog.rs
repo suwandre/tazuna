@@ -487,11 +487,20 @@ impl Drop for OpenRun {
 /// conversation in its name, something in it, and locked. By the name: Windows lets nobody read a locked file. Its size is
 /// asked of the file: the folder's list has the one from when it was opened there, 0.
 pub fn at_work(open: &Path, id: &str, mine: &str) -> bool {
+    locked(open, id, mine, 1)
+}
+
+/// Whether another process than `mine` has conversation `id` open and ran something in it, at work or not.
+pub fn held(open: &Path, id: &str, mine: &str) -> bool {
+    locked(open, id, mine, 0)
+}
+
+fn locked(open: &Path, id: &str, mine: &str, least: u64) -> bool {
     std::fs::read_dir(open).into_iter().flatten().flatten().any(|e| {
         let name = e.file_name().to_string_lossy().into_owned();
         // (its folder's name is in it, which may hold an @)
         let its_own = name.strip_prefix(mine).is_some_and(|r| r.starts_with(['@', '.']));
-        !its_own && name.strip_suffix(".json").unwrap_or_default().split('@').any(|p| p == id) && std::fs::metadata(e.path()).is_ok_and(|m| m.len() > 0)
+        !its_own && name.strip_suffix(".json").unwrap_or_default().split('@').any(|p| p == id) && std::fs::metadata(e.path()).is_ok_and(|m| m.len() >= least)
             && std::fs::OpenOptions::new().read(true).write(true).open(e.path()).is_ok_and(|f| f.try_lock().is_err())
     })
 }

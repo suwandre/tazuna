@@ -278,6 +278,55 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A reply claude starts by itself (a background command of it ended) is at work for a second window like any other: it
+    /// read "It ended before its answer was done." there, and a message could go out beside it (the user's phone,
+    /// 2026-12-24). In a tazuna before 0.17.0 it has no mark: known by its recording, as long as that process has it open.
+    #[cfg(unix)]
+    #[test]
+    fn a_reply_claude_starts_by_itself_is_at_work_for_a_second_window() {
+        let works = |live: &live::Live, id: &str| {
+            live::stub::feed(live, json!({"type": "stream_event", "event": {"type": "message_start", "message": {"id": id, "model": "claude-opus-5-5", "usage": {"input_tokens": 10, "output_tokens": 1}}}}));
+            live::stub::feed(live, json!({"type": "assistant", "message": {"id": id, "content": [{"type": "text", "text": "The build is done, so"}]}}));
+        };
+        for old in [false, true] {
+            let (mut here, dir) = live::stub::live(if old { "woke-old" } else { "woke" });
+            let mut s = Session::new("", "medium");
+            turn(&mut here, &mut s, "c-1", "one", true);
+            let mark = std::fs::read_dir(dir.join("open")).unwrap().next().unwrap().unwrap().path();
+            let size = || std::fs::metadata(&mark).unwrap().len();
+            assert_eq!(size(), 0, "ended");
+            works(&here, "m2");
+            here.poll();
+            assert!(size() > 0, "it works again, with no message sent");
+            if old {
+                std::fs::OpenOptions::new().write(true).open(&mark).unwrap().set_len(0).unwrap();
+            }
+            let (mut there, mut s2, mut look) = (live::stub::in_dir(&dir, "there.jsonl"), Session::new("", "medium"), Elsewhere::default());
+            let row = sessions_of(&dir, &dir).remove(0);
+            restart_session(&mut there, &mut s2, Some(&row)).unwrap();
+            assert!(!s2.ends_cut() && s2.blocks.iter().filter(|b| matches!(b, session::Block::Done(_))).count() == 1, "old {old}: not cut off");
+            assert_eq!(look.look(&mut there, &mut s2, true), Came::Said, "old {old}");
+            assert!(look.before_send(&mut there, &mut s2).is_err(), "old {old}: none beside it");
+            // its end comes in as one from another window does, and the next message goes out
+            live::stub::feed(&here, json!({"type": "result", "subtype": "success", "is_error": false, "result": "The build is done, so all is well.", "total_cost_usd": 0.0}));
+            here.poll();
+            assert_eq!(size(), 0);
+            look.looked = None;
+            assert_eq!((look.look(&mut there, &mut s2, true), s2.ends_cut(), there.cut_there.is_some()), (Came::Turns, false, false), "old {old}");
+            assert_eq!(look.before_send(&mut there, &mut s2), Ok(Came::Nothing));
+            // cut off for good: its process is gone, and that is what it says
+            works(&here, "m3");
+            here.poll();
+            if old {
+                std::fs::remove_file(&mark).unwrap();
+                restart_session(&mut there, &mut s2, Some(&row)).unwrap();
+                assert!(s2.ends_cut() && there.cut_there.is_some() && !there.at_work_elsewhere(), "nobody has it open");
+            }
+            drop((here, there));
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+
     /// A model or level picked after the last message is what the conversation goes on with wherever it opens next; one
     /// picked before it is not brought back.
     #[test]

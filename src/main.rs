@@ -818,6 +818,7 @@ fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::pa
     // a notice also closes the old process's cost: the resumed process reports from $0
     s.apply(&json!({"type": "harness_notice", "text": "── continued from here ──", "error": false}), 0.0);
     s.process_gone();
+    live.cut_there = whole.and_then(|e| e.recordings.last()).filter(|_| s.ends_cut()).cloned();
     if live.at_work_elsewhere() {
         s.at_work_elsewhere();
     }
@@ -5430,8 +5431,10 @@ fn restart_session_saying(live: &mut live::Live, s: &mut Session, earlier: Optio
         notice["text"] = json!(said);
     }
     *s = s.fresh();
+    live.cut_there = None;
     if let Some(e) = earlier {
         let last = replay_earlier(s, live, e);
+        live.cut_there = e.recordings.last().filter(|_| s.ends_cut()).cloned();
         if live.at_work_elsewhere() {
             s.at_work_elsewhere();
         }
