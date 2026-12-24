@@ -1,6 +1,7 @@
 import { createRoot } from "react-dom/client";
 import "./style.css";
 import { app, useApp, type Place } from "./app";
+import { Edge } from "./bits";
 import { Home, Search } from "./home";
 import { In, Stay } from "./move";
 import { iPhone, linked, Pair } from "./pair";
@@ -16,6 +17,7 @@ function App() {
   const key = p.page === "talk" || p.page === "review" ? `${p.page}` : p.page;
   return (<>
     <Stay><In key={key} way="page" as="section" className="page">{p.page === "home" ? <Home /> : p.page === "search" ? <Search /> : p.page === "pair" ? <Pair /> : p.page === "talk" ? <Talk c={p.c} dir={p.dir} /> : "c" in p && <Review c={p.c} />}</In></Stay>
+    <Edge />
     <Sheets />
     <div className="toasts" aria-live="polite"><Stay>{a.toast && <In key={a.toast.n} way="rise" className="toast">{a.toast.text}</In>}</Stay></div>
   </>);
@@ -44,6 +46,8 @@ const fit = () => { const v = window.visualViewport; if (v) { document.documentE
 window.visualViewport?.addEventListener("resize", fit);
 window.visualViewport?.addEventListener("scroll", fit);
 fit();
+
+document.documentElement.classList.toggle("ios", iPhone);
 
 // what puts it on the Home Screen: an iPhone opens the page there as it was, with the code of its link still to be used
 document.head.append(Object.assign(document.createElement("link"), { rel: "manifest", href: iPhone ? "/iphone.webmanifest" : "/app.webmanifest" }));

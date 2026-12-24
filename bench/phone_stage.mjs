@@ -161,7 +161,7 @@ export async function stage(exe, web, more = {}) {
     for (const w of [...windows, ...terminals]) if (w.p.exitCode === null) w.p.kill();
     model.close();
     await sleep(300);
-    if (wrong.length) console.log("kept:", tmp); else fs.rmSync(tmp, { recursive: true, force: true });
+    if (wrong.length) console.log("kept:", tmp); else fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // (Windows: a process that just ended still holds its folder)
   };
   return { PORT, tmp, home, repo, kept, env, git, openWindow, openTerminal, stop };
 }

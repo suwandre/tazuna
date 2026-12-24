@@ -160,7 +160,7 @@ try {
 } finally {
   await down();
   await stop();
-  fs.rmSync(kept, { recursive: true, force: true });
+  fs.rmSync(kept, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
 }
 console.log(wrong.length ? `${wrong.length} wrong` : "all right");
 process.exit(wrong.length ? 1 : 0);

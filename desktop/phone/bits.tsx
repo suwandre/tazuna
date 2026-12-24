@@ -21,6 +21,8 @@ export const Mark = ({ size }: { size: number }) => (
   <span className="mark" style={{ width: size, height: size }} aria-hidden="true"><svg viewBox="0 0 16 16" width={size} height={size} fill="currentColor"><path transform="translate(.5 0)" d="M5 5h3V4h3v1H8v1H5zM5 7h3v1H5zM4 9h4v1H4zM9 6h1v6H6v-1h3z" /></svg></span>
 );
 export const Sep = () => <span className="sep" />;
+/** Behind an iPhone's clock (style.css `.edge`): on every screen, and on what covers one. */
+export const Edge = () => <i className="edge" aria-hidden="true" />;
 export const Parts = ({ of }: { of: ReactNode[] }) => <>{of.filter((p) => p != null && p !== false && p !== "").map((p, i) => <span key={i}>{i > 0 && <Sep />}{p}</span>)}</>;
 
 export const nameOf = (dir: string) => dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || dir;

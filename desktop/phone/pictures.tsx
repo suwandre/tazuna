@@ -4,7 +4,7 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { app } from "./app";
-import { Icon } from "./bits";
+import { Edge, Icon } from "./bits";
 import { isCalm } from "./move";
 
 export type Loaded = { src: string; w: number; h: number };
@@ -120,7 +120,7 @@ export function Viewer({ pics, at: first = 0, onClose }: { pics: Pic[]; at?: num
   }, []);
   return createPortal(
     <div ref={el} className="viewer" role="dialog" aria-modal="true" aria-label={p.name} tabIndex={-1}>
-      <header><button className="ib" aria-label="Close" onClick={shut}><Icon n="x" /></button><span className="ti cut">{p.name}</span>{pics.length > 1 && <span className="sub" aria-live="polite">{at + 1} of {pics.length}</span>}</header>
+      <Edge /><header><button className="ib" aria-label="Close" onClick={shut}><Icon n="x" /></button><span className="ti cut">{p.name}</span>{pics.length > 1 && <span className="sub" aria-live="polite">{at + 1} of {pics.length}</span>}</header>
       <div ref={row} className={`ones ${large ? "held-still" : ""}`} onScroll={(e) => { const r = e.currentTarget, n = Math.round(r.scrollLeft / r.clientWidth); if (n !== at && pics[n]) setAt(n); }}>
         {pics.map((x, n) => <One key={n} p={x} zoomed={setLarge} />)}
       </div>

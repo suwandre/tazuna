@@ -45,6 +45,11 @@ header.on { border-color: var(--line-soft); }
 .mark { display: grid; place-items: center; border-radius: 22%; background: var(--ink); color: var(--main); flex: none; }
 .find { flex: 1; min-width: 0; height: 40px; margin-right: 8px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 12px; background: var(--card); font-size: 16px; outline: 0; -webkit-appearance: none; appearance: none; } .find:focus { border-color: var(--accent); } .find.in-sheet { display: block; width: calc(100% - 40px); margin: 12px 20px 4px; background: var(--field); border-color: transparent; }
 
+/* iOS 26 and later blurs what is under the clock and some 40 points below it, a screen's title too, unless a bar of one
+   color is fixed to the top edge: nearly as wide as the screen, more than 10px high, and not (as #app) taller than what it
+   takes for the page (WebKit, LocalFrameView::fixedContainerEdges). Seen by nobody: it has the page's own color. */
+.edge { display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 4; height: max(var(--top), 12px); background: var(--main); pointer-events: none; } .ios .edge { display: block; }
+
 /* words */
 .scroll { position: relative; flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; } .scroll::-webkit-scrollbar { display: none; }
 .end-room { height: 16px; }
@@ -124,7 +129,7 @@ h3 { margin: 0; font-size: 16.5px; line-height: 1.35; font-weight: 600; letter-s
 .own, .note textarea { width: 100%; padding: 11px 13px; border: 1px solid var(--line-strong); border-radius: 13px; background: var(--card); font-size: 16px; line-height: 1.4; resize: none; outline: 0; } .own:focus, .note textarea:focus { border-color: var(--accent); }
 
 /* from the bottom */
-.scrim { position: absolute; inset: 0; z-index: 5; background: var(--scrim); }
+.scrim { position: fixed; inset: 0; z-index: 5; background: var(--scrim); }
 .sheet { position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; max-height: 86%; overflow: hidden auto; overscroll-behavior: contain; padding-bottom: calc(var(--bot) + 12px); border-radius: 22px 22px 0 0; background: var(--pop); scrollbar-width: none; } .sheet::-webkit-scrollbar { display: none; }
 .grip { position: sticky; top: 0; z-index: 2; height: 24px; background: var(--pop); touch-action: none; cursor: grab; } .grip:before { content: ""; position: absolute; left: 50%; top: 10px; width: 36px; height: 5px; margin-left: -18px; border-radius: 3px; background: var(--line-strong); }
 .sheet h3 { margin: 4px 20px 6px; font-size: 18px; } .in-sheet-all { animation: show .16s; } @keyframes show { from { opacity: 0; } }

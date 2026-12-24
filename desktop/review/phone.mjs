@@ -54,6 +54,14 @@ async function phone(name, type, device, dark) {
     await sleep(320);
     await p.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))));
     await shot(n);
+    // (what iOS asks for before it leaves its blur off the title: style.css `.edge`; it looks 4 px below the top, in the middle)
+    const edge = type.name() === "webkit" && await p.evaluate(() => {
+      const all = [...document.querySelectorAll(".edge")], hits = (v) => all.forEach((e) => (e.style.pointerEvents = v));
+      hits("auto"); const e = document.elementFromPoint(innerWidth / 2, 4), r = e.getBoundingClientRect(), s = getComputedStyle(e); hits("");
+      const right = s.position === "fixed" && r.top === 0 && r.width >= innerWidth * 0.9 && (e.className === "scrim" || (r.height > 10 && r.height < innerHeight / 4 && s.backgroundColor === getComputedStyle(document.body).backgroundColor));
+      return right ? "" : `${e.tagName} ${e.className} ${s.position} ${r.width}x${r.height} ${s.backgroundColor}`;
+    });
+    ok(`${n}: a bar of the page's color at the top edge`, !edge, edge);
     const a = await p.evaluate(audit), low = Object.entries(a.contrast).filter(([k]) => !/^rgba\(0, 0, 0, 0\)/.test(k));
     // (a line of a change is a line: the one beside it is as good a place for a note)
     // what a finger has to hit is 36 px high at least (44 with what is around it), and 32 wide
