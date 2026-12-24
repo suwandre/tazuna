@@ -239,6 +239,34 @@ const tests = {
       await t.done();
     }));
   },
+  // Claude's own questions: a choice for each by mouse or by its number, one's own words, and back; each answer says which
+  // question it is for (a phone may have answered it first). A plan: read before it is approved
+  async questions(b) {
+    const RETRY = 'retry test', told = (t) => t.core(() => window.__SENT__.filter((x) => x[1]?.msg?.op === 'answer').map((x) => x[1].msg));
+    const Q = [{ question: 'Which clock should the test use?', header: 'Clock', multi: false, options: [{ label: 'A fake one', description: 'Fast, and the same every time' }, { label: 'The real one', description: 'As it runs in production' }] },
+      { question: 'Where else?', header: 'Where', multi: true, options: [{ label: 'The token test', description: '' }, { label: 'The queue test', description: '' }, { label: 'The mail test', description: '' }] }];
+    const ask = (t, id, more) => t.core(([w, a]) => window.__core.change(w, (v) => { v.asking = a; return v; }), [RETRY, { tool: 'AskUserQuestion', what: '', note: '', once: false, queued: 0, id, ...more }]);
+    await Promise.all([['light', 1440, 900], ['dark', 820, 560]].map(async ([theme, w, h]) => {
+      const t = await open(b, { theme, w, h }), card = t.p.locator('[data-asking]'), n = `${theme} ${w}x${h}`, go = (name) => card.getByRole('button', { name, exact: true });
+      await t.core(() => document.activeElement?.blur?.()); await ask(t, 'q1', { questions: Q }); await card.waitFor(); await t.k.press('1'); await t.k.press('Enter'); await t.wait(200);
+      check(`${n}: nothing answers as it appears`, /1 of 2/.test(await card.innerText()) && !(await card.locator('[aria-checked=true]').count()), await card.innerText());
+      await t.wait(900); await t.k.press('2'); await t.wait(); same(`${n}: a number picks`, await card.locator('[aria-checked=true]').allInnerTexts().then((x) => x.map((y) => y.split('\n')[0])), ['The real one']);
+      await card.getByRole('radio', { name: /^A fake one/ }).click(); same(`${n}: one of them`, await card.locator('[aria-checked=true]').count(), 1);
+      await go('Next').click(); await t.wait(750); check(`${n}: the second`, /Where else\?/.test(await card.innerText()) && /More than one can be right/.test(await card.innerText()), await card.innerText());
+      check(`${n}: no answer yet, no answer to give`, await go('Answer').isDisabled());
+      await card.getByRole('checkbox', { name: /token/ }).click(); await card.getByRole('checkbox', { name: /mail/ }).click(); await go('Back').click(); await t.wait(700); same(`${n}: back, the first is still picked`, await card.locator('[aria-checked=true]').count(), 1);
+      await go('Something else').click(); await card.getByLabel('Your own answer').fill('One I hand in'); await go('Next').click(); await t.wait(750);
+      const box = await card.boundingBox(); check(`${n}: all of it in the window`, box.y >= 0 && box.y + box.height <= h, box);
+      await go('Answer').click(); await t.wait(); same(`${n}: an answer for each, and for which question`, await told(t), [{ op: 'answer', answers: ['One I hand in', 'The token test, The mail test'], id: 'q1' }]);
+      await ask(t, 'q2', { questions: Q.slice(0, 1) }); await t.wait(1000); await go('Skip').click(); await t.wait(); same(`${n}: skipped`, (await told(t)).at(-1), { op: 'answer', allow: false, always: false, id: 'q2' });
+      await ask(t, 'q3', { tool: 'ExitPlanMode', what: 'approve this plan and start editing', plan: `# The plan\n\n${Array.from({ length: 40 }, (_, i) => `${i + 1}. Step ${i + 1}`).join('\n')}` }); await t.wait(1000);
+      const plan = card.getByRole('region', { name: 'The plan' }), at = await card.boundingBox();
+      same(`${n}: the plan is there to read`, await plan.evaluate((e) => [e.scrollHeight > e.clientHeight, /^The plan/.test(e.innerText), e.querySelectorAll('li').length]), [true, true, 40]);
+      check(`${n}: and its answers with it`, at.y >= 0 && at.y + at.height <= h && !(await card.getByRole('button', { name: /^Allow for session/ }).count()), at);
+      await card.getByRole('button', { name: /^Go ahead/ }).click(); await t.wait(); same(`${n}: approved`, (await told(t)).at(-1), { op: 'answer', allow: true, always: false, id: 'q3' });
+      await t.done();
+    }));
+  },
   // a reply that ends while another conversation is on screen: its row says how until it is opened, the notification too
   async away(b) {
     const RETRY = 'retry test', row = 'Fix the flaky retry test', title = 'The retry test fails on CI but passes locally';

@@ -1847,7 +1847,7 @@ export default function App() {
         {diff && <DiffView diff={diff} onClose={() => setDiff(null)} />}
         {reviewing && <ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
           work={`${busy} ${view?.changes?.length ?? 0} ${view?.blocks.length ?? 0}`} onClose={() => setReviewing(null)} onSend={(text) => say(text)}
-          foot={view?.asking && <Approval keys={false} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)} onChoices={core.answerWith} />} />}
+          foot={view?.asking && <Approval keys={false} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)} />} />}
         {auto && <AutomationsView key={JSON.stringify(auto)} data={autos} start={auto} models={models} onModels={() => { core.models().catch(() => {}); }} onClose={() => setAuto(null)}
           places={[{ label: "Chat", hint: "No folder: a general question", path: null }, ...projects.map((p) => ({ label: placeName(p), hint: tilde(p, home), path: p }))]}
           onSave={(id, d, on) => { core.automationSave(id, d, on).then(() => toast(id ? `Saved “${d.name}”` : `“${d.name}” is on`, { kind: "ok", key: "auto" })).catch(couldNot("save it")); }}
@@ -1931,7 +1931,7 @@ export default function App() {
               until the next message goes */}
           {batch.length > 0 && !fresh && !failed && <Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
             onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense>}
-          {view?.asking && !reviewing && <Approval asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)} onChoices={core.answerWith}
+          {view?.asking && !reviewing && <Approval asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
             onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} />}
           {laterHere.length > 0 && <Later list={laterHere} onNow={(a) => { core.automationRemove(a.id).then(() => deliver(active, a.prompt, { draft: { text: a.prompt }, prompts: null })).catch(notSent); }}
             onChange={(a) => openAuto({ id: a.id })} onRemove={(a) => { core.automationRemove(a.id).then(() => setDraft({ text: a.prompt, n: Date.now() })).catch(couldNot("take it back")); }} />}
@@ -1942,7 +1942,7 @@ export default function App() {
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></div>
         : side && !col.over ? <div data-fades="under" className="flex min-h-0 justify-end overflow-hidden"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
-          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers })} /></div>
+          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always, id: side.view?.asking?.id })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers, id: side.view?.asking?.id })} /></div>
         : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="flex min-h-0 min-w-0 flex-1 justify-end overflow-hidden"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} subs={subsTab} narrow={col.w < 300}>
             <WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} /></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
@@ -1952,7 +1952,7 @@ export default function App() {
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} />}
       {!agentHere && side && col.over && !reviewing && !auto && <SideChat over key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
-          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers })} />}
+          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always, id: side.view?.asking?.id })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers, id: side.view?.asking?.id })} />}
       {/* the panel over the conversation, under its tab (design review 12, B2 of mockups/v9.html): where the sheet beside a
           300 px panel would be under 816 px; as wide as the panel beside (to 45% of the window); nothing under it moves */}
       {floating && <div ref={popRef} data-panel tabIndex={-1} aria-label="The work panel" className={`tz-pop fixed right-5 top-[calc(48*var(--tz-pt)+47px)] z-30 flex max-h-[calc(100vh-48*var(--tz-pt)-88px)] w-[var(--tz-panel,300px)] flex-col overflow-hidden rounded-xl border border-line-strong outline-none ${panelTab === "term" ? "h-[calc(100vh-48*var(--tz-pt)-88px)]" : ""}`}>

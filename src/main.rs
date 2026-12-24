@@ -3427,7 +3427,7 @@ impl Fx {
 }
 
 fn view(design: Design, live: bool, speed: f64) -> View {
-    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }
+    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }
 }
 
 fn snapshot(mut replay: Replay, n: usize, (w, h): (u16, u16), design: Design) -> Result<()> {
@@ -4216,6 +4216,8 @@ fn question_parts(req: &serde_json::Value) -> (String, String, String) {
     let i = &r["input"];
     let what = match ["command", "file_path", "path", "pattern", "url"].iter().find_map(|k| i[*k].as_str()) {
         _ if tool == "ExitPlanMode" => "approve this plan and start editing".to_string(),
+        // (its questions, not their JSON: a notification says them)
+        _ if tool == "AskUserQuestion" => session::shown(&i["questions"].as_array().into_iter().flatten().filter_map(|q| q["question"].as_str()).collect::<Vec<_>>().join("  "), 2000),
         // whole, as far as one can read: cut at 400 characters, a script's last lines were allowed unseen (review 39)
         Some(w) => session::shown(w, 20_000),
         None => session::shown(&i.to_string(), 20_000),
@@ -5840,6 +5842,7 @@ fn run_live(
         let front_id = live.pending.front().map(|r| r["request_id"].clone());
         if front_id != asked_id {
             (asked_id, asked_at) = (front_id.clone(), front_id.as_ref().map(|_| Instant::now()));
+            v.questions = live.pending.front().and_then(|r| ui::ask::Questions::of(&asking_view(r)["questions"], !ed.text.is_empty()));
         }
         // "allow once" holds for its own question while the box stays empty: typing or a paste lets it go, so a later enter
         // in an empty box approves nothing (design review 13)
@@ -7328,7 +7331,31 @@ fn run_live(
         // (cleared only for a letter that answers now: paused after, not in a typing burst, so "and" typed fast stays text)
         let counts = |at: &mut Option<Instant>| { let shown_for = at.get_or_insert_with(Instant::now).elapsed(); answer_key_counts(shown_for, if after_answer { Some(shown_for) } else { since_key }) };
         let stray = early && answer_letter && !ed.text.is_empty() && ed.text.chars().count() <= 3 && !live.pending.is_empty() && counts(&mut asked_at);
-        if !live.pending.is_empty() && !stop_key && plain && (ed.text.is_empty() || stray) {
+        // Claude's own questions: by number, or by what is typed (ui/ask.rs)
+        if let Some(q) = v.questions.as_mut().filter(|_| !stop_key && plain) {
+            use ui::ask::Press;
+            let press = if ed.text.is_empty() {
+                q.emptied();
+                q.key(key.code, counts(&mut asked_at))
+            } else if key.code == KeyCode::Enter && !key.modifiers.contains(KeyModifiers::SHIFT) && q.takes(&ed.text) {
+                q.own(&ed.take())
+            } else {
+                Press::Typing
+            };
+            let done = match press {
+                Press::Typing => None,
+                Press::Took => continue,
+                Press::Done(said) => Some(live.answer_choices(&said)),
+                Press::Skip => Some(live.answer(false, false)),
+            };
+            if let Some(done) = done {
+                (answered, answered_at) = (true, Some(Instant::now()));
+                if let Some((t, e)) = done {
+                    s.apply(&e, t);
+                }
+                continue;
+            }
+        } else if !live.pending.is_empty() && !stop_key && plain && (ed.text.is_empty() || stray) {
             if stray {
                 ed.clear();
                 early = false;
@@ -9480,7 +9507,8 @@ fn alert_question(q: &str, focused: bool) {
     let _ = std::io::Write::flush(&mut std::io::stdout());
     if !focused {
         let text: String = q.chars().take(180).collect();
-        std::thread::spawn(move || platform::notify("tazuna needs you", &format!("allow {text}")));
+        let text = text.strip_prefix("AskUserQuestion: ").map_or_else(|| format!("allow {text}"), |t| t.split("  (").next().unwrap_or(t).to_string());
+        std::thread::spawn(move || platform::notify("tazuna needs you", &text));
     }
 }
 

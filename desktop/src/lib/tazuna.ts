@@ -122,7 +122,7 @@ export type View = {
   /** the oldest open permission question (text made safe by the core) */
   /** `risky`: one auto asks about because the command is destructive, `risky_why` why (newer cores; the note says so
    * before them) */
-  asking?: { tool: string; what: string; note: string; once: boolean; queued: number; reviewing?: boolean; risky?: boolean; risky_why?: string; /** the agent that asks: "the agent “check the tests”" */ by?: string;
+  asking?: { id?: string; tool: string; what: string; note: string; once: boolean; queued: number; reviewing?: boolean; risky?: boolean; risky_why?: string; /** the agent that asks: "the agent “check the tests”" */ by?: string;
     /** Claude's own questions, answered with a choice for each (`answerWith`), and a plan to be read before it is approved */ questions?: Question[]; plan?: string } | null;
   /** the turns that changed files: where their card goes (`at_block`, a done block) and what they changed */
   changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string }[] }[];
@@ -355,8 +355,9 @@ export const core = {
   /** creator mode: writes inside this folder (a panel's or plugin's own) need no question; the core checks the real path */
   allowRootIn: (tid: string, path: string) => invoke("op", { tid, msg: { op: "allow_root", path } }),
   setMode: (mode: string) => to("op", { msg: { op: "mode", mode } }),
-  answer: (allow: boolean, always = false) => to("op", { msg: { op: "answer", allow, always } }),
-  answerWith: (answers: string[]) => to("op", { msg: { op: "answer", answers } }),
+  /** `id`: the question it is for. A phone may have answered it a moment ago, and another be open by now */
+  answer: (allow: boolean, always = false, id?: string) => to("op", { msg: { op: "answer", allow, always, id } }),
+  answerWith: (answers: string[], id?: string) => to("op", { msg: { op: "answer", answers, id } }),
   /** Settings > Phone (lib/phone.ts): `do` look, leave, pair, pair_stop, allow, remove, may, way, closed, awake; how it stands
    * comes back as `phone`, and again whenever it changes while the page is open */
   phone: (msg: Record<string, unknown>) => to("op", { msg: { op: "phone", ...msg } }),

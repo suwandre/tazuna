@@ -254,9 +254,9 @@ const tests = {
     await s.p.keyboard.press('Escape');
     // the one left out
     const sql = s.card('data.sql'); check('a file too big says so, and can still be staged', (await s.text(sql)).includes('120,000 changed lines, 5.6 MB of diff.') && await sql.getByText('Stage file').count() === 1 && (await s.text(sql)).includes('+60,000'), await s.text(sql));
-    await s.p.evaluate((t) => { window.__core.alone['data.sql'] = { text: t, files: [{ path: 'data.sql' }] }; window.__core.wait = 150; }, `${files.at(-1).text}@@ -1,6000 +1,6000 @@\n${huge(12000, 70000)}`);
+    await s.p.evaluate((t) => { window.__core.alone['data.sql'] = { text: t, files: [{ path: 'data.sql' }] }; window.__core.wait = 600; }, `${files.at(-1).text}@@ -1,6000 +1,6000 @@\n${huge(12000, 70000)}`);
     await sql.getByRole('button', { name: 'Show', exact: true }).click(); await s.wait(50); check('Show asks for it alone', (await s.text(sql)).includes('Loading its diff'), await s.text(sql));
-    await s.wait(400); check('and then has its lines', await s.row('const value70000 = compute').count() === 1 && await s.core(() => window.__core.asked.at(-1).file) === 'data.sql' && await count() < 120_000, `${await count()} elements`);
+    await s.wait(900); check('and then has its lines', await s.row('const value70000 = compute').count() === 1 && await s.core(() => window.__core.asked.at(-1).file) === 'data.sql' && await count() < 120_000, `${await count()} elements`);
     await s.done();
   },
   async narrow(b) {

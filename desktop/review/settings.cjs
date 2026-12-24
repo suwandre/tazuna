@@ -187,6 +187,25 @@ const tests = {
     await t.core(() => { window.__S__.dead = false; }); check('there by itself', await t.until(() => sw(t, 'Answer general questions as a chat').count(), 3000)); same('no word of it left', /isn't answering|Loading…/.test(await t.said()), false);
     await t.done();
   },
+  // a phone: the code, the number on both screens, what it may do, the way it comes, and taken off
+  async phone(b) {
+    const t = await open(b, 'Phone'), asked = async () => (await t.ops('phone')).filter((m) => !['look', 'leave', 'start'].includes(m.do)).map(({ op, req, ...m }) => m), says = (re) => t.until(async () => re.test(await t.said()));
+    check('what it is for', /Follow what runs here on your phone/.test(await t.said()) && !(await t.d.getByText('Goes through').count()), await t.said());
+    await t.button('Show the code').click(); check('a picture, and a code to type', await t.until(() => t.d.getByRole('img', { name: 'The code to scan' }).count()) && await says(/K7QM 4XTR/) && await says(/tazuna-phone\.example\.dev/), await t.said());
+    await t.core(() => window.phoneAsks('iPhone')); check('the number, and no picture any more', await says(/Does iPhone show this number\?.*471 920/) && await t.until(async () => !(await t.d.getByRole('img', { name: 'The code to scan' }).count())), await t.said());
+    await t.button('No').click(); check('no: none is there', await t.until(() => t.button('Show the code').count()) && !(await t.d.getByText('Your phones').count()));
+    await t.button('Show the code').click(); await t.core(() => window.phoneAsks('iPhone')); await t.button('Yes, allow it').click(); check('allowed: it is there, connected', await says(/iPhone ?Connected/), await t.said());
+    await group(t, 'What iPhone may do').getByRole('radio', { name: 'Only read' }).click(); await t.wait(); same('what it may do', await chosen(t, 'What iPhone may do'), ['Only read']);
+    await t.core(() => window.phoneTell({ phones: [...window.__PHONE__.phones, { id: 'd2', name: 'Pixel 11', seen: Date.now() / 1000 - 2 * 86400, may: 'write', here: false }] }));
+    await group(t, 'Goes through').getByRole('radio', { name: 'Tailscale' }).click(); check('one that has not heard of the new way, by name', await says(/Pixel 11 has not heard of this yet\. The relay stays open until it has opened tazuna once\./), await t.said());
+    await sw(t, 'Reachable while tazuna is closed').click(); await t.d.getByRole('switch', { name: /^Keep this/ }).click(); await t.wait(); same('both on', await t.d.getByRole('switch').evaluateAll((x) => x.map((e) => e.getAttribute('aria-checked'))), ['true', 'true']);
+    await t.core(() => window.phoneTell({ off: 'No network' })); check('why none can come', await says(/No network/));
+    await t.row('iPhone').getByRole('button', { name: 'Remove' }).click(); check('asked first', await says(/Remove iPhone\?.*cut off at once/)); await t.button('Keep').click(); await t.wait(); same('kept', (await asked()).filter((m) => m.do === 'remove'), []);
+    await t.row('iPhone').getByRole('button', { name: 'Remove' }).click(); await t.button('Remove').first().click(); check('taken off', await t.until(async () => !(await t.d.getByRole('radiogroup', { name: 'What iPhone may do' }).count()) && !/Remove iPhone/.test(await t.said())) && await says(/Pixel 11/), await t.said());
+    await t.button('Show the code').click(); await t.d.getByRole('img', { name: 'The code to scan' }).waitFor(); await t.k.press('Escape'); await t.wait(250);
+    same('all that was asked of the core', (await asked()).map((m) => [m.do, m.yes ?? m.may ?? m.way ?? m.on ?? m.phone ?? null]), [['pair', null], ['allow', false], ['pair', null], ['allow', true], ['may', 'read'], ['way', 'tailscale'], ['closed', true], ['awake', true], ['remove', 'n7'], ['pair', null], ['pair_stop', null]]);
+    check('closed, it hears no more', (await t.ops('phone')).at(-1).do === 'leave'); await t.done();
+  },
   // the looks: the size by keyboard, all of them back to the defaults and undone
   async looks(b) {
     const t = await open(b, 'Appearance'), mod = engine === 'webkit' ? 'Meta' : 'Control', at = () => chosen(t, 'Text size');
