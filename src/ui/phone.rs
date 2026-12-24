@@ -142,7 +142,7 @@ impl PhonePanel {
             Row::Connect => (if self.phones().is_empty() { "Connect a phone" } else if narrow { "Connect another" } else { "Connect another phone" }.into(), String::new(), "iPhone or Android. There is nothing to install from a store.".into()),
             Row::Way => {
                 let tail = self.st["way"] == "tailscale";
-                let mut note = if tail { "Your own Tailscale network alone. Your phone needs Tailscale too, switched on." } else { "tazuna's relay, from any network. It passes on what is sealed here and opened on your phone, and cannot read it." }.to_string();
+                let mut note = self.st["about"].as_str().unwrap_or_default().to_string();
                 let still: Vec<&str> = self.st["still"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
                 if !still.is_empty() {
                     note += &format!(" Not heard of this yet: {}. {} stays open until then.", still.join(", "), if tail { "The relay" } else { "The way through Tailscale" });
@@ -194,7 +194,7 @@ pub(super) fn draw(f: &mut Frame, p: &PhonePanel, th: &Theme, band: Rect, now: u
                 l.extend(link.chars().collect::<Vec<_>>().chunks(w.max(10)).map(|c| Line::from(Span::styled(c.iter().collect::<String>(), st(th.accent)))));
             }
             l.extend(text("It works once, for 10 minutes, while this is open. Then both show a number, to compare.", w, note));
-            if let Some(site) = link.contains("&r=").then(|| link.split("//").nth(1).and_then(|s| s.split('/').next())).flatten() {
+            if let Some(site) = (!link.contains("&w=")).then(|| link.split("//").nth(1).and_then(|s| s.split('/').next())).flatten() {
                 let c = code["code"].as_str().unwrap_or_default();
                 l.push(Line::from(""));
                 l.extend(text("If your phone asks for a code:", w, note));
@@ -211,7 +211,7 @@ pub(super) fn draw(f: &mut Frame, p: &PhonePanel, th: &Theme, band: Rect, now: u
         let (beside, under) = (ph > 0 && ph <= rows && width >= pw + 3 + 26, ph > 0 && width >= pw && ph + 1 + words(width, true).len() <= rows);
         let w = if beside { width - pw - 3 } else { width };
         let mut lines = words(w, beside || under);
-        if !beside && !under && ph > 0 && link.contains("&r=") {
+        if !beside && !under && ph > 0 && !link.contains("&w=") {
             lines.push(Line::from(""));
             lines.extend(text(&format!("A window of {} by {} has room for a picture to scan.", (pw + 8).max(48), ph + 2), w, note));
         }
@@ -280,7 +280,7 @@ mod tests {
     fn on(more: Value) -> PhonePanel {
         let mut p = PhonePanel::default();
         let mut v = json!({"type": "phone", "on": true, "phones": [{"id": "a", "name": "iPhone", "seen": 1000, "may": "write", "here": true}, {"id": "b", "name": "Pixel", "seen": 1000, "may": "read"}],
-            "way": "relay", "closed": false, "awake": true, "asks": null, "code": null, "still": [], "off": null});
+            "way": "relay", "closed": false, "awake": true, "asks": null, "code": null, "still": [], "off": null, "about": "tazuna's relay, from any network."});
         more.as_object().unwrap().iter().for_each(|(k, x)| v[k.as_str()] = x.clone());
         assert_eq!(p.hear(&v), Act::Stay);
         p

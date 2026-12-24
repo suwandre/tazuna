@@ -1,7 +1,8 @@
 // The phone's page (`npm run phone`): the window's own reading of a conversation on Preact, without anything of the window.
 import { createHash } from "node:crypto";
-import { readFileSync, readdirSync } from "node:fs";
+import { readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { gzipSync } from "node:zlib";
 import { build } from "esbuild";
 import { defineConfig, type Plugin } from "vite";
 
@@ -21,6 +22,10 @@ const worker: Plugin = { name: "service-worker", apply: "build", async closeBund
   const hash = createHash("sha256");
   for (const f of files) hash.update(f).update(readFileSync(out + f));
   await build({ entryPoints: [here("./sw.ts")], outfile: `${out}/sw.js`, bundle: true, minify: true, target: "es2022", define: { FILES: JSON.stringify(files.map((f) => (f === "/index.html" ? "/" : f))), BUILD: JSON.stringify(hash.digest("hex").slice(0, 12)) } });
+  // the same in one file, for a computer that serves it itself (cargo's feature `page`, src/phone/serve.rs): "name packed? bytes"
+  // on a line and the bytes, for each. Without Mermaid: its size is for a site, a diagram is its source there
+  const own = readdirSync(out, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && f.name !== "_headers").map((f) => `${f.parentPath}/${f.name}`.slice(out.length + 1).replaceAll("\\", "/")).filter((f) => !f.endsWith(".js") || f === "sw.js" || page.includes(f)).sort();
+  writeFileSync(`${out}.page`, Buffer.concat(own.flatMap((f) => { const b = readFileSync(`${out}/${f}`), z = gzipSync(b, { level: 9 }), packed = z.length < b.length * 0.95; return [Buffer.from(`${f} ${packed ? 1 : 0} ${(packed ? z : b).length}\n`), packed ? z : b]; })));
 } };
 
 export default defineConfig({

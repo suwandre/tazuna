@@ -122,7 +122,14 @@ try {
   w.phone = null;
   w.say({ op: "phone", do: "pair", req: 21 });
   const direct = await until("a code", () => w.phone?.code?.link && w.phone.code);
-  ok("whose link names it", direct.link.endsWith("&w=pc.a-b.ts.net:7443") && direct.link.startsWith(`http://127.0.0.1:${PORT}/#c=`), direct.link);
+  const door = /http:\S+/.exec(fs.readFileSync(path.join(kept, "served"), "utf8"))[0], home = await fetch(door), html = await home.text(), own = direct.link.startsWith("https://pc.a-b.ts.net:7443/#c=");
+  // (cargo build --features page: the page comes from this computer too, and nothing of it from the relay's site)
+  if (own) {
+    const files = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map((m) => m[1]), got = await Promise.all(files.map((x) => fetch(door + x)));
+    ok("the page comes from here, whole", files.length > 3 && got.every((r) => r.ok) && got.some((r) => r.headers.get("content-encoding") === "gzip"), files.map((x, i) => [x, got[i].status]));
+    ok("and may do no more than on the site", home.headers.get("content-security-policy") === /Content-Security-Policy: (.*)/.exec(fs.readFileSync("desktop/phone/public/_headers", "utf8"))[1] && !/https?:\/\//.test(html), home.headers.get("content-security-policy"));
+    ok("a typed code is this computer's", (await (await fetch(`${door}/code?p=ABCD`)).json()).r === "");
+  } else ok("its page is the site's", home.status === 404 && direct.link.endsWith("&w=pc.a-b.ts.net:7443") && direct.link.startsWith(`http://127.0.0.1:${PORT}/#c=`), direct.link);
   await until("the relay is let go", () => f.states.at(-1) === "off", 8000);
   w.say({ op: "phone", do: "way", way: "relay", req: 22 });
   await until("and back: at the relay again", () => f.states.at(-1) === "on" && g.states.at(-1) === "on" && f.way.startsWith(SITE), 20000);

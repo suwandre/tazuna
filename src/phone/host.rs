@@ -29,6 +29,16 @@ const QUIET: Duration = Duration::from_secs(28);
 const ALONE: Duration = Duration::from_secs(60);
 /// The conversations in a phone's list.
 const LISTED: usize = 60;
+/// What a way is, as the window and the terminal say it: who is in between, and whose page the phone runs.
+fn about(direct: bool, page: bool) -> &'static str {
+    match (direct, page) {
+        (true, true) => "Your own Tailscale network, with nobody in between. A phone connected while this is on gets its page from this computer too. It needs Tailscale as well, switched on.",
+        (true, false) => "Your own Tailscale network. Only the page your phone opens comes from the relay's site. Your phone needs Tailscale too, switched on.",
+        (false, true) => "tazuna's relay, from any network. What passes is sealed here and opened on your phone, so the relay cannot read it. Your phone's page comes from its site. With Tailscale that comes from this computer.",
+        (false, false) => "tazuna's relay, from any network. What passes is sealed here and opened on your phone, so the relay cannot read it. Your phone's page comes from its site.",
+    }
+}
+
 /// `way`: phones come through the user's Tailscale network alone. Unset: through the relay.
 const TAILSCALE: &str = "tailscale";
 /// Where that did not work, it is tried again after so long.
@@ -1111,7 +1121,7 @@ impl Host {
             (false, Some(_)) => self.relay_off.clone(),
             (false, None) => None,
         };
-        json!({"on": true, "phones": phones, "asks": asks, "closed": self.conf["closed"] == true, "awake": self.conf["awake"] == true, "way": if self.direct() { TAILSCALE } else { "relay" }, "off": off,
+        json!({"on": true, "phones": phones, "asks": asks, "closed": self.conf["closed"] == true, "awake": self.conf["awake"] == true, "way": if self.direct() { TAILSCALE } else { "relay" }, "about": about(self.direct(), serve::has_page()), "off": off,
             // the phones that still come the way that was chosen before
             "still": self.conf["phones"].as_array().into_iter().flatten().filter(|d| comes(d, !self.direct())).map(|d| &d["name"]).collect::<Vec<_>>(),
             "code": self.pairing.as_ref().map(|p| self.shown(p))})
@@ -1119,7 +1129,7 @@ impl Host {
 
     /// A code as the window shows it: to type, and as a link in a picture to scan. What comes after its `#` no server sees.
     fn shown(&self, p: &Pairing) -> Value {
-        let (c, own) = (b64url(&p.secret), std::env::var_os("TAZUNA_PHONE_WEB").is_some());
+        let (c, own) = (b64url(&p.secret), serve::has_page());
         let link = match (self.direct(), &self.tail, relay_of(&self.conf), std::env::var("TAZUNA_PHONE_PORT")) {
             // (the page from this computer itself, where it has one)
             (true, Some(t), _, _) if own => Some(format!("https://{}/#c={c}", t.at)),

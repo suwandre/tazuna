@@ -3,6 +3,10 @@ name = "tazuna"
 version = "0.15.0"
 edition = "2024"
 
+[features]
+# the phone's page in the binary, for the way through Tailscale (phone/serve.rs): `npm run phone` in desktop/ first
+page = []
+
 [dependencies]
 anyhow = "1.0.104"
 # gzip for models.dev's catalog: its built-in copy and the daily download (inflate only, ~17 KB of binary)

@@ -20,12 +20,15 @@ const useColours = () => useSyncExternalStore((f) => { drawnFor.add(f); return (
 
 type Result = Drawing | { wrong: string };
 const kept = new Map<string, Result>(), under = new Map<string, Promise<Result>>();
+/** (a phone without a network, or whose page comes from its computer, where Mermaid's megabyte is not) */
+const NONE: Result = { wrong: "The part that draws diagrams did not load, so here is its source." };
 /** `source` drawn once in these colours; the last forty are kept. */
 function drawing(source: string, colours: string): Promise<Result> {
   const key = colours + source, had = kept.get(key);
   if (had) return Promise.resolve(had);
-  if (!under.has(key)) under.set(key, import("../lib/mermaid").then((m) => m.draw(source, colours.split("|"))).catch((e): Result => ({ wrong: wrong(e) })).then((r) => {
-    under.delete(key); kept.set(key, r);
+  if (!under.has(key)) under.set(key, import("../lib/mermaid").then((m) => m.draw(source, colours.split("|")).catch((e): Result => ({ wrong: wrong(e) })), () => NONE).then((r) => {
+    under.delete(key);
+    if (r !== NONE) kept.set(key, r);
     if (kept.size > 40) kept.delete(kept.keys().next().value!);
     return r;
   }));

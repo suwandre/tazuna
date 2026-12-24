@@ -26,3 +26,4 @@ __pycache__/
 .DS_Store
 docs/STUDIO.md
 /desktop/dist-phone/
+/desktop/dist-phone.page

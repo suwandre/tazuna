@@ -10,7 +10,9 @@ const root = join(desktop, "..");
 const host = execFileSync("rustc", ["-vV"], { encoding: "utf8" }).match(/^host: (\S+)/m)[1];
 const triple = process.env.TAURI_ENV_TARGET_TRIPLE || host;
 const exe = triple.includes("windows") ? ".exe" : "";
-const args = ["build", "--release", "--manifest-path", join(root, "Cargo.toml")];
+// (the phone's page is in it: src/phone/serve.rs)
+execFileSync("npm", ["run", "phone"], { cwd: desktop, stdio: "inherit", shell: process.platform === "win32" });
+const args = ["build", "--release", "--features", "page", "--manifest-path", join(root, "Cargo.toml")];
 if (triple !== host) args.push("--target", triple);
 execFileSync("cargo", args, { stdio: "inherit" });
 const built = join(root, "target", ...(triple !== host ? [triple] : []), "release", `tazuna${exe}`);

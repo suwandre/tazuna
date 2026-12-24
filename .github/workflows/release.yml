@@ -11,7 +11,7 @@ on:
   push:
     tags: ["v*"]
   pull_request:
-    paths: ["src/**", "Cargo.toml", "Cargo.lock", ".github/workflows/release.yml"]
+    paths: ["src/**", "desktop/phone/**", "Cargo.toml", "Cargo.lock", ".github/workflows/release.yml"]
 permissions:
   contents: write
 jobs:
@@ -28,8 +28,21 @@ jobs:
           awk -v v="$v" 'index($0, "## " v " ") == 1 {on=1; next} on && /^## / {exit} on' CHANGELOG.md > notes.md
           [ -s notes.md ] || echo "tazuna $v" > notes.md
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --draft --title "tazuna $v" --notes-file notes.md
+  # the phone's page, the same in every platform's binary (cargo's feature `page`, src/phone/serve.rs)
+  page:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: npm ci && npm run phone
+        working-directory: desktop
+      - uses: actions/upload-artifact@v7
+        with:
+          name: page
+          path: desktop/dist-phone.page
+          retention-days: 7
+          overwrite: true
   build:
-    needs: release
+    needs: [release, page]
     # on a pull request the release job is skipped, and the builds still run
     if: ${{ !failure() && !cancelled() }}
     strategy:
@@ -59,9 +72,13 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.target }}
-      - run: cargo build --release --target ${{ matrix.target }}
+      - uses: actions/download-artifact@v8
+        with:
+          name: page
+          path: desktop
+      - run: cargo build --release --features page --target ${{ matrix.target }}
       - if: matrix.also
-        run: cargo build --release --target ${{ matrix.also }}
+        run: cargo build --release --features page --target ${{ matrix.also }}
       # Windows' tests run on every push to main that touches the core (windows.yml), not in the release
       - name: package (macOS, Linux)
         if: runner.os != 'Windows'

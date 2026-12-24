@@ -3,6 +3,7 @@
 // sends a picture, loses the network and gets it back, and is told something. Then how it looks: contrast, what is cut, what
 // a finger can hit, and that nothing moves where the phone asks for that. About a minute.
 //   npm run phone && (cd .. && cargo build) && PW=playwright node review/phone.mjs [SHOTS]
+// PAGE=1: with the page that is in the binary (cargo build --features page), as a phone in the user's Tailscale network has it
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
@@ -10,7 +11,8 @@ import { asked, MODEL, ok as said, pictures, pushService, sleep, stage, until, w
 
 const require = createRequire(import.meta.url), pw = require(process.env.PW || "playwright"), audit = require("./audit.cjs");
 const here = path.dirname(new URL(import.meta.url).pathname), root = path.resolve(here, "../.."), shots = process.argv[2];
-const s = await stage(path.join(root, "target/debug/tazuna"), path.join(root, "desktop/dist-phone"), { TAZUNA_PHONE_IDLE: "600" }), push = await pushService(), site = `http://127.0.0.1:${s.PORT}`;
+const own = !!process.env.PAGE;
+const s = await stage(path.join(root, "target/debug/tazuna"), own ? null : path.join(root, "desktop/dist-phone"), { TAZUNA_PHONE_IDLE: "600" }), push = await pushService(), site = `http://127.0.0.1:${s.PORT}`;
 setTimeout(() => { console.log("too long"); process.exit(1); }, 120_000).unref();
 if (shots) fs.mkdirSync(shots, { recursive: true });
 
@@ -47,7 +49,7 @@ async function phone(name, type, device, dark) {
   const p = await c.newPage(), shot = async (n) => { if (shots) await p.screenshot({ path: `${shots}/${name}-${n}.png`, scale: "css" }); };
   p.setDefaultTimeout(6000);
   p.on("pageerror", (e) => errors.push(String(e)));
-  p.on("console", (m) => { if (m.type() === "error" && !/WebSocket|ERR_INTERNET|network/i.test(m.text())) errors.push(m.text().slice(0, 300)); });
+  p.on("console", (m) => { if (m.type() === "error" && !/WebSocket|ERR_INTERNET|network/i.test(m.text()) && !(own && /404/.test(m.text()))) errors.push(m.text().slice(0, 300)); });
   const looks = async (n) => {
     await sleep(320);
     await p.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))));
@@ -151,7 +153,6 @@ async function phone(name, type, device, dark) {
     p.on("request", (r) => { if (!/^(data|blob):/.test(r.url()) && !r.url().startsWith(site)) web.push(r.url()); });
     await type_("SHOWN: how does it look?");
     await last.getByText("That is all.").waitFor({ timeout: 15_000 });
-    await last.locator("svg .node, .tz-draw svg").first().waitFor({ timeout: 15_000 }).catch(() => {});
     await end();
     await last.locator(".fig").first().scrollIntoViewIfNeeded();
     await wait("its pictures come", async () => (await last.locator(".fig img").count()) === 3, 10_000);
@@ -187,11 +188,14 @@ async function phone(name, type, device, dark) {
     await last.locator(".tz-chart").waitFor();
     await last.locator(".tz-chart").scrollIntoViewIfNeeded();
     await looks("a chart");
-    await last.locator(".tz-draw > button").click();
-    await viewer.waitFor();
-    await looks("a diagram, whole");
-    await p.keyboard.press("Escape");
-    await wait("Esc closes it", async () => (await viewer.count()) === 0);
+    if (own) ok("a diagram is its source, and why", /flowchart LR[^]*The part that draws diagrams did not load/.test(await last.locator(".code-block").innerText()), await last.locator(".code-block").innerText());
+    else {
+      await last.locator(".tz-draw > button").click();
+      await viewer.waitFor();
+      await looks("a diagram, whole");
+      await p.keyboard.press("Escape");
+      await wait("Esc closes it", async () => (await viewer.count()) === 0);
+    }
     ok("nothing of it came from the web", !web.length, web);
 
     // a question

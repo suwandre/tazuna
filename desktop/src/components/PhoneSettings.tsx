@@ -57,7 +57,7 @@ export function PhoneSettings() {
           <button onClick={() => setGone(p.id)} className={quietButton}>Remove</button></Row>)}
     </Section>}
     {st.on && <Section title="Phone" label="Connection">
-      <Row title="Goes through" note={<>{st.way === "tailscale" ? "Your own Tailscale network alone. Your phone needs Tailscale too, switched on." : "tazuna's relay, from any network. It passes on what is sealed here and opened on your phone, and cannot read it."}
+      <Row title="Goes through" note={<>{st.about}
         {st.off ? <span role="status" className="mt-0.5 block text-warn">{st.off}</span> : st.off === "" ? <span role="status" className="mt-0.5 block">Connecting</span> : null}
         {!!st.still?.length && <span role="status" className="mt-0.5 block">{st.still.length > 1 ? `${st.still.slice(0, -1).join(", ")} and ${st.still.at(-1)} have` : `${st.still[0]} has`} not heard of this yet. {st.way === "tailscale" ? "The relay" : "The way through Tailscale"} stays open until {st.still.length > 1 ? "they have" : "it has"} opened tazuna once.</span>}</>}>
         <Segmented label="Goes through" value={st.way ?? "relay"} options={[["relay", "Relay"], ["tailscale", "Tailscale"]]} onChange={(way) => say({ do: "way", way })} />
@@ -68,7 +68,8 @@ export function PhoneSettings() {
   </>);
 }
 
-/** The picture to scan, and the same as a code to type or a link to copy. */
+/** The picture to scan, and the same as a code to type or a link to copy. (A link with `w` leads by the relay's site to this
+ * computer, which that site cannot find by a typed code.) */
 function Code({ code, off, stop }: { code: NonNullable<PhoneState["code"]>; off?: string | null; stop: () => void }) {
   const [copied, copy] = useCopy("The link could not be copied. Scan the picture instead."), size = (code.qr?.length ?? 33) + 4, site = code.link && new URL(code.link).host;
   return (
@@ -80,7 +81,7 @@ function Code({ code, off, stop }: { code: NonNullable<PhoneState["code"]>; off?
       <div className="min-w-[200px] flex-1">
         <div className="text-[13px] font-medium text-ink">Scan this with your phone's camera</div>
         <p className="mt-0.5 text-[12px] leading-relaxed text-muted">It works once, for 10 minutes, while this page is open.</p>
-        {code.link?.includes("&r=") && <p className="mt-3 text-[12px] leading-relaxed text-muted">If your phone asks for a code:<span className="mt-1 block select-text font-mono text-[17px] tracking-[.06em] text-ink">{code.code.slice(0, 4)} {code.code.slice(4)}</span><span className="block select-text">{site}</span></p>}
+        {code.link && !code.link.includes("&w=") && <p className="mt-3 text-[12px] leading-relaxed text-muted">If your phone asks for a code:<span className="mt-1 block select-text font-mono text-[17px] tracking-[.06em] text-ink">{code.code.slice(0, 4)} {code.code.slice(4)}</span><span className="block select-text">{site}</span></p>}
         {off ? <p role="status" className="mt-2 text-[12px] text-warn">{off}</p> : null}
         <div className="mt-3 flex gap-2">{code.link && <button onClick={() => void copy(code.link!)} className={`${quietButton} flex items-center gap-1.5`}><CopyMark done={copied === code.link} />Copy the link</button>}<button onClick={stop} className={quietButton}>Cancel</button></div>
       </div>
