@@ -21,6 +21,9 @@ date and protocol/sample expectations in `docs/pc_report.py`, not the generated 
 - `earlier/`: picking up an earlier conversation (src/recap.rs): the summary alone, the summary with the `earlier` tool,
   a pointer with the tool, or no pick, on one synthetic session with facts planted where the summary keeps or drops
   them. `run.py --offline` checks the wiring and the cases with no model call. [README](earlier/README.md).
+- `drawings/`: whether the desktop app's sentence on pictures and diagrams makes a model draw where it helps, and only there
+  (2026-12-24): eight questions with and without it. `run.py --offline` checks the arms with no model call, `--report` prints
+  the round. A question that asks for a chart may open a browser window in the arm without the sentence.
 - `tier0.sh`: every change. Binary size, replay render time, tokens per turn, startup, UI CPU and memory.
 - `python3 bench/idle_footprint.py /path/to/tazuna [runs]`: offline macOS terminal comparison. Three launches per installed
   CLI by default; fake keys, no external IP connections or prompts. The 120×40 PTY records time to first visible text;
