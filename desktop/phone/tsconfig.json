@@ -1,1 +1,1 @@
-{ "extends": "../tsconfig.json", "compilerOptions": { "allowImportingTsExtensions": true, "noEmit": true, "lib": ["ES2023", "DOM", "DOM.Iterable"] }, "include": ["."], "exclude": ["vite.config.ts"] }
+{ "extends": "../tsconfig.json", "compilerOptions": { "allowImportingTsExtensions": true, "noEmit": true, "lib": ["ES2023", "DOM", "DOM.Iterable"] }, "include": ["."], "exclude": ["vite.config.ts", "sw.ts"] }

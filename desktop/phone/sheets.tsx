@@ -6,11 +6,19 @@ import { sameTalk, useApp, type Choice, type Spent } from "./app";
 import { daysAgo, folderOf, Icon, modelSaid, Path, since, type IconName } from "./bits";
 import { accountsOf, Bar } from "./home";
 import { Glide, In, Stay, Swap, usePull } from "./move";
+import { toInstall } from "./pair";
 import { StepSheet } from "./step";
+import { can, denied, set, want, type Want } from "./tell";
 
 const Pick = ({ icon, on, sub, children, onClick, accent }: { icon?: IconName; on?: boolean; sub?: ReactNode; children: ReactNode; onClick: () => void; accent?: boolean }) => (
   <button className={`pick ${accent ? "accent" : ""}`} aria-pressed={on} onClick={onClick}>{icon && <Icon n={icon} />}<span>{children}{sub && <small>{sub}</small>}</span>{on && <Icon n="check" w={2} />}</button>
 );
+const LOW = "At 80% and 95% of 5 hours or the week, and when a balance falls under $2.";
+/** Something this phone is told of while nobody looks, on or off; why not, where it cannot be. */
+function Told({ what, children, about }: { what: keyof Want; children: ReactNode; about: string }) {
+  const [error, setError] = useState(""), on = want()[what], why = !can() ? (toInstall ? "Put tazuna on your Home Screen first: Share, then Add to Home Screen." : "This browser cannot show notifications.") : denied() ? "Notifications are off for tazuna. Your phone's settings switch them on." : error;
+  return <button className="sw" role="switch" aria-checked={on} disabled={!can() || denied()} onClick={() => { setError(""); void set({ [what]: !on }).then(setError); }}><span>{children}<small>{about}</small>{why && what !== "done" && <small className="m" role="status">{why}</small>}</span><i /></button>;
+}
 export const k = (n: number) => (n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e8 ? `${Math.round(n / 1e6)}M` : n >= 1e6 ? `${(n / 1e6).toFixed(1).replace(/\.0$/, "")}M` : n >= 1000 ? `${Math.round(n / 1000)}k` : `${Math.round(n)}`);
 const Figures = ({ fresh, cached, out, way }: { fresh: number; cached: number; out: number; way?: number }) => (
   <div className="fg">{([[k(fresh), "New in"], [k(cached), `From cache${fresh + cached ? `, ${Math.round((100 * cached) / (fresh + cached))}%` : ""}`], [k(out), "Out"]] as const).map(([n, t]) => <span key={t.slice(0, 4)}><b><Swap way={way}>{n}</Swap></b><small>{t}</small></span>)}</div>
@@ -35,6 +43,7 @@ function Usage() {
       {s ? <><Figures fresh={s.in} cached={s.cached} out={s.out} way={way} />
         <div className="ln"><span>Paid to API providers</span><b><Swap way={way}>{usd(s.paid)}</Swap></b></div>
         {(s.plan > 0 || claude.length > 0) && <div className="ln"><span>On your plans</span><span><b><Swap way={way}>{usd(s.plan)}</Swap></b><span className="sub"> at API prices, not billed</span></span></div>}</> : <p className="sub">{off ? "This is counted on your computer." : "Counting"}</p>}
+      <Told what="low" about={LOW}>Tell me before it runs out</Told>
     </div>
   </>);
 }
@@ -75,7 +84,19 @@ function Computers() {
     {a.pcs.map((p) => { const on = p.id === a.pc?.id; return sure === p.id
       ? <div key={p.id} className="sure"><p>Disconnect {p.name}? What is kept of it on this phone is deleted. To connect again you need a new code from it.</p><div className="two"><button className="btn" onClick={() => setSure(null)}>Keep</button><button className="btn bad" onClick={() => void a.remove(p)}>Disconnect</button></div></div>
       : <div key={p.id} className="with"><Pick icon="pc" on={on} sub={on ? (a.state === "on" ? "Connected" : a.state === "off" ? (a.heard ? `Not reached since ${since(a.heard)}` : "Not reached") : "Connecting") : "Tap to look at it"} onClick={() => (on ? a.set({ sheet: null }) : void a.use(p))}>{p.name}</Pick><button className="ib" aria-label={`Disconnect ${p.name}`} onClick={() => setSure(p.id)}><Icon n="bin" size={19} /></button></div>; })}
-    <Pick icon="plus" accent onClick={() => a.go({ page: "pair" }, "in")}>Add a computer</Pick></>);
+    <Pick icon="plus" accent onClick={() => a.go({ page: "pair" }, "in")}>Add a computer</Pick>
+    <div className="rule" /><Pick icon="bell" sub={toldOf(want())} onClick={() => a.set({ sheet: { is: "tell" } })}>Notifications</Pick></>);
+}
+
+const toldOf = (w: Want) => { const l = [w.asks && "questions", w.done && "what is done", w.low && "what runs low"].filter(Boolean) as string[]; return l.length ? cap(l.length > 1 ? `${l.slice(0, -1).join(", ")} and ${l.at(-1)}` : l[0]) : "Off"; };
+const cap = (t: string) => t.charAt(0).toUpperCase() + t.slice(1);
+function Tell() {
+  useApp();
+  return (<><h3>Notifications</h3><div className="us sws">
+    <Told what="asks" about="A command to allow, a question, a plan. Not while you are at your computer and answer there.">When it needs an answer</Told>
+    <Told what="done" about="What you asked for here, long work once you have left your computer, and automations.">When it is done</Told>
+    <Told what="low" about={LOW}>Before it runs out</Told>
+    <p className="sub">They come straight from your computer, sealed: the service that passes them on cannot read them.</p></div></>);
 }
 
 const MODES: [string, string, string][] = [["ask", "Ask", "Asks before commands, edits and the web"], ["edits", "Edits", "Edits freely, asks for commands"], ["auto", "Auto", "Asks before risky commands"], ["review", "Review", "A second model approves commands"], ["plan", "Plan", "Reads only, no edits"]];
@@ -96,9 +117,9 @@ function More({ c, dir }: { c: string; dir: string | null }) {
 
 export function Sheets() {
   const a = useApp(), s = a.sheet, shut = () => a.set({ sheet: null }), hold = usePull(shut), c = "c" in a.at ? a.at.c : "", dir = "dir" in a.at ? a.at.dir : null, box = useRef<HTMLDivElement>(null);
-  const names = { use: "Usage", model: "Model", place: "Where", pc: "Computers", more: "More", mode: "What it may do", step: "Step" } as const;
+  const names = { use: "Usage", model: "Model", place: "Where", pc: "Computers", tell: "Notifications", more: "More", mode: "What it may do", step: "Step" } as const;
   useEffect(() => { if (!s) return; const esc = (e: KeyboardEvent) => { if (e.key === "Escape") shut(); }; addEventListener("keydown", esc); box.current?.focus({ preventScroll: true }); return () => removeEventListener("keydown", esc); }, [!!s]);
-  const what = s && { use: <Usage />, model: <Model />, place: <Place />, pc: <Computers />, more: <More c={c} dir={dir} />, mode: <Mode c={c} />, step: <StepSheet c={c} i={Number(s.step)} /> }[s.is];
+  const what = s && { use: <Usage />, model: <Model />, place: <Place />, pc: <Computers />, tell: <Tell />, more: <More c={c} dir={dir} />, mode: <Mode c={c} />, step: <StepSheet c={c} i={Number(s.step)} /> }[s.is];
   return <Stay>{s ? [<In key="scrim" way="fade" className="scrim" onClick={shut}>{null}</In>,
     <In key="sheet" way="up" className="sheet" role="dialog" aria-modal="true" aria-label={names[s.is]}><div className="grip" {...hold} aria-hidden="true" /><Glide on={`${s.is}${s.step ?? ""}`}><div ref={box} tabIndex={-1} className="in-sheet-all" key={`${s.is}${s.step ?? ""}`}>{what}</div></Glide></In>] : null}</Stay>;
 }

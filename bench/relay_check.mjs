@@ -55,7 +55,7 @@ try {
   await allow();
   const pc2 = await typed;
   ok("used, it finds none", (await until("the code is gone", async () => (await said(whereIs(SITE, second.code))).startsWith("No computer"), 3000)) === true);
-  const g = phoneOf(pc2, me2);
+  let g = phoneOf(pc2, me2);
   await until("two phones at once", () => g.home?.pc);
 
   // both hear, each its own
@@ -108,9 +108,16 @@ try {
     console.log(`      back ${((Date.now() - t1) / 1000).toFixed(1)} s after it woke`);
   }
 
-  // Tailscale instead: the phones here hear where, and the relay is let go
+  // Tailscale instead: a phone that is not here keeps the relay open until it has heard where
+  const at = "wss://pc.a-b.ts.net:7443/ws";
+  g.line.close();
+  await until("one phone is gone", () => (w.say({ op: "phone", do: "look", req: 19 }), w.phone?.phones?.filter((p) => p.here).length === 1));
   w.say({ op: "phone", do: "way", way: "tailscale", req: 20 });
-  await until("the phones hear of it", () => [f, g].every((p) => p.way === "wss://pc.a-b.ts.net:7443/ws"));
+  await until("the one here hears of it", () => f.way === at);
+  await sleep(4500);
+  ok("the relay waits for the other", f.states.at(-1) === "on", f.states.slice(-3));
+  g = phoneOf(pc2, me2);
+  await until("the other hears of it when it comes", () => g.way === at, 8000);
   ok("it hands on to a door on this computer", /^serve --yes --https=7443 http:\/\/127\.0\.0\.1:\d+$/.test(fs.readFileSync(path.join(kept, "served"), "utf8").trim()));
   w.phone = null;
   w.say({ op: "phone", do: "pair", req: 21 });

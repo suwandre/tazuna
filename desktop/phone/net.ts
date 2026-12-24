@@ -1,8 +1,9 @@
 // This phone's connection to one computer: opened, greeted (seal.ts), and opened again by itself when a network drops.
 import { greet, pair, type Me, type Said, type Sealed } from "./seal.ts";
 
-/** A computer this phone is connected to, as kept (keep.ts). `url`: where its connection goes. */
-export type Pc = { id: string; name: string; host: Uint8Array<ArrayBuffer>; url: string; dev: string };
+/** A computer this phone is connected to, as kept (keep.ts). `url`: where its connection goes; `old`: where it went before,
+ *  tried now and then where that leads nowhere (the computer went back to it while this phone was away). */
+export type Pc = { id: string; name: string; host: Uint8Array<ArrayBuffer>; url: string; old?: string; dev: string };
 export type Msg = { t: string; [k: string]: any };
 export type State = "connecting" | "on" | "off";
 
@@ -77,6 +78,8 @@ export class Line {
   private ws: WebSocket | null = null;
   private sealed: Sealed | null = null;
   private tries = 0;
+  /** the way it came before is being tried */
+  private past = false;
   private again: ReturnType<typeof setTimeout> | undefined;
   private over = false;
   private beat: ReturnType<typeof setInterval> | undefined;
@@ -102,7 +105,8 @@ export class Line {
     clearTimeout(this.again);
     this.leave();
     try {
-      const ws = await open(this.pc.url);
+      this.past = !!this.pc.old && this.tries % 3 === 2;
+      const ws = await open(this.past ? this.pc.old! : this.pc.url);
       // (closed meanwhile, or another try was faster)
       if (this.over || this.ws) return ws.close();
       clearTimeout(this.again);
@@ -121,7 +125,7 @@ export class Line {
     if (typeof data !== "string") { if (s) this.last = s.open(data).then((v) => { if (this.sealed === s) this.take(v as Msg); }, () => { if (this.sealed === s) this.lost(); }); }
     else if (data === "pong") this.pong?.();
     // the computer went; the relay is still there, and says when it is back
-    else if (data === AWAY) { this.none(); this.set("off"); }
+    else if (data === AWAY) { if (this.past) return this.lost(); this.none(); this.set("off"); }
     else if (data === HERE && this.ws) void this.greet(this.ws);
   }
 
@@ -136,7 +140,7 @@ export class Line {
       this.tries = 0;
       this.set("on");
     } catch (e) {
-      if (!mine() || e instanceof Away) return;
+      if (!mine() || (e instanceof Away && !this.past)) return;
       if (e instanceof Refused) { this.over = true; this.leave(); return this.set("off", e.message); }
       this.lost();
     } finally { l.done(); }

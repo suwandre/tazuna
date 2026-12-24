@@ -3,7 +3,7 @@
 //! the list and the one conversation it looks at, each only as it changes (view.rs); what it asks for is on `ask`'s list and
 //! nothing else is done. One thread holds all of it; slow readings happen beside it and come back as an event.
 
-use super::{ON, computer, dir, link, load, now, only_one, relay::{self, Relay}, relay_of, seal, serve, tail::{self, Tail}, update, view::{Sent, Whole}, ws::Got};
+use super::{ON, computer, dir, link, load, now, only_one, push::{self, Looks}, relay::{self, Relay}, relay_of, seal, serve, tail::{self, Tail}, update, view::{Sent, Whole}, ws::Got};
 use crate::{accounts, automations, mcpc::b64url, wake};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -23,6 +23,8 @@ const CODE: Duration = Duration::from_secs(600);
 const UNUSED: Duration = Duration::from_secs(600);
 /// A phone with the page on its screen that says nothing for so long is out of reach.
 const SILENT: Duration = Duration::from_secs(100);
+/// It says something every 20 seconds: after this one is not sure any more that anybody looks at it.
+const QUIET: Duration = Duration::from_secs(28);
 /// Without any other tazuna open and no phone here, the host ends.
 const ALONE: Duration = Duration::from_secs(60);
 /// The conversations in a phone's list.
@@ -183,8 +185,8 @@ pub struct Host {
     /// the relay's address, the way to it, and why that does not stand
     relay: Option<(String, Relay)>,
     relay_off: Option<String>,
-    /// the phones were told of the other way: the relay ends then
-    relay_until: Option<Instant>,
+    /// all phones were told of the other way: the old one ends then
+    old_until: Option<Instant>,
     /// Tailscale instead: the port here it hands on to, whether it does, and when it was tried last
     door: Option<u16>,
     tail: Option<Tail>,
@@ -194,6 +196,9 @@ pub struct Host {
     ticked: SystemTime,
     awake: Option<Awake>,
     awake_at: Instant,
+    /// what a phone that nobody looks at may want to know, and when it was last looked at what runs out
+    news: push::News,
+    low_at: Instant,
     /// a later tazuna takes over
     over: bool,
 }
@@ -309,12 +314,12 @@ impl Host {
         let key = super::key(base)?;
         Ok(Self { base: base.into(), key, name: computer(), conf: load(base), tx, cores: BTreeMap::new(), phones: BTreeMap::new(), mine: HashMap::new(), started: 0, pairing: None, settings: HashSet::new(),
             list: vec![], list_of: None, listing: false, accounts: Value::Null, accounts_at: None, reading: false, once: vec![], dirty: false, sent_at: Instant::now(), alone_since: Instant::now(),
-            relay: None, relay_off: Some(String::new()), relay_until: None, door: None, tail: None, tail_off: None, tail_at: None, next, ticked: SystemTime::now(), awake: None, awake_at: Instant::now(), over: false })
+            relay: None, relay_off: Some(String::new()), old_until: None, door: None, tail: None, tail_off: None, tail_at: None, next, ticked: SystemTime::now(), awake: None, awake_at: Instant::now(), news: push::News::default(), low_at: Instant::now(), over: false })
     }
 
     fn go(&mut self, rx: &Receiver<Ev>) -> Result<()> {
         loop {
-            let wait = if self.dirty { OFTEN.saturating_sub(self.sent_at.elapsed()).max(Duration::from_millis(5)) } else if self.phones.is_empty() { Duration::from_secs(5) } else { Duration::from_secs(1) };
+            let wait = if self.dirty { OFTEN.saturating_sub(self.sent_at.elapsed()).max(Duration::from_millis(5)) } else if self.phones.is_empty() && !self.news.any() { Duration::from_secs(5) } else { Duration::from_secs(1) };
             match rx.recv_timeout(wait) {
                 Ok(ev) => {
                     self.on(ev);
@@ -380,7 +385,7 @@ impl Host {
             Ev::Tail(r) => {
                 (self.tail, self.tail_off) = match r {
                     // (switched back meanwhile)
-                    Ok(_) if !self.direct() => (None, None),
+                    Ok(_) if !self.direct() && !self.old_way(true) => (None, None),
                     Ok(t) => (Some(t), None),
                     Err(e) => (None, Some(format!("{e:#}"))),
                 };
@@ -403,26 +408,43 @@ impl Host {
         self.conf["way"] == TAILSCALE
     }
 
-    /// How phones come here, as it is chosen: through the relay, or Tailscale alone.
+    /// Whether a phone still comes the old way: it was not here since the other one was chosen, and has to hear of it first.
+    fn old_way(&self, tail: bool) -> bool {
+        self.conf["phones"].as_array().into_iter().flatten().any(|d| comes(d, tail))
+    }
+
+    /// How phones come here, as it is chosen: through the relay, or Tailscale alone. The way they came until now stays open
+    /// until each of them heard of the new one.
     fn ways(&mut self) {
-        if self.direct() {
-            self.relay_until = self.relay_until.or_else(|| self.relay.as_ref().map(|_| Instant::now() + Duration::from_secs(3)));
-            if self.tail.is_some() || self.tail_at.is_some_and(|t| t.elapsed() < TAIL_AGAIN) {
-                return;
+        let (relay, tail) = (!self.direct() || self.old_way(false), self.direct() || self.old_way(true));
+        let open = if self.direct() { self.relay.is_some() && !relay } else { self.tail.is_some() && !tail };
+        // (a phone that is here just heard it: its connection ends a little later)
+        self.old_until = if open { self.old_until.or_else(|| Some(Instant::now() + Duration::from_secs(3))) } else { None };
+        if self.old_until.is_some_and(|t| t < Instant::now()) {
+            self.old_until = None;
+            if self.direct() {
+                self.relay.take().inspect(|(_, r)| r.end());
+            } else {
+                // (the door stays: nobody but this computer finds it)
+                (self.tail, self.tail_off, self.tail_at) = (None, None, None);
             }
+        }
+        if let (true, None, Some(url)) = (relay, &self.relay, relay_of(&self.conf)) && let Ok(key) = super::key(&self.base) {
+            self.relay_off = Some(String::new());
+            self.relay = Some((url.clone(), relay::keep(url, key, &self.tx, &self.next)));
+        }
+        // (Tailscale was switched off, or is not there yet)
+        if self.tail.as_mut().is_some_and(Tail::ended) {
+            (self.tail, self.tail_off) = (None, Some("Tailscale is not connected on this computer.".into()));
+            self.tell_settings();
+        }
+        if tail && self.tail.is_none() && self.tail_at.is_none_or(|t| t.elapsed() >= TAIL_AGAIN) {
             self.tail_at = Some(Instant::now());
             if self.door.is_none() {
                 self.door = serve::serve(0, &self.tx, &self.next).ok();
             }
             let (Some(port), tx) = (self.door, self.tx.clone()) else { return };
             std::thread::spawn(move || tx.send(Ev::Tail(tail::up(port))));
-            return;
-        }
-        // (the door stays: nobody but this computer finds it)
-        (self.tail, self.tail_off, self.tail_at, self.relay_until) = (None, None, None, None);
-        if let (None, Some(url)) = (&self.relay, relay_of(&self.conf)) && let Ok(key) = super::key(&self.base) {
-            self.relay_off = Some(String::new());
-            self.relay = Some((url.clone(), relay::keep(url, key, &self.tx, &self.next)));
         }
     }
 
@@ -434,11 +456,23 @@ impl Host {
         self.relay.as_ref().map(|(url, _)| format!("ws{}/ws?r={}", url.trim_start_matches("http"), relay::room(&self.key)))
     }
 
-    /// Each phone that is here hears it: one that is not has to be connected again.
+    /// Each phone that is here hears it, the others when they come: kept, so that the old way ends once all of them know.
     fn tell_way(&mut self) {
         let Some(url) = self.way() else { return };
-        let ids: Vec<u64> = self.phones.keys().copied().collect();
-        ids.into_iter().for_each(|i| self.send(i, &json!({"t": "way", "url": url})));
+        let here: Vec<(u64, String)> = self.phones.iter().filter_map(|(i, p)| if let Stage::In(me) = &p.stage { Some((*i, me.dev.clone())) } else { None }).collect();
+        for (i, _) in &here {
+            self.send(*i, &json!({"t": "way", "url": url}));
+        }
+        self.keep(|v| v["phones"].as_array_mut().into_iter().flatten().filter(|d| here.iter().any(|(_, dev)| d["id"] == dev.as_str())).for_each(|d| d["way"] = json!(url)));
+    }
+
+    /// Changes what is kept.
+    fn keep(&mut self, f: impl FnOnce(&mut Value)) {
+        let _ = update(&self.base, |v| {
+            f(v);
+            Ok(())
+        });
+        self.conf = load(&self.base);
     }
 
     fn stay_awake(&mut self) {
@@ -477,20 +511,7 @@ impl Host {
         if self.over {
             return false;
         }
-        if self.relay_until.is_some_and(|t| t < Instant::now()) {
-            self.relay_until = None;
-            if let Some((_, r)) = self.relay.take() {
-                r.end();
-            }
-        }
-        // (Tailscale was switched off, or is not there yet)
-        if self.direct() {
-            if self.tail.as_mut().is_some_and(Tail::ended) {
-                (self.tail, self.tail_off) = (None, Some("Tailscale is not connected on this computer.".into()));
-                self.tell_settings();
-            }
-            self.ways();
-        }
+        self.ways();
         if self.awake_at.elapsed() > Duration::from_secs(30) {
             self.awake_at = Instant::now();
             self.stay_awake();
@@ -517,6 +538,9 @@ impl Host {
             self.tell_settings();
         }
         self.end_unused();
+        if self.tells() {
+            self.tell();
+        }
         if self.dirty && self.sent_at.elapsed() >= OFTEN {
             (self.dirty, self.sent_at) = (false, Instant::now());
             self.show();
@@ -532,6 +556,47 @@ impl Host {
         self.alone_since.elapsed() < ALONE
     }
 
+    /// Whether a phone wants to be told something while nobody looks at it.
+    fn tells(&self) -> bool {
+        self.conf["phones"].as_array().into_iter().flatten().any(|d| d["push"].is_object())
+    }
+
+    /// Tells them what is due (push.rs).
+    fn tell(&mut self) {
+        let briefs: Vec<(Value, String)> = self.briefs().map(|b| (b.clone(), self.titled(b))).collect();
+        let looks = |dev: &str, since: Instant| {
+            let on = self.phones.values().filter(|p| matches!(&p.stage, Stage::In(i) if i.seen && i.dev == dev)).map(|p| p.heard);
+            on.map(|h| if h > since { Looks::Seen } else if h.elapsed() < QUIET { Looks::Maybe } else { Looks::No }).max_by_key(|l| match l { Looks::Seen => 2, Looks::Maybe => 1, Looks::No => 0 }).unwrap_or(Looks::No)
+        };
+        self.news.tell(&self.base, &self.conf, &self.name, &briefs, looks);
+        if self.low_at.elapsed() < Duration::from_secs(20) {
+            return;
+        }
+        self.low_at = Instant::now();
+        let mut kept = if self.conf["low"].is_object() { self.conf["low"].clone() } else { json!({}) };
+        let now = push::low(self.limits(), &self.accounts);
+        if push::tell_low(&self.base, &self.conf, &self.name, &now, &mut kept, |dev| looks(dev, self.low_at) != Looks::No) {
+            self.keep(|v| v["low"] = kept);
+        }
+    }
+
+    /// The running conversations that have begun.
+    fn briefs(&self) -> impl Iterator<Item = &Value> {
+        self.cores.values().map(|c| &c.brief).filter(|b| b["id"].is_string() || b["of"].is_string())
+    }
+
+    /// A running conversation's name.
+    fn titled(&self, b: &Value) -> String {
+        let ids = names_of(b);
+        let row = self.list.iter().find(|r| r["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|i| ids.contains(i)));
+        row.map_or_else(|| title(&text(b, "last")), |r| text(r, "title"))
+    }
+
+    /// The plan's windows as the newest reply told them.
+    fn limits(&self) -> Option<&Value> {
+        self.cores.values().map(|c| &c.brief).filter(|b| b["limits"].is_array()).max_by_key(|b| b["limits_at"].as_u64().unwrap_or(0))
+    }
+
     fn at_home(&self) -> bool {
         self.phones.values().any(|p| matches!(&p.stage, Stage::In(i) if i.seen))
     }
@@ -542,10 +607,11 @@ impl Host {
         let Some(c) = self.cores.get_mut(&id) else { return };
         match v["type"].as_str() {
             Some("brief") => {
-                let up = c.brief.is_null();
-                c.brief = v;
-                if up {
+                let old = std::mem::replace(&mut c.brief, v);
+                if old.is_null() {
                     self.up(id);
+                } else if self.tells() {
+                    self.news.changed(&old, &self.cores[&id].brief, &names_of(&self.cores[&id].brief), &self.conf);
                 }
                 self.dirty = true;
             }
@@ -704,16 +770,18 @@ impl Host {
         if let Some(p) = self.phones.get_mut(&id) {
             p.stage = Stage::In(Box::new(In { seal, open, dev: dev.clone(), at: None, home: Value::Null, home_at: Instant::now(), seen: true }));
         }
-        let _ = update(&self.base, |v| {
-            if let Some(d) = v["phones"].as_array_mut().and_then(|l| l.iter_mut().find(|d| d["id"] == dev.as_str())) {
-                d["seen"] = json!(now());
-            }
-            Ok(())
-        });
-        self.conf = load(&self.base);
-        if let Some(url) = self.way() {
+        let url = self.way();
+        if let Some(url) = &url {
             self.send(id, &json!({"t": "way", "url": url}));
         }
+        self.keep(|v| {
+            if let Some(d) = v["phones"].as_array_mut().and_then(|l| l.iter_mut().find(|d| d["id"] == dev.as_str())) {
+                d["seen"] = json!(now());
+                if let Some(url) = url {
+                    d["way"] = json!(url);
+                }
+            }
+        });
         self.read_accounts(false);
         self.read_list();
         self.dirty = true;
@@ -743,7 +811,7 @@ impl Host {
     /// What a phone asks: this list, and nothing else.
     fn ask(&mut self, id: u64, v: &Value) -> Result<()> {
         let Some(Phone { stage: Stage::In(me), .. }) = self.phones.get_mut(&id) else { return Ok(()) };
-        let (key, rid) = (text(v, "c"), v["rid"].clone());
+        let (key, rid, dev) = (text(v, "c"), v["rid"].clone(), me.dev.clone());
         let writes = self.conf["phones"].as_array().into_iter().flatten().any(|d| d["id"] == me.dev.as_str() && d["may"] != READ);
         let answer = |r: Result<Value>| match r {
             Ok(x) => json!({"t": "re", "rid": rid, "v": x}),
@@ -796,6 +864,9 @@ impl Host {
                     Some(c) => self.cores[&c].out.try_send(v["do"].to_string()).ok().context("tazuna does not answer on your computer"),
                     None => self.mine.get_mut(&key).map(|m| m.first.push(v["do"].clone())).context("Your computer is still opening this conversation."),
                 });
+                if r.is_ok() && v["do"]["op"] == "send" {
+                    self.news.wrote(&key, &dev);
+                }
                 answer(self.did(v, r.map(|()| json!(true))))
             }
             Some("start") => {
@@ -810,7 +881,30 @@ impl Host {
                 let folder = if v["dir"].is_string() { PathBuf::from(text(v, "dir")) } else { crate::platform::home().context("no home folder")? };
                 let known = !v["dir"].is_string() || self.folders().contains(&folder);
                 let r = if known { self.start(&key, &folder, None, first) } else { Err(anyhow::anyhow!("tazuna has not worked in that folder yet. Start there on your computer once.")) };
+                if r.is_ok() {
+                    self.news.wrote(&key, &dev);
+                }
                 answer(self.did(v, r.map(|()| json!({"c": key}))))
+            }
+            // how it is told what it does not look at (push.rs), and of what; nothing: not any more
+            Some("push") => answer((|| {
+                let push = if v["push"].is_object() { push::taken(&v["push"])? } else { Value::Null };
+                self.keep(|c| {
+                    if let Some(d) = c["phones"].as_array_mut().and_then(|l| l.iter_mut().find(|d| d["id"] == dev.as_str())) {
+                        d["want"] = json!({"asks": v["want"]["asks"] == true, "done": v["want"]["done"] == true, "low": v["want"]["low"] == true});
+                        d["push"] = push;
+                    }
+                });
+                Ok(json!(true))
+            })()),
+            // it was taken off there
+            Some("gone") => {
+                self.keep(|c| {
+                    if let Some(l) = c["phones"].as_array_mut() {
+                        l.retain(|d| d["id"] != dev.as_str());
+                    }
+                });
+                bail!(End("This phone is not connected to this computer any more."));
             }
             Some("usage") => return self.beside(id, rid, |b| Ok(spent(&b, now()))),
             Some("accounts") => {
@@ -918,18 +1012,14 @@ impl Host {
 
     /// The list: what runs, what was, and how much is left.
     fn home(&self) -> Value {
-        let running: Vec<Value> = self.cores.values().map(|c| &c.brief).filter(|b| b["id"].is_string() || b["of"].is_string()).map(|b| {
+        let running: Vec<Value> = self.briefs().map(|b| {
             let mut b = b.clone();
-            let ids = names_of(&b);
-            let row = self.list.iter().find(|r| r["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|i| ids.contains(i)));
-            b["title"] = row.map_or_else(|| json!(title(&text(&b, "last"))), |r| r["title"].clone());
+            b["title"] = json!(self.titled(&b));
             b.as_object_mut().map(|o| ["type", "limits", "limits_at", "limits_reset"].iter().for_each(|k| drop(o.remove(*k))));
             b
         }).collect();
-        // the plan's windows as the newest reply told them, or the accounts' reading where that is newer
-        let limits = self.cores.values().map(|c| &c.brief).filter(|b| b["limits"].is_array()).max_by_key(|b| b["limits_at"].as_u64().unwrap_or(0));
         json!({"t": "home", "pc": self.name, "v": env!("CARGO_PKG_VERSION"), "running": running, "list": self.list,
-            "limits": limits.map(|b| json!({"used": b["limits"], "at": b["limits_at"], "reset": b["limits_reset"]})),
+            "limits": self.limits().map(|b| json!({"used": b["limits"], "at": b["limits_at"], "reset": b["limits_reset"]})),
             "start": self.conf["start"], "accounts": self.accounts, "read": self.accounts_at.map(|t| now() - t.elapsed().as_secs()), "reading": self.reading})
     }
 
@@ -980,6 +1070,8 @@ impl Host {
             (false, None) => None,
         };
         json!({"on": true, "phones": phones, "asks": asks, "closed": self.conf["closed"] == true, "awake": self.conf["awake"] == true, "way": if self.direct() { TAILSCALE } else { "relay" }, "off": off,
+            // the phones that still come the way that was chosen before
+            "still": self.conf["phones"].as_array().into_iter().flatten().filter(|d| comes(d, !self.direct())).map(|d| &d["name"]).collect::<Vec<_>>(),
             "code": self.pairing.as_ref().map(|p| self.shown(p))})
     }
 
@@ -1109,6 +1201,11 @@ impl Host {
         self.tell_settings();
         Ok(self.settings_view())
     }
+}
+
+/// Whether phone `d`, as it heard last, comes through Tailscale, or through the relay.
+fn comes(d: &Value, tail: bool) -> bool {
+    d["way"].as_str().is_some_and(|w| w.contains("/ws?r=") != tail)
 }
 
 /// Which conversations run, and whether each works or asks.

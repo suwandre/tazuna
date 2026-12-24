@@ -3,9 +3,10 @@ import "./style.css";
 import { app, useApp, type Place } from "./app";
 import { Home, Search } from "./home";
 import { In, Stay } from "./move";
-import { linked, Pair } from "./pair";
+import { iPhone, linked, Pair } from "./pair";
 import { Review } from "./review";
 import { Sheets } from "./sheets";
+import type { Goes } from "./say";
 import { Talk } from "./talk";
 
 function App() {
@@ -29,7 +30,12 @@ addEventListener("popstate", (e) => {
   app.go(at, swiped ? "" : "back", false);
 });
 addEventListener("online", () => app.again());
-document.addEventListener("visibilitychange", () => app.seen(document.visibilityState === "visible"));
+document.addEventListener("visibilitychange", () => {
+  const on = document.visibilityState === "visible";
+  // (a newer page came meanwhile: it takes over where this one was)
+  if (on && newer) { sessionStorage.setItem("at", JSON.stringify(app.at)); return location.reload(); }
+  app.seen(on);
+});
 addEventListener("pagehide", () => app.keep());
 
 // the page is as high as what the keyboard leaves of the screen
@@ -38,8 +44,26 @@ window.visualViewport?.addEventListener("resize", fit);
 window.visualViewport?.addEventListener("scroll", fit);
 fit();
 
-history.replaceState(null, "");
+// what puts it on the Home Screen: an iPhone opens the page there as it was, with the code of its link still to be used
+document.head.append(Object.assign(document.createElement("link"), { rel: "manifest", href: iPhone ? "/iphone.webmanifest" : "/app.webmanifest" }));
+
+let newer = false;
+if ("serviceWorker" in navigator && import.meta.env.PROD) {
+  const had = !!navigator.serviceWorker.controller;
+  void navigator.serviceWorker.register("/sw.js").catch(() => {});
+  navigator.serviceWorker.addEventListener("controllerchange", () => { newer = had; });
+  // a notification was tapped (sw.ts), here or before there was a page
+  navigator.serviceWorker.addEventListener("message", (e) => { if (e.data?.go) void app.goes(e.data.go as Goes); });
+}
+const tapped = (): Goes | null => { try { return JSON.parse(new URLSearchParams(location.hash.slice(1)).get("o") ?? "null"); } catch { return null; } };
+const was = (): Place | null => { try { return JSON.parse(sessionStorage.getItem("at") ?? "null"); } catch { return null; } finally { sessionStorage.removeItem("at"); } };
+
+const go = tapped(), at = was();
+history.replaceState(null, "", go ? "/" : undefined);
 createRoot(document.getElementById("app")!).render(<App />);
-void app.start().then(() => { if (linked() && app.pcs.length === 0) app.set({ at: { page: "pair" } }); });
-if ("serviceWorker" in navigator && import.meta.env.PROD) void navigator.serviceWorker.register("/sw.js").catch(() => {});
+void app.start().then(() => {
+  if (linked() && app.pcs.length === 0) app.set({ at: { page: "pair" } });
+  else if (go) void app.goes(go, "");
+  else if (at && "c" in at && app.pc) app.go(at, "", true);
+});
 

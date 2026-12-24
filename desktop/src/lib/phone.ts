@@ -11,6 +11,8 @@ export type PhoneState = {
   way?: "relay" | "tailscale";
   /** null: phones can come; else why not ("": it is just being opened) */
   off?: string | null;
+  /** phones that come the way chosen before: they were not here since */
+  still?: string[];
   closed?: boolean; awake?: boolean;
 };
 

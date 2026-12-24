@@ -12,7 +12,7 @@ import { Row, Section, Switch } from "./SettingsView";
 const THIS = onMac ? "this Mac" : "this PC";
 
 export function PhoneSettings() {
-  const [st, setSt] = useState<PhoneState | null>(null), [error, setError] = useState(""), [asked, setAsked] = useState(false), [gone, setGone] = useState<string | null>(null), [away, setAway] = useState(false);
+  const [st, setSt] = useState<PhoneState | null>(null), [error, setError] = useState(""), [asked, setAsked] = useState(false), [gone, setGone] = useState<string | null>(null);
   const now = useRef<PhoneState | null>(null);
   now.current = st;
   const say = (msg: Record<string, unknown>) => { setError(""); void core.phone(msg).catch((e) => setError(String(e))); };
@@ -59,8 +59,8 @@ export function PhoneSettings() {
     {st.on && <Section title="Phone" label="Connection">
       <Row title="Goes through" note={<>{st.way === "tailscale" ? "Your own Tailscale network alone. Your phone needs Tailscale too, switched on." : "tazuna's relay, from any network. It passes on what is sealed here and opened on your phone, and cannot read it."}
         {st.off ? <span role="status" className="mt-0.5 block text-warn">{st.off}</span> : st.off === "" ? <span role="status" className="mt-0.5 block">Connecting</span> : null}
-        {away && <span role="status" className="mt-0.5 block text-warn">A phone that is not connected now does not hear of this change: connect it again.</span>}</>}>
-        <Segmented label="Goes through" value={st.way ?? "relay"} options={[["relay", "Relay"], ["tailscale", "Tailscale"]]} onChange={(way) => { setAway(st.phones.some((p) => !p.here)); say({ do: "way", way }); }} />
+        {!!st.still?.length && <span role="status" className="mt-0.5 block">{st.still.length > 1 ? `${st.still.slice(0, -1).join(", ")} and ${st.still.at(-1)} have` : `${st.still[0]} has`} not heard of this yet. {st.way === "tailscale" ? "The relay" : "The way through Tailscale"} stays open until {st.still.length > 1 ? "they have" : "it has"} opened tazuna once.</span>}</>}>
+        <Segmented label="Goes through" value={st.way ?? "relay"} options={[["relay", "Relay"], ["tailscale", "Tailscale"]]} onChange={(way) => say({ do: "way", way })} />
       </Row>
       <Row title="Reachable while tazuna is closed" note="A small part of tazuna keeps running, for your phone alone."><Switch label="Reachable while tazuna is closed" on={!!st.closed} onChange={(on) => say({ do: "closed", on })} /></Row>
       <Row title={`Keep ${THIS} awake while plugged in`} note={onMac ? "Asleep, it cannot be reached. With its lid closed a Mac sleeps all the same." : "Asleep, it cannot be reached."}><Switch label={`Keep ${THIS} awake while plugged in`} on={!!st.awake} onChange={(on) => say({ do: "awake", on })} /></Row>

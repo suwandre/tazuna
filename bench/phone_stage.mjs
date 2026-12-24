@@ -44,6 +44,37 @@ const model = createServer((req, res) => {
     res.end("data: [DONE]\n\n");
   });
 });
+/** A push service, and a browser that asked it for an address: what comes is opened and checked as that browser does it. */
+export async function pushService() {
+  const S = crypto.subtle, b64 = (b) => Buffer.from(b).toString("base64url"), raw = async (k) => new Uint8Array(await S.exportKey("raw", k)), te = new TextEncoder();
+  const its = await S.generateKey({ name: "ECDH", namedCurve: "P-256" }, true, ["deriveBits"]), own = await S.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]), auth = crypto.getRandomValues(new Uint8Array(16));
+  const mine = await raw(its.publicKey), p = { got: [], heads: [], says: 201 };
+  const hkdf = async (salt, key, info, n) => new Uint8Array(await S.deriveBits({ name: "HKDF", hash: "SHA-256", salt, info }, await S.importKey("raw", key, "HKDF", false, ["deriveBits"]), n * 8));
+  const open = async (b) => {
+    const salt = b.subarray(0, 16), theirs = b.subarray(21, 21 + b[20]), z = new Uint8Array(await S.deriveBits({ name: "ECDH", public: await S.importKey("raw", theirs, { name: "ECDH", namedCurve: "P-256" }, false, []) }, its.privateKey, 256));
+    const key = await hkdf(auth, z, Buffer.concat([te.encode("WebPush: info\0"), mine, theirs]), 32), cek = await hkdf(salt, key, te.encode("Content-Encoding: aes128gcm\0"), 16), iv = await hkdf(salt, key, te.encode("Content-Encoding: nonce\0"), 12);
+    const t = new Uint8Array(await S.decrypt({ name: "AES-GCM", iv }, await S.importKey("raw", cek, "AES-GCM", false, ["decrypt"]), b.subarray(21 + b[20]))), end = t.findLastIndex((x) => x !== 0);
+    if (t[end] !== 2) throw new Error("no end of a record");
+    return JSON.parse(new TextDecoder().decode(t.subarray(0, end)));
+  };
+  const signed = async (h) => {
+    const [, t, k] = /^vapid t=([^,]+), k=(.+)$/.exec(h) ?? [], [a, b, s] = t.split("."), says = JSON.parse(Buffer.from(b, "base64url").toString());
+    const right = await S.verify({ name: "ECDSA", hash: "SHA-256" }, await S.importKey("raw", Buffer.from(k, "base64url"), { name: "ECDSA", namedCurve: "P-256" }, false, ["verify"]), Buffer.from(s, "base64url"), te.encode(`${a}.${b}`));
+    return right && says.aud === `http://127.0.0.1:${server.address().port}` && says.exp - Date.now() / 1000 < 86_400 && says.exp * 1000 > Date.now() && /^https:/.test(says.sub);
+  };
+  const server = createServer((req, res) => {
+    const parts = [];
+    req.on("data", (d) => parts.push(d));
+    req.on("end", async () => {
+      if (p.says === 201) { const body = new Uint8Array(Buffer.concat(parts)); p.heads.push({ ...req.headers, signed: await signed(req.headers.authorization), size: body.length }); p.got.push(await open(body).catch((e) => ({ error: String(e) }))); }
+      res.writeHead(p.says); res.end();
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  p.to = { endpoint: `http://127.0.0.1:${server.address().port}/push/a`, p256dh: b64(mine), auth: b64(auth), pub: b64(await raw(own.publicKey)), d: (await S.exportKey("jwk", own.privateKey)).d };
+  p.stop = () => server.close();
+  return p;
+}
 export const MODEL = { model: "stand-in", url: "http://127.0.0.1:8000/v1", key_env: "VLLM_API_KEY", effort: "low" };
 
 /** `web`: the folder of the phone's page, served by the host. `more`: into the environment. */

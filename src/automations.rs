@@ -590,9 +590,13 @@ fn run(base: &Path, id: &str, rid: &str, due: bool) {
     trim(base);
     // said by the open tazuna where there is one
     let open = lock_file(base, "automations.open").is_ok_and(|f| f.try_lock().is_err());
-    if !open && matches!(e.how, "done" | "failed") {
-        let name = list(&load(base)).find(|a| a["id"] == id).and_then(|a| a["name"].as_str().map(String::from)).unwrap_or_default();
-        platform::notify(&name, &e.line);
+    if matches!(e.how, "done" | "failed") {
+        let a = list(&load(base)).find(|a| a["id"] == id).cloned().unwrap_or_default();
+        let name = a["name"].as_str().unwrap_or_default();
+        if !open {
+            platform::notify(name, &e.line);
+        }
+        crate::phone::push::automation(base, name, &e.line, e.how == "done", e.more["session"].as_str(), e.more["dir"].as_str().or(a["dir"].as_str()));
     }
 }
 

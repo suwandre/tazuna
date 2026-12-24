@@ -4,8 +4,10 @@ import type { Accounts, SearchHit, View } from "../src/lib/tazuna";
 import type { StartPick } from "../src/lib/startPick";
 import { forget, get, put, putTalk } from "./keep";
 import { Line, type Msg, type Pc, type State } from "./net.ts";
+import type { Goes } from "./say";
 import { makeMe, type Me } from "./seal.ts";
 import { apply, type Talk } from "./state.ts";
+import { anew, looked, tellHow } from "./tell";
 
 /** A question tazuna waits on (main.rs `asking_view`). */
 export type Asking = NonNullable<View["asking"]> & { id: string };
@@ -21,7 +23,7 @@ export type Spent = { day: Sum; week: Sum; month: Sum };
 /** A message on its way: `id` so that it arrives once, however often it is sent. */
 export type Waiting = { id: string; c: string; dir: string | null; text: string; model?: StartPick | null; fresh?: boolean; at: number };
 export type Place = { page: "home" | "pair" | "search" } | { page: "talk" | "review"; c: string; dir: string | null };
-export type Sheet = { is: "place" | "model" | "pc" | "more" | "use" | "mode" | "step"; step?: string };
+export type Sheet = { is: "place" | "model" | "pc" | "tell" | "more" | "use" | "mode" | "step"; step?: string };
 
 const uid = () => { const b = crypto.getRandomValues(new Uint8Array(12)); return [...b].map((x) => x.toString(36).padStart(2, "0")).join(""); };
 const saved = <T>(k: string, none: T): T => { try { return JSON.parse(localStorage.getItem(k) ?? "null") ?? none; } catch { return none; } };
@@ -96,6 +98,9 @@ class App {
   }
 
   async remove(pc: Pc) {
+    // (the computer takes this phone off its list, or, out of reach, at least cannot tell it anything any more)
+    const told = pc.id === this.pc?.id && this.state === "on" && this.line?.send({ op: "gone" });
+    if (!told) void anew().catch(() => {});
     this.pcs = this.pcs.filter((p) => p.id !== pc.id);
     this.queue = [];
     await Promise.all([put("pcs", this.pcs), put("queue", []), forget(pc.id)]).catch(() => {});
@@ -114,6 +119,7 @@ class App {
       if (document.visibilityState === "hidden") this.line?.send({ op: "seen", on: false });
       this.look();
       void this.flush();
+      void tellHow().catch(() => {});
     }
     this.draw();
   }
@@ -125,6 +131,7 @@ class App {
       this.home = { ...this.home, ...v } as Home;
       const open = new Set(this.home.running.map((r) => r.asking?.id));
       for (const id of this.answered) if (!open.has(id)) this.answered.delete(id);
+      looked(this.home.running.filter((r) => r.asking && !this.answered.has(r.asking.id)).length);
       // (iOS ends a page without a word: what was heard is kept now and then)
       if (Date.now() - this.told > 60_000) { this.told = Date.now(); this.keep(); }
     } else if (m.t === "view") {
@@ -137,7 +144,7 @@ class App {
       this.draft(c, [m.text, this.drafts[c]].filter(Boolean).join("\n"));
     } else if (m.t === "way") {
       // the computer is reached another way from now on: kept, and taken when this connection ends
-      if (this.pc && this.pc.url !== m.url) { this.pc.url = m.url; void put("pcs", this.pcs).catch(() => {}); }
+      if (this.pc && this.pc.url !== m.url) { this.pc.old = this.pc.url; this.pc.url = m.url; void put("pcs", this.pcs).catch(() => {}); }
     } else if (m.t === "lost") {
       this.say(m.why);
       if ("c" in this.at && this.at.c === m.c && !this.talks.has(m.c)) this.go({ page: "home" }, "back");
@@ -167,6 +174,14 @@ class App {
       void get<Talk>(`talk:${this.pc.id}:${at.c}`).then((t) => { if (t && !this.talks.has(at.c)) { this.talks.set(at.c, t); this.draw(); } }).catch(() => {});
     }
     this.draw();
+  }
+  /** Where a notification leads that was tapped. */
+  async goes(to: Goes, going: App["going"] = "in") {
+    const pc = this.pcs.find((p) => p.id === to.p) ?? this.pc;
+    if (!pc) return;
+    if (pc.id !== this.pc?.id) await this.use(pc);
+    if (to.c) this.go({ page: "talk", c: to.c, dir: to.d ?? null }, "c" in this.at && this.at.c === to.c ? "" : going, true);
+    else if (to.use) this.set({ sheet: { is: "use" } });
   }
   /** Back, as the arrow, the edge swipe and Android's button do it. */
   back() { if (history.state?.page) history.back(); else this.go({ page: "home" }, "back"); }

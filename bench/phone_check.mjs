@@ -7,9 +7,10 @@ import path from "node:path";
 import { Line, connectNew } from "../desktop/phone/net.ts";
 import { makeMe, unb64 } from "../desktop/phone/seal.ts";
 import { apply } from "../desktop/phone/state.ts";
-import { asked, LONG, MODEL, ok, sleep, stage, until, wrong } from "./phone_stage.mjs";
+import { asked, LONG, MODEL, ok, pushService, sleep, stage, until, wrong } from "./phone_stage.mjs";
 
-const { PORT, repo, kept, openWindow, stop } = await stage(process.argv[2] ?? "target/debug/tazuna");
+// (nobody at this computer for ten minutes, as far as the host can tell)
+const { PORT, repo, kept, openWindow, stop } = await stage(process.argv[2] ?? "target/debug/tazuna", null, { TAZUNA_PHONE_IDLE: "600" }), push = await pushService();
 
 /** A phone: its line, what it shows, and how many bytes came for it. */
 function phoneOf(pc, me) {
@@ -137,6 +138,36 @@ try {
   await until("stopped", () => f.home.running.every((r) => !r.busy));
   ok("Stop stops", Date.now() - t0 < 4000, `${Date.now() - t0} ms`);
 
+  // told while nobody looks
+  const saved = () => JSON.parse(fs.readFileSync(path.join(kept, "phone.json"))).phones.find((p) => p.id === pc.dev);
+  const tell = (to, want = { asks: true, done: true, low: true }) => f.line.ask({ op: "push", push: to, want });
+  ok("only a browser's own service is written to", (await said(tell({ ...push.to, endpoint: "https://example.com/x" }))).includes("does not know") && (await said(tell({ ...push.to, endpoint: "https://push.apple.com.example.com/x" }))).includes("does not know") && !saved().push);
+  await tell(push.to);
+  ok("how it is told is kept", saved().push.endpoint === push.to.endpoint && saved().want.done === true, saved());
+  await f.do({ op: "send", text: "WRITE it again" });
+  await until("it asks", () => f.talk.top.asking);
+  await sleep(2500);
+  ok("a phone that looks is told nothing", push.got.length === 0, push.got);
+  f.line.send({ op: "seen", on: false });
+  const n1 = await until("put away, it hears of the question", () => push.got[0], 5000), h1 = push.heads[0];
+  ok("which one, and where", n1.k === "ask" && n1.tool === "bash" && n1.what.includes("echo new > made.txt") && n1.c === run.id && n1.d === repo && n1.p === pc.dev && n1.n === 1 && !!n1.t, n1);
+  ok("signed and sealed as the services want it", h1.signed && h1["content-encoding"] === "aes128gcm" && h1.urgency === "high" && Number(h1.ttl) > 3600 && /^[\w-]{22}$/.test(h1.topic) && (h1.size - 86 - 16) % 512 === 0, h1);
+  await sleep(1500);
+  ok("once", push.got.length === 1, push.got.length);
+  w.say({ op: "answer", id: w.view.asking.id, allow: true });
+  const n2 = await until("and that what it asked for is done", () => push.got[1], 6000);
+  ok("with its last words", n2.k === "done" && n2.b === "Made one file." && n2.ok === true && n2.c === run.id && n2.n === 0, n2);
+  w.say({ op: "send", text: "Say hello to the window" });
+  await until("the window's own is done", () => w.blocks.at(-1)?.kind === "done" && w.blocks.some((b) => b.text === "Say hello to the window"));
+  await sleep(1800);
+  ok("what the window asked for, and got at once, is no news", push.got.length === 2, push.got.slice(2));
+  push.says = 410;
+  f.line.send({ op: "seen", on: true });
+  await f.do({ op: "send", text: "Say hello, nobody looks" });
+  f.line.send({ op: "seen", on: false });
+  await until("an address that is gone is forgotten", () => saved().push === null, 6000);
+  f.line.send({ op: "seen", on: true });
+
   // the network drops, and comes back
   f.line.ws.close();
   await until("it says so", () => f.states.at(-1) !== "on");
@@ -189,6 +220,7 @@ try {
 } catch (e) {
   ok("the check runs through", false, e.stack);
 } finally {
+  push.stop();
   await stop();
 }
 console.log(wrong.length ? `${wrong.length} wrong` : "all right");

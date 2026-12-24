@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- app-icon-full.svg for the phone's page. The PNGs beside it are drawn from it: icon-192 and icon-512 as it is, icon-180
+       (iPhone) and mask-512 (Android) without its corners, which the phone cuts itself; badge.png is the mark alone. -->
+  <defs><linearGradient id="ink" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2a2824"/><stop offset="1" stop-color="#1d1c19"/></linearGradient></defs>
+  <rect id="tile" width="1024" height="1024" rx="230" fill="url(#ink)"/>
+  <path fill="#ece8df" transform="translate(-28 -64) scale(72)" d="M5 5h3V4h3v1H8v1H5zM5 7h3v1H5zM4 9h4v1H4zM9 6h1v6H6v-1h3z"/>
+</svg>

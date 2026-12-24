@@ -6,10 +6,10 @@ import { stripCd } from "../src/lib/steps";
 import { Markdown } from "../src/lib/markdown";
 import { app, type Asking, type Brief } from "./app";
 import { Icon, nameOf, Sep } from "./bits";
+import { asks, writes } from "./say";
 import { Given } from "./step";
 
-const own = (t: string) => t.replace(/^mcp__\w+?__/, ""), isShell = (t: string) => /^(bash|powershell)$/i.test(own(t)), writes = (t: string) => /^(multi_?edit|edit|write|notebookedit)$/i.test(own(t));
-export const headline = (a: Asking) => a.questions?.length ? a.questions[0].question : a.plan != null ? "Go ahead with this plan?" : isShell(a.tool) ? "Allow a shell command?" : writes(a.tool) ? "Allow this edit?" : `Allow ${own(a.tool)}?`;
+export const headline = (a: Asking) => asks(a.tool, a.questions?.[0]?.question, a.plan != null);
 
 /** When each question was first seen here: one looked at again on another screen need not wait again. */
 const seen = new Map<string, number>();
