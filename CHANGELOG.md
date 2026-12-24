@@ -16,6 +16,44 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.16.0 (2026-12-24): answers in the desktop app show pictures and diagrams, and their tables sort and chart
+
+What changes for you:
+
+- **Pictures stand where the answer names them,** as wide as the column and at most 400 px high, never enlarged. A click opens one large, and the arrows go through the answer's others.
+  Until now they were listed under the answer.
+- **Diagrams are drawn.** A Mermaid block in an answer becomes a flowchart, sequence, state, class, ER or Gantt diagram in the window's own colours, light and dark. Diagram or Source
+  switches between the two, Copy source takes the text along, a click shows it larger. A diagram with a mistake stays text and names the line.
+- **Tables sort, copy and turn into bars.** A click on a heading sorts by it, a third click brings the answer's own order back. Under each table: Table or Chart, Copy, Copy as CSV.
+- **The agent knows it.** In the desktop app it is told in one sentence that its pictures and diagrams show, and to use them only where seeing says more than reading. That is about 95
+  tokens a request, cached.
+- **Nothing loads from the web by itself.** A picture from the web is a row with its whole address and Load picture: loading one tells its server that you read the answer, and an
+  address can carry out what the agent has read. A diagram is a picture too: nothing in it can run or load.
+
+The terminal app has the same number and works as before. Its answers keep their text.
+
+Does the sentence make a model draw too much? Eight questions about a small shop service, with it and without it, 72 runs, all answered right:
+
+| | without | with the sentence |
+|---|---:|---:|
+| a diagram helps (a flow, states, a schema): drawn | 0 of 12 | 15 of 15 |
+| a chart is asked for: shown in the answer | 0 of 4 | 5 of 5 |
+| nothing to draw (yes or no, a place, a fix, a list): drawn all the same | 0 of 16 | 0 of 20 |
+| Opus 5.6 at low, cost of a question (24 each) | $0.139 | $0.128 |
+| the same without the chart question (21 each) | $0.114 | $0.112 |
+
+48 runs on Opus 5.6 at low and 24 on DeepSeek V4.1 Flash (`bench/drawings`). Without the sentence Opus opened its chart in the browser. The diagrams it wrote were wider than the
+samples the layout was made with, so a wide sequence is now drawn closer (1,706 to 885 px between seven parts) and a schema's cells are closer: both stand in the column whole. A
+very large one still scrolls sideways.
+
+The desktop app against 0.15.0: ready in 136 ms (134 before) with 6.20 MB of page memory (6.06), medians of 12; the download about 0.4 MB larger. The window's own script 910.6 → 931.2 kB
+before gzip; Mermaid's 292 kB and the kinds it draws are read with the first diagram. Terminal, Mac builds, 0.15.0 → 0.16.0: 9,753,504 → 9,770,032 bytes; startup, CPU while animating and
+memory within noise.
+
+Checked in Chromium and in WebKit, the Mac app's engine: `desktop/review/rich.cjs`, new, with 107 checks, and the thirteen other area checks; two motion checks fail in WebKit, as on
+0.15.2. The interface sweep, whole in both engines: no step that passes on 0.15.2 fails now. The real app was driven on a Mac, not yet on Windows or Linux. 801 Rust tests passed, 7
+ignored. Paid runs: the 72 above, $6.40 at API prices on the Claude plan and $0.01.
+
 ## 0.15.2 (2026-12-24): desktop only, the model picker stays while you search
 
 What changes for you:
