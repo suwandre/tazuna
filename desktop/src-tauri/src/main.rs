@@ -47,6 +47,24 @@ fn login_path() -> Option<String> {
     String::from_utf8(out.stdout).ok()?.lines().last().map(str::to_string).filter(|p| !p.is_empty())
 }
 
+/// This app as something else can start it: an AppImage by its file, since what runs is in a folder that goes with it.
+fn app_file() -> Option<PathBuf> {
+    std::env::var_os("APPIMAGE").map(PathBuf::from).or_else(|| std::env::current_exe().ok())
+}
+
+/// `--automations-due`: the system started the app for the automations that are due (the core's wake.rs), so that on a Mac
+/// they have the folders the user gave the app and on Windows no console flashes. No window: the core runs them, then it ends.
+fn automations_due() -> i32 {
+    let mut cmd = Command::new(tazuna_bin());
+    cmd.args(["automations", "due"]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    if let Some(p) = app_file() {
+        cmd.env("TAZUNA_APP", p);
+    }
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    cmd.status().ok().and_then(|s| s.code()).unwrap_or(1)
+}
+
 /// Starts (or restarts) thread `tid`'s core in `cwd` (a project) or the home folder (a chat). Async: stopping an old
 /// core waits for it, off the main thread.
 #[tauri::command]
@@ -62,6 +80,10 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
     eprintln!("tazuna desktop: starting {} app-server in {dir}", tazuna_bin());
     let mut cmd = Command::new(tazuna_bin());
     cmd.arg("app-server").arg("--allow-non-git").current_dir(&dir);
+    // what the system starts for an automation that is due while the app is closed (`automations_due`)
+    if let Some(p) = app_file() {
+        cmd.env("TAZUNA_APP", p);
+    }
     #[cfg(unix)]
     if let Some(p) = PATH.get_or_init(login_path) {
         cmd.env("PATH", p);
@@ -1343,7 +1365,8 @@ fn op(core: State<Core>, tid: String, msg: serde_json::Value) -> Result<(), Stri
 }
 
 fn is_window_op(msg: &serde_json::Value) -> bool {
-    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text" | "recall" | "move" | "project" | "pin"))
+    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text" | "recall" | "move" | "project" | "pin"
+        | "automations" | "automation_save" | "automation_on" | "automation_run" | "automation_stop" | "automation_remove" | "automation_read" | "automations_closed"))
 }
 
 #[tauri::command]
@@ -2281,6 +2304,9 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
 }
 
 fn main() {
+    if std::env::args().nth(1).as_deref() == Some("--automations-due") {
+        std::process::exit(automations_due());
+    }
     let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {

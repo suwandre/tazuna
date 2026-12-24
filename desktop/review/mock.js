@@ -1044,3 +1044,40 @@ It finished.
     return emit(event, payload);
   };
 })();
+// automations: the list, one of each kind of result, and every op on them (src/lib/automations.ts). sessionStorage
+// `tz.auto` = "none": none yet
+(() => {
+const T = window.__TAURI_INTERNALS__, prev = T.invoke.bind(T), PROJ = "/Users/x/api-gateway", now = Math.floor(Date.now() / 1000);
+const at = (day, h, m = 0) => { const d = new Date(); return Math.floor(new Date(d.getFullYear(), d.getMonth(), d.getDate() + day, h, m).getTime() / 1000); };
+const of = (o) => ({ dir: PROJ, talk: null, only_if: null, may: "read", model: "claude-opus-5-5", effort: "low", on: true, next: null, runs: [], month: { runs: 0, skipped: 0, cost: 0 }, ...o });
+const A = window.__AUTOMATIONS__ = { closed: null, list: [
+  of({ id: "a1", name: "Morning brief", prompt: "What changed in this project since yesterday? Group it by topic, say who did it, and name anything that looks risky or unfinished.", when: { kind: "weekday", time: "09:00" }, only_if: { kind: "commits" }, next: at(1, 9), month: { runs: 14, skipped: 4, cost: 0.61 }, runs: [
+    { id: "r1", at: at(0, 9), how: "done", line: "11 commits by 3 people. The rate limiter's new default halves the burst size: worth a look before Friday's release.", secs: 38, cost: 0.041, session: "au1", unread: true },
+    { id: "r2", at: at(-1, 9), how: "done", line: "4 commits, all in the docs. Nothing risky.", secs: 21, cost: 0.024, session: "au1" },
+    { id: "r3", at: at(-2, 9), how: "skipped", line: "no new commits" }, { id: "r4", at: at(-3, 9), how: "skipped", line: "no new commits" },
+    { id: "r5", at: at(-4, 11, 42), how: "done", line: "The retry change landed, and with it the first test that needs a clock.", secs: 44, cost: 0.048, session: "au1", late: at(-4, 9) } ] }),
+  of({ id: "a2", name: "Nightly tests", prompt: "Run the whole test suite. If something fails, find out why and fix the cause, not the test.", when: { kind: "day", time: "02:00" }, only_if: { kind: "commits" }, may: "copy", next: at(1, 2), month: { runs: 9, skipped: 14, cost: 2.37 }, runs: [
+    { id: "s1", at: at(0, 2), how: "done", line: "1 of 412 failed: the clock in the token test. Fixed on its branch, all pass.", secs: 312, cost: 0.38, session: "au1", unread: true, left_out: ["git push --force origin main"], dir: "/Users/x/.local/share/tazuna/worktrees/api-gateway/nightly-tests-s1", branch: "tazuna/nightly-tests-1f0a9c" },
+    { id: "s2", at: at(-1, 2), how: "quiet", line: "", secs: 95, cost: 0.06, session: "au1" },
+    { id: "s3", at: at(-2, 2), how: "failed", line: "The provider did not answer for 10 minutes", secs: 604, session: "au1" } ] }),
+  of({ id: "a3", name: "Reviews waiting for me", prompt: "Which pull requests wait for my review?", when: { kind: "weekday", time: "13:30" }, only_if: { kind: "command", command: "gh pr list --search review-requested:@me | grep -q ." }, next: at(0, 13, 30) > now ? at(0, 13, 30) : at(1, 13, 30), month: { runs: 6, skipped: 11, cost: 0.19 }, runs: [{ id: "q1", at: at(-1, 13, 30), how: "skipped", line: "your check said no" }] }),
+  of({ id: "a4", name: "Dependencies", prompt: "Which dependencies have updates?", when: { kind: "week", days: [1], time: "10:00" }, may: "copy", on: false, month: { runs: 1, skipped: 0, cost: 0.52 }, runs: [{ id: "d1", at: at(-9, 10), how: "done", line: "Took 7 updates. The router's next major needs a change in 3 files.", secs: 540, cost: 0.52, session: "au1" }] }),
+] };
+let gone = null, n = 0;
+T.invoke = async (cmd, args) => {
+  const m = cmd === "op" ? args.msg : null, tell = () => T.msg(args.tid, { type: "automations", ...A }), a = m && A.list.find((x) => x.id === m.id);
+  const ok = (id) => { window.__SENT__.push([cmd, args]); tell(); T.msg(args.tid, { type: "moved", ok: true, req: m.req, ids: id ? [id] : [] }); return null; };
+  // `window.__AUTO_FAIL__` = why: the core refuses the next change
+  if (window.__AUTO_FAIL__ && /^automations?_/.test(m?.op ?? "")) { const error = window.__AUTO_FAIL__; window.__AUTO_FAIL__ = null; T.msg(args.tid, { type: "moved", ok: false, req: m.req, error }); return null; }
+  if (m?.op === "automations") { if (sessionStorage.getItem("tz.auto") === "none") { A.list.length = 0; sessionStorage.removeItem("tz.auto"); } tell(); return null; }
+  if (m?.op === "automation_save") { const { op, id, req, ...rest } = m, next = rest.when.kind === "once" ? rest.when.at : rest.when.kind === "reset" ? null : at(1, +(rest.when.time ?? "9").split(":")[0]);
+    if (a) Object.assign(a, rest, { next }); else A.list.push(of({ ...rest, id: `n${++n}`, next: rest.on ? next : null })); return ok(a ? a.id : `n${n}`); }
+  if (m?.op === "automation_on") { a.on = m.on; a.next = m.on ? at(1, 9) : null; return ok(); }
+  if (m?.op === "automation_remove") { if (m.removed) { gone = [A.list.indexOf(a), a]; A.list.splice(gone[0], 1); } else if (gone) A.list.splice(gone[0], 0, gone[1]); return ok(); }
+  if (m?.op === "automation_read") { a.runs.find((r) => r.id === m.run).unread = false; return ok(); }
+  if (m?.op === "automations_closed") { A.closed = m.on; return ok(); }
+  if (m?.op === "automation_run") { if (a) { const r = { id: `m${++n}`, at: Math.floor(Date.now() / 1000), how: "running", line: "", session: "au1" }; a.runs.unshift(r); setTimeout(() => { if (r.how !== "running") return; Object.assign(r, { how: "done", line: "Nothing new since this morning.", secs: 12, cost: 0.018, session: "au1", unread: true }); tell(); }, window.__AUTO_MS__ ?? 1500); } return ok(); }
+  if (m?.op === "automation_stop") { Object.assign(a.runs.find((r) => r.id === m.run), { how: "failed", line: "Stopped by you", secs: 3, unread: true }); return ok(); }
+  return prev(cmd, args);
+};
+})();

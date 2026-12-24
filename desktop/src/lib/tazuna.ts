@@ -1,6 +1,7 @@
 // The bridge to tazuna's core (src-tauri/src/main.rs runs one `tazuna app-server` per open conversation, a "thread").
 // Commands go to the thread on screen (`use`); views come from every thread, tagged. Outside the Tauri window (a plain
 // browser preview) there is no core: the app shows its demo data instead.
+import type { Automations, Draft } from "./automations";
 import type { StartPick } from "./startPick";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -555,6 +556,18 @@ export const core = {
   /** what the terminal had not sent in a conversation resumed here, for its box (newer cores) */
   onUnsent: (cb: (m: { text: string }, tid: string) => void) => on<{ text: string }>("unsent", cb),
   trust: () => to("trust"),
+  /** the automations (lib/automations.ts): the list, answered as `automations` and sent again whenever one changes or runs;
+   * saved (with no id a new one: the answer has its id), switched, run now, a run stopped, one taken off and put back, a
+   * run's result read, and whether they run with tazuna closed */
+  automations: () => to("op", { msg: { op: "automations" } }),
+  onAutomations: (cb: (a: Automations) => void) => on<Automations>("automations", cb),
+  automationSave: (id: string | null, a: Draft, on: boolean) => done({ op: "automation_save", id, ...a, on }),
+  automationOn: (id: string, on: boolean) => done({ op: "automation_on", id, on }),
+  automationRun: (id: string) => done({ op: "automation_run", id }),
+  automationStop: (id: string, run: string) => done({ op: "automation_stop", id, run }),
+  automationRemove: (id: string, removed = true) => done({ op: "automation_remove", id, removed }),
+  automationRead: (id: string, run: string) => done({ op: "automation_read", id, run }),
+  automationsClosed: (on: boolean) => done({ op: "automations_closed", on }),
   pickFolder: () => invoke<string | null>("pick_folder"),
   /** the quick-chat shortcut from anywhere ("Alt+Space"; empty: none); fails, with the one before still on, when it is no
    * shortcut or another app holds it */

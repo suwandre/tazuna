@@ -1,7 +1,8 @@
 // tazuna's own parts, registered in the window's spots the same way a plugin registers (docs/PLUGINS.md): a plugin can
 // replace any of them by registering its id, or hide it. Imported once by main.tsx.
 // EffortPill (a pill of its own until desktop 0.1.70) stays exported for a plugin that wants it back
-import { AttachButton, ModelPill, ModePill, SellerPill, WherePill } from "./components/Composer";
+import { AutomationsButton } from "./components/Automations";
+import { AttachButton, LaterButton, ModelPill, ModePill, SellerPill, WherePill } from "./components/Composer";
 import { ChangesSection, ChecksSection, PrSection, Timeline } from "./components/Rail";
 import { StatsSection } from "./components/Stats";
 import { NewChatButton, OpenFolderButton, SettingsRow } from "./components/Sidebar";
@@ -30,9 +31,11 @@ slots.register({ id: "composer.mode", slot: "composer.pills", order: 10, source:
 slots.register({ id: "composer.model", slot: "composer.pills", order: 20, source: own, render: ModelPill });
 slots.register({ id: "composer.seller", slot: "composer.pills", order: 25, source: own, render: SellerPill });
 slots.register({ id: "composer.attach", slot: "composer.pills", order: 40, source: own, render: AttachButton });
+slots.register({ id: "composer.later", slot: "composer.pills", order: 45, source: own, render: LaterButton });
 
 slots.register({ id: "sidebar.new-chat", slot: "sidebar.top", order: 10, source: own, render: NewChatButton });
 slots.register({ id: "sidebar.open-folder", slot: "sidebar.top", order: 20, source: own, render: OpenFolderButton });
+slots.register({ id: "sidebar.automations", slot: "sidebar.top", order: 30, source: own, render: AutomationsButton });
 slots.register({ id: "sidebar.settings", slot: "sidebar.footer", order: 10, source: own, render: SettingsRow });
 
 slots.register({ id: "message.user.default", slot: "message.user", order: 10, source: own, render: UserMessage });

@@ -6,7 +6,9 @@ import { Composer, MODES, PICK_MODEL, type Completions } from "./components/Comp
 import { DRAFT, NEW, QUEUE, addDraft, hasDraft, joined, keep, keptDraft, moveDraft, recover, saveFlights, startedKey, takeQueue, type Flight } from "./lib/drafts";
 import { DiffView } from "./components/DiffView";
 import { FilePeek, PEEK_FILE, type PeekRequest } from "./components/FilePeek";
+import { AutomationsCtx, AutomationsView, Later, type AutoStart } from "./components/Automations";
 import { ReviewView } from "./components/ReviewView";
+import { MAYS, mayOf, nameFrom, whenOf, whenWords, type AutoRun, type Automation, type Automations, type Draft, type When } from "./lib/automations";
 import { Palette, Shortcuts, type Action } from "./components/Palette";
 import { OPEN_EARLIER, type OpenEarlier } from "./components/Earlier";
 import { messageAt } from "./lib/earlier";
@@ -659,7 +661,7 @@ export default function App() {
   const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf, news } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
   // Never show the previous thread's diff (or its Send button) in a different conversation.
   const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
-  const setReviewing = (target: ReviewTarget | null) => setReviewTarget(target && { tid: active, target });
+  const setReviewing = (target: ReviewTarget | null) => { if (target) setAuto(null); setReviewTarget(target && { tid: active, target }); };
   const sideCloseRequest = useRef<(() => void) | null>(null);
   const discardSide = () => closeSide(active);
   // Quick File Peek sheet (review 24, S1): listens for clickable PathLabel & inline file:line spans
@@ -669,7 +671,13 @@ export default function App() {
     window.addEventListener(PEEK_FILE, on);
     return () => window.removeEventListener(PEEK_FILE, on);
   }, []);
-  useEffect(() => { setPeek(null); setReviewTarget(null); }, [active]);
+  useEffect(() => { setPeek(null); setReviewTarget(null); setAuto(null); }, [active]);
+  // the automations: a page over the conversation too, opened on the list, on one, or with a message to send later
+  const [auto, setAuto] = useState<AutoStart | null>(null), [autos, setAutos] = useState<Automations | null>(null);
+  const openAuto = (start: AutoStart = {}) => { setReviewTarget(null); setPeek(null); setNavOpen(false); setAuto(start); };
+  const autoNews = useRef<(a: Automations) => void>(() => {});
+  useEffect(() => { if (!inTauri) return; const off = core.onAutomations((a) => { setAutos(a); autoNews.current(a); }); return () => { off.then((f) => f()); }; }, []);
+  useEffect(() => { if (inTauri && active) core.automations().catch(() => {}); }, [active]);
   // a page, PDF or picture a link in an answer names, in its app (open_local checks it is one; a relative path is the project's)
   const dirs = useRef({ folder, extra: view?.add_dirs ?? [] });
   dirs.current = { folder, extra: view?.add_dirs ?? [] };
@@ -1195,7 +1203,7 @@ export default function App() {
   // where the column beside the sheet would leave too little text, the panel floats over the conversation (`col.over`):
   // Esc (after any menu open over it: `escFor`), a click outside it, the tab, its button or ⌘\ shut it. Focus goes into it
   // and back to what had it. Both listeners in the capture phase: Tauri's drag regions stop a press at the document.
-  const floating = panelOpen && col.over && !side && !agentHere && !reviewing;
+  const floating = panelOpen && col.over && !side && !agentHere && !reviewing && !auto;
   // the pull request where it can be seen: its checks asked for again each half minute while some run, and when the window
   // comes back to the front ("3 running" stood there until the next reply; one opened on GitHub was not there). Not while it
   // is out of sight
@@ -1405,6 +1413,8 @@ export default function App() {
     const a: Action[] = [
       { id: "new", group: "Start", label: "New chat", keys: "⌘N", run: () => open(null) },
       { id: "folder", group: "Start", label: "Open folder…", keys: "⌘O", run: pick },
+      { id: "automations", group: "Start", label: "Automations", hint: "messages that send themselves", keywords: "schedule cron timer later repeat every day recurring", run: () => openAuto() },
+      ...(autos?.list ?? []).map((a) => ({ id: `au:${a.id}`, group: "Automations", label: a.name, hint: whenWords(a.when), keywords: "automation schedule", run: () => openAuto({ id: a.id }) })),
       ...projects.map((p) => ({ id: `p:${p}`, group: "Folders", label: placeName(p), hint: tilde(p, home), keywords: "open project folder", run: () => open(p) })),
       ...[...(home ? (sessions[home] ?? []).map((r) => [r, null] as const) : []), ...projects.flatMap((p) => (sessions[p] ?? []).map((r) => [r, p] as const))].sort(([a], [b]) => b.last_at - a.last_at)
         .map(([r, dir]) => ({ id: `s:${r.id}`, group: "Conversations", label: shortTitle(r.first, r.named) || "(no message)", hint: dir ? placeName(dir) : "chat", keywords: `resume continue ${r.first}`, run: () => open(dir, r.id) })),
@@ -1553,12 +1563,35 @@ export default function App() {
   const here = new Set([view?.session_id, ...(view?.earlier_sessions ?? [])].filter(Boolean));
   const earlierHere = inTauri ? (sessions[folder ?? home ?? ""] ?? []).filter((r) => !here.has(r.id))
     .map((r) => { const w = age(r.last_at); return { id: r.id, title: shortTitle(r.first, r.named) || "(no message)", ago: /^\d+[mhd]$/.test(w) ? `${w} ago` : w }; }) : undefined;
+  // this conversation's messages that wait for their time, over its box
+  const laterHere = view?.session_id ? (autos?.list ?? []).filter((a) => a.on && a.talk?.id === view.session_id) : [];
+  const sendLater = (text: string, when: When | null | "repeat") => {
+    const talk = view?.session_id && view.blocks.length ? { id: view.session_id, title: given ?? titleOf(asked(view, refusedIn(active, view))[0]) } : null;
+    const on = models?.choices.find((c) => c.current);
+    const d: Draft = { name: nameFrom(text), prompt: text, dir: folder, url: on?.url ?? null, key_env: on?.key_env ?? null, talk: when === "repeat" ? null : talk, when: when === "repeat" ? { kind: "weekday", time: "09:00" } : when ?? whenOf("once"), only_if: null, may: mayOf(session.mode, folder), model: session.model, effort: session.effort };
+    if (when === null || when === "repeat") { openAuto({ draft: d, talk }); return; }
+    core.automationSave(null, d, true).then(([id]) => { if (!talk || d.may === "read") toast(`Goes ${when.kind === "reset" ? "when your 5-hour limit resets" : whenWords(when).replace("Once, ", "")}. It ${MAYS.find(([m]) => m === d.may)![1]}`, { key: "auto", action: { label: "Change", run: () => openAuto({ id }) } }); })
+      .catch((e) => { setDraft({ text, n: Date.now() }); couldNot("save it for later")(e); });
+  };
+  /** A run's conversation, in the folder it worked in (a copy's own). */
+  const openRun = (a: Automation, r: AutoRun) => { if (r.unread) core.automationRead(a.id, r.id).catch(() => {}); setAuto(null); open(r.dir ?? a.dir, r.session!); };
+  // a run that ended while the window was open: a word at its edge, or the system's when you are elsewhere (closed: the run says it itself)
+  const autoTold = useRef<Set<string> | null>(null);
+  autoNews.current = (list) => {
+    const ended = list.list.flatMap((a) => a.runs.filter((r) => r.unread && (r.how === "done" || r.how === "failed")).map((r) => ({ a, r }))), told = autoTold.current;
+    autoTold.current = new Set([...(told ?? []), ...ended.map((e) => e.r.id)]);
+    for (const { a, r } of told ? ended.filter((e) => !told.has(e.r.id)) : []) {
+      if (!document.hasFocus()) core.notify(a.name, r.line).catch(() => {});
+      else if (!auto) toast(`${a.name}: ${r.line}`, { key: `auto-${r.id}`, kind: r.how === "failed" ? "error" : undefined, action: r.session ? { label: "Open", run: () => openRun(a, r) } : { label: "Show", run: () => openAuto({ id: a.id }) } });
+    }
+  };
   const composer = (
         <Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
             onSendNow={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft, now: true }); return; }
               hold(active, text); sendHeldHere(text);
             } : undefined}
+            onLater={inTauri ? sendLater : undefined} resetAt={(planView?.limits_reset ?? 0) * 1000 > Date.now() ? planView!.limits_reset! : undefined}
             onSend={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft }); return; }
               sendNow(text, draft);
@@ -1685,7 +1718,7 @@ export default function App() {
   const waits = threads.filter((t) => t.tid !== active && (t.error || t.view?.asking)).length;
   const needYou = waits ? `${waits} need${waits === 1 ? "s" : ""} you` : "";
   const listRows = (...of: Parameters<typeof rowsOf>) => rowsOf(...of).map((r) => (waiting.includes(r.id) ? { ...r, unsent: true } : newsOf.has(r.id) ? { ...r, news: newsOf.get(r.id) } : r));
-  const sidebar = <Sidebar home={home} active={inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
+  const sidebar = <AutomationsCtx.Provider value={{ open: inTauri ? () => openAuto() : undefined, shown: !!auto, unread: autos?.list.flatMap((a) => a.runs).filter((r) => r.unread).length, running: autos?.list.some((a) => a.runs[0]?.how === "running") }}><Sidebar home={home} active={auto ? "" : inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
     chats={inTauri ? listRows(home ? sessions[home] : undefined) : demo.chats} chatGroups={inTauri && home ? groups[home] ?? [] : []}
     onMove={inTauri ? moveChat : undefined} onGroup={inTauri ? groupOp : undefined}
     totals={inTauri ? totals : undefined} onMore={inTauri ? (dir) => setFull((f) => (f.includes(dir) ? f : [...f, dir])) : undefined}
@@ -1696,11 +1729,11 @@ export default function App() {
     pinned={inTauri ? pinned.flatMap((r) => listRows([r], r.dir === home ? undefined : placeName(r.dir), r.dir === home ? undefined : r.dir)) : undefined}
     onPin={inTauri ? (t, on) => { core.pin(t.id, t.project ?? home ?? "", on).then(() => { refreshSessions(); toast(on ? `Pinned “${cut(t.title)}”` : `Unpinned “${cut(t.title)}”`, { kind: "ok", key: "moved" }); }).catch(couldNot(on ? "pin it" : "unpin it")); } : undefined}
     onForget={inTauri ? (path) => { const i = projects.indexOf(path); forget(path); toast(`Took “${cut(placeName(path))}” off the list`, { key: "moved", action: { label: "Undo", run: () => unforget(path, i) } }); } : undefined}
-    onNewChat={inTauri ? () => open(null) : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => p.path && open(p.path) : undefined}
-    onOpenThread={inTauri ? (t) => open(t.project ?? null, t.id) : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => setOverlay("settings") : undefined}
+    onNewChat={inTauri ? () => { setAuto(null); open(null); } : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => { if (p.path) { setAuto(null); open(p.path); } } : undefined}
+    onOpenThread={inTauri ? (t) => { setAuto(null); open(t.project ?? null, t.id); } : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => setOverlay("settings") : undefined}
     open={inTauri ? threads.filter((t) => t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length).map((t) => ({ tid: t.tid, id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(asked(t.view, refusedIn(t.tid, t.view))[0]), place: t.folder ? placeName(t.folder) : "chat",
       state: t.error ? "stopped" : t.view?.asking ? "asking" : busyView(t.view) ? "working" : "idle", blank: !t.error && !asked(t.view, refusedIn(t.tid, t.view)).length })) : []}
-    activeTid={active} onSwitch={show}
+    activeTid={auto ? "" : active} onSwitch={(tid) => { setAuto(null); show(tid); }}
     // the one on screen closed: the open one used before it takes its place (review 18: a blank "New conversation" did, and
     // the closed one seemed to survive a delete); with none, a new one in its folder
     onClose={(tid) => {
@@ -1735,7 +1768,7 @@ export default function App() {
       if (go) open(t.project ?? null, t.id); else toast(`Put back “${t.title}”`, { kind: "ok", key: "removed" });
     }).catch((e) => toast(`Could not put it back: ${e}`, { kind: "error" })) : undefined}
     onDismiss={narrow ? () => setNavOpen(false) : undefined}
-    planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} />;
+    planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} /></AutomationsCtx.Provider>;
   return (
     // paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
     // the conversation (and a side chat or subagent beside it) is a smooth sheet on it
@@ -1744,7 +1777,7 @@ export default function App() {
     <div data-tauri-drag-region className="relative z-[1] grid min-h-0 flex-1 overflow-hidden"
       // the right column is always a track (0 px when shut), so it slides: a track that came and went was a jump cut
       // SideChat and AgentPanel float over <main> when col.over (<1372 px with sidebar) so the reading column isn't crushed
-      style={{ gridTemplateColumns: [narrow ? null : "248px", "minmax(0, 1fr)", reviewing || col.over ? "0px" : agentHere ? "440px" : side ? "380px" : panelOpen ? "var(--tz-panel)" : "0px"].filter(Boolean).join(" "), transition: "grid-template-columns .18s cubic-bezier(.2, 0, 0, 1)" }}>
+      style={{ gridTemplateColumns: [narrow ? null : "248px", "minmax(0, 1fr)", reviewing || auto || col.over ? "0px" : agentHere ? "440px" : side ? "380px" : panelOpen ? "var(--tz-panel)" : "0px"].filter(Boolean).join(" "), transition: "grid-template-columns .18s cubic-bezier(.2, 0, 0, 1)" }}>
       {narrow ? <dialog ref={navDialog} id="conversation-drawer" aria-label="Conversations"
         onCancel={(e) => { e.preventDefault(); setNavOpen(false); }}
         onClick={(e) => { if (e.target === e.currentTarget) setNavOpen(false); }}
@@ -1816,6 +1849,14 @@ export default function App() {
         {reviewing && <ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
           work={`${busy} ${view?.changes?.length ?? 0} ${view?.blocks.length ?? 0}`} onClose={() => setReviewing(null)} onSend={(text) => say(text)}
           foot={view?.asking && <Approval keys={false} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)} />} />}
+        {auto && <AutomationsView key={JSON.stringify(auto)} data={autos} start={auto} models={models} onModels={() => { core.models().catch(() => {}); }} onClose={() => setAuto(null)}
+          places={[{ label: "Chat", hint: "No folder: a general question", path: null }, ...projects.map((p) => ({ label: placeName(p), hint: tilde(p, home), path: p }))]}
+          onSave={(id, d, on) => { core.automationSave(id, d, on).then(() => toast(id ? `Saved “${d.name}”` : `“${d.name}” is on`, { kind: "ok", key: "auto" })).catch(couldNot("save it")); }}
+          onOn={(id, on) => { core.automationOn(id, on).catch(couldNot(on ? "turn it on" : "turn it off")); }} onClosed={(on) => { core.automationsClosed(on).catch(couldNot("change that")); }}
+          onRun={(a) => { core.automationRun(a.id).catch(couldNot("start it")); }} onStop={(a, r) => { core.automationStop(a.id, r.id).catch(couldNot("stop it")); }}
+          onTry={(d) => core.automationSave(null, d, false).then(([id]) => core.automationRun(id).then(() => id, (e) => { couldNot("start it")(e); return id; }), (e) => { couldNot("try it")(e); return undefined; })}
+          onRemove={(id) => { const name = autos?.list.find((a) => a.id === id)?.name; core.automationRemove(id).then(() => toast(`Deleted “${name}”`, { key: "auto", action: { label: "Undo", run: () => { core.automationRemove(id, false).catch(couldNot("put it back")); } } })).catch(couldNot("delete it")); }}
+          onOpenRun={openRun} />}
         {/* what stands over the message box, and the box: in the reading column (tz-col), the 700 px ones on the box's edges */}
         <div className="tz-col flex flex-none flex-col">
           {view?.untrusted && (
@@ -1893,6 +1934,8 @@ export default function App() {
             onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense>}
           {view?.asking && !reviewing && <Approval asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)}
             onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} />}
+          {laterHere.length > 0 && <Later list={laterHere} onNow={(a) => { core.automationRemove(a.id).then(() => deliver(active, a.prompt, { draft: { text: a.prompt }, prompts: null })).catch(notSent); }}
+            onChange={(a) => openAuto({ id: a.id })} onRemove={(a) => { core.automationRemove(a.id).then(() => setDraft({ text: a.prompt, n: Date.now() })).catch(couldNot("take it back")); }} />}
           {!fresh && !failed && composer}
         </div>
       </main>
@@ -1904,12 +1947,12 @@ export default function App() {
         : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="flex min-h-0 min-w-0 flex-1 justify-end overflow-hidden"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} subs={subsTab} narrow={col.w < 300}>
             <WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} /></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
-          {!reviewing && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="-left-2 w-3 before:left-[3.5px]" />}</div>}
+          {!reviewing && !auto && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="-left-2 w-3 before:left-[3.5px]" />}</div>}
       {/* narrow windows: SideChat and AgentPanel float as lifted sheets over the conversation too */}
-      {agentHere && col.over && !reviewing && <AgentPanel over key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
+      {agentHere && col.over && !reviewing && !auto && <AgentPanel over key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} />}
-      {!agentHere && side && col.over && !reviewing && <SideChat over key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
+      {!agentHere && side && col.over && !reviewing && !auto && <SideChat over key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
           onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} />}
       {/* the panel over the conversation, under its tab (design review 12, B2 of mockups/v9.html): where the sheet beside a
           300 px panel would be under 816 px; as wide as the panel beside (to 45% of the window); nothing under it moves */}

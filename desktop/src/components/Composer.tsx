@@ -1,9 +1,10 @@
-import { ArrowUp, Check, ChevronDown, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, Store, X, Zap } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Clock, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, Store, X, Zap } from "lucide-react";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { DRAFT, attachSaved, attachTo, boxFor, draftFiles, draftFrom, joined, keep, moveDraft, saveDraftFiles, saveDraftFrom, typed, useSaving } from "../lib/drafts";
 import { undoHistory, type Snap } from "../lib/undo";
 import { composed, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SendDraft, type View } from "../lib/tazuna";
+import { timeSaid, type When } from "../lib/automations";
 import { short } from "../lib/fromView";
 import { useCold } from "../lib/live";
 import { useDialog } from "../lib/dialog";
@@ -38,6 +39,9 @@ export type ComposerBag = {
   picker?: number;
   /** the palette's "Try on several models…", the model picker's last row in a project (design review 14) */
   onBestOf?: (models?: ModelChoice[]) => void;
+  /** what is in the box, sent later: at a time, or on the automations page to pick one (`null`) or to repeat it ("repeat").
+   * `ready`: there is something to send */
+  later?: { ready: boolean; send: (when: When | null | "repeat") => void; resetAt?: number };
 };
 
 type Props = {
@@ -49,6 +53,8 @@ type Props = {
   session: Session; threadCost: number; busy?: boolean;
   /** your Stop went and the reply has not ended yet: Stop says so (a click again stops it at once) */
   stopping?: boolean; sendBlocked?: boolean; onSend?: (text: string, draft: SendDraft) => void; onStop?: () => void;
+  /** the box's message at a time of its own (`later` of the bag); `resetAt`: when the plan's 5 hours start anew */
+  onLater?: (text: string, when: When | null | "repeat") => void; resetAt?: number;
   /** ⌘↩ during a reply: stop it and send this message at once, instead of after it */
   onSendNow?: (text: string, draft: SendDraft) => void;
   /** Claude's cache (the view's `cache`): once cold, the placeholder says what the next message re-reads, as the terminal's */
@@ -176,7 +182,7 @@ async function png(f: File): Promise<File> {
 // No fill: a hairline on hover and focus (`tz-pill`, styles.css; design review 14, S2 of mockups/v12.html)
 const pill = "tz-pill inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2 py-[3px] text-[12px] text-ink-2 enabled:hover:bg-transparent enabled:hover:text-ink disabled:cursor-default disabled:text-faint";
 
-export function Composer({ session, where, chat, busy, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onCopiedFiles, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, earlier, commands = {}, readOnly = false, asking = false }: Props) {
+export function Composer({ session, where, chat, busy, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onCopiedFiles, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, onLater, resetAt, earlier, commands = {}, readOnly = false, asking = false }: Props) {
   const [text, setText] = useState(() => (draftKey && localStorage.getItem(DRAFT + draftKey)) || "");
   // attachments are chips over the text, with a thumbnail for an image (until desktop 0.1.87 their paths were typed into
   // the message, and a screenshot was a line of path)
@@ -358,7 +364,8 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [readOnly, onMode, asking, nextMode]);
-  const bag: ComposerBag = { readOnly, where, chat, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attachTo(kept, p); box.current?.focus(); }, picker, onBestOf };
+  const bag: ComposerBag = { readOnly, where, chat, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attachTo(kept, p); box.current?.focus(); }, picker, onBestOf,
+    later: onLater && { ready: !pasting && !from && (!!text.trim() || files.length > 0), resetAt, send: (when) => { onLater(composed({ text, files }), when); setText(""); setFiles([]); put(0); } } };
   // a message sent during a reply waits behind it (the core queues it, as the terminal does)
   // attachments go in the message as paths after its text (quoted when they hold a space): the core sends images as images
   // one that continues from an earlier conversation goes as it is sent, never held in the window behind a reply (the hold
@@ -767,6 +774,27 @@ export function EffortPill({ composer: c }: { composer: ComposerBag }) {
         <Gauge size={14} strokeWidth={1.5} />{c.session.effort}
       </button>
       {open && <EffortMenu efforts={efforts} current={c.session.effort} onClose={() => setOpen(false)} onPick={(e) => { setOpen(false); c.onPickEffort?.(e); }} />}
+    </span>
+  );
+}
+
+/** The message sent by itself later (lib/automations.ts): the times one mostly wants, one of one's own, or again and again. */
+export function LaterButton({ composer: c }: { composer: ComposerBag }) {
+  const [open, setOpen] = useState(false), now = new Date(), day = (add: number, h: number) => Math.floor(new Date(now.getFullYear(), now.getMonth(), now.getDate() + add, h).getTime() / 1000);
+  const later = c.later;
+  if (!later) return null;
+  const row = (label: string, hint: string, when: When | null | "repeat") => (
+    <button role="menuitem" onClick={() => { setOpen(false); later.send(when); }} className={menuItem}><span className="flex-1">{label}</span><span className="text-[11.5px] tabular-nums text-faint">{hint}</span></button>);
+  return (
+    <span className="relative">
+      <button disabled={!later.ready} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} aria-label="Send later" title={later.ready ? "Send later, or again and again" : "Send later: write the message first"} className="block rounded-full px-2 py-[3px] text-muted hover:bg-hover disabled:opacity-40"><Clock size={14} strokeWidth={1.5} /></button>
+      {open && <Menu onClose={() => setOpen(false)} width={292}>
+        {later.resetAt ? row("When the 5-hour limit resets", timeSaid(new Date(later.resetAt * 1000)), { kind: "reset" }) : null}
+        {now.getHours() < 18 && row("This evening", timeSaid(new Date(day(0, 19) * 1000)), { kind: "once", at: day(0, 19) })}
+        {row("Tomorrow morning", timeSaid(new Date(day(1, 9) * 1000)), { kind: "once", at: day(1, 9) })}
+        <MenuRule />
+        {row("Pick a time…", "", null)}{row("Repeat…", "", "repeat")}
+      </Menu>}
     </span>
   );
 }

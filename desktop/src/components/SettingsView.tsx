@@ -928,7 +928,7 @@ function UsageLine({ u, learned, busy, track, check, allow, note, say, refreshLe
 /** On or off, told apart by shape as well as colour (review 29): on, a filled track with a full knob in the accent's own ink
  * (white on a dark theme's pale accent was 1.7-2.6:1); off, an outline with a smaller one. `busy` while its change is being
  * saved: a click then does nothing. */
-function Switch({ on, onChange, label, busy }: { on: boolean; onChange: (on: boolean) => void; label: string; busy?: boolean }) {
+export function Switch({ on, onChange, label, busy }: { on: boolean; onChange: (on: boolean) => void; label: string; busy?: boolean }) {
   return (
     <button role="switch" aria-checked={on} aria-label={label} aria-busy={busy || undefined} onClick={() => { if (!busy) onChange(!on); }}
       className={`relative h-5 w-9 flex-none rounded-full ${on ? "bg-accent" : "bg-field shadow-[inset_0_0_0_1.5px_var(--control)] hover:bg-hover"}`}>
