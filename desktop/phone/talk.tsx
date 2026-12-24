@@ -11,7 +11,7 @@ import { Away, Composer, doing, folderOf, Icon, ModelChip, nameOf, Parts, Pic, S
 import { idOf, type Att } from "./files";
 import { accountsOf } from "./home";
 import { In, isCalm, Stay } from "./move";
-import type { Talk as Data } from "./state";
+import { touched, type Talk as Data } from "./state";
 
 export const dur = (secs: number) => { const s = Math.round(secs); return secs < 1 ? "<1 s" : s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ""}` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`; };
 type Agent = Extract<Message, { role: "agent" }>;
@@ -96,8 +96,7 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
   const writing = v?.blocks.findLast((x) => x.kind === "text")?.kind === "text" && (v.blocks.at(-1) as { live?: boolean })?.live && v.blocks.at(-1)?.kind === "text";
   const now = !busy || asking ? null : v.stopping ? "Stopping" : v.compacting ? "Compacting the conversation" : v.waiting ? "Waiting for the model" : step?.kind === "tool" ? doing(step.name, step.input, cwd ?? undefined) : writing ? null : "Thinking";
   const agentLast = last >= 0 && last === all.findLastIndex((m) => m.role !== "user" || !m.queued);
-  const files = new Map((v?.changes ?? []).filter((x) => !x.undone).flatMap((x) => x.files.map((f) => [f.path, f] as const)));
-  const sum = (v?.changes ?? []).filter((x) => !x.undone).flatMap((x) => x.files).reduce((n, f) => [n[0] + (f.added ?? 0), n[1] + (f.removed ?? 0)], [0, 0]);
+  const made = useMemo(() => touched(t?.top), [t?.top.changes, t?.top.files]);
   const five = accountsOf(a.home).claude.find((i) => i.label === "5 hours"), onPlan = !!v && !v.blocks.some((x) => x.kind === "done" && x.plan === false) && /^claude-/.test(v.model), tight = !!five && five.pct! >= 90 && onPlan && !off;
   const i = asking ? v!.blocks.findLastIndex((x) => x.kind === "tool" && x.running) : -1;
   const given = i >= 0 ? { name: (v!.blocks[i] as { name: string }).name, i: i + t!.base } : null;
@@ -123,7 +122,7 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
     <Stay>{asking ? <In key={`a${asking.id}`} way="dock" className="foot"><Dock c={c} a={asking} cwd={cwd ?? ""} given={given} /></In>
       : <In key="box" way="show" className="foot">
         <Stay>{far && <In key="down" way="fade" className="far"><button aria-label="To the latest" onClick={down}><Icon n="latest" size={18} w={2} /></button></In>}</Stay>
-        <Stay>{[files.size > 0 && <In key="files" way="grow"><button className="strip" disabled={off} onClick={() => a.go({ page: "review", c, dir }, "in")}><Icon n="diff" size={17} /><span>{files.size} file{files.size === 1 ? "" : "s"} changed</span><span className="p">+{sum[0]}</span><span className="m">−{sum[1]}</span>{!off && <u>Review</u>}</button></In>,
+        <Stay>{[made.files > 0 && <In key="files" way="grow"><button className="strip" disabled={off} onClick={() => a.go({ page: "review", c, dir }, "in")}><Icon n="diff" size={17} /><span>{made.files} file{made.files === 1 ? "" : "s"} changed</span><span className="p">+{made.added}</span><span className="m">−{made.removed}</span>{!off && <u>Review</u>}</button></In>,
           tight && <In key="tight" way="grow"><div className="tight"><span><b>5 hours: {Math.round(five!.pct!)}% used.</b>{five!.note && <><br />{cap(five!.note)}.</>}</span><button onClick={() => a.set({ sheet: { is: "model" } })}>Change model</button></div></In>]}</Stay>
         <Composer c={c} ph={off ? "Write now, it goes when it is back" : busy ? "Add something, it goes after this" : "Reply"} busy={busy} stopping={!!v?.stopping} onSend={(x) => { end.current = true; a.send(x); }}
           chips={<ModelChip model={v?.model ?? b?.model ?? row?.model} effort={v?.effort ?? b?.effort} />} />

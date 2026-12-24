@@ -4,6 +4,7 @@
 //!
 //! Nothing of it runs until a phone is set up: `phone/on` says that one is (or is being paired).
 
+pub mod door;
 pub mod files;
 pub mod host;
 pub mod link;
@@ -111,7 +112,7 @@ pub fn main(args: &[String]) -> Result<()> {
     match args.first().map(String::as_str) {
         // --stay: the system started it at login (wake.rs): one that runs already is waited for, not left alone
         Some("host") => host::run(&base, args.get(1).is_some_and(|a| a == "--stay")),
-        _ => bail!("tazuna phone host"),
+        _ => bail!("Your conversations on your phone: open tazuna and send /phone, or Settings > Phone in the desktop app."),
     }
 }
 

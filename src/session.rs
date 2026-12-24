@@ -928,7 +928,7 @@ pub fn last_limits(dir: &std::path::Path) -> Option<(f64, f64, u64, Option<u64>)
 
 /// tazuna's own slash commands, beside claude's in a session's list. Most are the terminal's (panels, switches): the
 /// window lists only the ones a sent message runs (main.rs, "complete").
-pub const OWN_COMMANDS: [&str; 37] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "hook", "jira", "keys", "login", "loop", "mcp", "mode", "model", "new", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 38] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "hook", "jira", "keys", "login", "loop", "mcp", "mode", "model", "new", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -1217,6 +1217,11 @@ impl Session {
         self.view_from(0, 0)
     }
 
+    /// A stop was asked for, and the run has not ended.
+    pub fn is_stopping(&self) -> bool {
+        self.stopping && !matches!(self.activity, Activity::Ready | Activity::Done)
+    }
+
     /// The view, its blocks only from the first on that may have changed since the last one asked for here, and which that
     /// is. What a block shows is its own, but for a few things beside it (`seen`) and a hand-off marker, which later
     /// blocks of its turn hide or show again (`hidden`). Its model calls likewise (`calls_from`; `calls` is kept for the next).
@@ -1345,7 +1350,7 @@ impl Session {
             "waiting": self.waiting_note,
             // the user's stop went and the run has not ended yet: the window says "Stopping…" (a stop of 8.7 s looked like
             // clicks that did nothing, 2026-12-12)
-            "stopping": self.stopping && !matches!(self.activity, Activity::Ready | Activity::Done),
+            "stopping": self.is_stopping(),
             // /compact taken here: the own loop's always (its init lists it), claude's where its init lists it (none under
             // --disable-slash-commands: plain chats, the Lean profile); `compacting` while one runs, since when (Unix ms)
             "compact": self.commands.iter().any(|c| c == "compact"), "compacting": self.compacting.is_some(),

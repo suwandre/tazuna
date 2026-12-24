@@ -810,6 +810,9 @@ fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::pa
             last_call_in(&r, &p, None)
         }
     };
+    if let Some(e) = whole {
+        goes_on_after(live, e);
+    }
     // its subagents went with its process
     s.apply(&json!({"type": "harness_tasks_end"}), 0.0);
     // a notice also closes the old process's cost: the resumed process reports from $0
@@ -820,6 +823,13 @@ fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::pa
     }
     s.replayed(live.elapsed_ms(), last);
     s.sitting = s.runs_ended();
+}
+
+/// The sessions of `e` before the one that goes on now (`Live::earlier_sessions`): by any of them it is the same
+/// conversation, to a window and to a phone.
+fn goes_on_after(live: &mut live::Live, e: &Earlier) {
+    let n = e.ids.len().saturating_sub(usize::from(!live::Live::is_chat_session(&e.id)));
+    live.set_earlier(&e.ids[..n]);
 }
 
 /// Events of recording `r` (loaded with its raw timing, from `path`) into `s`, each at the wall clock it came at: by the last
@@ -1411,9 +1421,9 @@ fn chat_event(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, c
 /// on screen or in the model's history (live.rs retry); a router chat answer is asked again. Otherwise it says there is
 /// nothing to retry.
 #[inline(never)]
-fn app_retry(live: &mut live::Live, s: &mut Session, turn: &mut Option<(String, bool)>, cwd: &std::path::Path, prior: Option<ChatLast>, tx: &std::sync::mpsc::Sender<serde_json::Value>, chats: &mut AppChats) {
+fn app_retry(live: &mut live::Live, s: &mut Session, turn: Option<&mut Option<(String, bool)>>, cwd: &std::path::Path, prior: Option<ChatLast>, tx: &std::sync::mpsc::Sender<serde_json::Value>, chats: &mut AppChats) {
     let at = live.elapsed_ms();
-    if !live.idle() || turn.as_ref().is_some_and(|t| !t.1) {
+    if !live.idle() || turn.as_ref().is_some_and(|t| t.as_ref().is_some_and(|t| !t.1)) {
         return s.apply(&note("a reply is running: retry once it has ended (or stop it)", true), at);
     }
     let Some((p, text)) = s.retryable() else {
@@ -1430,11 +1440,14 @@ fn app_retry(live: &mut live::Live, s: &mut Session, turn: &mut Option<(String, 
         chats.0.push(chat_answer(live, s, text, &why, prior, tx));
         return;
     }
-    // what the failed try changed goes with the retry's card (its own stood under the try that is gone)
-    let before = turn.as_ref().map(|t| t.0.clone()).or_else(|| s.changes.iter().find(|c| c.at_block > p).map(|c| c.before.clone())).or_else(|| turns::snapshot(cwd));
+    // what the failed try changed goes with the retry's card (its own stood under the try that is gone; the terminal, with no
+    // `turn`, has no cards)
+    let before = turn.as_ref().and_then(|t| t.as_ref().map(|t| t.0.clone()).or_else(|| s.changes.iter().find(|c| c.at_block > p).map(|c| c.before.clone())).or_else(|| turns::snapshot(cwd)));
     match live.retry(&text) {
         Ok((t, e)) => {
-            *turn = before.map(|b| (b, false));
+            if let Some(turn) = turn {
+                *turn = before.map(|b| (b, false));
+            }
             s.apply(&e, t);
         }
         Err(e) => s.apply(&note(format!("{e:#}"), true), at),
@@ -2039,12 +2052,8 @@ fn app_server(a: &Args) -> Result<()> {
         let _ = stdin_tx.send(json!({"op": "quit"}));
     });
     let out = std::io::stdout();
-    // the blocks as last sent: a view carries only the blocks from the first one that changed (`from`; the window keeps
-    // the rest). A three-day session is ~1,900 blocks and 2 MB, which went out whole up to 20 times a second while a
-    // reply streamed (2026-11-16).
-    // the model calls likewise (`calls_from`): a long session has hundreds, and only the one in flight changes
-    // and the subagents (`subagents_from`): an ended one's steps and result stay as they were
-    let sent = std::cell::RefCell::new((Vec::<u64>::new(), Vec::<u64>::new(), Vec::<u64>::new()));
+    // the view as last sent (`shown_view`)
+    let sent = std::cell::RefCell::new(SentView::default());
     // the subagent sheet open (the "agent" op, asked every 1.5 s while it runs) where its transcript is on disk: read on from
     // where the last read stopped, off this thread (a transcript reaches 30 MB), into a session of its own; only its changed
     // blocks go to the window
@@ -2063,53 +2072,11 @@ fn app_server(a: &Args) -> Result<()> {
         let _ = o.flush();
     };
     let emit = |s: &Session, untrusted: &Option<String>, live: &live::Live, restore: Option<&SavedModelRestore>| {
-        let mut prev = sent.borrow_mut();
-        let (old_blocks, old_calls, old_subs) = &mut *prev;
-        let (mut at, mut v) = s.view_since(old_calls);
-        // (nothing sent yet, or the window asked for all of it: from the first)
-        if at > old_blocks.len() {
-            let calls = (v["calls"].take(), v["calls_from"].take());
-            (at, v) = (0, s.view());
-            (v["calls"], v["calls_from"]) = calls;
-        }
-        debug_assert!(s.view()["blocks"].as_array().unwrap()[..at].iter().map(sent_hash).eq(old_blocks[..at].iter().copied()), "a block changed unseen before {at}");
+        let mut v = shown_view(s, live, &mut sent.borrow_mut(), redo_top.get(), reviewing.borrow().as_deref());
         if let Some(r) = restore {
             v["model_restore"] = json!({"model": r.request["model"], "waiting": r.waiting_for.is_some()});
         }
-        for (key, from_key, old, at) in [("blocks", "from", old_blocks, at), ("subagents", "subagents_from", old_subs, 0)] {
-            let items = v[key].take();
-            let (from, rest) = changed_from(old, at, items.as_array().map(Vec::as_slice).unwrap_or_default());
-            (v[from_key], v[key]) = (json!(from), json!(rest));
-        }
-        drop(prev);
-        let last_undoable = s.changes.iter().rposition(|t| !t.undone);
-        v["changes"] = json!(s.changes.iter().enumerate().map(|(i, t)| json!({
-            "turn": i, "at_block": t.at_block, "undone": t.undone, "can_undo": Some(i) == last_undoable,
-            "can_redo": t.undone && redo_top.get() == Some(i) && !s.blocks.iter().skip(t.at_block + 1).any(|b| matches!(b, session::Block::Prompt(_))),
-            "files": t.files.iter().map(|f| json!({"path": f.path, "added": f.added, "removed": f.removed, "status": f.status.to_string()})).collect::<Vec<_>>(),
-        })).collect::<Vec<_>>());
         v["untrusted"] = json!(untrusted);
-        // claude's background tasks (a subagent, a command), running and ended, as the terminal's ctrl-b lists them: the
-        // window shows the running ones and opens an agent's own conversation (the "agent" op). No running clock in it:
-        // a view goes out when something changed
-        v["tasks"] = json!(live.bg.iter().map(|t| json!({"id": t.id, "kind": t.kind, "agent": t.agent, "description": t.description, "status": t.status,
-            "running": t.ended.is_none(), "doing": t.doing, "tokens": t.tokens, "tools": t.tools, "calls": t.calls.iter().map(|c| &c.0).collect::<Vec<_>>(),
-            "secs": t.ended.map(|e| e.duration_since(t.started).as_secs())})).collect::<Vec<_>>());
-        v["session_id"] = json!(live.session_id());
-        if live.alone.is_some() {
-            v["left_out"] = json!(live.left_out);
-        }
-        // the conversation's earlier sessions, oldest first: its id while `session_id` is null after a switch or a retry
-        v["earlier_sessions"] = json!(live.earlier_sessions());
-        // the messages "edit from here" can go back to: claude's checkpoints, each with its message's block
-        v["edit_points"] = json!(edit_points(s, live).iter().enumerate().map(|(cp, b)| json!({"cp": cp, "block": b})).collect::<Vec<_>>());
-        // the oldest open permission question, as the terminal shows it (text made safe), and how many wait behind it
-        v["asking"] = live.pending.front().map_or(json!(null), |req| {
-            let mut a = asking_view(req);
-            (a["queued"], a["reviewing"]) = (json!(live.pending.len() - 1), json!(live.reviewer && req["request_id"].as_str() == reviewing.borrow().as_deref()));
-            a["id"] = req["request_id"].clone();
-            a
-        });
         if let Some(l) = link.borrow_mut().as_mut().filter(|l| l.is_up()) {
             l.brief(phone::link::brief(s, live, &v));
             if l.watched() {
@@ -2265,21 +2232,7 @@ fn app_server(a: &Args) -> Result<()> {
                                 None => info(&mut s, "mode: auto, full, ask, edits, review or plan".into()),
                             }
                         }
-                        // the user's answer to the oldest permission question; "always" only where the question offers it
-                        // (`id`: the question it answers, where the asker says so: another may be open by the time it comes)
-                        Some("answer") if cmd["id"].is_string() && live.pending.front().is_none_or(|r| r["request_id"] != cmd["id"]) => {}
-                        Some("answer") if cmd["answers"].is_array() => {
-                            let said: Vec<String> = cmd["answers"].as_array().into_iter().flatten().map(|a| a.as_str().unwrap_or_default().to_string()).collect();
-                            if let Some((t, e)) = live.answer_choices(&said) {
-                                s.apply(&e, t);
-                            }
-                        }
-                        Some("answer") => {
-                            let once = live.pending.front().is_some_and(|r| r["request"]["from_text"] == true);
-                            if let Some((t, e)) = live.answer(cmd["allow"] == true, cmd["always"] == true && !once) {
-                                s.apply(&e, t);
-                            }
-                        }
+                        Some("answer") => drop(answer_from(&cmd, &mut live, &mut s)),
                         Some("interrupt") => {
                             // when the window's Stop was clicked: the stop's record says how long the click took to get here
                             live.clicked_w = cmd["clicked_w"].as_u64();
@@ -2294,7 +2247,7 @@ fn app_server(a: &Args) -> Result<()> {
                             Err(e) => info(&mut s, format!("{e:#}")),
                         },
                         // the error card's Retry: the last message again, not a second copy of it (C11)
-                        Some("retry") => app_retry(&mut live, &mut s, &mut turn, &cwd, chat_last.clone(), &tx, &mut chats),
+                        Some("retry") => app_retry(&mut live, &mut s, Some(&mut turn), &cwd, chat_last.clone(), &tx, &mut chats),
                         Some("new") => {
                             if let Err(e) = restart_session(&mut live, &mut s, None) {
                                 info(&mut s, format!("{e:#}"));
@@ -3211,14 +3164,8 @@ fn app_server(a: &Args) -> Result<()> {
                         Some("full") => *sent.borrow_mut() = Default::default(),
                         // Settings > Phone: the phone host's to answer (phone/host.rs), said back as a `phone` line
                         Some("phone") => {
-                            let v = match labels::dir().and_then(|b| phone::wanted(&b, &cmd)) {
-                                Ok(v) => v,
-                                Err(e) => Some(json!({"type": "phone", "req": cmd["req"], "error": format!("{e:#}")})),
-                            };
-                            match (v, link.borrow_mut().as_mut()) {
-                                (Some(v), _) => drop(tx.send(json!({"type": "tazuna_phone", "v": v}))),
-                                (None, Some(l)) => l.ask(cmd.clone()),
-                                (None, None) => {}
+                            if let Some(l) = link.borrow_mut().as_mut() {
+                                l.ask(cmd.clone(), &tx);
                             }
                         }
                         Some("tazuna_phone") => {
@@ -3480,7 +3427,7 @@ impl Fx {
 }
 
 fn view(design: Design, live: bool, speed: f64) -> View {
-    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }
+    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }
 }
 
 fn snapshot(mut replay: Replay, n: usize, (w, h): (u16, u16), design: Design) -> Result<()> {
@@ -3613,6 +3560,85 @@ impl AgentFeed {
         v["blocks"] = json!(rest);
         Some(json!({"view": v, "from": from}))
     }
+}
+
+/// The view as last sent: one carries only the blocks from the first one that changed (`from`; who gets it keeps the rest). A
+/// three-day session is ~1,900 blocks and 2 MB, which went out whole up to 20 times a second while a reply streamed
+/// (2026-11-16). The model calls likewise (`calls_from`): a long session has hundreds, and only the one in flight changes; and
+/// the subagents (`subagents_from`): an ended one's steps and result stay as they were.
+#[derive(Default)]
+struct SentView {
+    blocks: Vec<u64>,
+    calls: Vec<u64>,
+    subagents: Vec<u64>,
+}
+
+/// The conversation as the window draws it, and a phone (phone/link.rs): what changed since `sent`. `redo`: the turn Redo
+/// would take back; `reviewing`: the question the reviewer has.
+fn shown_view(s: &Session, live: &live::Live, sent: &mut SentView, redo: Option<usize>, reviewing: Option<&str>) -> serde_json::Value {
+    let SentView { blocks: old_blocks, calls: old_calls, subagents: old_subs } = sent;
+    let (mut at, mut v) = s.view_since(old_calls);
+    // (nothing sent yet, or the window asked for all of it: from the first)
+    if at > old_blocks.len() {
+        let calls = (v["calls"].take(), v["calls_from"].take());
+        (at, v) = (0, s.view());
+        (v["calls"], v["calls_from"]) = calls;
+    }
+    debug_assert!(s.view()["blocks"].as_array().unwrap()[..at].iter().map(sent_hash).eq(old_blocks[..at].iter().copied()), "a block changed unseen before {at}");
+    for (key, from_key, old, at) in [("blocks", "from", old_blocks, at), ("subagents", "subagents_from", old_subs, 0)] {
+        let items = v[key].take();
+        let (from, rest) = changed_from(old, at, items.as_array().map(Vec::as_slice).unwrap_or_default());
+        (v[from_key], v[key]) = (json!(from), json!(rest));
+    }
+    let last_undoable = s.changes.iter().rposition(|t| !t.undone);
+    v["changes"] = json!(s.changes.iter().enumerate().map(|(i, t)| json!({
+        "turn": i, "at_block": t.at_block, "undone": t.undone, "can_undo": Some(i) == last_undoable,
+        "can_redo": t.undone && redo == Some(i) && !s.blocks.iter().skip(t.at_block + 1).any(|b| matches!(b, session::Block::Prompt(_))),
+        "files": t.files.iter().map(|f| json!({"path": f.path, "added": f.added, "removed": f.removed, "status": f.status.to_string()})).collect::<Vec<_>>(),
+    })).collect::<Vec<_>>());
+    // claude's background tasks (a subagent, a command), running and ended, as the terminal's ctrl-b lists them: the
+    // window shows the running ones and opens an agent's own conversation (the "agent" op). No running clock in it:
+    // a view goes out when something changed
+    v["tasks"] = json!(live.bg.iter().map(|t| json!({"id": t.id, "kind": t.kind, "agent": t.agent, "description": t.description, "status": t.status,
+        "running": t.ended.is_none(), "doing": t.doing, "tokens": t.tokens, "tools": t.tools, "calls": t.calls.iter().map(|c| &c.0).collect::<Vec<_>>(),
+        "secs": t.ended.map(|e| e.duration_since(t.started).as_secs())})).collect::<Vec<_>>());
+    v["session_id"] = json!(live.session_id());
+    if live.alone.is_some() {
+        v["left_out"] = json!(live.left_out);
+    }
+    // the conversation's earlier sessions, oldest first: its id while `session_id` is null after a switch or a retry
+    v["earlier_sessions"] = json!(live.earlier_sessions());
+    // the messages "edit from here" can go back to: claude's checkpoints, each with its message's block
+    v["edit_points"] = json!(edit_points(s, live).iter().enumerate().map(|(cp, b)| json!({"cp": cp, "block": b})).collect::<Vec<_>>());
+    v["asking"] = asking_now(live, reviewing);
+    v
+}
+
+/// The oldest open permission question, as the terminal shows it (text made safe), and how many wait behind it.
+fn asking_now(live: &live::Live, reviewing: Option<&str>) -> serde_json::Value {
+    live.pending.front().map_or(json!(null), |req| {
+        let mut a = asking_view(req);
+        (a["queued"], a["reviewing"]) = (json!(live.pending.len() - 1), json!(live.reviewer && req["request_id"].as_str() == reviewing));
+        a["id"] = req["request_id"].clone();
+        a
+    })
+}
+
+/// The user's answer to the oldest permission question, from the window or a phone; "always" only where the question offers
+/// it. (`id`: the question it answers, where the asker says so: another may be open by the time it comes.) Whether it did.
+fn answer_from(cmd: &serde_json::Value, live: &mut live::Live, s: &mut Session) -> bool {
+    let Some(q) = live.pending.front().filter(|r| !cmd["id"].is_string() || r["request_id"] == cmd["id"]) else { return false };
+    let once = q["request"]["from_text"] == true;
+    let done = if let Some(said) = cmd["answers"].as_array() {
+        live.answer_choices(&said.iter().map(|a| a.as_str().unwrap_or_default().to_string()).collect::<Vec<_>>())
+    } else {
+        live.answer(cmd["allow"] == true, cmd["always"] == true && !once)
+    };
+    let answered = done.is_some();
+    if let Some((t, e)) = done {
+        s.apply(&e, t);
+    }
+    answered
 }
 
 fn sent_hash(v: &serde_json::Value) -> u64 {
@@ -4482,7 +4508,7 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
     for (c, what) in [
         ("model", "Pick the model and its effort"), ("effort", "The model's effort level"), ("login", "Connect a provider, or take its key out"), ("usage", "Plan use and API balance; track a provider"),
         ("resume", "Continue an earlier conversation"), ("project", "File this conversation in a project (none: out of it)"), ("rewind", "Go back to before an earlier message"), ("diff", "What this conversation changed"),
-        ("copy", "Copy last reply (or /copy code)"), ("desktop", "This conversation in the desktop app"),
+        ("copy", "Copy last reply (or /copy code)"), ("desktop", "This conversation in the desktop app"), ("phone", "Your conversations on your phone"),
         ("new", "A fresh conversation"), ("mcp", "Your MCP servers (on, off, add)"), ("boss", "A lead model directs Haiku workers"),
         ("loop", "Build TODO.md's items one run at a time"), ("vim", "Vim keys in the message box"), ("changelog", "What each tazuna version changed"),
         ("update", "Install the newest tazuna"), ("keys", "All keyboard shortcuts"),
@@ -5425,8 +5451,7 @@ fn restart_session_saying(live: &mut live::Live, s: &mut Session, earlier: Optio
         }
         // the sessions before the one it goes on in (`earlier_sessions`)
         if shown_only.is_none() {
-            let n = e.ids.len().saturating_sub(usize::from(!live::Live::is_chat_session(&e.id)));
-            live.set_earlier(&e.ids[..n]);
+            goes_on_after(live, e);
         }
         // what the next message runs on, not what the replayed switches left: the effort stayed the recording's, so the
         // window said xhigh while claude ran at medium (2026-12-22)
@@ -5546,6 +5571,9 @@ fn run_live(
     }
     let mut elsewhere = continuity::Elsewhere::default();
     let mut autos = labels::dir().ok().map(|b| automations::Watch::new(&b));
+    // the phone's way in (phone/door.rs), and the chat answers under way, for a stop from there
+    let mut door = labels::dir().ok().map(|b| phone::door::Door::new(&b));
+    let mut chats = AppChats::default();
     // the start screen's last line, read off the start's path
     let mut last_here = earlier.is_none().then(|| {
         let dir = std::env::current_dir().unwrap_or_default();
@@ -5995,7 +6023,7 @@ fn run_live(
         }
         // messages that ended in another window on this conversation: here at once, unless the reader is in the middle of something
         let reading = v.scroll > 0 || sel.is_some() || tasks_open || viewing.is_some() || v.list.is_some() || v.diff.is_some() || pick.is_some()
-            || login.is_some() || resume_pick.is_some() || rewind_sel.is_some() || creating.is_some() || looping.is_some();
+            || login.is_some() || resume_pick.is_some() || rewind_sel.is_some() || v.phone.is_some() || creating.is_some() || looping.is_some();
         match elsewhere.look(live, &mut s, !reading) {
             continuity::Came::Nothing => {}
             continuity::Came::Said => news = true,
@@ -6015,18 +6043,77 @@ fn run_live(
         review_pending(live, &mut s, &mut reviewing, &status_tx);
         while let Ok(e) = status_rx.try_recv() {
             news = true;
+            // what a phone wants of this conversation (link.rs `may`): by its `op` alone, whatever else it calls itself
+            if e["op"].is_string() {
+                match e["op"].as_str() {
+                    Some("send") => {
+                        settle_mode(live, &mut s, &mut pending_mode, true);
+                        let there = elsewhere.before_send(live, &mut s);
+                        if matches!(there, Ok(continuity::Came::Turns)) {
+                            brought(&s, &mut v);
+                            (git_start, changes, changes_again, ctx_hint) = (snapshot_later(), None, false, 0);
+                        }
+                        let text = e["text"].as_str().unwrap_or_default().trim();
+                        let (text, forced) = text.strip_prefix("/agent ").map_or((text, false), |rest| (rest.trim(), true));
+                        let to = Routing { on: route_on, last_reply: &last_reply, chat_last: &chat_last, tx: &status_tx };
+                        let gone = there.map_err(|why| anyhow::anyhow!(why)).and_then(|_| untrusted_in_use(live).map_or(Ok(()), |why| Err(anyhow::anyhow!(why))))
+                            .and_then(|()| on_its_way(live, &mut s, text, (forced, true), to, &mut chats, Some(&e["draft"])));
+                        if let Err(why) = gone {
+                            s.apply(&note(format!("{why:#}"), true), live.elapsed_ms());
+                            if let Some(d) = &mut door {
+                                d.back(text);
+                            }
+                        }
+                    }
+                    // answered there: a key pressed for it here a moment later is no draft
+                    Some("answer") if answer_from(&e, live, &mut s) => (answered, answered_at) = (true, Some(Instant::now())),
+                    Some("mode") => if let Some(m) = e["mode"].as_str().and_then(session::mode_from) {
+                        choose_mode(live, &mut s, &mut pending_mode, m);
+                    },
+                    Some("interrupt") => chats.interrupt(live, &mut s),
+                    Some("retry") => app_retry(live, &mut s, None, &std::env::current_dir().unwrap_or_default(), chat_last.clone(), &status_tx, &mut chats),
+                    Some("model") => {
+                        let done = app_catalog().and_then(|cs| app_model_choice(&cs, &e).with_context(|| format!("no model {} in the catalog", e["model"])))
+                            .and_then(|c| app_pick_model(live, &mut s, &c, &e));
+                        if let Err(why) = done {
+                            s.apply(&note(format!("{why:#}"), true), live.elapsed_ms());
+                        }
+                    }
+                    Some("effort") => match live.set_effort(e["effort"].as_str().unwrap_or_default().to_string()) {
+                        Ok((t, e)) => {
+                            s.apply(&e, t);
+                            effort_chosen(live);
+                        }
+                        Err(why) => s.apply(&note(format!("{why:#}"), true), live.elapsed_ms()),
+                    },
+                    // (quit and resume are for a tazuna that the phone's host started itself)
+                    _ => {}
+                }
+                continue;
+            }
+            // (a chat answer that was stopped says no more)
+            if !chats.accepts(&e) {
+                continue;
+            }
             match e["type"].as_str() {
+                // the phone host's, for /phone
+                Some("tazuna_phone") => if let Some(act) = v.phone.as_mut().map(|p| p.hear(&e["v"])) {
+                    phone_act(act, &mut v, &mut door, live, &status_tx);
+                },
                 // the router's verdict on a message without code signals
                 Some("tazuna_route") => {
                     let text = e["text"].as_str().unwrap_or_default().to_string();
                     // the message is on screen since Enter: recorded now, not shown twice
                     if e["general"] == true && live.idle() {
                         live.note(json!({"type": "harness_user", "text": text}));
-                        chat_answer(live, &mut s, text, "answered as a chat: not about this project (/agent TEXT sends it to the agent, /route off stops this)", chat_last.clone(), &status_tx);
+                        chats.0.push(chat_answer(live, &mut s, text, "answered as a chat: not about this project (/agent TEXT sends it to the agent, /route off stops this)", chat_last.clone(), &status_tx));
                     } else if let Err(err) = live.send_typed(&text) {
                         s.taken_back(&text);
                         s.apply(&not_started(format!("{err:#}")), live.elapsed_ms());
-                        ed.untake(text);
+                        match &mut door {
+                            Some(d) if e["draft"]["door"] == true => d.back(&text),
+                            _ => ed.untake(text),
+                        }
                     }
                 }
                 Some("tazuna_review") => review_done(live, &mut s, &e),
@@ -6187,6 +6274,10 @@ fn run_live(
             s.apply(&json!({"type": "harness_info", "text": msg}), live.elapsed_ms());
         }
         news |= settle_mode(live, &mut s, &mut pending_mode, false);
+        if let Some(d) = &mut door {
+            d.look(&status_tx);
+            d.tell(news || redraw, &s, live, reviewing.as_deref(), &v.changed);
+        }
         let drawn = viewing.as_ref().map_or(&s, |w| &w.2);
         let now_ms = live.elapsed_ms();
         owed |= news;
@@ -6328,7 +6419,7 @@ fn run_live(
                     }
                     continue;
                 }
-                if rewind_sel.is_some() || tasks_open || v.diff.is_some() || v.list.is_some() {
+                if rewind_sel.is_some() || tasks_open || v.diff.is_some() || v.list.is_some() || v.phone.is_some() {
                     continue;
                 }
                 if paste_own_copy(&mut ed, &mut own_copy, &text, |t| { let _ = platform::copy_text(t); }) {
@@ -6346,7 +6437,7 @@ fn run_live(
             }
             Event::Mouse(m) => {
                 // gate mouse events while a modal overlay is open so clicks/scrolls/hovers never bleed into dimmed panels behind it
-                let modal_open = pick.is_some() || login.is_some() || resume_pick.is_some() || rewind_sel.is_some();
+                let modal_open = pick.is_some() || login.is_some() || resume_pick.is_some() || rewind_sel.is_some() || v.phone.is_some();
                 if modal_open {
                     (v.hover, v.hover_call, v.mouse, v.over) = (None, None, None, Some((m.column, m.row)));
                     let at = ratatui::layout::Position::new(m.column, m.row);
@@ -6372,6 +6463,8 @@ fn run_live(
                                 } else if let (Some((_, i)), ui::Hit::Row(k)) = (resume_pick.as_mut(), hit) {
                                     // (not away from a name being typed: it would land on another conversation)
                                     resume_name.is_none() && resume_file.is_none() && std::mem::replace(i, k) == k
+                                } else if let (Some(p), ui::Hit::Row(k)) = (v.phone.as_mut(), hit) {
+                                    p.click(k)
                                 } else {
                                     if let (Some(i), ui::Hit::Row(k)) = (rewind_sel.as_mut(), hit) {
                                         *i = k;
@@ -6392,6 +6485,9 @@ fn run_live(
                                     resume_gone.clear();
                                 }
                                 (pick, rewind_sel) = (None, None);
+                                if v.phone.is_some() {
+                                    phone_act(ui::phone::Act::Close, &mut v, &mut door, live, &status_tx);
+                                }
                             }
                             None => {}
                         },
@@ -6586,7 +6682,7 @@ fn run_live(
             Event::Key(k) if k.kind == KeyEventKind::Press && !late.swallows(&k) => k,
             _ => continue,
         };
-        let in_box = pick.is_none() && login.is_none() && resume_pick.is_none() && rewind_sel.is_none() && v.diff.is_none() && v.list.is_none() && !tasks_open && viewing.is_none() && live.pending.is_empty();
+        let in_box = pick.is_none() && login.is_none() && resume_pick.is_none() && rewind_sel.is_none() && v.phone.is_none() && v.diff.is_none() && v.list.is_none() && !tasks_open && viewing.is_none() && live.pending.is_empty();
         let key = match key.code {
             // vim: esc and the key right after it can arrive as one, alt with that key
             KeyCode::Char(c) if vim && in_box && key.modifiers - KeyModifiers::SHIFT == KeyModifiers::ALT && c.is_ascii_graphic() => {
@@ -6893,6 +6989,11 @@ fn run_live(
             continue;
         }
         // the /rewind picker owns the keyboard while open
+        if let (Some(p), false) = (v.phone.as_mut(), stop_key) {
+            let act = p.key(key.code);
+            phone_act(act, &mut v, &mut door, live, &status_tx);
+            continue;
+        }
         // a list (a tool's calls, the model calls) owns the keyboard while open
         if let (Some(l), false) = (v.list.as_mut(), stop_key) {
             let last = l.rows.len().saturating_sub(1);
@@ -7465,6 +7566,13 @@ fn run_live(
                     let msg = match near { Some(c) => format!("unknown command /{word}: did you mean /{c}?"), None => format!("unknown command /{word}: /keys lists them") };
                     s.apply(&json!({"type": "harness_info", "text": msg}), live.elapsed_ms());
                     ed.set(text);
+                    continue;
+                }
+                if text == "/phone" {
+                    v.phone = Some(Default::default());
+                    if let Some(d) = &mut door {
+                        d.ask(json!({"do": "look"}), &status_tx);
+                    }
                     continue;
                 }
                 if text == "/vim" {
@@ -8139,40 +8247,11 @@ fn run_live(
                     Some(rest) => (rest.trim().to_string(), true),
                     None => (text, false),
                 };
-                // a message with no sign of the code, while the agent is idle, may be a general question: the model check
-                // decides off the screen's thread, and its verdict comes back as tazuna_route (2026-11-15)
-                let open = route_on && !forced && typed && live.idle() && live.profile != route::Profile::Chat
-                    && route::code_signals(&text, &std::env::current_dir()?).is_empty();
-                let follow = route::short_followup(&text, !s.last_prompt.is_empty());
-                if open && follow && let Some(prior) = chat_last.clone() {
-                    // a short follow-up to a chat answer: a chat again, with the exchange before it
-                    let at = live.elapsed_ms();
-                    s.apply(&json!({"type": "harness_user", "text": text}), at);
-                    live.note(json!({"type": "harness_user", "text": text}));
-                    chat_answer(live, &mut s, text, "answered as a chat: a follow-up to the last chat answer (/agent TEXT sends it to the agent)", Some(prior), &status_tx);
-                    v.scroll = 0;
-                    continue;
-                }
-                if open && !follow {
-                    // the message shows at once, as thinking; the check decides where it goes (until 0.1.129 it appeared only
-                    // after the check, 1-5 s later). The verdict's own message event is then not shown again.
-                    s.apply(&json!({"type": "harness_user", "text": text}), live.elapsed_ms());
-                    let (c, tx, last, msg, chat) = (RouteCtx::of(live), status_tx.clone(), last_reply.clone(), text.clone(), chat_last.is_some());
-                    std::thread::spawn(move || {
-                        let general = route_general(&c, &last, &msg, chat);
-                        let _ = tx.send(json!({"type": "tazuna_route", "general": general, "text": msg}));
-                    });
-                    v.scroll = 0;
-                    continue;
-                }
-                // /agent in a chat-profile session: its lean agent (live.rs send_agent)
-                match if forced { live.send_agent(&text) } else if typed { live.send_typed(&text) } else { live.send(&text) } {
-                    Ok((t, e)) => s.apply(&e, t),
-                    // it did not go (the spend cap, claude not found): the words were in ↑ alone
-                    Err(err) => {
-                        s.apply(&note(format!("{err:#}"), true), live.elapsed_ms());
-                        ed.untake(typed_as);
-                    }
+                let to = Routing { on: route_on && typed, last_reply: &last_reply, chat_last: &chat_last, tx: &status_tx };
+                // it did not go (the spend cap, claude not found): the words were in ↑ alone
+                if let Err(err) = on_its_way(live, &mut s, &text, (forced, typed), to, &mut chats, None) {
+                    s.apply(&note(format!("{err:#}"), true), live.elapsed_ms());
+                    ed.untake(typed_as);
                 }
                 v.scroll = 0;
             }
@@ -8220,6 +8299,76 @@ fn run_live(
             _ => {}
         }
     }
+}
+
+/// What a key in `/phone` asks for, and what the panel does with it.
+fn phone_act(act: ui::phone::Act, v: &mut View, door: &mut Option<phone::door::Door>, live: &live::Live, tx: &std::sync::mpsc::Sender<serde_json::Value>) {
+    use ui::phone::Act;
+    let Some(d) = door else { return };
+    match act {
+        Act::Stay => {}
+        Act::Say(ask) => {
+            // new conversations from a phone start on this one's model, until the window or the phone picks another
+            if ask["do"] == "allow" && ask["yes"] == true {
+                let p = live.provider.as_ref();
+                d.ask(json!({"do": "start", "first": true, "pick": {"model": live.model, "url": p.map(|p| &p.0), "key_env": p.map(|p| &p.1), "effort": live.effort}}), tx);
+            }
+            d.ask(ask, tx);
+        }
+        Act::Copy(link) => {
+            let said = match platform::copy_text(&link) {
+                Ok(_) => "the link is copied: send it to your phone".to_string(),
+                Err(e) => format!("not copied: {e}"),
+            };
+            v.toast = Some((said, Instant::now()));
+        }
+        Act::Close => {
+            // a code is good while it is shown
+            if v.phone.take().is_some_and(|p| p.st["code"].is_object()) {
+                d.ask(json!({"do": "pair_stop"}), tx);
+            }
+            d.ask(json!({"do": "leave"}), tx);
+        }
+    }
+}
+
+/// What the router needs of the terminal's conversation: whether it is on, the last reply, the last chat answer.
+struct Routing<'a> {
+    on: bool,
+    last_reply: &'a str,
+    chat_last: &'a Option<ChatLast>,
+    tx: &'a std::sync::mpsc::Sender<serde_json::Value>,
+}
+
+/// A message goes from the terminal, typed there or on a phone (`draft`, whose words go back if the agent does not take
+/// them): to a chat, to the router's check, which decides off the screen's thread, or to the agent. `forced`: `/agent TEXT`;
+/// `typed`: by the user, not a command's output.
+fn on_its_way(live: &mut live::Live, s: &mut Session, text: &str, (forced, typed): (bool, bool), to: Routing, chats: &mut AppChats, draft: Option<&serde_json::Value>) -> Result<()> {
+    // one with no sign of the code, while the agent is idle, may be a general question: the model check decides, and its
+    // verdict comes back as tazuna_route (2026-11-15)
+    let open = to.on && !forced && live.idle() && live.profile != route::Profile::Chat && route::code_signals(text, &std::env::current_dir()?).is_empty();
+    let follow = route::short_followup(text, !s.last_prompt.is_empty());
+    let shown = json!({"type": "harness_user", "text": text});
+    if open && follow && let Some(prior) = to.chat_last.clone() {
+        // a short follow-up to a chat answer: a chat again, with the exchange before it
+        s.apply(&shown, live.elapsed_ms());
+        live.note(shown);
+        chats.0.push(chat_answer(live, s, text.to_string(), "answered as a chat: a follow-up to the last chat answer (/agent TEXT sends it to the agent)", Some(prior), to.tx));
+    } else if open && !follow {
+        // the message shows at once, as thinking; the check decides where it goes (until 0.1.129 it appeared only after the
+        // check, 1-5 s later). The verdict's own message event is then not shown again.
+        s.apply(&shown, live.elapsed_ms());
+        let (c, tx, last, msg, chat, draft) = (RouteCtx::of(live), to.tx.clone(), to.last_reply.to_string(), text.to_string(), to.chat_last.is_some(), draft.cloned());
+        std::thread::spawn(move || {
+            let general = route_general(&c, &last, &msg, chat);
+            let _ = tx.send(json!({"type": "tazuna_route", "general": general, "text": msg, "draft": draft}));
+        });
+    } else {
+        // /agent in a chat-profile session: its lean agent (live.rs send_agent)
+        let (t, e) = if forced { live.send_agent(text) } else if typed { live.send_typed(text) } else { live.send(text) }?;
+        s.apply(&e, t);
+    }
+    Ok(())
 }
 
 /// The /model picker's state, opened on the session's model.

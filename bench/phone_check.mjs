@@ -4,33 +4,12 @@
 //     cargo build && node bench/phone_check.mjs [target/debug/tazuna]
 import fs from "node:fs";
 import path from "node:path";
-import { Line, connectNew } from "../desktop/phone/net.ts";
-import { makeMe, unb64 } from "../desktop/phone/seal.ts";
-import { apply } from "../desktop/phone/state.ts";
-import { asked, LONG, MODEL, ok, pushService, sleep, stage, until, wrong } from "./phone_stage.mjs";
+import { connectNew } from "../desktop/phone/net.ts";
+import { makeMe } from "../desktop/phone/seal.ts";
+import { asked, LONG, MODEL, ok, phoneOf, prompts, pushService, secretOf, sleep, stage, until, wrong } from "./phone_stage.mjs";
 
 // (nobody at this computer for ten minutes, as far as the host can tell)
 const { PORT, repo, kept, openWindow, stop } = await stage(process.argv[2] ?? "target/debug/tazuna", null, { TAZUNA_PHONE_IDLE: "600" }), push = await pushService();
-
-/** A phone: its line, what it shows, and how many bytes came for it. */
-function phoneOf(pc, me) {
-  const f = { home: null, talk: null, c: null, states: [], lost: null, back: null, bytes: 0, kinds: {}, why: null };
-  f.line = new Line(pc, me, (m) => {
-    f.bytes += JSON.stringify(m).length;
-    if (process.env.BYTES) f.kinds[m.t] = (f.kinds[m.t] ?? 0) + JSON.stringify(m).length;
-    if (m.t === "home") f.home = { ...f.home, ...m };
-    else if (m.t === "lost") f.lost = m;
-    else if (m.t === "back") f.back = m;
-    else if (m.t === "view" && m.c === f.c) { const n = apply(f.talk, m); if (!n) ok("a view fits on the one before", false, m); f.talk = n; }
-  }, (s, why) => { f.states.push(s); f.why = why ?? f.why; if (s === "on" && f.c) f.line.send({ op: "open", c: f.c, dir: f.dir }); });
-  f.open = (c, dir) => { Object.assign(f, { c, dir, talk: null }); f.line.send({ op: "open", c, dir }); };
-  f.texts = () => (f.talk?.blocks ?? []).filter((b) => b.kind === "text").map((b) => b.text);
-  f.do = (v) => f.line.ask({ op: "talk", c: f.c, do: v });
-  return f;
-}
-
-const secretOf = (shown) => unb64(/#c=([\w-]+)/.exec(shown.link)[1]);
-const prompts = (f) => f.talk.blocks.filter((b) => b.kind === "prompt").map((b) => b.text);
 
 const w = openWindow();
 try {
@@ -162,9 +141,8 @@ try {
   await sleep(1800);
   ok("what the window asked for, and got at once, is no news", push.got.length === 2, push.got.slice(2));
   push.says = 410;
-  f.line.send({ op: "seen", on: true });
+  // (put away before it is answered: an answer it saw come is no news)
   await f.do({ op: "send", text: "Say hello, nobody looks" });
-  f.line.send({ op: "seen", on: false });
   await until("an address that is gone is forgotten", () => saved().push === null, 6000);
   f.line.send({ op: "seen", on: true });
 

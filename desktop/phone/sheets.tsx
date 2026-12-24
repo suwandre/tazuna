@@ -7,6 +7,7 @@ import { daysAgo, folderOf, Icon, modelSaid, Path, since, type IconName } from "
 import { accountsOf, Bar } from "./home";
 import { Glide, In, Stay, Swap, usePull } from "./move";
 import { toInstall } from "./pair";
+import { touched } from "./state";
 import { StepSheet } from "./step";
 import { can, denied, set, want, type Want } from "./tell";
 
@@ -108,7 +109,7 @@ function Mode({ c }: { c: string }) {
 }
 
 function More({ c, dir }: { c: string; dir: string | null }) {
-  const a = useApp(), t = a.talks.get(c), b = a.home?.running.find((r) => sameTalk(r, c)), n = new Set((t?.top.changes ?? []).filter((x) => !x.undone).flatMap((x) => x.files.map((f) => f.path))).size;
+  const a = useApp(), t = a.talks.get(c), b = a.home?.running.find((r) => sameTalk(r, c)), n = touched(t?.top).files;
   return (<><h3>{b?.title || "This conversation"}</h3>
     {folderOf(t?.top.cwd ?? dir) !== "Chat" && <Pick icon="diff" sub={n ? `${n} file${n === 1 ? "" : "s"} by this conversation` : "Since the last commit"} onClick={() => a.go({ page: "review", c, dir }, "in")}>Changes</Pick>}
     <Pick icon="hand" sub={MODES.find(([x]) => x === t?.top.mode)?.[2] ?? "Never asks"} onClick={() => a.set({ sheet: { is: "mode" } })}>What it may do: {modeName(t?.top.mode)}</Pick>

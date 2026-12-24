@@ -6,8 +6,8 @@ use super::link::slim_input;
 use serde_json::{Map, Value, json};
 
 /// What a phone draws besides the messages.
-const TOP: [&str; 21] = ["model", "effort", "cwd", "mode", "activity", "cost", "usage", "turns", "context", "context_window", "waiting", "stopping", "compacting", "session_id",
-    "untrusted", "asking", "changes", "provider", "worktree_isolated", "limits", "limits_reset"];
+const TOP: [&str; 22] = ["model", "effort", "cwd", "mode", "activity", "cost", "usage", "turns", "context", "context_window", "waiting", "stopping", "compacting", "session_id",
+    "untrusted", "asking", "changes", "files", "provider", "worktree_isolated", "limits", "limits_reset"];
 /// The messages a conversation opens with: at least so many of the user's, and so many blocks.
 const PROMPTS: usize = 3;
 const BLOCKS: usize = 40;

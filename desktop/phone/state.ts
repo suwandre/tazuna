@@ -4,7 +4,13 @@ import type { View, ViewBlock } from "../src/lib/tazuna.ts";
 import type { Msg } from "./net.ts";
 
 /** `blocks` begin at the conversation's block `base`: older ones come when they are asked for. */
-export type Talk = { top: Omit<View, "blocks">; blocks: ViewBlock[]; base: number };
+export type Talk = { top: Omit<View, "blocks"> & { /** what it changed since it was opened in a terminal, which counts no turns */ files?: { path: string; added: number; removed: number }[] }; blocks: ViewBlock[]; base: number };
+
+/** What a conversation changed: how many files, the lines added and those taken out. */
+export function touched(top?: Talk["top"]) {
+  const now = top?.files ?? [], here = new Set(now.map((f) => f.path)), all = [...(top?.changes ?? []).filter((x) => !x.undone).flatMap((x) => x.files).filter((f) => !here.has(f.path)), ...now];
+  return { files: new Set(all.map((f) => f.path)).size, added: all.reduce((n, f) => n + (f.added ?? 0), 0), removed: all.reduce((n, f) => n + (f.removed ?? 0), 0) };
+}
 
 /** `old` with `m` (a `view`) put in. Null: the two do not fit together, and it has to be opened again. */
 export function apply(old: Talk | null, m: Msg): Talk | null {

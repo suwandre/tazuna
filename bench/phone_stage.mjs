@@ -1,4 +1,4 @@
-// What the phone's two checks stand on (phone_check.mjs, ../desktop/review/phone.mjs), for nothing: a home folder of its
+// What the phone's checks stand on (phone_check.mjs, phone_terminal.mjs, ../desktop/review/phone.mjs), for nothing: a home folder of its
 // own, a model server that answers from a script, windows (the desktop's app-server) and the phone host, all the real binary.
 import { spawn, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
@@ -6,6 +6,9 @@ import { createInterface } from "node:readline";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { Line } from "../desktop/phone/net.ts";
+import { unb64 } from "../desktop/phone/seal.ts";
+import { apply } from "../desktop/phone/state.ts";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const wrong = [];
@@ -75,6 +78,25 @@ export async function pushService() {
   p.stop = () => server.close();
   return p;
 }
+/** A phone: its line, what it shows, and how many bytes came for it. */
+export function phoneOf(pc, me) {
+  const f = { home: null, talk: null, c: null, states: [], lost: null, back: null, bytes: 0, kinds: {}, why: null };
+  f.line = new Line(pc, me, (m) => {
+    f.bytes += JSON.stringify(m).length;
+    if (process.env.BYTES) f.kinds[m.t] = (f.kinds[m.t] ?? 0) + JSON.stringify(m).length;
+    if (m.t === "home") f.home = { ...f.home, ...m };
+    else if (m.t === "lost") f.lost = m;
+    else if (m.t === "back") f.back = m;
+    else if (m.t === "view" && m.c === f.c) { const n = apply(f.talk, m); if (!n) ok("a view fits on the one before", false, m); f.talk = n; }
+  }, (s, why) => { f.states.push(s); f.why = why ?? f.why; if (s === "on" && f.c) f.line.send({ op: "open", c: f.c, dir: f.dir }); });
+  f.open = (c, dir) => { Object.assign(f, { c, dir, talk: null }); f.line.send({ op: "open", c, dir }); };
+  f.texts = () => (f.talk?.blocks ?? []).filter((b) => b.kind === "text").map((b) => b.text);
+  f.do = (v) => f.line.ask({ op: "talk", c: f.c, do: v });
+  return f;
+}
+
+export const secretOf = (shown) => unb64(/#c=([\w-]+)/.exec(shown.link)[1]);
+export const prompts = (f) => f.talk.blocks.filter((b) => b.kind === "prompt").map((b) => b.text);
 export const MODEL = { model: "stand-in", url: "http://127.0.0.1:8000/v1", key_env: "VLLM_API_KEY", effort: "low" };
 
 /** `web`: the folder of the phone's page, served by the host. `more`: into the environment. */
@@ -90,7 +112,7 @@ export async function stage(exe, web, more = {}) {
   fs.writeFileSync(path.join(repo, "a.txt"), "a\n");
   fs.writeFileSync(path.join(repo, "retry.ts"), "import { sleep } from './sleep'\n\nexport async function retry<T>(\n  run: () => Promise<T>,\n  { tries = 3, wait = 200 } = {}\n): Promise<T> {\n  for (let n = 1; ; n++) {\n    try { return await run() }\n    catch (e) { if (n === tries) throw e }\n    await sleep(wait * 2 ** n)\n  }\n}\n");
   git("add", "-A"); git("commit", "-qm", "first");
-  const windows = [];
+  const windows = [], terminals = [];
   /** A window's core, as the desktop runs it. */
   const openWindow = () => {
     const p = spawn(EXE, ["app-server", "--allow-non-git"], { cwd: repo, env, stdio: ["pipe", "pipe", "inherit"] }), w = { p, view: null, blocks: [], phone: null, back: null };
@@ -104,13 +126,31 @@ export async function stage(exe, web, more = {}) {
     windows.push(w);
     return w;
   };
+  /** tazuna in a terminal of its own (pty_screen.py; python with pyte: uv brings it, or PYTHON has it). */
+  const openTerminal = (args = [], rows = 40, cols = 100, more = {}) => {
+    const run = [path.resolve("bench/pty_screen.py"), rows, cols, EXE, "--allow-non-git", ...args].map(String), [cmd, ...first] = process.env.PYTHON ? [process.env.PYTHON] : ["uv", "run", "-q", "--with", "pyte==0.8.2", "python3"];
+    // (never this user's browser or clipboard)
+    const p = spawn(cmd, [...first, ...run], { cwd: repo, env: { ...env, UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? path.join(os.homedir(), ".cache/uv"), TAZUNA_NO_UPDATE_CHECK: "1", TAZUNA_CLIPBOARD_FILE: path.join(tmp, "clip"), ...more }, stdio: ["pipe", "pipe", "inherit"] }), t = { p, text: "", ended: undefined, paged: 0 };
+    createInterface({ input: p.stdout }).on("line", (l) => { const v = JSON.parse(l); if (v.text != null) t.text = v.text; if (v.page) t.paged += 1; if ("ended" in v) t.ended = v.ended; });
+    const say = (v) => p.stdin.write(`${JSON.stringify(v)}\n`);
+    t.key = (key) => say({ key });
+    t.size = (r, c) => { t.text = ""; say({ size: [r, c] }); }; // (what it drew before counts no more)
+    t.page = async (file) => { const n = t.paged; say({ page: file }); await until("the screen as a page", () => t.paged > n); };
+    /** Typed, and sent once it stands there: enter in the same breath is part of a paste. */
+    t.say = async (text) => { t.key(text); await until(`"${text}" is typed`, () => t.has(text)); await sleep(60); t.key("\r"); };
+    /** The screen on one line, its frames gone: words that wrap are found too. */
+    t.flat = () => t.text.replace(/[│╭╮╰╯─▎]/g, " ").replace(/\s+/g, " ");
+    t.has = (x) => t.flat().includes(x.replace(/\s+/g, " "));
+    terminals.push(t);
+    return t;
+  };
   // (whatever ends this ends them too: a host would stay for ten minutes with what it started)
-  process.on("exit", () => { for (const w of windows) w.p.kill(); try { process.kill(JSON.parse(fs.readFileSync(path.join(kept, "host.json"))).pid); } catch { /* none, or gone */ } });
+  process.on("exit", () => { for (const w of [...windows, ...terminals]) w.p.kill(); try { process.kill(JSON.parse(fs.readFileSync(path.join(kept, "host.json"))).pid); } catch { /* none, or gone */ } });
   const stop = async () => {
-    for (const w of windows) if (w.p.exitCode === null) w.p.kill();
+    for (const w of [...windows, ...terminals]) if (w.p.exitCode === null) w.p.kill();
     model.close();
     await sleep(300);
     if (wrong.length) console.log("kept:", tmp); else fs.rmSync(tmp, { recursive: true, force: true });
   };
-  return { PORT, tmp, home, repo, kept, env, git, openWindow, stop };
+  return { PORT, tmp, home, repo, kept, env, git, openWindow, openTerminal, stop };
 }

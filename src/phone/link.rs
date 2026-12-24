@@ -198,10 +198,19 @@ impl Link {
         }
     }
 
-    /// Something of the window's for the host (Settings > Phone): now, or as soon as it is up.
-    pub fn ask(&mut self, v: Value) {
-        self.asked.push((Instant::now(), v));
-        self.looked = None;
+    /// Something for the host from Settings > Phone, or `/phone`: now, or as soon as it is up. Its answer comes in at `tx`
+    /// as `tazuna_phone`; with no phone set up it is said here.
+    pub fn ask(&mut self, v: Value, tx: &Sender<Value>) {
+        match super::wanted(&self.base, &v) {
+            Ok(None) => {
+                self.asked.push((Instant::now(), v));
+                self.looked = None;
+            }
+            said => {
+                let v = said.map(Option::unwrap_or_default).unwrap_or_else(|e| json!({"type": "phone", "req": v["req"], "error": format!("{e:#}")}));
+                let _ = tx.send(json!({"type": "tazuna_phone", "v": v}));
+            }
+        }
     }
 
     pub fn watched(&self) -> bool {
@@ -294,7 +303,7 @@ pub fn brief(s: &Session, live: &Live, view: &Value) -> Value {
     json!({"type": "brief", "id": live.conversation_id(), "ids": ids, "dir": s.cwd, "model": s.model, "effort": s.effort, "mode": s.mode,
         "busy": !live.idle(), "stopping": view["stopping"], "asking": view["asking"], "last": short(&s.last_prompt, 200), "said": said, "doing": doing,
         "ended_at": done.and_then(|d| d.ended_at).map(|t| t.round() as u64), "ok": done.map(|d| d.ok), "secs": done.map(|d| d.secs.round()),
-        "files": paths.len(), "limits": s.limits, "limits_at": s.limits_at, "limits_reset": s.limits_reset, "of": std::env::var("TAZUNA_PHONE").ok()})
+        "files": view["files"].as_array().map_or(paths.len(), |f| paths.len().max(f.len())), "limits": s.limits, "limits_at": s.limits_at, "limits_reset": s.limits_reset, "of": std::env::var("TAZUNA_PHONE").ok()})
 }
 
 /// A tool call's input for a phone: what its line shows. The whole comes when the phone asks for that step (host.rs `step`).

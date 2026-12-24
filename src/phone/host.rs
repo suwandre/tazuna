@@ -350,6 +350,10 @@ impl Host {
             Ev::Left(id) => {
                 self.cores.remove(&id);
                 self.settings.remove(&id);
+                // the code was on its screen
+                if self.settings.is_empty() {
+                    drop(self.end_code());
+                }
                 self.dirty = true;
             }
             Ev::Phone(id, out) => {
@@ -650,11 +654,10 @@ impl Host {
         self.look();
     }
 
-    /// The running tazuna that has conversation `key`: the one started for it, else any with that conversation.
+    /// The running tazuna that has conversation `key`: one at work before one that only has it open, and one the user has
+    /// open before one started here, whose words would reach theirs only once a reply is done.
     fn core_of(&self, key: &str) -> Option<u64> {
-        let mut has = self.cores.iter().filter(|(_, c)| names_of(&c.brief).contains(key));
-        // (one at work before one that only has it open)
-        has.clone().find(|(_, c)| c.brief["busy"] == true).or_else(|| has.next()).map(|(i, _)| *i)
+        self.cores.iter().filter(|(_, c)| names_of(&c.brief).contains(key)).min_by_key(|(id, c)| (c.brief["busy"] != true, c.brief["of"].is_string(), **id)).map(|(id, _)| *id)
     }
 
     /// Each tazuna says its whole view while a phone looks at it, and only then.
@@ -1119,8 +1122,11 @@ impl Host {
             }
             // the model and effort new conversations start on in the window: a phone's do too, until one is picked there
             Some("start") => {
+                // (`first`: the terminal's, where nothing was picked in a window)
                 update(&self.base, |c| {
-                    c["start"] = v["pick"].clone();
+                    if v["first"] != true || c["start"].is_null() {
+                        c["start"] = v["pick"].clone();
+                    }
                     Ok(())
                 })?;
                 self.dirty = true;
