@@ -1763,7 +1763,7 @@ export default function App() {
       toast(`Removed “${t.title}”`, { key: "removed", action: { label: "Undo", run: () => {
         core.unhide(t.id).then(() => { refreshSessions(); refreshRemoved(); if (was) open(t.project ?? null, t.id); }).catch(() => {});
       } } });
-    }) : undefined}
+    }).catch((e) => toast(`Could not remove it: ${e}`, { kind: "error" })) : undefined}
     // the removed ones of every folder listed, newest first: put back (listed again), and opened where asked
     removed={inTauri ? [...rowsOf(home ? removed[home] : undefined), ...projects.flatMap((p) => rowsOf(removed[p], placeName(p), p))].sort((a, b) => (b.at ?? 0) - (a.at ?? 0)) : []}
     removedTotal={removedN} onMoreRemoved={() => setAllRemoved(true)}

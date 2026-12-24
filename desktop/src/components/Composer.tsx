@@ -7,9 +7,9 @@ import { timeSaid, type When } from "../lib/automations";
 import { short } from "../lib/fromView";
 import { useCold } from "../lib/live";
 import { IMAGE_FILE, capital, generated, keysOf, modelLabel, onMac, type Session } from "../lib/types";
-import { Slot } from "../lib/slots";
+import { Guard, Slot } from "../lib/slots";
 import { toast } from "../lib/toast";
-import { EffortMenu, Menu, ModelPicker, usePlace } from "./ModelPicker";
+import { EffortMenu, Menu, ModelPicker, PickerFailed, usePlace } from "./ModelPicker";
 import { Parts, Sep } from "./Sep";
 import { MenuRule, menuItem, menuRow } from "./Controls";
 import { Viewer } from "./Pictures";
@@ -676,12 +676,13 @@ export function ModelPill({ composer: c }: { composer: ComposerBag }) {
         {!c.sendBlocked && effort && <span className="flex items-center text-faint"><Sep />{effort}</span>}
         <ChevronDown size={13} strokeWidth={1.5} className="text-faint" />
       </button>
-      {open && <ModelPicker models={c.models ?? null} current={c.session.model} onClose={() => setOpen(false)} onPick={(m) => { setOpen(false); c.onPickModel?.(m);
+      {/* guarded here too: the slot's own guard took this button away with it */}
+      {open && <Guard id="composer.model" source="tazuna" fallback={(again) => <PickerFailed onAgain={again} onClose={() => setOpen(false)} />}><ModelPicker models={c.models ?? null} current={c.session.model} onClose={() => setOpen(false)} onPick={(m) => { setOpen(false); c.onPickModel?.(m);
           // back to the box: a model is picked to write to it (review 16: the focus stayed on the pill)
           requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("footer textarea[aria-label=Message], textarea[aria-label=Message]")?.focus()); }}
         onKey={c.onAddKey && ((p) => { setOpen(false); c.onAddKey!(p); })} onBestOf={c.onBestOf && ((ms) => { setOpen(false); c.onBestOf!(ms); })}
         onRefreshModelList={c.onRefreshModelList} onModelServers={c.onModelServers && (() => { setOpen(false); c.onModelServers!(); })}
-        efforts={current?.efforts ?? []} effort={effort} onEffort={c.onPickEffort} />}
+        efforts={current?.efforts ?? []} effort={effort} onEffort={c.onPickEffort} /></Guard>}
     </span>
   );
 }

@@ -207,6 +207,27 @@ const parts = {
     }
     same('any search with any model', bad.slice(0, 3), []);
   },
+  // far more models than the 300 rows drawn, the current one past them all: one letter took the picker, and its button
+  async many(t) {
+    const went = [], all = await t.p.evaluate(() => window.__core.choices.filter((c) => !c.why_not && `${c.label} ${c.model} ${c.place} ${c.provider}`.toLowerCase().includes('o')).length); await t.open();
+    for (const k of 'opus') { await t.k.type(k); await t.wait(120); if (!(await t.picker.count())) went.push(k); if (k !== 'o') continue;
+      const l = await t.list(); same('one letter: the current model among its providers, first', [l[0]?.[0], l[0]?.[1].map((r) => r.split(' ')[0])], ['Opus 5.6 2 providers', ['Claude', 'OpenRouter']]);
+      same('no group of one provider', l.map(([h]) => h).filter((h) => /\b1 providers/.test(h)), []);
+      same('300 rows, the rest counted', [l.reduce((n, [, r]) => n + r.length, 0), await t.picker.getByText(/more: narrow the search$/).innerText().catch(() => '')], [300, `${all - 300} more: narrow the search`]); }
+    same('the picker stays with every letter', went, []); same('and so does its button', await t.pill().catch(() => 'gone'), 'Opus 5.6 medium');
+    same('the whole word finds both', (await t.list())[0]?.[1].length, 2);
+  },
+  // the picker throwing for whatever reason (here a price that is none): said in its place, its button stays, a way back
+  async broken(t) {
+    const box = t.p.getByRole('textbox', { name: 'Message' }), failed = t.p.getByRole('menu').filter({ hasText: 'The model list stopped working' }), again = t.p.getByRole('menuitem', { name: 'Open it again' });
+    await box.fill('half a message'); await t.open(); await t.find('glm');
+    same('it says so, its button stays', [await failed.count(), await t.pill().catch(() => 'gone')], [1, 'Opus 5.6 medium']);
+    same('the way back has the focus', await again.evaluate((e) => e === document.activeElement).catch(() => false), true);
+    await t.k.press('Enter'); await t.wait(250); same('and opens it, its search empty', [await failed.count(), await t.picker.getByRole('textbox').inputValue({ timeout: 500 }).catch(() => 'gone'), (await t.list().catch(() => []))[0]?.[0]], [0, '', 'Current Claude Compare 2 providers']);
+    await t.find('glm').catch(() => {}); await t.shut(); same('Esc shuts it', [await failed.count(), await t.pill().catch(() => 'gone')], [0, 'Opus 5.6 medium']);
+    same('the message is untouched', await box.inputValue(), 'half a message');
+    check('the error is the one made here', t.errors.length > 0 && t.errors.every((e) => /startsWith/.test(e)), t.errors); t.errors.length = 0;
+  },
   // narrow, dark, and by the keyboard alone
   async small(t) {
     await t.open(); for (const q of ['', 'glm 5.4', 'deepseek']) { await t.find(q); const o = await t.picker.evaluate((e) => { const r = e.getBoundingClientRect(); return [[...e.querySelectorAll('[data-row]')].filter((x) => { const b = x.getBoundingClientRect(); return b.right > r.right + 1 || x.scrollWidth > x.clientWidth + 1; }).length, r.left >= 0 && r.right <= innerWidth]; }); same(`“${q}” fits the picker`, o, [0, true]); }
@@ -215,7 +236,9 @@ const parts = {
 };
 const PINS = [row('Mortera', 'glm-5.4'), row('OpenRouter', 'z-ai/glm-5.4'), row('SubRouter', 'glm-5.4'), row('Mortera', 'deepseek-v4.1-flash'), row('OpenRouter', 'deepseek/deepseek-v4.1-flash'), row('SubRouter', 'deepseek-v4.1-flash'), row('Caffeine', 'deepseek-v4.1-flash'), row('Claude', 'claude-sonnet-5-6')];
 const pinned = { 'tazuna.pinned-models': PINS.map(key) };
-const setups = { pins: { keys: pinned }, moved: { keys: pinned }, compare: { change: (d) => { d.choices.find((c) => c.model === 'z-ai/glm-5.4').effort = 'low'; }, keys: pinned, cwd: '/Users/x/api-gateway', resume: 'Fix the flaky retry test' }, small: { w: 700, h: 620, keys: { ...pinned, 'tazuna.theme': 'dark' } } };
+const opus = on('OpenRouter', 'anthropic/claude-opus-5.6', '5 / 0.5 / 25');
+const setups = { many: { change: (d) => { d.choices = [on('Overflow', 'twin-o', '1 / 0.1 / 2'), ...fill('Overflow', 319), ...d.choices, opus, on('SubRouter', 'twin-o', '1 / 0.1 / 2')]; } },
+  broken: { change: (d) => { d.choices.push(opus, off('Groq', 'no-price', null)); } }, pins: { keys: pinned }, moved: { keys: pinned }, compare: { change: (d) => { d.choices.find((c) => c.model === 'z-ai/glm-5.4').effort = 'low'; }, keys: pinned, cwd: '/Users/x/api-gateway', resume: 'Fix the flaky retry test' }, small: { w: 700, h: 620, keys: { ...pinned, 'tazuna.theme': 'dark' } } };
 
 module.exports = { open, on, off, claude, LIST, LISTS, PINS, key, setups, NOW };
 if (require.main === module) (async () => {

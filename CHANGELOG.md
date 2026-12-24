@@ -16,6 +16,43 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.15.2 (2026-12-24): desktop only, the model picker stays while you search
+
+What changes for you:
+
+- **The model picker no longer disappears while you type.** With a long model list, one letter could take the picker away, and the model button with it, until you opened another
+  conversation. On a list of 5,815 models with Opus 5.6 chosen, i, n, p, r, s and t each did it as the first letter.
+- **If the picker ever fails for another reason, it says so.** The button stays, and a small menu in the picker's place has "Open it again". Your model and message are unchanged.
+- **The model you are on comes with all its providers in every search that finds it,** also where more than 300 models match.
+
+The terminal app (tazuna 0.15.0) is unchanged.
+
+The picker draws the first 300 matches. The current model's group was made before them and stayed empty where its own rows came later, and drawing a group without a row failed. The
+window's guard for its parts then hid the picker and its button without a word. Its rows now come first, and a group of one model on several providers is made from the rows drawn, so
+none says "1 providers".
+
+Checked on that list with 43 current models, 1,247 searches: the picker stayed in each, where the build before lost it at the first "n". A letter takes 39 ms (44 before, median of 72).
+`review/models.cjs` has two new parts, a list longer than the rows drawn and a picker that fails: 88 checks pass, and the build before fails both parts. Composer (226), navigation (81),
+workflows (80) and journeys (66) pass, all in Chromium and in WebKit, the Mac app's engine. The interface sweep, whole in both engines: no step that passes on 0.15.1 fails now. Desktop
+JS + CSS, summed per-file gzip: 416,700 → 416,993 bytes. No paid model calls.
+
+## 0.15.1 (2026-12-24): desktop only, Remove and Stop in the sidebar answer a click on a Mac again
+
+What changes for you:
+
+- **Remove works with the mouse again on a Mac.** The trash icon on a conversation asked "Remove?", and a click on Remove only closed the question: the conversation stayed. The same
+  went for Stop in "Stop its reply and close?", on a conversation still at work. Enter, and Remove from the row's right-click menu, always worked.
+- **A removal that could not be sent says so.** It failed without a word.
+
+The terminal app (tazuna 0.15.0) is unchanged.
+
+The question closes when the focus leaves it (since 0.11.0). WebKit on a Mac, the Mac app's engine, gives a pressed button no focus and takes it off the one that had it, so the question
+was gone before the click arrived. A press inside it now moves no focus. No check had clicked these buttons: `desktop/review/navigation.cjs` now does, with Cancel, Undo, Esc, Enter and
+a press elsewhere. On 0.15.0 it fails in WebKit; on 0.15.1 it passes in both engines.
+
+Desktop JS + CSS, summed per-file gzip: 415,489 → 415,500 bytes. The interface sweep (`desktop/review/sweep.cjs`) ran before and after in both engines and fails the same known steps
+(150 in WebKit, 130 in Chromium); the motion check fails the same two in WebKit. The other area checks pass in both. No paid model calls.
+
 ## 0.15.0 (2026-12-24): `--run` starts on Opus 5.6 at low, and the final check understands Rust and Python
 
 What changes for you:

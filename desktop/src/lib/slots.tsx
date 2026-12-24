@@ -63,11 +63,13 @@ export const slots = {
 /** Re-renders when the registry changes. */
 export const useSlots = () => useSyncExternalStore(slots.subscribe, slots.version);
 
-class Boundary extends Component<{ entry: Entry; children: ReactNode }, { failed: boolean }> {
+/** Keeps what throws inside it from taking the window with it: its error is kept, and nothing is drawn in its place, or
+ * `fallback`, whose `again` draws the inside anew. */
+export class Guard extends Component<{ id: string; source: string; fallback?: (again: () => void) => ReactNode; children: ReactNode }, { failed: boolean }> {
   state = { failed: false };
   static getDerivedStateFromError() { return { failed: true }; }
-  componentDidCatch(err: unknown) { slots.report({ id: this.props.entry.id, source: this.props.entry.source, message: String((err as Error)?.message ?? err) }); }
-  render() { return this.state.failed ? null : this.props.children; }
+  componentDidCatch(err: unknown) { slots.report({ id: this.props.id, source: this.props.source, message: String((err as Error)?.message ?? err) }); }
+  render() { return this.state.failed ? this.props.fallback?.(() => this.setState({ failed: false })) ?? null : this.props.children; }
 }
 
 /** Renders a spot: its entries in order, each guarded. `only` renders just the first (a spot that holds one part, such
@@ -75,7 +77,7 @@ class Boundary extends Component<{ entry: Entry; children: ReactNode }, { failed
 export function Slot<P>({ name, props, only }: { name: string; props: P; only?: boolean }) {
   useSlots();
   const list = slots.entries(name);
-  return <>{(only ? list.slice(0, 1) : list).map((e) => <Boundary key={e.id} entry={e}>{e.render(props)}</Boundary>)}</>;
+  return <>{(only ? list.slice(0, 1) : list).map((e) => <Guard key={e.id} id={e.id} source={e.source}>{e.render(props)}</Guard>)}</>;
 }
 
 /** A check of replace, restore and hide: `npx tsx -e 'import("./src/lib/slots.tsx").then(m => m.demo())'`. */
