@@ -2726,6 +2726,27 @@ fn edits_freely(root: &std::path::Path, added: &[std::path::PathBuf], base: &std
     !home.is_some_and(|h| p.strip_prefix(&h).ok().and_then(|r| r.components().next()).is_some_and(|c| c.as_os_str().to_string_lossy().starts_with('.')))
 }
 
+/// Where an automation's run may write with nobody there.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Place {
+    Project,
+    Temporary,
+}
+
+/// Which of them `path` is in, None for neither: as `edits_freely`, but for a project that is itself in a hidden folder of
+/// the home, as a run's own copy is.
+pub(crate) fn edits_alone(root: &std::path::Path, added: &[std::path::PathBuf], path: &str) -> Option<Place> {
+    let hidden = |p: &std::path::Path| crate::platform::home().and_then(|h| h.canonicalize().ok()).is_some_and(|h| p.strip_prefix(h).is_ok_and(|r| r.to_string_lossy().starts_with('.')));
+    let p = canonical_target(&root.join(path)).filter(|_| !path.is_empty())?;
+    let real = root.canonicalize().ok()?;
+    let inside = p.strip_prefix(&real).is_ok_and(|r| !r.components().any(|c| c.as_os_str().to_string_lossy().trim_end_matches(['.', ' ']).eq_ignore_ascii_case(".git")));
+    if edits_freely(root, added, root, path) || (inside && hidden(&real)) {
+        return Some(Place::Project);
+    }
+    let temps = [std::env::temp_dir(), "/tmp".into()];
+    (!p.starts_with(&real) && temps.iter().filter_map(|t| t.canonicalize().ok()).any(|t| p.starts_with(t))).then_some(Place::Temporary)
+}
+
 /// `p` with symlinks and `..` resolved, also for a file not made yet: its deepest existing folder canonical, then the
 /// plain names below it. None for a `..` below that folder or a dangling symlink: where a write would land is unknown.
 fn canonical_target(p: &std::path::Path) -> Option<std::path::PathBuf> {
@@ -3176,7 +3197,9 @@ impl Loop {
             || (matches!(self.mode.as_str(), "default" | "acceptEdits" | "plan") && tool == "mcp" && self.hub.as_ref().is_some_and(|h| !h.reads_only(input)));
         // an MCP tool can write (a comment, a ticket moved) where the service allows it: it asks where commands ask,
         // except for reading a tool's description
-        if !ask {
+        // an automation's run: tazuna looks at every call (live.rs `alone_refuses`)
+        let alone = std::env::var_os("TAZUNA_ALONE").is_some() && !(tool == "mcp" && self.hub.as_ref().is_some_and(|h| h.reads_only(input)));
+        if !ask && !alone {
             return Permit::Allow(input.clone());
         }
         self.asked += 1;
@@ -3185,7 +3208,8 @@ impl Loop {
         let shown = if tool == "mcp" { self.hub.as_ref().map_or("mcp".into(), |h| h.label(input)) } else { tool.to_string() };
         let shown = if from_text { format!("{shown} (written as text by the model)") } else { shown };
         let shown = if outside { format!("{shown} (outside the project)") } else { shown };
-        (self.out)(&json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": shown, "input": input, "from_text": from_text, "outside": outside}}));
+        (self.out)(&json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": shown, "input": input, "from_text": from_text, "outside": outside,
+            "dir": alone.then(|| self.server.cwd())}}));
         loop {
             let Ok(m) = rx.recv() else { return Permit::Stop }; // tazuna is gone: nobody can answer
             if m["type"] == "control_response" && m["response"]["request_id"] == id.as_str() {

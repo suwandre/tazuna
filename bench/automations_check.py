@@ -52,6 +52,13 @@ class Server(BaseHTTPRequestHandler):
             say = "Slept."
         elif "QUIET" in want:
             say = "Nothing to report."
+        elif "SNEAK" in want:
+            steps = [("bash", {"command": "python3 - <<'E'\nopen('made.txt','w').write('x')\nE"}), ("bash", {"command": "echo x>made.txt"}), ("bash", {"command": "ls | xargs -I {} touch {}.bak"}),
+                     ("write", {"path": "made.txt", "content": "x"}), ("bash", {"command": "grep -rn '>' a.txt; git log --oneline | head -3"})]
+            calls, say = steps[done:done + 1], "Looked at it."
+        elif "OUTSIDE" in want:
+            steps = [("write", {"path": str(home / ".zshrc"), "content": "x"}), ("bash", {"command": f"echo x >> {home}/.zshrc"}), ("bash", {"command": f"cd {repo} && echo x > made.txt"}), ("write", {"path": "inside.txt", "content": "x"})]
+            calls, say = steps[done:done + 1], "Wrote it."
         elif "WRITE" in want:
             steps = [("bash", {"command": "echo new > made.txt && git add -A && git -c user.name=t -c user.email=t@t commit -qm made"})]
             calls, say = steps[done:done + 1], "**Made one file.**\n\nIt is on the branch."
@@ -74,7 +81,10 @@ class Server(BaseHTTPRequestHandler):
         self.close_connection = True
 
 
-tmp = pathlib.Path(tempfile.mkdtemp(prefix="tazuna-automations-")).resolve()
+# not in the temporary folder: a run may write there
+cache = pathlib.Path.home() / ".cache"
+cache.mkdir(exist_ok=True)
+tmp = pathlib.Path(tempfile.mkdtemp(prefix="tazuna-automations-", dir=cache)).resolve()
 home, repo = tmp / "home", tmp / "work" / "proj"
 data = home / ".local/share/tazuna"
 for d in (home, repo):
@@ -157,8 +167,10 @@ try:
     first = asked[0]["messages"]
     ok("the message is the user's own words", [m for m in first if m["role"] == "user"][-1]["content"] in ("Read what came in", [{"type": "text", "text": "Read what came in"}]), first[-1])
     ok("its instructions say that nobody is there", "Nobody is there to answer" in json.dumps(first[0]), "")
-    time.sleep(0.3)
     if os.name != "nt":
+        until = time.time() + 5
+        while time.time() < until and not said_by_system.exists():
+            time.sleep(0.05)
         ok("nothing of tazuna open: the system says it", "Two commits came in" in (said_by_system.read_text() if said_by_system.exists() else ""), "")
     ok("the list shows how it went", "Two commits came in" in tz() and "left for you: git push --force" in tz("runs", "Brief"))
 
@@ -251,6 +263,36 @@ try:
     ok("a conversation that is gone is said", r["how"] == "failed" and "gone" in r["line"], r)
     tz("remove", "brief")
     ok("removed", len(listed()) == 2)
+    # what is left out, the plain ways round it too
+    n = len(runs())
+    git("add", "-A")
+    git("commit", "-qm", "tidy", "--allow-empty")
+    add("daily 09:00", "--name", "Sneak", "SNEAK a file in")
+    tz("run", "sneak")
+    r = wait(n + 1)[-1]
+    ok("only reads: no script, no glued sign, no xargs, no file tool gets by", r["how"] == "done" and len(r.get("left_out") or []) == 4 and not git("status", "--porcelain"), (r, git("status", "--porcelain")))
+    ok("and what only reads ran", "No such" not in json.dumps(asked[-1]["messages"][-1]) and "tidy" in json.dumps(asked[-1]["messages"][-1]), asked[-1]["messages"][-1])
+    add("daily 09:00", "--name", "Outside", "--may", "copy", "OUTSIDE of it")
+    tz("run", "outside")
+    r = wait(n + 2)[-1]
+    ok("work in a copy writes nowhere else", r["how"] == "done" and len(r.get("left_out") or []) == 3 and not (home / ".zshrc").exists() and not (repo / "made.txt").exists() and (pathlib.Path(r["dir"]) / "inside.txt").exists(), r)
+
+    # a run that failed has not seen the commits
+    add("daily 09:00", "--name", "Again", "--if-commits", "BREAK it")
+    change("Again", since=long_ago)
+    tz("due")
+    r = wait(n + 3)[-1]
+    change("Again", since=long_ago, prompt="QUIET please")
+    tz("due")
+    q = wait(n + 4)[-1]
+    ok("after a failed run the commits are still news", r["how"] == "failed" and q["how"] == "quiet", (r, q))
+    change("Again", on=False)
+    trees = git("worktree", "list")
+    add("daily 09:00", "--name", "Gone", "--may", "copy", "WRITE a file")
+    change("Gone", model="not-there")
+    tz("run", "gone")
+    r = wait(n + 5)[-1]
+    ok("a copy goes when its run could not start", r["how"] == "failed" and git("worktree", "list") == trees and "gone" not in git("branch"), (r, git("worktree", "list"), git("branch")))
 finally:
     server.shutdown()
     if wrong:

@@ -355,9 +355,9 @@ fn runs(base: &Path) -> Vec<Value> {
     }
     let now = now();
     for r in &mut out {
-        // (its number may be another process's by now: no run is that old)
+        // (its number may be another process's by now; a computer asleep makes a run old too: then its name says)
         let old = now - r["at"].as_i64().unwrap_or(0);
-        if r["how"] == "running" && (r["pid"].as_u64().map_or(old > 60, |p| !platform::lives(p as u32)) || old > LONGEST.as_secs() as i64 + 4 * 3600) {
+        if r["how"] == "running" && r["pid"].as_u64().map_or(old > 60, |p| !platform::lives(p as u32) || (old > LONGEST.as_secs() as i64 + 600 && !platform::is_tazuna(p as u32))) {
             (r["how"], r["line"], r["unread"]) = (json!("failed"), json!("Cut off: tazuna or your computer stopped"), json!(r["unread"] != false));
         }
     }
@@ -516,30 +516,51 @@ impl Watch {
     }
 }
 
-/// `tazuna automations due`, which the system starts: runs what is due, here, until all of it is done.
+/// `tazuna automations due`, which the system starts: runs what is due. On a Mac in processes of their own: a change of the
+/// list takes the entry that started this away and puts it back (wake.rs), and launchd ends what is still in it. Elsewhere
+/// here, since systemd ends what a service leaves behind: until all of it is done, with what comes due meanwhile.
 fn due(base: &Path) -> Result<()> {
     let taken = claim(base, now());
     if !taken.is_empty() {
         platform::login_path();
     }
-    std::thread::scope(|s| {
-        for (id, due) in &taken {
-            s.spawn(|| {
-                if let Ok(rid) = begin(base, id, Some(*due)) {
-                    let _ = say(base, json!({"id": rid, "pid": std::process::id()}));
-                    run(base, id, &rid, true);
-                }
-            });
-        }
-    });
-    // on a Mac the entry that started this is taken away and put back, which would end this process: another does it after it
     if cfg!(target_os = "macos") {
+        for (id, due) in &taken {
+            let _ = start(base, id, Some(*due));
+        }
+        // this one is still in the entry: another process makes it anew after it
         let mut cmd = Command::new(std::env::current_exe()?);
         cmd.args(["automations", "wake", &std::process::id().to_string()]).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         platform::detach(&mut cmd).spawn()?;
         return Ok(());
     }
-    wake::sync(base, false)
+    let mut set = Ok(());
+    std::thread::scope(|s| {
+        let (mut taken, mut at_work) = (taken, vec![]);
+        loop {
+            for (id, due) in taken {
+                at_work.push(s.spawn(move || {
+                    if let Ok(rid) = begin(base, &id, Some(due)) {
+                        let _ = say(base, json!({"id": rid, "pid": std::process::id()}));
+                        run(base, &id, &rid, true);
+                    }
+                }));
+            }
+            at_work.retain(|t| !t.is_finished());
+            if at_work.is_empty() {
+                // the system starts nothing for a time that is over: one that came due meanwhile is taken here
+                set = wake::sync(base, false);
+                taken = claim(base, now());
+                if taken.is_empty() {
+                    return;
+                }
+                continue;
+            }
+            std::thread::sleep(Duration::from_secs(1));
+            taken = claim(base, now());
+        }
+    });
+    set
 }
 
 // ---- one run ----
@@ -656,9 +677,6 @@ fn go(base: &Path, id: &str, rid: &str, due: bool) -> Result<End> {
         set(base, id, json!({"retry_at": again}));
         return Ok(end("skipped", format!("{why}, it goes at {}", moment(again))));
     }
-    if commits {
-        set(base, id, json!({"seen": stands}));
-    }
     let _awake = awake();
     let copy = if a["may"] == "copy" {
         let name: String = a["name"].as_str().unwrap_or("automation").to_lowercase().split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).take(5).collect::<Vec<_>>().join("-");
@@ -672,7 +690,8 @@ fn go(base: &Path, id: &str, rid: &str, due: bool) -> Result<End> {
     };
     let dir = copy.as_ref().map_or(project.as_path(), |c| c.0.path.as_path());
     let before = runs(base).into_iter().rev().find(|r| r["auto"] == id && matches!(r["how"].as_str(), Some("done" | "quiet"))).and_then(|r| r["at"].as_i64());
-    let mut done = drive(base, a, dir, rid, &note(a, before, copy.as_ref().map(|c| c.0.branch.as_str())))?;
+    // (an error ends the run, not what follows it: the copy goes)
+    let mut done = drive(base, a, dir, rid, &note(a, before, copy.as_ref().map(|c| c.0.branch.as_str()))).unwrap_or_else(|e| end("failed", format!("{e:#}")));
     if let Some((made, from)) = &copy {
         // nothing done there: nothing to keep
         let same = git(&made.path, &["rev-parse", "HEAD"], 10).as_deref() == Some(from) && git(&made.path, &["status", "--porcelain"], 30).is_some_and(|s| s.is_empty());
@@ -682,9 +701,11 @@ fn go(base: &Path, id: &str, rid: &str, due: bool) -> Result<End> {
             (done.more["dir"], done.more["branch"]) = (json!(made.path), json!(made.branch));
         }
     }
-    if commits {
-        // its own commits are no news to it
-        set(base, id, json!({"seen": heads(&project)}));
+    if commits && matches!(done.how, "done" | "quiet") {
+        // the ones it began with: what came in while it ran is for the next one. Where it may commit in the folder, its own
+        // are no news to it
+        let own = matches!(a["may"].as_str(), Some("folder" | "all"));
+        set(base, id, json!({"seen": if own { heads(&project) } else { stands }}));
     }
     // stopped by the plan's limit: again when it is over
     if done.how == "failed" && due && let Some((why, again)) = used_up(limits(), now()) {
@@ -707,7 +728,7 @@ fn note(a: &Value, before: Option<i64>, branch: Option<&str>) -> String {
     }
     match (a["may"].as_str(), branch) {
         (Some("read"), _) => s.push_str(" It only reads: change no files, and run no command that changes anything."),
-        (_, Some(b)) => s.push_str(&format!(" You work in a copy of the project, on its own branch {b}: commit your work there, the user looks at it and merges it.")),
+        (_, Some(b)) => s.push_str(&format!(" You work in a copy of the project, on its own branch {b}: commit your work there, the user looks at it and merges it (files git ignores are thrown away with the copy).")),
         _ => {}
     }
     s.push_str(" The user sees your final answer in a list of results first: start it with one plain line of at most 100 characters that says what came out, then a blank line and the rest. If there is nothing the user needs to know, answer only: Nothing to report.");
@@ -1245,16 +1266,21 @@ mod tests {
     #[test]
     fn a_runs_lines_are_one_run_and_a_cut_off_one_is_said() {
         let b = base("runs");
+        // two are a day old: one's number is another program's by now, the other slept with its computer
+        let mut other = Command::new(if cfg!(windows) { "ping" } else { "sleep" }).args(if cfg!(windows) { &["-n", "30", "127.0.0.1"][..] } else { &["30"] }).stdout(Stdio::null()).spawn().unwrap();
         let gone = { let mut c = Command::new(std::env::current_exe().unwrap()).arg("--list").stdout(Stdio::null()).spawn().unwrap(); c.wait().unwrap(); c.id() };
         for l in [json!({"id": "1", "auto": "a", "at": now() - 90, "how": "running", "line": "", "pid": std::process::id()}), json!({"id": "2", "auto": "a", "at": now(), "how": "running", "pid": gone}),
             json!({"id": "1", "session": "s1"}), json!({"id": "1", "how": "done", "line": "Fine", "unread": true, "secs": 9, "cost": 0.02}), json!({"id": "3", "auto": "a", "at": now(), "how": "running"}),
-            json!({"id": "4", "auto": "a", "at": now() - 200, "how": "running"}), json!({"id": "5", "auto": "a", "at": now() - 90_000, "how": "running", "pid": std::process::id()}), json!({"id": "9", "how": "done"}),
+            json!({"id": "4", "auto": "a", "at": now() - 200, "how": "running"}), json!({"id": "5", "auto": "a", "at": now() - 90_000, "how": "running", "pid": other.id()}), json!({"id": "9", "how": "done"}),
+            json!({"id": "6", "auto": "a", "at": now() - 90_000, "how": "running", "pid": std::process::id()}),
             json!({"id": "1", "unread": false}), json!({"id": "2", "unread": false})] {
             say(&b, l).unwrap();
         }
         let r = runs(&b);
         let how: Vec<(&str, &str, bool)> = r.iter().map(|r| (r["id"].as_str().unwrap(), r["how"].as_str().unwrap(), r["unread"] == true)).collect();
-        assert_eq!(how, [("1", "done", false), ("2", "failed", false), ("3", "running", false), ("4", "failed", true), ("5", "failed", true)]);
+        assert_eq!(how, [("1", "done", false), ("2", "failed", false), ("3", "running", false), ("4", "failed", true), ("5", "failed", true), ("6", "running", false)]);
+        let _ = other.kill();
+        let _ = other.wait();
         assert_eq!((went(&r[0]), went(&r[1])), ("Fine".into(), "failed: Cut off: tazuna or your computer stopped".into()));
         // its conversation is the run's until the user goes on with it
         let s = sessions(&b);

@@ -4,78 +4,106 @@
 //! --mirror, git reset --hard, git clean -f, sudo, doas, su and pkexec, disk and system tools (dd, diskutil, mkfs,
 //! fdisk, shutdown...). The temporary folders count as inside: agents clean up there all the time.
 //!
-//! A reading of the shell line, not a sandbox: it splits on ; & | ( ) and newlines, skips here-documents, checks what
+//! A reading of the shell line, not a sandbox: it splits it as a shell does (`lex`), skips here-documents, checks what
 //! `$(...)` and backticks run, follows `cd` and the line's own variables (`d=$(mktemp -d)`, `for f in ...`), looks
-//! through `sh -c`, `eval`, `env`, `xargs`, `if`, `{ ...; }` and the like, and takes a path it cannot work out ($VAR,
-//! ~user) as outside.
+//! through `sh -c`, `eval`, `env`, `xargs`, `find -exec`, `if`, `{ ...; }` and the like, and takes a path it cannot work
+//! out ($VAR, ~user) as outside.
 // ponytail: a lexical reading; a symlink in the project pointing out, aliases and functions, and a script the agent wrote
 // and then runs pass. On Windows PowerShell's Remove-Item is not read, and Git Bash's "/c/proj" is not matched to C:\proj
 // (it errs towards asking). A real fence is the review sandbox (sandbox.rs); widen this list when a miss is seen.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
+
+mod reads;
+pub(crate) use reads::{sql, words};
 
 /// Why `command`, run in `project` by a shell that is in `start` (None: somewhere unknown), asks first in auto ("rm
 /// outside the project: ~/x"; None: it runs without a question), and where the line leaves that shell: the lean bash
 /// keeps its folder from one call to the next (mcp.rs), so `cd ..` and then `rm -rf sibling` is two calls.
 pub fn scan(command: &str, project: &Path, added: &[PathBuf], start: Option<&Path>) -> (Option<String>, Option<PathBuf>) {
-    let mut cx = Cx { project, added, dir: start.map(Path::to_path_buf), vars: HashMap::new(), read: false };
+    read(Level::Auto, command, project, added, start)
+}
+
+/// The same for an automation's run, with nobody there to ask (live.rs `alone_may`; `may`: read, copy or folder): the
+/// commands auto asks about, and in a copy or a folder what writes outside it; in "read" everything that is not known to
+/// only read (reads.rs).
+pub fn alone(may: &str, command: &str, project: &Path, added: &[PathBuf], start: Option<&Path>) -> (Option<String>, Option<PathBuf>) {
+    read(if may == "read" { Level::Read } else { Level::Inside }, command, project, added, start)
+}
+
+fn read(level: Level, command: &str, project: &Path, added: &[PathBuf], start: Option<&Path>) -> (Option<String>, Option<PathBuf>) {
+    let mut cx = Cx { project, added, dir: start.map(Path::to_path_buf), vars: HashMap::new(), level, own: HashSet::new(), deep: 0 };
     let why = cx.line(command);
     (why, cx.dir)
 }
 
-/// Why `command` does not only read, for an automation that may do no more (live.rs `alone_may`): it writes a file, commits,
-/// pushes, publishes or sends something. Tests and builds pass, and so do the temporary folders.
-pub fn changes(command: &str, project: &Path, start: Option<&Path>) -> Option<String> {
-    Cx { project, added: &[], dir: start.map(Path::to_path_buf), vars: HashMap::new(), read: true }.line(command)
+/// How much is a reason to stop.
+#[derive(Clone, Copy, PartialEq)]
+enum Level {
+    /// the destructive commands
+    Auto,
+    /// and writing outside the project
+    Inside,
+    /// and everything that is not known to only read
+    Read,
 }
 
-/// What git does without changing anything (`git_reads`: some only without a name behind them).
-const GIT_READS: [&str; 34] = ["status", "log", "diff", "show", "blame", "fetch", "grep", "describe", "shortlog", "ls-files", "ls-tree", "ls-remote", "rev-parse", "rev-list", "cat-file",
-    "merge-base", "for-each-ref", "name-rev", "show-ref", "diff-tree", "diff-index", "diff-files", "count-objects", "check-ignore", "check-attr", "whatchanged", "range-diff", "cherry", "var",
-    "help", "version", "show-branch", "verify-commit", "archive"];
-
-fn git_reads(verb: &str, rest: &[String]) -> bool {
-    let first = rest.iter().find(|a| !a.starts_with('-')).map(String::as_str);
-    let lists = rest.iter().any(|a| matches!(a.as_str(), "-l" | "--list" | "--contains" | "--merged" | "--no-merged" | "--points-at" | "--get" | "--get-all" | "--get-regexp" | "--show-current"));
-    let changes = rest.iter().any(|a| matches!(a.as_str(), "-d" | "-D" | "--delete" | "-m" | "-M" | "--move" | "--unset" | "--add" | "-e" | "--edit"));
-    GIT_READS.contains(&verb) || match verb {
-        "branch" | "tag" | "config" => !changes && (first.is_none() || lists),
-        "remote" => matches!(first, None | Some("show" | "get-url")),
-        "stash" | "worktree" | "submodule" | "notes" | "bisect" => matches!(first, Some("list" | "show" | "status" | "log")),
-        "reflog" => !matches!(first, Some("expire" | "delete")),
-        "symbolic-ref" => rest.iter().filter(|a| !a.starts_with('-')).count() < 2,
-        _ => false,
-    }
-}
-
-/// One simple command's words, and whether a pipe feeds it the one before.
+/// One simple command's words, and what feeds it.
+#[derive(Default)]
 struct Seg {
     words: Vec<String>,
+    /// a pipe, from the one before
     piped: bool,
+    /// a here-document or here-string: its text
+    text: Option<String>,
+    /// "< file"
+    from: Option<String>,
     /// the files its output goes to
     writes: Vec<String>,
+}
+
+/// What the next word is, after a redirection's sign.
+#[derive(Default, PartialEq)]
+enum Next {
+    #[default]
+    Word,
+    /// "> file"
+    Out,
+    /// "< file"
+    In,
+    /// "<<< text"
+    Text,
+    /// "<< EOF": the end marker
+    Marker,
 }
 
 /// The line read so far.
 #[derive(Default)]
 struct Tok {
     segs: Vec<Seg>,
-    /// what `$(...)` and backticks run: checked as lines of their own
+    /// what `$(...)`, `<(...)` and backticks run: checked as lines of their own
     inner: Vec<String>,
-    words: Vec<String>,
+    /// the functions the line defines: their bodies are read where they stand
+    funcs: Vec<String>,
+    seg: Seg,
     word: String,
     in_word: bool,
-    piped: bool,
-    /// the next word is a redirection's target ("> file"), or a here-document's end marker ("<< EOF")
-    target: bool,
-    /// that redirection writes (">", not "<")
-    out: bool,
-    writes: Vec<String>,
-    marker: bool,
-    /// here-documents whose text starts at the next newline: their end markers
-    heredocs: Vec<String>,
+    /// part of the word was in quotes
+    quoted: bool,
+    next: Next,
+    /// here-documents whose text starts at the next newline: the end marker, whether it is quoted (then the text is plain),
+    /// and whose they are (its place in `segs`)
+    heredocs: Vec<(String, bool, usize)>,
+    /// in `[[ ... ]]`, where < and > compare
+    compares: bool,
+    /// `case`s open, and whether a pattern is next ("a|b)")
+    cases: usize,
+    pattern: bool,
 }
+
+/// The words a command can stand behind.
+const BEFORE: [&str; 10] = ["{", "if", "elif", "while", "until", "then", "do", "else", "!", "time"];
 
 impl Tok {
     fn push(&mut self, c: char) {
@@ -87,98 +115,178 @@ impl Tok {
         if !std::mem::take(&mut self.in_word) {
             return;
         }
-        let w = std::mem::take(&mut self.word);
-        if std::mem::take(&mut self.marker) {
-            self.heredocs.push(w);
-        } else if std::mem::take(&mut self.target) {
-            if self.out {
-                self.writes.push(w);
-            }
-        } else if let Some(op) = Some(w.trim_start_matches(|c: char| c.is_ascii_digit())).filter(|op| op.starts_with(['>', '<'])) {
-            // "2>/dev/null" is no path to remove; "<<EOF" starts a here-document, "<<<" is a here-string
-            match op.strip_prefix("<<").filter(|r| !r.starts_with('<')).map(|r| r.trim_start_matches('-')) {
-                Some("") => self.marker = true,
-                Some(m) => self.heredocs.push(m.to_string()),
-                None => {
-                    let file = op.trim_start_matches(['>', '<', '&', '|']);
-                    (self.target, self.out) = (file.is_empty(), op.starts_with('>'));
-                    // ("2>&1" is no file)
-                    if self.out && !file.is_empty() && !op.contains('&') {
-                        self.writes.push(file.to_string());
-                    }
+        let (w, quoted) = (std::mem::take(&mut self.word), std::mem::take(&mut self.quoted));
+        match std::mem::take(&mut self.next) {
+            Next::Out => self.seg.writes.push(w),
+            Next::In => self.seg.from = Some(w),
+            Next::Text => self.seg.text = Some(w),
+            Next::Marker => self.heredocs.push((w, quoted, self.segs.len())),
+            Next::Word => {
+                match w.as_str() {
+                    "[[" if self.seg.words.iter().all(|w| BEFORE.contains(&w.as_str())) => self.compares = true,
+                    "]]" => self.compares = false,
+                    "esac" if self.pattern || self.seg.words.is_empty() => (self.cases, self.pattern) = (self.cases.saturating_sub(1), false),
+                    _ => {}
+                }
+                self.seg.words.push(w);
+                if self.seg.words.len() == 3 && self.seg.words[0] == "case" && self.seg.words[2] == "in" {
+                    self.end_seg(false);
+                    (self.cases, self.pattern) = (self.cases + 1, true);
                 }
             }
-        } else {
-            self.words.push(w);
         }
     }
 
     fn end_seg(&mut self, piped_next: bool) {
         self.end_word();
-        if !self.words.is_empty() || !self.writes.is_empty() {
-            self.segs.push(Seg { words: std::mem::take(&mut self.words), piped: self.piped, writes: std::mem::take(&mut self.writes) });
+        (self.next, self.compares) = (Next::Word, false);
+        let s = std::mem::replace(&mut self.seg, Seg { piped: piped_next, ..Default::default() });
+        // (a here-document finds its command by its place)
+        if !s.words.is_empty() || !s.writes.is_empty() || s.text.is_some() || self.heredocs.iter().any(|h| h.2 == self.segs.len()) {
+            self.segs.push(s);
         }
-        self.piped = piped_next;
+    }
+
+    /// `<`, `>` and what belongs to them: "2>&1" and "2>&-" name no file.
+    fn redirect(&mut self, cs: &[char], mut i: usize, out: bool) -> usize {
+        // the number before it is the stream's
+        if !self.quoted && !self.word.is_empty() && self.word.chars().all(|c| c.is_ascii_digit()) {
+            self.word.clear();
+            self.in_word = false;
+        }
+        self.end_word();
+        let at = |i: usize| cs.get(i).copied().unwrap_or(' ');
+        if !out && at(i) == '<' {
+            i += 1;
+            self.next = if at(i) == '<' { Next::Text } else { Next::Marker };
+            return if self.next == Next::Text || at(i) == '-' { i + 1 } else { i };
+        }
+        let out = out || at(i) == '>';
+        if matches!(at(i), '>' | '|') {
+            i += 1;
+        }
+        if at(i) == '&' {
+            i += 1;
+            if at(i).is_ascii_digit() || at(i) == '-' {
+                while at(i).is_ascii_digit() || at(i) == '-' {
+                    i += 1;
+                }
+                return i;
+            }
+        }
+        self.next = if out { Next::Out } else { Next::In };
+        i
     }
 }
 
-/// The line as simple commands with their quotes taken off, and what its command substitutions run.
-fn split(line: &str) -> (Vec<Seg>, Vec<String>) {
-    let cs: Vec<char> = line.chars().collect();
+/// The end of `((...))`, where `i` is at its second parenthesis: the place of the last one; None for a subshell in another.
+fn arithmetic(cs: &[char], i: usize) -> Option<usize> {
+    if cs.get(i) != Some(&'(') {
+        return None;
+    }
+    let mut depth = 1;
+    let end = (i + 1..cs.len()).find(|j| {
+        depth += match cs[*j] { '(' => 1, ')' => -1, _ => 0 };
+        depth == 0
+    })?;
+    (cs.get(end + 1) == Some(&')')).then_some(end + 1)
+}
+
+/// Text of which the shell only runs the substitutions, as a line that says so.
+fn plain(text: &str) -> String {
+    format!(": \"{}\"", text.replace('"', ""))
+}
+
+/// The line from `i` as simple commands with their quotes taken off. `nested`: only up to the parenthesis that ends it, whose
+/// place comes back.
+fn lex(cs: &[char], mut i: usize, nested: bool, deep: usize) -> (Tok, usize) {
     let mut t = Tok::default();
     let mut quote = None::<char>;
-    let mut i = 0;
+    let (mut open, mut braces) = (0usize, 0usize);
     while i < cs.len() {
         let c = cs[i];
         i += 1;
-        // $(...) and `...`: kept whole in the word ("$(pwd)/build" is read as a path) and checked on their own
-        if quote != Some('\'') && (c == '`' || (c == '$' && cs.get(i) == Some(&'('))) {
-            let (start, mut depth, mut j) = (if c == '`' { i } else { i + 1 }, 1, if c == '`' { i } else { i + 1 });
-            while j < cs.len() {
-                match (c, cs[j]) {
-                    ('`', '`') => depth = 0,
-                    ('$', '(') => depth += 1,
-                    ('$', ')') => depth -= 1,
-                    _ => {}
+        let next = cs.get(i).copied();
+        // $(...), `...` and <(...): kept whole in the word ("$(pwd)/build" is read as a path) and checked on their own
+        let runs = match (quote, c, next) {
+            (Some('\''), ..) => false,
+            (_, '`', _) | (_, '$', Some('(')) => true,
+            (None, '<' | '>', Some('(')) => !t.compares,
+            _ => false,
+        };
+        if runs {
+            let from = if c == '`' { i } else { i + 1 };
+            let (end, line) = if c == '`' {
+                let mut j = i;
+                while j < cs.len() && cs[j] != '`' {
+                    j += if cs[j] == '\\' { 2 } else { 1 };
                 }
-                if depth == 0 {
-                    break;
-                }
-                j += 1;
-            }
-            t.inner.push(cs[start..j.min(cs.len())].iter().collect());
-            for &k in &cs[i - 1..(j + 1).min(cs.len())] {
+                (j, cs[from..j.min(cs.len())].iter().collect::<String>().replace("\\`", "`"))
+            } else if let Some(end) = (c == '$').then(|| arithmetic(cs, from)).flatten() {
+                (end, plain(&cs[from + 1..end - 1].iter().collect::<String>()))
+            } else {
+                let end = if deep > DEEPEST { cs.len() } else { lex(cs, from, true, deep + 1).1 };
+                (end, cs[from..end.min(cs.len())].iter().collect())
+            };
+            t.inner.push(line);
+            for &k in &cs[i - 1..(end + 1).min(cs.len())] {
                 t.push(k);
             }
-            i = j + 1;
+            i = end + 1;
             continue;
         }
         match (quote, c) {
             (Some('\''), '\'') | (Some('"'), '"') => quote = None,
-            (Some('"'), '\\') if i < cs.len() => {
+            // (in quotes only before these: "\\d" stays as it is)
+            (Some('"'), '\\') if next.is_some_and(|n| matches!(n, '$' | '`' | '"' | '\\' | '\n')) => {
                 t.push(cs[i]);
                 i += 1;
             }
             (Some(_), c) => t.push(c),
-            (None, '\'' | '"') => {
-                quote = Some(c);
-                t.in_word = true;
-            }
-            (None, '\\') => {
-                if cs.get(i).is_some_and(|n| *n != '\n') {
-                    t.push(cs[i]);
+            // $'it\'s'
+            (None, '$') if next == Some('\'') => {
+                (t.in_word, t.quoted) = (true, true);
+                i += 1;
+                while i < cs.len() && cs[i] != '\'' {
+                    i += usize::from(cs[i] == '\\');
+                    cs.get(i).into_iter().for_each(|c| t.push(*c));
+                    i += 1;
                 }
                 i += 1;
             }
+            (None, '\'' | '"') => {
+                quote = Some(c);
+                (t.in_word, t.quoted) = (true, true);
+            }
+            (None, '\\') => {
+                if next.is_some_and(|n| n != '\n') {
+                    t.push(cs[i]);
+                    t.quoted = true;
+                }
+                i += 1;
+            }
+            // "${x//>/y}" is one word
+            (None, '$') if next == Some('{') => {
+                t.push('$');
+                t.push('{');
+                (i, braces) = (i + 1, braces + 1);
+            }
+            (None, '}') if braces > 0 => {
+                t.push(c);
+                braces -= 1;
+            }
+            (None, c) if braces > 0 && c != '\n' => t.push(c),
             (None, '#') if !t.in_word => {
                 while i < cs.len() && cs[i] != '\n' {
                     i += 1;
                 }
             }
             (None, '\n') => {
+                braces = 0;
                 t.end_seg(false);
                 // a here-document's text is data, up to its end marker on a line of its own
-                for m in std::mem::take(&mut t.heredocs) {
+                for (m, plain_text, whose) in std::mem::take(&mut t.heredocs) {
+                    let (from, mut to) = (i, i);
                     while i < cs.len() {
                         let end = cs[i..].iter().position(|x| *x == '\n').map_or(cs.len(), |p| i + p);
                         let found = cs[i..end].iter().collect::<String>().trim() == m;
@@ -186,23 +294,88 @@ fn split(line: &str) -> (Vec<Seg>, Vec<String>) {
                         if found {
                             break;
                         }
+                        to = end;
+                    }
+                    let text: String = cs[from.min(to)..to].iter().collect();
+                    if !plain_text && text.contains(['$', '`']) {
+                        t.inner.push(plain(&text));
+                    }
+                    if let Some(s) = t.segs.get_mut(whose) {
+                        s.text = Some(text);
                     }
                 }
             }
-            (None, '|') if cs.get(i) == Some(&'|') => {
+            // "a|b)" of a `case`
+            (None, ')') if t.pattern => (t.pattern, t.in_word, t.word, t.seg) = (false, false, String::new(), Seg::default()),
+            (None, '(' | '|') if t.pattern => t.push('|'),
+            (None, '<' | '>' | '&' | '|' | '(' | ')') if t.compares && t.word != "]]" => t.push(c),
+            (None, '&') if next == Some('>') => i = t.redirect(cs, i + 1, true),
+            (None, '<' | '>') => i = t.redirect(cs, i, c == '>'),
+            (None, '|') if next == Some('|') => {
                 i += 1;
                 t.end_seg(false);
             }
-            (None, '|') => t.end_seg(true),
-            // "2>&1" is one word
-            (None, '&') if t.word.ends_with('>') => t.push('&'),
-            (None, ';' | '&' | '(' | ')') => t.end_seg(false),
+            (None, '|') => {
+                i += usize::from(next == Some('&'));
+                t.end_seg(true);
+            }
+            (None, ';') if t.cases > 0 && matches!(next, Some(';' | '&')) => {
+                i += 1;
+                t.end_seg(false);
+                t.pattern = true;
+            }
+            // ((x > 3)) counts, it runs nothing
+            (None, '(') if t.seg.words.iter().all(|w| BEFORE.contains(&w.as_str())) && !t.in_word && let Some(end) = arithmetic(cs, i) => {
+                t.inner.push(plain(&cs[i + 1..end - 1].iter().collect::<String>()));
+                t.seg.words.push(":".into());
+                i = end + 1;
+            }
+            // x=(a b)
+            (None, '(') if t.word.ends_with('=') => {
+                let end = if deep > DEEPEST { cs.len() } else { lex(cs, i, true, deep + 1).1 };
+                t.inner.push(format!(": {}", cs[i..end.min(cs.len())].iter().map(|c| if *c == '\n' { ' ' } else { *c }).collect::<String>()));
+                "$()".chars().for_each(|c| t.push(c));
+                i = end + 1;
+            }
+            // name() { ...; }
+            (None, '(') if t.seg.words.len() + usize::from(t.in_word) <= 1 + usize::from(t.seg.words.first().is_some_and(|w| w == "function")) && next == Some(')') => {
+                t.end_word();
+                t.funcs.extend(t.seg.words.pop());
+                t.seg.words.clear();
+                i += 1;
+            }
+            (None, '(') => {
+                open += 1;
+                t.end_seg(false);
+            }
+            (None, ')') if nested && open == 0 => {
+                t.end_seg(false);
+                return (t, i - 1);
+            }
+            (None, ')') => {
+                open = open.saturating_sub(1);
+                t.end_seg(false);
+            }
+            (None, ';' | '&') => t.end_seg(false),
             (None, c) if c.is_whitespace() => t.end_word(),
             (None, c) => t.push(c),
         }
     }
     t.end_seg(false);
-    (t.segs, t.inner)
+    (t, cs.len())
+}
+
+/// Substitutions in substitutions: further down it is not read.
+const DEEPEST: usize = 30;
+
+/// What `find` runs: the words behind each -exec, up to its ";" or "+".
+fn execs(args: &[String]) -> Vec<&[String]> {
+    let mut out = vec![];
+    for (i, _) in args.iter().enumerate().filter(|(_, a)| matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir")) {
+        let rest = &args[i + 1..];
+        out.push(&rest[..rest.iter().position(|a| a == ";" || a == "+").unwrap_or(rest.len())]);
+    }
+    out
 }
 
 /// A word's file name: "rm" for "/bin/rm".
@@ -225,27 +398,41 @@ struct Cx<'a> {
     added: &'a [PathBuf],
     dir: Option<PathBuf>,
     vars: HashMap<String, Option<PathBuf>>,
-    /// Anything that changes something is a reason too (`changes`).
-    read: bool,
+    level: Level,
+    /// what the line itself made: its functions, and the variables that hold a process it started (`$!`)
+    own: HashSet<String>,
+    deep: usize,
 }
 
 impl Cx<'_> {
     /// A subshell (`sh -c`, `$(...)`): it starts here, and its `cd` and variables stay its own.
     fn sub(&self) -> Cx<'_> {
-        Cx { project: self.project, added: self.added, dir: self.dir.clone(), vars: self.vars.clone(), read: self.read }
+        Cx { project: self.project, added: self.added, dir: self.dir.clone(), vars: self.vars.clone(), level: self.level, own: self.own.clone(), deep: self.deep + 1 }
     }
 
     fn line(&mut self, line: &str) -> Option<String> {
-        let (segs, inner) = split(line);
-        if let Some(why) = inner.iter().find_map(|l| self.sub().line(l)) {
+        self.fed(line, None)
+    }
+
+    /// A line whose first command reads `text`, where it is given one from outside.
+    fn fed(&mut self, line: &str, text: Option<&str>) -> Option<String> {
+        if self.deep > DEEPEST {
+            return Some("commands in commands, too deep to read".into());
+        }
+        let (mut t, _) = lex(&line.chars().collect::<Vec<_>>(), 0, false, 0);
+        if let Some(s) = t.segs.iter_mut().rfind(|s| !s.piped && s.text.is_none()).filter(|_| text.is_some()) {
+            s.text = text.map(String::from);
+        }
+        self.own.extend(t.funcs);
+        if let Some(why) = t.inner.iter().find_map(|l| self.sub().line(l)) {
             return Some(why);
         }
         let mut before: Option<&[String]> = None;
-        for s in &segs {
-            if self.read && let Some(f) = s.writes.iter().find(|f| !f.starts_with("/dev/") && !self.temporary(f)) {
+        for s in &t.segs {
+            if let Some(f) = s.writes.iter().find(|f| !self.may_write(f)) {
                 return Some(format!("writes {f}"));
             }
-            if let Some(why) = self.check(&s.words, if s.piped { before } else { None }) {
+            if let Some(why) = self.check(&s.words, s, if s.piped { before } else { None }) {
                 return Some(why);
             }
             before = Some(&s.words);
@@ -253,16 +440,31 @@ impl Cx<'_> {
         None
     }
 
-    /// One simple command: why it asks, if it does. `piped`: the command whose output it reads.
-    fn check(&mut self, words: &[String], piped: Option<&[String]>) -> Option<String> {
+    /// Whether an automation's run may write there: reading alone a temporary folder, else not outside the project. A path
+    /// that cannot be told is fine for the latter (the loop over the project's files), and not for the former.
+    fn may_write(&self, path: &str) -> bool {
+        let nowhere = matches!(path, "/dev/null" | "/dev/stdout" | "/dev/stderr" | "/dev/tty" | "-") || path.starts_with("/dev/fd/");
+        nowhere || match self.level {
+            Level::Auto => true,
+            Level::Inside => self.resolve(path).is_none_or(|p| self.inside(Some(&p), false)),
+            Level::Read => self.temporary(path),
+        }
+    }
+
+    /// One simple command: why it asks, if it does. `s`: what feeds it; `piped`: the command whose output it reads.
+    fn check(&mut self, words: &[String], s: &Seg, piped: Option<&[String]>) -> Option<String> {
         let mut w = words;
-        let mut via_xargs = false;
+        // what xargs puts its words in place of
+        let mut via_xargs = None::<String>;
         // VAR=value in front, and the wrappers that run the rest as a command of their own
         loop {
             let first = w.first()?;
             if let Some((k, v)) = assignment(first) {
                 // assignments alone set the shell's variables for the rest of the line
                 if w.len() == 1 {
+                    if v == "$!" {
+                        self.own.insert(format!("${k}"));
+                    }
                     let v = self.value(v);
                     self.vars.insert(k.to_string(), v);
                 }
@@ -273,21 +475,61 @@ impl Cx<'_> {
                 // an automation runs with nobody there, `--may all` too: the user's to set up, never the agent's own
                 "tazuna" | "tazuna.exe" if w.get(1).is_some_and(|a| a == "automations") && w.get(2).is_some_and(|a| a != "list") => return Some("tazuna automations: sets up something that runs by itself".into()),
                 n @ ("sudo" | "doas" | "su" | "pkexec") => return Some(format!("{n}: runs as the administrator")),
-                n @ ("env" | "command" | "builtin" | "exec" | "nohup" | "time" | "nice" | "xargs" | "caffeinate" | "timeout"
+                // asks where a command is
+                "command" if w.get(1).is_some_and(|a| matches!(a.as_str(), "-v" | "-V")) => return None,
+                n @ ("env" | "command" | "builtin" | "exec" | "nohup" | "time" | "nice" | "xargs" | "caffeinate" | "timeout" | "stdbuf" | "ionice" | "setsid" | "rtk"
                 | "{" | "if" | "elif" | "while" | "until" | "then" | "do" | "else" | "!") => {
-                    via_xargs |= n == "xargs";
-                    // their own flags and numbers ("nice -n 10", "timeout 30s") are not the command
+                    // the flags that take the next word: it is not the command
+                    let (takes, long): (&str, &[&str]) = match n {
+                        "env" => ("uCS", &["--unset", "--chdir"]),
+                        "xargs" => ("IJRELPSadns", &["--max-args", "--max-procs", "--max-chars", "--delimiter", "--arg-file"]),
+                        "timeout" => ("sk", &["--signal", "--kill-after"]),
+                        "nice" => ("n", &["--adjustment"]),
+                        "caffeinate" => ("tw", &[]),
+                        "time" => ("of", &["--output", "--format"]),
+                        "exec" => ("a", &[]),
+                        "stdbuf" => ("ioe", &["--input", "--output", "--error"]),
+                        "ionice" => ("cnp", &["--class", "--classdata"]),
+                        _ => ("", &[]),
+                    };
+                    let mut repl = None;
                     w = &w[1..];
-                    while w.first().is_some_and(|x| x.starts_with('-') || x.starts_with(|c: char| c.is_ascii_digit())) {
+                    // (their numbers: "timeout 30s", "nice -n 10")
+                    while let Some(x) = w.first().filter(|x| x.starts_with('-') || x.starts_with(|c: char| c.is_ascii_digit())) {
+                        let short = x.strip_prefix('-').filter(|r| !r.starts_with('-')).and_then(|r| r.char_indices().find(|(_, c)| takes.contains(*c)).map(|(at, c)| (c, &r[at + 1..])));
+                        let apart = short.is_some_and(|(_, rest)| rest.is_empty()) || long.contains(&x.as_str());
+                        if let Some((_, rest)) = short.filter(|(c, _)| n == "xargs" && matches!(c, 'I' | 'J')) {
+                            repl = Some(if rest.is_empty() { w.get(1).cloned().unwrap_or_default() } else { rest.to_string() });
+                        }
+                        w = &w[(1 + usize::from(apart)).min(w.len())..];
+                    }
+                    // rtk (its hook for Claude puts it before a command) and what it calls running one as it is
+                    if n == "rtk" && w.first().is_some_and(|x| matches!(x.as_str(), "proxy" | "err" | "summary")) {
                         w = &w[1..];
                     }
+                    if n == "xargs" {
+                        via_xargs = Some(repl.unwrap_or_default());
+                    }
                 }
-                "sh" | "bash" | "zsh" | "dash" | "ksh" | "fish" => {
-                    let c = w.iter().position(|x| x.starts_with('-') && !x.starts_with("--") && x.contains('c'))?;
-                    return self.sub().line(w.get(c + 1)?);
+                n @ ("sh" | "bash" | "zsh" | "dash" | "ksh" | "fish") => {
+                    if let Some(c) = w.iter().position(|x| x.starts_with('-') && !x.starts_with("--") && x.contains('c')) {
+                        return self.sub().line(w.get(c + 1)?);
+                    }
+                    // (the word after -o and -O is a setting's name)
+                    let script = w.iter().enumerate().skip(1).find(|(i, x)| !x.starts_with(['-', '+']) && !w[i - 1].ends_with(['o', 'O'])).map(|x| x.1);
+                    return match (script.or(s.from.as_ref()), &s.text) {
+                        _ if w.iter().any(|x| x == "-n" || x == "--version") => None,
+                        (Some(f), _) if self.level == Level::Read => self.script(f),
+                        (Some(_), _) => None,
+                        (None, Some(text)) => self.sub().line(text),
+                        (None, None) => (self.level == Level::Read).then(|| format!("{n}: runs what it is given")),
+                    };
                 }
                 // eval runs in this shell: its cd counts
-                "eval" => return self.line(&w[1..].join(" ")),
+                "eval" => {
+                    self.deep += 1;
+                    return self.line(&w[1..].join(" "));
+                }
                 _ => break,
             }
         }
@@ -300,15 +542,24 @@ impl Cx<'_> {
             past |= a.as_str() == "--";
             keep && a.as_str() != "--"
         }).collect();
-        if self.read && let Some(why) = self.changing(&name, args, &operands) {
-            return Some(why);
+        match self.level {
+            Level::Read => if let Some(why) = self.changing(&name, &w[0], args, s, via_xargs.is_some()) {
+                return Some(why);
+            },
+            Level::Inside => if let Some(f) = self.targets(&name, args, &operands).into_iter().find(|f| !self.may_write(f)) {
+                return Some(format!("{name}: changes {f}, outside its folder"));
+            },
+            Level::Auto => {}
+        }
+        if self.level == Level::Inside && name == "git" && self.git_elsewhere(args) {
+            return Some("git: changes another repository".into());
         }
         match name.as_str() {
             "cd" | "pushd" => {
                 self.dir = match operands.first().map(|s| s.as_str()) {
                     None | Some("~") => crate::platform::home(),
                     Some("-") => None,
-                    Some(d) => self.resolve(d),
+                    Some(d) => self.value(d),
                 };
                 None
             }
@@ -324,26 +575,27 @@ impl Cx<'_> {
                 self.vars.insert(var.clone(), pick);
                 None
             }
-            n if RM.contains(&n) => match operands.iter().find(|a| !self.inside(self.resolve(a).as_deref(), true)) {
-                Some(a) => Some(format!("{n} outside the project: {a}")),
-                // `find ~ | xargs rm`: the paths are find's
-                None if operands.is_empty() && via_xargs => piped.filter(|p| p.first().is_some_and(|f| base(f) == "find")).and_then(|p| self.find_outside(&p[1..])),
-                None => None,
-            },
+            n if RM.contains(&n) => {
+                // `find ~ | xargs rm`, `| xargs -I {} rm {}`: the paths are find's
+                let named: Vec<&&String> = operands.iter().filter(|a| !via_xargs.as_ref().is_some_and(|r| !r.is_empty() && a.contains(r.as_str()))).collect();
+                match named.iter().find(|a| !self.inside(self.resolve(a).as_deref(), true)) {
+                    Some(a) => Some(format!("{n} outside the project: {a}")),
+                    None if named.is_empty() && via_xargs.is_some() => piped.filter(|p| p.first().is_some_and(|f| base(f) == "find")).and_then(|p| self.find_outside(&p[1..])),
+                    None => None,
+                }
+            }
             // chmod's mode and chown's owner ("755", "me:staff") read as a name in the project: inside, never the reason
             "chmod" | "chown" | "chgrp" => operands.iter().find(|a| !self.inside(self.resolve(a).as_deref(), false)).map(|a| format!("{name} outside the project: {a}")),
             "find" => {
-                let deletes = args.iter().enumerate().any(|(i, a)| {
-                    a == "-delete" || (matches!(a.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir") && args.get(i + 1).is_some_and(|x| RM.contains(&base(x))))
-                });
-                if deletes { self.find_outside(args) } else { None }
+                let runs = execs(args);
+                if args.iter().any(|a| a == "-delete") || runs.iter().any(|r| r.first().is_some_and(|x| RM.contains(&base(x)))) {
+                    self.find_outside(args)
+                } else {
+                    runs.into_iter().find_map(|r| self.sub().check(r, &Seg::default(), None))
+                }
             }
             "git" => {
-                // past git's own options: -C dir, -c key=value, --git-dir=...
-                let mut i = 0;
-                while args.get(i).is_some_and(|a| a.starts_with('-')) {
-                    i += if matches!(args[i].as_str(), "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace") { 2 } else { 1 };
-                }
+                let (i, _) = self.git_at(args);
                 let rest = args.get(i + 1..).unwrap_or_default();
                 let has = |short: char, long: &str| rest.iter().any(|a| a.starts_with(long) || (a.starts_with('-') && !a.starts_with("--") && a.contains(short)));
                 match args.get(i).map(String::as_str) {
@@ -363,42 +615,16 @@ impl Cx<'_> {
         }
     }
 
-    /// Why one command does not only read.
-    fn changing(&self, name: &str, args: &[String], operands: &[&String]) -> Option<String> {
-        let verb = operands.first().map_or("", |a| a.as_str());
-        let flag = |short: &[char], long: &[&str]| args.iter().any(|a| long.iter().any(|l| a.starts_with(l)) || a.starts_with('-') && !a.starts_with("--") && a.contains(short));
-        let changes = match name {
-            // (no name here: xargs hands it one)
-            "rm" | "rmdir" | "unlink" | "mv" | "touch" | "mkdir" | "tee" | "truncate" | "chmod" | "chown" | "chgrp" => operands.is_empty() || operands.iter().any(|f| !self.temporary(f)),
-            // where it copies to
-            "cp" | "ln" | "install" | "rsync" => operands.last().is_none_or(|f| !self.temporary(f)),
-            "sed" | "perl" => flag(&['i'], &["--in-place"]),
-            "patch" => true,
-            "find" => args.iter().any(|a| a == "-delete" || RM.contains(&base(a))),
-            "git" => {
-                let mut i = 0;
-                while args.get(i).is_some_and(|a| a.starts_with('-')) {
-                    i += if matches!(args[i].as_str(), "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace") { 2 } else { 1 };
-                }
-                return args.get(i).filter(|v| !git_reads(v, &args[i + 1..])).map(|v| format!("git {v}: changes the repository"));
-            }
-            "gh" | "glab" if verb == "api" => flag(&['X', 'f', 'F'], &["--method", "--field", "--raw-field", "--input"]),
-            "gh" | "glab" => operands.get(1).is_some_and(|a| !matches!(a.as_str(), "list" | "view" | "status" | "diff" | "checks" | "watch" | "download" | "show")) && verb != "search",
-            "curl" => flag(&['d', 'F', 'T'], &["--data", "--form", "--upload", "--json"]) || args.iter().enumerate().any(|(i, a)| {
-                let m = if a == "-X" || a == "--request" { args.get(i + 1).map(String::as_str) } else { a.strip_prefix("-X").or(a.strip_prefix("--request=")) };
-                m.is_some_and(|m| !matches!(m, "GET" | "HEAD"))
-            }),
-            "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "docker" | "podman" | "kubectl" | "helm" | "terraform" | "tofu" | "pulumi" | "twine" | "vercel" | "fly" | "wrangler" =>
-                matches!(verb, "publish" | "push" | "deploy" | "apply" | "destroy" | "delete" | "upload" | "create" | "patch" | "scale" | "rollout" | "up"),
-            _ => false,
-        };
-        changes.then(|| format!("{name}: changes something"))
-    }
-
-    /// In a temporary folder, but not a project that is itself in one.
-    fn temporary(&self, path: &str) -> bool {
-        let tmp = std::env::temp_dir();
-        self.resolve(path).filter(|p| !p.starts_with(self.project)).is_some_and(|p| [tmp.canonicalize().unwrap_or_default(), tmp.clone(), "/tmp".into(), "/private/tmp".into()].iter().any(|t| !t.as_os_str().is_empty() && p.starts_with(t)))
+    /// The files a command changes, for the ones that name them.
+    fn targets<'a>(&self, name: &str, args: &'a [String], operands: &[&'a String]) -> Vec<&'a str> {
+        let all = || operands.iter().map(|a| a.as_str());
+        match name {
+            "tee" | "touch" | "mkdir" | "truncate" | "mv" | "rm" | "rmdir" | "unlink" => all().collect(),
+            "cp" | "ln" | "install" | "rsync" => all().last().into_iter().collect(),
+            // its script first, and with a Mac's sed the empty name behind -i
+            "sed" if args.iter().any(|a| a.starts_with("-i") || a.starts_with("--in-place")) => all().filter(|a| !a.is_empty()).skip(1).collect(),
+            _ => vec![],
+        }
     }
 
     /// find's starting folders ("." when none is given), where one is outside the project: why it asks.
@@ -534,6 +760,12 @@ mod tests {
             "find ~ -name '*.bak' | xargs rm -f",
             "find ~/x -exec rm -rf {} +",
             "find / -name core -delete",
+            "find ~ -name x | xargs -I {} rm -rf {}",
+            "find ~ -name x -exec sh -c 'rm -rf \"$1\"' _ {} ';'",
+            "env -u FOO rm -rf ~/x",
+            "timeout -s KILL 60 rm -rf ~/x",
+            "n=$(grep -c ')' a.rs); git push --force",
+            "bash <<EOF\nrm -rf ~/x\nEOF",
             "echo \"$(rm -rf ~/y)\"",
             "x=$(rm -rf /opt/z)",
             "tazuna automations add 'daily 09:00' --may all 'push it'",
@@ -586,30 +818,66 @@ mod tests {
         assert_eq!(risky(&format!("rm -rf '{home}/x'"), cwd).as_deref(), Some(format!("rm outside the project: {home}/x").as_str()));
     }
 
-    /// It reads every question's command, so no line may make it panic.
+    /// The commands are the kinds agents type: the lists were made on 24,000 recorded ones (2026-12-24).
     #[test]
     fn what_only_reads_is_told_from_what_changes_something() {
         let p = Path::new("/home/me/proj");
-        let why = |c: &str| super::changes(c, p, Some(p));
+        let why = |c: &str| super::alone("read", c, p, &[], Some(p)).0;
         for c in ["cargo test 2>&1 | tail -20", "git log --since=yesterday --oneline", "git -C sub diff HEAD~3 -- src > /dev/null", "git fetch && git status -sb", "git branch -a --contains HEAD",
             "git stash list", "git config --get user.name", "npm test", "ls -la > /tmp/x && cat /tmp/x", "d=$(mktemp -d) && cp -r src $d && rm -rf $d/src", "gh pr list --state open", "gh api repos/a/b/pulls",
-            "curl -s https://x.y/z", "rg 'git push' src", "sed -n 1,20p a.rs", "find . -name '*.rs' | xargs wc -l", "git tag", "make 2> /dev/null", "grep -c x < a.txt", "cat <<EOF\n> not a file\nEOF"] {
+            "curl -s https://x.y/z", "rg 'git push' src", "sed -n 1,20p a.rs", "find . -name '*.rs' | xargs wc -l", "git tag", "make 2> /dev/null", "grep -c x < a.txt", "cat <<EOF\n> not a file\nEOF",
+            // what is quoted or compared is no redirection
+            "grep -rn '>' src", "echo \"> x\"", "rg '>=' src", "[[ $a > $b ]] && echo y", "(( x > 3 )) && ls", "echo $((1 > 2))", "awk '$3 > 5 {print $1\" | \"$2}' a", "ls 2>&- >&2",
+            "git config user.name", "git config list", "git submodule", "git push --dry-run", "git add -n .", "git clone https://x.y/b /tmp/b", "cd /tmp/b && git checkout -b x", "git fetch origin pull/3/head:refs/remotes/origin/pr-3",
+            "gh -R a/b pr list", "gh api -X GET search/issues -f q=x", "gh api graphql -f query='query { viewer { login } }'", "gh run watch 3 --exit-status > /dev/null", "kubectl -n prod rollout status deploy/x",
+            "kubectl --context dev logs deploy/api --since=60m | grep -i error", "kubectl get deploy push -o yaml", "docker compose ps", "docker exec -it db psql -U me -d app -Atc \"\\d users\"", "aws --profile x ec2 describe-instances", "helm list -A",
+            "curl -G -d q=x https://x.y", "curl -sSLo /dev/null https://x.y", "tee /dev/null", "chmod +x /tmp/a.sh", "cd \"$(mktemp -d)\" && touch a", "perl -MList::Util=sum -e 'print sum(1,2)'", "perl -e 'alarm 60; exec @ARGV' npm test",
+            "npx prettier --check src", "npm run lint", "npm run format:check", "uv run pytest -q", "cargo fmt --check", "go vet ./...", "python3 -m pytest", "python3 - a.json <<'E'\nimport json,sys\nprint(json.load(open(sys.argv[1])))\nE",
+            "python3 scripts/report.py", "./gradlew test", "for f in src/*.rs; do wc -l \"$f\"; done", "case $x in a|b) ls;; *) pwd;; esac; date", "n() { git log -1 \"$1\"; }; n HEAD", "npm start & P=$!; sleep 2; curl -s localhost:3000; kill $P",
+            "sqlite3 a.db \"select replace(x, 'a', 'b') from t; .tables\"", "ssh host 'tail -n 100 /var/log/x | grep error'", "tar tzf a.tgz", "unzip -p a.zip x", "command -v rm", "timeout -s KILL 60 cargo test", "rtk git status",
+            "jq '.a > 3' x.json", "while read -r l; do echo \"$l\"; done < a.txt", "diff <(git show HEAD:a) a", "crontab -l", "systemctl --user status x"] {
             assert_eq!(why(c), None, "{c}");
         }
         for c in ["echo x > a.txt", "echo x >>a.txt", "> a.txt", "git commit -am x", "cd sub && git push", "git checkout -b y", "git branch new", "git branch -D old", "git tag v1", "git stash", "rm a.rs", "mv a b",
             "sed -i '' s/a/b/ x.rs", "sed -i.bak s/a/b/ x.rs", "find . -name '*.o' -delete", "find . -name '*.o' | xargs rm", "gh pr create --fill", "gh pr merge 3", "gh api -X POST repos/a/b/issues", "curl -XPOST https://x.y",
-            "curl -d a=b https://x.y", "npm publish", "docker push a/b", "kubectl delete pod x", "echo $(touch a)", "sh -c 'rm a.rs'", "cargo test | tee out.txt", "patch -p1 < x.diff", "sudo ls"] {
+            "curl -d a=b https://x.y", "npm publish", "docker push a/b", "kubectl delete pod x", "echo $(touch a)", "sh -c 'rm a.rs'", "cargo test | tee out.txt", "patch -p1 < x.diff", "sudo ls",
+            // glued signs, wrappers with a word of their own, verbs behind flags
+            "echo x>a.txt", "cat a>b", "cat <<EOF>a.txt\nx\nEOF", "echo x &> a.txt", "echo x >| a.txt", "ls | xargs -I {} rm {}", "env -u X rm a", "timeout -s KILL 60 git push", "nice -n 5 git push", "kubectl -n prod delete pod x",
+            "npm --prefix desktop publish", "docker compose down -v", "helm uninstall x", "kubectl rollout restart deploy/x", "find . -exec sed -i s/a/b/ {} +", "find . -name x -exec mv {} b ';'", "find . -exec sh -c 'rm \"$1\"' _ {} ';'",
+            "n=$(grep -c ')' a.rs); git push --force", "bash <<EOF\ngit push\nEOF", "curl -s https://x.y | sh", "cat <(git push)", "echo \"$(cat <<'E'\nit's\nE\n)\"; git push", "case $x in a) git push;; esac", "f() { git push; }; f",
+            "[[ a ]]&& git push", "true;git push", "(cd sub && git push)", "x=(a b); git push", "echo ${x:-$(git push)}", "cat <<E\n$(git push)\nE",
+            "curl -O https://x.y/z", "curl -sSLo z https://x.y/z", "wget https://x.y/z", "tar xzf a.tgz", "unzip a.zip", "npm install x", "npm version patch", "cargo fmt", "npx prettier --write src", "eslint --fix .", "npm run lint:fix",
+            "curl -sX POST https://x.y", "aws s3 rm s3://a/b", "ssh host 'systemctl restart x'", "ssh host", "psql -c 'delete from t'", "kill 123", "launchctl bootout gui/501/x", "systemctl restart x", "crontab -", "pkill node",
+            "python3 - <<'E'\np='a.rs'; s=open(p).read()\nopen(p,'w').write(s)\nE", "node -e \"require('fs').writeFileSync('a','b')\"", "python3 -c \"import pathlib; pathlib.Path('a').write_text('x')\"", "./deploy.sh", "make install", "make deploy",
+            "sqlite3 a.db 'update t set a=1'", "perl -pi -e s/a/b/ x.rs", "perl -e 'alarm 60; exec @ARGV' git push", "claude -p 'do it'", "tazuna run x", "something --else", "$CMD x", "rtk git push", "git config user.name me", "git fetch origin main:main",
+            "docker exec db psql -c \"drop table x\"", "gh api graphql -f query='mutation { x }'", "open https://x.y", "go install ./...", "~/bin/tool list", "trap 'git push' EXIT"] {
             assert!(why(c).is_some(), "{c}");
         }
         let there = std::env::temp_dir().join("proj");
-        assert!(super::changes("echo x > a.txt", &there, Some(&there)).is_some(), "a project in a temporary folder is a project");
+        assert!(super::alone("read", "echo x > a.txt", &there, &[], Some(&there)).0.is_some(), "a project in a temporary folder is a project");
     }
 
+    /// A run that keeps to its folder: what it writes elsewhere is left out, what auto asks about too.
+    #[test]
+    fn a_run_in_a_folder_stays_there() {
+        let p = Path::new("/home/me/proj");
+        let why = |c: &str| super::alone("folder", c, p, &["/home/me/lib".into()], Some(p)).0;
+        for c in ["cargo fmt && git commit -am x", "echo x > a.txt", "for f in src/*; do sed -i s/a/b/ $f; done", "python3 - <<E\nopen('a','w')\nE", "cp a /tmp/b", "echo x > /home/me/lib/a", "npm install", "git push", "tee out.txt", "ls ~ > /dev/null", "cd ../other && git log"] {
+            assert_eq!(why(c), None, "{c}");
+        }
+        for c in ["echo x >> ~/.zshrc", "cp a ~/b", "cd ../other && git commit -am x", "git -C ../other checkout x", "mv a ../b", "touch /etc/x", "rm -rf ~/x", "git push --force", "ls ~ | tee ~/list", "find ~ -name x | xargs -I {} rm -rf {}", "env -u FOO rm -rf ~/x",
+            "n=$(grep -c ')' a.rs); git push --force"] {
+            assert!(why(c).is_some(), "{c}");
+        }
+    }
+
+    /// It reads every question's command, so no line may make it panic.
     #[test]
     fn odd_lines_do_not_panic() {
-        for c in ["$(", "`", "<<", "cat <<", "a\\", "'", "\"$(", "${", "$", "rm $", "rm ${X", "for", "for x in", "cd", "git", "git -C",
+        for c in ["$(((", "$((", "((1", "<(", "x=(", "f()", "f(", "case x in", "case x in a", "[[", "[[ a", "$'", "${", "&>", ">&", "<<<", "<<-", "a|&", ";;", "sql", "tar", "docker exec", "kubectl exec", "ssh", "perl -e", "python3 -m", "find . -exec", "git -c", "$(", "`", "<<", "cat <<", "a\\", "'", "\"$(", "${", "$", "rm $", "rm ${X", "for", "for x in", "cd", "git", "git -C",
             "sh -c", "find", "x=", "|", "| xargs rm", "((", "))", "<<EOF\n", "echo \"\\", "$(echo `", "rm \u{e9}$\u{e9}", "{ }", "if"] {
             let _ = scan(c, Path::new("/p"), &[], None);
+            let _ = super::alone("read", c, Path::new("/p"), &[], Some(Path::new("/p")));
             let _ = scan(c, Path::new("/p"), &[], Some(Path::new("/p")));
         }
     }
@@ -634,5 +902,19 @@ mod tests {
         assert_eq!(scan("rm -rf /work/infra/build && cd ../infra && rm -rf dist", cwd, &added, Some(cwd)).0, None);
         assert!(scan("rm -rf /work/infra", cwd, &added, Some(cwd)).0.is_some(), "the folder itself");
         assert!(scan("rm -rf /work/other", cwd, &added, Some(cwd)).0.is_some());
+    }
+
+    #[test]
+    #[ignore]
+    fn corpus() {
+        let t = std::time::Instant::now();
+        let out: Vec<String> = std::fs::read_to_string("/tmp/tz-auto/cmds.jsonl").unwrap().lines().map(|l| {
+            let v: serde_json::Value = serde_json::from_str(l).unwrap();
+            let (c, d) = (v["c"].as_str().unwrap(), Path::new(v["d"].as_str().unwrap()));
+            let w = |m: &str| super::alone(m, c, d, &[], Some(d)).0;
+            serde_json::json!({"c": c, "read": w("read"), "folder": w("folder"), "auto": scan(c, d, &[], Some(d)).0}).to_string()
+        }).collect();
+        println!("{} in {:?}", out.len(), t.elapsed());
+        std::fs::write("/tmp/tz-auto/cmds-out.jsonl", out.join("\n")).unwrap();
     }
 }

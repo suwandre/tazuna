@@ -550,36 +550,60 @@ fn always_key(req: &Value) -> String {
 
 /// How far "always" reaches for a tool, as the question shows it.
 fn always_scope(tool: &str) -> &'static str {
-    if matches!(tool, "Bash" | "mcp__lean__bash" | "PowerShell" | "bash") { "this command" } else { "this tool" }
+    if matches!(tool, "Bash" | "Monitor" | "mcp__lean__bash" | "PowerShell" | "bash") { "this command" } else { "this tool" }
 }
 
-/// What an automation's run does without anybody there (automations.rs): a question to the user never, everything else in
-/// "all"; the rest as auto does, no destructive command, and reading alone also no edit, no command that changes something
-/// (`risky` has it: risky.rs `changes`) and no tool of another server that does not say it reads.
-fn alone_may(may: &str, tool: &str, risky: bool) -> bool {
+/// claude's own tools and the own loop's that change nothing of the user's by themselves; what an agent of theirs does is
+/// asked about on its own.
+const QUIET: [&str; 37] = ["Read", "Glob", "Grep", "LS", "NotebookRead", "LSP", "WebFetch", "WebSearch", "Agent", "Task", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate", "TaskOutput", "TaskStop", "TodoWrite", "TodoRead",
+    "BashOutput", "KillShell", "KillBash", "Skill", "ToolSearch", "ListMcpResourcesTool", "ReadMcpResourceTool", "ReadMcpResourceDirTool", "EnterPlanMode", "StructuredOutput", "PushNotification",
+    "read", "search", "list", "grep", "glob", "fetch", "agent", "earlier"];
+
+/// Why an automation's run (automations.rs) may not make this call, with nobody there to ask: None where it may. A question
+/// to the user never; the rest in "all". Else no destructive command and nothing outside its folder, and in "read" no
+/// edit, no command that is not known to only read (risky.rs `alone`), and of another server only what says that it reads.
+/// A tool of claude's that is not known here is left out: it may reach further than the folder.
+fn alone_refuses(may: &str, tool: &str, input: &Value, cwd: &std::path::Path, added: &[PathBuf], start: Option<&std::path::Path>) -> Option<String> {
+    if matches!(tool, "AskUserQuestion" | "ExitPlanMode") {
+        return Some("nobody is there to answer".into());
+    }
+    if may == "all" {
+        return None;
+    }
+    if always_scope(tool) == "this command" {
+        // (Monitor also listens, without a command)
+        return input["command"].as_str().and_then(|c| crate::risky::alone(may, c, cwd, added, start).0);
+    }
     let name = own_tool(tool);
-    if matches!(tool, "AskUserQuestion" | "ExitPlanMode") || may == "all" {
-        return may == "all" && !matches!(tool, "AskUserQuestion" | "ExitPlanMode");
+    if matches!(name, "write" | "edit" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") && (name == tool || tool.starts_with("mcp__lean__")) {
+        let path = ["file_path", "notebook_path", "path"].iter().find_map(|k| input[*k].as_str()).unwrap_or_default();
+        return match crate::engine::edits_alone(cwd, added, path) {
+            Some(crate::engine::Place::Temporary) => None,
+            _ if may == "read" => Some("it may only read".into()),
+            Some(crate::engine::Place::Project) => None,
+            None => Some(format!("{path} is outside its folder")),
+        };
     }
-    if may == "read" && matches!(name, "write" | "edit" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") {
-        return false;
+    if name == tool || tool.starts_with("mcp__lean__") || (name == "earlier" && tool == format!("mcp__{HISTORY}__earlier")) {
+        return (!QUIET.contains(&name)).then(|| format!("{name} is not for a run with nobody there"));
     }
-    if may == "read" && name != tool && !tool.starts_with("mcp__lean__") {
-        // "slack_read_thread", "getJiraIssue"
-        let mut words = vec![String::new()];
-        for c in name.chars() {
-            if !c.is_alphanumeric() || c.is_uppercase() {
-                words.push(String::new());
-            }
-            if c.is_alphanumeric() {
-                words.last_mut().unwrap().extend(c.to_lowercase());
-            }
-        }
-        let has = |those: &[&str]| words.iter().any(|w| those.contains(&w.as_str()));
-        return has(&["get", "list", "search", "read", "find", "fetch", "query", "view", "show", "describe", "lookup"])
-            && !has(&["create", "update", "delete", "send", "write", "add", "edit", "post", "remove", "move", "set", "transition", "merge", "run"]);
+    if may != "read" {
+        return None;
     }
-    !risky
+    // "slack_read_thread", "getJiraIssue"; a database's query by what it asks
+    let words = crate::risky::words(name);
+    let has = |those: &[&str]| words.iter().any(|w| those.contains(&w.as_str()));
+    let starts = |q: &str| q.split_whitespace().next().is_some_and(|w| ["select", "with", "insert", "update", "delete", "drop", "create", "alter", "truncate"].iter().any(|k| w.eq_ignore_ascii_case(k)));
+    let asked = ["sql", "statement"].iter().find_map(|k| input[*k].as_str()).or_else(|| input["query"].as_str().filter(|q| has(&["sql", "execute", "statement"]) || has(&["query"]) && starts(q)));
+    let changes = has(&["create", "update", "delete", "send", "write", "add", "edit", "post", "remove", "move", "set", "transition", "merge", "run", "execute", "exec", "archive", "call", "invoke", "trigger", "close", "reopen",
+        "approve", "reject", "assign", "cancel", "start", "stop", "restart", "deploy", "publish", "upload", "upsert", "insert", "drop", "put", "patch", "apply", "submit", "share", "invite", "mark", "react", "reply", "comment",
+        "schedule", "book", "pay", "save", "rename", "duplicate", "copy", "import", "install", "enable", "disable", "reset", "clear", "click", "type", "fill", "press", "navigate", "evaluate", "sync", "subscribe", "join", "leave"]);
+    let reads = has(&["get", "list", "search", "read", "find", "fetch", "query", "view", "show", "describe", "lookup", "count", "check", "status"]);
+    let ok = match asked {
+        Some(q) => crate::risky::sql(q),
+        None => reads && !changes,
+    };
+    (!ok).then(|| "it may only read, and this tool does not say that it does".into())
 }
 
 /// A tool's name without its server ("mcp__lean__edit": edit).
@@ -2123,7 +2147,7 @@ impl Live {
         let mut answer = if allow {
             json!({"behavior": "allow", "updatedInput": req["request"]["input"]})
         } else if self.alone.is_some() {
-            json!({"behavior": "deny", "message": "Nobody is here to approve this: it is an automation's run, and the user did not let it do this. Leave it out and do the rest; tazuna lists it for the user."})
+            json!({"behavior": "deny", "message": format!("The user did not let this automation do that, and nobody is here to approve it ({}). Do not work around it: leave it out and do the rest; tazuna lists it for the user.", req["request"]["why"].as_str().unwrap_or("not allowed"))})
         } else if self.mode == "headless" {
             json!({"behavior": "deny", "message": "No user is present in this run, so nobody can answer or approve this. Decide with your best judgment and continue."})
         } else {
@@ -2787,12 +2811,16 @@ impl Live {
                                 _ => false,
                             };
                         if let Some(may) = &self.alone {
-                            let tool = tool_name.unwrap_or_default();
-                            let changes = may == "read" && always_scope(tool) == "this command"
-                                && crate::risky::changes(e["request"]["input"]["command"].as_str().unwrap_or_default(), &self.cwd, Some(&self.cwd)).is_some();
-                            let ok = !from_text && (!outside || may == "all") && alone_may(may, tool, risky.is_some() || changes);
-                            if !ok {
+                            // where its shell is: the own loop says it, claude's lean one is followed
+                            let told = e["request"]["dir"].as_str().map(PathBuf::from);
+                            let start = told.or_else(|| if tool_name == Some("mcp__lean__bash") { self.shell_dir.clone() } else { Some(self.cwd.clone()) });
+                            let why = if from_text { Some("the model wrote this call as text".to_string()) } else {
+                                alone_refuses(may, tool_name.unwrap_or_default(), &e["request"]["input"], &self.cwd, &self.add_dirs, start.as_deref())
+                            };
+                            let ok = why.is_none();
+                            if let Some(why) = why {
                                 self.leave_out(&e);
+                                e["request"]["why"] = json!(why);
                             }
                             self.respond(&e, ok, None);
                         } else if !from_text && !outside && (handoff_free || self.handoff.is_none() && (self.allowed.contains(&always_key(&e)) || self.auto_allows(&e, risky.is_none()))) {
@@ -3697,6 +3725,11 @@ impl Live {
                 cmd.env_remove(k);
             }
             cmd.envs(self.earlier_env());
+            // an automation's run: every call comes here
+            cmd.env_remove("TAZUNA_ALONE");
+            if self.alone.as_deref().is_some_and(|m| m != "all") {
+                cmd.env("TAZUNA_ALONE", "1");
+            }
             // the added folders count as the project in its permission checks (engine.rs `added_dirs`)
             if !self.add_dirs.is_empty() && let Ok(dirs) = std::env::join_paths(&self.add_dirs) {
                 cmd.env("TAZUNA_ADD_DIRS", dirs);
@@ -3948,7 +3981,11 @@ impl Live {
         // rules win over allow rules; the other modes keep the user's rules as claude reads them.
         // ponytail: a process started in ask, edits or plan and switched to auto keeps those rules; restart it if that matters
         if matches!(self.permission_mode.as_str(), "auto" | "bypassPermissions") && self.mode != "headless" && self.handoff.is_none() {
-            settings["permissions"]["ask"] = json!(["Bash", "mcp__lean__bash"]);
+            settings["permissions"]["ask"] = json!(["Bash", "Monitor", "mcp__lean__bash"]);
+        }
+        // an automation's run: every call comes here (`alone_refuses`), whatever the project's settings allow
+        if self.alone.as_deref().is_some_and(|m| m != "all") {
+            settings["permissions"]["ask"] = json!(["*", "mcp__*", "Bash", "Monitor", "Edit", "Write", "NotebookEdit", "WebFetch"]);
         }
         if settings != json!({}) {
             cmd.args(["--settings", &settings.to_string()]);
@@ -4261,14 +4298,22 @@ mod tests {
 
     #[test]
     fn what_a_run_may_do_alone() {
-        for (may, tool, risky, ok) in [
-            ("read", "Bash", false, true), ("read", "bash", true, false), ("read", "Edit", false, false), ("read", "mcp__lean__write", false, false), ("read", "mcp__lean__bash", false, true), ("read", "WebFetch", false, true),
-            ("read", "mcp__slack__slack_read_thread", false, true), ("read", "mcp__jira__getJiraIssue", false, true), ("read", "mcp__jira__addCommentToJiraIssue", false, false), ("read", "mcp__x__frobnicate", false, false),
-            ("read", "mcp__x__set_target", false, false), ("read", "mcp__x__get_address", false, true),
-            ("copy", "Edit", false, true), ("folder", "Bash", false, true), ("folder", "Bash", true, false), ("copy", "mcp__jira__addCommentToJiraIssue", false, true),
-            ("all", "Bash", true, true), ("all", "AskUserQuestion", false, false), ("folder", "AskUserQuestion", false, false), ("all", "ExitPlanMode", false, false),
+        let cwd = std::env::current_dir().unwrap();
+        let tmp = std::env::temp_dir().join("tazuna-alone.txt");
+        let (sh, file) = (|c: &str| json!({"command": c}), |p: &str| json!({"file_path": p}));
+        for (may, tool, input, ok) in [
+            ("read", "Bash", sh("git log -3"), true), ("read", "bash", sh("git commit -am x"), false), ("read", "mcp__lean__bash", sh("ls"), true), ("read", "Monitor", sh("git push"), false), ("folder", "Monitor", sh("git push --force"), false),
+            ("read", "Edit", file("src/main.rs"), false), ("read", "mcp__lean__write", json!({"path": "a.txt"}), false), ("read", "Write", file(&tmp.to_string_lossy()), true), ("read", "WebFetch", json!({}), true),
+            ("read", "RemoteTrigger", json!({}), false), ("copy", "CronCreate", json!({}), false), ("folder", "SomethingNew", json!({}), false), ("read", "Agent", json!({}), true),
+            ("read", "mcp__slack__slack_read_thread", json!({}), true), ("read", "mcp__jira__getJiraIssue", json!({}), true), ("read", "mcp__jira__addCommentToJiraIssue", json!({}), false), ("read", "mcp__x__frobnicate", json!({}), false),
+            ("read", "mcp__x__set_target", json!({}), false), ("read", "mcp__x__get_address", json!({}), true), ("read", "mcp__x__get_and_archive", json!({}), false),
+            ("read", "mcp__db__execute_query", json!({"query": "select * from users"}), true), ("read", "mcp__db__execute_query", json!({"query": "delete from users"}), false), ("read", "mcp__db__query", json!({"sql": "DROP TABLE x"}), false),
+            ("read", "mcp__docs__query", json!({"query": "how to update a page"}), true),
+            ("copy", "Edit", file("src/main.rs"), true), ("copy", "Edit", file("../elsewhere.txt"), false), ("folder", "Write", file("/etc/hosts"), false), ("folder", "Edit", file(".git/hooks/pre-commit"), false),
+            ("folder", "Bash", sh("cargo build"), true), ("folder", "Bash", sh("rm -rf ~/x"), false), ("folder", "Bash", sh("echo x >> ~/.zshrc"), false), ("copy", "mcp__jira__addCommentToJiraIssue", json!({}), true),
+            ("all", "Bash", sh("git push --force"), true), ("all", "Edit", file("/etc/hosts"), true), ("all", "AskUserQuestion", json!({}), false), ("folder", "AskUserQuestion", json!({}), false), ("all", "ExitPlanMode", json!({}), false),
         ] {
-            assert_eq!(alone_may(may, tool, risky), ok, "{may} {tool} {risky}");
+            assert_eq!(alone_refuses(may, tool, &input, &cwd, &[], Some(&cwd)).is_none(), ok, "{may} {tool} {input}");
         }
     }
 
@@ -5388,7 +5433,7 @@ mod tests {
         let args = stub::started(&dir);
         assert_eq!(stub::flag(&args, "--permission-mode").as_deref(), Some("acceptEdits"));
         // every command comes to tazuna: an allow rule in the project's claude settings cannot let one past
-        assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains(r#""ask":["Bash","mcp__lean__bash"]"#)), "{args:?}");
+        assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains(r#""ask":["Bash","Monitor","mcp__lean__bash"]"#)), "{args:?}");
         let ask = |live: &Live, id: &str, tool: &str, cmd: &str| stub::feed(live, json!({"type": "control_request", "request_id": id,
             "request": {"subtype": "can_use_tool", "tool_name": tool, "input": {"command": cmd}}}));
         ask(&live, "r-1", "Bash", "ls -la && rm -rf target");
@@ -5419,6 +5464,33 @@ mod tests {
         assert!(got(r#""mode":"bypassPermissions""#), "full: claude's own");
         live.set_mode("auto");
         assert!(got(r#""mode":"acceptEdits""#), "auto reaches claude as acceptEdits");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An automation's run on claude: every call comes to tazuna, whatever the project's own settings allow, and is answered
+    /// there; what it may not do is kept for the user, with the reason for the model.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_alone_is_answered_by_what_it_may_do() {
+        let (mut live, dir) = stub::live("alone");
+        live.set_mode("default");
+        live.alone = Some("read".into());
+        live.send_typed("look around").unwrap();
+        let args = stub::started(&dir);
+        assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains(r#""ask":["*","mcp__*","Bash","Monitor","Edit","Write""#)), "{args:?}");
+        let got = |want: &str| (0..80).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(want)) || { std::thread::sleep(Duration::from_millis(25)); false });
+        for (id, tool, input, may) in [("a-1", "Bash", json!({"command": "git log -3"}), true), ("a-2", "Bash", json!({"command": "echo x>a.txt"}), false), ("a-3", "Monitor", json!({"command": "git push"}), false),
+            ("a-4", "Edit", json!({"file_path": "a.txt"}), false), ("a-5", "Read", json!({"file_path": "a.txt"}), true), ("a-6", "AskUserQuestion", json!({"questions": [{"question": "Which one?"}]}), false)] {
+            stub::feed(&live, json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input}}));
+            assert!(live.poll().iter().all(|(_, e)| e["type"] != "harness_permission") && live.pending.is_empty(), "{id} waits for nobody");
+            assert!(got(&format!(r#""request_id":"{id}""#)), "{id}");
+            let said = std::fs::read_to_string(dir.join("stdin")).unwrap();
+            let line = said.lines().find(|l| l.contains(&format!(r#""request_id":"{id}""#))).unwrap();
+            assert_eq!(line.contains(r#""behavior":"allow""#), may, "{line}");
+        }
+        assert!(std::fs::read_to_string(dir.join("stdin")).unwrap().contains("(writes a.txt)"), "the model hears why");
+        assert_eq!(live.left_out, ["echo x>a.txt", "git push", "edit a.txt", "Which one?"]);
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }

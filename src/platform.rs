@@ -702,6 +702,19 @@ pub fn lives(pid: u32) -> bool {
     }
 }
 
+/// Whether process `pid` is a tazuna, by its program's name.
+pub fn is_tazuna(pid: u32) -> bool {
+    let mut cmd = if cfg!(windows) { Command::new("tasklist") } else { Command::new("ps") };
+    if cfg!(windows) {
+        cmd.args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]);
+    } else {
+        cmd.args(["-p", &pid.to_string(), "-o", "comm="]);
+    }
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    cmd.output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("tazuna"))
+}
+
 /// This process gives way to every other from now on, on the disk too where the system can (macOS: the efficiency cores).
 pub fn give_way() {
     // SAFETY: each call changes this process's own priority, nothing else
