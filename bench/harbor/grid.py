@@ -3,7 +3,7 @@
 
     grid.py TASKS.txt --out ~/ranking --calls ~/log/calls.jsonl --binary ~/bin/tazuna [--slots 5] [--model glm-5.3-flash] [--price IN,CACHED,OUT]
 
-TASKS.txt: one "terminal-bench-2.1/NAME" or "deep-swe/NAME" a line, the longest first. A trial that broke before its agent or its
+TASKS.txt: one "terminal-bench-2.1/NAME" or "deep-swe/NAME" a line, the longest first; "NAME pi" runs it with that agent alone. A trial that broke before its agent or its
 grader ran is run once more; one that is done is not run again, so a stopped grid goes on where it was. A task's image goes
 when both are done (DeepSWE's are 4 GB each). Stops starting tasks once the meter says the budget is used up."""
 import argparse, json, os, subprocess, threading, time
@@ -73,10 +73,11 @@ def trial(bench, task, agent):
 
 
 def both(line):
+    line, *only = line.split()
     bench, task = line.split("/")
     if broke():
         return say(f"{task}: not started, the budget is used up")
-    t0, got = time.time(), {a: trial(bench, task, a) for a in AGENTS}
+    t0, got = time.time(), {a: trial(bench, task, a) for a in only or AGENTS}
     say(f"{task}: " + ", ".join(f"{a} {w}" for a, w in got.items()) + f", {(time.time() - t0) / 60:.0f} min")
     image = next((l.split('"')[1] for l in (WHERE[bench] / task / "task.toml").read_text().splitlines() if l.startswith("docker_image")), None)
     if image:

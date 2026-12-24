@@ -8,10 +8,11 @@
 Forwarding holds the real key, pins the upstream provider and the effort, and answers 402 once the calls cost --max-usd: what
 the upstream says a call cost, or with --price (input, cached, output per million) what its tokens come to. tazuna shapes its
 requests by the address: for Mortera hand it http://172.17.0.1:8790/mortera.cloud/v1.
---repair N asks up to N times more when an answer arrives with neither text nor a tool call (Mortera lost about 4% of GLM-5.3 Flash's
-on 2026-12-24): the agent sees one answer, the log every call. For an agent that takes such an answer as the end of its task (pi).
+--repair N asks up to N times more when an answer is lost on the way: nothing in it, its tool call dropped, or an error in the middle
+(see lost(); Mortera did it to about 1 in 25 of GLM-5.3 Flash's on 2026-12-24). The agent sees one answer, the log every call. Without
+it an agent takes what is left for the end of its task: 24 of pi's first 111 trials and 11 of tazuna's 136 ended that way, all failed.
 Replaying answers the first call of a trial with one bash call that runs script.sh, and the next with a closing line."""
-import argparse, json, threading, time, urllib.error, urllib.request
+import argparse, http.client, json, re, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -26,7 +27,7 @@ ap.add_argument("--effort")
 ap.add_argument("--price", type=lambda v: [float(x) for x in v.split(",")], help="USD per million: input,cached,output")
 ap.add_argument("--max-usd", type=float, default=1.0)
 ap.add_argument("--repair", type=int, default=0)
-ap.add_argument("--dump", help="a folder for the raw stream of every empty answer")
+ap.add_argument("--dump", help="a folder for the raw stream of every lost answer")
 ap.add_argument("--replay")
 A = ap.parse_args()
 KEY = Path(A.key_file).expanduser().read_text().strip() if A.key_file else ""
@@ -48,6 +49,18 @@ def cost(u, sent):
         return u.get("cost")
     cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens") or 0
     return ((u.get("prompt_tokens", sent / 4) - cached) * A.price[0] + cached * A.price[1] + u.get("completion_tokens", 0) * A.price[2]) / 1e6
+
+
+def lost(said, thought, tools, fin, usage):
+    """Why an answer that ended is not whole, None when it is. Some providers drop a tool call from the answer and bill it: what is
+    left is nothing, a piece of its tag ("<to"), an announcement ("Now the tests:"), or far less text than the tokens come to
+    (a whole answer has 2.4 characters a token or more)."""
+    if tools or fin == "length":
+        return None
+    if not said.strip():
+        return "empty"
+    cut = re.search(r"(:|<(t|to|too|tool\w*))$", said.strip()) or len(said) + thought < 1.5 * (usage.get("completion_tokens") or 0)
+    return "cut" if cut else None
 
 
 class H(BaseHTTPRequestHandler):
@@ -84,16 +97,22 @@ class H(BaseHTTPRequestHandler):
             q["usage"] = {"include": True}
         data, begun = json.dumps(q).encode(), False
         for left in range(A.repair, -1, -1):
-            t0, usage, who, empty = time.time(), {}, None, False
+            t0, usage, who, why = time.time(), {}, None, None
             req = urllib.request.Request(A.upstream + "/chat/completions", data, {"content-type": "application/json", "authorization": "Bearer " + KEY})
             try:
                 r = urllib.request.urlopen(req, timeout=900)
             except urllib.error.HTTPError as e:
                 body = e.read()
                 row(trial=trial, status=e.code, error=body[:300].decode("utf-8", "replace"), s=round(time.time() - t0, 1))
+                if begun and left:
+                    time.sleep(3)
+                    continue
                 return None if begun else self.send(e.code, body)
             except OSError as e:
                 row(trial=trial, status=502, error=str(e)[:300])
+                if begun and left:
+                    time.sleep(3)
+                    continue
                 return None if begun else self.send(502, b'{"error":{"message":"upstream unreachable"}}')
             try:
                 if q.get("stream"):
@@ -102,55 +121,65 @@ class H(BaseHTTPRequestHandler):
                         self.send_header("content-type", "text/event-stream")
                         self.end_headers()
                         begun = True
-                    usage, who, empty = self.relay(r, left, trial)
+                    usage, who, why = self.relay(r, left, trial)
                 else:
                     body = r.read()
                     d = json.loads(body)
                     usage, who = d.get("usage") or {}, d.get("provider")
                     c = (d.get("choices") or [{}])[0]
                     m = c.get("message") or {}
-                    empty = not (m.get("content") or "").strip() and not m.get("tool_calls") and c.get("finish_reason") != "length"
-                    if not (empty and left):
+                    why = lost(m.get("content") or "", len(m.get("reasoning_content") or m.get("reasoning") or ""), m.get("tool_calls"), c.get("finish_reason"), usage)
+                    if not (why and left):
                         self.send(200, body)
             finally:  # a container that is gone mid-answer still cost what it cost
                 row(trial=trial, status=200, provider=who, input=usage.get("prompt_tokens"), output=usage.get("completion_tokens"),
                     effort=q.get("reasoning_effort") or q.get("reasoning"), cached=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
-                    cost=cost(usage, len(data)), s=round(time.time() - t0, 1), **({"empty": True} if empty else {}))
-            if not empty:
+                    cost=cost(usage, len(data)), s=round(time.time() - t0, 1), **({"lost": why} if why else {}))
+            if not why:
                 return
 
     def relay(self, r, left, trial):
-        """Passes a stream on as it comes. Its end (finish_reason, usage, DONE) waits until the answer is known to hold something:
-        an empty one with tries left ends without an end, and the next try goes on in the same stream."""
-        usage, who, some, fin, end, raw = {}, None, False, None, [], []
-        for line in r:
+        """Passes a stream on as it comes. A tool call and the end (finish_reason, usage, DONE) wait until the answer is known to be
+        whole: a lost one with tries left ends without an end, and the next try goes on in the same stream."""
+        usage, who, fin, broke, raw, held, lines = {}, None, None, None, [], [], iter(r)
+        said, thought, tools = "", 0, False
+        while True:
+            try:
+                line = next(lines, None)
+            except (OSError, http.client.HTTPException) as e:
+                broke = str(e) or "the stream broke"
+                break
+            if line is None:
+                break
             if A.dump:
                 raw.append(line)
             hold = line.startswith(b"data: [DONE]")
             if line.startswith(b"data: {"):
                 try:
                     d = json.loads(line[6:])
-                    usage, who = d.get("usage") or usage, d.get("provider") or who
+                    usage, who, broke = d.get("usage") or usage, d.get("provider") or who, d.get("error") or broke
                     for c in d.get("choices") or []:
                         m = c.get("delta") or {}
-                        some = some or bool((m.get("content") or "").strip() or m.get("tool_calls"))
+                        said, tools = said + (m.get("content") or ""), tools or bool(m.get("tool_calls"))
+                        thought += len(m.get("reasoning_content") or m.get("reasoning") or "")
                         fin = c.get("finish_reason") or fin
-                    hold = bool(fin)
+                    hold = bool(fin or tools or broke)
                 except ValueError:
                     pass
-            if A.repair and (hold or end):
-                end.append(line)
-                continue
-            self.wfile.write(line)
-            self.wfile.flush()
-        empty = not some and fin != "length"
-        if empty and A.dump:
+            if A.repair and (hold or held):
+                held.append(line)
+                line = b": held\n\n" if line.startswith(b"data: {") else b""  # a comment: the agent sees that the line is alive
+            if line:
+                self.wfile.write(line)
+                self.wfile.flush()
+        why = "broke" if broke or not fin else lost(said, thought, tools, fin, usage)
+        if why and A.dump:
             Path(A.dump).mkdir(exist_ok=True)
             (Path(A.dump) / f"{trial}-{time.time():.0f}.sse").write_bytes(b"".join(raw))
-        if not (empty and left):
-            self.wfile.write(b"".join(end))
+        if not (why and left):
+            self.wfile.write(b"".join(held))
             self.wfile.flush()
-        return usage, who, empty
+        return usage, who, why
 
     def replay(self, q, trial):
         done = any(m.get("role") == "tool" for m in q["messages"])
