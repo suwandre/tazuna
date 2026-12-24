@@ -370,7 +370,8 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   (the loop study): with them the bill is 2% smaller with each task counted the same and 11% larger in total, the judge 0.32 higher (within noise), and a
   run takes twice as long. On lazygit and Traefik they are 13 to 77% dearer: a worker's prompt grows past 100,000 tokens, where Haiku 5.5 costs five times as much. On Opus 5.5
   they stay (-32 to -37%). Medium was tried for runs, which nobody watches (the user): without workers +0.31 on Go, then 48 runs on eight tasks in Rust, Python and TypeScript, three a
-  cell: low 8.15, medium 8.02, every run passes everything, medium 18% dearer. Over all 17 tasks medium is 0.10 ahead [-0.26, +0.48]. So low (the user), for sessions too.
+  cell: low 8.15, medium 8.02, every run passes everything, medium 18% dearer. Over all 17 tasks medium is 0.10 ahead [-0.26, +0.48]. So low (the user), as in sessions. Out as 0.15.0 at the user's word, a minor: scripts
+  that call `--run` get another model.
 - 2026-12-24: recordings older than a week are kept as gzip, lossless. gzip and not zstd (6.9x at best against 5.3x on a sample): the code for it is in the binary already,
   and any machine can open the files without tazuna.
 - 2026-12-23, 0.12.0: sessions start on Opus 5.6 at low (the user), no longer on Opus 5.5 at medium. Low stayed inside the judge's noise of medium on three kinds of
