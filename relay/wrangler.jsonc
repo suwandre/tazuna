@@ -13,9 +13,10 @@
   "assets": { "directory": "../desktop/dist-phone", "binding": "PAGE", "run_worker_first": ["/ws", "/host", "/code"] },
   "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }, { "name": "CODE", "class_name": "Code" }] },
   "exports": { "Room": { "type": "durable-object", "storage": "sqlite" }, "Code": { "type": "durable-object", "storage": "sqlite" } },
-  // of one address in a minute: connections opened, and codes looked up
+  // of one address in a minute: connections opened, codes looked up, codes shown
   "ratelimits": [
     { "name": "OPENED", "namespace_id": "5301", "simple": { "limit": 120, "period": 60 } },
-    { "name": "CODES_ASKED", "namespace_id": "5302", "simple": { "limit": 10, "period": 60 } }
+    { "name": "CODES_ASKED", "namespace_id": "5302", "simple": { "limit": 10, "period": 60 } },
+    { "name": "CODES_SHOWN", "namespace_id": "5303", "simple": { "limit": 6, "period": 60 } }
   ]
 }

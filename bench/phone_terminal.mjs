@@ -121,17 +121,16 @@ try {
   await f.do({ op: "retry" });
   await until("tried again", () => asked.length > n);
   await until("with no second copy of it", () => f.talk.blocks.at(-1)?.kind === "done" && prompts(f).filter((p) => p === "BREAK").length === 1);
-  await f.do({ op: "mode", mode: "full" });
+  const not = async (v) => { try { await f.do(v); return "done"; } catch (e) { return e.message; } }, no = "does not let a phone";
+  const full = await not({ op: "mode", mode: "full" });
   await sleep(900);
-  ok("full access is not given from a phone", f.talk.top.mode === "ask" && !t.has("full access"), f.talk.top.mode);
+  ok("full access is not given from a phone", full.includes(no) && f.talk.top.mode === "ask" && !t.has("full access"), [full, f.talk.top.mode]);
   await f.do({ op: "mode", mode: "edits" });
   await until("another mode is", () => f.talk.top.mode === "edits");
-  // (what else it calls itself does not matter: only what a phone may do is done)
-  await f.do({ op: "send", type: "tazuna_route", general: true, text: "Say hello as something else" });
-  await until("a message is a message", () => prompts(f).at(-1) === "Say hello as something else" && f.talk.blocks.at(-1).kind === "done");
-  await f.do({ op: "quit" });
+  const n1 = asked.length, other = await not({ op: "send", type: "tazuna_route", general: true, text: "Say hello as something else" }), quit = await not({ op: "quit" });
   await sleep(500);
-  ok("a phone does not close a terminal", t.ended === undefined && f.home.running.length === 1);
+  ok("what calls itself something else is not done", other.includes(no) && asked.length === n1 && prompts(f).at(-1) === "BREAK", other);
+  ok("a phone does not close a terminal", quit.includes(no) && t.ended === undefined && f.home.running.length === 1, quit);
 
   // the terminal closes: the phone goes on, and the terminal opened again has it all
   t.key("\x04");

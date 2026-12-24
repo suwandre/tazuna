@@ -2,6 +2,7 @@
 // (a window's app-server and the phone host), and the phone's own client code (desktop/phone). Prints what failed, exits 1.
 //
 //     cargo build && node bench/phone_check.mjs [target/debug/tazuna]
+import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { connectNew } from "../desktop/phone/net.ts";
@@ -102,10 +103,10 @@ try {
   ok("the usage", spent.day.in > 0 && spent.month.out >= spent.day.out, spent);
 
   // not the phone's to do
-  await f.do({ op: "mode", mode: "full" });
-  await f.do({ op: "trust" });
+  const not = [];
+  for (const v of [{ op: "mode", mode: "full" }, { op: "trust" }, { op: "resume", id: run.id }, { type: "phone", op: "send", text: "x" }]) not.push(await said(f.do(v)));
   await sleep(300);
-  ok("full access is not given from a phone", w.view.mode === "ask", w.view.mode);
+  ok("full access is not given from a phone", not.every((x) => x.includes("does not let a phone")) && w.view.mode === "ask", [not, w.view.mode]);
 
   // stopped
   await f.do({ op: "send", text: "SLOW" });
@@ -171,7 +172,10 @@ try {
   await until("and goes on", () => f.texts().at(-1) === "Hello from the stand-in." && f.talk.blocks.at(-1).kind === "done" && f.talk.blocks.some((b) => b.text === "Say hello again"), 30000);
   ok("with what was said before in the model's context", JSON.stringify(asked.at(-1)).includes("WRITE it"));
   // a message for one that is not open: written while the computer was away
-  await f.do({ op: "quit" });
+  ok("a phone closes nothing", (await said(f.do({ op: "quit" }))).includes("does not let a phone") && f.home.running.some((r) => r.ids.includes(run.id)));
+  const host = JSON.parse(fs.readFileSync(path.join(kept, "host.json"))).pid; // (what it started for the phone, ended)
+  const its = process.platform === "win32" ? execFileSync("powershell", ["-NoProfile", "-Command", `(Get-CimInstance Win32_Process -Filter "ParentProcessId=${host}").ProcessId`]) : execFileSync("pgrep", ["-P", `${host}`]);
+  for (const pid of `${its}`.split(/\s+/).filter(Boolean)) try { process.kill(+pid); } catch { /* it went by itself */ }
   await until("it is closed again", () => !f.home.running.some((r) => r.ids.includes(run.id)));
   ok("it is taken", (await f.line.ask({ op: "talk", c: run.id, dir: repo, do: { op: "send", text: "Say hello late" }, once: "late" })) === true);
   f.open(run.id, repo);

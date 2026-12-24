@@ -1,6 +1,6 @@
 // One conversation: what was said, what was done, and the box. It opens at its end; older messages come at its top.
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { messages, readableError } from "../src/lib/fromView";
+import { askedStep, messages, readableError } from "../src/lib/fromView";
 import { Markdown } from "../src/lib/markdown";
 import { attachments, usd, type Message, type ToolStep } from "../src/lib/types";
 import type { View } from "../src/lib/tazuna";
@@ -100,7 +100,7 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
   const agentLast = last >= 0 && last === all.findLastIndex((m) => m.role !== "user" || !m.queued);
   const made = useMemo(() => touched(t?.top), [t?.top.changes, t?.top.files]);
   const five = accountsOf(a.home).claude.find((i) => i.label === "5 hours"), onPlan = !!v && !v.blocks.some((x) => x.kind === "done" && x.plan === false) && /^claude-/.test(v.model), tight = !!five && five.pct! >= 90 && onPlan && !off;
-  const i = asking ? v!.blocks.findLastIndex((x) => x.kind === "tool" && x.running) : -1;
+  const i = asking ? askedStep(v!) : -1;
   const given = i >= 0 ? { name: (v!.blocks[i] as { name: string }).name, i: i + t!.base } : null;
   return (<PicturesCtx.Provider value={pictures}>
     <header className="on">

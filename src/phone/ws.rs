@@ -74,7 +74,8 @@ pub fn close(client: bool) -> Vec<u8> {
 /// Reads messages of `most` bytes at most.
 pub struct Reader<R> {
     r: R,
-    most: usize,
+    /// The longest message there may be.
+    pub most: usize,
     /// The parts of a message so far (pings may come between them).
     parts: Option<(u8, Vec<u8>)>,
     /// Why the other side closed it, as a number (0: it did not say).

@@ -3,7 +3,7 @@
 //! the list and the one conversation it looks at, each only as it changes (view.rs); what it asks for is on `ask`'s list and
 //! nothing else is done. One thread holds all of it; slow readings happen beside it and come back as an event.
 
-use super::{ON, computer, dir, files, link, load, now, only_one, push::{self, Looks}, relay::{self, Relay}, relay_of, seal, serve, tail::{self, Tail}, update, view::{Sent, Whole}, ws::Got};
+use super::{ON, computer, dir, files, link::{self, may}, load, now, only_one, push::{self, Looks}, relay::{self, Relay}, relay_of, seal, serve, tail::{self, Tail}, update, view::{Sent, Whole}, ws::Got};
 use crate::{accounts, automations, mcpc::b64url, wake};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -144,7 +144,15 @@ struct Pairing {
     secret: Vec<u8>,
     code: String,
     until: Instant,
+    /// first words answered while it is shown (`ASKED`)
+    asked: usize,
 }
+
+/// First words of a pairing that one code answers. Whoever sits in between knows the number this computer would show from
+/// its answer to the first word: free tries would let it go on until that is the number the phone shows already.
+const ASKED: usize = 6;
+
+const REMOVED: &str = "This phone is not connected to this computer any more.";
 
 /// A tazuna started here for a phone.
 struct Mine {
@@ -735,7 +743,13 @@ impl Host {
                 return self.got(id, Got::Text(m.to_string()));
             }
             Stage::New if m["pair"] == true => {
-                ensure!(self.pairing.is_some(), "No code is shown on your computer. Open Settings, Phone there.");
+                let Some(code) = &mut self.pairing else { bail!("No code is shown on your computer. Open Settings, Phone there.") };
+                code.asked += 1;
+                if code.asked > ASKED {
+                    drop(self.end_code());
+                    self.tell_settings();
+                    bail!("Too many tries with this code. Show a new one on your computer.");
+                }
                 let (a, meeting) = seal::meet(&self.key, &m)?;
                 p.stage = Stage::Meeting(Box::new(meeting));
                 a
@@ -743,15 +757,14 @@ impl Host {
             Stage::New => {
                 let dev = text(&m, "dev");
                 let device = self.conf["phones"].as_array().into_iter().flatten().find(|d| d["id"] == dev.as_str()).and_then(|d| crate::oauth::unb64url(d["key"].as_str()?).ok());
-                let device = device.context(End("This phone is not connected to this computer any more."))?;
+                let device = device.context(End(REMOVED))?;
                 let (a, g) = seal::greet(&self.key, &device, &m)?;
                 p.stage = Stage::Greeted(Box::new(g), dev);
                 a
             }
             Stage::Greeted(g, dev) => {
                 let (seal, open) = g.done(&m)?;
-                self.enter(id, seal, open, dev);
-                return Ok(());
+                return self.enter(id, seal, open, dev);
             }
             Stage::Meeting(meeting) => {
                 // one try a code: a wrong one ends it, so a short code cannot be guessed
@@ -773,7 +786,9 @@ impl Host {
     }
 
     /// A phone is connected and known.
-    fn enter(&mut self, id: u64, seal: seal::Seal, open: seal::Open, dev: String) {
+    fn enter(&mut self, id: u64, seal: seal::Seal, open: seal::Open, dev: String) -> Result<()> {
+        // (it may have been removed since its first word)
+        ensure!(self.paired(&dev), End(REMOVED));
         if let Some(p) = self.phones.get_mut(&id) {
             p.stage = Stage::In(Box::new(In { seal, open, dev: dev.clone(), at: None, home: Value::Null, home_at: Instant::now(), seen: true }));
         }
@@ -793,6 +808,11 @@ impl Host {
         self.read_list();
         self.dirty = true;
         self.tell_settings();
+        Ok(())
+    }
+
+    fn paired(&self, dev: &str) -> bool {
+        self.conf["phones"].as_array().into_iter().flatten().any(|d| d["id"] == dev)
     }
 
     fn send(&mut self, id: u64, v: &Value) {
@@ -819,6 +839,7 @@ impl Host {
     fn ask(&mut self, id: u64, v: &Value, more: &[u8]) -> Result<()> {
         let Some(Phone { stage: Stage::In(me), .. }) = self.phones.get_mut(&id) else { return Ok(()) };
         let (key, rid, dev) = (text(v, "c"), v["rid"].clone(), me.dev.clone());
+        ensure!(self.conf["phones"].as_array().into_iter().flatten().any(|d| d["id"] == dev.as_str()), End(REMOVED));
         let writes = self.conf["phones"].as_array().into_iter().flatten().any(|d| d["id"] == me.dev.as_str() && d["may"] != READ);
         let answer = |r: Result<Value>| match r {
             Ok(x) => json!({"t": "re", "rid": rid, "v": x}),
@@ -865,6 +886,7 @@ impl Host {
                 answer(Ok(self.once.iter().find(|(o, _)| v["once"] == o.as_str()).map(|(_, a)| a.clone()).unwrap_or_default()))
             }
             Some("talk" | "start" | "file") if !writes => answer(Err(anyhow::anyhow!("This phone may only read. You can change that on your computer."))),
+            Some("talk") if !may(&v["do"]) => answer(Err(anyhow::anyhow!("Your computer's tazuna does not let a phone do this."))),
             Some("talk") => {
                 // (a message may be for a conversation closed meanwhile, or not up yet: it is opened, and it goes then)
                 let came = crate::session::wall_ms() as u64;
@@ -896,6 +918,14 @@ impl Host {
                 answer(self.did(v, r.map(|()| json!({"c": key}))))
             }
             Some("file") => answer(files::take(&self.base, v, more)),
+            // a picture of an answer (a phone that may only read sees it too)
+            Some("pic") => {
+                let (path, v) = (text(v, "path"), v.clone());
+                match self.core_of(&key).map(|c| &self.cores[&c]).filter(|c| files::shows(&c.whole.blocks, &path)).map(|c| PathBuf::from(text(&c.brief, "dir"))) {
+                    Some(cwd) => return self.beside(id, rid, move |_| files::picture(&cwd, &path, &v)),
+                    None => answer(Err(anyhow::anyhow!("This conversation does not show that picture."))),
+                }
+            }
             // how it is told what it does not look at (push.rs), and of what; nothing: not any more
             Some("push") => answer((|| {
                 let push = if v["push"].is_object() { push::taken(&v["push"])? } else { Value::Null };
@@ -914,18 +944,10 @@ impl Host {
                         l.retain(|d| d["id"] != dev.as_str());
                     }
                 });
-                bail!(End("This phone is not connected to this computer any more."));
+                bail!(End(REMOVED));
             }
             Some("usage") => return self.beside(id, rid, |b| Ok(spent(&b, now()))),
             Some("accounts") => {
-            // a picture of an answer (a phone that may only read sees it too)
-            Some("pic") => {
-                let (path, v) = (text(v, "path"), v.clone());
-                match self.core_of(&key).map(|c| &self.cores[&c]).filter(|c| files::shows(&c.whole.blocks, &path)).map(|c| PathBuf::from(text(&c.brief, "dir"))) {
-                    Some(cwd) => return self.beside(id, rid, move |_| files::picture(&cwd, &path, &v)),
-                    None => answer(Err(anyhow::anyhow!("This conversation does not show that picture."))),
-                }
-            }
                 self.read_accounts(v["again"] == true);
                 return Ok(());
             }
@@ -961,6 +983,8 @@ impl Host {
         if self.core_of(key).is_some() || self.mine.contains_key(key) {
             return Ok(());
         }
+        // (a folder on another computer only where tazuna worked in it: Windows signs in there as soon as it is looked at)
+        ensure!(!files::elsewhere(folder) || self.folders().iter().any(|f| f.as_os_str() == folder), "tazuna has not worked in that folder.");
         let folder = session_folder(Path::new(folder));
         ensure!(crate::sessions_of(&self.base, &folder).iter().any(|e| e.ids.iter().any(|i| i == key)), "This conversation is no longer on your computer.");
         self.start(key, &folder, Some(key.into()), vec![])
@@ -1142,7 +1166,7 @@ impl Host {
                 self.dirty = true;
             }
             Some("pair") => {
-                self.pairing = Some(Pairing { secret: seal::random::<16>().to_vec(), code: code(), until: Instant::now() + CODE });
+                self.pairing = Some(Pairing { secret: seal::random::<16>().to_vec(), code: code(), until: Instant::now() + CODE, asked: 0 });
                 self.tell_code();
             }
             Some("pair_stop") => drop(self.end_code()),
@@ -1159,7 +1183,8 @@ impl Host {
                         Ok(())
                     })?;
                     p.out.send(Got::Bytes(seal.seal(json!({"t": "paired", "id": dev, "pc": self.name}).to_string().as_bytes())));
-                    self.enter(phone, seal, open, dev);
+                    self.conf = load(&self.base);
+                    self.enter(phone, seal, open, dev)?;
                 }
             }
             Some("remove") => {
@@ -1167,7 +1192,12 @@ impl Host {
                     c["phones"].as_array_mut().context("no list of phones")?.retain(|d| d["id"] != v["phone"]);
                     Ok(())
                 })?;
-                let gone: Vec<u64> = self.phones.iter().filter(|(_, p)| matches!(&p.stage, Stage::In(i) if v["phone"] == i.dev.as_str())).map(|(i, _)| *i).collect();
+                self.conf = load(&self.base);
+                let gone: Vec<u64> = self.phones.iter().filter(|(_, p)| match &p.stage {
+                    Stage::In(i) => v["phone"] == i.dev.as_str(),
+                    Stage::Greeted(_, dev) => v["phone"] == dev.as_str(),
+                    _ => false,
+                }).map(|(i, _)| *i).collect();
                 gone.into_iter().for_each(|i| self.refuse(i, &End("This phone was removed on your computer.").into()));
             }
             Some("way") => {
@@ -1349,5 +1379,96 @@ mod tests {
             ("he said \"hello\"", "He said \"hello\""), (r#"see "C:\Users\M\a b.pdf""#, "See")] {
             assert_eq!(title(first), name);
         }
+    }
+
+    use crate::phone::seal::phone as other;
+
+    fn host(name: &str, phones: Value) -> Host {
+        let b = std::env::temp_dir().join(format!("tz-host-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&b);
+        std::fs::create_dir_all(dir(&b)).unwrap();
+        update(&b, |v| { v["phones"] = phones; Ok(()) }).unwrap();
+        let (tx, rx) = channel();
+        std::mem::forget(rx);
+        Host::new(&b, tx, Arc::new(AtomicUsize::new(1))).unwrap()
+    }
+
+    fn key() -> seal::Key {
+        seal::Key::from(&seal::Key::make().unwrap()).unwrap()
+    }
+
+    /// What phone 5 is sent next, as text.
+    fn told(rx: &std::sync::mpsc::Receiver<Post>) -> Option<Value> {
+        match &rx.try_recv().ok()?.what {
+            Got::Text(t) => serde_json::from_str(t).ok(),
+            _ => None,
+        }
+    }
+
+    /// Whoever sits in between learns the number from the first answer already, before the code is used: it gets few tries.
+    #[test]
+    fn a_code_answers_few_first_words() {
+        let mut h = host("few", json!([]));
+        h.pairing = Some(Pairing { secret: vec![7; 16], code: "K7QF2M9X".into(), until: Instant::now() + CODE, asked: 0 });
+        let first = other::ask(&key()).0.to_string();
+        let (to, rx) = channel::<Post>();
+        h.on(Ev::Phone(5, Out::new(to, 5)));
+        for n in 1..=ASKED {
+            h.on(Ev::Got(5, Got::Text(first.clone())));
+            assert!(told(&rx).unwrap()["e"].is_string() && h.pairing.is_some(), "{n}");
+        }
+        h.on(Ev::Got(5, Got::Text(first.clone())));
+        assert!(told(&rx).unwrap()["why"].as_str().unwrap().starts_with("Too many tries") && h.pairing.is_none());
+        std::fs::remove_dir_all(&h.base).unwrap();
+    }
+
+    #[test]
+    fn a_phone_taken_off_while_it_says_hello_does_not_come_in() {
+        let (lost, stays) = (key(), key());
+        let mut h = host("off", json!([{"id": "lost", "name": "Lost", "key": b64url(&lost.public()), "may": "write"}, {"id": "new", "name": "New", "key": b64url(&stays.public()), "may": "write"}]));
+        std::fs::write(dir(&h.base).join(ON), "").unwrap();
+        let (to, rx) = channel::<Post>();
+        h.on(Ev::Phone(5, Out::new(to.clone(), 5)));
+        h.on(Ev::Got(5, Got::Text(other::hello("lost").0.to_string())));
+        assert!(told(&rx).unwrap()["e"].is_string());
+        h.setting(1, &json!({"do": "remove", "phone": "lost"})).unwrap();
+        assert!(!h.phones.contains_key(&5) && told(&rx).unwrap()["end"] == true, "its half of a hello goes too");
+        // (and whatever way it had come: what is not on the list gets no answer)
+        let hello = other::hello("new");
+        h.on(Ev::Phone(6, Out::new(to, 6)));
+        while rx.try_recv().is_ok() {}
+        h.on(Ev::Got(6, Got::Text(hello.0.to_string())));
+        let (last, mut to_host, _) = hello.done(&stays, &h.key.public(), &told(&rx).unwrap()).unwrap();
+        h.on(Ev::Got(6, Got::Text(last.to_string())));
+        assert!(h.phones.contains_key(&6));
+        h.conf["phones"] = json!([]);
+        h.on(Ev::Got(6, Got::Bytes(to_host.seal(json!({"op": "search", "rid": 1, "q": "x"}).to_string().as_bytes()))));
+        assert!(!h.phones.contains_key(&6));
+        std::fs::remove_dir_all(&h.base).unwrap();
+    }
+
+    #[test]
+    fn a_phone_does_only_what_it_may_in_a_conversation() {
+        let me = key();
+        let mut h = host("may", json!([{"id": "d", "name": "P", "key": b64url(&me.public()), "may": "write"}]));
+        let (out, core) = std::sync::mpsc::sync_channel(9);
+        h.on(Ev::Core(1, out, None));
+        h.on(Ev::Said(1, json!({"type": "brief", "id": "s1", "ids": ["s1"], "dir": "/x"})));
+        let (to, rx) = channel::<Post>();
+        h.on(Ev::Phone(5, Out::new(to, 5)));
+        let hello = other::hello("d");
+        h.on(Ev::Got(5, Got::Text(hello.0.to_string())));
+        let (last, mut to_host, _) = hello.done(&me, &h.key.public(), &told(&rx).unwrap()).unwrap();
+        h.on(Ev::Got(5, Got::Text(last.to_string())));
+        while core.try_recv().is_ok() {}
+        let mut say = |h: &mut Host, d: Value| {
+            h.on(Ev::Got(5, Got::Bytes(to_host.seal(json!({"op": "talk", "rid": 2, "c": "s1", "do": d}).to_string().as_bytes()))));
+            core.try_iter().filter(|l| !l.contains("watch")).collect::<Vec<_>>()
+        };
+        for no in [json!({"type": "phone", "on": true, "phones": []}), json!({"type": "phone", "op": "send", "text": "x"}), json!({"op": "quit"}), json!({"op": "resume", "id": "s2"}), json!({"op": "mode", "mode": "full"}), json!({"op": "answer", "allow": true}), json!("send")] {
+            assert_eq!(say(&mut h, no.clone()), Vec::<String>::new(), "{no}");
+        }
+        assert_eq!(say(&mut h, json!({"op": "interrupt"})).len(), 1);
+        std::fs::remove_dir_all(&h.base).unwrap();
     }
 }

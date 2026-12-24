@@ -3621,7 +3621,7 @@ fn asking_now(live: &live::Live, reviewing: Option<&str>) -> serde_json::Value {
     live.pending.front().map_or(json!(null), |req| {
         let mut a = asking_view(req);
         (a["queued"], a["reviewing"]) = (json!(live.pending.len() - 1), json!(live.reviewer && req["request_id"].as_str() == reviewing));
-        a["id"] = req["request_id"].clone();
+        a["id"] = live::question_id(req).clone();
         a
     })
 }
@@ -3629,7 +3629,7 @@ fn asking_now(live: &live::Live, reviewing: Option<&str>) -> serde_json::Value {
 /// The user's answer to the oldest permission question, from the window or a phone; "always" only where the question offers
 /// it. (`id`: the question it answers, where the asker says so: another may be open by the time it comes.) Whether it did.
 fn answer_from(cmd: &serde_json::Value, live: &mut live::Live, s: &mut Session) -> bool {
-    let Some(q) = live.pending.front().filter(|r| !cmd["id"].is_string() || r["request_id"] == cmd["id"]) else { return false };
+    let Some(q) = live.pending.front().filter(|r| !cmd["id"].is_string() || *live::question_id(r) == cmd["id"]) else { return false };
     let once = q["request"]["from_text"] == true;
     let done = if let Some(said) = cmd["answers"].as_array() {
         live.answer_choices(&said.iter().map(|a| a.as_str().unwrap_or_default().to_string()).collect::<Vec<_>>())

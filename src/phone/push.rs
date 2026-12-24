@@ -29,7 +29,8 @@ const HOME: &str = "https://github.com/suwandre/tazuna";
 fn origin(endpoint: &str) -> Result<&str> {
     let (scheme, rest) = endpoint.split_once("://").context("not an address")?;
     let host = rest.split('/').next().unwrap_or_default();
-    let known = scheme == "https" && KNOWN.iter().any(|k| host == *k || host.strip_suffix(k).is_some_and(|h| h.ends_with('.')))
+    // (letters, digits, dots and dashes: "10.0.0.5:8443?.push.apple.com" ends as a known one, and goes to another)
+    let known = scheme == "https" && host.bytes().all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b)) && KNOWN.iter().any(|k| host == *k || host.strip_suffix(k).is_some_and(|h| h.ends_with('.')))
         || cfg!(debug_assertions) && scheme == "http" && host.starts_with("127.0.0.1:"); // (the check's stand-in)
     ensure!(known, "tazuna does not know this browser's notifications.");
     Ok(&endpoint[..scheme.len() + 3 + host.len()])
@@ -378,7 +379,7 @@ mod tests {
         for good in ["https://web.push.apple.com/QGuQyavXutnMH", "https://fcm.googleapis.com/fcm/send/x:y", "https://updates.push.services.mozilla.com/wpush/v2/x", "https://db5p.notify.windows.com/w/?token=x"] {
             assert!(good.starts_with(origin(good).unwrap()) && !origin(good).unwrap().ends_with('/'));
         }
-        for bad in ["https://evil.com/push.apple.com", "https://push.apple.com.evil.com/", "https://evilpush.apple.com/", "http://web.push.apple.com/x", "https://x@push.apple.com:1/", "https://a@evil.com/.push.apple.com", "file:///etc", "", "https://169.254.169.254/x"] {
+        for bad in ["https://evil.com/push.apple.com", "https://push.apple.com.evil.com/", "https://evilpush.apple.com/", "http://web.push.apple.com/x", "https://x@push.apple.com:1/", "https://10.0.0.5:8443?.push.apple.com/x", "https://10.0.0.5#.push.apple.com/x", "https://10.0.0.5\\.push.apple.com/x", "https://a@evil.com/.push.apple.com", "file:///etc", "", "https://169.254.169.254/x"] {
             assert!(origin(bad).is_err(), "{bad}");
         }
     }

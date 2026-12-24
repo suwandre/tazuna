@@ -13,6 +13,8 @@ import { DurableObject } from "cloudflare:workers";
 const TEXT = 0, BYTES = 1, GONE = 2, CODE = 3;
 /** Phones of one computer at once, a message's bytes, and messages in ten seconds of one side. */
 const PHONES = 8, LONGEST = 24 << 20, OFTEN = 600;
+/** Before a phone has proved who it is it says two short words, at once: who says none in so long makes room for others. */
+const WORDS = 2, SHORT = 4096, MUTE = 20_000;
 /** A computer says something every 45 seconds: one silent for longer sleeps, or its network is gone. */
 const SILENT = 100_000;
 /** How long a code is good, as at the computer (host.rs). */
@@ -22,6 +24,14 @@ const ROOM = /^[\w-]{22}$/, START = /^[A-Z2-9]{4}$/;
 const no = (status, why) => new Response(why, { status, headers: { "Cache-Control": "no-store" } });
 const unb64 = (s) => Uint8Array.from(atob(s.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
 const b64 = (b) => btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+
+/** Who asks, for counting: an address, or the network of one where a home has them by the billion (IPv6, /64). */
+function who(req) {
+  const at = req.headers.get("CF-Connecting-IP") ?? "";
+  if (!at.includes(":")) return at;
+  const [a, b] = at.split("::").map((x) => x.split(":").filter(Boolean));
+  return (b ? [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill("0"), ...b] : a).slice(0, 4).map((x) => x.replace(/^0+(?=.)/, "")).join(":");
+}
 
 /** Whether `proof` ("KEY.SECONDS.SIGNATURE") says that who asks owns `room`, here and now. */
 async function owns(room, here, proof) {
@@ -36,7 +46,7 @@ async function owns(room, here, proof) {
 
 export default {
   async fetch(req, env) {
-    const url = new URL(req.url), from = req.headers.get("CF-Connecting-IP") ?? "";
+    const url = new URL(req.url), from = who(req);
     if (!["/ws", "/host", "/code"].includes(url.pathname)) return env.PAGE.fetch(req);
     if (url.pathname === "/code") {
       // (few tries: whoever goes through all the beginnings would find the computers that pair right now)
@@ -81,22 +91,25 @@ export class Room extends DurableObject {
       // (after a sleep or in another network the old one may still look alive)
       for (const old of this.ctx.getWebSockets("host")) old.close(4001, "replaced");
       this.ctx.acceptWebSocket(ours, ["host"]);
-      ours.serializeAttachment({ at: Date.now(), room: url.searchParams.get("r") });
+      ours.serializeAttachment({ at: Date.now(), room: url.searchParams.get("r"), from: who(req) });
       for (const p of this.ctx.getWebSockets("phone")) tell(p, '{"t":"here"}');
     } else {
-      if (this.ctx.getWebSockets("phone").length >= PHONES) return no(429, "too many phones");
+      const mute = (w) => { const at = w.deserializeAttachment(); return !at.said && Date.now() - at.at > MUTE; };
+      const here = this.ctx.getWebSockets("phone").filter((w) => w.readyState === WebSocket.OPEN && !(mute(w) && (w.close(4003, "silent"), true)));
+      if (here.length >= PHONES) return no(429, "too many phones");
       const id = crypto.getRandomValues(new Uint32Array(1))[0] || 1; // (0: the computer itself)
       this.ctx.acceptWebSocket(ours, ["phone", `p${id}`]);
-      ours.serializeAttachment({ id });
+      ours.serializeAttachment({ id, at: Date.now(), said: 0 });
       if (!this.host()) tell(ours, '{"t":"away"}');
     }
     return new Response(null, { status: 101, webSocket: theirs });
   }
 
   async webSocketMessage(ws, m) {
-    if ((typeof m === "string" ? m.length : m.byteLength) > LONGEST || this.tooOften(ws)) return ws.close(1008, "too much");
-    const at = ws.deserializeAttachment();
+    const at = ws.deserializeAttachment(), first = at.id !== undefined && at.said < WORDS;
+    if ((typeof m === "string" ? m.length : m.byteLength) > (first ? SHORT : LONGEST) || this.tooOften(ws)) return ws.close(1008, "too much");
     if (at.id !== undefined) {
+      if (first) ws.serializeAttachment({ ...at, said: at.said + 1 });
       const h = this.host();
       return h ? tell(h, packet(at.id, typeof m === "string" ? TEXT : BYTES, m)) : tell(ws, '{"t":"away"}');
     }
@@ -120,6 +133,8 @@ export class Room extends DurableObject {
 
   /** The computer shows a code that begins with `start` ("": none any more). Said back: "ok", or "taken" by another one's. */
   async code(ws, at, start) {
+    // (each is written down: one address does not get to do that all day. The code is still good where it is scanned)
+    if (start && !(await this.env.CODES_SHOWN.limit({ key: at.from })).success) return;
     if (at.code && at.code !== start) await this.env.CODE.get(this.env.CODE.idFromName(at.code)).free(at.room);
     const ok = START.test(start) && (await this.env.CODE.get(this.env.CODE.idFromName(start)).take(at.room));
     ws.serializeAttachment({ ...at, code: ok ? start : undefined });

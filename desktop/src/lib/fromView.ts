@@ -650,15 +650,20 @@ export function demoView() {
  * file is the question's, else the oldest (the core asks the oldest open question first; two edits waiting showed the
  * second one's diff under the first one's file). */
 export function askedInput(v: View | null): Record<string, unknown> | null | undefined {
-  const name = (n: string) => n.replace(/^mcp__\w+?__/, ""), a = v?.asking;
-  if (!a) return undefined;
-  const open = v.blocks.flatMap((b) => (b.kind === "tool" && b.running && name(b.name) === name(a.tool) ? [b.input] : []));
+  if (!v?.asking) return undefined;
+  const b = v.blocks[askedStep(v)];
+  return b?.kind === "tool" ? b.input : null;
+}
+/** Which block that step is; -1: not known. */
+export function askedStep(v: View): number {
+  const name = (n: string) => n.replace(/^mcp__\w+?__/, ""), a = v.asking!;
+  const open = v.blocks.flatMap((b, i) => (b.kind === "tool" && b.running && name(b.name) === name(a.tool) ? [i] : [])), input = (i: number) => (v.blocks[i] as { input: Record<string, unknown> | null }).input;
   const file = (i: Record<string, unknown> | null) => [i?.file_path, i?.path, i?.notebook_path].find((p): p is string => typeof p === "string");
   // the change shown before Allow must be the asked call's own: the one open call whose path is the question's, never a
   // guess (an automated security review, 0.1.104: the newest, then the first open call, could show another file's diff)
-  const same = open.filter((i) => file(i) === a.what);
-  const near = open.filter((i) => { const f = file(i); return !!f && (a.what.endsWith(`/${f}`) || f.endsWith(`/${a.what}`)); });
-  return same.length === 1 ? same[0] : same.length === 0 && near.length === 1 ? near[0] : null;
+  const same = open.filter((i) => file(input(i)) === a.what);
+  const near = open.filter((i) => { const f = file(input(i)); return !!f && (a.what.endsWith(`/${f}`) || f.endsWith(`/${a.what}`)); });
+  return same.length === 1 ? same[0] : same.length === 0 && near.length === 1 ? near[0] : -1;
 }
 
 /** The files this conversation has changed so far, counted live (the work panel's tab), by the panel's own rule: the

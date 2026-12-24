@@ -10,6 +10,8 @@ use std::path::PathBuf;
 use std::sync::{Arc, atomic::{AtomicUsize, Ordering}, mpsc::{RecvTimeoutError, Sender, channel}};
 use std::time::Duration;
 
+/// The longest message of one that has not proved who it is.
+const FIRST: usize = 4096;
 /// Connections at once: a phone keeps one, its browser asks for a few files beside it.
 const MOST_OPEN: usize = 32;
 
@@ -81,8 +83,13 @@ fn one(mut s: TcpStream, tx: &Sender<Ev>, next: &AtomicUsize) -> Result<()> {
         let _ = w.shutdown(std::net::Shutdown::Both);
     });
     let _ = tx.send(Ev::Phone(id, out.clone()));
-    let mut r = ws::Reader::new(r, MOST);
+    // (its first two words prove who it is, and are short)
+    let (mut r, mut words) = (ws::Reader::new(r, FIRST), 0);
     while let Ok(m) = r.next() {
+        words += usize::from(matches!(m, Got::Text(_) | Got::Bytes(_)));
+        if words == 2 {
+            r.most = MOST;
+        }
         match m {
             Got::Ping(p) => out.send(Got::Ping(p)),
             Got::Pong => {}

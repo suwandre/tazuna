@@ -543,6 +543,12 @@ fn save_claude_commands(file: &std::path::Path, cwd: &str, cmds: &[String]) {
     let _ = std::fs::write(file, all.to_string());
 }
 
+/// What a question is called outside this process (a window's and a phone's answer names it): never the same twice. The own
+/// loop's request ids start again at perm-1 in every engine, and an answer held back on its way would fit a later question.
+pub fn question_id(req: &Value) -> &Value {
+    if req["asked"].is_string() { &req["asked"] } else { &req["request_id"] }
+}
+
 /// What "always" covers: one exact command for shells (a later command can be anything), the whole tool otherwise.
 fn always_key(req: &Value) -> String {
     let tool = req["request"]["tool_name"].as_str().unwrap_or_default();
@@ -2870,6 +2876,7 @@ impl Live {
                                 e["request"]["agent"] = json!(self.bg.iter().find(|t| t.id == id).map_or("", |t| t.description.as_str()));
                             }
                             out.push(self.record(json!({"type": "harness_permission", "tool": tool, "input": e["request"]["input"], "scope": scope})));
+                            e["asked"] = json!(format!("{}-{:x}", e["request_id"].as_str().unwrap_or_default(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
                             self.pending.push_back(e);
                         }
                         continue;

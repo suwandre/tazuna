@@ -23,9 +23,11 @@ const WAITING: usize = 512;
 
 /// Whether a phone may do `v` in a conversation. (`full` runs everything unasked: that is chosen at the computer. An answer
 /// names its question: the one a phone shows may have been answered at the computer a moment ago, and another be open.)
-fn may(v: &Value) -> bool {
+pub fn may(v: &Value) -> bool {
     match v["op"].as_str() {
-        Some("send" | "interrupt" | "retry" | "model" | "effort" | "quit" | "resume") => true,
+        // (what has a type is the host's own word)
+        _ if !v["type"].is_null() => false,
+        Some("send" | "interrupt" | "retry" | "model" | "effort") => true,
         Some("mode") => v["mode"].as_str().is_some_and(|m| m != "full"),
         Some("answer") => v["id"].is_string(),
         _ => false,
@@ -268,7 +270,8 @@ fn carry(base: &Path, rx: Receiver<String>, flags: &Flags, tx: &Sender<Value>) -
             flags.fresh.store(v["on"] == true, Ordering::Relaxed);
         } else if v["type"] == "phone" {
             let _ = tx.send(json!({"type": "tazuna_phone", "v": v}));
-        } else if may(&v) {
+        // (the host itself, to a tazuna it started: which conversation that goes on with)
+        } else if may(&v) || v["op"] == "resume" && v["type"].is_null() && std::env::var_os("TAZUNA_PHONE").is_some() {
             // (a message the core refuses goes back where it came from: main.rs `send_back`)
             if v["op"] == "send" {
                 v["draft"] = json!({"text": v["text"], "earlier": v["draft"]["earlier"], "door": true});
