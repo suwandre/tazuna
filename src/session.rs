@@ -2003,6 +2003,13 @@ impl Session {
         self.new_blocks += 1;
     }
 
+    /// The own loop says its model's window (claude's comes with its result): what fits, and the whole of it.
+    fn window_said(&mut self, e: &Value) {
+        if let Some(w) = e["context_window"].as_u64() {
+            (self.context_window, self.context_window_full) = (Some(w), e["context_window_full"].as_u64().filter(|f| *f != w));
+        }
+    }
+
     fn end_live(&mut self) {
         if let Some(Block::Text { live, .. } | Block::Thinking { live, .. }) = self.live_block() {
             *live = false;
@@ -2142,14 +2149,13 @@ impl Session {
                 cmds.sort();
                 cmds.dedup();
                 self.commands = cmds;
-                // the own loop says its model's window (claude's comes with its result): what fits, and the whole of it
-                if let Some(w) = e["context_window"].as_u64() {
-                    (self.context_window, self.context_window_full) = (Some(w), e["context_window_full"].as_u64().filter(|f| *f != w));
-                }
+                self.window_said(e);
                 self.activity = Activity::Waiting;
                 self.mcp_failures(e);
             }
             (Some("system"), Some("mcp_status")) => self.mcp_failures(e),
+            // the user's own server, whose list did not answer at the start (engine.rs `read_window`)
+            (Some("system"), Some("context_window")) => self.window_said(e),
             (Some("system"), Some("cost_settled")) => self.settled(e),
             (Some("system"), Some("call_waiting")) => self.waiting_note = e["message"].as_str().map(String::from),
             (Some("system"), Some("status")) => {
@@ -4602,6 +4608,9 @@ mod tests {
         assert_eq!(s.turn_usage.iter().map(|u| u.output).sum::<u64>(), s.usage.output);
         assert_eq!(s.context_window, Some(1_000_000));
         assert!(tools.iter().all(|t| t.secs().unwrap() >= 0.0));
+        // the user's own server, read once it answered (engine.rs `read_window`): as `init` says it
+        s.apply(&json!({"type": "system", "subtype": "context_window", "context_window": 49_152, "context_window_full": 65_536}), 1.0);
+        assert_eq!((s.context_window, s.context_window_full), (Some(49_152), Some(65_536)));
         assert!(matches!(s.blocks.last(), Some(Block::Done(d)) if d.ok));
         assert!((s.usage.estimate() - s.exact_cost.unwrap()).abs() / s.exact_cost.unwrap() < 0.1, "estimate within 10%");
     }

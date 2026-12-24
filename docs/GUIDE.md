@@ -155,6 +155,12 @@ Server authors can include `"reasoning_effort_levels":["none","low","high","xhig
 `GET /models`. Supported values are `none`, `off`, `on`, `minimal`, `low`, `medium`, `high`, `xhigh` and `max`.
 An empty list disables the override. Omit `default`; tazuna adds it.
 
+tazuna reads the model's context size from the same list when a conversation starts: `context_length`, `max_model_len` (vLLM)
+or `meta.n_ctx` (llama.cpp). It keeps a quarter of it free for the reply, 16,384 tokens at most, and compacts the conversation
+before the rest is full (Settings › Auto-compact, 90% by default). A server that lists no size still works: the conversation
+is compacted once the server refuses a request or cuts a reply off. To set the size yourself, start tazuna with
+`TAZUNA_CONTEXT_WINDOW=65536`.
+
 For a one-off terminal connection, use `tazuna --provider URL --key-env VAR --model ID` with a trusted host or saved server.
 A headless run (`--run`) stays with that model. Add `--escalate MODEL[:EFFORT]` to hand the task over when the run fails
 or changes no file, for example `--escalate claude-opus-5-5`.
