@@ -24,7 +24,19 @@ export const Sep = () => <span className="sep" />;
 /** It works: the turning ring of the desktop's list, wherever a conversation is at work. */
 export const Ring = ({ size = 15 }: { size?: number }) => <span className="ring spin" aria-hidden="true"><Icon n="ring" size={size} w={2.25} /></span>;
 /** Behind an iPhone's clock (style.css `.edge`): on every screen, and on what covers one. */
-export const Edge = () => <i className="edge" aria-hidden="true" />;
+export function Edge() {
+  // iOS looks at it when it comes, only until the first touch, and may do so before it has made room for the clock: it comes
+  // a few times, in a color nobody can tell from the last one's, so that iOS takes it for another
+  const [n, again] = useReducer((x: number) => x + 1, 0);
+  useEffect(() => {
+    if (!document.documentElement.classList.contains("ios")) return;
+    const all = [60, 250, 700, 1500, 3000].map((ms) => setTimeout(again, ms)), back = () => { if (document.visibilityState === "visible") again(); };
+    addEventListener("resize", again);
+    document.addEventListener("visibilitychange", back);
+    return () => { all.forEach(clearTimeout); removeEventListener("resize", again); document.removeEventListener("visibilitychange", back); };
+  }, []);
+  return <i key={n} className={`edge ${n % 2 ? "odd" : ""}`} aria-hidden="true" />;
+}
 export const Parts = ({ of }: { of: ReactNode[] }) => <>{of.filter((p) => p != null && p !== false && p !== "").map((p, i) => <span key={i}>{i > 0 && <Sep />}{p}</span>)}</>;
 
 export const nameOf = (dir: string) => dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || dir;

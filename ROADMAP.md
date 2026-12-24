@@ -346,6 +346,8 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   no library added. The relay stores no conversation, account or key, so the website's sign-in stays a decision of its own.
   An independent security review found eleven things before anything went out. The one that changed the design: whoever runs the relay's site could change the page. So with Tailscale the page comes out of the
   installed tazuna (269 kB more binary), and Settings says where the page comes from in each way. No tokens are spent on any of it.
+- 2026-12-24, the phone's page begins below an iPhone's clock, no longer behind it (the user's screenshots: the computer's name blurred, 62 points left empty at the bottom). iOS 27 cuts a page behind the clock short and lets nothing be drawn
+  in what is left (WebKit bug 313800); the page has one color there anyway, so nothing is lost. Whoever added it before adds it again once.
 - 2026-12-24, pictures, diagrams and tables in answers (the user asked whether tazuna should show what chatgpt.com does). Taken: what helps with code. Pictures where the answer names
   them, Mermaid's six kinds that fit code, tables that sort, copy and turn into bars. Left out: shopping carts, badges as decoration, and pictures from the web that load by themselves,
   since a picture's address can carry out what the agent has read, and tells its server that you read the answer. They wait for a click, with the whole address shown. The size was

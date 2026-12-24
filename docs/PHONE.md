@@ -76,6 +76,15 @@ Phones connected before have to be connected again. `npm run dev` runs it on thi
 
 What strangers can do there is limited: eight phones for a computer at once; one that says nothing makes room after 20 seconds; the first words are 4 kB at most; ten typed codes, six shown codes and 120 connections a minute for each address.
 
+## The page on the phone
+
+A newer page is looked for when it is opened, whenever you come back to it, and when the computer is reached again, as after an update of tazuna. It takes the old one's place where you were: at once while you have not touched anything, else the
+next time you come back; not while a picture is held.
+
+On an iPhone's Home Screen the page begins below the clock (`apple-mobile-web-app-status-bar-style` is `default`, which iOS reads once, when the page is added). Until 0.17.0 it drew behind the clock, and iOS 27 ends such a page 62 points too
+early, with nothing to be drawn there ([WebKit bug 313800](https://bugs.webkit.org/show_bug.cgi?id=313800)). iOS 26 and later also blurs what is under the clock, and a title just below it, unless a bar of one color is fixed to the top edge. It looks at that bar when
+one comes, and only until the first touch, so the page sets it anew a few times after it opened (`Edge` in `desktop/phone/bits.tsx`). No check here can show the blur: only an iPhone can.
+
 ## What it costs
 
 On an M-series Mac, release build: the host holds 2.5 MB of memory and uses 0.2 ms of CPU a second with a phone looking on, and none that can be measured without one. A window or terminal is unchanged at 27 MB, and

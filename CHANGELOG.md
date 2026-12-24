@@ -28,12 +28,12 @@ What changes for you:
 - **Claude's questions can be answered in the terminal too,** with the arrows or a number. Until now it offered only yes or no there, not the choices.
 - **`/keys` and longer notes wrap** in a narrow terminal, such as one on a phone over SSH.
 
-Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds against 0.16.0:
+Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds against 0.16.1:
 
-| | 0.16.0 | 0.17.0 |
+| | 0.16.1 | 0.17.0 |
 |---|---:|---:|
-| binary | 9,770,032 bytes | 10,762,016 bytes |
-| startup (200 runs each) | 6.4 ms | 6.4 ms |
+| binary | 9,770,048 bytes | 10,778,544 bytes |
+| startup (200 runs each) | 7.0 ms | 7.0 ms |
 | CPU while animating | 1.5% | 1.5% |
 | memory of a window, no phone set up | | 27 MB |
 | the same with a phone looking on | | 27 MB, and 0.5 ms of CPU a second more |

@@ -4,7 +4,7 @@ import { app, useApp, type Place } from "./app";
 import { Edge } from "./bits";
 import { Home, Search } from "./home";
 import { In, Stay } from "./move";
-import { iPhone, linked, Pair } from "./pair";
+import { installed, iPhone, linked, Pair } from "./pair";
 import { Review } from "./review";
 import { Sheets } from "./sheets";
 import type { Goes } from "./say";
@@ -35,28 +35,53 @@ addEventListener("popstate", (e) => {
 addEventListener("online", () => app.again());
 document.addEventListener("visibilitychange", () => {
   const on = document.visibilityState === "visible";
-  // (a newer page came meanwhile: it takes over where this one was)
-  if (on && newer) { sessionStorage.setItem("at", JSON.stringify(app.at)); return location.reload(); }
+  if (on) { came = Date.now(); touched = false; if (renewed()) return; look(); }
   app.seen(on);
 });
 addEventListener("pagehide", () => app.keep());
 
 // the page is as high as what the keyboard leaves of the screen
-const fit = () => { const v = window.visualViewport; if (v) { document.documentElement.style.setProperty("--h", `${v.height}px`); document.documentElement.classList.toggle("keys", v.height < innerHeight - 120); if (v.offsetTop) scrollTo(0, 0); } };
+const root = document.documentElement;
+const fit = () => {
+  const v = window.visualViewport;
+  if (!v) return;
+  root.style.setProperty("--h", `${v.height}px`);
+  root.classList.toggle("keys", v.height < innerHeight - 120);
+  // iOS 27 ends a page that begins under the clock as much too early, and nothing can be drawn below it (WebKit bug 313800):
+  // what is free there is room enough for the bar at the bottom. One added from 0.17.0 on begins below the clock (index.html)
+  const under = parseFloat(getComputedStyle(root).getPropertyValue("--top")) || 0;
+  root.style.setProperty("--short", `${iPhone && installed && under > 0 && innerHeight > innerWidth ? Math.max(0, screen.height - innerHeight) : 0}px`);
+  if (v.offsetTop) scrollTo(0, 0);
+};
 window.visualViewport?.addEventListener("resize", fit);
 window.visualViewport?.addEventListener("scroll", fit);
+addEventListener("resize", fit);
 fit();
 
-document.documentElement.classList.toggle("ios", iPhone);
+root.classList.toggle("ios", iPhone);
 
 // what puts it on the Home Screen: an iPhone opens the page there as it was, with the code of its link still to be used
 document.head.append(Object.assign(document.createElement("link"), { rel: "manifest", href: iPhone ? "/iphone.webmanifest" : "/app.webmanifest" }));
 
-let newer = false;
+// A newer page: looked for at the start, whenever the user comes back (an app on the Home Screen is not loaded again for
+// that, and kept its old page for days), and when the computer is there again, as after an update. It takes over where this
+// one was, at once while nothing was touched yet, else when the user comes back; not while a picture is held or a code is being
+// used, which it would not know.
+let newer = false, came = Date.now(), touched = false, reg: ServiceWorkerRegistration | undefined;
+const look = () => void reg?.update().catch(() => {});
+const renewed = () => {
+  if (!newer || app.at.page === "pair" || app.making || Object.values(app.atts).some((a) => a.length)) return false;
+  sessionStorage.setItem("at", JSON.stringify(app.at));
+  location.reload();
+  return true;
+};
+for (const e of ["pointerdown", "keydown"]) addEventListener(e, () => { touched = true; }, { capture: true, passive: true });
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
-  const had = !!navigator.serviceWorker.controller;
-  void navigator.serviceWorker.register("/sw.js").catch(() => {});
-  navigator.serviceWorker.addEventListener("controllerchange", () => { newer = had; });
+  let had = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("/sw.js").then((r) => { reg = r; }, () => {});
+  navigator.serviceWorker.addEventListener("controllerchange", () => { newer = had; had = true; if (!touched && Date.now() - came < 6000 && document.visibilityState === "visible") renewed(); });
+  let was = app.state;
+  app.watch(() => { if (app.state !== was) { was = app.state; if (was === "on") look(); } });
   // a notification was tapped (sw.ts), here or before there was a page
   navigator.serviceWorker.addEventListener("message", (e) => { if (e.data?.go) void app.goes(e.data.go as Goes); });
 }

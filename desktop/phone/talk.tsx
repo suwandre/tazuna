@@ -86,7 +86,10 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
   useLayoutEffect(() => { const e = box.current!, r = new ResizeObserver(() => { if (end.current) e.scrollTop = e.scrollHeight; }); r.observe(e); return () => r.disconnect(); }, []);
   const asked = useRef(0);
   const scrolled = () => {
-    const e = box.current!, d = e.scrollHeight - e.scrollTop - e.clientHeight;
+    // a scroll can still be told of once the screen was left (home.tsx too, whose list then opened at its top)
+    const e = box.current;
+    if (!e) return;
+    const d = e.scrollHeight - e.scrollTop - e.clientHeight;
     end.current = d < 60;
     setFar(d > 400);
     if (e.scrollTop < 300 && t && t.base > 0 && asked.current !== t.base && !off) { asked.current = t.base; a.older(c); }

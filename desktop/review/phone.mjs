@@ -6,13 +6,17 @@
 // PAGE=1: with the page that is in the binary (cargo build --features page), as a phone in the user's Tailscale network has it
 import { createRequire } from "node:module";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { asked, MODEL, ok as said, pictures, pushService, sleep, stage, until, wrong } from "../../bench/phone_stage.mjs";
 
 const require = createRequire(import.meta.url), pw = require(process.env.PW || "playwright"), audit = require("./audit.cjs");
 const here = path.dirname(new URL(import.meta.url).pathname), root = path.resolve(here, "../.."), shots = process.argv[2];
 const own = !!process.env.PAGE;
-const s = await stage(path.join(root, "target/debug/tazuna"), own ? null : path.join(root, "desktop/dist-phone"), { TAZUNA_PHONE_IDLE: "600" }), push = await pushService(), site = `http://127.0.0.1:${s.PORT}`;
+// (a copy: a newer page takes its place at the end)
+const web = own ? null : fs.mkdtempSync(path.join(os.tmpdir(), "tazuna-page-"));
+if (web) fs.cpSync(path.join(root, "desktop/dist-phone"), web, { recursive: true });
+const s = await stage(path.join(root, "target/debug/tazuna"), web, { TAZUNA_PHONE_IDLE: "600" }), push = await pushService(), site = `http://127.0.0.1:${s.PORT}`;
 setTimeout(() => { console.log("too long"); process.exit(1); }, 120_000).unref();
 if (shots) fs.mkdirSync(shots, { recursive: true });
 
@@ -57,8 +61,10 @@ async function phone(name, type, device, dark) {
     // (what iOS asks for before it leaves its blur off the title: style.css `.edge`; it looks 4 px below the top, in the middle)
     const edge = type.name() === "webkit" && await p.evaluate(() => {
       const all = [...document.querySelectorAll(".edge")], hits = (v) => all.forEach((e) => (e.style.pointerEvents = v));
+      // (one a hair off comes in turn with it: bits.tsx `Edge`)
+      const rgb = (c) => { const [r, g, b] = c.match(/[\d.]+/g).map(Number); return c.startsWith("color(") ? [r * 255, g * 255, b * 255] : [r, g, b]; }, near = (a, b) => rgb(a).every((v, i) => Math.abs(v - rgb(b)[i]) < 4);
       hits("auto"); const e = document.elementFromPoint(innerWidth / 2, 4), r = e.getBoundingClientRect(), s = getComputedStyle(e); hits("");
-      const right = s.position === "fixed" && r.top === 0 && r.width >= innerWidth * 0.9 && (e.className === "scrim" || (r.height > 10 && r.height < innerHeight / 4 && s.backgroundColor === getComputedStyle(document.body).backgroundColor));
+      const right = s.position === "fixed" && r.top === 0 && r.width >= innerWidth * 0.9 && (e.className === "scrim" || (r.height > 10 && r.height < innerHeight / 4 && near(s.backgroundColor, getComputedStyle(document.body).backgroundColor)));
       return right ? "" : `${e.tagName} ${e.className} ${s.position} ${r.width}x${r.height} ${s.backgroundColor}`;
     });
     ok(`${n}: a bar of the page's color at the top edge`, !edge, edge);
@@ -264,6 +270,21 @@ async function phone(name, type, device, dark) {
       ok("also where the page was closed", (await p.evaluate(() => window.app.sheet?.is)) === "use" && !(await p.evaluate(() => location.hash)));
     }
 
+    // a screen left while it scrolls: the scroll can still be told of then, and the list opens again where it was
+    const place = await p.evaluate(async () => {
+      const a = window.app, on = () => document.querySelector(".page:not([data-gone]) .scroll"), rest = () => new Promise((r) => setTimeout(r, 120)), home = () => a.go({ page: "home" }, "", false);
+      a.set({ sheet: null }); home(); await rest();
+      on().style.paddingBottom = "3000px"; on().scrollTop = 200; await rest();
+      const first = a.scrolled, { ids: [c], dir } = a.home.list[0];
+      on().scrollTop = 300; a.go({ page: "talk", c, dir }, "", false); await rest();
+      const then = a.scrolled;
+      on().style.paddingBottom = "3000px"; on().scrollTop = 200; home(); await rest();
+      a.scrolled = 0;
+      return [first, then];
+    });
+    ok("a screen left while it scrolls: the list keeps its place", place[0] > 100 && place[1] > 100, place);
+    ok("and nothing goes wrong", !errors.length, errors);
+
     // what is at work has the ring in the list, and loses it at its end
     const z = s.openWindow();
     await wait("another window", () => z.view);
@@ -290,13 +311,58 @@ async function phone(name, type, device, dark) {
     const wide = await still.evaluate(() => [...document.querySelectorAll(".page:not([data-gone]) .tools > *, .page:not([data-gone]) header > *, .gz")].filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth || r.left < 0; }).map((e) => e.className));
     ok("320 px hold it", !wide.length, wide);
     if (shots) await still.screenshot({ path: `${shots}/${name}-small.png`, scale: "css" });
+
+    // an iPhone's Home Screen: the bar at the top edge comes anew until iOS has seen it, and a page iOS 27 ends too early
+    // (it begins under the clock, and is as much too short) leaves no room at its bottom besides
+    const home = await c.newPage();
+    await home.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { get: () => true });
+      Object.defineProperty(screen, "height", { get: () => innerHeight + 62 });
+      window.bars = new Set();
+      const look = () => { const e = document.querySelector(".edge"); if (e) window.bars.add(e); requestAnimationFrame(look); };
+      look();
+    });
+    await home.goto(`${site}/?here&check`);
+    await home.locator(".row").first().waitFor();
+    await sleep(900);
+    const bars = await home.evaluate(() => window.bars.size), short = (top) => home.evaluate((t) => { const e = document.documentElement; e.style.setProperty("--top", t); dispatchEvent(new Event("resize")); return [getComputedStyle(e).getPropertyValue("--short").trim(), getComputedStyle(document.querySelector(".box")).paddingBottom]; }, top);
+    ok("the bar at the top edge comes anew", name === "iphone" ? bars >= 4 : bars === 1, bars);
+    const cut = [await short("62px"), await short("0px")];
+    ok("what iOS leaves free at the bottom is not left free twice", JSON.stringify(cut) === JSON.stringify([[name === "iphone" ? "62px" : "0px", "8px"], ["0px", "8px"]]), cut);
+    await home.close();
+    await still.close();
   } catch (e) { ok("runs through", false, e.stack?.slice(0, 700)); await shot("last").catch(() => {}); }
-  ok("no errors in the page", !errors.length, errors);
-  await b.close();
+  return async () => {
+    if (web && !(await p.evaluate(() => !!navigator.serviceWorker?.controller))) ok("(this browser keeps no page here: a newer one is not looked at)", true);
+    else if (web) try {
+      // a newer page is there when the user comes back: it takes over where they were, but not under their finger, nor while a picture is held
+      await p.goto(`${site}/?here&check`);
+      await p.locator(".row").first().waitFor();
+      const c = await p.evaluate(() => { const a = window.app, { ids: [c], dir } = a.home.list[0]; a.go({ page: "talk", c, dir }, "", false); return c; });
+      let n = 0;
+      const newer = () => { n++; for (const f of ["index.html", "sw.js"]) { const at = path.join(web, f), t = fs.readFileSync(at, "utf8").replace(/\n?(<!--|\/\/)newer .*$/, ""); fs.writeFileSync(at, `${t}\n${f === "sw.js" ? "//newer " + name + n : `<!--newer ${name}${n}-->`}`); } };
+      const comes = (touch) => p.evaluate((touch) => { for (const v of ["hidden", "visible"]) { Object.defineProperty(document, "visibilityState", { configurable: true, get: () => v }); document.dispatchEvent(new Event("visibilitychange")); } if (touch) dispatchEvent(new PointerEvent("pointerdown")); }, touch);
+      const is = async () => p.evaluate(() => [[...document.childNodes].concat([...document.body.childNodes]).filter((x) => x.nodeType === 8).map((x) => x.data).join(), window.app?.at?.c]).catch(() => []), shown = async (k) => { const [t, at] = await is(); return t === `newer ${name}${k}` && at === c; };
+      newer(); await comes(false);
+      await wait("a newer page takes over where one was, as one comes back", () => shown(1), 8000);
+      newer(); await comes(true); await sleep(2500);
+      ok("not under a finger", await shown(1), await is());
+      await p.evaluate((c) => { window.app.atts[c] = [{ id: "x", name: "x.png", size: 1, image: false }]; }, c);
+      await comes(false); await sleep(600);
+      ok("nor while a picture is held", await shown(1), await is());
+      await p.evaluate((c) => { window.app.atts[c] = []; }, c);
+      await comes(false);
+      await wait("and then it does", () => shown(2), 8000);
+    } catch (e) { ok("a newer page", false, e.stack?.slice(0, 500)); }
+    ok("no errors in the page", !errors.length, errors);
+    await b.close();
+  };
 }
 
-await Promise.all([["iphone", pw.webkit, "iPhone 15", false], ["android", pw.chromium, "Pixel 7", true]].filter(([n]) => !process.env.ONLY || process.env.ONLY === n).map((a) => phone(...a)));
+const ends = await Promise.all([["iphone", pw.webkit, "iPhone 15", false], ["android", pw.chromium, "Pixel 7", true]].filter(([n]) => !process.env.ONLY || process.env.ONLY === n).map((a) => phone(...a)));
+for (const end of ends) await end();
 push.stop();
 await s.stop();
+if (web) fs.rmSync(web, { recursive: true, force: true });
 console.log(wrong.length ? `${wrong.length} wrong` : "all right");
 process.exit(wrong.length ? 1 : 0);

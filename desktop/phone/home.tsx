@@ -70,7 +70,7 @@ export function Home() {
       <span className="gap" />
       <button className="ib" aria-label="Search" disabled={off} onClick={() => a.go({ page: "search" }, "in")}><Icon n="search" size={21} /></button>
     </header>
-    <div className="scroll" ref={scroll} onScroll={(e) => { a.scrolled = e.currentTarget.scrollTop; setOn(a.scrolled > 2); }}>
+    <div className="scroll" ref={scroll} onScroll={(e) => { if (!scroll.current) return; a.scrolled = e.currentTarget.scrollTop; setOn(a.scrolled > 2); }}>
       <Gauge h={h} />
       <Stay>{list}</Stay>
       {!list.length && <p className="empty">{h ? "Nothing here yet. What you ask below runs on your computer, and its window shows it too." : "Connecting to your computer"}</p>}

@@ -8,7 +8,7 @@
   --add: color-mix(in srgb, var(--ok) 9%, transparent); --del: color-mix(in srgb, var(--bad) 9%, transparent); --addw: color-mix(in srgb, var(--ok) 22%, transparent); --delw: color-mix(in srgb, var(--bad) 20%, transparent);
   --lift: 0 1px 2px #2321190d, 0 4px 14px #23211908; --up: 0 -1px 0 #2321190a, 0 -10px 34px #23211917; --code-string: #7a5a1c; --code-number: #8a4a6b; --code-keyword: var(--accent-ink); --code-comment: var(--faint);
   --mono: "Geist Mono", ui-monospace, Menlo, monospace; --serif: "Source Serif", ui-serif, Georgia, serif; --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
-  --top: env(safe-area-inset-top, 0px); --bot: env(safe-area-inset-bottom, 0px); color-scheme: light;
+  --top: env(safe-area-inset-top, 0px); --short: 0px; --bot: max(0px, env(safe-area-inset-bottom, 0px) - var(--short)); color-scheme: light;
 }
 @media (prefers-color-scheme: dark) { :root {
   --main: #211f1b; --card: #282622; --field: #302e29; --ink: #ece8df; --ink-2: #d2cdc2; --muted: #afaa9e; --faint: #a29d95; --line: #35322c; --line-soft: #2b2925; --line-strong: #423e37;
@@ -48,7 +48,7 @@ header.on { border-color: var(--line-soft); }
 /* iOS 26 and later blurs what is under the clock and some 40 points below it, a screen's title too, unless a bar of one
    color is fixed to the top edge: nearly as wide as the screen, more than 10px high, and not (as #app) taller than what it
    takes for the page (WebKit, LocalFrameView::fixedContainerEdges). Seen by nobody: it has the page's own color. */
-.edge { display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 4; height: max(var(--top), 12px); background: var(--main); pointer-events: none; } .ios .edge { display: block; }
+.edge { display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 4; height: max(var(--top), 12px); background: var(--main); pointer-events: none; } .ios .edge { display: block; } .edge.odd { background: color-mix(in srgb, var(--main) 99%, var(--ink)); }
 
 /* words */
 .scroll { position: relative; flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; } .scroll::-webkit-scrollbar { display: none; }
