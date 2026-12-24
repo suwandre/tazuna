@@ -16,6 +16,21 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased
+
+- **A large paste on Windows is there at once.** Windows hands a paste over as single keys, and tazuna took one a frame: 64 KiB ran for over 45 s
+  and never got into a message. tazuna now takes what is waiting as one paste, in the message box, the model search and the other fields.
+- **`€` and joined emoji** arrive whole when pasted there. Windows sends some characters in a way that dropped them.
+
+| Paste on Windows, until it is on screen ([rows](bench/realwork/pc-large-paste-windows.jsonl), [how](bench/PC.md#large-pastes-on-windows-2026-12-24)) | before | now | Claude Code 2.1.355 |
+|---|---:|---:|---:|
+| 4 KiB (one run) | 2,232 ms | **22 ms** | |
+| 64 KiB, own loop / through the Claude CLI (median of 3) | failed | **101 / 110 ms** | 100 ms |
+| 1 MiB, own loop / through the Claude CLI (median of 3) | failed | **1,053 / 1,055 ms** | 1,303 ms |
+
+Before: 0.9.0 for the large ones; for 4 KiB 0.11.0 with the Esc fix and 0.13.0's for git and the console. Windows binary 14,538,240 → 14,542,848 bytes. Typing is as
+quick as before; macOS and Linux, where the terminal says what is a paste, are unchanged.
+
 ## 0.13.0 (2026-12-24): the agent finds your earlier conversations, and old recordings take half the space
 
 What changes for you:

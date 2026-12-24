@@ -602,10 +602,11 @@ Files stays in memory.
 - **It is behind in ten minutes of steady work: 2.8 times Claude Code's CPU on its own loop, 3.4 times through the Claude
   CLI** (level on the Mac since 0.4.12). It starts about ten processes a turn, git for the most part, each dear on Windows.
   `after_result` runs git on the thread that draws, so a reply's end waits for it; no answer came later than 0.6 s in the
-  nine sessions. Fixed after 0.12.0, [below](#ten-minutes-of-steady-work-on-windows-2026-12-24).
+  nine sessions. Fixed in 0.13.0, [below](#ten-minutes-of-steady-work-on-windows-2026-12-24).
 - **Escape stops a running command on neither path** (0 of 6), and through the Claude CLI `sh` and `sleep` outlive tazuna.
   Fixed after 0.11.0: 6 of 6, both processes gone 55-62 ms after the key ([rows](realwork/pc-external-stop-windows.jsonl)).
 - **Large pastes fail on both paths** at 64 KiB and 1 MiB (12 of 12): they arrive key by key. Claude Code: 65 and 961 ms.
+  Fixed after 0.13.0, [below](#large-pastes-on-windows-2026-12-24).
 - `peak_mib` in the `session` and `sustained` rows is the launch's peak: sampling for it stops at the first input. Rows from
   later runs call it `launch_peak_mib`. Memory during the work is in their checkpoints.
 - The README's cards are drawn from these rows by [`docs/benchmarks/readme_cards.py`](../docs/benchmarks/readme_cards.py).
@@ -650,6 +651,31 @@ Then the sustained protocol (60 turns) with the builds side by side on the idle 
 - The split by program and the stack samples came from a wrapper around `pc_edges.py` that is not in the repo.
 - A first try during a game is not kept: four of five sessions missed their first turn, all started together.
 - Not measured: macOS and Linux, where the hashes, the line count and the one write a frame apply too; memory.
+
+### Large pastes on Windows (2026-12-24)
+
+Windows gives a program no word that something is a paste: it comes as keys pressed and let go, and tazuna took one a frame.
+Recorded in a real console, they come in portions of 4,096 characters, at most 5 ms apart (64 KiB in 57 ms, 1 MiB in 781).
+tazuna now looks at what is waiting. More characters than hands type in that time are taken out at once as one paste, until
+none come for 15 ms; fewer stay keys.
+
+`pc_large.py`, three runs each, all exact at the simulator ([rows](realwork/pc-large-paste-windows.jsonl)); median ms until the
+marker typed after the paste is on screen:
+
+| Setup | 64 KiB, 0.9.0 | 64 KiB, now | 1 MiB, 0.9.0 | 1 MiB, now |
+|---|---:|---:|---:|---:|
+| tazuna | failed | **101** | failed | **1,053** |
+| tazuna-claude | failed | **110** | failed | **1,055** |
+| Claude Code (2.1.355 now) | 65 | 100 | 961 | 1,303 |
+
+- Smaller ones, one run each: 4 KiB 2,232 → 22 ms, 8 KiB while a reply streams 4,879 → 31 ms. Before, here and for typing below:
+  0.11.0 with the Escape and CPU fixes.
+- `€` on a US layout and joined emoji lost characters before: Windows sends those with the Alt key let go, which crossterm
+  reports as a key release. They arrive whole now.
+- Still keys: typing by hand, a held key (33 of 33). A paste that ends in a line break is not sent, as before.
+- Typing (`pc_typing.py`), median ms idle / waiting / streaming, three runs: 0.42-0.47 / 0.64-0.97 / 0.66-0.76, before
+  0.38-0.47 / 0.88-2.69 / 0.95-2.2.
+- The recorder and the one-run checks came from scripts that are not in the repo.
 
 ## Reproduce
 

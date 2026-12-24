@@ -4022,8 +4022,9 @@ fn as_meant(mut key: ratatui::crossterm::event::KeyEvent) -> Option<ratatui::cro
     Some(key)
 }
 
-/// An Enter (or a tab) that is part of a paste. Windows hands a paste over as keys, one at a time, so its first line went off
-/// as a message: no hand types a key this soon after the last with more behind it. Elsewhere a paste comes as one.
+/// An Enter (or a tab) that is part of a paste. Windows hands a paste over as keys, so its first line went off as a message: no
+/// hand types a key this soon after the last with more behind it. For the few keys that are too few to be told as a paste
+/// (platform.rs `input`): the rest of one, and elsewhere every paste, comes as one.
 fn in_a_paste(windows: bool, since_key: Option<Duration>, more: impl FnOnce() -> bool) -> bool {
     windows && since_key.is_some_and(|t| t < Duration::from_millis(10)) && more()
 }

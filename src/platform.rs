@@ -325,9 +325,11 @@ pub fn detach(cmd: &mut Command) -> &mut Command {
     cmd
 }
 
-/// crossterm's `event::poll` and `event::read`. On Windows crossterm opens the console (CONIN$) for each wait and closes it
-/// after it, and the loop waits up to 60 times a second: a third of the screen's CPU in a session (2026-12-23). Here one
-/// handle stays open to wait on, and crossterm is asked once something is there.
+/// crossterm's `event::poll` and `event::read`, and on Windows two things more. crossterm opens the console (CONIN$) there for
+/// each wait and closes it after it, and the loop waits up to 60 times a second: a third of the screen's CPU in a session
+/// (2026-12-23); here one handle stays open to wait on. And Windows hands a paste over as keys, two events and more a
+/// character, which went into the box one a frame: 16 KiB took 9 s (2026-12-23); here they are read at once, as the one
+/// `Event::Paste` they are elsewhere (`pasted`).
 pub mod input {
     use ratatui::crossterm::event::{self, Event};
     use std::time::Duration;
@@ -335,52 +337,212 @@ pub mod input {
     thread_local! {
         /// `poll` said yes and nothing was read since: crossterm holds the event, and the console has nothing left to say so.
         static HELD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+        /// The event held is this paste.
+        static PASTE: std::cell::Cell<Option<String>> = const { std::cell::Cell::new(None) };
     }
 
     pub fn poll(wait: Duration) -> std::io::Result<bool> {
-        polled(wait, console_waits, event::poll)
+        polled(wait, console::wait, console::pasted, event::poll)
     }
 
     pub fn read() -> std::io::Result<Event> {
-        taken();
-        event::read()
+        match taken() {
+            Some(text) => Ok(Event::Paste(text)),
+            None => event::read(),
+        }
     }
 
-    pub(super) fn taken() {
+    pub(super) fn taken() -> Option<String> {
         HELD.set(false);
+        PASTE.take()
     }
 
-    /// `quiet`: waits that long at most, and says whether that ended with nothing there.
-    pub(super) fn polled(wait: Duration, quiet: impl FnOnce(Duration) -> bool, ask: impl FnOnce(Duration) -> std::io::Result<bool>) -> std::io::Result<bool> {
+    /// `look`: waits that long at most and says whether something came; None where crossterm has to wait itself. `paste`: what
+    /// is there as text, where it is a paste.
+    pub(super) fn polled(wait: Duration, look: impl Fn(Duration) -> Option<bool>, paste: impl Fn() -> Option<String>, ask: impl Fn(Duration) -> std::io::Result<bool>) -> std::io::Result<bool> {
         if HELD.get() {
             return Ok(true);
         }
         let began = std::time::Instant::now();
-        if quiet(wait) {
-            return Ok(false);
+        loop {
+            let left = wait.saturating_sub(began.elapsed());
+            let there = match look(left) {
+                Some(false) => return Ok(false),
+                None => ask(left)?,
+                Some(true) => match paste() {
+                    Some(text) => {
+                        PASTE.set(Some(text));
+                        true
+                    }
+                    // one record at a time: left to wait for more it reads on, past the start of a paste
+                    None if ask(Duration::ZERO)? => true,
+                    None if began.elapsed() < wait => continue, // (a key let go, shift alone: nothing for tazuna)
+                    None => false,
+                },
+            };
+            HELD.set(there);
+            return Ok(there);
         }
-        let there = ask(wait.saturating_sub(began.elapsed()))?;
-        HELD.set(there);
-        Ok(there)
+    }
+
+    /// A key as the console records it (INPUT_RECORD with a KEY_EVENT_RECORD; another kind's bytes stand in the same places).
+    #[cfg(any(windows, test))]
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    pub(super) struct Record {
+        pub kind: u16,
+        pub pad: u16,
+        pub down: i32,
+        pub repeat: u16,
+        pub key: u16,
+        pub scan: u16,
+        pub ch: u16,
+        pub state: u32,
+    }
+
+    /// The text that records start with: how many of them it takes, its UTF-16, and whether a character is in it that no key
+    /// types.
+    #[cfg(any(windows, test))]
+    #[derive(Default)]
+    pub(super) struct Run {
+        pub records: usize,
+        pub text: Vec<u16>,
+        pub keyless: bool,
+    }
+
+    /// Up to the first record that is no text: a shortcut, an arrow, Esc, the mouse, the window.
+    #[cfg(any(windows, test))]
+    pub(super) fn run(records: &[Record]) -> Run {
+        let mut run = Run::default();
+        for r in records {
+            let (alt, ctrl, shift) = (r.state & 0x3 != 0, r.state & 0xc != 0, r.state & 0x10 != 0);
+            let text = match (r.kind, r.down != 0, r.key, r.ch) {
+                (1, false, 18, ch) if ch != 0 => {
+                    // alt let go with a character: one the keyboard has no key for (an emoji, € on a US one) comes as its code
+                    // typed on the number pad. crossterm reports it as a key let go, which types nothing
+                    run.keyless = true;
+                    Some(ch)
+                }
+                (1, false, ..) => None,
+                // shift, ctrl, alt, the locks and the Windows keys by themselves; alt's number pad
+                (1, true, 16..=18 | 20 | 91 | 92 | 144 | 145, _) => None,
+                (1, true, 96..=105, _) if alt && !ctrl => None,
+                (1, true, 13, ch @ (10 | 13)) if !alt => Some(ch),
+                (1, true, 9, 9) if !(alt || ctrl || shift) => Some(9),
+                // (ctrl and alt together: AltGr, the @ and { of many keyboards)
+                (1, true, _, ch) if ch >= 0x20 && ch != 0x7f && ctrl == alt => Some(ch),
+                _ => break,
+            };
+            run.records += 1;
+            run.text.extend(text);
+        }
+        run
+    }
+
+    /// More characters than hands type in `since`, the time nobody looked (40 a second, and a few at once), on top of the
+    /// `left` that were typed before it and are still waiting: a tazuna that was held up is no reason to take what was typed
+    /// meanwhile, and its Enter, for a paste.
+    #[cfg(any(windows, test))]
+    pub(super) fn too_many(typed: usize, since: Duration, left: usize) -> bool {
+        typed > 3 + left + since.as_millis() as usize / 25
     }
 
     #[cfg(not(windows))]
-    fn console_waits(_: Duration) -> bool {
-        false // crossterm keeps its terminal open here: it waits itself
+    mod console {
+        use std::time::Duration;
+
+        pub fn wait(_: Duration) -> Option<bool> {
+            None // crossterm keeps its terminal open here
+        }
+        pub fn pasted() -> Option<String> {
+            None // the terminal says itself what is a paste
+        }
     }
 
     #[cfg(windows)]
-    fn console_waits(wait: Duration) -> bool {
-        use std::os::windows::io::AsRawHandle;
+    mod console {
+        use super::{Record, Run, run, too_many};
+        use std::{cell::Cell, ffi::c_void, os::windows::io::AsRawHandle, time::{Duration, Instant}};
         #[link(name = "kernel32")]
         unsafe extern "system" {
-            fn WaitForSingleObject(h: *mut std::ffi::c_void, ms: u32) -> u32;
+            fn WaitForSingleObject(h: *mut c_void, ms: u32) -> u32;
+            fn PeekConsoleInputW(h: *mut c_void, into: *mut Record, room: u32, got: *mut u32) -> i32;
+            fn ReadConsoleInputW(h: *mut c_void, into: *mut Record, room: u32, got: *mut u32) -> i32;
         }
-        const WAIT_TIMEOUT: u32 = 258;
-        static CONSOLE: std::sync::OnceLock<Option<std::fs::File>> = std::sync::OnceLock::new();
-        let console = CONSOLE.get_or_init(|| std::fs::File::options().read(true).write(true).open("CONIN$").ok());
-        // SAFETY: waits on a handle this process keeps open. No console, or one that is gone: crossterm says so
-        console.as_ref().is_some_and(|c| unsafe { WaitForSingleObject(c.as_raw_handle(), wait.as_millis() as u32) } == WAIT_TIMEOUT)
+
+        /// The console's portions of a paste: 4,096 characters, 5 ms apart at most on an idle PC (2026-12-24).
+        const PORTION: usize = 8192;
+        const NEXT: Duration = Duration::from_millis(15);
+        /// A paste still coming after this goes on in the next one: the screen shows what is there.
+        const LONG: Duration = Duration::from_secs(2);
+
+        thread_local! {
+            /// When the console was last looked at, and how many characters were left in it as typed (`too_many`).
+            static LOOKED: Cell<Option<Instant>> = const { Cell::new(None) };
+            static LEFT: Cell<usize> = const { Cell::new(0) };
+            static SINCE: Cell<Duration> = const { Cell::new(Duration::ZERO) };
+        }
+
+        fn handle() -> Option<*mut c_void> {
+            static CONSOLE: std::sync::OnceLock<Option<std::fs::File>> = std::sync::OnceLock::new();
+            CONSOLE.get_or_init(|| std::fs::File::options().read(true).write(true).open("CONIN$").ok()).as_ref().map(|c| c.as_raw_handle())
+        }
+
+        /// None: no console, or one that is gone (crossterm says so).
+        pub fn wait(time: Duration) -> Option<bool> {
+            SINCE.set(LOOKED.get().map_or(Duration::ZERO, |t| t.elapsed()));
+            // SAFETY: waits on a handle this process keeps open
+            let said = handle().map(|h| unsafe { WaitForSingleObject(h, time.as_millis() as u32) });
+            LOOKED.set(Some(Instant::now()));
+            match said {
+                Some(0) => Some(true),
+                Some(258) => Some(false), // WAIT_TIMEOUT
+                _ => None,
+            }
+        }
+
+        /// The first `room` records waiting, left where they are, or taken out.
+        fn records(room: usize, take: bool) -> Vec<Record> {
+            let (mut list, mut got) = (vec![Record::default(); room], 0);
+            // SAFETY: both fill at most `room` records of `list`; reading waits for one, and is asked only for what was seen
+            let ok = handle().is_some_and(|h| unsafe { (if take { ReadConsoleInputW } else { PeekConsoleInputW })(h, list.as_mut_ptr(), room as u32, &mut got) != 0 });
+            list.truncate(if ok { got as usize } else { 0 });
+            list
+        }
+
+        /// The text at the front of the console's input, and whether nothing else was seen behind it.
+        fn front() -> (Run, bool) {
+            for room in [16, PORTION] {
+                let seen = records(room, false);
+                let text = run(&seen);
+                if text.records < room || room == PORTION {
+                    let all = text.records == seen.len();
+                    return (text, all);
+                }
+            }
+            unreachable!()
+        }
+
+        /// The paste at the front of the console's input, whole: taken out of it. None: nothing, or keys.
+        pub fn pasted() -> Option<String> {
+            let (mut next, mut all) = front();
+            if !next.keyless && !too_many(next.text.len(), SINCE.get(), LEFT.get()) {
+                LEFT.set(next.text.len().saturating_sub(1)); // crossterm takes one
+                return None;
+            }
+            LEFT.set(0);
+            let (mut text, began) = (Vec::new(), Instant::now());
+            while next.records > 0 {
+                records(next.records, true);
+                text.append(&mut next.text);
+                if !all || began.elapsed() > LONG || wait(NEXT) != Some(true) {
+                    break;
+                }
+                (next, all) = front();
+            }
+            LOOKED.set(Some(Instant::now()));
+            Some(String::from_utf16_lossy(&text))
+        }
     }
 }
 
@@ -936,21 +1098,83 @@ mod tests {
     #[test]
     fn an_event_found_is_not_waited_for_again() {
         use super::input::{polled, taken};
-        use std::time::Duration;
+        use std::{cell::Cell, time::{Duration, Instant}};
         let ms = Duration::from_millis;
-        assert!(!polled(ms(5), |_| true, |_| panic!("asked for nothing")).unwrap());
-        // a key let go, a window's own event: something was there, and it was nothing to read
-        assert!(!polled(ms(5), |_| false, |_| Ok(false)).unwrap());
-        assert!(!polled(ms(5), |_| true, |_| panic!("asked for nothing")).unwrap());
-        // the time already waited is taken off
-        assert!(polled(ms(40), |_| { std::thread::sleep(ms(15)); false }, |left| { assert!(left <= ms(25)); Ok(true) }).unwrap());
+        let none = || None::<String>;
+        assert!(!polled(ms(5), |_| Some(false), none, |_| panic!("asked for nothing")).unwrap());
+        // a key let go: something was there, and it was nothing for tazuna. The rest of the time is waited for more
+        let looks = Cell::new(0);
+        assert!(!polled(ms(5), |left| { looks.set(looks.get() + 1); assert!(left <= ms(5)); Some(looks.get() == 1) }, none, |t| { assert!(t.is_zero()); Ok(false) }).unwrap());
+        assert_eq!(looks.get(), 2);
+        // nothing but such keys: over when the time is
+        let began = Instant::now();
+        assert!(!polled(ms(20), |_| Some(true), none, |_| Ok(false)).unwrap());
+        assert!(began.elapsed() >= ms(20) && began.elapsed() < ms(2000));
+        // where crossterm waits, it is asked once, for all of it
+        assert!(!polled(ms(40), |_| None, none, |left| { assert!(left > ms(30) && left <= ms(40)); Ok(false) }).unwrap());
+        assert!(polled(ms(40), |_| Some(true), none, |_| Ok(true)).unwrap());
         for _ in 0..2 {
-            assert!(polled(ms(1000), |_| panic!("waited"), |_| panic!("asked again")).unwrap());
+            assert!(polled(ms(1000), |_| panic!("waited"), || panic!("looked for a paste"), |_| panic!("asked again")).unwrap());
         }
-        taken(); // `read`, without a terminal
-        assert!(!polled(ms(5), |_| true, |_| panic!("asked for nothing")).unwrap());
-        assert!(polled(ms(5), |_| false, |_| Err(std::io::Error::other("the terminal is gone"))).is_err());
-        assert!(!polled(ms(5), |_| true, |_| panic!("asked for nothing")).unwrap(), "an error holds nothing");
+        assert_eq!(taken(), None); // `read`: crossterm's event
+        // a paste is read as one, once
+        assert!(polled(ms(5), |_| Some(true), || Some("a\nb".into()), |_| panic!("crossterm would take its first key")).unwrap());
+        assert!(polled(ms(5), |_| panic!("waited"), none, |_| panic!("asked again")).unwrap());
+        assert_eq!((taken().as_deref(), taken()), (Some("a\nb"), None));
+        assert!(!polled(ms(5), |_| Some(false), none, |_| panic!("asked for nothing")).unwrap());
+        assert!(polled(ms(5), |_| Some(true), none, |_| Err(std::io::Error::other("the terminal is gone"))).is_err());
+        assert!(!polled(ms(5), |_| Some(false), none, |_| panic!("asked for nothing")).unwrap(), "an error holds nothing");
+    }
+
+    /// What Windows sends for a paste, as recorded in a console (2026-12-24, a US keyboard; AltGr as a German one has it).
+    #[test]
+    fn a_pastes_keys_are_its_text_up_to_the_first_other_key() {
+        use super::input::{Record, run, too_many};
+        let key = |down: i32, key: u16, ch: u16, state: u32| Record { kind: 1, down, repeat: 1, key, ch, state, ..Default::default() };
+        let press = |k: u16, ch: char, state: u32| [key(1, k, ch as u16, state), key(0, k, ch as u16, state)];
+        let code = |unit: u16| vec![key(1, 18, 0, 2), key(1, 102, 0, 2), key(0, 102, 0, 2), key(1, 99, 0, 2), key(0, 99, 0, 2), key(0, 18, unit, 0)];
+        let mut all: Vec<Record> = vec![];
+        all.extend(press(65, 'a', 0));
+        all.push(key(1, 16, 0, 0x10)); // shift, B, shift let go
+        all.extend(press(66, 'B', 0x10));
+        all.push(key(0, 16, 0, 0));
+        all.extend(press(81, '@', 0x9)); // AltGr: right alt and left ctrl
+        all.extend(press(0, '\u{fc}', 0));
+        all.extend(press(9, '\t', 0));
+        all.extend(press(13, '\r', 0));
+        all.push(key(1, 17, 0, 8)); // a line feed: ctrl and enter
+        all.extend(press(13, '\n', 8));
+        all.push(key(0, 17, 0, 0));
+        assert!(!run(&all).keyless);
+        for unit in "\u{20ac}\u{1f642}".encode_utf16() {
+            all.extend(code(unit));
+        }
+        all.extend(press(0, '\u{4f60}', 0));
+        let whole = run(&all);
+        assert_eq!((whole.records, String::from_utf16(&whole.text).unwrap().as_str(), whole.keyless), (all.len(), "aB@\u{fc}\t\r\n\u{20ac}\u{1f642}\u{4f60}", true));
+        // cut anywhere, as the console's portions cut it: the parts together are the whole
+        for at in 0..=all.len() {
+            let (one, two) = (run(&all[..at]), run(&all[at..]));
+            assert_eq!((one.records + two.records, [one.text, two.text].concat()), (all.len(), whole.text.clone()), "{at}");
+        }
+        // what ends it: ctrl-c, alt-b, shift-tab, alt-enter, an arrow, esc, backspace, ctrl-space, the mouse, the window's focus
+        let mouse = Record { kind: 2, ..key(1, 65, 'a' as u16, 0) };
+        for stop in [key(1, 67, 3, 8), key(1, 66, 'b' as u16, 2), key(1, 9, 9, 0x10), key(1, 13, 13, 2), key(1, 37, 0, 0), key(1, 27, 27, 0), key(1, 8, 8, 0), key(1, 32, 32, 8), mouse, Record { kind: 16, ..mouse }] {
+            let got = run(&[&press(65, 'a', 0)[..], &[stop], &press(66, 'b', 0)].concat());
+            assert_eq!((got.records, got.text), (2, vec![97]), "{} {}", stop.key, stop.ch);
+            assert_eq!(run(&[stop]).records, 0);
+        }
+        assert_eq!(run(&[]).records, 0);
+        // hands or a paste: four at once in a frame are a paste; not what was typed while tazuna was held up, nor its rest
+        let ms = std::time::Duration::from_millis;
+        assert!(too_many(4, ms(5), 0) && !too_many(3, ms(5), 0));
+        assert!(!too_many(20, ms(1000), 0) && !too_many(19, ms(5), 19) && too_many(200, ms(1000), 0));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_consoles_key_record_has_windows_own_size() {
+        assert_eq!((size_of::<super::input::Record>(), std::mem::offset_of!(super::input::Record, down), std::mem::offset_of!(super::input::Record, ch), std::mem::offset_of!(super::input::Record, state)), (20, 4, 14, 16));
     }
 
     /// Git for Windows' launcher is left out, whichever of its folders the PATH names; any other git is started as it is.
