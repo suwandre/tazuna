@@ -40,6 +40,7 @@ mod model_servers;
 mod models;
 mod outcap;
 mod platform;
+mod phone;
 mod replay;
 mod repomap;
 mod review;
@@ -455,6 +456,10 @@ fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("automations") {
         // `tazuna automations [add|run|on|off|remove|closed]`: messages that send themselves (automations.rs)
         return automations::main(&std::env::args().skip(2).collect::<Vec<_>>());
+    }
+    if std::env::args().nth(1).as_deref() == Some("phone") {
+        // `tazuna phone [add|remove|...]`: this computer's conversations on a phone (phone.rs)
+        return phone::main(&std::env::args().skip(2).collect::<Vec<_>>());
     }
     if std::env::args().nth(1).as_deref() == Some("pack-recordings") {
         return rec::pack_now();
@@ -2019,7 +2024,7 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 69] = ["alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+        const OPS: [&str; 70] = ["phone", "alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -2046,6 +2051,17 @@ fn app_server(a: &Args) -> Result<()> {
     let mut feeds: HashMap<String, AgentFeed> = HashMap::new();
     // the turn Redo takes back now (the newest undo, while nothing was sent since), for the cards' Redo
     let redo_top: std::cell::Cell<Option<usize>> = std::cell::Cell::new(None);
+    // the phone's way in (phone/link.rs): nothing while no phone is set up
+    let link = std::cell::RefCell::new(labels::dir().ok().map(|b| phone::link::Link::new(&b)));
+    // a message the core did not take, back to the box it came from: the window's, or the phone's
+    let send_back = |event: &serde_json::Value, draft: &serde_json::Value| {
+        if draft["door"] == true {
+            return link.borrow().iter().for_each(|l| l.tell(event));
+        }
+        let mut o = out.lock();
+        let _ = writeln!(o, "{event}");
+        let _ = o.flush();
+    };
     let emit = |s: &Session, untrusted: &Option<String>, live: &live::Live, restore: Option<&SavedModelRestore>| {
         let mut prev = sent.borrow_mut();
         let (old_blocks, old_calls, old_subs) = &mut *prev;
@@ -2091,8 +2107,15 @@ fn app_server(a: &Args) -> Result<()> {
         v["asking"] = live.pending.front().map_or(json!(null), |req| {
             let mut a = asking_view(req);
             (a["queued"], a["reviewing"]) = (json!(live.pending.len() - 1), json!(live.reviewer && req["request_id"].as_str() == reviewing.borrow().as_deref()));
+            a["id"] = req["request_id"].clone();
             a
         });
+        if let Some(l) = link.borrow_mut().as_mut().filter(|l| l.is_up()) {
+            l.brief(phone::link::brief(s, live, &v));
+            if l.watched() {
+                l.tell(&v);
+            }
+        }
         let mut o = out.lock();
         let _ = writeln!(o, "{v}");
         let _ = o.flush();
@@ -2231,9 +2254,7 @@ fn app_server(a: &Args) -> Result<()> {
                                 Some(json!({"type": "send_rejected", "text": text}))
                             }) {
                                 s.mark_rejected(before);
-                                let mut o = out.lock();
-                                let _ = writeln!(o, "{event}");
-                                let _ = o.flush();
+                                send_back(&event, &cmd["draft"]);
                             }
                         }
                         // the permission mode: auto, full, ask, edits, review or plan (plan on the own loop: reads only,
@@ -2245,6 +2266,8 @@ fn app_server(a: &Args) -> Result<()> {
                             }
                         }
                         // the user's answer to the oldest permission question; "always" only where the question offers it
+                        // (`id`: the question it answers, where the asker says so: another may be open by the time it comes)
+                        Some("answer") if cmd["id"].is_string() && live.pending.front().is_none_or(|r| r["request_id"] != cmd["id"]) => {}
                         Some("answer") => {
                             let once = live.pending.front().is_some_and(|r| r["request"]["from_text"] == true);
                             if let Some((t, e)) = live.answer(cmd["allow"] == true, cmd["always"] == true && !once) {
@@ -2513,9 +2536,7 @@ fn app_server(a: &Args) -> Result<()> {
                             };
                             if !accepted && let Some(event) = send_rejected(&cmd["draft"]) {
                                 s.mark_rejected(before);
-                                let mut o = out.lock();
-                                let _ = writeln!(o, "{event}");
-                                let _ = o.flush();
+                                send_back(&event, &cmd["draft"]);
                             }
                         }
                         // SubRouter's balance, read on a thread
@@ -3182,6 +3203,23 @@ fn app_server(a: &Args) -> Result<()> {
                         },
                         // the window lost track of the blocks (a reload): the next view carries them all
                         Some("full") => *sent.borrow_mut() = Default::default(),
+                        // Settings > Phone: the phone host's to answer (phone/host.rs), said back as a `phone` line
+                        Some("phone") => {
+                            let v = match labels::dir().and_then(|b| phone::wanted(&b, &cmd)) {
+                                Ok(v) => v,
+                                Err(e) => Some(json!({"type": "phone", "req": cmd["req"], "error": format!("{e:#}")})),
+                            };
+                            match (v, link.borrow_mut().as_mut()) {
+                                (Some(v), _) => drop(tx.send(json!({"type": "tazuna_phone", "v": v}))),
+                                (None, Some(l)) => l.ask(cmd.clone()),
+                                (None, None) => {}
+                            }
+                        }
+                        Some("tazuna_phone") => {
+                            let mut o = out.lock();
+                            let _ = writeln!(o, "{}", cmd["v"]);
+                            let _ = o.flush();
+                        }
                         // an automation's run: what it may do with nobody there (automations.rs `drive`)
                         Some("alone") => {
                             (live.alone, live.alone_note) = (cmd["may"].as_str().map(String::from), cmd["note"].as_str().unwrap_or_default().to_string());
@@ -3216,6 +3254,15 @@ fn app_server(a: &Args) -> Result<()> {
             let mut o = out.lock();
             let _ = writeln!(o, "{}", automations::view(w.base()));
             let _ = o.flush();
+        }
+        // (an automation's run has nobody to show itself to)
+        if live.alone.is_none() && let Some(l) = link.borrow_mut().as_mut() {
+            l.look(&tx);
+            if l.fresh() {
+                *sent.borrow_mut() = Default::default();
+                changed = true;
+            }
+            changed |= l.is_up() && l.unsaid();
         }
         for (t, e) in live.poll() {
             if e["type"] == "result" && let Some(r) = e["result"].as_str() {

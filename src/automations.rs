@@ -41,13 +41,13 @@ pub fn now() -> i64 {
 // ---- when ----
 
 /// The days since 1970 here at `t`, and the seconds into that day.
-fn here(t: i64) -> (i64, i64) {
+pub fn here(t: i64) -> (i64, i64) {
     let l = t + platform::utc_offset(t);
     (l.div_euclid(86_400), l.rem_euclid(86_400))
 }
 
 /// `h`:`m` of that day as Unix seconds. An hour the clocks skip is the one after it.
-fn at(day: i64, h: i64, m: i64) -> i64 {
+pub fn at(day: i64, h: i64, m: i64) -> i64 {
     let l = day * 86_400 + h * 3600 + m * 60;
     l - platform::utc_offset(l - platform::utc_offset(l))
 }

@@ -1,0 +1,812 @@
+//! The phone host (`tazuna phone host`): one process on this computer, there while a phone is set up. It knows each running
+//! tazuna (link.rs), starts one for a conversation that is not open, and shows the phones how things stand. A phone gets
+//! the list and the one conversation it looks at, each only as it changes (view.rs); what it asks for is on `ask`'s list and
+//! nothing else is done. One thread holds all of it; slow readings happen beside it and come back as an event.
+
+use super::{ON, computer, dir, link, load, now, only_one, seal, update, view::{Sent, Whole}, ws::Got};
+use crate::{accounts, automations, mcpc::b64url};
+use anyhow::{Context, Result, bail, ensure};
+use serde_json::{Value, json};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::{Arc, atomic::{AtomicUsize, Ordering}, mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel}};
+use std::time::{Duration, Instant, SystemTime};
+
+/// How often a phone hears of a change at most.
+const OFTEN: Duration = Duration::from_millis(90);
+/// Packets on their way to a phone at most: over it, it gets the newest state once it has caught up.
+const AHEAD: usize = 3;
+/// A code is good for this long.
+const CODE: Duration = Duration::from_secs(600);
+/// A tazuna started for a phone ends after so long with nobody looking and nothing at work.
+const UNUSED: Duration = Duration::from_secs(600);
+/// Without any other tazuna open and no phone here, the host ends.
+const ALONE: Duration = Duration::from_secs(60);
+/// The conversations in a phone's list.
+const LISTED: usize = 60;
+/// A phone that may look and not write.
+const READ: &str = "read";
+
+pub enum Ev {
+    Core(u64, SyncSender<String>),
+    Said(u64, Value),
+    Left(u64),
+    Phone(u64, Out),
+    Got(u64, Got),
+    Gone(u64),
+    /// what a reading beside this thread came to, for phone `.0`
+    Read(u64, Value),
+    Accounts(Value),
+    List(Vec<Value>, Option<(SystemTime, u64)>),
+}
+
+/// The way to one phone: a message goes to `.0`, on a thread that writes it.
+#[derive(Clone)]
+pub struct Out {
+    pub to: Sender<Got>,
+    pub waiting: Arc<AtomicUsize>,
+}
+
+impl Out {
+    pub fn new() -> (Self, Receiver<Got>) {
+        let (to, rx) = channel();
+        (Self { to, waiting: Arc::new(AtomicUsize::new(0)) }, rx)
+    }
+
+    fn send(&self, m: Got) {
+        self.waiting.fetch_add(1, Ordering::Relaxed);
+        let _ = self.to.send(m);
+    }
+
+    fn busy(&self) -> bool {
+        self.waiting.load(Ordering::Relaxed) >= AHEAD
+    }
+}
+
+/// A running tazuna.
+struct Core {
+    out: SyncSender<String>,
+    brief: Value,
+    whole: Whole,
+    watched: bool,
+}
+
+enum Stage {
+    New,
+    Greeted(Box<seal::Greeted>, String),
+    Meeting(Box<seal::Meeting>),
+    /// paired once the user says so at the computer
+    Asking(seal::Seal, seal::Open, seal::Met),
+    In(Box<In>),
+}
+
+/// A phone that is connected.
+struct In {
+    seal: seal::Seal,
+    open: seal::Open,
+    dev: String,
+    /// the conversation it looks at, by the name the phone knows it by, and what it has of it
+    at: Option<(String, Sent)>,
+    /// the list as it has it, and since when
+    home: Value,
+    home_at: Instant,
+    /// the page is on its screen
+    seen: bool,
+}
+
+struct Phone {
+    out: Out,
+    stage: Stage,
+    since: Instant,
+}
+
+struct Pairing {
+    secret: Vec<u8>,
+    code: String,
+    until: Instant,
+}
+
+/// A tazuna started here for a phone.
+struct Mine {
+    child: Child,
+    stdin: ChildStdin,
+    /// the conversation it goes on with, until it is asked to
+    resume: Option<String>,
+    /// the first message of a new one, until it is up
+    first: Vec<Value>,
+    used: Instant,
+}
+
+pub struct Host {
+    base: PathBuf,
+    key: seal::Key,
+    name: String,
+    conf: Value,
+    tx: Sender<Ev>,
+    cores: BTreeMap<u64, Core>,
+    phones: BTreeMap<u64, Phone>,
+    mine: HashMap<String, Mine>,
+    started: u64,
+    pairing: Option<Pairing>,
+    /// the windows that show Settings > Phone hear of changes there
+    settings: HashSet<u64>,
+    list: Vec<Value>,
+    list_of: Option<(SystemTime, u64)>,
+    listing: bool,
+    accounts: Value,
+    accounts_at: Option<Instant>,
+    reading: bool,
+    dirty: bool,
+    sent_at: Instant,
+    alone_since: Instant,
+}
+
+/// `tazuna phone host`.
+pub fn run(base: &Path) -> Result<()> {
+    let Some(_only) = only_one(base, "host.lock")? else { return Ok(()) };
+    let (tx, rx) = channel();
+    let mut h = Host::new(base, tx.clone())?;
+    let next = Arc::new(AtomicUsize::new(1));
+    listen_cores(base, &tx, &next)?;
+    if let Some(port) = std::env::var("TAZUNA_PHONE_PORT").ok().and_then(|p| p.parse().ok()) {
+        super::serve::serve(port, &tx, &next)?;
+    }
+    h.go(&rx)
+}
+
+fn listen_cores(base: &Path, tx: &Sender<Ev>, next: &Arc<AtomicUsize>) -> Result<()> {
+    let (tx, next) = (tx.clone(), next.clone());
+    link::listen(base, move |out| {
+        let (id, tx) = (next.fetch_add(1, Ordering::Relaxed) as u64, tx.clone());
+        let _ = tx.send(Ev::Core(id, out));
+        move |v: Option<Value>| drop(tx.send(v.map_or(Ev::Left(id), |v| Ev::Said(id, v))))
+    })
+}
+
+fn text(v: &Value, k: &str) -> String {
+    v[k].as_str().unwrap_or_default().to_string()
+}
+
+impl Host {
+    fn new(base: &Path, tx: Sender<Ev>) -> Result<Self> {
+        let key = super::key(base)?;
+        Ok(Self { base: base.into(), key, name: computer(), conf: load(base), tx, cores: BTreeMap::new(), phones: BTreeMap::new(), mine: HashMap::new(), started: 0, pairing: None, settings: HashSet::new(),
+            list: vec![], list_of: None, listing: false, accounts: Value::Null, accounts_at: None, reading: false, dirty: false, sent_at: Instant::now(), alone_since: Instant::now() })
+    }
+
+    fn go(&mut self, rx: &Receiver<Ev>) -> Result<()> {
+        loop {
+            let wait = if self.dirty { OFTEN.saturating_sub(self.sent_at.elapsed()).max(Duration::from_millis(5)) } else if self.phones.is_empty() { Duration::from_secs(5) } else { Duration::from_secs(1) };
+            match rx.recv_timeout(wait) {
+                Ok(ev) => {
+                    self.on(ev);
+                    while let Ok(ev) = rx.try_recv() {
+                        self.on(ev);
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+            if !self.tick() {
+                return Ok(());
+            }
+        }
+    }
+
+    fn on(&mut self, ev: Ev) {
+        match ev {
+            Ev::Core(id, out) => {
+                self.cores.insert(id, Core { out, brief: Value::Null, whole: Whole::default(), watched: false });
+            }
+            Ev::Said(id, v) => self.said(id, v),
+            Ev::Left(id) => {
+                self.cores.remove(&id);
+                self.settings.remove(&id);
+                self.dirty = true;
+            }
+            Ev::Phone(id, out) => {
+                self.phones.insert(id, Phone { out, stage: Stage::New, since: Instant::now() });
+            }
+            Ev::Got(id, m) => {
+                if let Err(e) = self.got(id, m) {
+                    self.refuse(id, &format!("{e:#}"));
+                }
+            }
+            Ev::Gone(id) => {
+                self.phones.remove(&id);
+                self.look();
+                self.tell_settings();
+            }
+            Ev::Read(id, v) => self.send(id, &v),
+            Ev::Accounts(v) => {
+                (self.accounts, self.reading, self.accounts_at) = (v, false, Some(Instant::now()));
+                self.dirty = true;
+            }
+            Ev::List(l, of) => {
+                (self.list, self.list_of, self.listing) = (l, of, false);
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// False: nothing is left to do here.
+    fn tick(&mut self) -> bool {
+        if !dir(&self.base).join(ON).exists() {
+            return false;
+        }
+        if self.pairing.as_ref().is_some_and(|p| p.until < Instant::now()) {
+            self.pairing = None;
+            self.tell_settings();
+        }
+        // none connected, none on its way, and no window that shows Settings > Phone: nothing of it runs any more
+        if self.conf["phones"].as_array().is_none_or(Vec::is_empty) && self.pairing.is_none() && self.settings.is_empty() && self.phones.is_empty() && self.alone_since.elapsed() > ALONE {
+            let _ = std::fs::remove_file(dir(&self.base).join(ON));
+            return false;
+        }
+        // one that said nothing it should in 20 seconds
+        let late: Vec<u64> = self.phones.iter().filter(|(_, p)| !matches!(p.stage, Stage::In(_) | Stage::Asking(..)) && p.since.elapsed() > Duration::from_secs(20)).map(|(i, _)| *i).collect();
+        late.into_iter().for_each(|i| self.refuse(i, "too slow"));
+        self.end_unused();
+        if self.dirty && self.sent_at.elapsed() >= OFTEN {
+            (self.dirty, self.sent_at) = (false, Instant::now());
+            self.show();
+        }
+        if self.at_home() {
+            self.read_list();
+        }
+        let alone = self.phones.is_empty() && self.cores.len() <= self.mine.len() && self.mine.is_empty() && self.pairing.is_none();
+        let unused = self.conf["phones"].as_array().is_none_or(Vec::is_empty) && self.pairing.is_none() && self.settings.is_empty() && self.phones.is_empty();
+        if !unused && (!alone || self.conf["closed"] == true) {
+            self.alone_since = Instant::now();
+        }
+        self.alone_since.elapsed() < ALONE
+    }
+
+    fn at_home(&self) -> bool {
+        self.phones.values().any(|p| matches!(&p.stage, Stage::In(i) if i.seen))
+    }
+
+    // The running conversations
+
+    fn said(&mut self, id: u64, v: Value) {
+        let Some(c) = self.cores.get_mut(&id) else { return };
+        match v["type"].as_str() {
+            Some("brief") => {
+                let up = c.brief.is_null();
+                c.brief = v;
+                if up {
+                    self.up(id);
+                }
+                self.dirty = true;
+            }
+            Some("view") => {
+                if !c.whole.take(v) {
+                    let _ = c.out.try_send(json!({"op": "watch", "on": true}).to_string());
+                }
+                self.dirty = true;
+            }
+            // a message its core did not take: back in the phone's box
+            Some("send_rejected") => {
+                let names = names_of(&c.brief);
+                let at: Vec<u64> = self.phones.iter().filter(|(_, p)| matches!(&p.stage, Stage::In(i) if i.at.as_ref().is_some_and(|a| names.contains(&a.0)))).map(|(i, _)| *i).collect();
+                at.into_iter().for_each(|i| self.send(i, &json!({"t": "back", "text": v["text"]})));
+            }
+            _ if v["op"] == "phone" => {
+                let answer = self.setting(id, &v).unwrap_or_else(|e| json!({"error": format!("{e:#}")}));
+                self.answer_window(id, &v["req"], answer);
+            }
+            _ => {}
+        }
+    }
+
+    /// A tazuna is linked: one started here for a phone gets what it was started for.
+    fn up(&mut self, id: u64) {
+        let Some(c) = self.cores.get_mut(&id) else { return };
+        if let Some(m) = c.brief["of"].as_str().and_then(|k| self.mine.get_mut(k)) {
+            if let Some(r) = m.resume.take() {
+                let _ = c.out.try_send(json!({"op": "resume", "id": r}).to_string());
+            }
+            for v in m.first.drain(..) {
+                let _ = c.out.try_send(v.to_string());
+            }
+        }
+        self.look();
+    }
+
+    /// The running tazuna that has conversation `key`: the one started for it, else any with that conversation.
+    fn core_of(&self, key: &str) -> Option<u64> {
+        let mut has = self.cores.iter().filter(|(_, c)| names_of(&c.brief).contains(key));
+        // (one at work before one that only has it open)
+        has.clone().find(|(_, c)| c.brief["busy"] == true).or_else(|| has.next()).map(|(i, _)| *i)
+    }
+
+    /// Each tazuna says its whole view while a phone looks at it, and only then.
+    fn look(&mut self) {
+        let at: HashSet<u64> = self.phones.values().filter_map(|p| match &p.stage {
+            Stage::In(i) if i.seen => i.at.as_ref().and_then(|a| self.core_of(&a.0)),
+            _ => None,
+        }).collect();
+        for (id, c) in &mut self.cores {
+            let on = at.contains(id);
+            if c.watched != on {
+                c.watched = on;
+                let _ = c.out.try_send(json!({"op": "watch", "on": on}).to_string());
+                if !on {
+                    c.whole = Whole::default();
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// A tazuna for a phone, in `folder`.
+    fn start(&mut self, key: &str, folder: &Path, resume: Option<String>, first: Vec<Value>) -> Result<()> {
+        ensure!(folder.is_dir(), "that folder is gone: {}", folder.display());
+        let mut cmd = Command::new(std::env::current_exe()?);
+        cmd.args(["app-server", "--allow-non-git"]).current_dir(folder).env("TAZUNA_PHONE", key).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+        let mut child = cmd.spawn().context("tazuna did not start")?;
+        let stdin = child.stdin.take().context("no stdin")?;
+        self.mine.insert(key.into(), Mine { child, stdin, resume, first, used: Instant::now() });
+        Ok(())
+    }
+
+    fn end_unused(&mut self) {
+        let looked: HashSet<String> = self.phones.values().filter_map(|p| if let Stage::In(i) = &p.stage { i.at.as_ref().map(|a| a.0.clone()) } else { None }).collect();
+        let busy: HashSet<String> = self.cores.values().filter(|c| c.brief["busy"] == true || !c.brief["asking"].is_null()).filter_map(|c| c.brief["of"].as_str().map(String::from)).collect();
+        self.mine.retain(|k, m| {
+            if !matches!(m.child.try_wait(), Ok(None)) {
+                return false;
+            }
+            if looked.contains(k) || busy.contains(k) {
+                m.used = Instant::now();
+            }
+            if m.used.elapsed() < UNUSED {
+                return true;
+            }
+            use std::io::Write;
+            let _ = writeln!(m.stdin, "{}", json!({"op": "quit"}));
+            false
+        });
+    }
+
+    // The phones
+
+    fn got(&mut self, id: u64, m: Got) -> Result<()> {
+        let Some(p) = self.phones.get_mut(&id) else { return Ok(()) };
+        let m = match (m, &mut p.stage) {
+            (Got::Bytes(b), Stage::In(i)) => {
+                let v: Value = serde_json::from_slice(&i.open.open(b)?).context("not a message of tazuna's")?;
+                return self.ask(id, &v);
+            }
+            (Got::Text(t), Stage::New | Stage::Greeted(..) | Stage::Meeting(_)) => serde_json::from_str::<Value>(&t).context("not a message of tazuna's")?,
+            _ => bail!("out of order"),
+        };
+        ensure!(m["v"].is_null() || m["v"] == 1, "This phone's tazuna is newer than the one on the computer. Update tazuna there.");
+        let answer = match std::mem::replace(&mut p.stage, Stage::New) {
+            Stage::New if m["pair"] == true => {
+                ensure!(self.pairing.is_some(), "No code is shown on your computer. Open Settings, Phone there.");
+                let (a, meeting) = seal::meet(&self.key, &m)?;
+                p.stage = Stage::Meeting(Box::new(meeting));
+                a
+            }
+            Stage::New => {
+                let dev = text(&m, "dev");
+                let device = self.conf["phones"].as_array().into_iter().flatten().find(|d| d["id"] == dev.as_str()).and_then(|d| crate::oauth::unb64url(d["key"].as_str()?).ok());
+                let device = device.context("This phone is not connected to this computer any more.")?;
+                let (a, g) = seal::greet(&self.key, &device, &m)?;
+                p.stage = Stage::Greeted(Box::new(g), dev);
+                a
+            }
+            Stage::Greeted(g, dev) => {
+                let (seal, open) = g.done(&m)?;
+                self.enter(id, seal, open, dev);
+                return Ok(());
+            }
+            Stage::Meeting(meeting) => {
+                // one try a code: a wrong one ends it, so a short code cannot be guessed
+                let Some(code) = self.pairing.take() else { bail!("The code is no longer good. Your computer shows a new one.") };
+                // scanned, it carries the long secret; typed, it is the code itself
+                let done = meeting.done(&self.key, if m["typed"] == true { code.code.as_bytes() } else { &code.secret }, &m);
+                let done = done.map(|(a, seal, open, met)| {
+                    p.stage = Stage::Asking(seal, open, met);
+                    p.out.send(Got::Text(a.to_string()));
+                });
+                self.tell_settings();
+                return done;
+            }
+            Stage::Asking(..) | Stage::In(_) => bail!("out of order"),
+        };
+        p.out.send(Got::Text(answer.to_string()));
+        Ok(())
+    }
+
+    /// A phone is connected and known.
+    fn enter(&mut self, id: u64, seal: seal::Seal, open: seal::Open, dev: String) {
+        if let Some(p) = self.phones.get_mut(&id) {
+            p.stage = Stage::In(Box::new(In { seal, open, dev: dev.clone(), at: None, home: Value::Null, home_at: Instant::now(), seen: true }));
+        }
+        let _ = update(&self.base, |v| {
+            if let Some(d) = v["phones"].as_array_mut().and_then(|l| l.iter_mut().find(|d| d["id"] == dev.as_str())) {
+                d["seen"] = json!(now());
+            }
+            Ok(())
+        });
+        self.conf = load(&self.base);
+        self.read_accounts(false);
+        self.read_list();
+        self.dirty = true;
+        self.tell_settings();
+    }
+
+    fn send(&mut self, id: u64, v: &Value) {
+        if let Some(Phone { out, stage: Stage::In(i), .. }) = self.phones.get_mut(&id) {
+            out.send(Got::Bytes(i.seal.seal(v.to_string().as_bytes())));
+        }
+    }
+
+    /// Ends a connection, with why.
+    fn refuse(&mut self, id: u64, why: &str) {
+        if let Some(mut p) = self.phones.remove(&id) {
+            let v = json!({"t": "bye", "why": why});
+            match &mut p.stage {
+                Stage::In(i) => p.out.send(Got::Bytes(i.seal.seal(v.to_string().as_bytes()))),
+                Stage::Asking(s, ..) => p.out.send(Got::Bytes(s.seal(v.to_string().as_bytes()))),
+                _ => p.out.send(Got::Text(v.to_string())),
+            }
+            p.out.send(Got::Close);
+        }
+        self.look();
+    }
+
+    /// What a phone asks: this list, and nothing else.
+    fn ask(&mut self, id: u64, v: &Value) -> Result<()> {
+        let Some(Phone { stage: Stage::In(me), .. }) = self.phones.get_mut(&id) else { return Ok(()) };
+        let (key, rid) = (text(v, "c"), v["rid"].clone());
+        let writes = self.conf["phones"].as_array().into_iter().flatten().any(|d| d["id"] == me.dev.as_str() && d["may"] != READ);
+        let answer = |r: Result<Value>| match r {
+            Ok(x) => json!({"t": "re", "rid": rid, "v": x}),
+            Err(e) => json!({"t": "re", "rid": rid, "error": format!("{e:#}")}),
+        };
+        let done = match v["op"].as_str() {
+            Some("seen") => {
+                me.seen = v["on"] == true;
+                // (it may have lost what came while it was away: whole again)
+                if let (true, Some((_, sent))) = (me.seen, &mut me.at) {
+                    *sent = Sent::from(usize::MAX);
+                }
+                me.home = Value::Null;
+                self.look();
+                return Ok(());
+            }
+            Some("home") => {
+                me.at = None;
+                self.look();
+                return Ok(());
+            }
+            Some("open") => {
+                me.at = Some((key.clone(), Sent::from(usize::MAX)));
+                let folder = PathBuf::from(text(v, "dir"));
+                if self.core_of(&key).is_none() && !self.mine.contains_key(&key) {
+                    // one that is not open: only a conversation of that folder, by its id
+                    let folder = session_folder(&folder);
+                    let known = crate::sessions_of(&self.base, &folder).iter().any(|e| e.ids.contains(&key));
+                    let r = if known { self.start(&key, &folder, Some(key.clone()), vec![]) } else { Err(anyhow::anyhow!("This conversation is no longer on your computer.")) };
+                    if let Err(e) = r {
+                        self.send(id, &json!({"t": "lost", "c": key, "why": format!("{e:#}")}));
+                    }
+                }
+                self.look();
+                return Ok(());
+            }
+            Some("more") => {
+                if let (Some(c), Some((_, sent))) = (self.cores.values().find(|c| names_of(&c.brief).contains(&key)), &mut me.at) {
+                    *sent = Sent::from(c.whole.start(sent.base));
+                    self.dirty = true;
+                }
+                return Ok(());
+            }
+            Some("step") => {
+                let b = self.core_of(&key).and_then(|c| self.cores[&c].whole.blocks.get(v["i"].as_u64()? as usize)).cloned();
+                answer(b.context("that step is gone"))
+            }
+            Some("talk" | "start") if !writes => answer(Err(anyhow::anyhow!("This phone may only read. You can change that on your computer."))),
+            Some("talk") => {
+                let r = self.core_of(&key).context("Your computer is still opening this conversation.").and_then(|c| {
+                    self.cores[&c].out.try_send(v["do"].to_string()).ok().context("tazuna does not answer on your computer")
+                });
+                answer(r.map(|()| json!(true)))
+            }
+            Some("start") => {
+                self.started += 1;
+                let key = format!("new-{}-{}", now(), self.started);
+                let mut first = vec![];
+                if v["model"].is_object() {
+                    let m = &v["model"];
+                    first.push(json!({"op": "model", "model": m["model"], "url": m["url"], "key_env": m["key_env"], "effort": m["effort"]}));
+                }
+                first.push(json!({"op": "send", "text": v["text"]}));
+                let folder = if v["dir"].is_string() { PathBuf::from(text(v, "dir")) } else { crate::platform::home().context("no home folder")? };
+                let known = !v["dir"].is_string() || self.folders().contains(&folder);
+                let r = if known { self.start(&key, &folder, None, first) } else { Err(anyhow::anyhow!("tazuna has not worked in that folder yet. Start there on your computer once.")) };
+                answer(r.map(|()| json!({"c": key})))
+            }
+            Some("usage") => return self.beside(id, rid, |b| Ok(spent(&b, now()))),
+            Some("accounts") => {
+                self.read_accounts(v["again"] == true);
+                return Ok(());
+            }
+            Some("models") => return self.beside(id, rid, |_| models()),
+            Some("search") => {
+                let (q, dirs) = (text(v, "q"), self.folders().iter().map(|f| f.to_string_lossy().into_owned()).collect::<Vec<_>>());
+                return self.beside(id, rid, move |b| Ok(json!(crate::search_conversations(&b, &dirs, q.trim()).unwrap_or_default())));
+            }
+            Some("changes") => {
+                let folder = self.core_of(&key).and_then(|c| self.cores[&c].brief["dir"].as_str().map(PathBuf::from)).context("Your computer is still opening this conversation.");
+                match folder {
+                    Ok(f) => return self.beside(id, rid, move |_| Ok(crate::changes::review(&f, &json!({"scope": "uncommitted"}), None))),
+                    Err(e) => answer(Err(e)),
+                }
+            }
+            _ => answer(Err(anyhow::anyhow!("Your computer's tazuna does not know this. Update it there."))),
+        };
+        self.send(id, &done);
+        Ok(())
+    }
+
+    /// A reading that takes a while, on a thread of its own.
+    fn beside(&self, id: u64, rid: Value, f: impl FnOnce(PathBuf) -> Result<Value> + Send + 'static) -> Result<()> {
+        let (tx, base) = (self.tx.clone(), self.base.clone());
+        std::thread::spawn(move || {
+            let v = match f(base) {
+                Ok(v) => json!({"t": "re", "rid": rid, "v": v}),
+                Err(e) => json!({"t": "re", "rid": rid, "error": format!("{e:#}")}),
+            };
+            let _ = tx.send(Ev::Read(id, v));
+        });
+        Ok(())
+    }
+
+    /// The folders tazuna worked in, the last one first.
+    fn folders(&self) -> Vec<PathBuf> {
+        let mut seen = HashSet::new();
+        self.list.iter().filter_map(|r| r["dir"].as_str()).filter(|d| seen.insert(d.to_string())).map(PathBuf::from).collect()
+    }
+
+    /// Each phone gets what changed since it last heard.
+    fn show(&mut self) {
+        let home = self.home();
+        let ids: Vec<u64> = self.phones.keys().copied().collect();
+        for id in ids {
+            let core = match self.phones.get(&id).map(|p| &p.stage) {
+                Some(Stage::In(i)) if i.seen => i.at.as_ref().and_then(|a| self.core_of(&a.0)),
+                _ => continue,
+            };
+            let Some(Phone { out, stage: Stage::In(i), .. }) = self.phones.get_mut(&id) else { continue };
+            if out.busy() {
+                self.dirty = true;
+                continue;
+            }
+            let mut news = vec![];
+            if i.home != home {
+                // what works or asks is told at once, the words of a running reply once a second
+                if i.home.is_null() || stands(&i.home) != stands(&home) || i.home_at.elapsed() >= Duration::from_secs(1) {
+                    let old = std::mem::replace(&mut i.home, home.clone());
+                    let mut n: Value = home.as_object().into_iter().flatten().filter(|(k, v)| old.get(k) != Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into();
+                    (n["t"], i.home_at) = (json!("home"), Instant::now());
+                    news.push(n);
+                } else {
+                    self.dirty = true;
+                }
+            }
+            if let (Some((key, sent)), Some(c)) = (&mut i.at, core.and_then(|c| self.cores.get(&c)))
+                && !c.whole.top.is_empty()
+            {
+                if sent.base == usize::MAX {
+                    *sent = Sent::from(c.whole.start(usize::MAX));
+                }
+                if let Some(mut n) = sent.news(&c.whole) {
+                    (n["t"], n["c"], n["base"]) = (json!("view"), json!(key), json!(sent.base));
+                    news.push(n);
+                }
+            }
+            for n in news {
+                out.send(Got::Bytes(i.seal.seal(n.to_string().as_bytes())));
+            }
+        }
+    }
+
+    /// The list: what runs, what was, and how much is left.
+    fn home(&self) -> Value {
+        let running: Vec<Value> = self.cores.values().map(|c| &c.brief).filter(|b| b["id"].is_string() || b["of"].is_string()).map(|b| {
+            let mut b = b.clone();
+            let ids = names_of(&b);
+            let row = self.list.iter().find(|r| r["ids"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|i| ids.contains(i)));
+            b["title"] = row.map_or_else(|| json!(title(&text(&b, "last"))), |r| r["title"].clone());
+            b.as_object_mut().map(|o| ["type", "limits", "limits_at", "limits_reset"].iter().for_each(|k| drop(o.remove(*k))));
+            b
+        }).collect();
+        // the plan's windows as the newest reply told them, or the accounts' reading where that is newer
+        let limits = self.cores.values().map(|c| &c.brief).filter(|b| b["limits"].is_array()).max_by_key(|b| b["limits_at"].as_u64().unwrap_or(0));
+        json!({"t": "home", "pc": self.name, "v": env!("CARGO_PKG_VERSION"), "running": running, "list": self.list,
+            "limits": limits.map(|b| json!({"used": b["limits"], "at": b["limits_at"], "reset": b["limits_reset"]})),
+            "accounts": self.accounts, "read": self.accounts_at.map(|t| now() - t.elapsed().as_secs()), "reading": self.reading})
+    }
+
+    fn read_accounts(&mut self, again: bool) {
+        let old = self.accounts_at.is_none_or(|t| t.elapsed() > Duration::from_secs(if again { 5 } else { 900 }));
+        if self.reading || !old {
+            return;
+        }
+        self.reading = true;
+        let tx = self.tx.clone();
+        std::thread::spawn(move || tx.send(Ev::Accounts(accounts::all())));
+        self.dirty = true;
+    }
+
+    /// The conversations, read again when the run log or their names changed.
+    fn read_list(&mut self) {
+        let of = std::fs::metadata(self.base.join("runs.jsonl")).ok().and_then(|m| Some((m.modified().ok()?, m.len())));
+        if self.listing || of.is_some() && of == self.list_of {
+            return;
+        }
+        self.listing = true;
+        let (tx, base) = (self.tx.clone(), self.base.clone());
+        std::thread::spawn(move || tx.send(Ev::List(listed(&base), of)));
+    }
+
+    // Settings > Phone, in a window
+
+    fn answer_window(&self, id: u64, req: &Value, mut v: Value) {
+        (v["type"], v["req"]) = (json!("phone"), req.clone());
+        if let Some(c) = self.cores.get(&id) {
+            let _ = c.out.try_send(v.to_string());
+        }
+    }
+
+    fn tell_settings(&self) {
+        let v = self.settings_view();
+        self.settings.iter().for_each(|id| self.answer_window(*id, &Value::Null, v.clone()));
+    }
+
+    fn settings_view(&self) -> Value {
+        let here: HashSet<&str> = self.phones.values().filter_map(|p| if let Stage::In(i) = &p.stage { Some(i.dev.as_str()) } else { None }).collect();
+        let phones: Vec<Value> = self.conf["phones"].as_array().into_iter().flatten().map(|d| json!({"id": d["id"], "name": d["name"], "seen": d["seen"], "may": d["may"], "here": here.contains(d["id"].as_str().unwrap_or_default())})).collect();
+        let asks = self.phones.iter().find_map(|(id, p)| if let Stage::Asking(_, _, m) = &p.stage { Some(json!({"id": id, "name": m.name, "number": m.number})) } else { None });
+        json!({"on": true, "phones": phones, "asks": asks, "closed": self.conf["closed"] == true,
+            "code": self.pairing.as_ref().map(|p| json!({"code": p.code, "secret": b64url(&p.secret), "secs": p.until.saturating_duration_since(Instant::now()).as_secs()}))})
+    }
+
+    fn setting(&mut self, id: u64, v: &Value) -> Result<Value> {
+        self.settings.insert(id);
+        match v["do"].as_str() {
+            Some("look") => {}
+            Some("leave") => {
+                self.settings.remove(&id);
+            }
+            Some("pair") => self.pairing = Some(Pairing { secret: seal::random::<16>().to_vec(), code: code(), until: Instant::now() + CODE }),
+            Some("pair_stop") => self.pairing = None,
+            Some("allow") => {
+                let phone = v["phone"].as_u64().unwrap_or(0);
+                let Some(p) = self.phones.get_mut(&phone).filter(|p| matches!(p.stage, Stage::Asking(..))) else { bail!("That phone is gone. Show a new code.") };
+                if v["yes"] != true {
+                    self.refuse(phone, "Your computer said no.");
+                } else if let Stage::Asking(mut seal, open, met) = std::mem::replace(&mut p.stage, Stage::New) {
+                    let dev = b64url(&seal::random::<12>());
+                    update(&self.base, |c| {
+                        let l = c["phones"].as_array_mut().context("no list of phones")?;
+                        l.push(json!({"id": dev, "name": met.name, "key": b64url(&met.device), "added": now(), "seen": now(), "may": "write"}));
+                        Ok(())
+                    })?;
+                    p.out.send(Got::Bytes(seal.seal(json!({"t": "paired", "id": dev, "pc": self.name}).to_string().as_bytes())));
+                    self.enter(phone, seal, open, dev);
+                }
+            }
+            Some("remove") => {
+                update(&self.base, |c| {
+                    c["phones"].as_array_mut().context("no list of phones")?.retain(|d| d["id"] != v["phone"]);
+                    Ok(())
+                })?;
+                let gone: Vec<u64> = self.phones.iter().filter(|(_, p)| matches!(&p.stage, Stage::In(i) if v["phone"] == i.dev.as_str())).map(|(i, _)| *i).collect();
+                gone.into_iter().for_each(|i| self.refuse(i, "This phone was removed on your computer."));
+            }
+            Some("may") => update(&self.base, |c| {
+                let d = c["phones"].as_array_mut().and_then(|l| l.iter_mut().find(|d| d["id"] == v["phone"])).context("no such phone")?;
+                d["may"] = json!(if v["may"] == READ { READ } else { "write" });
+                Ok(())
+            })?,
+            _ => bail!("unknown: {}", v["do"]),
+        }
+        self.conf = load(&self.base);
+        // none left and none on its way: nothing of it runs any more
+        if v["do"] != "look" && self.conf["phones"].as_array().is_none_or(Vec::is_empty) && self.pairing.is_none() && !self.phones.values().any(|p| matches!(p.stage, Stage::Asking(..) | Stage::Meeting(_))) {
+            let _ = std::fs::remove_file(dir(&self.base).join(ON));
+        }
+        self.tell_settings();
+        Ok(self.settings_view())
+    }
+}
+
+/// Which conversations run, and whether each works or asks.
+fn stands(home: &Value) -> Vec<[&Value; 4]> {
+    home["running"].as_array().into_iter().flatten().map(|b| [&b["ids"], &b["busy"], &b["asking"], &b["stopping"]]).collect()
+}
+
+/// What a phone may call the conversation of a brief: each of its sessions, and the name it was started under.
+fn names_of(b: &Value) -> HashSet<String> {
+    b["ids"].as_array().into_iter().flatten().chain([&b["of"]]).filter_map(|i| i.as_str().map(String::from)).collect()
+}
+
+fn session_folder(p: &Path) -> PathBuf {
+    crate::session_folder(p)
+}
+
+/// A code to type: 8 letters and digits, none of which looks like another.
+fn code() -> String {
+    const SET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    seal::random::<8>().iter().map(|b| SET[(b % 32) as usize] as char).collect()
+}
+
+/// A conversation's name where it has none: its first words.
+fn title(first: &str) -> String {
+    crate::short_resume_title(first, false)
+}
+
+/// The conversations of every folder tazuna worked in, latest first.
+fn listed(base: &Path) -> Vec<Value> {
+    let log = std::fs::read_to_string(base.join("runs.jsonl")).unwrap_or_default();
+    let mut last: HashMap<String, u64> = HashMap::new();
+    for l in log.lines() {
+        let Ok(r) = serde_json::from_str::<Value>(l) else { continue };
+        if let (Some(d), Some(t)) = (r["meta"]["cwd"].as_str(), r["ts"].as_u64()) {
+            let at = last.entry(d.to_string()).or_default();
+            *at = t.max(*at);
+        }
+    }
+    let mut dirs: Vec<(u64, PathBuf)> = last.into_iter().map(|(d, t)| (t, PathBuf::from(d))).filter(|(_, d)| d.is_dir()).collect();
+    dirs.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
+    let mut folders: Vec<PathBuf> = vec![];
+    for (_, d) in dirs.iter().take(40) {
+        let f = session_folder(d);
+        if !folders.contains(&f) {
+            folders.push(f);
+        }
+    }
+    let runs = automations::sessions(base);
+    let mut rows: Vec<(u64, Value)> = crate::sessions_by_folder(base, &folders, false).into_iter().flat_map(|(f, l)| l.into_iter().map(move |e| (f, e)))
+        .filter(|(_, e)| !automations::only_run(&runs, e))
+        .map(|(f, e)| (e.last_at, json!({"id": e.id, "ids": e.ids, "dir": crate::platform::plain(f), "title": crate::short_resume_title(&e.first, e.named), "at": e.last_at, "n": e.messages, "model": e.model}))).collect();
+    rows.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
+    rows.truncate(LISTED);
+    rows.into_iter().map(|(_, r)| r).collect()
+}
+
+/// The tokens and the money of today, 7 and 30 days, as the window's usage page counts them.
+fn spent(base: &Path, now: u64) -> Value {
+    let log = std::fs::read_to_string(base.join("runs.jsonl")).unwrap_or_default();
+    let (day, _) = automations::here(now as i64);
+    let since = |days: i64| automations::at(day - (days - 1), 0, 0).max(0) as u64;
+    let rows = crate::usage_rows(&log, since(30), "", false);
+    let n = |r: &Value, i: usize| r[i].as_f64().unwrap_or(0.0);
+    let sum = |from: u64| {
+        let (mut fresh, mut cached, mut out, mut paid, mut plan) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for r in rows.iter().filter(|r| r[0].as_u64().is_some_and(|t| t >= from)) {
+            fresh += n(r, 5) + n(r, 6);
+            cached += n(r, 7);
+            out += n(r, 8);
+            *(if r[3] == true { &mut plan } else { &mut paid }) += n(r, 4);
+        }
+        json!({"in": fresh, "cached": cached, "out": out, "paid": paid, "plan": plan})
+    };
+    json!({"day": sum(since(1)), "week": sum(since(7)), "month": sum(since(30))})
+}
+
+/// The models one can pick here, a short row each.
+fn models() -> Result<Value> {
+    let cs = crate::app_catalog()?;
+    let rows = crate::models::reading_once(|| cs.iter().filter(|c| crate::models::why_not(c).is_none()).map(|c| json!({"model": c.model, "label": c.label, "provider": crate::models::provider_of(c),
+        "url": c.route.as_ref().map(|r| &r.0), "key_env": c.route.as_ref().map(|r| &r.1), "efforts": c.efforts, "price": c.price})).collect::<Vec<_>>());
+    Ok(json!(rows))
+}
