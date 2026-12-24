@@ -295,7 +295,8 @@ window; before and after of each change side by side, as review 4's):
   message as before. They were paths typed into the message.
 - An answer that names an image file (`out/chart.png` in code marks, or a markdown image) shows it under the answer, up
   to four, each only if it is there; a click shows it whole. The shell's `image_data` reads it (images only, up to 8 MB):
-  the page's policy loads nothing from disk or the network.
+  the page's policy loads nothing from disk or the network. (Since 2026-12-24 a markdown image stands where the answer puts it; one on
+  the web comes through the shell's `web_image`, by a click alone: http or https, 8 MB, 20 s, no cookies, no referrer.)
 - Settings is one part at a time with a list on its left, and has Appearance: theme (System, Light, Dark; a flip now
   stays), text size (the webview's zoom) and the type answers are set in. A provider's key field shows when asked for.
 - What floats lifts off the page (DESIGN.md's `pop` shadow, a lighter fill in dark), and a popover's list fades at its

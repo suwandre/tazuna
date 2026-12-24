@@ -340,6 +340,13 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-24, pictures, diagrams and tables in answers (the user asked whether tazuna should show what chatgpt.com does). Taken: what helps with code. Pictures where the answer names
+  them, Mermaid's six kinds that fit code, tables that sort, copy and turn into bars. Left out: shopping carts, badges as decoration, and pictures from the web that load by themselves,
+  since a picture's address can carry out what the agent has read, and tells its server that you read the answer. They wait for a click, with the whole address shown. The size was
+  picked from how others do it: as wide as the column, at most 400 px high, never enlarged. Only the desktop window does this; the terminal keeps its text.
+  Mermaid is the slim package with those six kinds, read with the first diagram: the window's own code grows by 20 kB (909.7 to 930.3), Mermaid's 292 kB wait. Ready in 136 ms against 134 and 6.20 MB of memory
+  against 6.06 (medians of 12), the download 0.4 MB larger. A drawing is a picture, so nothing in it runs or loads. The agent is told in one sentence of about 70 tokens (cached), in the window alone: never in the terminal, `--run` or a benchmark. Not measured with a model yet: whether it draws too
+  often. Later, if wanted: status cards from real data (a pull request, checks) and an explicit `/image`.
 - 2026-12-24, 0.14.0 goes out at the user's word, after they had clicked through the page on example data. A minor: it starts work without being asked.
 - 2026-12-24, automations: what a run may do with nobody there goes by a list of what is known to only read, no longer by a list of what is known to change something. A
   deny-list lets through whatever it does not know: of 23,956 commands agents had run on one machine, 2,234 edited files with a script typed on the command line, and all of them
@@ -362,6 +369,16 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   bench/earlier, 15 runs an arm on Opus 5.6 at low: both arms right every time, 21 s against 59 with the digging, $0.117 against $0.125; unused it costs 11 to 21 tokens
   of 21,200. Two things the bench caught: Opus 5.6 called `mcp__lane__earlier` in 3 of 5 runs, so the server in repo sessions is `tazuna_history` now (0 of 15), and
   claude loads the tool's description only on use, so its name has to say what it is for. Open: a paid model on the own loop (checked offline only).
+- 2026-12-24: the final check tells old failures from new ones in Rust and Python too, no longer in Go alone. All four runs on `just` and `black` (a trial of the loop study) had been sent back,
+  five fix rounds, none with anything to repair: 11% of their cost, 26% of their time, and two rewrote a test that had nothing to do with the task. Now a failing test also runs on the last commit, in a
+  folder of its own; it is excused only if it fails there for the same reason, and then the whole suite runs, since cargo and `pytest -x` stop early. The project's own `.venv` comes before the machine's
+  Python and `uv run`, and a download that fails is "can't run here", not a failure. JavaScript stays as it is: every package has another runner. Go does not compare the reasons yet.
+- 2026-12-24: `--run` starts as sessions do, on Opus 5.6 at low, and without the Haiku workers that Opus 5.5 leads there by default. Nine Go tasks at low and at medium
+  (the loop study): with them the bill is 2% smaller with each task counted the same and 11% larger in total, the judge 0.32 higher (within noise), and a
+  run takes twice as long. On lazygit and Traefik they are 13 to 77% dearer: a worker's prompt grows past 100,000 tokens, where Haiku 5.5 costs five times as much. On Opus 5.5
+  they stay (-32 to -37%). Medium was tried for runs, which nobody watches (the user): without workers +0.31 on Go, then 48 runs on eight tasks in Rust, Python and TypeScript, three a
+  cell: low 8.15, medium 8.02, every run passes everything, medium 18% dearer. Over all 17 tasks medium is 0.10 ahead [-0.26, +0.48]. So low (the user), as in sessions. Out as 0.15.0 at the user's word, a minor: scripts
+  that call `--run` get another model.
 - 2026-12-24: recordings older than a week are kept as gzip, lossless. gzip and not zstd (6.9x at best against 5.3x on a sample): the code for it is in the binary already,
   and any machine can open the files without tazuna.
 - 2026-12-23, 0.12.0: sessions start on Opus 5.6 at low (the user), no longer on Opus 5.5 at medium. Low stayed inside the judge's noise of medium on three kinds of

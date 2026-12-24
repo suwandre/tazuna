@@ -90,10 +90,13 @@ On Windows a run that ended while tazuna was closed shows when you open it, with
 By default, tazuna looks at changed files to pick tests. For example, a change to a Go file can trigger tests for
 its package. To choose your own command, start a session with `tazuna --verify "cargo test"`. `--no-verify` turns
 off this automatic step. A failure goes back to the model twice at most; the last check says what all rounds came to.
+In Go, Rust and Python (pytest), a test that fails on the last commit too, for the same reason, is not counted against
+the change.
 Esc stops the checks. Use `--review-model` with a model ID for a separate review.
 
 `tazuna --run task.txt` reads a prompt from a file and prints JSON. It runs without interactive approvals, even if
-`--mode ask` is set. Use it only in a trusted checkout. `/loop` works through `TODO.md`. The command-line version,
+`--mode ask` is set. Use it only in a trusted checkout. It starts on the same model and effort as a session, or on the ones
+you name with `--model` and `--effort`. `/loop` works through `TODO.md`. The command-line version,
 `tazuna --loop`, commits each item.
 
 `/boss` lets Opus delegate work to Haiku. For tools, add a server with `/mcp add NAME URL` and enable it with

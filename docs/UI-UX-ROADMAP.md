@@ -851,7 +851,7 @@ in Chromium and WebKit with the fixture bridge. No model is needed. [looks](../d
 accent on every ground without a browser, and the controls' states on a built window;
 [composer](../desktop/review/composer.cjs) checks the message box and every menu on it;
 [reading](../desktop/review/reading.cjs) checks answers as they are written, scrolled, selected, copied and opened in an
-editor; [navigation](../desktop/review/navigation.cjs) checks the sidebar with hundreds of conversations;
+editor; [rich](../desktop/review/rich.cjs) checks their pictures, diagrams, tables and charts; [navigation](../desktop/review/navigation.cjs) checks the sidebar with hundreds of conversations;
 [models](../desktop/review/models.cjs) checks the model picker; [review](../desktop/review/review.cjs) checks Review;
 [work](../desktop/review/work.cjs) checks the work panel, and what asks for you;
 [settings](../desktop/review/settings.cjs) checks Settings and the usage dates. Record build metrics in the

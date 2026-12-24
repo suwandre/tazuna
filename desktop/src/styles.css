@@ -305,9 +305,9 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .tz-doc-edges { --code-top: -28px; }
 .prose-answer .code-head { position: sticky; top: var(--code-top, 0px); z-index: 1; user-select: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 8px 4px 16px; background: color-mix(in srgb, var(--field) 55%, var(--card));
   border-bottom: 1px solid var(--line-soft); font-family: var(--font-ui); font-size: 11.5px; color: var(--faint); }
-.prose-answer .code-head button { display: inline-flex; flex: none; min-height: 24px; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 5px; color: var(--muted); }
-.prose-answer .code-head button:hover { background: var(--color-hover); color: var(--ink); }
-.prose-answer .code-head button[aria-pressed=true] { background: var(--selected); color: var(--accent-ink); }
+.prose-answer .code-head > button { display: inline-flex; flex: none; min-height: 24px; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 5px; color: var(--muted); }
+.prose-answer .code-head > button:hover { background: var(--color-hover); color: var(--ink); }
+.prose-answer .code-head > button[aria-pressed=true] { background: var(--selected); color: var(--accent-ink); }
 .prose-answer .code-block pre { line-height: 1.65; }
 .prose-answer .code-block pre code { white-space: inherit; }
 .prose-answer :is(h2,h3,h4) { text-wrap: balance; }
@@ -336,7 +336,7 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer blockquote > :last-child { margin-bottom: 0; }
 /* an item with more than one paragraph */
 .prose-answer li > p { margin: 0 0 6px; }
-.prose-answer li:has(> p) + li { margin-top: 10px; }
+.prose-answer li:is(:has(> p), :has(> .tz-pics)) + li { margin-top: 10px; }
 .prose-answer li > :last-child { margin-bottom: 0; }
 .prose-answer kbd { padding: 1px 5px; border: 1px solid var(--line-strong); border-bottom-width: 2px; border-radius: 5px; background: var(--card);
   font-family: var(--font-ui); font-size: 0.78em; white-space: nowrap; }
@@ -358,6 +358,56 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer td code { overflow-wrap: anywhere; }
 .prose-answer tr:last-child td { border-bottom: 0; }
 .prose-answer th:last-child, .prose-answer td:last-child { padding-right: 0; }
+/* a heading that sorts: its arrow holds its room from the start, faint under the pointer and plain on the column sorted by */
+.prose-answer .tz-table { margin: 0 0 16px; } .prose-answer .tz-table .table-wrap { margin: 0; }
+.prose-answer th button { display: inline-flex; max-width: 100%; align-items: center; gap: 3px; border-radius: 4px; text-align: inherit; font-weight: inherit; vertical-align: bottom; }
+.prose-answer th button:not(:disabled):hover { background: none; color: var(--ink); }
+.prose-answer th svg { flex: none; opacity: 0; transition: opacity .12s; }
+.prose-answer th button:not(:disabled):is(:hover, :focus-visible) svg { opacity: .55; }
+.prose-answer .table-wrap th[aria-sort] { color: var(--ink); } .prose-answer th[aria-sort] button svg { opacity: 1 !important; }
+/* the row under a table, and the one over a chart: the window's own words, never in a copy */
+.tz-table-tools, .tz-chart-by { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; font: 12px/1.5 var(--font-ui); user-select: none; -webkit-user-select: none; }
+.tz-table-tools { margin-top: 8px; } .tz-table-tools > [role=radiogroup], .tz-chart-by > [role=radiogroup] { margin-right: 6px; font-size: 12px; }
+.tz-table-tools > button, .tz-chart-by > button { display: inline-flex; min-height: 24px; align-items: center; gap: 5px; padding: 2px 6px; border-radius: 5px; color: var(--muted); white-space: nowrap; }
+.tz-table-tools > button:first-child, .tz-chart-by > button:first-child { margin-left: -6px; } .tz-table-tools > button > span { justify-items: start; } /* its words start at the table's edge */
+.tz-table-tools > button:hover, .tz-chart-by > button:hover { color: var(--ink); }
+.tz-table-tools [role=radio] > span { display: inline-flex; align-items: center; gap: 5px; }
+/* a chart of a table's own numbers: one series, in the colour the usage charts have whatever the accent */
+.tz-chart { font: 13px/1.4 var(--font-ui); user-select: none; -webkit-user-select: none; }
+.tz-chart-by { margin-bottom: 10px; }
+.tz-bars { display: grid; gap: 1px; }
+.tz-bars > div { display: grid; grid-template-columns: var(--tz-label) minmax(0, 1fr); align-items: center; gap: 12px; height: 28px; margin: 0 -4px; padding: 0 4px; border-radius: 5px; }
+.tz-bars > div:is(:hover, :focus-visible) { background: var(--field); }
+.tz-bars > div > span { overflow: hidden; color: var(--ink-2); text-overflow: ellipsis; white-space: nowrap; }
+.tz-plot { position: relative; height: 100%; margin-right: var(--tz-value); }
+.tz-plot::before { content: ""; position: absolute; inset: 0 auto 0 var(--tz-zero); width: 1px; margin-left: -1px; background: var(--line-strong); }
+.tz-plot > i { position: absolute; top: 7px; height: 14px; min-width: 2px; border-radius: 0 4px 4px 0; background: var(--live); transition: left .22s var(--ease-calm), width .22s var(--ease-calm); animation: tz-grow .24s var(--ease-calm); }
+.tz-plot > i.under { border-radius: 4px 0 0 4px; }
+.tz-plot > b { position: absolute; top: 50%; margin-left: 8px; transform: translateY(-50%); color: var(--ink); font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; transition: left .22s var(--ease-calm); }
+@keyframes tz-grow { from { width: 0; } }
+.prose-answer .tz-unit { margin: 4px 0 0 calc(var(--tz-label) + 12px); color: var(--faint); } .tz-unit > span { font-size: 12px; }
+.tz-card { position: fixed; z-index: 60; max-width: 340px; padding: 8px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--pop); box-shadow: var(--shadow-pop); font: 12.5px/1.45 var(--font-ui); pointer-events: none; animation: tz-fade .1s ease-out; }
+.tz-card > p { margin: 0 0 3px; color: var(--muted); }
+.tz-card > div { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1px 10px; } .tz-card > div > div { display: contents; }
+.tz-card b { color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; } .tz-card span { color: var(--muted); }
+/* a picture where the answer names it: as wide as the column but at most 400 px high, never enlarged, its words under it */
+.prose-answer .tz-pic { margin: 14px 0 18px; font: 12.5px/1.45 var(--font-ui); }
+.prose-answer .tz-shot { display: block; width: fit-content; max-width: 100%; overflow: hidden; border: 1px solid var(--line); border-radius: 10px; background: var(--card); cursor: zoom-in; }
+.prose-answer .tz-shot:hover { border-color: color-mix(in srgb, var(--accent) 60%, var(--line-strong)); }
+.prose-answer .tz-shot > img { display: block; width: auto; max-width: 100%; height: auto; max-height: 400px; }
+.prose-answer .tz-pic figcaption { margin-top: 7px; color: var(--muted); }
+.prose-answer .tz-pic-wait { height: 160px; border: 1px solid var(--line-soft); border-radius: 10px; background: var(--card); }
+.prose-answer .tz-pics { display: grid; gap: 12px; margin: 14px 0 18px; } .prose-answer .tz-pics .tz-pic { min-width: 0; margin: 0; }
+.prose-answer .tz-pic.small { margin: 0; } .prose-answer .tz-pic.small .tz-shot { border-radius: 6px; } .prose-answer .tz-pic.small .tz-shot > img { max-height: 220px; } .prose-answer .tz-pic.small .tz-pic-wait { height: 80px; }
+.prose-answer .tz-pic-row { display: flex; align-items: center; gap: 12px; padding: 10px 10px 10px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--muted); }
+.prose-answer .tz-pic-row > svg { flex: none; }
+/* a diagram, in the code block's frame: no smaller than three quarters of its size, then it scrolls by itself */
+.prose-answer .code-head > .tz-diagram-as { overflow: visible; margin-left: -10px; font-family: inherit; } .tz-diagram-as > [role=radiogroup] { font-size: 12px; }
+.tz-draw { overflow-x: auto; } .tz-draw > button { display: block; width: 100%; padding: 18px 16px; cursor: zoom-in; text-align: center; }
+.tz-draw > button:hover { background: none; } .tz-draw > button:focus-visible { outline-offset: -3px; }
+.tz-draw img { display: inline-block; width: auto; max-width: 100%; height: auto; vertical-align: top; }
+.prose-answer .tz-draw-wrong { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 16px; border-top: 1px solid var(--line-soft); font: 12.5px/1.5 var(--font-ui); color: var(--muted); }
+.tz-draw-wrong > svg { flex: none; }
 /* math set by the system's MathML (lib/markdown.tsx: $…$ that hold TeX) */
 /* its font by name: Chromium's `math` was Times on a Mac, which has no tall brackets nor big sums (Windows has Cambria Math,
    Linux one of the others) */

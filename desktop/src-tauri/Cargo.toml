@@ -1,6 +1,6 @@
 [package]
 name = "tazuna-desktop"
-version = "0.14.1"
+version = "0.15.0"
 edition = "2021"
 description = "tazuna desktop (docs/DESKTOP.md)"
 license = "MIT"
@@ -19,6 +19,9 @@ tauri-plugin-notification = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-updater = "2"
 portable-pty = "0.9"
+# a picture on the web, on a click (web_image): the client and its TLS that the updater already links, with its features
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 # the terminal's process groups (pty.rs); already linked through portable-pty and tauri
 [target.'cfg(unix)'.dependencies]

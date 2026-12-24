@@ -1,7 +1,7 @@
 {
   "name": "tazuna-desktop",
   "private": true,
-  "version": "0.14.1",
+  "version": "0.15.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -17,6 +17,7 @@
     "@xterm/xterm": "^6.0.0",
     "geist": "^1.4.0",
     "lucide-react": "^0.460.0",
+    "mermaid": "13.0.0",
     "preact": "^11.3.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"

@@ -47,6 +47,7 @@ import { isFree, price, priceSaid } from "./components/ModelPicker";
 import { dearer, priceOf } from "./lib/routes";
 import { ModelServers } from "./components/ModelServers";
 import { MarkdownPeekCtx } from "./lib/markdown";
+import { PicturesCtx, type Source as PictureSource } from "./components/Pictures";
 import { dismiss, toast } from "./lib/toast";
 import { FIND } from "./components/FindBar";
 import { dueConsoles, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
@@ -679,6 +680,9 @@ export default function App() {
   // a page, PDF or picture a link in an answer names, in its app (open_local checks it is one; a relative path is the project's)
   const dirs = useRef({ folder, extra: view?.add_dirs ?? [] });
   dirs.current = { folder, extra: view?.add_dirs ?? [] };
+  // where an answer's pictures come from; none in a browser, where they are their words
+  const pictures = useMemo<PictureSource | null>(() => (inTauri ? { file: (p) => core.imageData(p, folder ?? undefined), web: core.webImage,
+    open: (path) => window.dispatchEvent(new CustomEvent("tazuna-open-local", { detail: { path } })) } : null), [folder]);
   useEffect(() => {
     const on = (e: Event) => {
       const { path } = (e as CustomEvent<{ path: string }>).detail;
@@ -1769,8 +1773,9 @@ export default function App() {
     onDismiss={narrow ? () => setNavOpen(false) : undefined}
     planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} /></AutomationsCtx.Provider>;
   return (
-    // paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
-    // the conversation (and a side chat or subagent beside it) is a smooth sheet on it
+    <PicturesCtx.Provider value={pictures}>
+    {/* paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
+        the conversation (and a side chat or subagent beside it) is a smooth sheet on it */}
     <div className="tz-desk-grain flex h-screen flex-col overflow-hidden bg-desk">
     {/* relative z-[1]: keeps the static Sidebar cleanly above .tz-desk-grain::before (review 25, P4) */}
     <div data-tauri-drag-region className="relative z-[1] grid min-h-0 flex-1 overflow-hidden"
@@ -1988,6 +1993,7 @@ export default function App() {
       onRefresh={haveView ? () => readAccounts() : undefined} refreshing={acct.busy} readAt={readAt} />
       : <footer aria-label="Demo status" className="flex h-7 flex-none items-center bg-desk px-3.5 text-[12px] text-muted">Example data, not live usage</footer>}
     </div>
+    </PicturesCtx.Provider>
   );
 }
 

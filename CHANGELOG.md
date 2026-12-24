@@ -16,6 +16,49 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.15.0 (2026-12-24): `--run` starts on Opus 5.6 at low, and the final check understands Rust and Python
+
+What changes for you:
+
+- **`tazuna --run` starts as a session does: on Opus 5.6 at low,** no longer on Opus 5.5 at medium. A script that should stay where it was names it: `--model claude-opus-5-5`,
+  which starts at medium and with its Haiku helpers as before. `--effort` picks another level. A repository of 50 files or fewer still starts on Sonnet 5.5, as in a session.
+- **Without the Haiku helpers there.** On Opus 5.6 they save nothing and take twice the time. `--boss haiku` brings them back.
+- **The final check no longer blames a Rust or Python change for old failures.** Until now only Go was compared with the last commit: with `cargo test` and `pytest`, a test that
+  had failed all along was sent back to the agent as its own fault, and it "repaired" tests that had nothing to do with the task. Now a failing test also runs on the last commit, in a
+  folder of its own, and is left out if it fails there for the same reason. Then the rest of the suite runs, since `cargo test` and `pytest -x` stop at the first failure.
+- **Python tests run in the project's own `.venv`** before the machine's Python and `uv run`.
+- **A download that fails is "couldn't run here",** not a failed test: build tools or crates that cargo or uv could not fetch.
+
+JavaScript projects are checked as before, without the comparison.
+
+The final check on Rust and Python, Opus 5.6, runs of `just`, `black` and `bat`:
+
+| | before (4 runs, `just` and `black`) | now (18 runs) |
+|---|---:|---:|
+| sent back to the agent | 5 times, in all 4 runs | never |
+| of these with something to repair | 0 | |
+| share of the runs' time and cost | 26% and 11% | |
+
+With a real error put into recorded changes to `just` and `black`, both are sent back, with the right tests named.
+
+Helpers on Opus 5.6 (nine Go tasks at low and at medium, 18 runs, against 54 without): 2% cheaper with each task counted the same, 11% dearer in total, twice the time, GPT-6.3 Astra
++0.32 [-0.33, +1.06], within noise. On the two largest repositories they are 13 to 77% dearer: a helper's prompt grows past 100,000 tokens, where Haiku 5.5 costs five times as much.
+
+Low against medium on Opus 5.6 without helpers, claude CLI 2.1.354, eight tasks in Rust, Python and TypeScript, three runs each:
+
+| | low | medium |
+|---|---:|---:|
+| runs passing every hidden test | 24 of 24 | 24 of 24 |
+| GPT-6.3 Astra | 8.15 | 8.02 |
+| cost per run | $0.87 | $1.04 |
+| minutes per run | 4.1 | 5.2 |
+
+Two of one task's seven hidden tests asked for something the task does not say and were taken out for both; with them it is 22 and 23 of 24. The old start, Opus 5.5 at medium with helpers,
+was not run against the new one.
+
+Checked with a real run on a small Rust project with one test that had failed before: fixed at the first try on Opus 5.6 at low, verified, the old failure named and left alone ($0.06).
+Mac builds, 0.14.1 → 0.15.0: 9,720,432 → 9,753,504 bytes; startup, CPU while animating and memory within noise. 800 Rust tests passed, 7 ignored.
+
 ## 0.14.1 (2026-12-24): a reopened conversation shows when its replies really ended
 
 What changes for you:

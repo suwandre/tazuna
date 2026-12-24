@@ -926,13 +926,11 @@ fn exit_line(rec: &std::path::Path, ids: [Option<&str>; 2], found: impl Fn(&str)
 
 /// The router's lane, unless --model/--effort pin it; then the profile, and trust for repos whose config runs code.
 /// `interactive`: ask about trust on the terminal (live mode); headless needs --trust.
-/// Also the boss model, if any: `--boss`, or by default haiku for `--run` on Opus (company tickets: −37% cost, judge
-/// −0.65, within noise; Go: −32%, −0.13; 0.0.49). Boss needs Claude Code's own tools, so the repo profile, and is dropped
-/// when the repo is not trusted (its hooks must stay off).
+/// Also the boss model, if any (`default_boss`). Boss needs Claude Code's own tools, so the repo profile, and is dropped when
+/// the repo is not trusted (its hooks must stay off).
 fn lane(a: &Args, interactive: bool) -> Result<(route::Lane, Option<String>)> {
     let cwd = std::env::current_dir()?;
-    // `--run` has Haiku workers by default (`default_boss`), measured with Opus 5.5 at medium and never with 5.6: it stays there
-    let start = if a.run.is_some() { "claude-opus-5-5" } else { models::start_model() };
+    let start = models::start_model();
     let mut lane = match (&a.model, &a.effort) {
         (None, None) => route::choose(&cwd, start),
         (m, e) => {
@@ -979,11 +977,14 @@ fn lane(a: &Args, interactive: bool) -> Result<(route::Lane, Option<String>)> {
     Ok((lane, boss))
 }
 
+/// The workers' model: `--boss`, or by default Haiku for `--run` on Opus 5.5 (company tickets: −37% cost, judge −0.65, within
+/// noise; Go: −32%, −0.13; 0.0.49). Not on Opus 5.6 (2026-12-24, nine Go tasks at low and medium): −2% cost, judge +0.32, within
+/// noise, at twice the time; on the two largest repositories 13 to 77% dearer.
 fn default_boss(a: &Args, interactive: bool, model: &str) -> Option<String> {
     if a.no_boss {
         return None;
     }
-    let on = !interactive && a.provider.is_none() && model.starts_with("claude-opus");
+    let on = !interactive && a.provider.is_none() && model.starts_with("claude-opus-5-5");
     a.boss.clone().or_else(|| on.then(|| "haiku".to_string()))
 }
 
@@ -1983,6 +1984,7 @@ fn app_server(a: &Args) -> Result<()> {
     live.effort_unpicked &= a.effort.is_none();
     live.project_instructions = a.project_instructions;
     live.data_any = a.data_any;
+    live.window = true;
     set_explorer(&mut live, a);
     let mut s = Session::new("", &live.effort);
     s.cwd = std::env::current_dir()?.to_string_lossy().into_owned();
@@ -10986,14 +10988,15 @@ mod tests {
         let is = |m: &str, e: &str| (m.to_string(), e.to_string());
         assert_eq!([lane(Some("claude-opus-5-6"), None), lane(Some("claude-opus-5-6"), Some("medium")), lane(Some("claude-opus-5-5"), None), lane(None, Some("high"))],
             [is("claude-opus-5-6", "low"), is("claude-opus-5-6", "medium"), is("claude-opus-5-5", "medium"), is("claude-opus-5-6", "high")]);
-        // `--run` keeps the start its Haiku workers were measured with
+        // `--run` starts as a session does, without workers; asked for by its name, Opus 5.5 still has them
         let run = |more: &[&str]| {
             let a = super::parse(["--run", "t.txt"].iter().chain(more).map(|s| s.to_string()).collect()).unwrap();
             let (l, _) = super::lane(&a, false).unwrap();
             (l.model, l.effort)
         };
-        assert_eq!([run(&[]), run(&["--effort", "high"]), run(&["--model", "claude-opus-5-6"])],
-            [is("claude-opus-5-5", "medium"), is("claude-opus-5-5", "high"), is("claude-opus-5-6", "low")]);
+        let start = models::start_model();
+        assert_eq!([run(&[]), run(&["--effort", "high"]), run(&["--model", "claude-opus-5-6"]), run(&["--model", "claude-opus-5-5"])],
+            [is(start, models::claude_start(start)), is(start, "high"), is("claude-opus-5-6", "low"), is("claude-opus-5-5", "medium")]);
     }
 
     /// A level chosen by hand on a provider's model is where the next switch to it starts; another reseller of the same id
@@ -11514,12 +11517,14 @@ not json"#;
     }
 
     #[test]
-    fn boss_by_default_only_for_headless_opus_on_claude() {
+    fn boss_by_default_only_for_headless_opus_5_5_on_claude() {
         let p = |a: &[&str]| super::parse(a.iter().map(|s| s.to_string()).collect()).unwrap();
         let opus = "claude-opus-5-5";
         assert_eq!(super::default_boss(&p(&["--run", "t.txt"]), false, opus).as_deref(), Some("haiku"));
         assert_eq!(super::default_boss(&p(&["--run", "t.txt"]), true, opus), None, "live sessions: unmeasured, off");
         assert_eq!(super::default_boss(&p(&["--run", "t.txt"]), false, "claude-sonnet-5-5"), None, "tiny-repo lane");
+        assert_eq!(super::default_boss(&p(&["--run", "t.txt"]), false, "claude-opus-5-6"), None, "5.6 saves nothing with them");
+        assert_eq!(super::default_boss(&p(&["--run", "t.txt", "--boss", "haiku"]), false, "claude-opus-5-6").as_deref(), Some("haiku"), "asked for");
         assert_eq!(super::default_boss(&p(&["--run", "t.txt", "--no-boss"]), false, opus), None);
         assert_eq!(super::default_boss(&p(&["--preset", "boss", "--no-boss"]), true, opus), None, "--no-boss wins");
         assert_eq!(super::default_boss(&p(&["--boss", "sonnet"]), true, opus).as_deref(), Some("sonnet"));

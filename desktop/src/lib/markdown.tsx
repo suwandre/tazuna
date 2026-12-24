@@ -4,10 +4,14 @@
 // it), `code`, **bold**, *italic*, _italic_, ~~struck~~, links, footnote marks, <br>, <kbd>, <sub> and <sup>, TeX between
 // $…$ (pandoc's rule), \(…\), $$…$$ or \[…\] (lib/math.tsx). React elements only, never raw HTML, so a reply cannot inject
 // markup. A web link opens in the browser through the core's opener (http and https only), never inside the window; a link
-// to a file here opens the read-only preview, or a page, PDF or picture its app.
+// to a file here opens the read-only preview, or a page, PDF or picture its app. A picture stands where it is named
+// (components/Pictures.tsx), a ```mermaid block is drawn (Diagram.tsx), a table sorts, copies and charts (AnswerTable.tsx).
 import { createContext, Fragment, memo, useContext, useState, type ReactNode } from "react";
 import { Check, WrapText } from "lucide-react";
+import { AnswerTable } from "../components/AnswerTable";
 import { CopyWords, useCopy } from "../components/Copied";
+import { Diagram } from "../components/Diagram";
+import { Pictures, PicturesCtx } from "../components/Pictures";
 import { math } from "./math";
 import { core, inTauri } from "./tazuna";
 
@@ -33,7 +37,11 @@ const CODE = "```[^`\\n]+```|``(?!`)(?:[^`\\n]|`(?!`))+``|`[^`\\n]+`", BOLD = `\
 const ITALIC = `(?<![\\w*])\\*(?![\\s*])[^*]+?(?<![\\s*])\\*(?![\\w*])|(?<![\\w_])_(?![\\s_])(?:${CODE}|[^_\\n\`]|(?<=\\w)_(?=\\w))+?(?<![\\s_])_(?![\\w_])`;
 const HTML = String.raw`<br\s*\/?>|<kbd>[^<\n]+<\/kbd>|<sub>[^<\n]+<\/sub>|<sup>[^<\n]+<\/sup>|&(?:amp|lt|gt|quot|apos|nbsp|#39);|\[\^[\w-]{1,20}\]`;
 const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", "#39": "'", nbsp: "\u00a0" };
-const INLINE = new RegExp(String.raw`(\\[\\` + "`" + String.raw`*$~_\[\]<>#|&]|${CODE}|${TEX}|\\\(.+?\\\)|!\[[^\]\n]*\]\([^)\s]+\)|${BOLD}|~~(?![\s~])[^~]+?(?<![\s~])~~|${ITALIC}|${HTML}|\[[^\]]+\]\(${LINK_TARGET}\)|${URL_BARE})`);
+// a picture: its file's name may hold spaces (a Mac's screenshots do) and "(2)"; a title after it is not read. A badge is a
+// picture in a link: its words, linked
+const IMAGE = String.raw`!\[[^\]\n]*\]\((?:<[^<>\n]+>|(?:[^()\n]|\([^()\n]*\))*?\.[A-Za-z]{3,4}|${LINK_TARGET})(?:\s+"[^"\n]*")?\)`;
+const BADGE = String.raw`\[!\[[^\]\n]*\]\([^()\s]+\)\]\(${LINK_TARGET}\)`;
+const INLINE = new RegExp(String.raw`(\\[\\` + "`" + String.raw`*$~_\[\]<>#|&]|${CODE}|${TEX}|\\\(.+?\\\)|${IMAGE}|${BADGE}|${BOLD}|~~(?![\s~])[^~]+?(?<![\s~])~~|${ITALIC}|${HTML}|\[[^\]]+\]\(${LINK_TARGET}\)|${URL_BARE})`);
 
 /** The words of a text still being written as they will read once its last mark is closed: "**some" is bold already, a code
  * word is code, a link its words; a formula waits until it is whole. The marks and the address showed for up to half of an
@@ -52,7 +60,8 @@ export function closed(text: string): string {
     if (tex && (said === undefined || said.length < 3 || /\\/.test(said) || (/[\^_{}=(+<>]/.test(said) && !/[a-z]{2} [a-z]{2}/.test(said)))) t = t.slice(0, t.length - tex[0].length);
     t = t.replace(/\\$|<(?:br? ?\/?)?$|(?<=^|\s)[~_]+$/, "");
   }
-  t = t.replace(/!?\[((?:`[^`\n]*`|[^\]`\n])*)(?:\](?:\([^)\s]*)?)?$/, "$1");
+  // (a picture is there once it is whole)
+  t = t.replace(/(?<=^|\s)!(?:\[[^\]\n]*(?:\](?:\((?:[^()\n]|\([^()\n]*\))*(?:\([^()\n]*)?)?)?)?$/, "").replace(/!?\[((?:`[^`\n]*`|[^\]`\n])*)(?:\](?:\([^)\s]*)?)?$/, "$1");
   // the last mark opened and not closed: a whole one was split off, so one left between those is open to the end
   const parts = t.split(INLINE);
   for (let i = parts.length - 1; i >= 0; i -= 2) for (const mark of ["***", "**", "~~", "*"]) {
@@ -83,6 +92,30 @@ function localTarget(target: string): { path: string; line?: string; abs: boolea
 /** What opens in its app rather than the preview: the browser for a page; never a program or a script (open_local). */
 const VIEWER = /\.(?:html?|pdf|png|jpe?g|gif|webp)$/i;
 const openLocal = (path: string) => window.dispatchEvent(new CustomEvent("tazuna-open-local", { detail: { path } }));
+
+type Picture = { alt: string; target: string };
+/** A picture's mark: its words and where it is, a web address or an image file; null for what is neither. */
+function picture(mark: string): Picture | null {
+  const m = /^!\[([^\]\n]*)\]\((?:<([^<>\n]+)>|([^]*?))(?:\s+"[^"\n]*")?\)$/.exec(mark), target = (m?.[2] ?? m?.[3] ?? "").trim();
+  return m && (/^https?:\/\/./i.test(target) || (/\.(?:png|jpe?g|gif|webp|svg|bmp|avif)$/i.test(target) && !/^(?!file:\/\/\/)[a-z][a-z0-9+.-]+:/i.test(target))) ? { alt: m[1].trim(), target } : null;
+}
+/** A line's (or an item's) pictures, which stand under it, and its words without them: "The chart: ![…](…)" ends at its
+ * colon, and one within a sentence leaves its description there. */
+function pictured(text: string): { words: string; pics: Picture[] } | null {
+  if (!text.includes("![")) return null;
+  const parts = text.split(INLINE), pics: Picture[] = [];
+  let said = parts[0];
+  for (let i = 1; i < parts.length; i += 2) {
+    const p = parts[i].startsWith("![") ? picture(parts[i]) : null;
+    if (p) {
+      pics.push(p);
+      const last = !parts.slice(i + 1).filter((x, j) => j % 2 === 0 || !x.startsWith("![")).join("").trim();
+      if (said.trim() && !(last && /[.:!?)]\s*$/.test(said))) said += p.alt;
+    } else said += parts[i];
+    said += parts[i + 1];
+  }
+  return pics.length ? { words: said.trim(), pics } : null;
+}
 
 /** A newline left in a paragraph's text is a line break (chat apps have it so; a haiku in a quote ran on as one line). */
 const breaks = (p: string, key: number) => (p.includes("\n") ? p.split("\n").map((x, j) => <Fragment key={`${key}.${j}`}>{j > 0 && <br />}{x}</Fragment>) : p);
@@ -130,12 +163,15 @@ function inline(text: string, canPeek: boolean | null = false): ReactNode[] {
     if (p[0] === "<") { const Tag = p.slice(1, 4) as "kbd" | "sub" | "sup"; return <Tag key={i}>{inline(p.slice(5, -6), canPeek)}</Tag>; }
     if (p[0] === "&") return ENTITY[p.slice(1, -1)];
     if (p.startsWith("[^")) return <sup key={i}>{p.slice(2, -1)}</sup>;
-    // a markdown image: its words here, the picture under the answer when it is a file here (Transcript's MessageImages);
-    // nothing loads from the network
-    const img = p.match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
-    if (img) return <span key={i} className="text-muted">{img[1] || img[2]}</span>;
-    if (canPeek === null) return p;
-    const md = p.match(/^\[([^\]]+)\]\((.+)\)$/);
+    // a picture where none can stand (a heading, a cell's sentence, a conversation from elsewhere): its words, one on the web
+    // linked. Nothing loads from the network
+    if (p.startsWith("![")) {
+      const m = /^!\[([^\]\n]*)\]\(([^]*)\)$/.exec(p)!, at = picture(p)?.target ?? m[2], said = m[1] || at;
+      return canPeek !== null && /^https?:/i.test(at) ? <a key={i} href={at} title={at} onClick={(e) => { e.preventDefault(); open(at); }}>{said}</a> : <span key={i} className="text-muted">{said}</span>;
+    }
+    const badge = /^\[!\[([^\]\n]*)\]\(([^()\s]+)\)\]\((.+)\)$/.exec(p);
+    if (canPeek === null) return badge ? badge[1] || badge[3] : p;
+    const md = badge ? [p, badge[1] || badge[3], badge[3]] : p.match(/^\[([^\]]+)\]\((.+)\)$/);
     const url = md ? md[2] : p;
     // pass the link's text through inline() so [`file.ts`](url) renders as code inside the link
     if (/^https?:\/\/./.test(url)) return <a key={i} href={url} title={url} onClick={(e) => { e.preventDefault(); open(url); }}>{md ? inline(md[1], null) : p}</a>;
@@ -150,6 +186,22 @@ function inline(text: string, canPeek: boolean | null = false): ReactNode[] {
     // nothing here to open it with (a plain chat, a relative path): its words and where it points, not its markdown
     return <Fragment key={i}>{label} (<code>{file.path}</code>)</Fragment>;
   });
+}
+
+/** A text's words without its marks: a table's cells, to sort, chart and copy. */
+export function plain(text: string): string {
+  return text.split(INLINE).map((p, i) => {
+    if (i % 2 === 0) return p;
+    if (p.length === 2 && p[0] === "\\") return p[1];
+    if (p[0] === "`") { const n = p.search(/[^`]/), t = p.slice(n, -n); return n > 1 ? t.trim() : t; }
+    if (p[0] === "$" || p.startsWith("\\(")) return p; // (TeX stays TeX)
+    if (p[0] === "&") return ENTITY[p.slice(1, -1)];
+    if (p.startsWith("[^")) return "";
+    if (/^<br/.test(p)) return " ";
+    if (p[0] === "<") return plain(p.slice(5, -6));
+    const link = /^\[?!\[([^\]\n]*)\]/.exec(p) ?? /^\[([^\]]+)\]\(/.exec(p), mark = /^(\*\*\*|\*\*|~~|[*_])([^]*)\1$/.exec(p);
+    return link ? plain(link[1]) : mark ? plain(mark[2]) : p;
+  }).join("").trim();
 }
 
 // a few words that read as keywords in most languages; strings, numbers and comments by their usual marks
@@ -249,30 +301,33 @@ function CodeBlock({ lang, lines }: { lang: string; lines: string[] }) {
   );
 }
 
+// a short cell ("+2 −1") stays on one line; a long one wraps, its code too (a long path crushed the other columns)
+const short = (c: string) => (c.length <= 12 ? "nowrap" : undefined);
 /** A table's row. `align`: a letter for each column, from its |:--:| line. */
-const Row = memo(({ row, align, peek, live, head }: { row: string; align: string; peek: boolean; live: boolean; head?: boolean }) => {
-  const Cell = head ? "th" : "td", all = cells(row);
-  return <tr>{all.map((c, j) => (
-    // a short cell ("+2 −1") stays on one line; a long one wraps, its code too (a long path crushed the other columns)
-    <Cell key={j} style={{ textAlign: align[j] === "r" ? "right" : align[j] === "c" ? "center" : "left", whiteSpace: c.length <= 12 ? "nowrap" : undefined }}>
-      {inline(live && j === all.length - 1 ? closed(c) : c, peek)}</Cell>
-  ))}</tr>;
+const Row = memo(({ row, align, peek, pics, live }: { row: string; align: string; peek: boolean; pics: boolean; live: boolean }) => {
+  const all = cells(row);
+  return <tr>{all.map((c, j) => {
+    // a cell that is a picture shows it (before and after beside each other)
+    const seen = pics ? pictured(c) : null, shown = seen && !seen.words && seen.pics.every((p) => !/^https?:/i.test(p.target));
+    return <td key={j} style={{ textAlign: align[j] === "r" ? "right" : align[j] === "c" ? "center" : "left", whiteSpace: short(c) }}>
+      {shown ? <Pictures small list={seen.pics} /> : inline(live && j === all.length - 1 ? closed(c) : c, peek)}</td>;
+  })}</tr>;
 });
 
 /** A list's item: its paragraphs and the lists under it, in their order. */
 type Item = (string | List)[];
 type List = { ordered: boolean; start: number; indent: number; items: Item[] };
 
-function drawList(l: List, key: number, peek: boolean, live: boolean): ReactNode {
+function drawList(l: List, key: number, peek: boolean, pics: boolean, live: boolean): ReactNode {
   const items = l.items.map((it, i) => {
     // a task item: its box drawn, done or not (not a form's checkbox: nothing here can be ticked)
     const task = /^\[([ xX])\]\s+([^]*)/.exec(it[0] as string), apart = it.filter((b) => typeof b === "string").length > 1;
     const box = task && <span role="img" aria-label={task[1] === " " ? "to do" : "done"} className="task-box">{task[1] !== " " && <Check size={11} strokeWidth={2.25} />}</span>;
     return <li key={i} className={task ? "task" : undefined}>{it.map((b, j) => {
       const last = live && i === l.items.length - 1 && j === it.length - 1;
-      if (typeof b !== "string") return drawList(b, j, peek, last);
-      const said = task && !j ? task[2] : b, words = <>{!j && box}{inline(last ? closed(said) : said, peek)}</>;
-      return apart ? <p key={j}>{words}</p> : <Fragment key={j}>{words}</Fragment>;
+      if (typeof b !== "string") return drawList(b, j, peek, pics, last);
+      const all = task && !j ? task[2] : b, seen = pics ? pictured(all) : null, said = seen?.words ?? all, words = <>{!j && box}{inline(last ? closed(said) : said, peek)}</>;
+      return <Fragment key={j}>{apart ? <p>{words}</p> : words}{seen && <Pictures list={seen.pics} />}</Fragment>;
     })}</li>;
   });
   return l.ordered ? <ol key={key} start={l.start === 1 ? undefined : l.start}>{items}</ol> : <ul key={key}>{items}</ul>;
@@ -280,16 +335,19 @@ function drawList(l: List, key: number, peek: boolean, live: boolean): ReactNode
 
 /** One block of an answer. It is drawn again only when its own source changes: while an answer came in, each of its (at
  * most) 20 updates a second drew every block of all 40 messages again (review 31). */
-const Block = memo(({ draw, live }: { src: string; peek: boolean; live: boolean; draw: (live: boolean) => ReactNode }) => <>{draw(live)}</>,
-  (a, b) => a.src === b.src && a.peek === b.peek && a.live === b.live);
+const Block = memo(({ draw, live }: { src: string; peek: boolean; pics: boolean; live: boolean; draw: (live: boolean) => ReactNode }) => <>{draw(live)}</>,
+  (a, b) => a.src === b.src && a.peek === b.peek && a.pics === b.pics && a.live === b.live);
 
 // a last line that is only the start of a mark, while the answer is written: "-", "1.", "- [", "##", "``", "|". It is held
 // until more of it says what it is (it was drawn as text, then as a list, a heading, a rule)
 const HELD = /^\s*(?:[-*+#>_=~|`$\\[]+|\d{1,3}[.)]?|(?:[-*+]|\d{1,3}[.)])\s+(?:\[[ xX]?\]?|[*_`~]+)|>[\s>]*[-*+#`]+)\s*$/;
+// and a picture alone on its line, until its address is whole
+const HELD_PICTURE = /^\s*!(?:\[[^\]\n]*(?:\](?:\([^\n]*)?)?)?$/;
 
-/** The blocks of a text. `live`: its end is still being written. `depth`: how many quotes it is in. */
-function blocks(text: string, peek: boolean, live: boolean, depth = 0): ReactNode {
-  const out: { src: string; draw: (live: boolean) => ReactNode }[] = [];
+/** The blocks of a text. `pics`: pictures can be shown. `live`: its end is still being written. `depth`: how many quotes it
+ * is in. */
+function blocks(text: string, peek: boolean, pics: boolean, live: boolean, depth = 0): ReactNode {
+  const out: { src: string; draw: (live: boolean) => ReactNode; pics?: Picture[] }[] = [];
   const lines = text.split("\n"), end = lines.length;
   let para: string[] = [], list: List | null = null, quote: string[] = [], from = 0, blank = false;
   const push = (to: number, draw: (live: boolean) => ReactNode) => { out.push({ src: lines.slice(from, to).join("\n"), draw }); from = to; };
@@ -297,11 +355,11 @@ function blocks(text: string, peek: boolean, live: boolean, depth = 0): ReactNod
   // a paragraph or a quote is read whole, its newlines line breaks (inline() keeps a mark that runs over one)
   const flush = (to: number) => {
     if (para.length) { const t = para.join("\n"); push(to, (live) => <p>{words(t, live)}</p>); }
-    if (list) { const l = list; push(to, (live) => drawList(l, 0, peek, live)); }
+    if (list) { const l = list; push(to, (live) => drawList(l, 0, peek, pics, live)); }
     // a quote's own lists, code and headings are read as an answer's are; "[!NOTE]" (GitHub's) is its title
     if (quote.length) {
       const t = quote.join("\n").replace(/^\[!([A-Z])([A-Z]+)\][ \t]*$/m, (_, a: string, b: string) => `**${a}${b.toLowerCase()}**`);
-      push(to, (live) => <blockquote>{depth < 8 ? blocks(t, peek, live, depth + 1) : words(t, live)}</blockquote>);
+      push(to, (live) => <blockquote>{depth < 8 ? blocks(t, peek, pics, live, depth + 1) : words(t, live)}</blockquote>);
     }
     para = []; list = null; quote = []; from = to;
   };
@@ -319,7 +377,7 @@ function blocks(text: string, peek: boolean, live: boolean, depth = 0): ReactNod
   };
   for (let i = 0; i < end; i++) {
     const line = lines[i];
-    if (live && i === end - 1 && HELD.test(line)) break;
+    if (live && i === end - 1 && (HELD.test(line) || (pics && HELD_PICTURE.test(line) && !pictured(line)))) break;
     // Support 3+ backtick or tilde fences (```` or ~~~) so markdown examples with nested ``` don't close early (review 25,
     // P4). A line with more backticks after them is a code word in a paragraph ("```x```").
     const fence = /^(\s*)(`{3,}(?!.*`)|~{3,})(.*)$/.exec(line);
@@ -332,7 +390,8 @@ function blocks(text: string, peek: boolean, live: boolean, depth = 0): ReactNod
       while (++i < end && !closes.test(lines[i])) body.push(lines[i].replace(inset, ""));
       // while it is written: no empty line below the last one, nor the first backticks of its end
       if (live && i >= end && /^\s*[`~]*$/.test(body.at(-1) ?? "x")) body.pop();
-      push(Math.min(i + 1, end), () => <CodeBlock lang={lang} lines={body} />);
+      const open = live && i >= end;
+      push(Math.min(i + 1, end), () => (/^mermaid$/i.test(lang) ? <Diagram source={body.join("\n")} live={open} /> : <CodeBlock lang={lang} lines={body} />));
       continue;
     }
     // a display formula: $$…$$ or \[…\] alone, on one line or several, and only once it is closed: "$$x$$ and more" is a
@@ -357,11 +416,10 @@ function blocks(text: string, peek: boolean, live: boolean, depth = 0): ReactNod
       const align = cells(next ?? "").map((c) => (c.endsWith(":") ? (c.startsWith(":") ? "c" : "r") : "l")).join(""), rows: string[] = [];
       i += 1;
       while (i + 1 < end && lines[i + 1].trim().startsWith("|") && !(live && i + 2 === end && HELD.test(lines[i + 1]))) rows.push(lines[++i]);
+      const heads = (live: boolean) => cells(line).map((c, j, all) => <span key={j} style={{ whiteSpace: short(c) }}>{inline(live && !rows.length && j === all.length - 1 ? closed(c) : c, null)}</span>);
       push(Math.min(i + 1, end), (live) => (
-        <div className="table-wrap"><table>
-          <thead><Row row={line} align={align} peek={peek} live={live && !rows.length} head /></thead>
-          <tbody>{rows.map((r, k) => <Row key={k} row={r} align={align} peek={peek} live={live && k === rows.length - 1} />)}</tbody>
-        </table></div>
+        <AnswerTable text={[line, ...rows].join("\n")} n={rows.length} live={live} aligns={align} read={() => [line, ...rows].map((r) => cells(r).map(plain))} heads={heads(live)}
+          row={(k) => <Row key={k} row={rows[k]} align={align} peek={peek} pics={pics} live={live && k === rows.length - 1} />} />
       ));
       continue;
     }
@@ -397,15 +455,28 @@ function blocks(text: string, peek: boolean, live: boolean, depth = 0): ReactNod
       if (blank || typeof it.at(-1) !== "string") it.push(line.trim());
       else it[it.length - 1] += ` ${line.trim()}`;
     }
-    else { if (list || quote.length) flush(i); para.push(line.trim()); }
+    else {
+      if (list || quote.length) flush(i);
+      const seen = pics ? pictured(line) : null, last = out.at(-1);
+      if (!seen) para.push(line.trim());
+      // a line's pictures stand right under it, and with the ones just before when it is nothing else (a row of them)
+      else if (!seen.words && !para.length && last?.pics) { last.pics.push(...seen.pics); last.src += `\n${line}`; from = i + 1; }
+      else {
+        if (seen.words) para.push(seen.words);
+        const t = para.join("\n"), all = seen.pics;
+        para = [];
+        push(i + 1, (live) => <>{t && <p>{words(t, live)}</p>}<Pictures list={all} /></>);
+        out.at(-1)!.pics = all;
+      }
+    }
     blank = false;
   }
   flush(end);
-  return out.map((b, i) => <Block key={i} src={b.src} peek={peek} live={live && i === out.length - 1} draw={b.draw} />);
+  return out.map((b, i) => <Block key={i} src={b.src} peek={peek} pics={pics} live={live && i === out.length - 1} draw={b.draw} />);
 }
 
 /** A model's words. `live`: they are still being written, so what is open at their end is drawn as it will read closed. */
-export const Markdown = memo(({ text, live = false }: { text: string; live?: boolean }) => <>{blocks(text, useContext(MarkdownPeekCtx), live)}</>);
+export const Markdown = memo(({ text, live = false }: { text: string; live?: boolean }) => <>{blocks(text, useContext(MarkdownPeekCtx), !!useContext(PicturesCtx), live)}</>);
 
 /** A check that the parser keeps its shapes: `npx tsx -e 'import("./src/lib/markdown.tsx").then(m => m.demo())'`. */
 export async function demo() {
@@ -415,6 +486,28 @@ export async function demo() {
   { const h = renderToStaticMarkup(<Markdown text="yarn `#92c7ec` and `#fff`, not `#zzz`" />);
     if (!h.includes("background:#92c7ec") || !h.includes("background:#fff") || h.includes("background:#zzz")) throw new Error(`markdown: colour swatches ${h}`); }
   if (/<img|!\[/.test(renderToStaticMarkup(<Markdown text="See ![the chart](out/c.png) here" />))) throw new Error("markdown: an image is its words, nothing loaded");
+  // pictures where they can be shown: each under its line, the ones that follow each other together, words kept in a sentence
+  const seen = (t: string, live = false) => renderToStaticMarkup(<PicturesCtx.Provider value={{ file: async () => "", web: async () => "" }}><Markdown text={t} live={live} /></PicturesCtx.Provider>);
+  const pics = (h: string) => [...h.matchAll(/data-pic="([^"]*)" data-name="([^"]*)"/g)].map((m) => m.slice(1).join("|")).join(" + ");
+  for (const [t, want, words] of [
+    ["The page:\n\n![The list](out/a.png)\n\nAnd more.", "out/a.png|The list", "<p>The page:</p>"], ["![Before](a.png)\n![After](b.png)\n\n![Later](c.jpg)", "a.png|Before + b.png|After + c.jpg|Later", ""],
+    ["![s](/Users/x/Desktop/Screenshot 2026-12-24 at 10.00 (2).png)", "/Users/x/Desktop/Screenshot 2026-12-24 at 10.00 (2).png|s", ""], ["![s](<a b.png> \"title\") ![](file:///tmp/x%20y.svg)", "a b.png|s + file:///tmp/x%20y.svg|x%20y.svg", ""],
+    ["This is it: ![the phone](p.png)", "p.png|the phone", "<p>This is it:</p>"], ["As ![the phone](p.png) shows, it fits.", "p.png|the phone", "<p>As the phone shows, it fits.</p>"], ["- one: ![x](1.png)\n- two", "1.png|x", "<li>one:<div"],
+    ["> ![in a quote](q.webp)", "q.webp|in a quote", ""], ["| Before | After |\n|---|---|\n| ![old](a.png) | ![new](b.png) |", "a.png|old + b.png|new", ""], ["Not `![a](b.png)`, nor ![a](b.pdf)", "", "<code>![a](b.png)</code>"],
+  ] as const) { const h = seen(t); if (pics(h) !== want || !h.includes(words)) throw new Error(`markdown: pictures of ${JSON.stringify(t)}: ${pics(h)}\n${h}`); }
+  { const h = seen("![Sketch](https://example.com/s.png)"); // on the web: its address and a button, nothing loaded
+    if (/<img|data-pic/.test(h) || !h.includes("https://example.com/s.png") || !h.includes("Load picture")) throw new Error(`markdown: a picture on the web ${h}`); }
+  if (renderToStaticMarkup(<Markdown text="[![build](https://ci.dev/b.svg)](https://ci.dev)" />) !== '<p><a href="https://ci.dev" title="https://ci.dev">build</a></p>') throw new Error("markdown: a badge is its words, linked");
+  for (const t of ["One:\n\n![The list of it](out/a b.png)\n\nend", "Here: ![x y](https://a.b/c.png) and on"]) for (let n = 1; n <= t.length; n++) {
+    const h = seen(t.slice(0, n), true).replace(/<span class="block font-mono[^]*?<\/span>/g, "").replace(/<[^>]*>/g, "");
+    if (/[![\]()]|https|\.png/.test(h)) throw new Error(`markdown: ${JSON.stringify(t.slice(0, n))} shows ${JSON.stringify(h)} while written`);
+  }
+  if (plain("**`a|b`** [docs](x.md) ~~1~~ &lt;2 H<sub>2</sub>O[^1] ![pic](p.png) $x$") !== "a|b docs 1 <2 H2O pic $x$") throw new Error(`markdown: plain ${plain("**`a|b`** [docs](x.md) ~~1~~ &lt;2 H<sub>2</sub>O[^1] ![pic](p.png) $x$")}`);
+  { const t = "| Case | Time |\n|---|--:|\n| a | 12 ms |\n| b | 9 ms |", h = renderToStaticMarkup(<Markdown text={t} />), w = renderToStaticMarkup(<Markdown text={t} live />); // while written it only reads
+    if (!h.includes(">Chart</span>") || !h.includes("Copy as CSV") || !h.includes('title="Sort by Time"') || w.includes("Chart") || w.includes("Copy") || w.includes("Sort by")) throw new Error(`markdown: a table's own row ${h}`);
+    if (renderToStaticMarkup(<Markdown text={"| A | B |\n|---|---|\n| x | y |\n| z | w |"} />).includes("Chart")) throw new Error("markdown: no chart of words"); }
+  { const t = "```mermaid\nflowchart LR\n  A --> B\n```", h = renderToStaticMarkup(<Markdown text={t} />), w = renderToStaticMarkup(<Markdown text={t.slice(0, -4)} live />);
+    if (!h.includes(">Diagram</button>") || !h.includes("Copy source") || w.includes("Diagram") || !w.includes("A --&gt; B")) throw new Error(`markdown: a diagram ${h}\n${w}`); }
   if (!renderToStaticMarkup(<Markdown text="total $T = \\sum_i t_i$, and \\(x^2\\)" />).includes("<math")) throw new Error("markdown: inline TeX");
   if (renderToStaticMarkup(<Markdown text="it costs $5 and $10 a month" />).includes("<math")) throw new Error("markdown: money is not math");
   if (!renderToStaticMarkup(<Markdown text={"$$\n\\frac{a}{b}\n$$"} />).includes('display="block"')) throw new Error("markdown: display TeX");

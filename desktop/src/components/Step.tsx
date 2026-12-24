@@ -9,6 +9,7 @@ import { core } from "../lib/tazuna";
 import { CopyMark, useCopy } from "./Copied";
 import { CodeRow, MAX_ROWS, More } from "./DiffView";
 import { Looked, openEarlier } from "./Earlier";
+import { PicturesCtx } from "./Pictures";
 import { Sep } from "./Sep";
 
 const box = "mt-1 max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 select-text";
@@ -246,12 +247,13 @@ function result({ name, text, ok, input, cwd }: Parameters<typeof Result>[0]): R
   // a fenced block of JSON becomes labelled lines; the rest is markdown, without claude's wrapper around a skill's answer
   const parts = text.replace(/^Skill "[^"]*" completed[^\n]*\n+(Result:\s*\n)?/, "").split(/```(?:json)?[ \t]*\n([\s\S]*?)```/);
   return (
-    <div className={`mt-1 rounded-md bg-field px-2.5 py-2 text-[12.5px] ${ok ? "text-ink-2" : "text-bad"}`}>
+    // (a page's or a skill's pictures are their words: only the agent's own answer shows pictures)
+    <PicturesCtx.Provider value={null}><div className={`mt-1 rounded-md bg-field px-2.5 py-2 text-[12.5px] ${ok ? "text-ink-2" : "text-bad"}`}>
       {parts.map((p, i) => {
         if (i % 2 === 0) return p.trim() ? <div key={i} className="prose-answer !font-sans !text-[12.5px] !leading-[1.55]"><Markdown text={p.trim()} /></div> : null;
         try { return <Fields key={i} value={JSON.parse(p)} />; } catch { return <pre key={i} className="font-mono text-[11.5px]">{p}</pre>; }
       })}
-    </div>
+    </div></PicturesCtx.Provider>
   );
 }
 

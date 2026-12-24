@@ -4355,7 +4355,7 @@ dependencies = [
 
 [[package]]
 name = "tazuna-desktop"
-version = "0.14.1"
+version = "0.15.0"
 dependencies = [
  "gtk",
  "libc",
@@ -4363,6 +4363,8 @@ dependencies = [
  "objc2-app-kit",
  "objc2-foundation",
  "portable-pty",
+ "reqwest",
+ "rustls",
  "serde_json",
  "tauri",
  "tauri-build",

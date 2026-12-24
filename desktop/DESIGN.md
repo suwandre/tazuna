@@ -138,6 +138,21 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - `ok` and `bad` only for results (diff counts, passed or failed checks). `warn` only for limits and risk.
 - Tables in answers: rules between rows, a quiet header (11.5 px, faint), numbers in tabular figures; no grid. A short
   cell ("+2 −1") stays on one line; code in a cell may break anywhere, so a long path does not crush the other columns.
+  A heading sorts by its column (numbers largest first, words from A; again turns it round, a third click gives the answer's
+  own order back; a cell without a number is last either way). The row under a table always stands there, never on hover:
+  Table or Chart, Copy (cells with tabs), Copy as CSV, all in the order shown. A chart is bars of the table's own numbers,
+  one column at a time, in one colour, each with its number; what falls below zero goes the other way, and an empty cell has
+  no bar. A table without a column of numbers offers none (components/AnswerTable.tsx, lib/cells.ts).
+- A picture stands where the answer names it, its words under it: as wide as the column, at most 400 px high, never
+  enlarged; those that follow each other side by side. A click opens the viewer (`Viewer`, components/Pictures.tsx, which
+  attachments open in too): the arrows go through the answer's pictures, on a stage that keeps its size. One that is gone
+  says so in a row, with its path. Nothing loads from the web by itself: such a picture is a row with its words, its whole
+  address and Load picture, since loading it tells its server that the answer was read; one on another computer's share (`//server/…`) is refused, as Windows
+  would sign in there. Only the agent's words bring pictures: a step's output keeps their words. Pictures are read as they come near.
+- A ```mermaid block is drawn in the code block's frame, with Diagram or Source and Copy source (components/Diagram.tsx,
+  lib/mermaid.ts): flowchart, sequence, state, class, ER and Gantt. Every colour is a token of the window, set by name:
+  Mermaid's own fall back to yellow and white. The drawing is a picture, so nothing in it can run or load. While it is written it is its
+  source; one with a mistake stays source and names the line. Mermaid is read with the first diagram, not at start.
 - TeX in answers is drawn as MathML by the system (`lib/math.tsx`): `$…$` by pandoc's rule (the opening $ has no space
   after it, the closing one none before it and no digit after it: `$O(k)$` and `$k$` are math, "$5 per month, or $12"
   stays money), `\(…\)`, `$$…$$` (in a line too, read before `$…$`) and `\[…\]` (design review 12). A formula is drawn
@@ -156,7 +171,8 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   added, folded or dropped around it (`lib/follow.ts`). Any scroll up stops the following; the end, the arrow or sending
   a message starts it. A control you click stays under the pointer. While words are selected, nothing moves them.
 - A copy from an answer is what the page shows (`lib/copy.ts`): numbers, bullets, `[x]`, TeX, cells with tabs between
-  them; as HTML in plain tags without the window's look. The window's own words (a code block's header) are never in it.
+  them; as HTML in plain tags without the window's look. The window's own words (a code block's header, a table's buttons)
+  are never in it, nor found by the find bar. A diagram copies as its source, a chart as its table, a picture as its words.
 - Code in answers has its own four tokens (`code-keyword` = live-ink, `code-string` ochre, `code-number` plum,
   `code-comment` = faint, italic), so syntax never borrows the result colours. A step's code and the review's are
   coloured by the file's language, from its extension (`langOf`, lib/markdown.tsx: its comment marks, `#`, `//` and
@@ -397,8 +413,8 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   off too; a sent message ends it. Files go to the box they were chosen, dropped or pasted for, in their order, and one
   that can't come is named. What it can't take is not offered: dragged text, or a drop while a dialog covers it. After
   a file, the keyboard is back in the box; after any change made for you, the caret is in view. Attachments are chips
-  over the text, an image with its thumbnail. An answer that names an image file shows it under the answer (a click
-  shows it whole); nothing loads from the network.
+  over the text, an image with its thumbnail. An answer that only names an image file, in code marks, shows it under the
+  answer (a click opens the viewer).
 - Settings is one part at a time, chosen in a list on its left (Appearance first: theme, accent, text size, the type answers
   are set in, the Stats as tiles or rows, where the conversation's numbers stand, Live stats on or off; its rows have no line under them, the
   labels and controls say it: design review 14); a provider's key field shows when asked for. Claude is the first of your providers, Auto-compact
@@ -666,7 +682,7 @@ the mode pill tinted by the freedom it gives: full warn, with a 55% warn border,
 "Full · never asks" where the row has 520 px, plan `live`, the others plain, design review 13, D4) and send, their menus placed by
 one rule (usePlace: above the whole box where it fits, else below it, else from its button over the box; its left edge
 on its button's; where that leaves a strip of under 260 px, over the button too, as tall as the window lets it; one menu
-at a time, and a second click on its button shuts it); completion menu and attachment chip (Composer), answer images, jump to latest, tooltip (`.tz-tip`: every `title` shows
+at a time, and a second click on its button shuts it); completion menu and attachment chip (Composer), a picture in an answer and the viewer (`Figure`, `Viewer`, components/Pictures.tsx), a diagram (`Diagram`), a table with its row and its chart (`AnswerTable`), jump to latest, tooltip (`.tz-tip`: every `title` shows
 in it, lib/chrome.ts, only after the pointer really moves onto its element: a row that slides under a still pointer gets
 none); answer copy; error card (the provider's message in words, with a capital, its error codes left to the raw reply, said once even when the answer repeats it; Retry runs
 the last failed turn again without a second message, on the last reply only; its raw reply on request); code
@@ -715,6 +731,8 @@ Design review 29 went through every screen in grayscale, every control's states 
   review 13). Both go in steps of 50 ms: 20 frames a second look the same and cost a quarter less of a core (review 37). The
   working mark writes its four strokes in order, 2.8 s a round. Under a dialog all of it stands still (`data-covered`,
   lib/dialog.ts); what is in the dialog goes on. A step that waits for the user has not started: a still `warn` dot.
+- What changes its height in place (a table to its chart, a diagram to its source, a picture loaded) glides there, and sorted
+  rows slide to their places (`lib/glide.ts`: 180 ms, none under reduced motion).
 - At rest the window draws no frame, sets no timer and changes nothing on the page. A clock runs only while its number
   can change, no faster than it needs (Claude's cache: as its minute ends and every 15 s, never once it is cold).
 - The Stats' numbers move to a call's new values (450 ms, easing out) while a reply runs, the newest point growing in
