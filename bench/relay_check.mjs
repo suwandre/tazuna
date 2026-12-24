@@ -94,13 +94,14 @@ try {
   await until("and all is there again", () => f.states.at(-1) === "on" && g.states.at(-1) === "on" && f.home, 30000);
   w.say({ op: "phone", do: "leave", req: 10 });
 
-  // the host ends (here: killed), the phone waits at the relay without asking again and again, and hears that it is back
-  const pid = JSON.parse(fs.readFileSync(path.join(folder, "host.json"))).pid;
+  // the host ends (here: killed), the phone waits at the relay without asking again and again, and hears that it is back (a
+  // new one that is there before the relay saw the old one go is handed the phone at once)
+  const pidOf = () => { try { return JSON.parse(fs.readFileSync(path.join(folder, "host.json"))).pid; } catch { return 0; } }, pid = pidOf(), n = f.states.length;
   process.kill(pid, "SIGKILL");
-  await until("the phone hears that it went", () => f.states.at(-1) === "off", 4000);
-  const n = f.states.length;
-  await until("a new host, and it is on again", () => f.states.length > n && f.states.at(-1) === "on", 20000);
-  ok("and not a try in between", f.states.length === n + 1, f.states.slice(n));
+  await until("a new host, and it is on again", () => pidOf() !== pid && f.states.length > n && f.states.at(-1) === "on", 20000);
+  const seen = f.states.slice(n).join();
+  ok("and not a try in between", seen === "off,on" || seen === "on", seen);
+  ok("the new one answers", (await f.line.ask({ op: "ping" })) === true);
 
   // the computer sleeps (its host stopped, with the connection as it was): two minutes, only with SLEEP=1
   if (process.env.SLEEP) {
