@@ -1014,13 +1014,13 @@ mod tests {
             let (_, _, secs) = running.join().unwrap();
             assert!(secs < 25.0, "it waited for the sleep: {secs}");
         });
-        assert!(!crate::platform::pid_lives(&pid().unwrap()), "gone with the check");
+        assert!(crate::platform::pid_goes(&pid().unwrap()), "gone with the check");
         assert_eq!(run(long), (None, String::new(), 0.0), "stopped: none starts");
         checks.may_run();
         std::fs::remove_file(dir.join("pid")).unwrap();
         let (code, out, _) = run(std::time::Duration::from_secs(5));
         assert!(code.is_none() && out.contains("killed after 5s"), "{out}");
-        assert!(!crate::platform::pid_lives(&pid().unwrap()), "out of time: gone too");
+        assert!(crate::platform::pid_goes(&pid().unwrap()), "out of time: gone too");
         std::fs::remove_dir_all(&dir).ok();
     }
 

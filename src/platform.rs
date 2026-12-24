@@ -742,6 +742,19 @@ pub fn pid_lives(pid: &str) -> bool {
     shell("kill -0 \"$1\" 2>/dev/null", &[OsStr::new(pid.trim())]).status().unwrap().success()
 }
 
+/// Whether that process is gone, or goes within 5 seconds: Linux lists one that was just ended until its parent has heard of it.
+#[cfg(test)]
+pub fn pid_goes(pid: &str) -> bool {
+    let t0 = std::time::Instant::now();
+    while pid_lives(pid) {
+        if t0.elapsed().as_secs() >= 5 {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    true
+}
+
 /// N random bytes: /dev/urandom, else (Windows) std's random hash keys, seeded per process and fresh for every RandomState.
 pub fn random<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
@@ -1332,6 +1345,6 @@ mod tests {
         tree.kill();
         child.wait().unwrap();
         assert!(t0.elapsed() < std::time::Duration::from_secs(5));
-        assert_eq!(pids.map(|p| pid_lives(&p)), [false, false], "gone with the command");
+        assert_eq!(pids.map(|p| pid_goes(&p)), [true, true], "gone with the command");
     }
 }

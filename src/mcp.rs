@@ -1190,6 +1190,10 @@ mod tests {
         crate::platform::pid_lives(&std::fs::read_to_string(dir.join("pid")).unwrap())
     }
 
+    fn gone(dir: &Path) -> bool {
+        crate::platform::pid_goes(&std::fs::read_to_string(dir.join("pid")).unwrap())
+    }
+
     /// Waits until the command has written its sleep's pid: a login Git Bash takes a second or more to get there.
     fn started(dir: &Path) {
         let t0 = Instant::now();
@@ -1223,11 +1227,7 @@ mod tests {
         let t0 = pressed.join().unwrap();
         assert!(t0.elapsed() < Duration::from_secs(5), "stopped at once, not after the sleep: {:?}", t0.elapsed());
         assert!(out.contains("stopped by the user") && !out.contains("timed out"), "{out}");
-        // (Linux lists a process that was just ended until its parent has heard of it)
-        while alive(&dir) && t0.elapsed() < Duration::from_secs(5) {
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        assert!(!alive(&dir), "what the command started is gone too");
+        assert!(gone(&dir), "what the command started is gone too");
         // the next call runs as before
         flag.store(false, std::sync::atomic::Ordering::SeqCst);
         let out = s.call(&json!({"name": "bash", "arguments": {"command": "echo again"}})).unwrap()["content"][0]["text"].as_str().unwrap().to_string();
@@ -1259,7 +1259,7 @@ mod tests {
         assert_eq!(reply["id"], 2, "no answer to the cancelled request: {reply}");
         assert_eq!(reply["result"]["content"][0]["text"], "next\n");
         assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
-        assert!(!alive(&dir), "the cancelled command and its sleep are gone");
+        assert!(gone(&dir), "the cancelled command and its sleep are gone");
         // claude ends while a command runs
         std::fs::remove_file(dir.join("pid")).unwrap();
         send(&mut to_server, call(3, WAITS));
@@ -1269,7 +1269,7 @@ mod tests {
         drop(to_server);
         served.join().unwrap().unwrap();
         assert!(t0.elapsed() < Duration::from_secs(5), "{:?}", t0.elapsed());
-        assert!(!alive(&dir), "stdin closed: the command is killed and the server ends");
+        assert!(gone(&dir), "stdin closed: the command is killed and the server ends");
         std::fs::remove_dir_all(&dir).ok();
     }
 
