@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "phone": "tsc --noEmit -p phone && vite build -c phone/vite.config.ts",
     "tauri": "tauri",
     "sidecar": "node scripts/sidecar.mjs"
   },

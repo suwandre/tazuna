@@ -265,7 +265,8 @@ pub fn brief(s: &Session, live: &Live, view: &Value) -> Value {
         _ => None,
     });
     let said = turn.iter().rev().find_map(|b| match b {
-        Block::Text { text, .. } if !text.trim().is_empty() => Some(short(text.trim(), 240)),
+        // (its beginning, on one line)
+        Block::Text { text, .. } if !text.trim().is_empty() => Some(short(&text.split_whitespace().take(60).collect::<Vec<_>>().join(" ").chars().take(240).collect::<String>(), 240)),
         _ => None,
     });
     let done = s.blocks.iter().rev().find_map(|b| if let Block::Done(d) = b { Some(d) } else { None });

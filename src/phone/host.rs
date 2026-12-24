@@ -137,6 +137,9 @@ pub struct Host {
     accounts: Value,
     accounts_at: Option<Instant>,
     reading: bool,
+    /// messages that came, by the name the phone gave each, and what was answered: one sent again (its answer was lost on
+    /// the way) is not done twice
+    once: Vec<(String, Value)>,
     dirty: bool,
     sent_at: Instant,
     alone_since: Instant,
@@ -172,7 +175,7 @@ impl Host {
     fn new(base: &Path, tx: Sender<Ev>) -> Result<Self> {
         let key = super::key(base)?;
         Ok(Self { base: base.into(), key, name: computer(), conf: load(base), tx, cores: BTreeMap::new(), phones: BTreeMap::new(), mine: HashMap::new(), started: 0, pairing: None, settings: HashSet::new(),
-            list: vec![], list_of: None, listing: false, accounts: Value::Null, accounts_at: None, reading: false, dirty: false, sent_at: Instant::now(), alone_since: Instant::now() })
+            list: vec![], list_of: None, listing: false, accounts: Value::Null, accounts_at: None, reading: false, once: vec![], dirty: false, sent_at: Instant::now(), alone_since: Instant::now() })
     }
 
     fn go(&mut self, rx: &Receiver<Ev>) -> Result<()> {
@@ -488,15 +491,8 @@ impl Host {
             }
             Some("open") => {
                 me.at = Some((key.clone(), Sent::from(usize::MAX)));
-                let folder = PathBuf::from(text(v, "dir"));
-                if self.core_of(&key).is_none() && !self.mine.contains_key(&key) {
-                    // one that is not open: only a conversation of that folder, by its id
-                    let folder = session_folder(&folder);
-                    let known = crate::sessions_of(&self.base, &folder).iter().any(|e| e.ids.contains(&key));
-                    let r = if known { self.start(&key, &folder, Some(key.clone()), vec![]) } else { Err(anyhow::anyhow!("This conversation is no longer on your computer.")) };
-                    if let Err(e) = r {
-                        self.send(id, &json!({"t": "lost", "c": key, "why": format!("{e:#}")}));
-                    }
+                if let Err(e) = self.bring(&key, &text(v, "dir")) {
+                    self.send(id, &json!({"t": "lost", "c": key, "why": format!("{e:#}")}));
                 }
                 self.look();
                 return Ok(());
@@ -512,12 +508,17 @@ impl Host {
                 let b = self.core_of(&key).and_then(|c| self.cores[&c].whole.blocks.get(v["i"].as_u64()? as usize)).cloned();
                 answer(b.context("that step is gone"))
             }
+            Some("talk" | "start") if v["once"].is_string() && self.once.iter().any(|(o, _)| v["once"] == o.as_str()) => {
+                answer(Ok(self.once.iter().find(|(o, _)| v["once"] == o.as_str()).map(|(_, a)| a.clone()).unwrap_or_default()))
+            }
             Some("talk" | "start") if !writes => answer(Err(anyhow::anyhow!("This phone may only read. You can change that on your computer."))),
             Some("talk") => {
-                let r = self.core_of(&key).context("Your computer is still opening this conversation.").and_then(|c| {
-                    self.cores[&c].out.try_send(v["do"].to_string()).ok().context("tazuna does not answer on your computer")
+                // (a message may be for a conversation closed meanwhile, or not up yet: it is opened, and it goes then)
+                let r = if v["do"]["op"] == "send" { self.bring(&key, &text(v, "dir")) } else { Ok(()) }.and_then(|()| match self.core_of(&key) {
+                    Some(c) => self.cores[&c].out.try_send(v["do"].to_string()).ok().context("tazuna does not answer on your computer"),
+                    None => self.mine.get_mut(&key).map(|m| m.first.push(v["do"].clone())).context("Your computer is still opening this conversation."),
                 });
-                answer(r.map(|()| json!(true)))
+                answer(self.did(v, r.map(|()| json!(true))))
             }
             Some("start") => {
                 self.started += 1;
@@ -531,7 +532,7 @@ impl Host {
                 let folder = if v["dir"].is_string() { PathBuf::from(text(v, "dir")) } else { crate::platform::home().context("no home folder")? };
                 let known = !v["dir"].is_string() || self.folders().contains(&folder);
                 let r = if known { self.start(&key, &folder, None, first) } else { Err(anyhow::anyhow!("tazuna has not worked in that folder yet. Start there on your computer once.")) };
-                answer(r.map(|()| json!({"c": key})))
+                answer(self.did(v, r.map(|()| json!({"c": key}))))
             }
             Some("usage") => return self.beside(id, rid, |b| Ok(spent(&b, now()))),
             Some("accounts") => {
@@ -554,6 +555,25 @@ impl Host {
         };
         self.send(id, &done);
         Ok(())
+    }
+
+    /// What a message came to, kept under its name (`once`).
+    fn did(&mut self, v: &Value, r: Result<Value>) -> Result<Value> {
+        if let (Some(o), Ok(a)) = (v["once"].as_str(), &r) {
+            self.once.push((o.into(), a.clone()));
+            self.once.drain(..self.once.len().saturating_sub(500));
+        }
+        r
+    }
+
+    /// Conversation `key` open somewhere: started here where it is not, and only one of `folder`'s, by its id.
+    fn bring(&mut self, key: &str, folder: &str) -> Result<()> {
+        if self.core_of(key).is_some() || self.mine.contains_key(key) {
+            return Ok(());
+        }
+        let folder = session_folder(Path::new(folder));
+        ensure!(crate::sessions_of(&self.base, &folder).iter().any(|e| e.ids.iter().any(|i| i == key)), "This conversation is no longer on your computer.");
+        self.start(key, &folder, Some(key.into()), vec![])
     }
 
     /// A reading that takes a while, on a thread of its own.
@@ -632,7 +652,7 @@ impl Host {
         let limits = self.cores.values().map(|c| &c.brief).filter(|b| b["limits"].is_array()).max_by_key(|b| b["limits_at"].as_u64().unwrap_or(0));
         json!({"t": "home", "pc": self.name, "v": env!("CARGO_PKG_VERSION"), "running": running, "list": self.list,
             "limits": limits.map(|b| json!({"used": b["limits"], "at": b["limits_at"], "reset": b["limits_reset"]})),
-            "accounts": self.accounts, "read": self.accounts_at.map(|t| now() - t.elapsed().as_secs()), "reading": self.reading})
+            "start": self.conf["start"], "accounts": self.accounts, "read": self.accounts_at.map(|t| now() - t.elapsed().as_secs()), "reading": self.reading})
     }
 
     fn read_accounts(&mut self, again: bool) {
@@ -685,6 +705,15 @@ impl Host {
             Some("look") => {}
             Some("leave") => {
                 self.settings.remove(&id);
+            }
+            // the model and effort new conversations start on in the window: a phone's do too, until one is picked there
+            Some("start") => {
+                self.settings.remove(&id);
+                update(&self.base, |c| {
+                    c["start"] = v["pick"].clone();
+                    Ok(())
+                })?;
+                self.dirty = true;
             }
             Some("pair") => self.pairing = Some(Pairing { secret: seal::random::<16>().to_vec(), code: code(), until: Instant::now() + CODE }),
             Some("pair_stop") => self.pairing = None,

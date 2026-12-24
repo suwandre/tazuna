@@ -2,68 +2,15 @@
 // (a window's app-server and the phone host), and the phone's own client code (desktop/phone). Prints what failed, exits 1.
 //
 //     cargo build && node bench/phone_check.mjs [target/debug/tazuna]
-import { spawn, execFileSync } from "node:child_process";
-import { createServer } from "node:http";
-import { createInterface } from "node:readline";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { Line, connectNew } from "../desktop/phone/net.ts";
 import { makeMe, unb64 } from "../desktop/phone/seal.ts";
 import { apply } from "../desktop/phone/state.ts";
+import { asked, LONG, MODEL, ok, sleep, stage, until, wrong } from "./phone_stage.mjs";
 
-const EXE = path.resolve(process.argv[2] ?? "target/debug/tazuna"), wrong = [], sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const ok = (what, right, more = "") => { console.log(`${right ? "ok    " : "WRONG "}${what}${right ? "" : `   ${typeof more === "string" ? more : JSON.stringify(more)}`}`); if (!right) wrong.push(what); };
-/** Waits until `f` gives something. */
-async function until(what, f, ms = 15000) {
-  for (const end = Date.now() + ms; Date.now() < end; await sleep(20)) { const v = f(); if (v) return v; }
-  ok(what, false, "never came");
-  return null;
-}
+const { PORT, repo, kept, openWindow, stop } = await stage(process.argv[2] ?? "target/debug/tazuna");
 
-const asked = [], LONG = Array.from({ length: 400 }, (_, i) => `word${i}`).join(" ");
-const model = createServer((req, res) => {
-  if (req.method === "GET") { res.setHeader("content-type", "application/json"); return res.end(JSON.stringify({ object: "list", data: [{ id: "stand-in", object: "model", owned_by: "vllm", max_model_len: 200000 }] })); }
-  let b = "";
-  req.on("data", (d) => (b += d));
-  req.on("end", async () => {
-    const m = JSON.parse(b).messages, text = (x) => (typeof x.content === "string" ? x.content : (x.content ?? []).map((p) => p.text ?? "").join(" "));
-    asked.push(m);
-    const last = m.findLastIndex((x) => x.role === "user"), want = text(m[last]), done = m.slice(last).filter((x) => x.role === "tool").length;
-    const steps = want.includes("WRITE") ? [{ command: "echo new > made.txt" }] : want.includes("SLOW") ? [{ command: "sleep 60" }] : [];
-    const say = want.includes("LONG") ? LONG : want.includes("WRITE") ? "Made one file." : "Hello from the stand-in.";
-    res.writeHead(200, { "content-type": "text/event-stream", connection: "close" });
-    const send = (v) => res.write(`data: ${JSON.stringify(v)}\n\n`);
-    if (done < steps.length) send({ choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: `c${asked.length}`, type: "function", function: { name: "bash", arguments: JSON.stringify(steps[done]) } }] } }] });
-    else for (const w of say.match(/\S+\s*/g)) { send({ choices: [{ index: 0, delta: { content: w } }] }); if (want.includes("LONG")) await sleep(3); }
-    send({ choices: [{ index: 0, delta: {}, finish_reason: done < steps.length ? "tool_calls" : "stop" }] });
-    send({ choices: [], usage: { prompt_tokens: 1000, completion_tokens: 20, total_tokens: 1020 } });
-    res.end("data: [DONE]\n\n");
-  });
-});
-await new Promise((r) => model.listen(8000, "127.0.0.1", r));
-const PORT = 20000 + Math.floor(Math.random() * 20000), MODEL = { model: "stand-in", url: "http://127.0.0.1:8000/v1", key_env: "VLLM_API_KEY", effort: "low" };
-
-const cache = path.join(os.homedir(), ".cache");
-fs.mkdirSync(cache, { recursive: true });
-const tmp = fs.realpathSync(fs.mkdtempSync(path.join(cache, "tazuna-phone-"))), home = path.join(tmp, "home"), repo = path.join(tmp, "work", "proj"), kept = path.join(home, ".local/share/tazuna/phone");
-for (const d of [home, repo]) fs.mkdirSync(d, { recursive: true });
-const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(TAZUNA|CLAUDE|ANTHROPIC|OPENAI)/.test(k))), HOME: home, USERPROFILE: home, TAZUNA_PHONE_PORT: String(PORT), VLLM_API_KEY: "x" };
-const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, env });
-git("init", "-q", "-b", "main"); fs.writeFileSync(path.join(repo, "a.txt"), "a\n"); git("add", "-A"); git("commit", "-qm", "first");
-
-/** A window's core, as the desktop runs it. */
-function openWindow() {
-  const p = spawn(EXE, ["app-server", "--allow-non-git"], { cwd: repo, env, stdio: ["pipe", "pipe", "inherit"] }), w = { p, view: null, blocks: [], phone: null, back: null };
-  createInterface({ input: p.stdout }).on("line", (l) => {
-    const v = JSON.parse(l);
-    if (v.type === "phone") w.phone = v;
-    if (v.type === "send_rejected") w.back = v;
-    if (v.blocks) { w.blocks = w.blocks.slice(0, v.from ?? 0).concat(v.blocks); w.view = { ...v, blocks: w.blocks }; }
-  });
-  w.say = (v) => p.stdin.write(`${JSON.stringify(v)}\n`);
-  return w;
-}
 /** A phone: its line, what it shows, and how many bytes came for it. */
 function phoneOf(pc, me) {
   const f = { home: null, talk: null, c: null, states: [], lost: null, back: null, bytes: 0, kinds: {}, why: null };
@@ -148,6 +95,13 @@ try {
   ok("the reply comes once, not again with each word", f.bytes < LONG.length * 6, `${f.bytes} bytes for ${LONG.length}`);
   if (process.env.BYTES) console.log("      since it was opened:", f.kinds, "the long answer:", f.bytes);
 
+  // the answer to it lost on the way: sent again under its name, it is not done twice
+  const n0 = asked.length, twice = { op: "talk", c: f.c, dir: repo, do: { op: "send", text: "Say it once" }, once: "a-name" };
+  ok("sent twice under one name", (await f.line.ask(twice)) === true && (await f.line.ask(twice)) === true);
+  await until("answered", () => f.talk.blocks.filter((b) => b.kind === "done").length === 3);
+  await sleep(200);
+  ok("it is done once", asked.length === n0 + 1 && prompts(f).filter((p) => p === "Say it once").length === 1, asked.length - n0);
+
   // a question
   await f.do({ op: "send", text: "WRITE it" });
   const q = await until("the question comes", () => f.talk.top.asking);
@@ -206,6 +160,12 @@ try {
   await f.do({ op: "send", text: "Say hello again" });
   await until("and goes on", () => f.texts().at(-1) === "Hello from the stand-in." && f.talk.blocks.at(-1).kind === "done" && f.talk.blocks.some((b) => b.text === "Say hello again"), 30000);
   ok("with what was said before in the model's context", JSON.stringify(asked.at(-1)).includes("WRITE it"));
+  // a message for one that is not open: written while the computer was away
+  await f.do({ op: "quit" });
+  await until("it is closed again", () => !f.home.running.some((r) => r.ids.includes(run.id)));
+  ok("it is taken", (await f.line.ask({ op: "talk", c: run.id, dir: repo, do: { op: "send", text: "Say hello late" }, once: "late" })) === true);
+  f.open(run.id, repo);
+  await until("and answered", () => f.talk && prompts(f).at(-1) === "Say hello late" && f.talk.blocks.at(-1).kind === "done" && f.texts().at(-1) === "Hello from the stand-in.", 30000);
   const found = await f.line.ask({ op: "search", q: "from my phone" });
   ok("the search finds the other", JSON.stringify(found).includes("from my phone"), found);
 
@@ -228,11 +188,7 @@ try {
 } catch (e) {
   ok("the check runs through", false, e.stack);
 } finally {
-  if (w.p.exitCode === null) w.p.kill();
-  model.close();
-  const pids = execFileSync("ps", ["-axo", "pid=,command="]).toString().split("\n").filter((l) => l.includes(EXE) && /phone host|app-server/.test(l));
-  await sleep(300);
-  if (wrong.length) console.log("kept:", tmp, pids.join("\n")); else fs.rmSync(tmp, { recursive: true, force: true });
+  await stop();
 }
 console.log(wrong.length ? `${wrong.length} wrong` : "all right");
 process.exit(wrong.length ? 1 : 0);

@@ -1,0 +1,276 @@
+// What the phone shows, and what it does: one object, drawn again when it changes.
+import { useLayoutEffect, useReducer } from "react";
+import type { Accounts, SearchHit, View } from "../src/lib/tazuna";
+import type { StartPick } from "../src/lib/startPick";
+import { forget, get, put, putTalk } from "./keep";
+import { Line, type Msg, type Pc, type State } from "./net.ts";
+import { makeMe, type Me } from "./seal.ts";
+import { apply, type Talk } from "./state.ts";
+
+/** A question tazuna waits on (main.rs `asking_view`). */
+export type Asking = NonNullable<View["asking"]> & { id: string; plan?: string; questions?: { question: string; header: string; multi: boolean; options: { label: string; description: string }[] }[] };
+/** How a running conversation stands (link.rs `brief`). */
+export type Brief = { id: string | null; ids: string[]; of?: string | null; dir: string; model: string; effort: string; mode: string; busy: boolean; stopping?: boolean; asking?: Asking | null; last: string; said?: string | null;
+  doing?: { name: string; input: Record<string, unknown> | null } | null; ended_at?: number | null; ok?: boolean | null; secs?: number | null; files: number; title: string };
+export type Row = { id: string; ids: string[]; dir: string; title: string; at: number; n: number; model: string };
+export type Home = { pc: string; v: string; running: Brief[]; list: Row[]; limits?: { used: [number, number]; at?: number | null; reset?: number | null } | null; accounts?: Accounts | null; read?: number | null; reading?: boolean;
+  start?: StartPick | null };
+export type Choice = { model: string; label: string; provider: string; url?: string | null; key_env?: string | null; efforts: string[]; price?: string };
+export type Sum = { in: number; cached: number; out: number; paid: number; plan: number };
+export type Spent = { day: Sum; week: Sum; month: Sum };
+/** A message on its way: `id` so that it arrives once, however often it is sent. */
+export type Waiting = { id: string; c: string; dir: string | null; text: string; model?: StartPick | null; fresh?: boolean; at: number };
+export type Place = { page: "home" | "pair" | "search" } | { page: "talk" | "review"; c: string; dir: string | null };
+export type Sheet = { is: "place" | "model" | "pc" | "more" | "use" | "mode" | "step"; step?: string };
+
+const uid = () => { const b = crypto.getRandomValues(new Uint8Array(12)); return [...b].map((x) => x.toString(36).padStart(2, "0")).join(""); };
+const saved = <T>(k: string, none: T): T => { try { return JSON.parse(localStorage.getItem(k) ?? "null") ?? none; } catch { return none; } };
+const save = (k: string, v: unknown) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* full, or none in a private tab */ } };
+export const sameTalk = (b: { ids: string[]; of?: string | null }, c: string) => b.ids.includes(c) || b.of === c;
+
+class App {
+  ready = false;
+  me: Me | null = null;
+  pcs: Pc[] = [];
+  pc: Pc | null = null;
+  state: State = "connecting";
+  /** said by the computer as it refused: a phone removed there */
+  why: string | null = null;
+  /** when the computer was heard last */
+  heard = 0;
+  home: Home | null = null;
+  at: Place = { page: "home" };
+  /** which way the last change of page went, for its movement */
+  going: "" | "in" | "back" = "";
+  sheet: Sheet | null = null;
+  talks = new Map<string, Talk>();
+  queue: Waiting[] = [];
+  /** gone, and not yet in the conversation as the computer shows it; `had`: how often its words were there already */
+  sent: (Waiting & { had: number })[] = [];
+  drafts: Record<string, string> = saved("drafts", {});
+  /** where and on what a new conversation starts */
+  place: string | null = saved<string | null>("place", null);
+  pick: StartPick | null = saved<StartPick | null>("pick", null);
+  models: Choice[] | null = null;
+  spent: Spent | null = null;
+  /** questions answered here, until the computer says so */
+  answered = new Set<string>();
+  toast: { text: string; n: number } | null = null;
+  /** how far the home screen was scrolled */
+  scrolled = 0;
+  private line: Line | null = null;
+  private draws = new Set<() => void>();
+  private flushing = false;
+  private told = 0;
+
+  watch(f: () => void) { this.draws.add(f); return () => void this.draws.delete(f); }
+  draw = () => { for (const f of [...this.draws]) f(); };
+  set(v: Partial<App>) { Object.assign(this, v); this.draw(); }
+
+  async start() {
+    try {
+      this.me = (await get<Me>("me")) ?? null;
+      this.pcs = (await get<Pc[]>("pcs")) ?? [];
+      this.queue = (await get<Waiting[]>("queue")) ?? [];
+    } catch { /* a private tab keeps nothing: it pairs, and forgets when it is closed */ }
+    if (!this.me) { this.me = await makeMe(); await put("me", this.me).catch(() => {}); }
+    const last = saved<string | null>("pc", null), pc = this.pcs.find((p) => p.id === last) ?? this.pcs[0] ?? null;
+    if (pc) await this.use(pc); else this.at = { page: "pair" };
+    this.set({ ready: true });
+  }
+
+  /** Connects to `pc`, and shows what is kept of it until it answers. */
+  async use(pc: Pc) {
+    this.line?.close();
+    const kept = await get<{ home: Home; heard: number }>(`home:${pc.id}`).catch(() => undefined);
+    save("pc", pc.id);
+    Object.assign(this, { pc, home: kept?.home ?? null, heard: kept?.heard ?? 0, state: "connecting", why: null, talks: new Map(), spent: null, models: null, at: { page: "home" }, sheet: null, going: "" });
+    this.line = new Line(pc, this.me!, (m) => this.got(m), (s, why) => this.stands(s, why));
+    this.draw();
+  }
+
+  async added(pc: Pc) {
+    this.pcs = [...this.pcs.filter((p) => p.id !== pc.id), pc];
+    await put("pcs", this.pcs).catch(() => {});
+    void navigator.storage?.persist?.().catch(() => {});
+  }
+
+  async remove(pc: Pc) {
+    this.pcs = this.pcs.filter((p) => p.id !== pc.id);
+    this.queue = [];
+    await Promise.all([put("pcs", this.pcs), put("queue", []), forget(pc.id)]).catch(() => {});
+    if (pc.id !== this.pc?.id) return this.draw();
+    this.line?.close();
+    if (this.pcs[0]) return this.use(this.pcs[0]);
+    this.set({ pc: null, home: null, at: { page: "pair" }, sheet: null, going: "back" });
+  }
+
+  private stands(s: State, why?: string) {
+    if (s !== "on" && this.state === "on") { this.heard = Date.now(); this.keep(); }
+    this.why = why ?? (s === "on" ? null : this.why);
+    this.state = s;
+    if (s === "on") {
+      this.heard = Date.now();
+      this.look();
+      void this.flush();
+    }
+    this.draw();
+  }
+
+  private got(m: Msg) {
+    this.heard = Date.now();
+    if (m.t === "home") {
+      const { t: _, ...v } = m;
+      this.home = { ...this.home, ...v } as Home;
+      const open = new Set(this.home.running.map((r) => r.asking?.id));
+      for (const id of this.answered) if (!open.has(id)) this.answered.delete(id);
+      const c = "c" in this.at ? this.at.c : null, r = c && this.home.running.find((r) => sameTalk(r, c));
+      if (r && this.pc && r.title !== this.pc.name && Date.now() - this.told > 60_000) { this.told = Date.now(); this.keep(); }
+    } else if (m.t === "view") {
+      const n = apply(this.talks.get(m.c) ?? null, m);
+      if (n) { this.talks.set(m.c, n); this.arrived(m.c, n); } else if ("c" in this.at && this.at.c === m.c) this.look();
+    } else if (m.t === "back") {
+      // not taken: its words go back into the box
+      const c = "c" in this.at ? this.at.c : "";
+      this.sent = this.sent.filter((w) => w.c !== c || w.text !== m.text);
+      this.draft(c, [m.text, this.drafts[c]].filter(Boolean).join("\n"));
+    } else if (m.t === "lost") {
+      this.say(m.why);
+      if ("c" in this.at && this.at.c === m.c && !this.talks.has(m.c)) this.go({ page: "home" }, "back");
+    }
+    this.draw();
+  }
+
+  /** Messages sent from here that the conversation now has. */
+  private arrived(c: string, t: Talk) {
+    const n = (text: string) => prompts(t, text);
+    this.sent = this.sent.filter((w) => w.c !== c || n(w.text) <= w.had);
+  }
+
+  /** The conversation on screen, asked for as it is now. */
+  private look() {
+    if ("c" in this.at && !this.at.c.startsWith("here-")) this.line?.send({ op: "open", c: this.at.c, dir: this.at.dir });
+    else this.line?.send({ op: "home" });
+  }
+
+  go(at: Place, going: App["going"], push = going === "in") {
+    if ("c" in this.at) this.keep();
+    const same = "c" in at && "c" in this.at && at.c === this.at.c;
+    Object.assign(this, { at, going, sheet: null });
+    if (push) history.pushState(at, "");
+    if (!same) this.look();
+    if ("c" in at && !this.talks.has(at.c) && this.pc) {
+      void get<Talk>(`talk:${this.pc.id}:${at.c}`).then((t) => { if (t && !this.talks.has(at.c)) { this.talks.set(at.c, t); this.draw(); } }).catch(() => {});
+    }
+    this.draw();
+  }
+  /** Back, as the arrow, the edge swipe and Android's button do it. */
+  back() { if (history.state?.page) history.back(); else this.go({ page: "home" }, "back"); }
+
+  /** What is on screen kept, to be read while the computer is away. */
+  keep() {
+    if (!this.pc) return;
+    if (this.home) void put(`home:${this.pc.id}`, { home: this.home, heard: this.heard }).catch(() => {});
+    const t = "c" in this.at && this.talks.get(this.at.c);
+    if (t) void putTalk(this.pc.id, (this.at as { c: string }).c, t).catch(() => {});
+  }
+
+  draft(c: string, text: string) {
+    if (text) this.drafts[c] = text; else delete this.drafts[c];
+    save("drafts", this.drafts);
+  }
+
+  say(text: string) {
+    const n = (this.toast?.n ?? 0) + 1;
+    this.set({ toast: { text, n } });
+    setTimeout(() => { if (this.toast?.n === n) this.set({ toast: null }); }, 4500);
+  }
+
+  // What is done at the computer
+
+  send(text: string) {
+    const at = this.at, fresh = !("c" in at), id = uid();
+    const w: Waiting = fresh ? { id, c: `here-${id}`, dir: this.place, text, model: this.starts(), fresh, at: Date.now() } : { id, c: at.c, dir: at.dir, text, at: Date.now() };
+    this.queue = [...this.queue, w];
+    void put("queue", this.queue).catch(() => {});
+    if (fresh) this.go({ page: "talk", c: w.c, dir: w.dir }, "in"); else this.draw();
+    void this.flush();
+  }
+  unsend(w: Waiting) {
+    this.queue = this.queue.filter((q) => q.id !== w.id);
+    void put("queue", this.queue).catch(() => {});
+    if (w.fresh) { this.draft("", w.text); this.go({ page: "home" }, "back"); } else { this.draft(w.c, [w.text, this.drafts[w.c]].filter(Boolean).join("\n")); this.draw(); }
+  }
+
+  /** What waits goes, one after another, each exactly once (`once`: the computer knows one it had already). */
+  private async flush() {
+    if (this.flushing) return;
+    this.flushing = true;
+    try {
+      while (this.state === "on" && this.queue.length) {
+        const w = this.queue[0];
+        let c = w.c;
+        try {
+          if (w.fresh) c = (await this.line!.ask<{ c: string }>({ op: "start", dir: w.dir, text: w.text, model: w.model, once: w.id })).c;
+          else await this.line!.ask({ op: "talk", c, dir: w.dir, do: { op: "send", text: w.text }, once: w.id });
+        } catch (e) {
+          if (this.state !== "on") break; // gone out of reach: it waits
+          this.queue = this.queue.filter((q) => q !== w);
+          if (w.fresh) { this.draft("", w.text); if ("c" in this.at && this.at.c === w.c) this.go({ page: "home" }, "back"); } else this.draft(w.c, w.text);
+          this.say((e as Error).message);
+          await put("queue", this.queue).catch(() => {});
+          continue;
+        }
+        const t = this.talks.get(c);
+        this.sent = [...this.sent, { ...w, c, had: t ? prompts(t, w.text) : 0 }];
+        // later ones for a conversation begun here go on in it
+        this.queue = this.queue.filter((q) => q !== w).map((q) => (q.c === w.c ? { ...q, c, fresh: false } : q));
+        await put("queue", this.queue).catch(() => {});
+        if (w.fresh && "c" in this.at && this.at.c === w.c) { this.at = { ...this.at, c }; history.replaceState(this.at, ""); this.look(); }
+        this.draw();
+      }
+    } finally { this.flushing = false; }
+  }
+
+  /** `v` done in conversation `c`; said where it could not be. */
+  async do(c: string, v: object): Promise<boolean> {
+    try { await this.line!.ask({ op: "talk", c, do: v }); return true; }
+    catch (e) { this.say((e as Error).message); return false; }
+  }
+  async answer(c: string, asking: Asking, v: { allow: boolean; always?: boolean; answers?: string[] }) {
+    this.answered.add(asking.id);
+    this.draw();
+    if (!(await this.do(c, { op: "answer", id: asking.id, ...v }))) { this.answered.delete(asking.id); this.draw(); }
+  }
+  ask<T>(v: object): Promise<T> { return this.line ? this.line.ask<T>(v) : Promise.reject(new Error("Your computer cannot be reached.")); }
+  older(c: string) { this.line?.send({ op: "more", c }); }
+  read() { this.line?.send({ op: "accounts", again: true }); void this.usage(); }
+  async usage() { try { this.set({ spent: await this.ask<Spent>({ op: "usage" }) }); } catch { /* as it was */ } }
+  async catalog() { try { this.set({ models: await this.ask<Choice[]>({ op: "models" }) }); } catch (e) { this.say((e as Error).message); } }
+  search(q: string) { return this.ask<SearchHit[]>({ op: "search", q }); }
+
+  /** What a new conversation starts on: picked here, else what new ones start on at the computer. */
+  starts() { return this.pick ?? this.home?.start ?? null; }
+  picked(p: StartPick) { save("pick", p); this.set({ pick: p }); }
+  placed(dir: string | null) { save("place", dir); this.set({ place: dir, sheet: null }); }
+
+  /** The page came to the front, or went. */
+  seen(on: boolean) {
+    if (!on) { this.keep(); this.line?.send({ op: "seen", on }); return; }
+    this.line?.wake();
+  }
+  again() { this.line?.wake(); }
+}
+
+const prompts = (t: Talk, text: string) => t.blocks.filter((b) => b.kind === "prompt" && b.text.trim() === text.trim()).length;
+
+export const app = new App();
+if (import.meta.env.DEV || location.search.includes("check")) Object.assign(window, { app });
+
+/** The app, and drawn again when it changes. */
+export function useApp() {
+  const [, again] = useReducer((n: number) => n + 1, 0);
+  // (it may have changed between this draw and now)
+  useLayoutEffect(() => { again(); return app.watch(() => again()); }, []);
+  return app;
+}

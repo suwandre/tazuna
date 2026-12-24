@@ -2268,6 +2268,12 @@ fn app_server(a: &Args) -> Result<()> {
                         // the user's answer to the oldest permission question; "always" only where the question offers it
                         // (`id`: the question it answers, where the asker says so: another may be open by the time it comes)
                         Some("answer") if cmd["id"].is_string() && live.pending.front().is_none_or(|r| r["request_id"] != cmd["id"]) => {}
+                        Some("answer") if cmd["answers"].is_array() => {
+                            let said: Vec<String> = cmd["answers"].as_array().into_iter().flatten().map(|a| a.as_str().unwrap_or_default().to_string()).collect();
+                            if let Some((t, e)) = live.answer_choices(&said) {
+                                s.apply(&e, t);
+                            }
+                        }
                         Some("answer") => {
                             let once = live.pending.front().is_some_and(|r| r["request"]["from_text"] == true);
                             if let Some((t, e)) = live.answer(cmd["allow"] == true, cmd["always"] == true && !once) {
@@ -4157,7 +4163,21 @@ fn asking_view(req: &serde_json::Value) -> serde_json::Value {
     if !by.is_empty() {
         a["by"] = json!(by);
     }
+    // claude's own questions to the user: answered with a choice for each (live.rs `answer_choices`), not with yes or no
+    if tool_is(req, "AskUserQuestion") {
+        let shown = |v: &serde_json::Value| session::shown(v.as_str().unwrap_or_default(), 2000);
+        a["questions"] = req["request"]["input"]["questions"].as_array().into_iter().flatten().map(|q| json!({"question": shown(&q["question"]), "header": shown(&q["header"]), "multi": q["multiSelect"] == true,
+            "options": q["options"].as_array().into_iter().flatten().map(|o| json!({"label": shown(&o["label"]), "description": shown(&o["description"])})).collect::<Vec<_>>()})).collect();
+    }
+    // the plan itself, to be read before it is approved
+    if tool_is(req, "ExitPlanMode") && let Some(plan) = req["request"]["input"]["plan"].as_str() {
+        a["plan"] = json!(plan.lines().map(|l| session::shown(l, 20_000)).collect::<Vec<_>>().join("\n"));
+    }
     a
+}
+
+fn tool_is(req: &serde_json::Value, name: &str) -> bool {
+    req["request"]["tool_name"] == name
 }
 
 /// A permission question's parts, each made safe to show: the tool, what it would do, and the note on "always". The app
@@ -12191,6 +12211,10 @@ not json"#;
             "a hand-off's note wins, risky and its reason still say it: {a}");
         req["request"]["risky"] = json!(null);
         assert!(super::asking_view(&req).get("risky").is_none() && super::asking_view(&req).get("risky_why").is_none(), "only where it is");
+        // claude's own question comes with its choices, a plan with its words
+        let q = super::asking_view(&json!({"request": {"tool_name": "AskUserQuestion", "input": {"questions": [{"question": "Which\u{202E}?", "header": "Pick", "multiSelect": true, "options": [{"label": "A", "description": "one"}]}]}}}));
+        assert_eq!(q["questions"], json!([{"question": "Which\u{FFFD}?", "header": "Pick", "multi": true, "options": [{"label": "A", "description": "one"}]}]));
+        assert_eq!(super::asking_view(&json!({"request": {"tool_name": "ExitPlanMode", "input": {"plan": "## Plan\n\n1. a"}}}))["plan"], "## Plan\n\n1. a");
         // auto runs claude as acceptEdits: claude's report of that leaves the mode's name as it is
         let mut s = Session::new("", "high");
         s.apply(&json!({"type": "harness_mode", "mode": "auto"}), 0.0);

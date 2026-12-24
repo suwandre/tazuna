@@ -2128,6 +2128,16 @@ impl Live {
         Some(self.record(e))
     }
 
+    /// The user's choice for each of the questions of the oldest request (AskUserQuestion), in their order: claude reads them
+    /// from the call's input, each under its question's words. One not answered (an empty text) is left out.
+    pub fn answer_choices(&mut self, said: &[String]) -> Option<(f64, Value)> {
+        let r = &mut self.pending.front_mut().filter(|r| r["request"]["tool_name"] == "AskUserQuestion")?["request"]["input"];
+        let answers: serde_json::Map<String, Value> = r["questions"].as_array()?.iter().zip(said)
+            .filter_map(|(q, a)| Some((q["question"].as_str()?.to_string(), json!(a.trim())))).filter(|(_, a)| a != "").collect();
+        r["answers"] = answers.into();
+        self.answer(true, false)
+    }
+
     /// A call an automation's run could not make, in the user's words: the command, the file, the question.
     fn leave_out(&mut self, req: &Value) {
         let (tool, input) = (req["request"]["tool_name"].as_str().unwrap_or_default(), &req["request"]["input"]);
@@ -5453,6 +5463,14 @@ mod tests {
         ask(&live, "r-3", "AskUserQuestion", "");
         live.poll();
         assert_eq!(live.pending.len(), 2, "the user's own question waits for the user");
+        assert!(live.answer_choices(&["x".into()]).is_none() && live.pending.len() == 2, "a choice is no yes to a command");
+        // a question answered with the user's choices: claude gets them with its questions, by their words
+        live.pending.clear();
+        stub::feed(&live, json!({"type": "control_request", "request_id": "r-q", "request": {"subtype": "can_use_tool", "tool_name": "AskUserQuestion",
+            "input": {"questions": [{"question": "At the limit?", "options": [{"label": "Refuse"}, {"label": "Wait"}]}, {"question": "And then?", "options": []}, {"question": "Else?", "options": []}]}}}));
+        live.poll();
+        assert_eq!(live.answer_choices(&["Wait".into(), "tell me \"why\"".into(), " ".into()]).unwrap().1["allow"], true);
+        assert!(got(r#""answers":{"At the limit?":"Wait","And then?":"tell me \"why\""}"#) && got(r#""question":"Else?""#), "{:?}", std::fs::read_to_string(dir.join("stdin")));
         // the lean bash keeps its folder: after an allowed `cd` out of the project (this one is in the temporary folder),
         // a relative removal is outside it
         live.pending.clear();
