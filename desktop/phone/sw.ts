@@ -11,7 +11,13 @@ me.addEventListener("install", (e) => e.waitUntil(caches.open(KEPT).then((c) => 
 me.addEventListener("activate", (e) => e.waitUntil(caches.keys().then((all) => Promise.all(all.filter((k) => k !== KEPT).map((k) => caches.delete(k)))).then(() => me.clients.claim())));
 me.addEventListener("fetch", (e) => {
   const u = new URL(e.request.url), path = e.request.mode === "navigate" ? "/" : u.pathname;
-  if (e.request.method === "GET" && u.origin === location.origin && FILES.includes(path)) e.respondWith(caches.open(KEPT).then((c) => c.match(path)).then((r) => r ?? fetch(e.request)));
+  if (e.request.method !== "GET" || u.origin !== location.origin || (!FILES.includes(path) && !path.startsWith("/assets/"))) return;
+  e.respondWith(caches.open(KEPT).then(async (c) => {
+    const had = await c.match(path), r = had ?? (await fetch(e.request));
+    // (a piece of the page that was not needed until now: its name says what is in it, so it is kept)
+    if (!had && r.ok && path.startsWith("/assets/")) await c.put(path, r.clone()).catch(() => {});
+    return r;
+  }));
 });
 
 /** What the computer tells: `k` is ask, done or low. `p`: the name this phone has there. */

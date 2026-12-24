@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import zlib from "node:zlib";
 import { Line } from "../desktop/phone/net.ts";
 import { unb64 } from "../desktop/phone/seal.ts";
 import { apply } from "../desktop/phone/state.ts";
@@ -22,9 +23,19 @@ export async function until(what, f, ms = 15000) {
 
 export const asked = [], LONG = Array.from({ length: 400 }, (_, i) => `word${i}`).join(" ");
 const RICH = "The test sleeps for real and compares wall clock times, so a slow machine makes it fail.\n\n## What changed\n\n- `retry()` takes a **clock** it can be handed\n- the test moves time *itself*\n\n```ts\nexport async function retry<T>(run: () => Promise<T>, { tries = 3, wait = 200, clock = real }: Options = {}) {\n  return attempt(run, tries); // 3 at most\n}\n```\n\n| Run | Before | After |\n|---|---:|---:|\n| one | 31 s | 0.4 s |\n| 200 | never | 82 s |\n\nIt passed 200 times in a row.";
+/** The pictures SHOWN names: a page drawn small, and one of more than a megabyte. */
+export function pictures(repo) {
+  const crc = (b) => zlib.crc32(b), chunk = (t, d) => { const h = Buffer.alloc(8), e = Buffer.alloc(4), body = Buffer.concat([Buffer.from(t), d]); h.writeUInt32BE(d.length); h.write(t, 4); e.writeUInt32BE(crc(body)); return Buffer.concat([h.subarray(0, 4), body, e]); };
+  const at = (x, y, w, h) => (y < h * 0.09 ? [40, 42, 46] : x > w * 0.08 && x < w * 0.92 && ((y / h) * 14) % 1 > 0.45 && x < w * (0.45 + 0.4 * Math.abs(Math.sin(Math.floor((y / h) * 14) * 7))) ? [120, 132, 148] : [246, 243, 236]);
+  const png = (w, h) => { const raw = Buffer.alloc((w * 3 + 1) * h); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) raw.set(at(x, y, w, h), y * (w * 3 + 1) + 1 + x * 3); const head = Buffer.alloc(13); head.writeUInt32BE(w); head.writeUInt32BE(h, 4); head.set([8, 2, 0, 0, 0], 8); return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(raw)), chunk("IEND", Buffer.alloc(0))]); };
+  const bmp = (w, h) => { const row = w * 3 + ((4 - ((w * 3) % 4)) % 4), b = Buffer.alloc(54 + row * h); b.write("BM"); b.writeUInt32LE(b.length, 2); b.writeUInt32LE(54, 10); b.writeUInt32LE(40, 14); b.writeInt32LE(w, 18); b.writeInt32LE(h, 22); b.writeUInt16LE(1, 26); b.writeUInt16LE(24, 28); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) b.set(at(x, h - y, w, h).toReversed(), 54 + y * row + x * 3); return b; };
+  fs.mkdirSync(path.join(repo, "shots"), { recursive: true });
+  for (const [n, b] of [["start.png", png(1280, 800)], ["narrow.png", png(390, 844)], ["large.bmp", bmp(900, 560)]]) fs.writeFileSync(path.join(repo, "shots", n), b);
+}
+const SHOWN = "The page as it is now:\n\n![The start page](shots/start.png)\n\nBoth sizes, one after the other:\n\n![Wide](shots/start.png) ![Narrow](shots/narrow.png)\n\n![Too large to come by itself](shots/large.bmp)\n\n![Gone](shots/gone.png)\n\n![On the web](https://example.com/a/picture.png)\n\n## How it runs\n\n```mermaid\nflowchart LR\n  A[Phone] --> B[Relay]\n  B --> C[Computer]\n  C --> D{Asks?}\n  D -->|yes| A\n```\n\n| Suite | Before (s) | After (s) |\n|---|---:|---:|\n| unit | 12.4 | 3.1 |\n| browser | 48 | 21.5 |\n| lint | 6 | 6.2 |\n\nThat is all.";
 /** What the model does with a message, by a word in it. */
 const PLAY = {
-  LONG: [[], LONG], SLOW: [[["bash", { command: "sleep 60" }]], "Slept."], WRITE: [[["bash", { command: "echo new > made.txt" }]], "Made one file."],
+  LONG: [[], LONG], SHOWN: [[], SHOWN], SLOW: [[["bash", { command: "sleep 60" }]], "Slept."], WRITE: [[["bash", { command: "echo new > made.txt" }]], "Made one file."],
   RETRY: [[["read", { path: "retry.ts" }], ["bash", { command: "git log --oneline -5" }], ["bash", { command: "cat nope.txt" }], ["edit", { path: "retry.ts", old: "  { tries = 3, wait = 200 } = {}", new: "  { tries = 3, wait = 200, clock = real }: Options = {}" }]], RICH],
   PUSH: [[["bash", { command: "git push --force origin fix/retry-clock" }]], "Pushed. The checks have started."], BREAK: null,
 };

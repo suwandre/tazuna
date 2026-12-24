@@ -11,6 +11,7 @@ import { Away, Composer, doing, folderOf, Icon, ModelChip, nameOf, Parts, Pic, S
 import { idOf, type Att } from "./files";
 import { accountsOf } from "./home";
 import { In, isCalm, Stay } from "./move";
+import { PicturesCtx, type Source } from "./pictures";
 import { touched, type Talk as Data } from "./state";
 
 export const dur = (secs: number) => { const s = Math.round(secs); return secs < 1 ? "<1 s" : s < 60 ? `${s} s` : s < 3600 ? `${Math.floor(s / 60)} min${s % 60 ? ` ${s % 60} s` : ""}` : `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`; };
@@ -69,6 +70,7 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
   const waits: (Waiting & { gone?: boolean })[] = [...a.sent.filter((w) => w.c === c).map((w) => ({ ...w, gone: true })), ...a.queue.filter((w) => w.c === c)];
   const first = all.find((m) => m.role === "user"), title = b?.title || row?.title || (first?.role === "user" ? first.text.slice(0, 60) : waits[0]?.text.slice(0, 60)) || "New conversation", cwd = v?.cwd ?? dir;
 
+  const pictures = useMemo<Source>(() => ({ get: (path, most) => app.picture(c, path, most) }), [c]);
   // each message its key from its place, which stays when older ones come before it
   const shift = useRef({ base: t?.base ?? 0, n: all.length, by: 0, h: 0 }), s = shift.current;
   const older = t && t.base < s.base;
@@ -100,7 +102,7 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
   const five = accountsOf(a.home).claude.find((i) => i.label === "5 hours"), onPlan = !!v && !v.blocks.some((x) => x.kind === "done" && x.plan === false) && /^claude-/.test(v.model), tight = !!five && five.pct! >= 90 && onPlan && !off;
   const i = asking ? v!.blocks.findLastIndex((x) => x.kind === "tool" && x.running) : -1;
   const given = i >= 0 ? { name: (v!.blocks[i] as { name: string }).name, i: i + t!.base } : null;
-  return (<>
+  return (<PicturesCtx.Provider value={pictures}>
     <header className="on">
       <button className="ib" aria-label="Back" onClick={() => a.back()}><Icon n="back" size={24} /></button>
       <span className="ti"><span className="cut">{title}</span><span className="sub cut"><Parts of={[folderOf(cwd), v?.worktree_isolated && nameOf(v.worktree_isolated.path)]} /></span></span>
@@ -127,5 +129,5 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
         <Composer c={c} ph={off ? "Write now, it goes when it is back" : busy ? "Add something, it goes after this" : "Reply"} busy={busy} stopping={!!v?.stopping} onSend={(x) => { end.current = true; a.send(x); }}
           chips={<ModelChip model={v?.model ?? b?.model ?? row?.model} effort={v?.effort ?? b?.effort} />} />
       </In>}</Stay>
-  </>);
+  </PicturesCtx.Provider>);
 }

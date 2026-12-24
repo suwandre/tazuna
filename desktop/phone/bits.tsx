@@ -11,7 +11,7 @@ const DRAWN = {
   folder: "M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z", chat: "M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z", steps: "m5 8 4 4-4 4M12 17h7", diff: "M12 4v10M7 9h10M7 20h10",
   moon: "M20 14.5A8.5 8.5 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z", share: "M12 15V3M8 7l4-4 4 4M6 11H5v10h14V11h-1", again: "M20 11a8 8 0 1 0-2.3 6.3M20 5v6h-6", bars: "M5 20V11M12 20V5M19 20v-6", hand: "M12 3 5 6v5c0 4.5 3 8.2 7 10 4-1.8 7-5.5 7-10V6z",
   clock: "M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17zM12 7.5V12l3 2", search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5", pc: "M5 4h14a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zM9 20h6M12 16v4", more: "M5 12h.01M12 12h.01M19 12h.01",
-  plusbox: "M8 4h8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4zM12 8.5v7M8.5 12h7", warn: "M12 8v5M12 16.5h.01M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z", bell: "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 21h4", bin: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13", copy: "M9 9h10v11H9zM15 9V5H5v11h4",
+  plusbox: "M8 4h8a4 4 0 0 1 4 4v8a4 4 0 0 1-4 4H8a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4zM12 8.5v7M8.5 12h7", warn: "M12 8v5M12 16.5h.01M12 3.5a8.5 8.5 0 1 0 0 17 8.5 8.5 0 0 0 0-17z", bell: "M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15zM10 21h4", bin: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13", picture: "M5 4h14a1.5 1.5 0 0 1 1.5 1.5v13A1.5 1.5 0 0 1 19 20H5a1.5 1.5 0 0 1-1.5-1.5v-13A1.5 1.5 0 0 1 5 4zM4 17l5-5 4 4 2.5-2.5L20 18M15.5 9h.01", copy: "M9 9h10v11H9zM15 9V5H5v11h4",
 } as const;
 export type IconName = keyof typeof DRAWN;
 export const Icon = ({ n, size = 20, w = 1.75 }: { n: IconName; size?: number; w?: number }) => (

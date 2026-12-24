@@ -1101,7 +1101,7 @@ fn windows_clipboard(text: &str) -> std::io::Result<()> {
 }
 
 /// Standard base64 with padding, as OSC 52 carries the text.
-fn base64(b: &[u8]) -> String {
+pub fn base64(b: &[u8]) -> String {
     const A: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut s = String::with_capacity(b.len().div_ceil(3) * 4);
     for c in b.chunks(3) {

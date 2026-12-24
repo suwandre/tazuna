@@ -25,6 +25,7 @@ function App() {
 let edge = 0;
 addEventListener("touchstart", (e) => { if (e.touches[0].clientX < 30 || e.touches[0].clientX > innerWidth - 30) edge = Date.now(); }, { passive: true });
 addEventListener("popstate", (e) => {
+  if (app.over) { app.over(); history.pushState(app.at, ""); return; }
   if (app.sheet) { app.set({ sheet: null }); history.pushState(app.at, ""); return; }
   const at = (e.state as Place | null)?.page ? (e.state as Place) : ({ page: app.pc ? "home" : "pair" } as Place), swiped = Date.now() - edge < 900 && /iPhone|iPad/.test(navigator.userAgent);
   app.go(at, swiped ? "" : "back", false);

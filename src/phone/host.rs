@@ -918,6 +918,14 @@ impl Host {
             }
             Some("usage") => return self.beside(id, rid, |b| Ok(spent(&b, now()))),
             Some("accounts") => {
+            // a picture of an answer (a phone that may only read sees it too)
+            Some("pic") => {
+                let (path, v) = (text(v, "path"), v.clone());
+                match self.core_of(&key).map(|c| &self.cores[&c]).filter(|c| files::shows(&c.whole.blocks, &path)).map(|c| PathBuf::from(text(&c.brief, "dir"))) {
+                    Some(cwd) => return self.beside(id, rid, move |_| files::picture(&cwd, &path, &v)),
+                    None => answer(Err(anyhow::anyhow!("This conversation does not show that picture."))),
+                }
+            }
                 self.read_accounts(v["again"] == true);
                 return Ok(());
             }

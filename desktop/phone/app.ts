@@ -5,6 +5,7 @@ import type { StartPick } from "../src/lib/startPick";
 import { dataOf, done, ready, tidy, type Att } from "./files";
 import { forget, get, put, putTalk } from "./keep";
 import { Line, type Msg, type Pc, type State } from "./net.ts";
+import type { Loaded } from "./pictures";
 import type { Goes } from "./say";
 import { makeMe, type Me } from "./seal.ts";
 import { apply, type Talk } from "./state.ts";
@@ -64,6 +65,8 @@ class App {
   /** questions answered here, until the computer says so */
   answered = new Set<string>();
   toast: { text: string; n: number } | null = null;
+  /** Closes what lies over everything (a picture): back does that first. */
+  over: (() => void) | null = null;
   /** how far the home screen was scrolled */
   scrolled = 0;
   private line: Line | null = null;
@@ -309,6 +312,30 @@ class App {
     if (!(await this.do(c, { op: "answer", id: asking.id, ...v }))) { this.answered.delete(asking.id); this.draw(); }
   }
   ask<T>(v: object): Promise<T> { return this.line ? this.line.ask<T>(v) : Promise.reject(new Error("Your computer cannot be reached.")); }
+  private pictures = new Map<string, Loaded>();
+  /** A picture that an answer of `c` shows, or its size where it is larger than `most`. The last ones are kept while the page
+   * is open: the computer says first whether one is still as it was. */
+  async picture(c: string, path: string, most: number): Promise<Loaded | number> {
+    type Piece = { of: number; type: string; when: number; at: number; data: string };
+    const get = (more: object) => this.ask<Piece>({ op: "pic", c, path, ...more }), head = await get({ most: 0 }), key = `${c} ${path} ${head.when} ${head.of}`, had = this.pictures.get(key);
+    if (had) return had;
+    if (head.of > most) return head.of;
+    const parts: Uint8Array<ArrayBuffer>[] = [];
+    for (let at = 0; at < head.of;) {
+      const p = await get({ at });
+      if (p.when !== head.when || p.at <= at) throw new Error("It changed meanwhile.");
+      parts.push(Uint8Array.from(atob(p.data), (x) => x.charCodeAt(0)));
+      at = p.at;
+    }
+    const src = URL.createObjectURL(new Blob(parts, { type: head.type })), i = new Image();
+    i.src = src;
+    try { await i.decode(); } catch { URL.revokeObjectURL(src); throw new Error("This picture cannot be shown here."); }
+    const got = { src, w: i.naturalWidth, h: i.naturalHeight };
+    this.pictures.set(key, got);
+    // (those let go may still be on the screen: their address ends with the page)
+    if (this.pictures.size > 40) this.pictures.delete(this.pictures.keys().next().value!);
+    return got;
+  }
   older(c: string) { this.line?.send({ op: "more", c }); }
   read() { this.line?.send({ op: "accounts", again: true }); void this.usage(); }
   async usage() { try { this.set({ spent: await this.ask<Spent>({ op: "usage" }) }); } catch { /* as it was */ } }

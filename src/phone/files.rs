@@ -1,12 +1,13 @@
 //! Pictures and files a phone sends with a message. They come in parts, one asked for after the other, so that a dropped
 //! network costs one of them; whole, they lie in tazuna's private folder and go to the model as a path, as what is pasted
 //! into the window does. (The folder is called as the terminal's pasted images are: it shows them by their name alone.)
+//! The other way, the pictures an answer shows go to the phone, in parts as well.
 
 use super::dir;
 use crate::platform;
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::io::Write;
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -56,6 +57,76 @@ pub fn take(base: &Path, v: &Value, part: &[u8]) -> Result<Value> {
     Ok(json!({"path": whole}))
 }
 
+/// The largest picture that goes to a phone, as in the window, and how much of it at once.
+const PICTURE: u64 = 8 << 20;
+const PIECE: u64 = 192 << 10;
+
+/// Whether an answer among `blocks` shows the picture `path`: a phone gets no other file, whatever it asks for.
+pub fn shows(blocks: &[Value], path: &str) -> bool {
+    let (plain, held) = (format!("]({path}"), format!("](<{path}>"));
+    path.len() > 2 && blocks.iter().any(|b| b["kind"] == "text" && b["text"].as_str().is_some_and(|t| t.contains(&held) || t.match_indices(&plain).any(|(i, m)| t[i + m.len()..].starts_with([')', ' ']))))
+}
+
+/// What kind of picture begins like this; an SVG says it by its name (it is shown as a picture, where nothing in it runs).
+fn kind(b: &[u8], path: &Path) -> Option<&'static str> {
+    Some(match b {
+        [0x89, b'P', b'N', b'G', ..] => "image/png",
+        [0xff, 0xd8, 0xff, ..] => "image/jpeg",
+        [b'G', b'I', b'F', b'8', ..] => "image/gif",
+        [b'B', b'M', ..] => "image/bmp",
+        [b'R', b'I', b'F', b'F', _, _, _, _, b'W', b'E', b'B', b'P', ..] => "image/webp",
+        [_, _, _, _, b'f', b't', b'y', b'p', b'a', b'v', b'i', b'f' | b's', ..] => "image/avif",
+        _ if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) => "image/svg+xml",
+        _ => return None,
+    })
+}
+
+/// On another computer ("//server/share"): Windows asks for that by itself, and signs in there with the user's name.
+pub fn elsewhere(path: &str) -> bool {
+    path.starts_with(['/', '\\']) && path[1..].starts_with(['/', '\\'])
+}
+
+/// `%20` and the like as what they stand for.
+fn unescaped(t: &str) -> String {
+    let (b, mut out, mut i) = (t.as_bytes(), vec![], 0);
+    while i < b.len() {
+        let two = (b[i] == b'%').then(|| b.get(i + 1..i + 3)).flatten().and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
+        out.push(two.unwrap_or(b[i]));
+        i += if two.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8(out).unwrap_or_else(|_| t.into())
+}
+
+/// A piece of the picture an answer calls `path`, from byte `v["at"]`; what it is alone where it is larger than `v["most"]`
+/// (the phone may have it, or asks its user first). `cwd`: where the conversation works.
+pub fn picture(cwd: &Path, path: &str, v: &Value) -> Result<Value> {
+    let plain = path.strip_prefix("file://").unwrap_or(path);
+    let plain = if plain.as_bytes().get(2) == Some(&b':') && plain.starts_with('/') { &plain[1..] } else { plain };
+    let there = [plain.to_string(), unescaped(plain)].into_iter().find_map(|p| {
+        if elsewhere(&p) {
+            return None;
+        }
+        let p = match p.strip_prefix("~/") { Some(rest) => platform::home()?.join(rest), None => cwd.join(p) };
+        p.is_file().then_some(p)
+    }).context("There is no file there.")?;
+    let (mut f, at) = (std::fs::File::open(&there)?, v["at"].as_u64().unwrap_or(0));
+    let meta = f.metadata()?;
+    let of = meta.len();
+    let mut first = [0; 16];
+    let n = f.read(&mut first)?;
+    let kind = kind(&first[..n], &there).context("This is no picture.")?;
+    ensure!(of <= PICTURE, "It is larger than {} MB.", PICTURE >> 20);
+    let when = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_millis() as u64);
+    if v["most"].as_u64().is_some_and(|m| of > m) {
+        return Ok(json!({"of": of, "type": kind, "when": when}));
+    }
+    ensure!(at < of, "It changed meanwhile.");
+    f.seek(SeekFrom::Start(at))?;
+    let mut part = vec![];
+    f.take(PIECE).read_to_end(&mut part)?;
+    Ok(json!({"of": of, "type": kind, "when": when, "at": at + part.len() as u64, "data": platform::base64(&part)}))
+}
+
 /// Takes away the ones that are old.
 pub fn clean(base: &Path) {
     let old = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().is_ok_and(|d| d > KEPT));
@@ -76,6 +147,33 @@ mod tests {
             assert!(n == kept || given.contains("ssh") && n == "config", "{given}: {n}");
         }
         assert!(name(&"x".repeat(500)).len() <= 60);
+    }
+
+    #[test]
+    fn only_a_picture_an_answer_shows_goes_to_a_phone() {
+        let cwd = std::env::temp_dir().join(format!("tz-pictures-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&cwd);
+        std::fs::create_dir_all(&cwd).unwrap();
+        let png = [&[0x89, b'P', b'N', b'G'][..], &vec![7; 200_000]].concat();
+        std::fs::write(cwd.join("a shot (2).png"), &png).unwrap();
+        std::fs::write(cwd.join("key.png"), "-----BEGIN KEY-----").unwrap();
+        std::fs::write(cwd.join("big.png"), [&png[..], &vec![0; 9 << 20]].concat()).unwrap();
+        let blocks = [json!({"kind": "text", "text": "Before ![The page](a%20shot%20(2).png) and ![it](<a shot (2).png>), ![k](key.png \"t\")"}), json!({"kind": "prompt", "text": "![x](../secret.png)"})];
+        for (path, yes) in [("a%20shot%20(2).png", true), ("a shot (2).png", true), ("key.png", true), ("../secret.png", false), ("a%20shot", false), ("shot (2).png", false), ("", false)] {
+            assert_eq!(shows(&blocks, path), yes, "{path}");
+        }
+        let get = |p: &str, v: Value| picture(&cwd, p, &v);
+        let first = get("a%20shot%20(2).png", json!({})).unwrap();
+        assert_eq!((first["of"].as_u64(), first["type"].as_str(), first["at"].as_u64()), (Some(200_004), Some("image/png"), Some(196_608)));
+        let rest = get("a shot (2).png", json!({"at": 196_608})).unwrap();
+        assert_eq!((rest["at"].as_u64(), rest["data"].as_str().map(str::len)), (Some(200_004), Some(4528)));
+        assert!(get("a shot (2).png", json!({"at": 200_004})).is_err());
+        let asked = get("a shot (2).png", json!({"most": 1000})).unwrap();
+        assert!(asked["data"].is_null() && asked["of"] == 200_004);
+        for (path, why) in [("key.png", "no picture"), ("big.png", "larger than 8 MB"), ("gone.png", "no file"), ("//server/share/a.png", "no file"), ("%2F%2Fserver/a.png", "no file"), ("/\\server\\a.png", "no file"), (".", "no file")] {
+            assert!(get(path, json!({})).unwrap_err().to_string().contains(why), "{path}");
+        }
+        std::fs::remove_dir_all(&cwd).unwrap();
     }
 
     #[test]

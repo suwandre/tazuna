@@ -6,14 +6,15 @@
 import { createRequire } from "node:module";
 import fs from "node:fs";
 import path from "node:path";
-import { asked, MODEL, ok as said, pushService, sleep, stage, until, wrong } from "../../bench/phone_stage.mjs";
+import { asked, MODEL, ok as said, pictures, pushService, sleep, stage, until, wrong } from "../../bench/phone_stage.mjs";
 
 const require = createRequire(import.meta.url), pw = require(process.env.PW || "playwright"), audit = require("./audit.cjs");
 const here = path.dirname(new URL(import.meta.url).pathname), root = path.resolve(here, "../.."), shots = process.argv[2];
 const s = await stage(path.join(root, "target/debug/tazuna"), path.join(root, "desktop/dist-phone"), { TAZUNA_PHONE_IDLE: "600" }), push = await pushService(), site = `http://127.0.0.1:${s.PORT}`;
-setTimeout(() => { console.log("too long"); process.exit(1); }, 90_000).unref();
+setTimeout(() => { console.log("too long"); process.exit(1); }, 120_000).unref();
 if (shots) fs.mkdirSync(shots, { recursive: true });
 
+for (const d of [s.repo, path.join(s.tmp, "home")]) pictures(d);
 const w = s.openWindow();
 await until("the window is up", () => w.view);
 w.say({ op: "model", ...MODEL });
@@ -55,7 +56,7 @@ async function phone(name, type, device, dark) {
     // (a line of a change is a line: the one beside it is as good a place for a note)
     // what a finger has to hit is 36 px high at least (44 with what is around it), and 32 wide
     const small = await p.evaluate(() => [...document.querySelectorAll("#app button, #app input:not([type=file]), #app textarea")].filter((e) => !e.closest("[data-gone],[inert],.dl")).map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0 && r.bottom > 0 && r.top < innerHeight && (r.height < 32 || r.width < 32)).map(([e, r]) => `${e.getAttribute("aria-label") || e.textContent.slice(0, 30)} ${Math.round(r.width)}x${Math.round(r.height)}`));
-    const over = await p.evaluate(() => [...document.querySelectorAll("#app .page:not([data-gone]) *")].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.right > innerWidth + 1 && !e.closest(".helds, .effort, pre, .table-wrap, .cmd") && !e.parentElement.closest(".cut, .cut-left"); }).slice(0, 4).map((e) => `${e.className} ${e.textContent.slice(0, 30)}`));
+    const over = await p.evaluate(() => [...document.querySelectorAll("#app .page:not([data-gone]) *")].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.right > innerWidth + 1 && !e.closest(".helds, .figs, .tz-draw, .effort, pre, .table-wrap, .cmd") && !e.parentElement.closest(".cut, .cut-left"); }).slice(0, 4).map((e) => `${e.tagName} ${e.className} ${e.textContent.slice(0, 30)} in ${e.parentElement.className}`));
     ok(`${n}: read, hit and whole`, !low.length && !small.length && !over.length && !a.clipped.length && !a.overflowX, { low, small, over, clipped: a.clipped });
   };
   const text = (t) => p.getByText(t, { exact: false }).first(), sheet = p.locator(".sheet:not([data-gone])"), back = () => p.getByLabel("Back").first().click();
@@ -144,6 +145,54 @@ async function phone(name, type, device, dark) {
     ok("and is seen as one here", (await p.locator(".me .pic").count()) === 1 && (await p.locator(".me .att").count()) === 1);
     ok("the files are not in its name", (await p.locator(".ti > span").first().innerText()) === `Say hello to ${name}`, await p.locator(".ti > span").first().innerText());
     await looks("with a picture");
+
+    // an answer with pictures, a diagram and a table: what is near comes, a large one when it is asked for, none from the web
+    const web = [], end = () => p.evaluate(() => { const e = document.querySelector(".page:not([data-gone]) .scroll"); e.scrollTop = e.scrollHeight; }), last = p.locator(".page:not([data-gone]) .reply").last();
+    p.on("request", (r) => { if (!/^(data|blob):/.test(r.url()) && !r.url().startsWith(site)) web.push(r.url()); });
+    await type_("SHOWN: how does it look?");
+    await last.getByText("That is all.").waitFor({ timeout: 15_000 });
+    await last.locator("svg .node, .tz-draw svg").first().waitFor({ timeout: 15_000 }).catch(() => {});
+    await end();
+    await last.locator(".fig").first().scrollIntoViewIfNeeded();
+    await wait("its pictures come", async () => (await last.locator(".fig img").count()) === 3, 10_000);
+    ok("what is far does not", (await last.locator(".fig-row").count()) === 1);
+    await last.locator(".fig").nth(4).scrollIntoViewIfNeeded();
+    await wait("the others are asked for", async () => (await last.locator(".fig-row").count()) === 3);
+    const rows = await last.locator(".fig-row").evaluateAll((l) => l.map((e) => e.innerText.replace(/\s+/g, " ")));
+    ok("a large one waits, one that is gone says so, one of the web is an address", rows.length === 3 && / 1\.5 MB Load$/.test(rows[0]) && /^Gone .*Try again$/.test(rows[1]) && /example\.com.* Open$/.test(rows[2]), rows);
+    await looks("an answer with pictures");
+    await last.getByRole("button", { name: "Load", exact: true }).click();
+    await wait("the large one, asked for", async () => (await last.locator(".fig img").count()) === 4);
+    const viewer = p.locator(".viewer"), at = () => viewer.locator(".sub").innerText();
+    await last.locator(".fig > button").nth(1).click();
+    await viewer.waitFor();
+    await looks("a picture, whole");
+    const first = await at();
+    await viewer.locator(".ones").evaluate((e) => e.scrollTo({ left: e.clientWidth * 2 }));
+    await wait("the next one", async () => (await at()) === "3 of 4");
+    ok("the one that was tapped is there first", first === "2 of 4", first);
+    const img3 = viewer.locator(".one").nth(2).locator("img"), size = async () => (await img3.boundingBox()).width, fit = await size();
+    await img3.dblclick();
+    await wait("a double tap makes it larger", async () => (await size()) > fit * 2);
+    await img3.dblclick();
+    await wait("and another one as it was", async () => Math.abs((await size()) - fit) < 2);
+    const was = await p.evaluate(() => window.app.at.c);
+    await p.evaluate(() => history.back());
+    await wait("the way back closes it", async () => (await viewer.count()) === 0);
+    ok("and nothing else", (await p.evaluate(() => window.app.at.c)) === was);
+    const cells = () => last.locator("tbody tr td:first-child").allInnerTexts();
+    await last.locator("th button, th").nth(1).click();
+    await wait("a table sorts", async () => (await cells()).join() !== "unit,browser,lint", 2000);
+    await last.getByRole("radio", { name: "Chart" }).click();
+    await last.locator(".tz-chart").waitFor();
+    await last.locator(".tz-chart").scrollIntoViewIfNeeded();
+    await looks("a chart");
+    await last.locator(".tz-draw > button").click();
+    await viewer.waitFor();
+    await looks("a diagram, whole");
+    await p.keyboard.press("Escape");
+    await wait("Esc closes it", async () => (await viewer.count()) === 0);
+    ok("nothing of it came from the web", !web.length, web);
 
     // a question
     await type_("PUSH it");
