@@ -45,11 +45,11 @@ jobs:
       - run: node bench/phone_check.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
       - run: node bench/relay_units.mjs
       - if: runner.os == 'Linux'
-        run: cargo test --features page
-      - if: runner.os == 'Linux'
         run: |
           # (a folder of its own: the check gives tazuna, and so python, another home)
           python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q pyte==0.8.2
           PYTHON="$RUNNER_TEMP/py/bin/python" node bench/phone_terminal.mjs
       - if: runner.os == 'Linux'
         run: npm ci --prefix relay && node bench/relay_check.mjs
+      - if: runner.os == 'Linux'
+        run: cargo test --features page

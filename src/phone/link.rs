@@ -151,6 +151,8 @@ struct Flags {
 pub struct Link {
     base: PathBuf,
     looked: Option<Instant>,
+    /// a phone was set up when it looked last
+    on: bool,
     up: Option<(SyncSender<String>, Arc<Flags>)>,
     /// the brief as last sent
     said: Value,
@@ -160,7 +162,7 @@ pub struct Link {
 
 impl Link {
     pub fn new(base: &Path) -> Self {
-        Self { base: base.to_path_buf(), looked: None, up: None, said: Value::Null, asked: vec![] }
+        Self { base: base.to_path_buf(), looked: None, on: false, up: None, said: Value::Null, asked: vec![] }
     }
 
     /// Once a second: connected while a phone is set up. What the host sends comes in at `tx` as the window's own commands
@@ -178,6 +180,10 @@ impl Link {
             let _ = tx.send(json!({"type": "tazuna_phone", "v": {"type": "phone", "req": v["req"], "error": "tazuna's phone host did not start"}}));
         }
         let on = dir(&self.base).join(ON).exists();
+        // the last phone was taken away: the host ends with it, and its word that none is left may not come any more
+        if std::mem::replace(&mut self.on, on) && !on {
+            let _ = tx.send(json!({"type": "tazuna_phone", "v": super::none(&Value::Null)}));
+        }
         match &self.up {
             Some((out, _)) if on => {
                 for (_, v) in self.asked.drain(..) {
@@ -386,6 +392,12 @@ mod tests {
         drop((out, lines));
         std::fs::remove_file(dir(&b).join(ON)).unwrap();
         link.brief(json!({"type": "brief", "busy": true}));
+        for _ in 0..2 {
+            link.looked = None;
+            link.look(&tx);
+        }
+        assert!(!link.is_up());
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [json!({"type": "tazuna_phone", "v": {"type": "phone", "req": null, "on": false, "phones": []}})], "said once, also where the host is gone already");
         let _ = std::fs::remove_dir_all(&b);
     }
 

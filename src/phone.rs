@@ -91,7 +91,12 @@ pub fn wanted(base: &Path, cmd: &Value) -> Result<Option<Value>> {
         std::fs::write(on, "")?;
         return Ok(None);
     }
-    Ok(Some(json!({"type": "phone", "req": cmd["req"], "on": false, "phones": []})))
+    Ok(Some(none(&cmd["req"])))
+}
+
+/// How things stand with no phone set up.
+pub fn none(req: &Value) -> Value {
+    json!({"type": "phone", "req": req, "on": false, "phones": []})
 }
 
 /// The host, in a process of its own that stays when this one ends. One that runs already is the only one (its lock).
