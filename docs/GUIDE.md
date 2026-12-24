@@ -87,7 +87,7 @@ On Windows a run that ended while tazuna was closed shows when you open it, with
 
 ### On your phone
 
-Follow what runs on your computer, answer its questions and start something new, from any network. In the desktop app open **Settings → Phone**, in the terminal type `/phone`:
+Follow what runs on your computer, answer its questions and start something new, from any network. Type `/phone`, in the terminal or in the desktop app (there it is also under **Settings → Phone**):
 
 1. Scan the picture with your phone's camera. On an iPhone, first put the page on your Home Screen as it says, open tazuna from there and type the code: only from there can it notify you.
 2. Both screens show a number. If it is the same, allow the phone on the computer.

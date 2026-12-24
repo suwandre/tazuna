@@ -1550,6 +1550,7 @@ export default function App() {
     data: ["Which providers may see your code", () => settingsAt("Privacy & spend")],
     route: ["Whether general questions may go to a chat", () => settingsAt("General")],
     recall: ["Whether the agent may look up earlier conversations", () => settingsAt("General")],
+    phone: ["Your conversations on your phone", () => settingsAt("Phone")],
     usage: ["Cost by day and model, cache, plan", () => setOverlay("usage")],
     keys: ["All keyboard shortcuts", () => setOverlay("shortcuts")],
     ...(folder ? {

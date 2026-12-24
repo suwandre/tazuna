@@ -126,7 +126,8 @@ fn connect(base: &Path) -> Result<(TcpStream, BufReader<TcpStream>)> {
     let v: Value = serde_json::from_slice(&std::fs::read(dir(base).join(PLACE))?)?;
     let token = unb64url(v["token"].as_str().context("no token")?)?;
     let port = v["port"].as_u64().and_then(|p| u16::try_from(p).ok()).context("no port")?;
-    let mut w = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_secs(2))?;
+    // (on this computer it takes no time; where nobody listens any more, Windows would go on trying for two seconds)
+    let mut w = TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(500))?;
     w.set_nodelay(true)?;
     w.set_read_timeout(Some(Duration::from_secs(5)))?;
     let mut r = BufReader::new(w.try_clone()?);
@@ -146,6 +147,8 @@ struct Flags {
     /// it began to: the next view is whole
     fresh: AtomicBool,
     gone: AtomicBool,
+    /// both sides are proven
+    met: AtomicBool,
 }
 
 /// A running tazuna's side.
@@ -186,6 +189,8 @@ impl Link {
             let _ = tx.send(json!({"type": "tazuna_phone", "v": super::none(&Value::Null)}));
         }
         match &self.up {
+            // (not before the host is there: what waits for a connection that then fails would be lost with it)
+            Some((_, f)) if on && !f.met.load(Ordering::Relaxed) => {}
             Some((out, _)) if on => {
                 for (_, v) in self.asked.drain(..) {
                     let _ = out.try_send(v.to_string());
@@ -259,6 +264,7 @@ impl Link {
 /// One connection to the host, until it ends.
 fn carry(base: &Path, rx: Receiver<String>, flags: &Flags, tx: &Sender<Value>) -> Result<()> {
     let (w, r) = connect(base)?;
+    flags.met.store(true, Ordering::Relaxed);
     let end = w.try_clone()?;
     let out = writer(w);
     // what the tazuna says, until it lets the link go
@@ -399,6 +405,32 @@ mod tests {
         }
         assert!(!link.is_up());
         assert_eq!(rx.try_iter().collect::<Vec<_>>(), [json!({"type": "tazuna_phone", "v": {"type": "phone", "req": null, "on": false, "phones": []}})], "said once, also where the host is gone already");
+        let _ = std::fs::remove_dir_all(&b);
+    }
+
+    #[test]
+    fn what_is_asked_while_the_host_comes_back_is_not_lost() {
+        let b = base("back");
+        std::fs::write(dir(&b).join(ON), "").unwrap();
+        make_way(&b, "99.0.0"); // (so that no host is started here)
+        // one that takes the call and is gone before it says who it is
+        let dead = TcpListener::bind("127.0.0.1:0").unwrap();
+        std::fs::write(dir(&b).join(PLACE), json!({"port": dead.local_addr().unwrap().port(), "token": b64url(&[1; 32])}).to_string()).unwrap();
+        let (tx, _rx) = channel();
+        let mut link = Link::new(&b);
+        let look = |link: &mut Link| { link.looked = None; link.look(&tx); };
+        look(&mut link);
+        let (call, _) = dead.accept().unwrap();
+        link.asked.push((Instant::now(), json!({"op": "phone", "do": "remove", "phone": "p"})));
+        look(&mut link);
+        drop(call);
+        let (met, cores) = channel();
+        listen(&b, move |out, _| {
+            let met = met.clone();
+            move |v: Option<Value>| if let Some(v) = v { let _ = met.send((out.clone(), v)); }
+        }).unwrap();
+        let heard = (0..100).find_map(|_| { look(&mut link); cores.recv_timeout(Duration::from_millis(50)).ok() });
+        assert_eq!(heard.expect("the new host hears it").1["do"], "remove");
         let _ = std::fs::remove_dir_all(&b);
     }
 

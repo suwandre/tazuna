@@ -43,7 +43,9 @@ try {
   const me = await makeMe(), secret = unb64(/#c=([\w-]+)/.exec(code.link)[1]);
   let number = "";
   const pairing = connectNew(`${SITE}/ws?r=${room}`, me, "Scanned", secret, false, (n) => (number = n));
-  ok("both show one number", (await allow()) === number, number);
+  const here = await allow();
+  await until("the phone shows a number", () => number);
+  ok("both show one number", here === number, [here, number]);
   const pc = await pairing;
   const f = phoneOf(pc, me);
   await until("it is connected through the relay", () => f.home?.pc);
@@ -148,7 +150,7 @@ try {
 
   // removed
   w.say({ op: "phone", do: "remove", phone: pc.dev, req: 11 });
-  await until("a removed one is told so", () => f.why?.includes("was removed"), 4000);
+  await until("a removed one is told so", () => f.why?.includes("was removed"));
   f.line.close();
   g.line.close();
   w.say({ op: "quit" });

@@ -197,6 +197,14 @@ const tests = {
     check('or why there is none', await says(/There is no code yet ?Tailscale is not connected on this computer\./) && !(await pic()) && !/certificate/.test(await t.said()) && !(await t.button('Copy the link').count()), await t.said());
     await t.done();
   },
+  // `/phone` in the box, as in the terminal: Settings, at Phone
+  async phoneCommand(b) {
+    const t = await open(b, 'General', { settings: false }), box = t.p.getByLabel('Message', { exact: true });
+    await box.fill('/pho'); check('it is among the commands', await t.until(() => t.p.getByText('Your conversations on your phone').count()));
+    await t.k.press('Enter'); await t.until(() => t.d.count()); check('it opens Phone', await t.until(async () => /Follow what runs here on your phone/.test(await t.said())), await t.said());
+    same('and is no message', [await box.inputValue(), (await t.ops('send')).length], ['', 0]);
+    await t.done();
+  },
   // a phone: the code, the number on both screens, what it may do, the way it comes, and taken off
   async phone(b) {
     const t = await open(b, 'Phone'), asked = async () => (await t.ops('phone')).filter((m) => !['look', 'leave', 'start'].includes(m.do)).map(({ op, req, ...m }) => m), says = (re) => t.until(async () => re.test(await t.said()));
