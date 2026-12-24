@@ -245,6 +245,32 @@ const parts = {
     for (let i = 0; i < 6; i++) { const b = t.side.locator('button', { hasText: /^Show \d+ more$/ }).last(); if (!(await b.count())) break; await b.click(); await t.wait(250); }
     same('every removed chat can be put back', await n(), 90);
   },
+  // the question in a row's place (Remove, Stop), answered with the mouse: on a Mac pressing a button takes the focus off the
+  // one that had it, and the question closed before the click arrived (desktop 0.11.0 to 0.15.0)
+  async asked(t) {
+    const hidden = () => t.sent('hide').then((l) => l.filter((m) => m.hidden !== false).map((m) => m.id)), listed = (s) => t.side.locator('a', { hasText: s }).count();
+    const trash = async (s) => { await t.row(s).hover(); await t.side.getByRole('button', { name: `Remove “${s}” from the list` }).first().click(); await t.wait(120); };
+    const button = (name) => t.side.getByRole('button', { name, exact: true });
+    await t.unfold(API); await t.unfold(A);
+    await trash('Gateway task 1'); await button('Cancel').click(); await t.wait(120); same('Cancel keeps it', [await button('Remove').count(), await listed('Gateway task 1') > 0, await hidden()], [0, true, []]);
+    await trash('Gateway task 1'); await t.side.locator('span', { hasText: /^Gateway task 1$/ }).first().click(); await t.wait(120); same('a press on its name leaves the question', await button('Remove').count(), 1);
+    await t.p.mouse.click(900, 300); await t.wait(120); same('one elsewhere closes it', [await button('Remove').count(), await hidden()], [0, []]);
+    await trash('Gateway task 1'); await t.k.press('Escape'); await t.wait(120); same('and so does Esc', [await button('Remove').count(), await hidden()], [0, []]);
+    await trash('Fix the login page'); await button('Remove').click({ timeout: 1500 }).catch(() => {}); await t.wait(300);
+    same('Remove takes it off the list', [await hidden(), await t.folder(A).count() && await t.side.locator('[data-flip=a1]').count(), /Removed “Fix the login page” ?Undo/.test(await t.toast())], [['a1'], 0, true]);
+    await t.p.getByRole('button', { name: 'Undo' }).click(); await t.wait(300); same('Undo puts it back', (await t.sent('hide')).pop(), { op: 'hide', id: 'a1', hidden: false });
+    await t.row('Round the corners').click({ button: 'right' }); await t.wait(120); await t.pick('Remove from the list'); await t.wait(120); await button('Remove').click({ timeout: 1500 }).catch(() => {}); await t.wait(300);
+    same("from the row's menu too", (await hidden()).pop(), 'u1');
+    await t.row('Count the stripes').hover(); await t.side.getByRole('button', { name: 'Remove “Count the stripes” from the list' }).first().click(); await t.wait(120); await t.k.press('Enter'); await t.wait(300); same('and by the keyboard', (await hidden()).pop(), 'z1');
+    // the core could not be asked: said, and the row stays
+    await t.p.evaluate(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke; T.invoke = async (cmd, a, o) => { if (cmd === 'op' && a.msg.op === 'hide') throw 'the core is gone'; return inv(cmd, a, o); }; });
+    await trash('Gateway task 1'); await button('Remove').click({ timeout: 1500 }).catch(() => {}); await t.wait(300); check('one that could not be says so', /Could not remove it: the core is gone/.test(await t.toast()) && await listed('Gateway task 1') > 0, await t.toast());
+    // one at work asks before its reply is stopped
+    await t.row('Gateway task 2').click(); await t.wait(400); await t.p.evaluate((d) => window.__at(window.__tid(), 'g1', d, 'Writing'), API); await t.wait(300); const tid = await t.p.evaluate(() => window.__tid()), stopped = () => t.p.evaluate((tid) => window.__SENT__.filter((x) => x[0] === 'stop' && x[1].tid === tid).length, tid);
+    const x = () => t.side.getByRole('button', { name: 'Close Gateway task 2' }).first(); await t.row('Gateway task 2').hover(); await x().click(); await t.wait(120);
+    same('× on one at work asks', [await button('Stop').count(), await stopped()], [1, 0]);
+    await button('Stop').click({ timeout: 1500 }).catch(() => {}); await t.wait(300); same('Stop stops it', [await stopped(), await button('Stop').count()], [1, 0]);
+  },
 };
 const many = (n, f) => Array.from({ length: n }, (_, i) => f(i));
 const setups = {
