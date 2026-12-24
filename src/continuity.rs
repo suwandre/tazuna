@@ -278,34 +278,42 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// A reply claude starts by itself (a background command of it ended) is at work for a second window like any other: it
-    /// read "It ended before its answer was done." there, and a message could go out beside it (the user's phone,
-    /// 2026-12-24). In a tazuna before 0.17.0 it has no mark: known by its recording, as long as that process has it open.
+    /// A reply at work reads as that in a second window, never as "It ended before its answer was done.", and no message goes
+    /// out beside it (the user's phone, 2026-12-24): one asked for (the line of the opening ended it), and one claude starts
+    /// by itself as a background command of it ends. That one has no mark in a tazuna before 0.17.0: known by its recording,
+    /// as long as that process has it open.
     #[cfg(unix)]
     #[test]
-    fn a_reply_claude_starts_by_itself_is_at_work_for_a_second_window() {
+    fn a_reply_at_work_is_not_cut_off_for_a_second_window() {
         let works = |live: &live::Live, id: &str| {
             live::stub::feed(live, json!({"type": "stream_event", "event": {"type": "message_start", "message": {"id": id, "model": "claude-opus-5-5", "usage": {"input_tokens": 10, "output_tokens": 1}}}}));
             live::stub::feed(live, json!({"type": "assistant", "message": {"id": id, "content": [{"type": "text", "text": "The build is done, so"}]}}));
         };
-        for old in [false, true] {
-            let (mut here, dir) = live::stub::live(if old { "woke-old" } else { "woke" });
+        for (asked, old) in [(true, false), (false, false), (false, true)] {
+            let (mut here, dir) = live::stub::live(&format!("at-work-{asked}-{old}"));
             let mut s = Session::new("", "medium");
             turn(&mut here, &mut s, "c-1", "one", true);
             let mark = std::fs::read_dir(dir.join("open")).unwrap().next().unwrap().unwrap().path();
             let size = || std::fs::metadata(&mark).unwrap().len();
             assert_eq!(size(), 0, "ended");
+            if asked {
+                here.send_typed("two").unwrap();
+            }
             works(&here, "m2");
             here.poll();
-            assert!(size() > 0, "it works again, with no message sent");
+            assert!(size() > 0, "it works again, asked {asked}");
             if old {
                 std::fs::OpenOptions::new().write(true).open(&mark).unwrap().set_len(0).unwrap();
             }
             let (mut there, mut s2, mut look) = (live::stub::in_dir(&dir, "there.jsonl"), Session::new("", "medium"), Elsewhere::default());
             let row = sessions_of(&dir, &dir).remove(0);
             restart_session(&mut there, &mut s2, Some(&row)).unwrap();
-            assert!(!s2.ends_cut() && s2.blocks.iter().filter(|b| matches!(b, session::Block::Done(_))).count() == 1, "old {old}: not cut off");
+            let ended = |s: &Session| s.blocks.iter().filter(|b| matches!(b, session::Block::Done(_))).count();
+            assert_eq!((s2.ends_cut(), ended(&s2)), (false, 1), "asked {asked}, old {old}: not cut off");
             assert_eq!(look.look(&mut there, &mut s2, true), Came::Said, "old {old}");
+            // nor by what is changed here meanwhile
+            s2.apply(&json!({"type": "harness_notice", "text": "model: claude-sonnet-5-6", "error": false}), there.elapsed_ms());
+            assert_eq!((s2.ends_cut(), ended(&s2), s2.sitting), (false, 1, 1), "asked {asked}, old {old}: not cut off by a notice");
             assert!(look.before_send(&mut there, &mut s2).is_err(), "old {old}: none beside it");
             // its end comes in as one from another window does, and the next message goes out
             live::stub::feed(&here, json!({"type": "result", "subtype": "success", "is_error": false, "result": "The build is done, so all is well.", "total_cost_usd": 0.0}));
@@ -313,7 +321,7 @@ mod tests {
             assert_eq!(size(), 0);
             look.looked = None;
             assert_eq!((look.look(&mut there, &mut s2, true), s2.ends_cut(), there.cut_there.is_some()), (Came::Turns, false, false), "old {old}");
-            assert_eq!(look.before_send(&mut there, &mut s2), Ok(Came::Nothing));
+            assert_eq!((look.before_send(&mut there, &mut s2), ended(&s2)), (Ok(Came::Nothing), 2));
             // cut off for good: its process is gone, and that is what it says
             works(&here, "m3");
             here.poll();

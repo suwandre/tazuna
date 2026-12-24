@@ -845,6 +845,8 @@ pub struct Session {
     need: Option<Need>,
     /// The finished runs it opened with (`-c`, /resume): what tazuna says as it ends counts from there (ui `recap`).
     pub sitting: usize,
+    /// Its last run is another window's, at work there (`at_work_elsewhere`), until a message goes out from here.
+    theirs: bool,
     /// The worktree claude keeps this session in (its refusal of a command or an edit outside it, EnterWorktree's result,
     /// or its `activeWorktreeSession` in ~/.claude.json, live.rs `claude_worktree`); None once it left (ExitWorktree, an
     /// init in another folder) or where nothing says so. The view's `worktree_isolated`.
@@ -934,6 +936,7 @@ impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
         Session {
             sitting: 0,
+            theirs: false,
             // live sessions start empty; their messages arrive as `harness_user` events
             blocks: if prompt.trim().is_empty() { vec![] } else { vec![Block::Prompt(prompt.trim().to_string())] }.into(),
             seen: Default::default(),
@@ -1789,6 +1792,7 @@ impl Session {
     /// Opened while another window works on it: what that one still waits on or has not sent is its own, and its run has not
     /// ended (main.rs `continue_from`).
     pub fn at_work_elsewhere(&mut self) {
+        self.theirs = true;
         self.unsent.clear();
         self.unanswered = None;
         if let Some(at) = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_))).filter(|&k| matches!(&self.blocks[k], Block::Done(d) if d.cut)) {
@@ -1805,6 +1809,9 @@ impl Session {
     /// next answer's receipt and its spend left the conversation's total (design review 12).
     #[inline(never)]
     fn close_run(&mut self, secs: f64, stopped: bool, cut: bool) {
+        if self.theirs {
+            return; // not ours to end: "resumed session …" ended it right after it was opened (the user's phone, 2026-12-24)
+        }
         let asked = self.blocks.iter().rev().take_while(|b| !matches!(b, Block::Done(_))).any(|b| matches!(b, Block::Prompt(_)));
         if self.call_bill.len() == self.billed && !asked {
             return;
@@ -2261,6 +2268,7 @@ impl Session {
             }
             (Some("harness_user"), _) if e["queued"] == true => self.queued.push_back(s(&e["text"])),
             (Some("harness_user"), _) => {
+                self.theirs = false;
                 self.unsent.clear();
                 self.unanswered = None;
                 self.clock_on(at_ms);
