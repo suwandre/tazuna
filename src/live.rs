@@ -3554,10 +3554,11 @@ impl Live {
     fn record(&mut self, e: Value) -> (f64, Value) {
         self.heard(&e);
         let t = self.elapsed_ms();
-        // a call's start carries the wall clock too (`w`, Unix ms): `t` is an Instant's, which stands still while the Mac
-        // sleeps, so the file's stamp plus `t` lagged by every sleep since the process began (3 to 35 hours in real
-        // recordings), and a reopened conversation read its warm cache as cold (main.rs last_call_in)
-        let w = (e["type"] == "stream_event" && e["event"]["type"] == "message_start")
+        // a call's start and a reply's end carry the wall clock too (`w`, Unix ms): `t` is an Instant's, which stands still
+        // while the Mac sleeps, so the file's stamp plus `t` lagged by every sleep since the process began (3 to 35 hours in
+        // real recordings), and a reopened conversation read its warm cache as cold (main.rs last_call_in) and dated its
+        // replies hours early (main.rs read_back)
+        let w = (e["type"] == "result" || (e["type"] == "stream_event" && e["event"]["type"] == "message_start"))
             .then(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64));
         // one write a line: `writeln!` with a Value wrote each of its pieces on its own, a syscall each, for every token
         // streamed (7% of the UI's busy time while a reply streamed, 0.4.10's profile)
@@ -5907,8 +5908,8 @@ mod tests {
             [Some(true), Some(false), Some(false), Some(true)], "the variable wins");
     }
 
-    /// A call's start is recorded with the wall clock (`w`): its `t` is an Instant's, which stands still while the Mac
-    /// sleeps. Restarts with another prompt or tools are marked cold for the cache.
+    /// A call's start and a reply's end are recorded with the wall clock (`w`): `t` is an Instant's, which stands still while
+    /// the Mac sleeps. Restarts with another prompt or tools are marked cold for the cache.
     #[test]
     fn a_calls_start_carries_the_wall_clock_and_restarts_are_cold() {
         let mut live = Live::new("", "").unwrap();
@@ -5919,8 +5920,10 @@ mod tests {
         let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
         live.record(json!({"type": "stream_event", "event": {"type": "message_start"}}));
         live.record(json!({"type": "stream_event", "event": {"type": "content_block_delta"}}));
+        live.record(json!({"type": "result", "subtype": "success"}));
         let lines: Vec<Value> = std::fs::read_to_string(&live.rec_path).unwrap().lines().map(|l| serde_json::from_str(l).unwrap()).collect();
         assert!(lines[0]["w"].as_u64().is_some_and(|w| w >= before) && lines[1].get("w").is_none(), "{lines:?}");
+        assert!(lines[2]["w"].as_u64().is_some_and(|w| w >= before), "a reply's end too: {lines:?}");
         assert_eq!(live.restart_with("explorer on".into()).unwrap().1["cold"], true);
         assert_eq!(live.set_connectors(false).unwrap().1["cold"], true, "claude restarts with other tools");
         std::fs::remove_file(&live.rec_path).ok();

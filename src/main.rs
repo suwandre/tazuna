@@ -800,11 +800,7 @@ fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::pa
         None => {
             let Some((p, r)) = earlier.and_then(|p| Replay::load(&p, true).ok().map(|r| (p, r))) else { return };
             s.replaying = true;
-            s.replay_base = recording_start(&p);
-            for (t, e) in r.events() {
-                s.apply(e, *t);
-                live.heard_before(e); // a chat's answers from the agent that its next message carries
-            }
+            read_back(s, live, &r, &p, r.events());
             s.replaying = false;
             last_call_in(&r, &p, None)
         }
@@ -819,6 +815,18 @@ fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::pa
     }
     s.replayed(live.elapsed_ms(), last);
     s.sitting = s.runs_ended();
+}
+
+/// Events of recording `r` (loaded with its raw timing, from `path`) into `s`, each at the wall clock it came at: by the last
+/// line that says it (`w`), else by when the recording began. That start alone put a reply of 11:35am at 7:44am, the Mac
+/// having slept for the hours between (the user, 2026-12-24).
+fn read_back<'a>(s: &mut Session, live: &mut live::Live, r: &Replay, path: &Path, events: impl IntoIterator<Item = &'a (f64, serde_json::Value)>) {
+    let began = recording_start(path);
+    for (t, e) in events {
+        s.replay_base = r.base_at(*t).or(began);
+        s.apply(e, *t);
+        live.heard_before(e); // a chat's answers from the agent that its next message carries
+    }
 }
 
 /// A setting kept as one small file of its own in ~/.config/tazuna (None: the file goes, back to the default): an error
@@ -5282,13 +5290,9 @@ fn replay_earlier(s: &mut Session, live: &mut live::Live, e: &Earlier) -> Option
     for p in &e.recordings {
         if let Ok(r) = Replay::load(p, true) {
             last = [last, last_call_in(&r, p, Some(&e.ids))].into_iter().flatten().reduce(f64::max);
-            s.replay_base = recording_start(p);
             for part in conversation(r.events(), &e.ids) {
                 open += part.last().map_or(0.0, |l| l.0) - part.first().map_or(0.0, |f| f.0);
-                for (t, ev) in &part {
-                    s.apply(ev, *t);
-                    live.heard_before(ev);
-                }
+                read_back(s, live, &r, p, part.iter().copied());
                 // its costs are final: without this, the next part's restart at $0 read as a stopped turn
                 s.apply(&json!({"type": "harness_process_end"}), part.last().map_or(0.0, |e| e.0));
             }
@@ -9918,6 +9922,55 @@ mod tests {
             let got = s.view()["cache"]["warm_until"].as_f64();
             assert!(got.is_some_and(|g| (g - warm_until).abs() < 2.0), "{id}: {got:?}, wanted {warm_until}");
         }
+        std::fs::remove_file(&live.rec_path).ok();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A reopened conversation's replies keep the wall clock they ended at, however long the Mac slept before them: a reply
+    /// of 11:35am read "7:44am" after a restart (the user, 2026-12-24). By every way back into one: `/resume` and the window,
+    /// `-c` with the run log's recordings, and `-c` with the last recording alone.
+    #[test]
+    fn a_reopened_conversations_replies_keep_their_time_over_a_sleep() {
+        const HOUR: u64 = 3_600_000;
+        let dir = std::env::temp_dir().join(format!("tazuna-replytimes-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let (one, two) = (1_796_000_000_u64, 1_796_100_000_u64); // the seconds the two recordings began
+        let init = json!({"type": "system", "subtype": "init", "session_id": "conv", "model": "claude-opus-5-5"});
+        let user = json!({"type": "harness_user", "text": "go"});
+        let call = json!({"type": "stream_event", "event": {"type": "message_start"}});
+        let done = json!({"type": "result", "subtype": "success", "duration_ms": 2_000, "total_cost_usd": 0.1});
+        let write = |stamp: u64, lines: &[(u64, Option<u64>, &serde_json::Value)]| {
+            let p = dir.join(format!("{stamp}-proj-1.jsonl"));
+            let lines = std::iter::once(json!({"t": 0, "prompt": "", "effort": "medium"}).to_string()).chain(lines.iter().map(|(t, w, e)| match w {
+                Some(w) => json!({"t": t, "w": w, "e": e}).to_string(),
+                None => json!({"t": t, "e": e}).to_string(),
+            }));
+            std::fs::write(&p, lines.collect::<Vec<_>>().join("\n")).unwrap();
+            p
+        };
+        // from before `w`: the stamp plus `t` is all there is
+        let old = write(one, &[(500, None, &init), (900, None, &user), (1_000, None, &call), (4_000, None, &done)]);
+        let at = two * 1000;
+        let new = write(two, &[(500, None, &init), (900, None, &user), (1_000, Some(at + 1_000), &call), (4_000, None, &done),
+            // 4 hours asleep, then a reply of two calls
+            (5_000, None, &user), (6_000, Some(at + 4 * HOUR + 6_000), &call), (9_000, Some(at + 4 * HOUR + 9_000), &call), (12_000, None, &done),
+            // asleep for 3 hours more in the middle of a call: the result's own line says when it ended
+            (13_000, None, &user), (14_000, Some(at + 4 * HOUR + 14_000), &call), (15_000, Some(at + 7 * HOUR + 15_000), &done)]);
+        let last = [at + 4_000, at + 4 * HOUR + 12_000, at + 7 * HOUR + 15_000];
+        let all = [&[one * 1000 + 4_000], &last[..]].concat();
+        let ended = |s: &Session| s.view()["blocks"].as_array().unwrap().iter().filter(|b| b["kind"] == "done").map(|b| b["ended_at"].as_u64().unwrap()).collect::<Vec<_>>();
+        let earlier = super::Earlier { id: "conv".into(), ids: vec!["conv".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
+            first: String::new(), last_at: 0, messages: 4, recordings: vec![old, new.clone()], named: false, project: None, pinned: 0, pick: None };
+        let mut live = live::Live::new("", "").unwrap();
+        let mut s = Session::new("", "medium");
+        super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
+        assert_eq!(ended(&s), all, "/resume and the window");
+        let mut s = Session::new("", "medium");
+        super::continue_from(&mut s, &mut live, None, Some(&earlier));
+        assert_eq!(ended(&s), all, "-c, every recording of it");
+        let mut s = Session::new("", "medium");
+        super::continue_from(&mut s, &mut live, Some(new), None);
+        assert_eq!(ended(&s), last, "-c, the last recording alone");
         std::fs::remove_file(&live.rec_path).ok();
         let _ = std::fs::remove_dir_all(&dir);
     }

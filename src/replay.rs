@@ -8,8 +8,11 @@ pub struct Replay {
     pub prompt: String,
     pub effort: String,
     events: Vec<(f64, Value)>,
-    /// Each event's wall clock where its line says it (`w`, Unix ms: a call's start, live.rs record), beside `events`.
+    /// Each event's wall clock where its line says it (`w`, Unix ms: a call's start, a reply's end, live.rs record), beside
+    /// `events`.
     pub walls: Vec<Option<f64>>,
+    /// Those lines alone: the raw `t` of each, and the Unix ms its `t` counts from (later after each sleep).
+    bases: Vec<(f64, f64)>,
     next: usize,
     pub clock: f64,
     pub speed: f64,
@@ -22,7 +25,7 @@ const MAX_GAP_MS: f64 = 1200.0;
 impl Replay {
     pub fn load(path: &Path, raw_timing: bool) -> Result<Self> {
         let text = crate::rec::read(path).with_context(|| format!("reading {}", path.display()))?;
-        let (mut events, mut walls, mut last) = (Vec::new(), Vec::new(), 0.0);
+        let (mut events, mut walls, mut bases, mut last) = (Vec::new(), Vec::new(), Vec::new(), 0.0);
         let (mut prompt, mut effort) = (String::new(), String::from("?"));
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
             let r: Value = serde_json::from_str(line)?;
@@ -35,9 +38,11 @@ impl Replay {
             let t = r["t"].as_f64().unwrap_or(last);
             last = t;
             events.push((t, r["e"].clone()));
-            walls.push(r["w"].as_f64());
+            let w = r["w"].as_f64();
+            walls.push(w);
+            bases.extend(w.map(|w| (t, w - t)));
         }
-        let mut r = Replay { prompt, effort, events, walls, next: 0, clock: 0.0, speed: 1.0, paused: false };
+        let mut r = Replay { prompt, effort, events, walls, bases, next: 0, clock: 0.0, speed: 1.0, paused: false };
         if !raw_timing {
             r.squash();
         }
@@ -55,6 +60,12 @@ impl Replay {
             last = t;
             e.0 = t - shift;
         }
+    }
+
+    /// The Unix ms that `t` (raw timing) counts from, by the last line up to it that says the wall clock: `t` stands still
+    /// while the Mac sleeps. None before the first such line, and in a recording from before there were any.
+    pub fn base_at(&self, t: f64) -> Option<f64> {
+        self.bases[..self.bases.partition_point(|b| b.0 <= t)].last().map(|b| b.1)
     }
 
     /// Every event, wherever the replay stands.

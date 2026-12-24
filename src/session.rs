@@ -777,7 +777,8 @@ pub struct Session {
     /// A conversation is being read back from its recordings (main.rs restart_session): its subagents' transcripts are read
     /// when the window shows one (`read_sub`), not all of them before the first view.
     pub replaying: bool,
-    /// The recording being read back started at this Unix ms (its file name), so its replies keep their own end times.
+    /// The Unix ms that the times of the recording being read back count from here on (main.rs read_back), so its replies
+    /// keep their own end times.
     pub replay_base: Option<f64>,
     call_est: f64,
     /// The call in flight's input as its message_start says it (Claude's does; the own loop's says nothing): its live numbers.
@@ -1634,7 +1635,7 @@ impl Session {
         let changes = self.run_changes();
         // a router chat's own answer compacted nothing of the agent's
         let compaction = !routed_chat && std::mem::take(&mut self.run_compacted);
-        // when it ended, for the window's receipt (the user, 2026-12-09): now, or the recording's start plus its time
+        // when it ended, for the window's receipt (the user, 2026-12-09): now, or the recording's base plus its time
         let ended_at = if self.replaying { self.replay_base.map(|b| b + self.now_ms) } else { Some(wall_ms()) };
         let need = self.need.take();
         self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, compaction, ended_at, cut: false, need, settling: None }));
