@@ -3494,6 +3494,30 @@ impl<R: std::io::Read> std::io::Read for Stoppable<R> {
     }
 }
 
+/// Notes when a stream last sent something, for the limit on its silence (`silence`). Keep-alive comments alone don't count.
+struct Heard<R>(R, Arc<Mutex<std::time::Instant>>);
+
+impl<R: std::io::Read> std::io::Read for Heard<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.0.read(buf)?;
+        if !buf[..n].split(|b| *b == b'\n').all(|l| l.trim_ascii().is_empty() || l.starts_with(b":")) {
+            *self.1.lock().unwrap() = std::time::Instant::now();
+        }
+        Ok(n)
+    }
+}
+
+/// How long a stream may send nothing, or keep-alive comments only, before its call is given up. Debug builds take a
+/// shorter one for tests (`TAZUNA_SILENCE_SECS`).
+fn silence() -> Duration {
+    let short = cfg!(debug_assertions).then(|| std::env::var("TAZUNA_SILENCE_SECS").ok()?.parse().ok()).flatten();
+    Duration::from_secs(short.unwrap_or(900))
+}
+/// The most a streamed reply may take in all; one that is not streamed has `silence()`, it says nothing until it is done.
+const LONGEST_STREAM: Duration = Duration::from_secs(3600);
+/// The start of the error of a call given up for its silence.
+const SILENT: &str = "the provider sent nothing for";
+
 /// Set by the session's engine: a streamed reply's text and reasoning go out as they arrive (`read_streaming`).
 static STREAM_TO_UI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -3786,8 +3810,9 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
     }
     // a call that times out is tried again with twice the time (up to 15 minutes): a slow provider's long reasoning answer
     // (MiMo V2.6 Pro at the official ~30 tok/s) takes over 3 minutes and was cut off at 180 s on every try. The limit is on
-    // the reply's start; a stream that has started may run 15 minutes: cut at 180 s, UnoRouter's slow Luna calls were
-    // billed anyway (with the input twice) and then sent again.
+    // the reply's start: cut at 180 s in the middle, UnoRouter's slow Luna calls were billed anyway (with the input twice)
+    // and then sent again. A stream that has started runs on while it sends something: until 0.16.1 it was cut after 15
+    // minutes in all, so a long answer was thrown away, paid for and asked for again (2026-12-24, Harness Leaderboard tasks).
     // Shannon queues GPT calls before the first token (median 69 s, up to 396 s for gpt-6-luna) and bills a call tazuna
     // gave up on: a 180 s limit sent the first request of a run three times
     let mut limit = if url.contains("shannonapi") { Duration::from_secs(600) } else { CALL_TIMEOUT };
@@ -3808,7 +3833,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             }
         }
         let req = http.post(format!("{url}/{path}")).config().timeout_recv_response(Some(limit))
-            .timeout_global(Some(Duration::from_secs(900))).build().header("Content-Type", "application/json");
+            .timeout_global(Some(if stream { LONGEST_STREAM } else { silence() })).build().header("Content-Type", "application/json");
         let req = match api {
             // a sign-in's Messages (Copilot's Claude) take its token as a bearer, as Copilot's proxy asks
             Api::Messages if sign_in.is_some() => req.header("Authorization", format!("Bearer {key}")).header("anthropic-version", "2023-06-01"),
@@ -3840,7 +3865,8 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
         // a summary call's text stays off the screen; its waits and the stall limit stay
         let hide = HIDE_TEXT.load(Ordering::Relaxed);
         let (done, reply) = std::sync::mpsc::channel();
-        let c = cancel.clone();
+        let (c, heard) = (cancel.clone(), Arc::new(Mutex::new(std::time::Instant::now())));
+        let h = heard.clone();
         std::thread::spawn(move || {
             let sent = req.send(&payload).and_then(|mut r| {
                 let status = r.status().as_u16();
@@ -3848,9 +3874,11 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
                 let body = r.body_mut().with_config().limit(50 << 20);
                 let text = if status == 200 && to_ui {
                     let quiet = c.clone();
-                    read_streaming(Stoppable(body.reader(), c), api, stall_limit(), &mut |e| if !quiet.load(Ordering::Relaxed) && !(hide && e["type"] == "stream_event") { emit(e) }).map_err(ureq::Error::Io)?
+                    read_streaming(Stoppable(Heard(body.reader(), h), c), api, stall_limit(), &mut |e| if !quiet.load(Ordering::Relaxed) && !(hide && e["type"] == "stream_event") { emit(e) }).map_err(ureq::Error::Io)?
                 } else {
-                    body.read_to_string()?
+                    let mut text = Vec::new();
+                    std::io::Read::read_to_end(&mut Stoppable(Heard(body.reader(), h), c), &mut text)?;
+                    String::from_utf8_lossy(&text).into_owned()
                 };
                 Ok((status, text, after))
             });
@@ -3862,6 +3890,10 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if stop_pending() => {
                     cancel.store(true, Ordering::Relaxed);
                     bail!("stopped");
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if heard.lock().unwrap().elapsed() >= silence() => {
+                    cancel.store(true, Ordering::Relaxed);
+                    break Err(ureq::Error::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("{SILENT} {} minutes", silence().as_secs() / 60))));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => bail!("the model call ended without a reply"),
@@ -3886,6 +3918,8 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             Err(e) if wait > 0 => {
                 if matches!(e, ureq::Error::Timeout(_)) {
                     limit = (limit * 2).min(Duration::from_secs(900));
+                    UNCOUNTED.set(UNCOUNTED.get() + 1);
+                } else if e.to_string().contains(SILENT) {
                     UNCOUNTED.set(UNCOUNTED.get() + 1);
                 }
                 retry(&e.to_string(), Duration::from_secs(wait));
@@ -4798,6 +4832,19 @@ mod tests {
         let answered = ": processing\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n: processing\n\ndata: [DONE]\n\n";
         let mut n = 0;
         assert!(super::read_streaming(answered.as_bytes(), Api::Chat, Duration::from_secs(300), &mut |_| n += 1).is_ok() && n > 0);
+    }
+
+    #[test]
+    fn a_stream_is_silent_until_it_sends_more_than_keep_alives() {
+        let old = std::time::Instant::now() - Duration::from_secs(60);
+        let heard = |bytes: &[u8]| {
+            let at = Arc::new(Mutex::new(old));
+            std::io::copy(&mut super::Heard(bytes, at.clone()), &mut std::io::sink()).unwrap();
+            let at = *at.lock().unwrap();
+            at > old
+        };
+        assert!(!heard(b"") && !heard(b": processing\n\n") && !heard(b"\r\n: held\n\n: held\n"));
+        assert!(heard(b"data: {}\n\n") && heard(b": held\n\ndata: {}\n") && heard(b"ta\": 1}"), "any piece of an event counts");
     }
 
     #[test]
