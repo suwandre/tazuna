@@ -2,6 +2,7 @@
 import { useLayoutEffect, useReducer } from "react";
 import type { Accounts, SearchHit, View } from "../src/lib/tazuna";
 import type { StartPick } from "../src/lib/startPick";
+import { dataOf, done, ready, tidy, type Att } from "./files";
 import { forget, get, put, putTalk } from "./keep";
 import { Line, type Msg, type Pc, type State } from "./net.ts";
 import type { Goes } from "./say";
@@ -21,7 +22,7 @@ export type Choice = { model: string; label: string; provider: string; url?: str
 export type Sum = { in: number; cached: number; out: number; paid: number; plan: number };
 export type Spent = { day: Sum; week: Sum; month: Sum };
 /** A message on its way: `id` so that it arrives once, however often it is sent. */
-export type Waiting = { id: string; c: string; dir: string | null; text: string; model?: StartPick | null; fresh?: boolean; at: number };
+export type Waiting = { id: string; c: string; dir: string | null; text: string; model?: StartPick | null; fresh?: boolean; at: number; files?: Att[] };
 export type Place = { page: "home" | "pair" | "search" } | { page: "talk" | "review"; c: string; dir: string | null };
 export type Sheet = { is: "place" | "model" | "pc" | "tell" | "more" | "use" | "mode" | "step"; step?: string };
 
@@ -50,6 +51,11 @@ class App {
   /** gone, and not yet in the conversation as the computer shows it; `had`: how often its words were there already */
   sent: (Waiting & { had: number })[] = [];
   drafts: Record<string, string> = saved("drafts", {});
+  /** pictures and files in the box, by the conversation, and how many are just being made ready */
+  atts: Record<string, Att[]> = saved("atts", {});
+  making = 0;
+  /** how much of its files the computer has, by the message */
+  there: Record<string, number> = {};
   /** where and on what a new conversation starts */
   place: string | null = saved<string | null>("place", null);
   pick: StartPick | null = saved<StartPick | null>("pick", null);
@@ -76,6 +82,7 @@ class App {
       this.queue = (await get<Waiting[]>("queue")) ?? [];
     } catch { /* a private tab keeps nothing: it pairs, and forgets when it is closed */ }
     if (!this.me) { this.me = await makeMe(); await put("me", this.me).catch(() => {}); }
+    void tidy([...this.queue.flatMap((w) => w.files ?? []), ...Object.values(this.atts).flat()].map((f) => f.id)).catch(() => {});
     const last = saved<string | null>("pc", null), pc = this.pcs.find((p) => p.id === last) ?? this.pcs[0] ?? null;
     if (pc) await this.use(pc); else this.at = { page: "pair" };
     this.set({ ready: true });
@@ -102,6 +109,7 @@ class App {
     const told = pc.id === this.pc?.id && this.state === "on" && this.line?.send({ op: "gone" });
     if (!told) void anew().catch(() => {});
     this.pcs = this.pcs.filter((p) => p.id !== pc.id);
+    this.queue.forEach((w) => w.files?.forEach((f) => done(f.id)));
     this.queue = [];
     await Promise.all([put("pcs", this.pcs), put("queue", []), forget(pc.id)]).catch(() => {});
     if (pc.id !== this.pc?.id) return this.draw();
@@ -208,8 +216,9 @@ class App {
   // What is done at the computer
 
   send(text: string) {
-    const at = this.at, fresh = !("c" in at), id = uid();
-    const w: Waiting = fresh ? { id, c: `here-${id}`, dir: this.place, text, model: this.starts(), fresh, at: Date.now() } : { id, c: at.c, dir: at.dir, text, at: Date.now() };
+    const at = this.at, fresh = !("c" in at), id = uid(), box = fresh ? "" : at.c, files = this.atts[box];
+    const w: Waiting = { ...(fresh ? { id, c: `here-${id}`, dir: this.place, text, model: this.starts(), fresh, at: Date.now() } : { id, c: at.c, dir: at.dir, text, at: Date.now() }), ...(files?.length && { files }) };
+    this.hold(box, []);
     this.queue = [...this.queue, w];
     void put("queue", this.queue).catch(() => {});
     if (fresh) this.go({ page: "talk", c: w.c, dir: w.dir }, "in"); else this.draw();
@@ -218,7 +227,42 @@ class App {
   unsend(w: Waiting) {
     this.queue = this.queue.filter((q) => q.id !== w.id);
     void put("queue", this.queue).catch(() => {});
-    if (w.fresh) { this.draft("", w.text); this.go({ page: "home" }, "back"); } else { this.draft(w.c, [w.text, this.drafts[w.c]].filter(Boolean).join("\n")); this.draw(); }
+    this.inBox(w);
+    if (w.fresh) this.go({ page: "home" }, "back"); else this.draw();
+  }
+  /** What was to go, in its box again. */
+  private inBox(w: Waiting) {
+    const c = w.fresh ? "" : w.c;
+    this.draft(c, [w.text, this.drafts[c]].filter(Boolean).join("\n"));
+    if (w.files) this.hold(c, [...w.files, ...(this.atts[c] ?? [])]);
+  }
+  private hold(c: string, l: Att[]) {
+    if (l.length) this.atts[c] = l; else delete this.atts[c];
+    save("atts", this.atts);
+  }
+  /** Files picked, or pasted, for the box of `c`. */
+  async attach(c: string, files: File[]) {
+    this.set({ making: this.making + files.length });
+    for (const f of files) {
+      try { this.hold(c, [...(this.atts[c] ?? []), await ready(f)]); } catch (e) { this.say((e as Error).message); }
+      this.set({ making: this.making - 1 });
+    }
+  }
+  detach(c: string, id: string) { this.hold(c, (this.atts[c] ?? []).filter((a) => a.id !== id)); done(id); this.draw(); }
+
+  /** The files of a message there, and its text with their paths after it, as the window writes them. */
+  private async carried(w: Waiting): Promise<string> {
+    const paths: string[] = [], files = w.files ?? [], all = files.reduce((n, f) => n + f.size, 0);
+    let before = 0;
+    for (const f of files) {
+      const data = await dataOf(f.id);
+      if (!data) { this.say(`${f.name} is no longer on this phone. The message goes without it.`); continue; }
+      const p = await this.line!.file(f.id, f.name, data, (part) => { this.there[w.id] = (before + part * f.size) / all; this.draw(); });
+      before += f.size;
+      paths.push(`"${p}"`); // (in quotes a path at the end is a file that came along, whatever it is: types.ts `attachments`)
+    }
+    delete this.there[w.id];
+    return [w.text, ...paths].filter(Boolean).join(" ");
   }
 
   /** What waits goes, one after another, each exactly once (`once`: the computer knows one it had already). */
@@ -228,20 +272,23 @@ class App {
     try {
       while (this.state === "on" && this.queue.length) {
         const w = this.queue[0];
-        let c = w.c;
+        let c = w.c, text = w.text;
         try {
-          if (w.fresh) c = (await this.line!.ask<{ c: string }>({ op: "start", dir: w.dir, text: w.text, model: w.model, once: w.id })).c;
-          else await this.line!.ask({ op: "talk", c, dir: w.dir, do: { op: "send", text: w.text }, once: w.id });
+          if (w.files) text = await this.carried(w);
+          if (w.fresh) c = (await this.line!.ask<{ c: string }>({ op: "start", dir: w.dir, text, model: w.model, once: w.id })).c;
+          else await this.line!.ask({ op: "talk", c, dir: w.dir, do: { op: "send", text }, once: w.id });
         } catch (e) {
           if (this.state !== "on") break; // gone out of reach: it waits
           this.queue = this.queue.filter((q) => q !== w);
-          if (w.fresh) { this.draft("", w.text); if ("c" in this.at && this.at.c === w.c) this.go({ page: "home" }, "back"); } else this.draft(w.c, w.text);
+          this.inBox(w);
+          if (w.fresh && "c" in this.at && this.at.c === w.c) this.go({ page: "home" }, "back");
           this.say((e as Error).message);
           await put("queue", this.queue).catch(() => {});
           continue;
         }
         const t = this.talks.get(c);
-        this.sent = [...this.sent, { ...w, c, had: t ? prompts(t, w.text) : 0 }];
+        this.sent = [...this.sent, { ...w, c, text, files: undefined, had: t ? prompts(t, text) : 0 }];
+        w.files?.forEach((f) => done(f.id));
         // later ones for a conversation begun here go on in it
         this.queue = this.queue.filter((q) => q !== w).map((q) => (q.c === w.c ? { ...q, c, fresh: false } : q));
         await put("queue", this.queue).catch(() => {});

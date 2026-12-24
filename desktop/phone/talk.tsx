@@ -7,7 +7,8 @@ import type { View } from "../src/lib/tazuna";
 import { sameRun, workSummary } from "../src/lib/worked";
 import { app, sameTalk, useApp, type Asking, type Waiting } from "./app";
 import { Dock } from "./ask";
-import { Away, Composer, doing, folderOf, Icon, ModelChip, nameOf, Parts, Sep } from "./bits";
+import { Away, Composer, doing, folderOf, Icon, ModelChip, nameOf, Parts, Pic, Sep } from "./bits";
+import { idOf, type Att } from "./files";
 import { accountsOf } from "./home";
 import { In, isCalm, Stay } from "./move";
 import type { Talk as Data } from "./state";
@@ -33,9 +34,9 @@ function Steps({ tools, open, set, at }: { tools: ToolStep[]; open: boolean; set
   </div>);
 }
 
-const Me = memo(({ text, queued, note, onBack }: { text: string; queued?: boolean; note?: string; onBack?: () => void }) => {
-  const { text: t, files } = attachments(text);
-  return (<><div className={`me ${queued ? "queued" : ""}`}>{t}{files.map((f) => <span key={f} className="att"><Icon n="copy" size={15} />{nameOf(f)}</span>)}</div>
+const Me = memo(({ text, queued, note, own, onBack }: { text: string; queued?: boolean; note?: string; own?: Att[]; onBack?: () => void }) => {
+  const { text: t, files } = attachments(text), all = own ? own.map((a) => ({ id: a.id, name: a.name })) : files.map((f) => ({ id: idOf(f), name: nameOf(f) }));
+  return (<><div className={`me ${queued ? "queued" : ""}`}>{own ? text : t}{all.length > 0 && <span className={`pics ${(own ? text : t) ? "under" : ""}`}>{all.map((a) => <Pic key={a.id ?? a.name} id={a.id} name={a.name} />)}</span>}</div>
     {note && <p className="cap"><Icon n="clock" size={14} />{note}{onBack && <button onClick={onBack}>Take back</button>}</p>}</>);
 });
 
@@ -114,7 +115,7 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
         return <In key={key} way="rise">{m.role === "user" ? <Me text={m.text} queued={m.queued} note={m.queued ? "Goes when this reply is done" : undefined} />
           : m.role === "notice" ? <p className="div"><span>{m.text}</span></p>
             : <Reply m={m} live={busy && k === last && agentLast} off={off} c={c} at={at} now={k === last && agentLast ? now : null} />}</In>;
-      }), ...waits.map((w) => <In key={`w${w.id}`} way="rise"><Me text={w.text} queued={!w.gone} note={w.gone ? undefined : off ? "Goes when your computer is back" : undefined} onBack={off && !w.gone ? () => a.unsend(w) : undefined} /></In>)]}</Stay>
+      }), ...waits.map((w) => <In key={`w${w.id}`} way="rise"><Me text={w.text} own={w.files} queued={!w.gone} note={w.gone ? undefined : off ? "Goes when your computer is back" : a.there[w.id] != null ? `Sending ${w.files!.length > 1 ? `${w.files!.length} files` : w.files![0].name}, ${Math.round(a.there[w.id] * 100)}%` : undefined} onBack={off && !w.gone ? () => a.unsend(w) : undefined} /></In>)]}</Stay>
       {busy && !agentLast && now && <div className="step now" role="status"><span className="pulse"><Icon n="steps" size={17} /></span><span className="live pulse cut">{now}</span></div>}
       {!t && <p className="cap mid">{waits.length ? (off ? "" : "Starting on your computer") : off ? "This conversation was not open here yet. It is on your computer." : "Opening it on your computer"}</p>}
       <div className="end-room" />

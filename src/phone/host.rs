@@ -3,7 +3,7 @@
 //! the list and the one conversation it looks at, each only as it changes (view.rs); what it asks for is on `ask`'s list and
 //! nothing else is done. One thread holds all of it; slow readings happen beside it and come back as an event.
 
-use super::{ON, computer, dir, link, load, now, only_one, push::{self, Looks}, relay::{self, Relay}, relay_of, seal, serve, tail::{self, Tail}, update, view::{Sent, Whole}, ws::Got};
+use super::{ON, computer, dir, files, link, load, now, only_one, push::{self, Looks}, relay::{self, Relay}, relay_of, seal, serve, tail::{self, Tail}, update, view::{Sent, Whole}, ws::Got};
 use crate::{accounts, automations, mcpc::b64url, wake};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -218,6 +218,7 @@ pub fn run(base: &Path, stay: bool) -> Result<()> {
     }
     h.ways();
     h.stay_awake();
+    files::clean(base);
     h.go(&rx)?;
     let over = h.over;
     // (its phones and its connections first: the one that takes over finds nothing in its way)
@@ -714,8 +715,11 @@ impl Host {
         p.heard = Instant::now();
         let m = match (m, &mut p.stage) {
             (Got::Bytes(b), Stage::In(i)) => {
-                let v: Value = serde_json::from_slice(&i.open.open(b)?).context("not a message of tazuna's")?;
-                return self.ask(id, &v);
+                // (after a line of what it is, a part of a file as it is)
+                let b = i.open.open(b)?;
+                let (line, more) = b.split_at(b.iter().position(|c| *c == b'\n').unwrap_or(b.len()));
+                let v: Value = serde_json::from_slice(line).context("not a message of tazuna's")?;
+                return self.ask(id, &v, more.get(1..).unwrap_or_default());
             }
             (Got::Text(t), Stage::New | Stage::Greeted(..) | Stage::Meeting(_)) => serde_json::from_str::<Value>(&t).context("not a message of tazuna's")?,
             _ => bail!("out of order"),
@@ -809,7 +813,7 @@ impl Host {
     }
 
     /// What a phone asks: this list, and nothing else.
-    fn ask(&mut self, id: u64, v: &Value) -> Result<()> {
+    fn ask(&mut self, id: u64, v: &Value, more: &[u8]) -> Result<()> {
         let Some(Phone { stage: Stage::In(me), .. }) = self.phones.get_mut(&id) else { return Ok(()) };
         let (key, rid, dev) = (text(v, "c"), v["rid"].clone(), me.dev.clone());
         let writes = self.conf["phones"].as_array().into_iter().flatten().any(|d| d["id"] == me.dev.as_str() && d["may"] != READ);
@@ -857,7 +861,7 @@ impl Host {
             Some("talk" | "start") if v["once"].is_string() && self.once.iter().any(|(o, _)| v["once"] == o.as_str()) => {
                 answer(Ok(self.once.iter().find(|(o, _)| v["once"] == o.as_str()).map(|(_, a)| a.clone()).unwrap_or_default()))
             }
-            Some("talk" | "start") if !writes => answer(Err(anyhow::anyhow!("This phone may only read. You can change that on your computer."))),
+            Some("talk" | "start" | "file") if !writes => answer(Err(anyhow::anyhow!("This phone may only read. You can change that on your computer."))),
             Some("talk") => {
                 // (a message may be for a conversation closed meanwhile, or not up yet: it is opened, and it goes then)
                 let r = if v["do"]["op"] == "send" { self.bring(&key, &text(v, "dir")) } else { Ok(()) }.and_then(|()| match self.core_of(&key) {
@@ -886,6 +890,7 @@ impl Host {
                 }
                 answer(self.did(v, r.map(|()| json!({"c": key}))))
             }
+            Some("file") => answer(files::take(&self.base, v, more)),
             // how it is told what it does not look at (push.rs), and of what; nothing: not any more
             Some("push") => answer((|| {
                 let push = if v["push"].is_object() { push::taken(&v["push"])? } else { Value::Null };
@@ -1228,9 +1233,37 @@ fn code() -> String {
     seal::random::<8>().iter().map(|b| SET[(b % 32) as usize] as char).collect()
 }
 
-/// A conversation's name where it has none: its first words.
+/// A conversation's name where it has none: its first words, without the files that came along; those alone name it by the
+/// first one.
 fn title(first: &str) -> String {
-    crate::short_resume_title(first, false)
+    let (mut t, mut file) = (first.trim_end(), None);
+    // (what is kept of a long message may end in the middle of a path)
+    if t.ends_with(" chars)") {
+        t = t.rsplit_once("… (+").map_or(t, |(cut, _)| cut.trim_end());
+    }
+    if t.matches('"').count() % 2 == 1 && let Some((rest, p)) = t.rsplit_once('"').filter(|(_, p)| is_path(p)) {
+        (t, file) = (rest.trim_end(), Some(p));
+    }
+    while let Some((rest, p)) = last_file(t) {
+        (t, file) = (rest.trim_end(), Some(p));
+    }
+    crate::short_resume_title(if t.is_empty() { file.map_or(first, |p| p.rsplit(['/', '\\']).next().unwrap_or(p)) } else { t }, false)
+}
+
+fn is_path(p: &str) -> bool {
+    p.starts_with('/') || p.starts_with("~/") || p.as_bytes().get(1..3) == Some(b":\\")
+}
+
+/// A file named at the end of `t`, a path in quotes or an image's, and what stands before it.
+fn last_file(t: &str) -> Option<(&str, &str)> {
+    if let Some(q) = t.strip_suffix('"') {
+        let (rest, p) = q.rsplit_once('"')?;
+        return (is_path(p) && !p.contains('\n')).then_some((rest, p));
+    }
+    let at = t.rfind(char::is_whitespace).map_or(0, |i| i + t[i..].chars().next().map_or(1, char::len_utf8));
+    let p = t[at..].trim_start_matches('@');
+    let ext = p.rsplit('.').next().unwrap_or_default().to_ascii_lowercase();
+    (is_path(p) && matches!(ext.as_str(), "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "bmp" | "avif")).then_some((&t[..at], p))
 }
 
 /// The conversations of every folder tazuna worked in, latest first.
@@ -1256,7 +1289,7 @@ fn listed(base: &Path) -> Vec<Value> {
     let runs = automations::sessions(base);
     let mut rows: Vec<(u64, Value)> = crate::sessions_by_folder(base, &folders, false).into_iter().flat_map(|(f, l)| l.into_iter().map(move |e| (f, e)))
         .filter(|(_, e)| !automations::only_run(&runs, e))
-        .map(|(f, e)| (e.last_at, json!({"id": e.id, "ids": e.ids, "dir": crate::platform::plain(f), "title": crate::short_resume_title(&e.first, e.named), "at": e.last_at, "n": e.messages, "model": e.model}))).collect();
+        .map(|(f, e)| (e.last_at, json!({"id": e.id, "ids": e.ids, "dir": crate::platform::plain(f), "title": if e.named { crate::short_resume_title(&e.first, true) } else { title(&e.first) }, "at": e.last_at, "n": e.messages, "model": e.model}))).collect();
     rows.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
     rows.truncate(LISTED);
     rows.into_iter().map(|(_, r)| r).collect()
@@ -1288,4 +1321,17 @@ fn models() -> Result<Value> {
     let rows = crate::models::reading_once(|| cs.iter().filter(|c| crate::models::why_not(c).is_none()).map(|c| json!({"model": c.model, "label": c.label, "provider": crate::models::provider_of(c),
         "url": c.route.as_ref().map(|r| &r.0), "key_env": c.route.as_ref().map(|r| &r.1), "efforts": c.efforts, "price": c.price})).collect::<Vec<_>>());
     Ok(json!(rows))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_conversation_is_not_named_by_the_files_that_came_along() {
+        for (first, name) in [("Why is this red? \"/x/tazuna-images-a/Bild 1.png\" \"/x/notes.txt\"", "Why is this red?"), ("look @/tmp/a.png", "Look"), ("\"/x/shot.png\"", "Shot.png"), ("Why? \"/x/a.png\" \"/x/tazuna-ima… (+120 chars)", "Why?"), ("Why? \"/x/a.png\" \"/x/taz", "Why?"), ("look at /etc/hosts", "Look at /etc/hosts"),
+            ("he said \"hello\"", "He said \"hello\""), (r#"see "C:\Users\M\a b.pdf""#, "See")] {
+            assert_eq!(title(first), name);
+        }
+    }
 }

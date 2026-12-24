@@ -1,0 +1,229 @@
+// The phone's page (desktop/phone, built) on a real host, for nothing (bench/phone_stage.mjs): an iPhone on WebKit in light
+// and an Android phone on Chromium in dark, at the same time. Each is paired, sends, answers a question, reads its changes,
+// sends a picture, loses the network and gets it back, and is told something. Then how it looks: contrast, what is cut, what
+// a finger can hit, and that nothing moves where the phone asks for that. About a minute.
+//   npm run phone && (cd .. && cargo build) && PW=playwright node review/phone.mjs [SHOTS]
+import { createRequire } from "node:module";
+import fs from "node:fs";
+import path from "node:path";
+import { asked, MODEL, ok as said, pushService, sleep, stage, until, wrong } from "../../bench/phone_stage.mjs";
+
+const require = createRequire(import.meta.url), pw = require(process.env.PW || "playwright"), audit = require("./audit.cjs");
+const here = path.dirname(new URL(import.meta.url).pathname), root = path.resolve(here, "../.."), shots = process.argv[2];
+const s = await stage(path.join(root, "target/debug/tazuna"), path.join(root, "desktop/dist-phone"), { TAZUNA_PHONE_IDLE: "600" }), push = await pushService(), site = `http://127.0.0.1:${s.PORT}`;
+setTimeout(() => { console.log("too long"); process.exit(1); }, 90_000).unref();
+if (shots) fs.mkdirSync(shots, { recursive: true });
+
+const w = s.openWindow();
+await until("the window is up", () => w.view);
+w.say({ op: "model", ...MODEL });
+w.say({ op: "mode", mode: "auto" });
+w.say({ op: "send", text: "The retry test fails about one time in ten. RETRY" });
+await until("the window's conversation", () => w.blocks.some((b) => b.kind === "done"));
+
+// (nothing of it runs before a code was asked for)
+w.say({ op: "phone", do: "pair" });
+await until("the host is up", () => w.phone?.code);
+w.say({ op: "phone", do: "start", pick: MODEL });
+/** One code at a time is shown there. */
+let turn = Promise.resolve();
+const paired = (f) => (turn = turn.then(async () => { w.phone = null; w.say({ op: "phone", do: "pair" }); await f((await until("a code", () => w.phone?.code)).link.split("#")[1]); }));
+
+async function phone(name, type, device, dark) {
+  const ok = (what, ...r) => said(`${name}: ${what}`, ...r), wait = (what, f, ms) => until(`${name}: ${what}`, f, ms);
+  // (Chromium whole: its small headless one has no notifications)
+  const b = await type.launch(type.name() === "chromium" ? { channel: "chromium" } : {}), c = await b.newContext({ ...pw.devices[device], colorScheme: dark ? "dark" : "light" }), errors = [];
+  // (no browser here gets an address of a real push service)
+  await c.addInitScript((to) => {
+    if (window !== window.top || !location.protocol.startsWith("http")) return;
+    let sub = null;
+    const un = (t) => Uint8Array.from(atob(t.replace(/-/g, "+").replace(/_/g, "/")), (x) => x.charCodeAt(0)), made = { unsubscribe: async () => { sub = null; return true; }, toJSON: () => ({ endpoint: to.endpoint, keys: { p256dh: to.p256dh, auth: to.auth } }) };
+    const pm = { subscribe: async (o) => { if (o.applicationServerKey.length !== 65 || !o.userVisibleOnly) throw new Error("not so"); void un; return (sub = made); }, getSubscription: async () => sub };
+    window.PushManager ??= class {};
+    if (window.ServiceWorkerRegistration) Object.defineProperty(ServiceWorkerRegistration.prototype, "pushManager", { configurable: true, get: () => pm });
+    window.Notification = class { static permission = localStorage.getItem("may") ?? "default"; static async requestPermission() { localStorage.setItem("may", "granted"); return (window.Notification.permission = "granted"); } };
+  }, push.to);
+  const p = await c.newPage(), shot = async (n) => { if (shots) await p.screenshot({ path: `${shots}/${name}-${n}.png`, scale: "css" }); };
+  p.setDefaultTimeout(6000);
+  p.on("pageerror", (e) => errors.push(String(e)));
+  p.on("console", (m) => { if (m.type() === "error" && !/WebSocket|ERR_INTERNET|network/i.test(m.text())) errors.push(m.text().slice(0, 300)); });
+  const looks = async (n) => {
+    await sleep(320);
+    await p.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))));
+    await shot(n);
+    const a = await p.evaluate(audit), low = Object.entries(a.contrast).filter(([k]) => !/^rgba\(0, 0, 0, 0\)/.test(k));
+    // (a line of a change is a line: the one beside it is as good a place for a note)
+    // what a finger has to hit is 36 px high at least (44 with what is around it), and 32 wide
+    const small = await p.evaluate(() => [...document.querySelectorAll("#app button, #app input:not([type=file]), #app textarea")].filter((e) => !e.closest("[data-gone],[inert],.dl")).map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0 && r.bottom > 0 && r.top < innerHeight && (r.height < 32 || r.width < 32)).map(([e, r]) => `${e.getAttribute("aria-label") || e.textContent.slice(0, 30)} ${Math.round(r.width)}x${Math.round(r.height)}`));
+    const over = await p.evaluate(() => [...document.querySelectorAll("#app .page:not([data-gone]) *")].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.right > innerWidth + 1 && !e.closest(".helds, .effort, pre, .table-wrap, .cmd") && !e.parentElement.closest(".cut, .cut-left"); }).slice(0, 4).map((e) => `${e.className} ${e.textContent.slice(0, 30)}`));
+    ok(`${n}: read, hit and whole`, !low.length && !small.length && !over.length && !a.clipped.length && !a.overflowX, { low, small, over, clipped: a.clipped });
+  };
+  const text = (t) => p.getByText(t, { exact: false }).first(), sheet = p.locator(".sheet:not([data-gone])"), back = () => p.getByLabel("Back").first().click();
+  const type_ = async (t) => { await p.locator(".page:not([data-gone]) textarea").first().fill(t); await p.getByLabel("Send", { exact: true }).click(); };
+  try {
+    // pairing, by the link
+    await p.goto(`${site}/?here&check`);
+    await looks("to pair");
+    await paired(async (hash) => {
+      await p.goto(`${site}/?here&check#${hash}`);
+      await p.reload();
+      const asks = await wait("the computer asks", () => w.phone?.asks);
+      await p.locator(".num").waitFor();
+      ok("the same number on both", (await p.locator(".num").innerText()) === asks.number);
+      await looks("number");
+      w.say({ op: "phone", do: "allow", phone: asks.id, yes: true });
+      await text("May tazuna tell you").waitFor();
+    });
+    await looks("paired");
+    await p.getByRole("button", { name: "Tell me" }).click();
+    const row = p.locator(".row").first();
+    await row.waitFor();
+    const mine = await wait("the computer knows how to tell it", () => JSON.parse(fs.readFileSync(path.join(s.kept, "phone.json"))).phones.find((x) => x.push && x.want?.asks && x.id === undefined) ?? JSON.parse(fs.readFileSync(path.join(s.kept, "phone.json"))).phones.find((x) => x.push?.endpoint === push.to.endpoint));
+    ok("with all three", mine?.want.done && mine.want.low, mine?.want);
+    ok("a new one starts on what the window starts on", (await p.locator(".chip").nth(1).innerText()).startsWith("Stand In"), await p.locator(".chip").nth(1).innerText());
+    await looks("home");
+
+    // a conversation of the window's
+    const t0 = await p.evaluate(() => { document.querySelector(".row").click(); return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(document.getAnimations().filter((a) => a.effect.target?.classList?.contains("page")).length)))); });
+    ok("one screen goes as the next comes", t0 === 2, t0);
+    await text("What changed").waitFor();
+    await looks("conversation");
+    await p.locator(".page:not([data-gone]) .step").first().click();
+    await sleep(250);
+    ok("its steps open", (await p.locator(".steps button").count()) >= 4);
+    await p.locator(".steps button").last().click();
+    await sheet.waitFor();
+    await looks("a step");
+    await p.keyboard.press("Escape");
+    await p.locator(".strip").click();
+    await p.locator(".diff").first().waitFor();
+    await looks("changes");
+    await back();
+    await sleep(300);
+    await p.getByLabel("More", { exact: true }).click();
+    await looks("more");
+    await p.keyboard.press("Escape");
+    await sleep(250);
+    await back();
+    await sleep(350);
+
+    // the sheets
+    for (const [n, open] of [["place", () => p.locator(".chip").first().click()], ["model", () => p.locator(".chip").nth(1).click()], ["usage", () => p.evaluate(() => window.app.set({ sheet: { is: "use" } }))], ["computers", () => p.locator(".pc").click()]]) {
+      await open();
+      await sheet.waitFor();
+      await sleep(n === "model" ? 900 : 250);
+      await looks(n);
+      if (n === "computers") {
+        await sheet.getByText("Notifications").click();
+        await sleep(300);
+        await looks("notifications");
+        const low = sheet.getByRole("switch", { name: /runs out/ });
+        await low.click();
+        ok("a switch goes at once", (await low.getAttribute("aria-checked")) === "false");
+        await wait("and the computer knows", () => JSON.parse(fs.readFileSync(path.join(s.kept, "phone.json"))).phones.find((x) => x.id === mine.id)?.want.low === false);
+      }
+      await p.keyboard.press("Escape");
+      await sleep(260);
+    }
+
+    // a new one from here, with a picture
+    const picture = Buffer.from(await p.evaluate(async () => { const c = document.createElement("canvas"); c.width = 3000; c.height = 1200; const x = c.getContext("2d"); x.fillStyle = "#c33"; x.fillRect(0, 0, 3000, 1200); x.fillStyle = "#fff"; x.font = "300px sans-serif"; x.fillText("Error 42", 500, 700); const b = await new Promise((r) => c.toBlob(r, "image/png")); return [...new Uint8Array(await b.arrayBuffer())]; }));
+    await p.locator("input[type=file]").setInputFiles([{ name: "Screen shot 1.png", mimeType: "image/png", buffer: picture }, { name: "notes.txt", mimeType: "text/plain", buffer: Buffer.from("a note") }]);
+    await p.locator(".held .pic").waitFor();
+    await wait("both are in the box", async () => (await p.locator(".held button").count()) === 2);
+    await looks("files in the box");
+    await type_(`Say hello to ${name}`);
+    await p.locator(".me .pic").waitFor();
+    await wait("the model is asked", () => asked.some((m) => JSON.stringify(m).includes(`Say hello to ${name}`)), 20_000);
+    await p.locator(".page:not([data-gone]) .said").getByText("Hello from the stand-in.").waitFor();
+    const got = asked.findLast((m) => JSON.stringify(m).includes(`Say hello to ${name}`)).findLast((m) => m.role === "user"), img = got.content.find?.((x) => /image/.test(x.type));
+    ok("the picture goes to the model as one", !!img && JSON.stringify(got).includes("notes.txt"), JSON.stringify(got).slice(0, 300));
+    const url = img?.image_url?.url ?? "", dim = await p.evaluate(async (u) => { const i = new Image(); i.src = u; await i.decode(); return [i.width, i.height]; }, url);
+    ok("no larger than a model looks at", dim[0] === 2000 && dim[1] === 800, dim);
+    await wait("the message is there once", async () => (await p.locator(".me").count()) === 1);
+    ok("and is seen as one here", (await p.locator(".me .pic").count()) === 1 && (await p.locator(".me .att").count()) === 1);
+    ok("the files are not in its name", (await p.locator(".ti > span").first().innerText()) === `Say hello to ${name}`, await p.locator(".ti > span").first().innerText());
+    await looks("with a picture");
+
+    // a question
+    await type_("PUSH it");
+    await p.locator(".dock").waitFor({ timeout: 15_000 });
+    await sleep(700);
+    await looks("a question");
+    await p.locator(".dock").getByRole("button", { name: "Decline" }).click();
+    await wait("the box is back", async () => (await p.locator(".dock:not([data-gone])").count()) === 0);
+
+    // the network goes: what is here stays, also in a page that is opened anew, and what is written waits
+    await sleep(300);
+    await wait("the page is kept", () => p.evaluate(async () => !!navigator.serviceWorker.controller || (await navigator.serviceWorker.ready, !!(await caches.keys()).length)));
+    if (name === "iphone") await p.evaluate(() => window.app.line.ws.close()); // (WebKit here does not drop what is open)
+    await c.setOffline(true);
+    await p.evaluate(() => { const l = window.app.line; l.pc.url = l.pc.url.replace(/:\d+/, ":9"); l.ws?.close(); });
+    await text("asleep or offline").waitFor({ timeout: 15_000 });
+    await type_("Say hello when you are back");
+    await text("Goes when your computer is back").waitFor();
+    await looks("away");
+    if (name === "android") {
+      await p.reload();
+      await p.locator(".row, .ban").first().waitFor();
+      ok("opened without a network it shows what was", (await p.locator(".row").count()) > 0);
+    }
+    await c.setOffline(false);
+    if (name === "android") await p.evaluate(() => window.app.again());
+    else await p.evaluate((u) => { window.app.line.pc.url = u; window.app.again(); }, `${site.replace("http", "ws")}/ws`);
+    await wait("back, it goes", () => asked.some((m) => JSON.stringify(m.at(-1)).includes("Say hello when you are back")), 20_000);
+
+    if (name === "android") {
+      // told while nobody looks: what its service worker makes of it
+      // (its worker as it is now: the browser ends one that has nothing to do, and one that ended never answers)
+      const cdp = await c.newCDPSession(p), soon = (x) => Promise.race([x, sleep(6000).then(() => { throw new Error("the worker does not answer"); })]);
+      let worker = c.serviceWorkers().at(-1);
+      c.on("serviceworker", (x) => { worker = x; });
+      let reg = null;
+      cdp.on("ServiceWorker.workerRegistrationUpdated", (e) => { reg = e.registrations.at(-1)?.registrationId ?? reg; });
+      await c.grantPermissions(["notifications"], { origin: site });
+      await cdp.send("ServiceWorker.enable");
+      await wait("its worker", () => reg);
+      // (this browser has no place to show one: what it would show is kept)
+      await wait("a worker", () => worker);
+      await soon(worker.evaluate(() => { self.shown = []; self.registration.showNotification = async (title, o) => { self.shown.push({ title, ...o }); }; }));
+      const tell = async (v) => { await cdp.send("ServiceWorker.deliverPushMessage", { origin: site, registrationId: reg, data: typeof v === "string" ? v : JSON.stringify(v) }); await sleep(250); return soon(worker.evaluate(() => self.shown.map((n) => [n.title, n.body]))); };
+      const c1 = w.view.session_id, is = async (what, v, want) => { const l = await tell(v); ok(what, l.some((n) => JSON.stringify(n) === JSON.stringify(want)), l); };
+      await is("a command", { k: "ask", p: mine.id, tool: "bash", what: "git push origin fix/retry-clock", t: "Fix the flaky retry test", c: "x1", n: 1 }, ["Allow a shell command?", "git push origin fix/retry-clock\nFix the flaky retry test"]);
+      await is("a question", { k: "ask", p: mine.id, tool: "AskUserQuestion", q: "Which one?", t: "Limits", c: "x2", n: 2 }, ["Which one?", "Limits"]);
+      await is("a reply", { k: "done", p: mine.id, t: "Nightly tests", b: "**1 of 412** failed.", ok: true, c: c1, n: 0 }, ["Nightly tests", "1 of 412 failed."]);
+      await is("what runs low", { k: "low", p: mine.id, t: "OpenRouter", left: 1.5 }, ["OpenRouter: $1.50 left", "Requests to it stop when it is used up."]);
+      await is("one of a later tazuna", { k: "new", t: "Something", b: "else" }, ["Something", "else"]);
+      ok("one that cannot be read shows something too", (await tell("no json")).some((n) => n[0] === "tazuna"));
+      await soon(worker.evaluate(() => { const n = self.shown.find((x) => x.title === "Nightly tests"), e = new Event("notificationclick"); self.dispatchEvent(Object.defineProperties(e, { notification: { value: { ...n, close() {} } }, waitUntil: { value: (x) => x.catch(() => {}) } })); }));
+      await text("What changed").waitFor();
+      ok("a tap leads to its conversation", (await p.evaluate(() => window.app.at.c)) === c1);
+      await p.goto(`${site}/?check=2#o=${encodeURIComponent(JSON.stringify({ p: mine.id, use: true }))}`);
+      await sheet.waitFor();
+      ok("also where the page was closed", (await p.evaluate(() => window.app.sheet?.is)) === "use" && !(await p.evaluate(() => location.hash)));
+    }
+
+    // nothing moves where the phone asks for that
+    const still = await c.newPage();
+    await still.emulateMedia({ reducedMotion: "reduce" });
+    await still.goto(`${site}/?here&check`);
+    await still.locator(".row").first().waitFor();
+    const moved = await still.evaluate(async () => { let n = 0; const look = () => (n = Math.max(n, document.getAnimations().length)); document.querySelector(".row").click(); for (let i = 0; i < 12; i++) { await new Promise((r) => requestAnimationFrame(r)); look(); } window.app.set({ sheet: { is: "pc" } }); for (let i = 0; i < 12; i++) { await new Promise((r) => requestAnimationFrame(r)); look(); } return n; });
+    ok("nothing moves with reduced motion", moved === 0, moved);
+    // a very small phone
+    await still.setViewportSize({ width: 320, height: 568 });
+    await still.evaluate(() => window.app.go({ page: "home" }, "", false));
+    await sleep(200);
+    const wide = await still.evaluate(() => [...document.querySelectorAll(".page:not([data-gone]) .tools > *, .page:not([data-gone]) header > *, .gz")].filter((e) => { const r = e.getBoundingClientRect(); return r.right > innerWidth || r.left < 0; }).map((e) => e.className));
+    ok("320 px hold it", !wide.length, wide);
+    if (shots) await still.screenshot({ path: `${shots}/${name}-small.png`, scale: "css" });
+  } catch (e) { ok("runs through", false, e.stack?.slice(0, 700)); await shot("last").catch(() => {}); }
+  ok("no errors in the page", !errors.length, errors);
+  await b.close();
+}
+
+await Promise.all([["iphone", pw.webkit, "iPhone 15", false], ["android", pw.chromium, "Pixel 7", true]].filter(([n]) => !process.env.ONLY || process.env.ONLY === n).map((a) => phone(...a)));
+push.stop();
+await s.stop();
+console.log(wrong.length ? `${wrong.length} wrong` : "all right");
+process.exit(wrong.length ? 1 : 0);

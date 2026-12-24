@@ -1,9 +1,10 @@
 // Small parts every screen uses: the drawn icons, the box to write in, how a time, a folder and a step are said.
-import { useLayoutEffect, useReducer, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from "react";
 import { app, useApp } from "./app";
+import { shown, small, type Att } from "./files";
 import { modelLabel } from "../src/lib/types";
 import { stripCd } from "../src/lib/steps";
-import { Swap } from "./move";
+import { In, Stay, Swap } from "./move";
 
 const DRAWN = {
   back: "m15 18-6-6 6-6", down: "m6 9 6 6 6-6", right: "m9 18 6-6-6-6", up: "M12 19V5M6 11l6-6 6 6", latest: "M12 5v14M6 13l6 6 6-6", plus: "M12 5v14M5 12h14", x: "M6 6l12 12M18 6 6 18", check: "m5 12 5 5 9-10",
@@ -47,25 +48,42 @@ export function doing(name: string, input: Record<string, unknown> | null | unde
 /** The model a conversation runs on, or a new one will. */
 export const modelSaid = (model?: string | null, effort?: string | null) => (model ? `${modelLabel(model)}${effort && effort !== "none" ? `, ${effort}` : ""}` : "Default model");
 
+/** A picture this phone sent, small; its name where it is no picture, or not one of this phone's. */
+export function Pic({ id, name }: { id: string | null; name: string }) {
+  const [url, set] = useState(id && shown(id));
+  useEffect(() => { let on = true; if (id && !url) void small(id).then((u) => { if (on && u) set(u); }); return () => { on = false; }; }, [id]);
+  return url ? <img className="pic" src={url} alt={name} /> : <span className="att"><Icon n="copy" size={15} /><span className="cut">{name}</span></span>;
+}
+const kb = (n: number) => (n < 1000 ? `${n} B` : n < 1e6 ? `${Math.round(n / 1000)} kB` : `${(n / 1e6).toFixed(1)} MB`);
+const Held = ({ c, a }: { c: string; a: Att }) => (
+  <span className={`held ${a.image ? "" : "doc"}`}>{a.image ? <Pic id={a.id} name={a.name} /> : <><Icon n="copy" size={18} /><span className="cut">{a.name}<small>{kb(a.size)}</small></span></>}
+    <button aria-label={`Take off ${a.name}`} onClick={() => app.detach(c, a.id)}><i><Icon n="x" size={12} w={2.75} /></i></button></span>
+);
+
 /** The box: what is written stays in it until it is sent, whatever else happens. `c`: whose words they are. */
 export function Composer({ c, ph, chips, busy, stopping, onSend }: { c: string; ph: string; chips?: ReactNode; busy?: boolean; stopping?: boolean; onSend: (text: string) => void }) {
   const ta = useRef<HTMLTextAreaElement>(null), [, again] = useReducer((n: number) => n + 1, 0);
-  const text = app.drafts[c] ?? "", stop = busy && !text.trim();
+  const text = app.drafts[c] ?? "", held = app.atts[c] ?? [], some = !!text.trim() || held.length > 0, stop = busy && !some, pick = useRef<HTMLInputElement>(null);
+  const add = (l: FileList | null | undefined) => { if (l?.length) void app.attach(c, [...l]); };
   useLayoutEffect(() => { const e = ta.current!; e.style.height = "0px"; e.style.height = `${Math.min(140, Math.max(42, e.scrollHeight))}px`; }, [text]);
   const send = () => {
     const t = text.trim();
-    if (!t) return ta.current?.focus();
+    if (!t && !held.length) return ta.current?.focus();
+    if (app.making) return app.say("Your picture is still being made ready.");
     app.draft(c, "");
     again();
     onSend(t);
   };
   return (
     <div className="box"><div className="comp">
+      <Stay>{(held.length > 0 || app.making > 0) && <In key="held" way="grow"><div className="helds"><Stay>{[...held.map((a) => <In key={a.id} way="show"><Held c={c} a={a} /></In>), app.making > 0 && <In key="making" way="none"><span className="held doc pulse" role="status">Getting it ready</span></In>]}</Stay></div></In>}</Stay>
       <textarea ref={ta} rows={1} placeholder={ph} aria-label="Message" value={text} onChange={(e) => { app.draft(c, e.currentTarget.value); again(); }}
+        onPaste={(e) => { if (e.clipboardData?.files.length) { e.preventDefault(); add(e.clipboardData.files); } }}
         onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); send(); } }} />
-      <div className="tools">{chips}
+      <div className="tools"><button className="ib add" aria-label="Add pictures or files" onClick={() => pick.current?.click()}><Icon n="plus" size={21} /></button>{chips}
+        <input ref={pick} type="file" multiple hidden tabIndex={-1} aria-hidden="true" onChange={(e) => { add(e.currentTarget.files); e.currentTarget.value = ""; }} />
         {stop ? <button className="send stop" aria-label={stopping ? "Stopping" : "Stop"} disabled={stopping} onClick={() => void app.do(c, { op: "interrupt" })}><svg width="13" height="13" aria-hidden="true"><rect width="13" height="13" rx="3" fill="currentColor" /></svg></button>
-          : <button className={`send ${text.trim() ? "" : "idle"}`} aria-label="Send" onClick={send}><Icon n="up" w={2.25} /></button>}
+          : <button className={`send ${some ? "" : "idle"}`} aria-label="Send" onClick={send}><Icon n="up" w={2.25} /></button>}
       </div>
     </div></div>
   );

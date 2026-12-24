@@ -4,6 +4,7 @@
 //!
 //! Nothing of it runs until a phone is set up: `phone/on` says that one is (or is being paired).
 
+pub mod files;
 pub mod host;
 pub mod link;
 pub mod push;

@@ -35,7 +35,7 @@ function lines(ws: WebSocket) {
 }
 
 /** Longer than this no answer takes, over a slow network too. */
-const PATIENT = 8000, EACH = 20_000;
+const PATIENT = 8000, EACH = 20_000, PART = 192 << 10;
 const within = <T>(ms: number, p: Promise<T>) => { let t: ReturnType<typeof setTimeout>; return Promise.race([p, new Promise<never>((_, no) => { t = setTimeout(() => no(new Error(GONE)), ms); })]).finally(() => clearTimeout(t)); };
 
 /** Where a computer is reached whose code was typed: at the relay by the code's first half, which is all it hears of it. */
@@ -88,6 +88,8 @@ export class Line {
   private last: Promise<void> = Promise.resolve();
   /** the greeting that is under way, by its number */
   private turn = 0;
+  /** parts of files on their way: over a slow network an answer takes longer then */
+  private parts = 0;
   private rid = 0;
   private asked = new Map<number, [(v: any) => void, (e: Error) => void]>();
   private pc: Pc;
@@ -151,7 +153,7 @@ export class Line {
   private async alive(ms = PATIENT) {
     const ws = this.ws;
     if (!ws || globalThis.document?.visibilityState === "hidden") return;
-    try { await within(ms, this.sealed ? this.ask({ op: "ping" }) : new Promise<void>((ok) => { this.pong = ok; ws.send("ping"); })); }
+    try { await within(this.parts ? 45_000 : ms, this.sealed ? this.ask({ op: "ping" }) : new Promise<void>((ok) => { this.pong = ok; ws.send("ping"); })); }
     catch { if (this.ws === ws) { this.leave(); void this.connect(); } }
   }
 
@@ -186,14 +188,26 @@ export class Line {
     void this.connect();
   }
 
-  send(v: object) { if (this.sealed && this.ws) { const ws = this.ws; void this.sealed.seal(v).then((b) => ws.readyState === WebSocket.OPEN && ws.send(b)); return true; } return false; }
+  send(v: object, more?: Uint8Array) { if (this.sealed && this.ws) { const ws = this.ws; void this.sealed.seal(v, more).then((b) => ws.readyState === WebSocket.OPEN && ws.send(b)); return true; } return false; }
 
-  ask<T = any>(v: object): Promise<T> {
+  ask<T = any>(v: object, more?: Uint8Array): Promise<T> {
     const rid = ++this.rid;
     return new Promise((ok, no) => {
       this.asked.set(rid, [ok, no]);
-      if (!this.send({ ...v, rid })) { this.asked.delete(rid); no(new Error(GONE)); }
+      if (!this.send({ ...v, rid }, more)) { this.asked.delete(rid); no(new Error(GONE)); }
     });
+  }
+
+  /** File `f` to the computer, in parts: its path there. `now`: how much of it is there. */
+  async file(f: string, name: string, data: Blob, now: (part: number) => void): Promise<string> {
+    this.parts++;
+    try {
+      for (let at = 0; ;) {
+        const r = await this.ask<{ at?: number; path?: string }>({ op: "file", f, name, at, of: data.size }, new Uint8Array(await data.slice(at, at + PART).arrayBuffer()));
+        if (r.path) return r.path;
+        now((at = r.at!) / data.size);
+      }
+    } finally { this.parts--; }
   }
 
   close() { this.over = true; clearTimeout(this.again); this.leave(); }

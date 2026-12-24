@@ -104,6 +104,8 @@ export async function stage(exe, web, more = {}) {
     windows.push(w);
     return w;
   };
+  // (whatever ends this ends them too: a host would stay for ten minutes with what it started)
+  process.on("exit", () => { for (const w of windows) w.p.kill(); try { process.kill(JSON.parse(fs.readFileSync(path.join(kept, "host.json"))).pid); } catch { /* none, or gone */ } });
   const stop = async () => {
     for (const w of windows) if (w.p.exitCode === null) w.p.kill();
     model.close();

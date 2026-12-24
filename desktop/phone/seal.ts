@@ -52,9 +52,10 @@ export class Sealed {
   private out: Way;
   private back: Way;
   constructor(out: Way, back: Way) { this.out = out; this.back = back; }
-  /** Not deflated (its length alone is hidden, seal.rs does the same): what a phone says is short. */
-  seal(v: unknown): Promise<Bytes> {
-    const data = te.encode(JSON.stringify(v)), size = Math.ceil((5 + data.length + TAG) / STEP) * STEP - TAG, b = new Uint8Array(size);
+  /** Not deflated (its length alone is hidden, seal.rs does the same): what a phone says is short, and `more`, a part of a
+   *  picture after the line that says of which, is packed already. */
+  seal(v: unknown, more?: Uint8Array): Promise<Bytes> {
+    const line = JSON.stringify(v), data = more ? join(line, "\n", more) : te.encode(line), size = Math.ceil((5 + data.length + TAG) / STEP) * STEP - TAG, b = new Uint8Array(size);
     new DataView(b.buffer).setUint32(1, data.length);
     b.set(data, 5);
     return this.out.run(async (key, iv) => new Uint8Array(await S.encrypt({ name: "AES-GCM", iv }, key, b)));
