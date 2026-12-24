@@ -81,6 +81,9 @@ export function Swatches<T extends string>({ value, options, onChange, label }: 
 const flat = "disabled:cursor-default disabled:border-line disabled:text-faint";
 /** The quiet button beside the one accent button (Cancel, Later, Close, Skip): bordered, on the card's fill. */
 export const quietButton = `rounded-md border border-line-strong bg-card px-2.5 py-[3px] text-[12.5px] text-ink hover:bg-hover disabled:bg-transparent ${flat}`;
+/** A button in a card's own line (a change card's Review and Undo): words, no border, its fill on hover; the colour is its
+ * place's. Two files with four bordered buttons were the loudest thing in a conversation (review 55). */
+export const plainButton = "flex-none rounded-md px-2 py-[3px] text-[12.5px] hover:bg-hover disabled:cursor-default disabled:text-faint";
 /** The one accent button of a dialog or a bar. */
 export const accentButton = `rounded-md border border-accent bg-accent px-2.5 py-[3px] text-[12.5px] font-medium text-on-accent disabled:bg-field ${flat}`;
 

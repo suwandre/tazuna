@@ -93,7 +93,7 @@ export function SideChat({ view, onSend, onStop, onAnswer, onClose, over, draft,
       {view?.asking && <Approval asking={view.asking} onAnswer={onAnswer} keys={false} cwd={view.cwd} />}
       {/* the box's bottom on the main box's line (both 22 px over the sheet's edge; design review 10) */}
       <div className="px-3 pb-[22px]">
-        <div className="relative flex items-end gap-2 rounded-xl border border-line-strong bg-card py-2 pl-3 pr-2 shadow-composer focus-within:border-accent">
+        <div className="relative flex items-end gap-2 rounded-xl border border-line-strong bg-card py-2 pl-3 pr-2 shadow-composer focus-within:border-typing">
           <textarea ref={mirror} aria-hidden="true" tabIndex={-1} readOnly rows={2}
             className="pointer-events-none invisible absolute left-0 top-0 h-0 resize-none overflow-hidden" />
           <textarea ref={box} rows={2} autoFocus readOnly={sending} aria-label="Side message" value={text} onChange={(e) => { draft.text = e.target.value; setText(draft.text); if (confirmClose) setConfirmClose(false); }} placeholder="Ask on the side…"

@@ -45,10 +45,11 @@ const fn hex(c: u32) -> Color {
 }
 
 // One palette for both designs: synced to desktop/DESIGN.md Ai tokens so both apps read as one.
-// bg canvas, surface card, border line-strong (the hairline `line` is lost on a terminal's cell grid), dim muted.
+// bg the sheet a conversation lies on in the window (`main` in dark, `canvas` in light), surface card, border line-strong (the
+// hairline `line` is lost on a terminal's cell grid), dim muted.
 const DARK: Theme = Theme {
-    bg: hex(0x171613), canvas: hex(0x171613), surface: hex(0x211f1b), field: hex(0x2a2823), border: hex(0x3a3731), text: hex(0xece8df), ink2: hex(0xd2cdc2),
-    dim: hex(0xafaa9e), faint: hex(0xa29d95), accent: hex(0x7fb0d0), warn: hex(0xe0b46a), err: hex(0xe08b7f), ok: hex(0x7cc08f),
+    bg: hex(0x171613), canvas: hex(0x171613), surface: hex(0x1f1e1a), field: hex(0x26241f), border: hex(0x3c3933), text: hex(0xf5f1e9), ink2: hex(0xd8d3c9),
+    dim: hex(0xaaa499), faint: hex(0x9a9489), accent: hex(0x86b9db), warn: hex(0xe0b46a), err: hex(0xe08b7f), ok: hex(0x7cc08f),
 };
 const LIGHT: Theme = Theme {
     bg: hex(0xf6f4ef), canvas: hex(0xf6f4ef), surface: hex(0xfffefb), field: hex(0xefebe3), border: hex(0xd8d2c5), text: hex(0x23221e), ink2: hex(0x3f3c35),
@@ -9893,7 +9894,7 @@ mod tests {
     fn review23_cli_markdown_thinking_done_zen_and_brand_fixes() {
         let th = Design::Zen.theme();
         // C1: brand sync (Ai accent, SWE/MiMo model names)
-        assert_eq!(DARK.accent, hex(0x7fb0d0));
+        assert_eq!(DARK.accent, hex(0x86b9db));
         assert_eq!(LIGHT.accent, hex(0x1d5f86));
         assert_eq!(pretty_model("swe-2-1-medium"), "SWE 2.1 Medium");
         assert_eq!(pretty_model("mimo-v2.6-pro"), "MiMo V2.6 Pro");

@@ -1,5 +1,5 @@
 import { Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Bot, ChevronDown, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, X } from "lucide-react";
+import { Bot, ChevronDown, ChevronLeft, ChevronRight, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, X } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
 import { Composer, MODES, PICK_MODEL, type Completions } from "./components/Composer";
@@ -40,7 +40,7 @@ import { ConvNumbers, NumbersSoon } from "./components/Stats";
 import { StatusBar } from "./components/StatusBar";
 import { getVersion } from "@tauri-apps/api/app";
 import * as demo from "./lib/demo";
-import { checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock } from "./lib/fromView";
+import { checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock, short } from "./lib/fromView";
 import { keyId } from "./lib/keys";
 import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
 import { base, folderNames, isWorktree } from "./lib/folders";
@@ -114,6 +114,8 @@ export type Thread = { tid: string; folder: string | null; view: View | null; er
   resume?: string;
   /** on its way from the disk: `view` is how it looked when you left it (`leftAs`), or none yet */
   coming?: boolean;
+  /** a new one's saved model and effort, until its core took them in: shown for its own start's meanwhile */
+  starts?: StartPick | null;
   /** a side chat: the thread it sits beside (not listed, closed with it) */
   side?: string;
   /** creator mode: this conversation builds ("new") or changes ("edit") a panel in its folder */
@@ -395,12 +397,13 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const tid = crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
     const page = resume ? leftAs.current.find((x) => x.ids.includes(resume)) : undefined;
     if (page?.models) modelsBy.current[tid] = page.models;
-    setThreads((t) => ({ ...t, [tid]: { tid, folder: path, view: page?.view ?? null, error: null, used: Date.now(), creator: opts.creator, resume, coming: !!resume } }));
+    const starts = resume ? null : startModel(path);
+    setThreads((t) => ({ ...t, [tid]: { tid, folder: path, view: page?.view ?? null, error: null, used: Date.now(), creator: opts.creator, resume, coming: !!resume, starts } }));
     // the one on screen goes when it is idle (unless `keepActive` protects a sibling lane/fork booting in parallel; review 25, D5)
     const was = live.current[activeRef.current];
     if (!opts.keepActive && was && !was.creator && !was.side && !was.error && !unsaved(was.view, refusedIn(was.tid, was.view)) && !unsentIn(was.tid) && (!was.view || (!keepsWorking(was.view) && !was.view.asking))) close(was.tid);
     show(tid);
-    core.start(tid, path ?? undefined, path ? undefined : "chat", resume ? null : startModel(path))
+    core.start(tid, path ?? undefined, path ? undefined : "chat", starts)
       .then((dir) => { if (!path) setHome(dir); if (resume) return core.resumeIn(tid, resume).then(() => opts.then?.(tid)); opts.then?.(tid); })
       .catch((e) => patch(tid, { error: String(e), coming: false }));
     trim(tid);
@@ -461,7 +464,10 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
         // its id came, or its next session's: a draft left in it goes along, also with another conversation on screen
         const now = t && draftKeyOf({ ...t, view: v });
         if (key && now && key !== now && key !== NEW) moveDraft(key, now);
-        starting.current.delete(tid); settle(tid, v); tell(tid, v); keepQueue(tid, v); hideFork(tid, v); patch(tid, { view: v, error: null, coming: false });
+        starting.current.delete(tid); settle(tid, v); tell(tid, v); keepQueue(tid, v); hideFork(tid, v);
+        // (an older core does not say when it took the pick in: once it runs, or something was sent)
+        const from = at?.starts, taken = !from || v.restored || v.blocks.some(went) || (from.model != null && from.model === v.model);
+        patch(tid, { view: v, error: null, coming: false, ...(taken ? { starts: null } : {}) });
       }),
       // the quick-chat shortcut brought the window up: a new chat, its box focused
       listen("quick-chat", () => { open(null); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("footer textarea")?.focus()); }),
@@ -534,8 +540,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const restart = () => {
     const t = live.current[activeRef.current];
     if (!t) return;
-    patch(t.tid, { view: null, error: null });
-    core.start(t.tid, t.folder ?? undefined, t.folder ? undefined : "chat", t.resume ? null : startModel(t.folder)).catch((e) => patch(t.tid, { error: String(e) }));
+    const starts = t.resume ? null : startModel(t.folder);
+    patch(t.tid, { view: null, error: null, starts });
+    core.start(t.tid, t.folder ?? undefined, t.folder ? undefined : "chat", starts).catch((e) => patch(t.tid, { error: String(e) }));
   };
   /** A conversation whose core is gone, started again where its recording ends (one with no id yet: from the start, its
    * words in the box). */
@@ -546,8 +553,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     starting.current.add(tid);
     delete sent.current[tid]; delete clocks.current[tid];
     // (the messages and `error` stay until it is back: nothing is sent before)
-    patch(tid, id ? { error: REOPENING, resume: id, coming: true } : { error: null, view: null });
-    core.start(tid, t.folder ?? undefined, t.folder ? undefined : "chat", id ? null : startModel(t.folder))
+    const starts = id ? null : startModel(t.folder);
+    patch(tid, id ? { error: REOPENING, resume: id, coming: true } : { error: null, view: null, starts });
+    core.start(tid, t.folder ?? undefined, t.folder ? undefined : "chat", starts)
       .then(() => (id ? core.resumeIn(tid, id) : undefined)).catch((e) => { starting.current.delete(tid); patch(tid, { error: String(e), coming: false }); });
   };
   /** An open conversation on screen, its core started again where it is gone. */
@@ -846,7 +854,9 @@ export default function App() {
   // own view or list says the same, or for 6 s (a pick the core refused: its message says why, and the pill goes back)
   const [shownPick, setShownPick] = useState<{ tid: string; at: number; choice?: ModelChoice; effort?: string } | null>(null);
   const mine = shownPick?.tid === active ? shownPick : null;
-  const sameChoice = (a: ModelChoice, b: ModelChoice) => a.model === b.model && (a.url ?? null) === (b.url ?? null) && (a.key_env ?? null) === (b.key_env ?? null);
+  // (a new conversation's saved pick likewise, until its core took it in)
+  const starts = mine ? null : threads.find((t) => t.tid === active)?.starts ?? null;
+  const sameChoice = (a: Pick<ModelChoice, "model" | "url" | "key_env">, b: StartPick) => a.model === b.model && (a.url ?? null) === (b.url ?? null) && (a.key_env ?? null) === (b.key_env ?? null);
   useEffect(() => {
     if (!shownPick) return;
     const t = setTimeout(() => setShownPick((p) => (p?.at === shownPick.at ? null : p)), 6000);
@@ -874,7 +884,8 @@ export default function App() {
     return core.setEffort(e);
   };
   // what the pills show: the list with the pick as its current row
-  const shownModels = mine?.choice && models ? { ...models, choices: models.choices.map((c) => ({ ...c, current: sameChoice(c, mine.choice!) })) } : models;
+  const picked = mine?.choice ?? (starts?.model ? starts : null);
+  const shownModels = picked && models ? { ...models, choices: models.choices.map((c) => ({ ...c, current: sameChoice(c, picked) })) } : models;
   useEffect(() => { if (inTauri && view) core.usage().catch(() => {}); }, [choice?.model, choice?.url, allTurns]);
   // whether Claude Code is there and signed in (core C1): read at the start, from Settings' "Check again", and when the window
   // comes back while it was signed out (a login in a terminal)
@@ -1443,8 +1454,8 @@ export default function App() {
   // its output so far, on its Working row (design review 13, D1)
   const liveOut = busy ? replyOut(view) : 0;
   const session = view
-    ? { model: mine?.choice?.model ?? (view.model || "default"), effort: mine?.effort ?? mine?.choice?.effort ?? (view.effort || ""), mode: view.mode, branch: "", changed: 0, lastCost: lastCost(view) }
-    : inTauri ? { model: comingRow?.model ?? "", effort: "", mode: resuming ? "" : "auto", branch: "", changed: 0, lastCost: 0 } : demo.session;
+    ? { model: mine?.choice?.model ?? (starts ? starts.model ?? "" : view.model || "default"), effort: mine?.effort ?? mine?.choice?.effort ?? (starts ? starts.model ? starts.effort ?? "" : "" : view.effort || ""), mode: view.mode, branch: "", changed: 0, lastCost: lastCost(view) }
+    : inTauri ? { model: comingRow?.model ?? starts?.model ?? "", effort: (starts?.model && starts.effort) || "", mode: resuming ? "" : "auto", branch: "", changed: 0, lastCost: 0 } : demo.session;
   // (the folder on screen too: it can be off the list)
   const folderNamed = useMemo(() => folderNames(projects), [projects]), placeName = (dir: string) => folderNamed.get(dir)?.place ?? base(dir);
   const place = inTauri ? (folder ? placeName(folder) : "Chat") : "api-gateway";
@@ -1555,6 +1566,8 @@ export default function App() {
   const subsTab = { busy: subs.some((s) => s.status === "running"), body: <Suspense fallback={null}><SubPart part="SubsTab" subs={subs} full={subFull[active] ?? {}} open={subHere}
     onOpen={(id: string | null) => setSubOpen({ tid: active, id, focus: !!id })} onRead={(id, from) => { core.subIn(active, id, from).catch(() => {}); }}
     onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} onTranscript={(s) => setAgent({ tid: active, call: s.calls[0] })} plan={planned} cwd={view?.cwd} focus={subOpen.focus} /></Suspense> };
+  // the first message on screen, in the conversation it was seen in: its words are there, so the header needs no title
+  const [topSeen, setTopSeen] = useState<string | null>(null), titled = !fresh && topSeen !== active;
   const freshError = fresh ? [...view.blocks].reverse().find((b) => b.kind === "notice" && b.error) : undefined;
   // a send that started nothing (a message claude could not take): its error beside the box, the message back in it (the
   // core's send_rejected), on the start page and in a conversation alike (design review 13); the start page shows any
@@ -1807,8 +1820,6 @@ export default function App() {
   const title = given || (view ? shortTitle(firstAsked, false, Infinity) || "New chat" : !inTauri ? "Retry test fails on CI" : failed ? "Could not start" : resuming ? shortTitle(titleFrom(comingRow?.first ?? ""), false, Infinity) || "Opening…" : "New chat");
   // after the title, only what it left out: "— Can you find out why and fix it?", not the title's words again; nothing where
   // that cannot be said (a title without the polite opening repeated the whole message, design review 12)
-  const said = title.replace(/…$/, "").toLowerCase(), at = given ? -1 : firstAsked.toLowerCase().indexOf(said);
-  const more = at < 0 ? "" : firstAsked.slice(at + said.length).replace(/^[\s.?!,;:]+/, "");
   // the sidebar's moves (2026-12-17, mockups/projects.html): a conversation to another folder or project, a folder's projects
   // made, renamed, moved and deleted. Each says where it went, with Undo; one open in its old folder opens in its new one
   const placeOf = (sp: Spot) => `${sp.dir === home ? "Chats" : placeName(sp.dir)}${sp.group ? ` › ${sp.group}` : ""}`;
@@ -1956,14 +1967,15 @@ export default function App() {
           <div className="flex min-w-0 flex-1 items-center gap-2 font-medium">
             {noSide && <button data-side-show onClick={(e) => { e.currentTarget.focus(); if (narrow) setNavOpen(true); else foldSide(true); }} aria-label={needYou ? `Conversations, ${needYou}` : "Conversations"} {...(narrow ? { "aria-haspopup": "dialog", "aria-controls": "conversation-drawer" } as const : {})}
               title={`${needYou ? `Conversations: ${needYou}` : narrow ? "Conversations" : "Show the sidebar"} (${keysOf("⌘B")})`} className={`${macOverlay ? "" : "-ml-3"} relative grid size-7 flex-none place-items-center rounded-md text-muted hover:text-ink`}><PanelLeft size={16} strokeWidth={1.5} />{needYou && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-[7px] rounded-full bg-warn shadow-[0_0_0_2px_var(--main)]" />}</button>}
-            {inTauri && folder ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} apps={openApps} home={home} title={title} onTerminal={side && termAt === "side" ? undefined : openTerminal}
+            {inTauri && folder ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} apps={openApps} home={home} title={title} context={view ? { profile: view.profile, untrusted: view.untrusted, info: ctxBy[active] ?? null, onSettings: settingsAt } : undefined} onTerminal={side && termAt === "side" ? undefined : openTerminal}
               onOpenCli={() => toTerminal(folder)}
               dirs={view?.add_dirs ?? []} onAddDir={side ? undefined : addFolder} onRemoveDir={side ? undefined : removeFolder} />
               : <span className="min-w-0 max-w-[30%] truncate text-muted">{place}</span>}
-            {inTauri && folder && view && <ContextChip profile={view.profile} dirs={view.add_dirs ?? []} untrusted={view.untrusted}
-              info={ctxBy[active] ?? null} home={home} onSettings={(tab) => settingsAt(tab)} />}
-            {inTauri && folder && view?.worktree_isolated && <WorktreeOnly path={view.worktree_isolated.path} home={home} onLeave={side ? undefined : () => say(LEAVE_WORKTREE)} />}<span className="text-faint" aria-hidden="true">/</span><h1 key={`title:${active}`} title={firstAsked || title} className={`tz-enter truncate text-[inherit] font-[inherit] ${view && more ? "max-w-[60%] flex-none" : ""} min-w-0`}>{title}</h1>
-            {view && more && <span title={firstAsked || title} className="min-w-0 truncate text-[12px] font-normal text-faint">— {more}</span>}</div>
+            {inTauri && folder && view?.worktree_isolated && <WorktreeOnly path={view.worktree_isolated.path} home={home} onLeave={side ? undefined : () => say(LEAVE_WORKTREE)} />}
+            {/* the title once the message it is made of has scrolled away: until then it stood three times on one screen, here,
+                in the sidebar and in the message (review 55). Always there to a screen reader */}
+            <span key={`title:${active}`} className={`flex min-w-0 items-center gap-2 transition-[opacity,transform] duration-200 ease-calm ${titled ? "" : "pointer-events-none translate-y-1 opacity-0"}`}><span className="text-faint" aria-hidden="true">/</span>
+              <h1 title={firstAsked || title} className="min-w-0 truncate text-[inherit] font-[inherit]">{title}</h1></span></div>
           <div className="flex flex-none items-center gap-1.5">
             {lanes && <LanesChip lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))} activeTid={active} onSwitch={show} onCompare={() => setShowLanes(true)} />}
             <HeaderCtx.Provider value={{ modelLabel: modelLabel(models?.choices.find((c) => c.current)?.model ?? session.model), effort: session.effort,
@@ -1991,7 +2003,7 @@ export default function App() {
         : resuming && !view ? <Coming />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was
-        : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} place={side ? undefined : draftKey} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
+        : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} place={side ? undefined : draftKey} onTop={(on) => setTopSeen(on ? active : null)} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
           onEditHeld={inTauri ? (text) => { removeHeld(active, text); setDraft({ text, append: true, n: Date.now() }); } : undefined}
           onRemoveHeld={inTauri ? (text) => removeHeld(active, text) : undefined}
           onFork={inTauri && view?.session_id ? forkFrom : undefined}
@@ -2255,12 +2267,15 @@ const APP_NAMES: Record<string, string> = { files: filesApp.replace(/^the f/, "F
  * button whose menu holds the path, the work panel's terminal there, the file manager, Copy path and the other apps it
  * opens in (the header's "Open in" until then). A short header drops the branch first: when the folder's name would be cut,
  * or the title cut under 120 px. */
-function FolderPlace({ path, name, branch, apps, home, title, onTerminal, onOpenCli, dirs = [], onAddDir, onRemoveDir }: { path: string; name: string; branch: string | null; apps: string[]; home: string | null; title: string; onTerminal?: () => void;
+function FolderPlace({ path, name, branch, apps, home, title, context, onTerminal, onOpenCli, dirs = [], onAddDir, onRemoveDir }: { path: string; name: string; branch: string | null; apps: string[]; home: string | null; title: string; onTerminal?: () => void;
+  /** what goes with each message here (`ContextInfo`), a page of its own in the menu */
+  context?: Omit<Parameters<typeof ContextInfo>[0], "home" | "onBack" | "onSettings"> & { onSettings: (tab: string) => void };
   /** resume this conversation in the user's external terminal CLI (review 24, S6) */
   onOpenCli?: () => void;
   /** the folders added to the conversation (the core's `add_dirs`), Add folder… and a folder's × */
   dirs?: string[]; onAddDir?: () => void; onRemoveDir?: (path: string) => void }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null), chip = useRef<HTMLSpanElement>(null);
+  const [inside, setInside] = useState(false), tokens = (context?.info?.instructions_tokens ?? 0) + (context?.info?.mcp_tokens ?? 0);
   useLayoutEffect(() => {
     // (the title, too: a new one, or another conversation's, cuts or frees the header with no resize)
     const c = chip.current, head = c?.closest("header"), h1 = head?.querySelector("h1"), label = c?.previousElementSibling;
@@ -2277,13 +2292,15 @@ function FolderPlace({ path, name, branch, apps, home, title, onTerminal, onOpen
   const ico = { size: 14, strokeWidth: 1.5, className: "flex-none text-muted" };
   const others = [...apps.filter((a) => a !== "files" && a !== "terminal"), ...apps.filter((a) => a === "terminal")];
   return <>
-    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} aria-haspopup="menu" aria-expanded={!!at} title={tilde(path, home)}
+    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setInside(false); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} aria-haspopup="menu" aria-expanded={!!at} title={tilde(path, home)}
       className={`-ml-1.5 flex h-7 min-w-0 max-w-[45%] flex-none items-center gap-1.5 rounded-md pl-1.5 pr-1 ${at ? "bg-hover text-ink-2" : "text-muted hover:text-ink-2"}`}>
       <Folder size={14} strokeWidth={1.5} className="flex-none text-faint" /><span className="truncate">{name}</span>
       {branch && <span ref={chip} className="flex h-[22px] min-w-0 flex-none items-center gap-[5px] rounded-full border border-line px-2 text-[12px] font-normal text-ink-2 [&[hidden]]:hidden">
         <GitBranch size={12} strokeWidth={1.75} className="flex-none text-faint" /><span className="max-w-[160px] truncate">{branch}</span></span>}
       <ChevronDown size={13} strokeWidth={1.5} className="flex-none text-faint" /></button>
-    {at && <PopMenu at={at} label="Folder" anchor={button.current} onClose={() => setAt(null)}>
+    {at && inside && context && <PopMenu key="context" at={at} label="Instructions and tools" anchor={button.current} onClose={() => setAt(null)}>
+      <ContextInfo {...context} home={home} onBack={() => setInside(false)} onSettings={(tab) => { setAt(null); context.onSettings(tab); }} /></PopMenu>}
+    {at && !(inside && context) && <PopMenu key="folder" at={at} label="Folder" anchor={button.current} onClose={() => setAt(null)}>
       <div className="truncate px-3 pb-1.5 pt-1 font-mono text-[11.5px] text-faint" title={path}>{tilde(path, home)}</div>
       <MenuRule />
       {onTerminal && item(<SquareTerminal {...ico} />, "Open terminal here", onTerminal)}
@@ -2298,46 +2315,40 @@ function FolderPlace({ path, name, branch, apps, home, title, onTerminal, onOpen
           className="grid size-6 flex-none place-items-center rounded-md text-faint hover:bg-hover hover:text-ink"><X size={13} strokeWidth={1.5} /></button>}
       </div>)}
       {onAddDir && item(<FolderPlus {...ico} />, "Add folder…", onAddDir)}
+      {context && <><MenuRule />
+        <button role="menuitem" title="What goes to the model with each message here" onClick={() => setInside(true)} className={menuItem}><Layers {...ico} /><span className="flex-1">Instructions and tools</span>
+          {tokens > 0 && <span className="text-[11.5px] tabular-nums text-faint">~{short(tokens)} tokens</span>}<ChevronRight size={13} strokeWidth={1.5} className="-mr-1 flex-none text-faint" /></button></>}
       {others.length > 0 && <MenuRule />}
       {others.map((a) => item(<SquareArrowOutUpRight {...ico} />, `Open in ${APP_NAMES[a] ?? a}`, () => { if (a !== "terminal") localStorage.setItem(EDITOR, a); core.openIn(path, a).catch((e) => console.error(e)); }))}
     </PopMenu>}
   </>;
 }
 
-/** Active Context Inspector pill in a project header (review 24 S3 + review 25 S1/P4): displays real core-loaded
- * instruction files (including ~/.claude/CLAUDE.md and untracked/gitignored rules) + estimated token overhead. */
-function ContextChip({ profile, dirs, untrusted, info, home, onSettings }: {
-  profile: string; dirs: string[]; untrusted?: string | null;
+/** What goes to the model with each message of a conversation, in the folder's menu: the instruction files found, the MCP
+ * servers whose tools are described to it, the hook that runs after a reply, each with its size (the header's "Context" chip
+ * until review 55). */
+function ContextInfo({ profile, untrusted, info, home, onBack, onSettings }: {
+  profile: string; untrusted?: string | null;
   info: { instructions: { label: string; tokens: number }[]; instructions_tokens: number; mcp_on: boolean; mcp_servers: string[]; mcp_tokens: number; hook: string | null } | null;
-  home: string | null; onSettings: (tab: string) => void;
+  home: string | null; onBack: () => void; onSettings: (tab: string) => void;
 }) {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null);
-  const rules = info?.instructions ?? [];
-  const mcpCount = info?.mcp_on ? info.mcp_servers.length : 0;
-  const count = rules.length + mcpCount + (info?.hook ? 1 : 0) + dirs.length;
-  const tokEst = (info?.instructions_tokens ?? 0) + (info?.mcp_tokens ?? 0);
-  const fmtTok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+  const row = (name: string, what: string | null, none: string, tokens = 0) => (
+    <div className="px-3 py-[5px] text-[12px]">
+      <div className="flex items-baseline justify-between gap-6 text-muted">{name}{tokens > 0 && <span className="text-[11.5px] tabular-nums text-faint">~{short(tokens)} tokens</span>}</div>
+      <div className={`break-words ${what ? "font-mono text-[11.5px] text-ink" : "text-faint"}`}>{what ? tilde(what, home) : none}</div>
+    </div>);
   return <>
-    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }}
-      aria-haspopup="menu" aria-expanded={!!at} title="Active session context: instructions, MCP servers, hooks and added folders"
-      className={`flex h-6 flex-none items-center gap-1 rounded-full border border-line px-2 text-[11.5px] font-normal max-[1120px]:hidden ${at ? "bg-hover text-ink" : "text-muted hover:bg-hover hover:text-ink"}`}>
-      <Layers size={11} strokeWidth={1.75} className="flex-none text-faint" />
-      <span>Context{count > 0 ? ` ${count}` : ""}</span>
-    </button>
-    {at && <PopMenu at={at} label="Active context" anchor={button.current} onClose={() => setAt(null)}>
-      <div className="flex items-center justify-between px-3 pb-1 pt-1 text-[11.5px] font-medium text-faint">
-        <span>Session context</span>
-        {tokEst > 0 && <span className="font-normal tabular-nums">~{fmtTok(tokEst)} tok</span>}
-      </div>
-      <div className="px-3 py-1 text-[12px] text-ink-2">Profile: <span className="font-mono text-ink">{profile || "repo"}</span>{untrusted && <span className="ml-1.5 text-warn">(untrusted)</span>}</div>
-      <div className="break-words px-3 py-1 text-[12px] text-ink-2">Instructions: {rules.length ? <><span className="font-mono text-ink">{rules.map((r) => r.label).join(", ")}</span>{info?.instructions_tokens ? <span className="ml-1 text-[11px] tabular-nums text-faint">(~{fmtTok(info.instructions_tokens)} tok)</span> : null}</> : <span className="text-faint">none found</span>}</div>
-      <div className="break-words px-3 py-1 text-[12px] text-ink-2">MCP servers: {info?.mcp_on && info.mcp_servers.length > 0 ? <><span className="font-mono text-ink">{info.mcp_servers.join(", ")}</span>{info.mcp_tokens > 0 && <span className="ml-1 text-[11px] tabular-nums text-faint">(~{fmtTok(info.mcp_tokens)} tok)</span>}</> : <span className="text-faint">{info?.mcp_on ? "none added" : "off"}</span>}</div>
-      <div className="break-all px-3 py-1 text-[12px] text-ink-2">After-turn hook: {info?.hook ? <span className="font-mono text-ink">{info.hook}</span> : <span className="text-faint">none</span>}</div>
-      {dirs.length > 0 && <div className="break-words px-3 py-1 text-[12px] text-ink-2">Added folders: <span className="font-mono text-ink">{dirs.map((d) => tilde(d, home)).join(", ")}</span></div>}
-      <MenuRule />
-      <button role="menuitem" onClick={() => { setAt(null); onSettings("Tools & plugins"); }} className={menuItem}>Manage MCP &amp; plugins…</button>
-      <button role="menuitem" onClick={() => { setAt(null); onSettings("General"); }} className={menuItem}>Configure project hook…</button>
-    </PopMenu>}
+    <button role="menuitem" onClick={onBack} className={`${menuItem} text-muted`}><ChevronLeft size={14} strokeWidth={1.5} className="flex-none text-muted" />Instructions and tools</button>
+    <MenuRule />
+    <div className="w-[300px]">
+      {row("Instructions", info?.instructions.map((r) => r.label).join(", ") || null, "None found", info?.instructions_tokens)}
+      {row("MCP servers", (info?.mcp_on && info.mcp_servers.join(", ")) || null, info?.mcp_on ? "None added" : "Off", info?.mcp_on ? info.mcp_tokens : 0)}
+      {row("After each reply", info?.hook ?? null, "Nothing runs")}
+      {row("Profile", `${profile || "repo"}${untrusted ? " (not trusted)" : ""}`, "")}
+    </div>
+    <MenuRule />
+    <button role="menuitem" onClick={() => onSettings("Tools & plugins")} className={menuItem}>Manage MCP and plugins…</button>
+    <button role="menuitem" onClick={() => onSettings("General")} className={menuItem}>Set what runs after a reply…</button>
   </>;
 }
 

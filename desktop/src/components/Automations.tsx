@@ -26,7 +26,7 @@ export function AutomationsButton() {
   const { open, shown, unread, running } = useContext(AutomationsCtx), { onNewChat } = useContext(SidebarCtx);
   if (!onNewChat) return null;
   return (
-    <button onClick={open} aria-current={shown ? "page" : undefined} className={`group flex w-full items-center gap-2 rounded-md px-[9px] py-[7px] text-left text-ink transition-colors ${shown ? "bg-selected shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-hover"}`}>
+    <button onClick={open} aria-current={shown ? "page" : undefined} className={`group flex w-full items-center gap-2 rounded-md px-[9px] py-[7px] text-left text-ink transition-colors ${shown ? "bg-selected" : "hover:bg-hover"}`}>
       <CalendarClock size={16} strokeWidth={1.5} className="flex-none text-muted" /><span className="flex-1">Automations</span>
       {running ? <span title="One is running" className="size-1.5 rounded-full bg-live" /> : unread ? <span title={`${unread} new result${unread === 1 ? "" : "s"}`} className="text-[11.5px] tabular-nums text-live-ink">{unread} new</span> : null}
     </button>
@@ -194,7 +194,7 @@ function One({ saved, draft, talk, models, places, closed, onModels, onClosed, o
     <div className={col} onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && (e.key === "Enter" || e.key.toLowerCase() === "s")) { e.preventDefault(); if (!saved || changed) save(); } }}>
       <input aria-label="Name" value={d.name} placeholder={nameFrom(d.prompt) || "New automation"} onChange={(e) => set({ name: e.target.value })} spellCheck={false}
         className="tz-auto-name mb-3 w-full bg-transparent font-prose text-[26px] leading-tight tracking-[-0.02em] text-ink outline-none placeholder:text-faint" />
-      <div className="rounded-xl border border-line-strong bg-card shadow-composer focus-within:border-control">
+      <div className="rounded-xl border border-line-strong bg-card shadow-composer focus-within:border-typing">
         <textarea aria-label="What it should do" autoFocus={!saved && !d.prompt} value={d.prompt} onChange={(e) => set({ prompt: e.target.value })} placeholder="What should it do each time? It can use the project's files, commands and the web."
           className="block min-h-[84px] w-full resize-none bg-transparent px-5 pb-2 pt-4 leading-[1.6] text-ink outline-none [field-sizing:content] placeholder:text-faint" />
         <Sentence d={d} set={set} talk={talk} models={models} places={places} onModels={onModels} />

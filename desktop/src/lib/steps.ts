@@ -2,6 +2,7 @@
 // without its cd into that folder, the one file a command prints or searches (so its language), the line numbers a read or
 // a search gives (into a gutter), and whether an edit's result only says it worked.
 import { langOf } from "./markdown";
+import type { ToolStep } from "./types";
 import { editPiece, wordMarks } from "./unidiff";
 
 /** A line of a file's text in a step: its number where the result gives it, the file it is from (a search over several). */
@@ -227,10 +228,51 @@ export function rewritten(step: Call, later: Call[], cwd?: string | null): boole
   });
 }
 
+/** What an edit or a write says of itself beside its file: the lines it added and removed (`every`: a replace_all, counted
+ * once), or how long the file is that it wrote; what a write wrote over is not known to it. Null for any other call. */
+export function lineCounts(c: Call): { added: number; removed: number; every: boolean } | { lines: number } | null {
+  const text = c.input?.content, pieces = piecesOf(c);
+  if (/^(Write|write)$/.test(bare(c.name ?? "")) && typeof text === "string") return { lines: linesOf(text).length };
+  if (!pieces.length || pieces.some((p) => typeof (p.old_string ?? p.old) !== "string")) return null;
+  const all = pieces.flatMap((p) => editPiece((p.old_string ?? p.old)!, p.new_string ?? p.new ?? "").lines), of = (sign: string) => all.filter((l) => l[0] === sign).length;
+  return { added: of("+"), removed: of("-"), every: pieces.some((p) => p.replace_all === true) };
+}
+
+/** A thought this short, in characters, says why the next step is taken and nothing more. */
+const SHORT = 240;
+/** A reply's steps as they are listed, each with its place among all of them (a row keeps it as others go): a short thought
+ * is told by the step it led to, in its details (`why`), not in a row of its own. "Thought | ~17 tokens" was 6 of the 13
+ * rows of a real run (review 55). With no step after it yet, it keeps its row; one with no words is listed from 1k tokens. */
+export function listed(tools: ToolStep[]): [number, ToolStep][] {
+  const rows: [number, ToolStep][] = [];
+  let next: ToolStep | null = null;
+  for (let i = tools.length - 1; i >= 0; i--) {
+    const t = tools[i], said = t.text?.trim() ?? "";
+    if (t.kind === "thinking" && !t.running) {
+      if (!said && !/k tokens/.test(t.detail ?? "")) continue;
+      if (said && said.length <= SHORT && next) { next.why = next.why ? `${said}\n${next.why}` : said; continue; }
+    }
+    const row = { ...t };
+    // (a subagent's row is its own card, which tells no thought)
+    if (t.kind === "tool") next = t.sub ? null : row;
+    rows.push([i, row]);
+  }
+  return rows.reverse();
+}
+
 /** A check: `npx tsx -e 'import("./src/lib/steps.ts").then(m => m.demo())'`. */
 export function demo() {
   const eq = (got: unknown, want: unknown, what: string) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`steps: ${what}: ${JSON.stringify(got)}`); };
   const P = "/Users/x/api-gateway";
+  // what an edit changed, what a write left
+  eq([lineCounts({ name: "Edit", input: { old_string: "a\nb\nc", new_string: "a\nB\nc\nd" } }), lineCounts({ name: "edit", input: { old: "x", new: "y", replace_all: true } }), lineCounts({ name: "MultiEdit", input: { edits: [{ old_string: "a", new_string: "b" }, { old_string: "c", new_string: "" }] } })],
+    [{ added: 2, removed: 1, every: false }, { added: 1, removed: 1, every: true }, { added: 1, removed: 2, every: false }], "lineCounts of edits");
+  eq([lineCounts({ name: "mcp__lean__write", input: { content: "a\nb\n" } }), lineCounts({ name: "Bash", input: { command: "ls" } }), lineCounts({ name: "Edit", input: {} })], [{ lines: 2 }, null, null], "lineCounts of a write, of anything else");
+  // a short thought goes into the step it led to; the last one, a long one, one still coming keep their rows
+  const th = (text: string, more: Partial<ToolStep> = {}): ToolStep => ({ kind: "thinking", verb: "Thought", target: "", secs: 0, ok: true, text, ...more }), did = (target: string): ToolStep => ({ kind: "tool", verb: "Read", target, secs: 0, ok: true });
+  const rows = (l: ToolStep[]) => listed(l).map(([i, t]) => [i, t.kind === "tool" ? t.target : t.text, ...(t.why ? [t.why] : [])]);
+  eq(rows([th("Look first."), th("Then there."), did("a"), did("b"), th("x".repeat(300)), did("c"), th("Done now.")]), [[2, "a", "Look first.\nThen there."], [3, "b"], [4, "x".repeat(300)], [5, "c"], [6, "Done now."]], "short thoughts");
+  eq(rows([th("", { detail: "~17 tokens" }), th("", { detail: "~2.1k tokens" }), did("a"), th("Hm", { running: true })]), [[1, ""], [2, "a"], [3, "Hm"]], "thoughts without words, and one still coming");
   // the language from a path, and from a command
   eq(["a/b.tsx", "x.PY", "ci.yml", "Dockerfile", "notes.md", "LICENSE", "C:\\w\\q.rs"].map(langOf), ["ts", "py", "yaml", "sh", "md", null, "rs"], "langOf");
   eq(printedFile("sed -n 1,40p summary.unit.ts"), { file: "summary.unit.ts", numbered: false }, "sed -n");

@@ -69,7 +69,9 @@ export type ViewBlock =
   /** `check`: the reply's answer to the own loop's pass note, split off its words (newer cores): a quiet line in the fold */
   | { kind: "text"; text: string; live: boolean; check?: string }
   | { kind: "thinking"; tokens: number; live: boolean; text?: string }
-  | { kind: "tool"; id: string; name: string; input: Record<string, unknown> | null; result?: string; error: boolean; declined?: boolean; secs?: number; running: boolean; stopped?: boolean }
+  | { kind: "tool"; id: string; name: string; input: Record<string, unknown> | null; result?: string; error: boolean; declined?: boolean; secs?: number; running: boolean; stopped?: boolean;
+      /** a command's tests, passed and failed, where its output sums them up (newer cores) */
+      tests?: [number, number] | null }
   | { kind: "done"; ok: boolean; secs: number; turns: number; cost: number; usage: Usage; stopped: boolean;
       routed_chat?: boolean;
       /** a failed turn that waits for something of the user's: another key, signing in again, money on the account */
@@ -106,6 +108,8 @@ type Usage = { input: number; cache_write: number; cache_read: number; output: n
 export type View = {
   blocks: ViewBlock[]; model: string; effort: string; cwd: string; profile: string; mode: string; activity: string;
   model_restore?: { model: string; waiting: boolean } | null;
+  /** the saved pick a conversation starts on was taken in: until then `model` and `effort` are the core's own start (newer cores) */
+  restored?: boolean;
   /** `context_window` null: the model's window is not known (a local model), and no share of it is shown */
   cost: number; usage: Usage; turns: number; context: number; context_window?: number | null;
   /** the model's whole window where `context_window` is what of it a request may fill (the own loop: less the output the

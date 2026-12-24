@@ -46,6 +46,10 @@ export type ToolStep = {
   unsure?: boolean[];
   /** the subagent an Agent call started (core subagents.rs): its row in the fold, or "Started … in the background" */
   sub?: Sub;
+  /** a command's tests, passed and failed, where its output sums them up (newer cores) */
+  tests?: [number, number] | null;
+  /** the short thought that led to it, shown in its details (lib/steps.ts `listed`) */
+  why?: string;
 };
 export type ChangedFile = { path: string; added: number | null; removed: number | null; status: string };
 /** What one turn changed (the core's git snapshots before and after it). */

@@ -396,7 +396,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
         onDragOver={(e) => { if (readOnly || !e.dataTransfer?.types.includes("Files")) return; e.preventDefault(); }}
         onDragLeave={() => { dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false); }}
         onDrop={() => { dragDepth.current = 0; setDragging(false); }}
-        className="relative mx-auto max-w-[700px] rounded-xl border border-line-strong bg-card py-2 pl-4 pr-3 pt-3 shadow-composer focus-within:border-accent">
+        className="relative mx-auto max-w-[700px] rounded-xl border border-line-strong bg-card py-2 pl-4 pr-3 pt-3 shadow-composer focus-within:border-typing">
         {dragging && (
           <div aria-hidden="true" className="pointer-events-none absolute inset-0 z-20 grid place-items-center rounded-xl border-[1.5px] border-dashed border-live bg-[color-mix(in_srgb,var(--live)_10%,var(--card))] text-[13px] font-medium text-live-ink backdrop-blur-[2px]">
             Drop files or images to attach

@@ -2051,6 +2051,9 @@ fn app_server(a: &Args) -> Result<()> {
     let mut feeds: HashMap<String, AgentFeed> = HashMap::new();
     // the turn Redo takes back now (the newest undo, while nothing was sent since), for the cards' Redo
     let redo_top: std::cell::Cell<Option<usize>> = std::cell::Cell::new(None);
+    // the window's saved pick was taken in (it runs, or it cannot): until then the view's model is the start's own, and the
+    // window shows the pick instead (every new conversation said "Sonnet 5.5" for a moment, whatever was picked, review 55)
+    let restored = std::cell::Cell::new(false);
     let emit = |s: &Session, untrusted: &Option<String>, live: &live::Live, restore: Option<&SavedModelRestore>| {
         let mut prev = sent.borrow_mut();
         let (old_blocks, old_calls, old_subs) = &mut *prev;
@@ -2064,6 +2067,9 @@ fn app_server(a: &Args) -> Result<()> {
         debug_assert!(s.view()["blocks"].as_array().unwrap()[..at].iter().map(sent_hash).eq(old_blocks[..at].iter().copied()), "a block changed unseen before {at}");
         if let Some(r) = restore {
             v["model_restore"] = json!({"model": r.request["model"], "waiting": r.waiting_for.is_some()});
+        }
+        if restored.get() {
+            v["restored"] = json!(true);
         }
         for (key, from_key, old, at) in [("blocks", "from", old_blocks, at), ("subagents", "subagents_from", old_subs, 0)] {
             let items = v[key].take();
@@ -2766,6 +2772,7 @@ fn app_server(a: &Args) -> Result<()> {
                             picked |= cmd["restore"] != true || cmd["url"].is_string();
                             let cs = app_catalog()?;
                             if cmd["restore"] == true {
+                                restored.set(true);
                                 model_restore = restore_saved_model(&mut live, &mut s, &cs, cmd, &model_lists.pending);
                             } else if let Some(c) = app_model_choice(&cs, &cmd) {
                                 match app_pick_model(&mut live, &mut s, &c, &cmd) {

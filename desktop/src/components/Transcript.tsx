@@ -11,7 +11,8 @@ import { attachments, generated, IMAGE_FILE, pctText, tenths, usd, usdExact, typ
 import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep } from "./Sep";
 import { timeName } from "../lib/usage";
-import { quietButton } from "./Controls";
+import { listed } from "../lib/steps";
+import { plainButton, quietButton } from "./Controls";
 import { Mark } from "./Mark";
 import { Tokens } from "./Stats";
 import type { Live } from "../lib/live";
@@ -54,6 +55,8 @@ type Props = {
   editFrom?: number;
   /** follows the rail's "tazuna-jump" (not the side chat's transcript) */
   jumps?: boolean;
+  /** the conversation's first message comes on screen, or leaves it */
+  onTop?: (seen: boolean) => void;
   /** runs the last failed turn again, without a second message (core C11) */
   onRetry?: () => void;
   /** a message waiting behind the reply: stop the reply and send this one now */
@@ -109,7 +112,7 @@ function CheckRow({ c, undone, className = "" }: { c: Checked; undone?: boolean;
 const Whole = ({ w }: { w: NonNullable<Checked["whole"]> }) => <>{w.fixes} fix round{w.fixes === 1 ? "" : "s"}<Sep />
   {w.cost == null ? "cost not known" : <>{priceSaid(w.cost, nearOf(w))}{w.plan && " at API prices"}</>} and {dur(w.secs)} in all</>;
 
-/** What a turn changed: each file with its lines added and removed and its diff; undo for the last turn. */
+/** What a turn changed: each file with its lines added and removed, a row that opens its diff; undo for the last turn. */
 function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }: { change: Change; checked?: Checked; busy?: boolean; onDiff?: Props["onDiff"]; onUndo?: Props["onUndo"]; onRedo?: Props["onRedo"]; onReview?: Props["onReview"] }) {
   const [all, setAll] = useState(false);
   // what a build or test run wrote (bytecode, caches) after the files the turn edited, folded into one row until opened
@@ -119,10 +122,10 @@ function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }:
   const files = all ? listed : listed.slice(0, 6);
   return (
     <div className="mt-1 rounded-lg border border-line bg-card text-[12.5px]">
-      {/* undone: its files go faint, not see-through (at 60% they read 2.5-3.4:1, review 29), and there is no diff to show, so no
-          button for one: the files are as they were. Its footer (and Redo there) stays */}
-      {files.map((f) => (
-        <div key={f.path} className={`flex items-center gap-2.5 border-b border-line-soft px-3 py-[7px] last:border-b-0 ${change.undone ? "min-h-[41px]" : ""}`}>
+      {/* undone: its files go faint, not see-through (at 60% they read 2.5-3.4:1, review 29), and there is no diff to show, so
+          the row opens none: the files are as they were. Its footer (and Redo there) stays */}
+      {files.map((f) => {
+        const row = "flex w-full items-center gap-2.5 border-b border-line-soft px-3 py-[8px] text-left last:border-b-0 first:rounded-t-[9px]", said = <>
           <span className={`flex min-w-0 flex-1 items-center gap-[7px] font-mono text-[12px] ${change.undone ? "text-faint" : "text-ink-2"}`} title={`${STATUS[f.status] ?? f.status}: ${f.path}`}>
             <FileText size={14} strokeWidth={1.5} className="flex-none" /><span className="truncate">{f.path}</span>
             {f.status !== "M" && <span className="flex-none font-sans text-[11px] text-faint">{STATUS[f.status] ?? f.status}</span>}
@@ -133,24 +136,27 @@ function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }:
             {f.added > 0 && <span className={`text-[12px] font-medium tabular-nums ${change.undone ? "text-faint line-through" : "text-ok"}`}>+{f.added}</span>}
             {(f.removed ?? 0) > 0 && <span className={`text-[12px] font-medium tabular-nums ${change.undone ? "text-faint line-through" : "text-bad"}`}>−{f.removed}</span>}
           </>}
-          {!change.undone && <button disabled={!onDiff} title={!onDiff ? "Diff — available in the desktop app" : undefined} onClick={() => onDiff?.(change.turn, f.path)} className={quietButton}>Diff</button>}
-        </div>
-      ))}
+          </>;
+        // (undone, it keeps its height: nothing under the card moves)
+        return change.undone || !onDiff ? <div key={f.path} className={`${row} ${change.undone ? "pr-[38px]" : ""}`}>{said}</div>
+          : <button key={f.path} onClick={() => onDiff(change.turn, f.path)} aria-label={`${f.path}: show what changed`} className={`group/file ${row} hover:bg-hover focus-visible:-outline-offset-2`}>{said}
+            <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" className="flex-none text-faint group-hover/file:text-ink-2" /></button>;
+      })}
       {side.length > 0 && made.length > 0 && !showSide && (
         <button data-more onClick={() => setShowSide(true)} title={side.map((f) => f.path).join("\n")}
           className="flex w-full items-center gap-2.5 border-b border-line-soft px-3 py-[7px] text-left text-[12px] text-faint hover:bg-hover">
           <span className="flex-1">{side.length} generated file{side.length === 1 ? "" : "s"} (caches, build output)</span><span className="text-accent-ink">Show</span>
         </button>)}
       {checked && <CheckRow c={checked} undone={change.undone} className="border-b border-line-soft" />}
-      <div className="flex items-center gap-2 px-3 py-[7px] text-[12px] text-muted">
+      <div className="flex min-h-[38px] items-center gap-1 py-[5px] pl-3 pr-1.5 text-[12px] text-muted">
         <span className="flex-1">{made.length || change.files.length} file{(made.length || change.files.length) === 1 ? "" : "s"} changed in this turn{checked?.whole && <><Sep /><Whole w={checked.whole} /></>}
           {listed.length > 6 && !all && <button data-more onClick={() => setAll(true)} className="ml-2 text-accent-ink">Show all</button>}</span>
         {!change.undone && onReview && <button onClick={() => onReview(change.turn)} title="Go through this turn's changes piece by piece"
-          className={quietButton}>Review</button>}
-        {change.undone ? <span className="flex items-center gap-2 text-faint">Undone
-            {change.canRedo && onRedo && <button disabled={busy} onClick={() => onRedo(change.turn)} title="Put these files back as this turn left them" className={quietButton}>Redo</button>}</span>
+          className={`${plainButton} text-accent-ink`}>Review</button>}
+        {change.undone ? <span className="flex items-center gap-1 text-faint">Undone
+            {change.canRedo && onRedo ? <button disabled={busy} onClick={() => onRedo(change.turn)} title="Put these files back as this turn left them" className={`${plainButton} text-accent-ink`}>Redo</button> : <span className="w-1.5" />}</span>
           : change.canUndo && <button disabled={busy || !onUndo} onClick={() => onUndo?.(change.turn)} title={!onUndo ? "Undo — available in the desktop app" : "Put these files back as they were before this turn"}
-              className={quietButton}>Undo</button>}
+              className={`${plainButton} text-muted hover:text-ink`}>Undo</button>}
       </div>
     </div>
   );
@@ -174,7 +180,7 @@ export const Coming = () => (
 /** No first token for this long: the live status says the provider is silent, with Stop and Change model (review 20). */
 const SILENT_MS = 30_000;
 
-export function Transcript({ messages, activity, jumps = true, ...props }: Props) {
+export function Transcript({ messages, activity, jumps = true, onTop, ...props }: Props) {
   const { busy, editFrom } = props;
   // Retry runs the last failed turn again: only the last reply's error card offers it
   // and in a plain chat the last answer with a receipt keeps its line: not the last reply, which a failure or a stop at once
@@ -213,6 +219,17 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
     if (m == null || messages.length <= m) return;
     if (hidden > m) setLimit(messages.length - m); else page.back();
   });
+  // (measured before the first paint, after the page went to its end: the title over it never flashes)
+  const first = hidden === 0 && messages.length > 0;
+  useLayoutEffect(() => {
+    const root = page.box.current, el = first ? root?.querySelector('[data-msg="0"]') : null;
+    if (!onTop || !root || !el) { onTop?.(false); return; }
+    const top = 20, r = el.getBoundingClientRect(), b = root.getBoundingClientRect();
+    onTop(r.bottom > b.top + top && r.top < b.bottom);
+    const io = new IntersectionObserver((all) => onTop(all[all.length - 1].isIntersecting), { root, rootMargin: `-${top}px 0px 0px 0px` });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [first]);
   // the rail's list of your messages (or a plugin) asks for message i with a "tazuna-jump" event: drawn if it was not, then
   // scrolled to
   const [jump, setJump] = useState<number | null>(null);
@@ -475,8 +492,8 @@ function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, comp
       </div>
       {shown && (
         <div ref={body} className="ml-[5px] mt-1 flex flex-col gap-0.5 border-l border-line pl-3.5">
-          {/* a short thought with nothing to read is no step of its own (rows of "Thought ~14 tokens" between the commands) */}
-          {tools.filter((t) => !(t.kind === "thinking" && !t.running && !t.text?.trim() && !/k tokens/.test(t.detail ?? ""))).map((t, j, shown) => <Slot key={j} name="tool.view" props={{ step: t, solo: thoughtOnly && shown.length === 1 }} only />)}
+          {/* a short thought is no step of its own (rows of "Thought ~14 tokens" between the commands): `listed` */}
+          {listed(tools).map(([k, t], _, shown) => <Slot key={k} name="tool.view" props={{ step: t, solo: thoughtOnly && shown.length === 1 }} only />)}
         </div>
       )}
     </div>
@@ -559,10 +576,10 @@ export function UserMessage({ message: m }: { message: Message }) {
       <div className="flex items-start gap-1">
         {/* a long message (a pasted log, eight lines of links) folds to six lines; all of it on a click (design review 5) */}
         <div className="min-w-0">
-          {/* your message: the field block with an accent edge on its left, the turn's start you scan for (review 16: a small
-              grey pill; the terminal's ▎ bar marked it better) */}
+          {/* your message: the field block, the turn's start you scan for. Until review 55 with the accent down its left edge,
+              bent round the block's corners: every message had one, and so had the chosen row beside them */}
           {said && <div className={`inline-block max-w-full select-text rounded-lg px-3.5 py-2.5 text-ink ${m.queued
-            ? "border border-dashed border-line-strong bg-card" : "bg-field shadow-[inset_2px_0_0_color-mix(in_srgb,var(--accent)_65%,transparent)]"}`}>
+            ? "border border-dashed border-line-strong bg-card" : "bg-field"}`}>
             {/* as typed or pasted: its line breaks and tabs kept (a pasted table or list ran together into one paragraph) */}
             <div className={`whitespace-pre-wrap break-words ${!all && long ? "line-clamp-6" : ""}`}>{inlineCode(said)}</div>
             {long && <button onClick={() => setAll(!all)} className="mt-1 inline-flex min-h-6 items-center rounded px-1.5 -ml-1.5 text-[12px] text-muted hover:bg-hover hover:text-ink">{all ? "Show less" : "Show all"}</button>}
