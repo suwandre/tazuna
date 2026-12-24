@@ -8,6 +8,8 @@
 Forwarding holds the real key, pins the upstream provider and the effort, and answers 402 once the calls cost --max-usd: what
 the upstream says a call cost, or with --price (input, cached, output per million) what its tokens come to. tazuna shapes its
 requests by the address: for Mortera hand it http://172.17.0.1:8790/mortera.cloud/v1.
+--repair N asks up to N times more when an answer arrives with neither text nor a tool call (Mortera lost about 4% of GLM-5.3 Flash's
+on 2026-12-24): the agent sees one answer, the log every call. For an agent that takes such an answer as the end of its task (pi).
 Replaying answers the first call of a trial with one bash call that runs script.sh, and the next with a closing line."""
 import argparse, json, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -23,6 +25,8 @@ ap.add_argument("--only", help="upstream provider(s), comma-separated")
 ap.add_argument("--effort")
 ap.add_argument("--price", type=lambda v: [float(x) for x in v.split(",")], help="USD per million: input,cached,output")
 ap.add_argument("--max-usd", type=float, default=1.0)
+ap.add_argument("--repair", type=int, default=0)
+ap.add_argument("--dump", help="a folder for the raw stream of every empty answer")
 ap.add_argument("--replay")
 A = ap.parse_args()
 KEY = Path(A.key_file).expanduser().read_text().strip() if A.key_file else ""
@@ -78,40 +82,75 @@ class H(BaseHTTPRequestHandler):
             q["stream_options"] = {"include_usage": True}
         if not A.price:
             q["usage"] = {"include": True}
-        t0, usage, who, data = time.time(), {}, None, json.dumps(q).encode()
-        req = urllib.request.Request(A.upstream + "/chat/completions", data,
-                                     {"content-type": "application/json", "authorization": "Bearer " + KEY})
-        try:
-            r = urllib.request.urlopen(req, timeout=900)
-        except urllib.error.HTTPError as e:
-            body = e.read()
-            row(trial=trial, status=e.code, error=body[:300].decode("utf-8", "replace"), s=round(time.time() - t0, 1))
-            return self.send(e.code, body)
-        except OSError as e:
-            row(trial=trial, status=502, error=str(e)[:300])
-            return self.send(502, b'{"error":{"message":"upstream unreachable"}}')
-        try:
-            if q.get("stream"):
-                self.send_response(200)
-                self.send_header("content-type", "text/event-stream")
-                self.end_headers()
-                for line in r:
-                    if line.startswith(b"data: {"):
-                        try:
-                            d = json.loads(line[6:])
-                            usage, who = d.get("usage") or usage, d.get("provider") or who
-                        except ValueError:
-                            pass
-                    self.wfile.write(line)
-                    self.wfile.flush()
-            else:
-                body = r.read()
-                d = json.loads(body)
-                usage, who = d.get("usage") or {}, d.get("provider")
-                self.send(200, body)
-        finally:  # a container that is gone mid-answer still cost what it cost
-            row(trial=trial, status=200, provider=who, input=usage.get("prompt_tokens"), output=usage.get("completion_tokens"),
-                effort=q.get("reasoning_effort") or q.get("reasoning"), cached=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"), cost=cost(usage, len(data)), s=round(time.time() - t0, 1))
+        data, begun = json.dumps(q).encode(), False
+        for left in range(A.repair, -1, -1):
+            t0, usage, who, empty = time.time(), {}, None, False
+            req = urllib.request.Request(A.upstream + "/chat/completions", data, {"content-type": "application/json", "authorization": "Bearer " + KEY})
+            try:
+                r = urllib.request.urlopen(req, timeout=900)
+            except urllib.error.HTTPError as e:
+                body = e.read()
+                row(trial=trial, status=e.code, error=body[:300].decode("utf-8", "replace"), s=round(time.time() - t0, 1))
+                return None if begun else self.send(e.code, body)
+            except OSError as e:
+                row(trial=trial, status=502, error=str(e)[:300])
+                return None if begun else self.send(502, b'{"error":{"message":"upstream unreachable"}}')
+            try:
+                if q.get("stream"):
+                    if not begun:
+                        self.send_response(200)
+                        self.send_header("content-type", "text/event-stream")
+                        self.end_headers()
+                        begun = True
+                    usage, who, empty = self.relay(r, left, trial)
+                else:
+                    body = r.read()
+                    d = json.loads(body)
+                    usage, who = d.get("usage") or {}, d.get("provider")
+                    c = (d.get("choices") or [{}])[0]
+                    m = c.get("message") or {}
+                    empty = not (m.get("content") or "").strip() and not m.get("tool_calls") and c.get("finish_reason") != "length"
+                    if not (empty and left):
+                        self.send(200, body)
+            finally:  # a container that is gone mid-answer still cost what it cost
+                row(trial=trial, status=200, provider=who, input=usage.get("prompt_tokens"), output=usage.get("completion_tokens"),
+                    effort=q.get("reasoning_effort") or q.get("reasoning"), cached=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
+                    cost=cost(usage, len(data)), s=round(time.time() - t0, 1), **({"empty": True} if empty else {}))
+            if not empty:
+                return
+
+    def relay(self, r, left, trial):
+        """Passes a stream on as it comes. Its end (finish_reason, usage, DONE) waits until the answer is known to hold something:
+        an empty one with tries left ends without an end, and the next try goes on in the same stream."""
+        usage, who, some, fin, end, raw = {}, None, False, None, [], []
+        for line in r:
+            if A.dump:
+                raw.append(line)
+            hold = line.startswith(b"data: [DONE]")
+            if line.startswith(b"data: {"):
+                try:
+                    d = json.loads(line[6:])
+                    usage, who = d.get("usage") or usage, d.get("provider") or who
+                    for c in d.get("choices") or []:
+                        m = c.get("delta") or {}
+                        some = some or bool((m.get("content") or "").strip() or m.get("tool_calls"))
+                        fin = c.get("finish_reason") or fin
+                    hold = bool(fin)
+                except ValueError:
+                    pass
+            if A.repair and (hold or end):
+                end.append(line)
+                continue
+            self.wfile.write(line)
+            self.wfile.flush()
+        empty = not some and fin != "length"
+        if empty and A.dump:
+            Path(A.dump).mkdir(exist_ok=True)
+            (Path(A.dump) / f"{trial}-{time.time():.0f}.sse").write_bytes(b"".join(raw))
+        if not (empty and left):
+            self.wfile.write(b"".join(end))
+            self.wfile.flush()
+        return usage, who, empty
 
     def replay(self, q, trial):
         done = any(m.get("role") == "tool" for m in q["messages"])

@@ -16,6 +16,7 @@ ap = argparse.ArgumentParser()
 ap.add_argument("tasks"), ap.add_argument("--out", required=True), ap.add_argument("--calls", required=True), ap.add_argument("--binary", required=True)
 ap.add_argument("--slots", type=int, default=5), ap.add_argument("--model", default="glm-5.3-flash"), ap.add_argument("--effort", default="low")
 ap.add_argument("--meter", default="http://172.17.0.1:8800/mortera.cloud/v1"), ap.add_argument("--price", default="0.014,0.00276,0.0466")
+ap.add_argument("--agents", default="tazuna,pi")
 A = ap.parse_args()
 OUT = Path(A.out).expanduser()
 WHERE = {"terminal-bench-2.1": HOME / "tb21/tasks", "deep-swe": HOME / "deepswe/tasks"}
@@ -24,6 +25,7 @@ AGENTS = {
         "binary": A.binary, "effort": A.effort, "meter": A.meter, "price": A.price, "context_window": 1_000_000}},
     "pi": {"name": "pi_agent:ControlPi", "model_name": f"control/{A.model}", "kwargs": {"thinking": A.effort, "meter": A.meter}},
 }
+AGENTS = {a: AGENTS[a] for a in A.agents.split(",")}
 LOCK = threading.Lock()
 
 
