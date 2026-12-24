@@ -7,10 +7,16 @@ edition = "2024"
 anyhow = "1.0.104"
 # gzip for models.dev's catalog: its built-in copy and the daily download (inflate only, ~17 KB of binary)
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+# the picture of a phone's pairing link (phone/host.rs); no dependencies of its own
+qrcodegen = "1.8.0"
 ratatui = { version = "0.30.2", features = ["unstable-backend-writer"] }
 # RSA signature checks for Sign in with ChatGPT's ID token (oauth.rs); already in the build under rustls (ureq), so it adds
 # only the few functions used
 ring = { version = "0.17.14", default-features = false, features = ["alloc"] }
+# the phone's connection to the relay stays open both ways (phone/relay.rs), which ureq does not do; both are in the build
+# under it already
+rustls = { version = "0.23.45", default-features = false, features = ["ring", "std", "tls12"] }
+webpki-roots = "1.0.9"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["preserve_order"] }
 tachyonfx = "0.25.2"

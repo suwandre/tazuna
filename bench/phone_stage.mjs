@@ -46,14 +46,14 @@ const model = createServer((req, res) => {
 });
 export const MODEL = { model: "stand-in", url: "http://127.0.0.1:8000/v1", key_env: "VLLM_API_KEY", effort: "low" };
 
-/** `web`: the folder of the phone's page, served by the host. */
-export async function stage(exe, web) {
+/** `web`: the folder of the phone's page, served by the host. `more`: into the environment. */
+export async function stage(exe, web, more = {}) {
   await new Promise((r) => model.listen(8000, "127.0.0.1", r));
   const EXE = path.resolve(exe), PORT = 20000 + Math.floor(Math.random() * 20000), cache = path.join(os.homedir(), ".cache");
   fs.mkdirSync(cache, { recursive: true });
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(cache, "tazuna-phone-"))), home = path.join(tmp, "home"), repo = path.join(tmp, "work", "proj"), kept = path.join(home, ".local/share/tazuna/phone");
   for (const d of [home, repo]) fs.mkdirSync(d, { recursive: true });
-  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(TAZUNA|CLAUDE|ANTHROPIC|OPENAI)/.test(k))), HOME: home, USERPROFILE: home, TAZUNA_PHONE_PORT: String(PORT), VLLM_API_KEY: "x", ...(web ? { TAZUNA_PHONE_WEB: path.resolve(web) } : {}) };
+  const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(TAZUNA|CLAUDE|ANTHROPIC|OPENAI)/.test(k))), HOME: home, USERPROFILE: home, TAZUNA_PHONE_PORT: String(PORT), VLLM_API_KEY: "x", ...(web ? { TAZUNA_PHONE_WEB: path.resolve(web) } : {}), ...more };
   const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: repo, env });
   git("init", "-q", "-b", "main");
   fs.writeFileSync(path.join(repo, "a.txt"), "a\n");

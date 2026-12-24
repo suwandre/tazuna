@@ -28,6 +28,7 @@ function phoneOf(pc, me) {
   return f;
 }
 
+const secretOf = (shown) => unb64(/#c=([\w-]+)/.exec(shown.link)[1]);
 const prompts = (f) => f.talk.blocks.filter((b) => b.kind === "prompt").map((b) => b.text);
 
 const w = openWindow();
@@ -40,10 +41,10 @@ try {
   // pairing
   w.say({ op: "phone", do: "pair", req: 2 });
   const shown = (await until("a code is shown", () => w.phone?.code && w.phone))?.code;
-  ok("the code is short and the link's secret is long", /^[A-Z2-9]{8}$/.test(shown.code) && unb64(shown.secret).length === 16, shown);
+  ok("the code is short and the link's secret is long", /^[A-Z2-9]{8}$/.test(shown.code) && secretOf(shown).length === 16 && shown.qr.length > 20, shown);
   const me = await makeMe(), url = `ws://127.0.0.1:${PORT}/ws`;
   let number = null;
-  const pairing = connectNew(url, me, "Test phone", unb64(shown.secret), false, (n) => (number = n));
+  const pairing = connectNew(url, me, "Test phone", secretOf(shown), false, (n) => (number = n));
   const asks = (await until("the computer asks", () => w.phone?.asks && w.phone))?.asks;
   await until("the phone shows a number", () => number);
   ok("both screens show one number", asks.number === number && /^\d{3} \d{3}$/.test(number), [asks, number]);

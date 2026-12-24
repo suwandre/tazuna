@@ -6,6 +6,7 @@
 
 pub mod host;
 pub mod link;
+pub mod relay;
 pub mod seal;
 pub mod serve;
 pub mod view;
@@ -17,6 +18,15 @@ use serde_json::{Value, json};
 use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+
+/// The relay that phones reach this computer through, and whose site has their page. (Another one, of your own: `relay` in
+/// phone.json; TAZUNA_PHONE_RELAY while it is worked on.)
+const RELAY: &str = "";
+
+pub fn relay_of(conf: &Value) -> Option<String> {
+    let set = std::env::var("TAZUNA_PHONE_RELAY").ok().or_else(|| conf["relay"].as_str().map(String::from));
+    Some(set.unwrap_or_else(|| RELAY.into()).trim_end_matches('/').to_string()).filter(|r| !r.is_empty())
+}
 
 /// The file that says a phone is set up.
 pub const ON: &str = "on";

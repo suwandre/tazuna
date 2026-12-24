@@ -2,12 +2,12 @@
 //! to the user's own devices, with its certificate. A browser of this computer reaches it too, and a page of any site could
 //! try: it gets no further than the first word without a paired phone's key.
 
-use super::{host::{Ev, Out}, seal::MOST, ws::{self, Got}};
+use super::{host::{Ev, Out, Post}, seal::MOST, ws::{self, Got}};
 use anyhow::{Result, ensure};
 use std::io::{BufReader, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::{Arc, atomic::{AtomicUsize, Ordering}, mpsc::Sender};
+use std::sync::{Arc, atomic::{AtomicUsize, Ordering}, mpsc::{RecvTimeoutError, Sender, channel}};
 use std::time::Duration;
 
 /// Connections at once: a phone keeps one, its browser asks for a few files beside it.
@@ -41,7 +41,8 @@ fn one(mut s: TcpStream, tx: &Sender<Ev>, next: &AtomicUsize) -> Result<()> {
     let mut words = first.split(' ');
     let (method, path) = (words.next().unwrap_or_default(), words.next().unwrap_or_default().split(['?', '#']).next().unwrap_or_default());
     if path != "/ws" {
-        let (code, kind, body) = if method == "GET" { file(path) } else { (405, "text/plain", b"GET only".to_vec()) };
+        // (a typed code, whose computer the relay looks up: here there is one)
+        let (code, kind, body) = if path == "/code" { (200, "application/json", br#"{"r":""}"#.to_vec()) } else if method == "GET" { file(path) } else { (405, "text/plain", b"GET only".to_vec()) };
         // what the page may do: its own files, and its connection; no other page may show it in a frame
         write!(s, "HTTP/1.1 {code}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
             Content-Security-Policy: {POLICY}\r\nConnection: close\r\n\r\n", body.len())?;
@@ -56,36 +57,34 @@ fn one(mut s: TcpStream, tx: &Sender<Ev>, next: &AtomicUsize) -> Result<()> {
     // (a phone that went out of reach says nothing any more: the pings below, unanswered, end it)
     s.set_read_timeout(Some(Duration::from_secs(70)))?;
     let id = next.fetch_add(1, Ordering::Relaxed) as u64;
-    let (out, rx) = Out::new();
-    let waiting = out.waiting.clone();
+    let (to, rx) = channel::<Post>();
+    let out = Out::new(to, 0);
     let mut w = s.try_clone()?;
     std::thread::spawn(move || {
         loop {
-            let frame = match rx.recv_timeout(Duration::from_secs(30)) {
-                Ok(Got::Text(t)) => ws::text(&t, false),
-                Ok(Got::Bytes(b)) => ws::bytes(&b, false),
-                Ok(Got::Ping(p)) => ws::pong(&p, false),
+            let post = rx.recv_timeout(Duration::from_secs(30));
+            let frame = match post.as_ref().map(|p| &p.what) {
+                Ok(Got::Text(t)) => ws::text(t, false),
+                Ok(Got::Bytes(b)) => ws::bytes(b, false),
+                Ok(Got::Ping(p)) => ws::pong(p, false),
                 Ok(Got::Pong) => continue,
-                Err(std::sync::mpsc::RecvTimeoutError::Timeout) => ws::ping(false),
-                Ok(Got::Close) | Err(_) => {
+                Err(RecvTimeoutError::Timeout) => ws::ping(false),
+                Ok(Got::Close) | Err(RecvTimeoutError::Disconnected) => {
                     let _ = w.write_all(&ws::close(false));
                     break;
                 }
             };
-            let sent = w.write_all(&frame);
-            waiting.fetch_sub(1, Ordering::Relaxed);
-            if sent.is_err() {
+            if w.write_all(&frame).is_err() {
                 break;
             }
         }
         let _ = w.shutdown(std::net::Shutdown::Both);
     });
-    let back = out.to.clone();
-    let _ = tx.send(Ev::Phone(id, out));
+    let _ = tx.send(Ev::Phone(id, out.clone()));
     let mut r = ws::Reader::new(r, MOST);
     while let Ok(m) = r.next() {
         match m {
-            Got::Ping(p) => drop(back.send(Got::Ping(p))),
+            Got::Ping(p) => out.send(Got::Ping(p)),
             Got::Pong => {}
             Got::Close => break,
             m => ensure!(tx.send(Ev::Got(id, m)).is_ok(), "the host ended"),

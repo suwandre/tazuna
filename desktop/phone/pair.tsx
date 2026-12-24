@@ -4,14 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import { app, useApp } from "./app";
 import { Icon, Mark } from "./bits";
 import { In, Stay } from "./move";
-import { connectNew, type Pc } from "./net.ts";
+import { connectNew, whereIs, type Pc } from "./net.ts";
 import { unb64 } from "./seal.ts";
 
 const nav = navigator as Navigator & { standalone?: boolean };
 const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1), installed = nav.standalone === true || matchMedia("(display-mode: standalone)").matches;
 /** The code a scanned link carries, after its `#`: it never leaves the phone with a request. `r`: the room of the relay. */
 export const linked = () => { const p = new URLSearchParams(location.hash.slice(1)), c = p.get("c"); return c ? { secret: c, room: p.get("r") } : null; };
-const wsUrl = (room?: string | null) => `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws${room ? `?r=${room}` : ""}`;
+const site = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`;
 const phoneName = () => { const u = navigator.userAgent, m = /Android[^;)]*;\s*([^;)]+?)(?:\s+Build|[;)])/.exec(u)?.[1]; return /iPhone/.test(u) ? "iPhone" : iPhone ? "iPad" : m && m !== "K" ? m : /Android/.test(u) ? "Android phone" : /Mac/.test(u) ? "Mac" : /Windows/.test(u) ? "Windows PC" : "Browser"; };
 
 export function Pair() {
@@ -20,7 +20,8 @@ export function Pair() {
   const go = async (secret: Uint8Array<ArrayBuffer>, typed: boolean) => {
     setBusy(true); setError("");
     try {
-      const pc = await connectNew(wsUrl(link?.room), a.me!, phoneName(), secret, typed, setNumber);
+      const at = !typed ? `${site}/ws${link?.room ? `?r=${link.room}` : ""}` : await whereIs(site, new TextDecoder().decode(secret));
+      const pc = await connectNew(at, a.me!, phoneName(), secret, typed, setNumber);
       history.replaceState(history.state, "", location.pathname + location.search);
       await a.added(pc);
       setDone(pc);

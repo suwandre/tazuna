@@ -77,11 +77,13 @@ pub struct Reader<R> {
     most: usize,
     /// The parts of a message so far (pings may come between them).
     parts: Option<(u8, Vec<u8>)>,
+    /// Why the other side closed it, as a number (0: it did not say).
+    pub why: u16,
 }
 
 impl<R: Read> Reader<R> {
     pub fn new(r: R, most: usize) -> Self {
-        Self { r, most, parts: None }
+        Self { r, most, parts: None, why: 0 }
     }
 
     pub fn next(&mut self) -> Result<Got> {
@@ -108,7 +110,10 @@ impl<R: Read> Reader<R> {
             ensure!(data.len() as u64 == len, "the connection broke off");
             data.iter_mut().zip(mask.iter().cycle()).for_each(|(d, m)| *d ^= m);
             let (op, data) = match (op, self.parts.take()) {
-                (8, _) => return Ok(Got::Close),
+                (8, _) => {
+                    self.why = data.first_chunk().map_or(0, |c| u16::from_be_bytes(*c));
+                    return Ok(Got::Close);
+                }
                 (9, parts) => {
                     self.parts = parts;
                     return Ok(Got::Ping(data));
@@ -158,15 +163,17 @@ pub fn header<'a>(h: &'a [(String, String)], k: &str) -> Option<&'a str> {
     h.iter().find(|(n, _)| n == k).map(|(_, v)| v.as_str())
 }
 
-/// Opens one as a client on a connection to `host`.
-pub fn open(s: &mut (impl Read + Write), host: &str, path: &str) -> Result<()> {
+/// Opens one as a client on a connection to `host`, `more` its own header lines: the answer's status (101: it is open) and
+/// headers.
+pub fn open(s: &mut (impl Read + Write), host: &str, path: &str, more: &str) -> Result<(u16, Vec<(String, String)>)> {
     let key = base64(&super::seal::random::<16>());
-    write!(s, "GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")?;
+    let ask = format!("GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n{more}\r\n");
+    s.write_all(ask.as_bytes())?;
     s.flush()?;
     let (first, h) = head(s)?;
-    ensure!(first.split(' ').nth(1) == Some("101"), "{host} said {first:?}");
-    ensure!(header(&h, "sec-websocket-accept") == Some(&accept(&key)), "{host} is no WebSocket server");
-    Ok(())
+    let status = first.split(' ').nth(1).and_then(|c| c.parse().ok()).with_context(|| format!("{host} said {first:?}"))?;
+    ensure!(status != 101 || header(&h, "sec-websocket-accept") == Some(&accept(&key)), "{host} is no WebSocket server");
+    Ok((status, h))
 }
 
 #[cfg(test)]

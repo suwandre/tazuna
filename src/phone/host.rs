@@ -3,7 +3,7 @@
 //! the list and the one conversation it looks at, each only as it changes (view.rs); what it asks for is on `ask`'s list and
 //! nothing else is done. One thread holds all of it; slow readings happen beside it and come back as an event.
 
-use super::{ON, computer, dir, link, load, now, only_one, seal, update, view::{Sent, Whole}, ws::Got};
+use super::{ON, computer, dir, link, load, now, only_one, relay::{self, Relay}, relay_of, seal, update, view::{Sent, Whole}, ws::Got};
 use crate::{accounts, automations, mcpc::b64url};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -21,6 +21,8 @@ const AHEAD: usize = 3;
 const CODE: Duration = Duration::from_secs(600);
 /// A tazuna started for a phone ends after so long with nobody looking and nothing at work.
 const UNUSED: Duration = Duration::from_secs(600);
+/// A phone with the page on its screen that says nothing for so long is out of reach.
+const SILENT: Duration = Duration::from_secs(100);
 /// Without any other tazuna open and no phone here, the host ends.
 const ALONE: Duration = Duration::from_secs(60);
 /// The conversations in a phone's list.
@@ -39,24 +41,50 @@ pub enum Ev {
     Read(u64, Value),
     Accounts(Value),
     List(Vec<Value>, Option<(SystemTime, u64)>),
+    /// the connection to the relay stands (None), or why it does not
+    Relay(Option<String>),
+    /// the relay took the beginning of the code shown here, or another computer shows one that begins so
+    Code(bool),
 }
 
-/// The way to one phone: a message goes to `.0`, on a thread that writes it.
+/// The way to one phone: messages go to a thread that writes them, through the relay the same one for all (`which`).
 #[derive(Clone)]
 pub struct Out {
-    pub to: Sender<Got>,
-    pub waiting: Arc<AtomicUsize>,
+    to: Sender<Post>,
+    which: u32,
+    waiting: Arc<AtomicUsize>,
+}
+
+/// What is to be written: for which phone, what, and that it waits until this is dropped.
+pub struct Post {
+    pub which: u32,
+    pub what: Got,
+    waits: Option<Arc<AtomicUsize>>,
+}
+
+impl Post {
+    /// One that nothing waits for (relay.rs says so what is not for a phone).
+    pub fn plain(which: u32, what: Got) -> Self {
+        Self { which, what, waits: None }
+    }
+}
+
+impl Drop for Post {
+    fn drop(&mut self) {
+        if let Some(w) = &self.waits {
+            w.fetch_sub(1, Ordering::Relaxed);
+        }
+    }
 }
 
 impl Out {
-    pub fn new() -> (Self, Receiver<Got>) {
-        let (to, rx) = channel();
-        (Self { to, waiting: Arc::new(AtomicUsize::new(0)) }, rx)
+    pub fn new(to: Sender<Post>, which: u32) -> Self {
+        Self { to, which, waiting: Arc::default() }
     }
 
-    fn send(&self, m: Got) {
+    pub fn send(&self, what: Got) {
         self.waiting.fetch_add(1, Ordering::Relaxed);
-        let _ = self.to.send(m);
+        let _ = self.to.send(Post { which: self.which, what, waits: Some(self.waiting.clone()) });
     }
 
     fn busy(&self) -> bool {
@@ -99,6 +127,8 @@ struct Phone {
     out: Out,
     stage: Stage,
     since: Instant,
+    /// it said something: one on whose screen the page is does so every 45 seconds
+    heard: Instant,
 }
 
 struct Pairing {
@@ -143,6 +173,10 @@ pub struct Host {
     dirty: bool,
     sent_at: Instant,
     alone_since: Instant,
+    /// the relay's address, the way to it, and why that does not stand
+    relay: Option<(String, Relay)>,
+    relay_off: Option<String>,
+    ticked: SystemTime,
 }
 
 /// `tazuna phone host`.
@@ -154,6 +188,9 @@ pub fn run(base: &Path) -> Result<()> {
     listen_cores(base, &tx, &next)?;
     if let Some(port) = std::env::var("TAZUNA_PHONE_PORT").ok().and_then(|p| p.parse().ok()) {
         super::serve::serve(port, &tx, &next)?;
+    }
+    if let Some(url) = relay_of(&h.conf) {
+        h.relay = Some((url.clone(), relay::keep(url, super::key(base)?, &tx, &next)));
     }
     h.go(&rx)
 }
@@ -167,6 +204,18 @@ fn listen_cores(base: &Path, tx: &Sender<Ev>, next: &Arc<AtomicUsize>) -> Result
     })
 }
 
+/// Why a phone is turned away for good: it does not try again.
+#[derive(Debug)]
+struct End(&'static str);
+
+impl std::fmt::Display for End {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+
+impl std::error::Error for End {}
+
 fn text(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or_default().to_string()
 }
@@ -175,7 +224,8 @@ impl Host {
     fn new(base: &Path, tx: Sender<Ev>) -> Result<Self> {
         let key = super::key(base)?;
         Ok(Self { base: base.into(), key, name: computer(), conf: load(base), tx, cores: BTreeMap::new(), phones: BTreeMap::new(), mine: HashMap::new(), started: 0, pairing: None, settings: HashSet::new(),
-            list: vec![], list_of: None, listing: false, accounts: Value::Null, accounts_at: None, reading: false, once: vec![], dirty: false, sent_at: Instant::now(), alone_since: Instant::now() })
+            list: vec![], list_of: None, listing: false, accounts: Value::Null, accounts_at: None, reading: false, once: vec![], dirty: false, sent_at: Instant::now(), alone_since: Instant::now(),
+            relay: None, relay_off: Some(String::new()), ticked: SystemTime::now() })
     }
 
     fn go(&mut self, rx: &Receiver<Ev>) -> Result<()> {
@@ -209,11 +259,11 @@ impl Host {
                 self.dirty = true;
             }
             Ev::Phone(id, out) => {
-                self.phones.insert(id, Phone { out, stage: Stage::New, since: Instant::now() });
+                self.phones.insert(id, Phone { out, stage: Stage::New, since: Instant::now(), heard: Instant::now() });
             }
             Ev::Got(id, m) => {
                 if let Err(e) = self.got(id, m) {
-                    self.refuse(id, &format!("{e:#}"));
+                    self.refuse(id, &e);
                 }
             }
             Ev::Gone(id) => {
@@ -230,16 +280,52 @@ impl Host {
                 (self.list, self.list_of, self.listing) = (l, of, false);
                 self.dirty = true;
             }
+            Ev::Relay(off) => {
+                if off.is_none() && self.pairing.is_some() {
+                    self.tell_code();
+                }
+                if self.relay_off != off {
+                    self.relay_off = off;
+                    self.tell_settings();
+                }
+            }
+            // (the code that is shown keeps its long secret: whoever scanned it is not turned away)
+            Ev::Code(false) if self.pairing.is_some() => {
+                if let Some(p) = &mut self.pairing {
+                    p.code = code();
+                }
+                self.tell_code();
+                self.tell_settings();
+            }
+            Ev::Code(_) => {}
         }
+    }
+
+    /// The relay hears how the code begins that is shown here, if any.
+    fn tell_code(&self) {
+        if let Some((_, r)) = &self.relay {
+            r.code(self.pairing.as_ref().map_or("", |p| &p.code[..4]));
+        }
+    }
+
+    /// The code shown here, gone: used, old or not wanted any more.
+    fn end_code(&mut self) -> Option<Pairing> {
+        let p = self.pairing.take()?;
+        self.tell_code();
+        Some(p)
     }
 
     /// False: nothing is left to do here.
     fn tick(&mut self) -> bool {
+        // (every few seconds, unless the computer slept)
+        if std::mem::replace(&mut self.ticked, SystemTime::now()).elapsed().is_ok_and(|d| d > Duration::from_secs(20)) && let Some((_, r)) = &self.relay {
+            r.awake();
+        }
         if !dir(&self.base).join(ON).exists() {
             return false;
         }
         if self.pairing.as_ref().is_some_and(|p| p.until < Instant::now()) {
-            self.pairing = None;
+            self.end_code();
             self.tell_settings();
         }
         // none connected, none on its way, and no window that shows Settings > Phone: nothing of it runs any more
@@ -247,9 +333,18 @@ impl Host {
             let _ = std::fs::remove_file(dir(&self.base).join(ON));
             return false;
         }
-        // one that said nothing it should in 20 seconds
-        let late: Vec<u64> = self.phones.iter().filter(|(_, p)| !matches!(p.stage, Stage::In(_) | Stage::Asking(..)) && p.since.elapsed() > Duration::from_secs(20)).map(|(i, _)| *i).collect();
-        late.into_iter().for_each(|i| self.refuse(i, "too slow"));
+        // one that said nothing it should in 20 seconds, or that nobody allowed
+        let late: Vec<u64> = self.phones.iter().filter(|(_, p)| !matches!(p.stage, Stage::In(_)) && p.since.elapsed() > if matches!(p.stage, Stage::Asking(..)) { CODE } else { Duration::from_secs(20) }).map(|(i, _)| *i).collect();
+        late.into_iter().for_each(|i| self.refuse(i, &anyhow::anyhow!("too slow")));
+        // one out of reach, whose end nobody told
+        let gone: Vec<u64> = self.phones.iter().filter(|(_, p)| matches!(&p.stage, Stage::In(i) if p.heard.elapsed() > if i.seen { SILENT } else { UNUSED })).map(|(i, _)| *i).collect();
+        for i in gone {
+            if let Some(p) = self.phones.remove(&i) {
+                p.out.send(Got::Close);
+            }
+            self.look();
+            self.tell_settings();
+        }
         self.end_unused();
         if self.dirty && self.sent_at.elapsed() >= OFTEN {
             (self.dirty, self.sent_at) = (false, Instant::now());
@@ -379,6 +474,7 @@ impl Host {
 
     fn got(&mut self, id: u64, m: Got) -> Result<()> {
         let Some(p) = self.phones.get_mut(&id) else { return Ok(()) };
+        p.heard = Instant::now();
         let m = match (m, &mut p.stage) {
             (Got::Bytes(b), Stage::In(i)) => {
                 let v: Value = serde_json::from_slice(&i.open.open(b)?).context("not a message of tazuna's")?;
@@ -387,8 +483,13 @@ impl Host {
             (Got::Text(t), Stage::New | Stage::Greeted(..) | Stage::Meeting(_)) => serde_json::from_str::<Value>(&t).context("not a message of tazuna's")?,
             _ => bail!("out of order"),
         };
-        ensure!(m["v"].is_null() || m["v"] == 1, "This phone's tazuna is newer than the one on the computer. Update tazuna there.");
+        ensure!(m["v"].is_null() || m["v"] == 1, End("This phone's tazuna is newer than the one on the computer. Update tazuna there."));
+        // (a first word starts it over: the relay told the phone that this computer is back while its hello was on the way)
         let answer = match std::mem::replace(&mut p.stage, Stage::New) {
+            Stage::Greeted(..) | Stage::Meeting(_) if m["v"] == 1 => {
+                p.since = Instant::now();
+                return self.got(id, Got::Text(m.to_string()));
+            }
             Stage::New if m["pair"] == true => {
                 ensure!(self.pairing.is_some(), "No code is shown on your computer. Open Settings, Phone there.");
                 let (a, meeting) = seal::meet(&self.key, &m)?;
@@ -398,7 +499,7 @@ impl Host {
             Stage::New => {
                 let dev = text(&m, "dev");
                 let device = self.conf["phones"].as_array().into_iter().flatten().find(|d| d["id"] == dev.as_str()).and_then(|d| crate::oauth::unb64url(d["key"].as_str()?).ok());
-                let device = device.context("This phone is not connected to this computer any more.")?;
+                let device = device.context(End("This phone is not connected to this computer any more."))?;
                 let (a, g) = seal::greet(&self.key, &device, &m)?;
                 p.stage = Stage::Greeted(Box::new(g), dev);
                 a
@@ -410,8 +511,9 @@ impl Host {
             }
             Stage::Meeting(meeting) => {
                 // one try a code: a wrong one ends it, so a short code cannot be guessed
-                let Some(code) = self.pairing.take() else { bail!("The code is no longer good. Your computer shows a new one.") };
+                let Some(code) = self.end_code() else { bail!("The code is no longer good. Your computer shows a new one.") };
                 // scanned, it carries the long secret; typed, it is the code itself
+                let Some(p) = self.phones.get_mut(&id) else { return Ok(()) };
                 let done = meeting.done(&self.key, if m["typed"] == true { code.code.as_bytes() } else { &code.secret }, &m);
                 let done = done.map(|(a, seal, open, met)| {
                     p.stage = Stage::Asking(seal, open, met);
@@ -451,9 +553,9 @@ impl Host {
     }
 
     /// Ends a connection, with why.
-    fn refuse(&mut self, id: u64, why: &str) {
+    fn refuse(&mut self, id: u64, why: &anyhow::Error) {
         if let Some(mut p) = self.phones.remove(&id) {
-            let v = json!({"t": "bye", "why": why});
+            let v = json!({"t": "bye", "why": format!("{why:#}"), "end": why.is::<End>()});
             match &mut p.stage {
                 Stage::In(i) => p.out.send(Got::Bytes(i.seal.seal(v.to_string().as_bytes()))),
                 Stage::Asking(s, ..) => p.out.send(Got::Bytes(s.seal(v.to_string().as_bytes()))),
@@ -484,6 +586,8 @@ impl Host {
                 self.look();
                 return Ok(());
             }
+            // (whether this computer is still there: the relay alone would not know)
+            Some("ping") => answer(Ok(json!(true))),
             Some("home") => {
                 me.at = None;
                 self.look();
@@ -695,8 +799,20 @@ impl Host {
         let here: HashSet<&str> = self.phones.values().filter_map(|p| if let Stage::In(i) = &p.stage { Some(i.dev.as_str()) } else { None }).collect();
         let phones: Vec<Value> = self.conf["phones"].as_array().into_iter().flatten().map(|d| json!({"id": d["id"], "name": d["name"], "seen": d["seen"], "may": d["may"], "here": here.contains(d["id"].as_str().unwrap_or_default())})).collect();
         let asks = self.phones.iter().find_map(|(id, p)| if let Stage::Asking(_, _, m) = &p.stage { Some(json!({"id": id, "name": m.name, "number": m.number})) } else { None });
-        json!({"on": true, "phones": phones, "asks": asks, "closed": self.conf["closed"] == true,
-            "code": self.pairing.as_ref().map(|p| json!({"code": p.code, "secret": b64url(&p.secret), "secs": p.until.saturating_duration_since(Instant::now()).as_secs()}))})
+        let relay = self.relay.as_ref().map(|(url, _)| json!({"url": url, "off": self.relay_off}));
+        json!({"on": true, "phones": phones, "asks": asks, "closed": self.conf["closed"] == true, "relay": relay, "code": self.pairing.as_ref().map(|p| self.shown(p))})
+    }
+
+    /// A code as the window shows it: to type, and as a link in a picture to scan. What comes after its `#` no server sees.
+    fn shown(&self, p: &Pairing) -> Value {
+        let link = match (&self.relay, std::env::var("TAZUNA_PHONE_PORT")) {
+            (Some((url, _)), _) => Some(format!("{url}/#c={}&r={}", b64url(&p.secret), relay::room(&self.key))),
+            (None, Ok(port)) => Some(format!("http://127.0.0.1:{port}/#c={}", b64url(&p.secret))),
+            _ => None,
+        };
+        let qr = link.as_deref().and_then(|l| qrcodegen::QrCode::encode_text(l, qrcodegen::QrCodeEcc::Medium).ok());
+        let qr = qr.map(|q| (0..q.size()).map(|y| (0..q.size()).map(|x| if q.get_module(x, y) { '1' } else { '0' }).collect::<String>()).collect::<Vec<_>>());
+        json!({"code": p.code, "link": link, "qr": qr, "secs": p.until.saturating_duration_since(Instant::now()).as_secs()})
     }
 
     fn setting(&mut self, id: u64, v: &Value) -> Result<Value> {
@@ -715,13 +831,16 @@ impl Host {
                 })?;
                 self.dirty = true;
             }
-            Some("pair") => self.pairing = Some(Pairing { secret: seal::random::<16>().to_vec(), code: code(), until: Instant::now() + CODE }),
-            Some("pair_stop") => self.pairing = None,
+            Some("pair") => {
+                self.pairing = Some(Pairing { secret: seal::random::<16>().to_vec(), code: code(), until: Instant::now() + CODE });
+                self.tell_code();
+            }
+            Some("pair_stop") => drop(self.end_code()),
             Some("allow") => {
                 let phone = v["phone"].as_u64().unwrap_or(0);
                 let Some(p) = self.phones.get_mut(&phone).filter(|p| matches!(p.stage, Stage::Asking(..))) else { bail!("That phone is gone. Show a new code.") };
                 if v["yes"] != true {
-                    self.refuse(phone, "Your computer said no.");
+                    self.refuse(phone, &End("Your computer said no.").into());
                 } else if let Stage::Asking(mut seal, open, met) = std::mem::replace(&mut p.stage, Stage::New) {
                     let dev = b64url(&seal::random::<12>());
                     update(&self.base, |c| {
@@ -739,7 +858,7 @@ impl Host {
                     Ok(())
                 })?;
                 let gone: Vec<u64> = self.phones.iter().filter(|(_, p)| matches!(&p.stage, Stage::In(i) if v["phone"] == i.dev.as_str())).map(|(i, _)| *i).collect();
-                gone.into_iter().for_each(|i| self.refuse(i, "This phone was removed on your computer."));
+                gone.into_iter().for_each(|i| self.refuse(i, &End("This phone was removed on your computer.").into()));
             }
             Some("may") => update(&self.base, |c| {
                 let d = c["phones"].as_array_mut().and_then(|l| l.iter_mut().find(|d| d["id"] == v["phone"])).context("no such phone")?;

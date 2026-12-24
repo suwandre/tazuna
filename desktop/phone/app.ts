@@ -111,6 +111,7 @@ class App {
     this.state = s;
     if (s === "on") {
       this.heard = Date.now();
+      if (document.visibilityState === "hidden") this.line?.send({ op: "seen", on: false });
       this.look();
       void this.flush();
     }
@@ -124,8 +125,8 @@ class App {
       this.home = { ...this.home, ...v } as Home;
       const open = new Set(this.home.running.map((r) => r.asking?.id));
       for (const id of this.answered) if (!open.has(id)) this.answered.delete(id);
-      const c = "c" in this.at ? this.at.c : null, r = c && this.home.running.find((r) => sameTalk(r, c));
-      if (r && this.pc && r.title !== this.pc.name && Date.now() - this.told > 60_000) { this.told = Date.now(); this.keep(); }
+      // (iOS ends a page without a word: what was heard is kept now and then)
+      if (Date.now() - this.told > 60_000) { this.told = Date.now(); this.keep(); }
     } else if (m.t === "view") {
       const n = apply(this.talks.get(m.c) ?? null, m);
       if (n) { this.talks.set(m.c, n); this.arrived(m.c, n); } else if ("c" in this.at && this.at.c === m.c) this.look();
@@ -256,8 +257,9 @@ class App {
 
   /** The page came to the front, or went. */
   seen(on: boolean) {
-    if (!on) { this.keep(); this.line?.send({ op: "seen", on }); return; }
-    this.line?.wake();
+    if (!on) this.keep();
+    this.line?.send({ op: "seen", on });
+    if (on) this.line?.wake();
   }
   again() { this.line?.wake(); }
 }
