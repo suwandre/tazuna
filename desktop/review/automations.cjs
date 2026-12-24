@@ -22,7 +22,7 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
   return { p, context, errors, view, nav, wait: (ms = 150) => p.waitForTimeout(ms), text: () => view.innerText(), one: (name) => view.getByRole('button', { name, exact: true }).click(),
     word: (about) => view.locator(`.tz-word[title="${about}"]`), pick: async (about, label) => { await view.locator(`.tz-word[title="${about}"]`).click(); await view.getByRole('menuitemradio', { name: label }).click(); await p.waitForTimeout(80); },
     // the sentence as it reads, its fields as their values (a menu that fades out is no part of it)
-    sentence: () => view.locator('p.font-prose').first().evaluate((e) => { const say = (n) => (n.classList?.contains('tz-pop') ? '' : n.nodeType === 3 ? n.data : n.tagName === 'INPUT' ? n.value : [...n.childNodes].map(say).join('')); return say(e).replace(/\s+/g, ' ').trim(); }),
+    sentence: () => view.locator('p.font-prose').first().evaluate((e) => { const say = (n) => (n.classList?.contains('tz-pop') || n.tagName === 'INPUT' ? '' : n.nodeType === 3 ? n.data : n.tagName === 'INPUT' ? n.value : [...n.childNodes].map(say).join('')); return say(e).replace(/\s+/g, ' ').trim(); }),
     sent: (op) => p.evaluate((op) => window.__SENT__.filter((x) => x[1]?.msg?.op === op).map((x) => x[1].msg), op),
     toast: (words) => p.getByText(words).last().waitFor({ timeout: 4000 }).then(() => true, () => false),
     sideways: () => view.locator('.tz-scroller').evaluate((r) => r.scrollWidth - r.clientWidth),
@@ -67,7 +67,27 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     same('no errors', t.errors, []);
     await t.context.close();
   };
-  const parts = [looks('light'), looks('dark'), async () => {
+  // a day and a time read as the words around them, whatever clock the system has, and are fields while they are edited
+  const reads = (locale, time) => async () => {
+    const t = await open(browser, { locale }); await t.one('Morning brief'); await t.wait();
+    same(`${locale}: its sentence`, await t.sentence(), `Every weekday at ${time} in api-gateway, only if there are new commits. It only reads, with Opus 5.5, low.`);
+    // from the end of each field to the next letter: a space, no more and no less
+    const gaps = () => t.view.locator('.tz-field').evaluateAll((all) => all.map((f) => { const r = document.createRange(), n = f.nextSibling, i = n.data.search(/\S/); r.setStart(n, i); r.setEnd(n, i + 1); const g = r.getBoundingClientRect().left - f.getBoundingClientRect().right; return g > 2 && g < 9 ? 'a space' : g; }));
+    same(`${locale}: a space behind the time`, await gaps(), ['a space']);
+    await t.shot(`reads-${locale}`);
+    await t.view.getByLabel('At what time').focus(); await t.wait(200);
+    same(`${locale}: and while it is edited`, await gaps(), ['a space']);
+    check(`${locale}: the field shows, its words do not`, await t.view.locator('.tz-field > input').evaluate((i) => getComputedStyle(i).opacity === '1' && getComputedStyle(i.previousElementSibling).display === 'none'));
+    await t.view.getByLabel('At what time').fill('17:30'); await t.view.getByRole('textbox', { name: 'What it should do' }).focus(); await t.wait();
+    check(`${locale}: a new time reads the same way`, (await t.sentence()).includes(locale === 'en-US' ? 'at 5:30 PM in' : 'at 17:30 in'), await t.sentence());
+    await t.pick('How often', /^Once/); await t.wait();
+    check(`${locale}: once, on its day`, /^Once on (Mon|Tue|Wed|Thu|Fri|Sat|Sun), [A-Z][a-z]{2} \d+(, \d{4})? at /.test(await t.sentence()), await t.sentence());
+    same(`${locale}: a space behind the day and the time`, await gaps(), ['a space', 'a space']);
+    await t.shot(`once-${locale}`);
+    same(`${locale}: no errors`, t.errors, []);
+    await t.context.close();
+  };
+  const parts = [reads('en-US', '9:00 AM'), reads('en-GB', '09:00'), looks('light'), looks('dark'), async () => {
     // changed: every part of the sentence, saved as it reads
     const t = await open(browser);
     await t.one('Morning brief');
@@ -91,7 +111,7 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     // the other shapes
     await t.pick('How often', /^Every month/); await t.word('On which day').click(); await t.view.getByRole('button', { name: 'Last day' }).click();
     check('the last day of a month', /^Every month on the last day at 07:45/.test(await t.sentence()), await t.sentence());
-    await t.pick('How often', /^Once/); check('once has a day', /^Once on \d{4}-\d\d-\d\d at 07:45/.test(await t.sentence()), await t.sentence());
+    await t.pick('How often', /^Once/); check('once has a day', /^Once on [A-Z][a-z]{2}, [A-Z][a-z]{2} \d+(, \d{4})? at 07:45/.test(await t.sentence()), await t.sentence());
     await t.view.getByLabel('On which day').fill('2020-01-01'); await t.wait();
     check('a time that has passed is said, and not saved', /That time has passed/.test(await t.text()) && await save.isDisabled());
     await t.pick('How often', /5-hour limit/); check('the reset needs no time', /^Once, when my 5-hour limit resets as a chat/.test(await t.sentence()) && /Waits for your plan/.test(await t.text()), await t.sentence());

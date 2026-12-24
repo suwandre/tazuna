@@ -1,6 +1,6 @@
 import { CalendarClock, Check, ChevronLeft, CircleAlert, Clock, Copy, Ellipsis, FolderOpen, GitBranch, MessageCircle, Play, Plus, Shield, Square, Trash2 } from "lucide-react";
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { KINDS, MAYS, STARTS, clock, daysWords, half, kindWords, monthDay, nameFrom, nextOf, soon, whenOf, whenWords, type AutoRun, type Automation, type Automations, type Draft, type May, type OnlyIf, type When } from "../lib/automations";
+import { KINDS, MAYS, STARTS, clock, daysWords, kindWords, monthDay, nameFrom, nextOf, soon, timeSaid, whenOf, whenWords, type AutoRun, type Automation, type Automations, type Draft, type May, type OnlyIf, type When } from "../lib/automations";
 
 import type { ModelChoice, Models } from "../lib/tazuna";
 import { capital, modelLabel, usd } from "../lib/types";
@@ -215,7 +215,7 @@ function One({ saved, draft, talk, models, places, closed, onModels, onClosed, o
 }
 
 /** A word of the sentence that opens its choices. Ink over a dashed line: a control that reads as text. */
-const word = "tz-word cursor-pointer whitespace-nowrap", pickerOf = (e: React.MouseEvent<HTMLInputElement>) => { try { e.currentTarget.showPicker(); } catch { /* the field alone */ } };
+const word = "tz-word cursor-pointer whitespace-nowrap";
 function Word({ label, about, children }: { label: ReactNode; about: string; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
   return (
@@ -223,6 +223,17 @@ function Word({ label, about, children }: { label: ReactNode; about: string; chi
       <button type="button" aria-haspopup="menu" aria-expanded={open} title={about} onClick={() => setOpen(!open)} className={word}>{label}</button>
       {/* right beside its button, which it is placed by (usePlace); in the window's type: .tz-word ~ .tz-pop */}
       {open && children(() => setOpen(false))}
+    </span>
+  );
+}
+/** A day or a time of the sentence. It reads as the words around it and is the system's own field while it is edited: each
+ *  system keeps other room in one, and has its own idea of am and pm. */
+function Field({ type, value, said, about, onPick }: { type: "date" | "time"; value: string; said: string; about: string; onPick: (v: string) => void }) {
+  return (
+    <span className="tz-field">
+      <span aria-hidden className={word}>{said}</span>
+      <input type={type} aria-label={about} title={about} value={value} onChange={(e) => e.target.value && onPick(e.target.value)} className={word}
+        onClick={(e) => { if (type === "date") try { e.currentTarget.showPicker(); } catch { /* the field alone */ } }} />
     </span>
   );
 }
@@ -254,9 +265,9 @@ function Sentence({ d, set, talk, models, places, onModels }: { d: Draft; talk?:
           <CheckRow key={n} on={w.days.includes(n)} onChange={() => { const days = w.days.includes(n) ? w.days.filter((x) => x !== n) : [...w.days, n].sort(); if (days.length) when({ days }); }}><span className="text-ink">{daysWords([n])}</span></CheckRow>))}</span></Menu>}</Word></>}
         {w.kind === "month" && <> on the <Word label={monthDay(w.day)} about="On which day">{(close) => <Menu onClose={close} width={252}><span className="grid grid-cols-7 gap-0.5 px-2 py-1">{Array.from({ length: 28 }, (_, i) => i + 1).concat(31).map((n) => (
           <button key={n} aria-pressed={n === w.day} onClick={() => { close(); when({ day: n }); }} className={`h-7 rounded-md text-center text-[12.5px] tabular-nums hover:bg-hover ${n === 31 ? "col-span-3" : ""} ${n === w.day ? "bg-selected font-medium text-ink" : "text-ink-2"}`}>{n === 31 ? "Last day" : n}</button>))}</span></Menu>}</Word></>}
-        {w.kind === "once" && <> on <input type="date" onClick={pickerOf} aria-label="On which day" value={dateField(w.at)} onChange={(e) => e.target.value && when({ at: stamp(e.target.value, clock(new Date(w.at * 1000))) })} className={`${word} ${half ? "tz-h12" : ""}`} /></>}
-        {w.kind === "once" ? <> at <input type="time" aria-label="At what time" value={clock(new Date(w.at * 1000))} onChange={(e) => e.target.value && when({ at: stamp(dateField(w.at), e.target.value) })} className={`${word} ${half ? "tz-h12" : ""}`} /></>
-          : "time" in w && <> at <input type="time" aria-label="At what time" value={w.time} onChange={(e) => e.target.value && when({ time: e.target.value })} className={`${word} ${half ? "tz-h12" : ""}`} /></>}
+        {w.kind === "once" && <> on <Field type="date" about="On which day" value={dateField(w.at)} said={daySaid(w.at)} onPick={(v) => when({ at: stamp(v, clock(new Date(w.at * 1000))) })} /></>}
+        {w.kind === "once" ? <> at <Field type="time" about="At what time" value={clock(new Date(w.at * 1000))} said={timeSaid(new Date(w.at * 1000))} onPick={(v) => when({ at: stamp(dateField(w.at), v) })} /></>
+          : "time" in w && <> at <Field type="time" about="At what time" value={w.time} said={timeSaid(new Date(`2026-01-01T${w.time}`))} onPick={(time) => when({ time })} /></>}
         {d.talk ? ", going on with " : d.dir === null ? " as a " : " in "}
         <Word label={d.talk ? <span className="inline-block max-w-[26ch] truncate align-bottom">“{d.talk.title}”</span> : d.dir === null ? "chat" : placeOf(places, d.dir)} about="Where it runs">{(close) => <Choices<string | null> value={d.talk ? HERE : d.dir} onClose={close} onPick={(dir) => (dir === HERE ? set({ talk }) : set({ talk: null, dir, only_if: dir === null && d.only_if?.kind === "commits" ? null : d.only_if, may: dir === null || (d.may === "copy" && places.find((p) => p.path === dir)?.git === false) ? "read" : d.may }))}
           options={[...(talk ? [{ v: HERE, label: <span className="truncate">“{talk.title}”</span>, about: "Goes on with this conversation", icon: <MessageCircle size={13} strokeWidth={1.5} className="flex-none text-muted" /> }] : []), ...places.map((p) => ({ v: p.path, label: <span className="truncate">{p.label}</span>, about: p.hint, icon: p.path ? <FolderOpen size={13} strokeWidth={1.5} className="flex-none text-muted" /> : <MessageCircle size={13} strokeWidth={1.5} className="flex-none text-muted" /> }))]} />}</Word>
@@ -275,6 +286,7 @@ function Sentence({ d, set, talk, models, places, onModels }: { d: Draft; talk?:
     </div>
   );
 }
+const daySaid = (at: number) => { const x = new Date(at * 1000); return x.toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", ...(x.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) }); };
 const dateField = (at: number) => { const x = new Date(at * 1000); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
 const stamp = (date: string, time: string) => Math.floor(new Date(`${date}T${time}`).getTime() / 1000);
 
