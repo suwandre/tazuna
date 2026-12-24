@@ -91,8 +91,10 @@ supplied the replies, so these tests measure the tools rather than the models. T
 ![Ten CLIs on macOS and Linux. tazuna had the lowest median in 15 of 17 metrics on macOS and 14 on Linux. pi used the least idle CPU. After 100 turns tazuna held 13.5 MiB on macOS and 6.9 on Linux.](docs/img/pc0424-field.png)
 
 On Windows, tazuna 0.9.0 used **2.2 MiB at idle** and took its first input after **194 ms**, against 39.2 MiB and 672 ms for
-Claude Code. It is behind in steady work: ten minutes took 24.0 s of CPU time, against Claude Code's 8.6 s. Nearly every tool
-here is a newer version than in the chart above, so don't compare the two.
+Claude Code. It was behind in steady work: ten minutes took 24.0 s of CPU time, against Claude Code's 8.6 s. A fix in 0.13.0
+[brought that level](bench/PC.md#ten-minutes-of-steady-work-on-windows-2026-12-24): 10.2 and 8.8 s in two later runs of
+tazuna's own loop with it, beside 10.0 s for Claude Code. The chart shows 0.9.0. Nearly every tool here is a newer version
+than in the chart above, so don't compare the two.
 
 ![Nine CLIs on Windows. tazuna 0.9.0 had the lowest median in 13 of 17 metrics. pi used the least CPU for one reply: 422.6 ms, against tazuna's 538.8.](docs/img/pc090-windows-field.png)
 
