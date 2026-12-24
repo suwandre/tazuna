@@ -2582,6 +2582,9 @@ impl Loop {
     }
 }
 
+/// How the loop says that it can't begin without the provider's key: the turn then points to where one is added.
+pub(crate) const NO_KEY: &str = "No key for this provider: ";
+
 /// A model call through the provider, the API it takes, and its prices. Removes the key from this process's environment:
 /// the agent's commands inherit it and must not see the key.
 fn connect(url: &str, key_env: &str, model: &str) -> Result<(Box<dyn FnMut(&Value) -> Result<Value>>, Api, Price)> {
@@ -2598,7 +2601,7 @@ fn connect(url: &str, key_env: &str, model: &str) -> Result<(Box<dyn FnMut(&Valu
         unsafe { std::env::remove_var(key_env) };
         return connect_sign_in(l, url, model);
     }
-    let key = std::env::var(key_env).with_context(|| format!("{key_env} not set"))?;
+    let key = std::env::var(key_env).with_context(|| format!("{NO_KEY}{key_env} is not set"))?;
     // SAFETY: called before any other thread starts.
     unsafe { std::env::remove_var(key_env) };
     // and out of the agent's commands, which a login shell's profile could give it again (mcp.rs `bash`)

@@ -583,7 +583,8 @@ fn main() -> Result<()> {
         Some(Some(id)) if a.path.is_none() && a.run.is_none() && a.snapshot.is_none() => continuity::go_home(&base, id)?,
         _ => None,
     };
-    let asks = a.path.is_none() && a.run.is_none() && matches!(a.theme.as_str(), "auto" | "terminal");
+    // (whatever the theme: the live screen gives the terminal its own ground, and must know what to give back, `ui::ground`)
+    let asks = a.path.is_none() && a.run.is_none();
     let probe = if asks { ui::terminal_background() } else { ui::Probe::default() };
     if probe.quit {
         return Ok(()); // ctrl-c typed while the terminal answered: nothing has started yet
@@ -698,6 +699,7 @@ fn main() -> Result<()> {
                 None => None,
             };
             let mut term = ui::init_term();
+            ui::set_ground(true);
             // focus reports: a question asked while the terminal is in the background also says so as a notification
             execute!(std::io::stdout(), EnableMouseCapture, EnableFocusChange)?;
             // terminals with the kitty keyboard protocol report Shift-Enter apart from Enter; Ctrl-J works everywhere.
@@ -720,6 +722,7 @@ fn main() -> Result<()> {
                 let _ = execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
             }
             let _ = execute!(std::io::stdout(), DisableBracketedPaste, DisableMouseCapture, DisableFocusChange);
+            ui::set_ground(false);
             // the pointer back to normal, in case the window closed over a link
             let _ = std::io::Write::write_all(&mut std::io::stdout(), b"\x1b]22;default\x1b\\");
             // what follows starts on a line of its own below the last frame where a terminal keeps that frame (no alternate
@@ -7309,9 +7312,11 @@ fn run_live(
             KeyCode::Char('g') if ctrl => {
                 let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "vi".into());
                 let _ = execute!(std::io::stdout(), PopKeyboardEnhancementFlags, DisableBracketedPaste, DisableMouseCapture, DisableFocusChange);
+                ui::set_ground(false);
                 ratatui::restore();
                 let edited = edit_in(&editor, &ed.text);
                 *term = ui::init_term();
+                ui::set_ground(true);
                 let _ = execute!(std::io::stdout(), EnableBracketedPaste, EnableFocusChange);
                 if mouse {
                     let _ = execute!(std::io::stdout(), EnableMouseCapture);
@@ -9844,7 +9849,7 @@ mod tests {
     #[test]
     fn every_tool_is_listed_with_its_failures_and_times() {
         let mut s = Session::new("", "");
-        let tool = |name: &str, error: bool, done: Option<f64>| session::Block::Tool(session::Tool { id: String::new(), name: name.into(), input: json!({}), result: done.map(|_| "x".into()), error, started_ms: 0.0, done_ms: done, sub: None, at: None });
+        let tool = |name: &str, error: bool, done: Option<f64>| session::Block::Tool(session::Tool { id: String::new(), name: name.into(), input: json!({}), result: done.map(|_| "x".into()), error, started_ms: 0.0, done_ms: done, sub: None, at: None, tests: None });
         s.blocks = vec![tool("Read", false, Some(500.0)), tool("Bash", true, Some(4_000.0)), tool("Bash", false, Some(2_000.0)), tool("Bash", false, None), tool("mcp__issues__search", false, None)].into();
         let l = every_tool(&s);
         assert_eq!(l.title, "tools   3, 5 calls");
