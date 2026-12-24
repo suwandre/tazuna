@@ -85,6 +85,24 @@ Automations run while a tazuna is open, in any window or terminal. To have them 
 A Mac on power stays awake for the length of a run; on battery, or when you close the lid, it can still fall asleep in the middle of one.
 On Windows a run that ended while tazuna was closed shows when you open it, without a notification. Off again takes the entry out of the system.
 
+### On your phone
+
+Follow what runs on your computer, answer its questions and start something new, from any network. In the desktop app open **Settings → Phone**, in the terminal type `/phone`:
+
+1. Scan the picture with your phone's camera. On an iPhone, first put the page on your Home Screen as it says, open tazuna from there and type the code: only from there can it notify you.
+2. Both screens show a number. If it is the same, allow the phone on the computer.
+
+The phone tells you when tazuna needs an answer, when what you asked for is done, and when a plan or a balance runs low; each can be switched off there. What you write while the computer sleeps goes when it is back.
+
+| Setting | |
+| --- | --- |
+| Goes through | **Relay** works from any network and needs nothing on the phone. **Tailscale** has no server of ours in between: install it on both, and switch on MagicDNS and HTTPS Certificates in its admin console |
+| Reachable while tazuna is closed | A small part of tazuna keeps running, for the phone alone |
+| Keep this Mac awake while plugged in | Asleep, a computer cannot be reached |
+| Read and write, only read | For each phone. **Remove** cuts it off at once |
+
+A phone can't choose Full access, trust a folder or change settings. [How it works, and who is trusted with what](PHONE.md).
+
 ### Tests and automation
 
 By default, tazuna looks at changed files to pick tests. For example, a change to a Go file can trigger tests for

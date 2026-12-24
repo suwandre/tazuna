@@ -1,0 +1,95 @@
+# tazuna on your phone
+
+The conversations on your computer, live on your phone, from any network. Everything still runs on the computer: the phone shows it, answers questions and sends messages.
+How to set it up is in the [guide](GUIDE.md#on-your-phone); this page is how it works, what is trusted, and how to run a relay of your own.
+
+## The parts
+
+```
+ tazuna (window or terminal) ─┐                        ┌─ relay (relay/worker.js) ─┐
+ tazuna (window or terminal) ─┼─ host, on 127.0.0.1 ───┤                           ├─ the page on your phone
+ automations ─────────────────┘                        └─ or: your Tailscale ──────┘
+```
+
+- **The host** (`src/phone/host.rs`) is one small process per computer. It starts when a phone is set up or being paired, and ends a minute after the last tazuna and the last phone
+  are gone, unless "Reachable while tazuna is closed" is on. It holds the paired phones and nothing else has their keys.
+- **Each running tazuna** has a line to it on 127.0.0.1 (`src/phone/link.rs`): one short line about how its conversation stands, and the whole view only while a phone looks at it.
+  Without a phone there is no connection and no thread, only a look once a second whether a file is there.
+- **The page** (`desktop/phone/`) is built from the window's own parts, so a conversation reads the same. It gets what changed, not the whole again (`src/phone/view.rs`); a step's output, older
+  messages and pictures come when you ask for them or come near them.
+- **The relay** (`relay/worker.js`, a Cloudflare Worker) is where the phone and the computer meet, since neither can be reached from outside. Both connect out to it. It hands on what comes and keeps no log.
+  It stores one thing, for ten minutes: which computer a typed code belongs to.
+- **Tailscale** instead of the relay: `tailscale serve` hands what comes to your computer's name in your own network on to the host. The page comes from the computer too.
+
+Nothing here goes to a model, and no token is spent on it. A message from the phone is the same as one typed at the computer.
+
+## What a phone may do
+
+Read the conversations, send messages (with pictures and files), stop a reply, try again, answer questions, change the model and effort, and choose the permission mode: Ask, Edits, Auto, Review or Plan. Start a new conversation, in a folder
+tazuna has worked in. It may not choose Full access, trust a folder, change settings, sign in or close a tazuna; the computer checks that, not the page (`link::may`). "Only read" in Settings takes the rest away.
+
+## How it is sealed
+
+- Both sides have a signing key (ECDSA P-256). The phone's is made in its browser and cannot be exported from there; the computer's is in `phone/phone.json` in tazuna's private folder.
+- Each connection makes fresh keys (ECDH P-256, HKDF), so a key that leaks later opens nothing recorded before. Every packet is AES-256-GCM with a counter: none can be read, changed, repeated or left out unnoticed.
+- Sizes are rounded up to 256 bytes, so that how long a packet is says little about its words.
+- **Pairing**: the code is good for ten minutes and one phone, and it ends after six first words that did not fit. Both screens then show a number of six digits. The phone commits to its keys before it sees the computer's, so whoever sits in
+  between has one guess in a million. Nothing is allowed until you say at the computer that the numbers are the same.
+- **Notifications** go from the computer straight to the push service of the phone's browser (Apple's, Google's, Mozilla's or Microsoft's), sealed for that browser. The service sees that something came, not what.
+- The code for it is `src/phone/seal.rs` and `desktop/phone/seal.ts`, on `ring` and the browser's own WebCrypto.
+
+## Who is trusted with what
+
+| | sees | could, if it turned against you |
+| --- | --- | --- |
+| The relay, as it passes things on | that a computer and a phone talk, when, how much, and both addresses | cut the connection. It cannot read or change what passes |
+| The site the page comes from | that a phone opened it | **send your phone a changed page, and that page could read and send whatever the phone can** |
+| The push service | that this computer told that phone something | hold it back |
+| Your Tailscale network | the devices in it are yours | |
+
+The relay and the site are the same server. So with the relay you trust whoever runs it with the page, as with any web app. If you would rather not:
+
+- **Use Tailscale.** The page is then in the tazuna you installed, and the phone gets it from your computer. A phone that was connected through the relay keeps the relay's page until you connect it anew: remove it, and scan
+  the new code. `tailscale serve` gets a certificate for your computer's name, and certificates are listed in public logs: the name (`studio.your-net.ts.net`) can be found there, not what runs on it.
+- **Run the relay yourself**, below.
+
+A build from source has the page only with `npm --prefix desktop ci && npm --prefix desktop run phone && cargo build --release --features page`; without, the page comes from the relay's site in both ways, and Settings says so.
+
+## A relay of your own
+
+It runs on Cloudflare's free plan (100,000 requests a day).
+
+```sh
+cd relay && npm install
+npx wrangler login
+npm run deploy      # builds the phone's page too, and prints the address
+```
+
+Then put that address into `phone/phone.json` in tazuna's data folder (`~/.local/share/tazuna`), beside what is there, and close and open tazuna:
+
+```json
+{ "relay": "https://tazuna-phone.YOUR-NAME.workers.dev" }
+```
+
+Phones connected before have to be connected again. `npm run dev` runs it on this computer alone, for trying.
+
+What strangers can do there is limited: eight phones for a computer at once; one that says nothing makes room after 20 seconds; the first words are 4 kB at most; ten typed codes, six shown codes and 120 connections a minute for each address.
+
+## What it costs
+
+On an M-series Mac, release build: the host holds 2.5 MB of memory and uses 0.2 ms of CPU a second with a phone looking on, and none that can be measured without one. A window or terminal is unchanged at 27 MB, and
+takes 1.0 to 1.5 ms of CPU a second. The page is 80 kB to load, and 173 kB of fonts once; it opens without a network after that. Mermaid (300 kB) comes with the first diagram, and only from the relay's site: through Tailscale
+a diagram is shown as its source.
+
+## Checks
+
+All of them run on stand-ins and cost nothing:
+
+| | |
+| --- | --- |
+| `cargo test phone::` | the seal, pairing, what a phone may do, notifications, files |
+| `node bench/phone_check.mjs` | a window, the host and a phone, end to end |
+| `node bench/phone_terminal.mjs` | the same with the terminal and its `/phone` |
+| `node bench/relay_check.mjs` | through the real worker, and through Tailscale's stand-in. `SLEEP=1`: also a relay that slept |
+| `node bench/relay_units.mjs` | what the relay lets strangers do |
+| `node desktop/review/phone.mjs` | the page on an iPhone and an Android phone. `PAGE=1`: the page from the binary |

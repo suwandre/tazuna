@@ -819,6 +819,17 @@ Design review 29 went through every screen in grayscale, every control's states 
 - One clock (`clock`, lib/health.ts): "9:39pm". A tooltip repeats nothing the control already shows whole; a cut title's
   tooltip is the whole title (the first message), never the cut one.
 
+## The phone (`phone/`)
+The same paper and ink on a small screen (chosen 2026-12-24 from the clickable mock-up): one column, the reply in the serif, one accent, hairlines. It is built from the window's own reading
+of a conversation (`src/lib`), so both say the same words; what a finger needs is its own.
+- One thing a screen: the list, a conversation, its changes. The next one comes from the right and the last one goes back there; a sheet comes from below for a choice, and is pulled down to close.
+- What waits for the user is first in the list, with its buttons where it is safe to answer from there (a command shown whole); an edit or a question opens the conversation.
+- A question stands over the message box, where the thumb is. Its yes counts from a moment after it is seen, so that a tap meant for something else allows nothing.
+- What a finger hits is 44 px, never under 36. Text 15 px, a reply's 17, nothing under 12.5; 4.5:1 in both themes.
+- Motion says where something came from: 120 to 200 ms, a sheet 240; numbers and bars go from the old value to the new one (now, 7 days, 30 days). With reduced motion nothing moves.
+- Numbers are few there: what is left of each plan and balance, and a day's, week's and month's spend. The rest is at the computer.
+- Away is a state, not an error: what was open stays readable, what is written waits and says so.
+
 ## Do not
 Inter or purple-blue gradients; glass, glow, neon; cards inside cards; an icon tile above every heading; stock shadcn
 zinc with default radius; sparkle icons or emoji for "AI"; colour as decoration; two-sided chat bubbles; invented

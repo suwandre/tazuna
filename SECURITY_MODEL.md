@@ -1,6 +1,6 @@
 # tazuna — security model
 
-What tazuna defends, against whom, and what is out of scope. Written for security scans and reviewers (2026-11-23), from the code and the owner's answers. There is no separate infrastructure repository: tazuna has no server side, and its release pipeline is `.github/workflows/` in this repo. Edit it as the design changes.
+What tazuna defends, against whom, and what is out of scope. Written for security scans and reviewers (2026-11-23), from the code and the owner's answers. There is no separate infrastructure repository: the one server is the phone's relay (`relay/worker.js`, on Cloudflare), and the release pipeline is `.github/workflows/`, both in this repo. Edit it as the design changes.
 
 ## System overview and trust boundaries
 tazuna is a local coding agent. A Rust CLI (`src/`) drives either the official `claude` CLI (`src/live.rs`) or tazuna's own agent loop against OpenAI-compatible providers (`src/engine.rs`). The Tauri desktop app (`desktop/`) runs the same binary as a sidecar (`tazuna app-server`, JSON lines over stdin/stdout, `src/main.rs`).
@@ -11,6 +11,8 @@ Trust boundaries:
 3. **Repository config → code execution**: a cloned repo's hooks, skills, commands and MCP servers run only after the user trusts the folder (`src/trust.rs`).
 4. **Desktop window ↔ plugins/panels**: panels run in a sandboxed frame (`tzwidget:`), plugins run in the window only when enabled (`tzplugin:`).
 5. **Network → updates/installs**: releases from GitHub replace the binary (`tazuna upgrade`, `install.sh`, `install.ps1`, desktop updater).
+6. **Phone ↔ computer** (off until a phone is set up): a paired phone can read the conversations and write in them, so it can make the agent act within the permission mode. What is between the two (the relay, any network) is untrusted; the site
+   that serves the phone's page is trusted with the page ([docs/PHONE.md](docs/PHONE.md#who-is-trusted-with-what)).
 
 ## Components
 | Component | Code |
@@ -21,6 +23,7 @@ Trust boundaries:
 | MCP tool server | `src/mcp.rs` (`tazuna mcp`: bash/read/write/edit) |
 | Credentials & sign-in | `src/oauth.rs`, `src/models.rs` (keys.json), `src/accounts.rs`, MCP OAuth in `src/mcpc.rs`, `src/platform.rs` private files |
 | Desktop | `desktop/src-tauri/` (Tauri commands, URI schemes, CSP, updater), `desktop/src/` (React UI, `lib/plugins.ts`, `lib/widgets.ts`) |
+| Phone | `src/phone.rs`, `src/phone/` (host, pairing and sealing, relay client, Tailscale, notifications), `src/ui/phone.rs`, `desktop/phone/` (the page and its service worker), `relay/` (the Cloudflare Worker) |
 | Release & update | `src/versions.rs` (`upgrade_cli`), `install.sh`, `install.ps1`, `release.sh`, `.github/workflows/` |
 | Bench tooling | `bench/` (benchmark harness scripts run by the owner with provider keys) |
 
@@ -31,12 +34,15 @@ Trust boundaries:
 - Provider API responses (own loop) and the `claude` CLI stream.
 - Desktop: Tauri commands from the window, `tzplugin:` / `tzwidget:` schemes, plugins in `~/.config/tazuna/desktop/plugins/`, agent-written plugins (creator mode, dry run first).
 - `app-server` stdin protocol (local parent process only).
+- The phone host, only once a phone is set up: a port on 127.0.0.1 for the running tazunas (any local process can open it; both sides prove they can read a private file first), a connection out to the relay, and with Tailscale a port on 127.0.0.1 that `tailscale serve` hands on to the user's devices.
+- The relay: anybody on the internet can open a phone's connection to a room whose name they know, or ask for the room of a typed code's first four characters.
 - GitHub releases / `latest.json` (updates), `install.sh` piped from raw.githubusercontent.com.
 
 ## Assets (owner: all equally important)
 - Provider API keys and OAuth logins: `~/.config/tazuna/keys.json`, `logins/*.json`, `mcp-auth/*.json` (0600).
 - The user's machine outside the project (files, credential stores, other repos).
 - Release signing: updater key `TAURI_SIGNING_PRIVATE_KEY`, macOS certificate secrets, GitHub token in CI.
+- The phones' and the computer's pairing keys: `phone/phone.json` in the data folder (0600); the phone's in its browser, not exportable.
 - The user's project code and git history (no unapproved destructive git ops, no exfiltration).
 
 ## Attacker profiles (owner's answers)
@@ -54,11 +60,14 @@ Trust boundaries:
 - Review mode on macOS runs commands in a Seatbelt sandbox: no network, writes only to project/temp, no credential stores, no writes to `.git` or run-later files, secret env vars unset (`src/sandbox.rs`).
 - Credential files written 0600 via create-new + rename (`src/platform.rs`); OAuth tokens never put in the environment; MCP OAuth uses PKCE and binds tokens to server URL.
 - Desktop CSP restricts scripts to `self` + `tzplugin:`; panels sandboxed without same origin; plugin code only served while the exact enabled code matches; dry run before enabling agent-written plugins.
+- Phone: everything between phone and computer is sealed end to end (`src/phone/seal.rs`: ECDSA P-256 identities, fresh ECDH for each connection, AES-256-GCM with counters). Pairing takes a secret from the screen, a commitment and a number compared by the user; a code answers six first words and lives ten minutes. The computer checks what a phone may do (`link::may`): no Full access, no trust, no settings, no
+  folder tazuna has not worked in. A removed phone is cut off at once. The relay proves a room's owner by its key and limits connections, first words, codes and lookups for each address (IPv6: each /64). Notifications go only to the browsers' four known push services, sealed (RFC 8291). Reviewed by an independent agent on 2026-12-24: eleven findings, ten fixed; the eleventh, that the relay's site serves the page, is closed for Tailscale (the page is in the installed tazuna) and open for the relay (below).
 - Desktop updates signed with the updater key (pubkey in `tauri.conf.json`); CI actions pinned by commit in places.
 
 ## Out of scope / accepted risk (owner)
 - Nothing ruled out: everything, including `bench/`, `full` permission mode, Linux/Windows lacking the review sandbox, and the opt-in sign-ins using another app's OAuth identity, is in scope (owner, 2026-11-23).
 
 ## Open questions
+- Phone through the relay: whoever runs its site could serve a changed page, which would then have what the phone has. It is said in Settings and in docs/PHONE.md, with Tailscale or a relay of one's own as the way around it. For the owner to accept or not (2026-12-24).
 - CLI self-update (`upgrade_cli`) and `install.sh`/`install.ps1`: is there any checksum/signature check on the CLI tarball, or only HTTPS from GitHub? (to verify in the code)
 - Which provider endpoints are reachable over plain HTTP (e.g. local OmniRoute at `localhost:20128`) and whether any other local process can intercept keys sent there.

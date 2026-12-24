@@ -59,6 +59,7 @@ Type `/diff` to review the change. To pick up where you left off, run `tazuna -c
 | `Esc` | Stop the current task |
 | `/usage` | Check plan usage and provider balances |
 | `/automations` | Messages that send themselves, [on a schedule](docs/GUIDE.md#automations) |
+| `/phone` | Go on [on your phone](docs/GUIDE.md#on-your-phone), from any network |
 | `/keys` | List commands and shortcuts |
 
 ## Results

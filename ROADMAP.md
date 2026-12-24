@@ -83,7 +83,7 @@ Two paths, chosen by where the code may go (`--data trusted|any`):
 ## Next
 
 **The user's next features** (2026-12-24, order and reasons in the decision log): finding earlier conversations
-(0.13.0); automations, prompts on a schedule (0.14.0); the phone, with a way to this computer from any network; the website, with
+(0.13.0); automations, prompts on a schedule (0.14.0); the phone, with a way to this computer from any network (built, docs/PHONE.md; waits for its relay's address and the user's own test); the website, with
 sign-in and synced stats and settings. Each is designed first, and measured where it touches tokens or quality.
 
 1. **Daily-driver gaps** (the user's bar for real use: "not comfortable yet"). Done in 0.0.18: permission modes and plan
@@ -340,6 +340,12 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-24, the phone (the user: "SSH … I can use the tazuna session on my PC via my phone", from any network). Not SSH: a phone's terminal shows the whole screen in 40 columns, an iPhone drops the connection
+  as soon as the app is left, and nothing could notify. Taken: a web page made for a phone, since it needs no store and no yearly fee, works on both systems and can notify; an app can still wrap it later. It meets the computer at a relay
+  of ours, as neither can be reached from outside, and everything is sealed between the two; the user's own Tailscale is the second way. The sealing uses only what each phone's browser and `ring` have already,
+  no library added. The relay stores no conversation, account or key, so the website's sign-in stays a decision of its own.
+  An independent security review found eleven things before anything went out. The one that changed the design: whoever runs the relay's site could change the page. So with Tailscale the page comes out of the
+  installed tazuna (269 kB more binary), and Settings says where the page comes from in each way. No tokens are spent on any of it.
 - 2026-12-24, pictures, diagrams and tables in answers (the user asked whether tazuna should show what chatgpt.com does). Taken: what helps with code. Pictures where the answer names
   them, Mermaid's six kinds that fit code, tables that sort, copy and turn into bars. Left out: shopping carts, badges as decoration, and pictures from the web that load by themselves,
   since a picture's address can carry out what the agent has read, and tells its server that you read the answer. They wait for a click, with the whole address shown. The size was

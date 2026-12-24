@@ -16,6 +16,31 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.16.0 (not released): your conversations on your phone
+
+What changes for you:
+
+- **Go on from your phone, from any network.** Settings → Phone in the desktop app, or `/phone` in the terminal: scan a picture, compare a number, done. You see what runs on your computer as it happens, answer its
+  questions, read the changes, write, send pictures and start something new. Nothing to install from a store.
+- **It tells you** when it needs an answer, when what you asked for is done, and when a plan or balance runs low. Each can be switched off.
+- **Usage at a glance** on the phone: what is left of each plan and balance, tokens and spend for a day, a week and a month.
+- **Sealed between the two.** The relay in between cannot read what passes. Through your own Tailscale nothing of ours is in between, and the page itself comes from your computer. [Who is trusted with what](docs/PHONE.md#who-is-trusted-with-what)
+- **Claude's questions can be answered in the terminal too,** with the arrows or a number. Until now it offered only yes or no there, not the choices.
+- **`/keys` and longer notes wrap** in a narrow terminal, such as one on a phone over SSH.
+
+Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds against 0.15.0:
+
+| | 0.15.0 | 0.16.0 |
+|---|---:|---:|
+| binary | 9,770,016 bytes | 10,745,472 bytes |
+| startup | 6.7 ms | 6.7 ms |
+| CPU while animating | 2.2% | 2.3% |
+| memory of a window, no phone set up | | 27 MB |
+| the same with a phone looking on | | 27 MB, and 0.5 ms of CPU a second more |
+| the phone's own process | | 2.5 MB, 0.2 ms of CPU a second |
+
+The binary grows by 10%: 0.7 MB of code and 0.27 MB for the phone's page and its fonts.
+
 ## 0.15.0 (2026-12-24): `--run` starts on Opus 5.6 at low, and the final check understands Rust and Python
 
 What changes for you:
