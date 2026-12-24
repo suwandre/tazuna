@@ -34,7 +34,7 @@ export function pictures(repo) {
 }
 const SHOWN = "The page as it is now:\n\n![The start page](shots/start.png)\n\nBoth sizes, one after the other:\n\n![Wide](shots/start.png) ![Narrow](shots/narrow.png)\n\n![Too large to come by itself](shots/large.bmp)\n\n![Gone](shots/gone.png)\n\n![On the web](https://example.com/a/picture.png)\n\n## How it runs\n\n```mermaid\nflowchart LR\n  A[Phone] --> B[Relay]\n  B --> C[Computer]\n  C --> D{Asks?}\n  D -->|yes| A\n```\n\n| Suite | Before (s) | After (s) |\n|---|---:|---:|\n| unit | 12.4 | 3.1 |\n| browser | 48 | 21.5 |\n| lint | 6 | 6.2 |\n\nThat is all.";
 /** What the model does with a message, by a word in it. */
-const PLAY = {
+export const PLAY = {
   LONG: [[], LONG], SHOWN: [[], SHOWN], SLOW: [[["bash", { command: "sleep 60" }]], "Slept."], WRITE: [[["bash", { command: "echo new > made.txt" }]], "Made one file."],
   RETRY: [[["read", { path: "retry.ts" }], ["bash", { command: "git log --oneline -5" }], ["bash", { command: "cat nope.txt" }], ["edit", { path: "retry.ts", old: "  { tries = 3, wait = 200 } = {}", new: "  { tries = 3, wait = 200, clock = real }: Options = {}" }]], RICH],
   PUSH: [[["bash", { command: "git push --force origin fix/retry-clock" }]], "Pushed. The checks have started."], BREAK: null,
@@ -46,11 +46,12 @@ const model = createServer((req, res) => {
   req.on("end", async () => {
     const m = JSON.parse(b).messages, text = (x) => (typeof x.content === "string" ? x.content : (x.content ?? []).map((p) => p.text ?? "").join(" "));
     asked.push(m);
-    const last = m.findLastIndex((x) => x.role === "user"), want = text(m[last]), done = m.slice(last).filter((x) => x.role === "tool").length, word = Object.keys(PLAY).find((k) => want.includes(k));
+    const last = m.findLastIndex((x) => x.role === "user"), want = text(m[last]), done = m.slice(last).filter((x) => x.role === "tool").length, word = Object.keys(PLAY).find((k) => k !== "wait" && want.includes(k));
     if (word === "BREAK") { res.writeHead(400, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "the model is not here", type: "invalid_request_error" } })); }
     const [steps, say] = PLAY[word] ?? [[], "Hello from the stand-in."];
     res.writeHead(200, { "content-type": "text/event-stream", connection: "close" });
     const send = (v) => res.write(`data: ${JSON.stringify(v)}\n\n`);
+    if (PLAY.wait) await sleep(PLAY.wait);
     if (done < steps.length) send({ choices: [{ index: 0, delta: { role: "assistant", tool_calls: [{ index: 0, id: `c${asked.length}`, type: "function", function: { name: steps[done][0], arguments: JSON.stringify(steps[done][1]) } }] } }] });
     else for (const w of say.match(/\S+\s*/g)) { send({ choices: [{ index: 0, delta: { content: w } }] }); if (word === "LONG" || word === "RETRY") await sleep(3); }
     send({ choices: [{ index: 0, delta: {}, finish_reason: done < steps.length ? "tool_calls" : "stop" }] });
@@ -110,12 +111,12 @@ export const secretOf = (shown) => unb64(/#c=([\w-]+)/.exec(shown.link)[1]);
 export const prompts = (f) => f.talk.blocks.filter((b) => b.kind === "prompt").map((b) => b.text);
 export const MODEL = { model: "stand-in", url: "http://127.0.0.1:8000/v1", key_env: "VLLM_API_KEY", effort: "low" };
 
-/** `web`: the folder of the phone's page, served by the host. `more`: into the environment. */
-export async function stage(exe, web, more = {}) {
+/** `web`: the folder of the phone's page, served by the host. `more`: into the environment. `project`: its folder's name. */
+export async function stage(exe, web, more = {}, project = "proj") {
   await new Promise((r) => model.listen(8000, "127.0.0.1", r));
   const EXE = path.resolve(exe), PORT = 20000 + Math.floor(Math.random() * 20000), cache = path.join(os.homedir(), ".cache");
   fs.mkdirSync(cache, { recursive: true });
-  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(cache, "tazuna-phone-"))), home = path.join(tmp, "home"), repo = path.join(tmp, "work", "proj"), kept = path.join(home, ".local/share/tazuna/phone");
+  const tmp = fs.realpathSync(fs.mkdtempSync(path.join(cache, "tazuna-phone-"))), home = path.join(tmp, "home"), repo = path.join(tmp, "work", project), kept = path.join(home, ".local/share/tazuna/phone");
   for (const d of [home, repo]) fs.mkdirSync(d, { recursive: true });
   // (the real relay hears nothing of a check)
   const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(TAZUNA|CLAUDE|ANTHROPIC|OPENAI)/.test(k))), HOME: home, USERPROFILE: home, TAZUNA_PHONE_PORT: String(PORT), TAZUNA_PHONE_RELAY: "", VLLM_API_KEY: "x", ...(web ? { TAZUNA_PHONE_WEB: path.resolve(web) } : {}), ...more };

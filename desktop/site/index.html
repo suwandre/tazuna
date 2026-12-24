@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>tazuna, a coding agent you hold the reins of</title>
+<meta name="description" content="A coding agent for your terminal, your desktop and your phone. It runs your tests after it edits, and you decide how far it may go.">
+<meta name="theme-color" content="#f6f4ef" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#121110" media="(prefers-color-scheme: dark)">
+<link rel="icon" href="../phone/public/icon.svg" type="image/svg+xml">
+<link rel="preload" href="./fonts/serif-display.woff2" as="font" type="font/woff2" crossorigin>
+<script>try { const t = localStorage.getItem("look"); if (t) document.documentElement.dataset.look = t; } catch {}</script>
+<link rel="stylesheet" href="./base.css"><link rel="stylesheet" href="./site.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+
+<div class="cloth" id="top">
+  <canvas class="threads" aria-hidden="true"></canvas>
+  <header>
+    <a class="name" href="#top" aria-label="tazuna, to the top"><svg class="mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5h3V4h3v1h-3v1h-3zM5.5 7h3v1h-3zM4.5 9h4v1h-4zM9.5 6h1v6h-4v-1h3z"/></svg>tazuna</a>
+    <nav aria-label="This page"><a href="#places">Three places</a><a href="#weight">Weight</a><a href="#cost">Cost</a><a href="#models">Models</a><a href="https://github.com/suwandre/tazuna/blob/main/docs/GUIDE.md">Guide</a></nav>
+    <span class="gap"></span>
+    <button class="look" type="button" aria-label="Switch between light and dark"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.25"/><path d="M10 3.75a6.25 6.25 0 0 1 0 12.5z"/></svg></button>
+    <a class="in" href="./you/index.html">Sign in</a>
+  </header>
+  <div class="hero">
+    <h1>Hold the <span class="reins">reins.</span></h1>
+    <div class="say">
+      <p>tazuna is a coding agent for your terminal, your desktop and your phone. It runs your tests after it edits, and you decide how far it may go.</p>
+      <div class="get" data-get>
+        <div class="tabs" role="tablist" aria-label="Your system"><button role="tab" data-os="unix">macOS and Linux</button><button role="tab" data-os="win">Windows</button><button role="tab" data-os="app">Desktop app</button></div>
+        <div class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/suwandre/tazuna/main/install.sh | sh</code><button class="copy" type="button"><span>Copy</span></button></div>
+        <p class="hint">A 4.8 MB download. Nothing else runs until you start it.</p>
+      </div>
+    </div>
+  </div>
+  <figure class="window"><img class="l" src="./img/window-light.avif" width="2240" height="1400" alt="tazuna's desktop window. Asked why a retry test fails on CI, it read two files, ran the failing test, changed four lines, ran the test again and explains what was wrong."><img class="d" loading="lazy" src="./img/window-dark.avif" width="2240" height="1400" alt=""></figure>
+</div>
+
+<main id="main">
+<svg class="rein" aria-hidden="true"><path pathLength="1"/></svg>
+
+<section class="places" id="places">
+  <div class="head"><h2>One conversation, three&nbsp;places</h2><p>It starts where you are and goes on where you go. The work stays on your own computer the whole way.</p></div>
+
+  <article class="stop one">
+    <div class="pic term" role="img" aria-label="The same conversation in the terminal: the message, five steps, the answer, and the checks that passed."><pre><!--terminal--></pre></div>
+    <div class="txt"><p class="at"><time>09:12</time> in the terminal</p><h3>You ask once</h3><p>It read two files, saw the test fail, changed four lines and ran your tests again. The last lines say how long that took and what it cost.</p></div>
+  </article>
+
+  <article class="stop two">
+    <figure class="pic"><img class="l" loading="lazy" src="./img/review-light.avif" width="2240" height="1094" alt="The review pane of the desktop window with the changed test, four lines added and two removed."><img class="d" loading="lazy" src="./img/review-dark.avif" width="2240" height="1094" alt=""></figure>
+    <div class="txt"><p class="at"><time>09:14</time> on the desktop</p><h3>You read what changed</h3><p>The conversation is already there, with its diff. Write on a line and it goes back as your next message. Keep the change, or put it back.</p></div>
+  </article>
+
+  <article class="stop three">
+    <figure class="pic phone"><span class="clock" aria-hidden="true">12:07</span><img class="l" loading="lazy" src="./img/phone-light.avif" width="786" height="1624" alt="The same conversation on a phone. It asks whether it may commit the change on a branch: Decline or Allow."><img class="d" loading="lazy" src="./img/phone-dark.avif" width="786" height="1624" alt=""></figure>
+    <div class="txt"><p class="at"><time>12:07</time> on your phone</p><h3>You answer from the train</h3><p>It wants to commit, so it asks. Allow it, decline it, or write something else. What passes between your phone and your computer is sealed: the relay in between cannot read it.</p></div>
+  </article>
+  <p class="foot">Real screens of one run. Its test really failed; the model's words are a script.</p>
+</section>
+
+<section class="weight" id="weight">
+  <div class="head"><h2>It waits in <span class="now">4.4</span>&nbsp;MiB</h2><p>One tile is one mebibyte of memory, held while the tool sits open and does nothing.</p>
+  <div class="tabs quiet" role="tablist" aria-label="System"><button role="tab" data-on="mac">macOS</button><button role="tab" data-on="linux">Linux</button></div></div>
+  <div class="rows"></div>
+  <div class="fine"><p>tazuna 0.4.24 with its own loop, medians of ten 30-second windows, December 2026. With a Claude model, Claude Code runs beside it and adds its own.</p><p>It is not first everywhere. At rest, pi uses less of the processor: 1.1 ms in 30 seconds, against 28.7. <a href="https://github.com/suwandre/tazuna/blob/main/docs/PC-0424.md">Every number, and how it was taken</a></p></div>
+</section>
+
+<section class="cost" id="cost">
+  <div class="head"><h2>The same model, for 18 to 27% less</h2><p>Eight tasks, three runs each, against Claude Code with the same model at the same effort. The judge did not know whose answer it read.</p></div>
+  <div class="pairs"></div>
+  <div class="fine"><p>Costs are at API prices for the tokens used, not the price of a subscription. On six harder tasks in Go the gap was 9 to 16% with Opus. Scores this close, less than 0.75 apart, count as equal.</p><p><a href="https://github.com/suwandre/tazuna/blob/main/CHANGELOG.md#tazuna-0424-against-claude-code-on-the-claude-plan-and-five-own-loops-on-deepseek-v41-flash-2026-12-18-to-12-19-bench-only">All setups and raw runs</a></p></div>
+</section>
+
+<section class="models" id="models">
+  <h2>Any model</h2>
+  <p class="long"><b>Claude,</b> on the plan you already pay for, through Claude Code itself. <b>Or another:</b> DeepSeek, GPT, Kimi, Mistral, Gemini, Qwen, GLM, Grok, MiniMax, from <b>more than 80 providers</b>. <b>Or one on your own computer,</b> through Ollama, LM Studio, llama.cpp or vLLM. Type <code>/model</code> in the middle of a conversation and it goes on with another.</p>
+</section>
+</main>
+
+<div class="cloth end">
+  <canvas class="threads" aria-hidden="true"></canvas>
+  <div class="last"><p class="kanji" lang="ja" aria-hidden="true">手綱</p><h2>Take them.</h2><p>In Japanese a <i>tazuna</i> is a rein: the line between a hand and what does the pulling.</p>
+    <div class="get" data-get><div class="tabs" role="tablist" aria-label="Your system"><button role="tab" data-os="unix">macOS and Linux</button><button role="tab" data-os="win">Windows</button><button role="tab" data-os="app">Desktop app</button></div><div class="cmd"><code></code><button class="copy" type="button"><span>Copy</span></button></div></div>
+  </div>
+  <footer><nav aria-label="More"><a href="https://github.com/suwandre/tazuna/blob/main/docs/GUIDE.md">Guide</a><a href="https://github.com/suwandre/tazuna/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/suwandre/tazuna/blob/main/SECURITY_MODEL.md">Security model</a><a href="https://github.com/suwandre/tazuna">GitHub</a></nav><p>This page is <!--weight--> KB. It sets no cookies, asks nobody else for anything, and does nothing while you read.</p></footer>
+</div>
+<script type="module" src="./site.ts"></script>
+</body>
+</html>

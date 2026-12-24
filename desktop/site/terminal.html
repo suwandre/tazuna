@@ -1,0 +1,17 @@
+<i style="color:#7fb0d0;background:#211f1b">▎ </i><i style="color:#d2cdc2;background:#211f1b">The retry test fails on CI but passes here. Find out why and fix it.                      </i>
+
+<i style="color:#a29d95">⌁ </i><i style="color:#afaa9e">ran 5 tools   </i><i style="color:#a29d95">read ×2  bash ×2  edit ×1   80 lines   1 retried  ▸</i>
+
+<i style="color:#ece8df">The test looks after 100 ms, but on CI the second attempt comes after 120: 80 ms of backoff</i>
+<i style="color:#ece8df">and half of it again as jitter. Here the jitter stays small, so it passes.</i>
+
+<i style="color:#ece8df">The test now moves the clock itself and waits for nothing. </i><i style="color:#ece8df;background:#2a2823">retry()</i> <i style="color:#ece8df">is unchanged.</i>
+
+<i style="color:#7cc08f;font-weight:500">✓ Done  </i><i style="color:#afaa9e">9.0 s  free   </i><i style="color:#ece8df">test/retry.test.js </i><i style="color:#7cc08f">+4 </i><i style="color:#e08b7f">−2   </i><i style="color:#a29d95">ctrl-o steps</i>
+  <i style="color:#a29d95">6.0k in   120 out   /copy</i>
+
+<i style="color:#7cc08f">✓ </i><i style="color:#d2cdc2;font-weight:500">checks passed  </i><i style="color:#afaa9e">1.5 s   </i><i style="color:#a29d95">npm test --silent</i>
+
+
+<i style="color:#3a3731">────────────────────────────────────────────────────────────────────────────────────────────</i>
+<i style="color:#7fb0d0">› ▍</i><i style="color:#a29d95">/ for commands, @ for files                                                 </i><i style="color:#7cc08f">auto   ✓ done</i>

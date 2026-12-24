@@ -340,6 +340,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-24, the website, a preview (`desktop/site/`, `npm run site`; nothing online). Two parts in one build: a public page that needs no script to be read, and what is behind the sign-in. It is made for everyone, but the
+  sign-in is switched on only for the user at first (the user's yes). Signing in is a passkey: no email and no password means nothing to leak and nobody to write to; a computer is linked with `/sync` and a number both sides show, as
+  with the phone. What a computer sends is one row per hour, model and way of paying, sealed before it leaves; API keys never leave, chats and automations are off until switched on. Costs a plan covered and costs paid are two
+  numbers everywhere, never one sum. The page says what it weighs, measured at the build (212 KB with one look's pictures), loads nothing from anybody else and asks for no frame at rest.
 - 2026-12-24, the phone (the user: "SSH … I can use the tazuna session on my PC via my phone", from any network). Not SSH: a phone's terminal shows the whole screen in 40 columns, an iPhone drops the connection
   as soon as the app is left, and nothing could notify. Taken: a web page made for a phone, since it needs no store and no yearly fee, works on both systems and can notify; an app can still wrap it later. It meets the computer at a relay
   of ours, as neither can be reached from outside, and everything is sealed between the two; the user's own Tailscale is the second way. The sealing uses only what each phone's browser and `ring` have already,

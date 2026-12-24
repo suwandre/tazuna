@@ -1,0 +1,65 @@
+/** What a computer sends (sealed): one row per hour, model and way of paying. Nothing about what was asked, or where. */
+export type Row = { h: number; c: number; m: number; paid: boolean; usd: number; fresh: number; cached: number; out: number; n: number };
+export type Computer = { name: string; system: string; version: string; ago: number; linked: string };
+export type Plan = { name: string; left: number; resets: string };
+export type Data = { now: number; computers: Computer[]; models: string[]; rows: Row[]; plans: Plan[]; from: string };
+export const HOUR = 3600e3, DAY = 24 * HOUR;
+
+/** A made-up year, the same on every load: working days with two peaks, some evenings, one quiet holiday. */
+export function sample(): Data {
+  let s = 20261224; const r = () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+  const now = new Date(); now.setMinutes(0, 0, 0); const today = new Date(now); today.setHours(0, 0, 0, 0); const rows: Row[] = [];
+  const price = [[4, 0.4, 20], [2.4, 0.24, 12], [0.8, 0.08, 4], [0.27, 0.027, 1.1], [1.6, 0.16, 9], [0, 0, 0]], share = [0.44, 0.2, 0.1, 0.14, 0.07, 0.05];
+  for (let d = 364; d >= 0; d--) {
+    const day = new Date(today); day.setDate(day.getDate() - d); const wd = day.getDay(), free = wd === 0 || wd === 6, away = d > 138 && d < 153, grow = 0.42 + 0.58 * (1 - d / 364), mood = 0.5 + r() * 0.9;
+    for (let h = 7; h < 24; h++) {
+      if (+day + h * HOUR > +now) break;
+      const work = Math.exp(-((h - 10.6) ** 2) / 4) + 0.86 * Math.exp(-((h - 15.4) ** 2) / 5.5), eve = 0.42 * Math.exp(-((h - 21.3) ** 2) / 2.4), busy = (free ? eve * 1.5 + work * 0.12 : work + eve * (r() < 0.5 ? 1 : 0.1)) * grow * mood * (away ? 0.04 : 1);
+      if (busy < 0.05 || r() > busy * 1.5 + 0.12) continue;
+      for (let k = 0; k < (busy > 0.5 ? 2 : 1); k++) {
+        let p = r(), m = 0; while (p > share[m] && m < 5) p -= share[m++];
+        const n = 1 + Math.floor(busy * 5 * r()), out = Math.round(n * (1400 + r() * 5200)), fresh = Math.round(n * (7000 + r() * 24000)), cached = Math.round(n * (120000 + r() * 520000)), [a, b, c] = price[m];
+        rows.push({ h: +day + h * HOUR, c: m === 5 ? 1 : h > 19 || free ? 2 : r() < 0.78 ? 0 : 1, m, paid: m > 2 && m < 5, usd: (fresh * a * 1.25 + cached * b + out * c) / 1e6, fresh, cached, out, n });
+      }
+    }
+  }
+  return { now: +now, rows, from: "sample", models: ["Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "DeepSeek V4.1 Flash", "GPT-6.3 Astra", "Qwen3.8 on your PC"],
+    computers: [{ name: "MacBook Pro", system: "macOS 27.3", version: "0.17.0", ago: 4, linked: "3 March" }, { name: "Workshop PC", system: "Windows 11", version: "0.17.0", ago: 62, linked: "3 March" }, { name: "Laptop at home", system: "Ubuntu 26.04", version: "0.16.1", ago: 1190, linked: "19 July" }],
+    plans: [{ name: "Claude, 5 hours", left: 64, resets: "in 2 h 14 min" }, { name: "Claude, week", left: 41, resets: "on Friday, 09:00" }] };
+}
+
+/** Numbers of this computer's own, only while the preview runs here (`node site/you/local.mjs` writes the file, git ignores it). */
+export async function mine(): Promise<Data | null> {
+  if (!import.meta.env.DEV) return null;
+  try { const r = await fetch("./local.json"); return r.ok && r.headers.get("content-type")?.includes("json") ? await r.json() : null; } catch { return null; }
+}
+
+export type Range = "7" | "30" | "12";
+export type Bucket = { from: number; to: number; label: string; tick: string; plan: number; paid: number; n: number };
+const f = (o: Intl.DateTimeFormatOptions) => { const x = new Intl.DateTimeFormat("en-GB", o); return (t: number) => x.format(t); };
+export const long = f({ weekday: "long", day: "numeric", month: "long" }), short = f({ day: "numeric", month: "short" }), month = f({ month: "long", year: "numeric" }), mon = f({ month: "short" }), wday = f({ weekday: "short" });
+const midnight = (t: number, back = 0) => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - back); return +d; };
+
+/** The columns of a range: seven days, thirty days, or the last twelve months with this one. */
+export function buckets(now: number, range: Range): Bucket[] {
+  if (range === "12") return Array.from({ length: 12 }, (_, i) => { const d = new Date(midnight(now)); d.setDate(1); d.setMonth(d.getMonth() - 11 + i); const e = new Date(d); e.setMonth(e.getMonth() + 1); return { from: +d, to: +e, label: month(+d), tick: mon(+d), plan: 0, paid: 0, n: 0 }; });
+  const n = +range; return Array.from({ length: n }, (_, i) => { const a = midnight(now, n - 1 - i), b = midnight(now, n - 2 - i); return { from: a, to: b, label: i === n - 1 ? "Today" : long(a), tick: n === 7 ? wday(a) : short(a), plan: 0, paid: 0, n: 0 }; });
+}
+export type Sum = { bars: Bucket[]; plan: number; paid: number; fresh: number; cached: number; out: number; n: number; models: { m: number; usd: number; paid: boolean; n: number }[]; computers: { usd: number; n: number }[]; ridges: { label: string; hours: number[] }[] };
+export function sum(d: Data, range: Range, only: number | null): Sum {
+  const bars = buckets(d.now, range), first = bars[0].from, by = new Map<string, Sum["models"][number]>(), s: Sum = { bars, plan: 0, paid: 0, fresh: 0, cached: 0, out: 0, n: 0, models: [], computers: d.computers.map(() => ({ usd: 0, n: 0 })), ridges: [] };
+  const weeks = range === "30" ? Array.from({ length: 5 }, (_, i) => ({ from: midnight(d.now, 6 + 7 * (4 - i)), label: i === 4 ? "This week" : `From ${short(midnight(d.now, 6 + 7 * (4 - i)))}` })) : bars.map((b) => ({ from: b.from, label: range === "7" ? (b.label === "Today" ? "Today" : wday(b.from)) : b.tick }));
+  s.ridges = weeks.map((w) => ({ label: w.label, hours: Array(24).fill(0) }));
+  for (const r of d.rows) {
+    if (only !== null && r.c !== only) continue;
+    let k = weeks.length - 1; while (k >= 0 && r.h < weeks[k].from) k--; if (k >= 0) s.ridges[k].hours[new Date(r.h).getHours()] += r.n;
+    if (r.h < first) continue;
+    let i = bars.length - 1; while (r.h < bars[i].from) i--;
+    bars[i][r.paid ? "paid" : "plan"] += r.usd; bars[i].n += r.n; s[r.paid ? "paid" : "plan"] += r.usd; s.fresh += r.fresh; s.cached += r.cached; s.out += r.out; s.n += r.n; s.computers[r.c].usd += r.usd; s.computers[r.c].n += r.n;
+    const key = `${r.m}${r.paid}`, m = by.get(key) ?? { m: r.m, usd: 0, paid: r.paid, n: 0 }; m.usd += r.usd; m.n += r.n; by.set(key, m);
+  }
+  s.models = [...by.values()].sort((a, b) => b.usd - a.usd || b.n - a.n); return s;
+}
+export const usd = (v: number) => (v >= 1000 ? `$${Math.round(v).toLocaleString("en-US")}` : v >= 100 ? `$${v.toFixed(0)}` : `$${v.toFixed(2)}`);
+export const many = (v: number) => (v >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(v < 1e7 ? 1 : 0)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}K` : String(Math.round(v)));
+export const ago = (min: number) => (min < 1 ? "just now" : min < 60 ? `${min} min ago` : min < 1440 ? `${Math.round(min / 60)} h ago` : `${Math.round(min / 1440)} days ago`);
