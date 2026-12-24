@@ -58,6 +58,7 @@ Type `/diff` to review the change. To pick up where you left off, run `tazuna -c
 | `Shift+Tab` | Change the permission mode |
 | `Esc` | Stop the current task |
 | `/usage` | Check plan usage and provider balances |
+| `/automations` | Messages that send themselves, [on a schedule](docs/GUIDE.md#automations) |
 | `/keys` | List commands and shortcuts |
 
 ## Results

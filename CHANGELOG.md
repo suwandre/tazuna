@@ -16,6 +16,40 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.14.0 (unreleased): automations, messages that send themselves
+
+What changes for you:
+
+- **Automations.** A message that sends itself: once at a time you pick, every hour, day, weekday, week or month, or when your Claude plan's 5 hours start anew. In the
+  desktop app it is **Automations** in the sidebar, in the terminal `/automations` or `tazuna automations`. Each run is an ordinary conversation, on the model, rules and
+  record of a message typed at that minute, and you can open it and go on with it.
+- **You say what it may do while nobody is there:** only read (the default), work in a copy on a branch of its own, edit the folder, or anything. Nothing waits for an
+  answer: what it may not do it leaves out, and the run lists it for you.
+- **A run that is not worth it costs nothing.** "Only if there are new commits" or a command of yours is checked first, without a model. With the plan's 5 hours or week used
+  up, a run waits for the reset instead of spending extra usage.
+- **Send later** (the clock beside Attach): this evening, tomorrow morning, when the 5-hour limit resets, or any time. In a conversation the message waits over the box, with
+  Send now and Take back.
+- **"Run while tazuna is closed" is a switch, and it is off.** On, tazuna gives the system a list of the next times (launchd, a systemd user timer or the Task Scheduler), the
+  system starts it for that run alone, and nothing stays running between. Off takes the entry away.
+- Results come as one line each: new ones are counted in the sidebar, and "Nothing to report" stays quiet. Runs are not among your conversations until you write in one.
+- The agent asks before it sets up, starts or changes an automation, in auto too.
+
+Checked with the official `claude` CLI and Opus 5.6 at low, four runs for $0.14: a brief (12 s, $0.025), a bug found, fixed and committed on its own branch (11 s, $0.055), a
+look with nothing to report (10 s, $0.050) and a message going on with the first conversation (4 s, $0.005). Told to write, edit and force push where it may only read, nothing
+changed. [bench/automations_check.py](bench/automations_check.py) goes through 27 steps with a stand-in model, for nothing: four processes at once run a due one once, no new
+commits means no model call, a stop, a copy that goes when nothing came of it.
+
+Nothing sent to a model changed outside these runs; a run's instructions end with about 150 tokens on where it is. Tier 0 (M-series Mac, alternating):
+
+| | 0.13.0 | now |
+|---|---:|---:|
+| binary | 9,323,568 bytes | 9,588,080 bytes |
+| startup to the first frame (120 runs each) | 4.56 ms | 4.53 ms |
+| terminal interface, CPU | 2.2% | 2.3% |
+| terminal interface, memory | 9.3 MB | 9.3 MB |
+| tool server, idle | 2.7 MB | 2.7 MB |
+| idle terminal, ten automations and 1,000 runs, CPU per second | 1.0 to 3.5 ms | 2.0 to 3.3 ms |
+
 ## Unreleased
 
 - **A large paste on Windows is there at once.** Windows hands a paste over as single keys, and tazuna took one a frame: 64 KiB ran for over 45 s

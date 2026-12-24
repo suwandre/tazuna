@@ -583,6 +583,17 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   `accent-soft`), all six in view without a scroll; a message read in full is drawn as it went: yours beside a rule, the
   answer as prose, a command over its output, an edit as lines out and in. Every row opens that conversation at that
   message; one that is in no list any more says so. A hit in ⌘K's Messages opens at its message the same way.
+- Automations (components/Automations.tsx, lib/automations.ts; `review/automations.cjs` checks what follows) have no form. One
+  is a message box as everywhere, and under it one sentence that says when, where and how it runs; its words are its controls
+  (`tz-word`: ink over a dashed line, `accent` under the pointer and while open), each opening a menu with a line on what a
+  choice means. The same sentence reads back what is set. The page lies over the conversation as the review does: Esc goes
+  one step back, from a menu, from one automation to the list, from the list to the conversation. The list has the next one
+  first, each with its last result in one line; one's own page has its runs, a result in two lines at most. Marks: a dot for
+  a new result, a tick for one read, the red sign for a failed one, a dash for a run that was skipped or had nothing to
+  report. What a run left out stands under it in `warn` ("Left for you: git push --force"), a copy's branch in `faint`. "Try
+  it" on a new one keeps it off and runs it once. The word for a risk ("may do anything") is `warn` in the sentence too.
+- Send later is the clock beside Attach. A message that waits stands over its conversation's box in one line: when, the
+  words, Send now, Take back.
 - A step unfolded draws its code as code (review 14, steps; components/Step.tsx, lib/steps.ts): an edit as a diff (the
   lines the old and new text share as context, the rest removed then added; a multi-edit's pieces under a thin rule),
   numbered as the review numbers the same lines: old numbers on removed and unchanged lines, new on added and unchanged

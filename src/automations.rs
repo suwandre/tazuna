@@ -966,6 +966,24 @@ fn typed(text: &str, now: i64) -> Result<Value> {
     })
 }
 
+/// `/automations ...` as `cli` takes it: words, quoted where they hold a space, and the message of `add` as it was typed.
+pub fn split(text: &str) -> Vec<String> {
+    let (mut out, mut rest): (Vec<String>, &str) = (vec![], text.trim());
+    while !rest.is_empty() {
+        let value = out.last().is_some_and(|w| ["--may", "--if", "--name", "--in", "--model", "--effort"].contains(&w.as_str()));
+        let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''));
+        let quoted = quote.and_then(|q| rest[1..].split_once(q));
+        if out.first().is_some_and(|w| w == "add") && out.len() > 1 && !value && !rest.starts_with("--") {
+            out.push(quoted.filter(|q| q.1.trim().is_empty()).map_or(rest, |q| q.0).to_string());
+            break;
+        }
+        let (word, after) = quoted.or_else(|| rest.split_once(char::is_whitespace)).unwrap_or((rest, ""));
+        out.push(word.to_string());
+        rest = after.trim_start();
+    }
+    out
+}
+
 /// The one called `name`, by its name's start where only one has it.
 fn named(base: &Path, name: &str) -> Result<Value> {
     let (v, low) = (load(base), name.trim().to_lowercase());
@@ -1127,6 +1145,17 @@ mod tests {
             assert!(n > at && n - at <= 7200 && here(n).1 % 3600 == 0, "{} after {}", moment(n), moment(at));
             at = n;
         }
+    }
+
+    #[test]
+    fn a_line_in_the_terminal_keeps_its_message_as_typed() {
+        let s = |t: &str| split(t).join("|");
+        assert_eq!(s(" "), "");
+        assert_eq!(s("run  Morning brief"), "run|Morning|brief");
+        assert_eq!(s("add \"weekdays 09:00\" --if-commits Don't push, say \"done\"  and stop"), "add|weekdays 09:00|--if-commits|Don't push, say \"done\"  and stop");
+        assert_eq!(s("add hourly --if 'test -e go' --name \"A b\" --may copy \"Read it\""), "add|hourly|--if|test -e go|--name|A b|--may|copy|Read it");
+        assert_eq!(s("add reset 'tis so"), "add|reset|'tis so");
+        assert_eq!(s("add \"daily 09:00"), "add|\"daily|09:00");
     }
 
     #[test]

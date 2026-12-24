@@ -83,7 +83,7 @@ Two paths, chosen by where the code may go (`--data trusted|any`):
 ## Next
 
 **The user's next features** (2026-12-24, order and reasons in the decision log): finding earlier conversations
-(0.13.0); automations, prompts on a schedule; the phone, with a way to this computer from any network; the website, with
+(0.13.0); automations, prompts on a schedule (built, waits for the user's word to go out); the phone, with a way to this computer from any network; the website, with
 sign-in and synced stats and settings. Each is designed first, and measured where it touches tokens or quality.
 
 1. **Daily-driver gaps** (the user's bar for real use: "not comfortable yet"). Done in 0.0.18: permission modes and plan
@@ -340,6 +340,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-24, automations: a run drives a core of its own exactly as the window does (`tazuna app-server` with the ops of a typed message), not `--run`, which works with other
+  prompts and rules. So quality, cost and record are those of a typed message, and a run is a conversation one can go on with. Decided for the unattended case: no question
+  waits, what may not be done is left out and listed; reading alone is the default; the check whether a run is worth it asks no model; a used-up plan waits for its reset.
+  With tazuna closed the system starts it for the one run, no background process of ours; that is a switch and starts off, since it adds an entry to the user's system.
+  Others looked at: Claude Desktop, Codex and Cline schedule prompts too; in their docs none checks for free first whether there is anything to do.
 - 2026-12-24, 0.13.0 goes out at the user's word: finding earlier conversations, packed recordings and the Windows git change. A minor, as older versions cannot read a packed recording.
 - 2026-12-24, four features the user asked for, in this order: finding earlier conversations, automations (prompts on a schedule), the phone with a way to this computer
   from any network, the website with sign-in and synced stats and settings. The first needs no server and serves the token goal; the phone and the website each need a

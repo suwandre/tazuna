@@ -54,6 +54,35 @@ Refer to earlier work in a project ("do you remember yesterday, when we…") and
 | Open connected tools | `/mcp` |
 | Review recent runs | `tazuna --log` |
 
+### Automations
+
+An automation is a message that sends itself. In the desktop app, open **Automations** in the sidebar: write the message, then change the words of the sentence under it
+("Every weekday at 09:00 in api-gateway, only if there are new commits. It only reads, with Opus 5.6, low."). **Try it** runs it once before you turn it on. In the terminal,
+`/automations` lists them, and these work there and as `tazuna automations …`:
+
+| Task | Command |
+| --- | --- |
+| A brief on weekdays, when something came in | `/automations add "weekdays 09:00" --if-commits What changed since yesterday?` |
+| Tests at night, a fix on a branch of its own | `/automations add "daily 02:00" --may copy Run the tests and fix what fails` |
+| Once, when the 5-hour limit resets | `/automations add reset Go on with TODO.md` |
+| Run it now, switch it off or on, take it away | `/automations run NAME`, `off NAME`, `on NAME`, `remove NAME` |
+| How its runs went | `/automations runs NAME` |
+
+`/automations help` has every form of the time and every flag. What it may do with nobody there:
+
+| `--may` | |
+| --- | --- |
+| `read` (the default) | Files, the web, tests and other commands that change nothing |
+| `copy` | Works in a copy of the repository on a branch of its own, for you to look at and merge |
+| `folder` | Edits the folder itself and runs commands, but no risky ones |
+| `all` | Risky commands too, such as a force push |
+
+What it may not do is left out and listed on the run. `read` goes by a reading of the command line, not by a sandbox: a script that writes files still can.
+
+Automations run while a tazuna is open, in any window or terminal. To have them run while it is closed, switch on **Run while tazuna is closed** on that page, or
+`tazuna automations closed on`: your computer then starts tazuna at the minute and it ends after the run. A run missed while the computer slept is made up once, when it wakes.
+On Windows a run that ended while tazuna was closed shows when you open it, without a notification. Off again takes the entry out of the system.
+
 ### Tests and automation
 
 By default, tazuna looks at changed files to pick tests. For example, a change to a Go file can trigger tests for
