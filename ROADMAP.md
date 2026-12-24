@@ -349,6 +349,13 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   library (`silk.ts`), which can be pulled, tie the three places together and become the memory chart, one thread for one MiB. shadcn/ui and Rare UI not taken: React and Tailwind for a look that is plain CSS here; to be
   looked at again when the signed-in part needs real dialogs and menus. Measured on the Mac: 60 frames a second at 2 to 3% of a core for script, about 2 ms of drawing a frame, nothing drawn where no thread is in view, one still
   picture with reduced motion, a picture and plain bars without WebGL. The site leaves the app's paper and ink on purpose; DESIGN.md stays the app's.
+  Third draft the same night (the user: "waay better", "really like the design"; threads as the chart were too much; try tazuna's own dark; the icon white on black; say more about why tazuna). The ground is the window's own
+  dark (`--canvas` and its neighbours), with black kept behind a switch in the preview only, to compare. The threads stay behind the first screen, the device and the end. Memory is now counted in tazuna's icon: the
+  mark, built from small ones, comes apart into a pile for each tool, one tile for each tazuna that would fit (painted area checked against the numbers, both systems). What tazuna does better comes before what it is: the
+  first screen carries three numbers, then cost against Claude Code, then the own loops (each of the 816 hidden tests of 0.4.24's round a dot, and the round of 2026-12-24 against OMP and pi), then memory, then
+  "Coming from ...?", one table for each of six tools, which says "is ahead" where another one is. Two limits the page states: the Go tasks, where OMP was first, and that the newest round came out level in quality;
+  only its cost against OMP counts as different by its rules (36% in total, 28% with each task the same). That round's rows (1c584e8d) have to be on main before the site goes online, or its link shows nothing.
+  The public page is 158 KB (151 before); 60 frames a second, 1 to 2% of a core, nothing drawn at rest over the numbers.
 - 2026-12-24, the phone (the user: "SSH … I can use the tazuna session on my PC via my phone", from any network). Not SSH: a phone's terminal shows the whole screen in 40 columns, an iPhone drops the connection
   as soon as the app is left, and nothing could notify. Taken: a web page made for a phone, since it needs no store and no yearly fee, works on both systems and can notify; an app can still wrap it later. It meets the computer at a relay
   of ours, as neither can be reached from outside, and everything is sealed between the two; the user's own Tailscale is the second way. The sealing uses only what each phone's browser and `ring` have already,
