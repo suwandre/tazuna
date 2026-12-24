@@ -11975,7 +11975,8 @@ not json"#;
         let (rows, _) = super::app_models(std::slice::from_ref(&opus), &live, true);
         assert_eq!((rows[0]["why_not"].as_str(), rows[0].get("no_key")), (Some(models::CLAUDE_NOT_INSTALLED), None), "nothing Settings can add: {}", rows[0]);
         let lp = super::LoginPick::at(0);
-        assert!(super::login_panel(&lp).rows[0].1.starts_with("not installed"));
+        // (not the first row where this machine has a provider's key: those come before it)
+        assert!(super::login_panel(&lp).rows.iter().any(|r| r.0 == "Claude" && r.1.starts_with("not installed")));
         crate::accounts::NO_CLAUDE.set(false);
         assert_eq!(models::why_not(&opus).as_deref(), Some(models::CLAUDE_SIGNED_OUT), "installed: signed out");
         std::fs::remove_file(&live.rec_path).ok();

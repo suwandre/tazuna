@@ -21,6 +21,8 @@ const FILES: usize = 3000;
 
 /// git with its own defaults for a diff and for `apply`, whatever the user's config says.
 pub fn git(dir: &Path) -> Command {
+    #[cfg(test)]
+    GITS.set(GITS.get() + 1);
     let mut c = crate::platform::git();
     c.current_dir(dir).env("GIT_OPTIONAL_LOCKS", "0");
     for s in ["core.quotePath=false", "core.safecrlf=false", "diff.noprefix=false", "diff.mnemonicPrefix=false", "diff.srcPrefix=a/", "diff.dstPrefix=b/",
@@ -28,6 +30,11 @@ pub fn git(dir: &Path) -> Command {
         c.args(["-c", s]);
     }
     c
+}
+#[cfg(test)]
+thread_local! {
+    /// How many gits this thread asked for (`git`).
+    static GITS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 /// `git diff`'s flags for the same: no colours, no other program, three lines around a change, whole object ids.
 pub const DIFF: [&str; 6] = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "--full-index"];
@@ -1039,15 +1046,20 @@ mod tests {
         t.write("big.txt", lines(40_000, &[]));
         t.write("z.txt", "z\n");
         t.commit();
+        let gits = || {
+            let before = GITS.get();
+            (t.review(), GITS.get() - before)
+        };
+        t.write("made/0.txt", "0\n");
+        let (_, for_one) = gits();
         t.write("big.txt", lines(40_000, &[]).replace("line", "a new line"));
         t.write("z.txt", "Z\n");
-        for i in 0..400 {
+        for i in 1..400 {
             t.write(&format!("made/{i}.txt"), format!("{i}\n"));
         }
-        let at = std::time::Instant::now();
-        let v = t.review();
-        // one git per new file took 3.5 ms each here, 1.4 s; a loaded runner gets room
-        assert!(at.elapsed().as_secs() < 5, "{:?}", at.elapsed());
+        let (v, for_all) = gits();
+        // it was one git per new file. Counted, not timed: beside the other tests this review took 6.7 s on Windows
+        assert!(for_one > 0 && for_all == for_one, "{for_one} gits for one new file, {for_all} for 400");
         let of = |p: &str| v["files"].as_array().unwrap().iter().find(|f| f["path"] == p).cloned().unwrap();
         assert_eq!((v["files"].as_array().unwrap().len(), &of("big.txt")["added"], &of("big.txt")["removed"]), (402, &json!(40_000), &json!(40_000)));
         assert!(of("big.txt")["left_out"].as_u64().unwrap() > SHARE as u64 && of("z.txt")["left_out"].is_null() && v["text"].as_str().unwrap().contains("+Z"));
