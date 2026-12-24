@@ -83,7 +83,7 @@ Two paths, chosen by where the code may go (`--data trusted|any`):
 ## Next
 
 **The user's next features** (2026-12-24, order and reasons in the decision log): finding earlier conversations
-(0.13.0); automations, prompts on a schedule (0.14.0); the phone, with a way to this computer from any network (built, docs/PHONE.md; waits for its relay's address and the user's own test); the website, with
+(0.13.0); automations, prompts on a schedule (0.14.0); the phone, with a way to this computer from any network (built as 0.17.0, docs/PHONE.md, its relay is up; waits for the user's own test and word); the website, with
 sign-in and synced stats and settings. Each is designed first, and measured where it touches tokens or quality.
 
 1. **Daily-driver gaps** (the user's bar for real use: "not comfortable yet"). Done in 0.0.18: permission modes and plan

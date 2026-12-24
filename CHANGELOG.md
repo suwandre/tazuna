@@ -32,9 +32,9 @@ Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds
 
 | | 0.16.0 | 0.17.0 |
 |---|---:|---:|
-| binary | 9,770,016 bytes | 10,745,472 bytes |
-| startup | 6.7 ms | 6.7 ms |
-| CPU while animating | 2.2% | 2.3% |
+| binary | 9,770,032 bytes | 10,762,016 bytes |
+| startup (200 runs each) | 6.4 ms | 6.4 ms |
+| CPU while animating | 1.5% | 1.5% |
 | memory of a window, no phone set up | | 27 MB |
 | the same with a phone looking on | | 27 MB, and 0.5 ms of CPU a second more |
 | the phone's own process | | 2.5 MB, 0.2 ms of CPU a second |
