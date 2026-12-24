@@ -830,8 +830,9 @@ fn run_env(cwd: &Path, cmd: &str, env: &[(&str, std::ffi::OsString)], limit: Dur
         }
         if t0.elapsed() > limit {
             // with what it started: the shell alone left the tests running, and its output open until they ended
-            if let Some(t) = &tree {
-                t.kill();
+            match &tree {
+                Some(t) => t.kill(),
+                None => crate::platform::kill_with_children(child.id()),
             }
             let _ = child.kill();
             let _ = child.wait();
@@ -1021,6 +1022,11 @@ mod tests {
         let (code, out, _) = run(std::time::Duration::from_secs(5));
         assert!(code.is_none() && out.contains("killed after 5s"), "{out}");
         assert!(!crate::platform::pid_lives(&pid().unwrap()), "out of time: gone too");
+        // a headless run's checks share its process group: until 2026-12-24 one that hung held the run until it ended by itself
+        std::fs::remove_file(dir.join("pid")).unwrap();
+        let (code, out, secs) = super::run_limited(&dir, "sleep 30 & echo $! > pid; wait", std::time::Duration::from_secs(2), &super::Checks::default());
+        assert!(code.is_none() && out.contains("killed after 2s") && secs < 20.0, "{secs} {out}");
+        assert!(!crate::platform::pid_lives(&pid().unwrap()), "gone in a headless run too");
         std::fs::remove_dir_all(&dir).ok();
     }
 

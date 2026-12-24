@@ -592,6 +592,28 @@ pub fn screen_size() -> Option<(u16, u16)> {
     None
 }
 
+/// Stops a command that shares tazuna's process group (ctrl-c reaches it with tazuna) and everything it started, found by
+/// their parents: killed alone, a shell leaves the tests running, and their output open.
+pub fn kill_with_children(pid: u32) {
+    #[cfg(unix)]
+    {
+        let out = Command::new("ps").args(["-A", "-o", "pid=,ppid="]).stderr(std::process::Stdio::null()).output().map(|o| o.stdout).unwrap_or_default();
+        let rows: Vec<(u32, u32)> = String::from_utf8_lossy(&out).lines().filter_map(|l| {
+            let mut n = l.split_whitespace().filter_map(|n| n.parse().ok());
+            Some((n.next()?, n.next()?))
+        }).collect();
+        let (mut all, mut i) = (vec![pid], 0);
+        while i < all.len() {
+            let at = all[i];
+            all.extend(rows.iter().filter(|r| r.1 == at && r.0 != at).map(|r| r.0));
+            i += 1;
+        }
+        let _ = Command::new("kill").arg("-KILL").args(all.iter().map(u32::to_string)).stderr(std::process::Stdio::null()).status();
+    }
+    #[cfg(windows)]
+    let _ = Command::new("taskkill").args(["/T", "/F", "/PID", &pid.to_string()]).output();
+}
+
 /// A started command with everything it starts, to stop them together (`spawn_tree`). Unix: a process group of its own.
 /// Windows: a job, which every process started inside belongs to. `taskkill /T` follows parent ids, and a program that Git
 /// Bash starts names a parent that is already gone: Esc ended bash, and what it had started ran on (2026-12-23).
