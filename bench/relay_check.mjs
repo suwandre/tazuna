@@ -24,7 +24,7 @@ const down = async () => { const w = worker; worker = null; if (!w) return; cons
 const tail = path.join(kept, "tailscale");
 fs.writeFileSync(tail, `#!/bin/sh
 if [ "$1" = status ]; then echo '{"BackendState":"Running","Self":{"DNSName":"pc.a-b.ts.net."},"CertDomains":["pc.a-b.ts.net"]}'; exit; fi
-echo "$@" > ${kept}/served; echo $$ > ${kept}/pid; echo "Available within your tailnet:"; echo; echo "https://pc.a-b.ts.net:7443/"; exec sleep 600
+echo "$@" > ${kept}/served; echo $$ > ${kept}/pid; echo "Available within your tailnet:"; echo; echo "https://pc.a-b.ts.net:7443/"; while :; do sleep 1; done
 `, { mode: 0o755 });
 const { openWindow, stop, kept: folder } = await stage(process.argv[2] ?? "target/debug/tazuna", null, { TAZUNA_PHONE_RELAY: `http://127.0.0.1:${PORT}`, TAZUNA_TAILSCALE: tail });
 const said = async (p) => { try { await p; return "came in"; } catch (e) { return e.message; } };
@@ -143,6 +143,12 @@ try {
     ok("a typed code is this computer's", (await (await fetch(`${door}/code?p=ABCD`)).json()).r === "");
   } else ok("its page is the site's", home.status === 404 && direct.link.endsWith("&w=pc.a-b.ts.net:7443") && direct.link.startsWith(`http://127.0.0.1:${PORT}/#c=`), direct.link);
   await until("the relay is let go", () => f.states.at(-1) === "off", 8000);
+  // a host that is killed leaves Tailscale's process, which holds the address: the next one ends it, and has its own
+  const served = () => { try { return Number(fs.readFileSync(path.join(kept, "pid"), "utf8")); } catch { return 0; } }, lives = (p) => { try { process.kill(p, 0); return true; } catch { return false; } }, left = served();
+  process.kill(JSON.parse(fs.readFileSync(path.join(folder, "host.json"))).pid, "SIGKILL");
+  await sleep(100);
+  ok("it is left running", lives(left));
+  await until("and the next host ends it, with one of its own", () => served() !== left && served() && !lives(left) && lives(served()), 20000);
   w.say({ op: "phone", do: "way", way: "relay", req: 22 });
   await until("and back: at the relay again", () => f.states.at(-1) === "on" && g.states.at(-1) === "on" && f.way.startsWith(SITE), 20000);
   await until("Tailscale hands on no more", () => { try { process.kill(Number(fs.readFileSync(path.join(kept, "pid"), "utf8")), 0); return false; } catch { return true; } });

@@ -5,16 +5,21 @@
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::Value;
 use std::io::{BufRead, BufReader, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{RecvTimeoutError, channel};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Where it is reached: a port of its own, 443 may be taken by something else the user serves.
 const PORT: u16 = 7443;
 
+/// Its process, for as long as it runs. A host that was killed leaves it running, and it keeps the address for a door that is
+/// gone: the next host finds it here and ends it.
+const LEFT: &str = "tail.pid";
+
 pub struct Tail {
     child: Child,
+    left: PathBuf,
     /// this computer in that network, with the port
     pub at: String,
 }
@@ -29,7 +34,35 @@ impl Drop for Tail {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        let _ = std::fs::remove_file(&self.left);
     }
+}
+
+/// Ends what an earlier host left running, if the process of that number is still the one.
+fn end_left(left: &Path) {
+    let Some(pid) = std::fs::read_to_string(left).ok().and_then(|t| t.trim().parse::<u32>().ok()) else { return };
+    if is_ours(pid) {
+        crate::platform::kill(pid);
+        let t = Instant::now();
+        while crate::platform::lives(pid) && t.elapsed() < Duration::from_secs(2) {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+    let _ = std::fs::remove_file(left);
+}
+
+/// Whether process `pid` is a `tailscale serve` of a host's.
+fn is_ours(pid: u32) -> bool {
+    let mut c = if cfg!(windows) { Command::new("tasklist") } else { Command::new("ps") };
+    if cfg!(windows) {
+        c.args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"]);
+    } else {
+        c.args(["-p", &pid.to_string(), "-o", "command="]);
+    }
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
+    let what = if cfg!(windows) { "tailscale".into() } else { format!("serve --yes --https={PORT} ") };
+    c.output().is_ok_and(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains(&what))
 }
 
 fn tool() -> Command {
@@ -52,11 +85,14 @@ fn name(status: &Value) -> Result<String> {
     Ok(name.into())
 }
 
-/// Hands on to `port` here. Takes a second or two.
-pub fn up(port: u16) -> Result<Tail> {
+/// Hands on to `port` here. Takes a second or two. `dir`: the phone's folder (`LEFT`).
+pub fn up(dir: &Path, port: u16) -> Result<Tail> {
+    let left = dir.join(LEFT);
+    end_left(&left);
     let out = tool().args(["status", "--json"]).stderr(Stdio::null()).output().ok().context("Tailscale is not installed on this computer.")?;
     let name = name(&serde_json::from_slice(&out.stdout).ok().context("Tailscale is not running on this computer.")?)?;
     let mut child = tool().args(["serve", "--yes", &format!("--https={PORT}"), &format!("http://127.0.0.1:{port}")]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("Tailscale did not start.")?;
+    let _ = std::fs::write(&left, child.id().to_string());
     // it says where it is reached once it is, or what is missing
     let (tx, rx) = channel();
     let both: [Option<Box<dyn Read + Send>>; 2] = [child.stdout.take().map(|s| Box::new(s) as _), child.stderr.take().map(|s| Box::new(s) as _)];
@@ -65,7 +101,7 @@ pub fn up(port: u16) -> Result<Tail> {
         std::thread::spawn(move || BufReader::new(s).lines().map_while(Result::ok).for_each(|l| drop(tx.send(l))));
     }
     drop(tx);
-    let mut tail = Tail { child, at: format!("{name}:{PORT}") };
+    let mut tail = Tail { child, left, at: format!("{name}:{PORT}") };
     let mut said = vec![];
     loop {
         match rx.recv_timeout(Duration::from_secs(20)) {
@@ -95,6 +131,26 @@ fn short(said: &[String]) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    #[cfg(unix)]
+    fn only_what_a_host_left_is_ended() {
+        let left = std::env::temp_dir().join(format!("tz-tail-{}", std::process::id()));
+        // (a stand-in that has the same words in its command)
+        let run = |words: &str| Command::new("sh").args(["-c", "while :; do sleep 0.2; done"]).args(words.split(' ')).spawn().unwrap();
+        for (words, ends) in [("tailscale serve --yes --https=7443 http://127.0.0.1:1", true), ("tailscale serve --yes --https=8443 http://127.0.0.1:1", false)] {
+            let mut c = run(words);
+            std::fs::write(&left, c.id().to_string()).unwrap();
+            // (it is this test's own child: gone for `lives` only once it was waited for)
+            let t = std::thread::spawn({ let left = left.clone(); move || end_left(&left) });
+            let gone = (0..50).any(|_| { std::thread::sleep(Duration::from_millis(20)); c.try_wait().unwrap().is_some() });
+            t.join().unwrap();
+            let _ = c.kill();
+            let _ = c.wait();
+            assert_eq!((gone, left.exists()), (ends, false), "{words}");
+        }
+        end_left(&left);
+    }
 
     #[test]
     fn what_is_missing_is_named() {

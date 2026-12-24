@@ -482,8 +482,8 @@ impl Host {
             if self.door.is_none() {
                 self.door = serve::serve(0, &self.tx, &self.next).ok();
             }
-            let (Some(port), tx) = (self.door, self.tx.clone()) else { return };
-            std::thread::spawn(move || tx.send(Ev::Tail(tail::up(port))));
+            let (Some(port), tx, at) = (self.door, self.tx.clone(), dir(&self.base)) else { return };
+            std::thread::spawn(move || tx.send(Ev::Tail(tail::up(&at, port))));
         }
     }
 
