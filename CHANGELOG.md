@@ -16,6 +16,23 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.15.1 (2026-12-24): desktop only, Remove and Stop in the sidebar answer a click on a Mac again
+
+What changes for you:
+
+- **Remove works with the mouse again on a Mac.** The trash icon on a conversation asked "Remove?", and a click on Remove only closed the question: the conversation stayed. The same
+  went for Stop in "Stop its reply and close?", on a conversation still at work. Enter, and Remove from the row's right-click menu, always worked.
+- **A removal that could not be sent says so.** It failed without a word.
+
+The terminal app (tazuna 0.15.0) is unchanged.
+
+The question closes when the focus leaves it (since 0.11.0). WebKit on a Mac, the Mac app's engine, gives a pressed button no focus and takes it off the one that had it, so the question
+was gone before the click arrived. A press inside it now moves no focus. No check had clicked these buttons: `desktop/review/navigation.cjs` now does, with Cancel, Undo, Esc, Enter and
+a press elsewhere. On 0.15.0 it fails in WebKit; on 0.15.1 it passes in both engines.
+
+Desktop JS + CSS, summed per-file gzip: 415,489 → 415,500 bytes. The interface sweep (`desktop/review/sweep.cjs`) ran before and after in both engines and fails the same known steps
+(150 in WebKit, 130 in Chromium); the motion check fails the same two in WebKit. The other area checks pass in both. No paid model calls.
+
 ## 0.15.0 (2026-12-24): `--run` starts on Opus 5.6 at low, and the final check understands Rust and Python
 
 What changes for you:
