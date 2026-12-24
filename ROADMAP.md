@@ -362,10 +362,15 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   bench/earlier, 15 runs an arm on Opus 5.6 at low: both arms right every time, 21 s against 59 with the digging, $0.117 against $0.125; unused it costs 11 to 21 tokens
   of 21,200. Two things the bench caught: Opus 5.6 called `mcp__lane__earlier` in 3 of 5 runs, so the server in repo sessions is `tazuna_history` now (0 of 15), and
   claude loads the tool's description only on use, so its name has to say what it is for. Open: a paid model on the own loop (checked offline only).
+- 2026-12-24: the final check tells old failures from new ones in Rust and Python too, no longer in Go alone. All four runs on `just` and `black` (a trial of the loop study) had been sent back,
+  five fix rounds, none with anything to repair: 11% of their cost, 26% of their time, and two rewrote a test that had nothing to do with the task. Now a failing test also runs on the last commit, in a
+  folder of its own; it is excused only if it fails there for the same reason, and then the whole suite runs, since cargo and `pytest -x` stop early. The project's own `.venv` comes before the machine's
+  Python and `uv run`, and a download that fails is "can't run here", not a failure. JavaScript stays as it is: every package has another runner. Go does not compare the reasons yet.
 - 2026-12-24: `--run` starts as sessions do, on Opus 5.6 at low, and without the Haiku workers that Opus 5.5 leads there by default. Nine Go tasks at low and at medium
-  (bench/LOOPS.md, "Helpers on Opus 5.6"): with them the bill is 2% smaller with each task counted the same and 11% larger in total, the judge 0.32 higher (within noise), and a
+  (the loop study): with them the bill is 2% smaller with each task counted the same and 11% larger in total, the judge 0.32 higher (within noise), and a
   run takes twice as long. On lazygit and Traefik they are 13 to 77% dearer: a worker's prompt grows past 100,000 tokens, where Haiku 5.5 costs five times as much. On Opus 5.5
-  they stay (-32 to -37%). Medium without workers: judge +0.31, within noise, for 22% more.
+  they stay (-32 to -37%). Medium was tried for runs, which nobody watches (the user): without workers +0.31 on Go, then 48 runs on eight tasks in Rust, Python and TypeScript, three a
+  cell: low 8.15, medium 8.02, every run passes everything, medium 18% dearer. Over all 17 tasks medium is 0.10 ahead [-0.26, +0.48]. So low (the user), for sessions too.
 - 2026-12-24: recordings older than a week are kept as gzip, lossless. gzip and not zstd (6.9x at best against 5.3x on a sample): the code for it is in the binary already,
   and any machine can open the files without tazuna.
 - 2026-12-23, 0.12.0: sessions start on Opus 5.6 at low (the user), no longer on Opus 5.5 at medium. Low stayed inside the judge's noise of medium on three kinds of

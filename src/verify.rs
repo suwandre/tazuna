@@ -340,7 +340,7 @@ fn run_whole(cwd: &Path, cmd: &str, limit: Duration, checks: &Checks) -> (Outcom
     let timed_out = code.is_none() && secs >= limit.as_secs_f64();
     let failed = failures(&output);
     let cannot_run = code == Some(127) && own_program_missing(cmd, &output)
-        || code.is_some_and(|c| c != 0) && failed.iter().all(|t| t == "(build)") && (environment_failed(&output) || could_not_fetch(cmd, &output));
+        || code.is_some_and(|c| c != 0) && failed.iter().all(|t| t == "(build)") && (environment_failed(&output) || could_not_prepare(cmd, &output));
     (Outcome { cmd: cmd.into(), ok: code == Some(0), no_tests, timed_out, cannot_run, code, secs, failed, preexisting: vec![], output: trim(&output) }, output)
 }
 
@@ -357,12 +357,12 @@ fn environment_failed(output: &str) -> bool {
     })
 }
 
-/// Whether uv or cargo could not download what the tests need: no network, or a proxy that refuses. Nothing the change can
-/// repair. Three runs on black (2026-12-24) were sent back for it, and each proved by hand that the tests pass without the
+/// Whether uv or cargo could not get what the tests need: no network, a proxy that refuses, or a project whose environment has
+/// no pytest (Django runs its tests in its own way). Nothing the change can repair. Three runs on black (2026-12-24) were sent back for it, and each proved by hand that the tests pass without the
 /// download. A package that does not exist is the change's ("no matching package named").
-fn could_not_fetch(cmd: &str, output: &str) -> bool {
+fn could_not_prepare(cmd: &str, output: &str) -> bool {
     let phrases: &[&str] = if cmd.starts_with("uv ") {
-        &["failed to fetch: ", "error sending request for url", "network connectivity is disabled"]
+        &["failed to fetch: ", "error sending request for url", "network connectivity is disabled", "failed to spawn: pytest", "failed to spawn: `pytest`"]
     } else if cmd.starts_with("cargo ") {
         &["failed to download from `", "could not resolve host", "couldn't connect to server", "but --offline was specified"]
     } else {
@@ -659,9 +659,13 @@ impl Runner<'_> {
             // own, whatever the user set: two trees in one take each other's builds for their own.
             // ponytail: built from nothing, a minute or more for a large crate, and only after a failure
             Runner::Cargo => {
-                for f in ["Cargo.lock", "../Cargo.lock"] {
-                    if !at.join(f).exists() {
-                        let _ = std::fs::copy(cwd.join(f), at.join(f)); // a library may leave its versions to git's ignore list
+                // the versions in use, up to the repository's top: a library may leave them to git's ignore list
+                for (from, to) in cwd.ancestors().zip(at.ancestors()) {
+                    if !to.join("Cargo.lock").exists() {
+                        let _ = std::fs::copy(from.join("Cargo.lock"), to.join("Cargo.lock"));
+                    }
+                    if to.join(".git").exists() {
+                        break;
                     }
                 }
                 let mut programs: Vec<&str> = raw.lines().filter_map(|l| l.split_once("to rerun pass `")?.1.strip_suffix('`'))
@@ -721,7 +725,8 @@ fn quoted(s: &(impl AsRef<str> + ?Sized)) -> String {
 /// commit says about a test is remembered for the session: the next fix round does not ask again.
 // ponytail: HEAD, not the tree as the session found it; changes the user had not committed count as the agent's
 fn failing_before(cwd: &Path, cmd: &str, tests: &[String], raw: &str, checks: &Checks) -> Option<Vec<String>> {
-    static KNOWN: std::sync::Mutex<Vec<((std::path::PathBuf, String, String), Option<String>)>> = std::sync::Mutex::new(Vec::new());
+    type Known = ((std::path::PathBuf, String, String), Option<String>); // (folder, commit, test), and why it fails there
+    static KNOWN: std::sync::Mutex<Vec<Known>> = std::sync::Mutex::new(Vec::new());
     let runner = Runner::of(cwd, cmd)?;
     let git = |args: &[&str]| Command::new("git").args(args).current_dir(cwd).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success());
     // the folder in the repository ("" at its top), and the commit
@@ -1234,10 +1239,11 @@ mod tests {
     fn a_download_that_failed_is_no_result() {
         // black in the bench's jail, 2026-12-24
         let uv = "  × Failed to build `black @ file:///w`\n  ├─▶ Failed to resolve requirements from `build-system.requires`\n  ├─▶ Failed to fetch: `https://pypi.org/simple/hatch-vcs/`\n  ╰─▶ client error (Connect)\n";
-        assert!(could_not_fetch("uv run -q pytest -q -x", uv) && !could_not_fetch("python3 -m pytest -q -x", uv));
+        assert!(could_not_prepare("uv run -q pytest -q -x", uv) && !could_not_prepare("python3 -m pytest -q -x", uv));
+        assert!(could_not_prepare("uv run -q pytest -q -x", "error: Failed to spawn: pytest\n  cause: No such file or directory (os error 2)\n"));
         let cargo = "error: failed to get `rand` as a dependency of package `x v0.1.0`\n\nCaused by:\n  failed to download from `https://index.crates.io/ra/nd/rand`\n";
-        assert!(could_not_fetch(CARGO, cargo));
-        assert!(!could_not_fetch(CARGO, "error: no matching package named `serd` found\nlocation searched: crates.io index\n"), "the change's own mistake");
+        assert!(could_not_prepare(CARGO, cargo));
+        assert!(!could_not_prepare(CARGO, "error: no matching package named `serd` found\nlocation searched: crates.io index\n"), "the change's own mistake");
     }
 
     #[test]
