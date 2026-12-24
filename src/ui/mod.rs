@@ -1443,6 +1443,11 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
                 if let Some(c) = buf.cell_mut((x, y)) {
                     let ink = if held.is_some_and(|r| r.contains(ratatui::layout::Position::new(x, y))) { th.dim } else { th.border };
                     c.set_style(Style::new().fg(ink).bg(th.canvas).remove_modifier(Modifier::all()));
+                    // words fade; the start screen's mark goes: what opens lies over half of it, and the other half stood
+                    // under /usage as a broken piece (review 55)
+                    if matches!(c.symbol(), "▄" | "▀" | "█") {
+                        c.set_symbol(" ");
+                    }
                 }
             }
         }
@@ -4537,13 +4542,15 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             // tazuna's joins as commas, opened too: notices are mostly tazuna's own wording, and ctrl-o opens them all (a
             // provider's own rare " · " reads as well as a comma)
             let shown = if open { commas(&lane_notice(text).unwrap_or_else(|| text.to_string())) } else { commas(&readable_notice(text).or_else(|| lane_notice(text)).or_else(|| model_notice(text)).unwrap_or_else(|| text.to_string())) };
+            // (a page of an error is the provider's; tazuna's own words are asked for, /data's among them)
+            let most = if *error { NOTICE_WHOLE } else { NOTICE_WHOLE * 2 };
             vec![(
                 Line::from(vec![
                     Span::styled(if *error { "! " } else { "· " }, st(if *error { th.err } else { th.faint })),
                     // cut only where that saves rows: "(+6 chars · click to show)" took 26 to hide 6 (design review 11), and a
                     // refusal of three rows hid its last 50, which said how to go on (review 55)
-                    Span::styled(if open || shown.chars().count() <= NOTICE_WHOLE { shown } else {
-                        format!("{}… (+{} chars, {})", shown.chars().take(NOTICE_WHOLE / 2).collect::<String>().trim_end(), shown.chars().count() - NOTICE_WHOLE / 2, if v.live { "click to show" } else { "e to expand" })
+                    Span::styled(if open || shown.chars().count() <= most { shown } else {
+                        format!("{}… (+{} chars, {})", shown.chars().take(most / 2).collect::<String>().trim_end(), shown.chars().count() - most / 2, if v.live { "click to show" } else { "e to expand" })
                     }, st(if *error { th.err } else { th.dim })),
                 ]),
                 vec![Span::raw("  ")],
@@ -4698,7 +4705,7 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                 // zen: what came of it in one row: the files and their lines, its tests, the money. The files' names are on
                 // their own rows above, and under this one once it is opened (review 55)
                 first.push(Span::styled(format!("  {}", whole(&took)), st(th.dim)));
-                first.extend(files_whole(files, th));
+                first.extend(if steps::on_rows(files, s, i) { files_whole(files, th) } else { file_spans(files, th) });
                 if let Some((passed, failed)) = steps::tests_of(s, i) {
                     let all = passed + failed;
                     first.push(if failed == 0 { Span::styled(format!("   {}", whole(&format!("{all} test{} pass", if all == 1 { "" } else { "s" }))), st(th.dim)) }
@@ -4820,7 +4827,8 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
     }
 }
 
-/// The files a run changed, as a whole: one by its name, more as how many, with the lines they gained and lost.
+/// The files a run changed, as a whole: one by its name, more as how many, with the lines they gained and lost. For a run
+/// whose rows name them all (`steps::on_rows`).
 fn files_whole(files: &[crate::session::FileChange], th: &Theme) -> Vec<Span<'static>> {
     if files.len() < 2 {
         return file_spans(files, th);
@@ -5821,7 +5829,8 @@ fn link_at(s: &str, picture: bool) -> Option<(String, Option<String>, usize)> {
     if !file.contains('.') || path.starts_with('/') || path.contains("..") || !path.chars().all(|c| c.is_alphanumeric() || "-._/#:".contains(c)) {
         return None;
     }
-    Some((if title == url { title } else { format!("{title} ({url})") }, None, end + 1))
+    // (named once: "src/retry.ts:14 (src/retry.ts)" said it twice, review 55)
+    Some((if title.contains(path) { title } else { format!("{title} ({url})") }, None, end + 1))
 }
 
 /// An address safe to hand to a terminal or a browser: http(s), printable ASCII, no spaces or control characters (it
@@ -6863,6 +6872,16 @@ mod tests {
     /// Finished blocks' rows come from the cache only while they are made of the same things: an edited reply, a fold, a
     /// new width, another session at the same place, a reply turning hidden, all draw as a fresh render does.
     #[test]
+    fn the_terminals_ground_is_set_and_given_back() {
+        let canvas = Design::Zen.theme().canvas;
+        let Color::Rgb(r, g, b) = canvas else { panic!() };
+        assert_eq!(ground(canvas, Some((1, 2, 3)), true).unwrap(), format!("\x1b]11;rgb:{r:02x}/{g:02x}/{b:02x}\x1b\\"));
+        assert_eq!(ground(canvas, Some((1, 2, 3)), false).unwrap(), "\x1b]11;rgb:01/02/03\x1b\\\x1b]111\x1b\\", "what it said it was, then its own default");
+        // one that did not say what it was may not be able to go back; --theme terminal leaves the terminal's own
+        assert_eq!([ground(canvas, None, true), ground(Color::Reset, Some((1, 2, 3)), true)], [None, None]);
+    }
+
+    #[test]
     fn kept_rows_draw_as_fresh_ones() {
         let fresh = |s: &Session, v: &View, width: usize| {
             KEPT_ROWS.with_borrow_mut(|k| *k = Kept::default());
@@ -7622,6 +7641,7 @@ mod tests {
         assert_eq!(one("see <https://x.dev/a> and https://x.dev/a_(b)."), "see https://x.dev/a and https://x.dev/a_(b).");
         assert_eq!(one("![a chart](https://x.dev/c.png) ``a ` b``"), "a chart a ` b");
         assert_eq!(one("[`main.rs`](src/main.rs:12)"), "main.rs (src/main.rs:12)");
+        assert_eq!(one("[`src/main.rs:12`](./src/main.rs)"), "src/main.rs:12");
         let both = &markdown("***both***", Design::Zen.theme(), 40)[0].0.spans[0];
         assert!(both.style.add_modifier.contains(Modifier::BOLD | Modifier::ITALIC), "{both:?}");
     }
@@ -8827,7 +8847,7 @@ mod tests {
         s.blocks.push(Block::Notice { text: "x".repeat(300), error: false, ended: false });
         let whole = transcript(&s, &live_view(), Design::Zen.theme(), &zen::OPTS, 80).0.iter().map(|l| l.to_string()).collect::<String>();
         assert!(!whole.contains("click to show") && whole.matches('x').count() == 300, "{whole}");
-        s.blocks[0] = Block::Notice { text: "x".repeat(500), error: false, ended: false };
+        s.blocks[0] = Block::Notice { text: "x".repeat(500), error: true, ended: false };
         let lines = |open: bool| block_lines(&s.blocks[0], 0, &s, &View { design: Design::Cockpit, expand_all: open, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }, Design::Cockpit.theme(), &cockpit::OPTS, open, 400, &Whole::default()).iter().map(|(l, _)| l.to_string()).collect::<String>();
         assert!(lines(false).contains("click to show") && !lines(true).contains("click to show"));
     }
@@ -8946,6 +8966,16 @@ mod tests {
         v.list = Some(ListPanel { title: "model calls".into(), head: "#".into(), rows: vec![("1".into(), Tone::Plain)], scroll: 0, links: vec![], link_from: 0, hscroll: 0, details: vec![], open: Default::default(), pending: false });
         let (fg, _) = cell(&v);
         assert_eq!(fg, th.border, "behind a modal everything takes the border colour");
+        // the start screen's mark is there whole, and not at all under a list that lies over half of it
+        let mut s = Session::new("", "medium");
+        apply(&mut s, serde_json::json!({"type": "harness_route", "lane": "small", "model": "claude-sonnet-5-5", "effort": "medium", "reason": "tiny repo, 3 tracked files", "profile": "lean"}), 0.0);
+        let marks = |list: Option<ListPanel>| {
+            let v = View { design: Design::Zen, list, ..live_view() };
+            let (b, _) = frame(&s, &v, 110, 34);
+            rows_of(&b).iter().filter(|r| r.contains("▄▄")).count()
+        };
+        let short = || Some(ListPanel { title: "usage".into(), head: String::new(), rows: vec![("nothing to read yet".into(), Tone::Plain); 2], scroll: 0, links: vec![], link_from: 0, hscroll: 0, details: vec![], open: Default::default(), pending: false });
+        assert!(marks(None) > 0 && marks(short()) == 0, "{} {}", marks(None), marks(short()));
     }
 
     #[test]

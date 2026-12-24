@@ -1464,7 +1464,12 @@ pub fn runs_on(c: &Choice, model: &str) -> bool {
 pub fn id_of(model: &str) -> String {
     let m = model.trim();
     let m = m.split_once('@').filter(|(peer, _)| peer.len() == 40 && peer.chars().all(|c| c.is_ascii_hexdigit())).map_or(m, |(_, id)| id);
-    m.rsplit('/').next().unwrap_or(m).to_lowercase().replace(['.', '_'], "-")
+    let id = m.rsplit('/').next().unwrap_or(m).to_lowercase().replace(['.', '_'], "-");
+    // the maker written before the family with a dash for the slash ("zai-glm-5-3-flash"): "GLM-5.3 Flash" stood twice in
+    // /model, with 2 providers and with 30 (review 55)
+    const MAKERS: [(&str, &str); 14] = [("z-ai-", "glm"), ("zai-org-", "glm"), ("zai-", "glm"), ("moonshotai-", "kimi"), ("openai-", "gpt"), ("anthropic-", "claude"), ("google-", "gem"),
+        ("deepseek-ai-", "deepseek"), ("x-ai-", "grok"), ("xai-", "grok"), ("meta-", "llama"), ("minimaxai-", "minimax"), ("mistralai-", "mistral"), ("xiaomi-", "mimo")];
+    MAKERS.iter().find_map(|(maker, family)| id.strip_prefix(maker).filter(|r| r.starts_with(family))).map(String::from).unwrap_or(id)
 }
 
 /// A route's effort levels in a few words, as the window's `levelsText`: "effort low, high, max", "effort none, low to max"
@@ -3459,6 +3464,17 @@ pub fn claude_row(cs: &[Choice], model: &str) -> Option<Choice> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_model_has_one_id_however_its_maker_is_written() {
+        // "GLM-5.3 Flash" stood twice in /model: two providers write the maker with a dash (review 55)
+        for m in ["glm-5.3-flash", "GLM-5.3-Flash", "z-ai/glm-5.3-flash", "zai-glm-5-3-flash", "z-ai-glm-5.3-flash", "zai-org-GLM-5.3-Flash", "zai-org/GLM-5.3-Flash"] {
+            assert_eq!(id_of(m), "glm-5-3-flash", "{m}");
+        }
+        assert_eq!([id_of("openai-gpt-oss-120b"), id_of("anthropic-claude-opus-5.6"), id_of("moonshotai-kimi-k2.5"), id_of("deepseek-ai-DeepSeek-V4")], ["gpt-oss-120b", "claude-opus-5-6", "kimi-k2-5", "deepseek-v4"].map(String::from));
+        // a maker's name that is the model's own stays, and a suffix is another model
+        assert_eq!([id_of("openai-whisper"), id_of("meta-prompt-7b"), id_of("google-t5"), id_of("glm-5.3-flash:free")], ["openai-whisper", "meta-prompt-7b", "google-t5", "glm-5-3-flash:free"].map(String::from));
+    }
 
     /// A plan's address runs with no price listed (the plan pays); an address that is not all plans, or unknown, does not.
     /// A key as it is typed and as a provider answers it: what cannot be one is told before anything is sent; only a clear

@@ -561,6 +561,16 @@ pub(super) fn calls_of(i: usize, s: &Session, v: &View) -> Vec<usize> {
     run.did.iter().find(|d| d.owner() == RUN_ROW + i).map_or(vec![], |d| d.calls.iter().map(|c| c.0).collect())
 }
 
+/// Whether each of these files has a row of its own in the run that ended at block `i`: what a command wrote (`sed -i`) is
+/// named nowhere but in the run's last line.
+pub(super) fn on_rows(files: &[crate::session::FileChange], s: &Session, i: usize) -> bool {
+    let shown: Vec<String> = s.blocks[..i].iter().rev().take_while(|b| !matches!(b, Block::Prompt(_)))
+        .filter_map(|b| if let Block::Tool(t) = b { Some(t).filter(|t| !t.error && matches!(short_name(&t.name), "edit" | "write" | "NotebookEdit")) } else { None }).map(|t| named(t, s)).collect();
+    // (git says a path from the repository's root, a row from the folder the conversation is in)
+    let ends = |a: &str, b: &str| a.strip_suffix(b).is_some_and(|r| r.is_empty() || r.ends_with('/'));
+    files.iter().all(|f| shown.iter().any(|n| ends(n, &f.path) || ends(&f.path, n)))
+}
+
 /// What the tests of the run that ended at block `i` came to: the last time they ran, if nothing was changed after it.
 pub(super) fn tests_of(s: &Session, i: usize) -> Option<(u64, u64)> {
     for b in s.blocks[..i].iter().rev().take_while(|b| !matches!(b, Block::Prompt(_))) {
@@ -723,6 +733,12 @@ mod tests {
         v.open.insert(s.blocks.len() - 1);
         let open = drawn(&s, &v, 90);
         assert!(open.contains(&"  a.rs +2 −1".to_string()) && open.contains(&"  b.rs +1 −1".to_string()), "{open:#?}");
+        // what a command changed has no row that names it: the last line does, without a count where the lines are not known
+        let mut s = with(&[("Bash", bash("sed -i s/x/y/ a.rs b.rs"), "ok"), ("Edit", edit("/p/a.rs", "x", "y"), "ok")]);
+        end(&mut s);
+        s.apply(&json!({"type": "harness_files", "files": [["a.rs", true], ["b.rs", false]]}), 9_100.0);
+        let line = last(&s, &view());
+        assert!(line.contains("   a.rs +1 −1  b.rs   ") && !line.contains("2 files"), "{line}");
         // tests that ran before the last change say nothing of what is there now
         let mut s = with(&[("Bash", bash("cargo test"), "test result: ok. 12 passed; 0 failed; 0 ignored"), ("Edit", edit("/p/a.rs", "x", "y"), "ok")]);
         end(&mut s);

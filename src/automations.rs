@@ -913,18 +913,23 @@ impl Drop for Kept {
 
 // ---- the terminal ----
 
-const HELP: &str = "tazuna automations                      the list
+const HELP: &str = "tazuna automations                  the list
 tazuna automations add WHEN [HOW] MESSAGE
-  WHEN  \"hourly\", \"daily 09:00\", \"weekdays 09:00\", \"mon,thu 09:00\", \"monthly 1 09:00\", \"monthly last 09:00\",
-        once: \"09:00\" (the next one), \"2027-01-04 09:00\", \"reset\" (when the plan's 5 hours start anew)
-  HOW   --may read|copy|folder|all    only read (the default), work in a copy (a branch of its own), edit the folder,
-                                      or risky commands too
-        --if-commits                  only when there are new commits (asked without a model)
-        --if COMMAND                  only when this command succeeds
-        --name NAME   --in FOLDER (here)   --chat (no folder)   --model MODEL   --effort EFFORT
+  WHEN  \"hourly\", \"daily 09:00\", \"weekdays 09:00\", \"mon,thu 09:00\"
+        \"monthly 1 09:00\", \"monthly last 09:00\"
+        \"09:00\" or \"2027-01-04 09:00\" for once
+        \"reset\" when the plan's 5 hours start anew
+  HOW   --may read      only read (the default)
+        --may copy      work in a copy, on a branch of its own
+        --may folder    edit the folder
+        --may all       risky commands too
+        --if-commits    only when there are new commits (asked without a model)
+        --if COMMAND    only when this command succeeds
+        --name NAME     --in FOLDER (here)     --chat (no folder)
+        --model MODEL   --effort EFFORT
 tazuna automations run|on|off|remove NAME
-tazuna automations runs NAME             how its runs went
-tazuna automations closed on|off         run them while tazuna is closed: the system starts it at the minute";
+tazuna automations runs NAME        how its runs went
+tazuna automations closed on|off    run them while tazuna is closed too";
 
 /// `tazuna automations ...`, and what a run and the system start.
 pub fn main(args: &[String]) -> Result<()> {

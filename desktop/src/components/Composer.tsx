@@ -114,6 +114,7 @@ const pushHistory = (prompt: string) => {
 
 export type Completions = { commands: [string, string][]; files: string[] };
 // the window's own commands, there before (and without) the core's list
+const FIRST = ["/model", "/compact", "/review", "/mcp", "/agent", "/create"];
 const OWN: [string, string][] = [["/create", "Make a command, skill, tool, panel or plugin"], ["/agent", "Send to the coding agent, past the chat router"]];
 const IMAGE = IMAGE_FILE;
 /** `earlier`: an earlier conversation, taken as the message's chip (its `@` word goes) */
@@ -127,7 +128,10 @@ export function completions(text: string, caret: number, c: Completions | null |
   const slash = /^\/(\S*)$/.exec(head);
   if (slash) {
     const mine = [...OWN, ...extra], q = slash[1].toLowerCase(), all = [...mine, ...(c?.commands ?? []).filter(([n]) => !mine.some(([o]) => o === n))];
-    const hit = (start: boolean) => all.filter(([n]) => { const i = n.slice(1).toLowerCase().indexOf(q); return start ? i === 0 : i > 0; });
+    // the everyday ones first: the list opened on /create and /agent, with /compact at its end (review 55)
+    // (a name typed whole before them all: with "/mode" in the box, Enter took /model in the terminal)
+    const rank = (n: string) => { const i = FIRST.indexOf(n); return n.slice(1).toLowerCase() === q ? -1 : i < 0 ? FIRST.length : i; };
+    const hit = (start: boolean) => all.filter(([n]) => { const i = n.slice(1).toLowerCase().indexOf(q); return start ? i === 0 : i > 0; }).sort((a, b) => rank(a[0]) - rank(b[0]));
     return { from: 0, items: [...hit(true), ...hit(false)].slice(0, 40).map(([n, about]) => ({ text: `${n} `, label: n, about })) };
   }
   const at = /(?:^|\s)@(\S*)$/.exec(head);
@@ -513,13 +517,14 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
 export function demo() {
   const c: Completions = { commands: [["/compact", "c"], ["/review", "r"], ["/security-review", "s"], ["/create", "core's own"]], files: ["src/retry.ts", "tests/retry.test.ts", "docs/policy.md", "src/entry.ts"] };
   const labels = (text: string, caret = text.length) => completions(text, caret, c)?.items.map((i) => i.label).join(",") ?? null;
-  const want: [string, string | null][] = [["/", "/create,/agent,/compact,/review,/security-review"], ["/re", "/review,/create,/security-review"], ["/review now", null], ["see /re", null],
+  const want: [string, string | null][] = [["/", "/compact,/review,/agent,/create,/security-review"], ["/re", "/review,/create,/security-review"], ["/create", "/create"], ["/review now", null], ["see /re", null],
     ["why @ret", "retry.ts,retry.test.ts"], ["why @try", "retry.ts,entry.ts,retry.test.ts"], ["mail a@b.c", null], ["@zzz", ""], ["plain", null]];
   for (const [text, exp] of want) if (labels(text) !== exp) throw new Error(`completions(${text}): ${labels(text)}, wanted ${exp}`);
   if (completions("why @ret", 8, null) !== null || labels("/", 1) === null) throw new Error("completions: no list yet");
-  // the window's own commands after /create and /agent, one of the core's list with the same name only once
+  // the window's own commands among them, one of the core's list with the same name only once
   const mine = completions("/", 1, { ...c, commands: [...c.commands, ["/mcp", "claude's"]] }, [["/mcp", "window"], ["/model", "window"]])!.items;
-  if (mine.map((i) => i.label).join(",") !== "/create,/agent,/mcp,/model,/compact,/review,/security-review" || mine[2].about !== "window") throw new Error("completions: window commands");
+  if (mine.map((i) => i.label).join(",") !== "/model,/compact,/review,/mcp,/agent,/create,/security-review" || mine[3].about !== "window") throw new Error("completions: window commands");
+  if (completions("/mode", 5, { ...c, commands: [["/model", "a"], ["/mode", "b"]] })!.items[0].label !== "/mode") throw new Error("completions: a name typed whole comes first");
   // earlier conversations after the files, by a word of their title; with no files listed yet, them alone
   const convs = [{ id: "s1", title: "fix the login", ago: "2d ago" }, { id: "s2", title: "Retry banner", ago: "1h ago" }];
   const both = completions("see @ret", 8, c, [], convs)!.items;
@@ -549,7 +554,7 @@ function CompleteMenu({ items, empty, sel, onHover, onPick, line }: { items: Pic
               onMouseEnter={() => onHover(i)} onClick={() => onPick(p)}
               title={`${p.label} — ${p.about}`} id={`tz-option-${i}`}
               className={`mx-[5px] flex w-[calc(100%-10px)] items-baseline gap-2.5 rounded-md px-[9px] py-1.5 text-left ${i === sel ? "bg-selected" : ""}`}>
-              <span className="max-w-[65%] truncate font-mono text-[12.5px] text-ink">{p.label}</span>
+              <span className={`max-w-[65%] truncate text-[12.5px] text-ink ${p.earlier ? "" : "font-mono"}`}>{p.label}</span>
               <span className="min-w-0 flex-1 truncate text-[12px] text-faint">{p.about}</span>
             </button>
           ))}

@@ -8,7 +8,9 @@ export const choiceKey = (c: On) => `${c.model}|${c.url ?? ""}|${c.key_env ?? ""
 
 /** A model's ID without its reseller's prefix or spelling: "z-ai/glm-5.4", "GLM-5.4" and "glm-5-4" are one ID. A suffix
  * (":free", "-fast") is another ID: a provider sells it as something else. */
-export const idOf = (model: string) => model.trim().replace(/^[0-9a-f]{40}@/i, "").split("/").pop()!.toLowerCase().replace(/[._]/g, "-");
+export const idOf = (model: string) => model.trim().replace(/^[0-9a-f]{40}@/i, "").split("/").pop()!.toLowerCase().replace(/[._]/g, "-")
+  // (the maker written before the family with a dash for the slash, "zai-glm-5-3-flash": src/models.rs id_of)
+  .replace(/^(?:(?:z-ai|zai-org|zai)-(?=glm)|moonshotai-(?=kimi)|openai-(?=gpt)|anthropic-(?=claude)|google-(?=gem)|deepseek-ai-(?=deepseek)|(?:x-ai|xai)-(?=grok)|meta-(?=llama)|minimaxai-(?=minimax)|mistralai-(?=mistral)|xiaomi-(?=mimo))/, "");
 
 /** The usable rows of every ID that two or more providers list, by ID. */
 export function sameIds(choices: ModelChoice[]): Map<string, ModelChoice[]> {
@@ -100,6 +102,7 @@ export function demo() {
   const same = (what: string, got: unknown, want: unknown) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`${what}: ${JSON.stringify(got)}, wanted ${JSON.stringify(want)}`); };
   const c = (model: string, provider: string, more: Partial<ModelChoice> = {}): ModelChoice => ({ model, provider, price: "1 / 0.1 / 4", why_not: null, url: `https://${provider}`, key_env: provider, label: model, ...more });
   same("one ID, however spelled", ["z-ai/glm-5.4", "GLM-5.4", "glm-5-4", `${"a".repeat(40)}@glm-5.4`].map(idOf), Array(4).fill("glm-5-4"));
+  same("the maker before it with a dash", ["zai-glm-5-4", "z-ai-glm-5.4", "zai-org/GLM-5.4", "openai-gpt-6", "meta-llama-4", "mistral-large"].map(idOf), ["glm-5-4", "glm-5-4", "glm-5-4", "gpt-6", "llama-4", "mistral-large"]);
   same("a suffix is another ID", idOf("z-ai/glm-5.4:free"), "glm-5-4:free");
   const all = [c("glm-5.4", "A"), c("z-ai/glm-5.4", "B"), c("glm-5.4", "C", { why_not: "no key" }), c("kimi-k4", "A"), c("agy/opus", "O"), c("cx/opus", "O")];
   same("IDs on two providers or more", [...sameIds(all)].map(([k, l]) => [k, l.length]), [["glm-5-4", 2]]);
