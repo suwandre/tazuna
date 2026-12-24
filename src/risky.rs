@@ -19,15 +19,42 @@ use std::path::{Component, Path, PathBuf};
 /// outside the project: ~/x"; None: it runs without a question), and where the line leaves that shell: the lean bash
 /// keeps its folder from one call to the next (mcp.rs), so `cd ..` and then `rm -rf sibling` is two calls.
 pub fn scan(command: &str, project: &Path, added: &[PathBuf], start: Option<&Path>) -> (Option<String>, Option<PathBuf>) {
-    let mut cx = Cx { project, added, dir: start.map(Path::to_path_buf), vars: HashMap::new() };
+    let mut cx = Cx { project, added, dir: start.map(Path::to_path_buf), vars: HashMap::new(), read: false };
     let why = cx.line(command);
     (why, cx.dir)
+}
+
+/// Why `command` does not only read, for an automation that may do no more (live.rs `alone_may`): it writes a file, commits,
+/// pushes, publishes or sends something. Tests and builds pass, and so do the temporary folders.
+pub fn changes(command: &str, project: &Path, start: Option<&Path>) -> Option<String> {
+    Cx { project, added: &[], dir: start.map(Path::to_path_buf), vars: HashMap::new(), read: true }.line(command)
+}
+
+/// What git does without changing anything (`git_reads`: some only without a name behind them).
+const GIT_READS: [&str; 34] = ["status", "log", "diff", "show", "blame", "fetch", "grep", "describe", "shortlog", "ls-files", "ls-tree", "ls-remote", "rev-parse", "rev-list", "cat-file",
+    "merge-base", "for-each-ref", "name-rev", "show-ref", "diff-tree", "diff-index", "diff-files", "count-objects", "check-ignore", "check-attr", "whatchanged", "range-diff", "cherry", "var",
+    "help", "version", "show-branch", "verify-commit", "archive"];
+
+fn git_reads(verb: &str, rest: &[String]) -> bool {
+    let first = rest.iter().find(|a| !a.starts_with('-')).map(String::as_str);
+    let lists = rest.iter().any(|a| matches!(a.as_str(), "-l" | "--list" | "--contains" | "--merged" | "--no-merged" | "--points-at" | "--get" | "--get-all" | "--get-regexp" | "--show-current"));
+    let changes = rest.iter().any(|a| matches!(a.as_str(), "-d" | "-D" | "--delete" | "-m" | "-M" | "--move" | "--unset" | "--add" | "-e" | "--edit"));
+    GIT_READS.contains(&verb) || match verb {
+        "branch" | "tag" | "config" => !changes && (first.is_none() || lists),
+        "remote" => matches!(first, None | Some("show" | "get-url")),
+        "stash" | "worktree" | "submodule" | "notes" | "bisect" => matches!(first, Some("list" | "show" | "status" | "log")),
+        "reflog" => !matches!(first, Some("expire" | "delete")),
+        "symbolic-ref" => rest.iter().filter(|a| !a.starts_with('-')).count() < 2,
+        _ => false,
+    }
 }
 
 /// One simple command's words, and whether a pipe feeds it the one before.
 struct Seg {
     words: Vec<String>,
     piped: bool,
+    /// the files its output goes to
+    writes: Vec<String>,
 }
 
 /// The line read so far.
@@ -42,6 +69,9 @@ struct Tok {
     piped: bool,
     /// the next word is a redirection's target ("> file"), or a here-document's end marker ("<< EOF")
     target: bool,
+    /// that redirection writes (">", not "<")
+    out: bool,
+    writes: Vec<String>,
     marker: bool,
     /// here-documents whose text starts at the next newline: their end markers
     heredocs: Vec<String>,
@@ -61,12 +91,22 @@ impl Tok {
         if std::mem::take(&mut self.marker) {
             self.heredocs.push(w);
         } else if std::mem::take(&mut self.target) {
+            if self.out {
+                self.writes.push(w);
+            }
         } else if let Some(op) = Some(w.trim_start_matches(|c: char| c.is_ascii_digit())).filter(|op| op.starts_with(['>', '<'])) {
             // "2>/dev/null" is no path to remove; "<<EOF" starts a here-document, "<<<" is a here-string
             match op.strip_prefix("<<").filter(|r| !r.starts_with('<')).map(|r| r.trim_start_matches('-')) {
                 Some("") => self.marker = true,
                 Some(m) => self.heredocs.push(m.to_string()),
-                None => self.target = op.trim_start_matches(['>', '<', '&', '|']).is_empty(),
+                None => {
+                    let file = op.trim_start_matches(['>', '<', '&', '|']);
+                    (self.target, self.out) = (file.is_empty(), op.starts_with('>'));
+                    // ("2>&1" is no file)
+                    if self.out && !file.is_empty() && !op.contains('&') {
+                        self.writes.push(file.to_string());
+                    }
+                }
             }
         } else {
             self.words.push(w);
@@ -75,8 +115,8 @@ impl Tok {
 
     fn end_seg(&mut self, piped_next: bool) {
         self.end_word();
-        if !self.words.is_empty() {
-            self.segs.push(Seg { words: std::mem::take(&mut self.words), piped: self.piped });
+        if !self.words.is_empty() || !self.writes.is_empty() {
+            self.segs.push(Seg { words: std::mem::take(&mut self.words), piped: self.piped, writes: std::mem::take(&mut self.writes) });
         }
         self.piped = piped_next;
     }
@@ -154,6 +194,8 @@ fn split(line: &str) -> (Vec<Seg>, Vec<String>) {
                 t.end_seg(false);
             }
             (None, '|') => t.end_seg(true),
+            // "2>&1" is one word
+            (None, '&') if t.word.ends_with('>') => t.push('&'),
             (None, ';' | '&' | '(' | ')') => t.end_seg(false),
             (None, c) if c.is_whitespace() => t.end_word(),
             (None, c) => t.push(c),
@@ -183,12 +225,14 @@ struct Cx<'a> {
     added: &'a [PathBuf],
     dir: Option<PathBuf>,
     vars: HashMap<String, Option<PathBuf>>,
+    /// Anything that changes something is a reason too (`changes`).
+    read: bool,
 }
 
 impl Cx<'_> {
     /// A subshell (`sh -c`, `$(...)`): it starts here, and its `cd` and variables stay its own.
     fn sub(&self) -> Cx<'_> {
-        Cx { project: self.project, added: self.added, dir: self.dir.clone(), vars: self.vars.clone() }
+        Cx { project: self.project, added: self.added, dir: self.dir.clone(), vars: self.vars.clone(), read: self.read }
     }
 
     fn line(&mut self, line: &str) -> Option<String> {
@@ -198,6 +242,9 @@ impl Cx<'_> {
         }
         let mut before: Option<&[String]> = None;
         for s in &segs {
+            if self.read && let Some(f) = s.writes.iter().find(|f| !f.starts_with("/dev/") && !self.temporary(f)) {
+                return Some(format!("writes {f}"));
+            }
             if let Some(why) = self.check(&s.words, if s.piped { before } else { None }) {
                 return Some(why);
             }
@@ -223,6 +270,8 @@ impl Cx<'_> {
                 continue;
             }
             match base(first) {
+                // an automation runs with nobody there, `--may all` too: the user's to set up, never the agent's own
+                "tazuna" | "tazuna.exe" if w.get(1).is_some_and(|a| a == "automations") && w.get(2).is_some_and(|a| a != "list") => return Some("tazuna automations: sets up something that runs by itself".into()),
                 n @ ("sudo" | "doas" | "su" | "pkexec") => return Some(format!("{n}: runs as the administrator")),
                 n @ ("env" | "command" | "builtin" | "exec" | "nohup" | "time" | "nice" | "xargs" | "caffeinate" | "timeout"
                 | "{" | "if" | "elif" | "while" | "until" | "then" | "do" | "else" | "!") => {
@@ -251,6 +300,9 @@ impl Cx<'_> {
             past |= a.as_str() == "--";
             keep && a.as_str() != "--"
         }).collect();
+        if self.read && let Some(why) = self.changing(&name, args, &operands) {
+            return Some(why);
+        }
         match name.as_str() {
             "cd" | "pushd" => {
                 self.dir = match operands.first().map(|s| s.as_str()) {
@@ -309,6 +361,44 @@ impl Cx<'_> {
             n if n.starts_with("mkfs") || n.starts_with("newfs") => Some(format!("{name}: a disk or system tool")),
             _ => None,
         }
+    }
+
+    /// Why one command does not only read.
+    fn changing(&self, name: &str, args: &[String], operands: &[&String]) -> Option<String> {
+        let verb = operands.first().map_or("", |a| a.as_str());
+        let flag = |short: &[char], long: &[&str]| args.iter().any(|a| long.iter().any(|l| a.starts_with(l)) || a.starts_with('-') && !a.starts_with("--") && a.contains(short));
+        let changes = match name {
+            // (no name here: xargs hands it one)
+            "rm" | "rmdir" | "unlink" | "mv" | "touch" | "mkdir" | "tee" | "truncate" | "chmod" | "chown" | "chgrp" => operands.is_empty() || operands.iter().any(|f| !self.temporary(f)),
+            // where it copies to
+            "cp" | "ln" | "install" | "rsync" => operands.last().is_none_or(|f| !self.temporary(f)),
+            "sed" | "perl" => flag(&['i'], &["--in-place"]),
+            "patch" => true,
+            "find" => args.iter().any(|a| a == "-delete" || RM.contains(&base(a))),
+            "git" => {
+                let mut i = 0;
+                while args.get(i).is_some_and(|a| a.starts_with('-')) {
+                    i += if matches!(args[i].as_str(), "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace") { 2 } else { 1 };
+                }
+                return args.get(i).filter(|v| !git_reads(v, &args[i + 1..])).map(|v| format!("git {v}: changes the repository"));
+            }
+            "gh" | "glab" if verb == "api" => flag(&['X', 'f', 'F'], &["--method", "--field", "--raw-field", "--input"]),
+            "gh" | "glab" => operands.get(1).is_some_and(|a| !matches!(a.as_str(), "list" | "view" | "status" | "diff" | "checks" | "watch" | "download" | "show")) && verb != "search",
+            "curl" => flag(&['d', 'F', 'T'], &["--data", "--form", "--upload", "--json"]) || args.iter().enumerate().any(|(i, a)| {
+                let m = if a == "-X" || a == "--request" { args.get(i + 1).map(String::as_str) } else { a.strip_prefix("-X").or(a.strip_prefix("--request=")) };
+                m.is_some_and(|m| !matches!(m, "GET" | "HEAD"))
+            }),
+            "npm" | "pnpm" | "yarn" | "bun" | "cargo" | "docker" | "podman" | "kubectl" | "helm" | "terraform" | "tofu" | "pulumi" | "twine" | "vercel" | "fly" | "wrangler" =>
+                matches!(verb, "publish" | "push" | "deploy" | "apply" | "destroy" | "delete" | "upload" | "create" | "patch" | "scale" | "rollout" | "up"),
+            _ => false,
+        };
+        changes.then(|| format!("{name}: changes something"))
+    }
+
+    /// In a temporary folder, but not a project that is itself in one.
+    fn temporary(&self, path: &str) -> bool {
+        let tmp = std::env::temp_dir();
+        self.resolve(path).filter(|p| !p.starts_with(self.project)).is_some_and(|p| [tmp.canonicalize().unwrap_or_default(), tmp.clone(), "/tmp".into(), "/private/tmp".into()].iter().any(|t| !t.as_os_str().is_empty() && p.starts_with(t)))
     }
 
     /// find's starting folders ("." when none is given), where one is outside the project: why it asks.
@@ -446,6 +536,8 @@ mod tests {
             "find / -name core -delete",
             "echo \"$(rm -rf ~/y)\"",
             "x=$(rm -rf /opt/z)",
+            "tazuna automations add 'daily 09:00' --may all 'push it'",
+            "~/.local/bin/tazuna automations on brief",
         ];
         for c in asks {
             assert!(risky(c, cwd).is_some(), "should ask: {c}");
@@ -464,6 +556,8 @@ mod tests {
             "git push -u origin feature",
             "git reset HEAD~1",
             "git clean -n",
+            "tazuna automations",
+            "tazuna automations list",
             "git clean -nfd",
             "chmod +x scripts/run.sh",
             "chown me:staff out.log",
@@ -493,6 +587,24 @@ mod tests {
     }
 
     /// It reads every question's command, so no line may make it panic.
+    #[test]
+    fn what_only_reads_is_told_from_what_changes_something() {
+        let p = Path::new("/home/me/proj");
+        let why = |c: &str| super::changes(c, p, Some(p));
+        for c in ["cargo test 2>&1 | tail -20", "git log --since=yesterday --oneline", "git -C sub diff HEAD~3 -- src > /dev/null", "git fetch && git status -sb", "git branch -a --contains HEAD",
+            "git stash list", "git config --get user.name", "npm test", "ls -la > /tmp/x && cat /tmp/x", "d=$(mktemp -d) && cp -r src $d && rm -rf $d/src", "gh pr list --state open", "gh api repos/a/b/pulls",
+            "curl -s https://x.y/z", "rg 'git push' src", "sed -n 1,20p a.rs", "find . -name '*.rs' | xargs wc -l", "git tag", "make 2> /dev/null", "grep -c x < a.txt", "cat <<EOF\n> not a file\nEOF"] {
+            assert_eq!(why(c), None, "{c}");
+        }
+        for c in ["echo x > a.txt", "echo x >>a.txt", "> a.txt", "git commit -am x", "cd sub && git push", "git checkout -b y", "git branch new", "git branch -D old", "git tag v1", "git stash", "rm a.rs", "mv a b",
+            "sed -i '' s/a/b/ x.rs", "sed -i.bak s/a/b/ x.rs", "find . -name '*.o' -delete", "find . -name '*.o' | xargs rm", "gh pr create --fill", "gh pr merge 3", "gh api -X POST repos/a/b/issues", "curl -XPOST https://x.y",
+            "curl -d a=b https://x.y", "npm publish", "docker push a/b", "kubectl delete pod x", "echo $(touch a)", "sh -c 'rm a.rs'", "cargo test | tee out.txt", "patch -p1 < x.diff", "sudo ls"] {
+            assert!(why(c).is_some(), "{c}");
+        }
+        let there = std::env::temp_dir().join("proj");
+        assert!(super::changes("echo x > a.txt", &there, Some(&there)).is_some(), "a project in a temporary folder is a project");
+    }
+
     #[test]
     fn odd_lines_do_not_panic() {
         for c in ["$(", "`", "<<", "cat <<", "a\\", "'", "\"$(", "${", "$", "rm $", "rm ${X", "for", "for x in", "cd", "git", "git -C",

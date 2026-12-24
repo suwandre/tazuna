@@ -553,6 +553,40 @@ fn always_scope(tool: &str) -> &'static str {
     if matches!(tool, "Bash" | "mcp__lean__bash" | "PowerShell" | "bash") { "this command" } else { "this tool" }
 }
 
+/// What an automation's run does without anybody there (automations.rs): a question to the user never, everything else in
+/// "all"; the rest as auto does, no destructive command, and reading alone also no edit, no command that changes something
+/// (`risky` has it: risky.rs `changes`) and no tool of another server that does not say it reads.
+fn alone_may(may: &str, tool: &str, risky: bool) -> bool {
+    let name = own_tool(tool);
+    if matches!(tool, "AskUserQuestion" | "ExitPlanMode") || may == "all" {
+        return may == "all" && !matches!(tool, "AskUserQuestion" | "ExitPlanMode");
+    }
+    if may == "read" && matches!(name, "write" | "edit" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") {
+        return false;
+    }
+    if may == "read" && name != tool && !tool.starts_with("mcp__lean__") {
+        // "slack_read_thread", "getJiraIssue"
+        let mut words = vec![String::new()];
+        for c in name.chars() {
+            if !c.is_alphanumeric() || c.is_uppercase() {
+                words.push(String::new());
+            }
+            if c.is_alphanumeric() {
+                words.last_mut().unwrap().extend(c.to_lowercase());
+            }
+        }
+        let has = |those: &[&str]| words.iter().any(|w| those.contains(&w.as_str()));
+        return has(&["get", "list", "search", "read", "find", "fetch", "query", "view", "show", "describe", "lookup"])
+            && !has(&["create", "update", "delete", "send", "write", "add", "edit", "post", "remove", "move", "set", "transition", "merge", "run"]);
+    }
+    !risky
+}
+
+/// A tool's name without its server ("mcp__lean__edit": edit).
+fn own_tool(tool: &str) -> &str {
+    tool.strip_prefix("mcp__").and_then(|t| t.split_once("__")).map_or(tool, |(_, n)| n)
+}
+
 /// The run-log prompt of a run claude started on its own.
 const BACKGROUND_PROMPT: &str = "(claude continued on its own after a background command finished)";
 
@@ -883,6 +917,12 @@ pub struct Live {
     /// but runs its commands as auto does, asking only before a destructive one (`auto_allows`). In plan alone it asked
     /// before every command, "over and over" (the user, 2026-12-05).
     pub side_trust: bool,
+    /// An automation's run (automations.rs): nobody is there, so every question is answered here, by what the user let it do
+    /// (`alone_may`: read, copy, folder or all), and what it could not do is kept for them (`left_out`).
+    pub alone: Option<String>,
+    /// What its instructions say of that ("" where it goes on with a conversation).
+    pub alone_note: String,
+    pub left_out: Vec<String>,
     requests_sent: u64,
     /// Commands claude started that have not finished: claude wakes up again for background ones, so the session is
     /// not idle until they are done. Each with the subagent that started it, if one did: nobody wakes up for a shell
@@ -1108,6 +1148,9 @@ impl Live {
             outbox: Vec::new(),
             allowed: Default::default(),
             side_trust: false,
+            alone: None,
+            alone_note: String::new(),
+            left_out: vec![],
             requests_sent: 0,
             tasks_done: None,
             diag_dir: None,
@@ -2061,6 +2104,17 @@ impl Live {
         Some(self.record(e))
     }
 
+    /// A call an automation's run could not make, in the user's words: the command, the file, the question.
+    fn leave_out(&mut self, req: &Value) {
+        let (tool, input) = (req["request"]["tool_name"].as_str().unwrap_or_default(), &req["request"]["input"]);
+        let text = |k: &str| input[k].as_str().map(|t| crate::session::shown(t, 200)).filter(|t| !t.is_empty());
+        let what = text("command").or_else(|| text("file_path").or_else(|| text("path")).map(|p| format!("edit {p}")))
+            .or_else(|| input["questions"][0]["question"].as_str().map(|q| crate::session::shown(q, 200))).unwrap_or_else(|| own_tool(tool).to_string());
+        if tool != "ExitPlanMode" && !self.left_out.contains(&what) && self.left_out.len() < 20 {
+            self.left_out.push(what);
+        }
+    }
+
     fn respond(&mut self, req: &Value, allow: bool, permissions: Option<Value>) {
         // an allowed lean bash command may move its shell (`cd`): the next question is read from where it went
         if allow && self.provider.is_none() && req["request"]["tool_name"] == "mcp__lean__bash" {
@@ -2068,6 +2122,8 @@ impl Live {
         }
         let mut answer = if allow {
             json!({"behavior": "allow", "updatedInput": req["request"]["input"]})
+        } else if self.alone.is_some() {
+            json!({"behavior": "deny", "message": "Nobody is here to approve this: it is an automation's run, and the user did not let it do this. Leave it out and do the rest; tazuna lists it for the user."})
         } else if self.mode == "headless" {
             json!({"behavior": "deny", "message": "No user is present in this run, so nobody can answer or approve this. Decide with your best judgment and continue."})
         } else {
@@ -2730,7 +2786,16 @@ impl Live {
                                     && !matches!(tool_name, Some("write" | "edit" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit")),
                                 _ => false,
                             };
-                        if !from_text && !outside && (handoff_free || self.handoff.is_none() && (self.allowed.contains(&always_key(&e)) || self.auto_allows(&e, risky.is_none()))) {
+                        if let Some(may) = &self.alone {
+                            let tool = tool_name.unwrap_or_default();
+                            let changes = may == "read" && always_scope(tool) == "this command"
+                                && crate::risky::changes(e["request"]["input"]["command"].as_str().unwrap_or_default(), &self.cwd, Some(&self.cwd)).is_some();
+                            let ok = !from_text && (!outside || may == "all") && alone_may(may, tool, risky.is_some() || changes);
+                            if !ok {
+                                self.leave_out(&e);
+                            }
+                            self.respond(&e, ok, None);
+                        } else if !from_text && !outside && (handoff_free || self.handoff.is_none() && (self.allowed.contains(&always_key(&e)) || self.auto_allows(&e, risky.is_none()))) {
                             self.respond(&e, true, None);
                         } else if self.mode == "headless" {
                             // nobody is there to answer: a question (AskUserQuestion, or any tool in ask mode) would wait forever
@@ -3514,6 +3579,15 @@ impl Live {
             p.push_str("\n- ");
             p.push_str(FINISH_RULES);
         }
+        self.with_note(p)
+    }
+
+    /// The instructions with an automation's own at their end.
+    fn with_note(&self, mut p: String) -> String {
+        if !self.alone_note.is_empty() {
+            p.push_str("\n\n");
+            p.push_str(&self.alone_note);
+        }
         p
     }
 
@@ -3526,7 +3600,7 @@ impl Live {
             // with --search-tools the prompt must say the same as the tools (it said "grep in bash" through the whole
             // 2026-11-04 test of those tools)
             if self.profile == Profile::Chat {
-                let prompt = chat_prompt(&self.today(), Some((&self.model, &url)));
+                let prompt = self.with_note(chat_prompt(&self.today(), Some((&self.model, &url))));
                 let mut cmd = Command::new(std::env::current_exe().context("locating the tazuna binary")?);
                 cmd.args(["engine", "--url", &url, "--key-env", &key_env, "--model", &self.model, "--effort", &self.effort, "--permission-mode", &self.permission_mode])
                     .env("TAZUNA_SYSTEM_PROMPT", &prompt)
@@ -3755,7 +3829,7 @@ impl Live {
                 let quick = (!scoped && std::env::var_os("TAZUNA_QUICK_BUILD").is_some()).then_some(QUICK_BUILD_RULE);
                 // live only (a bench task stays in its repository), where claude has its worktree tools
                 let worktree = (self.mode != "headless" && !boss && !self.repo_tools_core).then_some(WORKTREE_RULE);
-                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), (scoped && std::env::var_os("TAZUNA_TEST_SCOPE_RULE").is_some()).then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE), worktree]
+                let append: Vec<&str> = [direct, callers, self.self_review.then_some(FINISH_RULES), boss.then_some(BOSS_RULE), pick.as_deref(), explore_rule.filter(|_| !boss), self.tester.as_ref().filter(|_| !boss).map(|_| TESTER_RULE), self.batch_calls.then_some(BATCH_RULE), (scoped && std::env::var_os("TAZUNA_TEST_SCOPE_RULE").is_some()).then_some(TEST_SCOPE_RULE), narrow, quick, write_tests, cover_all, lessons.as_deref(), (self.history && has_history(&self.cwd)).then_some(HISTORY_RULE), worktree, Some(self.alone_note.as_str()).filter(|n| !n.is_empty())]
                     .into_iter()
                     .flatten()
                     .collect();
@@ -3790,7 +3864,7 @@ impl Live {
                 // the general set's "Opus alone": a one-line prompt, no tools, no settings, MCP or skills
                 cmd.args(["--strict-mcp-config", "--disable-slash-commands", "--tools", &self.with_artifact("")])
                     .arg("--system-prompt")
-                    .arg(chat_prompt(&self.today(), None));
+                    .arg(self.with_note(chat_prompt(&self.today(), None)));
             }
             Profile::Lean => {
                 let mut prompt = self.mid_prompt();
@@ -4184,6 +4258,19 @@ fn identity(model: &str, url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::words;
+
+    #[test]
+    fn what_a_run_may_do_alone() {
+        for (may, tool, risky, ok) in [
+            ("read", "Bash", false, true), ("read", "bash", true, false), ("read", "Edit", false, false), ("read", "mcp__lean__write", false, false), ("read", "mcp__lean__bash", false, true), ("read", "WebFetch", false, true),
+            ("read", "mcp__slack__slack_read_thread", false, true), ("read", "mcp__jira__getJiraIssue", false, true), ("read", "mcp__jira__addCommentToJiraIssue", false, false), ("read", "mcp__x__frobnicate", false, false),
+            ("read", "mcp__x__set_target", false, false), ("read", "mcp__x__get_address", false, true),
+            ("copy", "Edit", false, true), ("folder", "Bash", false, true), ("folder", "Bash", true, false), ("copy", "mcp__jira__addCommentToJiraIssue", false, true),
+            ("all", "Bash", true, true), ("all", "AskUserQuestion", false, false), ("folder", "AskUserQuestion", false, false), ("all", "ExitPlanMode", false, false),
+        ] {
+            assert_eq!(alone_may(may, tool, risky), ok, "{may} {tool} {risky}");
+        }
+    }
 
     #[test]
     fn a_quoted_or_escaped_path_with_spaces_is_one_word() {

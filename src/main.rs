@@ -55,6 +55,8 @@ mod turns;
 mod ui;
 mod verify;
 mod accounts;
+mod automations;
+mod wake;
 mod behave;
 mod changes;
 mod create;
@@ -449,6 +451,10 @@ fn main() -> Result<()> {
     }
     if std::env::args().nth(1).as_deref() == Some("recall-digest") {
         return recall::digest_now(&PathBuf::from(std::env::args_os().nth(2).context("tazuna recall-digest FOLDER")?));
+    }
+    if std::env::args().nth(1).as_deref() == Some("automations") {
+        // `tazuna automations [add|run|on|off|remove|closed]`: messages that send themselves (automations.rs)
+        return automations::main(&std::env::args().skip(2).collect::<Vec<_>>());
     }
     if std::env::args().nth(1).as_deref() == Some("pack-recordings") {
         return rec::pack_now();
@@ -2005,12 +2011,12 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 68] = ["send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+        const OPS: [&str; 69] = ["alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
-            if v.get("type").is_some() || !v["op"].as_str().is_some_and(|o| OPS.contains(&o)) {
+            if v.get("type").is_some() || !v["op"].as_str().is_some_and(|o| OPS.contains(&o) || automations::OPS.contains(&o)) {
                 continue;
             }
             if stdin_tx.send(v).is_err() {
@@ -2066,6 +2072,9 @@ fn app_server(a: &Args) -> Result<()> {
             "running": t.ended.is_none(), "doing": t.doing, "tokens": t.tokens, "tools": t.tools, "calls": t.calls.iter().map(|c| &c.0).collect::<Vec<_>>(),
             "secs": t.ended.map(|e| e.duration_since(t.started).as_secs())})).collect::<Vec<_>>());
         v["session_id"] = json!(live.session_id());
+        if live.alone.is_some() {
+            v["left_out"] = json!(live.left_out);
+        }
         // the conversation's earlier sessions, oldest first: its id while `session_id` is null after a switch or a retry
         v["earlier_sessions"] = json!(live.earlier_sessions());
         // the messages "edit from here" can go back to: claude's checkpoints, each with its message's block
@@ -2095,6 +2104,8 @@ fn app_server(a: &Args) -> Result<()> {
     let mut model_restore: Option<SavedModelRestore> = None;
     let mut picked = false; // the window picked a model (its saved pick too)
     let mut elsewhere = continuity::Elsewhere::default();
+    // (not in a run's own core, which says so first: `alone`)
+    let mut autos = labels::dir().ok().map(|b| automations::Watch::new(&b));
     emit(&s, &untrusted, &live, model_restore.as_ref());
     let mut last_reply = String::new();
     let mut chat_last: Option<ChatLast> = None;
@@ -3163,6 +3174,26 @@ fn app_server(a: &Args) -> Result<()> {
                         },
                         // the window lost track of the blocks (a reload): the next view carries them all
                         Some("full") => *sent.borrow_mut() = Default::default(),
+                        // an automation's run: what it may do with nobody there (automations.rs `drive`)
+                        Some("alone") => {
+                            (live.alone, live.alone_note) = (cmd["may"].as_str().map(String::from), cmd["note"].as_str().unwrap_or_default().to_string());
+                            autos = None; // nobody is there to hear of the others
+                            let mut o = out.lock();
+                            let _ = writeln!(o, "{}", json!({"type": "alone"}));
+                            let _ = o.flush();
+                        }
+                        Some(op) if automations::OPS.contains(&op) => {
+                            let done = labels::dir().and_then(|b| automations::op(&b, &cmd).map(|ids| (ids, automations::view(&b))));
+                            let mut o = out.lock();
+                            // the list first: the window has it when the answer comes
+                            if let Ok((_, list)) = &done {
+                                let _ = writeln!(o, "{list}");
+                            }
+                            if op != "automations" {
+                                let _ = writeln!(o, "{}", json!({"type": "moved", "req": cmd["req"], "ok": done.is_ok(), "ids": done.as_ref().ok().map(|d| &d.0), "error": done.as_ref().err().map(|e| format!("{e:#}"))}));
+                            }
+                            let _ = o.flush();
+                        }
                         Some("quit") => return Ok(()),
                         _ => info(&mut s, format!("unknown command: {cmd}")),
                     }
@@ -3171,6 +3202,12 @@ fn app_server(a: &Args) -> Result<()> {
                 Err(std::sync::mpsc::TryRecvError::Empty) => break,
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => return Ok(()), // the window closed
             }
+        }
+        // what is due starts, and a run's news goes to the window
+        if live.alone.is_none() && let Some(w) = &mut autos && w.look() {
+            let mut o = out.lock();
+            let _ = writeln!(o, "{}", automations::view(w.base()));
+            let _ = o.flush();
         }
         for (t, e) in live.poll() {
             if e["type"] == "result" && let Some(r) = e["result"].as_str() {
@@ -4752,7 +4789,10 @@ fn sessions_reply(base: &Path, dirs: &[PathBuf], removed: bool, full: &[&str]) -
         let f = session_folder(Path::new(f));
         if !all.contains(&f) { all.push(f); }
     }
-    let lists = sessions_by_folder(base, &all, removed);
+    let mut lists = sessions_by_folder(base, &all, removed);
+    // an automation's runs are listed with it, until the user goes on with one
+    let runs = automations::sessions(base);
+    lists.values_mut().for_each(|l| l.retain(|e| !automations::only_run(&runs, e)));
     let row = |e: &Earlier| json!({
         "id": e.id, "first": e.first.chars().take(120).collect::<String>(), "last_at": e.last_at, "messages": e.messages,
         // what the `earlier` tool calls it: the window opens the conversations a search found
@@ -5434,6 +5474,7 @@ fn run_live(
         continuity::go_on_with_pick(live, &mut s, e);
     }
     let mut elsewhere = continuity::Elsewhere::default();
+    let mut autos = labels::dir().ok().map(|b| automations::Watch::new(&b));
     // the start screen's last line, read off the start's path
     let mut last_here = earlier.is_none().then(|| {
         let dir = std::env::current_dir().unwrap_or_default();
@@ -5890,6 +5931,14 @@ fn run_live(
             continuity::Came::Turns => {
                 brought(&s, &mut v);
                 (git_start, changes, changes_again, ctx_hint, news) = (snapshot_later(), None, false, 0, true);
+            }
+        }
+        // automations that are due start here too, and one that ended says how it went
+        if let Some(w) = &mut autos && w.look() {
+            for line in w.news() {
+                let at = live.elapsed_ms();
+                s.apply(&json!({"type": "harness_info", "text": format!("{line} (/automations)")}), at);
+                news = true;
             }
         }
         review_pending(live, &mut s, &mut reviewing, &status_tx);
@@ -7480,6 +7529,16 @@ fn run_live(
                     s.apply(&json!({"type": "harness_info", "text": format!("route: {}, general questions inside a project are answered as a chat when on (/route on, /route off; /agent TEXT always goes to the agent)", if route_on { "on" } else { "off" })}), at);
                     continue;
                 }
+                // /automations [add|run|on|off|remove|runs|closed ...]: as `tazuna automations`, on this session's model
+                if text == "/automations" || text.starts_with("/automations ") {
+                    let on = json!({"model": live.model, "effort": live.effort, "url": live.provider.as_ref().map(|p| &p.0), "key_env": live.provider.as_ref().map(|p| &p.1)});
+                    let said = labels::dir().and_then(|b| automations::cli(&b, &mcpc::words(&text["/automations".len()..]), &std::env::current_dir()?, Some(on)));
+                    v.list = Some(info_panel(" automations ", match said {
+                        Ok(t) => t.lines().map(|l| (l.replace("tazuna automations", "/automations"), if l.starts_with("  ") { ui::Tone::Dim } else { ui::Tone::Plain })).collect(),
+                        Err(e) => format!("{e:#}").lines().map(|l| (l.replace("tazuna automations", "/automations"), ui::Tone::Dim)).collect(),
+                    }));
+                    continue;
+                }
                 // /recall on|off: whether the agent may look up the project's earlier conversations. Kept, as in the app's
                 // Settings: the tools of the conversation under way start its cached prompt and stay as they are
                 if text == "/recall" || text.starts_with("/recall ") {
@@ -7862,7 +7921,8 @@ fn run_live(
                     continue;
                 }
                 if text == "/resume" || text.starts_with("/resume ") {
-                    let list = sessions_of(&labels::dir()?, &std::env::current_dir()?);
+                    let (base, runs) = (labels::dir()?, automations::sessions(&labels::dir()?));
+                    let list: Vec<_> = sessions_of(&base, &std::env::current_dir()?).into_iter().filter(|e| !automations::only_run(&runs, e)).collect();
                     match text["/resume".len()..].trim() {
                         "" => {
                             let mut list = list;

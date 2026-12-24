@@ -47,6 +47,24 @@ pub fn shell(cmd: &str, args: &[&OsStr]) -> Command {
     }
 }
 
+/// The PATH the user's login shell sets up, for a start by the system, which gives a bare one: `claude`, `git` and the
+/// project's own tools are elsewhere. Before this process starts any thread.
+pub fn login_path() {
+    #[cfg(unix)]
+    {
+        let has = std::env::var_os("PATH").unwrap_or_default();
+        if find_on_path("claude", &has).is_some() {
+            return;
+        }
+        let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/sh".into());
+        let out = Command::new(shell).args(["-lic", "printf '\\n%s' \"$PATH\""]).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output();
+        if let Some(p) = out.ok().and_then(|o| String::from_utf8(o.stdout).ok()).and_then(|t| t.lines().last().map(str::to_string)).filter(|p| p.contains('/')) {
+            // SAFETY: the caller has started no thread yet
+            unsafe { std::env::set_var("PATH", p) };
+        }
+    }
+}
+
 /// Today's local date, 2026-12-16: the C library's local time on unix (`sh -c date` took ~8 ms of a session's first
 /// message, 2026-12-16), Windows' own there (`date` in Git Bash: 0.17 s of CPU). Git Bash is asked where TZ is set, which
 /// Windows does not go by.
