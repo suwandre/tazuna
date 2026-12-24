@@ -333,21 +333,25 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     const beside = !!f && !!cur && !cur.why_not && inProv(cur) && found(cur) && pool.some((c) => c !== cur && !c.why_not && c.provider !== cur.provider && idOf(c.model) === idOf(cur.model) && found(c));
     const matched = (f ? pool.filter(found).sort((a, b) => Number(!!a.why_not) - Number(!!b.why_not) || named(b) - named(a)) : pool.filter((c) => !c.why_not)).filter((c) => c !== cur || beside);
     const off = matched.filter((c) => c.why_not).length, fold = !!f && off > 0 && off < matched.length && !showOff;
-    const rows = fold ? matched.filter((c) => !c.why_not) : matched;
+    const listed = fold ? matched.filter((c) => !c.why_not) : matched;
+    // the current model's routes first: 300 rows are drawn, and where its own came later its group had none, which threw
+    // (2026-12-24: 2,487 models matched "n"; the picker went without a word, and its button with it)
+    const id = beside ? idOf(cur!.model) : "", route = (c: ModelChoice) => !c.why_not && idOf(c.model) === id;
+    const rows = beside ? [...listed.filter(route), ...listed.filter((c) => !route(c))] : listed, drawn = rows.slice(0, 300);
     const groups = new Map<string, ModelChoice[]>(cur && !beside && inProv(cur) && (!f || found(cur)) ? [["Current", [cur]]] : []);
     if (!f && prov === "All") { const pins = pinnedRows(heldPins, info, all).filter((c) => c !== cur); if (pins.length) groups.set(PINNED, pins); }
-    // one ID on several of the providers found: its routes together, the current one's first
-    const ids = f ? sameIds(rows) : null;
-    if (ids && beside) groups.set(SAME + idOf(cur!.model), []);
+    // one ID on several of the providers drawn: its routes together, the current one's first
+    const ids = f ? sameIds(drawn) : null;
+    if (ids && beside) groups.set(SAME + id, []);
     // nothing typed and unfiltered: the free models that run now first, best scored first
     if (!f && prov === "All") { const free = rows.filter((c) => routeFilters.Free(c) && !groups.get(PINNED)?.includes(c)).sort((a, b) => score(b) - score(a)).slice(0, 6); if (free.length) groups.set(FREE, free); }
-    for (const c of rows.slice(0, 300)) {
+    for (const c of drawn) {
       if ((groups.get(FREE)?.includes(c) || groups.get(PINNED)?.includes(c)) && !held?.cautions?.[c.provider]) continue;
       const k = c.why_not ? `${c.provider}\u0000off` : ids?.has(idOf(c.model)) ? SAME + idOf(c.model) : c.provider;
       groups.set(k, [...(groups.get(k) ?? []), c]);
     }
     for (const [k, g] of groups) if (k !== "Current" && !k.startsWith("\u0000")) groups.set(k, byLevel(g));
-    if (ids && beside) groups.get(SAME + idOf(cur!.model))!.sort((a, b) => Number(b === cur) - Number(a === cur));
+    if (ids && beside) groups.get(SAME + id)!.sort((a, b) => Number(b === cur) - Number(a === cur));
     return { groups: [...groups], hidden: f || prov !== "All" ? Math.max(0, rows.length - 300) : all.length - rows.length - (cur ? 1 : 0) + Math.max(0, rows.length - 300), folded: fold ? off : 0 };
   }, [held, heldPins, q, prov, current, showOff]);
   // the fade and the room under the last row only while the list scrolls (measured only when contents or height change)
@@ -568,6 +572,20 @@ export function Menu({ children, onClose, width = 240 }: { children: React.React
     return () => { document.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc, true); };
   }, [onClose]);
   return <div ref={box} role="menu" onKeyDown={keys} style={{ width, ...place.style }} className={`tz-pop absolute ${place.side} left-0 z-10 overflow-y-auto rounded-xl border border-line-strong bg-card py-[5px] shadow-composer [&_button]:outline-offset-[-2px] [&_button:focus-visible]:bg-hover`}>{children}</div>;
+}
+
+/** In the picker's place when it throws: what happened, and a way back to it (`onAgain` draws it anew, its search empty). */
+export function PickerFailed({ onAgain, onClose }: { onAgain: () => void; onClose: () => void }) {
+  return (
+    <Menu onClose={onClose} width={280}>
+      <div role="alert" className="px-3 pb-1.5 pt-1 text-[12.5px]">
+        <div className="font-medium text-ink">The model list stopped working</div>
+        <div className="mt-0.5 text-muted">Your model and message are unchanged.</div>
+      </div>
+      <button role="menuitem" onClick={onAgain} className={menuItem}>
+        <RefreshCw size={13} strokeWidth={1.75} className="flex-none text-muted" aria-hidden="true" />Open it again</button>
+    </Menu>
+  );
 }
 
 /** The current model's effort levels. */
