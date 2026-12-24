@@ -42,7 +42,7 @@ export function Review({ c }: { c: string }) {
       {files.map((f) => {
         const why = folds(f), is = open[f.path] ?? !why, dir = f.path.slice(0, -nameOf(f.path).length).replace(/\/$/, ""), words = said(f);
         return (<section key={f.path}>
-          <button className="file" aria-expanded={is} onClick={() => setOpen({ ...open, [f.path]: !is })}><b className="cut">{nameOf(f.path)}</b><span className="sub cut">{statusOf(f)[0] === "M" ? dir : `${dir ? `${dir}, ` : ""}${statusOf(f)[1]}`}</span><span className="p">+{f.added}</span><span className="m">−{f.removed}</span></button>
+          <button className="file" aria-expanded={is} onClick={() => setOpen({ ...open, [f.path]: !is })}><b className="cut">{nameOf(f.path)}</b><span className="sub cut">{statusOf(f)[0] === "M" ? dir : `${dir ? `${dir}, ` : ""}${statusOf(f)[1]}`}</span>{!f.binary && <><span className="p">+{f.added}</span><span className="m">−{f.removed}</span></>}</button>
           <Stay>{is && <In key="d" way="grow"><div className="diff">{words && <p className="sub pad">{words}</p>}
             {f.pieces.map((p, k) => <div key={k} className="piece"><Lines p={p} on={(i) => add(f, i, k)} under={(i) => {
               const x = rowsOf(f).find((y) => y.k === k && y.i === i), here = x && at && at.path === f.path && at.line === x.line && at.quote === x.quote, note = x && notes.find((m) => isOn(m, f.path, x.line, x.quote));
