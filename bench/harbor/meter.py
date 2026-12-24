@@ -27,6 +27,7 @@ ap.add_argument("--effort")
 ap.add_argument("--price", type=lambda v: [float(x) for x in v.split(",")], help="USD per million: input,cached,output")
 ap.add_argument("--max-usd", type=float, default=1.0)
 ap.add_argument("--repair", type=int, default=0)
+ap.add_argument("--wait", type=float, default=5, help="seconds before the second repair and each one after it: the same request is often lost several times in a row")
 ap.add_argument("--dump", help="a folder for the raw stream of every lost answer")
 ap.add_argument("--replay")
 A = ap.parse_args()
@@ -97,6 +98,8 @@ class H(BaseHTTPRequestHandler):
             q["usage"] = {"include": True}
         data, begun = json.dumps(q).encode(), False
         for left in range(A.repair, -1, -1):
+            if left < A.repair - 1:
+                time.sleep(A.wait)
             t0, usage, who, why = time.time(), {}, None, None
             req = urllib.request.Request(A.upstream + "/chat/completions", data, {"content-type": "application/json", "authorization": "Bearer " + KEY})
             try:
