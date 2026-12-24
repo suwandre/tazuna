@@ -48,7 +48,7 @@ header.on { border-color: var(--line-soft); }
 /* iOS 26 and later blurs what is under the clock and some 40 points below it, a screen's title too, unless a bar of one
    color is fixed to the top edge: nearly as wide as the screen, more than 10px high, and not (as #app) taller than what it
    takes for the page (WebKit, LocalFrameView::fixedContainerEdges). Seen by nobody: it has the page's own color. */
-.edge { display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 4; height: max(var(--top), 12px); background: var(--main); pointer-events: none; } .ios .edge { display: block; } .edge.odd { background: color-mix(in srgb, var(--main) 99%, var(--ink)); }
+.edge { display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 4; height: max(var(--top), 12px); background: var(--main); pointer-events: none; } .ios .edge { display: block; } .edge.odd { background: color-mix(in srgb, var(--main) 99%, var(--ink)); } .edge.look { top: auto; bottom: 0; right: auto; width: 1px; height: 1px; opacity: 0; }
 
 /* words */
 .scroll { position: relative; flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; } .scroll::-webkit-scrollbar { display: none; }

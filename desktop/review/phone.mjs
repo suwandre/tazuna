@@ -312,23 +312,28 @@ async function phone(name, type, device, dark) {
     ok("320 px hold it", !wide.length, wide);
     if (shots) await still.screenshot({ path: `${shots}/${name}-small.png`, scale: "css" });
 
-    // an iPhone's Home Screen: the bar at the top edge comes anew until iOS has seen it, and a page iOS 27 ends too early
+    // an iPhone's Home Screen: iOS is told of the bar at the top edge again, and a page iOS 27 ends too early
     // (it begins under the clock, and is as much too short) leaves no room at its bottom besides
     const home = await c.newPage();
     await home.addInitScript(() => {
       Object.defineProperty(navigator, "standalone", { get: () => true });
       Object.defineProperty(screen, "height", { get: () => innerHeight + 62 });
-      window.bars = new Set();
-      const look = () => { const e = document.querySelector(".edge"); if (e) window.bars.add(e); requestAnimationFrame(look); };
+      window.bars = new Set(); window.turns = 0;
+      let last = "";
+      const look = () => { const e = document.querySelector(".edge"); if (e) { window.bars.add(e); const c = getComputedStyle(e).backgroundColor; if (c !== last) { last = c; window.turns++; } } requestAnimationFrame(look); };
       look();
     });
     await home.goto(`${site}/?here&check`);
     await home.locator(".row").first().waitFor();
-    await sleep(900);
-    const bars = await home.evaluate(() => window.bars.size), short = (top) => home.evaluate((t) => { const e = document.documentElement; e.style.setProperty("--top", t); dispatchEvent(new Event("resize")); return [getComputedStyle(e).getPropertyValue("--short").trim(), getComputedStyle(document.querySelector(".box")).paddingBottom]; }, top);
-    ok("the bar at the top edge comes anew", name === "iphone" ? bars >= 4 : bars === 1, bars);
+    // (told again a few times after it opened, after the keyboard, and when one comes back; always the same bar)
+    const told = async (what) => { await home.evaluate(() => { window.turns = 0; }); await home.evaluate(what); await sleep(1900); return home.evaluate(() => window.turns); };
+    const turns = [await told(() => {}), await told(() => { const t = document.querySelector("textarea"); t.focus(); t.blur(); }), await told(() => document.dispatchEvent(new Event("visibilitychange")))], bars = await home.evaluate(() => window.bars.size);
+    ok("iOS is told of the bar at the top edge again", bars === 1 && (name === "iphone" ? turns[0] >= 1 && turns[1] >= 3 && turns[2] >= 3 : turns.every((t) => t === 0)), [bars, turns]);
+    const short = (top) => home.evaluate((t) => { const e = document.documentElement; e.style.setProperty("--top", t); dispatchEvent(new Event("resize")); return [getComputedStyle(e).getPropertyValue("--short").trim(), getComputedStyle(document.querySelector(".box")).paddingBottom]; }, top);
     const cut = [await short("62px"), await short("0px")];
     ok("what iOS leaves free at the bottom is not left free twice", JSON.stringify(cut) === JSON.stringify([[name === "iphone" ? "62px" : "0px", "8px"], ["0px", "8px"]]), cut);
+    const { width, height } = home.viewportSize(), keys = async (h) => { await home.setViewportSize({ width, height: h }); await sleep(150); return home.evaluate(() => document.documentElement.classList.contains("keys")); };
+    ok("a keyboard that shrinks the page is known as one", JSON.stringify([await keys(height - 300), await keys(height)]) === "[true,false]");
     await home.close();
     await still.close();
   } catch (e) { ok("runs through", false, e.stack?.slice(0, 700)); await shot("last").catch(() => {}); }

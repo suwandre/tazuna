@@ -42,15 +42,19 @@ addEventListener("pagehide", () => app.keep());
 
 // the page is as high as what the keyboard leaves of the screen
 const root = document.documentElement;
+let tall = 0, wide = 0;
 const fit = () => {
   const v = window.visualViewport;
   if (!v) return;
+  // (some browsers shrink the whole page for the keyboard, not only what is seen of it: held against its height without one)
+  if (innerWidth !== wide) [wide, tall] = [innerWidth, 0];
+  tall = Math.max(tall, innerHeight);
   root.style.setProperty("--h", `${v.height}px`);
-  root.classList.toggle("keys", v.height < innerHeight - 120);
+  root.classList.toggle("keys", v.height < tall - 120);
   // iOS 27 ends a page that begins under the clock as much too early, and nothing can be drawn below it (WebKit bug 313800):
   // what is free there is room enough for the bar at the bottom. One added from 0.17.0 on begins below the clock (index.html)
   const under = parseFloat(getComputedStyle(root).getPropertyValue("--top")) || 0;
-  root.style.setProperty("--short", `${iPhone && installed && under > 0 && innerHeight > innerWidth ? Math.max(0, screen.height - innerHeight) : 0}px`);
+  root.style.setProperty("--short", `${iPhone && installed && under > 0 && tall > wide ? Math.max(0, screen.height - tall) : 0}px`);
   if (v.offsetTop) scrollTo(0, 0);
 };
 window.visualViewport?.addEventListener("resize", fit);

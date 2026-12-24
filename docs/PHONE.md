@@ -83,7 +83,7 @@ next time you come back; not while a picture is held.
 
 On an iPhone's Home Screen the page begins below the clock (`apple-mobile-web-app-status-bar-style` is `default`, which iOS reads once, when the page is added). Until 0.17.0 it drew behind the clock, and iOS 27 ends such a page 62 points too
 early, with nothing to be drawn there ([WebKit bug 313800](https://bugs.webkit.org/show_bug.cgi?id=313800)). iOS 26 and later also blurs what is under the clock, and a title just below it, unless a bar of one color is fixed to the top edge. It looks at that bar when
-one comes, and only until the first touch, so the page sets it anew a few times after it opened (`Edge` in `desktop/phone/bits.tsx`). No check here can show the blur: only an iPhone can.
+something fixed comes or goes, and forgets it when the keyboard closes, so the page tells it again after that, after it opened and when you come back (`Edge` in `desktop/phone/bits.tsx`). No check here can show the blur: only an iPhone can.
 
 ## What it costs
 
