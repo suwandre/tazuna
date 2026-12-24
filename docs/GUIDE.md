@@ -96,7 +96,7 @@ The phone tells you when tazuna needs an answer, when what you asked for is done
 
 | Setting | |
 | --- | --- |
-| Goes through | **Relay** works from any network and needs nothing on the phone. **Tailscale** has no server of ours in between: install it on both, and switch on MagicDNS and HTTPS Certificates in its admin console |
+| Goes through | **Relay** works from any network and needs nothing on the phone. **Tailscale** has no server of ours in between: install it on both, and switch on MagicDNS and HTTPS Certificates in its admin console. For the first phone, choose it under the code; in the terminal, press `t` there |
 | Reachable while tazuna is closed | A small part of tazuna keeps running, for the phone alone |
 | Keep this Mac awake while plugged in | Asleep, a computer cannot be reached |
 | Read and write, only read | For each phone. **Remove** cuts it off at once |

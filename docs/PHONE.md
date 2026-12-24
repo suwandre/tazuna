@@ -20,6 +20,7 @@ How to set it up is in the [guide](GUIDE.md#on-your-phone); this page is how it 
 - **The relay** (`relay/worker.js`, a Cloudflare Worker) is where the phone and the computer meet, since neither can be reached from outside. Both connect out to it. It hands on what comes and keeps no log.
   It stores one thing, for ten minutes: which computer a typed code belongs to.
 - **Tailscale** instead of the relay: `tailscale serve` hands what comes to your computer's name in your own network on to the host. The page comes from the computer too.
+  The first time, Tailscale gets a certificate for the computer, about 15 seconds; the code is shown once it is there.
 
 Nothing here goes to a model, and no token is spent on it. A message from the phone is the same as one typed at the computer.
 
