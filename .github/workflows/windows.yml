@@ -3,11 +3,13 @@
 # On every push to main that touches the core, and by hand (`gh workflow run windows.yml`). From 2026-11-08 it ran by
 # hand only: on every push it used ~770 of a private repo's Actions minutes in eight days. The repo is public since, so
 # standard runners cost nothing, and the release no longer waits on these tests (release.yml builds only, 2026-12-21).
+# The job `phone` runs what a phone, its computer and the relay between them do, end to end and for nothing, on Windows and
+# on Linux (the only Linux tests here): processes, private files and closed pipes behave differently on each.
 name: windows
 on:
   push:
     branches: [main]
-    paths: ["src/**", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
+    paths: ["src/**", "desktop/phone/**", "relay/**", "bench/phone_*", "bench/relay_*", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
   workflow_dispatch:
 jobs:
   build:
@@ -22,3 +24,31 @@ jobs:
           name: tazuna-windows
           path: target/release/tazuna.exe
           retention-days: 7
+  phone:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      # (the checks run the page's own TypeScript as it is)
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci && npm run phone
+        working-directory: desktop
+      - run: cargo build --features page
+      - run: node bench/phone_check.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
+      - run: node bench/relay_units.mjs
+      - if: runner.os == 'Linux'
+        run: cargo test --features page
+      - if: runner.os == 'Linux'
+        run: |
+          pip install --user --break-system-packages pyte==0.8.2
+          PYTHON=python3 node bench/phone_terminal.mjs
+      - if: runner.os == 'Linux'
+        run: npm ci --prefix relay && node bench/relay_check.mjs
