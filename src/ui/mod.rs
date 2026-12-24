@@ -5599,8 +5599,14 @@ fn said_plain(s: &str) -> String {
 /// or `$…$` fences. Only what reads as TeX counts (`looks_like_tex`): shell and regular expressions use the same marks
 /// ("$XDG_CONFIG_HOME/$APP_NAME", "cd $(git rev-parse …)/$DIR", "kill $$", "\(abc\)" in a BRE), and a formula `math` cannot
 /// set stays as written, fences and all: half-converted TeX reads worse than its source. A `$…$` also counts only as Pandoc
-/// reads it (no space inside either `$`, no digit after the closing one, design review 13).
+/// reads it (no space inside either `$`, no digit after the closing one, design review 13). Beside a formula, a small one is
+/// one too ("attempt $n$ is $t_n = 2^{n-1}$"): alone, "a $x$ variable" stays as it is (review 55).
 fn tex(s: &str) -> Vec<(String, bool)> {
+    let sure = tex_runs(s, false);
+    if sure.iter().any(|r| r.1) { tex_runs(s, true) } else { sure }
+}
+
+fn tex_runs(s: &str, small: bool) -> Vec<(String, bool)> {
     let (mut out, mut plain, mut rest) = (vec![], String::new(), s);
     while let Some(at) = rest.find(['$', '\\']) {
         let fence = [("$$", "$$"), ("\\(", "\\)"), ("\\[", "\\]"), ("$", "$")].into_iter().find(|(o, _)| rest[at..].starts_with(o));
@@ -5609,7 +5615,7 @@ fn tex(s: &str) -> Vec<(String, bool)> {
             let end = from + rest[from..].find(c)?;
             let body = &rest[from..end];
             let pandoc = o != "$" || !(body.starts_with([' ', '(', '{']) || body.ends_with(' ') || rest[end + 1..].starts_with(|d: char| d.is_ascii_digit()));
-            if pandoc && looks_like_tex(body, o == "$$") { math(body).map(|m| (m, end + c.len())) } else { None }
+            if pandoc && (looks_like_tex(body, o == "$$") || small && small_tex(body)) { math(body).map(|m| (m, end + c.len())) } else { None }
         });
         match found {
             Some((m, end)) => {
@@ -5638,37 +5644,128 @@ fn looks_like_tex(body: &str, display: bool) -> bool {
     (display && body.contains('^')) || body.contains("_{") || body.contains("^{") || body.as_bytes().windows(2).any(|w| w[0] == b'\\' && w[1].is_ascii_alphabetic())
 }
 
-/// Simple TeX as text: Greek letters and a few symbols as Unicode, `t_{lookup}` as `t_lookup`; None for anything else
-/// (`\frac`, `\sum`, braces left over).
+/// A formula of a letter or few ("n", "t_n", "n = 3"), where the text beside it has one that is sure.
+fn small_tex(body: &str) -> bool {
+    let mut c = body.chars();
+    c.next().is_some_and(|f| f.is_ascii_alphabetic()) && body.len() <= 24 && body.chars().all(|c| c.is_ascii_alphanumeric() || " _^+-=<>.,()'".contains(c))
+        && (body.len() == 1 || body.contains(['_', '^', '+', '=', '<', '>', '(']))
+}
+
+/// TeX as text: Greek letters and symbols as Unicode, powers raised where every character has a raised form (`2^{n-1}` as
+/// 2ⁿ⁻¹, `x^{ab}` as x^ab, `x^{a+b}` as x^(a+b)), `\frac{a+b}{2}` as (a+b)/2, a sum with its bounds. None for what has no
+/// form in a line (a matrix, an aligned block, a command not known here). Braces were dropped without a word until 0.17:
+/// `2^{n-1}` read "2^n-1", another number (review 55).
 fn math(body: &str) -> Option<String> {
-    const NAMES: [(&str, &str); 45] = [("alpha", "α"), ("beta", "β"), ("gamma", "γ"), ("delta", "δ"), ("epsilon", "ε"), ("varepsilon", "ε"), ("zeta", "ζ"),
+    let (out, rest) = tex_text(body.trim(), 0)?;
+    rest.is_empty().then(|| out.split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// `rest` as text up to the brace that closes it (`depth` over 0) or its end, and what is left after that.
+fn tex_text(mut rest: &str, depth: u8) -> Option<(String, &str)> {
+    let mut out = String::new();
+    while let Some(c) = rest.chars().next() {
+        match c {
+            '}' if depth > 0 => return Some((out, &rest[1..])),
+            '}' | '&' => return None,
+            '{' | '\\' => {
+                let (t, r) = tex_arg(rest, depth)?;
+                out.push_str(&t);
+                rest = r;
+            }
+            '_' | '^' => {
+                let (t, r) = tex_arg(&rest[1..], depth)?;
+                out.push_str(&shifted(c, &t));
+                rest = r;
+            }
+            _ => {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    (depth == 0).then_some((out, ""))
+}
+
+/// The one thing at the start of `rest`: a group, a command with what it takes, or a character.
+fn tex_arg(rest: &str, depth: u8) -> Option<(String, &str)> {
+    let rest = rest.trim_start();
+    match rest.chars().next()? {
+        _ if depth > 12 => None,
+        '{' => tex_text(&rest[1..], depth + 1),
+        '\\' => tex_command(&rest[1..], depth),
+        '}' | '&' => None,
+        c => Some((c.to_string(), &rest[c.len_utf8()..])),
+    }
+}
+
+fn tex_command(rest: &str, depth: u8) -> Option<(String, &str)> {
+    const NAMES: [(&str, &str); 95] = [("alpha", "α"), ("beta", "β"), ("gamma", "γ"), ("delta", "δ"), ("epsilon", "ε"), ("varepsilon", "ε"), ("zeta", "ζ"),
         ("eta", "η"), ("theta", "θ"), ("iota", "ι"), ("kappa", "κ"), ("lambda", "λ"), ("mu", "μ"), ("nu", "ν"), ("xi", "ξ"), ("pi", "π"), ("rho", "ρ"),
         ("sigma", "σ"), ("tau", "τ"), ("phi", "φ"), ("varphi", "φ"), ("chi", "χ"), ("psi", "ψ"), ("omega", "ω"), ("Gamma", "Γ"), ("Delta", "Δ"),
         ("Theta", "Θ"), ("Lambda", "Λ"), ("Xi", "Ξ"), ("Pi", "Π"), ("Sigma", "Σ"), ("Phi", "Φ"), ("Psi", "Ψ"), ("Omega", "Ω"), ("times", "×"),
-        ("cdot", "·"), ("le", "≤"), ("leq", "≤"), ("ge", "≥"), ("geq", "≥"), ("ne", "≠"), ("neq", "≠"), ("to", "→"), ("infty", "∞"), ("approx", "≈")];
-    let (mut out, mut rest) = (String::new(), body.trim());
-    while let Some(c) = rest.chars().next() {
-        if c == '\\' {
-            let name: String = rest[1..].chars().take_while(char::is_ascii_alphabetic).collect();
-            out.push_str(NAMES.iter().find(|(n, _)| *n == name)?.1);
-            rest = &rest[1 + name.len()..];
-        } else if matches!(c, '_' | '^') && rest[1..].starts_with('{') {
-            let end = rest.find('}')?;
-            let inner = &rest[2..end];
-            if inner.contains(['{', '\\']) {
-                return None;
-            }
-            out.push(c);
-            out.push_str(inner);
-            rest = &rest[end + 1..];
-        } else if matches!(c, '{' | '}') {
-            return None;
-        } else {
-            out.push(c);
-            rest = &rest[c.len_utf8()..];
-        }
+        ("cdot", "·"), ("le", "≤"), ("leq", "≤"), ("ge", "≥"), ("geq", "≥"), ("ne", "≠"), ("neq", "≠"), ("to", "→"), ("infty", "∞"), ("approx", "≈"),
+        ("in", "∈"), ("notin", "∉"), ("subset", "⊂"), ("subseteq", "⊆"), ("cup", "∪"), ("cap", "∩"), ("emptyset", "∅"), ("forall", "∀"), ("exists", "∃"),
+        ("pm", "±"), ("div", "÷"), ("ldots", "…"), ("dots", "…"), ("cdots", "…"), ("rightarrow", "→"), ("leftarrow", "←"), ("Rightarrow", "⇒"), ("implies", "⇒"),
+        ("iff", "⇔"), ("mid", "|"), ("sim", "~"), ("propto", "∝"), ("equiv", "≡"), ("lfloor", "⌊"), ("rfloor", "⌋"), ("lceil", "⌈"), ("rceil", "⌉"),
+        ("partial", "∂"), ("nabla", "∇"), ("ell", "ℓ"), ("circ", "∘"), ("ll", "≪"), ("gg", "≫"), ("land", "∧"), ("lor", "∨"), ("neg", "¬"),
+        // names of functions, read as words
+        ("log", "log"), ("ln", "ln"), ("exp", "exp"), ("sin", "sin"), ("cos", "cos"), ("tan", "tan"), ("gcd", "gcd"), ("bmod", "mod"), ("deg", "deg"),
+        // the size of a bracket and spaces have no form here
+        ("left", ""), ("right", ""), ("quad", " "), ("qquad", " "), ("displaystyle", "")];
+    let name = &rest[..rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len())];
+    if name.is_empty() {
+        let c = rest.chars().next()?;
+        let t = match c { ',' | ';' | ':' | ' ' => " ".to_string(), '!' => String::new(), '{' | '}' | '%' | '$' | '#' | '_' | '&' => c.to_string(), '|' => "‖".into(), _ => return None };
+        return Some((t, &rest[c.len_utf8()..]));
     }
-    Some(out)
+    let after = &rest[name.len()..];
+    // whole as they are: a letter, a number, a name, with what is raised or lowered on it
+    let one = |t: &str| if t.chars().all(|c| c.is_alphanumeric() || "._^√∞⁺⁻⁼⁽⁾".contains(c)) { t.to_string() } else { format!("({t})") };
+    match name {
+        "text" | "mathrm" | "textbf" | "textit" | "mathbf" | "mathit" | "operatorname" | "mathcal" | "mathsf" | "mathtt" | "mbox" => {
+            let body = after.trim_start().strip_prefix('{')?;
+            let end = body.find('}')?;
+            (!body[..end].contains(['{', '\\'])).then(|| (body[..end].to_string(), &body[end + 1..]))
+        }
+        "mathbb" => {
+            let (t, r) = tex_arg(after, depth)?;
+            let set = [("R", "ℝ"), ("N", "ℕ"), ("Z", "ℤ"), ("Q", "ℚ"), ("C", "ℂ"), ("P", "ℙ")].into_iter().find(|(k, _)| *k == t).map_or(t.clone(), |(_, v)| v.to_string());
+            Some((set, r))
+        }
+        "frac" | "dfrac" | "tfrac" => {
+            let (a, r) = tex_arg(after, depth)?;
+            let (b, r) = tex_arg(r, depth)?;
+            Some((format!("{}/{}", one(a.trim()), one(b.trim())), r))
+        }
+        "sqrt" if !after.starts_with('[') => {
+            let (t, r) = tex_arg(after, depth)?;
+            Some((format!("√{}", one(t.trim())), r))
+        }
+        "sum" | "prod" | "int" | "lim" | "max" | "min" => {
+            let sign = match name { "sum" => "∑", "prod" => "∏", "int" => "∫", n => n };
+            let (mut low, mut high, mut r) = (None, None, after);
+            while let Some(k) = r.chars().next().filter(|k| matches!(k, '_' | '^')) {
+                let (t, left) = tex_arg(&r[1..], depth)?;
+                *(if k == '_' { &mut low } else { &mut high }) = Some(t);
+                r = left;
+            }
+            let bounds = match (low, high) { (Some(l), Some(h)) => format!("({l}…{h}) "), (Some(l), None) => format!("({l}) "), (None, Some(h)) => format!("(…{h}) "), (None, None) => String::new() };
+            Some((format!("{sign}{bounds}"), r))
+        }
+        _ => NAMES.iter().find(|(n, _)| *n == name).map(|(_, t)| (t.to_string(), after)),
+    }
+}
+
+/// `t` as a power (`^`) or an index (`_`): in the raised or lowered characters where each has one, else after its mark, in
+/// brackets where it is more than a name or a number.
+fn shifted(mark: char, t: &str) -> String {
+    let t = t.trim();
+    let of = |from: &str, to: &str| {
+        let to: Vec<char> = to.chars().collect();
+        t.chars().map(|c| from.chars().position(|f| f == c).map(|i| to[i])).collect::<Option<String>>().filter(|s| !s.is_empty())
+    };
+    let small = if mark == '^' { of("0123456789+-=()n∘", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ°") } else { of("0123456789", "₀₁₂₃₄₅₆₇₈₉") };
+    small.unwrap_or_else(|| if t.chars().all(|c| c.is_alphanumeric() || c == '*' || c == '\'') { format!("{mark}{t}") } else { format!("{mark}({t})") })
 }
 
 /// Text split into plain runs and `*emphasised*` or `_emphasised_` ones (true), without their marks. A mark counts only
@@ -9478,7 +9575,7 @@ mod tests {
     /// fences, at 80 and 60 columns. Money, shell variables and TeX it cannot set stay as written.
     #[test]
     fn headings_have_air_and_simple_maths_reads_as_text() {
-        let text = "The lookup is constant: $$t_{lookup} = \\Theta(1)$$\nSection 2 follows.\n## Section 2\nLorem ipsum.\n$$\nn \\times m \\le k \\to \\infty\n$$\nIt costs $5 and $10; see $HOME/$USER, \\(\\alpha \\ge \\beta\\) and $\\frac{a}{b}$.";
+        let text = "The lookup is constant: $$t_{lookup} = \\Theta(1)$$\nSection 2 follows.\n## Section 2\nLorem ipsum.\n$$\nn \\times m \\le k \\to \\infty\n$$\nIt costs $5 and $10; see $HOME/$USER, \\(\\alpha \\ge \\beta\\) and $\\binom{a}{b}$.";
         let mut s = Session::new("", "medium");
         s.activity = Activity::Ready;
         s.blocks.push(Block::Text { text: text.into(), live: false });
@@ -9494,7 +9591,7 @@ mod tests {
             assert!(rows[head as usize - 1].trim().is_empty() && rows[head as usize - 2].contains("Section 2 follows."), "{w}: air above the heading: {screen}");
             assert!(b[(area.x, head)].fg == th.accent && b[(area.x + 2, head)].fg == th.text && b[(area.x + 2, head)].modifier.contains(Modifier::BOLD), "{w}");
             assert!(b[(area.x, row("n × m ≤ k → ∞"))].modifier.contains(Modifier::ITALIC), "{w}: a display formula without its fences");
-            for kept in ["$5 and $10;", "$HOME/$USER,", "α ≥ β", "$\\frac{a}{b}$."] {
+            for kept in ["$5 and $10;", "$HOME/$USER,", "α ≥ β", "$\\binom{a}{b}$."] {
                 assert!(screen.contains(kept), "{w}: {kept}: {screen}");
             }
             assert!(!screen.contains("$$") && !screen.contains("\\Theta") && !screen.contains("\\("), "{w}: {screen}");
@@ -9506,12 +9603,23 @@ mod tests {
             "grep '\\(abc\\)\\1' file", "a $x$ variable", "$(a^b)$ stays", "sed -n '/^start$/,/^end$/p'", "grep -E '^foo$|^bar$'", "echo $x^2$y"] {
             assert_eq!((plain(kept), maths(kept).len()), (kept.to_string(), 0), "{kept}");
         }
-        assert_eq!(plain("[the $O(n^2)$ algorithm](https://example.com/a) is $n^{2}$"), "the $O(n^2)$ algorithm is n^2", "a link's title stays as written");
-        assert_eq!(maths("$$e^x$$ and \\(x^{2}\\)"), ["e^x", "x^2"], "a bare power in $$, a braced one anywhere");
+        assert_eq!(plain("[the $O(n^2)$ algorithm](https://example.com/a) is $n^{2}$"), "the $O(n^2)$ algorithm is n²", "a link's title stays as written");
+        assert_eq!(maths("$$e^x$$ and \\(x^{2}\\)"), ["e^x", "x²"], "a bare power in $$, a braced one anywhere");
+        // nothing changes its value for want of a brace (review 55: "2^n-1"), and what stands beside a formula reads as it does
+        for (t, want) in [("attempt $n$ is $t_n = 80 \\cdot 2^{n-1} \\cdot (1 + r)$ with $r \\in [0, 0.25]$", "attempt n is t_n = 80 · 2ⁿ⁻¹ · (1 + r) with r ∈ [0, 0.25]"),
+            ("$$T_{max} = \\sum_{n=1}^{3} 80 \\cdot 2^{n-1} \\cdot 1.25 = 700\\text{ ms}$$", "T_max = ∑(n=1…3) 80 · 2ⁿ⁻¹ · 1.25 = 700 ms"),
+            ("$x_{i+1} = x_i^{a+b}$", "x_(i+1) = x_i^(a+b)"), ("$\\frac{a+b}{2} \\le \\sqrt{x^2 + 1}$", "(a+b)/2 ≤ √(x² + 1)"), ("$\\frac{1}{2}$ of $x_{12}$", "1/2 of x₁₂"),
+            ("$\\lim_{n \\to \\infty} \\left(1 + \\frac{1}{n}\\right)^n$", "lim(n → ∞) (1 + 1/n)ⁿ"), ("$O(n \\log n)$ and $n$", "O(n log n) and n"), ("$90^\\circ$", "90°")] {
+            assert_eq!(plain(t), want);
+        }
+        // a small one alone, or with a shell's or money's marks beside a formula, stays
+        for kept in ["the $n$ of it", "$\\alpha$ costs $5 or $10", "$\\begin{pmatrix} a & b \\end{pmatrix}$", "$\\alpha_{", "$x^{a}}$"] {
+            assert!(plain(kept).contains(kept.trim_start_matches("$\\alpha$").trim()), "{kept}: {}", plain(kept));
+        }
         assert_eq!(maths("`$\\alpha$` and $\\alpha$"), ["α"], "a code span keeps its TeX");
         // a display block sets every line or none: one it cannot set shows as written, fences and all; unclosed it is text
         let md = |t: &str| markdown(t, th, 80).iter().map(|(l, _)| l.to_string().trim_end().to_string()).collect::<Vec<_>>();
-        assert_eq!(md("$$\n\\alpha \\to \\beta\n\\frac{a}{b}\n$$"), ["$$", "\\alpha \\to \\beta", "\\frac{a}{b}", "$$"]);
+        assert_eq!(md("$$\n\\alpha \\to \\beta\n\\binom{a}{b}\n$$"), ["$$", "\\alpha \\to \\beta", "\\binom{a}{b}", "$$"]);
         assert_eq!(md("$$\n\\alpha \\to \\beta\n$$\nafter"), ["α → β", "after"]);
         assert_eq!(md("$$\n\\alpha still streaming"), ["$$", "\\alpha still streaming"]);
         let code = md("```\n$$\\alpha$$\n```");
