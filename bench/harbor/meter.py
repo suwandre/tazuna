@@ -107,6 +107,52 @@ class Refused(Exception):
     pass
 
 
+class Line:
+    """The way back to the agent for a stream. Harbor's guard before an offline task hangs up on an answer that has not begun after
+    15 seconds (2026-12-24: every slow first token there), so after 5 quiet seconds the answer begins, and a comment goes out
+    whenever 5 more pass with nothing. Agents skip comments."""
+
+    def __init__(self, h):
+        self.h, self.lock, self.begun, self.gone, self.over, self.last = h, threading.Lock(), False, False, threading.Event(), time.time()
+        threading.Thread(target=self.beat, daemon=True).start()
+
+    def beat(self):
+        while not self.over.wait(1) and not self.gone:
+            if time.time() - self.last >= 5:
+                self.put(b": waiting\n")
+
+    def put(self, data):
+        with self.lock:
+            if self.gone or self.over.is_set():
+                return
+            try:
+                if not self.begun:
+                    self.h.send_response(200)
+                    self.h.send_header("content-type", "text/event-stream")
+                    self.h.end_headers()
+                    self.begun = True
+                self.h.wfile.write(data)
+                self.h.wfile.flush()
+                self.last = time.time()
+            except (OSError, ValueError):
+                self.gone = True  # the container is gone, or its guard hung up
+
+    def refuse(self, code, body):
+        """A refusal as it came, or inside the stream when the answer has begun."""
+        with self.lock:
+            begun = self.begun
+            self.begun = True
+            if not begun and not self.gone:
+                self.over.set()
+                return self.h.send(code, body)
+        try:
+            m = json.loads(body)["error"]
+            m = m.get("message") if isinstance(m, dict) else m
+        except (ValueError, KeyError, TypeError):
+            m = body[:300].decode("utf-8", "replace")
+        self.put(b"data: " + json.dumps({"error": {"message": f"{code} {m}", "code": code}}).encode() + b"\n\n")
+
+
 class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
 
@@ -141,7 +187,14 @@ class H(BaseHTTPRequestHandler):
             q["stream_options"] = {"include_usage": True}
         if not A.price:
             q["usage"] = {"include": True}
-        data, begun = json.dumps(q).encode(), False
+        data, line = json.dumps(q).encode(), Line(self) if q.get("stream") else None
+        try:
+            self.answer(q, data, trial, line)
+        finally:
+            if line:
+                line.over.set()
+
+    def answer(self, q, data, trial, line):
         for left in range(A.repair, -1, -1):
             if left < A.repair - 1:
                 time.sleep(A.wait)
@@ -149,18 +202,13 @@ class H(BaseHTTPRequestHandler):
             try:
                 r, k = ask(data, trial)
             except Refused as e:
-                if begun and left:
+                if line and line.begun and left and not line.gone and e.args[0] >= 429 and SPENT[0] < A.max_usd:
                     time.sleep(3)
                     continue
-                return None if begun else self.send(*e.args)
+                return line.refuse(*e.args) if line else self.send(*e.args)
             try:
-                if q.get("stream"):
-                    if not begun:
-                        self.send_response(200)
-                        self.send_header("content-type", "text/event-stream")
-                        self.end_headers()
-                        begun = True
-                    usage, who, why = self.relay(r, left, trial)
+                if line:
+                    usage, who, why = self.relay(r, left, trial, line)
                 else:
                     body = r.read()
                     d = json.loads(body)
@@ -174,13 +222,14 @@ class H(BaseHTTPRequestHandler):
                     if not (why and left):
                         self.send(200, body)
             finally:  # a container that is gone mid-answer still cost what it cost
+                gone = bool(line and line.gone)
                 row(trial=trial, status=200, key=k, provider=who, input=usage.get("prompt_tokens"), output=usage.get("completion_tokens"),
                     effort=q.get("reasoning_effort") or q.get("reasoning"), cached=(usage.get("prompt_tokens_details") or {}).get("cached_tokens"),
-                    cost=cost(usage, len(data)), s=round(time.time() - t0, 1), **({"lost": why} if why else {}))
-            if not why:
+                    cost=cost(usage, len(data)), s=round(time.time() - t0, 1), **({"gone": True} if gone else {"lost": why} if why else {}))
+            if not why or gone:
                 return
 
-    def relay(self, r, left, trial):
+    def relay(self, r, left, trial, back):
         """Passes a stream on as it comes. A tool call and the end (finish_reason, usage, DONE) wait until the answer is known to be
         whole: a lost one with tries left ends without an end, and the next try goes on in the same stream."""
         usage, who, fin, broke, raw, held, lines = {}, None, None, None, [], [], iter(r)
@@ -215,15 +264,16 @@ class H(BaseHTTPRequestHandler):
                 held.append(line)
                 line = b": held\n\n" if line.startswith(b"data: {") else b""  # a comment: the agent sees that the line is alive
             if line:
-                self.wfile.write(line)
-                self.wfile.flush()
+                back.put(line)
+                if back.gone:
+                    r.close()
+                    return usage, who, "gone"
         why = "broke" if broke or not fin else lost(said, thought, tools, fin, usage)
         if why and A.dump:
             Path(A.dump).mkdir(exist_ok=True)
             (Path(A.dump) / f"{trial}-{time.time():.0f}.sse").write_bytes(b"".join(raw))
         if not (why and left):
-            self.wfile.write(b"".join(held))
-            self.wfile.flush()
+            back.put(b"".join(held))
         return usage, who, why
 
     def replay(self, q, trial):
