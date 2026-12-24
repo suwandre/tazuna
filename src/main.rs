@@ -4480,7 +4480,7 @@ fn shell_message(cmd: &str) -> Result<String> {
 
 /// /keys (and /help): every key and command, in parts (OS-accurate undo label; review 25, X3).
 fn keys_rows() -> Vec<(String, ui::Tone)> {
-    use ui::Tone::{Head, Plain, Rule};
+    use ui::Tone::{Head, Pair, Plain, Rule};
     let undo_key = if cfg!(target_os = "macos") { "ctrl-z or cmd-z" } else { "ctrl-z" };
     let word_keys = if cfg!(target_os = "macos") { "option-← →" } else { "ctrl-← →" };
     let parts: [(&str, &[(&str, &str)]); 5] = [
@@ -4503,7 +4503,7 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
             rows.push((String::new(), Plain));
         }
         rows.extend([(head.to_string(), Head), (String::new(), Rule)]);
-        rows.extend(keys.iter().map(|(k, what)| (format!("  {k:<16}{what}"), Plain)));
+        rows.extend(keys.iter().map(|(k, what)| (format!("  {k:<16}{what}"), Pair)));
     }
     rows.extend([(String::new(), Plain), ("Commands".into(), Head), (String::new(), Rule)]);
     // shorter than the menu's descriptions: an 80-column terminal gives the overlay 72 columns of text
@@ -4515,7 +4515,7 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
         ("loop", "Build TODO.md's items one run at a time"), ("vim", "Vim keys in the message box"), ("changelog", "What each tazuna version changed"),
         ("update", "Install the newest tazuna"), ("keys", "All keyboard shortcuts"),
     ] {
-        rows.push((format!("  /{c:<15}{what}"), Plain));
+        rows.push((format!("  /{c:<15}{what}"), Pair));
     }
     rows
 }

@@ -1319,7 +1319,12 @@ pub enum Tone {
     Head,
     Dim,
     Rule,
+    /// a name (a key, a command), and from column `PAIR` on what it is: that wraps under itself
+    Pair,
 }
+
+/// Where a `Tone::Pair` row's second column begins.
+const PAIR: usize = 18;
 
 pub struct ListPanel {
     pub title: String,
@@ -1737,19 +1742,27 @@ fn draw_list(f: &mut Frame, p: &ListPanel, th: &Theme, clock_ms: f64, band: Rect
     };
     // a note (dim prose) longer than the panel wraps, its later lines under its text: "55%  Review sessions…" ended
     // "8 or m…" at 80 columns (the user, 2026-11-24). Meters, links and tables keep their columns and scroll sideways.
-    let wraps = |i: usize| p.hscroll == 0 && p.rows[i].1 == Tone::Dim && p.rows[i].0.width() > width;
-    let wrapped = |r: &str| -> Vec<String> {
+    // So does a sentence, and what a key does: a phone's terminal has some 40 columns, and /keys lost half of each there.
+    let alone = |i: usize| p.details.get(i).is_none_or(Option::is_none) && p.links.get(i).is_none_or(Option::is_none);
+    let wraps = |i: usize| p.hscroll == 0 && p.rows[i].0.width() > width && match p.rows[i].1 {
+        Tone::Dim | Tone::Pair => true,
+        Tone::Plain => alone(i) && !(p.pending && i == 0) && !p.rows[i].0.trim().contains("  ") && !meter(&p.rows[i].0),
+        _ => false,
+    };
+    let wrapped = |i: usize| -> Vec<String> {
+        let r = p.rows[i].0.as_str();
         let indent = r.len() - r.trim_start().len();
         let body = r.trim_start();
         // "55%  " leads, the text's own column holds the later lines
-        let (lead, rest) = body.split_at(body.find("  ").filter(|&k| k <= 5).map_or(0, |k| k + 2));
-        let hang = indent + lead.len();
+        let at = if p.rows[i].1 == Tone::Pair { r.char_indices().nth(PAIR).map(|c| c.0 - indent) } else { body.find("  ").filter(|&k| k <= 5).map(|k| k + 2) };
+        let (lead, rest) = body.split_at(at.unwrap_or(0));
+        let hang = indent + lead.width();
         wrap_words(rest, width.saturating_sub(hang).max(10)).into_iter().enumerate()
             .map(|(n, l)| if n == 0 { format!("{}{lead}{l}", " ".repeat(indent)) } else { format!("{}{l}", " ".repeat(hang)) }).collect()
     };
     let detail_lines = |i: usize| p.open.contains(&i).then(|| p.details.get(i).cloned().flatten()).flatten()
         .map_or(0, |d| d.chars().count().div_ceil(width.saturating_sub(p.link_from.min(width / 3)).max(10)));
-    let height = |i: usize| if ruled(i) { 0 } else { (if wraps(i) { wrapped(&p.rows[i].0).len() } else { 1 }) + detail_lines(i) };
+    let height = |i: usize| if ruled(i) { 0 } else { (if wraps(i) { wrapped(i).len() } else { 1 }) + detail_lines(i) };
     // as tall as its rows as drawn: a note's wrapped lines counted, its last line ("…Atlassian Rovo" / "1%") fell under the
     // panel's edge (design review 13)
     let drawn: usize = (0..p.rows.len()).map(height).sum();
@@ -1784,7 +1797,7 @@ fn draw_list(f: &mut Frame, p: &ListPanel, th: &Theme, clock_ms: f64, band: Rect
             Tone::Bad => st(th.err),
             Tone::Head => st(th.text).add_modifier(Modifier::BOLD),
             Tone::Dim => st(th.faint),
-            Tone::Plain | Tone::Rule => st(th.text),
+            Tone::Plain | Tone::Pair | Tone::Rule => st(th.text),
         };
         if *tone == Tone::Rule {
             lines.push(Line::from(Span::styled("─".repeat(width), st(th.border))));
@@ -1794,7 +1807,7 @@ fn draw_list(f: &mut Frame, p: &ListPanel, th: &Theme, clock_ms: f64, band: Rect
         rows.push((Rect::new(inner.x, y, inner.width, 1), i));
         match p.links.get(i).cloned().flatten() {
             None if wraps(i) => {
-                for l in wrapped(r) {
+                for l in wrapped(i) {
                     if lines.len() >= room {
                         break;
                     }
@@ -8735,6 +8748,17 @@ mod tests {
         s.activity = Activity::Tool;
         s.blocks.push(Block::Tool(read(serde_json::json!({"query": "refund"}))));
         assert_eq!(doing(&s), "looking up earlier work: refund");
+    }
+
+    #[test]
+    fn on_a_phones_terminal_keys_and_sentences_are_whole() {
+        let rows = vec![("Writing".to_string(), Tone::Head), (format!("  {:<16}{}", "shift-⏎, ctrl-j", "a new line, wherever the terminal does not pass shift on"), Tone::Pair), ("Nothing to read yet: Claude isn't signed in.".into(), Tone::Plain), ("12  a table's row keeps  its columns  and is cut".into(), Tone::Plain)];
+        let n = rows.len();
+        let p = ListPanel { title: "keys".into(), head: String::new(), rows, scroll: 0, links: vec![None; n], link_from: 0, hscroll: 0, details: vec![None; n], open: Default::default(), pending: false };
+        let mut t = ratatui::Terminal::new(ratatui::backend::TestBackend::new(44, 20)).unwrap();
+        t.draw(|f| drop(draw_list(f, &p, &DARK, 0.0, Rect::new(2, 1, 40, 18)))).unwrap();
+        let drawn: Vec<String> = (0..20).map(|y| (0..44).map(|x| t.backend().buffer()[(x, y)].symbol().to_string()).collect::<String>().trim_matches([' ', '│']).to_string()).filter(|l| !l.is_empty()).collect();
+        assert_eq!(drawn[1..drawn.len() - 1], ["Writing", "shift-⏎, ctrl-j a new line,", "wherever the", "terminal does not", "pass shift on", "Nothing to read yet: Claude isn't", "signed in.", "12  a table's row keeps  its column…"], "{drawn:#?}");
     }
 
     #[test]
