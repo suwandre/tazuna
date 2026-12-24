@@ -80,6 +80,13 @@ pub fn up(port: u16) -> Result<Tail> {
     }
 }
 
+/// Opens this computer's address once: Tailscale gets the certificate with the first connection, which took 15 seconds, and a
+/// phone would look at an empty page for as long. (Where that fails a phone may still come: nothing is said about it.)
+pub fn first_look(at: &str) {
+    let agent: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(Duration::from_secs(60))).http_status_as_error(false).build().into();
+    let _ = agent.get(format!("https://{at}/code")).call();
+}
+
 fn short(said: &[String]) -> String {
     if said.is_empty() { "nothing".into() } else { crate::session::shown(&said.join(" "), 300) }
 }

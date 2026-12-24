@@ -7,7 +7,7 @@ export type PhoneState = {
   on: boolean; phones: Phone[];
   /** a phone that knew the code, and the number it shows */
   asks?: { id: number; name: string; number: string } | null;
-  code?: { code: string; link: string | null; /** the link as a picture, a row of 0 and 1 each */ qr: string[] | null; secs: number } | null;
+  code?: { code: string; link: string | null; /** what is waited for while there is none */ wait?: string | null; /** the link as a picture, a row of 0 and 1 each */ qr: string[] | null; secs: number } | null;
   way?: "relay" | "tailscale";
   /** what that way is: who is in between, and whose page the phone opens */
   about?: string;

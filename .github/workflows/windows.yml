@@ -48,7 +48,8 @@ jobs:
         run: cargo test --features page
       - if: runner.os == 'Linux'
         run: |
-          pip install --user --break-system-packages pyte==0.8.2
-          PYTHON=python3 node bench/phone_terminal.mjs
+          # (a folder of its own: the check gives tazuna, and so python, another home)
+          python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q pyte==0.8.2
+          PYTHON="$RUNNER_TEMP/py/bin/python" node bench/phone_terminal.mjs
       - if: runner.os == 'Linux'
         run: npm ci --prefix relay && node bench/relay_check.mjs

@@ -69,6 +69,10 @@ impl PhonePanel {
         Act::Stay
     }
 
+    fn other_way(&self) -> Value {
+        json!({"do": "way", "way": if self.st["way"] == "tailscale" { "relay" } else { "tailscale" }})
+    }
+
     pub fn click(&mut self, i: usize) -> bool {
         self.sure = None;
         std::mem::replace(&mut self.sel, i) == i
@@ -86,6 +90,8 @@ impl PhonePanel {
         if self.st["code"].is_object() {
             return match k {
                 Char('c') => self.st["code"]["link"].as_str().map_or(Act::Stay, |l| Act::Copy(l.into())),
+                // (here too: the first phone may be one that is to come through Tailscale alone)
+                Char('t') => Act::Say(self.other_way()),
                 Esc | Char('q') if self.phones().is_empty() => Act::Close,
                 Esc | Char('q') => Act::Say(json!({"do": "pair_stop"})),
                 _ => Act::Stay,
@@ -113,7 +119,7 @@ impl PhonePanel {
                     Act::Say(json!({"do": "may", "phone": id, "may": if p["may"] == "read" { "write" } else { "read" }}))
                 }
                 Some(Row::Connect) if !self.st.is_null() => Act::Say(json!({"do": "pair"})),
-                Some(Row::Way) => Act::Say(json!({"do": "way", "way": if self.st["way"] == "tailscale" { "relay" } else { "tailscale" }})),
+                Some(Row::Way) => Act::Say(self.other_way()),
                 Some(Row::Closed) => Act::Say(json!({"do": "closed", "on": self.st["closed"] != true})),
                 Some(Row::Awake) => Act::Say(json!({"do": "awake", "on": self.st["awake"] != true})),
                 _ => Act::Stay,
@@ -185,22 +191,25 @@ pub(super) fn draw(f: &mut Frame, p: &PhonePanel, th: &Theme, band: Rect, now: u
     }
     let code = &p.st["code"];
     if code.is_object() {
-        let link = code["link"].as_str().unwrap_or_default();
+        let (link, off) = (code["link"].as_str().unwrap_or_default(), p.st["off"].as_str().unwrap_or_default());
         let pic = if link.is_empty() { vec![] } else { picture(link) };
         let (pw, ph) = (pic.first().map_or(0, |l| l.width()), pic.len());
         let words = |w: usize, scan: bool| {
-            let mut l = text(if scan { "Scan this with your phone's camera" } else if link.is_empty() { "One moment" } else { "Open this on your phone" }, w, bold);
+            let mut l = text(if scan { "Scan this with your phone's camera" } else if !off.is_empty() { "There is no code yet" } else if link.is_empty() { "One moment" } else { "Open this on your phone" }, w, bold);
             if !scan && !link.is_empty() {
                 l.extend(link.chars().collect::<Vec<_>>().chunks(w.max(10)).map(|c| Line::from(Span::styled(c.iter().collect::<String>(), st(th.accent)))));
             }
-            l.extend(text("It works once, for 10 minutes, while this is open. Then both show a number, to compare.", w, note));
+            let about = if link.is_empty() { code["wait"].as_str().filter(|_| off.is_empty()).unwrap_or_default() } else { "It works once, for 10 minutes, while this is open. Then both show a number, to compare." };
+            if !about.is_empty() {
+                l.extend(text(about, w, note));
+            }
             if let Some(site) = (!link.contains("&w=")).then(|| link.split("//").nth(1).and_then(|s| s.split('/').next())).flatten() {
                 let c = code["code"].as_str().unwrap_or_default();
                 l.push(Line::from(""));
                 l.extend(text("If your phone asks for a code:", w, note));
                 l.extend([Line::from(Span::styled(format!("{} {}", c.get(..4).unwrap_or(c), c.get(4..).unwrap_or_default()), bold)), Line::from(Span::styled(ellipsis(site, w), note))]);
             }
-            for t in [&p.error, p.st["off"].as_str().unwrap_or_default()].iter().filter(|t| !t.is_empty()) {
+            for t in [&p.error, off].iter().filter(|t| !t.is_empty()) {
                 l.push(Line::from(""));
                 l.extend(text(t, w, st(th.warn)));
             }
@@ -216,7 +225,10 @@ pub(super) fn draw(f: &mut Frame, p: &PhonePanel, th: &Theme, band: Rect, now: u
             lines.extend(text(&format!("A window of {} by {} has room for a picture to scan.", (pw + 8).max(48), ph + 2), w, note));
         }
         let area = place(if beside { ph.max(lines.len()) } else if under { ph + 1 + lines.len() } else { lines.len() });
-        let inner = inside(overlay(f, th, area, "Phone", "", &format!("{}esc {}", if link.is_empty() { "" } else { "c copies the link   " }, if p.phones().is_empty() { "closes" } else { "goes back" })));
+        let (tail, esc) = (p.st["way"] == "tailscale", if p.phones().is_empty() { "esc closes" } else { "esc goes back" });
+        let copy = |t: &str| if link.is_empty() { String::new() } else { format!("{t}   ") };
+        let keys = [format!("{}t goes through {}   {esc}", copy("c copies the link"), if tail { "the relay" } else { "Tailscale" }), format!("{}t {}   {esc}", copy("c copies"), if tail { "relay" } else { "Tailscale" })];
+        let inner = inside(overlay(f, th, area, "Phone", "", keys.iter().find(|k| k.len() <= width).unwrap_or(&keys[1])));
         if beside || under {
             f.render_widget(Paragraph::new(pic), Rect { width: (pw as u16).min(inner.width), height: (ph as u16).min(inner.height), ..inner });
         }
@@ -354,7 +366,21 @@ mod tests {
         }
         let small = screen(&p, 40, 24).replace(['│', '\n', ' '], "");
         assert!(small.contains(link), "the link stands there whole: {small}");
+        assert!(screen(&p, 100, 40).contains("t goes through Tailscale") && screen(&p, 60, 40).contains("t Tailscale"), "{}", screen(&p, 60, 40));
         let mut p = p;
+        assert_eq!(p.key(Char('t')), Act::Say(json!({"do": "way", "way": "tailscale"})));
+        p.st["way"] = json!("tailscale");
+        assert!(screen(&p, 100, 40).contains("t goes through the relay"));
+        // the way is changed: until a phone can come, why there is nothing to scan
+        let (mut p2, st) = (on(json!({})), p.st.clone());
+        p2.st = st;
+        (p2.st["code"]["link"], p2.st["code"]["wait"], p2.st["off"]) = (Value::Null, json!("Tailscale gets a certificate."), json!(""));
+        let s = screen(&p2, 80, 24);
+        assert!(s.contains("One moment") && s.contains("gets a certificate") && !s.contains("works once") && !s.contains("c copies"), "{s}");
+        p2.st["off"] = json!("Tailscale is not connected on this computer.");
+        let s = screen(&p2, 80, 24);
+        assert!(s.contains("There is no code yet") && s.contains("is not connected") && !s.contains("gets a certificate") && s.contains("t goes through the relay"), "{s}");
+        assert_eq!(p.key(Char('t')), Act::Say(json!({"do": "way", "way": "relay"})));
         assert_eq!((p.key(Char('c')), p.key(Enter), p.key(Esc)), (Act::Copy(link.into()), Act::Stay, Act::Say(json!({"do": "pair_stop"}))));
     }
 }

@@ -76,11 +76,11 @@ function Code({ code, off, stop }: { code: NonNullable<PhoneState["code"]>; off?
     <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-4">
       {/* (dark on light in both themes: some cameras read no other) */}
       <div className="flex-none rounded-lg bg-white p-1 shadow-[inset_0_0_0_1px_#0002]">
-        {code.qr ? <svg role="img" aria-label="The code to scan" viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" className="block size-[164px]"><path d={qrPath(code.qr)} fill="#16140f" /></svg> : <div className="size-[164px]" />}
+        {code.qr ? <svg role="img" aria-label="The code to scan" viewBox={`0 0 ${size} ${size}`} shapeRendering="crispEdges" className="block size-[164px]"><path d={qrPath(code.qr)} fill="#16140f" /></svg> : <div className={`size-[164px] rounded-md bg-[#efebe3] ${off ? "" : "animate-pulse motion-reduce:animate-none"}`} />}
       </div>
       <div className="min-w-[200px] flex-1">
-        <div className="text-[13px] font-medium text-ink">Scan this with your phone's camera</div>
-        <p className="mt-0.5 text-[12px] leading-relaxed text-muted">It works once, for 10 minutes, while this page is open.</p>
+        <div className="text-[13px] font-medium text-ink">{code.link ? "Scan this with your phone's camera" : off ? "There is no code yet" : "One moment"}</div>
+        {(code.link || !off) && <p className="mt-0.5 text-[12px] leading-relaxed text-muted" role="status">{code.link ? "It works once, for 10 minutes, while this page is open." : code.wait}</p>}
         {code.link && !code.link.includes("&w=") && <p className="mt-3 text-[12px] leading-relaxed text-muted">If your phone asks for a code:<span className="mt-1 block select-text font-mono text-[17px] tracking-[.06em] text-ink">{code.code.slice(0, 4)} {code.code.slice(4)}</span><span className="block select-text">{site}</span></p>}
         {off ? <p role="status" className="mt-2 text-[12px] text-warn">{off}</p> : null}
         <div className="mt-3 flex gap-2">{code.link && <button onClick={() => void copy(code.link!)} className={`${quietButton} flex items-center gap-1.5`}><CopyMark done={copied === code.link} />Copy the link</button>}<button onClick={stop} className={quietButton}>Cancel</button></div>

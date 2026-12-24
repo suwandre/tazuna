@@ -29,6 +29,8 @@ const QUIET: Duration = Duration::from_secs(28);
 const ALONE: Duration = Duration::from_secs(60);
 /// The conversations in a phone's list.
 const LISTED: usize = 60;
+/// A build whose relay has no address (phone.rs `RELAY`).
+const NO_RELAY: &str = "This tazuna has no relay yet. Go through Tailscale, or set up a relay of your own.";
 /// What a way is, as the window and the terminal say it: who is in between, and whose page the phone runs.
 fn about(direct: bool, page: bool) -> &'static str {
     match (direct, page) {
@@ -62,6 +64,8 @@ pub enum Ev {
     Relay(Option<String>),
     /// Tailscale hands on to this process, or why it does not
     Tail(Result<Tail>),
+    /// it has its certificate: a phone that comes now is not kept waiting
+    TailReady,
     /// the relay took the beginning of the code shown here, or another computer shows one that begins so
     Code(bool),
 }
@@ -409,12 +413,24 @@ impl Host {
                 (self.tail, self.tail_off) = match r {
                     // (switched back meanwhile)
                     Ok(_) if !self.direct() && !self.old_way(true) => (None, None),
-                    Ok(t) => (Some(t), None),
+                    Ok(t) => {
+                        let (at, tx) = (t.at.clone(), self.tx.clone());
+                        std::thread::spawn(move || {
+                            tail::first_look(&at);
+                            tx.send(Ev::TailReady)
+                        });
+                        (Some(t), Some(String::new()))
+                    }
                     Err(e) => (None, Some(format!("{e:#}"))),
                 };
+                self.tell_settings();
+            }
+            Ev::TailReady if self.tail.is_some() => {
+                self.tail_off = None;
                 self.tell_way();
                 self.tell_settings();
             }
+            Ev::TailReady => {}
             // (the code that is shown keeps its long secret: whoever scanned it is not turned away)
             Ev::Code(false) if self.pairing.is_some() => {
                 if let Some(p) = &mut self.pairing {
@@ -471,10 +487,15 @@ impl Host {
         }
     }
 
+    /// Tailscale, once a phone can come through it.
+    fn reached(&self) -> Option<&Tail> {
+        self.tail.as_ref().filter(|_| self.tail_off.is_none())
+    }
+
     /// Where a phone finds this computer from now on.
     fn way(&self) -> Option<String> {
         if self.direct() {
-            return self.tail.as_ref().map(|t| format!("wss://{}/ws", t.at));
+            return self.reached().map(|t| format!("wss://{}/ws", t.at));
         }
         self.relay.as_ref().map(|(url, _)| format!("ws{}/ws?r={}", url.trim_start_matches("http"), relay::room(&self.key)))
     }
@@ -1117,8 +1138,9 @@ impl Host {
         let asks = self.phones.iter().find_map(|(id, p)| if let Stage::Asking(_, _, m) = &p.stage { Some(json!({"id": id, "name": m.name, "number": m.number})) } else { None });
         // `off`: null while phones can come, else why not ("" for now: it is just being opened)
         let off = match (self.direct(), &self.relay) {
-            (true, _) => if self.tail.is_some() { None } else { Some(self.tail_off.clone().unwrap_or_default()) },
+            (true, _) => if self.reached().is_some() { None } else { Some(self.tail_off.clone().unwrap_or_default()) },
             (false, Some(_)) => self.relay_off.clone(),
+            (false, None) if relay_of(&self.conf).is_none() && std::env::var_os("TAZUNA_PHONE_PORT").is_none() => Some(NO_RELAY.into()),
             (false, None) => None,
         };
         json!({"on": true, "phones": phones, "asks": asks, "closed": self.conf["closed"] == true, "awake": self.conf["awake"] == true, "way": if self.direct() { TAILSCALE } else { "relay" }, "about": about(self.direct(), serve::has_page()), "off": off,
@@ -1130,7 +1152,7 @@ impl Host {
     /// A code as the window shows it: to type, and as a link in a picture to scan. What comes after its `#` no server sees.
     fn shown(&self, p: &Pairing) -> Value {
         let (c, own) = (b64url(&p.secret), serve::has_page());
-        let link = match (self.direct(), &self.tail, relay_of(&self.conf), std::env::var("TAZUNA_PHONE_PORT")) {
+        let link = match (self.direct(), self.reached(), relay_of(&self.conf), std::env::var("TAZUNA_PHONE_PORT")) {
             // (the page from this computer itself, where it has one)
             (true, Some(t), _, _) if own => Some(format!("https://{}/#c={c}", t.at)),
             (true, Some(t), Some(site), _) => Some(format!("{site}/#c={c}&w={}", t.at)),
@@ -1141,7 +1163,8 @@ impl Host {
         };
         let qr = link.as_deref().and_then(|l| qrcodegen::QrCode::encode_text(l, qrcodegen::QrCodeEcc::Medium).ok());
         let qr = qr.map(|q| (0..q.size()).map(|y| (0..q.size()).map(|x| if q.get_module(x, y) { '1' } else { '0' }).collect::<String>()).collect::<Vec<_>>());
-        json!({"code": p.code, "link": link, "qr": qr, "secs": p.until.saturating_duration_since(Instant::now()).as_secs()})
+        let wait = (link.is_none() && self.direct()).then_some("Tailscale gets a certificate for this computer. The first time that can take half a minute.");
+        json!({"code": p.code, "link": link, "wait": wait, "qr": qr, "secs": p.until.saturating_duration_since(Instant::now()).as_secs()})
     }
 
     /// No start at login any more. Where the system started this very process it ends it too, so the window hears first; the
@@ -1392,6 +1415,21 @@ mod tests {
     }
 
     use crate::phone::seal::phone as other;
+
+    #[test]
+    fn a_way_that_is_not_there_says_so() {
+        let mut h = host("way", json!([]));
+        h.pairing = Some(Pairing { secret: vec![1; 16], code: "ABCDEF23".into(), until: Instant::now() + CODE, asked: 0 });
+        let v = h.settings_view();
+        // (a build whose relay has its address says nothing here)
+        if relay_of(&h.conf).is_none() {
+            assert_eq!((v["off"].as_str(), v["code"]["link"].as_str(), v["code"]["wait"].as_str()), (Some(NO_RELAY), None, None));
+        }
+        h.conf["way"] = json!(TAILSCALE);
+        let v = h.settings_view();
+        assert_eq!((v["off"].as_str(), v["code"]["link"].as_str()), (Some(""), None));
+        assert!(v["code"]["wait"].as_str().is_some_and(|w| w.contains("certificate")));
+    }
 
     fn host(name: &str, phones: Value) -> Host {
         let b = std::env::temp_dir().join(format!("tz-host-{name}-{}", std::process::id()));

@@ -1104,7 +1104,7 @@ T.invoke = async (cmd, args) => {
   if (m.do === "allow") { if (m.yes) P.phones = [...P.phones, { id: `n${m.phone}`, name: P.asks.name, seen: now(), may: "write", here: true }]; P.asks = null; P.on = P.phones.length > 0; }
   if (m.do === "remove") { P.phones = P.phones.filter((p) => p.id !== m.phone); P.on = P.phones.length > 0; }
   if (m.do === "may") P.phones = P.phones.map((p) => (p.id === m.phone ? { ...p, may: m.may } : p));
-  if (m.do === "way") { P.still = P.phones.filter((p) => !p.here && m.way !== P.way).map((p) => p.name); P.way = m.way; P.off = ""; if (P.code) P.code = { ...P.code, link: null, qr: null }; setTimeout(() => { P.off = window.__TAIL__ && m.way === "tailscale" ? window.__TAIL__ : null; if (P.code) P.code = { ...P.code, qr: QR, link: at(m.way) }; tell(); }, 400); }
+  if (m.do === "way") { P.still = P.phones.filter((p) => !p.here && m.way !== P.way).map((p) => p.name); P.way = m.way; P.off = ""; if (P.code) P.code = { ...P.code, link: null, qr: null, wait: m.way === "tailscale" ? "Tailscale gets a certificate for this computer. The first time that can take half a minute." : null }; setTimeout(() => { if (P.off === "") P.off = window.__TAIL__ && m.way === "tailscale" ? window.__TAIL__ : null; if (P.code && !P.off) P.code = { ...P.code, qr: QR, link: at(m.way) }; tell(); }, 400); }
   if (m.do === "closed") P.closed = m.on;
   if (m.do === "awake") P.awake = m.on;
   tell(m.req ?? null);

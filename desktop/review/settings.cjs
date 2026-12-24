@@ -187,6 +187,16 @@ const tests = {
     await t.core(() => { window.__S__.dead = false; }); check('there by itself', await t.until(() => sw(t, 'Answer general questions as a chat').count(), 3000)); same('no word of it left', /isn't answering|Loading…/.test(await t.said()), false);
     await t.done();
   },
+  // the first phone through Tailscale: chosen beside the code, what is waited for, and why there is none
+  async phoneTailscale(b) {
+    const t = await open(b, 'Phone'), says = (re) => t.until(async () => re.test(await t.said())), way = (name) => group(t, 'Goes through').getByRole('radio', { name }).click(), pic = () => t.d.getByRole('img', { name: 'The code to scan' }).count();
+    await t.button('Show the code').click(); await t.until(pic); await way('Tailscale');
+    check('what is waited for', await says(/One moment ?Tailscale gets a certificate for this computer/) && !(await pic()), await t.said());
+    check('then the code, of this computer', await t.until(pic) && await says(/Scan this with your phone's camera.*K7QM 4XTR ?studio\.tail1a2b\.ts\.net:7443/), await t.said());
+    await way('Relay'); await says(/tazuna-phone\.example\.dev/); await t.core(() => { window.__TAIL__ = 'Tailscale is not connected on this computer.'; }); await way('Tailscale');
+    check('or why there is none', await says(/There is no code yet ?Tailscale is not connected on this computer\./) && !(await pic()) && !/certificate/.test(await t.said()) && !(await t.button('Copy the link').count()), await t.said());
+    await t.done();
+  },
   // a phone: the code, the number on both screens, what it may do, the way it comes, and taken off
   async phone(b) {
     const t = await open(b, 'Phone'), asked = async () => (await t.ops('phone')).filter((m) => !['look', 'leave', 'start'].includes(m.do)).map(({ op, req, ...m }) => m), says = (re) => t.until(async () => re.test(await t.said()));
