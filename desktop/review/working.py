@@ -95,11 +95,11 @@ class Model(X.Model):
             sse({"choices": [], "usage": {"prompt_tokens": 1800, "completion_tokens": 80}}); self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush(); self.close_connection = True
         except OSError: pass
 def limits():
-    def slow(_): t = own(); t.say("err 429 2", .1); sees(t, "429: said and counted down", "the provider is rate limiting this model try 1 failed", "trying again in"); sees(t, "429: the second try", "try 2 failed"); sees(t, "429: answered", "All of it ran", "2 tries failed", s=14); t.close()
+    def slow(_): t = own(); t.say("err 429 2", .1); sees(t, "429: said and counted down", "LM Studio is rate limiting this model try 1 failed", "trying again in"); sees(t, "429: the second try", "try 2 failed"); sees(t, "429: answered", "All of it ran", "2 tries failed", s=14); t.close()
     def asked(_): t = own(); t.say("err 429 1 9", .1); sees(t, "Retry-After is kept to", "trying again in 9 s"); t.key(E, .1); sees(t, "stopped in the wait", "■ Stopped"); t.say("go on", .1); sees(t, "and on", "All of it ran: go on"); t.close()
     each(lambda f: f(0), [slow, asked])
 def breaks():
-    def one(m): t = own(); t.say(m, .1); s = sees(t, f"{m}: said in words", "the connection to the provider broke off try 1 failed"); ck(f"{m}: no system's words, no half", not re.search("Peer|io:|os error|first half", s), t); s = sees(t, f"{m}: the whole answer", "All of it ran", "✓ Done", s=9); ck(f"{m}: once", "first half" not in s, t); t.close()
+    def one(m): t = own(); t.say(m, .1); s = sees(t, f"{m}: said in words", "the connection to LM Studio broke off try 1 failed"); ck(f"{m}: no system's words, no half", not re.search("Peer|io:|os error|first half", s), t); s = sees(t, f"{m}: the whole answer", "All of it ran", "✓ Done", s=9); ck(f"{m}: once", "first half" not in s, t); t.close()
     each(one, ["cut 1", "drop 1", "end 1"])
     # a server that never says its end is taken at its word the second time, and from there on at once
     t = own(); t.say("end 9", .1); sees(t, "a server that never says its end: believed", "This is the first half of an", "✓ Done", s=9); t.say("end 8", .1); s = sees(t, "and from then on", "✓ Done", s=9); ck("without another try", flat(t).count("1 try failed") == 1, t); t.close()

@@ -144,7 +144,7 @@ const tests = {
   // a core that takes its time: what you sent stands there meanwhile, once, and does not move as the core's own view comes;
   // one it refuses comes back into the box; a command, which may add no message, does not show as one
   async slow(b) {
-    const t = await open(b, { row: 'Names for a grey cat' }), mine = `(() => { const m = [...document.querySelectorAll('main [data-msg]')].filter((e) => /black one|long does it/.test(e.innerText)); return [m.length, m[0] ? Math.round(m[0].getBoundingClientRect().top) : null]; })`;
+    const t = await open(b, { row: 'Names for a grey cat' }), mine = `(() => { const m = [...document.querySelectorAll('main [data-msg]')].filter((e) => /black one|long does it|a red one/.test(e.innerText)); return [m.length, m[0] ? Math.round(m[0].getBoundingClientRect().top) : null]; })`;
     const answer = (ms, f) => t.core(([ms, f]) => { const A = window.__A, T = window.__TAURI_INTERNALS__, inv = A.inv ??= T.invoke, g = eval(f); T.invoke = async (c, a, o) => { if (c !== 'send') return inv(c, a, o); A.log.push([c, a]); setTimeout(() => g(a, A.views[a.tid], (msg) => T.emit('tazuna-view', { tid: a.tid, msg })), ms); return null; }; }, [ms, f]);
     await answer(700, `(a, v, say) => say({ ...v, from: 0, session_id: v.session_id ?? 's9', activity: 'Thinking', blocks: [...v.blocks, { kind: 'prompt', text: a.text }] })`);
     await t.film(mine, 1300); await t.box.fill('And for a black one?'); await t.box.press('Enter'); await t.wait(1400); const f = await t.seen(), at = f.filter((x) => x[0]).map((x) => x[1]);
@@ -152,7 +152,11 @@ const tests = {
     await answer(40, `(a, v, say) => { say({ type: 'send_rejected', text: a.draft.text, files: [] }); say({ ...v, from: 0, blocks: [...v.blocks, { kind: 'notice', text: 'starting claude (is it installed and on PATH?)', error: true, rejected: true }] }); }`);
     await t.list('Refund for a train ticket').click(); await t.wait(700); await t.film(mine, 900); await t.box.fill('How long does it take?'); await t.box.press('Enter'); await t.wait(1000);
     same('one that is refused never stands there', (await t.seen()).map((x) => x[0]), [0]); same('it is back in the box', await t.box.inputValue(), 'How long does it take?');
-    await answer(5000, '() => {}'); const n = await t.p.locator('main [data-msg]').count(); await t.box.fill('/cost'); await t.box.press('Enter'); await t.wait(500); same('a command is no message', await t.p.locator('main [data-msg]').count(), n);
+    // one that waited behind a reply is in sight in every frame as its turn comes (it was gone until the core answered)
+    await t.list('Fix the flaky retry test').click(); await t.wait(700); await t.box.fill('And a red one?'); await t.box.press('Enter'); await t.wait(200);
+    await answer(600, `(a, v, say) => say({ ...v, from: 0, activity: 'Thinking', blocks: [...v.blocks, { kind: 'prompt', text: a.text }] })`);
+    await t.film(mine, 1300); await t.core((w) => window.__A.end(w), LIVE); await t.wait(1400); same('one that waited its turn stays in sight as it goes', [(await t.seen()).every((x) => x[0] === 1), (await t.log('send')).some((a) => a.text === 'And a red one?')], [true, true]);
+    await t.list('Refund for a train ticket').click(); await t.wait(700); await answer(5000, '() => {}'); const n = await t.p.locator('main [data-msg]').count(); await t.box.fill('/cost'); await t.box.press('Enter'); await t.wait(500); same('a command is no message', await t.p.locator('main [data-msg]').count(), n);
     await t.done();
   },
   // from one conversation to another and back: at once, and no word on the way that is of neither

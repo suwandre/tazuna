@@ -11,15 +11,15 @@ import recovery as R, welcome as W
 from recovery import flat, ck, box, OK, BAD
 E = lambda msg, **k: json.dumps({"error": {"message": msg, **k}})
 SAYS = {  # what a provider answers (the shapes of real ones), what the terminal says, and the line under it
-    "401": (401, E("Incorrect API key provided: sk-****-key.", type="invalid_request_error", param=None, code="invalid_api_key"), "the provider refused the key (HTTP 401: Incorrect API key provided: sk-****-key.)", "/login for its key ↑ your message again /model to switch"),
-    "bare": (401, '{"error": "Unauthorized"}', "the provider refused the key (HTTP 401: Unauthorized)", "/login for its key"),
-    "402": (402, E("Insufficient Balance", type="unknown_error", code="invalid_request_error"), "the provider account has no balance left (HTTP 402: Insufficient Balance)", "↑ your message again /model to switch"),
-    "quota": (429, E("You exceeded your current quota.", type="insufficient_quota", code="insufficient_quota"), "the provider account has no balance left (HTTP 429: You exceeded your current quota.)", "/model to switch"),
-    "403": (403, E("No access to this model.", type="permission_error"), "the provider refused this (HTTP 403: No access to this model.)", "/model to switch"),
-    "404": (404, E("No endpoints found for stand-in-1.", code=404), "the provider doesn't serve this model, or not to this account (HTTP 404: No endpoints found for stand-in-1.)", "/model to switch"),
-    "page": (400, "<html><head><title>400 Bad Request</title></head><body><h1>nginx</h1></body></html>", "the provider refused this (HTTP 400: Bad Request)", "/model to switch"),
-    "limit": (429, E("Rate limit reached: 3 a minute.", type="requests", code="rate_limit_exceeded"), "the provider is rate limiting this model", "trying again in"),
-    "down": (502, "<html><head><title>502 Bad Gateway</title></head></html>", "the provider failed (HTTP 502)", "trying again in"),
+    "401": (401, E("Incorrect API key provided: sk-****-key.", type="invalid_request_error", param=None, code="invalid_api_key"), "Stand In refused the key (HTTP 401: Incorrect API key provided: sk-****-key.)", "/login for its key ↑ your message again /model to switch"),
+    "bare": (401, '{"error": "Unauthorized"}', "Stand In refused the key (HTTP 401: Unauthorized)", "/login for its key"),
+    "402": (402, E("Insufficient Balance", type="unknown_error", code="invalid_request_error"), "the Stand In account has no balance left (HTTP 402: Insufficient Balance)", "↑ your message again /model to switch"),
+    "quota": (429, E("You exceeded your current quota.", type="insufficient_quota", code="insufficient_quota"), "the Stand In account has no balance left (HTTP 429: You exceeded your current quota.)", "/model to switch"),
+    "403": (403, E("No access to this model.", type="permission_error"), "Stand In refused this (HTTP 403: No access to this model.)", "/model to switch"),
+    "404": (404, E("No endpoints found for stand-in-1.", code=404), "Stand In doesn't serve this model, or not to this account (HTTP 404: No endpoints found for stand-in-1.)", "/model to switch"),
+    "page": (400, "<html><head><title>400 Bad Request</title></head><body><h1>nginx</h1></body></html>", "Stand In refused this (HTTP 400: Bad Request)", "/model to switch"),
+    "limit": (429, E("Rate limit reached: 3 a minute.", type="requests", code="rate_limit_exceeded"), "Stand In is rate limiting this model", "trying again in"),
+    "down": (502, "<html><head><title>502 Bad Gateway</title></head></html>", "Stand In failed (HTTP 502)", "trying again in"),
 }
 CLAUDE = {"limit": "You've hit your session limit, resets 3pm (Europe/Berlin)", "week": "You've hit your weekly limit, resets Dec 26, 3am", "spend": "You've hit your monthly spend limit: `/usage-credits` in claude to raise it",
     "login": "Claude Code isn't signed in. Run `claude auth login` in a terminal, then send your message again.", "offline": "can't reach Claude: check your internet connection (ENOTFOUND)", "balance": "the Anthropic API account claude pays with has no balance left",

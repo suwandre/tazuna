@@ -235,9 +235,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     if (left && left.length < all.length) fly(tid, left);
   };
   /** Every message of yours to a conversation goes through here. `prompts`: see `Flight`. */
-  const deliver = async (tid: string, text: string, o: { agent?: boolean; draft?: SendDraft; prompts?: number | null } = {}) => {
+  const deliver = async (tid: string, text: string, o: { agent?: boolean; draft?: SendDraft; prompts?: number | null; seen?: boolean } = {}) => {
     const t = live.current[tid], ahead = flights.current[tid] ?? [];
-    const f: Flight = { key: t ? draftKeyOf(t) : NEW, text, draft: o.draft, at: Date.now(), prompts: o.prompts === undefined ? promptsIn(t?.view) + ahead.length : o.prompts };
+    const f: Flight = { key: t ? draftKeyOf(t) : NEW, text, draft: o.draft, at: Date.now(), prompts: o.prompts === undefined ? promptsIn(t?.view) + ahead.length : o.prompts, seen: o.seen };
     fly(tid, [...ahead, f]);
     began.current.add(tid);
     setTick((n) => n + 1);
@@ -624,7 +624,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
       const [first] = q;
       setHeld((m) => ({ ...m, [t.tid]: (m[t.tid] ?? []).slice(1) }));
       // not taken (the core gone for a moment): back at the head of the queue, tried again after the wait
-      deliver(t.tid, first.text, first).catch(() => setHeld((m) => (live.current[t.tid] ? { ...m, [t.tid]: [first, ...(m[t.tid] ?? [])] } : m)));
+      deliver(t.tid, first.text, { ...first, seen: true }).catch(() => setHeld((m) => (live.current[t.tid] ? { ...m, [t.tid]: [first, ...(m[t.tid] ?? [])] } : m)));
     }
   }, [threads, held, tick]);
   /** The id the saved lists know a conversation by: its session's, else an earlier one's they still hold. */
@@ -650,7 +650,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const p = t.side ? threads[t.side] : t, name = p?.view ? called(p.tid, p.view) : "A conversation";
     return [{ key: t.tid, name: t.side ? `Side chat: ${name}` : name, state: v?.asking ? "asking" as const : "working" as const, since: sinceOf(t.tid), behind }];
   });
-  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), flying: (flights.current[active] ?? []).filter((f) => !view || !shown(view, f)).map((f) => f.text), busyStart: !!cur?.busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
+  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), flying: (flights.current[active] ?? []).filter((f) => !view || !shown(view, f)), busyStart: !!cur?.busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -1396,9 +1396,10 @@ export default function App() {
   const onHold = error ? "tazuna stopped" : !busyView(view) && failedLast(view) ? "the last reply failed" : undefined;
   // (one sent before the core's first view stands in it from the start: its box was empty, and nothing said it went. One the
   // core has not answered in a moment does too; not at once, for a message it refuses is back in the box sooner, and not a
-  // command, which may add no message at all)
-  const onItsWay = inTauri ? flying.filter((t) => !view || !t.startsWith("/")) : [], late = useAfter(onItsWay.length > 0, view ? 150 : 0, active);
-  const onWay = !view || late ? onItsWay.map((text) => ({ role: "user" as const, text })) : [];
+  // command, which may add no message at all. One that waited its turn in sight stays there: it was gone until the core
+  // answered)
+  const onItsWay = inTauri ? flying.filter((f) => !view || !f.text.startsWith("/")) : [], late = useAfter(onItsWay.length > 0, view ? 150 : 0, active);
+  const onWay = onItsWay.filter((f) => !view || late || f.seen).map((f) => ({ role: "user" as const, text: f.text }));
   const messages: Message[] = [...(view ? viewMessages(view, refused) : inTauri ? [] : demo.messages), ...onWay, ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
   // a conversation the agent looked up (components/Earlier.tsx), opened at the message it was about. It is named as the tool
   // names it; one older than the list goes back to is asked for with all of its folder's, and found once they are here. Also one
