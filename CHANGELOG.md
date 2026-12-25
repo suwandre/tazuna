@@ -37,16 +37,17 @@ Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds
 
 | | 0.17.0 | 0.18.0 |
 |---|---:|---:|
-| binary | 9,836,192 bytes | 10,844,704 bytes |
-| start (`--version`, 200 runs each) | 3.3 ms | 3.3 ms |
-| first frame of a recording | 7.2 ms | 7.2 ms |
-| CPU while animating (two runs each) | 1.0 to 1.2% | 1.0 to 1.6% |
-| memory while animating | 9.3 MB | 9.2 to 9.6 MB |
-| memory of a window, no phone set up | | 27 MB |
-| the same with a phone looking on | | 27 MB, and 0.5 ms of CPU a second more |
-| the phone's own process | | 2.5 MB, 0.2 ms of CPU a second |
+| binary | 10,100,784 bytes | 11,142,336 bytes |
+| start (`--version`, 200 runs each) | 2.8 ms | 2.8 ms |
+| first frame of a recording (two runs each) | 6.9 ms | 6.6 to 7.5 ms |
+| CPU while animating (two runs each) | 2.5% | 2.1 to 2.5% |
+| memory while animating | 9.6 MB | 9.6 MB |
+| memory of a window, no phone set up (three runs each) | 25 to 28 MB | 26 to 29 MB |
+| CPU of that window, nothing running | 1.0 to 1.5 ms a second | 1.0 to 1.5 ms a second |
+| the same with a phone looking on | | 28 MB, 1.25 ms a second |
+| the phone's own process | | 2.6 MB, under 0.3 ms of CPU a second |
 
-The binary grows by 10%: 0.7 MB of code and 0.27 MB for the phone's page and its fonts.
+The binary grows by 10%: 0.77 MB of code and 0.27 MB for the phone's page and its fonts.
 
 ## 0.17.0 (2026-12-26): commit from Review, a darker dark, and a Mac app that stays light
 
