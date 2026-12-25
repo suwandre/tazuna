@@ -143,7 +143,7 @@ async function main() {
 
 /** Whose passkey has no secret of its own: its six words come first, and open it in a new browser. */
 async function plain() {
-  const b = await browser("plain", false); await b.p.goto(`${SITE}/you/#invite/${INVITE}`); await b.has("You are invited"); await b.p.evaluate(() => { location.hash = "link/ABCDEFGH"; }); await b.has("To link your computer, sign in or make an account."); await b.press("New here? Make an account"); await b.is("write down your recovery key"); await b.shot("must");
+  const b = await browser("plain", false); await b.p.goto(`${SITE}/you/#invite/${INVITE}`); await b.has("You are invited"); /* (tazuna opens a page of its own) */ await b.p.goto("about:blank"); await b.p.goto(`${SITE}/you/#link/ABCDEFGH`); await b.has("To link your computer, sign in or make an account."); await b.press("New here? Make an account"); await b.is("write down your recovery key"); await b.shot("must");
   const words = await sixOf(b); await b.press("I have written them down"); await b.is("Link your first computer."); await b.p.reload(); await b.is("Nothing here yet");
   const c = await browser("sealed", false); await c.bring(await b.keys()); await c.p.goto(`${SITE}/you/`); await c.press("Continue with a passkey"); await c.is("Almost in"); await c.shot("almost"); await c.p.reload(); await c.is("Almost in");
   await c.p.fill("textarea", words); await c.p.keyboard.press("Enter"); await c.is("Nothing here yet"); await c.p.reload(); await c.is("Nothing here yet");

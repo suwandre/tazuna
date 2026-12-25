@@ -118,19 +118,20 @@ const enters = (url, a, r) => (r.no ? answer(r) : said({ ...r, token: undefined 
 
 /** Whether somebody may make an account: everyone once `OPEN` is "yes", before that whoever has the word in the secret `INVITE` (without one, nobody). */
 const welcome = async (env, v) => env.OPEN === "yes" || (!!env.INVITE && text(v.invite, 200) && same(await sha(v.invite), await sha(env.INVITE)));
-const FULL = no(403, "New accounts are not open yet.", { full: true });
+const FULL = no(403, "New accounts are not open yet.", { full: true }), UNINVITED = no(403, "New accounts are not open yet. If you are invited, open your invitation's link first.", { full: true });
 
 /** What a page asks that is not signed in. */
 const STRANGER = {
   async ask(env, url, v) {
     if (!v.new) return said({ rp: env.RP, challenge: await challenge(env, "in") });
-    if (!(await welcome(env, v)) || !(await gate(env).room())) return answer(FULL);
+    if (!(await welcome(env, v))) return answer(UNINVITED);
+    if (!(await gate(env).room())) return answer(FULL);
     const a = random(16);
     return said({ rp: env.RP, a, challenge: await challenge(env, a) });
   },
   async make(env, url, v, from) {
     if (!ID.test(v.a ?? "")) return answer(BAD);
-    if (!(await welcome(env, v))) return answer(FULL);
+    if (!(await welcome(env, v))) return answer(UNINVITED);
     const key = await made(env, v, v.a);
     if (!key) return answer(no(400, "This passkey could not be read. Try once more."));
     const full = await gate(env).enter(from);

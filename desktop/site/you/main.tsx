@@ -25,8 +25,9 @@ export function Inside({ me, acts, code }: { me: Me; acts: Acts; code: string | 
 /** Whether somebody signed in here before: a stranger's visit asks the server nothing. */
 const known = { get: () => { try { return localStorage.getItem("in") === "1"; } catch { return true; } }, set: (on: boolean) => { try { if (on) localStorage.setItem("in", "1"); else localStorage.removeItem("in"); } catch { /* asked each time then */ } } };
 const codeIn = () => { const [what, c] = location.hash.slice(1).split("/"); return what === "link" ? readCode(c ?? "") : null; };
-/** The word that lets somebody make an account before that is open to everyone: `#invite/WORD`. */
-const inviteIn = () => { const [what, w] = location.hash.slice(1).split("/"); if (what !== "invite" || !w) return null; history.replaceState(null, "", location.pathname); return w; };
+/** The word that lets somebody make an account before that is open to everyone: `#invite/WORD`. Kept until there is one: tazuna opens a page of its own to be linked. */
+const invited = { get: () => { try { return localStorage.getItem("invite"); } catch { return null; } }, set: (w: string | null) => { try { if (w) localStorage.setItem("invite", w); else localStorage.removeItem("invite"); } catch { /* good in this page */ } } };
+const inviteIn = () => { const [what, w] = location.hash.slice(1).split("/"); if (what !== "invite" || !w) return null; history.replaceState(null, "", location.pathname); invited.set(w); return w; };
 /** Everything there is, without what would count twice. */
 async function fresh() {
   const a = await load();
@@ -40,7 +41,7 @@ const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 function Real() {
   const [all, setAll] = useState<All | null>(null), [state, set] = useState<"wait" | "away" | "out" | "sealed" | "words" | "in">(known.get() ? "wait" : "out"), [note, say] = useState(""), [why, setWhy] = useState("");
   // (a code is used once: it goes out of the address as soon as it is read)
-  const [code, setCode] = useState(codeIn), [invite, setInvite] = useState(inviteIn), [visit, setVisit] = useState(0), now = useRef<All | null>(null);
+  const [code, setCode] = useState(codeIn), [invite, setInvite] = useState(() => inviteIn() ?? invited.get()), [visit, setVisit] = useState(0), now = useRef<All | null>(null);
   const out = (words: string) => { known.set(false); now.current = null; setAll(null); say(words); set("out"); startOver(); history.replaceState(null, "", location.pathname); scrollTo(0, 0); };
   const got = (a: All) => { now.current = a; known.set(true); setAll(a); set((was) => (needsWords(a) ? "words" : was === "words" || was !== "in" ? "in" : was)); };
   const look = async () => { const a = await fresh(); if (a === null) out(""); else if (a === "sealed") { known.set(true); set("sealed"); } else got(a); };
@@ -69,7 +70,7 @@ function Real() {
   const alone = <header class="bar"><a class="name" href="../index.html"><Mark /><span>tazuna</span></a><nav aria-hidden="true" /><Look /></header>;
   if (state === "away") return <>{alone}<main class="page"><h1 class="said mid">Your numbers did not come.</h1><p class="note">{why}</p><p class="btns"><button class="btn main" type="button" onClick={first}>Try again</button></p></main></>;
   const enter = (f: () => Promise<void>) => async () => { await f(); say(""); await look(); };
-  if (state === "out" || state === "sealed") return <Door key={state} sealed={state === "sealed"} note={note || (state !== "out" ? "" : code ? "To link your computer, sign in or make an account." : invite ? "You are invited: make an account." : "")} ways={{ signIn: enter(signIn), signUp: enter(() => signUp(invite)), words: (t) => enter(() => openWords(t))(), leave: acts.leave }} />;
+  if (state === "out" || state === "sealed") return <Door key={state} sealed={state === "sealed"} note={note || (state !== "out" ? "" : code ? "To link your computer, sign in or make an account." : invite ? "You are invited: make an account." : "")} ways={{ signIn: enter(signIn), signUp: enter(async () => { await signUp(invite); invited.set(null); }), words: (t) => enter(() => openWords(t))(), leave: acts.leave }} />;
   if (state === "words") return <>{alone}<main class="page"><h1 class="said mid">First, write down your recovery key.</h1><p class="note">Your numbers are sealed, and the passkey of this browser cannot open them. These six words can: every new browser asks for them once.</p><section class="wide"><Words acts={acts} done={() => {}} /></section></main></>;
   return <Inside key={visit} me={me!} acts={acts} code={code} />;
 }
