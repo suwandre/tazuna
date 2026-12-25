@@ -280,6 +280,7 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 | Idea | Result | Reason |
 |---|---|---|
+| Own loop: four neutral lines instead of the coding rules in a folder that is no git repository; earlier reasoning in its own field instead of as text (2026-12-25, DeepSeek V4.1 Flash low, Terminal-Bench 2.1) | 55 pairs on 30 tasks: 15.7 calls each (95% -12 to +12%), 43 passed against 44; 43 pairs on 24 tasks: 14.0 calls each, 37 against 38 | meant to save calls on small tasks, no effect on calls, cost or passes; two bugs were what cost them (0.16.9: pictures read as bytes, a shell whose folder was gone) |
 | jevgrep in cc-mid | −0.7 to −0.8 judge | no saving on Opus medium |
 | Own loop: covering tests while working, the changed packages once at the end (`TAZUNA_OWN_TEST_FOCUS`, 2026-11-12) | hugo and k6, 3 runs each, Fable judge: 5.00 vs 4.33 and 6.00 vs 5.67 (within noise), but 20-79 min vs 16-43 | meant to save test time, it ran longer; the speed gap had closed anyway (0.1.104-0.1.106) |
 | Claude path at Opus low instead of medium (tazuna 0.1.106, 2026-11-12) | six tasks x 3 runs, Fable judge: 5.83 vs 6.83, hidden 60 vs 63/72, $6.29 vs $12.43, 4 vs 7 min | lower on 5 of 6 tasks, a point beyond noise: half the price is not worth it; medium stays |
