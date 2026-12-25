@@ -24,6 +24,8 @@ export function useFollow(busy: boolean, id?: string) {
   // no movement). `press`: a control just clicked (`data-holds`: or what it is in), which stays under the pointer. `down`: a press or a drag going on.
   // `picked`: the words selected in it, as getSelection() has them
   const at = useRef({ follow: true, top: 0, kept: [] as [Element, number][], press: null as Element | null, down: false, picked: null as [Node, number, Node, number] | null,
+    // (`go`: until when; a second press starts it anew, the first one's end let the page go in the middle of it)
+    go: 0 as ReturnType<typeof setTimeout> | number,
     // the scroll position `kept` was taken at, and the place to go back to once its message is there
     from: 0, want: (id ? PLACES.get(id) : undefined) ?? null as Place | null }).current;
   const named = useRef(id);
@@ -147,7 +149,8 @@ export function useFollow(busy: boolean, id?: string) {
         if (!b) return;
         at.press = b;
         keep();
-        setTimeout(() => { if (at.press === b) { at.press = null; now.current(); } }, PRESS_MS);
+        clearTimeout(at.go);
+        at.go = setTimeout(() => { if (at.press === b) { at.press = null; now.current(); } }, PRESS_MS);
       },
     },
   };

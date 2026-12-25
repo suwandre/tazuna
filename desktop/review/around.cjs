@@ -208,7 +208,7 @@ const tests = {
   async quiet(b) {
     const t = await open(b, { row: 'Fix the flaky retry test', h: 760 }), title = () => t.p.locator('main > header h1').evaluate((e) => Number(getComputedStyle(e.parentElement).opacity)), scroll = (y) => t.p.locator('[data-find-root]').first().evaluate((e, y) => { e.scrollTop = y; }, y);
     await scroll(0); await t.wait(400); same('your first message in sight: no name over it', await title(), 0); await scroll(1e6); await t.until(async () => await title() === 1); same('gone: its name', await title(), 1);
-    const steps = (await t.p.locator('main [data-msg] .group\\/step').allInnerTexts()).map(t.flat); check('no time under a second', steps.length > 1 && !steps.some((s) => /0\.\d s/.test(s)), steps);
+    const steps = (await t.p.locator('main [data-msg] .group\\/step').allInnerTexts()).map(t.flat); check('no time under a second', steps.length > 1 && !steps.some((s) => /(^|\D)0\.\d s/.test(s)), steps);
     const row = t.p.locator('main button[aria-label$="show what changed"]').first(); same('a changed file is one button', await row.count(), 1); await row.click(); await t.wait(500); same('and opens what changed', await t.p.locator('section[aria-label="Review changes"]').count(), 1);
     await t.done();
   },
