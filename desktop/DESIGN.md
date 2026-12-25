@@ -35,42 +35,46 @@ colors:
     press: "#dfdacf"
     control: "#857f73"
     key: "card"
+    typing: "control at 40% over line-strong (#b7b1a4)"
+    term: "card"
     scrim: "#ece7dcb8"
     desk: "#efebe3"
   dark:
-    canvas: "#171613"
-    main: "#211f1b"
-    sidebar: "#151411"
-    card: "#282622"
-    field: "#302e29"
-    hover: "#37342e"
-    selected: "#303638"
-    ink: "#ece8df"
-    ink-2: "#d2cdc2"
-    muted: "#afaa9e"
-    faint: "#a29d95"
-    line: "#35322c"
-    line-soft: "#2b2925"
-    line-strong: "#423e37"
-    accent: "#7fb0d0"
+    canvas: "#0f0e0c"
+    main: "#171613"
+    sidebar: "#0c0b0a"
+    card: "#1f1e1a"
+    field: "#26241f"
+    hover: "#2d2b26"
+    selected: "#222b30"
+    ink: "#f5f1e9"
+    ink-2: "#d8d3c9"
+    muted: "#aaa499"
+    faint: "#9a9489"
+    line: "#2c2a25"
+    line-soft: "#22211d"
+    line-strong: "#3c3933"
+    accent: "#86b9db"
     accent-ink: "#a3c8e0"
-    accent-soft: "#2a2e2d"
+    accent-soft: "#222627"
     on-accent: "#0e1820"
-    live: "#7fb0d0"
+    live: "#86b9db"
     live-ink: "#a3c8e0"
-    live-soft: "#2a2e2d"
+    live-soft: "#222627"
     ok: "#7cc08f"
     bad: "#e08b7f"
     warn: "#e0b46a"
-    diff-add: "ok at 10% (on card #30352d)"
-    diff-del: "bad at 10% (on card #3a302b)"
+    diff-add: "ok at 10% (on card #282e26)"
+    diff-del: "bad at 10% (on card #322924)"
     diff-add-word: "ok at 18%"
     diff-del-word: "bad at 18%"
-    press: "#1c1a17"
+    press: "#121110"
     control: "#827d73"
-    key: "#45413a"
-    scrim: "#0d0c0a99"
-    desk: "#121110"
+    key: "#38352f"
+    typing: "control at 40% over line-strong (#58544d)"
+    term: "#11100e"
+    scrim: "#060504a6"
+    desk: "#090807"
 typography:
   ui: { family: "-apple-system, BlinkMacSystemFont, \"Segoe UI\"", fallback: "system-ui, sans-serif", size: 13.5px, line-height: 1.5 }
   ui-windows: { family: "Geist", fallback: "\"Segoe UI\", system-ui, sans-serif" }
@@ -82,10 +86,10 @@ spacing: { unit: 4px, scale: [2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28, 32] }
 radius: { xs: 4px, key: 5px, sm: 6px, md: 7px, lg: 10px, xl: 14px, pill: 999px }
 elevation:
   none: none
-  composer: "0 1px 2px #2321190d, 0 4px 14px #23211908"
-  sheet: { light: "0 0 0 1px #2321190a, 0 1px 2px #2321190f, 0 8px 28px #2321190d", dark: "0 0 0 1px #ffffff14, 0 1px 2px #00000080, 0 12px 34px #00000066" }
-  pop: { light: "0 2px 6px #2321190f, 0 14px 36px #23211924", dark: "0 0 0 1px #ffffff0a, 0 10px 32px #00000080", dark-fill: "#2e2c27" }
-layout: { sidebar: 248px, rail: 232px, reading: 700px, gutter: 28px }
+  composer: { light: "0 1px 2px #2321190d, 0 4px 14px #23211908", dark: "inset 0 1px 0 #ffffff08, 0 10px 30px #00000040" }
+  sheet: { light: "0 0 0 1px #2321190a, 0 1px 2px #2321190f, 0 8px 28px #2321190d", dark: "0 0 0 1px #ffffff14, inset 0 1px 0 #ffffff0a, 0 18px 50px #000000b0" }
+  pop: { light: "0 2px 6px #2321190f, 0 14px 36px #23211924", dark: "0 0 0 1px #ffffff0f, 0 12px 36px #000000a0", dark-fill: "#23211d" }
+layout: { sidebar: 248px (208 to 400), rail: 300px (from 260), terminal: 280px (from 120), reading: 700px, gutter: 28px }
 motion: { fast: 120ms, base: 160ms, slow: 200ms, easing: "cubic-bezier(0.2, 0, 0, 1)" }
 icons: { set: "Lucide", stroke: 1.5, size: 16px, small: 14px }
 ---
@@ -102,9 +106,12 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   sheet on it (`main`, 12 px corners, the `sheet` shadow, 8 px from the window's edges), and so is a side chat or a subagent
   beside it. The sidebar, the work panel and the status bar lie on the desk with no border of their own; the work panel's
   parts are sections apart by a rule, not cards.
-- The sheet is lifted in dark too (design review 11, `mockups/v8.html`): `main` #211f1b on the desk #121110 is 1.15:1 (it
-  was 1.08:1, and the sheet read only in light); card, field, hover and the lines each a step up with it, and `faint` too,
-  so it still reads 4.6:1 on a hovered row.
+- Dark is sumi, ink (design review 55, idea A, beside seven other harnesses): grounds near black with a trace of warmth, in
+  the order desk, sidebar, canvas, sheet, card, menu, field, hover, each a step lighter than the last, and an ink that
+  stands 16:1 on the sheet. The grounds before it (review 11's lifted sheet, #211f1b) read as brown-grey beside the dark of
+  every other window. The steps are small (sheet on desk 1.11:1, card on sheet 1.08:1), so an edge is drawn, never left to
+  the fill: a hairline round the sheet with a lit line along its top, a hairline round a card. `faint` reads 4.7:1 on a
+  hovered row. The terminal's own dark (src/ui/mod.rs `DARK`) is the same ink.
 - One mark: 手 (ta, the hand of 手綱). Stroke Order separates it into a crown, two bars and a hook, paper on warm ink, centred on its tile
   (`mockups/logo-directions.html`, `app-icon.svg` and `components/Mark.tsx`). A running reply writes and holds the mark on its
   Working row and work fold (16 px, a CSS pixel per cell of its 16-cell grid, centred on the line: at 10 px it read as a grey
@@ -120,19 +127,21 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - Numbers said short where room is short (the receipt line, the status bar, the composer's numbers, Stats, the start
   page's ledger, a slip's sums): $0 for nothing, "<$0.001" under a tenth of a cent, four decimals under a cent, three under a
   dollar, then cents, zeros past the cents dropped (`usd`, lib/types.ts; "$0.000019" read as noise, design review 14). A
-  slip's own cells and tooltips keep the exact figure (`usdExact`). Times under a tenth of a second are "<0.1 s", never
+  slip's own cells and tooltips say an amount under a tenth of a cent with two digits ("$0.000019", `usdExact`) and every
+  other one the same way: the same sum is never rounded more coarsely in one place than in another (design review 55: a
+  total of "$0.17" under a row of "$0.175"). Times under a tenth of a second are "<0.1 s", never
   "0.0 s" (`tenths`).
 
 ## Colour use
 - `accent` (the user's choice, below) marks the one thing to act on and what is chosen: the send button, a switch that is
-  on, the focus ring, the selected row (its left edge, so never taken for a hovered one), selected text. `live`, a fixed
+  on, the focus ring, the selected row (the bar at its left, so never taken for a hovered one), selected text. `live`, a fixed
   ai-iro (Ai's own pair), marks the live state: the running thread and its dots and spinners, progress fills and meters,
   the plan pill (design review 13). Never decoration, never more than one accented control per area.
 - The accent is the user's (Settings › Appearance, design review 13, D2): Ai (the default), Indigo, Jade, Amber, Rose or
   Graphite, each drawn for both themes in styles.css (`[data-accent=…]` on the root, set by lib/chrome.ts and kept like the
   theme; never the root's inline style, which is a plugin's `theme.set` and wins). `selected` and `accent-soft` follow it,
-  the accent on the sheet at 12% and 9% (10% in dark; Ai's `selected` 16% in dark, which read grey at 12%), where every
-  text level still reads 4.5:1 (faint on Ai's dark `selected` 4.56:1; on-accent text 5.2:1 at the least, Jade's light).
+  the accent on the sheet at 12% and 9% (10% in dark; Ai's `selected` a bluer one in dark, which read grey at 12%), where every
+  text level still reads 4.5:1 (faint on Ai's dark `selected` 4.8:1; on-accent text 5.2:1 at the least, Jade's light).
   Ai keeps the tokens above; nothing kept, or a name no longer offered, is Ai, and an accent picked by hand stays. What means a state keeps `live` whatever the accent (an amber accent read
   as a warning): also the usage charts, the Working shimmer, an info icon, code keywords. The mark stays paper on ink.
 - `ok` and `bad` only for results (diff counts, passed or failed checks). `warn` only for limits and risk.
@@ -172,6 +181,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - The page follows an answer at its end and otherwise holds what is being read where it stands on screen, whatever is
   added, folded or dropped around it (`lib/follow.ts`). Any scroll up stops the following; the end, the arrow or sending
   a message starts it. A control you click stays under the pointer. While words are selected, nothing moves them.
+  The way up begins with the turn of the wheel, the key or the find bar's match, not with the scroll's own event (`rise`):
+  WebKit tells of a scroll a frame or more later, and the next words of a reply had the page back at its end by then
+  (design review 55). What scrolls to a place in the page sends `GOES` from it first.
 - A copy from an answer is what the page shows (`lib/copy.ts`): numbers, bullets, `[x]`, TeX, cells with tabs between
   them; as HTML in plain tags without the window's look. The window's own words (a code block's header, a table's buttons)
   are never in it, nor found by the find bar. A diagram copies as its source, a chart as its table, a picture as its words.
@@ -181,11 +193,10 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   `/* */`, `--`, `<!-- -->`; markdown and unknown files plain); an answer's block keeps the guess that suits most.
 - Diffs (a step's, an approval's, the review's) tint a whole row: `diff-add` and `diff-del`, the result colours at 9%
   (10% in dark, where 9% hardly showed). They sit on `card`, under a hairline, where every coloured text on a row keeps
-  4.5:1 (the lowest: a line's number, 5.0:1 light, 4.7:1 dark, then a comment, 5.1:1 and 4.7:1; on `field` faint fell to
-  4.3:1). The changed words are marked on
+  4.5:1 (the lowest: a line's number and a comment, 5.0:1 light, 4.6:1 dark; on `field` faint fell to 4.3:1). The changed words are marked on
   top of the row (`diff-add-word`, `diff-del-word`, 20%, 18% in dark) and set in `ink`, without syntax colours: over the
   row a mark is 27% of the colour (26% in dark), where strings and comments fell to 3.0-4.3:1 and ink reads 10.4:1
-  (7.2:1 dark). The tints are the result colours', whatever the accent. The +/− has a narrow column of its own in the
+  (8.6:1 dark). The tints are the result colours', whatever the accent. The +/− has a narrow column of its own in the
   row's colour; line numbers are faint tabular figures in a gutter where they are known, never made up. Gutters are drawn
   by CSS (`tz-gut`), so a copy takes the code alone; a blank line is a `<br>`, a blank line in a copy. The sweep measures
   every coloured text on a tinted row against what is under it (`ONLY=steps`).
@@ -206,6 +217,24 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   are gone it moves to a card on top, is still sent, and says that its line changed.
 - tazuna's question while the review is open stands under the diff, with buttons and no keys: j, k and v are the diff's.
 - "Your comments" under the list has every comment that will be sent, from any view, one click from its place.
+- The review ends where the work does (design review 55; components/CommitBox.tsx, lib/commit.ts, the core's
+  changes/commit.rs): `c` or "Commit…" opens one box at its foot, built as the message box is. It has a field for what
+  changed and why, and one sentence that says what its button does: "Commit all 6 files to fix/retry-backoff, and push it
+  to GitHub." Its words are the choices (`tz-word`), each with a menu that says what a choice means: what goes in (all, or
+  what is staged), the branch (this one, or a new one named after your words), what follows (kept here, pushed, a pull
+  request, a draft). Nothing is chosen twice: the last choice of what follows is the next one's, per folder. "Write it for
+  me" has a model write the words from the changes; they are yours to change, and yours alone are sent. A turn's review,
+  where a change card leads, has the same way: it goes to the folder's changes with the box open, at the same file.
+- What the box shows is what goes in. A commit names the changes it was asked for; where they moved since, nothing is
+  written and the box says so. It goes to the branch the sentence names, whatever the folder is on by then, and a pull
+  request from a fork to that fork, by its name. A hook that refuses, a Stop, or the window closing leaves the files, the
+  index and the branch as they were: a hook that put unstaged edits aside gets the time to bring them back, and where it
+  does not, the core does. A key in the changes is named with its file and line, with Show it, Ask tazuna to take it out
+  and Commit it anyway (Push it anyway for one in a commit that would go along). Undo takes back its own commit, while
+  nothing came after it, and leaves what was staged since.
+- A step that does not go through says why in one sentence, and offers the one thing that helps there: Try again (no
+  network), Sign in, Ask tazuna to fix it (a hook), to bring them in (the remote has more), to settle it (a merge). What git
+  printed is under it, in mono, only where it tells more. A long step can be left: its end is told where you are.
 - A lock file past 60 changed lines and any file past 1,500 start folded and say why. Lines far from the window are not
   drawn (parts of 120 rows, past 2,000 rows in all); Find still counts and reaches them, in folded and generated files too.
 - Text levels: `ink` for content, `ink-2` for secondary content, `muted` for supporting text, `faint` for labels and
@@ -218,11 +247,12 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   review 14, S6 of `mockups/v12.html`) 13.5 px. On Windows it is Geist (`[data-os=windows]`, 2026-12-21): Segoe UI has no
   medium weight, and the medium is what sets a label, a heading or a total apart. Labels: 11.5 px medium,
   sentence case (no tracked capitals): a button, a menu item, a pill and a heading start with a capital ("Auto", "Show
-  all"); a line that runs on after a rule or a dot does not ("answered as a chat · send to agent"), nor the status bar's
+  all"); a line that runs on after a rule or a dot does not ("answered as a chat | send to agent"), nor the status bar's
   quiet words for its figures ("this chat $0.051").
 - Assistant prose: Source Serif 4, 15.5 px, line height 1.62, reading width 700 px.
-- User messages: the UI face on a `field` block with a 2 px accent edge on its left (the turn's start, as the terminal's ▎;
-  design review 16); code inline in Geist Mono.
+- User messages: the UI face on a `field` block, the turn's start you scan for, with no edge of its own (until design review
+  55 a 2 px accent stripe ran down its left; every message had one, and so had the chosen row beside them, so a full window
+  read as ruled paper); code inline in Geist Mono.
 - Mono for code: commands, file paths, diffs, branch names, tool targets. Numbers in the UI (costs, timings, counts, ages,
   percentages) are the UI face with tabular figures (`tabular-nums`), not mono: mono everywhere read as noise (review,
   2026-11-18).
@@ -230,7 +260,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   the system's.
 
 ## Layout
-- Three columns: sidebar 248 px, main (header, transcript, composer), the work panel (300 px at first). The work panel never opens
+- Three columns: sidebar 248 px, main (header, transcript, composer), the work panel (300 px at first). The sidebar hides
+  (⌘B, its button beside the name; a button at the same place in the header brings it back) and is as wide as its edge is
+  dragged, 208 to 400 px and a third of the window at most (design review 55); the choice is the window's, and kept. The work panel never opens
   or closes by itself: opening at a turn's end moved the reading column under the reader, and Undo moved it back (design
   review 12). In a project it stays folded; the header's panel button counts the files changed so far beside its icon,
   live while a reply edits (the icon alone at none, never "0"). That button and ⌘\ open it, for the conversation they are
@@ -248,8 +280,17 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   over the conversation, then it is Stop (`escFor`). Where scrollbars always show, the text and the box keep the same
   edges. The rules are one function with its check (`panelState`, `demoPanel`, lib/types.ts; the column's CSS is
   `.tz-col`). (Design reviews of 2026-11-18, prototype `mockups/v2.html`, 11, 12 and 14.)
+- The terminal stands along the foot of the conversation, as wide as it is (design review 55, ⌘J or ⌃`): in the work panel's
+  300 px every line of a test run or of `ls -la` broke. It is a ground of its own on the desk (`term`), 280 px high at first,
+  its upper edge dragged from 120 px to what leaves the conversation 300. "Move it to the work panel" puts it there as a tab,
+  and back; the choice is kept. Put away, what runs in it goes on, with a dot on the header's button. It has the keyboard
+  each time it comes up. Its scrollbar is the app's, 7 px and round, not xterm.js's grey block.
+- The window's frames never scroll (`tz-frame`, styles.css: `overflow: clip`): the window itself, its three columns, the
+  sheet and the terminal's. `overflow: hidden` has no scrollbar but still scrolls by the browser's own hand, where something
+  in it takes the keyboard or is brought into view, and nothing brings it back: a command that ended in the terminal put
+  away took the whole window 42 px up. `review/sweep.cjs` looks for a box that slid in every step (design review 55).
 - The work panel has tabs on the window's top row (design review 14, S2-a of `mockups/v14.html`; App.tsx `WorkPanel`, a
-  Segmented as a tablist over its panels): Work (its sections) and Terminal, a `live` dot on Terminal while a command runs
+  Segmented as a tablist over its panels): Work (its sections) and, where it was moved there, Terminal, a `live` dot on Terminal while a command runs
   there out of sight; the tab is kept while the window runs, across conversations, but the panel's switch (⌘\, the
   header's button with the files changed) opens it on Work, and a launch starts on Work (a Terminal kept from before
   started a shell at every launch); one width for every tab. The terminal (components/Terminal.tsx, loaded the first time
@@ -337,8 +378,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   it is said — the receipt, this strip, the status bar, Stats, the usage page and the start page's ledger; the user, 2026-11-26; none where the provider reports
   none), on Claude how long its cache stays warm (the core's `cache`: "warm 4m"; "warm <1m" and "cold" in `warn`, the
   tooltip one sentence on what the next message re-reads once cold, ≈ dollars where known, "of plan usage" on the plan;
-  the user, 2026-11-27) and a speed, last, so nothing moves: while a model call streams (Live stats) its time to first token counting
-  ("0.8 s"), then its own speed ("188 t/s") once the core's rule can time it; between calls the reply's, eased; once a reply
+  the user, 2026-11-27) and a speed, last, so nothing moves: nothing while a model call waits for its first token (the
+  reply's Working row counts that wait; two clocks side by side read as two different ones, review 16), then, while it
+  streams (Live stats), its time to first token ("0.8 s") and its own speed ("188 t/s") once the core's rule can time it; between calls the reply's, eased; once a reply
   has ended the last reply's average writing speed ("210 t/s", "Average writing speed of the last reply"; `writing`; where
   that reply wrote too little to time, the last one before it that could be timed, and its tooltip says so), and
   none before any reply (the reply's "↓ tokens" stay on its Working row). From 85% of the window (`CONTEXT_WARN`) the
@@ -378,7 +420,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   router chooses only while nothing was picked (design review 12: new chats went back to Opus 5.5; until 2026-12-22 a Claude
   pick was not kept, so they still did). An effort picked alone goes with whatever model the router starts on. An earlier
   conversation opens on the model and effort it last ran on, and a switch between Claude's models keeps the effort
-  (lib/startPick.ts, core `resume_choice` and `picker_effort`).
+  (lib/startPick.ts, core `resume_choice` and `picker_effort`). It opens in the permission mode it was left in too (core
+  `take_mode`, design review 55: Plan was Auto again); full, and auto outside git, only while the window still shows them,
+  since they are chosen where they are used and not found on another day.
 - Narrow windows: below 1280 px the work panel starts closed; below 1000 px the sidebar opens over the conversation from
   the header's button. The composer's pills never wrap.
 - One live status per reply: its fold says "Working 12 s" (counted from when the reply began, less the time a question
@@ -397,11 +441,20 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   the agent the moment the reply was stopped). One sent from the terminal goes straight to Claude, which may take it in
   at the reply's next step: it then stands where it was taken in, the reply's part before it above it and the answer to
   both below, with no Edit (the reply's files go back to before both messages).
-- A call tried again says so while the reply runs, in its place ("The provider is rate limiting this model | 2 tries
-  failed | next try in 12 s", "trying again" where the core sends no time), with two quiet text actions, Stop and Change
-  model (it stops the reply, then the model picker opens); it goes once the reply's text comes, or becomes the error card
-  if the reply fails ("Stopped while retrying" when you stopped it then; design review 14).
-- A send the core refuses is a notice over the box in words, never its raw text: "Claude Code isn't installed." with
+- A call tried again says so while the reply runs, in its place, by its provider's name ("OpenRouter is rate limiting this
+  model | try 2 of 13 failed"), with two quiet text actions, Stop and Change model (it stops the reply, then the model
+  picker opens); it goes once the reply's text comes, or becomes the error card
+  if the reply fails ("Stopped while retrying" when you stopped it then; design review 14). The time to the next try stands
+  once, in the reply's live status (design review 55: the same countdown stood in both).
+- A free model that keeps being refused has another free one beside it from its second try on: "Use Nemotron 4 Super,
+  free" (design review 55: one tried 13 times in 75 seconds). One press stops the try and goes on with it, the steps done
+  and the messages that wait kept; the model you start new conversations with stays as you picked it. Never a paid one, and
+  never by itself.
+- An error says who and what in its title ("OpenRouter is rate limiting this model"), what to do under it, and the raw
+  reply on request. One you stopped, with the conversation gone on since, is a line of its history, not a red card.
+- What you send is in sight at once: a message the core has not answered within 150 ms stands in its conversation meanwhile,
+  once, in the place it keeps; sent before the conversation was read, at the foot of its outline.
+- A send the core refuses is back in the box, never lost, under a notice in words, never its raw text: "Claude Code isn't installed." with
   Install page and Choose another model (the box's model picker); any other refusal in its own words, readable, with
   Choose another model where the model is the cause. It goes as soon as a message goes or the model changes, and stays
   gone back on that model.
@@ -409,7 +462,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   selected, a click on its row shows it rather than a second copy; its draft, queue and panel choice stay).
 - The message box completes: `/` at its start lists the conversation's commands with what each does, `@` anywhere lists
   the project's files, in one menu over the box (arrows, Enter or Tab to take, Esc to shut); its placeholder says only that
-  ("/ for commands, @ for files"; while a reply runs, how a message waits; once Claude's cache is cold, "Cache cold: the next
+  ("/ for commands, @ for files and earlier conversations"; while a reply runs, how a message waits; once Claude's cache is cold, "Cache cold: the next
   message re-reads 514k tokens", as the terminal says it). The menu is there only while the box has the focus, not for a
   draft that comes back, and never lies on the line being typed.
 - The message box answers for all that is in it (design review 30; `review/composer.cjs` checks what follows). Undo is
@@ -419,10 +472,14 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   a file, the keyboard is back in the box; after any change made for you, the caret is in view. Attachments are chips
   over the text, an image with its thumbnail. An answer that only names an image file, in code marks, shows it under the
   answer (a click opens the viewer).
-- Settings is one part at a time, chosen in a list on its left (Appearance first: theme, accent, text size, the type answers
+- Settings is one part at a time, chosen in a list on its left (General, Appearance, Providers, Privacy & spend, Tools &
+  plugins, About; the last one open comes back, Appearance the first time: theme, accent, text size, the type answers
   are set in, the Stats as tiles or rows, where the conversation's numbers stand, Live stats on or off; its rows have no line under them, the
-  labels and controls say it: design review 14); a provider's key field shows when asked for. Claude is the first of your providers, Auto-compact
-  under it (Default, 50, 70, 80 or 90%: on Claude of its auto-compact window, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE as each claude
+  labels and controls say it: design review 14); a provider's key field shows when asked for. Escape steps out of a question
+  or a field in sight there and closes the page otherwise. The quick-chat shortcut is pressed, not typed
+  (`ShortcutKeys.tsx`, design review 55): while the field listens the one in use is off, so the same keys can be pressed
+  again, and keys that would be taken out of every app's text are refused in words. Claude is the first of your providers. Auto-compact
+  is under General (Default, 50, 70, 80 or 90%: on Claude of its auto-compact window, CLAUDE_AUTOCOMPACT_PCT_OVERRIDE as each claude
   starts, with its default window of 400K tokens (CLAUDE_CODE_AUTO_COMPACT_WINDOW) unless you set one in claude itself; on
   the own loop of the model's window, 90% by default, as each engine starts; a percent written by hand is a key
   of its own among them), then the switch "Send earlier reasoning back as text" with
@@ -456,10 +513,15 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - A new conversation before its first message is the start screen (prototype `mockups/v3.html`): the mark (40 px, so its pixels land on whole screen pixels), a serif
   question, the day's ledger from the run log ("Today 14 runs | $0.41 paid | 94.2% from the cache"; a click opens the usage
   page; a part with nothing to say is left out, and a day without a run shows the line that says what the box is for), the
-  composer in the middle with a "where it runs" pill (a chat or a project), "Pick up where you left off" (the last three
-  conversations) and, in a chat, "Start in a project", then the keys worth knowing. No $0.000 anywhere on it. A short
-  window (720 px or less) takes less room around it and leaves the keys out; what does not fit scrolls under the
-  transcript's fades. A bar under it (the trust bar) is in the flow, never over its content.
+  composer in the middle, "Recent conversations" (the last three) and, in a chat, "Start in a project"; in a project three
+  chips under the box put a first message in it ("Run the tests", "Explain this project", "Review my changes"). Then the keys
+  worth knowing. No $0.000 anywhere on it. A short window (720 px or less) takes less room around it and leaves the keys out;
+  what does not fit scrolls under the transcript's fades. A bar under it (the trust bar) is in the flow, never over its content.
+- What goes with a first message is one sentence along the box's foot, its words the choices, as on an automation ("A chat
+  with Opus 5.5, high. It asks before risky commands."; `tz-word`: design review 55. Four pills in a row left it to the
+  reader how they belong together). In a conversation, where the choices are made, they are the box's pills again. What the
+  window does not know yet has its place from the start (`NumbersSoon`, the ledger's line), so nothing on the page moves as
+  it comes.
 - The receipt (design review 11, variant A of `mockups/v8.html`): under every answer one faint line, always there
   ("$0.031 | 12.4k in (85.4% cached) | 640 out | 38 s", "<1 s" under a second; in a plain chat only under the last answer,
   older ones show theirs on hover or focus, as their actions do: design review 13, D3; a hidden one takes no room, it lies
@@ -480,6 +542,10 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   the total say why in one line. The composer's cost, or the status bar's "this chat $0.051" where the numbers are put there, opens the conversation's own slip: its turns, a row
   for what is not a finished turn yet, a total that is the sum of its rows, the plan's part and each provider's on a line
   each, and the way on to the usage page.
+- A receipt can be shared (design review 55: none of the seven harnesses beside it had one): "Copy" on a slip copies it as
+  text, "Picture…" opens it as a picture (`ReceiptPicture.tsx`, `lib/picture.ts`), in the dark or the light look, to copy or
+  save. It is drawn on a canvas at three times its size with the window's own faces, so it is one picture on every system,
+  and the preview is that picture, not a likeness. Your own words (the message, the project) stay off it until you pick them.
 - The transcript fades under the header and over the message box (`.tz-doc-edges`: two gradients in the sheet's colour
   over the scroller, clear of its scrollbar, never a mask on the scroller); its padding is as tall as the fades, so
   nothing is faded at its top or end, and a message jumped to starts under the fade. The way back down stands over the lower fade, which is deeper while it shows.
@@ -489,12 +555,13 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   as meters (amber from 75%); accounts with nothing used fold into one line ("4 windows at 0%"), and so do providers
   whose API tells no balance (their pages inside); a zero is a quiet line, not a big number; the bars stack the plan
   and paid parts; each plan is named by its provider ("Mistral Vibe plan"; "Claude plan" where the run names none), one with no reference
-  price counted by its runs and "not billed", never $0. How the runs went (for tuning tazuna) is folded at the bottom, closed (design review 9, mockups/v6.html).
+  price counted by its runs and "not billed", never $0. How the runs went (signals for tuning tazuna) is not on it: nobody but
+  us could do anything with them (design review 55; `bench/realuse.py` prints them).
   Spending's range is one button by its heading, naming the range, with the window's menu (PopMenu; nine keys in a
   Segmented were wider than the row): the last 15 minutes, hour, 3 hours, 24 hours, 7, 30 or 90 days (30 at first), All
   time (since the first run) and Custom range…, whose two date and time fields (the system's own) stand under the heading,
   start never after end (moving one past the other takes the other along); the choice is kept. Everything in the section
-  and the fold follows it, the line under the heading saying which ("The last hour from the run log.", "Everything in the
+  follows it, the line under the heading saying which ("The last hour from the run log.", "Everything in the
   run log, since Oct 6 (the first run).", "Nov 20, 2pm to Nov 26, 1pm from the run log."). A bar is a minute, 5 minutes,
   15 minutes or an hour for the four short ranges (the minutes and hours a rolling window, its first bar a part), a day
   for 7 to 90 days (from a midnight: 7 days are seven bars), and for All and a custom range the finest of those that draws
@@ -503,7 +570,6 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   range with nothing in it is one quiet line ("Nothing ran in the last 15 minutes."), no empty figures or chart
   (lib/usage.ts `spanOf`, its check in `demo`). Custom range… brings back the last one picked; no start before 1970. The
   page stays current while open: a rolling range moves on each minute, and the run log is read again after each turn.
-  How the runs went reads the recordings (its signals) only while it is open, for the range.
 - The sidebar lifts out what needs you or works (Needs you, Working); every saved conversation sits under the day it last
   ran (Today, Yesterday, This week, Earlier), two lines each: its title; its project and when (today its age, yesterday its
   time, this week its day, then its date). One open with nothing to do stays under its day with an accent dot (× closes
@@ -549,7 +615,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   there; on Windows, whose console does not say, a moment after one is entered). Where Claude keeps the session in a
   worktree (the core's `worktree_isolated`) a chip follows the folder, "Worktree only" with a lock, the branch chip's look;
   its menu says what it means in one line, the worktree's path, and Leave isolation (a message to the agent, "Asks Claude.
-  The worktree stays." under it; `WorktreeOnly`, App.tsx). A plain chat's header says "Chat" and nothing more. A project's row in the sidebar has its path from ~ as its
+  The worktree stays." under it; `WorktreeOnly`, App.tsx). A plain chat's header says "Chat" and nothing more. The title comes
+  after them once the message it is made of has scrolled out of sight (design review 55: until then it stood three times on
+  one screen, in the header, the sidebar and the message; a screen reader always has it). A project's row in the sidebar has its path from ~ as its
   tooltip (the real home only: /Users/Shared stays whole). Its model
   picker ends with "Try on several models…" and the where-it-runs menu has "New conversation in a worktree" under the
   project: the palette's own actions where they are looked for (design review 14).
@@ -591,8 +659,15 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   click); a click on a line writes a comment, and the comments go to the agent as one message. Its rows are a step's
   (CodeRow): one look for a diff wherever it shows.
 - The transcript is a document, not two-sided bubbles: no speaker labels (your message is the field block), a reply's
-  steps folded into one line ("Worked 41 s · read 2 files, ran 3 commands"; open while it runs, a click unfolds it), prose,
-  then a change card (file, +/-, Diff, Review, Undo; once undone it says "Undone" and its Diff buttons are off) and its metadata line (cost, tokens, cached, time) on hover. A short
+  steps folded into one line ("Worked 41 s | read 2 files, ran 3 commands"; open while it runs, a click unfolds it), prose,
+  then a change card (a row for each file with its +/−, the row itself opening its diff; the checks; Review and Undo; once
+  undone it says "Undone", with Redo, and its rows open nothing) and its metadata line (cost, tokens, cached, time). A step says what came
+  of it without being opened (design review 55): the lines an edit changed, how many tests passed, its time from one second
+  up. How it went is decided once, in the core (`Tool::failed`, `unclear`, session/ran.rs), and the terminal shows the same:
+  the red sign where it failed, also behind a pipe that hides the exit code, by the build's own last lines; a grey tick ("⌁"
+  in the terminal) where nothing tells, its title saying why; "refused", "declined" and "stopped" are no failures. Tests are
+  counted over every run of a command, without the skipped ones, and stand at a reply's end only while nothing changed after them.
+  A command and what it printed are one box, in the colours it printed (`Printed.tsx`, `lib/ansi.ts`). A short
   word the model wrote before a later step ("I'll look at the folder first.": one paragraph of about 280 characters or
   less, no code block, table or list) is a quiet line in the fold, in its place; longer prose stays in the answer (and in
   Copy), so an answer followed by a to-do step is not folded away. A declined step says its plain verb ("Edit main.rs | declined"). A change of
@@ -611,7 +686,8 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   choice means. A day and a time are words too ("Fri, Dec 25 at 5:30 PM") and the system's field only while they are edited: its
   width differs by engine and clock. The same sentence reads back what is set. The page lies over the conversation as the review does: Esc goes
   one step back, from a menu, from one automation to the list, from the list to the conversation. The list has the next one
-  first, each with its last result in one line; one's own page has its runs, a result in two lines at most. Marks: a dot for
+  first, each with its last result in one line and one switch that turns it on or off where it stands (design review 55: a row
+  turned off jumped away under the pointer); one's own page has its runs, a result in two lines at most. Marks: a dot for
   a new result, a tick for one read, the red sign for a failed one, a dash for a run that was skipped or had nothing to
   report. What a run left out stands under it in `warn` ("Left for you: git push --force"), a copy's branch in `faint`. "Try
   it" on a new one keeps it off and runs it once. The word for a risk ("may do anything") is `warn` in the sentence too.
@@ -633,7 +709,7 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   stopped, an undone turn, a snapshot gone (a conversation opened again), a file outside git or the project; a
   multi-edit's pieces each on their own, in one gutter's width (one without numbers keeps an empty gutter). Claude's
   older Edit that numbered a snippet in its result is numbered from it only where its turn has no change card; a
-  write as its text with its line numbers under a faint "whole file · 10 lines" ("new file" only where its result says it
+  write as its text with its line numbers under a faint "whole file, 10 lines" ("new file" only where its result says it
   made one: before it, or after the own loop's "ok", it may write over a file); replace_all under a faint "all
   occurrences"; a read's lines with claude's numbers moved into the gutter (the own loop's numbered from its offset as the
   core reads it, "100,140" too, its notes unnumbered, never a "12→" read into its text: a TSV's first column is its own); a command that prints one file (cat, head, tail, nl,
@@ -657,9 +733,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   the core's own made-safe path); a command shows as itself, each line on its own and all of them: a script taller than its box
   says how many lines there are to scroll through, and the box takes the focus (review 39; cut at 400 characters, its last lines
   were allowed unseen).
-- A message answered by the router as a chat carries an `answered as a chat · send to agent` tag. One the agent answered in
+- A message answered by the router as a chat carries an "answered as a chat | send to agent" tag. One the agent answered in
   a chat's place (the chat said it had to look something up, or you sent it there)
-  carries `answered by the agent · why` the same way; a plain chat's answers have Send to agent beside Copy.
+  carries "answered by the agent" and why the same way; a plain chat's answers have Send to agent beside Copy.
 - The work panel: Changes and Checks first (what the panel is opened for; design review 16), then Stats (this turn or the conversation: In, Out, Cost and Calls as tiles, a sparkline for time to first
   token, speed and the share cached per call (the In tile's share is "from cache overall"), the context against the model's window; data marks in `live`; the user, 2026-11-25,
   `mockups/v11.html`; a sparkline of fewer than 3 points is left out, never an empty box with "–", and a zero is quiet text,
@@ -677,15 +753,17 @@ geometry: 560 px near the window's top, at most 60% of its height), Swatches (th
 Segmented's keys, the chosen one ringed in ink), CheckRow (several that can be on together: a drawn 14 px box, the accent
 when on, the model picker's row hover, Space toggles; never the browser's checkbox), PopMenu and `menuItem` (a menu at a
 point: a row's right click, a header button's menu; `tz-pop`, arrows, Esc; under its button, else over it, as tall as
-the room there, never on it), all in `components/Controls.tsx`; the receipt (`components/Receipt.tsx`: Slip, AnswerSlip, ChatSlip), the start page's ledger
+the room there, never on it), all in `components/Controls.tsx`; the receipt (`components/Receipt.tsx`: Slip, AnswerSlip, ChatSlip) and its picture
+(`ReceiptPicture`), the review's commit box (`CommitBox`), the question before the window closes (`Leave`), the recorder of a
+shortcut (`ShortcutKeys`), what a command printed (`Printed`), the start page's ledger
 line, the work panel's tab; Mark (`components/Mark.tsx`); sidebar item (two lines, or one when its place repeats), open row, group heading, project group, thread dot (idle, running), badge; header crumb, cost and
 panel button; message (user, agent, chat), work fold, tool step, change card, metadata line, routed tag; the conversation's
 numbers (components/Stats.tsx `ConvNumbers`: the composer's strip, each part a button to Stats; `Num`, a live number's
 growing box; `Tokens`, the Working row's count); composer with
-pills (where, mode, model with its effort; one style: no fill, an icon, sentence-case words, a chevron where a menu opens,
+its sentence on the start page (`tz-word`) and, in a conversation, pills (mode, model with its effort; one style: no fill, an icon, sentence-case words, a chevron where a menu opens,
 a hairline in `line-strong` on hover and focus, the first one's icon where the box's text starts: design review 14, S2;
 the mode pill tinted by the freedom it gives: full warn, with a 55% warn border, a 12% warn ground, a filled shield and
-"Full · never asks" where the row has 520 px, plan `live`, the others plain, design review 13, D4) and send, their menus placed by
+"Full, never asks" where the row has 520 px, plan `live`, the others plain, design review 13, D4) and send, their menus placed by
 one rule (usePlace: above the whole box where it fits, else below it, else from its button over the box; its left edge
 on its button's; where that leaves a strip of under 260 px, over the button too, as tall as the window lets it; one menu
 at a time, and a second click on its button shuts it); completion menu and attachment chip (Composer), a picture in an answer and the viewer (`Figure`, `Viewer`, components/Pictures.tsx), a diagram (`Diagram`), a table with its row and its chart (`AnswerTable`), jump to latest, tooltip (`.tz-tip`: every `title` shows
@@ -694,9 +772,9 @@ none); answer copy; error card (the provider's message in words, with a capital,
 the last failed turn again without a second message, on the last reply only; its raw reply on request); code
 block with its language and copy, which stay in view while a long one goes by; code row (components/DiffView.tsx `CodeRow`: a diff's or a file's line, its gutter, sign,
 colours, marks and hanging indent; the review's and every step's) and path label (`PathLabel`, Step.tsx); work panel section (Stats, Changes, Checks, Pull request), the panel's tabs (`WorkPanel`, App.tsx), a subagent's avatar,
-the subagents' pill and popover, the Subagents tab and its detail, a subagent's transcript row (components/Subagents.tsx), the terminal and its session tabs (components/Terminal.tsx), the header's folder (`FolderPlace`, App.tsx), the panel's edge (`PanelEdge`, Rail.tsx), a provider's usage line
+the subagents' pill and popover, the Subagents tab and its detail, a subagent's transcript row (components/Subagents.tsx), the terminal and its session tabs (components/Terminal.tsx), the header's folder (`FolderPlace`, App.tsx), the edge that sizes the panel, the sidebar and the terminal (`PanelEdge`, Rail.tsx), a provider's usage line
 (`UsageLine`, SettingsView.tsx; its states `usageState`, lib/health.ts), sparkline, stat tile and
-stat row (components/Stats.tsx: a sparkline is one 2 px line, its last point marked, a tip "call N · value" on hover or the
+stat row (components/Stats.tsx: a sparkline is one 2 px line, its last point marked, a tip "call N: value" on hover or the
 arrows; a row's line is 56 × 14 px with no mark), usage bar, status bar. Reuse these before adding new ones; add new ones here when they are made.
 
 ## States
@@ -705,9 +783,10 @@ Design review 29 went through every screen in grayscale, every control's states 
 - Colour is never the only sign: a state has a word, a shape or a place too (+ and −, a check or a cross, "stopped", the
   chosen row's edge). A window in grayscale must say the same.
 - One chosen row in every list (the sidebar, Settings, the review's files, the palette, the picker, the / and @ menu):
-  the `selected` fill and the accent's 2 px left edge, kept under the pointer. Its fill has a hovered row's lightness
-  under every accent (1.00-1.09:1), so the edge is what tells them apart. A chip has its accent border instead, no
-  second ring.
+  the `selected` fill and a short round bar in the accent at its left (2.5 px wide, 20 px high at most, a little in from the
+  row's edge; an edge the row's full height bent round its corners: design review 55), kept under the pointer. Its fill has
+  a hovered row's lightness under every accent (1.00-1.09:1), so the bar is what tells them apart. A chip has its accent
+  border instead, no second ring.
 - One row shape in all that floats (`menuRow`, Controls.tsx): 5 px in from the menu's sides, 7 px corners, its words 12
   px in, under a heading's. A footer under a rule runs edge to edge.
 - Pressed: the fill goes from `hover` to `press` at once and eases back, on all that lights up under the pointer; it
@@ -725,13 +804,19 @@ Design review 29 went through every screen in grayscale, every control's states 
   track of 7). Shadows are the three in `elevation` and nothing else; a key has a hair of one.
 
 ## Motion
-- A toast stands over the message box; at the window's foot on the start page, whose box is in the middle, and in Review;
+- A toast stands over the message box, over its middle where the box is not the window's; at the window's foot on the start page, whose box is in the middle, and in Review;
   over a page that reaches down there, under the page's foot, never on its rows.
 - CSS transitions of 120-200 ms with the easing above; panels slide, toasts fade. One time for every hover and press,
   .12 s (`--default-transition-duration`): buttons took .12 and rows .15, side by side.
 - Every dialog comes up over its backdrop (`tz-dialog`, the backdrop `tz-fade`); a menu or popover opens from its button
   (`tz-pop`). The backdrop is `scrim`, frosted: paper over the window in light, a shade darker in dark (review 16), never
-  the ink colour (in dark mode that lightened the window).
+  the ink colour (in dark mode that lightened the window). It covers the whole window, the status bar too (review 55).
+- From the start page to a conversation and back the message box glides to its place (260 ms, `boxGlide`, lib/glide.ts: it was
+  in the middle in one frame and at the foot in the next), its sentence or its pills fading in; what stood around it leaves as
+  a fading copy (`leaves`) and the conversation comes up under it (`tz-come`). From one conversation to another a short fade
+  (`tz-swap`, .14 s). One that takes longer than a moment to open shows the outline of one (`tz-late`, after .2 s), never an
+  empty page and never a spinner at once.
+- A receipt's picture comes out of its slot as a till prints it (`tz-prints`, .56 s), once.
 - No animated backgrounds, particles or glow; streaming text is not animated per token. Two shimmers: the light sweep over
   a running step's words (`tz-live`), and the reply's live status, slower and to `live-ink` (`tz-shimmer`, 1.8 s; design
   review 13). Both go in steps of 50 ms: 20 frames a second look the same and cost a quarter less of a core (review 37). The
@@ -788,15 +873,32 @@ Design review 29 went through every screen in grayscale, every control's states 
   Copied.tsx), to a screen reader too; one that could not copy says what to do instead. Every copy goes through `useCopy`.
 - Selected text is the accent at 30%, not the system's blue.
 - Honour `prefers-reduced-motion`: the working mark stands drawn whole, shimmers are plain words and spinners stay still.
-  Elapsed time and status text still update. The active conversation, Settings section and review file share an inset
-  accent edge. Review drafts are kept per conversation, scope and line in the window, separate from comments ready to send,
+  Elapsed time and status text still update. The active conversation, Settings section and review file share one bar in the
+  accent. Review drafts are kept per conversation, scope and line in the window, separate from comments ready to send,
   and follow their line.
 
 ## Desktop habits
 - UI chrome is not selectable; the default cursor everywhere but text fields and links.
 - Keyboard first: Cmd-K palette, Cmd-N new chat, Cmd-/ shortcut sheet, focus states always visible: the accent ring on
-  buttons and links; a text field whose box is the visible container (the composer, the palette, a bordered field) shows
-  its focus on that box's border instead (`outline-none` and `focus:border-accent` or `focus-within:border-accent`).
+  buttons and links; a text field whose box is the visible container shows its focus on that box's border instead
+  (`outline-none` and `focus:border-typing` or `focus-within:border-typing`: `typing` is quieter than the accent, since a
+  field you write in for minutes is not an alarm; design review 55). The message box has a soft ring in `accent-soft` besides.
+- Tab reaches every button. WebKit on a Mac passes them by unless the system says otherwise; the shell turns that on for the
+  window (`tab_to_buttons`, src-tauri/src/main.rs; design review 55), and what the message box needs has its own `tabIndex`.
+  A dialog that closes gives the focus back to what opened it, or to the message box where that is gone: what is typed next
+  never goes nowhere. A pick in one of the message box's menus gives it back to the box too (Enter after it opened the same
+  menu again), and ⌘/Ctrl+Enter commits from anywhere in the commit's box.
+- A part that throws stops alone (`Part`, Stopped.tsx; design review 55): it took the whole window along, black, with
+  nothing to press. What can be shut shuts, and a toast says so; the conversation and the panels say it in their place, with
+  "Try again"; and where all of the window is gone, a page says what is safe, with "Load it again" (and "Without plugins"
+  where one runs). A new page, panel or sheet in App.tsx goes into a `Part`; a plugin's own places have theirs (`Slot`).
+- The Mac's menu bar (File, Edit, View, Window, Help) has the window's own actions with their keys, each doing what its key
+  does. ⌘W closes what is on top: the terminal's session that has the keyboard, a menu or a dialog, a review or the automations
+  over the conversation, what stands beside it, the conversation (one at work goes on), and from the start page the window.
+- Closing the window, ⌘Q and the Dock's Quit ask first while something would stop with it (`Leave.tsx`, design review 55): each
+  reply, question, commit or push and running command by name, with "Close when they are done", which closes the window as the
+  last of them ends, "Close now" and, chosen, "Keep it open". With nothing running they close at once. An update asks the same
+  way before it ends a command; for the rest it waits by itself.
 - One row at the window's top (design review 12, A2 of `mockups/v9.html`; it was three heights, ~40 px): on macOS the
   overlay title bar's traffic lights sit on it (tauri.conf.json `trafficLightPosition` {x: 20, y: 30}: centred on y 28,
   x 20 to 80 on macOS 26), then the brand (the sidebar's top row, 48 px: 8 px over the 40 px row) 12 px after them; the
@@ -822,7 +924,8 @@ Design review 29 went through every screen in grayscale, every control's states 
   reaches one command, `report`; every app command answers only the main window on the app's own page, called from that
   page (`main_only`, by the request's Origin: the CSP's `connect-src ipc:` keeps Tauri's IPC on its own protocol, which
   carries one).
-- One clock (`clock`, lib/health.ts): "9:39pm". A tooltip repeats nothing the control already shows whole; a cut title's
+- One clock (`clock`, lib/clock.ts), as this computer writes the time: "9:39pm", or "21:39" where its day has 24 hours (the
+  web view goes by the language alone; the shell asks the system; design review 55). A tooltip repeats nothing the control already shows whole; a cut title's
   tooltip is the whole title (the first message), never the cut one.
 
 ## The phone (`phone/`)

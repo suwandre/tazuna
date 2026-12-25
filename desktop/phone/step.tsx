@@ -32,19 +32,19 @@ export function Given({ name, input, result }: { name: string; input: Input; res
 }
 const cutTo = (p: Piece): Piece => (p.lines.length > LINES ? { ...p, lines: p.lines.slice(0, LINES) } : p);
 
-export type Whole = { name: string; input: Input; result?: string; error?: boolean; declined?: boolean; running?: boolean; secs?: number };
+export type Whole = { name: string; input: Input; result?: string; error?: boolean; declined?: boolean; refused?: boolean; unclear?: boolean; running?: boolean; secs?: number };
 export function StepSheet({ c, i }: { c: string; i: number }) {
   const [s, set] = useState<Whole | null>(null), [failed, setFailed] = useState("");
   useEffect(() => { app.ask<Whole>({ op: "step", c, i }).then(set, (e) => setFailed((e as Error).message)); }, [c, i]);
   if (!s) return <><h3>Step</h3><p className="us sub">{failed || "Reading it from your computer"}</p></>;
   const n = own(s.name), cwd = app.talks.get(c)?.top.cwd, cmd = str(s.input, "command"), file = str(s.input, "file_path") ?? str(s.input, "path"), edit = /^(multi_?edit|edit|write)$/i.test(n);
-  const result = s.declined ? "You declined it." : edit && !s.error && saysDone(s.result) ? undefined : s.result?.trimEnd(), rows = result && !s.error ? resultCode(s.name, s.input, result) : null, lines = result?.split("\n") ?? [];
+  const result = s.declined && !s.refused ? "You declined it." : edit && !s.error && saysDone(s.result) ? undefined : s.result?.trimEnd(), rows = result && !s.error ? resultCode(s.name, s.input, result) : null, lines = result?.split("\n") ?? [];
   return (
     <div className="step-of"><h3>{cmd ? "Command" : file ? nameOf(file) : n}</h3>
       {file && file !== nameOf(file) && <p className="sub"><Path of={file} /></p>}
       {cmd ? <pre className="cmd">{stripCd(cmd, cwd).cmd}</pre> : edit ? <div className="given all"><Given name={s.name} input={s.input} result={s.result} /></div> : !file && s.input && Object.keys(s.input).length > 0 && <pre className="cmd">{Object.entries(s.input).map(([k, v]) => `${k}: ${typeof v === "string" ? v : JSON.stringify(v)}`).join("\n")}</pre>}
       {s.running ? <p className="sub live pulse">Still running</p> : result == null ? !edit && <p className="sub">It gave nothing back.</p>
-        : <><h4>{s.declined ? "" : s.error ? "It failed" : "Result"}</h4><pre className={`out ${s.error ? "bad" : ""}`}>{rows ? rows.rows.slice(0, LINES).map((r, k) => <span key={k} className="r"><i>{r.n ?? ""}</i>{code(r.code, 0, true, rows.lang)}</span>) : lines.slice(0, LINES).join("\n")}</pre>
+        : <><h4>{s.refused ? "It was refused" : s.declined ? "" : s.error ? "It failed" : "Result"}</h4>{s.unclear && <p className="sub">Its output went through a pipe, which hides whether it failed.</p>}<pre className={`out ${s.error ? "bad" : ""}`}>{rows ? rows.rows.slice(0, LINES).map((r, k) => <span key={k} className="r"><i>{r.n ?? ""}</i>{code(r.code, 0, true, rows.lang)}</span>) : lines.slice(0, LINES).join("\n")}</pre>
           {(rows?.rows.length ?? lines.length) > LINES && <p className="sub">The first {LINES.toLocaleString()} lines. The rest is on your computer.</p>}</>}
     </div>
   );

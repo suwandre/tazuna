@@ -4,9 +4,10 @@
 pub mod cockpit;
 pub mod ask;
 pub mod phone;
+mod steps;
 mod zen;
 
-use crate::session::{Activity, Basis, Block, Located, Session, Tool, change_counts, common_ends};
+use crate::session::{Activity, Basis, Block, Located, Session, Tool, change_at, change_counts, line_diff};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -46,10 +47,11 @@ const fn hex(c: u32) -> Color {
 }
 
 // One palette for both designs: synced to desktop/DESIGN.md Ai tokens so both apps read as one.
-// bg canvas, surface card, border line-strong (the hairline `line` is lost on a terminal's cell grid), dim muted.
+// bg the sheet a conversation lies on in the window (`main` in dark, `canvas` in light), surface card, border line-strong (the
+// hairline `line` is lost on a terminal's cell grid), dim muted.
 const DARK: Theme = Theme {
-    bg: hex(0x171613), canvas: hex(0x171613), surface: hex(0x211f1b), field: hex(0x2a2823), border: hex(0x3a3731), text: hex(0xece8df), ink2: hex(0xd2cdc2),
-    dim: hex(0xafaa9e), faint: hex(0xa29d95), accent: hex(0x7fb0d0), warn: hex(0xe0b46a), err: hex(0xe08b7f), ok: hex(0x7cc08f),
+    bg: hex(0x171613), canvas: hex(0x171613), surface: hex(0x1f1e1a), field: hex(0x26241f), border: hex(0x3c3933), text: hex(0xf5f1e9), ink2: hex(0xd8d3c9),
+    dim: hex(0xaaa499), faint: hex(0x9a9489), accent: hex(0x86b9db), warn: hex(0xe0b46a), err: hex(0xe08b7f), ok: hex(0x7cc08f),
 };
 const LIGHT: Theme = Theme {
     bg: hex(0xf6f4ef), canvas: hex(0xf6f4ef), surface: hex(0xfffefb), field: hex(0xefebe3), border: hex(0xd8d2c5), text: hex(0x23221e), ink2: hex(0x3f3c35),
@@ -62,6 +64,31 @@ static LIGHT_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::
 static INDEXED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// `--theme terminal`: the palette on the terminal's own background, built once at start.
 static TERMINAL: std::sync::OnceLock<Theme> = std::sync::OnceLock::new();
+/// The terminal's background as it was before tazuna, where it said (`ground`).
+static GROUND: std::sync::OnceLock<Option<(u8, u8, u8)>> = std::sync::OnceLock::new();
+
+/// What sets the terminal's own background to tazuna's while its screen is up (OSC 11), or gives it back: a window's margin
+/// around the cells kept the terminal's colour, so tazuna stood in it as a slab of another (review 55). None where the
+/// terminal did not say what it was: one that takes a colour and can't be asked might keep it. Nor on 256 colours, where the
+/// cells' ground is only near tazuna's.
+fn ground(canvas: Color, was: Option<(u8, u8, u8)>, on: bool) -> Option<String> {
+    let (Color::Rgb(r, g, b), Some(was)) = (canvas, was) else { return None };
+    let set = |(r, g, b): (u8, u8, u8)| format!("\x1b]11;rgb:{r:02x}/{g:02x}/{b:02x}\x1b\\");
+    // back to what it said, then to its own default, which follows its settings again (OSC 111; not every terminal has it)
+    Some(if on { set((r, g, b)) } else { set(was) + "\x1b]111\x1b\\" })
+}
+
+/// `ground` on this terminal: when the live screen opens, and whichever way it ends.
+pub fn set_ground(on: bool) {
+    use std::io::Write;
+    if INDEXED.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
+    if let Some(say) = ground(Design::Zen.theme().canvas, GROUND.get().copied().flatten(), on) {
+        let mut out = std::io::stdout();
+        let _ = out.write_all(say.as_bytes()).and_then(|_| out.flush());
+    }
+}
 
 /// True when the terminal is known to support 24-bit RGB colour: `COLORTERM=truecolor|24bit`, Windows Terminal
 /// (`WT_SESSION`), or modern terminals (`iTerm.app`, `WezTerm`, `ghostty`, `vscode`, `kitty`, `alacritty`).
@@ -86,6 +113,7 @@ pub fn setup_colors(theme: &str, bg: Option<(u8, u8, u8)>) {
     let light = light_for(theme, bg);
     LIGHT_ON.store(light, Relaxed);
     INDEXED.store(!supports_truecolor(), Relaxed);
+    let _ = GROUND.set(bg);
     if theme == "terminal" {
         let _ = TERMINAL.set(on_terminal(if light { &LIGHT } else { &DARK }, bg));
     }
@@ -569,6 +597,14 @@ pub type Term = ratatui::Terminal<Tty>;
 /// `ratatui::init` on that backend: raw mode, the alternate screen and the panic hook that restores them are ratatui's.
 pub fn init_term() -> Term {
     drop(ratatui::init());
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let hook = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |why| {
+            set_ground(false);
+            hook(why);
+        }));
+    });
     let mut tty = Tty::new(std::io::stdout());
     tty.blank();
     ratatui::Terminal::new(tty).expect("failed to initialize terminal")
@@ -773,9 +809,14 @@ impl<W: std::io::Write> ratatui::backend::Backend for Tty<W> {
         }
         Ok(())
     }
+    /// ratatui's last act as well (its `Drop`), which prints what failed: with the terminal gone that failed too, and every
+    /// closed window ended as a crash, with macOS's report of one (review 55).
     fn show_cursor(&mut self) -> std::io::Result<()> {
         self.left = None;
-        self.inner.show_cursor()
+        match self.inner.show_cursor() {
+            Err(_) if crate::platform::told_to_leave() => Ok(()),
+            r => r,
+        }
     }
     fn get_cursor_position(&mut self) -> std::io::Result<ratatui::layout::Position> {
         self.inner.get_cursor_position()
@@ -1419,6 +1460,11 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
                 if let Some(c) = buf.cell_mut((x, y)) {
                     let ink = if held.is_some_and(|r| r.contains(ratatui::layout::Position::new(x, y))) { th.dim } else { th.border };
                     c.set_style(Style::new().fg(ink).bg(th.canvas).remove_modifier(Modifier::all()));
+                    // words fade; the start screen's mark goes: what opens lies over half of it, and the other half stood
+                    // under /usage as a broken piece (review 55)
+                    if matches!(c.symbol(), "▄" | "▀" | "█") {
+                        c.set_symbol(" ");
+                    }
                 }
             }
         }
@@ -1890,15 +1936,18 @@ pub fn written_by_tools(s: &Session, skip: &[String]) -> Vec<Changed> {
     out
 }
 
-/// The span of `a` that differs from `b`, in characters, widened to whole words: None where the two share nothing at
-/// either end (the whole line is new), or `a` lost nothing.
+/// The span of `a` that differs from `b`, in characters, a word it cuts through taken whole ("tries = 3" beside "tries =
+/// 30"), one it ends beside left alone ("tries = 3)" beside "tries = 3, sleep = wait)": the 3 stood as changed until review
+/// 55): None where the two share nothing at either end (the whole line is new), or `a` lost nothing.
 fn changed_span(a: &str, b: &str) -> Option<(usize, usize)> {
     let (x, y): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let pre = x.iter().zip(&y).take_while(|(p, q)| p == q).count();
     let suf = x[pre..].iter().rev().zip(y[pre..].iter().rev()).take_while(|(p, q)| p == q).count();
     let word = |c: &char| c.is_alphanumeric() || *c == '_';
-    let start = (0..=pre).rev().find(|&i| i == 0 || !word(&x[i - 1])).unwrap_or(0);
-    let end = (x.len() - suf..=x.len()).find(|&i| i == x.len() || !word(&x[i])).unwrap_or(x.len());
+    let cut = |i: usize, j: usize| [(&x, i), (&y, j)].iter().any(|(l, i)| *i > 0 && *i < l.len() && word(&l[i - 1]) && word(&l[*i]));
+    let start = (0..=pre).rev().find(|&i| i == 0 || !cut(pre, pre) || !word(&x[i - 1])).unwrap_or(0);
+    let whole = cut(x.len() - suf, y.len() - suf);
+    let end = (x.len() - suf..=x.len()).find(|&i| i == x.len() || !whole || !word(&x[i])).unwrap_or(x.len());
     (pre + suf > 0 && start < end).then_some((start, end))
 }
 
@@ -1910,7 +1959,10 @@ fn diff_rows(old: &str, new: &str, at: Option<Located>, th: &Theme, width: usize
     let tabs = |l: &str| l.replace('\t', "    ");
     let (o, n): (Vec<String>, Vec<String>) = (old.lines().map(tabs).collect(), new.lines().map(tabs).collect());
     let (or, nr): (Vec<&str>, Vec<&str>) = (o.iter().map(String::as_str).collect(), n.iter().map(String::as_str).collect());
-    let (p, q) = common_ends(&or, &nr);
+    let d = line_diff(&or, &nr);
+    let same = |x: &&crate::session::Paired| x.0.is_some() && x.1.is_some();
+    let p = d.iter().take_while(same).count();
+    let q = d[p..].iter().rev().take_while(same).count();
     let start = at.as_ref().map(|a| a.0);
     let num = |k: usize| start.map(|s| s + k);
     // (old line, new line, sign, text, the changed span)
@@ -1924,9 +1976,24 @@ fn diff_rows(old: &str, new: &str, at: Option<Located>, th: &Theme, width: usize
         _ => {}
     }
     rows.extend((p.saturating_sub(3)..p).map(|k| (num(k), num(k), ' ', o[k].clone(), None)));
-    let (gone, came) = (&o[p..o.len() - q], &n[p..n.len() - q]);
-    rows.extend(gone.iter().enumerate().map(|(j, l)| (num(p + j), None, '-', l.clone(), came.get(j).and_then(|r| changed_span(l, r)))));
-    rows.extend(came.iter().enumerate().map(|(j, l)| (None, num(p + j), '+', l.clone(), gone.get(j).and_then(|r| changed_span(l, r)))));
+    let mut k = p;
+    while k < d.len() - q {
+        // the lines it kept between two changes: once, as context
+        let kept = d[k..].iter().take_while(same).count();
+        for (j, x) in d[k..k + kept].iter().enumerate() {
+            let &(Some(a), Some(b)) = x else { continue };
+            match j {
+                3 if kept > 7 => rows.push(skipped.clone()),
+                4.. if kept > 7 && j < kept - 3 => {}
+                _ => rows.push((num(a), num(b), ' ', o[a].clone(), None)),
+            }
+        }
+        k += kept;
+        let (gone, came) = change_at(&d, k);
+        rows.extend(gone.iter().enumerate().map(|(j, &a)| (num(a), None, '-', o[a].clone(), came.get(j).and_then(|&b| changed_span(&o[a], &n[b])))));
+        rows.extend(came.iter().enumerate().map(|(j, &b)| (None, num(b), '+', n[b].clone(), gone.get(j).and_then(|&a| changed_span(&n[b], &o[a])))));
+        k += gone.len() + came.len();
+    }
     rows.extend((0..q.min(3)).map(|j| (num(o.len() - q + j), num(n.len() - q + j), ' ', o[o.len() - q + j].clone(), None)));
     match &at {
         _ if q > 3 => rows.push(skipped),
@@ -3128,6 +3195,18 @@ pub fn usd(x: f64) -> String {
     }
 }
 
+/// A line that names commands ("run `claude auth login` in a terminal") with each as a reply shows code, its marks gone.
+fn with_commands(text: &str, style: Style, th: &Theme) -> Vec<Span<'static>> {
+    let (mut out, mut rest) = (vec![], text);
+    while let Some((before, (code, after))) = rest.split_once('`').and_then(|(b, r)| Some((b, r.split_once('`')?))).filter(|x| !x.1.0.is_empty()) {
+        out.extend([Span::styled(before.to_string(), style), Span::styled(code.to_string(), st(th.text).bg(th.field))]);
+        rest = after;
+    }
+    out.push(Span::styled(rest.to_string(), style));
+    out.retain(|s| !s.content.is_empty());
+    out
+}
+
 /// A notice that carries a provider's raw error ("provider error in stream: {\"message\":\"[404]: … not found.\", …}",
 /// cut at 300 characters, so no longer JSON) as its message alone: "provider error: [404]: … not found.".
 pub fn readable_notice(text: &str) -> Option<String> {
@@ -3537,6 +3616,7 @@ pub fn tool_summary(t: &Tool, s: &Session) -> String {
         "read" | "write" | "edit" => rel(s, arg("path")),
         "Grep" | "Glob" => format!("{} {}", arg("pattern"), rel(s, arg("path"))).trim().to_string(),
         // a subagent: who and what for; its prompt shows when the call is opened
+        "agent" => i["description"].as_str().unwrap_or_default().to_string(),
         "Agent" | "Task" => format!("{}: {}", i["subagent_type"].as_str().unwrap_or("agent"), i["description"].as_str().unwrap_or_default()),
         "WebSearch" | "ToolSearch" | "search" => i["query"].as_str().unwrap_or_default().to_string(),
         "fetch" | "WebFetch" => fetch_label(t),
@@ -3568,25 +3648,17 @@ pub fn strip_cd<'a>(cmd: &'a str, cwd: &str) -> &'a str {
     if dir == "." || (!cwd.is_empty() && norm(dir) == norm(cwd)) { after.trim_start() } else { cmd }
 }
 
-/// Two calls run the same thing: one tool, and for a command the same once its `cd <project> &&`, what only trims its output
-/// ("2>&1", "| tail -15") and a program's version digits are off ("python -m pytest" and "python3 -m pytest").
-fn same_run(a: &Tool, b: &Tool, cwd: &str) -> bool {
-    if short_name(&a.name) != short_name(&b.name) {
-        return false;
-    }
-    if short_name(&a.name) != "bash" {
-        return a.input == b.input;
-    }
-    let said = |t: &Tool| {
-        let c = strip_cd(tool_arg(t, "command"), cwd).replace(" 2>&1", "");
-        let c = match c.rsplit_once('|') { Some((head, tail)) if ["tail", "head"].contains(&tail.trim_start().split(' ').next().unwrap_or("")) => head.to_string(), _ => c };
-        let mut w = c.split_whitespace().map(str::to_string).collect::<Vec<_>>();
-        if let Some(first) = w.first_mut() {
-            *first = first.trim_end_matches(|ch: char| ch.is_ascii_digit() || ch == '.').to_string();
-        }
-        w.join(" ")
-    };
-    said(a) == said(b)
+/// A command as itself, to tell one run again from another command: without its `cd <project> &&`, what only trims its output
+/// ("2>&1", "| tail -15") and a program's version digits ("python -m pytest" and "python3 -m pytest").
+pub fn run_key(t: &Tool, cwd: &str) -> String {
+    let c = strip_cd(tool_arg(t, "command"), cwd).replace(" 2>&1", "");
+    let c = match c.rsplit_once('|') { Some((head, tail)) if ["tail", "head"].contains(&tail.trim_start().split(' ').next().unwrap_or("")) => head, _ => &c };
+    let mut w = c.split_whitespace();
+    // a program's version ("python3"), not what a variable is set to or a script's own number: `SEED=1 cargo test` failed,
+    // `SEED=2 cargo test` passed, and one row said they had (review 55)
+    let first = w.next().unwrap_or_default();
+    let first = if first.contains(['=', '/']) { first } else { first.trim_end_matches(|ch: char| ch.is_ascii_digit() || ch == '.') };
+    w.fold(first.to_string(), |a, b| a + " " + b)
 }
 
 /// A fetch call as its page's title (from the result's first line) or the URL's host and path, not the URL in full
@@ -3619,8 +3691,10 @@ fn earlier_label(t: &Tool, s: &Session) -> String {
     }
 }
 
-/// A closed notice shows this many characters; opened, all of it.
+/// A closed line of tazuna's own shows this many characters; opened, all of it.
 const NOTICE_CHARS: usize = 160;
+/// A notice this long (four or five rows) is shown whole; a longer one its first half until it is opened.
+const NOTICE_WHOLE: usize = 400;
 
 /// A closed call's summary is cut to this many characters (about two rows); opened, it shows whole.
 const SUMMARY_CHARS: usize = 160;
@@ -3831,38 +3905,45 @@ fn item_end(s: &Session, v: &View, o: &Opts, i: usize) -> (usize, bool) {
     (if run { run_end(&s.blocks, i) } else { i + 1 }, run)
 }
 
-/// The rows of the item of blocks `i..end`, with the gap over it; returns how many are its own.
+/// The router's line at a session's start ("lane default: opus-5-6 low, lean profile (…)").
+fn lane_note(b: &Block) -> bool {
+    matches!(b, Block::Notice { text, .. } if text.starts_with("lane "))
+}
+
+/// The rows of the item of blocks `i..end`, with the gap over it; returns how many are its own (none: nor a gap).
 #[allow(clippy::too_many_arguments)]
 fn item_rows(i: usize, end: usize, run: bool, s: &Session, v: &View, th: &Theme, o: &Opts, width: usize, whole: &Whole, lines: &mut Vec<Line<'static>>, owners: &mut Vec<Option<usize>>) -> usize {
     let b = &s.blocks[i];
-    // a run of one step opens as that step does; a longer one as its line with its steps under it, each to open itself
-    let steps = end - i > 1;
-    let unfolded = run && steps && run_open(v, i, end);
-    let grouped = run && !unfolded && (steps || !v.open.contains(&i));
+    let wrapped = |body: Vec<Prefixed>| body.into_iter().flat_map(|(l, cont)| wrap(l, width.max(10), &cont)).collect::<Vec<_>>();
+    // the router's line of a session's start: the welcome says its facts, the header its model. It stood over the first
+    // message of every conversation as two rows of tazuna's own business ("started on …, lean profile (…)", review 55)
+    if lane_note(b) && !v.expand_all {
+        return 0;
+    }
+    // (a hidden note above is nothing to keep a gap to)
+    let above = i > 0 && (v.expand_all || !s.blocks[..i].iter().all(lane_note));
+    if run {
+        let rows = steps::rows(i, &s.blocks[i..end], s, v, th, o, whole, width);
+        if above && !rows.is_empty() {
+            lines.push(Line::default());
+            owners.push(None);
+        }
+        let before = lines.len();
+        for (row, owner) in rows {
+            lines.extend(wrapped(vec![row]));
+            owners.resize(lines.len(), Some(owner));
+        }
+        return lines.len() - before;
+    }
     let open = v.expand_all || v.open.contains(&i);
     let after_tool = i > 0 && matches!((&s.blocks[i - 1], b), (Block::Tool(_), Block::Tool(_)));
-    if i > 0 && !after_tool {
+    if above && !after_tool {
         lines.push(Line::default());
         owners.push(None);
     }
     let before = lines.len();
-    let wrapped = |body: Vec<Prefixed>| body.into_iter().flat_map(|(l, cont)| wrap(l, width.max(10), &cont)).collect::<Vec<_>>();
-    if unfolded {
-        lines.extend(wrapped(group_lines(&s.blocks[i..end], s, v, th, o, true, width)));
-        owners.resize(lines.len(), Some(RUN_ROW + i));
-        for (k, step) in s.blocks[i..end].iter().enumerate().map(|(k, b)| (i + k, b)) {
-            let mut body = block_lines(step, k, s, v, th, o, v.open.contains(&k), width.saturating_sub(2), whole);
-            for (l, cont) in &mut body {
-                l.spans.insert(0, Span::raw("  "));
-                cont.insert(0, Span::raw("  "));
-            }
-            lines.extend(wrapped(body));
-            owners.resize(lines.len(), Some(k));
-        }
-        return lines.len() - before;
-    }
-    let rows = || wrapped(if grouped { group_lines(&s.blocks[i..end], s, v, th, o, false, width) } else { block_lines(b, i, s, v, th, o, open, width, whole) });
-    match steady(b, i, s, v, open).filter(|_| !grouped) {
+    let rows = || wrapped(block_lines(b, i, s, v, th, o, open, width, whole));
+    match steady(b, i, s, v, open) {
         Some(key) => lines.extend(kept_rows(i, key, th, width, s.blocks.len(), rows)),
         None => lines.extend(rows()),
     }
@@ -3873,7 +3954,7 @@ fn item_rows(i: usize, end: usize, run: bool, s: &Session, v: &View, th: &Theme,
             l.style = l.style.bg(th.surface);
         }
     }
-    owners.resize(lines.len(), Some(if grouped && steps { RUN_ROW + i } else { i }));
+    owners.resize(lines.len(), Some(i));
     lines.len() - before
 }
 
@@ -3884,8 +3965,7 @@ pub fn transcript_rows(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize
     // a live session before its first message opens on who and where it is, as Claude Code's does; the lane's notice
     // ("lane default: opus-5-5 medium · repo profile (…)") is in it (until 0.1.180 that debug line was the whole screen)
     // (once the lane is known, and only while nothing but notices has come)
-    let lane = |b: &Block| matches!(b, Block::Notice { text, .. } if text.starts_with("lane "));
-    let fresh = v.live && s.blocks.iter().all(|b| matches!(b, Block::Notice { .. } | Block::News(_))) && s.blocks.iter().any(lane);
+    let fresh = v.live && s.blocks.iter().all(|b| matches!(b, Block::Notice { .. } | Block::News(_))) && s.blocks.iter().any(lane_note);
     let mut i = 0;
     if fresh {
         out.lines = welcome(s, v, th, width);
@@ -3913,7 +3993,7 @@ pub fn transcript_rows(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize
         }
     }
     while i < s.blocks.len() {
-        if fresh && lane(&s.blocks[i]) {
+        if fresh && lane_note(&s.blocks[i]) {
             i += 1;
             continue;
         }
@@ -3951,7 +4031,8 @@ pub fn transcript_rows(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize
         out.gap(rows);
     }
     if let Some(t) = asked_elsewhere(s, v) {
-        out.gap(tool_lines(&t, s, v, th, o, true, true, width).into_iter().flat_map(|(l, cont)| wrap(l, width.max(10), &cont)));
+        let rows = if o.group_tools { steps::question(&t, s, v, th, o, width) } else { tool_lines(&t, s, v, th, o, true, true, width) };
+        out.gap(rows.into_iter().flat_map(|(l, cont)| wrap(l, width.max(10), &cont)));
     }
     out.last.1 = out.lines.len() - before;
     let footer = background_lines(s, v, th, width);
@@ -3978,13 +4059,12 @@ fn asked_elsewhere(s: &Session, v: &View) -> Option<Tool> {
     let (name, input) = s.asked.front().filter(|_| v.asking.is_some())?;
     let here = s.asked_call().is_some_and(|i| matches!(&s.blocks[i], Block::Tool(x) if x.name == *name && x.input == *input));
     (!here && !matches!(name.as_str(), "ExitPlanMode" | "AskUserQuestion")).then(|| Tool {
-        id: String::new(), name: name.clone(), input: input.clone(), result: None, error: false, started_ms: v.clock_ms, done_ms: None, sub: None, at: None,
+        id: String::new(), name: name.clone(), input: input.clone(), result: None, error: false, started_ms: v.clock_ms, done_ms: None, sub: None, at: None, tests: None, word: None,
     })
 }
 
-/// The line of a run of steps (zen folds one into a line) is owned by `RUN_ROW + its first block`: a click there shows
-/// the steps under it, or folds them again. Until review 39 it was its first block's: a click on "ran 8 tools ▸" opened
-/// that one alone, and left "ran 7 tools ▸" under it.
+/// A folded run's row that stands for several calls (zen: the files read, a command that ran again) is owned by `RUN_ROW +
+/// the first of them`: a click there shows them under it, or folds them again. One that stands for one call is that call's.
 pub const RUN_ROW: usize = usize::MAX / 2;
 
 /// A block a run folds into one line with the ones beside it.
@@ -3997,30 +4077,19 @@ fn run_end(blocks: &[Block], i: usize) -> usize {
     i + blocks[i..].iter().take_while(|b| foldable(b)).count()
 }
 
-/// The run shows its steps: a click on its line asked for them, or one of them is open.
-fn run_open(v: &View, i: usize, end: usize) -> bool {
-    v.open.contains(&(RUN_ROW + i)) || (i..end).any(|k| v.open.contains(&k))
-}
-
-/// A click on the transcript's row of `row` (a block, or a run's line) opens it, or closes it again. A run with one call
-/// shows that one open at once. The line clicked stays where it is.
+/// A click on the transcript's row of `row` (a block, or a folded run's row of several) opens it, or closes it again. The
+/// line clicked stays where it is.
 pub fn toggle(s: &Session, v: &mut View, row: usize) {
     HOLD.set(true);
-    let Some(i) = row.checked_sub(RUN_ROW).filter(|i| *i < s.blocks.len()) else {
-        if !v.open.remove(&row) {
-            v.open.insert(row);
-        }
-        return;
+    let calls = match row.checked_sub(RUN_ROW).filter(|i| *i < s.blocks.len()) {
+        Some(i) => steps::calls_of(i, s, v),
+        None => vec![],
     };
-    let end = run_end(&s.blocks, i);
-    if run_open(v, i, end) {
-        v.open.retain(|k| *k != row && !(i..end).contains(k));
-        return;
-    }
-    v.open.insert(row);
-    let mut calls = (i..end).filter(|k| matches!(s.blocks[*k], Block::Tool(_)));
-    if let (Some(one), None) = (calls.next(), calls.next()) {
-        v.open.insert(one);
+    // (its own steps opened under it fold with it)
+    if v.open.contains(&row) || calls.iter().any(|k| v.open.contains(k)) {
+        v.open.retain(|k| *k != row && !calls.contains(k));
+    } else {
+        v.open.insert(row);
     }
 }
 
@@ -4086,7 +4155,7 @@ fn working_row(s: &Session, v: &View, th: &Theme) -> Line<'static> {
     if s.run_output() > 0 {
         facts.push(format!("↓ {} tokens", human(s.run_output())));
     }
-    facts.push(doing(s));
+    facts.extend(doing(s).map(String::from));
     // a call held open with nothing coming: how long, from half a minute on
     if let Some(secs) = s.silent_for(v.clock_ms) {
         facts.push(format!("no output for {}", wait_str(secs.floor())));
@@ -4096,35 +4165,18 @@ fn working_row(s: &Session, v: &View, th: &Theme) -> Line<'static> {
     Line::from(spans)
 }
 
-/// What the run does now, in a few words: "editing main.rs", "running ls -la", "thinking". Of several steps at once the one
-/// that began first, and how many more.
-fn doing(s: &Session) -> String {
-    let open = s.open_calls();
-    match (s.activity, open.first()) {
-        (Activity::Verifying, _) => "running the tests".into(),
+/// What the run does now, in a word or two. A step at work has its row right above ("⠋ running  make all"): saying it again
+/// here showed one command twice, with two spinners beside it (review 55).
+fn doing(s: &Session) -> Option<&'static str> {
+    Some(match s.activity {
+        Activity::Verifying => "running the tests",
         // claude's or the own loop's summary call: no output streams while it runs (a minute on a 900k context)
-        _ if s.compacting.is_some() => "compacting the conversation".into(),
-        (_, Some(t)) => {
-            let name = short_name(&t.name);
-            let verb = match name {
-                "edit" | "write" | "NotebookEdit" => "editing",
-                "read" => "reading",
-                "bash" => "running",
-                "Grep" | "Glob" | "search" | "WebSearch" => "searching",
-                "fetch" | "WebFetch" => "fetching",
-                "earlier" => "looking up earlier work:",
-                _ => name,
-            };
-            let more = if open.len() > 1 { format!(", {} more", open.len() - 1) } else { String::new() };
-            match tool_summary(t, s) {
-                what if what == "…" || what.is_empty() => format!("{verb}{more}"),
-                what => format!("{verb} {}{more}", ellipsis(&what, 40)),
-            }
-        }
-        (Activity::Writing, _) => "writing".into(),
-        _ if s.waiting_note.is_some() => "waiting for the provider".into(),
-        _ => "thinking".into(),
-    }
+        _ if s.compacting.is_some() => "compacting the conversation",
+        _ if !s.open_calls().is_empty() => return None,
+        Activity::Writing => "writing",
+        _ if s.waiting_note.is_some() => "waiting for the provider",
+        _ => "thinking",
+    })
 }
 
 /// The rows of a running background task under the transcript are owned by `TASK_ROW + its place in View::running`, not
@@ -4203,10 +4255,11 @@ fn stay(of: usize, area: Rect, rows: &Rows, scroll: usize) -> usize {
     let clamped = |scroll: usize| if len <= height { 0 } else { scroll.min(len - height + usize::from(height > 2)) };
     let Some(was) = PLACE.get().filter(|p| p.of == of && (hold || p.scroll > 0 && scroll > 0)) else { return clamped(scroll) };
     let top = was.at.and_then(|(o, by)| {
-        // a step alone, or in its run's line: zen folds what cockpit lists
-        let runs = |o: usize| (0..len).rev().find(|k| rows.owner(*k).is_some_and(|x| (RUN_ROW..TASK_ROW).contains(&x) && x - RUN_ROW <= o));
+        // a step alone, or in a row with others: zen folds what cockpit lists
+        let of = |x: usize| if (RUN_ROW..TASK_ROW).contains(&x) { x - RUN_ROW } else { x };
         let first = |o: usize| rows.find(0..len, |x| x == Some(o));
-        let from = first(o).or_else(|| if o >= RUN_ROW { first(o - RUN_ROW) } else { runs(o) })?;
+        let near = |o: usize| (0..len).rev().find(|k| rows.owner(*k).is_some_and(|x| of(x) <= o));
+        let from = first(o).or_else(|| first(of(o))).or_else(|| near(of(o)))?;
         let to = rows.find(from..len, |x| x.is_some() && x != rows.owner(from)).unwrap_or(len);
         Some((from + by).min(to.saturating_sub(1)))
     }).unwrap_or(was.top);
@@ -4552,17 +4605,17 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             let text = if text == crate::session::CLAUDE_NOT_SIGNED_IN { CLAUDE_NOT_SIGNED_IN } else { text.as_str() };
             // tazuna's joins as commas, opened too: notices are mostly tazuna's own wording, and ctrl-o opens them all (a
             // provider's own rare " · " reads as well as a comma)
-            let shown = if open { commas(text) } else { commas(&readable_notice(text).or_else(|| lane_notice(text)).or_else(|| model_notice(text)).unwrap_or_else(|| text.to_string())) };
-            vec![(
-                Line::from(vec![
-                    Span::styled(if *error { "! " } else { "· " }, st(if *error { th.err } else { th.faint })),
-                    // cut only where that saves room: "(+6 chars · click to show)" took 26 to hide 6 (design review 11)
-                    Span::styled(if open || shown.chars().count() <= NOTICE_CHARS + 30 { shown } else {
-                        format!("{}… (+{} chars, {})", shown.chars().take(NOTICE_CHARS).collect::<String>(), shown.chars().count() - NOTICE_CHARS, if v.live { "click to show" } else { "e to expand" })
-                    }, st(if *error { th.err } else { th.dim })),
-                ]),
-                vec![Span::raw("  ")],
-            )]
+            let shown = if open { commas(&lane_notice(text).unwrap_or_else(|| text.to_string())) } else { commas(&readable_notice(text).or_else(|| lane_notice(text)).or_else(|| model_notice(text)).unwrap_or_else(|| text.to_string())) };
+            // (a page of an error is the provider's; tazuna's own words are asked for, /data's among them)
+            let most = if *error { NOTICE_WHOLE } else { NOTICE_WHOLE * 2 };
+            // cut only where that saves rows: "(+6 chars · click to show)" took 26 to hide 6 (design review 11), and a
+            // refusal of three rows hid its last 50, which said how to go on (review 55)
+            let shown = if open || shown.chars().count() <= most { shown } else {
+                format!("{}… (+{} chars, {})", shown.chars().take(most / 2).collect::<String>().trim_end(), shown.chars().count() - most / 2, if v.live { "click to show" } else { "e to expand" })
+            };
+            let mut line = vec![Span::styled(if *error { "! " } else { "· " }, st(if *error { th.err } else { th.faint }))];
+            line.extend(with_commands(&shown, st(if *error { th.err } else { th.dim }), th));
+            vec![(Line::from(line), vec![Span::raw("  ")])]
         }
         // the first session after an upgrade (versions::update_news): a heading, then a line per version brought (its
         // title under the version, wrapped beside it), then where every note is. One dim line of "   " gaps read as a run-on
@@ -4707,10 +4760,26 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                 _ if is_free => "free".into(),
                 _ => d.run_cost.map_or("cost not known".into(), |c| format!("{}{}", near(d.estimate, d.basis), usd(c))),
             };
-            let mut first = vec![Span::styled(format!("{glyph} {word}"), st(color).add_modifier(Modifier::BOLD)), Span::styled(format!("  {}  {}", whole(&took), whole(&cost)), st(th.dim))];
             let files = &d.changes;
-            first.extend(file_spans(files, th));
-            if !files.is_empty() && !v.expand_all {
+            let mut first = vec![Span::styled(format!("{glyph} {word}"), st(color).add_modifier(Modifier::BOLD))];
+            if o.group_tools {
+                // zen: what came of it in one row: the files and their lines, its tests, the money. The files' names are on
+                // their own rows above, and under this one once it is opened (review 55)
+                first.push(Span::styled(format!("  {}", whole(&took)), st(th.dim)));
+                first.extend(if steps::on_rows(files, s, i) { files_whole(files, th) } else { file_spans(files, th) });
+                if let Some((passed, failed)) = d.tests {
+                    let all = passed + failed;
+                    first.push(if failed == 0 { Span::styled(format!("   {}", whole(&format!("{all} test{} pass", if all == 1 { "" } else { "s" }))), st(th.dim)) }
+                        else { Span::styled(format!("   {}", whole(&format!("{failed} of {all} tests fail"))), st(th.err)) });
+                }
+                first.push(Span::styled(format!("   {}", whole(&cost)), st(th.ink2)));
+                first.push(Span::styled(if open { FOLD_OPEN } else { FOLD_SHUT }, st(th.faint)));
+            } else {
+                first.push(Span::styled(format!("  {}  {}", whole(&took), whole(&cost)), st(th.dim)));
+                first.extend(file_spans(files, th));
+            }
+            if o.group_tools {
+            } else if !files.is_empty() && !v.expand_all {
                 first.push(Span::styled(format!("   {}", whole(if v.live { "ctrl-o steps" } else { "e steps" })), st(th.faint)));
             } else if files.is_empty() && !open {
                 first.push(Span::styled(FOLD_SHUT, st(th.faint)));
@@ -4727,24 +4796,25 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                 };
                 out.push((Line::from(Span::styled(format!("  {first}↑ your message again   /model to switch"), st(th.accent))), vec![Span::raw("  ")]));
             }
-            // Zen quiet mini-receipt line under completed turns matching Desktop's receipt bar (review 24, S5)
-            if o.group_tools && !open {
+            // opened in zen: what it read and wrote, then each changed file, then each call
+            if o.group_tools && open {
                 let ru = &d.run_usage;
                 let rin = ru.total_in();
                 if rin > 0 || ru.output > 0 {
-                    let mut rec = vec![Span::styled("  ", st(th.faint))];
-                    if rin > 0 {
-                        rec.push(Span::styled(format!("{} in", human(rin)), st(th.faint)));
-                        if ru.cache_read > 0 {
-                            rec.push(Span::styled(format!(" ({}% cached)", pct_tenths(ru.cache_read, rin)), st(th.faint)));
-                        }
-                        rec.push(Span::styled("   ", st(th.faint)));
+                    let cached = if ru.cache_read > 0 { format!(" ({}% cached)", pct_tenths(ru.cache_read, rin)) } else { String::new() };
+                    let sent = if rin > 0 { format!("{} in{cached}   ", human(rin)) } else { String::new() };
+                    out.push((Line::from(Span::styled(format!("  {sent}{} out", human(ru.output)), st(th.dim))), vec![Span::raw("  ")]));
+                }
+                if files.len() > 1 {
+                    for f in files.iter().take(12) {
+                        let mut row = file_spans(std::slice::from_ref(f), th);
+                        row[0].content = row[0].content.trim_start().to_string().into();
+                        row.insert(0, Span::raw("  "));
+                        out.push((Line::from(row), vec![Span::raw("    ")]));
                     }
-                    rec.push(Span::styled(format!("{} out", human(ru.output)), st(th.faint)));
-                    if v.live {
-                        rec.push(Span::styled("   /copy", st(th.faint)));
+                    if files.len() > 12 {
+                        out.push((Line::from(Span::styled(format!("  +{} more", files.len() - 12), st(th.faint))), vec![Span::raw("  ")]));
                     }
-                    out.push((Line::from(rec), vec![Span::raw("  ")]));
                 }
             }
             if open {
@@ -4816,6 +4886,24 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             out
         }
     }
+}
+
+/// The files a run changed, as a whole: one by its name, more as how many, with the lines they gained and lost. For a run
+/// whose rows name them all (`steps::on_rows`).
+fn files_whole(files: &[crate::session::FileChange], th: &Theme) -> Vec<Span<'static>> {
+    if files.len() < 2 {
+        return file_spans(files, th);
+    }
+    let counted: Vec<_> = files.iter().filter(|f| !f.uncounted && !f.rewritten).collect();
+    let (added, removed) = counted.iter().fold((0, 0), |(a, r), f| (a + f.added, r + f.removed));
+    let mut out = vec![Span::styled(format!("   {}", whole(&files_n(files.len()))), st(th.text))];
+    if added > 0 {
+        out.push(Span::styled(format!("\u{a0}+{added}"), st(th.ok)));
+    }
+    if removed > 0 {
+        out.push(Span::styled(format!("\u{a0}−{removed}"), st(th.err)));
+    }
+    out
 }
 
 /// The files a run changed, for the line under it: the first four by name with their lines, then how many more.
@@ -4992,6 +5080,12 @@ fn prompt_lines(p: &str, th: &Theme, open: bool, width: usize, live: bool) -> Ve
 /// `full`: a click opened this one call, so it shows whole; ctrl-o opens every call, each up to a screenful.
 #[allow(clippy::too_many_arguments)]
 fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool, full: bool, width: usize) -> Vec<Prefixed> {
+    tool_rows(false, t, s, v, th, o, open, full, width)
+}
+
+/// `under`: only what stands under the call's own row, which a folded run's row takes the place of (steps.rs).
+#[allow(clippy::too_many_arguments)]
+fn tool_rows(under: bool, t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool, full: bool, width: usize) -> Vec<Prefixed> {
     let arg = |k: &str| tool_arg(t, k);
     let name = short_name(&t.name);
     // the call a question is about shows what it would do, all of it: a script stood here as its first line, and the
@@ -5000,22 +5094,25 @@ fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool,
     let itself = || s.asked.front().is_some_and(|(n, i)| *n == t.name && *i == t.input);
     let waits = (asked(t, s, v) && !matches!(name, "ExitPlanMode" | "AskUserQuestion") && (!matches!(name, "Agent" | "Task") || itself())) || t.id.is_empty();
     let open = open || waits;
-    let (glyph, gcolor) = match (&t.result, t.error) {
-        (None, _) if waits || asked(t, s, v) => ("?", th.warn),
+    let (glyph, gcolor) = match &t.result {
+        None if waits || asked(t, s, v) => ("?", th.warn),
         // cut off when its run was stopped: it has an end and no result
-        (None, _) if t.done_ms.is_some() => ("■", th.dim),
-        (None, _) if behind(t, s, v) => ("·", th.faint),
-        (None, _) => (spinner(v.clock_ms), th.accent),
-        (Some(_), _) if t.declined() || t.stopped() => ("■", th.dim),
-        (Some(_), false) => ("✓", th.ok),
-        (Some(_), true) => ("✗", th.err),
+        None if t.done_ms.is_some() => ("■", th.dim),
+        None if behind(t, s, v) => ("·", th.faint),
+        None => (spinner(v.clock_ms), th.accent),
+        Some(_) if t.declined() || t.stopped() => ("■", th.dim),
+        Some(_) if t.failed() => ("✗", th.err),
+        // a pipe hides how it went
+        Some(_) if t.unclear() => ("⌁", th.faint),
+        Some(_) => ("✓", th.ok),
     };
     // each fact whole, so the row's fold mark takes no half of one with it (`wrap`)
     let mut meta = whole(&match (&t.result, name) {
-        (Some(_), _) if t.declined() => "declined".to_string(),
+        (Some(_), _) if t.declined() => t.no().unwrap_or_default().to_string(),
         (Some(_), _) if t.stopped() => "stopped".to_string(),
-        // a failed command says how it ended ("exit 1"), anything else "error"
+        // a failed command says how it ended ("exit 1"), or its tests did, anything else "error"
         (Some(r), _) if t.error => crate::session::exit_line(r).and_then(|l| l.strip_prefix("[exit ")).map_or("error".to_string(), |c| format!("exit {}", c.trim_end_matches(']'))),
+        (Some(_), _) if t.failed() => t.tests.map_or("failed".to_string(), |n| format!("{} failed", n.1)),
         (Some(_), "edit") => {
             let (added, removed) = change_counts(arg("old"), arg("new"));
             format!("+{added} −{removed}")
@@ -5055,7 +5152,7 @@ fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool,
     }
     let cut = long || !script.is_empty();
     let prompt = if matches!(name, "Agent" | "Task") { t.input["prompt"].as_str().unwrap_or_default() } else { "" };
-    let more = cut || !prompt.is_empty() || (!t.declined() && t.result.as_deref().is_some_and(|r| !r.trim().is_empty()));
+    let more = cut || !prompt.is_empty() || (!t.unsaid() && t.result.as_deref().is_some_and(|r| !r.trim().is_empty()));
     if more && !matches!(name, "edit" | "TodoWrite") {
         meta.push_str(if open { FOLD_OPEN } else { FOLD_SHUT });
     }
@@ -5071,7 +5168,8 @@ fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool,
     if fits {
         head.push(Span::styled(meta.clone(), st(th.faint)));
     }
-    let mut out = vec![(Line::from(head), vec![Span::raw("         ")])];
+    let mut out = if under { vec![] } else { vec![(Line::from(head), vec![Span::raw("         ")])] };
+    let name_at = if under { steps::NAME } else { 9 };
     // a click opens one call whole; ctrl-o opens all, each up to a screenful
     let limit = if name == "edit" && !open { TOOL_LINES } else if name == "TodoWrite" { 30 } else if full { 400 } else { TOOL_LINES * 2 };
     // what the limit leaves out, and that a click has it (the mouse opens no replay's rows)
@@ -5079,14 +5177,14 @@ fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool,
     if open {
         let most = if waits { script.len() } else { limit };
         out.extend(script.iter().take(most).map(|l| {
-            let in_at = 9 + l.len() - l.trim_start().len();
-            (Line::from(vec![Span::raw("         "), Span::styled(l.clone(), st(th.dim))]), vec![Span::raw(" ".repeat((in_at + 2).min(width / 2)))])
+            let in_at = name_at + l.len() - l.trim_start().len();
+            (Line::from(vec![Span::raw(" ".repeat(name_at)), Span::styled(l.clone(), st(th.dim))]), vec![Span::raw(" ".repeat((in_at + 2).min(width / 2)))])
         }));
         if script.len() > most {
-            out.push((Line::from(vec![Span::raw("         "), Span::styled(left_out(script.len() - most), st(th.faint))]), vec![Span::raw("         ")]));
+            out.push((Line::from(vec![Span::raw(" ".repeat(name_at)), Span::styled(left_out(script.len() - most), st(th.faint))]), vec![Span::raw(" ".repeat(name_at))]));
         }
     }
-    if !fits && !meta.is_empty() {
+    if !fits && !meta.is_empty() && !under {
         out.push((Line::from(vec![Span::raw("         "), Span::styled(meta.trim_start().to_string(), st(th.faint))]), vec![Span::raw("         ")]));
     }
     // edits always show their diff: it is the most useful thing on screen; an opened write its content, as all new
@@ -5138,8 +5236,9 @@ fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool,
             .collect(),
         // a JSON reply laid out, and a line past three screen widths cut: one 4,000-character line of a gh query filled
         // the screen as a wall (design review 5)
-        _ if open && !t.declined() => {
-            let raw = t.result.as_deref().unwrap_or_default();
+        _ if open && !t.unsaid() => {
+            // (npm and others open their output with an empty line)
+            let raw = t.result.as_deref().unwrap_or_default().trim_start_matches(['\r', '\n']);
             let pretty = raw.trim_start().starts_with(['{', '[']).then(|| serde_json::from_str::<serde_json::Value>(raw).ok()).flatten()
                 .and_then(|j| serde_json::to_string_pretty(&j).ok());
             let room = width.max(40) * 3;
@@ -5171,101 +5270,6 @@ fn steps_n(n: usize) -> String {
 /// "1 line", "2 lines".
 fn lines_n(n: usize) -> String {
     if n == 1 { "1 line".into() } else { format!("{n} lines") }
-}
-
-/// One quiet line for a run of tool calls: "⌁ ran 4 commands · bash ×3 read ×1 · 210 lines".
-/// `open`: its steps are drawn under it.
-fn group_lines(blocks: &[Block], s: &Session, v: &View, th: &Theme, o: &Opts, open: bool, width: usize) -> Vec<Prefixed> {
-    let tools: Vec<&Tool> = blocks.iter().filter_map(|b| if let Block::Tool(t) = b { Some(t) } else { None }).collect();
-    let thought: u64 = blocks.iter().map(|b| if let Block::Thinking { tokens, .. } = b { *tokens } else { 0 }).sum();
-    let approx = if blocks.iter().any(|b| matches!(b, Block::Thinking { exact: false, .. })) { "~" } else { "" };
-    let thinking_now = matches!(blocks.last(), Some(Block::Thinking { live: true, .. }));
-    // the call a permission question is about has not run: it waits for the answer ("? ran 1 tool … 0 lines", design review 11)
-    let waits = tools.iter().copied().find(|t| asked(t, s, v));
-    // any other open call keeps the spinner and its line
-    // (one its run's end cut off is none: the line kept its spinner under "■ Stopped", review 43)
-    let running = tools.iter().copied().find(|t| t.open() && !waits.is_some_and(|w| std::ptr::eq(*t, w)) && !behind(t, s, v));
-    let mut counts: Vec<(&str, usize)> = Vec::new();
-    // what ran: not the one that waits, nor one the user said no to
-    // (nor, while a question is open, the calls queued behind it: "⠋ ran 2 tools" over a question about the first)
-    // (nor one still at work beside others that ended: its command stands under the line)
-    let ended = tools.iter().any(|t| t.result.is_some() && !t.declined() && !t.stopped());
-    let did: Vec<&Tool> = tools.iter().copied().filter(|t| !(t.open() && (waits.is_some() || ended)) && !t.declined() && !t.stopped()).collect();
-    let stopped: Vec<&str> = tools.iter().filter(|t| t.stopped() && !t.declined()).map(|t| short_name(&t.name)).collect();
-    for t in &did {
-        let n = short_name(&t.name);
-        match counts.iter_mut().find(|(k, _)| *k == n) {
-            Some((_, c)) => *c += 1,
-            None => counts.push((n, 1)),
-        }
-    }
-    let lines: usize = did.iter().filter_map(|t| t.result.as_ref()).map(|r| r.lines().count()).sum();
-    let said_no = tools.iter().filter(|t| t.declined()).count();
-    // a failed call a later one of the same command passed is "retried", quiet (review 16: `python` not found, then `python3`
-    // passed, and the turn read "1 failed" in red); the window says the same (Transcript.tsx sameRun)
-    let retried = did.iter().enumerate().filter(|(i, t)| t.error && did[i + 1..].iter().any(|l| !l.error && l.result.is_some() && same_run(t, l, &s.cwd))).count();
-    let errors = did.iter().filter(|t| t.error).count() - retried;
-    let ran = did.len();
-    // each count whole: the row wraps between them ("2" / "failed" at 80 columns, design review 13)
-    let mix = counts.iter().map(|(n, c)| whole(&format!("{n} ×{c}"))).collect::<Vec<_>>().join("  ");
-    let busy = (running.is_some() || thinking_now) && waits.is_none();
-    let what = match (ran, thinking_now) {
-        (0, false) if !stopped.is_empty() && said_no == 0 => match &stopped[..] {
-            [one] => format!("stopped {one}"),
-            all => format!("stopped {} tools", all.len()),
-        },
-        (0, false) if said_no > 0 => format!("declined {}", tools.iter().filter(|t| t.declined()).map(|t| short_name(&t.name)).collect::<Vec<_>>().join(", ")),
-        (0, _) => "thinking".to_string(),
-        // none has ended yet: "ran 1 tool   0 lines" stood over a command that was running (review 43)
-        (1, _) if !ended && running.is_some() => format!("running {}", short_name(&did[0].name)),
-        (n, _) if !ended && running.is_some() => format!("running {n} tools"),
-        (n, true) => format!("ran {n} tools, thinking"),
-        (1, false) => "ran 1 tool".to_string(),
-        (n, false) => format!("ran {n} tools"),
-    };
-    let mut spans = vec![
-        // the call a question is about waits for the user: no spinner, and it is drawn under this line, not counted in it
-        Span::styled(if busy { format!("{} ", spinner(v.clock_ms)) } else { "⌁ ".into() }, st(if busy { th.accent } else { th.faint })),
-        Span::styled(whole(&what), st(th.dim)),
-        Span::styled(if ran == 0 { String::new() } else { if !ended && (running.is_some() || waits.is_some()) { if ran > 1 { format!("   {mix}") } else { String::new() } } else { format!("   {mix}   {}", whole(&lines_n(lines))) } }, st(th.faint)),
-    ];
-    if thought > 0 {
-        spans.push(Span::styled(format!("   {}", whole(&format!("thought {approx}{thought} tok"))), st(th.faint)));
-    }
-    if errors > 0 {
-        spans.push(Span::styled(format!("   {}", whole(&format!("{errors} failed"))), st(th.err)));
-    }
-    if retried > 0 {
-        spans.push(Span::styled(format!("   {}", whole(&format!("{retried} retried"))), st(th.faint)));
-    }
-    if said_no > 0 && ran > 0 {
-        spans.push(Span::styled(format!("   {}", whole(&format!("{said_no} declined"))), st(th.faint)));
-    }
-    if !stopped.is_empty() && (ran > 0 || said_no > 0) {
-        spans.push(Span::styled(format!("   {}", whole(&format!("{} stopped", stopped.len()))), st(th.faint)));
-    }
-    // show ▸ chevron on folded Zen tool group so users see it opens on click or ctrl-o (review 24, C5)
-    if open || (!busy && waits.is_none()) {
-        spans.push(Span::styled(if open { FOLD_OPEN } else { FOLD_SHUT }, st(th.faint)));
-    }
-    let mut out = vec![(Line::from(spans), vec![Span::raw("  ")])];
-    if waits.is_some() && ran == 0 && thought == 0 && said_no == 0 {
-        out.clear(); // nothing ran before the question
-    }
-    if open {
-        return out;
-    }
-    // what the question is about, as the other designs show it: the command, the edit's diff, the file's content. Zen
-    // asked "allow edit: main.rs" with only the file's name above it (design review 11)
-    // a plan to approve is the text above the question, a question to the user is the question: their call's raw JSON says
-    // neither again; any other tool is its one-line summary
-    if let Some(t) = waits.filter(|t| !matches!(t.name.as_str(), "ExitPlanMode" | "AskUserQuestion")) {
-        out.extend(tool_lines(t, s, v, th, o, false, false, width));
-    }
-    if let Some(t) = running {
-        out.push((Line::from(vec![Span::raw("  "), Span::styled(tool_summary(t, s), st(th.faint).add_modifier(Modifier::ITALIC))]), vec![Span::raw("  ")]));
-    }
-    out
 }
 
 /// Just enough markdown for agent replies, read as the window reads it (desktop lib/markdown.tsx): headings, lists, quotes
@@ -5621,8 +5625,14 @@ fn said_plain(s: &str) -> String {
 /// or `$…$` fences. Only what reads as TeX counts (`looks_like_tex`): shell and regular expressions use the same marks
 /// ("$XDG_CONFIG_HOME/$APP_NAME", "cd $(git rev-parse …)/$DIR", "kill $$", "\(abc\)" in a BRE), and a formula `math` cannot
 /// set stays as written, fences and all: half-converted TeX reads worse than its source. A `$…$` also counts only as Pandoc
-/// reads it (no space inside either `$`, no digit after the closing one, design review 13).
+/// reads it (no space inside either `$`, no digit after the closing one, design review 13). Beside a formula, a small one is
+/// one too ("attempt $n$ is $t_n = 2^{n-1}$"): alone, "a $x$ variable" stays as it is (review 55).
 fn tex(s: &str) -> Vec<(String, bool)> {
+    let sure = tex_runs(s, false);
+    if sure.iter().any(|r| r.1) { tex_runs(s, true) } else { sure }
+}
+
+fn tex_runs(s: &str, small: bool) -> Vec<(String, bool)> {
     let (mut out, mut plain, mut rest) = (vec![], String::new(), s);
     while let Some(at) = rest.find(['$', '\\']) {
         let fence = [("$$", "$$"), ("\\(", "\\)"), ("\\[", "\\]"), ("$", "$")].into_iter().find(|(o, _)| rest[at..].starts_with(o));
@@ -5631,7 +5641,7 @@ fn tex(s: &str) -> Vec<(String, bool)> {
             let end = from + rest[from..].find(c)?;
             let body = &rest[from..end];
             let pandoc = o != "$" || !(body.starts_with([' ', '(', '{']) || body.ends_with(' ') || rest[end + 1..].starts_with(|d: char| d.is_ascii_digit()));
-            if pandoc && looks_like_tex(body, o == "$$") { math(body).map(|m| (m, end + c.len())) } else { None }
+            if pandoc && (looks_like_tex(body, o == "$$") || small && small_tex(body)) { math(body).map(|m| (m, end + c.len())) } else { None }
         });
         match found {
             Some((m, end)) => {
@@ -5660,37 +5670,172 @@ fn looks_like_tex(body: &str, display: bool) -> bool {
     (display && body.contains('^')) || body.contains("_{") || body.contains("^{") || body.as_bytes().windows(2).any(|w| w[0] == b'\\' && w[1].is_ascii_alphabetic())
 }
 
-/// Simple TeX as text: Greek letters and a few symbols as Unicode, `t_{lookup}` as `t_lookup`; None for anything else
-/// (`\frac`, `\sum`, braces left over).
+/// A formula of a letter or few ("n", "t_n", "n = 3"), where the text beside it has one that is sure.
+fn small_tex(body: &str) -> bool {
+    let mut c = body.chars();
+    c.next().is_some_and(|f| f.is_ascii_alphabetic()) && body.len() <= 24 && body.chars().all(|c| c.is_ascii_alphanumeric() || " _^+-=<>.,()'".contains(c))
+        && (body.len() == 1 || body.contains(['_', '^', '+', '=', '<', '>', '(']))
+}
+
+/// TeX as text: Greek letters and symbols as Unicode, powers raised where every character has a raised form (`2^{n-1}` as
+/// 2ⁿ⁻¹, `x^{ab}` as x^ab, `x^{a+b}` as x^(a+b)), `\frac{a+b}{2}` as (a+b)/2, a sum with its bounds. None for what has no
+/// form in a line (a matrix, an aligned block, a command not known here). Braces were dropped without a word until 0.17:
+/// `2^{n-1}` read "2^n-1", another number (review 55).
 fn math(body: &str) -> Option<String> {
-    const NAMES: [(&str, &str); 45] = [("alpha", "α"), ("beta", "β"), ("gamma", "γ"), ("delta", "δ"), ("epsilon", "ε"), ("varepsilon", "ε"), ("zeta", "ζ"),
+    let (out, rest) = tex_text(body.trim(), 0)?;
+    rest.is_empty().then(|| beside(&out).split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// The marks `tex_command` puts round a fraction and a root, until all of the formula is there (`beside`).
+const FRACTION: char = '\u{e000}';
+const ROOT: char = '\u{e001}';
+const END: char = '\u{e002}';
+
+/// Those marks taken out: a fraction or a root that touches something gets what keeps its value, brackets or a space.
+/// `2\frac{1}{2}` read "21/2", and `\sqrt{2}x` and `\sqrt{2x}` both "√2x" (review 55).
+fn beside(t: &str) -> String {
+    let c: Vec<char> = t.chars().collect();
+    let (mut out, mut open) = (String::new(), vec![]);
+    for (i, x) in c.iter().enumerate() {
+        match *x {
+            FRACTION | ROOT => open.push((*x, out.len())),
+            END => {
+                let Some((mark, at)) = open.pop() else { continue };
+                let next = c.get(i + 1).copied().unwrap_or(' ');
+                let raised = "^_!⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽ⁿ₀₁₂₃₄₅₆₇₈₉".contains(next);
+                let touches = next.is_alphanumeric() || matches!(next, '(' | '[' | '√' | '∑' | '∏' | '∫' | FRACTION | ROOT);
+                let (was, far) = (out[..at].chars().next_back().unwrap_or(' '), out[..at].trim_end());
+                let whole = |t: &str| t.chars().all(|c| c.is_ascii_digit() || c == '/');
+                if mark == ROOT && touches && !raised {
+                    out.push(' ');
+                } else if mark == FRACTION && was.is_ascii_digit() && !touches && !raised && whole(&out[at..]) {
+                    // a mixed number: two and a half
+                    out.insert(at, ' ');
+                } else if raised || mark == FRACTION && (touches || was.is_alphanumeric() || matches!(was, ')' | ']' | '\'') || far.ends_with(['/', '÷'])
+                    || ["log", "ln", "exp", "sin", "cos", "tan", "gcd"].iter().any(|f| far.strip_suffix(f).is_some_and(|b| !b.ends_with(char::is_alphabetic)))) {
+                    out.insert(at, '(');
+                    out.push(')');
+                }
+            }
+            x => out.push(x),
+        }
+    }
+    out
+}
+
+/// `rest` as text up to the brace that closes it (`depth` over 0) or its end, and what is left after that.
+fn tex_text(mut rest: &str, depth: u8) -> Option<(String, &str)> {
+    let mut out = String::new();
+    while let Some(c) = rest.chars().next() {
+        match c {
+            '}' if depth > 0 => return Some((out, &rest[1..])),
+            '}' | '&' => return None,
+            '{' | '\\' => {
+                let (t, r) = tex_arg(rest, depth)?;
+                out.push_str(&t);
+                rest = r;
+            }
+            '_' | '^' => {
+                let (t, r) = tex_arg(&rest[1..], depth)?;
+                out.push_str(&shifted(c, &t));
+                rest = r;
+            }
+            _ => {
+                out.push(c);
+                rest = &rest[c.len_utf8()..];
+            }
+        }
+    }
+    (depth == 0).then_some((out, ""))
+}
+
+/// The one thing at the start of `rest`: a group, a command with what it takes, or a character.
+fn tex_arg(rest: &str, depth: u8) -> Option<(String, &str)> {
+    let rest = rest.trim_start();
+    match rest.chars().next()? {
+        _ if depth > 12 => None,
+        '{' => tex_text(&rest[1..], depth + 1),
+        '\\' => tex_command(&rest[1..], depth),
+        '}' | '&' => None,
+        c => Some((c.to_string(), &rest[c.len_utf8()..])),
+    }
+}
+
+fn tex_command(rest: &str, depth: u8) -> Option<(String, &str)> {
+    const NAMES: [(&str, &str); 95] = [("alpha", "α"), ("beta", "β"), ("gamma", "γ"), ("delta", "δ"), ("epsilon", "ε"), ("varepsilon", "ε"), ("zeta", "ζ"),
         ("eta", "η"), ("theta", "θ"), ("iota", "ι"), ("kappa", "κ"), ("lambda", "λ"), ("mu", "μ"), ("nu", "ν"), ("xi", "ξ"), ("pi", "π"), ("rho", "ρ"),
         ("sigma", "σ"), ("tau", "τ"), ("phi", "φ"), ("varphi", "φ"), ("chi", "χ"), ("psi", "ψ"), ("omega", "ω"), ("Gamma", "Γ"), ("Delta", "Δ"),
         ("Theta", "Θ"), ("Lambda", "Λ"), ("Xi", "Ξ"), ("Pi", "Π"), ("Sigma", "Σ"), ("Phi", "Φ"), ("Psi", "Ψ"), ("Omega", "Ω"), ("times", "×"),
-        ("cdot", "·"), ("le", "≤"), ("leq", "≤"), ("ge", "≥"), ("geq", "≥"), ("ne", "≠"), ("neq", "≠"), ("to", "→"), ("infty", "∞"), ("approx", "≈")];
-    let (mut out, mut rest) = (String::new(), body.trim());
-    while let Some(c) = rest.chars().next() {
-        if c == '\\' {
-            let name: String = rest[1..].chars().take_while(char::is_ascii_alphabetic).collect();
-            out.push_str(NAMES.iter().find(|(n, _)| *n == name)?.1);
-            rest = &rest[1 + name.len()..];
-        } else if matches!(c, '_' | '^') && rest[1..].starts_with('{') {
-            let end = rest.find('}')?;
-            let inner = &rest[2..end];
-            if inner.contains(['{', '\\']) {
-                return None;
-            }
-            out.push(c);
-            out.push_str(inner);
-            rest = &rest[end + 1..];
-        } else if matches!(c, '{' | '}') {
-            return None;
-        } else {
-            out.push(c);
-            rest = &rest[c.len_utf8()..];
-        }
+        ("cdot", "·"), ("le", "≤"), ("leq", "≤"), ("ge", "≥"), ("geq", "≥"), ("ne", "≠"), ("neq", "≠"), ("to", "→"), ("infty", "∞"), ("approx", "≈"),
+        ("in", "∈"), ("notin", "∉"), ("subset", "⊂"), ("subseteq", "⊆"), ("cup", "∪"), ("cap", "∩"), ("emptyset", "∅"), ("forall", "∀"), ("exists", "∃"),
+        ("pm", "±"), ("div", "÷"), ("ldots", "…"), ("dots", "…"), ("cdots", "…"), ("rightarrow", "→"), ("leftarrow", "←"), ("Rightarrow", "⇒"), ("implies", "⇒"),
+        ("iff", "⇔"), ("mid", "|"), ("sim", "~"), ("propto", "∝"), ("equiv", "≡"), ("lfloor", "⌊"), ("rfloor", "⌋"), ("lceil", "⌈"), ("rceil", "⌉"),
+        ("partial", "∂"), ("nabla", "∇"), ("ell", "ℓ"), ("circ", "∘"), ("ll", "≪"), ("gg", "≫"), ("land", "∧"), ("lor", "∨"), ("neg", "¬"),
+        // names of functions, read as words
+        ("log", "log"), ("ln", "ln"), ("exp", "exp"), ("sin", "sin"), ("cos", "cos"), ("tan", "tan"), ("gcd", "gcd"), ("bmod", "mod"), ("deg", "deg"),
+        // the size of a bracket and spaces have no form here
+        ("left", ""), ("right", ""), ("quad", " "), ("qquad", " "), ("displaystyle", "")];
+    let name = &rest[..rest.find(|c: char| !c.is_ascii_alphabetic()).unwrap_or(rest.len())];
+    if name.is_empty() {
+        let c = rest.chars().next()?;
+        let t = match c { ',' | ';' | ':' | ' ' => " ".to_string(), '!' => String::new(), '{' | '}' | '%' | '$' | '#' | '_' | '&' => c.to_string(), '|' => "‖".into(), _ => return None };
+        return Some((t, &rest[c.len_utf8()..]));
     }
-    Some(out)
+    let after = &rest[name.len()..];
+    // whole as they are: a letter, a number, a name, with what is raised or lowered on it
+    let plain = |t: &str| t.chars().all(|c| c.is_alphanumeric() || "._^√∞⁺⁻⁼⁽⁾".contains(c) || matches!(c, ROOT | END));
+    let one = |t: &str| if plain(t) { t.to_string() } else { format!("({t})") };
+    // several things beside each other ("2x", "x²y"): over a line they stand as they are, under one and under a root not
+    let several = |t: &str| {
+        let kind = |c: char| if c.is_ascii_digit() || c == '.' { 1 } else if c.is_alphabetic() && c != 'ⁿ' { 2 } else if c.is_alphanumeric() { 3 } else { 0 };
+        t.chars().zip(t.chars().skip(1)).any(|(a, b)| matches!((kind(a), kind(b)), (1, 2) | (2, 1) | (3, 1) | (3, 2)))
+    };
+    let under = |t: &str| if plain(t) && !several(t) { t.to_string() } else { format!("({t})") };
+    match name {
+        "text" | "mathrm" | "textbf" | "textit" | "mathbf" | "mathit" | "operatorname" | "mathcal" | "mathsf" | "mathtt" | "mbox" => {
+            let body = after.trim_start().strip_prefix('{')?;
+            let end = body.find('}')?;
+            (!body[..end].contains(['{', '\\'])).then(|| (body[..end].to_string(), &body[end + 1..]))
+        }
+        "mathbb" => {
+            let (t, r) = tex_arg(after, depth)?;
+            let set = [("R", "ℝ"), ("N", "ℕ"), ("Z", "ℤ"), ("Q", "ℚ"), ("C", "ℂ"), ("P", "ℙ")].into_iter().find(|(k, _)| *k == t).map_or(t.clone(), |(_, v)| v.to_string());
+            Some((set, r))
+        }
+        "frac" | "dfrac" | "tfrac" => {
+            let (a, r) = tex_arg(after, depth)?;
+            let (b, r) = tex_arg(r, depth)?;
+            Some((format!("{FRACTION}{}/{}{END}", one(a.trim()), under(b.trim())), r))
+        }
+        "sqrt" if !after.starts_with('[') => {
+            let (t, r) = tex_arg(after, depth)?;
+            Some((format!("{ROOT}√{}{END}", under(t.trim())), r))
+        }
+        "sum" | "prod" | "int" | "lim" | "max" | "min" => {
+            let sign = match name { "sum" => "∑", "prod" => "∏", "int" => "∫", n => n };
+            let (mut low, mut high, mut r) = (None, None, after);
+            while let Some(k) = r.chars().next().filter(|k| matches!(k, '_' | '^')) {
+                let (t, left) = tex_arg(&r[1..], depth)?;
+                *(if k == '_' { &mut low } else { &mut high }) = Some(t);
+                r = left;
+            }
+            let bounds = match (low, high) { (Some(l), Some(h)) => format!("({l}…{h}) "), (Some(l), None) => format!("({l}) "), (None, Some(h)) => format!("(…{h}) "), (None, None) => String::new() };
+            Some((format!("{sign}{bounds}"), r))
+        }
+        _ => NAMES.iter().find(|(n, _)| *n == name).map(|(_, t)| (t.to_string(), after)),
+    }
+}
+
+/// `t` as a power (`^`) or an index (`_`): in the raised or lowered characters where each has one, else after its mark, in
+/// brackets where it is more than a name or a number.
+fn shifted(mark: char, t: &str) -> String {
+    let t = t.trim();
+    let of = |from: &str, to: &str| {
+        let to: Vec<char> = to.chars().collect();
+        t.chars().map(|c| from.chars().position(|f| f == c).map(|i| to[i])).collect::<Option<String>>().filter(|s| !s.is_empty())
+    };
+    let small = if mark == '^' { of("0123456789+-=()n∘", "⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽⁾ⁿ°") } else { of("0123456789", "₀₁₂₃₄₅₆₇₈₉") };
+    small.unwrap_or_else(|| if t.chars().all(|c| c.is_alphanumeric() || c == '*' || c == '\'') { format!("{mark}{t}") } else { format!("{mark}({t})") })
 }
 
 /// Text split into plain runs and `*emphasised*` or `_emphasised_` ones (true), without their marks. A mark counts only
@@ -5792,7 +5937,8 @@ fn link_at(s: &str, picture: bool) -> Option<(String, Option<String>, usize)> {
     if !file.contains('.') || path.starts_with('/') || path.contains("..") || !path.chars().all(|c| c.is_alphanumeric() || "-._/#:".contains(c)) {
         return None;
     }
-    Some((if title == url { title } else { format!("{title} ({url})") }, None, end + 1))
+    // (named once: "src/retry.ts:14 (src/retry.ts)" said it twice, review 55)
+    Some((if title.contains(path) { title } else { format!("{title} ({url})") }, None, end + 1))
 }
 
 /// An address safe to hand to a terminal or a browser: http(s), printable ASCII, no spaces or control characters (it
@@ -6834,6 +6980,16 @@ mod tests {
     /// Finished blocks' rows come from the cache only while they are made of the same things: an edited reply, a fold, a
     /// new width, another session at the same place, a reply turning hidden, all draw as a fresh render does.
     #[test]
+    fn the_terminals_ground_is_set_and_given_back() {
+        let canvas = Design::Zen.theme().canvas;
+        let Color::Rgb(r, g, b) = canvas else { panic!() };
+        assert_eq!(ground(canvas, Some((1, 2, 3)), true).unwrap(), format!("\x1b]11;rgb:{r:02x}/{g:02x}/{b:02x}\x1b\\"));
+        assert_eq!(ground(canvas, Some((1, 2, 3)), false).unwrap(), "\x1b]11;rgb:01/02/03\x1b\\\x1b]111\x1b\\", "what it said it was, then its own default");
+        // one that did not say what it was may not be able to go back; --theme terminal leaves the terminal's own
+        assert_eq!([ground(canvas, None, true), ground(Color::Reset, Some((1, 2, 3)), true)], [None, None]);
+    }
+
+    #[test]
     fn kept_rows_draw_as_fresh_ones() {
         let fresh = |s: &Session, v: &View, width: usize| {
             KEPT_ROWS.with_borrow_mut(|k| *k = Kept::default());
@@ -6871,7 +7027,7 @@ mod tests {
         t.blocks.push(Block::Text { text: "its own reply".into(), live: false });
         assert_eq!(text(&draw(&t, &v, 100)), text(&fresh(&t, &v, 100)), "another session at the same places");
         // the text after a run of steps was taken back and a step came in its place: the run goes on
-        let step = || Block::Tool(Tool { id: "t".into(), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None });
+        let step = || Block::Tool(Tool { id: "t".into(), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None });
         let words = || Block::Text { text: "words".into(), live: false };
         t.blocks.extend([step(), words(), words()]);
         draw(&t, &v, 100);
@@ -6927,7 +7083,7 @@ mod tests {
     /// messages before stay as they are, and so do the finished steps of the message at work.
     #[test]
     fn a_frame_makes_the_rows_of_the_live_end_only() {
-        let tool = |k: usize| Block::Tool(Tool { id: format!("t{k}"), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None });
+        let tool = |k: usize| Block::Tool(Tool { id: format!("t{k}"), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None });
         let text = |t: &str, live: bool| Block::Text { text: t.into(), live };
         for (o, th) in [(&zen::OPTS, Design::Zen.theme()), (&cockpit::OPTS, Design::Cockpit.theme())] {
             let mut s = Session::new("", "medium");
@@ -7076,6 +7232,24 @@ mod tests {
         assert_eq!(super::lane_notice("lane default: opus-5-5 medium · repo profile (4150 tracked files)").as_deref(), Some("started on Opus 5.5 (medium), repo profile (4150 tracked files)"), "a recording from before 0.3.7");
     }
 
+    /// A notice's commands are drawn as code, as in a reply and in the window; a mark without its pair stays what it is.
+    #[test]
+    fn a_notice_shows_its_commands_as_code() {
+        let th = Design::Zen.theme();
+        let parts = |t: &str| super::with_commands(t, st(th.err), th).into_iter().map(|s| (s.content.to_string(), s.style.bg == Some(th.field))).collect::<Vec<_>>();
+        let own = |t: &str, code: bool| (t.to_string(), code);
+        assert_eq!(parts("run `claude update` now"), [own("run ", false), own("claude update", true), own(" now", false)]);
+        assert_eq!(parts("`a` or `b`"), [own("a", true), own(" or ", false), own("b", true)]);
+        for plain in ["no marks", "one ` alone", "```json", "`` empty"] {
+            assert_eq!(parts(plain), [own(plain, false)]);
+        }
+        assert!(parts("").is_empty());
+        let mut s = Session::new("", "medium");
+        s.blocks.push(Block::Notice { text: super::CLAUDE_NOT_SIGNED_IN.into(), error: true, ended: false });
+        let rows = transcript(&s, &View { design: Design::Zen, ..live_view() }, th, &zen::OPTS, 120).0.iter().map(|l| l.to_string().trim_end().to_string()).collect::<Vec<_>>();
+        assert!(rows.iter().any(|r| r.starts_with("! Claude Code isn't signed in. Run claude auth login in a terminal, then")), "{rows:#?}");
+    }
+
     #[test]
     fn readable_notice_takes_the_message() {
         let old = r#"provider · provider error in stream: {"message":"[404]: x"#;
@@ -7090,10 +7264,13 @@ mod tests {
 
     #[test]
     fn a_failed_command_run_again_and_passed_is_retried() {
-        let tool = |cmd: &str, error: bool| Tool { id: String::new(), name: "bash".into(), input: serde_json::json!({"command": cmd}), result: Some("x".into()), error, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None };
+        let tool = |cmd: &str, error: bool| Tool { id: String::new(), name: "bash".into(), input: serde_json::json!({"command": cmd}), result: Some("x".into()), error, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None };
         let cwd = "/p";
-        assert!(same_run(&tool("python -m pytest -q", true), &tool("cd /p && python3 -m pytest -q 2>&1 | tail -15", false), cwd));
-        assert!(!same_run(&tool("npm test", true), &tool("ls", false), cwd));
+        assert_eq!(run_key(&tool("python -m pytest -q", true), cwd), run_key(&tool("cd /p && python3 -m pytest -q 2>&1 | tail -15", false), cwd));
+        assert_ne!(run_key(&tool("npm test", true), cwd), run_key(&tool("ls", false), cwd));
+        // another seed, another script: not the same command again (one row hid the one that failed, review 55)
+        assert_ne!(run_key(&tool("SEED=1 cargo test", true), cwd), run_key(&tool("SEED=2 cargo test", false), cwd));
+        assert_ne!(run_key(&tool("./day1", true), cwd), run_key(&tool("./day2", false), cwd));
     }
 
     #[test]
@@ -7131,7 +7308,7 @@ mod tests {
 
     #[test]
     fn claude_and_lean_edits_read_the_same() {
-        let tool = |name: &str, input: serde_json::Value| Tool { id: String::new(), name: name.into(), input, result: None, error: false, started_ms: 0.0, done_ms: None, sub: None, at: None };
+        let tool = |name: &str, input: serde_json::Value| Tool { id: String::new(), name: name.into(), input, result: None, error: false, started_ms: 0.0, done_ms: None, sub: None, at: None, tests: None, word: None };
         let lean = tool("mcp__lean__edit", serde_json::json!({"path": "/r/a.ts", "old": "x", "new": "y"}));
         let claude = tool("Edit", serde_json::json!({"file_path": "/r/a.ts", "old_string": "x", "new_string": "y", "replace_all": false}));
         for t in [&lean, &claude] {
@@ -7525,9 +7702,9 @@ mod tests {
         let prompt = "Repo: /x. Read scripts/load-secrets.sh from the PR branch.\n\nAnswer with line numbers:\n".to_string() + &"1. How is fetch_secret invoked? ".repeat(40);
         s.blocks.push(Block::Tool(Tool { id: "a".into(), name: "Agent".into(),
             input: serde_json::json!({"subagent_type": "explorer", "description": "Inspect load-secrets.sh retry impact", "prompt": prompt}),
-            result: Some("It runs sequentially.".into()), error: false, started_ms: 0.0, done_ms: Some(6700.0), sub: None, at: None }));
+            result: Some("It runs sequentially.".into()), error: false, started_ms: 0.0, done_ms: Some(6700.0), sub: None, at: None, tests: None, word: None }));
         s.blocks.push(Block::Tool(Tool { id: "b".into(), name: "Bash".into(), input: serde_json::json!({"command": format!("gh run view 1 --jq '{}'", "x".repeat(400))}),
-            result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(4300.0), sub: None, at: None }));
+            result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(4300.0), sub: None, at: None, tests: None, word: None }));
         let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let text = |v: &View| { let (l, _, owners) = transcript(&s, v, Design::Cockpit.theme(), &cockpit::OPTS, 100); (l.iter().map(|l| l.spans.iter().map(|x| x.content.to_string()).collect::<String>()).collect::<Vec<_>>(), owners) };
         let (closed, owners) = text(&v);
@@ -7593,6 +7770,7 @@ mod tests {
         assert_eq!(one("see <https://x.dev/a> and https://x.dev/a_(b)."), "see https://x.dev/a and https://x.dev/a_(b).");
         assert_eq!(one("![a chart](https://x.dev/c.png) ``a ` b``"), "a chart a ` b");
         assert_eq!(one("[`main.rs`](src/main.rs:12)"), "main.rs (src/main.rs:12)");
+        assert_eq!(one("[`src/main.rs:12`](./src/main.rs)"), "src/main.rs:12");
         let both = &markdown("***both***", Design::Zen.theme(), 40)[0].0.spans[0];
         assert!(both.style.add_modifier.contains(Modifier::BOLD | Modifier::ITALIC), "{both:?}");
     }
@@ -7676,9 +7854,9 @@ mod tests {
         assert_eq!(wrap_words("日本語日本語 ab", 6), ["日本語", "日本語", "ab"]);
     }
 
-    /// Design review 39: a click on "ran 3 tools ▸" opened the first of them alone.
+    /// A folded run's rows: each opens what it stands for where it stands, one call at once, several as their own rows.
     #[test]
-    fn a_run_of_steps_opens_to_all_of_them() {
+    fn a_folded_step_opens_where_it_stands() {
         let mut s = Session::new("", "medium");
         s.apply(&serde_json::json!({"type": "harness_user", "text": "go"}), 0.0);
         let mut ran = |id: &str, cmd: &str, out: &str| {
@@ -7688,32 +7866,33 @@ mod tests {
         ran("a", "echo a", "out of a");
         ran("b", "one\ntwo", "out of b");
         ran("c", "echo c", &(0..500).map(|i| format!("row {i}")).collect::<Vec<_>>().join("\n"));
-        s.apply(&serde_json::json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "done"}]}}), 3.0);
-        s.apply(&serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "d", "name": "Bash", "input": {"command": "echo d"}}]}}), 4.0);
-        s.apply(&serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "d", "content": "out of d"}]}}), 5.0);
-        s.apply(&serde_json::json!({"type": "result", "subtype": "success", "duration_ms": 1_000, "total_cost_usd": 0.0}), 6.0);
+        ran("d", "echo a", "again a");
         let mut v = View { design: Design::Zen, ..live_view() };
         let rows = |s: &Session, v: &View| { let t = transcript(s, v, Design::Zen.theme(), &zen::OPTS, 90); t.0.iter().map(|l| l.to_string().trim_end().to_string()).zip(t.2).collect::<Vec<_>>() };
         let at = |r: &[(String, Option<usize>)], w: &str| r.iter().find(|(l, _)| l.contains(w)).unwrap_or_else(|| panic!("{w}: {r:#?}")).1.unwrap();
         let shut = rows(&s, &v);
-        let run = at(&shut, "ran 3 tools");
-        toggle(&s, &mut v, run);
+        assert_eq!(shut.iter().map(|r| r.0.as_str()).filter(|l| l.contains("ran ")).collect::<Vec<_>>(), ["✓ ran      one … +1 line", "✓ ran      echo c", "✓ ran      echo a  ×2"], "{shut:#?}");
+        // one that stands for one call: its further lines and what it said, up to 400 rows of it
+        toggle(&s, &mut v, at(&shut, "one … +1 line"));
+        toggle(&s, &mut v, at(&shut, "echo c"));
         let open = rows(&s, &v);
-        assert!(["echo a", "one … +1 line", "echo c"].iter().all(|w| open.iter().any(|(l, _)| l.contains(w))) && !open.iter().any(|(l, _)| l.contains("out of")), "its steps, each shut: {open:#?}");
-        assert!(open.iter().any(|(l, _)| l.contains("ran 3 tools") && l.ends_with('▾')));
-        // one of them, by its own row: the command's other line and what it said; a long output to 400 rows
+        assert!(["two", "▎ out of b", "▎ row 399", "+100 lines"].iter().all(|w| open.iter().any(|(l, _)| l.contains(w))) && !open.iter().any(|(l, _)| l.contains("out of a")), "{open:#?}");
+        assert!(open.iter().any(|(l, _)| l.contains("echo c") && l.ends_with('▾')) && open.iter().filter(|(l, _)| l.contains("ran ")).count() == 3, "the rows stay as they were");
         toggle(&s, &mut v, at(&open, "one … +1 line"));
         toggle(&s, &mut v, at(&open, "echo c"));
-        let more = rows(&s, &v);
-        assert!(["two", "out of b", "row 399", "+100 lines"].iter().all(|w| more.iter().any(|(l, _)| l.contains(w))), "{more:#?}");
-        // everything open shows 20 rows of it, and that a click shows the rest
+        assert_eq!(rows(&s, &v), shut, "and shut again");
+        // one that stands for two: a row for each, which open one by one; shut with all of them
+        let both = at(&shut, "echo a  ×2");
+        toggle(&s, &mut v, both);
+        let open = rows(&s, &v);
+        assert_eq!(open.iter().filter(|(l, _)| l.contains("✓ bash")).count(), 2, "{open:#?}");
+        toggle(&s, &mut v, open.iter().rfind(|(l, _)| l.contains("✓ bash")).unwrap().1.unwrap());
+        assert!(rows(&s, &v).iter().any(|(l, _)| l.contains("again a")) && !rows(&s, &v).iter().any(|(l, _)| l.contains("out of a")));
+        toggle(&s, &mut v, both);
+        assert_eq!((rows(&s, &v), v.open.len()), (shut, 0));
+        // everything open shows 20 rows of a step, and that a click shows the rest
         let all = View { expand_all: true, design: Design::Zen, ..live_view() };
         assert!(rows(&s, &all).iter().any(|(l, _)| l.contains("+480 lines, click to show")));
-        toggle(&s, &mut v, run);
-        assert_eq!(rows(&s, &v), shut, "and shut again, all of it");
-        // a run of one opens to what it said at once
-        toggle(&s, &mut v, at(&shut, "ran 1 tool "));
-        assert!(rows(&s, &v).iter().any(|(l, _)| l.contains("out of d")));
     }
 
     /// Design review 39: scrolled up, what is read stays where it is while the reply goes on, steps come and fold, and one is
@@ -7791,9 +7970,9 @@ mod tests {
         ran(&mut s, "c", 60);
         s.blocks.push(Block::Text { text: "after".into(), live: false });
         let shut = draw_one(&s, &mut v, 30);
-        let at = shut.iter().position(|l| l.contains("ran 1 tool")).unwrap();
+        let at = shut.iter().position(|l| l.contains("ran      echo c")).unwrap();
         let rows = transcript(&s, &v, Design::Zen.theme(), &zen::OPTS, 76);
-        let run = rows.0.iter().zip(&rows.2).find(|(l, _)| l.to_string().contains("ran 1 tool")).and_then(|(_, o)| *o).unwrap();
+        let run = rows.0.iter().zip(&rows.2).find(|(l, _)| l.to_string().contains("ran      echo c")).and_then(|(_, o)| *o).unwrap();
         toggle(&s, &mut v, run);
         let open = draw_one(&s, &mut v, 30);
         assert!(open[at].contains("echo c") && open[at + 1].contains("out") && v.scroll > 0, "{open:#?}");
@@ -8374,7 +8553,7 @@ mod tests {
     fn cockpit_tools_show_the_average_and_tokens_an_axis() {
         let mut s = Session::new("", "medium");
         for i in 0..14 {
-            s.blocks.push(Block::Tool(Tool { id: format!("a{i}"), name: "Agent".into(), input: serde_json::json!({"description": "look"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(131_600.0), sub: None, at: None }));
+            s.blocks.push(Block::Tool(Tool { id: format!("a{i}"), name: "Agent".into(), input: serde_json::json!({"description": "look"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(131_600.0), sub: None, at: None, tests: None, word: None }));
         }
         s.turn_usage = (0..40).map(|i| crate::session::Usage { input: 10, cache_write: 100, cache_read: 50_000, output: 200 + 300 * (i % 7) }).collect();
         s.usage.cache_write = 4_000;
@@ -8490,12 +8669,12 @@ mod tests {
             (0..buf.area.height).map(|y| (0..100).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>()).collect::<Vec<_>>().join("\n")
         };
         let screen = render(&s, &v);
-        assert!(screen.contains("- old line") && screen.contains("+ new line") && screen.contains("waits for your answer") && !screen.contains("ran 1 tool"), "{screen}");
+        assert!(screen.contains("- old line") && screen.contains("+ new line") && screen.contains("waits for your answer") && !screen.contains("edited"), "{screen}");
         // declined: the model's sentence is not on screen, and nothing counts as failed
         v.asking = None;
         on(&mut s, serde_json::json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "is_error": true, "content": "The user declined this. Ask what they want instead, or try another way."}]}}), 2.0);
         let screen = render(&s, &v);
-        assert!(screen.contains("⌁ declined edit") && !screen.contains("failed") && !screen.contains("ran 1 tool") && screen.contains(" ask "), "{screen}");
+        assert!(screen.contains("■ declined edit main.rs") && !screen.contains("failed") && !screen.contains("edited") && screen.contains(" ask"), "{screen}");
         v.expand_all = true;
         let screen = render(&s, &v);
         assert!(screen.contains("declined") && !screen.contains("Ask what they want"), "{screen}");
@@ -8518,10 +8697,13 @@ mod tests {
         on(&mut w, serde_json::json!({"type": "stream_event", "event": {"type": "message_start"}}), 1_500.0);
         (v.input, v.hints, v.cursor, v.expand_all, v.clock_ms) = (String::new(), vec![], 0, false, 13_000.0);
         let screen = render(&w, &v);
-        assert!(screen.contains("Working  12 s   thinking") && screen.contains(" working   esc stops"), "{screen}");
+        assert!(screen.contains("Working  12 s   thinking") && screen.contains(" esc stops") && !screen.contains(" working "), "its state is said once: {screen}");
+        // (scrolled up, that row is out of sight)
+        let up = View { scroll: 1, ..crate::view(Design::Zen, true, 1.0) };
+        assert!(rows_of(&frame(&w, &up, 100, 30).0).join("\n").contains(" working   esc stops"));
         (v.input, v.cursor) = ("half a thought".into(), 14);
         let screen = render(&w, &v);
-        assert!(screen.contains("working   esc clears the draft") && !screen.contains("esc stops"), "{screen}");
+        assert!(screen.contains("esc clears the draft") && !screen.contains("esc stops"), "{screen}");
         v.design = Design::Cockpit;
         assert!(render(&w, &v).contains("esc clears the draft"));
         v.hints = vec!["@src/long/path/to/a/file/example.rs".into()];
@@ -8538,12 +8720,12 @@ mod tests {
         held.activity = Activity::Waiting;
         on(&mut held, serde_json::json!({"type": "system", "subtype": "call_waiting", "message": "waiting for Mortera"}), 2_000.0);
         let screen = render(&held, &v);
-        assert!(screen.contains("Working  12 s   waiting for the provider") && screen.contains("no output yet   esc stops"), "{screen}");
+        assert!(screen.contains("Working  12 s   waiting for the provider") && screen.contains("esc stops"), "{screen}");
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         term.draw(|f| { draw(f, &held, &v); }).unwrap();
         let buf = term.backend().buffer().clone();
         let screen: String = (0..buf.area.height).map(|y| (0..80).map(|x| buf[(x, y)].symbol().to_string()).collect::<String>() + "\n").collect();
-        assert!(screen.contains("no output yet   esc stops"), "{screen}");
+        assert!(screen.contains("esc stops"), "{screen}");
     }
 
     /// Review 43: what the working row, the status and a folded run say while several calls run, wait and are stopped.
@@ -8559,18 +8741,18 @@ mod tests {
         calls(&mut s, &[("a", "make all"), ("b", "make docs"), ("c", "ls")], 1000.0);
         v.clock_ms = 5000.0;
         let screen = render(&s, &v);
-        assert!(screen.contains("running 3 tools   bash ×3") && screen.contains("running make all, 2 more") && !screen.contains("0 lines"), "{screen}");
+        assert!(["running  make all", "running  make docs", "running  ls"].iter().all(|r| screen.matches(r).count() == 1) && !screen.contains("ran "), "{screen}");
         done(&mut s, "c", "x", 5500.0);
         on(&mut s, serde_json::json!({"type": "harness_user", "text": "and the changelog", "queued": true}), 5600.0);
         on(&mut s, serde_json::json!({"type": "harness_user", "text": "then stop", "queued": true}), 5700.0);
         let screen = render(&s, &v);
-        assert!(screen.contains("ran 1 tool   bash ×1   1 line") && screen.contains("running make all, 1 more") && !screen.contains("thinking"), "one of three ended: {screen}");
+        assert!(screen.contains("✓ ran      ls") && screen.contains("running  make all") && screen.contains("running  make docs") && !screen.contains("thinking"), "one of three ended: {screen}");
         assert!(screen.matches("2 queued, Claude reads them after this step").count() == 1 && screen.contains("and the changelog"), "{screen}");
         assert_eq!(activity(&s, &v, v.design.theme()).1, "running bash");
         done(&mut s, "a", "half\n\n[stopped by the user; the command and everything it started were killed]", 6000.0);
         on(&mut s, serde_json::json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": ""}), 6100.0);
         let screen = render(&s, &v);
-        assert!(screen.contains("⌁ ran 1 tool   bash ×1   1 line   2 stopped"), "no spinner is left: {screen}");
+        assert!(screen.contains("✓ ran      ls") && screen.contains("■ stopped  make all  make docs") && !screen.contains("running "), "no spinner is left: {screen}");
         // half a minute without a word
         let mut s = Session::new("", "medium");
         on(&mut s, serde_json::json!({"type": "harness_user", "text": "go"}), 0.0);
@@ -8617,7 +8799,7 @@ mod tests {
         let mut v = view(Design::Zen);
         v.asking = Some("edit: a.rs".into());
         let zen = render(&s, &v, 100, 30);
-        assert!(row(&zen, "? edit").contains("a.rs") && zen.contains("- old a.rs") && !zen.contains("- old b.rs") && !zen.contains("ran 2 tools") && !zen.contains("ran 1 tool"), "{zen}");
+        assert!(row(&zen, "? edit").contains("a.rs") && zen.contains("- old a.rs") && !zen.contains("- old b.rs") && !zen.contains("edited"), "{zen}");
         v.design = Design::Cockpit;
         let cockpit = render(&s, &v, 110, 30);
         assert!(row(&cockpit, "? edit").contains("a.rs") && row(&cockpit, "? edit").contains("waits for your answer") && !row(&cockpit, " b.rs").contains("waits"), "{cockpit}");
@@ -8737,7 +8919,7 @@ mod tests {
     #[test]
     fn earlier_rows_say_what_was_looked_for() {
         let mut s = Session::new("claude-opus-5-5", "high");
-        let tool = |input: serde_json::Value, result: Option<&str>| Tool { id: "e".into(), name: "mcp__tazuna_history__earlier".into(), input, result: result.map(String::from), error: false, started_ms: 0.0, done_ms: result.map(|_| 1.0), sub: None, at: None };
+        let tool = |input: serde_json::Value, result: Option<&str>| Tool { id: "e".into(), name: "mcp__tazuna_history__earlier".into(), input, result: result.map(String::from), error: false, started_ms: 0.0, done_ms: result.map(|_| 1.0), sub: None, at: None, tests: None, word: None };
         let read = |c: serde_json::Value| tool(c, None);
         assert_eq!(tool_summary(&read(serde_json::json!({"query": " refund rounding "})), &s), "refund rounding");
         assert_eq!(tool_summary(&read(serde_json::json!({})), &s), "the latest");
@@ -8747,7 +8929,9 @@ mod tests {
         assert_eq!(tool_summary(&read(serde_json::json!({"conversation": "[k3f9a]", "message": "2"})), &s), "“why is refund rounding off?”, message 2");
         s.activity = Activity::Tool;
         s.blocks.push(Block::Tool(read(serde_json::json!({"query": "refund"}))));
-        assert_eq!(doing(&s), "looking up earlier work: refund");
+        assert_eq!(doing(&s), None, "its row says it");
+        let zen = |s: &Session| { let v = crate::view(Design::Zen, true, 1.0); transcript(s, &v, Design::Zen.theme(), &zen::OPTS, 90).0.iter().map(|l| l.to_string().trim_end().to_string()).collect::<Vec<_>>().join("\n") };
+        assert!(zen(&s).contains("recalling refund"), "{}", zen(&s));
     }
 
     #[test]
@@ -8763,7 +8947,7 @@ mod tests {
 
     #[test]
     fn fetch_rows_show_a_title_link_and_scroll_sideways() {
-        let tool = |result: &str, url: &str| Tool { id: "f".into(), name: "fetch".into(), input: serde_json::json!({"url": url}), result: Some(result.into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None };
+        let tool = |result: &str, url: &str| Tool { id: "f".into(), name: "fetch".into(), input: serde_json::json!({"url": url}), result: Some(result.into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None };
         assert_eq!(fetch_label(&tool("[fetched https://x.com/a titled \"Crypto prices today\", HTTP 200: web content]\nbody", "https://x.com/a")), "Crypto prices today");
         assert_eq!(fetch_label(&tool("[fetched https://x.com/a · \"Crypto prices today\", HTTP 200: web content]\nbody", "https://x.com/a")), "Crypto prices today", "a recording from before 0.3.7");
         assert_eq!(fetch_label(&tool("[fetched https://api.coingecko.com/api/v3/global, HTTP 200: web content]\n{}", "https://api.coingecko.com/api/v3/global?x=1")), "api.coingecko.com/api/v3/global");
@@ -8798,9 +8982,12 @@ mod tests {
         let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
         assert!(text.contains("tazuna/examples/studio.rs") && text.contains("+868") && text.contains("a line of code"), "split inline diff preview at 120 cols");
         assert_eq!(hits.len(), 2);
-        // a notice longer than NOTICE_CHARS: cut and clickable, opened all of it
+        // a notice of a few rows is whole; one past NOTICE_WHOLE is cut to its half and clickable, opened all of it
         let mut s = Session::new("", "medium");
         s.blocks.push(Block::Notice { text: "x".repeat(300), error: false, ended: false });
+        let whole = transcript(&s, &live_view(), Design::Zen.theme(), &zen::OPTS, 80).0.iter().map(|l| l.to_string()).collect::<String>();
+        assert!(!whole.contains("click to show") && whole.matches('x').count() == 300, "{whole}");
+        s.blocks[0] = Block::Notice { text: "x".repeat(500), error: true, ended: false };
         let lines = |open: bool| block_lines(&s.blocks[0], 0, &s, &View { design: Design::Cockpit, expand_all: open, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }, Design::Cockpit.theme(), &cockpit::OPTS, open, 400, &Whole::default()).iter().map(|(l, _)| l.to_string()).collect::<String>();
         assert!(lines(false).contains("click to show") && !lines(true).contains("click to show"));
     }
@@ -8919,6 +9106,16 @@ mod tests {
         v.list = Some(ListPanel { title: "model calls".into(), head: "#".into(), rows: vec![("1".into(), Tone::Plain)], scroll: 0, links: vec![], link_from: 0, hscroll: 0, details: vec![], open: Default::default(), pending: false });
         let (fg, _) = cell(&v);
         assert_eq!(fg, th.border, "behind a modal everything takes the border colour");
+        // the start screen's mark is there whole, and not at all under a list that lies over half of it
+        let mut s = Session::new("", "medium");
+        apply(&mut s, serde_json::json!({"type": "harness_route", "lane": "small", "model": "claude-sonnet-5-5", "effort": "medium", "reason": "tiny repo, 3 tracked files", "profile": "lean"}), 0.0);
+        let marks = |list: Option<ListPanel>| {
+            let v = View { design: Design::Zen, list, ..live_view() };
+            let (b, _) = frame(&s, &v, 110, 34);
+            rows_of(&b).iter().filter(|r| r.contains("▄▄")).count()
+        };
+        let short = || Some(ListPanel { title: "usage".into(), head: String::new(), rows: vec![("nothing to read yet".into(), Tone::Plain); 2], scroll: 0, links: vec![], link_from: 0, hscroll: 0, details: vec![], open: Default::default(), pending: false });
+        assert!(marks(None) > 0 && marks(short()) == 0, "{} {}", marks(None), marks(short()));
     }
 
     #[test]
@@ -8940,7 +9137,7 @@ mod tests {
     fn files_git_misses_get_the_tools_own_diff() {
         let mut s = Session::new("", "medium");
         s.cwd = "/repo".into();
-        let tool = |id: &str, name: &str, input: serde_json::Value, error: bool| Block::Tool(Tool { id: id.into(), name: name.into(), input, result: Some("ok".into()), error, started_ms: 0.0, done_ms: Some(10.0), sub: None, at: None });
+        let tool = |id: &str, name: &str, input: serde_json::Value, error: bool| Block::Tool(Tool { id: id.into(), name: name.into(), input, result: Some("ok".into()), error, started_ms: 0.0, done_ms: Some(10.0), sub: None, at: None, tests: None, word: None });
         s.blocks.push(tool("a", "Edit", serde_json::json!({"file_path": "/repo/src/a.ts", "old_string": "let x = 1;", "new_string": "let x = 2;\nlet y = 3;"}), false));
         s.blocks.push(tool("b", "Write", serde_json::json!({"file_path": "/tmp/notes.md", "content": "one\ntwo"}), false));
         s.blocks.push(tool("c", "Edit", serde_json::json!({"file_path": "/repo/src/b.ts", "old_string": "x", "new_string": "y"}), true));
@@ -9342,8 +9539,8 @@ mod tests {
                 let rows = rows_of(&b);
                 let screen = rows.join("\n");
                 let y = rows.iter().position(|r| r.contains("Working")).unwrap_or_else(|| panic!("{design:?} {w}: {screen}"));
-                assert!(rows[y].contains("Working  12 s   ↓ 1.2k tokens") && rows[y + 1].trim_matches([' ', '│']).starts_with("editing src/components/settings/appearance.rs"),
-                    "{design:?} {w}: the facts whole, the row broken between them: {screen}");
+                assert!(rows[y].contains("Working  12 s   ↓ 1.2k tokens") && !rows[y].contains("editing") && screen.matches("appearance.rs").count() == 1,
+                    "{design:?} {w}: the facts, and the step once, on its own row: {screen}");
                 let (x, yy) = (rows[y].chars().position(|c| c == 'W').unwrap() as u16, y as u16);
                 let lit = |b: &ratatui::buffer::Buffer| (0..7u16).filter(|i| b[(x + i, yy)].fg == th.accent).collect::<Vec<_>>();
                 assert_eq!((lit(&b), lit(&at(12_560.0))), (vec![0], vec![1]), "{design:?} {w}: one cell lit, the next on the next frame");
@@ -9352,7 +9549,7 @@ mod tests {
                 assert!(SPINNER.contains(&b[(mark, yy)].symbol()) && b[(mark, yy)].fg != at(13_280.0)[(mark, yy)].fg, "{design:?} {w}: the spinner pulses");
                 if design == Design::Zen {
                     let status = rows.iter().rev().find(|r| !r.trim().is_empty()).unwrap();
-                    assert!(status.contains(" working   esc stops") && !status.contains("12 s"), "{w}: the status in short: {status}");
+                    assert!(status.trim_end().ends_with("auto   esc stops") && !status.contains("working"), "{w}: the key alone, its state is above: {status}");
                 }
                 let asked = View { design, clock_ms: 12_480.0, asking: Some("edit: src/components/settings/appearance.rs".into()), ..live_view() };
                 assert!(!rows_of(&frame(&s, &asked, w, h).0).concat().contains("Working"), "a question speaks for itself");
@@ -9386,6 +9583,25 @@ mod tests {
                 assert!(b[(area.x, y - 1)].bg != th.surface && b[(area.x, y + wrapped)].bg != th.surface, "air around the band");
                 assert!(!rows.iter().any(|r| r.contains("▎ you") || r.contains("│ you")), "{design:?} {w}: {screen}");
             }
+        }
+    }
+
+    /// What a line changed is marked as the window marks it: a word cut through whole, the word beside a change not at all,
+    /// and nothing on a line that lost nothing (review 55).
+    #[test]
+    fn a_line_marks_what_it_changed_and_no_word_beside_it() {
+        let mark = |a: &str, b: &str| changed_span(a, b).map(|(x, y)| a.chars().skip(x).take(y - x).collect::<String>());
+        for (a, b, was, is) in [
+            ("run(tries = 3) {", "run(tries = 3, sleep = wait) {", None, Some(", sleep = wait")),
+            ("tries = 3;", "tries = 30;", Some("3"), Some("30")),
+            ("old_name(x)", "new_name(x)", Some("old_name"), Some("new_name")),
+            ("  await wait(n);", "  await sleep(n);", Some("wait"), Some("sleep")),
+            ("let größe = 1;", "let größen = 1;", Some("größe"), Some("größen")),
+            ("a, b", "a, b, c", None, Some(", c")),
+            ("one", "two", None, None),
+            ("same", "same", None, None),
+        ] {
+            assert_eq!((mark(a, b).as_deref(), mark(b, a).as_deref()), (was, is), "{a} / {b}");
         }
     }
 
@@ -9430,11 +9646,16 @@ mod tests {
             let screen = rows.join("\n");
             let at = rows.iter().position(|r| r.contains("✓ Done")).unwrap();
             let change: Vec<&str> = rows[at..].iter().map(|r| r.trim()).take_while(|r| !r.is_empty()).collect();
-            assert!(change[0].starts_with("✓ Done  2.0 s  $0   main.rs +2 −1  NOTES.md +3"), "{w}: {screen}");
-            for item in ["src/components/settings/appearance.rs +1 −1", "config.rs rewritten", "+2 more", "ctrl-o steps"] {
-                assert!(change.iter().any(|r| r.contains(item)), "{w}: {item} whole: {change:#?}");
+            assert_eq!(change, ["✓ Done  2.0 s   6 files +8 −4   $0  ▸"], "{w}: {screen}");
+            for item in ["✓ edited   main.rs  +2 −1", "✗ ran      cat nope.txt  exit 1", "✓ wrote    NOTES.md  3 lines", "✓ edited   src/components/settings/appearance.rs  +1 −1", "✓ wrote    config.rs  3 lines"] {
+                assert!(h < 24 || screen.contains(item), "{w}: {item}: {screen}");
             }
-            assert!(screen.contains("1 failed") && !change[0].ends_with('▸'), "{w}: {screen}");
+            // opened: each file under it
+            let v = View { design: Design::Zen, open: [s.blocks.len() - 1].into(), ..live_view() };
+            let open = transcript(&s, &v, th, &zen::OPTS, w as usize - 4).0.iter().map(|l| l.to_string().trim().to_string()).collect::<Vec<_>>();
+            for item in ["src/components/settings/appearance.rs +1 −1", "config.rs rewritten", "NOTES.md +3", "main.rs +2 −1"] {
+                assert!(open.iter().any(|r| r == item), "{w}: {item}: {open:#?}");
+            }
         }
         for (w, h) in [(80u16, 70u16), (60, 70)] {
             let (b, area) = frame(&s, &View { design: Design::Zen, expand_all: true, ..live_view() }, w, h);
@@ -9464,6 +9685,8 @@ mod tests {
                 ["⋯", "3 3   c", "4 4   d", "5 5   e", "6 + NEW", "7 7   z"].map(String::from), "{w}: {screen}");
         }
         assert_eq!((change_counts("a\nb\nc", "a\nB\nc"), change_counts("", "x\ny"), change_counts("x", "")), ((1, 1), (2, 0), (0, 1)));
+        // a line kept between two changes is no change, wherever it went to
+        assert_eq!((change_counts("a\nb\nkept\nc", "A\nB\nkept\nC"), change_counts("a\nb\nc", "c\na\nb"), change_counts("a\n\nb\n", "x\n\nb\ny\n")), ((3, 3), (1, 1), (2, 1)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -9498,7 +9721,7 @@ mod tests {
         for (session, w, mode, shown, gone) in [(&busy, 60u16, "auto", " auto ", "●"), (&busy, 60, "full", " full ", "never asks"), (&s, 60, "auto", " auto ", "●"), (&busy, 100, "full", " full, never asks ", "●")] {
             let v = View { design: Design::Zen, input: typed.into(), cursor: typed.len(), mode: mode.into(), ..live_view() };
             let rows = rows_of(&frame(session, &v, w, 20).0);
-            let status = rows.iter().rev().find(|r| r.contains("working") || r.contains("ready")).unwrap();
+            let status = rows.iter().rev().find(|r| r.contains(mode)).unwrap();
             assert!(status.contains(shown) && !status.contains(gone) && rows.iter().any(|r| r.contains("› a follow")), "{w} {mode}: {rows:#?}");
         }
         // cockpit under 110 columns: the mode under the draft, on the box's border (no session panel says it there)
@@ -9511,7 +9734,7 @@ mod tests {
     /// fences, at 80 and 60 columns. Money, shell variables and TeX it cannot set stay as written.
     #[test]
     fn headings_have_air_and_simple_maths_reads_as_text() {
-        let text = "The lookup is constant: $$t_{lookup} = \\Theta(1)$$\nSection 2 follows.\n## Section 2\nLorem ipsum.\n$$\nn \\times m \\le k \\to \\infty\n$$\nIt costs $5 and $10; see $HOME/$USER, \\(\\alpha \\ge \\beta\\) and $\\frac{a}{b}$.";
+        let text = "The lookup is constant: $$t_{lookup} = \\Theta(1)$$\nSection 2 follows.\n## Section 2\nLorem ipsum.\n$$\nn \\times m \\le k \\to \\infty\n$$\nIt costs $5 and $10; see $HOME/$USER, \\(\\alpha \\ge \\beta\\) and $\\binom{a}{b}$.";
         let mut s = Session::new("", "medium");
         s.activity = Activity::Ready;
         s.blocks.push(Block::Text { text: text.into(), live: false });
@@ -9527,7 +9750,7 @@ mod tests {
             assert!(rows[head as usize - 1].trim().is_empty() && rows[head as usize - 2].contains("Section 2 follows."), "{w}: air above the heading: {screen}");
             assert!(b[(area.x, head)].fg == th.accent && b[(area.x + 2, head)].fg == th.text && b[(area.x + 2, head)].modifier.contains(Modifier::BOLD), "{w}");
             assert!(b[(area.x, row("n × m ≤ k → ∞"))].modifier.contains(Modifier::ITALIC), "{w}: a display formula without its fences");
-            for kept in ["$5 and $10;", "$HOME/$USER,", "α ≥ β", "$\\frac{a}{b}$."] {
+            for kept in ["$5 and $10;", "$HOME/$USER,", "α ≥ β", "$\\binom{a}{b}$."] {
                 assert!(screen.contains(kept), "{w}: {kept}: {screen}");
             }
             assert!(!screen.contains("$$") && !screen.contains("\\Theta") && !screen.contains("\\("), "{w}: {screen}");
@@ -9539,12 +9762,28 @@ mod tests {
             "grep '\\(abc\\)\\1' file", "a $x$ variable", "$(a^b)$ stays", "sed -n '/^start$/,/^end$/p'", "grep -E '^foo$|^bar$'", "echo $x^2$y"] {
             assert_eq!((plain(kept), maths(kept).len()), (kept.to_string(), 0), "{kept}");
         }
-        assert_eq!(plain("[the $O(n^2)$ algorithm](https://example.com/a) is $n^{2}$"), "the $O(n^2)$ algorithm is n^2", "a link's title stays as written");
-        assert_eq!(maths("$$e^x$$ and \\(x^{2}\\)"), ["e^x", "x^2"], "a bare power in $$, a braced one anywhere");
+        assert_eq!(plain("[the $O(n^2)$ algorithm](https://example.com/a) is $n^{2}$"), "the $O(n^2)$ algorithm is n²", "a link's title stays as written");
+        assert_eq!(maths("$$e^x$$ and \\(x^{2}\\)"), ["e^x", "x²"], "a bare power in $$, a braced one anywhere");
+        // nothing changes its value for want of a brace (review 55: "2^n-1"), and what stands beside a formula reads as it does
+        for (t, want) in [("attempt $n$ is $t_n = 80 \\cdot 2^{n-1} \\cdot (1 + r)$ with $r \\in [0, 0.25]$", "attempt n is t_n = 80 · 2ⁿ⁻¹ · (1 + r) with r ∈ [0, 0.25]"),
+            ("$$T_{max} = \\sum_{n=1}^{3} 80 \\cdot 2^{n-1} \\cdot 1.25 = 700\\text{ ms}$$", "T_max = ∑(n=1…3) 80 · 2ⁿ⁻¹ · 1.25 = 700 ms"),
+            ("$x_{i+1} = x_i^{a+b}$", "x_(i+1) = x_i^(a+b)"), ("$\\frac{a+b}{2} \\le \\sqrt{x^2 + 1}$", "(a+b)/2 ≤ √(x² + 1)"), ("$\\frac{1}{2}$ of $x_{12}$", "1/2 of x₁₂"),
+            // beside something else a fraction and a root keep their value
+            ("$2\\frac{1}{2}$ kg", "2 1/2 kg"), ("$x\\frac{1}{2}$", "x(1/2)"), ("$\\frac{1}{2}x^{2}$", "(1/2)x²"), ("$\\frac{1}{2x}$ is not $\\frac{1}{2}x$", "1/(2x) is not (1/2)x"), ("$\\frac{2x}{3}$", "2x/3"),
+            ("$\\sqrt{2}x$ is not $\\sqrt{2x}$", "√2 x is not √(2x)"), ("$\\sqrt{x}^{2}$", "(√x)²"), ("$\\frac{\\sqrt{2}}{2}$", "√2/2"), ("$\\frac{a}{b}\\frac{c}{d}$", "(a/b)(c/d)"), ("$\\frac{\\frac{1}{2}}{3}$", "(1/2)/3"),
+            ("$\\log\\frac{a}{b} = \\log \\frac{a}{b}$", "log(a/b) = log (a/b)"), ("$x \\div \\frac{1}{2}$", "x ÷ (1/2)"), ("$1 - \\frac{1}{2} + \\frac{\\text{read}}{\\text{total}}$", "1 - 1/2 + read/total"), ("$x^{\\frac{1}{2}}$", "x^(1/2)"),
+            ("$\\frac{1}{2^{n}}$ and $\\frac{1}{x_{1}}$", "1/2ⁿ and 1/x₁"),
+            ("$\\lim_{n \\to \\infty} \\left(1 + \\frac{1}{n}\\right)^n$", "lim(n → ∞) (1 + 1/n)ⁿ"), ("$O(n \\log n)$ and $n$", "O(n log n) and n"), ("$90^\\circ$", "90°")] {
+            assert_eq!(plain(t), want);
+        }
+        // a small one alone, or with a shell's or money's marks beside a formula, stays
+        for kept in ["the $n$ of it", "$\\alpha$ costs $5 or $10", "$\\begin{pmatrix} a & b \\end{pmatrix}$", "$\\alpha_{", "$x^{a}}$"] {
+            assert!(plain(kept).contains(kept.trim_start_matches("$\\alpha$").trim()), "{kept}: {}", plain(kept));
+        }
         assert_eq!(maths("`$\\alpha$` and $\\alpha$"), ["α"], "a code span keeps its TeX");
         // a display block sets every line or none: one it cannot set shows as written, fences and all; unclosed it is text
         let md = |t: &str| markdown(t, th, 80).iter().map(|(l, _)| l.to_string().trim_end().to_string()).collect::<Vec<_>>();
-        assert_eq!(md("$$\n\\alpha \\to \\beta\n\\frac{a}{b}\n$$"), ["$$", "\\alpha \\to \\beta", "\\frac{a}{b}", "$$"]);
+        assert_eq!(md("$$\n\\alpha \\to \\beta\n\\binom{a}{b}\n$$"), ["$$", "\\alpha \\to \\beta", "\\binom{a}{b}", "$$"]);
         assert_eq!(md("$$\n\\alpha \\to \\beta\n$$\nafter"), ["α → β", "after"]);
         assert_eq!(md("$$\n\\alpha still streaming"), ["$$", "\\alpha still streaming"]);
         let code = md("```\n$$\\alpha$$\n```");
@@ -9561,7 +9800,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         assert_eq!(recap(&s, &[]), None);
         let file = |path: &str, added: u64, removed: u64| crate::session::FileChange { path: path.into(), added, removed, ..Default::default() };
-        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ended_at: None, cut: false, need: None, settling: None, ok: true, secs, turns: 1, compaction: false,
+        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, ok: true, secs, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: cost, run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0, changes,
             bill: Some(crate::session::Bill { model: "m".into(), plan, provider: None, price_m: None, providers: vec![] }) });
         s.blocks.extend([run(60.0, Some(0.01), false, vec![file("notes.txt", 3, 0)]), run(90.0, Some(0.03), true, vec![file("main.rs", 1, 1)]), run(90.0, Some(0.02), false, vec![])]);
@@ -9582,7 +9821,7 @@ mod tests {
     fn plan_money_names_its_plan() {
         assert_eq!([plan_word("Mistral Vibe"), plan_word("Alibaba Coding Plan China"), plan_word("MiniMax Plan"), plan_word("Xiaomi Token Plan Europe")],
             ["on Mistral Vibe plan", "on Alibaba Coding Plan China", "on MiniMax Plan", "on Xiaomi Token Plan Europe"]);
-        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ended_at: None, cut: false, need: None, settling: None, ok: true, secs: 60.0, turns: 1, compaction: false,
+        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, ok: true, secs: 60.0, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: Some(cost), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,
             changes: vec![], bill: Some(crate::session::Bill { model: "m".into(), plan: true, provider: provider.map(String::from), price_m, providers: vec![] }) });
         let mut s = Session::new("", "medium");
@@ -9599,7 +9838,7 @@ mod tests {
         apply(&mut a, serde_json::json!({"type": "harness_user", "text": "hi"}), 0.5);
         apply(&mut a, serde_json::json!({"type": "result", "subtype": "success", "total_cost_usd": 0.0, "duration_ms": 12_000, "tazuna_paid": true}), 13.0);
         let rows = rows_of(&frame(&a, &View { design: Design::Zen, ..live_view() }, 100, 30).0);
-        assert!(rows.iter().any(|r| r.trim().starts_with("✓ Done  12 s  on Kimi Code plan")), "{}", rows.join("\n"));
+        assert!(rows.iter().any(|r| r.trim().starts_with("✓ Done  12 s   on Kimi Code plan")), "{}", rows.join("\n"));
         assert!(!rows.iter().any(|r| r.contains("$0")), "{}", rows.join("\n"));
     }
 
@@ -9748,7 +9987,7 @@ mod tests {
             let y = rows.iter().position(|r| r.contains("Allow this command?  psql")).unwrap();
             assert!(rows[y + 1].contains("   answer with an empty box") && !rows[y + 1].contains("allow"), "{w}: every key types: {}", rows.join("\n"));
             let zen = rows_of(&frame(&s, &View { design: Design::Zen, asking: asked.asking.clone(), ..live_view() }, w, h).0).join("\n");
-            assert!(zen.contains("waits for your answer") && zen.contains("ran 30 tools") && !zen.contains("Allow this command?  psql") && !zen.contains('·'), "{w}: zen keeps its step in sight: {zen}");
+            assert!(zen.contains("? run      psql -f migrate.sql  waits for your answer") && zen.contains("⌁ read     src/db/m1.ts") && zen.contains(" more") && !zen.contains("Allow this command?  psql") && !zen.contains('·'), "{w}: zen keeps its step in sight: {zen}");
         }
         // a short terminal keeps three rows of the stream: no pin, the box at the bottom still asks
         let short = rows_of(&frame(&s, &asked, 80, 12).0).join("\n");
@@ -9820,7 +10059,7 @@ mod tests {
     fn review23_cli_markdown_thinking_done_zen_and_brand_fixes() {
         let th = Design::Zen.theme();
         // C1: brand sync (Ai accent, SWE/MiMo model names)
-        assert_eq!(DARK.accent, hex(0x7fb0d0));
+        assert_eq!(DARK.accent, hex(0x86b9db));
         assert_eq!(LIGHT.accent, hex(0x1d5f86));
         assert_eq!(pretty_model("swe-2-1-medium"), "SWE 2.1 Medium");
         assert_eq!(pretty_model("mimo-v2.6-pro"), "MiMo V2.6 Pro");
@@ -9840,6 +10079,7 @@ mod tests {
         // C5: Done summary colors +added green (th.ok) and −removed red (th.err) separately
         let mut sd = Session::new("", "medium");
         sd.blocks.push(Block::Done(crate::session::Summary {
+            tests: None,
             ended_at: None, cut: false, need: None, settling: None, ok: true, secs: 2.0, turns: 1, compaction: false, cost: 0.0, usage: Default::default(), stopped: false,
             routed_chat: false, run_cost: Some(0.0), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,
             changes: vec![crate::session::FileChange { path: "src/calc.py".into(), added: 1, removed: 2, ..Default::default() }], bill: None,
@@ -9969,7 +10209,7 @@ mod tests {
         s.limits_at = Some(crate::session::unix_now() - 23 * 3600);
         for (k, name) in ["Read", "Edit", "Bash", "mcp__github__create_issue_comment", "mcp__github__search", "mcp__linear__search", "Agent", "Grep", "Glob", "Write", "WebFetch", "TodoWrite"].into_iter().enumerate() {
             for i in 0..(k * 37 % 130 + 1) {
-                s.blocks.push(Block::Tool(Tool { id: format!("{k}-{i}"), name: name.into(), input: serde_json::json!({}), result: Some("ok".into()), error: name == "Bash" && i < 12, started_ms: 0.0, done_ms: Some(if name == "Agent" { 359_000.0 } else { 59_900.0 }), sub: None, at: None }));
+                s.blocks.push(Block::Tool(Tool { id: format!("{k}-{i}"), name: name.into(), input: serde_json::json!({}), result: Some("ok".into()), error: name == "Bash" && i < 12, started_ms: 0.0, done_ms: Some(if name == "Agent" { 359_000.0 } else { 59_900.0 }), sub: None, at: None, tests: None, word: None }));
             }
         }
         let v = View { clock_ms: 0.0, since_ms: -445_860_000.0, changed: (0..9).map(|i| Changed { path: format!("services/api-gateway/src/routes/{i}_handlers_of_the_edge.rs"), added: 1_200 + i, removed: 340, from: None, diff: None }).collect(), ..live_view() };

@@ -667,6 +667,15 @@ fn start_tree(cmd: &mut Command, own_group: bool) -> std::io::Result<(std::proce
 }
 
 impl Tree {
+    /// Asks the command and everything it started to end, as Ctrl+C in a terminal does: git takes its lock files with it, and
+    /// pre-commit puts back the edits it had set aside, which it does on no other signal. Windows has only the stop.
+    pub fn ask_to_end(&self) {
+        #[cfg(unix)]
+        let _ = Command::new("kill").args(["-INT", "--", &format!("-{}", self.pid)]).stderr(std::process::Stdio::null()).status();
+        #[cfg(windows)]
+        self.kill();
+    }
+
     /// Stops the command and everything it started.
     pub fn kill(&self) {
         #[cfg(unix)]

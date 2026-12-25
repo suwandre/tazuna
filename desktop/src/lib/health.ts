@@ -2,6 +2,7 @@
 // stopped, with what to say about it. A state per account, not one score: 93% of a week and $12.40 left do not add up to
 // a number anyone can act on, and a total hides the account that is about to stop you (design review 6).
 import type { Accounts, Learned, ModelChoice, UsageMethod, UsageSource } from "./tazuna";
+import { clock, hours24 } from "./clock";
 import { usd } from "./types";
 
 export type Level = "ok" | "low" | "out" | "unknown";
@@ -64,7 +65,7 @@ export function whenReset(at: number | undefined, now = Date.now()): string | un
 }
 
 /** The exact time, for a hover: "Thursday, November 21, 3:00 AM". */
-export const exactly = (at?: number) => (at == null ? undefined : new Date(at).toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }));
+export const exactly = (at?: number) => (at == null ? undefined : new Date(at).toLocaleString("en-US", { weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit", hour12: !hours24() }));
 
 // a window from 75% is running low, from 90% about to stop you (the meters' amber and red); credit under $2 is low (the
 // core decides that one: src/accounts.rs `row`)
@@ -361,11 +362,4 @@ export function demo() {
   a = askUsage(asked0, P("DeepSeek", "track", 5, 1000));
   if (usageExpire(a, 20_999).pend.length !== 1 || usageExpire(a, 21_000).pend.length || Object.keys(usageExpire(a, 21_000).sent).length) throw new Error("20 s on");
   console.log("health ok");
-}
-
-/** A time of day the one way the window writes it: "9:39pm", "2pm" (the sidebar said "09:39 PM" beside the usage page's
- * "2:39am", design review 11). */
-export function clock(d: Date): string {
-  const h = d.getHours(), m = d.getMinutes();
-  return `${h % 12 || 12}${m ? `:${String(m).padStart(2, "0")}` : ""}${h < 12 ? "am" : "pm"}`;
 }

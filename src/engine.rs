@@ -495,7 +495,7 @@ pub fn serve(args: &[String]) -> Result<()> {
     let plan = plan && crate::models::signed_listed(&key_env, &model) != Some((0.0, 0.0, 0.0));
     emit(&json!({"type": "system", "subtype": "init", "session_id": session, "model": model, "cwd": cwd, "tools": names, "slash_commands": ["compact"], "price_floor": floor,
                  "price_per_m": (!PRICE_VARIES.load(Ordering::Relaxed)).then(|| [price.0 * 1e6, price.1 * 1e6, price.2 * 1e6]),
-                 "provider": crate::models::paid_to(&url, &key_env), "plan": plan, "mcp_servers": mcp_status(hub.as_ref()), "context_window": usable,
+                 "provider": crate::models::paid_to(&url, &key_env), "served_by": crate::models::said_name(&url, &key_env), "plan": plan, "mcp_servers": mcp_status(hub.as_ref()), "context_window": usable,
                  "context_window_full": window.map(|w| w.0)}));
     let send_reasoning = reasoning_back(&url, &model);
     let as_text = AsText::new(&url, &model);
@@ -528,6 +528,7 @@ pub fn serve(args: &[String]) -> Result<()> {
         cache_key: std::env::var_os("TAZUNA_NO_CACHE_KEY").is_none(),
         // Devin's wire carries text alone (devin.rs)
         drop_images: crate::models::sign_in_of(&key_env).is_some_and(|l| l.api == "devin"),
+        billed: Billed::default(),
         routes,
         plan,
         route_calls: vec![],
@@ -659,6 +660,36 @@ fn load_history(session: &str, api: Api) -> Option<History> {
     Some(h)
 }
 
+/// A typed message of a saved session (`points`).
+pub(crate) struct Point {
+    /// The id tazuna gave it, which `--resume-before` takes.
+    pub id: String,
+    /// As the model got it: what the user typed stands at its end.
+    pub words: String,
+    /// Nothing stands before it in the session.
+    pub first: bool,
+}
+
+/// The typed messages of an own-loop session as its history on disk has them, oldest first: also those from before a
+/// compaction, whose history went to a file of its own (`History::before`). None of them where it left no history.
+pub(crate) fn points(session: &str) -> Vec<Point> {
+    let words = |m: &Value| match &m["content"] {
+        Value::String(s) => s.clone(),
+        parts => parts.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
+    };
+    let (mut out, mut seen, mut at) = (vec![], std::collections::HashSet::new(), Some(session.to_string()));
+    while let Some(id) = at.filter(|n| seen.insert(n.clone())) {
+        let Some(file) = history_file(&id) else { break };
+        let Some(v) = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok()) else { break };
+        let mut h = History::read(&v);
+        h.add_steps(&std::fs::read_to_string(steps_file(&file)).unwrap_or_default());
+        let whole = h.before.is_none();
+        out.splice(0..0, h.marks.iter().filter_map(|(id, i)| Some(Point { id: id.clone(), words: words(h.msgs.get(*i)?), first: whole && *i == 0 })));
+        at = h.before;
+    }
+    out
+}
+
 /// Beside a history: the steps of a run that has not ended (`Loop::save_step`).
 fn steps_file(history: &std::path::Path) -> std::path::PathBuf {
     history.with_extension("steps")
@@ -721,6 +752,8 @@ struct Loop {
     /// The route answered it takes no images: they are left out of the history and of the messages from here on
     /// (`strip_images`), and the user knows the model answers blind.
     drop_images: bool,
+    /// What the route bills against what arrives: a reply far shorter than its bill lost its tool call (`Billed::short`).
+    billed: Billed,
     /// Other routes for the model as (url, key), next first (0.0.79, `TAZUNA_ROUTES`)
     routes: VecDeque<(String, String)>,
     /// The route in use is a plan's key (Mistral Vibe): its calls are priced at the route's reference price, not billed,
@@ -1055,6 +1088,92 @@ fn empty_reply(reply: &Value, api: Api) -> bool {
     }
 }
 
+/// Characters no one sees that some gateways put before every answer (two of SubRouter's DeepSeek sellers a zero-width
+/// space, 2026-12-24): `trim` leaves them, so an empty answer was not seen as empty and `<think>` not as its start.
+const UNSEEN: [char; 3] = ['\u{200b}', '\u{2060}', '\u{feff}'];
+
+/// A reply without the unseen characters before its text, in any API's shape.
+fn seen(mut reply: Value, api: Api) -> Value {
+    let content = match api {
+        Api::Chat | Api::Gemini => reply.pointer_mut("/choices/0/message/content"),
+        Api::Messages => reply.get_mut("content"),
+        Api::Responses => reply.get_mut("output").and_then(Value::as_array_mut).and_then(|o| o.iter_mut().find(|i| i["type"] == "message")).and_then(|m| m.get_mut("content")),
+    };
+    let first = match content {
+        Some(Value::Array(blocks)) => blocks.iter_mut().find_map(|b| b.get_mut("text")),
+        other => other,
+    };
+    if let Some(Value::String(t)) = first && t.starts_with(UNSEEN) {
+        *t = t.trim_start_matches(UNSEEN).to_string();
+    }
+    reply
+}
+
+/// Where a text breaks off inside a tool call's opening tag ("<to", "<tool_call"): a provider that reads the model's calls
+/// out of its text lost the call and passed on the start of its tag (GLM-5.3 Flash on Mortera, 2026-12-24).
+fn cut_tag(text: &str) -> Option<usize> {
+    let at = text.rfind('<')?;
+    let tag = text[at + 1..].trim_end();
+    let cut = !tag.is_empty() && ("tool".starts_with(tag) || tag.strip_prefix("tool").is_some_and(|r| r.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')));
+    (cut && !text[..at].ends_with(char::is_alphanumeric)).then_some(at)
+}
+
+/// A Chat Completions reply without the start of a lost call's tag at its end; whether it had one.
+fn drop_cut_tag(reply: &mut Value) -> bool {
+    let Some(Value::String(t)) = reply.pointer_mut("/choices/0/message/content") else { return false };
+    let Some(at) = cut_tag(t) else { return false };
+    t.truncate(t[..at].trim_end().len());
+    true
+}
+
+/// What a route bills against what arrives. A provider can bill a whole answer and drop the tool call in it: "Now the
+/// `bulk` command" came for 224 tokens (GLM-5.3 Flash on Mortera, 12 of 137 benchmark runs ended so, 2026-12-24). Whole
+/// answers have 2.4 bytes a token and more, unless the route hides reasoning it bills (GPT, Muse Ember): so it counts
+/// only where every reply before had its bytes. On 542 own-loop turns that had used a tool and ended whole it found none.
+#[derive(Default)]
+struct Billed {
+    /// a reply came with the bytes it was billed for
+    whole: bool,
+    /// one did not: hidden reasoning, so nothing can be said here
+    hidden: bool,
+}
+
+impl Billed {
+    /// Whether this reply, one without a tool call, is too short for its bill to be all of it; learns from the others.
+    fn short(&mut self, reply: &Value, api: Api) -> bool {
+        let u = &reply["usage"];
+        let n = |v: &Value| v.as_u64().unwrap_or(0);
+        let mut out = n(&u["completion_tokens"]).max(n(&u["output_tokens"]));
+        // reasoning billed apart is left out on both sides: it may come as a summary, or not at all
+        let apart = n(&u["completion_tokens_details"]["reasoning_tokens"]).max(n(&u["output_tokens_details"]["reasoning_tokens"]));
+        out = out.saturating_sub(apart);
+        let mut bytes = reply_text(reply, api).len();
+        let args = |v: &Value| v.as_str().map_or_else(|| v.to_string().len(), str::len);
+        match api {
+            Api::Chat | Api::Gemini => {
+                let m = &reply["choices"][0]["message"];
+                bytes += m["tool_calls"].as_array().into_iter().flatten().map(|c| args(&c["function"]["arguments"])).sum::<usize>();
+                if apart == 0 {
+                    bytes += chat_content(&m["content"]).1.len() + m["reasoning_content"].as_str().or(m["reasoning"].as_str()).map_or(0, str::len);
+                }
+            }
+            Api::Messages => for b in reply["content"].as_array().into_iter().flatten() {
+                bytes += if b["type"] == "tool_use" { args(&b["input"]) } else { b["thinking"].as_str().map_or(0, str::len) };
+            },
+            Api::Responses => bytes += reply["output"].as_array().into_iter().flatten().filter(|i| i["type"] == "function_call").map(|i| args(&i["arguments"])).sum::<usize>(),
+        }
+        let thin = (bytes as u64) * 2 < out * 3;
+        // a very short answer ("done") is billed a few tokens for its frame too: under 20 nothing is said
+        if thin && out >= 20 && self.whole && !self.hidden && !has_calls(reply, api) {
+            return true;
+        }
+        if out >= 40 {
+            (self.whole, self.hidden) = (self.whole || !thin, self.hidden || thin);
+        }
+        false
+    }
+}
+
 /// Tool calls a model wrote into its text instead of the API's field: Qwen 3.8 Omni Flash on Mortera answered
 /// `<function_call>{"name": "bash", "arguments": {...}}</function></tool_call>` as plain text, and the turn ended with
 /// nothing run (2026-11-12). Taken only after a `<tool_call>` or `<function_call>` marker, as a JSON object naming one of
@@ -1118,9 +1237,14 @@ investigation), reply DONE: your answer above stands. Otherwise continue now and
 const CARRY_ON: &str = "You said what you would do next, then stopped before doing it. Carry on now with the tools. If you \
 meant to stop here (you are waiting for the user, or the work is done), reply DONE.";
 
+/// The nudge after an answer whose tool call the provider lost.
+const LOST_CALL: &str = "Your last answer arrived without the tool call you made in it: it was lost on the way. Make that call again \
+now. If you made none and the work is done, reply DONE.";
+
 /// A reply that ends on what it is about to do: "Writing the driver now.", "Let me check the tests:", "I'll run it…". Short
 /// replies only, no question or step left to the user; "for now" closes an answer and is left alone. On 343 own-loop turns
-/// that ended after a tool (2026-12-08) it found 3: the stalled one and two answers, each costing one hidden call.
+/// that ended after a tool (2026-12-08) it found 3: the stalled one and two answers, each costing one hidden call. For
+/// `--run` too since 2026-12-25 (none of 360 benchmark runs that ended whole).
 fn announces(text: &str) -> bool {
     let t = text.trim().replace('\u{2019}', "'");
     let lower = t.to_lowercase();
@@ -1468,10 +1592,11 @@ impl Loop {
                     self.send_reasoning = reasoning_back(&url, &self.model);
                     self.as_text = AsText::new(&url, &self.model);
                     self.mistral = host(&url) == "api.mistral.ai";
+                    self.billed = Billed::default();
                     self.route_calls.clear();
                     // the new route's prices and who is paid there: a receipt for the calls from here on says them
                     (self.out)(&json!({"type": "system", "subtype": "route_switch", "message": format!("now {url}: {why}"), "price_floor": floor,
-                        "price_per_m": [price.0 * 1e6, price.1 * 1e6, price.2 * 1e6], "provider": crate::models::paid_to(&url, "")}));
+                        "price_per_m": [price.0 * 1e6, price.1 * 1e6, price.2 * 1e6], "provider": crate::models::paid_to(&url, ""), "served_by": crate::models::said_name(&url, "")}));
                     return true;
                 }
                 Ok(_) => (self.out)(&json!({"type": "system", "subtype": "route_switch", "message": format!("{url} skipped: another API for this model")})),
@@ -1959,7 +2084,8 @@ impl Loop {
         crate::meter::begin(followup);
         // `acted`: this run called a tool (a chat that says what it does next and stops there is nudged on only then)
         // `carry_ons`: the nudges on a stopped announcement, each after a tool call since the one before
-        let (mut nudges, mut answered, mut acted, mut carry_ons) = (0, String::new(), false, 0);
+        // `lost`: answers in a row whose tool call the provider lost (`LOST_CALL`)
+        let (mut nudges, mut answered, mut acted, mut carry_ons, mut lost, mut nudged) = (0, String::new(), false, 0, 0, false);
         let here = std::env::current_dir().unwrap_or_default();
         let head = if headless() && !followup { head_of(&here) } else { None };
         let (mut green, mut told) = (None, false);
@@ -2277,8 +2403,10 @@ impl Loop {
             // An unexplained empty reply may be a provider hiccup. A reply that spent its output budget without
             // answering is not (below).
             let mut waits = [5, 15, 30].into_iter();
-            let (empty, capped) = loop {
+            let (empty, capped, cut) = loop {
                 let capped = output_capped(&reply, self.api);
+                // nothing but the start of a lost call's tag is an empty reply
+                let cut = !capped && self.api == Api::Chat && drop_cut_tag(&mut reply);
                 let empty = empty_reply(&reply, self.api);
                 if !capped && empty && let Some(wait) = waits.next() {
                     UNCOUNTED.set(UNCOUNTED.get() + 1);
@@ -2292,8 +2420,9 @@ impl Loop {
                 if self.api == Api::Chat {
                     inline_think(&mut reply);
                 }
-                break (empty && !capped, capped);
+                break (empty && !capped, capped, cut);
             };
+            let short = !capped && !empty && self.billed.short(&reply, self.api);
             self.read_window();
             let mut counted = None;
             if capped {
@@ -2414,7 +2543,7 @@ impl Loop {
                 .collect();
             let mut blocks = vec![];
             // a chat's "DONE" to the nudge on a stopped announcement is bookkeeping: off the screen (the answer before stands)
-            let quiet = nudges > 0 && !headless() && parsed.is_empty() && text.trim_start().starts_with("DONE") && text.len() < 200;
+            let quiet = nudged && !headless() && parsed.is_empty() && text.trim_start().starts_with("DONE") && text.len() < 200;
             if !text.is_empty() && !quiet {
                 blocks.push(json!({"type": "text", "text": text}));
             }
@@ -2430,24 +2559,37 @@ impl Loop {
                 // stop after a plan or with an empty reply (two rclone runs on two gateways ended with no change at all)
                 // "DONE" after a nudge is the answer to it: no second nudge (a review pilot was nudged twice and its
                 // second "DONE" replaced the review, 2026-11-12)
-                let done = nudges > 0 && text.trim_start().starts_with("DONE");
+                let done = nudged && text.trim_start().starts_with("DONE");
+                // no call was lost: the route bills more than it shows
+                self.billed.hidden |= done && lost > 0;
                 // TAZUNA_NO_NUDGE: a phased benchmark's plan-only first turn (plan, implement, verify as three messages) is
                 // meant to change nothing (2026-12-03)
                 // a chat (not headless) that used tools and stopped on what it does next ("Writing the driver now.", Muse
                 // Ember on CheaperInference, 2026-12-08) is nudged to carry on: the turn had ended there. Again after each
                 // stall that followed real work (a tool call since the nudge before), up to five a turn: Muse stopped twice
                 // in one turn, 90 s apart, and one nudge left it at the second (2026-12-09)
-                let stalled = !headless() && acted && carry_ons < 5 && announces(&text);
-                if (nudges < 2 || stalled) && !followup && !done && std::env::var_os("TAZUNA_NO_NUDGE").is_none()
-                    && (text.trim().is_empty() || (headless() && !repo_changed(&here, head.as_deref())) || stalled) {
-                    nudges += 1;
+                // `--run` too: there the task ended half done, with "Now update docs/config.md:" for its answer (2026-12-24)
+                let says_next = announces(&text);
+                let stalled = acted && carry_ons < 5 && says_next;
+                // the provider lost the answer's tool call: asked for again, up to three times in a row
+                let dropped = lost < 3 && (cut || short && (acted || says_next));
+                if !done && std::env::var_os("TAZUNA_NO_NUDGE").is_none() && (dropped || !followup && (stalled
+                    || nudges < 2 && (text.trim().is_empty() || headless() && !repo_changed(&here, head.as_deref())))) {
+                    nudged = true;
                     if !text.trim().is_empty() && !text.trim_start().starts_with("DONE") {
                         answered = text.clone();
                     }
-                    if stalled {
+                    let nudge = if dropped {
+                        lost += 1;
+                        (self.out)(&json!({"type": "system", "subtype": "call_lost", "message": "an answer came without its tool call, asked for it again"}));
+                        LOST_CALL
+                    } else if stalled {
                         (carry_ons, acted) = (carry_ons + 1, false);
-                    }
-                    let nudge = if stalled { CARRY_ON } else { NUDGE };
+                        CARRY_ON
+                    } else {
+                        nudges += 1;
+                        NUDGE
+                    };
                     self.msgs.push(json!({"role": "user", "content": nudge}));
                     TAZUNA_WROTE.set(true);
                     (self.out)(&json!({"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": nudge}]}}));
@@ -2458,7 +2600,7 @@ impl Loop {
                 let text = after_nudge(&answered, text);
                 return end(self, "success", text, turns, usage);
             }
-            acted = true;
+            (acted, lost) = (true, 0);
             let (mut results, mut note, notes) = (vec![], None, pass_notes(self.effort.as_deref()));
             // the pictures `read` returned in this step, as (their call's place in `results`, the image block)
             let mut pictures: Vec<(usize, Value)> = vec![];
@@ -2598,6 +2740,9 @@ impl Loop {
     }
 }
 
+/// How the loop says that it can't begin without the provider's key: the turn then points to where one is added.
+pub(crate) const NO_KEY: &str = "No key for this provider: ";
+
 /// A model call through the provider, the API it takes, and its prices. Removes the key from this process's environment:
 /// the agent's commands inherit it and must not see the key.
 fn connect(url: &str, key_env: &str, model: &str) -> Result<(Box<dyn FnMut(&Value) -> Result<Value>>, Api, Price)> {
@@ -2614,7 +2759,7 @@ fn connect(url: &str, key_env: &str, model: &str) -> Result<(Box<dyn FnMut(&Valu
         unsafe { std::env::remove_var(key_env) };
         return connect_sign_in(l, url, model);
     }
-    let key = std::env::var(key_env).with_context(|| format!("{key_env} not set"))?;
+    let key = std::env::var(key_env).with_context(|| format!("{NO_KEY}{key_env} is not set"))?;
     // SAFETY: called before any other thread starts.
     unsafe { std::env::remove_var(key_env) };
     // and out of the agent's commands, which a login shell's profile could give it again (mcp.rs `bash`)
@@ -3013,6 +3158,7 @@ session: format!("explore-{}", std::process::id()),
         mistral: false,
         cache_key: true,
         drop_images: false,
+        billed: Billed::default(),
         routes: VecDeque::new(),
         plan: crate::models::on_plan(&url, &key_env),
         route_calls: vec![],
@@ -3213,6 +3359,7 @@ impl Loop {
                     mistral,
                     cache_key,
                     drop_images,
+                    billed: Billed::default(),
                     routes: VecDeque::new(),
                     plan,
                     route_calls: vec![],
@@ -3258,6 +3405,8 @@ impl Loop {
         // `/effort`: the next calls at another level, the conversation going on
         if m["type"] == "tazuna_effort" {
             self.effort = m["effort"].as_str().filter(|e| !e.is_empty()).map(String::from);
+            // another level may hide reasoning where the one before had none
+            self.billed = Billed::default();
             // a level that is its own model id (OmniRoute's agy/gemini-4-argon-high): that id for the next calls
             if let Some(model) = m["model"].as_str() {
                 self.model = model.to_string();
@@ -3694,6 +3843,13 @@ fn read_streaming(reader: impl std::io::Read, api: Api, stall: Duration, out: &m
     let send = stream_piece;
     let (mut texted, mut part_break) = (false, false);
     let mut tags = ThinkTags::default();
+    // whether text has come (before it, `UNSEEN` is dropped), and an end held back that may be a lost call's tag (`cut_tag`)
+    let (mut begun, mut held) = (false, String::new());
+    let mut lead = |t: String| {
+        let t = if begun { t } else { t.trim_start_matches(UNSEEN).to_string() };
+        begun |= !t.is_empty();
+        t
+    };
     for line in std::io::BufReader::new(reader).lines() {
         let line = line?;
         all.push_str(&line);
@@ -3722,8 +3878,10 @@ fn read_streaming(reader: impl std::io::Read, api: Api, stall: Duration, out: &m
                 let d = &d["choices"][0]["delta"];
                 let (text, thinking) = chat_content(&d["content"]);
                 let r = d["reasoning_content"].as_str().filter(|r| !r.is_empty()).or(d["reasoning"].as_str()).unwrap_or_default();
-                let (text, tagged) = tags.split(&text);
-                (Some(text), Some(thinking + r + &tagged))
+                let (text, tagged) = tags.split(&lead(text));
+                held.push_str(&text);
+                let rest = held.split_off(held.rfind('<').filter(|&i| held[i + 1..].trim_end().is_empty() || cut_tag(&held).is_some()).unwrap_or(held.len()));
+                (Some(std::mem::replace(&mut held, rest)), Some(thinking + r + &tagged))
             }
             // a reply in several message parts (GPT on Mortera narrates, then answers): a paragraph break between parts, or
             // "…the experiences.I'm locating…" ran together on screen (2026-11-30)
@@ -3758,12 +3916,14 @@ fn read_streaming(reader: impl std::io::Read, api: Api, stall: Duration, out: &m
             send(out, "thinking", &t, &mut open);
         }
         if let Some(t) = text {
-            send(out, "text", &t, &mut open);
+            send(out, "text", &if api == Api::Chat { t } else { lead(t) }, &mut open);
         }
     }
     let (text, thinking) = tags.finish();
     send(out, "thinking", &thinking, &mut open);
-    send(out, "text", &text, &mut open);
+    held.push_str(&text);
+    held.truncate(cut_tag(&held).unwrap_or(held.len()));
+    send(out, "text", &held, &mut open);
     if open.is_some() {
         out(&json!({"type": "stream_event", "event": {"type": "content_block_stop"}}));
     }
@@ -4009,14 +4169,14 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
                     retry(&format!("{e:#}"), Duration::from_secs(wait));
                     continue;
                 }
-                Some(r) => return r,
+                Some(r) => return r.map(|r| seen(r, api)),
                 // Code Assist without its event stream: its chunks as one JSON array
                 None if api == Api::Gemini => {
                     let v: Value = serde_json::from_str(&text).context("provider reply is not JSON")?;
                     return from_stream(&v.as_array().cloned().unwrap_or_else(|| vec![v]), api);
                 }
                 None => {
-                    let r = serde_json::from_str(&text).context("provider reply is not JSON")?;
+                    let r = seen(serde_json::from_str(&text).context("provider reply is not JSON")?, api);
                     // Some UnoRouter upstreams cut a slow unstreamed call at ~90 s with an empty 200 (0/0 tokens) instead of 413.
                     // A reported output cap is a completed call, not a broken unstreamed request.
                     if !stream && wait > 0 && !output_capped(&r, api) && empty_reply(&r, api) {
@@ -5094,6 +5254,7 @@ mod tests {
                 mistral: false,
                 cache_key: true,
                 drop_images: false,
+                billed: Billed::default(),
                 routes: VecDeque::new(),
                 plan: false,
                 route_calls: vec![],
@@ -5179,6 +5340,7 @@ session: "s".into(),
             mistral: false,
             cache_key: true,
             drop_images: false,
+            billed: Billed::default(),
             routes: VecDeque::from([("https://b.example/v1".to_string(), "k".to_string())]),
             plan: false,
             route_calls: vec![],
@@ -5238,6 +5400,7 @@ session: "s".into(),
             mistral: false,
             cache_key: true,
             drop_images: false,
+            billed: Billed::default(),
             routes: VecDeque::new(),
             plan: false,
             route_calls: vec![],
@@ -5412,6 +5575,7 @@ session: "s".into(),
             mistral: false,
             cache_key: true,
             drop_images: false,
+            billed: Billed::default(),
             routes: VecDeque::new(),
             plan: false,
             route_calls: vec![],
@@ -5478,6 +5642,7 @@ session: "s1".into(),
             mistral: false,
             cache_key: true,
             drop_images: false,
+            billed: Billed::default(),
             routes: VecDeque::new(),
             plan: false,
             route_calls: vec![],
@@ -5538,6 +5703,7 @@ session: "s1".into(),
             mistral: false,
             cache_key: true,
             drop_images: false,
+            billed: Billed::default(),
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -5609,6 +5775,7 @@ session: "s".into(),
             mistral: false,
         cache_key: true,
         drop_images: false,
+        billed: Billed::default(),
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -5806,6 +5973,7 @@ session: "s".into(),
             mistral: false,
             cache_key: true,
             drop_images: false,
+            billed: Billed::default(),
             routes: VecDeque::new(),
             plan: false,
             route_calls: vec![],
@@ -5882,6 +6050,7 @@ session: "s".into(),
             mistral: false,
             cache_key: true,
             drop_images: false,
+            billed: Billed::default(),
             routes: VecDeque::new(),
             plan: false,
             route_calls: vec![],
@@ -6083,6 +6252,7 @@ session: "s".into(),
         mistral: false,
         cache_key: true,
         drop_images: false,
+        billed: Billed::default(),
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -6180,6 +6350,7 @@ session: "s".into(),
                 mistral: false,
                 cache_key: true,
                 drop_images: false,
+                billed: Billed::default(),
                 routes: VecDeque::new(),
                 plan: false,
                 route_calls: vec![],
@@ -7013,6 +7184,7 @@ session: "s".into(),
         mistral: false,
         cache_key: true,
         drop_images: false,
+        billed: Billed::default(),
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -7076,6 +7248,7 @@ session: "s".into(),
         mistral: false,
         cache_key: true,
         drop_images: false,
+        billed: Billed::default(),
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -7200,6 +7373,7 @@ session: "s".into(),
         mistral: false,
         cache_key: true,
         drop_images: false,
+        billed: Billed::default(),
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -7258,6 +7432,7 @@ session: "s".into(),
         mistral: false,
         cache_key: true,
         drop_images: false,
+        billed: Billed::default(),
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -7344,6 +7519,7 @@ session: "s".into(),
             mistral: false,
             cache_key: true,
             drop_images: false,
+            billed: Billed::default(),
             routes: VecDeque::new(),
             plan: true,
             route_calls: vec![],
@@ -7415,6 +7591,7 @@ session: "s".into(),
             mistral: false,
             cache_key: true,
             drop_images: false,
+            billed: Billed::default(),
             routes: VecDeque::new(),
             plan: false,
             route_calls: vec![],
@@ -7479,6 +7656,7 @@ session: "s".into(),
         mistral: false,
         cache_key: true,
         drop_images: false,
+        billed: Billed::default(),
         routes: VecDeque::new(),
         plan: false,
         route_calls: vec![],
@@ -7549,6 +7727,142 @@ session: "s".into(),
         let (_tx, rx) = std::sync::mpsc::channel();
         l.run(&json!("options?"), false, &rx);
         assert_eq!(*n.borrow(), 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_cut_tag_and_unseen_characters_leave_the_reply() {
+        for (t, at) in [("<to", 0), ("Now the tests:\n<tool_call", 15), ("Now it <t", 7), ("<tool", 0), ("<too\n", 0)] {
+            assert_eq!(cut_tag(t), Some(at), "{t}");
+        }
+        for t in ["", "done", "a < b", "it is <", "`Vec<t", "<tool_call>{\"name\"", "<td", "<table", "use <tooltip-x", "wrap it in <b> now", "<T"] {
+            assert_eq!(cut_tag(t), None, "{t}");
+        }
+        let chat = |c: Value| json!({"choices": [{"message": {"content": c}}]});
+        let mut r = chat(json!("Now the tests: <to"));
+        assert!(drop_cut_tag(&mut r) && reply_text(&r, Api::Chat) == "Now the tests:");
+        assert!(!drop_cut_tag(&mut r));
+        assert!(empty_reply(&seen(chat(json!("\u{200b}")), Api::Chat), Api::Chat), "nothing but an unseen character is empty");
+        assert_eq!(reply_text(&seen(chat(json!("\u{200b}\u{feff}Hi\u{200b}!")), Api::Chat), Api::Chat), "Hi\u{200b}!", "only at the start");
+        assert_eq!(reply_text(&seen(chat(json!([{"type": "thinking", "thinking": "x"}, {"type": "text", "text": "\u{200b}Hi"}])), Api::Chat), Api::Chat), "Hi");
+        assert_eq!(reply_text(&seen(json!({"content": [{"type": "text", "text": "\u{200b}Hi"}]}), Api::Messages), Api::Messages), "Hi");
+        let r = seen(json!({"output": [{"type": "reasoning"}, {"type": "message", "content": [{"type": "output_text", "text": "\u{200b}Hi"}]}]}), Api::Responses);
+        assert_eq!(reply_text(&r, Api::Responses), "Hi");
+        // a call without text, and what is no reply at all, pass as they are
+        for r in [chat(Value::Null), json!({}), json!([]), json!("x"), Value::Null] {
+            for api in [Api::Chat, Api::Messages, Api::Responses, Api::Gemini] {
+                assert_eq!(seen(r.clone(), api), r);
+            }
+        }
+    }
+
+    #[test]
+    fn a_stream_shows_neither_unseen_characters_nor_a_cut_tag() {
+        let shown = |pieces: &[&str]| {
+            let sse: String = pieces.iter().map(|p| format!("data: {}\n\n", json!({"choices": [{"delta": {"content": p}}]}))).collect();
+            let (mut text, mut thinking) = (String::new(), String::new());
+            read_streaming(sse.as_bytes(), Api::Chat, Duration::from_secs(300), &mut |e| {
+                text.push_str(e["event"]["delta"]["text"].as_str().unwrap_or_default());
+                thinking.push_str(e["event"]["delta"]["thinking"].as_str().unwrap_or_default());
+            }).unwrap();
+            (text, thinking)
+        };
+        let text = |pieces: &[&str]| shown(pieces).0;
+        assert_eq!(text(&["\u{200b}", "Hi", "\u{200b}!"]), "Hi\u{200b}!");
+        assert_eq!(shown(&["\u{200b}<think>", "hm</think>", "Hi"]), ("Hi".into(), "hm".into()), "the tags are seen behind it");
+        assert_eq!(text(&["Now the tests:", " <", "to"]).trim_end(), "Now the tests:");
+        assert_eq!(text(&["<to"]), "");
+        // held back only until it is something else, and nothing is lost
+        assert_eq!(text(&["a <", "b> and <", "tool", "tip> x <", " 3"]), "a <b> and <tooltip> x < 3");
+        assert_eq!(text(&["1 <"]), "1 <");
+        assert_eq!(text(&["see <tool_call", ">{}"]), "see <tool_call>{}");
+    }
+
+    /// A reply of `text` and, with `call`, a tool call, billed `out` tokens.
+    fn billed(text: &str, call: bool, out: u64) -> Value {
+        let mut m = json!({"content": text});
+        if call {
+            m["tool_calls"] = json!([{"id": "", "type": "function", "function": {"name": "write", "arguments": json!({"path": "b.txt", "content": "hi ".repeat(60)}).to_string()}}]);
+        }
+        json!({"choices": [{"message": m}], "usage": {"prompt_tokens": 10, "completion_tokens": out}})
+    }
+
+    #[test]
+    fn an_answer_far_shorter_than_its_bill_lost_its_call() {
+        let lost = billed("Now the `bulk` command", false, 224);
+        let mut b = Billed::default();
+        assert!(!b.short(&lost, Api::Chat), "nothing is known of the route yet");
+        assert!(!b.short(&billed("", true, 60), Api::Chat) && !b.short(&lost, Api::Chat), "a reply before was as short: hidden reasoning");
+        let known = || {
+            let mut b = Billed::default();
+            assert!(!b.short(&billed("", true, 60), Api::Chat));
+            b
+        };
+        assert!(known().short(&lost, Api::Chat));
+        assert!(!known().short(&billed("Now the `bulk` command", true, 224), Api::Chat), "it has its call");
+        assert!(!known().short(&billed(&"A whole answer. ".repeat(20), false, 80), Api::Chat));
+        assert!(!known().short(&billed("done", false, 10), Api::Chat), "too few tokens to say");
+        assert!(!known().short(&billed(&"\u{5b8c}\u{6210}\u{4e86}".repeat(20), false, 75), Api::Chat), "Chinese by its bytes");
+        // reasoning that came counts, and what is billed apart does not
+        let mut r = lost.clone();
+        r["choices"][0]["message"]["reasoning_content"] = json!("think ".repeat(100));
+        assert!(!known().short(&r, Api::Chat));
+        let mut r = lost.clone();
+        r["usage"]["completion_tokens_details"] = json!({"reasoning_tokens": 215});
+        assert!(!known().short(&r, Api::Chat));
+        // the other APIs' shapes
+        let mut b = Billed::default();
+        assert!(!b.short(&json!({"content": [{"type": "thinking", "thinking": "x".repeat(200)}, {"type": "tool_use", "input": {"a": 1}}], "usage": {"output_tokens": 60}}), Api::Messages));
+        assert!(b.short(&json!({"content": [{"type": "text", "text": "Now the tests"}], "usage": {"output_tokens": 300}}), Api::Messages));
+        let mut b = Billed::default();
+        assert!(!b.short(&json!({"output": [{"type": "function_call", "arguments": "x".repeat(200)}], "usage": {"output_tokens": 900, "output_tokens_details": {"reasoning_tokens": 850}}}), Api::Responses));
+        assert!(b.short(&json!({"output": [{"type": "message", "content": [{"type": "output_text", "text": "Now"}]}], "usage": {"output_tokens": 300}}), Api::Responses));
+    }
+
+    /// A provider that lost an answer's tool call is asked for it again, the user is told, and the task goes on.
+    #[test]
+    fn a_lost_call_is_asked_for_again() {
+        let dir = std::env::temp_dir().join(format!("tazuna-lost-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let call = || billed("", true, 60);
+        let done = || billed("Both commands are written and tested, nothing else changed.", false, 14);
+        // (replies, how often it is asked again, the task's answer)
+        let run = |replies: Vec<Value>, followup: bool| {
+            let events = Rc::new(RefCell::new(vec![]));
+            let mut l = asking_loop("bypassPermissions", &dir, events.clone(), None);
+            let left = Rc::new(RefCell::new(VecDeque::from(replies)));
+            let r = left.clone();
+            l.call = Box::new(move |_: &Value| Ok(r.borrow_mut().pop_front().unwrap()));
+            let (_tx, rx) = std::sync::mpsc::channel();
+            l.run(&json!("add both commands"), followup, &rx);
+            let ev = events.borrow().clone();
+            let asked = ev.iter().filter(|e| e["type"] == "user" && e["message"]["content"][0]["text"] == LOST_CALL).count();
+            let mut on_screen = crate::session::Session::new("", "");
+            ev.iter().enumerate().for_each(|(i, e)| on_screen.apply(e, i as f64));
+            let said = on_screen.blocks.iter().filter(|b| matches!(b, crate::session::Block::Notice { text, .. } if text == "provider: an answer came without its tool call, asked for it again")).count();
+            assert_eq!(asked, said, "each said on the screen");
+            assert_eq!(left.borrow().len(), 0, "every reply was asked for");
+            (asked, ev.last().unwrap()["result"].as_str().unwrap().to_string(), l.msgs.clone(), l.billed.hidden)
+        };
+        let answer = "Both commands are written and tested, nothing else changed.";
+        let lost = || billed("Now the `bulk` command", false, 224);
+        let (n, text, _, hidden) = run(vec![call(), lost(), call(), done()], false);
+        assert_eq!((n, text.as_str(), hidden), (1, answer, false));
+        assert_eq!(run(vec![call(), lost(), done()], true).0, 1, "in tazuna's own follow-up too");
+        // the start of a tag is enough, and does not stay in the conversation
+        let (n, text, msgs, _) = run(vec![call(), billed("Now the tests:\n<to", false, 0), call(), done()], false);
+        assert_eq!((n, text.as_str()), (1, answer));
+        assert!(msgs.iter().any(|m| m["content"] == "Now the tests:") && !msgs.iter().any(|m| m["content"].as_str().is_some_and(|c| c.contains("<to"))));
+        // three in a row, then the task ends; a call in between starts the count again
+        assert_eq!(run(vec![call(), lost(), lost(), lost(), lost()], false).0, 3);
+        assert_eq!(run(vec![call(), lost(), lost(), call(), lost(), lost(), lost(), done()], false).0, 5);
+        // no call was lost: "DONE" lets the answer stand and the route is not suspected again
+        let (n, text, _, hidden) = run(vec![call(), lost(), billed("DONE", false, 2)], false);
+        assert_eq!((n, text.as_str(), hidden), (1, "Now the `bulk` command", true));
+        // a route that bills reasoning it does not show, a whole answer, and a first answer that used no tool
+        assert_eq!(run(vec![call(), billed("", true, 900), lost()], false).0, 0);
+        assert_eq!(run(vec![call(), done()], false).0, 0);
+        assert_eq!(run(vec![lost()], false).0, 0);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -7831,6 +8145,7 @@ session: "s".into(),
             mistral: false,
             cache_key: true,
             drop_images: false,
+            billed: Billed::default(),
             routes: VecDeque::new(),
             plan: false,
             route_calls: vec![],
@@ -8919,6 +9234,10 @@ session: "s".into(),
         assert_eq!(cut("u2"), (true, vec!["one".to_string(), "1".into()]));
         assert_eq!(cut("u1"), (true, vec![]));
         assert_eq!(cut("never"), (false, vec!["S2".to_string(), "ack".into()]), "an id it never saw leaves it whole");
+        // the messages a reopened conversation can go back to, those from before both compactions too (u2 and u4 have none:
+        // the /compact came there)
+        assert_eq!(super::points(&id).into_iter().map(|p| (p.id, p.words, p.first)).collect::<Vec<_>>(), [("u1".to_string(), "one".to_string(), true), ("u3".into(), "two".into(), false)]);
+        assert!(super::points("own-never").is_empty() && super::points("../x").is_empty());
         drop_files(&id);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -9090,6 +9409,7 @@ session: "s".into(),
             mistral: false,
             cache_key: true,
             drop_images: false,
+            billed: Billed::default(),
             routes: VecDeque::new(),
             plan: false,
             route_calls: vec![],

@@ -18,7 +18,7 @@
   --live: #1d5f86; --live-ink: #174b6b; --live-soft: #e7eced;
   /* Semantic colours are text too: keep 4.5:1 on field, hover and selected, not only paper. */
   --ok: #347045; --bad: #aa4236; --warn: #8c5811;
---code-string: #7a5a1c; --code-number: #8a4a6b; --code-keyword: var(--live-ink); --code-comment: var(--faint);
+  --code-string: #7a5a1c; --code-number: #8a4a6b; --code-keyword: var(--live-ink); --code-comment: var(--faint);
   /* a diff's rows: ok and bad at a low alpha over the code's card, its changed words stronger over the row and set in ink; on
      card every text level keeps 4.5:1 on a row (faint 5.0:1), ink on a word mark 10.4:1 */
   --diff-add: color-mix(in srgb, var(--ok) 9%, transparent); --diff-del: color-mix(in srgb, var(--bad) 9%, transparent);
@@ -26,6 +26,9 @@
   /* a control's states (review 29): `press` under a pressed button or row; `control` the outline of what is off (a switch, a
      box to tick: 3:1 or more on every ground); `key` the raised key of a Segmented */
   --press: #dfdacf; --control: #857f73; --key: var(--card);
+  /* a message box's border while it has the focus, which it nearly always has: a step over its own, no more (review 55: the
+     accent round it was the loudest thing in the window, all day; what tells where you type is the caret) */
+  --typing: color-mix(in srgb, var(--control) 40%, var(--line-strong));
   --shadow-composer: 0 1px 2px #2321190d, 0 4px 14px #23211908;
   --shadow-pop: 0 2px 6px #2321190f, 0 14px 36px #23211924; --pop: var(--card);
   /* behind a dialog: the window frosted under paper, not dimmed grey (review 16: the ink at 25% read as a muddy wash over
@@ -42,27 +45,29 @@
   color-scheme: light;
 }
 .dark {
-  /* the lifted sheet (design review 11, mockups/v8.html): the sheet against the desk was 1.08:1 and "paper on the desk" read
-     only in light; main, card, field, hover and the lines each a step up (sheet to desk 1.15:1). faint a step up with
-     them, so it still reads 4.5:1 on a hovered row (4.6:1; it was 4.17:1 on the new hover). */
-  --canvas: #171613; --main: #211f1b; --sidebar: #151411; --card: #282622; --field: #302e29; --hover: #37342e; --selected: #303638;
-  --ink: #ece8df; --ink-2: #d2cdc2; --muted: #afaa9e; --faint: #a29d95;
-  --line: #35322c; --line-soft: #2b2925; --line-strong: #423e37;
-  --accent: #7fb0d0; --accent-ink: #a3c8e0; --accent-soft: #2a2e2d; --on-accent: #0e1820;
-  --live: #7fb0d0; --live-ink: #a3c8e0; --live-soft: #2a2e2d;
+  /* sumi, ink (review 55, idea A): each ground a step or two darker than the lifted sheet of review 11, which read as
+     brown-grey beside the dark of every other window; the ink a step lighter, so words stand 16:1 on the sheet (13.4:1
+     before). The order is the same: desk, sidebar, canvas, sheet, card, pop, field, hover, each lighter than the last, and
+     a sheet is told from its desk by its edge, a lit line along its top and its shadow. faint reads 4.5:1 on every one of
+     them, a hovered row and a diff's too. */
+  --canvas: #0f0e0c; --main: #171613; --sidebar: #0c0b0a; --card: #1f1e1a; --field: #26241f; --hover: #2d2b26; --selected: #222b30;
+  --ink: #f5f1e9; --ink-2: #d8d3c9; --muted: #aaa499; --faint: #9a9489;
+  --line: #2c2a25; --line-soft: #22211d; --line-strong: #3c3933;
+  --accent: #86b9db; --accent-ink: #a3c8e0; --accent-soft: #222627; --on-accent: #0e1820;
+  --live: #86b9db; --live-ink: #a3c8e0; --live-soft: #222627;
   --ok: #7cc08f; --bad: #e08b7f; --warn: #e0b46a;
---code-string: #d6b878; --code-number: #d9a0c0; --code-keyword: var(--live-ink); --code-comment: var(--faint);
+  --code-string: #d6b878; --code-number: #d9a0c0; --code-keyword: var(--live-ink); --code-comment: var(--faint);
   /* a step up in dark, where 9% of the light ok hardly showed on the card (faint 4.6:1 on a row); the words' mark a step down,
-     so ink keeps 7.2:1 on it over the row */
+     so ink keeps 8.6:1 on it over the row */
   --diff-add: color-mix(in srgb, var(--ok) 10%, transparent); --diff-del: color-mix(in srgb, var(--bad) 10%, transparent);
   --diff-add-word: color-mix(in srgb, var(--ok) 18%, transparent); --diff-del-word: color-mix(in srgb, var(--bad) 18%, transparent);
   /* pressed goes in, below the sheet; the key stands over its track (it was the card's fill, darker than the track) */
-  --press: #1c1a17; --control: #827d73; --key: #45413a;
-  --shadow-composer: 0 0 0 transparent;
-  --shadow-pop: 0 0 0 1px #ffffff0a, 0 10px 32px #00000080; --pop: #2e2c27;
-  --scrim: #0d0c0a99;
-  --desk: #121110; --shadow-sheet: 0 0 0 1px #ffffff14, 0 1px 2px #00000080, 0 12px 34px #00000066;
-  --term: #1a1916; --term-cyan: #7cc4c7;
+  --press: #121110; --control: #827d73; --key: #38352f;
+  --shadow-composer: inset 0 1px 0 #ffffff08, 0 10px 30px #00000040;
+  --shadow-pop: 0 0 0 1px #ffffff0f, 0 12px 36px #000000a0; --pop: #23211d;
+  --scrim: #060504a6;
+  --desk: #090807; --shadow-sheet: 0 0 0 1px #ffffff14, inset 0 1px 0 #ffffff0a, 0 18px 50px #000000b0;
+  --term: #11100e; --term-cyan: #7cc4c7;
   --on-badge: #16140f;
   color-scheme: dark;
 }
@@ -73,27 +78,28 @@
    plugin's (theme.set), and it still wins over them */
 .dark[data-accent] { --on-accent: #16151a; }
 [data-accent=ai] { --accent: #1d5f86; --accent-ink: #174b6b; }
-.dark[data-accent=ai], .dark [data-accent=ai] { --accent: #7fb0d0; --accent-ink: #a3c8e0; }
+.dark[data-accent=ai], .dark [data-accent=ai] { --accent: #86b9db; --accent-ink: #a3c8e0; }
 [data-accent=indigo] { --accent: #3d4aa8; --accent-ink: #2f3a8f; --selected: #e6e1f2; --accent-soft: #e7e8f6; }
-.dark[data-accent=indigo], .dark [data-accent=indigo] { --accent: #8f9bf0; --accent-ink: #aab3f5; --selected: #2b2c45; --accent-soft: #272a44; --on-accent: #14152a; }
+.dark[data-accent=indigo], .dark [data-accent=indigo] { --accent: #8f9bf0; --accent-ink: #aab3f5; --selected: #22243e; --accent-soft: #1e223d; --on-accent: #14152a; }
 [data-accent=jade] { --accent: #2f7a5e; --accent-ink: #256a51; --selected: #e3ebe5; --accent-soft: #e9eee9; }
-.dark[data-accent=jade], .dark [data-accent=jade] { --accent: #6cc3a0; --accent-ink: #8fd3b7; --selected: #2a332b; --accent-soft: #292f28; }
+.dark[data-accent=jade], .dark [data-accent=jade] { --accent: #6cc3a0; --accent-ink: #8fd3b7; --selected: #212b24; --accent-soft: #202721; }
 [data-accent=amber] { --accent: #9a5f12; --accent-ink: #82500f; --selected: #efe7dc; --accent-soft: #f2ece2; }
-.dark[data-accent=amber], .dark [data-accent=amber] { --accent: #e3b25f; --accent-ink: #ecc683; --selected: #383123; --accent-soft: #342e22; }
+.dark[data-accent=amber], .dark [data-accent=amber] { --accent: #e3b25f; --accent-ink: #ecc683; --selected: #2f291c; --accent-soft: #2b261b; }
 [data-accent=rose] { --accent: #a8425f; --accent-ink: #8e3550; --selected: #f1e4e5; --accent-soft: #f4e9e9; }
-.dark[data-accent=rose], .dark [data-accent=rose] { --accent: #ec8fae; --accent-ink: #f2adc4; --selected: #392c2d; --accent-soft: #352a2a; }
+.dark[data-accent=rose], .dark [data-accent=rose] { --accent: #ec8fae; --accent-ink: #f2adc4; --selected: #312526; --accent-soft: #2c2223; }
 [data-accent=graphite] { --accent: #45433e; --accent-ink: #33312d; --selected: #e5e4e1; --accent-soft: #ebeae6; }
-.dark[data-accent=graphite], .dark [data-accent=graphite] { --accent: #c9c4b9; --accent-ink: #ddd8ce; --selected: #35332e; --accent-soft: #32302b; }
-/* one cue for the chosen row of a list, everywhere (review 29): the accent on its left edge, so it never reads as a hovered
-   one, whose lightness its fill has under every accent (1.00-1.09:1); faint text keeps the fill from going darker (light) or
-   lighter (dark). It keeps its own fill under the pointer. A chip has its accent border instead. The ring drawn here until
-   0.9.1 won over the edge the model picker and the / menu asked for, and squared their rows */
-.bg-selected, nav[aria-label="Changed files"] button[aria-current] { box-shadow: inset 2px 0 var(--accent); }
+.dark[data-accent=graphite], .dark [data-accent=graphite] { --accent: #c9c4b9; --accent-ink: #ddd8ce; --selected: #2c2b27; --accent-soft: #292724; }
+/* one cue for the chosen row of a list, everywhere (review 29): the accent at its left, so it never reads as a hovered one,
+   whose lightness its fill has under every accent (1.00-1.09:1); faint text keeps the fill from going darker (light) or
+   lighter (dark). It keeps its own fill under the pointer. A chip has its accent border instead. Since review 55 a short
+   round bar inside the row, not a stripe down its whole edge: beside the stripe every message had, a full window read as
+   ruled paper */
+@layer base { .bg-selected, nav[aria-label="Changed files"] button[aria-current] { position: relative; } }
+.bg-selected:not(.border)::before, nav[aria-label="Changed files"] button[aria-current]::before { content: ""; position: absolute; left: 1.5px; top: 50%; width: 2.5px; height: min(20px, 100% - 10px); transform: translateY(-50%); border-radius: 3px; background: var(--accent); pointer-events: none; }
 .bg-selected:hover, nav[aria-label="Changed files"] button[aria-current]:hover { background-color: var(--selected); }
 /* (where the pointer chooses, in the palette and the / menu, the row pressed is always the chosen one) */
 .bg-selected:active:not(:has(button:active:not(.hover\:bg-transparent))),
 nav[aria-label="Changed files"] button[aria-current]:active { background-color: var(--press); }
-.bg-selected.border { box-shadow: none; }
 
 @theme {
   --color-canvas: var(--canvas); --color-main: var(--main); --color-sidebar: var(--sidebar); --color-card: var(--card);
@@ -102,7 +108,7 @@ nav[aria-label="Changed files"] button[aria-current]:active { background-color: 
   --color-line: var(--line); --color-line-soft: var(--line-soft); --color-line-strong: var(--line-strong);
   --color-accent: var(--accent); --color-accent-ink: var(--accent-ink); --color-accent-soft: var(--accent-soft); --color-on-accent: var(--on-accent);
   --color-live: var(--live); --color-live-ink: var(--live-ink); --color-live-soft: var(--live-soft);
-  --color-ok: var(--ok); --color-bad: var(--bad); --color-warn: var(--warn); --color-scrim: var(--scrim); --color-control: var(--control); --color-key: var(--key); --color-desk: var(--desk); --color-term: var(--term);
+  --color-ok: var(--ok); --color-bad: var(--bad); --color-warn: var(--warn); --color-scrim: var(--scrim); --color-control: var(--control); --color-key: var(--key); --color-typing: var(--typing); --color-desk: var(--desk); --color-term: var(--term);
   --color-diff-add: var(--diff-add); --color-diff-del: var(--diff-del); --color-diff-add-word: var(--diff-add-word); --color-diff-del-word: var(--diff-del-word);
   --font-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   --font-mono: "Geist Mono", ui-monospace, monospace;
@@ -167,11 +173,20 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 /* another conversation on screen comes in (fades up), so a switch is seen, not a jump cut (2026-11-18) */
 @keyframes tz-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .tz-enter { animation: tz-enter .2s ease-out; }
+/* one conversation gives way to the next, and the start page to its first message, whose box glides to the foot meanwhile
+   (lib/glide.ts: what stood there fades as a copy over it, so no blank frame is between them; review 55) */
+.tz-swap { animation: tz-fade .14s ease-out; }
+@keyframes tz-come { from { opacity: 0; transform: translateY(8px); } }
+.tz-come { animation: tz-come .26s cubic-bezier(.2, 0, 0, 1) .06s both; }
+.tz-leaves { position: absolute; overflow: hidden; pointer-events: none; }
+.tz-leaves * { animation: none !important; transition: none !important; }
 /* a dimmed backdrop comes in (a modal snackbar) */
 @keyframes tz-fade { from { opacity: 0; } }
 /* what went wrong shows itself the same way, wherever it stands (it was there from one frame to the next, and moved what is
    under it); its own entry stands where it has one */
 .tz-fade, [role=alert]:not(.tz-enter) { animation: tz-fade .15s ease-out; }
+/* what stands in for something on its way: only once it takes longer than a moment */
+.tz-late { animation: tz-fade .25s ease-out .2s both; }
 /* a dialog comes up over its backdrop, a menu or popover opens from its button (until desktop 0.1.74 they appeared at once,
    while toasts and the side panel moved) */
 @keyframes tz-dialog { from { opacity: 0; transform: translateY(8px) scale(.985); } }
@@ -202,14 +217,36 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 /* tz-float: the same lift for what floats without opening from a button (a toast, the status bar's cards, a chart's tip):
    they had the composer's shadow, which is none in dark (design review 11) */
 .tz-pop, .tz-float { background-color: var(--pop); }
+/* a side chat or a subagent floating over the conversation: its transcript fades into its own fill, not into the sheet's
+   (two dark bands under its header and over its box; review 55) */
+.tz-pop[data-side] { --main: var(--pop); }
 /* a list that scrolls inside a popover fades out at its lower edge, so a row cut there reads as "more below" */
 .tz-scrollfade { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); padding-bottom: 14px; }
+/* the Mac's web engine draws what scrolls in one piece while it is up to 2,048 px long and in tiles once it is longer, and
+   never gives the piece back when it goes from one to the other: 35 MB each time a fold opens and shuts or a reply ends, over
+   1 GB after a day's work (review 55; a page with nothing of tazuna in it does it too, macOS 26.6). What reaches that far to
+   the side is in tiles from the start. Nothing is there to see, and it cannot be scrolled to (`installTiles`, lib/chrome.ts).
+   (`-apple-system-body`: this engine alone knows it) */
+@supports (font: -apple-system-body) {
+  .tz-tiles { position: relative; overflow-x: hidden; }
+  .tz-tiles::before { content: ""; position: absolute; top: 0; left: 2100px; width: 1px; height: 1px; visibility: hidden; }
+  /* an answer's code or table that is wider than it (`data-wide`, lib/wide.ts): what moves is long enough for tiles, and
+     what makes it long is cut off below its last line. (Code is as wide as its longest line, the box's padding after it) */
+  pre:not(.whitespace-pre-wrap) > .tz-cut { display: flow-root; }
+  pre:not(.whitespace-pre-wrap) > .tz-cut > .tz-long { display: block; box-sizing: content-box; width: max-content; min-width: calc(100% - 16px); padding-right: 16px; }
+  [data-wide] > .tz-cut { display: flow-root; overflow-y: clip; }
+  [data-wide] > .tz-cut > .tz-long { margin-bottom: -2100px; padding-bottom: 2100px; will-change: transform; }
+}
 /* a list fades at its two ends, so a row the scroll cuts reads as "more", never as a sliced one (design review 10) */
 /* where a dragged conversation or project goes (Sidebar.tsx) */
 .tz-drop { background: var(--accent-soft) !important; box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--ink); }
 /* and only such a place answers the pointer then: the rows it passes would light up with their buttons (review 32) */
 .tz-dragging * { pointer-events: none !important; }
 .tz-dragging [data-drop] { pointer-events: auto !important; }
+/* items of a line that may wrap (Sep.tsx, WrapParts): each has its hairline in the room before it, and that room lies outside
+   the line's clipped left edge for the ones a line begins with */
+.tz-parts { display: flex; flex-wrap: wrap; margin-left: -13px; } .tz-parts > span { position: relative; padding-left: 13px; }
+.tz-parts > span::before { content: ""; position: absolute; left: 6px; top: calc(50% - 0.42em); height: 0.85em; width: 1px; background: var(--line-strong); }
 .tz-edges { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 18px), transparent); }
 /* the transcript fades under the header and over the message box (design review 11: both cut rows in half); its own
    padding is as tall as the fades, so nothing is faded at its top or its end. Two gradients in the sheet's colour over
@@ -242,6 +279,9 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 .tz-slip { background: var(--card); padding: 12px 16px 21px; border-radius: 6px 6px 0 0; line-height: 1.5;
   -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; }
 .tz-slip-wrap.float .tz-slip { background: var(--pop); }
+/* its picture (ReceiptPicture.tsx) comes out from under the dialog's bar, as a till prints one */
+.tz-prints { animation: tz-prints .56s cubic-bezier(.2, .75, .2, 1) backwards; }
+@keyframes tz-prints { from { transform: translateY(-100%); } }
 /* selected text in the accent, not the system's blue */
 ::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 /* what closes goes out as it came in: lib/chrome.ts leaves a copy of a closed menu or dialog for this long */
@@ -264,18 +304,20 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 /* break-word: a long link, path or unbroken word wraps inside the sheet (it ran off it and the transcript scrolled
    sideways, design review 11); not `anywhere`, which would let a table's columns shrink to one letter */
 .prose-answer { font-family: var(--font-prose); font-size: 15.5px; line-height: 1.62; user-select: text; overflow-wrap: break-word; }
-[data-composer]:focus-within { box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-composer); }
+[data-composer]:focus-within, [data-commit]:has(textarea:focus) { box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-composer); }
 /* The composer is the single raised writing surface. Leave a second line on the start page,
    without taking transcript space once a conversation begins. */
-[data-composer] { transition: border-color .12s ease-out, box-shadow .16s ease-out; }
-@media (min-height: 700px) { .tz-scroller [data-composer] textarea[aria-label=Message] { min-height: 68px; } }
+[data-composer], [data-commit] { transition: border-color .12s ease-out, box-shadow .16s ease-out; }
+@media (min-height: 700px) { .tz-scroller [data-composer] textarea[aria-label=Message] { min-height: 68px; }
+  /* room for the sentence's two lines, so the page stands still as a word of it changes */
+  .tz-scroller .tz-pills { min-height: 59px; } }
 [data-composer] textarea[aria-label=Message] { font-size: 14px; line-height: 1.55; }
 [data-composer] textarea[aria-hidden=true] { font-size: 14px; line-height: 1.55; }
 .tz-pills > span { min-width: 0; }
 .tz-pills .tz-pill { max-width: 100%; }
 .tz-pills .tz-pill > svg { flex: none; }
 .tz-pills .tz-pill:focus-visible { border-color: var(--accent); }
-.tz-pills > button[aria-label=Send]:enabled { animation: tz-ready .14s cubic-bezier(.2,0,0,1); }
+.tz-pills button[aria-label=Send]:enabled { animation: tz-ready .14s cubic-bezier(.2,0,0,1); }
 @keyframes tz-ready { from { transform: scale(.92); } }
 [data-msg] button[aria-expanded] { min-height: 24px; }
 [data-msg] .tz-slip-wrap { max-width: 100%; }
@@ -293,7 +335,7 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 /* Settings, Appearance: answers in the window's own type */
 .prose-sans .prose-answer { font-family: var(--font-ui); font-size: 14.5px; line-height: 1.6; }
 .prose-answer p { margin: 0 0 10px; }
-.prose-answer :not(pre) > code { font-size: 0.84em; background: var(--field); border-radius: 4px; padding: 1px 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.prose-answer :not(pre, .tz-long) > code { font-size: 0.84em; background: var(--field); border-radius: 4px; padding: 1px 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .prose-answer pre { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--card);
   font-size: 12.5px; line-height: 1.55; overflow-x: auto; }
 /* a fenced block: its language and copy over it, one bordered box */
@@ -403,7 +445,11 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer .tz-pic-row > svg { flex: none; }
 /* a diagram, in the code block's frame: no smaller than three quarters of its size, then it scrolls by itself */
 .prose-answer .code-head > .tz-diagram-as { overflow: visible; margin-left: -10px; font-family: inherit; } .tz-diagram-as > [role=radiogroup] { font-size: 12px; }
-.tz-draw { overflow-x: auto; } .tz-draw > button { display: block; width: 100%; padding: 18px 16px; cursor: zoom-in; text-align: center; }
+/* a drawing wider than the column fades where more of it is (Diagram.tsx): cut clean, its last box out of sight, it looked
+   whole (review 55) */
+.tz-draw { overflow-x: auto; --l: 0px; --r: 0px; } .tz-draw[data-cut] { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent); mask-image: linear-gradient(to right, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent); }
+.tz-draw[data-cut~=left] { --l: 44px; } .tz-draw[data-cut~=right] { --r: 44px; }
+.tz-draw .tz-draw > button { display: block; width: 100%; padding: 18px 16px; cursor: zoom-in; text-align: center; }
 .tz-draw > button:hover { background: none; } .tz-draw > button:focus-visible { outline-offset: -3px; }
 .tz-draw img { display: inline-block; width: auto; max-width: 100%; height: auto; vertical-align: top; }
 .prose-answer .tz-draw-wrong { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 16px; border-top: 1px solid var(--line-soft); font: 12.5px/1.5 var(--font-ui); color: var(--muted); }
@@ -504,7 +550,15 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
 /* the work panel's edge while it is dragged (PanelEdge, Rail.tsx): the cursor stays a resize one wherever the pointer goes,
    nothing is selected, and nothing transitions, so the reading column follows the width each frame (the open and shut slide
    is the grid's transition, App) */
+.tz-sizing.tz-sizing-up, .tz-sizing.tz-sizing-up * { cursor: row-resize !important; }
 .tz-sizing, .tz-sizing * { cursor: col-resize !important; -webkit-user-select: none !important; user-select: none !important; transition: none !important; }
+
+/* the sidebar's first nine rows say the number that opens them while ⌘ is held (App `data-keys`, Sidebar.tsx `nth`), in the
+   time's place */
+.tz-nth { position: absolute; right: 8px; top: 50%; display: none; padding: 0 5px; transform: translateY(-50%); border: 1px solid var(--line-strong); border-radius: 5px; background: var(--card); color: var(--ink-2);
+  font: 11px/17px var(--font-mono); pointer-events: none; }
+[data-keys] .tz-nth { display: block; animation: tz-fade .12s ease-out; }
+[data-keys] [data-nth] :is(.tz-when, .bg-gradient-to-r) { opacity: 0; }
 
 /* the window under a dialog is frosted, not just tinted (review 16) */
 .bg-scrim { -webkit-backdrop-filter: blur(5px) saturate(0.85); backdrop-filter: blur(5px) saturate(0.85); }
@@ -514,9 +568,17 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
 ::highlight(tz-find-now) { background-color: color-mix(in srgb, var(--warn) 58%, transparent); color: var(--ink); }
 
 /* tactile paper-on-desk fiber grain (review 24, S4): ultra-subtle inline SVG texture on the desk alone so the smooth
-   paper sheet (.bg-main) feels physical; zero network requests, disabled under reduced motion */
-.tz-desk-grain { position: relative; }
-.tz-desk-grain::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: 0; opacity: .028;
+   paper sheet (.bg-main) feels physical; zero network requests, disabled under reduced motion. Under everything on the
+   desk: with it at 0 the window's grid stood on a level of its own over it, and so every dialog's backdrop ended above the
+   status bar, which stayed bright and could be pressed (review 55) */
+.tz-desk-grain { position: relative; isolation: isolate; }
+/* the window's frames never scroll. `hidden` still does by the browser's own hand, where something in it is brought into
+   view or takes the keyboard, and nothing brings it back: a command that ended in the terminal put away below the window's
+   foot took the whole window 42 px up with it */
+.tz-frame { overflow: clip; }
+/* (absolute, not fixed: a fixed one is a layer of its own for the engine, and then so is all that is drawn over it, each as
+   large as the window. The start page took 105 MB that way, 65 this way: review 55) */
+.tz-desk-grain::before { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1; opacity: .028;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E"); }
 .dark .tz-desk-grain::before { opacity: .022; }
 @media (prefers-reduced-motion: reduce) { .tz-desk-grain::before { display: none; } }
@@ -528,11 +590,20 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
 /* inverse text in the plain colours (a status line in less, vim, htop): the ground's colour on ink. xterm 6 measures its
    contrast against itself and greys it to 4.5:1 (`minimumContrastRatio`, Terminal.tsx) */
 .xterm .xterm-rows span.xterm-bg-257:not([class*="xterm-fg-"]) { color: var(--term) !important; }
+/* its scrollbar as the app's others, 7 px and round, in the library's own track: as easy to take hold of. That one stood
+   there as a square grey block (review 55) */
+.xterm .xterm-scrollable-element > .scrollbar > .slider { background: none !important; }
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider::after { content: ""; position: absolute; inset: 1px 2px 1px auto; width: 7px; border-radius: 999px; background: color-mix(in srgb, var(--line-strong) 80%, transparent); transition: background-color .12s; }
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:is(:hover, .active)::after { background: var(--faint); }
 
-/* Automations (components/Automations.tsx): one sentence says when, where and how one runs, and its words are the controls */
+/* Automations (components/Automations.tsx) and the start page (Composer.tsx, StartSentence): one sentence says when, where and
+   how one runs, and its words are the controls */
 .tz-word { font: inherit; line-height: 1.32; letter-spacing: inherit; color: var(--ink); padding: 0 1px; border-bottom: 1px dashed var(--control); border-radius: 3px 3px 0 0; transition: background-color .12s; }
 /* what a word opens is in the window's type, not the sentence's */
-.tz-word ~ .tz-pop { font: 13px/1.5 var(--font-ui); letter-spacing: normal; }
+.tz-word ~ .tz-pop { font: 13px/1.5 var(--font-ui); letter-spacing: normal; white-space: normal; }
+.tz-word:disabled { cursor: default; background: none; border-bottom: 1px dashed var(--control); }
+/* a word still on its way: a bar as wide as what stood there last time */
+.tz-soon { color: transparent; user-select: none; background: linear-gradient(var(--field), var(--field)) 0 58% / 100% .82em no-repeat; border-radius: 4px; }
 .tz-word:hover, .tz-word[aria-expanded=true] { background: var(--hover); border-bottom: 1px solid var(--accent); }
 input.tz-word { display: inline-block; appearance: none; background: transparent; height: calc(1.32em + 1px); vertical-align: baseline; font-variant-numeric: tabular-nums; }
 input.tz-word:focus { outline: none; background: var(--hover); border-bottom: 1px solid var(--accent); }

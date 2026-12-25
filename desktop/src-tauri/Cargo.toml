@@ -1,6 +1,6 @@
 [package]
 name = "tazuna-desktop"
-version = "0.17.0"
+version = "0.18.0"
 edition = "2021"
 description = "tazuna desktop (docs/DESKTOP.md)"
 license = "MIT"
@@ -30,11 +30,11 @@ libc = "0.2"
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
 
-# the files copied in Finder or Explorer (copied_files); the versions tauri itself links
+# the files copied in Finder or Explorer (copied_files), a picture to paste elsewhere (copy_picture); the versions tauri itself links
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSString", "NSURL"] }
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_System_DataExchange", "Win32_System_Ole", "Win32_UI_Shell"] }

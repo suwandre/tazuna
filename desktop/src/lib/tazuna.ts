@@ -5,6 +5,7 @@ import type { Automations, Draft } from "./automations";
 import { savedPick, type StartPick } from "./startPick";
 import type { Question } from "./asking";
 import type { PhoneState } from "./phone";
+import { sized } from "./svg";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -70,7 +71,11 @@ export type ViewBlock =
   /** `check`: the reply's answer to the own loop's pass note, split off its words (newer cores): a quiet line in the fold */
   | { kind: "text"; text: string; live: boolean; check?: string }
   | { kind: "thinking"; tokens: number; live: boolean; text?: string }
-  | { kind: "tool"; id: string; name: string; input: Record<string, unknown> | null; result?: string; error: boolean; declined?: boolean; secs?: number; running: boolean; stopped?: boolean }
+  | { kind: "tool"; id: string; name: string; input: Record<string, unknown> | null; result?: string; error: boolean; declined?: boolean; secs?: number; running: boolean; stopped?: boolean;
+      /** a command's tests, passed and failed, where its output sums them up (newer cores) */
+      tests?: [number, number] | null;
+      /** not allowed, and not by you; a command whose exit code a pipe hides (session.rs `no`, `unclear`) */
+      refused?: boolean; unclear?: boolean }
   | { kind: "done"; ok: boolean; secs: number; turns: number; cost: number; usage: Usage; stopped: boolean;
       routed_chat?: boolean;
       /** a failed turn that waits for something of the user's: another key, signing in again, money on the account */
@@ -107,6 +112,8 @@ type Usage = { input: number; cache_write: number; cache_read: number; output: n
 export type View = {
   blocks: ViewBlock[]; model: string; effort: string; cwd: string; profile: string; mode: string; activity: string;
   model_restore?: { model: string; waiting: boolean } | null;
+  /** the saved pick a conversation starts on was taken in: until then `model` and `effort` are the core's own start (newer cores) */
+  restored?: boolean;
   /** `context_window` null: the model's window is not known (a local model), and no share of it is shown */
   cost: number; usage: Usage; turns: number; context: number; context_window?: number | null;
   /** the model's whole window where `context_window` is what of it a request may fill (the own loop: less the output the
@@ -229,7 +236,9 @@ export type WorktreeMade = { ask_setup?: boolean; script?: string; id?: string; 
 export type Review = { scope: string; turn?: number | null; base?: string | null; text: string; path?: string | null; prefix?: string | null;
   /** core 0.11 on: what there is to say of each file of `text`, in its order (none: an older core); the one file asked for
    * alone; why there is nothing to compare; how many files past the most it lists */
-  files?: ReviewFacts[]; file?: string | null; error?: string | null; more?: number };
+  files?: ReviewFacts[]; file?: string | null; error?: string | null; more?: number;
+  /** of the uncommitted changes, what a commit sends back so that it takes these and no others (lib/commit.ts), and how many
+   * files have something staged */ marks?: { all: string; staged: string }; staged?: number };
 /** `left_out`: too big for the whole review, so counts and size alone; `staged` and `pieces` (each piece's): 2 all of it is in the
  * next commit, 1 a part or an earlier version; `sides`: a binary's size before and after, and whether that side is text. */
 export type ReviewFacts = { path: string; from?: string; left_out?: number; added?: number; removed?: number; submodule?: boolean; conflict?: boolean;
@@ -348,13 +357,18 @@ export const core = {
   /** Ends thread `tid`'s core. */
   stop: (tid: string) => (forgetDiffs(tid), forgetSeqs(tid), invoke("stop", { tid })),
   /** Resumes a conversation in thread `tid` (right after its start, before it is the current one). */
-  resumeIn: (tid: string, id: string) => (forgetDiffs(tid), invoke("op", { tid, msg: { op: "resume", id } })),
+  /** `mode`: the permission mode its page here says ("" with none of it on screen): the core goes on in the one it was left
+   * in, in full only where that page still said so (continuity.rs `mode_left`) */
+  resumeIn: (tid: string, id: string, mode = "") => (forgetDiffs(tid), invoke("op", { tid, msg: { op: "resume", id, mode } })),
   /** A message to thread `tid` whether or not it is on screen (creator mode's first message). */
   sendIn: (tid: string, text: string, agent = true) => invoke("send", { tid, text, agent }),
   modeIn: (tid: string, mode: string) => invoke("op", { tid, msg: { op: "mode", mode } }),
   /** any of the window's ops to thread `tid` (the side chat's) */
   opIn: (tid: string, msg: Record<string, unknown>) => invoke("op", { tid, msg }),
   interruptIn: (tid: string) => invoke("interrupt", { tid, clickedW: Date.now() }),
+  /** a conversation's model changed, its last message asked again (on screen or not) */
+  setModelIn: (tid: string, c: ModelChoice, effort?: string) => invoke("op", { tid, msg: { op: "model", model: c.model, url: c.url, key_env: c.key_env, effort } }),
+  retryIn: (tid: string) => (forgetDiffs(tid), invoke("op", { tid, msg: { op: "retry" } })),
   /** creator mode: writes inside this folder (a panel's or plugin's own) need no question; the core checks the real path */
   allowRootIn: (tid: string, path: string) => invoke("op", { tid, msg: { op: "allow_root", path } }),
   setMode: (mode: string) => to("op", { msg: { op: "mode", mode } }),
@@ -441,6 +455,27 @@ export const core = {
   /** the pull request of thread `tid`'s branch (gh) */
   prIn: (tid: string) => invoke("op", { tid, msg: { op: "pr" } }),
   onPr: (cb: (p: import("./pr").Pr, tid: string) => void) => on<import("./pr").Pr>("pr", cb),
+  /** A commit's, push's or pull request's steps in the thread on screen as this is called (lib/commit.ts), whichever is on
+   * screen by the time one is done. Its answer comes as it is, a refusal too; `said` hears what git or a hook prints. A core
+   * that went away meanwhile answers nothing more: said as such. */
+  gitHere: () => {
+    const tid = current;
+    return async (msg: import("./commit").GitAsk, said?: (line: string) => void): Promise<import("./commit").GitReply> => {
+      type Reply = import("./commit").GitReply & { req: number };
+      const req = ++asks;
+      let answer: (r: import("./commit").GitReply) => void = () => {};
+      const reply = new Promise<import("./commit").GitReply>((res) => (answer = res));
+      const offs = await Promise.all([on<Reply>("git", (r, from) => { if (from === tid && r.req === req) answer(r); }),
+        on<{ req: number; line: string }>("git_said", (r, from) => { if (from === tid && r.req === req) said?.(r.line); }),
+        listen<string>("tazuna-exit", (e) => { if (e.payload === tid) answer({ ok: false, why: "gone", error: "tazuna's core for this conversation stopped. Look at the changes again before you go on." }); })]);
+      try {
+        await invoke("op", { tid, msg: { op: "git", ...msg, req } });
+        return await reply;
+      } catch (e) { return { ok: false, error: String(e) }; } finally { offs.forEach((off) => off()); }
+    };
+  },
+  /** stops the step under way: its own answer says so */
+  gitStop: () => to("op", { msg: { op: "git", do: "stop" } }),
   /** the cap on paid API spend per 24 hours (null: none) */
   setSpendCap: (value: number | null) => to("op", { msg: { op: "spend_cap", value } }),
   /** Claude's auto-compact threshold, a percent (null: Claude's default); taken as each claude process starts */
@@ -523,10 +558,10 @@ export const core = {
   resume: (id: string) => (forgetDiffs(current), to("op", { msg: { op: "resume", id } })),
   onSessions: (cb: (s: Sessions) => void) => on<Sessions>("sessions", cb),
   /** the run log since `since` (seconds; 0 the whole log), the last 90 days without one, for the usage page (src/lib/usage.ts
-   * reads the rows; the signals read the recordings, for How the runs went); the reply says its `since` and `signals` back */
-  usage: (signals = false, since?: number) => to("op", { msg: { op: "usage", signals, since } }),
+   * reads the rows); the reply says its `since` back */
+  usage: (since?: number) => to("op", { msg: { op: "usage", since } }),
   /** (`none`: nothing ever ran here) */
-  onUsage: (cb: (u: { rows: import("./usage").Row[]; since?: number; signals?: boolean; none?: boolean }) => void) => on<{ rows: import("./usage").Row[]; since?: number; signals?: boolean; none?: boolean }>("usage", cb),
+  onUsage: (cb: (u: { rows: import("./usage").Row[]; since?: number; none?: boolean }) => void) => on<{ rows: import("./usage").Row[]; since?: number; none?: boolean }>("usage", cb),
   /** what each account has left (src/accounts.rs): Claude's plan from claude's own /usage (no model call), the providers'
    * credits, OmniRoute's connected accounts; takes a few seconds */
   accounts: () => to("op", { msg: { op: "accounts" } }),
@@ -569,6 +604,9 @@ export const core = {
   onSendRejected: (cb: (m: SendDraft, tid: string) => void) => on<SendDraft>("send_rejected", cb),
   /** what the terminal had not sent in a conversation resumed here, for its box (newer cores) */
   onUnsent: (cb: (m: { text: string }, tid: string) => void) => on<{ text: string }>("unsent", cb),
+  /** The earlier conversation asked for (`resumeIn`) has been read, or is not there: the next view has it, or says why (core
+   * 0.17.0 on). */
+  onResumed: (cb: (tid: string) => void) => on<{ id: string }>("resumed", (_, tid) => cb(tid)),
   trust: () => to("trust"),
   /** the automations (lib/automations.ts): the list, answered as `automations` and sent again whenever one changes or runs;
    * saved (with no id a new one: the answer has its id), switched, run now, a run stopped, one taken off and put back, a
@@ -586,18 +624,34 @@ export const core = {
   /** the quick-chat shortcut from anywhere ("Alt+Space"; empty: none); fails, with the one before still on, when it is no
    * shortcut or another app holds it */
   hotkey: (keys: string) => invoke("hotkey", { keys }),
+  /** whether this computer writes the time with 24 hours (null: not known; lib/clock.ts) */
+  clock24: () => invoke<boolean | null>("clock24"),
   pickFiles: () => invoke<string[]>("pick_files"),
   /** what `/` and `@` complete to here: the conversation's commands with what each does, and the project's files */
   complete: () => to("op", { msg: { op: "complete" } }),
   onComplete: (cb: (c: { commands: [string, string][]; files: string[] }, tid: string) => void) => on<{ commands: [string, string][]; files: string[] }>("complete", cb),
   /** an image file as a data URL (the page may not read files): `cwd` for a path an answer gives from its folder */
-  imageData: (path: string, cwd?: string) => invoke<string>("image_data", { path, cwd }),
+  imageData: (path: string, cwd?: string) => invoke<string>("image_data", { path, cwd }).then(sized),
   /** a picture on the web as a data URL, on the user's click alone (Pictures.tsx) */
-  webImage: (url: string) => invoke<string>("web_image", { url }),
+  webImage: (url: string) => invoke<string>("web_image", { url }).then(sized),
   /** a pasted image's bytes saved as a file (src-tauri paste_image): its path, for the message */
   pasteImage: async (f: File) => invoke<string>("paste_image", new Uint8Array(await f.arrayBuffer()),
     { headers: { "x-ext": (f.type.split("/")[1] ?? "png").replace("jpeg", "jpg") } }),
   pasteClipboardImage: () => invoke<string | null>("paste_clipboard_image"),
+  /** a picture the window drew, on the clipboard: by the shell on a Mac and Linux, by the page itself on Windows and in a
+   * browser */
+  copyPicture: async (png: Blob) => {
+    if (inTauri && !navigator.userAgent.includes("Windows")) await invoke("copy_picture", new Uint8Array(await png.arrayBuffer()));
+    else await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+  },
+  /** the same as a file, where the user picks; null when they picked nowhere */
+  savePicture: async (png: Blob, name: string) => {
+    if (inTauri) return invoke<string | null>("save_picture", new Uint8Array(await png.arrayBuffer()), { headers: { "x-name": name } });
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(png), download: name });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    return name;
+  },
   /** the files copied in the system's file manager, by path, in its order (a paste hands the page their contents alone) */
   copiedFiles: () => invoke<string[]>("copied_files"),
   /** files dropped on the window (and native drag enter/over/leave state for the drop overlay; review 25, D4). Anything
@@ -623,8 +677,14 @@ export const core = {
   onModels: (cb: (m: Models, tid: string) => void) => on<Models>("models", cb),
   /** how the model lists stand while they are renewed; the rows follow with the last one */
   onModelLists: (cb: (m: { catalogs: Catalog[] }, tid: string) => void) => on<{ catalogs: Catalog[] }>("model_lists", cb),
-  /** a menu bar item (macOS): new-chat, open-folder, palette, shortcuts, theme */
+  /** a menu bar item (macOS): new-chat, open-folder, palette, shortcuts, theme and the rest (main.rs `menu`) */
   onMenu: (cb: (id: string) => void) => listen<string>("menu", (e) => cb(e.payload)),
+  /** something runs in the window, or nothing does any more: while something does, the shell asks before it closes */
+  busy: (on: boolean) => invoke("busy", { on }),
+  /** the window is to close (its button, ⌘Q, Quit in the Dock) while something runs: what happens is the page's to say, by
+   * `leave` (`close`: it may go) */
+  onLeaving: (cb: () => void) => listen<number>("leaving", () => cb()),
+  leave: (close: boolean) => invoke("leave", { close }),
   onExit: (cb: (tid: string) => void) => listen<string>("tazuna-exit", (e) => cb(e.payload)),
   /** Each thread's session as its core sends it: a view carries the blocks from `from` on (the ones that changed), merged
    * here with that thread's blocks from before. */

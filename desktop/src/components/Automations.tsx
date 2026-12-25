@@ -4,12 +4,11 @@ import { KINDS, MAYS, STARTS, clock, daysWords, kindWords, monthDay, nameFrom, n
 
 import type { ModelChoice, Models } from "../lib/tazuna";
 import { capital, modelLabel, usd } from "../lib/types";
-import { CheckRow, MenuRule, PopMenu, accentButton, menuItem, menuRow, quietButton } from "./Controls";
+import { accentButton, CheckRow, menuItem, menuRow, MenuRule, PopMenu, quietButton, Switch } from "./Controls";
 import { Mark } from "./Mark";
 import { Menu, ModelPicker } from "./ModelPicker";
 import { Sep } from "./Sep";
-import { SidebarCtx, macOverlay } from "./Sidebar";
-import { Switch } from "./SettingsView";
+import { SidebarCtx } from "./Sidebar";
 
 // Automations: messages that send themselves. A pane over the conversation as the review is, with two pages: all of them,
 // and one. There is no form: what it does is a message box as everywhere, and when, where and how it runs is one sentence
@@ -26,7 +25,7 @@ export function AutomationsButton() {
   const { open, shown, unread, running } = useContext(AutomationsCtx), { onNewChat } = useContext(SidebarCtx);
   if (!onNewChat) return null;
   return (
-    <button onClick={open} aria-current={shown ? "page" : undefined} className={`group flex w-full items-center gap-2 rounded-md px-[9px] py-[7px] text-left text-ink transition-colors ${shown ? "bg-selected shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-hover"}`}>
+    <button onClick={open} aria-current={shown ? "page" : undefined} className={`group flex w-full items-center gap-2 rounded-md px-[9px] py-[7px] text-left text-ink transition-colors ${shown ? "bg-selected" : "hover:bg-hover"}`}>
       <CalendarClock size={16} strokeWidth={1.5} className="flex-none text-muted" /><span className="flex-1">Automations</span>
       {running ? <span title="One is running" className="size-1.5 rounded-full bg-live" /> : unread ? <span title={`${unread} new result${unread === 1 ? "" : "s"}`} className="text-[11.5px] tabular-nums text-live-ink">{unread} new</span> : null}
     </button>
@@ -54,7 +53,7 @@ export function AutomationsView({ data, start, models, places, onModels, onClose
   // (deleted meanwhile, in another window: the list)
   const page = asked && "id" in asked && !one ? null : asked;
   const back = () => (page ? setPage(null) : onClose());
-  // the keyboard stays in the page: when it opens, and when what had the focus is gone ("Turn on" once it is on). A field
+  // the keyboard stays in the page: when it opens, and when what had the focus is gone ("Save" once it is saved). A field
   // that took it by itself keeps it
   const opened = useRef(false);
   useEffect(() => {
@@ -66,7 +65,7 @@ export function AutomationsView({ data, start, models, places, onModels, onClose
   return (
     <section ref={pane} tabIndex={-1} aria-label="Automations" className="tz-enter absolute inset-0 z-20 flex min-h-0 flex-col bg-main outline-none"
       onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); back(); } }}>
-      <div data-tauri-drag-region="deep" className={`flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center gap-2.5 border-b border-line-soft pl-3 pr-4 ${macOverlay ? "max-[1000px]:pl-[calc(92*var(--tz-pt)-8px)]" : ""}`}>
+      <div data-tauri-drag-region="deep" className="flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center gap-2.5 border-b border-line-soft pl-[max(12px,var(--tz-lights,0px))] pr-4">
         <button onClick={back} title={page ? "All automations (Esc)" : "Back to the conversation (Esc)"} className="flex min-h-7 flex-none items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-muted hover:bg-hover hover:text-ink">
           <ChevronLeft size={14} strokeWidth={1.5} />{page ? "Automations" : "Conversation"}<kbd className="rounded-[5px] border border-line px-[5px] font-mono text-[11px] text-faint">Esc</kbd></button>
         {/* one's own page has its name in it, large */}
@@ -74,8 +73,6 @@ export function AutomationsView({ data, start, models, places, onModels, onClose
         <h1 className={page ? "sr-only" : "min-w-0 flex-1 truncate font-medium"}>{!page ? "Automations" : one ? one.name : "New automation"}</h1>{page && <span className="flex-1" />}
         {!page && list.length > 0 && <button onClick={() => setPage({ draft: blank() })} className={`${accentButton} flex flex-none items-center gap-1.5`}><Plus size={13} strokeWidth={2} />New automation</button>}
         {one && <>
-          <span className="text-[12.5px] text-muted">{one.on ? "On" : "Off"}</span>
-          <Switch label={`${one.name}: on`} on={one.on} onChange={(on) => onOn(one.id, on)} />
           <button ref={more} title="More" aria-label="More" aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu(menu ? null : { x: r.right - 200, y: r.bottom + 6 }); }}
             className="grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink"><Ellipsis size={16} strokeWidth={1.5} /></button>
           {menu && <PopMenu at={menu} anchor={more.current} label={one.name} onClose={() => setMenu(null)}>
@@ -86,9 +83,9 @@ export function AutomationsView({ data, start, models, places, onModels, onClose
         </>}
       </div>
       <div className="tz-doc-edges relative flex min-h-0 flex-1 flex-col">
-        <div className="tz-scroller min-h-0 flex-1 overflow-auto py-10">
+        <div className="tz-scroller tz-tiles min-h-0 flex-1 overflow-auto py-10">
           {page ? <One key={"id" in page ? page.id : "new"} saved={one} draft={"draft" in page ? page.draft : one ? draftOf(one) : blank()} talk={"draft" in page ? page.draft.talk ?? page.talk : one?.talk} models={models} places={places} closed={data?.closed ?? null} onModels={onModels} onClosed={onClosed}
-            onSave={(d, on) => { onSave(one?.id ?? null, d, on); if (!one) setPage(null); }} onRun={(d) => { if (one) onRun(one); else onTry(d).then((id) => { if (id) setPage({ id }); }); }} onOn={() => one && onOn(one.id, true)} onStop={(r) => one && onStop(one, r)} onOpenRun={(r) => one && onOpenRun(one, r)} />
+            onSave={(d, on) => { onSave(one?.id ?? null, d, on); if (!one) setPage(null); }} onRun={(d) => { if (one) onRun(one); else onTry(d).then((id) => { if (id) setPage({ id }); }); }} onOn={(on) => one && onOn(one.id, on)} onStop={(r) => one && onStop(one, r)} onOpenRun={(r) => one && onOpenRun(one, r)} />
           : !data ? null : list.length ? <All data={data} places={places} onOpen={(id) => setPage({ id })} onOn={onOn} onClosed={onClosed} />
           : <None onPick={(d) => setPage({ draft: blank(d) })} />}
         </div>
@@ -139,8 +136,14 @@ export function Later({ list, onNow, onChange, onRemove }: { list: Automation[];
 
 /** All of them: what each is, how it went last, when it is next. */
 function All({ data, places, onOpen, onOn, onClosed }: { data: Automations; places: Place[]; onOpen: (id: string) => void; onOn: (id: string, on: boolean) => void; onClosed: (on: boolean) => void }) {
-  // the next one first, then those without a time, then the ones that are off
-  const list = useMemo(() => [...data.list].sort((a, b) => (a.on ? a.next ?? 9e11 : 9e12) - (b.on ? b.next ?? 9e11 : 9e12) || a.name.localeCompare(b.name)), [data.list]);
+  // the next one first, then those without a time, then the ones that are off: as the page opens or a new one comes. Until
+  // then each keeps its place: one turned off went down at once, and a second press there turned off another (review 55)
+  const order = useRef<string[]>([]);
+  const list = useMemo(() => {
+    const all = [...data.list].sort((a, b) => (a.on ? a.next ?? 9e11 : 9e12) - (b.on ? b.next ?? 9e11 : 9e12) || a.name.localeCompare(b.name)), at = (a: Automation) => order.current.indexOf(a.id);
+    if (all.some((a) => at(a) < 0)) order.current = all.map((a) => a.id);
+    return all.sort((a, b) => at(a) - at(b));
+  }, [data.list]);
   return (
     <div className={col}>
       <div className="divide-y divide-line-soft overflow-hidden rounded-lg border border-line bg-card">
@@ -185,7 +188,7 @@ const line = (r: AutoRun) => (r.how === "skipped" ? `Skipped: ${r.line}` : r.how
 
 /** One automation: its message, its sentence, and under them how it went. A new one is the same page, empty. */
 function One({ saved, draft, talk, models, places, closed, onModels, onClosed, onSave, onRun, onOn, onStop, onOpenRun }: { saved: Automation | null; draft: Draft; talk?: Draft["talk"]; models: Models | null; places: Place[]; closed: boolean | null; onModels: () => void; onClosed: (on: boolean) => void;
-  onSave: (d: Draft, on: boolean) => void; onRun: (d: Draft) => void; onOn: () => void; onStop: (r: AutoRun) => void; onOpenRun: (r: AutoRun) => void }) {
+  onSave: (d: Draft, on: boolean) => void; onRun: (d: Draft) => void; onOn: (on: boolean) => void; onStop: (r: AutoRun) => void; onOpenRun: (r: AutoRun) => void }) {
   const [d, setD] = useState(draft), set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
   const changed = !!saved && JSON.stringify(d) !== JSON.stringify(draftOf(saved)), name = d.name.trim() || nameFrom(d.prompt), next = nextOf(d.when), running = saved?.runs.some((r) => r.how === "running");
   const ready = d.prompt.trim() && (d.when.kind !== "once" || next) && (d.only_if?.kind !== "command" || d.only_if.command.trim());
@@ -194,12 +197,14 @@ function One({ saved, draft, talk, models, places, closed, onModels, onClosed, o
     <div className={col} onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && (e.key === "Enter" || e.key.toLowerCase() === "s")) { e.preventDefault(); if (!saved || changed) save(); } }}>
       <input aria-label="Name" value={d.name} placeholder={nameFrom(d.prompt) || "New automation"} onChange={(e) => set({ name: e.target.value })} spellCheck={false}
         className="tz-auto-name mb-3 w-full bg-transparent font-prose text-[26px] leading-tight tracking-[-0.02em] text-ink outline-none placeholder:text-faint" />
-      <div className="rounded-xl border border-line-strong bg-card shadow-composer focus-within:border-control">
+      <div className="rounded-xl border border-line-strong bg-card shadow-composer focus-within:border-typing">
         <textarea aria-label="What it should do" autoFocus={!saved && !d.prompt} value={d.prompt} onChange={(e) => set({ prompt: e.target.value })} placeholder="What should it do each time? It can use the project's files, commands and the web."
           className="block min-h-[84px] w-full resize-none bg-transparent px-5 pb-2 pt-4 leading-[1.6] text-ink outline-none [field-sizing:content] placeholder:text-faint" />
         <Sentence d={d} set={set} talk={talk} models={models} places={places} onModels={onModels} />
       </div>
       <div className="mt-3 flex min-h-8 items-center gap-2 pl-5">
+        {/* its one switch, by the words that say what it does: one stood in the header and a "Turn on" here (review 55) */}
+        {saved && <span className="mr-1 flex flex-none"><Switch label={`${saved.name}: on`} on={saved.on} disabled={!saved.on && !ready} onChange={onOn} /></span>}
         <p className="min-w-0 flex-1 text-[12.5px] text-muted">
           {d.when.kind === "once" && !next ? <span className="text-bad">That time has passed.</span> : d.when.kind === "reset" ? "Waits for your plan's next 5 hours." : next && <>{saved && !saved.on ? "Off. It would go " : "Next: "}<span className="tabular-nums text-ink">{soon(next.getTime() / 1000)}</span></>}
           {closed !== true && (!saved || saved.on) && <>, if tazuna is open. <button onClick={() => onClosed(true)} className="rounded text-accent-ink underline decoration-1 underline-offset-2 hover:decoration-2">Run it when closed too</button></>}
@@ -207,7 +212,6 @@ function One({ saved, draft, talk, models, places, closed, onModels, onClosed, o
         {!changed && <button disabled={!ready || running} onClick={() => onRun({ ...d, name: name || "Automation" })} title={running ? "It is at work" : saved ? "Run it once, now" : "One run now, to see what comes back. It stays off until you turn it on"} className={`${quietButton} flex items-center gap-1.5`}><Play size={12} strokeWidth={1.75} />{saved ? "Run now" : "Try it"}</button>}
         {saved && changed && <button onClick={() => setD(draftOf(saved))} className={quietButton}>Discard</button>}
         {(!saved || changed) && <button disabled={!ready} onClick={save} className={accentButton}>{saved ? "Save" : "Turn on"}</button>}
-        {saved && !changed && !saved.on && <button disabled={!ready} onClick={onOn} className={accentButton}>Turn on</button>}
       </div>
       {saved && <Runs a={saved} onOpen={onOpenRun} onStop={onStop} />}
     </div>
@@ -220,7 +224,7 @@ function Word({ label, about, children }: { label: ReactNode; about: string; chi
   const [open, setOpen] = useState(false);
   return (
     <span className="relative inline-block font-prose">
-      <button type="button" aria-haspopup="menu" aria-expanded={open} title={about} onClick={() => setOpen(!open)} className={word}>{label}</button>
+      <button type="button" tabIndex={0} aria-haspopup="menu" aria-expanded={open} title={about} onClick={() => setOpen(!open)} className={word}>{label}</button>
       {/* right beside its button, which it is placed by (usePlace); in the window's type: .tz-word ~ .tz-pop */}
       {open && children(() => setOpen(false))}
     </span>
@@ -275,9 +279,9 @@ function Sentence({ d, set, talk, models, places, onModels }: { d: Draft; talk?:
           onPick={(k) => set({ only_if: k === "every" ? null : k === "commits" ? { kind: "commits" } : d.only_if?.kind === "command" ? d.only_if : { kind: "command", command: "" } })}
           options={[{ v: "every", label: "Always" }, { v: "commits", label: "Only if there are new commits", about: "Since its last run. Otherwise skipped, at no cost", off: git ? undefined : "Only in a Git repository" },
             { v: "command", label: "Only if a command succeeds", about: "Your own check, without a model. Otherwise skipped, at no cost" }]} />}</Word></>}
-        {". It "}
-        <Word label={<span className={d.may === "all" ? "text-warn" : undefined}>{may[1]}</span>} about="What it may do while nobody is there">{(close) => <Choices<May> value={d.may} onClose={close} width={320} onPick={(m) => set({ may: m })}
-          options={MAYS.map(([v, label, about]) => ({ v, label: capital(label), about, tint: v === "all", off: d.dir === null && (v === "copy" || v === "folder") ? "Only in a project" : v === "copy" && !git ? "Only in a Git repository" : undefined }))} />}</Word>
+        {". "}
+        <span className="whitespace-nowrap">It <Word label={<span className={d.may === "all" ? "text-warn" : undefined}>{may[1]}</span>} about="What it may do while nobody is there">{(close) => <Choices<May> value={d.may} onClose={close} width={320} onPick={(m) => set({ may: m })}
+          options={MAYS.map(([v, label, about]) => ({ v, label: capital(label), about, tint: v === "all", off: d.dir === null && (v === "copy" || v === "folder") ? "Only in a project" : v === "copy" && !git ? "Only in a Git repository" : undefined }))} />}</Word></span>
         {/* a conversation goes on with its own model */}
         {!d.talk && <>, with <ModelWord d={d} models={models} choice={choice} onModels={onModels} set={set} /></>}.
       </p>
@@ -293,7 +297,7 @@ const stamp = (date: string, time: string) => Math.floor(new Date(`${date}T${tim
 function ModelWord({ d, models, choice, onModels, set }: { d: Draft; models: Models | null; choice?: ModelChoice; onModels: () => void; set: (p: Partial<Draft>) => void }) {
   const [open, setOpen] = useState(false);
   const here = models && { ...models, choices: models.choices.map((c) => ({ ...c, current: c === choice })) };
-  return <span className="relative inline-block font-prose"><button type="button" aria-haspopup="dialog" aria-expanded={open} title="Model and effort" onClick={() => { onModels(); setOpen(!open); }} className={word}>{modelLabel(d.model)}{d.effort && `, ${d.effort}`}</button>
+  return <span className="relative inline-block font-prose"><button type="button" tabIndex={0} aria-haspopup="dialog" aria-expanded={open} title="Model and effort" onClick={() => { onModels(); setOpen(!open); }} className={word}>{modelLabel(d.model)}{d.effort && `, ${d.effort}`}</button>
     {open && <ModelPicker models={here} current={d.model} onClose={() => setOpen(false)} onPick={(c) => { setOpen(false); set({ model: c.model, url: c.url ?? null, key_env: c.key_env ?? null, effort: c.efforts?.includes(d.effort) ? d.effort : c.effort ?? "" }); }}
       efforts={choice?.efforts ?? []} effort={d.effort} onEffort={(effort) => set({ effort })} />}
   </span>;

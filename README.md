@@ -1,7 +1,7 @@
 # tazuna (手綱)
 
 A coding agent for your terminal and desktop. Trace a bug in the terminal, then open the same conversation
-on the desktop to review the diff. Switch models with `/model` without starting over.
+on the desktop to review the diff, commit it and open the pull request. Switch models with `/model` without starting over.
 
 After an edit, tazuna runs the tests it can identify for the changed files. If a test fails, it sends the
 output back to the model for up to two more attempts.

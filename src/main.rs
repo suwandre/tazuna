@@ -62,7 +62,6 @@ mod behave;
 mod changes;
 mod create;
 mod continuity;
-mod realuse;
 mod recall;
 mod rec;
 mod recap;
@@ -588,7 +587,8 @@ fn main() -> Result<()> {
         Some(Some(id)) if a.path.is_none() && a.run.is_none() && a.snapshot.is_none() => continuity::go_home(&base, id)?,
         _ => None,
     };
-    let asks = a.path.is_none() && a.run.is_none() && matches!(a.theme.as_str(), "auto" | "terminal");
+    // (whatever the theme: the live screen gives the terminal its own ground, and must know what to give back, `ui::ground`)
+    let asks = a.path.is_none() && a.run.is_none();
     let probe = if asks { ui::terminal_background() } else { ui::Probe::default() };
     if probe.quit {
         return Ok(()); // ctrl-c typed while the terminal answered: nothing has started yet
@@ -603,7 +603,7 @@ fn main() -> Result<()> {
             execute!(std::io::stdout(), EnableMouseCapture)?;
             let r = run_replay(&mut term, replay, &a);
             let _ = execute!(std::io::stdout(), DisableMouseCapture);
-            ratatui::restore();
+            let _ = ratatui::try_restore(); // (`restore` prints what fails, and dies of it where the terminal is gone)
             r
         }
         (None, _) if a.run.is_some() => {
@@ -703,6 +703,7 @@ fn main() -> Result<()> {
                 None => None,
             };
             let mut term = ui::init_term();
+            ui::set_ground(true);
             // focus reports: a question asked while the terminal is in the background also says so as a notification
             execute!(std::io::stdout(), EnableMouseCapture, EnableFocusChange)?;
             // terminals with the kitty keyboard protocol report Shift-Enter apart from Enter; Ctrl-J works everywhere.
@@ -725,6 +726,7 @@ fn main() -> Result<()> {
                 let _ = execute!(std::io::stdout(), PopKeyboardEnhancementFlags);
             }
             let _ = execute!(std::io::stdout(), DisableBracketedPaste, DisableMouseCapture, DisableFocusChange);
+            ui::set_ground(false);
             // the pointer back to normal, in case the window closed over a link
             let _ = std::io::Write::write_all(&mut std::io::stdout(), b"\x1b]22;default\x1b\\");
             // what follows starts on a line of its own below the last frame where a terminal keeps that frame (no alternate
@@ -1045,7 +1047,7 @@ fn route_general(c: &RouteCtx, last: &str, msg: &str, chat: bool) -> bool {
     // ("Every evening, Elias climbed…") with the instruction only in the system prompt
     let user = format!("Classify the new message below; do not answer it. Reply with exactly one word: CODE or GENERAL.\n\n<last_assistant_message kind=\"{}\">{}</last_assistant_message>\n\n<new_message>{msg}</new_message>",
         if chat { "chat" } else { "agent" }, if last.is_empty() { "(none: this is the first message)" } else { &last });
-    quick_answer(c, ROUTE_SYSTEM, &user, 5).is_some_and(|a| says_general(&a))
+    quick_answer(c, ROUTE_SYSTEM, &user, 5, Duration::from_secs(20)).is_some_and(|a| says_general(&a))
 }
 
 /// The router's one word, read leniently: "**GENERAL**", "General." and "GENERAL" are GENERAL (a strict prefix read
@@ -1055,21 +1057,45 @@ fn says_general(answer: &str) -> bool {
     a.contains("GENERAL") && !a.contains("CODE")
 }
 
+/// The model claude's own short answers come from.
+const QUICK_CLAUDE: &str = "claude-haiku-5-5";
+
+/// The model that would write a commit's message for this session (`quick_answer`'s); None: it cannot.
+fn quick_model(c: &RouteCtx) -> Option<&str> {
+    match &c.provider {
+        Some((_, key_env)) if models::sign_in_of(key_env).is_some() => None,
+        Some(_) => Some(&c.model),
+        None => Some(QUICK_CLAUDE),
+    }
+}
+
+/// The message of a commit or the text of a pull request, written by that model from the changes and the last request
+/// (changes/commit.rs `brief`).
+fn written(c: &RouteCtx, cwd: &std::path::Path, what: &str, request: &str) -> serde_json::Value {
+    let text = changes::commit::brief(cwd, what, request).and_then(|(system, user)| {
+        let user = format!("{user}\n\nWrite {} now, and nothing else.", if what == "branch" { "the title and the description" } else { "the commit message" });
+        quick_answer(c, system, &user, if what == "branch" { 900 } else { 400 }, Duration::from_secs(90)).as_deref().and_then(changes::commit::words).context("The model did not answer.")
+    });
+    match text {
+        Ok(t) => json!({"ok": true, "text": t}),
+        Err(e) => json!({"ok": false, "why": "", "error": format!("{e:#}")}),
+    }
+}
+
 /// One short answer from the session's model, for the router and the reviewer: the own loop asks its own model (no
 /// reasoning, `max` tokens; with its default thinking where it refuses that), claude asks Haiku through the official CLI.
 /// None on any failure.
 #[inline(never)]
-fn quick_answer(c: &RouteCtx, system: &str, user: &str, max: u32) -> Option<String> {
+fn quick_answer(c: &RouteCtx, system: &str, user: &str, max: u32, wait: Duration) -> Option<String> {
     match &c.provider {
         // a sign-in's token stays with the engine (and ChatGPT's plan takes Responses only): no side call on it
         Some((_, key_env)) if models::sign_in_of(key_env).is_some() => None,
         Some((url, key_env)) => {
-            let timeout = Duration::from_secs(20);
             let (http, key) = if model_servers::is_key(key_env) {
                 let server = model_servers::get(key_env).filter(|s| &s.url == url)?;
-                (model_servers::http(timeout), server.key)
+                (model_servers::http(wait), server.key)
             } else {
-                (ureq::Agent::config_builder().timeout_global(Some(timeout)).build().into(), std::env::var(key_env).ok().or_else(|| models::key(key_env))?)
+                (ureq::Agent::config_builder().timeout_global(Some(wait)).build().into(), std::env::var(key_env).ok().or_else(|| models::key(key_env))?)
             };
             let ask = |body: serde_json::Value| -> Option<String> {
                 let mut req = http.post(&format!("{}/chat/completions", url.trim_end_matches('/'))).header("Content-Type", "application/json");
@@ -1089,11 +1115,18 @@ fn quick_answer(c: &RouteCtx, system: &str, user: &str, max: u32) -> Option<Stri
             let [first, second] = quick_bodies(url, &c.model, system, user, max);
             ask(first).or_else(|| ask(second))
         }
-        None => std::process::Command::new("claude")
-            .args(["-p", user, "--model", "claude-haiku-5-5", "--system-prompt", system, "--tools", "", "--setting-sources", "",
-                "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"])
-            .stdin(std::process::Stdio::null()).output().ok().filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned()),
+        None => {
+            // the text on stdin: arguments stand in the list of processes, for every program here, and Windows takes 32,767
+            // characters of them
+            let mut k = std::process::Command::new("claude");
+            k.args(["-p", "--model", QUICK_CLAUDE, "--system-prompt", system, "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]);
+            k.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+            let mut child = k.spawn().ok()?;
+            if let Some(mut i) = child.stdin.take() {
+                let _ = std::io::Write::write_all(&mut i, user.as_bytes());
+            }
+            child.wait_with_output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        }
     }
 }
 
@@ -1155,7 +1188,7 @@ fn review_pending(live: &live::Live, s: &mut Session, reviewing: &mut Option<Str
     std::thread::spawn(move || {
         let task: String = task.chars().take(1500).collect();
         let user = format!("Approve or refuse this command. Reply with one line: ALLOW, DENY: <reason> or ASK: <reason>.\n\n<task>{task}</task>\n\n<project_folder>{}</project_folder>\n\n<command>{command}</command>", cwd.display());
-        let (v, why) = match verdict(quick_answer(&c, REVIEW_SYSTEM, &user, 80).as_deref()) {
+        let (v, why) = match verdict(quick_answer(&c, REVIEW_SYSTEM, &user, 80, Duration::from_secs(20)).as_deref()) {
             Verdict::Allow => ("allow", String::new()),
             Verdict::Deny(w) => ("deny", w),
             Verdict::Ask(w) => ("ask", w),
@@ -2044,8 +2077,8 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 70] = ["phone", "alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
-            "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
+        const OPS: [&str; 71] = ["phone", "alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+            "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
@@ -2067,6 +2100,9 @@ fn app_server(a: &Args) -> Result<()> {
     let mut feeds: HashMap<String, AgentFeed> = HashMap::new();
     // the turn Redo takes back now (the newest undo, while nothing was sent since), for the cards' Redo
     let redo_top: std::cell::Cell<Option<usize>> = std::cell::Cell::new(None);
+    // the window's saved pick was taken in (it runs, or it cannot): until then the view's model is the start's own, and the
+    // window shows the pick instead (every new conversation said "Sonnet 5.5" for a moment, whatever was picked, review 55)
+    let restored = std::cell::Cell::new(false);
     // the phone's way in (phone/link.rs): nothing while no phone is set up
     let link = std::cell::RefCell::new(labels::dir().ok().map(|b| phone::link::Link::new(&b)));
     // a message the core did not take, back to the box it came from: the window's, or the phone's
@@ -2082,6 +2118,9 @@ fn app_server(a: &Args) -> Result<()> {
         let mut v = shown_view(s, live, &mut sent.borrow_mut(), redo_top.get(), reviewing.borrow().as_deref());
         if let Some(r) = restore {
             v["model_restore"] = json!({"model": r.request["model"], "waiting": r.waiting_for.is_some()});
+        }
+        if restored.get() {
+            v["restored"] = json!(true);
         }
         v["untrusted"] = json!(untrusted);
         if let Some(l) = link.borrow_mut().as_mut().filter(|l| l.is_up()) {
@@ -2106,6 +2145,7 @@ fn app_server(a: &Args) -> Result<()> {
     let mut redoable: Vec<(usize, String)> = Vec::new();
     // what the review reverted last, for its Undo (changes.rs)
     let mut reverted: Vec<changes::Reverted> = Vec::new();
+    let desk = changes::commit::Desk::default();
     let mut model_restore: Option<SavedModelRestore> = None;
     let mut picked = false; // the window picked a model (its saved pick too)
     let mut elsewhere = continuity::Elsewhere::default();
@@ -2286,7 +2326,7 @@ fn app_server(a: &Args) -> Result<()> {
                         // the usage page: the run log since the window's `since`, one compact row per run (the window groups them)
                         Some("usage") => {
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-                            usage_reply(usage_since(&cmd, now), cmd["signals"] == true);
+                            usage_reply(usage_since(&cmd, now));
                         }
                         // a conversation renamed or taken off the lists (the CLI's /resume list too)
                         Some("rename") | Some("hide") => {
@@ -2324,6 +2364,11 @@ fn app_server(a: &Args) -> Result<()> {
                             // by any of its sessions' ids (the window may know it by an earlier one)
                             match sessions_of(&labels::dir()?, &cwd).into_iter().find(|e| e.ids.iter().any(|i| i == id)) {
                                 Some(e) => {
+                                    // in the mode it was left in: this core started in its own
+                                    if let Some(m) = continuity::mode_left(&e, cmd["mode"].as_str(), live::in_git_repo(), live.profile) {
+                                        let (t, ev) = live.set_mode(m);
+                                        s.apply(&ev, t);
+                                    }
                                     if let Err(err) = restart_session(&mut live, &mut s, Some(&e)) {
                                         info(&mut s, format!("{err:#}"));
                                     }
@@ -2341,6 +2386,11 @@ fn app_server(a: &Args) -> Result<()> {
                                 }
                                 None => info(&mut s, format!("no session {id} in this folder")),
                             }
+                            // said before the view that has it: until then the window's page is not this core's empty start
+                            // (a new chat on the default model, seen for a moment at each switch)
+                            let mut o = out.lock();
+                            let _ = writeln!(o, "{}", json!({"type": "resumed", "id": id}));
+                            let _ = o.flush();
                         }
                         // True non-destructive conversation branch ("Fork from here"; review 25, D1): replays the
                         // parent conversation's full transcript, preserves its permission mode (never forces plan),
@@ -2614,7 +2664,7 @@ fn app_server(a: &Args) -> Result<()> {
                             let task = live.bg.iter().find(|t| t.calls.iter().any(|c| c.0 == call)).cloned().or_else(|| s.blocks.iter().find_map(|b| match b {
                                 session::Block::Tool(t) if t.id == call && matches!(t.name.as_str(), "Agent" | "Task") => Some(live::BgTask {
                                     id: String::new(), kind: "local_agent".into(), description: t.input["description"].as_str().unwrap_or_default().into(),
-                                    status: if t.error { "failed" } else if t.done_ms.is_some() { "completed" } else { "running" }.into(), started: Instant::now(),
+                                    status: if t.stopped() { "stopped" } else if t.failed() || t.declined() { "failed" } else if t.done_ms.is_some() { "completed" } else { "running" }.into(), started: Instant::now(),
                                     ended: t.done_ms.map(|_| Instant::now()), output: String::new(), agent: t.input["subagent_type"].as_str().unwrap_or_default().into(),
                                     tokens: 0, tools: 0, doing: String::new(), calls: vec![(call.to_string(), t.input["prompt"].as_str().unwrap_or_default().to_string())] }),
                                 _ => None,
@@ -2743,6 +2793,7 @@ fn app_server(a: &Args) -> Result<()> {
                             picked |= cmd["restore"] != true || cmd["url"].is_string();
                             let cs = app_catalog()?;
                             if cmd["restore"] == true {
+                                restored.set(true);
                                 model_restore = restore_saved_model(&mut live, &mut s, &cs, cmd, &model_lists.pending);
                             } else if let Some(c) = app_model_choice(&cs, &cmd) {
                                 match app_pick_model(&mut live, &mut s, &c, &cmd) {
@@ -2827,6 +2878,33 @@ fn app_server(a: &Args) -> Result<()> {
                                 Ok(()) => s.apply(&note(if stage { "staged one piece" } else { "reverted one piece" }, false), at),
                                 Err(e) => info(&mut s, format!("{e:#}")),
                             }
+                        }
+                        // the review's last steps (changes/commit.rs): a commit, a push, a pull request, and where they would go
+                        // (`state`), answered as a `git` line; `git_said`: what git or a hook prints meanwhile. Off this
+                        // thread: a hook runs the project's tests, a push goes over the network
+                        Some("git") if cmd["do"] == "stop" => desk.stop(),
+                        Some("git") => {
+                            let (dir, c, request) = (cwd.clone(), RouteCtx::of(&live), s.last_prompt.clone());
+                            let step = (cmd["do"] != "write").then(|| changes::commit::begin(&cwd, &cmd, &desk));
+                            std::thread::spawn(move || {
+                                let say = |v: &serde_json::Value| {
+                                    let mut o = std::io::stdout().lock();
+                                    let _ = writeln!(o, "{v}");
+                                    let _ = o.flush();
+                                };
+                                let v = if let Some(step) = step {
+                                    let mut v = step(&|line| say(&json!({"type": "git_said", "req": cmd["req"], "line": line})));
+                                    if cmd["do"] == "state" {
+                                        v["writer"] = json!(quick_model(&c));
+                                    }
+                                    v
+                                } else {
+                                    let mut v = written(&c, &dir, cmd["what"].as_str().unwrap_or_default(), &request);
+                                    (v["type"], v["do"], v["req"]) = (json!("git"), json!("write"), cmd["req"].clone());
+                                    v
+                                };
+                                say(&v);
+                            });
                         }
                         // one file's diff in a turn, answered as a `diff` line
                         Some("diff") => {
@@ -3200,7 +3278,10 @@ fn app_server(a: &Args) -> Result<()> {
                             }
                             let _ = o.flush();
                         }
-                        Some("quit") => return Ok(()),
+                        Some("quit") => {
+                            desk.end();
+                            return Ok(());
+                        }
                         _ => info(&mut s, format!("unknown command: {cmd}")),
                     }
                     changed = true;
@@ -4296,6 +4377,7 @@ fn settle_mode(live: &mut live::Live, s: &mut Session, pending: &mut Option<(Str
 fn apply_mode(live: &mut live::Live, s: &mut Session, mode: &str) {
     let (t, e) = live.set_mode(mode);
     s.apply(&e, t);
+    continuity::keep_mode(live);
     for (t, e) in live.answer_for_mode() {
         s.apply(&e, t);
     }
@@ -4422,7 +4504,9 @@ fn tool_calls(s: &Session, name: &str) -> ui::ListPanel {
     let rows = calls.iter().enumerate().map(|(i, t)| {
         let took = t.secs().map_or("running".to_string(), ui::tenths);
         let what: String = ui::plain(&ui::tool_summary(t, s)).chars().take(200).collect();
-        (format!("{:>3}  {:>7}  {}  {what}", i + 1, took, if t.error { "✗" } else if t.done_ms.is_some() { "✓" } else { "…" }), if t.error { ui::Tone::Bad } else { ui::Tone::Plain })
+        // (one stopped or not allowed did not fail)
+        let mark = if t.failed() { "✗" } else if t.stopped() || t.declined() { "■" } else if t.done_ms.is_some() { "✓" } else { "…" };
+        (format!("{:>3}  {:>7}  {mark}  {what}", i + 1, took), if t.failed() { ui::Tone::Bad } else { ui::Tone::Plain })
     }).collect();
     // a fetched page's row links to it (the label is its title)
     let links = calls.iter().map(|t| matches!(ui::short_name(&t.name), "fetch" | "WebFetch").then(|| t.input["url"].as_str().map(String::from)).flatten()).collect();
@@ -4627,6 +4711,8 @@ struct Earlier {
     pinned: u64,
     /// another provider's model picked for it after its last message (continuity.rs `take_pick`)
     pick: Option<serde_json::Value>,
+    /// the permission mode it was left in, and when it was last in it ("": from a tazuna that did not write it down)
+    mode: (u64, String),
 }
 
 impl Earlier {
@@ -4767,7 +4853,7 @@ impl SessionList {
             continues.insert(sid.to_string(), c.to_string());
         }
         let i = out.iter().position(|s| s.id == sid).unwrap_or_else(|| {
-            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: r["prompt"].as_str().unwrap_or_default().to_string(), last_at: ts, messages: 0, recordings: vec![], named: false, project: None, pinned: 0, pick: None });
+            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: r["prompt"].as_str().unwrap_or_default().to_string(), last_at: ts, messages: 0, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() });
             last_line.push(0);
             out.len() - 1
         });
@@ -4779,6 +4865,9 @@ impl SessionList {
         e.key_env = m["key_env"].as_str().unwrap_or_default().to_string();
         e.effort = m["effort"].as_str().unwrap_or_default().to_string();
         e.last_at = e.last_at.max(ts);
+        if let Some(p) = m["permission"].as_str() {
+            e.mode = (ts, p.to_string());
+        }
         if let Some(p) = rec.filter(|p| !e.recordings.contains(p)) {
             e.recordings.push(p);
         }
@@ -4816,6 +4905,7 @@ impl SessionList {
             e.project = e.ids.iter().rev().find_map(|id| names[id]["project"].as_str()).filter(|p| !p.is_empty()).map(String::from);
             e.pinned = e.ids.iter().rev().find_map(|id| names[id]["pinned"].as_u64()).unwrap_or(0);
             continuity::take_pick(&mut e, names);
+            continuity::take_mode(&mut e, names);
             e
         }).collect()
     }
@@ -4887,6 +4977,14 @@ fn project_name(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect()
 }
 
+/// A conversation's first message in a list: 120 characters of it at most, ended after a whole word and "…" where it goes on.
+fn opening(text: &str) -> String {
+    let start: String = text.chars().take(120).collect();
+    if start.len() == text.len() { return start; }
+    let whole = if text[start.len()..].starts_with(char::is_whitespace) { &start } else { start.rsplit_once(char::is_whitespace).map_or(start.as_str(), |(words, _)| words) };
+    format!("{}…", whole.trim_end())
+}
+
 /// The window's lists, one per place: its projects, how many conversations each project holds ("" for none), and its newest
 /// 30 conversations, or all of them for a place in `full`; `folder`: the place's one real path, so the same folder by two
 /// paths is known as one. Then the pinned conversations in the order they were pinned, of any folder (`dir`), listed or not.
@@ -4904,7 +5002,7 @@ fn sessions_reply(base: &Path, dirs: &[PathBuf], removed: bool, full: &[&str]) -
     let runs = automations::sessions(base);
     lists.values_mut().for_each(|l| l.retain(|e| !automations::only_run(&runs, e)));
     let row = |e: &Earlier| json!({
-        "id": e.id, "first": e.first.chars().take(120).collect::<String>(), "last_at": e.last_at, "messages": e.messages,
+        "id": e.id, "first": opening(&e.first), "last_at": e.last_at, "messages": e.messages,
         // what the `earlier` tool calls it: the window opens the conversations a search found
         "handle": recall::handle(recall::first_id(e)),
         // its latest run's model: the desktop's sidebar marks each conversation with its provider
@@ -4956,7 +5054,7 @@ fn search_conversations(base: &Path, dirs: &[String], q: &str) -> Option<Vec<ser
     rows.sort_by_key(|(_, e, _)| (!named(e), std::cmp::Reverse(e.last_at)));
     rows.truncate(25);
     (!over()).then(|| rows.into_iter().map(|(d, e, m)| {
-        let (n, asked, snippet) = m.map_or((None, None, e.first.chars().take(120).collect()), |m| (Some(m.n), Some(m.asked), m.snippet));
+        let (n, asked, snippet) = m.map_or((None, None, opening(&e.first)), |m| (Some(m.n), Some(m.asked), m.snippet));
         json!({"id": e.id, "dir": d, "title": e.first, "named": e.named, "snippet": snippet, "at": e.last_at, "n": n, "asked": asked})
     }).collect())
 }
@@ -5143,51 +5241,32 @@ fn usage_since(cmd: &serde_json::Value, now: u64) -> u64 {
     cmd["since"].as_u64().unwrap_or_else(|| now.saturating_sub(90 * 86_400))
 }
 
-/// The usage op's answer, off the command loop: the whole log, and with the signals every recording it names (2,940 files,
-/// 515 MB here), stalled a streaming reply. `since` and `signals` are said back: the window tells its own answer from the
-/// start page's (90 days, no signals).
+/// The usage op's answer, off the command loop: the whole log stalled a streaming reply. `since` is said back: the window
+/// tells its own answer from the start page's (90 days).
 #[inline(never)]
-fn usage_reply(since: u64, signals: bool) {
+fn usage_reply(since: u64) {
     std::thread::spawn(move || {
-        let base = labels::dir().ok();
-        let read = |f: &str| base.as_ref().and_then(|b| std::fs::read_to_string(b.join(f)).ok()).unwrap_or_default();
-        let log = read("runs.jsonl");
-        let rows = usage_rows(&log, since, &read("labels.jsonl"), signals);
+        let log = labels::dir().ok().and_then(|b| std::fs::read_to_string(b.join("runs.jsonl")).ok()).unwrap_or_default();
         use std::io::Write;
         let mut o = std::io::stdout().lock();
-        let _ = writeln!(o, "{}", json!({"type": "usage", "rows": rows, "since": since, "signals": signals, "none": log.trim().is_empty()}));
+        let _ = writeln!(o, "{}", json!({"type": "usage", "rows": usage_rows(&log, since), "since": since, "none": log.trim().is_empty()}));
         let _ = o.flush();
     });
 }
 
 /// The run log's runs since `since` (seconds), each as [ts, model, version, on the claude CLI (the plan), cost, input,
-/// cache write, cache read, output, stop, verify, cache ttl, mode, real use, strong signals, soft signals]: the usage
-/// page's rows. Prompts stay out. "Real use" is the user's own work (live, outside benchmark and test folders, not a
-/// probe, a wake-up, a command or a start that never reached a model), with its signals (realuse.rs) from the
-/// recordings when `recordings` is set.
-fn usage_rows(log: &str, since: u64, labels: &str, recordings: bool) -> Vec<serde_json::Value> {
-    let runs: Vec<serde_json::Value> = log.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter(|r| r["meta"]["mode"] != "routed_chat" && r["ts"].as_u64().is_some_and(|t| t >= since)).collect();
-    let paths: std::collections::HashSet<String> = if recordings { runs.iter().filter_map(|r| r["meta"]["recording"].as_str().map(String::from)).collect() } else { Default::default() };
-    let mut msgs = realuse::messages(&paths);
-    let verdicts: std::collections::HashMap<String, String> = labels.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter_map(|d| Some((d["run"].as_str()?.to_string(), d["verdict"].as_str()?.to_string()))).collect();
-    runs.iter().map(|r| {
+/// cache write, cache read, output, stop, verify, cache ttl, mode, provider]: the usage page's rows. Prompts stay out.
+fn usage_rows(log: &str, since: u64) -> Vec<serde_json::Value> {
+    log.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+        .filter(|r| r["meta"]["mode"] != "routed_chat" && r["ts"].as_u64().is_some_and(|t| t >= since)).map(|r| {
         let (m, t) = (&r["meta"], &r["tokens"]);
         // the run's own word since design review 12 (models::claude_payer: an API key's claude run is paid); before, the own loop
         // recorded claude_version as null, and runs before 0.0.3 have no such key and all ran on claude
         let plan = m["plan"].as_bool().unwrap_or_else(|| m.get("claude_version").is_none_or(|v| !v.is_null()));
-        let prompt = r["prompt"].as_str().unwrap_or_default();
-        let key = (m["recording"].as_str().unwrap_or_default().to_string(), prompt.lines().next().unwrap_or_default().chars().take(200).collect::<String>());
-        let msg = msgs.get_mut(&key).and_then(|q| q.pop_front());
-        let (strong, soft) = realuse::signals(prompt, msg.as_ref(), r["stop"].as_str().unwrap_or_default(), r["id"].as_str().and_then(|id| verdicts.get(id)).map(String::as_str));
-        let nothing = r["secs"].as_f64().unwrap_or(0.0) < 3.0 && r["cost_usd"].as_f64().unwrap_or(0.0) == 0.0 && strong.is_empty();
-        let real = m["mode"] == "live" && !realuse::skipped_folder(m["cwd"].as_str().unwrap_or_default()) && !realuse::probe(prompt) && !nothing
-            && !prompt.starts_with("(claude continued") && !(prompt.starts_with('/') && prompt.split_whitespace().count() <= 2);
         // a plan's run that moved on to a billed model: its plan share (a reference price) is not paid money
         let cost = r["cost_usd"].as_f64().map(|c| c - r["plan_cost_usd"].as_f64().unwrap_or(0.0));
         json!([r["ts"], m["model"], m["version"], plan, cost, t["input"], t["cache_write"], t["cache_read"],
-            t["output"], r["stop"], r["verify"]["status"], m["cache_ttl"], m["mode"], real, strong, soft, m["provider"]])
+            t["output"], r["stop"], r["verify"]["status"], m["cache_ttl"], m["mode"], m["provider"]])
     }).collect()
 }
 
@@ -5382,6 +5461,17 @@ fn unavailable_because(model: &str) -> String {
     }
 }
 
+/// A part of a conversation that begins where an earlier message was edited (its rewind notice, `q` that message): it and all
+/// that came after it are not in the conversation any more. Opened again, it showed them between the messages before and
+/// the edited one (review 55).
+fn edited_away(s: &mut Session, first: Option<&serde_json::Value>) {
+    let Some(q) = first.filter(|e| e["type"] == "harness_notice" && e["text"].as_str().is_some_and(|t| t.starts_with("── rewound "))).and_then(|e| e["q"].as_str()) else { return };
+    if let Some(at) = s.blocks.iter().rposition(|b| matches!(b, session::Block::Prompt(t) if t == q)) {
+        s.truncate(at);
+        s.changes.retain(|c| c.at_block < at);
+    }
+}
+
 /// An earlier conversation read back into `s` from every recording of it, at its events' own times, and when its last call
 /// began (Unix ms). `-c` and `--resume` read the last recording alone: opened a second time, a conversation showed that
 /// sitting's 43 calls and $5.41 of its 156 and $33 (review 40).
@@ -5393,6 +5483,7 @@ fn replay_earlier(s: &mut Session, live: &mut live::Live, e: &Earlier) -> Option
         if let Ok(r) = Replay::load(p, true) {
             last = [last, last_call_in(&r, p, Some(&e.ids))].into_iter().flatten().reduce(f64::max);
             for part in conversation(r.events(), &e.ids) {
+                edited_away(s, part.first().map(|f| &f.1));
                 open += part.last().map_or(0.0, |l| l.0) - part.first().map_or(0.0, |f| f.0);
                 read_back(s, live, &r, p, part.iter().copied());
                 // its costs are final: without this, the next part's restart at $0 read as a stopped turn
@@ -5462,12 +5553,13 @@ fn restart_session_saying(live: &mut live::Live, s: &mut Session, earlier: Optio
         }
         // the sessions before the one it goes on in (`earlier_sessions`)
         if shown_only.is_none() {
+            live.reopened();
             goes_on_after(live, e);
         }
         // what the next message runs on, not what the replayed switches left: the effort stayed the recording's, so the
         // window said xhigh while claude ran at medium (2026-12-22)
         (s.model, s.effort) = (live.model.clone(), live.effort.clone());
-        s.mode = if live.reviewer { "review" } else { session::mode_name(&live.permission_mode) }.into();
+        s.mode = live.mode_shown().into();
         s.sitting = s.runs_ended();
     }
     // the plan's windows as last read anywhere: the replay above applied the conversation's own last reading as if it came
@@ -5554,7 +5646,7 @@ fn run_live(
     if let Some(text) = went {
         s.apply(&json!({"type": "harness_info", "text": text}), 0.0);
     }
-    s.mode = session::mode_name(&live.permission_mode).to_string();
+    s.mode = live.mode_shown().to_string();
     // Propagate initial CLI `--provider` / `--model` provider name & free pricing before turn 1 so Zen and Cockpit
     // immediately show `free` and the active provider's quota instead of `≈$0` + Claude 5h/wk (review 25, C2).
     if let Some((ref url, ref key_env)) = live.provider {
@@ -7498,9 +7590,11 @@ fn run_live(
             KeyCode::Char('g') if ctrl => {
                 let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "vi".into());
                 let _ = execute!(std::io::stdout(), PopKeyboardEnhancementFlags, DisableBracketedPaste, DisableMouseCapture, DisableFocusChange);
+                ui::set_ground(false);
                 ratatui::restore();
                 let edited = edit_in(&editor, &ed.text);
                 *term = ui::init_term();
+                ui::set_ground(true);
                 let _ = execute!(std::io::stdout(), EnableBracketedPaste, EnableFocusChange);
                 if mouse {
                     let _ = execute!(std::io::stdout(), EnableMouseCapture);
@@ -7748,7 +7842,7 @@ fn run_live(
                 if text == "/automations" || text.starts_with("/automations ") {
                     let on = json!({"chat": live.profile == route::Profile::Chat, "model": live.model, "effort": live.effort, "url": live.provider.as_ref().map(|p| &p.0), "key_env": live.provider.as_ref().map(|p| &p.1)});
                     let said = labels::dir().and_then(|b| automations::cli(&b, &automations::split(&text["/automations".len()..]), &std::env::current_dir()?, Some(on)));
-                    v.list = Some(info_panel(" automations ", match said {
+                    v.list = Some(info_panel("automations", match said {
                         Ok(t) => t.lines().map(|l| (l.replace("tazuna automations", "/automations"), if l.starts_with("  ") { ui::Tone::Dim } else { ui::Tone::Plain })).collect(),
                         Err(e) => format!("{e:#}").lines().map(|l| (l.replace("tazuna automations", "/automations"), ui::Tone::Dim)).collect(),
                     }));
@@ -8794,16 +8888,24 @@ fn inside_root(req: &serde_json::Value, root: &std::path::Path) -> bool {
     real.starts_with(root)
 }
 
-/// The prompt block of each of claude's checkpoints (the messages /rewind can go back to), in order: matched by text,
-/// since a message answered as a chat has a prompt and no checkpoint.
+/// The prompt block of each checkpoint (the messages /rewind, Edit and Fork can go back to), in order: matched by text, since
+/// a message answered as a chat has a prompt and no checkpoint.
 fn edit_points(s: &Session, live: &live::Live) -> Vec<usize> {
-    let mut out = vec![];
-    let mut cps = live.checkpoints.iter().peekable();
-    for (i, b) in s.blocks.iter().enumerate() {
-        if let session::Block::Prompt(text) = b && cps.peek().is_some_and(|c| c.text == *text) {
-            out.push(i);
-            cps.next();
-        }
+    let prompts: Vec<(usize, &str)> = s.blocks.iter().enumerate().filter_map(|(i, b)| if let session::Block::Prompt(t) = b { Some((i, t.as_str())) } else { None }).collect();
+    let (mut out, mut from) = (vec![], 0);
+    for c in &live.checkpoints {
+        // one from before this window opened the conversation is the nth with its words, one sent from here comes after all
+        // of those: an earlier message with the same words may be no point (it ran before a change of provider), and Edit
+        // stood on that one ("go on" twice, review 55)
+        let after = if c.reopened { from } else { from.max(live.before_here.checked_sub(1).and_then(|n| prompts.get(n)).map_or(0, |p| p.0 + 1)) };
+        let mut same = prompts.iter().filter(|p| p.1 == c.text);
+        let at = match c.place {
+            Some((_, nth)) => same.nth(nth).filter(|p| p.0 >= from),
+            None => same.find(|p| p.0 >= after),
+        };
+        let Some((i, _)) = at else { break };
+        out.push(*i);
+        from = i + 1;
     }
     out
 }
@@ -10069,7 +10171,7 @@ mod tests {
         s.apply(&json!({"type": "harness_user", "text": "before the resume"}), 0.0);
         s.apply(&json!({"type": "result", "subtype": "success", "duration_ms": 9_000, "total_cost_usd": 0.0}), 1.0);
         let earlier = super::Earlier { id: "earlier-1".into(), ids: vec!["earlier-1".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-            first: "the earlier task".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0, pick: None };
+            first: "the earlier task".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
         assert!(s.blocks.iter().any(|b| matches!(b, session::Block::Prompt(p) if p == "the earlier task")), "the earlier conversation is replayed");
         this_sitting(&mut s);
@@ -10082,7 +10184,7 @@ mod tests {
     #[test]
     fn every_tool_is_listed_with_its_failures_and_times() {
         let mut s = Session::new("", "");
-        let tool = |name: &str, error: bool, done: Option<f64>| session::Block::Tool(session::Tool { id: String::new(), name: name.into(), input: json!({}), result: done.map(|_| "x".into()), error, started_ms: 0.0, done_ms: done, sub: None, at: None });
+        let tool = |name: &str, error: bool, done: Option<f64>| session::Block::Tool(session::Tool { id: String::new(), name: name.into(), input: json!({}), result: done.map(|_| "x".into()), error, started_ms: 0.0, done_ms: done, sub: None, at: None, tests: None, word: None });
         s.blocks = vec![tool("Read", false, Some(500.0)), tool("Bash", true, Some(4_000.0)), tool("Bash", false, Some(2_000.0)), tool("Bash", false, None), tool("mcp__issues__search", false, None)].into();
         let l = every_tool(&s);
         assert_eq!(l.title, "tools   3, 5 calls");
@@ -10110,7 +10212,7 @@ mod tests {
         };
         let recordings = vec![sitting(1, 27.0), sitting(2, 5.0)];
         let whole = super::Earlier { id: "twice".into(), ids: vec!["twice".into()], model: "claude-opus-5-6".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-            first: "part 1".into(), last_at: 0, messages: 2, recordings: recordings.clone(), named: false, project: None, pinned: 0, pick: None };
+            first: "part 1".into(), last_at: 0, messages: 2, recordings: recordings.clone(), named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         let mut live = live::Live::new("claude-opus-5-6", "medium").unwrap();
         let (mut by_flag, mut by_command) = (Session::new("", "medium"), Session::new("", "medium"));
         super::continue_from(&mut by_flag, &mut live, recordings.last().cloned(), Some(&whole));
@@ -10126,6 +10228,49 @@ mod tests {
         assert_eq!((alone.turns, alone.cost()), (1, 5.0));
         std::fs::remove_file(&live.rec_path).ok();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The window's Edit in a conversation opened again: a point stands on its own message, not on an earlier one with the
+    /// same words that is no point (it ran before a change of provider), after an edit and with the older points gone too
+    /// (review 55).
+    #[cfg(unix)]
+    #[test]
+    fn a_point_stands_on_its_own_message_among_those_with_the_same_words() {
+        let (mut live, dir) = live::stub::live("edit-points");
+        live.resume("c-9");
+        let mut s = Session::new("", "high");
+        // "a", "go on" and "b" ran on another provider: only the first and those after "c" can be gone back to
+        for (i, (text, session)) in [("a", "own"), ("go on", "own"), ("b", "own"), ("c", "c-9"), ("go on", "c-9"), ("d", "c-9")].iter().enumerate() {
+            for e in [json!({"type": "harness_user", "text": text}), json!({"type": "assistant", "session_id": session, "parent_tool_use_id": null, "uuid": format!("r-{i}"), "message": {"content": [{"type": "text", "text": "ok"}]}}),
+                json!({"type": "result", "subtype": "success", "result": "ok", "duration_ms": 1000, "total_cost_usd": 0.0})] {
+                live.heard_before(&e);
+                s.apply(&e, i as f64);
+            }
+        }
+        live.reopened();
+        // each point's message, counted among the typed ones
+        let on = |s: &Session, live: &live::Live| {
+            let typed: Vec<usize> = s.blocks.iter().enumerate().filter(|(_, b)| matches!(b, session::Block::Prompt(_))).map(|(i, _)| i).collect();
+            edit_points(s, live).iter().map(|b| typed.iter().position(|t| t == b).unwrap()).collect::<Vec<_>>()
+        };
+        assert_eq!(live.checkpoints.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["a", "go on", "d"]);
+        assert_eq!(on(&s, &live), [0, 4, 5], "the second \"go on\", not the first");
+        // the same words sent from here are the last ones; edited, the new message stands where the old one was
+        let say = |live: &mut live::Live, s: &mut Session, text: &str| { let (t, e) = live.send_typed(text).unwrap(); s.apply(&e, t); };
+        say(&mut live, &mut s, "go on");
+        assert_eq!(on(&s, &live), [0, 4, 5, 6]);
+        live::stub::started(&dir);
+        live::stub::feed(&live, json!({"type": "result", "subtype": "success", "result": "ok", "duration_ms": 1000, "total_cost_usd": 0.0}));
+        live.poll().into_iter().for_each(|(t, e)| s.apply(&e, t));
+        let (t, e) = live.rewind(1, false, true).unwrap();
+        s.apply(&e, t);
+        assert_eq!(on(&s, &live), [0]);
+        say(&mut live, &mut s, "go on");
+        assert_eq!(on(&s, &live), [0, 4]);
+        // with no point at all from before (its history is gone), one sent from here is not taken for an earlier one
+        live.checkpoints.retain(|c| !c.reopened);
+        assert_eq!(on(&s, &live), [4]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A reopened conversation's cache counts from its own last call, not from the file's time: by the wall clock its line
@@ -10169,7 +10314,7 @@ mod tests {
         let mut live = live::Live::new("", "").unwrap();
         for (id, warm_until) in [("conv-a", stamp as f64 * 1000.0 + 301_000.0), ("conv-b", b_wall + 300_000.0)] {
             let earlier = super::Earlier { id: id.into(), ids: ids(id), model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-                first: String::new(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0, pick: None };
+                first: String::new(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
             let mut s = Session::new("", "medium");
             super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
             let got = s.view()["cache"]["warm_until"].as_f64();
@@ -10213,7 +10358,7 @@ mod tests {
         let all = [&[one * 1000 + 4_000], &last[..]].concat();
         let ended = |s: &Session| s.view()["blocks"].as_array().unwrap().iter().filter(|b| b["kind"] == "done").map(|b| b["ended_at"].as_u64().unwrap()).collect::<Vec<_>>();
         let earlier = super::Earlier { id: "conv".into(), ids: vec!["conv".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-            first: String::new(), last_at: 0, messages: 4, recordings: vec![old, new.clone()], named: false, project: None, pinned: 0, pick: None };
+            first: String::new(), last_at: 0, messages: 4, recordings: vec![old, new.clone()], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         let mut live = live::Live::new("", "").unwrap();
         let mut s = Session::new("", "medium");
         super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
@@ -10248,7 +10393,7 @@ mod tests {
         let lines: Vec<_> = events.iter().map(|(t, e)| json!({"t": t, "e": e}).to_string()).collect();
         std::fs::write(&rec, lines.join("\n")).unwrap();
         let earlier = super::Earlier { id: "retry".into(), ids: vec!["retry".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-            first: "answer".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0, pick: None };
+            first: "answer".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         let mut live = live::Live::new("", "").unwrap();
         let mut reopened = Session::new("", "medium");
         super::restart_session(&mut live, &mut reopened, Some(&earlier)).unwrap();
@@ -10545,7 +10690,7 @@ mod tests {
             note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let cs = [opus, row];
         let earlier = |model: &str| super::Earlier { id: "own-1-2".into(), ids: vec!["own-1-2".into()], model: model.into(), provider: "Antseed".into(),
-            key_env: "ANTSEED_API_KEY".into(), effort: String::new(), first: String::new(), last_at: 0, messages: 2, recordings: vec![], named: false, project: None, pinned: 0, pick: None };
+            key_env: "ANTSEED_API_KEY".into(), effort: String::new(), first: String::new(), last_at: 0, messages: 2, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         // the seller it ran on, pinned again
         let pinned = format!("{b}@glm-5.3-flash");
         let c = super::resume_in(&cs, &earlier(&pinned)).expect("its model's row");
@@ -10789,7 +10934,7 @@ mod tests {
     #[test]
     fn pinned_conversations_come_first() {
         let e = |id: &str, last_at: u64, pinned: u64, project: Option<&str>| super::Earlier { id: id.into(), ids: vec![id.into()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: id.into(), last_at,
-            messages: 1, recordings: vec![], named: false, project: project.map(String::from), pinned, pick: None };
+            messages: 1, recordings: vec![], named: false, project: project.map(String::from), pinned, pick: None, mode: Default::default() };
         let mut l = vec![e("a", 9, 0, None), e("b", 8, 70, Some("ui")), e("c", 7, 0, Some("ui")), e("d", 6, 20, None), e("e", 5, 0, Some("lost")), e("f", 4, 0, Some("api"))];
         let order = ["api".to_string(), "ui".into()];
         let ids = |l: &[super::Earlier]| l.iter().map(|e| e.id.as_str()).collect::<String>();
@@ -10899,7 +11044,7 @@ mod tests {
         let own = id.starts_with("own-");
         super::Earlier { id: id.into(), ids: vec![id.into()], model: model.into(), provider: if own { "DeepSeek".into() } else { String::new() },
             key_env: if own { "DEEPSEEK_API_KEY".into() } else { String::new() }, effort: effort.into(), first: String::new(), last_at: 0, messages: 1,
-            recordings: vec![], named: false, project: None, pinned: 0, pick: None }
+            recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() }
     }
     const ALL: [&str; 5] = models::LEVELS;
 
@@ -11154,7 +11299,7 @@ mod tests {
         let row = |state| models::Choice { model: "glm-5".into(), label: "glm-5".into(), route: Some(("https://api.z.ai/api/paas/v4".into(), "ZAI_API_KEY".into(), "1,0.1,3".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state, bench: String::new(), aa: String::new(), pins: vec![] };
         let e = super::Earlier { id: "own-1-b".into(), ids: vec!["5f0c-claude".into(), "own-1-b".into()], model: "glm-5".into(), provider: "Z.ai".into(), key_env: String::new(), effort: String::new(),
-            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0, pick: None };
+            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         assert!(super::resume_on("5f0c-claude", &e, &[row(models::State::Ready)]).unwrap().is_none(), "its claude session stays on claude");
         assert!(super::resume_on("own-1-b", &e, &[row(models::State::Unchecked)]).unwrap().is_some(), "an unchecked route as /model takes it");
         assert!(super::resume_on("own-1-b", &e, &[row(models::State::NoKey)]).is_err(), "no way back: the start says why, not claude --resume own-…");
@@ -11165,7 +11310,7 @@ mod tests {
         let row = |url: &str, var: &str| models::Choice { model: "glm-5".into(), label: "glm-5".into(), route: Some((url.into(), var.into(), "1,0.1,3".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let cs = [row("https://api.z.ai/api/paas/v4", "ZAI_API_KEY")];
-        let e = |provider: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "glm-5".into(), provider: provider.into(), key_env: String::new(), effort: String::new(), first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0, pick: None };
+        let e = |provider: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "glm-5".into(), provider: provider.into(), key_env: String::new(), effort: String::new(), first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         // it ran on the Coding Plan, which is gone here: shown, not continued on pay-as-you-go Z.ai, which lists the same id
         assert!(super::resume_in(&cs, &e("Z.ai Coding Plan")).is_none());
         assert_eq!(super::resume_in(&cs, &e("Z.ai")).and_then(|c| c.route).map(|r| r.0).as_deref(), Some("https://api.z.ai/api/paas/v4"));
@@ -11250,7 +11395,7 @@ mod tests {
         let row = |var: &str| models::Choice { model: "codestral-2508".into(), label: "codestral-2508".into(), route: Some(("https://api.mistral.ai/v1".into(), var.into(), "0,0,0".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let e = |provider: &str, key_env: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "codestral-2508".into(), provider: provider.into(), key_env: key_env.into(), effort: String::new(),
-            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0, pick: None };
+            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         let both = [row("MISTRAL_API_KEY"), row("MISTRAL_VIBE_API_KEY")];
         let var = |c: Option<models::Choice>| c.and_then(|c| c.route).map(|r| r.1);
         assert_eq!(var(super::resume_in(&both, &e("Mistral", "MISTRAL_API_KEY"))).as_deref(), Some("MISTRAL_API_KEY"));
@@ -11402,11 +11547,11 @@ broken"#;
         // the run log line live.rs writes for it (models::claude_payer), and an older claude line without the field
         let log = r#"{"ts": 100, "meta": {"model": "claude-opus-5-5", "claude_version": "2", "plan": false, "provider": "Anthropic API"}, "cost_usd": 0.42}
 {"ts": 101, "meta": {"model": "claude-opus-5-5", "claude_version": "2"}, "cost_usd": 0.3}"#;
-        let rows = super::usage_rows(log, 0, "", false);
-        assert_eq!((&rows[0][3], &rows[0][16], &rows[1][3]), (&json!(false), &json!("Anthropic API"), &json!(true)));
+        let rows = super::usage_rows(log, 0);
+        assert_eq!((&rows[0][3], &rows[0][13], &rows[1][3]), (&json!(false), &json!("Anthropic API"), &json!(true)));
         // a Mistral Vibe run that escalated to it: the plan's $0.30 at its reference price is not paid to Anthropic API
         let log = r#"{"ts": 100, "meta": {"model": "claude-opus-5-5", "claude_version": "2", "plan": false, "provider": "Anthropic API"}, "cost_usd": 0.8, "plan_cost_usd": 0.3}"#;
-        assert!((super::usage_rows(log, 0, "", false)[0][4].as_f64().unwrap() - 0.5).abs() < 1e-9);
+        assert!((super::usage_rows(log, 0)[0][4].as_f64().unwrap() - 0.5).abs() < 1e-9);
     }
 
     #[test]
@@ -11429,7 +11574,7 @@ broken"#;
 {"ts": 70, "meta": {"model": "deepseek", "claude_version": null}}
 {"ts": 80, "meta": {"model": "claude-haiku-4-5"}}
 not json"#;
-        let rows = super::usage_rows(log, 60, "", false);
+        let rows = super::usage_rows(log, 60);
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0][0], 100);
         assert_eq!((&rows[0][3], &rows[1][3], &rows[2][3]), (&json!(true), &json!(false), &json!(true)), "plan, own loop, before claude_version");
@@ -11753,6 +11898,15 @@ not json"#;
     }
 
     #[test]
+    fn a_long_first_message_ends_after_a_whole_word_in_a_list() {
+        assert_eq!(opening("Fix the flaky test"), "Fix the flaky test");
+        let long = "You care a lot about the looks and the functions of tazuna, and you test it as someone would who has never seen it before, from A to Z";
+        assert_eq!(opening(long), "You care a lot about the looks and the functions of tazuna, and you test it as someone would who has never seen it…");
+        assert_eq!(opening(&"é".repeat(121)), format!("{}…", "é".repeat(120)), "one long word is cut where it is too long");
+        assert_eq!(opening(&format!("{} more", "word ".repeat(23) + "words")), format!("{}…", "word ".repeat(23) + "words"), "a word that ends at the 120th stays");
+    }
+
+    #[test]
     fn batches_session_lists_without_merging_folders() {
         let base = std::env::temp_dir().join(format!("tazuna-session-folders-{}", std::process::id()));
         let a = base.join("a");
@@ -12013,6 +12167,15 @@ not json"#;
             ev(json!({"type": "harness_user", "text": "c"})), ev(json!({"type": "system", "subtype": "init", "session_id": "f1"}))];
         assert_eq!(texts(&rec, "s1"), vec!["a", "b"]);
         assert_eq!(texts(&rec, "f1"), vec!["── rewound conversation to before: b ──", "c"]);
+        // read back: the edited message and what came after it are gone, the ones before it stay
+        let mut s = Session::new("", "high");
+        for t in ["a", "b", "b2"] {
+            s.apply(&json!({"type": "harness_user", "text": t}), 0.0);
+        }
+        super::edited_away(&mut s, Some(&json!({"type": "harness_notice", "text": "── resumed session ──", "q": "b"})));
+        assert_eq!(s.blocks.len(), 3);
+        super::edited_away(&mut s, Some(&json!({"type": "harness_notice", "text": "── rewound conversation to before: b ──", "q": "b"})));
+        assert!(matches!(&s.blocks[..], [session::Block::Prompt(t)] if t == "a"));
         std::fs::remove_dir_all(&base).ok();
     }
 
@@ -12176,7 +12339,7 @@ not json"#;
         std::fs::write(&recording, lines).unwrap();
         let earlier = Earlier {
             id: "earlier".into(), ids: vec!["earlier".into()], model: live.model.clone(), provider: String::new(),
-            key_env: String::new(), effort: String::new(), first: "First message".into(), last_at: 0, messages: 1, recordings: vec![recording], named: false, project: None, pinned: 0, pick: None,
+            key_env: String::new(), effort: String::new(), first: "First message".into(), last_at: 0, messages: 1, recordings: vec![recording], named: false, project: None, pinned: 0, pick: None, mode: Default::default(),
         };
         let mut s = Session::new("", "high");
         for (mode, permission_mode, shown) in [("auto", "auto", "auto"), ("review", "acceptEdits", "review")] {

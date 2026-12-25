@@ -4,7 +4,9 @@ import { langOf, Markdown } from "../lib/markdown";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { tenths, type Change, type ToolStep } from "../lib/types";
 import { editPiece, numbered, parse, placeEdit, wordMarks, type FileDiff, type Piece } from "../lib/unidiff";
-import { editStart, linesOf, projectPath, readRange, resultCode, saysDone, shortPath, stripCd, type Row } from "../lib/steps";
+import { editStart, lineCounts, linesOf, projectPath, readRange, resultCode, saysDone, shortPath, stripCd, withNotes, type Row } from "../lib/steps";
+import { plain } from "../lib/ansi";
+import { Printed } from "./Printed";
 import { core } from "../lib/tazuna";
 import { CopyMark, useCopy } from "./Copied";
 import { CodeRow, MAX_ROWS, More } from "./DiffView";
@@ -228,6 +230,26 @@ function Fields({ value }: { value: unknown }) {
 // prose: its markdown drawn, its JSON as labelled lines (a skill's findings came as ```json in a code box, 2026-11-18)
 const RAW = /^(Bash|bash|Read|read|Grep|Glob|search|list|Edit|edit|Write|write|MultiEdit|multi_edit|NotebookEdit|BashOutput|PowerShell)$/;
 
+/** A command and what it printed in one box, as a terminal has them: under a row that names it already, the command in a box
+ * of its own over its output's said it three times (review 55). Not one of many lines, nor one that prints a file (its
+ * lines are code): those keep a box each. */
+function CommandBox({ command, text, ok, cwd }: { command: string; text: string; ok: boolean; cwd?: string | null }) {
+  return useMemo(() => {
+    const { cmd, dir } = stripCd(command, cwd);
+    return <div className={`${box} group relative pr-8`}><div title={dir != null ? command : undefined} className="text-ink">{dir && <span className="text-faint select-none">in {dir} </span>}<span className="text-faint select-none">$ </span>{cmd}</div>
+      <div className={`mt-1 ${ok ? "" : "text-bad"}`}><Printed text={withNotes(text)} /></div><CopyCommand text={command} /></div>;
+  }, [command, text, ok, cwd]);
+}
+/** The command a step's details show with its output in one box, or null. */
+function oneBox(t: ToolStep): string | null {
+  const c = t.input?.command;
+  return typeof c === "string" && /^(Bash|bash)$/.test(bare(t.name ?? "")) && !!t.result && c.length < 400 && linesOf(c).length <= 4 && !(t.ok && resultCode(t.name!, t.input, "")) ? c : null;
+}
+
+/** A thought's words, its `code` and **bold** drawn (they stood there with their marks, review 55). */
+const Words = ({ text }: { text: string }) => <>{text.split(/(`[^`\n]+`|\*\*[^*\n]+\*\*)/).map((p, i) => (i % 2 === 0 ? p : p[0] === "`"
+  ? <code key={i} className="rounded bg-hover px-1 font-mono text-[11px]">{p.slice(1, -1)}</code> : <strong key={i} className="font-semibold text-ink">{p.slice(2, -2)}</strong>))}</>;
+
 function Result(props: { name: string; text: string; ok: boolean; input?: Record<string, unknown> | null; cwd?: string | null }) {
   const { name, text, ok, input, cwd } = props;
   // drawn once per content, as Given
@@ -237,8 +259,8 @@ function Result(props: { name: string; text: string; ok: boolean; input?: Record
 function result({ name, text, ok, input, cwd }: Parameters<typeof Result>[0]): ReactNode {
   if (RAW.test(bare(name))) {
     // a file's text (a read, a command that prints one file, a numbered search): as code, its numbers in a gutter
-    const file = ok ? resultCode(name, input, text) : null;
-    return file ? rowsBox(file.rows, file.lang ?? "text", cwd) : <div className={`${box} ${ok ? "" : "text-bad"}`}>{text}</div>;
+    const file = ok ? resultCode(name, input, plain(text)) : null;
+    return file ? rowsBox(file.rows, file.lang ?? "text", cwd) : <div className={`${box} ${ok ? "" : "text-bad"}`}><Printed text={withNotes(text)} /></div>;
   }
   try {
     const v = JSON.parse(text);
@@ -264,11 +286,26 @@ export function Elapsed({ secs }: { secs: number }) {
   const [, tick] = useState(0);
   useEffect(() => setSince({ secs, at: Date.now() }), [secs]);
   useEffect(() => { const t = setInterval(() => tick((n) => n + 1), 500); return () => clearInterval(t); }, []);
-  return <>{tenths(since.secs + (Date.now() - since.at) / 1000)}</>;
+  const now = since.secs + (Date.now() - since.at) / 1000;
+  return now < 1 ? null : <>{tenths(now)}</>;
 }
 
-// a step still going says so: "Running npm test", then "Ran npm test"
-// a step that waits for your answer has not started: "Run npm install · waits for you"
+/** What a done step says of itself beside its name: an edit's lines, a write's length, a command's tests. */
+function Said({ t }: { t: ToolStep }) {
+  const n = useMemo(() => (t.ok && !t.running && !t.stopped && !t.declined ? lineCounts(t) : null), [t.id, t.name, t.ok, t.running, t.stopped, t.declined]);
+  const [passed, failed] = t.tests ?? [0, 0];
+  if (!n && !(passed || failed)) return null;
+  return (
+    <span className="flex flex-none items-baseline gap-1.5 whitespace-nowrap text-[12px] tabular-nums">
+      {n && ("lines" in n ? <span className="text-faint">{n.lines} line{n.lines === 1 ? "" : "s"}</span> : <>
+        {(n.added > 0 || !n.removed) && <span className="text-ok">+{n.added}</span>}{n.removed > 0 && <span className="text-bad">−{n.removed}</span>}{n.every && <span className="text-faint">at every place</span>}</>)}
+      {failed > 0 && <span className="text-bad">{failed} failed</span>}{passed > 0 && <span className={failed ? "text-faint" : "text-ok"}>{passed} pass</span>}
+    </span>
+  );
+}
+
+// a step still going says so: "Running npm test", then "Ran npm test"; one that waits for your answer has not started:
+// "Waits for you: run npm install"
 const WAIT: Record<string, string> = { Read: "Read", Ran: "Run", Edited: "Edit", Wrote: "Write", Searched: "Search", Listed: "List", Fetched: "Fetch", ...EARLIER_WAIT };
 const NOW: Record<string, string> = { Read: "Reading", Ran: "Running", Edited: "Editing", Wrote: "Writing", Searched: "Searching", Listed: "Listing", Fetched: "Fetching", ...EARLIER_NOW };
 
@@ -300,49 +337,56 @@ export function Step({ t, solo }: { t: ToolStep;
       setOpen((o) => !o);
     }
   };
+  // (a tool's own name stays as it is)
+  const asks = WAIT[t.verb] ? WAIT[t.verb].charAt(0).toLowerCase() + WAIT[t.verb].slice(1) : t.verb;
   // what the model said between its steps: a quiet line in its place, not the answer
   if (t.kind === "said") return <div className="prose-answer py-0.5 !font-sans !text-[12.5px] !leading-[1.55] text-muted [&_p]:!mb-1"><Markdown text={t.text ?? ""} /></div>;
   const thinking = t.kind === "thinking";
   // the reply's only step, a thought with words: its fold ("Thought 3 s") opens straight to them, not to a second
   // "Thought · ~42 tokens" row with its own chevron (review 20)
-  if (solo && thinking && t.text?.trim() && !t.running) return <div className={`${box} font-serif`}>{t.text}</div>;
+  if (solo && thinking && t.text?.trim() && !t.running) return <div className={`${box} font-serif`}><Words text={t.text} /></div>;
   // a look at earlier conversations: what it found as conversations to open; its words are in the row already
   const past = !thinking && isEarlier(t.name ?? "") && !t.declined;
   const handle = past && typeof t.input?.conversation === "string" ? t.input.conversation.replace(/^\[|\]$/g, "") : null;
-  const more = past ? !!t.result : thinking ? !!t.text?.trim() : !!(t.input && Object.keys(t.input).length) || !!t.result;
+  // a read's row says which file already: its details are the file's lines alone
+  const read = !thinking && /^(Read|read)$/.test(bare(t.name ?? "")), given = !read && !!t.input && Object.keys(t.input).length > 0, whole = thinking ? null : oneBox(t);
+  const more = past ? !!t.result : thinking ? !!t.text?.trim() : given || !!t.result || !!t.why;
   const path = (k: string) => (typeof t.input?.[k] === "string" ? (t.input[k] as string) : null);
   const file = !thinking && /^(Read|read|Edit|edit|Write|write|MultiEdit|multi_edit)$/.test(bare(t.name ?? "")) ? path("file_path") ?? path("path") : null;
   // a subagent: its own conversation opens beside this one (App listens for "tazuna-agent")
   const agent = !thinking && (t.name === "Agent" || t.name === "Task") && !!t.id && !t.stopped;
   return (
     <div className="text-[12.5px] text-muted">
-      <div className="flex items-center gap-2">
-      <button disabled={!more} onClick={toggleStep} aria-expanded={more ? expanded : undefined} className="flex min-w-0 items-center gap-2 py-0.5 text-left disabled:cursor-default">
+      <div className="group/step flex items-center gap-2">
+      <button disabled={!more} onClick={toggleStep} aria-expanded={more ? expanded : undefined} className="-mx-1.5 flex min-w-0 items-center gap-2 rounded-md px-1.5 py-0.5 text-left disabled:cursor-default">
         {/* still going: the icon moves and the words shimmer (the CLI's spinner, here); one that waits for your answer has
             not started, so nothing turns: the dot its conversation has in the sidebar */}
         {t.waiting ? <span aria-hidden="true" className="mx-1 size-1.5 flex-none rounded-full bg-warn" />
           : thinking ? <Brain size={14} strokeWidth={1.5} className={`flex-none ${t.running ? "animate-pulse text-live" : "text-faint"}`} />
           : t.running ? <LoaderCircle size={14} strokeWidth={1.75} className="flex-none animate-spin text-live" />
           // cut off when its reply was stopped: neither done nor failed
-          : t.stopped || t.declined ? <Square size={10} strokeWidth={2} fill="currentColor" className="mx-0.5 flex-none text-faint" aria-label={t.declined ? "declined" : "stopped"} />
-          : t.ok ? <Check size={14} strokeWidth={1.5} className="flex-none text-ok" />
+          : t.stopped || t.declined ? <Square size={10} strokeWidth={2} fill="currentColor" className="mx-0.5 flex-none text-faint" aria-label={t.declined ? (t.refused ? "refused" : "declined") : "stopped"} />
+          // green is for what is known to have gone well: a pipe hides the exit code of what feeds it
+          : t.ok ? <Check size={14} strokeWidth={1.5} className={`flex-none ${t.unclear ? "text-faint" : "text-ok"}`}>{t.unclear && <title>It ran. Its output went through a pipe, which hides whether it failed.</title>}</Check>
           : <X size={14} strokeWidth={1.75} className="flex-none text-bad" aria-label="failed" />}
         {/* one baseline for its words, whatever their font (Transcript.tsx, CheckRow) */}
         <span className="flex min-w-0 items-baseline gap-2 leading-[18px]">
-        <span className={`flex-none whitespace-nowrap ${t.running && !t.waiting ? "tz-live" : ""}`}>{t.waiting ? `${WAIT[t.verb] ?? t.verb}: waits for you` : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
+        <span className={`flex-none whitespace-nowrap ${t.running && !t.waiting ? "tz-live" : ""}`}>{t.waiting ? <>Waits for you: <span className="text-ink-2">{asks}</span></> : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
         {/* a file from the conversation's folder, its name in ink; anything else as the core named it */}
-        {file ? <PathLabel path={file} cwd={t.cwd} interactive={false} className="text-[11.5px]" /> : t.target && <span title={t.target} className={`truncate text-ink-2 ${handle ? "" : "font-mono text-[11.5px]"}`}>{t.target}</span>}
+        {file ? <PathLabel path={file} cwd={t.cwd} interactive={false} className="text-[11.5px]" /> : t.target && <span title={typeof t.input?.command === "string" ? t.input.command.slice(0, 600) : t.target} className={`truncate text-ink-2 ${handle ? "" : "font-mono text-[11.5px]"}`}>{t.target}</span>}
         {/* (-ml-2 takes back the row's gap: the hairline has the same room on both sides) */}
         {t.detail && <span className="-ml-2 flex flex-none items-center whitespace-nowrap text-faint"><Sep /><span className="self-baseline">{t.detail}</span></span>}
         {t.stopped && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">stopped</span></span>}
-        {t.declined && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">declined</span></span>}
-        {/* the time beside the step, not at the far right (the eye went 600 px for it) */}
-        {!thinking && !t.waiting && <span className="flex-none whitespace-nowrap text-[12px] tabular-nums text-faint">{t.running ? <Elapsed secs={t.secs} /> : tenths(t.secs)}</span>}
+        {t.declined && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">{t.refused ? "refused" : "declined"}</span></span>}
+        {!thinking && <Said t={t} />}
+        {/* the time beside the step, not at the far right (the eye went 600 px for it), from a second up: under it, it was
+            "<0.1 s" on every row (review 55) */}
+        {!thinking && !t.waiting && (t.running || t.secs >= 1) && <span className="flex-none whitespace-nowrap text-[12px] tabular-nums text-faint empty:hidden">{t.running ? <Elapsed secs={t.secs} /> : tenths(t.secs)}</span>}
         </span>
         {more && <ChevronRight size={13} strokeWidth={1.5} className={`flex-none text-faint transition-transform duration-150 ${expanded ? "rotate-90" : ""}`} />}
       </button>
       {file && t.cwd && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path: file } }))}
-        title={`Peek ${file}`} className="flex-none rounded px-1.5 py-0.5 text-[11.5px] text-faint hover:bg-hover hover:text-accent-ink">Peek</button>}
+        title={`Peek ${file}`} className="flex-none rounded px-1.5 py-0.5 text-[11.5px] text-faint opacity-0 transition-opacity hover:bg-hover hover:text-accent-ink focus-visible:opacity-100 group-hover/step:opacity-100">Peek</button>}
       {agent && <button onClick={() => window.dispatchEvent(new CustomEvent("tazuna-agent", { detail: t.id }))} title="See what this subagent did: its reasoning, steps and answers"
         className="flex-none rounded px-1.5 py-px text-[12px] text-accent-ink">{t.running ? "Watch" : "Open"}</button>}
       {handle && t.ok && !t.running && <button onClick={() => openEarlier(handle, Number(t.input?.message) || undefined)} title="Open that conversation"
@@ -350,11 +394,13 @@ export function Step({ t, solo }: { t: ToolStep;
       </div>
       {/* a thought still coming: its latest lines under the row; top fade activates ONLY once content overflows 5 lines
           so lines 1–5 are crisp full-contrast from token #1 (review 24: unconditional mask erased lines 1–2) */}
-      {tail && <div ref={tailRef} aria-live="off" className={`${box} font-serif !max-h-[calc(16px+5lh)] !overflow-hidden flex flex-col justify-end ${tailOver ? "[mask-image:linear-gradient(to_bottom,transparent_4px,#000_28px)]" : ""}`}><div>{t.text!.trimStart()}</div></div>}
-      {shownOpen && (thinking ? <div className={`${box} font-serif`}>{t.text}</div> : past && t.ok ? <Looked result={t.result ?? ""} query={typeof t.input?.query === "string" ? t.input.query : ""} handle={handle} /> : <>
-        {t.input && Object.keys(t.input).length > 0 && <Given name={t.name ?? ""} input={t.input} cwd={t.cwd} result={t.result} change={t.change} unsure={t.unsure} />}
+      {tail && <div ref={tailRef} aria-live="off" className={`${box} font-serif !max-h-[calc(16px+5lh)] !overflow-hidden flex flex-col justify-end ${tailOver ? "[mask-image:linear-gradient(to_bottom,transparent_4px,#000_28px)]" : ""}`}><div><Words text={t.text!.trimStart()} /></div></div>}
+      {shownOpen && t.why && <p className="mt-0.5 whitespace-pre-wrap break-words font-serif text-[12.5px] leading-[1.5] text-ink-2 select-text"><Words text={t.why} /></p>}
+      {shownOpen && (thinking ? <div className={`${box} font-serif`}><Words text={t.text!} /></div> : past && t.ok ? <Looked result={t.result ?? ""} query={typeof t.input?.query === "string" ? t.input.query : ""} handle={handle} /> : <>
+        {whole != null && <CommandBox command={whole} text={t.result!} ok={t.ok} cwd={t.cwd} />}
+        {given && whole == null && <Given name={t.name ?? ""} input={t.input!} cwd={t.cwd} result={t.result} change={t.change} unsure={t.unsure} />}
         {/* an edit's or a write's "updated successfully" says nothing its diff does not */}
-        {t.result && !(t.ok && drawsChange(t.name ?? "", t.input) && saysDone(t.result)) && <Result name={t.name ?? ""} text={t.result} ok={t.ok} input={t.input} cwd={t.cwd} />}
+        {t.result && whole == null && !(t.ok && drawsChange(t.name ?? "", t.input) && saysDone(t.result)) && <Result name={t.name ?? ""} text={t.result} ok={t.ok} input={t.input} cwd={t.cwd} />}
       </>)}
     </div>
   );
@@ -397,5 +443,9 @@ export async function demo() {
   // a multi-edit's piece without numbers has an empty gutter beside a numbered one (their code in one column)
   const multi = draw({ name: "MultiEdit", input: { file_path: "/p/a.ts", edits: [{ old_string: "b", new_string: "B" }, { old_string: "zz", new_string: "yy" }] } }, true, d);
   must(nums(multi) === "2,2" && (multi.match(/class="tz-gut/g) ?? []).length === 12, "a multi-edit's gutters do not line up");
+  // how it went, as far as it is known: green only for that, and one not allowed by tazuna is not "declined" by you (review 55)
+  const ran = (more: Partial<ToolStep>) => html(<Step t={{ kind: "tool", name: "Bash", verb: "Ran", target: "make | tail -5", secs: 0, ok: true, input: { command: "make | tail -5" }, ...more }} />);
+  must(ran({}).includes("text-ok") && !ran({ unclear: true }).includes("text-ok") && ran({ unclear: true }).includes("hides whether it failed"), "a pipe's hidden exit code ticked green");
+  must(ran({ ok: false, declined: true, refused: true }).includes(">refused<") && ran({ ok: false, declined: true }).includes(">declined<") && !ran({ ok: false, declined: true, refused: true }).includes("text-bad"), "refused and declined");
   console.log(`step ok (${Math.round(ms)} ms)`);
 }

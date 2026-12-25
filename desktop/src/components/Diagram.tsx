@@ -40,6 +40,15 @@ function wrong(e: { code?: string; message?: string }) {
   return line ? `This diagram has a mistake on line ${line}, so here is its source.` : "This diagram could not be drawn, so here is its source.";
 }
 
+/** Marks which ends of a scroller have more of it past them (`data-cut`: "left", "right" or both; styles.css fades them). */
+const watchCut = (el: HTMLElement | null) => {
+  if (!el) return;
+  const see = () => { const cut = [el.scrollLeft > 2 && "left", el.scrollLeft + el.clientWidth < el.scrollWidth - 2 && "right"].filter(Boolean).join(" "); if (cut) el.dataset.cut = cut; else delete el.dataset.cut; };
+  const size = new ResizeObserver(see);
+  size.observe(el); el.addEventListener("scroll", see, { passive: true }); see();
+  return () => { size.disconnect(); el.removeEventListener("scroll", see); };
+};
+
 export function Diagram({ source, live }: { source: string; live: boolean }) {
   const colours = useColours(), [done, copy] = useCopy("Could not copy the source. Select it and copy manually.");
   const [got, setGot] = useState<Result | null>(() => kept.get(colours + source) ?? null), [view, setView] = useState<"diagram" | "source">("diagram"), [large, setLarge] = useState(false);
@@ -62,7 +71,7 @@ export function Diagram({ source, live }: { source: string; live: boolean }) {
       </div>
       <div ref={body}>
         {shown && view === "diagram"
-          ? <div className="tz-draw" data-copy={source}><button type="button" aria-label="Diagram: show it larger" onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); setLarge(true); }} style={{ minWidth: Math.round(shown.w * 0.75) + 32 }}><img src={shown.src} width={shown.w} height={shown.h} alt="Diagram" /></button></div>
+          ? <div ref={watchCut} className="tz-draw" data-copy={source}><button type="button" aria-label="Diagram: show it larger" onClick={(e) => { e.currentTarget.focus({ preventScroll: true }); setLarge(true); }} style={{ minWidth: Math.round(shown.w * 0.75) + 32 }}><img src={shown.src} width={shown.w} height={shown.h} alt="Diagram" /></button></div>
           // (one of an older answer: its text's room, not its text, for the moment until it is drawn)
           : <div className={!live && !got && !written.current && view === "diagram" ? "invisible" : undefined}>{text}
             {failed && <p className="tz-draw-wrong"><Info size={13} strokeWidth={1.5} aria-hidden="true" />{failed}</p>}</div>}

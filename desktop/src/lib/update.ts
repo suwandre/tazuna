@@ -5,7 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { useSyncExternalStore } from "react";
 import { inTauri } from "./tazuna";
-import { toast } from "./toast";
+import { dismissKey, toast } from "./toast";
 
 export type UpdateState = { version?: string; notes?: string; installing?: boolean;
   /** while installing: the bytes downloaded and the whole (when the server says it), then "installing" */
@@ -15,9 +15,22 @@ let state: UpdateState = {};
 let announced = "";
 const listeners = new Set<() => void>();
 const set = (s: UpdateState) => { state = s; listeners.forEach((l) => l()); };
-/** Whether a reply runs in any conversation (App sets it): an update installs once none does. */
+/** Whether a reply runs in any conversation, or a commit's or a push's step (App sets it): an update installs once none does. */
 let replying = () => false;
 export const setReplying = (f: () => boolean) => { replying = f; };
+/** The commands at work in terminals, and the question whether they may end (App sets both). */
+let commands: { keys: () => string[]; ask: () => Promise<boolean> } = { keys: () => [], ask: async () => true };
+export const setCommands = (c: typeof commands) => { commands = c; };
+/** Before tazuna starts again. `ask`: your word where a command in a terminal would end with it, each asked about once (false:
+ * not now). `wait`: for replies and git steps by itself (`waits` hears of it), then asks for a command started meanwhile. */
+function beforeRestart() {
+  const told = new Set<string>();
+  const ask = async () => { const now = commands.keys(); if (now.every((k) => told.has(k))) return true; now.forEach((k) => told.add(k)); return commands.ask(); };
+  const wait = async (waits: () => void) => { if (replying()) waits(); while (replying()) await new Promise((r) => setTimeout(r, 1000)); return ask(); };
+  return { ask, wait };
+}
+/** An update that was put off: its snackbar again, for later. */
+const later = () => { announced = ""; void checkUpdate(); };
 export const useUpdate = () => useSyncExternalStore((l) => { listeners.add(l); return () => { listeners.delete(l); }; }, () => state);
 
 /** Looks for a newer version; `told` says "up to date" for a while when there is none (a check the user asked for);
@@ -56,15 +69,16 @@ export async function checkUpdate(told: boolean | "inline" = false): Promise<"ne
  * progress comes as "update-progress" events and shows at the bottom until the restart (Toaster): GitHub's release
  * storage served the 6 MB at 80-200 KB/s on 2026-11-18, and "Installing…" alone read as stuck for a minute. */
 export async function installUpdate() {
+  const may = beforeRestart();
+  if (!(await may.ask())) return later();
   set({ ...state, installing: true, stage: "downloading", got: 0, total: null });
   const { listen } = await import("@tauri-apps/api/event");
   const off = await listen<{ got?: number; total?: number | null; installing?: boolean }>("update-progress", (e) =>
     set({ ...state, ...(e.payload.installing ? { stage: "installing" } : { got: e.payload.got, total: e.payload.total }) }));
   try {
     await invoke("update_download");
-    if (replying()) set({ ...state, stage: "waiting" });
-    while (replying()) await new Promise((r) => setTimeout(r, 1000));
-    await invoke("update_apply");
+    if (await may.wait(() => set({ ...state, stage: "waiting" }))) await invoke("update_apply");
+    else { set({ ...state, installing: false, stage: undefined }); later(); }
   }
   catch (e) { set({ ...state, installing: false, stage: undefined }); toast(`The update failed: ${e}`, { kind: "error" }); }
   finally { off(); }
@@ -74,7 +88,7 @@ export async function installUpdate() {
 export const progressText = (s: UpdateState) => {
   const mb = (n: number) => (n / 1e6).toFixed(1);
   return s.stage === "installing" ? "Installing… tazuna restarts by itself"
-    : s.stage === "waiting" ? "Update ready: tazuna restarts when the reply ends"
+    : s.stage === "waiting" ? "Update ready: tazuna restarts once the work here is done"
     : `Downloading${s.version ? ` ${s.version}` : ""}: ${mb(s.got ?? 0)}${s.total ? ` of ${mb(s.total)}` : ""} MB`;
 };
 
@@ -132,7 +146,7 @@ export async function updateCli(c: Cli) {
 /** tazuna started again once no reply runs (a restart in the middle of one stopped its work; the user, 2026-12-06): every
  * conversation's core stops and comes back with the CLI as installed now. */
 export async function restartWhenIdle() {
-  if (replying()) toast("tazuna restarts when the reply ends", { key: "restart", kind: "info", sticky: true });
-  while (replying()) await new Promise((r) => setTimeout(r, 1000));
+  const may = beforeRestart();
+  if (!(await may.ask()) || !(await may.wait(() => toast("tazuna restarts once the work here is done", { key: "restart", kind: "info", sticky: true })))) return dismissKey("restart");
   await invoke("relaunch").catch((e) => toast(`Could not restart: ${e}`, { kind: "error" }));
 }

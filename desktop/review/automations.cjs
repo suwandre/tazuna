@@ -25,14 +25,14 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     sentence: () => view.locator('p.font-prose').first().evaluate((e) => { const say = (n) => (n.classList?.contains('tz-pop') || n.tagName === 'INPUT' ? '' : n.nodeType === 3 ? n.data : n.tagName === 'INPUT' ? n.value : [...n.childNodes].map(say).join('')); return say(e).replace(/\s+/g, ' ').trim(); }),
     sent: (op) => p.evaluate((op) => window.__SENT__.filter((x) => x[1]?.msg?.op === op).map((x) => x[1].msg), op),
     toast: (words) => p.getByText(words).last().waitFor({ timeout: 4000 }).then(() => true, () => false),
-    sideways: () => view.locator('.tz-scroller').evaluate((r) => r.scrollWidth - r.clientWidth),
+    sideways: () => view.locator('.tz-scroller').evaluate((r) => window.__wide(r)),
     // how far apart the lightest and the darkest point of a piece of the page are, as drawn (0 to 255): words that something covers have none
     contrast: async (at) => { const png = (await at.screenshot()).toString('base64'); return p.evaluate(async (png) => { const i = new Image(); i.src = `data:image/png;base64,${png}`; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data; let lo = 255, hi = 0; for (let k = 0; k < d.length; k += 4) { const v = (d[k] + d[k + 1] + d[k + 2]) / 3; lo = Math.min(lo, v); hi = Math.max(hi, v); } return Math.round(hi - lo); }, png); },
     shot: async (name) => { if (shots) { await p.waitForTimeout(250); await p.screenshot({ path: path.join(shots, `${name}-${w < 1000 ? 'narrow-' : ''}${theme}.png`) }); } } };
 }
 
 (async () => {
-  const browser = await require(process.env.PW || 'playwright')[engine].launch();
+  const browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check);
   const looks = (theme) => async () => {
     const t = await open(browser, { theme });
     check('the sidebar says how many are new', /Automations\s*2 new/.test(await t.p.locator('aside').first().innerText()));
@@ -53,6 +53,7 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     await t.shot('copy');
     await t.p.keyboard.press('Escape'); await t.wait(); await t.one('Morning brief'); await t.wait();
     same('its sentence', await t.sentence(), 'Every weekday at 09:00 in api-gateway, only if there are new commits. It only reads, with Opus 5.5, low.');
+    { const was = t.p.viewportSize(), alone = []; for (const width of [1440, 1280, 1180, 1100, 1020]) { await t.p.setViewportSize({ width, height: 900 }); await t.wait(200); const off = await t.view.locator('.tz-word[title^="What it may do"]').evaluate((b) => { const n = document.createTreeWalker(b.closest('p'), NodeFilter.SHOW_TEXT), r = document.createRange(); while (n.nextNode() && !/\bIt\b/.test(n.currentNode.data)); const i = n.currentNode.data.indexOf('It'); r.setStart(n.currentNode, i); r.setEnd(n.currentNode, i + 2); const x = r.getBoundingClientRect(), y = b.getBoundingClientRect(); return Math.abs(x.top + x.height / 2 - y.top - y.height / 2); }); if (off > 8) alone.push([width, Math.round(off)]); } await t.p.setViewportSize(was); await t.wait(200); same('"It" stands beside its words at every width', alone, []); }
     check('skipped in a row is one line, a late one says why', /no new commits, 2 times/.test(await t.text()) && /when tazuna was closed or your computer asleep/.test(await t.text()), await t.text());
     await t.shot('one');
     await t.word('How often').click(); await t.shot('one-when'); await t.p.keyboard.press('Escape'); await t.wait();
@@ -79,7 +80,7 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     same(`${locale}: and while it is edited`, await gaps(), ['a space']);
     check(`${locale}: the field shows, its words do not`, await t.view.locator('.tz-field > input').evaluate((i) => getComputedStyle(i).opacity === '1' && getComputedStyle(i.previousElementSibling).display === 'none'));
     await t.view.getByLabel('At what time').fill('17:30'); await t.view.getByRole('textbox', { name: 'What it should do' }).focus(); await t.wait();
-    check(`${locale}: a new time reads the same way`, (await t.sentence()).includes(locale === 'en-US' ? 'at 5:30 PM in' : 'at 17:30 in'), await t.sentence());
+    check(`${locale}: a new time reads the same way`, (await t.sentence()).includes(locale === 'en-US' ? 'at 5:30pm in' : 'at 17:30 in'), await t.sentence());
     await t.pick('How often', /^Once/); await t.wait();
     check(`${locale}: once, on its day`, /^Once on (Mon|Tue|Wed|Thu|Fri|Sat|Sun), [A-Z][a-z]{2} \d+(, \d{4})? at /.test(await t.sentence()), await t.sentence());
     same(`${locale}: a space behind the day and the time`, await gaps(), ['a space', 'a space']);
@@ -87,12 +88,13 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     same(`${locale}: no errors`, t.errors, []);
     await t.context.close();
   };
-  const parts = [reads('en-US', '9:00 AM'), reads('en-GB', '09:00'), looks('light'), looks('dark'), async () => {
+  const parts = [reads('en-US', '9am'), reads('en-GB', '09:00'), looks('light'), looks('dark'), async () => {
     // changed: every part of the sentence, saved as it reads
     const t = await open(browser);
     await t.one('Morning brief');
     await t.pick('How often', /^Every week\b/); await t.word('On which days').click();
-    for (const d of ['Monday', 'Friday']) await t.view.getByText(d, { exact: true }).click();
+    // (today's weekday is chosen from the start: a second click would take it away, each Monday and Friday)
+    for (const d of ['Monday', 'Friday']) { const box = t.view.getByRole('checkbox', { name: d, exact: true }); if (await box.getAttribute('aria-checked') !== 'true') await box.click(); }
     await t.p.keyboard.press('Escape'); await t.wait();
     await t.view.getByLabel('At what time').fill('07:45');
     await t.pick('Where it runs', /^Chat/);
@@ -154,8 +156,10 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     await t.view.getByRole('button', { name: 'Try it' }).click(); await t.wait(300);
     check('tried: kept, off, at work', /Nightly tests/.test(await t.view.getByLabel('Name').inputValue()) && /Working/.test(await t.text()) && await t.view.getByRole('switch', { name: 'Nightly tests: on' }).getAttribute('aria-checked') === 'false', await t.text());
     await t.shot('tried');
-    await t.view.getByRole('button', { name: 'Turn on' }).click(); await t.wait(200);
-    same('turned on there', [await t.view.getByRole('switch', { name: 'Nightly tests: on' }).getAttribute('aria-checked'), await t.view.getByRole('button', { name: 'Turn on' }).count()], ['true', 0]);
+    // (one switch turns it on and off, by the words that say what it does)
+    const on = t.view.getByRole('switch', { name: 'Nightly tests: on' });
+    await on.click(); await t.wait(200);
+    same('turned on there', [await on.count(), await on.getAttribute('aria-checked'), await t.view.getByRole('button', { name: 'Turn on' }).count()], [1, 'true', 0]);
     await t.p.keyboard.press('Escape'); await t.wait(); await t.view.getByRole('button', { name: 'New automation' }).click(); await t.wait();
     check('nothing to turn on yet', await t.view.getByRole('button', { name: 'Turn on' }).isDisabled());
     await t.p.keyboard.type('Say hello. Then stop'); await t.p.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter'); await t.wait(250);
@@ -196,7 +200,7 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     }
     await t.context.close();
     const u = await open(browser, { locale: 'en-US' });
-    check('the user\'s own clock', /Every weekday at 9:00\sAM/.test(await u.text()), await u.text());
+    check('the user\'s own clock', /Every weekday at 9am/.test(await u.text()), await u.text());
     await u.context.close();
   }];
   await Promise.all(parts.map((f, i) => f().catch((e) => check(`part ${i + 1} ran`, false, String(e).split('\n').slice(0, 4).join(' ')))));

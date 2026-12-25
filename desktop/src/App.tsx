@@ -1,5 +1,5 @@
-import { Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Bot, ChevronDown, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, X } from "lucide-react";
+import { Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Bot, ChevronDown, ChevronLeft, ChevronRight, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, X } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
 import { Composer, MODES, PICK_MODEL, type Completions } from "./components/Composer";
@@ -20,36 +20,42 @@ import { UsageView } from "./components/UsageView";
 import { PrView } from "./components/PrView";
 import { BestOfStart, LanesView, laneStats, type Lane, type Lanes } from "./components/BestOf";
 import { Toaster } from "./components/Toaster";
+import { Part } from "./components/Stopped";
 import { SETUP, Setup } from "./components/Setup";
 import { checksOf as prChecks, kept, prChip, type Pr } from "./lib/pr";
-import { checkUpdate, setReplying, watchUpdates } from "./lib/update";
+import { checkUpdate, setCommands, setReplying, watchUpdates } from "./lib/update";
 import { routeLine } from "./lib/route";
 import { lastDays, today as todayOf, type Row } from "./lib/usage";
-import { PANEL, capital, filesApp, generated, tilde, unDot, usd, type ChangedFile, type Message, escFor, keysOf, panelState } from "./lib/types";
-import { askTerminal, keyOf, useTerms } from "./lib/terms";
+import { PANEL, capital, filesApp, generated, tilde, unDot, usd, type ChangedFile, type Message, escFor, keysOf, panelState, sideSize, termSize } from "./lib/types";
+import { askTerminal, atWork, keyOf, useAllTerms, useTerms } from "./lib/terms";
 import { Sep } from "./components/Sep";
 import type { Turn } from "./components/Receipt";
 import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./components/Rail";
-import { Slot, slots } from "./lib/slots";
+import { Guard, Slot, slots } from "./lib/slots";
 import { SubOpen, SubPart } from "./lib/subs";
 import { FOCUSABLE } from "./lib/dialog";
-import { Sidebar, age, copyPath, macOverlay, type Spot } from "./components/Sidebar";
-import { Transcript } from "./components/Transcript";
+import { Sidebar, age, copyPath, macOverlay, standing, stopsOf, type Spot } from "./components/Sidebar";
+import { Coming, SWAP_OFF, Transcript } from "./components/Transcript";
 import { CoreFailed, Start, type StartItem } from "./components/Start";
-import { ConvNumbers } from "./components/Stats";
+import { ConvNumbers, NumbersSoon } from "./components/Stats";
 import { StatusBar } from "./components/StatusBar";
 import { getVersion } from "@tauri-apps/api/app";
 import * as demo from "./lib/demo";
-import { checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock } from "./lib/fromView";
+import { askedBefore, checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, shown, standingAt, there, unsaved, usage as viewUsage, went, type Clock, short } from "./lib/fromView";
+import { keyId } from "./lib/keys";
 import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
 import { base, folderNames, isWorktree } from "./lib/folders";
 import { isFree, price, priceSaid } from "./components/ModelPicker";
-import { dearer, priceOf } from "./lib/routes";
+import { choiceKey, dearer, nextFree, priceOf } from "./lib/routes";
+import { Leave, type Going } from "./components/Leave";
 import { ModelServers } from "./components/ModelServers";
 import { MarkdownPeekCtx } from "./lib/markdown";
 import { PicturesCtx, type Source as PictureSource } from "./components/Pictures";
-import { dismiss, toast } from "./lib/toast";
+import { share, useShared } from "./lib/picture";
+import { dismiss, dismissKey, toast } from "./lib/toast";
+import { clockIs } from "./lib/clock";
 import { FIND } from "./components/FindBar";
+import { afterGit, deskOf, doneSaid, ENDS, gitAtWork, onLeft, setDesk, STEPS, useAtWork, type Desk } from "./lib/commit";
 import { dueConsoles, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
 import { Parts } from "./components/Sep";
 
@@ -59,6 +65,10 @@ const MENUS = ".tz-pop:not([data-panel]):not(.tz-out), [role=menu], [role=listbo
 
 // the work panel's width, dragged by its edge (lib/types.ts `panelState`)
 const PANEL_W = "tazuna.panel-width", PANEL_OPEN = "tazuna.panel-open";
+// the sidebar's width and whether it shows, where the terminal is ("bottom", under the conversation, or "side", in the work
+// panel) and its height there
+const SIDE_W = "tazuna.sidebar-width", SIDE_OPEN = "tazuna.sidebar-open", TERM_AT = "tazuna.terminal-at", TERM_H = "tazuna.terminal-height";
+const onWindows = typeof navigator !== "undefined" && navigator.userAgent.includes("Windows");
 // the editor last picked in "Open in": a file's preview opens there too (it was the first one found on the machine)
 const EDITOR = "tazuna.editor";
 const editorOf = (apps: string[]) => { const all = apps.filter((a) => a !== "files" && a !== "terminal"), last = localStorage.getItem(EDITOR); return all.find((a) => a === last) ?? all[0]; };
@@ -69,11 +79,21 @@ const ROUTE_LINE = typeof localStorage !== "undefined" && localStorage.getItem("
 const NO_USAGE: Usage = { contextPct: 0, contextUsed: "0", contextMax: "", plan5h: null, plan5hReset: "", planWeek: null, threadCost: 0, threadTurns: 0, cachedPct: 0, saved: 0, today: 0, todayTurns: 0, todaySeries: [], balance: null };
 import { ACCENT, ACCENTS, NUMBERS, THEME, accentNow, applyLooks, darkNow, look, stepZoom, useLook } from "./lib/chrome";
 import { HOTKEY, composed, core, defaultHotkey, inTauri, menuKeys, mergeAgent, mergeSub, type SubFull, type Accounts, type ClaudeSetup, type Diff, type ModelChoice, type Models, type SendDraft, type SessionRow, type Sessions, type UsageSource, type View } from "./lib/tazuna";
-import { keepPick, savedPick, startPick, withEffort, withModel } from "./lib/startPick";
+import { keepPick, savedPick, startPick, type StartPick, withEffort, withModel } from "./lib/startPick";
 import { listen } from "@tauri-apps/api/event";
 import { CheckRow, MenuRule, PopMenu, Segmented, accentButton, menuItem, quietButton } from "./components/Controls";
 // the work panel's Terminal tab: xterm.js and its shells load the first time it shows (components/Terminal.tsx)
 const TerminalPane = lazy(() => import("./components/Terminal"));
+// (its first drawing waits for its faces, so it never shows in others)
+const ReceiptPicture = lazy(() => import("./components/ReceiptPicture").then(async (m) => { await m.faces(); return m; }));
+/** The receipt's picture that is open (lib/picture.ts), over all else: the slip it came from may have shut. */
+function SharedReceipt() {
+  const said = useShared();
+  return said && <Part name="The receipt’s picture" onClose={() => share(null)}><Suspense fallback={null}><ReceiptPicture said={said} onClose={() => share(null)} /></Suspense></Part>;
+}
+
+function Unread({ error }: { error: unknown }): ReactNode { throw error; }
+function LeaveAnyway() { useEffect(() => { core.leave(true).catch(() => {}); }, []); return null; }
 
 const RECENT = "tazuna.projects";
 /** How many folders the list holds: the newest pushed the 13th out, and its conversations with it (review 32). */
@@ -85,9 +105,22 @@ const recent = (): string[] => { try { return JSON.parse(localStorage.getItem(RE
 // picked, each new conversation was back on Opus 5.5 at medium. Nothing picked: the router's choice still.
 // With Claude signed out, a kind with no pick of its own takes the other kind's: the first project after a chat on another
 // model started on Sonnet and failed (review 12's own check).
-let claudeSignedOut = false;  // the last setup reading said claude is signed out (set in App)
+let claudeSignedOut = false;  // the last setup reading said claude is signed out or not installed (set in App)
 /** Set once a message went on a model picked because Claude could not run: the "…, so this starts on X" line is said then. */
 const STARTED_SEEN = "tazuna.started-on.seen";
+/** The start page's recent conversations as they were last there, for its first moment: one list for each folder it stood in. */
+const RECENTS = "tazuna.start-recent";
+const allRecents = (): Record<string, StartItem[]> => { try { return JSON.parse(localStorage.getItem(RECENTS) ?? "") ?? {}; } catch { return {}; } };
+const lastRecents = (folder: string | null) => { const all = allRecents()[folder ?? ""]; return Array.isArray(all) ? all : []; };
+const keepRecents = (folder: string | null, now: StartItem[]) => {
+  const all = allRecents(), key = folder ?? "";
+  if (JSON.stringify(all[key] ?? []) === JSON.stringify(now)) return;
+  const { [key]: _, ...rest } = all;
+  try { localStorage.setItem(RECENTS, JSON.stringify(Object.fromEntries([[key, now], ...Object.entries(rest).slice(0, 7)]))); } catch { /* the page reads them again */ }
+};
+/** One removed from the list is out of them at once: it stood there for a moment at the next start. */
+const dropRecent = (id: string) => { for (const [dir, rows] of Object.entries(allRecents())) if (Array.isArray(rows) && rows.some((r) => r.id === id)) keepRecents(dir || null, rows.filter((r) => r.id !== id)); };
+
 const startModel = (folder: string | null) => startPick(savedPick(folder ? "project" : "chat"), savedPick(folder ? "chat" : "project"), claudeSignedOut);
 
 /** The work panel's checks, newest first; a check of a turn whose change was undone says so (review 16: "Passed" stood
@@ -104,6 +137,12 @@ function checksOf(view: View | null): Work["checks"] {
 export type Thread = { tid: string; folder: string | null; view: View | null; error: string | null; used: number;
   /** the saved conversation it continues */
   resume?: string;
+  /** on its way from the disk: `view` is how it looked when you left it (`leftAs`), or none yet */
+  coming?: boolean;
+  /** a new one's saved model and effort, until its core took them in: shown for its own start's meanwhile */
+  starts?: StartPick | null;
+  /** something goes to it by itself as it starts (a lane's task, a fork's messages): no start page meanwhile */
+  busyStart?: boolean;
   /** a side chat: the thread it sits beside (not listed, closed with it) */
   side?: string;
   /** creator mode: this conversation builds ("new") or changes ("edit") a panel in its folder */
@@ -126,6 +165,8 @@ function endOf(v: View): "new" | "failed" | "checks" | null {
 const keepsWorking = (v: View | null) => busyView(v) || !!v?.tasks?.some((t) => t.running) || !!v?.subagents?.some((s) => s.status === "running");
 // idle open conversations kept running (each holds a claude process): more close, oldest first; they stay resumable
 const KEEP_OPEN = 4;
+/** How many conversations' last pages are kept after they closed (`leftAs`). */
+const KEEP_PAGES = 6;
 
 /** The open conversations (each its own core, so one can keep working while another is on screen) and the one on
  * screen. Outside the Tauri window there is no core (the demo data shows instead). */
@@ -149,11 +190,11 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const [totals, setTotals] = useState<Record<string, Record<string, number>>>({});
   const [full, setFull] = useState<string[]>([]);
   // saved conversations with words of yours that never went, from the window before this one, until each is opened
-  const [waiting, setWaiting] = useState<string[]>([]);
+  const [waiting, setWaiting] = useState<string[]>([]), [, sayTimes] = useState(0);
   const [home, setHome] = useState<string | null>(null);
   const live = useRef<Record<string, Thread>>({});
   // an update waits for every running reply (lib/update.ts)
-  setReplying(() => Object.values(live.current).some((t) => busyView(t.view)));
+  setReplying(() => Object.values(live.current).some((t) => busyView(t.view)) || gitAtWork());
   live.current = threads;
   // each conversation's earlier sessions, newest first: a change of model and a Retry go on in a new session (core C5), and
   // the saved lists know it by an earlier id until a turn has run in the new one. It stays one conversation: one row, the
@@ -195,17 +236,24 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const all = flights.current[tid], left = all?.filter((f) => !landed(v, f, Date.now()));
     if (left && left.length < all.length) fly(tid, left);
   };
+  /** One that did not go (refused, or its core gone): those sent after it have one fewer of yours before them. */
+  const unfly = (tid: string, f?: Flight) => {
+    const all = flights.current[tid] ?? [], i = f ? all.indexOf(f) : -1, v = live.current[tid]?.view;
+    if (!f || i < 0) return;
+    if (!f.text.startsWith("/") && !(v && there(v, f))) for (const x of all.slice(i + 1)) if (x.prompts) x.prompts--;
+    fly(tid, all.filter((x) => x !== f));
+  };
   /** Every message of yours to a conversation goes through here. `prompts`: see `Flight`. */
-  const deliver = async (tid: string, text: string, o: { agent?: boolean; draft?: SendDraft; prompts?: number | null } = {}) => {
+  const deliver = async (tid: string, text: string, o: { agent?: boolean; draft?: SendDraft; prompts?: number | null; seen?: boolean } = {}) => {
     const t = live.current[tid], ahead = flights.current[tid] ?? [];
-    const f: Flight = { key: t ? draftKeyOf(t) : NEW, text, draft: o.draft, at: Date.now(), prompts: o.prompts === undefined ? promptsIn(t?.view) + ahead.length : o.prompts };
+    const f: Flight = { key: t ? draftKeyOf(t) : NEW, text, draft: o.draft, at: Date.now(), prompts: o.prompts === undefined ? askedBefore(t?.view, ahead) : o.prompts, from: promptsIn(t?.view), seen: o.seen };
     fly(tid, [...ahead, f]);
     began.current.add(tid);
     setTick((n) => n + 1);
     // a command that adds no message of yours: seen to be done once idle, with no view to say so
     setTimeout(() => settle(tid), 2100);
     try { await (o.draft ? core.sendDraft(tid, text, o.draft, o.agent) : core.sendIn(tid, text, o.agent ?? false)); }
-    catch (e) { fly(tid, (flights.current[tid] ?? []).filter((x) => x !== f)); throw e; }
+    catch (e) { unfly(tid, f); throw e; }
   };
   // a send the core refused (send_rejected: claude not found, an untrusted folder), its words put back in the box: its
   // error notice says so (`rejected`); a core before that field sends send_rejected before the view that brings the
@@ -233,7 +281,14 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     while (at >= r.from && !is(v.blocks[at])) at--;
     if (at >= r.from) (refusals.current[tid] ??= []).push({ at, text: (v.blocks[at] as { text: string }).text, back: r.back });
   };
-  const patch = (tid: string, p: Partial<Thread>) => setThreads((t) => (t[tid] ? { ...t, [tid]: { ...t[tid], ...p } } : t));
+  // (in `live` at once, not from the next draw on: what comes in the same moment goes by it. A new core's own empty start,
+  // come before that draw, passed for the earlier conversation it is to read: a new one, and with Claude out the start page's
+  // pick below moved it to another model)
+  const patch = (tid: string, p: Partial<Thread>) => {
+    const t = live.current[tid];
+    if (t) live.current = { ...live.current, [tid]: { ...t, ...p } };
+    setThreads((t) => (t[tid] ? { ...t, [tid]: { ...t[tid], ...p } } : t));
+  };
   // each thread's model list as its core last sent it: showing a thread puts its own back (review 20: switching to an open
   // conversation, or clicking its own row, left the list empty, and with it the free chip, the provider's meter and the
   // side chat's route), and asks its core again when there is none yet
@@ -289,6 +344,22 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   };
   // your Send now goes also where the queue is on hold (after a failed reply, or with its core gone)
   const released = useRef(new Set<string>());
+  /** What you just sent goes as soon as its conversation can take it, behind what waited already: its core gone, that is
+   * started again; its messages still on their way, once they are here. Two sent so went out in reverse, and one sent while
+   * a conversation opened whose last reply had failed waited for a word it had had (review 55). */
+  const goOn = (tid: string) => { released.current.add(tid); if (live.current[tid]?.error) reopen(tid); };
+  /** Going on with another model where a provider keeps refusing this one: the reply is stopped where it still runs, then the
+   * model changes, then its message is asked again, or "go on" where it had done steps (the model keeps them so). What waits
+   * behind the reply stays behind it (the drain below does it, ahead of the queue). */
+  const swaps = useRef<Record<string, { c: ModelChoice; steps: boolean }>>({});
+  const swapIn = (tid: string, c: ModelChoice, steps: boolean) => {
+    swaps.current[tid] = { c, steps };
+    if (busyView(live.current[tid]?.view ?? null)) core.interruptIn(tid).catch(() => {});
+    setTick((n) => n + 1);
+  };
+  /** "Use X" taken back, by a Stop pressed after it: the model changed and the message was asked again all the same. True where
+   * the change was still to come. */
+  const noSwap = (tid: string) => { const had = !!swaps.current[tid]; delete swaps.current[tid]; return had; };
   /** A thread's held messages, taken out (Stop: back into its box). */
   const unhold = (tid: string) => { const q = heldRef.current[tid] ?? []; setHeld(({ [tid]: _, ...m }) => m); return q.map((w) => w.text); };
   /** Remove one specific held message from the queue without stopping the running reply (review 24, S2). */
@@ -298,27 +369,38 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   });
   /** The queue as it stands (the core's and the window's), kept under the conversation's id while it holds anything: after
    * a restart it comes back in the box. From each view and whenever the window's queue changes (a long quiet command sends
-   * no view, and a message queued then the app quit was lost). */
+   * no view, and a message queued then the app quit was lost); one sent to a conversation still opening, which has none
+   * either, under the id it is opened by. */
   const keepQueue = (tid: string, v: View | null) => {
-    if (!v) return;
-    const key = sessionIds(v, earlier.current[tid])[0] ?? startedKey(tid), had = queuedAt.current[tid];
-    const q = [...(busyView(v) ? queued(v) : []), ...(heldRef.current[tid] ?? []).map((w) => w.text)];
+    const key = sessionIds(v, earlier.current[tid])[0] ?? live.current[tid]?.resume ?? startedKey(tid), had = queuedAt.current[tid];
+    const q = [...(v && busyView(v) ? queued(v) : []), ...(heldRef.current[tid] ?? []).map((w) => w.text)];
     if (q.length) { keep(QUEUE + key, JSON.stringify(q)); queuedAt.current[tid] = key; } else delete queuedAt.current[tid];
     // (its id came, or its next session's: not left under the old one, to come back a second time)
     if (had && had !== queuedAt.current[tid]) localStorage.removeItem(QUEUE + had);
   };
   useEffect(() => { for (const t of Object.values(live.current)) keepQueue(t.tid, t.view); }, [held]);
-  /** Messages of yours still to go there: it is not idle. */
-  const unsentIn = (tid: string) => inFlight(tid) || !!heldRef.current[tid]?.length;
+  /** Messages of yours still to go there, or a commit or a push of the review's under way: it is not idle. */
+  const unsentIn = (tid: string) => inFlight(tid) || !!heldRef.current[tid]?.length || !!deskOf(tid).run;
   /** Too many idle conversations open: the oldest idle ones close (not the one on screen, nothing working or asking). */
   const trim = (keep: string) => {
     const idle = Object.values(live.current).filter((t) => t.tid !== keep && !t.side && !keepsWorking(t.view) && !t.view?.asking && !unsentIn(t.tid)).sort((a, b) => b.used - a.used);
     for (const t of idle.slice(KEEP_OPEN - 1)) close(t.tid);
   };
+  // how the last few looked when they were left. An idle one's core goes as you leave it, and a new one reads it again on
+  // the way back: until it has, its page stands as it was, on its model (it showed "New chat" on the default one meanwhile)
+  const leftAs = useRef<{ ids: string[]; view: View; models?: Models }[]>([]);
+  // those whose core has read them: its next view is the conversation
+  const read = useRef(new Set<string>());
   const close = (tid: string) => {
     const side = Object.values(live.current).find((t) => t.side === tid);
     if (side) close(side.tid);
-    core.stop(tid).catch(() => {});
+    const gone = live.current[tid], ids = gone && !gone.side && !gone.error && !gone.coming && gone.view && !busyView(gone.view) ? idsOf(gone) : [];
+    if (ids.length) leftAs.current = [{ ids, view: gone.view!, models: modelsBy.current[tid] }, ...leftAs.current.filter((x) => !x.ids.some((i) => ids.includes(i)))].slice(0, KEEP_PAGES);
+    read.current.delete(tid);
+    // a commit or a push at work in it goes on to its end, and its core with it: the core ends them as it goes. Its reply
+    // does not wait for that
+    if (busyView(gone?.view ?? null)) core.interruptIn(tid).catch(() => {});
+    afterGit(tid, () => { core.stop(tid).catch(() => {}); });
     // one that never got an id: its box's words go on in the next new conversation's, as they do from place to place
     const own = startedKey(tid);
     if (hasDraft(own) && !hasDraft(NEW)) moveDraft(own, NEW);
@@ -363,9 +445,11 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   };
   /** A new conversation in a folder (null: a chat), or `resume` an earlier one: on screen at once, in a thread of its
    * own; an earlier conversation already open is shown, not opened twice. */
-  const open = (path: string | null, resume?: string, opts: { creator?: "new" | "edit"; keepActive?: boolean; then?: (tid: string) => void } = {}) => {
+  const open = (path: string | null, resume?: string, opts: { creator?: "new" | "edit"; keepActive?: boolean; then?: (tid: string) => void; busyStart?: boolean } = {}) => {
     if (path && !opts.creator) keepFolders((p) => [path, ...p.filter((x) => x !== path)].slice(0, FOLDERS));
-    const already = !opts.creator && !opts.keepActive && Object.values(live.current).find((t) => resume ? idsOf(t).includes(resume)
+    // (one that could not start, or is still on its way, by the id it was to open: a second copy opened beside it, and what
+    // had been sent to the first was out of sight for good)
+    const already = !opts.creator && !opts.keepActive && Object.values(live.current).find((t) => resume ? idsOf(t).includes(resume) || t.resume === resume
       : t.folder === path && !t.creator && !t.resume && !asked(t.view, refusedIn(t.tid, t.view)).length && !t.error && !unsentIn(t.tid));
     // an open one is reused; what was to follow its start (`then`) follows now
     if (already) { bring(already.tid); opts.then?.(already.tid); return; }
@@ -373,14 +457,19 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     if (resume) { takeQueue(resume); setWaiting((w) => w.filter((id) => id !== resume)); }
     // randomUUID needs a secure page, which some WebKit builds do not count the app's own pages as
     const tid = crypto.randomUUID?.() ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
-    setThreads((t) => ({ ...t, [tid]: { tid, folder: path, view: null, error: null, used: Date.now(), creator: opts.creator, resume } }));
+    const page = resume ? leftAs.current.find((x) => x.ids.includes(resume)) : undefined;
+    if (page?.models) modelsBy.current[tid] = page.models;
+    const starts = resume ? null : startModel(path);
+    const one: Thread = { tid, folder: path, view: page?.view ?? null, error: null, used: Date.now(), creator: opts.creator, resume, coming: !!resume, starts, busyStart: opts.busyStart };
+    live.current = { ...live.current, [tid]: one };
+    setThreads((t) => ({ ...t, [tid]: one }));
     // the one on screen goes when it is idle (unless `keepActive` protects a sibling lane/fork booting in parallel; review 25, D5)
     const was = live.current[activeRef.current];
     if (!opts.keepActive && was && !was.creator && !was.side && !was.error && !unsaved(was.view, refusedIn(was.tid, was.view)) && !unsentIn(was.tid) && (!was.view || (!keepsWorking(was.view) && !was.view.asking))) close(was.tid);
     show(tid);
-    core.start(tid, path ?? undefined, path ? undefined : "chat", resume ? null : startModel(path))
-      .then((dir) => { if (!path) setHome(dir); if (resume) return core.resumeIn(tid, resume).then(() => opts.then?.(tid)); opts.then?.(tid); })
-      .catch((e) => patch(tid, { error: String(e) }));
+    core.start(tid, path ?? undefined, path ? undefined : "chat", starts)
+      .then((dir) => { if (!path) setHome(dir); if (resume) return core.resumeIn(tid, resume, page?.view.mode).then(() => opts.then?.(tid)); opts.then?.(tid); })
+      .catch((e) => patch(tid, { error: String(e), coming: false }));
     trim(tid);
   };
   /** A conversation the terminal's /desktop handed over: opened in its folder and mode (its model comes with it), or a new
@@ -410,21 +499,26 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
         const v = live.current[tid]?.view;
         // nothing goes on in it, and what it had not taken yet is yours again
         const back = (flights.current[tid] ?? []).map((f) => f.draft ?? { text: f.text });
-        fly(tid, []); starting.current.delete(tid); was.current[tid] = "idle";
+        fly(tid, []); starting.current.delete(tid); read.current.delete(tid); was.current[tid] = "idle";
         // gone in the middle of its work while you were elsewhere
         if (v && !live.current[tid]?.side && (busyView(v) || v.asking) && !(tid === activeRef.current && document.hasFocus())) core.notify("tazuna stopped", called(tid, v)).catch(() => {});
         if (back.length) restoreDraft(tid, { text: joined(back.map((d) => d.text)), files: back.flatMap((d) => d.files ?? []), earlier: back.find((d) => d.earlier)?.earlier });
-        patch(tid, v ? { view: coreGone(v), error: STOPPED } : { error: "tazuna stopped. The app needs tazuna 0.1.128 or later (it carries its own; TAZUNA_BIN overrides)." });
+        patch(tid, v ? { view: coreGone(v), error: STOPPED, coming: false } : { coming: false, error: "tazuna stopped. The app needs tazuna 0.1.128 or later (it carries its own; TAZUNA_BIN overrides)." });
       }),
       core.onUnsent(({ text }, tid) => restoreDraft(tid, { text })),
       // (its words as the box sent them: the text, then the attachments' paths, as its prompt block has them)
       core.onSendRejected(({ text, files }, tid) => {
         const words = composed({ text: text ?? "", files }), all = flights.current[tid] ?? [], f = all.find((x) => (x.draft ? composed(x.draft) : x.text) === words) ?? all[0];
         rejected.current[tid] = { from: live.current[tid]?.view?.blocks.length ?? 0, back: words, at: Date.now() };
-        fly(tid, all.filter((x) => x !== f));
+        unfly(tid, f);
         restoreDraft(tid, { text, files });
       }),
+      core.onResumed((tid) => read.current.add(tid)),
       core.onView((v, tid) => {
+        // a new core's own empty start is not the conversation it is to read (one before `resumed`: known by its id or words)
+        const at = live.current[tid];
+        if (at?.coming && !read.current.has(tid) && v.session_id !== at.resume && !v.blocks.some(went)) return;
+        read.current.delete(tid);
         noteRefusal(tid, v);
         const c = clockOf(clocks.current[tid], v, Date.now());
         if (c) clocks.current[tid] = c; else delete clocks.current[tid];
@@ -434,7 +528,10 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
         // its id came, or its next session's: a draft left in it goes along, also with another conversation on screen
         const now = t && draftKeyOf({ ...t, view: v });
         if (key && now && key !== now && key !== NEW) moveDraft(key, now);
-        starting.current.delete(tid); settle(tid, v); tell(tid, v); keepQueue(tid, v); hideFork(tid, v); patch(tid, { view: v, error: null });
+        starting.current.delete(tid); settle(tid, v); tell(tid, v); keepQueue(tid, v); hideFork(tid, v);
+        // (an older core does not say when it took the pick in: once it runs, or something was sent)
+        const from = at?.starts, taken = !from || v.restored || v.blocks.some(went) || (from.model != null && from.model === v.model);
+        patch(tid, { view: v, error: null, coming: false, ...(taken ? { starts: null } : {}) });
       }),
       // the quick-chat shortcut brought the window up: a new chat, its box focused
       listen("quick-chat", () => { open(null); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("footer textarea")?.focus()); }),
@@ -455,6 +552,8 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     ];
     Promise.all(offs).then(async () => { setWaiting(recover()); if (!await handedRef.current()) open(null); }).catch(() => {});
     core.hotkey(localStorage.getItem(HOTKEY) ?? defaultHotkey).catch((e) => console.error(`quick-chat shortcut: ${e}`));
+    // (the times on screen are written again where the system writes them another way than the web view thought)
+    core.clock24().then((long) => { if (clockIs(long)) sayTimes((n) => n + 1); }).catch(() => {});
     return () => offs.forEach((p) => p.then((off) => off()));
   }, []);
   const pick = () => core.pickFolder().then((p) => p && open(p)).catch(() => {});
@@ -473,8 +572,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const cur = threads[active];
   const view = cur?.view ?? null, folder = cur?.folder ?? null, error = cur?.error ?? null;
   // the catalog for the picker and the model's name: again after each switch, so the current row is right
-  const model = view ? `${active}|${view.model}|${view.effort}|${!!view.model_restore}` : "";
-  useEffect(() => { if (inTauri && model) core.models().catch(() => {}); }, [model]);
+  // (of the core that has it: one still on its way has its page, and nothing to answer with yet)
+  const up = !!view && !cur?.coming;
+  const model = up ? `${active}|${view.model}|${view.effort}|${!!view.model_restore}` : "";
   // the lists again whenever a conversation's reply ends (the run log has it then, after tazuna's checks) and on another
   // folder. Until design review 12 by the view's `turns`, its model calls: the last refresh came during the reply's last
   // call, before the run log had the turn, and a new conversation left the sidebar when its first reply ended
@@ -486,14 +586,16 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   // also once the conversation on screen has its view: one opened before its core answered (a project picked right after
   // launch) skipped the fetch, and the sidebar and start page stayed empty until another switch (desktop 0.1.76); and once
   // a core that was gone is back (its last reply ended with nobody to ask)
-  useEffect(() => { if (view) refreshSessions(); }, [turns, folder, home, projects.length, active, !!view, full.length, !error]);
+  useEffect(() => { if (up) refreshSessions(); }, [turns, folder, home, projects.length, active, up, full.length, !error]);
+  // (after the lists: they are read in 20 ms, and waited for this one, half a megabyte, with the sidebar empty: review 55)
+  useEffect(() => { if (inTauri && model) core.models().catch(() => {}); }, [model]);
   // the removed ones: once there is a core to ask, for another folder, and after a removal or a put back (not after every
   // reply, as the lists: nothing else changes them)
   const refreshRemoved = () => {
     const dirs = [home, ...projects].filter((d): d is string => !!d);
     if (inTauri && dirs.length) core.sessions(dirs, true, allRemoved ? dirs : []).catch(() => {});
   };
-  useEffect(() => { if (view) refreshRemoved(); }, [home, projects.length, !!view, allRemoved]);
+  useEffect(() => { if (up) refreshRemoved(); }, [home, projects.length, up, allRemoved]);
   // renamed, moved or removed meanwhile in the terminal or another window: read again when this one comes back
   const again = useRef(refreshSessions);
   again.current = refreshSessions;
@@ -501,12 +603,19 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   useEffect(() => { const back = () => { if (inTauri) handedRef.current().catch(() => {}); again.current(); }; window.addEventListener("focus", back); return () => window.removeEventListener("focus", back); }, []);
   const list = Object.values(threads).filter((t) => !t.side).sort((a, b) => b.used - a.used);
   const side = Object.values(threads).find((t) => t.side === active);
-  /** The thread on screen started again in its folder (after trusting the folder: its settings load at start). */
+  /** A thread's core started again and conversation `id` read in it, or none yet: in the permission mode its page says. */
+  const boot = (t: Thread, id: string | undefined, starts: Thread["starts"]) => {
+    const mode = t.view?.mode;
+    return core.start(t.tid, t.folder ?? undefined, t.folder ? undefined : "chat", starts).then(() => (id ? core.resumeIn(t.tid, id, mode) : mode ? core.modeIn(t.tid, mode) : undefined));
+  };
+  /** The thread on screen, which could not start, once more: an earlier conversation is read again (its folder is back). One
+   * with nothing said yet starts anew (its folder is trusted now). */
   const restart = () => {
     const t = live.current[activeRef.current];
     if (!t) return;
-    patch(t.tid, { view: null, error: null });
-    core.start(t.tid, t.folder ?? undefined, t.folder ? undefined : "chat", t.resume ? null : startModel(t.folder)).catch((e) => patch(t.tid, { error: String(e) }));
+    const starts = t.resume ? null : startModel(t.folder);
+    patch(t.tid, { view: null, error: null, starts, coming: !!t.resume });
+    boot(t, t.resume, starts).catch((e) => patch(t.tid, { error: String(e), coming: false }));
   };
   /** A conversation whose core is gone, started again where its recording ends (one with no id yet: from the start, its
    * words in the box). */
@@ -516,35 +625,41 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     if (!t || starting.current.has(tid)) return;
     starting.current.add(tid);
     delete sent.current[tid]; delete clocks.current[tid];
-    // (the messages and `error` stay until its first view: nothing is sent before it is back)
-    patch(tid, id ? { error: REOPENING, resume: id } : { error: null, view: null });
-    core.start(tid, t.folder ?? undefined, t.folder ? undefined : "chat", id ? null : startModel(t.folder))
-      .then(() => (id ? core.resumeIn(tid, id) : undefined)).catch((e) => { starting.current.delete(tid); patch(tid, { error: String(e) }); });
+    // (the messages and `error` stay until it is back: nothing is sent before)
+    const starts = id ? null : startModel(t.folder);
+    patch(tid, id ? { error: REOPENING, resume: id, coming: true } : { error: null, view: null, starts });
+    boot(t, id, starts).catch((e) => { starting.current.delete(tid); patch(tid, { error: String(e), coming: false }); });
   };
   /** An open conversation on screen, its core started again where it is gone. */
   const bring = (tid: string) => { show(tid); const t = live.current[tid]; if (t?.error && t.view) reopen(tid); };
   // where the box's draft is kept: the conversation's id once known (a resumed one's from the start), else its folder's
   // (after a change of model, before its first turn, the session before it: not a new chat's key)
   const draftKey = cur ? draftKeyOf(cur) : undefined;
-  // a saved conversation being opened: its core is up and its messages are still on their way (the core's first view is
-  // empty, the resumed one follows)
-  const comingIn = (t?: Thread) => !!t?.resume && !t.error && !!t.view && t.view.session_id !== t.resume && !t.view.blocks.some(went);
-  const resuming = comingIn(cur);
+  // a saved conversation being opened, its messages still on their way (what is sent waits for them)
+  const resuming = !!cur?.coming;
   // the first held message goes on once its conversation's reply has ended, the next once that one's reply has: a message
   // sent is taken when the view has one more of yours (a command that adds none: after 2 s idle)
   const [tick, setTick] = useState(0);
   useEffect(() => {
     for (const t of Object.values(threads)) {
-      const q = held[t.tid], now = Date.now(), turn = heldTurn(t.view, sent.current[t.tid], now);
+      const q = held[t.tid], now = Date.now(), turn = heldTurn(t.view, sent.current[t.tid], now), swap = swaps.current[t.tid];
+      if (swap) {
+        if (turn < 0 && !t.error) continue;
+        delete swaps.current[t.tid];
+        if (t.error) continue;
+        sent.current[t.tid] = { prompts: promptsIn(t.view), at: now };
+        core.setModelIn(t.tid, swap.c).then(() => (swap.steps ? deliver(t.tid, "go on", { agent: true }) : core.retryIn(t.tid))).then(() => core.opIn(t.tid, { op: "models" })).catch(() => {});
+        continue;
+      }
       // (on hold after a failed reply until your Send now, or until a reply is answered again)
-      if (!q?.length || t.error || turn < 0 || comingIn(t) || (failedLast(t.view) && !released.current.has(t.tid))) continue;
+      if (!q?.length || t.error || turn < 0 || t.coming || (failedLast(t.view) && !released.current.has(t.tid))) continue;
       if (turn > 0) { clearTimeout(waits.current[t.tid]); waits.current[t.tid] = window.setTimeout(() => setTick((n) => n + 1), turn); continue; }
       sent.current[t.tid] = { prompts: promptsIn(t.view), at: now };
       released.current.delete(t.tid);
       const [first] = q;
       setHeld((m) => ({ ...m, [t.tid]: (m[t.tid] ?? []).slice(1) }));
       // not taken (the core gone for a moment): back at the head of the queue, tried again after the wait
-      deliver(t.tid, first.text, first).catch(() => setHeld((m) => (live.current[t.tid] ? { ...m, [t.tid]: [first, ...(m[t.tid] ?? [])] } : m)));
+      deliver(t.tid, first.text, { ...first, seen: true }).catch(() => setHeld((m) => (live.current[t.tid] ? { ...m, [t.tid]: [first, ...(m[t.tid] ?? [])] } : m)));
     }
   }, [threads, held, tick]);
   /** The id the saved lists know a conversation by: its session's, else an earlier one's they still hold. */
@@ -552,7 +667,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const listed = new Set(everyRow.map((r) => r.id));
   // a saved one being opened is the row clicked from the start (`resume`): until its messages came it matched no row, and
   // showed for a second or two as a "New conversation" of its own (the user, 2026-11-24)
-  const listedId = (t?: Thread) => (t ? idsOf(t).find((id) => listed.has(id)) ?? t.view?.session_id ?? t.resume ?? undefined : undefined);
+  const listedId = (t?: Thread) => (t ? [...idsOf(t), t.resume ?? ""].find((id) => listed.has(id)) ?? t.view?.session_id ?? t.resume ?? undefined : undefined);
+  // the row of the one on its way for the first time: its title and model stand from the click on
+  const comingRow = resuming && !view ? everyRow.find((r) => r.id === cur?.resume) : undefined;
   // a name the user gave a conversation stands while a reply runs too: the working and asking rows, the header and the
   // notification titled it by its first message, so a renamed one showed its old title until the reply ended (the user,
   // 2026-11-25)
@@ -560,7 +677,15 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   namesRef.current = names;
   const nameOf = (t?: Thread) => (t ? idsOf(t).map((id) => names.get(id)).find(Boolean) ?? (t.resume ? names.get(t.resume) : undefined) : undefined);
   const sinceOf = (tid: string) => { const c = clocks.current[tid]; return c && c.start + c.paused; };
-  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf, news };
+  /** The conversations with work in them, side chats too: what would end with the window (a reply, what it left running in
+   * the background, a question that waits for you, your messages on their way or behind it). */
+  const going = (): Going[] => Object.values(threads).flatMap((t) => {
+    const v = t.view, behind = held[t.tid]?.length ?? 0;
+    if (t.error || !(v?.asking || keepsWorking(v) || inFlight(t.tid) || (behind && !failedLast(v)))) return [];
+    const p = t.side ? threads[t.side] : t, name = p?.view ? called(p.tid, p.view) : "A conversation";
+    return [{ key: t.tid, name: t.side ? `Side chat: ${name}` : name, state: v?.asking ? "asking" as const : "working" as const, since: sinceOf(t.tid), behind }];
+  });
+  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, goOn, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), flying: (flights.current[active] ?? []).filter((f) => !view || !shown(view, f)), busyStart: !!cur?.busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -636,31 +761,12 @@ export default function App() {
   }, [editing]);
   type ReviewTarget = { scope: string; turn?: number; path?: string };
   const [reviewTarget, setReviewTarget] = useState<{ tid: string; target: ReviewTarget } | null>(null);
-  // the menu bar's items (macOS)
-  useEffect(() => {
-    if (!menuKeys) return;
-    const off = core.onMenu((id) => {
-      if (id === "new-chat") open(null);
-      else if (id === "open-folder") pick();
-      else if (id === "palette") setOverlay((o) => (o === "palette" ? null : "palette"));
-      else if (id === "shortcuts") setOverlay((o) => (o === "shortcuts" ? null : "shortcuts"));
-      else if (id === "theme") flipTheme();
-      else if (id === "settings") setOverlay("settings");
-      else if (id === "usage") setOverlay("usage");
-      else if (id === "update") checkUpdate(true);
-      else if (id === "find") window.dispatchEvent(new Event(FIND));
-      // ⌘W: the terminal's session when it or its tabs have the keyboard (components/Terminal.tsx), else the window
-      else if (id === "close") {
-        if (document.activeElement?.closest(".xterm, [role=tablist][aria-label=Terminals], #tz-term-panel")) window.dispatchEvent(new Event("tazuna-term-close"));
-        else import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().close()).catch(() => {});
-      }
-    });
-    return () => { off.then((f) => f()); };
-  }, []);
-  const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf, news } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
+  const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, goOn, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, flying, busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going: goingIn, news, up, comingRow } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
   // Never show the previous thread's diff (or its Send button) in a different conversation.
   const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
   const setReviewing = (target: ReviewTarget | null) => { if (target) setAuto(null); setReviewTarget(target && { tid: active, target }); };
+  /** The review with its box open: a commit of what changed, or the branch's pull request (components/CommitBox.tsx). */
+  const toCommit = (scope: "uncommitted" | "branch" = "uncommitted") => { setDesk(active, { open: true }); setReviewing({ scope }); };
   const sideCloseRequest = useRef<(() => void) | null>(null);
   const discardSide = () => closeSide(active);
   // Quick File Peek sheet (review 24, S1): listens for clickable PathLabel & inline file:line spans
@@ -670,7 +776,8 @@ export default function App() {
     window.addEventListener(PEEK_FILE, on);
     return () => window.removeEventListener(PEEK_FILE, on);
   }, []);
-  useEffect(() => { setPeek(null); setReviewTarget(null); setAuto(null); }, [active]);
+  // (one opened with its conversation, a failed commit's Show, stays)
+  useEffect(() => { setPeek(null); setReviewTarget((r) => (r?.tid === active ? r : null)); setAuto(null); }, [active]);
   // the automations: a page over the conversation too, opened on the list, on one, or with a message to send later
   const [auto, setAuto] = useState<AutoStart | null>(null), [autos, setAutos] = useState<Automations | null>(null);
   const openAuto = (start: AutoStart = {}) => { setReviewTarget(null); setPeek(null); setNavOpen(false); setAuto(start); };
@@ -700,17 +807,17 @@ export default function App() {
     return () => { o.then((f) => f()); };
   }, []);
   useEffect(() => {
-    if (!inTauri || !folder || !view) return;
+    if (!inTauri || !folder || !up) return;
     core.contextInfo().catch(() => {});
     if (!complete[active]) core.complete().catch(() => {});
-  }, [active, folder, !!view]);
+  }, [active, folder, up]);
   /** True non-destructive Fork from here (review 25, D1): uses dedicated `fork_branch` op that preserves the
    * conversation's transcript up through checkpoint `e.cp` and keeps its permission mode (never forces side-chat Plan). */
   const forkFrom = (e: { cp: number; block: number }) => {
     const id = view?.session_id;
     if (!id || !view) return;
     const route = models?.choices.find((c) => c.current);
-    open(folder, undefined, { keepActive: true, then: (tid) => {
+    open(folder, undefined, { keepActive: true, busyStart: true, then: (tid) => {
       core.opIn(tid, { op: "fork_branch", id, cp: e.cp, model: view.model, effort: view.effort, mode: view.mode, url: route?.url ?? null, key_env: route?.key_env ?? null })
         .then(() => toast("Forked into a new conversation (original untouched)", { kind: "ok", key: "fork" }))
         .catch((err) => toast(`Could not fork: ${err}`, { kind: "error", key: "fork" }));
@@ -808,7 +915,7 @@ export default function App() {
   }, [threads]);
   /** A new panel or plugin: its folder, a conversation in it (writes inside allowed), the request with the specification. */
   const createPanel = (ask: string) => {
-    widgets.create(widgetId(ask)).then((path) => open(path, undefined, { creator: "new",
+    widgets.create(widgetId(ask)).then((path) => open(path, undefined, { creator: "new", busyStart: true,
       then: (tid) => { core.allowRootIn(tid, path).then(() => core.sendIn(tid, creatorMessage(ask, false))).catch(() => {}); } })).catch(() => {});
   };
   /** A panel changed with tazuna: a conversation in its folder; the first message carries the specification. */
@@ -824,13 +931,15 @@ export default function App() {
   // 90 days whatever asked: the usage page's All or an older range fed the estimate all history
   useEffect(() => { if (!inTauri) return; const off = core.onUsage((u) => setRows(lastDays(u.rows))); return () => { off.then((f) => f()); }; }, []);
   const choice = models?.choices.find((c) => c.current);
-  const [manageServers, setManageServers] = useState(false);
+  const [manageServers, setManageServers] = useState<boolean | string>(false);
   // A model or effort picked by hand shows at once: the core takes a moment to switch (a model pick reads its whole catalog,
   // then the pill waited for the model list as well: 1.8 s on a Windows PC, the user 2026-12-22). Shown until the core's
   // own view or list says the same, or for 6 s (a pick the core refused: its message says why, and the pill goes back)
   const [shownPick, setShownPick] = useState<{ tid: string; at: number; choice?: ModelChoice; effort?: string } | null>(null);
   const mine = shownPick?.tid === active ? shownPick : null;
-  const sameChoice = (a: ModelChoice, b: ModelChoice) => a.model === b.model && (a.url ?? null) === (b.url ?? null) && (a.key_env ?? null) === (b.key_env ?? null);
+  // (a new conversation's saved pick likewise, until its core took it in)
+  const starts = mine ? null : threads.find((t) => t.tid === active)?.starts ?? null;
+  const sameChoice = (a: Pick<ModelChoice, "model" | "url" | "key_env">, b: StartPick) => a.model === b.model && (a.url ?? null) === (b.url ?? null) && (a.key_env ?? null) === (b.key_env ?? null);
   useEffect(() => {
     if (!shownPick) return;
     const t = setTimeout(() => setShownPick((p) => (p?.at === shownPick.at ? null : p)), 6000);
@@ -851,6 +960,17 @@ export default function App() {
     // Two saved servers can serve the same ID at the same effort; the view's model name won't change on that switch.
     return core.setModel(c).then(() => core.opIn(active, { op: "models" }));
   };
+  // a free model that keeps being refused, and another that runs now (review 55): for this conversation only, the one you
+  // picked stays the start of the next
+  const tired = useRef<Record<string, Set<string>>>({});
+  const otherFree = (elsewhere: boolean, model?: string) => (models && choice && isFree(choice) && !choice.model_server && (model == null || model === choice.model)
+    ? nextFree(models.choices, choice, tired.current[active], elsewhere, models.cautions) : null);
+  const goOnWith = (c: ModelChoice, steps: boolean) => {
+    if (choice) (tired.current[active] ??= new Set()).add(choiceKey(choice));
+    setShownPick({ tid: active, at: Date.now(), choice: c });
+    if (busy) setStopAsked(active);
+    swapIn(active, c, steps);
+  };
   /** An effort picked by hand: kept for new conversations of this kind too (`withEffort`). */
   const pickEffort = (e: string) => {
     const kind = folder ? "project" : "chat", on = mine?.choice ?? choice, next = on && withEffort(savedPick(kind), on, e);
@@ -859,7 +979,8 @@ export default function App() {
     return core.setEffort(e);
   };
   // what the pills show: the list with the pick as its current row
-  const shownModels = mine?.choice && models ? { ...models, choices: models.choices.map((c) => ({ ...c, current: sameChoice(c, mine.choice!) })) } : models;
+  const picked = mine?.choice ?? (starts?.model ? starts : null);
+  const shownModels = picked && models ? { ...models, choices: models.choices.map((c) => ({ ...c, current: sameChoice(c, picked) })) } : models;
   useEffect(() => { if (inTauri && view) core.usage().catch(() => {}); }, [choice?.model, choice?.url, allTurns]);
   // whether Claude Code is there and signed in (core C1): read at the start, from Settings' "Check again", and when the window
   // comes back while it was signed out (a login in a terminal)
@@ -872,22 +993,23 @@ export default function App() {
       // signed in or out since: the catalog's Claude rows change with it
       if (claudeRef.current && claudeRef.current.claude_login !== s.claude_login) core.models().catch(() => {});
       setClaude(s);
-      claudeSignedOut = s.claude_login === false;
+      claudeSignedOut = s.claude === null || s.claude_login === false;
     });
     const back = () => { if (claudeRef.current?.claude_login === false) core.setup().catch(() => {}); };
     window.addEventListener("focus", back);
     return () => { off.then((f) => f()); window.removeEventListener("focus", back); };
   }, []);
-  useEffect(() => { if (inTauri && view) core.setup().catch(() => {}); }, [!!view]);
+  useEffect(() => { if (inTauri && up) core.setup().catch(() => {}); }, [up]);
   // signed in in a terminal, then Retry: the answer came, and "Claude isn't signed in" still stood under it
   useEffect(() => { if (inTauri && claudeRef.current?.claude_login === false) core.setup().catch(() => {}); }, [allTurns]);
-  const noneRuns = !!models && !models.choices.some((c) => !c.why_not && !c.model_server);
+  // (a model server of your own runs them too: with one saved, "No model can run yet" stood under it, review 55)
+  const noneRuns = !!models && !models.choices.some((c) => !c.why_not);
   const line = inTauri ? routeLine(choice, view, rows, models?.choices ?? []) : null;
   // where the conversation's numbers stand (Settings › Appearance): the composer's strip under the box (the default) or
   // above it, the status bar, or nowhere; each number once (design review 14, M-A of mockups/v13.html)
   const numbersAt = useLook(NUMBERS) ?? "under";
   // the conversation runs on Claude (its CLI: no url) and setup says it is signed out
-  const claudeOut = (claude?.claude === null || claude?.claude_login === false) && !!view && (choice ? !choice.url : /^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model));
+  const claudeOut = (claude?.claude === null || claude?.claude_login === false) && !!view && !!models && (choice ? !choice.url : /^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model));
   // the first message to a paid model asks once (per model; the cap in Settings holds after that)
   // the question before the first message to a paid model, in the conversation it was written in (another one opened
   // meanwhile, and Send sent it there); its words are kept as one on its way, and go back into its box when you leave it
@@ -927,23 +1049,37 @@ export default function App() {
   };
   useEffect(() => { if (!inTauri) return; const off = core.onPr((p, tid) => gotPr(tid, p)); return () => { off.then((f) => f()); }; }, []);
   const replies = view ? view.blocks.reduce((n, b) => n + (b.kind === "done" ? 1 : 0), 0) : 0;
-  useEffect(() => { if (inTauri && folder && view) askPr(active); }, [active, folder, !!view, replies]);
+  useEffect(() => { if (inTauri && folder && up) askPr(active); }, [active, folder, up, replies]);
   const pr = prs[active];
+  // a commit or a push from the review: the header's branch and the pull request again
+  const [gitDone, setGitDone] = useState(0);
+  // one that ended with its box out of sight (another conversation, the review left) says so
+  const leftGit = useRef<(tid: string, d: Desk) => void>(() => {});
+  leftGit.current = (tid, d) => {
+    const key = `git ${tid}`, there = threads.some((t) => t.tid === tid);
+    if (d.bad) {
+      if (d.bad.why === "stopped") return;
+      const scope = d.todo?.commit || d.done?.id ? "uncommitted" : "branch";
+      toast(d.bad.error, { kind: "error", key, action: there ? { label: "Show", run: () => { setDesk(tid, { open: true }); setAuto(null); show(tid); setReviewTarget({ tid, target: { scope } }); } } : undefined });
+    } else if (d.done) toast(doneSaid(d.done), { kind: "ok", key, action: d.done.pr ? { label: "Open on GitHub", run: () => { core.openLink(d.done!.pr!.url).catch(() => {}); } } : undefined });
+  };
+  useEffect(() => onLeft((tid, d) => leftGit.current(tid, d)), []);
   const [appVersion, setAppVersion] = useState("");
   // what a project's folder can open in on this machine (the file manager, a terminal, the editors installed): asked once
   const [openApps, setOpenApps] = useState<string[]>([]);
   useEffect(() => { if (inTauri) core.openIn().then((a) => setOpenApps(a ?? [])).catch(() => {}); }, []);
   // the folder's branch for the header (git_branch reads .git/HEAD): again on another folder, after each reply, when the
   // window comes back (a checkout in another terminal), and after a command is entered or seen to end in this terminal.
-  const [branch, setBranch] = useState<string | null>(null);
+  // (kept with its folder: another project's stood in the header until the new one was read)
+  const [branchOf, setBranch] = useState<{ dir: string; name: string | null } | null>(null), branch = branchOf?.dir === folder ? branchOf?.name ?? null : null;
   const termBack = useTerms(keyOf(folder)).back;
   useEffect(() => {
-    if (!inTauri || !folder) { setBranch(null); return; }
-    const read = () => { core.gitBranch(folder).then(setBranch).catch(() => setBranch(null)); };
+    if (!inTauri || !folder) return;
+    const read = () => { const set = (name: string | null) => setBranch({ dir: folder, name }); core.gitBranch(folder).then(set).catch(() => set(null)); };
     read();
     window.addEventListener("focus", read);
     return () => window.removeEventListener("focus", read);
-  }, [folder, replies, termBack]);
+  }, [folder, replies, termBack, gitDone]);
   useEffect(() => { if (inTauri) getVersion().then(setAppVersion).catch(() => {}); }, []);
   // the work panel (the right column): by rule (lib/types.ts `panelState`), and by hand (⌘\, the header's button): one
   // choice for the window, kept like its width, so moving to another conversation keeps the layout (the user, 2026-11-27:
@@ -965,10 +1101,22 @@ export default function App() {
   // the window's width: an open work panel floats over the conversation where it no longer fits beside it, and below
   // 1000 px the sidebar opens over the conversation from the header's button (at 980 px the panel left the conversation
   // 430 px and the composer's pills wrapped; design review, 2026-11-18)
-  const width = useWidth();
+  const [width, height] = useSize();
   const narrow = width < 1000;
   const [navOpen, setNavOpen] = useState(false);
   const navDialog = useRef<HTMLDialogElement>(null);
+  // the sidebar's width, dragged by its edge, and whether it shows (⌘B): the window's, kept like the panel's (review 55: 248
+  // px for good, titles cut on a 2560 px screen too). Under 1000 px it is the sheet over the conversation, whatever was chosen
+  const [sideOn, setSideOn] = useState(() => localStorage.getItem(SIDE_OPEN) !== "0"), [sideKept, setSideKept] = useState(() => Number(localStorage.getItem(SIDE_W)) || 0);
+  const bar = sideSize(sideKept, width), noSide = narrow || !sideOn;
+  const foldSide = (on = !sideOn) => {
+    if (narrow) { setNavOpen((o) => !o); return; }
+    const had = !!document.activeElement?.closest("aside[aria-label=Conversations]");
+    setSideOn(on); localStorage.setItem(SIDE_OPEN, on ? "1" : "0");
+    // the keyboard goes on from what brings it back, not from the page
+    if (!on && had) requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-side-show]")?.focus());
+  };
+  useLayoutEffect(() => { document.documentElement.style.setProperty("--tz-side", `${bar.w}px`); }, [bar.w]);
   // and when a dialog opens over the window: the narrow sidebar over it took the first click (review of design review 12)
   useEffect(() => setNavOpen(false), [active, narrow, overlay]);
   useLayoutEffect(() => {
@@ -984,7 +1132,7 @@ export default function App() {
   const [panelW, setPanelW] = useState(() => Number(localStorage.getItem(PANEL_W)) || PANEL.base);
   const sizePanel = (w: number) => { setPanelW(w); localStorage.setItem(PANEL_W, String(w)); };
   // where scrollbars always show the transcript's takes its width from the text (lib/chrome.ts measures it)
-  const col = panelState({ project: !!folder, width, choice: panelOn || undefined, panel: panelW, sbw: parseFloat(document.documentElement.style.getPropertyValue("--tz-sbw")) || 0 });
+  const col = panelState({ project: !!folder, width, side: sideOn ? bar.w : 0, choice: panelOn || undefined, panel: panelW, sbw: parseFloat(document.documentElement.style.getPropertyValue("--tz-sbw")) || 0 });
   useLayoutEffect(() => { document.documentElement.style.setProperty("--tz-panel", `${col.w}px`); }, [col.w]);
   const panelOpen = col.open && (!col.over || panelAsked);
   // the control pressed (the tab, the header's button), where focus goes back when the panel over the conversation shuts:
@@ -995,15 +1143,34 @@ export default function App() {
     if (!panelOpen) setPanelTab(tab);
     setPanel(!panelOpen);
   };
-  /** The panel's tabs pressed: Terminal asks for a terminal in this folder (one starts there if it has none; nothing else
+  /** The panel's tabs pressed: Terminal (while it is there) asks for a terminal in this folder (one starts there if it has none; nothing else
    * starts one). */
   const chooseTab = (t: PanelTab, byKey?: boolean) => { if (t === "term") askTerminal(keyOf(folder), !byKey); setPanelTab(t); };
-  /** "Open terminal here" (the header's folder menu): the panel on its Terminal tab, in this conversation's folder. A
-   * subagent's sheet gives the column back; a side chat keeps it (the item is not offered then: closing it would end it). */
+  // the terminal: under the conversation, as wide as it is, or in the work panel as its Terminal tab (its button moves it).
+  // Shut when the window starts, wherever it is (one kept open started a shell at every launch)
+  const [termAt, setTermAt] = useState<"side" | "bottom">(() => (localStorage.getItem(TERM_AT) === "side" ? "side" : "bottom"));
+  const [termOn, setTermOn] = useState(false), [termSeen, setTermSeen] = useState(false), [termKept, setTermKept] = useState(() => Number(localStorage.getItem(TERM_H)) || 0);
+  const term = termSize(termKept, height), termOpen = termAt === "bottom" ? termOn : panelOpen && panelTab === "term";
+  useLayoutEffect(() => { document.documentElement.style.setProperty("--tz-term-h", `${term.h}px`); }, [term.h]);
+  const toBox = () => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus({ preventScroll: true });
+  /** The terminal in this conversation's folder ("Open terminal here", ⌘J, the header's button). In the panel, a subagent's
+   * sheet gives the column back; a side chat keeps it (the item is not offered then: closing it would end it). */
   const openTerminal = () => {
     askTerminal(keyOf(folder));
+    if (termAt === "bottom") { setTermSeen(true); setTermOn(true); return; }
     setAgent(null);
     if (panelOpen) setPanelTab("term"); else togglePanel(undefined, "term");
+  };
+  const hideTerminal = () => {
+    const had = !!document.activeElement?.closest("[data-term], #tz-panel-term");
+    if (termAt === "bottom") setTermOn(false); else setPanel(false);
+    if (had) toBox();
+  };
+  const moveTerminal = (to: "side" | "bottom") => {
+    setTermAt(to); localStorage.setItem(TERM_AT, to);
+    setTermOn(to === "bottom"); setTermSeen(to === "bottom");
+    if (to === "side") { setAgent(null); setPanel(true); }
+    setPanelTab(to === "side" ? "term" : "work");
   };
   /** The Subagents tab, on one's detail or the list (`id` null): the panel opens on it where it is shut, and a subagent's
    * sheet gives the column back; the keyboard goes to the detail's Back (a click asked for it, `focus`). Not while a side
@@ -1013,8 +1180,6 @@ export default function App() {
     setAgent(null);
     if (panelOpen) setPanelTab("subs"); else togglePanel(undefined, "subs");
   };
-  const toggleNow = useRef(togglePanel);
-  toggleNow.current = togglePanel;
   const dismissNow = useRef(dismissSheet);
   dismissNow.current = dismissSheet;
   // Remember whether the panel was visibly open beside the conversation. A layout effect consumes that memory before
@@ -1045,15 +1210,6 @@ export default function App() {
   }, [active]);
   // a side chat or a subagent's sheet has the column: the panel's key does nothing then (it flipped the hidden panel)
   const paneOwns = useRef(false);
-  useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      // On Windows/Linux, Ctrl+\ is SIGQUIT in the integrated terminal (DESIGN.md; review 25, X2).
-      if (!menuKeys && (e.target as Element | null)?.closest?.(".xterm")) return;
-      if ((e.metaKey || e.ctrlKey) && e.key === "\\") { e.preventDefault(); if (!paneOwns.current) toggleNow.current(); }
-    };
-    window.addEventListener("keydown", key);
-    return () => window.removeEventListener("keydown", key);
-  }, []);
   /** A message of yours from anywhere but the box (review comments, the work panel, the pull request, "send to agent"): to
    * the agent, and during a reply it waits in the window's queue as the box's do (it jumped ahead of them, and Stop did not
    * bring it back) */
@@ -1061,7 +1217,7 @@ export default function App() {
   /** To the conversation on screen: behind its reply while one runs; with its core gone, once that is back. */
   const post = (text: string, agent = false, draft?: SendDraft) => {
     window.dispatchEvent(new Event("tazuna-sent")); // (the transcript goes to its end)
-    if (error && view) { hold(active, text, agent, draft); sendHeldNow(active, text); return; }
+    if ((error && view) || resuming) { hold(active, text, agent, draft); goOn(active); return; }
     if (busy) { hold(active, text, agent, draft); return; }
     const tid = active;
     deliver(tid, text, { agent, draft }).catch((e) => { restoreDraft(tid, draft ?? { text }); notSent(e); });
@@ -1082,6 +1238,7 @@ export default function App() {
     pr: pr ?? null, folder,
     review: inTauri && folder ? (path?: string) => setReviewing({ scope: "uncommitted", path }) : undefined,
     openPr: inTauri && folder ? () => setShowPr(true) : undefined,
+    commit: inTauri && folder ? () => toCommit() : undefined, newPr: inTauri && folder ? () => toCommit("branch") : undefined,
     ask: inTauri ? (text) => say(text) : undefined,
     view, active, statsAsk,
   };
@@ -1138,7 +1295,7 @@ export default function App() {
         const model = laneQueue.current.shift(), ls = lanesRef.current;
         if (model && ls) {
           // a lane: keepActive prevents open(lane2) from closing lane1 while its core is still booting (review 25, D5)
-          open(w.path, undefined, { keepActive: true, then: (tid) => {
+          open(w.path, undefined, { keepActive: true, busyStart: true, then: (tid) => {
             core.opIn(tid, { op: "model", model: model.model, url: model.url, key_env: model.key_env, ...(model.effort ? { effort: model.effort } : {}) }).catch(() => {});
             core.modeIn(tid, "auto").catch(() => {});
             core.sendIn(tid, ls.task).catch(() => {});
@@ -1152,7 +1309,11 @@ export default function App() {
       core.onWorktreeRemoved((r) => {
         if (r.error) { setWt({ remove: { path: r.path, dirty: r.error } }); return; }
         setWt(null);
-        for (const t of threadsRef.current) if (t.folder === r.path) close(t.tid);
+        // (the one on screen among them: another takes its place, as where one is closed by hand. The window was left with none,
+        // on a start page whose box sent nowhere and lost what was typed)
+        const gone = threadsRef.current.filter((t) => t.folder === r.path), here = gone.some((t) => t.tid === core.now()), next = threadsRef.current.find((t) => t.folder !== r.path);
+        for (const t of gone) close(t.tid);
+        if (here) { if (next) show(next.tid); else open(null); }
         forget(r.path);
       }),
     ];
@@ -1258,7 +1419,7 @@ export default function App() {
   const [complete, setComplete] = useState<Record<string, Completions>>({});
   useEffect(() => { if (!inTauri) return; const off = core.onComplete((c, tid) => setComplete((m) => ({ ...m, [tid]: c }))); return () => { off.then((f) => f()); }; }, []);
   /** A command, skill or tool: a new conversation in this folder makes it (src/create.rs), checked by the core. */
-  const createBehaviour = (ask: string) => open(folder, undefined, { then: (tid) => { core.createIn(tid, ask).catch(() => {}); } });
+  const createBehaviour = (ask: string) => open(folder, undefined, { busyStart: true, then: (tid) => { core.createIn(tid, ask).catch(() => {}); } });
   const creation = creations[active];
   /** A message on its way: /create, a creator conversation's first, an edit from an earlier message, or a plain one. */
   const sendNow = (text: string, draft: SendDraft) => {
@@ -1274,7 +1435,16 @@ export default function App() {
   const refused = refusedIn(active, view);
   // why the queue does not go on by itself
   const onHold = error ? "tazuna stopped" : !busyView(view) && failedLast(view) ? "the last reply failed" : undefined;
-  const messages: Message[] = [...(view ? viewMessages(view, refused) : inTauri ? [] : demo.messages), ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
+  // (one sent before the core's first view stands in it from the start: its box was empty, and nothing said it went. One the
+  // core has not answered in a moment does too; not at once, for a message it refuses is back in the box sooner, and not a
+  // command, which may add no message at all. One that waited its turn in sight stays there: it was gone until the core
+  // answered)
+  const onItsWay = inTauri ? flying.filter((f) => !view || !f.text.startsWith("/")) : [], late = useAfter(onItsWay.length > 0, view ? 150 : 0, active);
+  const onWay = onItsWay.filter((f) => !view || late || f.seen).map((f) => ({ role: "user" as const, text: f.text }));
+  // (one whose data cannot be read says so in its own place, the transcript's: it took the window along)
+  let own: Message[] = view || inTauri ? [] : demo.messages, unread: unknown;
+  if (view) try { own = viewMessages(view, refused); } catch (e) { unread = e; }
+  const messages: Message[] = [...own, ...onWay, ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
   // a conversation the agent looked up (components/Earlier.tsx), opened at the message it was about. It is named as the tool
   // names it; one older than the list goes back to is asked for with all of its folder's, and found once they are here. Also one
   // found by ⌘K's search inside messages
@@ -1306,7 +1476,12 @@ export default function App() {
   // 8.7 s looked like clicks that did nothing, 2026-12-12)
   const [stopAsked, setStopAsked] = useState<string | null>(null);
   const sendHeldHere = (text: string) => { if (busy) setStopAsked(active); sendHeldNow(active, text); };
-  const stop = () => { setStopAsked(active); core.interrupt().catch(() => {}); const q = unhold(active); if (q.length) setDraft({ text: q.join("\n\n"), n: Date.now(), append: true }); };
+  const stop = () => {
+    setStopAsked(active); core.interrupt().catch(() => {});
+    // (the model it was to go on with is not in the box any more, nor "Going on with" under the reply)
+    if (noSwap(active)) { setShownPick(null); window.dispatchEvent(new Event(SWAP_OFF)); }
+    const q = unhold(active); if (q.length) setDraft({ text: q.join("\n\n"), n: Date.now(), append: true });
+  };
   // the core did not start: its reason and a way to try again, no conversation (until desktop 0.1.77 the demo's title,
   // plan and cost filled the window around a small red line)
   const failed = inTauri && !view && !!error;
@@ -1342,7 +1517,7 @@ export default function App() {
     core.accounts().catch(() => setAcct((a) => ({ ...a, busy: false })));
     setTimeout(() => setAcct((a) => (a.busy ? { ...a, busy: false } : a)), 45_000);
   };
-  const haveView = !!view;
+  const haveView = up;
   useEffect(() => { if (haveView) readAccounts(); }, [haveView]);
   // the replies running now, in any open conversation: one fewer is a reply that ended
   const working = threads.filter((t) => busyView(t.view)).length, workedBefore = useRef(0);
@@ -1407,8 +1582,8 @@ export default function App() {
   // its output so far, on its Working row (design review 13, D1)
   const liveOut = busy ? replyOut(view) : 0;
   const session = view
-    ? { model: mine?.choice?.model ?? (view.model || "default"), effort: mine?.effort ?? mine?.choice?.effort ?? (view.effort || ""), mode: view.mode, branch: "", changed: 0, lastCost: lastCost(view) }
-    : inTauri ? { model: "", effort: "", mode: "auto", branch: "", changed: 0, lastCost: 0 } : demo.session;
+    ? { model: mine?.choice?.model ?? (starts ? starts.model ?? "" : view.model || "default"), effort: mine?.effort ?? mine?.choice?.effort ?? (starts ? starts.model ? starts.effort ?? "" : "" : view.effort || ""), mode: view.mode, branch: "", changed: 0, lastCost: lastCost(view) }
+    : inTauri ? { model: comingRow?.model ?? starts?.model ?? "", effort: (starts?.model && starts.effort) || "", mode: "", branch: "", changed: 0, lastCost: 0 } : demo.session;
   // (the folder on screen too: it can be off the list)
   const folderNamed = useMemo(() => folderNames(projects), [projects]), placeName = (dir: string) => folderNamed.get(dir)?.place ?? base(dir);
   const place = inTauri ? (folder ? placeName(folder) : "Chat") : "api-gateway";
@@ -1434,8 +1609,10 @@ export default function App() {
     if (view?.session_id && !side) a.push({ id: "side", group: "This conversation", label: "Side chat", hint: "ask about it; nothing goes back", keywords: "btw aside question fork", run: () => openSide(active) });
     if (side) a.push({ id: "side-close", group: "This conversation", label: "Close the side chat", run: () => sideCloseRequest.current?.() });
     if (view && folder) a.push(
-      { id: "review-uncommitted", group: "Review", label: "Review uncommitted changes", keywords: "diff stage revert hunk", run: () => setReviewing({ scope: "uncommitted" }) },
-      { id: "review-branch", group: "Review", label: "Review the branch against its base", keywords: "diff pr", run: () => setReviewing({ scope: "branch" }) });
+      { id: "review-uncommitted", group: "Review", label: "Review uncommitted changes", keys: "⌃⇧G", keywords: "diff stage revert hunk", run: () => setReviewing({ scope: "uncommitted" }) },
+      { id: "review-branch", group: "Review", label: "Review the branch against its base", keywords: "diff pr", run: () => setReviewing({ scope: "branch" }) },
+      { id: "commit", group: "Review", label: "Commit…", hint: "what changed here", keywords: "git save push stage", run: () => toCommit() },
+      ...(pr?.number && pr.state === "OPEN" ? [] : [{ id: "pr-new", group: "Review", label: "Open a pull request…", hint: "from this branch", keywords: "pr github push merge request new", run: () => toCommit("branch") }]));
     if (view) {
       // each mode with what it does (the palette listed bare "auto, ask, edits", review 3); a plain chat's too (its
       // hand-offs ask, see ModePill)
@@ -1451,6 +1628,10 @@ export default function App() {
       ...userWidgets.map((w) => ({ id: `edit-panel:${w.id}`, group: "Creator mode", label: `Change the panel "${w.title}"`, keywords: "widget edit", run: () => editPanel(w.id) })));
     void paletteTick;
     a.push(...pluginActions().map((p) => ({ id: p.id, group: "Plugins", label: p.label, hint: p.hint, run: p.run })));
+    a.push({ id: "sidebar", group: "Window", label: noSide ? "Show the sidebar" : "Hide the sidebar", keys: "⌘B", keywords: "conversations list left column", run: () => foldSide() },
+      { id: "terminal", group: "Window", label: termOpen ? "Hide the terminal" : "Open the terminal", keys: "⌘J", keywords: "shell console command line", run: () => act("terminal") },
+      { id: "terminal-at", group: "Window", label: termAt === "bottom" ? "Terminal in the work panel" : "Terminal under the conversation", keywords: "shell console move dock side bottom", run: () => { askTerminal(keyOf(folder)); moveTerminal(termAt === "bottom" ? "side" : "bottom"); } },
+      { id: "panel", group: "Window", label: panelOpen ? "Close the work panel" : "Open the work panel", keys: "⌘\\", keywords: "right column changes checks stats", run: () => act("panel") });
     a.push({ id: "update", group: "Window", label: "Check for updates", keywords: "upgrade version new", run: () => checkUpdate(true) });
     a.push({ id: "usage", group: "Window", label: "Usage: cost by day and model, cache, plan", keys: "⌘⇧U", keywords: "spend money tokens stats", run: () => setTimeout(() => setOverlay("usage")) });
     a.push({ id: "theme", group: "Window", label: "Light or dark", keys: "⌘⇧L", run: flipTheme },
@@ -1467,7 +1648,10 @@ export default function App() {
   // Not while a saved conversation's messages are on their way: the start screen showed for a moment before them, each
   // time one was opened (the user, 2026-11-20: "quickly flashes the main new chat page")
   // (a message the core refused, gone from the conversation, does not count)
-  const fresh = inTauri && !!view && !busy && !view.asking && !editing && !resuming && !messages.some((m) => m.role === "user");
+  // It is there from the window's first frame, before its core's first view (half a second to two with an empty middle and
+  // the box at the foot, then the start page: review 55)
+  const soon = inTauri && !view && !resuming && !failed && !busyStart;
+  const fresh = (soon || (inTauri && !!view && !unread && !busy && !view.asking && !resuming)) && !editing && !messages.some((m) => m.role === "user");
   // Claude unable to run here (not installed, or signed out) and a new conversation on it with nothing sent: it starts on
   // the best free model that runs instead, said under the box (review 16: a fresh install with a free key started on Opus
   // 5.5, and its first message failed). Not kept as the kind's start model: once Claude runs, new conversations go back to
@@ -1493,25 +1677,32 @@ export default function App() {
   // said until a message has gone on that model once (review 20: it stood under every new conversation's box for good)
   useEffect(() => { if (startedOn && startedOn.tid === active && !fresh && view?.model === startedOn.model) localStorage.setItem(STARTED_SEEN, "1"); }, [fresh, active, startedOn, view?.model]);
   useEffect(() => {
-    if (!fresh || !view || !models || !claude || autoPicked.current.has(active)) return;
+    // (an earlier conversation keeps the model it ran on, also when Claude is out)
+    if (!fresh || !view || !models || !claude || autoPicked.current.has(active) || threads.find((t) => t.tid === active)?.resume) return;
     const why = claude.claude === null ? "Claude Code isn't installed" : claude.claude_login === false ? "Claude isn't signed in" : "";
-    if (!why || choice?.url || !/^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model) || startModel(folder)?.url) return;
-    const runs = models.choices.filter((c) => !c.model_server && !c.why_not && c.url), free = runs.filter(isFree);
-    const best = [...(free.length ? free : runs)].sort((a, b) => (parseFloat(b.bench ?? "") || 0) - (parseFloat(a.bench ?? "") || 0))[0];
+    if (!why || choice?.url || !/^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model)) return;
+    // the one last picked for this kind of conversation, or for the other (this core started before it was known that Claude
+    // is out); then a server of your own, a free one, any with a key
+    const left = startModel(folder), runs = models.choices.filter((c) => !c.why_not && c.url);
+    const top = (all: ModelChoice[]) => [...all].sort((a, b) => (parseFloat(b.bench ?? "") || 0) - (parseFloat(a.bench ?? "") || 0))[0];
+    const mine = left?.url ? runs.find((c) => c.model === left.model && c.url === left.url && (c.key_env ?? null) === (left.key_env ?? null)) : undefined;
+    const best = mine ?? top(runs.filter((c) => c.model_server)) ?? top(runs.filter(isFree)) ?? top(runs);
     if (!best) return;
     autoPicked.current.add(active);
     const label = modelLabel(best.model);
-    core.setModel(best).then(() => setStartedOn({ tid: active, model: best.model, label, free: isFree(best) && !/\bfree\b/i.test(label), why })).catch(() => {});
+    core.setModelIn(active, best, (mine && left?.effort) || undefined).then(() => setStartedOn({ tid: active, model: best.model, label, free: isFree(best) && !/\bfree\b/i.test(label), why })).catch(() => {});
   }, [fresh, view?.model, models, claude, active]);
   // the subagents: the pill's batch (since your last message) and the tab's body (every one of the conversation)
   const batch = batchOf(view, refused);
   // on the Claude plan, as the last turn that says so ran: a subagent's slip says "not billed" under its price
   const paidBy = [...(view?.blocks ?? [])].reverse().find((b) => b.kind === "done" && b.plan != null);
   const planned = paidBy?.kind === "done" && paidBy.plan === true;
-  const subsTab = { busy: subs.some((s) => s.status === "running"), body: <Suspense fallback={null}><SubPart part="SubsTab" subs={subs} full={subFull[active] ?? {}} open={subHere}
+  const subsTab = { busy: subs.some((s) => s.status === "running"), body: <Part name="The list of subagents"><Suspense fallback={null}><SubPart part="SubsTab" subs={subs} full={subFull[active] ?? {}} open={subHere}
     onOpen={(id: string | null) => setSubOpen({ tid: active, id, focus: !!id })} onRead={(id, from) => { core.subIn(active, id, from).catch(() => {}); }}
-    onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} onTranscript={(s) => setAgent({ tid: active, call: s.calls[0] })} plan={planned} cwd={view?.cwd} focus={subOpen.focus} /></Suspense> };
-  const freshError = fresh ? [...view.blocks].reverse().find((b) => b.kind === "notice" && b.error) : undefined;
+    onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} onTranscript={(s) => setAgent({ tid: active, call: s.calls[0] })} plan={planned} cwd={view?.cwd} focus={subOpen.focus} /></Suspense></Part> };
+  // the first message on screen, in the conversation it was seen in: its words are there, so the header needs no title
+  const [topSeen, setTopSeen] = useState<string | null>(null), titled = !fresh && topSeen !== active;
+  const freshError = fresh && view ? [...view.blocks].reverse().find((b) => b.kind === "notice" && b.error) : undefined;
   // a send that started nothing (a message claude could not take): its error beside the box, the message back in it (the
   // core's send_rejected), on the start page and in a conversation alike (design review 13); the start page shows any
   // other error there too, as before
@@ -1523,18 +1714,23 @@ export default function App() {
     if (!(key in shownOn.current)) shownOn.current[key] = modelNow; else if (shownOn.current[key] !== modelNow) shownOn.current[key] = null;
     return shownOn.current[key] === modelNow;
   };
-  const refusal = (refusedAt >= 0 && stands(`${active}:r${refusedAt}`) ? (view!.blocks[refusedAt] as { text: string }).text : undefined)
-    ?? (freshError?.kind === "notice" && stands(`${active}:f${view!.blocks.indexOf(freshError)}`) ? freshError.text : undefined);
+  // (both asked every time: the second, looked at only once the first was gone, stood on the model picked instead)
+  const refusedNow = refusedAt >= 0 && stands(`${active}:r${refusedAt}`), errorNow = freshError?.kind === "notice" && stands(`${active}:f${view!.blocks.indexOf(freshError)}`);
+  const refusal = refusedNow ? (view!.blocks[refusedAt] as { text: string }).text : errorNow ? freshError.text : undefined;
   // the start page's ledger reads the run log again when the page shows and when the day turns: yesterday's numbers stood
   // there overnight as "Today", and runs made in the terminal never came (design review 11)
   const [day, setDay] = useState(0);
-  useEffect(() => { if (fresh) core.usage().catch(() => {}); }, [fresh, active, day]);
+  useEffect(() => { if (fresh && view) core.usage().catch(() => {}); }, [fresh, active, day, !!view]);
   useEffect(() => { const t = setTimeout(() => setDay((n) => n + 1), new Date().setHours(24, 0, 1, 0) - Date.now()); return () => clearTimeout(t); }, [day]);
   // in a project, its own conversations; in a chat, everything by when it last ran
   const startRecent: StartItem[] = Object.entries(sessions).filter(([dir]) => !folder || dir === folder).flatMap(([dir, rows]) => rows.map((r) => ({ id: r.id, title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first),
     place: dir === home ? "chat" : placeName(dir), dir: dir === home ? null : dir, at: r.last_at, unsent: waiting.includes(r.id) }))).sort((a, b) => b.at - a.at).slice(0, 3);
-  const where = { label: folder ? placeName(folder) : "Chat", folder: !!folder, path: folder, pickFolder: pick,
-    choices: [{ label: "Chat", hint: "no folder: a general question", path: null as string | null }, ...projects.slice(0, 6).map((p) => ({ label: placeName(p), hint: p, path: p as string | null }))],
+  // (until the lists are read, as they were the last time: they came in a moment after the page, and moved all of it up)
+  const listsRead = !!Object.keys(sessions).length && (!folder || !!sessions[folder]);
+  const recents = listsRead ? startRecent : lastRecents(folder);
+  useEffect(() => { if (fresh && listsRead) keepRecents(folder, startRecent); });
+  const where = { label: folder ? placeName(folder) : "Chat", folder: !!folder, path: folder, branch, pickFolder: pick,
+    choices: [{ label: "Chat", hint: "No folder: a general question", path: null as string | null }, ...projects.slice(0, 6).map((p) => ({ label: placeName(p), hint: tilde(p, home), path: p as string | null }))],
     pick: (path: string | null) => { if (path !== folder) open(path); }, worktree: inTauri && view && folder ? worktreeNew : undefined };
   // the terminal's panels and switches, typed in the box (or taken from its `/` menu), open the window's own. Before, the
   // menu held only /create and /agent here, and a typed `/mcp` went on to the agent (the user, 2026-11-20).
@@ -1575,7 +1771,7 @@ export default function App() {
     const d: Draft = { name: nameFrom(text), prompt: text, dir: folder, url: on?.url ?? null, key_env: on?.key_env ?? null, talk: when === "repeat" ? null : talk, when: when === "repeat" ? { kind: "weekday", time: "09:00" } : when ?? whenOf("once"), only_if: null, may: mayOf(session.mode, folder), model: session.model, effort: session.effort };
     if (when === null || when === "repeat") { openAuto({ draft: d, talk }); return; }
     core.automationSave(null, d, true).then(([id]) => { if (!talk || d.may === "read") toast(`Goes ${when.kind === "reset" ? "when your 5-hour limit resets" : whenWords(when).replace("Once, ", "")}. It ${MAYS.find(([m]) => m === d.may)![1]}`, { key: "auto", action: { label: "Change", run: () => openAuto({ id }) } }); })
-      .catch((e) => { setDraft({ text, n: Date.now() }); couldNot("save it for later")(e); });
+      .catch((e) => { setDraft({ text, append: true, n: Date.now() }); couldNot("save it for later")(e); });
   };
   /** A run's conversation, in the folder it worked in (a copy's own). */
   const openRun = (a: Automation, r: AutoRun) => { if (r.unread) core.automationRead(a.id, r.id).catch(() => {}); setAuto(null); open(r.dir ?? a.dir, r.session!); };
@@ -1589,8 +1785,122 @@ export default function App() {
       else if (!auto) toast(`${a.name}: ${r.line}`, { key: `auto-${r.id}`, kind: r.how === "failed" ? "error" : undefined, action: r.session ? { label: "Open", run: () => openRun(a, r) } : { label: "Show", run: () => openAuto({ id: a.id }) } });
     }
   };
+  // closing the window ends what runs in it, and the shell asks here first while something does (components/Leave.tsx): now,
+  // once the replies are done ("wait"), or not at all
+  const allTerms = useAllTerms(), commits = useAtWork();
+  const going: Going[] = inTauri ? [...goingIn(), ...atWork(allTerms, onWindows).map((x) => ({ key: `term ${x.id}`, name: x.running || "Terminal", state: "command" as const, place: x.key ? placeName(x.key) : "home folder" })),
+    ...commits.map((c) => ({ key: `git ${c.key}`, name: STEPS[c.step], state: "step" as const, ends: ENDS[c.step], place: placeName(threads.find((t) => t.tid === c.key)?.folder ?? "") }))] : [];
+  const goingNow = useRef(going);
+  goingNow.current = going;
+  // (`ends_`: what comes to its end by itself, a reply or a git step; a command in a terminal, a server say, may never)
+  const [leaving, setLeaving] = useState<"ask" | "wait" | null>(null), goes = going.length > 0, ends_ = going.filter((g) => g.state !== "command"), asks_ = going.filter((g) => g.state === "asking").length;
+  const until = ends_.every((g) => g.state !== "step") ? (ends_.length === 1 ? "the reply is" : `the ${ends_.length} replies are`) : ends_.length === 1 ? `${ends_[0].ends} is` : "all of it is";
+  useEffect(() => { if (inTauri) core.busy(goes).catch(() => {}); }, [goes]);
+  useEffect(() => {
+    if (!inTauri) return;
+    const off = core.onLeaving(() => { const some = goingNow.current.length > 0; core.leave(!some).catch(() => {}); if (some) setLeaving("ask"); });
+    return () => { off.then((f) => f()); };
+  }, []);
+  useEffect(() => {
+    if (leaving !== "wait") { dismissKey("leaving"); return; }
+    // (a moment after the last one: its record is written by then)
+    if (!ends_.length) { const t = setTimeout(() => { core.leave(true).catch(() => {}); }, 1200); return () => clearTimeout(t); }
+    const stay = () => setLeaving(null);
+    toast(`tazuna closes when ${until} done${asks_ ? `. ${asks_ === ends_.length && asks_ === 1 ? "It waits" : asks_ === 1 ? "One waits" : `${asks_} wait`} for your answer` : ""}`, { key: "leaving", sticky: true, action: { label: "Keep it open", run: stay }, shut: stay });
+  }, [leaving, until, ends_.length, asks_]);
+  // a restart (an update, a newer Claude Code) waits for replies and git steps by itself; a command in a terminal would never
+  // let it, so it is asked about (lib/update.ts)
+  const commandsNow = () => goingNow.current.filter((g) => g.state === "command");
+  const [restarting, setRestarting] = useState<((yes: boolean) => void) | null>(null);
+  setCommands({ keys: () => commandsNow().map((g) => g.key), ask: () => new Promise((answer) => setRestarting(() => (yes: boolean) => { setRestarting(null); answer(yes); })) });
+  /** ⌘W, what is on top first: the terminal's session with the keyboard in it, a menu or a dialog, a page over the conversation,
+   * what stands beside it, the conversation (one at work goes on, its row says so), and from the start page the window. */
+  const closeTop = () => {
+    if (document.activeElement?.closest(".xterm, [role=tablist][aria-label=Terminals], #tz-term-panel")) { window.dispatchEvent(new Event("tazuna-term-close")); return; }
+    if (leaving === "ask") return;
+    // each of these shuts by its own Esc (a review's comment being written is kept, a side chat's question asked)
+    const top = [...document.querySelectorAll<HTMLElement>(`${MENUS}, [role=alertdialog]:not(.tz-out)`)].pop() ?? (navOpen ? navDialog.current : null)
+      ?? document.querySelector<HTMLElement>("section[aria-label='Review changes'], section[aria-label=Automations]");
+    if (top) {
+      if (navOpen) { setNavOpen(false); return; }
+      const on = document.activeElement;
+      (on && top.contains(on) ? on : top).dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+      return;
+    }
+    if (agentHere) { setAgent(null); return; }
+    if (side) { sideCloseRequest.current?.(); return; }
+    // (a saved one too that is still on its way, or could not start: the whole window went)
+    if ((view && !fresh) || threads.find((t) => t.tid === active)?.resume) { open(folder); return; }
+    import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().close()).catch(() => {});
+  };
+  /** The sidebar's conversations in its order, for the keys that go through them (Sidebar.tsx `stopsOf`). */
+  const goTo = (to: (list: ReturnType<typeof stopsOf>, at: number) => number) => {
+    const list = stopsOf(standing(sideRows)), here = listedId(threads.find((t) => t.tid === active)), at = auto ? -1 : list.findIndex((x) => x.tid === active || (!!here && x.id === here));
+    const x = list[to(list, at)];
+    if (!x) return;
+    setAuto(null);
+    if (x.tid) show(x.tid); else if (x.t) open(x.t.project ?? null, x.t.id);
+  };
+  /** What an item of the Mac's menu bar or a key of the window does (main.rs `menu`, lib/keys.ts). Under a dialog the window
+   * stays as it is. */
+  const act = (id: string) => {
+    // (a shortcut being recorded in Settings: its keys are its own, the menu bar's too)
+    if (document.querySelector("[data-listens]")) return;
+    const under = !!document.querySelector("[aria-modal=true]:not(.tz-out)");
+    if (under && /^(next|previous|sidebar|panel|terminal|review|\d)$/.test(id)) return;
+    switch (id) {
+      case "new-chat": open(null); break;
+      case "open-folder": pick(); break;
+      case "palette": case "shortcuts": setOverlay((o) => (o === id ? null : id)); break;
+      case "settings": case "usage": setOverlay(id); break;
+      case "theme": flipTheme(); break;
+      case "update": checkUpdate(true); break;
+      case "find": window.dispatchEvent(new Event(FIND)); break;
+      case "close": closeTop(); break;
+      case "sidebar": foldSide(); break;
+      case "panel": if (!paneOwns.current) togglePanel(); break;
+      case "terminal": if (termOpen) hideTerminal(); else if (termAt === "bottom" || !side) openTerminal(); break;
+      case "review":
+        if (reviewing) setReviewing(null);
+        else if (folder && view) setReviewing({ scope: "uncommitted" });
+        else toast("Review shows a project's changes: open a folder first", { key: "review" });
+        break;
+      case "next": goTo((list, at) => (at + 1) % list.length); break;
+      case "previous": goTo((list, at) => (at <= 0 ? list.length - 1 : at - 1)); break;
+      case "larger": case "smaller": case "actual": toast(`Text size: ${stepZoom(id === "larger" ? 1 : id === "smaller" ? -1 : 0)}`, { key: "zoom" }); break;
+      case "guide": case "changes": case "issue": core.openLink(`https://github.com/suwandre/tazuna/${{ guide: "blob/main/docs/GUIDE.md", changes: "releases", issue: "issues/new" }[id]}`).catch(() => {}); break;
+      default: if (/^\d$/.test(id)) goTo(() => Number(id) - 1);
+    }
+  };
+  const actNow = useRef(act);
+  actNow.current = act;
+  useEffect(() => {
+    if (!inTauri) return;
+    const off = menuKeys ? core.onMenu((id) => actNow.current(id)) : undefined;
+    // the keys the Mac's menu bar does not take before the page, and elsewhere all of them. In the terminal every one with
+    // Ctrl but two is the shell's (Terminal.tsx `appKey`)
+    const key = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
+      const id = keyId(e, menuKeys, !!(e.target as Element | null)?.closest?.(".xterm"));
+      if (id) { e.preventDefault(); actNow.current(id); }
+    };
+    // ⌘ (Ctrl elsewhere) held a moment: the first nine rows of the sidebar say their numbers
+    const root = document.documentElement, which = menuKeys ? "Meta" : "Control";
+    let t = 0;
+    const quiet = () => { clearTimeout(t); delete root.dataset.keys; };
+    const down = (e: KeyboardEvent) => {
+      if (/^[1-9]$/.test(e.key) && root.dataset.keys !== undefined) return;
+      if (e.key !== which) { quiet(); return; }
+      if (!e.repeat) { clearTimeout(t); t = window.setTimeout(() => { root.dataset.keys = ""; }, 450); }
+    };
+    const offs: [string, EventListener, boolean][] = [["keydown", key as EventListener, false], ["keydown", down as EventListener, true], ["keyup", quiet, true], ["pointerdown", quiet, true], ["blur", quiet, false]];
+    for (const [ev, f, c] of offs) window.addEventListener(ev, f, c);
+    return () => { off?.then((f) => f()); for (const [ev, f, c] of offs) window.removeEventListener(ev, f, c); quiet(); };
+  }, []);
+  const page = fresh ? "start" : `view:${active}${resuming && !view ? ":soon" : ""}`, pageIn = useRef({ page: "", how: "" });
+  if (pageIn.current.page !== page) pageIn.current = { page, how: fresh ? "" : pageIn.current.page === "start" ? "tz-come" : "tz-swap" };
   const composer = (
-        <Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
+        <Part key={active} name="The message box" note="What you wrote is kept."><Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} noModel={noneRuns && claudeOut} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
             onSendNow={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft, now: true }); return; }
               hold(active, text); sendHeldHere(text);
@@ -1607,13 +1917,13 @@ export default function App() {
             ) : !choice?.model_server && fresh && startedOn?.tid === active && view?.model === startedOn.model && !localStorage.getItem(STARTED_SEEN) ? (
               <div role="status" className="flex items-center text-[11.5px] text-faint">{startedOn.why}, so this starts on {startedOn.label}{startedOn.free ? " (free)" : ""}<Sep />
                 <button onClick={chooseModel} className="font-medium text-accent-ink">Choose another</button></div>
-            ) : claudeOut ? (
+            ) : claudeOut && refusal ? null : claudeOut ? (
               // a conversation on Claude while it is signed out: every message would fail (design review 12)
               // (with no other model either, a first start: all of the ways to one)
-              <div className="flex items-center text-[11.5px] text-faint">{noneRuns ? "No model can run yet: " : ""}{claude?.claude === null ? "Claude Code isn't installed" : "Claude isn't signed in"}<Sep />
+              <div className="flex items-center text-[11.5px] text-faint">{/* (the start page's sentence says that there is none) */noneRuns && !fresh ? "No model can run yet: " : ""}{claude?.claude === null ? "Claude Code isn't installed" : "Claude isn't signed in"}<Sep />
                 {noneRuns ? <button onClick={() => setOverlay("setup")} className="font-medium text-accent-ink">Set up a model</button>
                   : <button onClick={() => { setKeyFocus("Claude"); settingsAt("Providers"); }} className="font-medium text-accent-ink">Settings → Providers</button>}</div>
-            ) : line && (choice?.model_server || line.low || (ROUTE_LINE && (line.paid || line.plan))) && (
+            ) : line && (line.low || (ROUTE_LINE && (line.paid || line.plan))) && (
               <div className={`flex items-center gap-2 text-[11.5px] ${line.low ? "text-warn" : "text-faint"}`}>
                 <span className="truncate" title="Where your next message goes and what it costs">→ {line.text}</span>
                 {line.offer && <button onClick={() => pickModel(line.offer!)} className="font-medium text-accent-ink">Switch to {line.offer.label}</button>}
@@ -1621,7 +1931,7 @@ export default function App() {
             )}
             draft={draft} numbersTop={numbersAt === "above"}
             numbers={!fresh && view && (numbersAt === "under" || numbersAt === "above") ? <ConvNumbers view={view} choice={choice} busy={busy} turns={turnsOf(messages)} top={numbersAt === "above"}
-              onCompact={compact} /> : null}
+              onCompact={compact} /> : resuming && !view && (numbersAt === "under" || numbersAt === "above") ? <NumbersSoon top={numbersAt === "above"} /> : null}
             above={paidAsk?.tid === active ? (
               <div className="mx-auto mb-2 flex max-w-[700px] items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-2 text-[12.5px] text-ink-2">
                 <span className="flex-1">This goes to <span className="text-ink">{choice ? modelLabel(choice.model) : ""}</span> on {choice?.provider}, {paidUp ? <>which now costs <span className="text-ink">{priceOf(choice!.price) ? priceSaid(choice!.price) : "what each call states"}</span>, up from {price(paidWas!)}</> : <>a paid API{line?.est != null ? `: about ${usd(line.est)} a message` : ""}</>}. Paid spend stops at your cap per 24 hours (Settings).</span>
@@ -1631,7 +1941,7 @@ export default function App() {
                   setPaidAsk(null);
                   if (ask.now) { hold(active, ask.text); sendHeldHere(ask.text); } else sendNow(ask.text, ask.draft);
                 }} className={accentButton}>{paidAsk.now ? "Send now" : "Send"}</button>
-                <button onClick={() => { setDraft({ ...paidAsk.draft, n: Date.now() }); setPaidAsk(null); }} className={quietButton}>Cancel</button>
+                <button onClick={() => { setDraft({ ...paidAsk.draft, append: true, n: Date.now() }); setPaidAsk(null); }} className={quietButton}>Cancel</button>
               </div>
             ) : editing ? (
               <div className="mx-auto mb-2 flex max-w-[700px] items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-2 text-[12.5px] text-ink-2">
@@ -1639,7 +1949,7 @@ export default function App() {
                   {editing.files > 0 && <div className="-mx-2 mt-1"><CheckRow on={editing.keep} onChange={() => setEditing({ ...editing, keep: !editing.keep })}><span className="text-ink">Also put back the {editing.files} file{editing.files === 1 ? "" : "s"} tazuna changed since</span></CheckRow></div>}</span>
                 <button onClick={() => { setEditing(null); setDraft({ text: "", n: Date.now() }); }} className={quietButton}>Cancel</button>
               </div>
-            ) : refusal && <Refusal text={refusal} onModel={chooseModel} />} onStop={stop}
+            ) : refusal && <Refusal text={refusal} onModel={chooseModel} onSetup={noneRuns ? () => setOverlay("setup") : undefined} />} onStop={stop}
             models={shownModels} onModels={inTauri ? () => core.models() : undefined}
             onRefreshModelList={inTauri ? (p?: string) => { core.refreshModelList(p).catch(() => {}); } : undefined}
             onModelServers={inTauri ? () => setManageServers(true) : undefined}
@@ -1649,7 +1959,7 @@ export default function App() {
             onPickFiles={inTauri ? core.pickFiles : undefined} onPasteImage={inTauri ? core.pasteImage : undefined} onCopiedFiles={inTauri ? core.copiedFiles : undefined} onDrop={inTauri ? core.onDrop : undefined}
             onPasteClipboardImage={inTauri && navigator.userAgent.includes("Linux") ? core.pasteClipboardImage : undefined}
             complete={complete[active] ?? null} onComplete={inTauri ? () => { core.complete().catch(() => {}); } : undefined}
-            onImage={inTauri ? (p) => core.imageData(p, folder ?? undefined) : undefined} onBestOf={inTauri && view && folder ? tryModels : undefined} />
+            onImage={inTauri ? (p) => core.imageData(p, folder ?? undefined) : undefined} onBestOf={inTauri && view && folder ? tryModels : undefined} /></Part>
   );
   const data = widgetData(view);
   // the header: the short title, then the first message in full where it is longer (variant A of mockups/v6.html)
@@ -1658,11 +1968,10 @@ export default function App() {
   const given = nameOf(threads.find((t) => t.tid === active));
   // (the whole first sentence: cut at 60 characters, the rest after the dash began mid-phrase, "(day, topic,… — exercise),
   // then…", review 16; the header's own ellipsis cuts it where the room ends)
-  const title = given || (view ? shortTitle(firstAsked, false, Infinity) || "New chat" : inTauri ? (failed ? "Could not start" : "New chat") : "Retry test fails on CI");
+  // (one on its way for the first time: as its row has it; one of no list, from a search, by what is going on)
+  const title = given || (view ? shortTitle(firstAsked, false, Infinity) || "New chat" : !inTauri ? "Retry test fails on CI" : failed ? "Could not start" : resuming ? shortTitle(titleFrom(comingRow?.first ?? ""), false, Infinity) || "Opening…" : "New chat");
   // after the title, only what it left out: "— Can you find out why and fix it?", not the title's words again; nothing where
   // that cannot be said (a title without the polite opening repeated the whole message, design review 12)
-  const said = title.replace(/…$/, "").toLowerCase(), at = given ? -1 : firstAsked.toLowerCase().indexOf(said);
-  const more = at < 0 ? "" : firstAsked.slice(at + said.length).replace(/^[\s.?!,;:]+/, "");
   // the sidebar's moves (2026-12-17, mockups/projects.html): a conversation to another folder or project, a folder's projects
   // made, renamed, moved and deleted. Each says where it went, with Undo; one open in its old folder opens in its new one
   const placeOf = (sp: Spot) => `${sp.dir === home ? "Chats" : placeName(sp.dir)}${sp.group ? ` › ${sp.group}` : ""}`;
@@ -1722,21 +2031,28 @@ export default function App() {
   const waits = threads.filter((t) => t.tid !== active && (t.error || t.view?.asking)).length;
   const needYou = waits ? `${waits} need${waits === 1 ? "s" : ""} you` : "";
   const listRows = (...of: Parameters<typeof rowsOf>) => rowsOf(...of).map((r) => (waiting.includes(r.id) ? { ...r, unsent: true } : newsOf.has(r.id) ? { ...r, news: newsOf.get(r.id) } : r));
-  const sidebar = <AutomationsCtx.Provider value={{ open: inTauri ? () => openAuto() : undefined, shown: !!auto, unread: autos?.list.flatMap((a) => a.runs).filter((r) => r.unread).length, running: autos?.list.some((a) => a.runs[0]?.how === "running") }}><Sidebar home={home} active={auto ? "" : inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
-    chats={inTauri ? listRows(home ? sessions[home] : undefined) : demo.chats} chatGroups={inTauri && home ? groups[home] ?? [] : []}
+  // the sidebar's rows, and the same for the keys that go through them (`goTo`)
+  const sideRows: Parameters<typeof standing>[0] = {
+    chats: inTauri ? listRows(home ? sessions[home] : undefined) : demo.chats,
+    projects: inTauri ? [...folderNamed].map(([p, f]) => ({ name: f.name, before: f.before, path: p, open: p === folder, threads: listRows(sessions[p], f.place, p), groups: groups[p] ?? [] })) : demo.projects,
+    pinned: inTauri ? pinned.flatMap((r) => listRows([r], r.dir === home ? undefined : placeName(r.dir), r.dir === home ? undefined : r.dir)) : undefined,
+    open: inTauri ? threads.filter((t) => t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length).map((t) => ({ tid: t.tid, id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(asked(t.view, refusedIn(t.tid, t.view))[0]), place: t.folder ? placeName(t.folder) : "chat",
+      state: t.error ? "stopped" : t.view?.asking ? "asking" : busyView(t.view) ? "working" : "idle", blank: !t.error && !asked(t.view, refusedIn(t.tid, t.view)).length })) : [],
+    activeTid: active,
+  };
+  const sidebar = <AutomationsCtx.Provider value={{ open: inTauri ? () => openAuto() : undefined, shown: !!auto, unread: autos?.list.flatMap((a) => a.runs).filter((r) => r.unread).length, running: autos?.list.some((a) => a.runs[0]?.how === "running") }}><Part name="The sidebar"><Sidebar home={home} active={auto ? "" : inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
+    chats={sideRows.chats} chatGroups={inTauri && home ? groups[home] ?? [] : []}
     onMove={inTauri ? moveChat : undefined} onGroup={inTauri ? groupOp : undefined}
     totals={inTauri ? totals : undefined} onMore={inTauri ? (dir) => setFull((f) => (f.includes(dir) ? f : [...f, dir])) : undefined}
     onNewChatIn={inTauri ? (dir, group) => open(dir === home ? null : dir, undefined, { then: (tid) => { fileLater.current[tid] = { dir, group }; } }) : undefined}
     // by name: when they were last used is what the days above are for, and a list that moved with every conversation opened
     // had to be read anew each time (review 32)
-    projects={inTauri ? [...folderNamed].map(([p, f]) => ({ name: f.name, before: f.before, path: p, open: p === folder, threads: listRows(sessions[p], f.place, p), groups: groups[p] ?? [] })) : demo.projects}
-    pinned={inTauri ? pinned.flatMap((r) => listRows([r], r.dir === home ? undefined : placeName(r.dir), r.dir === home ? undefined : r.dir)) : undefined}
+    projects={sideRows.projects} pinned={sideRows.pinned}
     onPin={inTauri ? (t, on) => { core.pin(t.id, t.project ?? home ?? "", on).then(() => { refreshSessions(); toast(on ? `Pinned “${cut(t.title)}”` : `Unpinned “${cut(t.title)}”`, { kind: "ok", key: "moved" }); }).catch(couldNot(on ? "pin it" : "unpin it")); } : undefined}
     onForget={inTauri ? (path) => { const i = projects.indexOf(path); forget(path); toast(`Took “${cut(placeName(path))}” off the list`, { key: "moved", action: { label: "Undo", run: () => unforget(path, i) } }); } : undefined}
     onNewChat={inTauri ? () => { setAuto(null); open(null); } : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => { if (p.path) { setAuto(null); open(p.path); } } : undefined}
-    onOpenThread={inTauri ? (t) => { setAuto(null); open(t.project ?? null, t.id); } : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => setOverlay("settings") : undefined}
-    open={inTauri ? threads.filter((t) => t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length).map((t) => ({ tid: t.tid, id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(asked(t.view, refusedIn(t.tid, t.view))[0]), place: t.folder ? placeName(t.folder) : "chat",
-      state: t.error ? "stopped" : t.view?.asking ? "asking" : busyView(t.view) ? "working" : "idle", blank: !t.error && !asked(t.view, refusedIn(t.tid, t.view)).length })) : []}
+    onOpenThread={inTauri ? (t) => { setAuto(null); open(t.project ?? null, t.id); } : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => setOverlay("settings") : undefined} onFold={narrow ? undefined : () => foldSide(false)}
+    open={sideRows.open}
     activeTid={auto ? "" : active} onSwitch={(tid) => { setAuto(null); show(tid); }}
     // the one on screen closed: the open one used before it takes its place (review 18: a blank "New conversation" did, and
     // the closed one seemed to survive a delete); with none, a new one in its folder
@@ -1758,7 +2074,7 @@ export default function App() {
       const shown = threads.find((x) => listedId(x) === t.id);
       const was = !!shown && shown.tid === active;
       if (shown) { close(shown.tid); if (was) open(shown.folder ?? null); }
-      refreshSessions(); refreshRemoved();
+      refreshSessions(); refreshRemoved(); dropRecent(t.id);
       // a way back (review 18: Remove had no Undo): listed again, and on screen again if it was; later, from Removed
       toast(`Removed “${t.title}”`, { key: "removed", action: { label: "Undo", run: () => {
         core.unhide(t.id).then(() => { refreshSessions(); refreshRemoved(); if (was) open(t.project ?? null, t.id); }).catch(() => {});
@@ -1772,47 +2088,55 @@ export default function App() {
       if (go) open(t.project ?? null, t.id); else toast(`Put back “${t.title}”`, { kind: "ok", key: "removed" });
     }).catch((e) => toast(`Could not put it back: ${e}`, { kind: "error" })) : undefined}
     onDismiss={narrow ? () => setNavOpen(false) : undefined}
-    planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} /></AutomationsCtx.Provider>;
+    planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} /></Part></AutomationsCtx.Provider>;
   return (
     <PicturesCtx.Provider value={pictures}>
     {/* paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
         the conversation (and a side chat or subagent beside it) is a smooth sheet on it */}
-    <div className="tz-desk-grain flex h-screen flex-col overflow-hidden bg-desk">
-    {/* relative z-[1]: keeps the static Sidebar cleanly above .tz-desk-grain::before (review 25, P4) */}
-    <div data-tauri-drag-region className="relative z-[1] grid min-h-0 flex-1 overflow-hidden"
+    <div className="tz-desk-grain tz-frame flex h-screen flex-col bg-desk">
+    {/* no level of its own: a dialog in it has to lie over the status bar too */}
+    <div data-tauri-drag-region className="tz-frame relative grid min-h-0 flex-1"
       // the right column is always a track (0 px when shut), so it slides: a track that came and went was a jump cut
       // SideChat and AgentPanel float over <main> when col.over (<1372 px with sidebar) so the reading column isn't crushed
-      style={{ gridTemplateColumns: [narrow ? null : "248px", "minmax(0, 1fr)", reviewing || auto || col.over ? "0px" : agentHere ? "440px" : side ? "380px" : panelOpen ? "var(--tz-panel)" : "0px"].filter(Boolean).join(" "), transition: "grid-template-columns .18s cubic-bezier(.2, 0, 0, 1)" }}>
+      style={{ gridTemplateColumns: [narrow ? null : sideOn ? "var(--tz-side)" : "0px", "minmax(0, 1fr)", reviewing || auto || col.over ? "0px" : agentHere ? "440px" : side ? "380px" : panelOpen ? "var(--tz-panel)" : "0px"].filter(Boolean).join(" "), transition: "grid-template-columns .18s cubic-bezier(.2, 0, 0, 1)" }}>
       {narrow ? <dialog ref={navDialog} id="conversation-drawer" aria-label="Conversations"
         onCancel={(e) => { e.preventDefault(); setNavOpen(false); }}
         onClick={(e) => { if (e.target === e.currentTarget) setNavOpen(false); }}
-        className="tz-enter fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[248px] max-w-none shadow-[var(--shadow-pop)] open:flex backdrop:bg-scrim">
+        className="tz-enter fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[248px] max-w-none bg-desk shadow-[var(--shadow-pop)] open:flex backdrop:bg-scrim">
         {sidebar}
-      </dialog> : <div className="flex min-h-0">{sidebar}</div>}
+      </dialog> : /* its ground lies under the sheet's shadow, what is on it over it (z-[1]): with that shadow drawn over its
+        list the Mac kept the sheet, and every level over it, as pictures of their own once the list scrolled: 113 MB for the
+        start page, 76 this way (review 55) */
+      <div inert={!sideOn} className="tz-frame relative flex min-h-0 min-w-0 justify-end bg-desk"><div className="relative z-[1] flex w-[var(--tz-side)] flex-none">{sidebar}</div>
+        {sideOn && <PanelEdge of="side" w={bar.w} max={bar.max} onSize={(w) => { setSideKept(w); localStorage.setItem(SIDE_W, String(w)); }} className="right-0 w-2 before:right-0" />}</div>}
       {/* relative: the review is a pane over the conversation (header and box too), not a dialog over the window. tz-keep: the
           reading column centred in the sheet, gliding with the work panel's slide, its text on the box's edges where
           scrollbars always show (design review 14; styles.css .tz-col); a side chat or a subagent's sheet beside it centres
-          it in what is left, as before */}
-      <main className={`relative mr-2 mt-[calc(8*var(--tz-pt))] flex min-h-0 min-w-0 flex-col overflow-hidden rounded-xl bg-main shadow-sheet ${narrow ? "ml-2" : ""} ${side || agentHere ? "" : "tz-keep"}`}>
+          it in what is left, as before. --tz-lights: where the Mac's traffic lights end on its top row, with no sidebar beside it */}
+      <div className="flex min-h-0 min-w-0 flex-col" style={{ "--tz-lights": noSide && macOverlay ? "calc(92 * var(--tz-pt) - 8px)" : "0px" } as CSSProperties}>
+      <main className={`tz-frame relative mr-2 mt-[calc(8*var(--tz-pt))] flex min-h-0 min-w-0 flex-1 flex-col rounded-xl bg-main shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""} ${side || agentHere ? "" : "tz-keep"}`}>
         {/* the window's top row (design review 12, A2): 40 points, centred on the traffic lights' line whatever the text size
-            (`--tz-pt`, styles.css); in a narrow window on a Mac the lights sit on it, so it starts after them. A drag region,
+            (`--tz-pt`, styles.css); with no sidebar on a Mac the lights sit on it, so it starts after them. A drag region,
             its title too */}
-        <header data-tauri-drag-region="deep" className={`flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center justify-between gap-3 border-b border-line-soft pr-4 ${narrow && macOverlay ? "pl-[calc(92*var(--tz-pt)-8px)]" : "pl-7"}`}>
+        <header data-tauri-drag-region="deep" className="flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center justify-between gap-3 border-b border-line-soft pl-[max(28px,var(--tz-lights))] pr-4 transition-[padding] duration-[.18s] ease-calm">
           <div className="flex min-w-0 flex-1 items-center gap-2 font-medium">
-            {narrow && <button onClick={(e) => { e.currentTarget.focus(); setNavOpen(true); }} aria-label={needYou ? `Conversations, ${needYou}` : "Conversations"} aria-haspopup="dialog" aria-controls="conversation-drawer" title={needYou ? `Conversations: ${needYou}` : "Conversations"} className={`${macOverlay ? "" : "-ml-3"} relative grid size-7 flex-none place-items-center rounded-md text-muted hover:text-ink`}><PanelLeft size={16} strokeWidth={1.5} />{needYou && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-[7px] rounded-full bg-warn shadow-[0_0_0_2px_var(--main)]" />}</button>}
-            {inTauri && folder ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} apps={openApps} home={home} title={title} onTerminal={side ? undefined : openTerminal}
+            {noSide && <button data-side-show onClick={(e) => { e.currentTarget.focus(); if (narrow) setNavOpen(true); else foldSide(true); }} aria-label={needYou ? `Conversations, ${needYou}` : "Conversations"} {...(narrow ? { "aria-haspopup": "dialog", "aria-controls": "conversation-drawer" } as const : {})}
+              title={`${needYou ? `Conversations: ${needYou}` : narrow ? "Conversations" : "Show the sidebar"} (${keysOf("⌘B")})`} className={`${macOverlay ? "" : "-ml-3"} relative grid size-7 flex-none place-items-center rounded-md text-muted hover:text-ink`}><PanelLeft size={16} strokeWidth={1.5} />{needYou && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-[7px] rounded-full bg-warn shadow-[0_0_0_2px_var(--main)]" />}</button>}
+            {inTauri && folder ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} apps={openApps} home={home} title={title} context={view ? { profile: view.profile, untrusted: view.untrusted, info: ctxBy[active] ?? null, onSettings: settingsAt } : undefined} onTerminal={side && termAt === "side" ? undefined : openTerminal}
               onOpenCli={() => toTerminal(folder)}
               dirs={view?.add_dirs ?? []} onAddDir={side ? undefined : addFolder} onRemoveDir={side ? undefined : removeFolder} />
               : <span className="min-w-0 max-w-[30%] truncate text-muted">{place}</span>}
-            {inTauri && folder && view && <ContextChip profile={view.profile} dirs={view.add_dirs ?? []} untrusted={view.untrusted}
-              info={ctxBy[active] ?? null} home={home} onSettings={(tab) => settingsAt(tab)} />}
-            {inTauri && folder && view?.worktree_isolated && <WorktreeOnly path={view.worktree_isolated.path} home={home} onLeave={side ? undefined : () => say(LEAVE_WORKTREE)} />}<span className="text-faint" aria-hidden="true">/</span><h1 key={`title:${active}`} title={firstAsked || title} className={`tz-enter truncate text-[inherit] font-[inherit] ${view && more ? "max-w-[60%] flex-none" : ""} min-w-0`}>{title}</h1>
-            {view && more && <span title={firstAsked || title} className="min-w-0 truncate text-[12px] font-normal text-faint">— {more}</span>}</div>
+            {inTauri && folder && view?.worktree_isolated && <WorktreeOnly path={view.worktree_isolated.path} home={home} onLeave={side ? undefined : () => say(LEAVE_WORKTREE)} />}
+            {/* the title once the message it is made of has scrolled away: until then it stood three times on one screen, here,
+                in the sidebar and in the message (review 55). Always there to a screen reader */}
+            <span key={`title:${active}`} className={`flex min-w-0 items-center gap-2 transition-[opacity,transform] duration-200 ease-calm ${titled ? "" : "pointer-events-none translate-y-1 opacity-0"}`}><span className="text-faint" aria-hidden="true">/</span>
+              <h1 title={firstAsked || title} className="min-w-0 truncate text-[inherit] font-[inherit]">{title}</h1></span></div>
           <div className="flex flex-none items-center gap-1.5">
             {lanes && <LanesChip lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))} activeTid={active} onSwitch={show} onCompare={() => setShowLanes(true)} />}
             <HeaderCtx.Provider value={{ modelLabel: modelLabel(models?.choices.find((c) => c.current)?.model ?? session.model), effort: session.effort,
               branch: session.branch, changed: session.changed, review: inTauri && folder ? () => setReviewing({ scope: "uncommitted" }) : undefined,
               side: inTauri && view?.session_id ? () => (side ? sideCloseRequest.current?.() : openSide(active)) : undefined, sideOpen: !!side,
+              terminal: inTauri && view && (termAt === "bottom" || !side) ? () => (termOpen ? hideTerminal() : openTerminal()) : undefined, terminalOpen: termOpen, terminalBusy: !termOpen && (allTerms[keyOf(folder)]?.list ?? []).some((x) => x.running),
               pr: pr ? prChip(pr) : null, openPr: () => setShowPr(true), cost: usage.threadCost, panelOpen: panelOpen && !side && !agentHere, togglePanel: side || agentHere ? undefined : togglePanel,
               files: changes }}>
               <Slot name="header.actions" props={{ data, folder }} />
@@ -1823,17 +2147,20 @@ export default function App() {
           <div className="min-w-0 flex-1"><span className="font-medium text-ink-2">Read-only demo</span><span className="block">Example conversation, no agent connected. Nothing is sent.</span></div>
           <button onClick={flipTheme} title="Switch light and dark theme" className="flex-none rounded-md border border-line px-2 py-1 text-ink-2 hover:bg-hover">Light / dark</button>
         </div>}
-        <div key={`view:${active}`} className="tz-enter flex min-h-0 flex-1 flex-col">
+        {/* the start page's parts come in by themselves, around its box (Start.tsx); a first message comes up under it; from
+            one conversation to another a short fade, over the copy of what was there (lib/glide.ts) */}
+        <div key={page} className={`${pageIn.current.how} flex min-h-0 flex-1 flex-col`}>
         {failed ? <CoreFailed error={error!} folder={folder} onRetry={restart} onChat={() => open(null)} onPick={pick} />
-        : fresh ? <Start home={home} place={folder ? placeName(folder) : null} composer={composer} recent={startRecent}
+        : fresh ? <Part name="The start page"><Start home={home} place={folder ? placeName(folder) : null} composer={composer} recent={recents}
             onSuggest={(text) => { setDraft({ text, append: true, n: Date.now() }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus()); }} onResume={(r) => open(r.dir, r.id)} onFolder={pick}
             // the day's ledger is the whole machine's: on a project's page it read as that project's (review 18), which the run
             // log's rows cannot tell apart; the project's page says what it is for instead
-            today={folder ? null : todayOf(rows)} onUsage={() => setOverlay("usage")}
-            projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: placeName(p), count: Object.values(totals[p] ?? {}).reduce((a, b) => a + b, 0) || (sessions[p]?.length ?? 0) }))} onProject={(p) => open(p)} />
+            today={folder ? null : rows ? todayOf(rows) : "soon"} onUsage={() => setOverlay("usage")}
+            projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: placeName(p), count: Object.values(totals[p] ?? {}).reduce((a, b) => a + b, 0) || (sessions[p]?.length ?? 0) }))} onProject={(p) => open(p)} /></Part>
+        : resuming && !view ? <Coming sent={held} />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was
-        : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} place={side ? undefined : draftKey} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
+        : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Part key={active} name="This conversation" note="It is saved as it was.">{unread ? <Unread error={unread} /> : <Transcript key={active} place={side ? undefined : draftKey} onTop={(on) => setTopSeen(on ? active : null)} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
           onEditHeld={inTauri ? (text) => { removeHeld(active, text); setDraft({ text, append: true, n: Date.now() }); } : undefined}
           onRemoveHeld={inTauri ? (text) => removeHeld(active, text) : undefined}
           onFork={inTauri && view?.session_id ? forkFrom : undefined}
@@ -1847,27 +2174,32 @@ export default function App() {
           onDiff={inTauri ? (turn, path) => setReviewing({ scope: "turn", turn, path }) : undefined} onReview={inTauri ? (turn) => setReviewing({ scope: "turn", turn }) : undefined}
           onUndo={inTauri ? (turn) => core.undo(turn) : undefined} onRedo={inTauri ? (turn) => { core.redo(turn).catch(() => {}); } : undefined}
           onStop={inTauri ? stop : undefined} onChangeModel={inTauri ? () => { stop(); chooseModel(); } : undefined} onChooseModel={inTauri ? chooseModel : undefined}
-          onProviders={inTauri ? (p) => { setKeyFocus(p ?? null); settingsAt("Providers"); } : undefined}
-          waiting={busy ? view?.waiting : null} quietSince={busy ? view?.quiet_since : null} provider={choice?.provider} /></SubOpen.Provider></MarkdownPeekCtx.Provider>}
+          otherFree={otherFree} onOtherFree={inTauri ? goOnWith : undefined}
+          // (a model server of your own has its key in its dialog, not among the providers: review 55)
+          onProviders={inTauri ? (p) => { const own = p == null && choice?.model_server && models?.servers?.find((s) => s.url === choice.url); if (own) { setManageServers(own.url); return; } setKeyFocus(p ?? null); settingsAt("Providers"); } : undefined}
+          waiting={busy ? view?.waiting : null} quietSince={busy ? view?.quiet_since : null} provider={choice?.provider} />}</Part></SubOpen.Provider></MarkdownPeekCtx.Provider>}
         </div>
-        {diff && <DiffView diff={diff} onClose={() => setDiff(null)} />}
-        {reviewing && <ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
+        {diff && <Part name="The diff" onClose={() => setDiff(null)}><DiffView diff={diff} onClose={() => setDiff(null)} /></Part>}
+        {reviewing && <Part name="Review" onClose={() => setReviewing(null)}><ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
           work={`${busy} ${view?.changes?.length ?? 0} ${view?.blocks.length ?? 0}`} onClose={() => setReviewing(null)} onSend={(text) => say(text)}
-          foot={view?.asking && <Approval keys={false} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)} />} />}
-        {auto && <AutomationsView key={JSON.stringify(auto)} data={autos} start={auto} models={models} onModels={() => { core.models().catch(() => {}); }} onClose={() => setAuto(null)}
+          git={folder ? { id: active, folder, branch, busy, pr: pr ?? null, onDone: (step) => { setGitDone((n) => n + 1); if (step !== "commit") askPr(active); }, openPr: () => setShowPr(true) } : undefined}
+          foot={view?.asking && <Approval keys={false} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)} />} /></Part>}
+        {auto && <Part name="Automations" onClose={() => setAuto(null)}><AutomationsView key={JSON.stringify(auto)} data={autos} start={auto} models={models} onModels={() => { core.models().catch(() => {}); }} onClose={() => setAuto(null)}
           places={[{ label: "Chat", hint: "No folder: a general question", path: null }, ...projects.map((p) => ({ label: placeName(p), hint: tilde(p, home), path: p }))]}
-          onSave={(id, d, on) => { core.automationSave(id, d, on).then(() => toast(id ? `Saved “${d.name}”` : `“${d.name}” is on`, { kind: "ok", key: "auto" })).catch(couldNot("save it")); }}
-          onOn={(id, on) => { core.automationOn(id, on).catch(couldNot(on ? "turn it on" : "turn it off")); }} onClosed={(on) => { core.automationsClosed(on).catch(couldNot("change that")); }}
+          onSave={(id, d, on) => { core.automationSave(id, d, on).then(([made]) => toast(id ? `Saved “${d.name}”` : `“${d.name}” is on`, { kind: "ok", key: id ? "auto" : `on ${made}` })).catch(couldNot("save it")); }}
+          // ("… is on" stood beside a switch just turned off)
+          onOn={(id, on) => { dismissKey(`on ${id}`); core.automationOn(id, on).catch(couldNot(on ? "turn it on" : "turn it off")); }} onClosed={(on) => { core.automationsClosed(on).catch(couldNot("change that")); }}
           onRun={(a) => { core.automationRun(a.id).catch(couldNot("start it")); }} onStop={(a, r) => { core.automationStop(a.id, r.id).catch(couldNot("stop it")); }}
           onTry={(d) => core.automationSave(null, d, false).then(([id]) => core.automationRun(id).then(() => id, (e) => { couldNot("start it")(e); return id; }), (e) => { couldNot("try it")(e); return undefined; })}
-          onRemove={(id) => { const name = autos?.list.find((a) => a.id === id)?.name; core.automationRemove(id).then(() => toast(`Deleted “${name}”`, { key: "auto", action: { label: "Undo", run: () => { core.automationRemove(id, false).catch(couldNot("put it back")); } } })).catch(couldNot("delete it")); }}
-          onOpenRun={openRun} />}
+          onRemove={(id) => { const name = autos?.list.find((a) => a.id === id)?.name; dismissKey(`on ${id}`); core.automationRemove(id).then(() => toast(`Deleted “${name}”`, { key: "auto", action: { label: "Undo", run: () => { core.automationRemove(id, false).catch(couldNot("put it back")); } } })).catch(couldNot("delete it")); }}
+          onOpenRun={openRun} /></Part>}
         {/* what stands over the message box, and the box: in the reading column (tz-col), the 700 px ones on the box's edges */}
         <div className="tz-col flex flex-none flex-col">
           {view?.untrusted && (
             <div className="mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] text-ink-2">
               <span className="flex-1">This folder's settings run code ({view.untrusted}). tazuna works here without them until you trust it.</span>
-              <button onClick={() => core.trust().then(restart)} className={`${quietButton} font-medium`}>Trust folder</button>
+              {/* (its core starts again with the folder's settings: not under a reply or a commit, and what was said is read again) */}
+              <button disabled={busy || resuming || commits.some((c) => c.key === active)} title={busy ? "Once the reply has ended: tazuna starts again here with the folder's settings" : undefined} onClick={() => { core.trust().then(() => (fresh ? restart() : reopen(active))).catch(couldNot("trust it")); }} className={`${quietButton} font-medium`}>Trust folder</button>
             </div>
           )}
           {error && !failed && <div role="alert" className={`mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] ${error === REOPENING ? "text-muted" : "text-bad"}`}><span className="flex-1">{error}</span>
@@ -1918,7 +2250,7 @@ export default function App() {
               <button onClick={() => enableReady(active)} className={accentButton}>Enable</button>
             </div>
           )}
-          {codeView && <DiffView diff={{ turn: 0, path: `${codeView.title} / plugin.js`, text: codeView.text }} plain onClose={() => setCodeView(null)} />}
+          {codeView && <Part name="The code" onClose={() => setCodeView(null)}><DiffView diff={{ turn: 0, path: `${codeView.title} / plugin.js`, text: codeView.text }} plain onClose={() => setCodeView(null)} /></Part>}
           {/* claude's work that goes on after the reply: a subagent or a command in the background. The conversation looked
               idle while one ran and spent the plan (the user, 2026-11-20); the terminal says "1 working in background" */}
           {/* a subagent's state is the pill's (design review 15): the commands alone keep their row */}
@@ -1935,63 +2267,77 @@ export default function App() {
           )}
           {/* the subagents since your last message (S1 a of mockups/v15.html): centred over the box, in the flow; it stays
               until the next message goes */}
-          {batch.length > 0 && !fresh && !failed && <Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
-            onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense>}
-          {view?.asking && !reviewing && <Approval asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
-            onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} />}
+          {batch.length > 0 && !fresh && !failed && <Guard id="window: subagents" source="tazuna"><Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
+            onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense></Guard>}
+          {view?.asking && !reviewing && <Part name="The question" note="tazuna waits for your answer."><Approval asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
+            onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} /></Part>}
           {laterHere.length > 0 && <Later list={laterHere} onNow={(a) => { core.automationRemove(a.id).then(() => deliver(active, a.prompt, { draft: { text: a.prompt }, prompts: null })).catch(notSent); }}
-            onChange={(a) => openAuto({ id: a.id })} onRemove={(a) => { core.automationRemove(a.id).then(() => setDraft({ text: a.prompt, n: Date.now() })).catch(couldNot("take it back")); }} />}
+            onChange={(a) => openAuto({ id: a.id })} onRemove={(a) => { core.automationRemove(a.id).then(() => setDraft({ text: a.prompt, append: true, n: Date.now() })).catch(couldNot("take it back")); }} />}
           {!fresh && !failed && composer}
         </div>
       </main>
-      {agentHere && !col.over ? <div data-fades="under" className="flex min-h-0 justify-end overflow-hidden"><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
+      {/* the terminal, a sheet of its own under the conversation's (its button moves it to the work panel): it comes up from
+          the window's foot at its whole height, so its lines do not break anew as it slides. Kept once opened: put away, what
+          runs in it goes on. Shown at once as it opens: what is still hidden does not take the keyboard */}
+      {inTauri && termAt === "bottom" && termSeen && <div data-term inert={!termOn} style={{ height: termOn ? "calc(var(--tz-term-h) + 8px)" : "0px" }}
+        className={`relative flex-none duration-[.18s] ease-calm ${termOn ? "transition-[height]" : "invisible transition-[height,visibility]"}`}>
+        <section aria-label="Terminal" className={`absolute inset-x-0 top-2 mr-2 tz-frame flex h-[var(--tz-term-h)] flex-col rounded-t-xl bg-term shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""}`}>
+          <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} at="bottom" onMove={moveTerminal} onHide={hideTerminal} /></Suspense></Part></section>
+        {termOn && <PanelEdge of="term" w={term.h} max={term.max} onSize={(h) => { setTermKept(h); localStorage.setItem(TERM_H, String(h)); }} className="top-0 h-3 before:top-[3.5px]" />}
+      </div>}
+      </div>
+      {agentHere && !col.over ? <div data-fades="under" className="tz-frame flex min-h-0 min-w-0 justify-end"><Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
-          onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></div>
-        : side && !col.over ? <div data-fades="under" className="flex min-h-0 justify-end overflow-hidden"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
-          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always, id: side.view?.asking?.id })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers, id: side.view?.asking?.id })} /></div>
-        : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="flex min-h-0 min-w-0 flex-1 justify-end overflow-hidden"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} subs={subsTab} narrow={col.w < 300}>
-            <WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} /></WorkCtx.Provider></WorkPanel></div>
+          onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></Part></div>
+        : side && !col.over ? <div data-fades="under" className="tz-frame flex min-h-0 min-w-0 justify-end"><Part name="The side chat"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
+          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always, id: side.view?.asking?.id })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers, id: side.view?.asking?.id })} /></Part></div>
+        : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="tz-frame flex min-h-0 min-w-0 flex-1 justify-end"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}>
+            <WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} /></Part></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
           {!reviewing && !auto && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="-left-2 w-3 before:left-[3.5px]" />}</div>}
       {/* narrow windows: SideChat and AgentPanel float as lifted sheets over the conversation too */}
-      {agentHere && col.over && !reviewing && !auto && <AgentPanel over key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
+      {agentHere && col.over && !reviewing && !auto && <Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel over key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
-          onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} />}
-      {!agentHere && side && col.over && !reviewing && !auto && <SideChat over key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
-          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always, id: side.view?.asking?.id })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers, id: side.view?.asking?.id })} />}
+          onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></Part>}
+      {!agentHere && side && col.over && !reviewing && !auto && <Part name="The side chat"><SideChat over key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
+          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always, id: side.view?.asking?.id })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers, id: side.view?.asking?.id })} /></Part>}
       {/* the panel over the conversation, under its tab (design review 12, B2 of mockups/v9.html): where the sheet beside a
           300 px panel would be under 816 px; as wide as the panel beside (to 45% of the window); nothing under it moves */}
       {floating && <div ref={popRef} data-panel tabIndex={-1} aria-label="The work panel" className={`tz-pop fixed right-5 top-[calc(48*var(--tz-pt)+47px)] z-30 flex max-h-[calc(100vh-48*var(--tz-pt)-88px)] w-[var(--tz-panel,300px)] flex-col overflow-hidden rounded-xl border border-line-strong outline-none ${panelTab === "term" ? "h-[calc(100vh-48*var(--tz-pt)-88px)]" : ""}`}>
-        <WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} over subs={subsTab} narrow={col.w < 300}><WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} over /></WorkCtx.Provider></WorkPanel>
+        <WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} over subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}><WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} over /></Part></WorkCtx.Provider></WorkPanel>
         <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="left-0 w-1.5 before:left-0" /></div>}
       <Slot name="overlay" props={{ data }} />
-      {overlay === "palette" && <Palette actions={actions()} query={paletteQ}
+      {overlay === "palette" && <Part name="The search" onClose={() => setOverlay(null)}><Palette actions={actions()} query={paletteQ}
         searchDirs={[home, ...projects].filter((d): d is string => !!d)} placeName={(d) => (d === home ? "chat" : placeName(d))} home={home}
-        onOpenHit={inTauri ? (dir, h) => { open(dir, h.id); if (h.n) setLookBack({ handle: "", id: h.id, n: h.n, asked: h.asked ?? undefined, at: Date.now() }); } : undefined} onClose={() => setOverlay(null)} />}
-      {peek && inTauri && folder && <FilePeek req={peek} cwd={folder} extraDirs={view?.add_dirs ?? []}
+        onOpenHit={inTauri ? (dir, h) => { open(dir, h.id); if (h.n) setLookBack({ handle: "", id: h.id, n: h.n, asked: h.asked ?? undefined, at: Date.now() }); } : undefined} onClose={() => setOverlay(null)} /></Part>}
+      {peek && inTauri && folder && <Part name="The preview" onClose={() => setPeek(null)}><FilePeek req={peek} cwd={folder} extraDirs={view?.add_dirs ?? []}
         editor={editorOf(openApps) && APP_NAMES[editorOf(openApps)!]}
         onOpenEditor={(abs, line) => { const ed = editorOf(openApps); if (ed) core.openFile(abs, line, ed, folder, view?.add_dirs ?? []).catch((e) => toast(`Could not open file: ${e}`, { kind: "error" })); }}
-        onClose={() => setPeek(null)} />}
+        onClose={() => setPeek(null)} /></Part>}
       {overlay === "shortcuts" && <Shortcuts readOnly={!inTauri} onClose={() => setOverlay(null)} />}
-      {manageServers && <ModelServers key={active} tid={active} servers={models?.servers ?? []} onClose={() => setManageServers(false)}
-        onSaved={() => { setManageServers(false); chooseModel(); }} />}
-      {bestOf && <BestOfStart choices={models?.choices ?? []} initial={bestOf} onStart={(task, ms) => { setBestOf(null); startLanes(task, ms); }} onClose={() => setBestOf(null)} />}
-      {showLanes && lanes && <LanesView lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))}
-        onOpen={(tid) => { setShowLanes(false); show(tid); }} onKeep={keepLane} onClose={() => setShowLanes(false)} />}
+      <SharedReceipt />
+      {manageServers && <Part name="The model server’s page" onClose={() => setManageServers(false)}><ModelServers key={active} tid={active} servers={models?.servers ?? []} start={models?.servers?.find((s) => s.url === manageServers)} onClose={() => setManageServers(false)}
+        onSaved={() => { setManageServers(false); chooseModel(); }} /></Part>}
+      {bestOf && <Part name="The comparison" onClose={() => setBestOf(null)}><BestOfStart choices={models?.choices ?? []} initial={bestOf} onStart={(task, ms) => { setBestOf(null); startLanes(task, ms); }} onClose={() => setBestOf(null)} /></Part>}
+      {showLanes && lanes && <Part name="The comparison" onClose={() => setShowLanes(false)}><LanesView lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))}
+        onOpen={(tid) => { setShowLanes(false); show(tid); }} onKeep={keepLane} onClose={() => setShowLanes(false)} /></Part>}
       <Toaster />
-      {showPr && inTauri && <PrView pr={pr ?? null} worktree={inWorktree} busy={!!prBusy[active]} onClose={() => setShowPr(false)} onRefresh={() => askPr(active)}
-        onSend={(text) => { setShowPr(false); say(text); }} onRemoveWorktree={() => { setShowPr(false); setWt({ remove: { path: folder! } }); }} />}
-      {overlay === "usage" && inTauri && <UsageView onClose={() => setOverlay(null)} limits={view?.limits} balance={view?.balance} choices={models?.choices} claude={claude} sources={sources} />}
-      {overlay === "setup" && inTauri && <Setup onSettings={(tab = "Providers") => { localStorage.setItem(SETUP, "1"); localStorage.setItem(TAB, tab); setOverlay("settings"); }}
+      {/* (one that cannot ask does not keep the window) */}
+      {leaving === "ask" && <Guard id="window: leaving" source="tazuna" fallback={() => <LeaveAnyway />}><Leave going={going} onStay={() => setLeaving(null)} onLater={() => setLeaving("wait")} onNow={() => { core.leave(true).catch(() => {}); }} /></Guard>}
+      {restarting && !leaving && <Guard id="window: restarting" source="tazuna" fallback={() => null}><Leave restart going={going.filter((g) => g.state === "command")} onStay={() => restarting(false)} onNow={() => restarting(true)} /></Guard>}
+      {showPr && inTauri && <Part name="The pull request’s page" onClose={() => setShowPr(false)}><PrView pr={pr ?? null} worktree={inWorktree} busy={!!prBusy[active]} onClose={() => setShowPr(false)} onRefresh={() => askPr(active)}
+        onSend={(text) => { setShowPr(false); say(text); }} onOpen={() => { setShowPr(false); toCommit("branch"); }} onRemoveWorktree={() => { setShowPr(false); setWt({ remove: { path: folder! } }); }} /></Part>}
+      {overlay === "usage" && inTauri && <Part name="Usage" onClose={() => setOverlay(null)}><UsageView onClose={() => setOverlay(null)} limits={view?.limits} balance={view?.balance} choices={models?.choices} claude={claude} sources={sources} /></Part>}
+      {overlay === "setup" && inTauri && <Part name="The setup" onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); }}><Setup onSettings={(tab = "Providers") => { localStorage.setItem(SETUP, "1"); localStorage.setItem(TAB, tab); setOverlay("settings"); }}
         // closed at the first start: the focus goes to the box, where the first message is typed (it fell to the page)
-        onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); setTimeout(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus(), 50); }} />}
-      {overlay === "settings" && inTauri && <SettingsView onClose={() => { setKeyFocus(null); setOverlay(null); }} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder}
+        onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); setTimeout(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus(), 50); }} /></Part>}
+      {overlay === "settings" && inTauri && <Part name="Settings" onClose={() => { setKeyFocus(null); setOverlay(null); }}><SettingsView onClose={() => { setKeyFocus(null); setOverlay(null); }} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder}
         onModelServers={() => { setKeyFocus(null); setOverlay(null); setManageServers(true); }}
-        onBack={() => setOverlay("settings")} running={working} onEnable={(w, on) => widgets.enable(w.id, w.print!, on).finally(reloadWidgets)} onRemove={removeWidget} onChanged={reloadWidgets} />}
+        onBack={() => setOverlay("settings")} running={working} onEnable={(w, on) => widgets.enable(w.id, w.print!, on).finally(reloadWidgets)} onRemove={removeWidget} onChanged={reloadWidgets} /></Part>}
     </div>
-    {inTauri ? <StatusBar usage={usage} version={appVersion} idle={fresh || failed} numbers={numbersAt === "bar"} accounts={accts} here={hereAccts} turns={turnsOf(messages)} busy={busy} cache={view?.cache}
+    {inTauri ? <Guard id="window: status bar" source="tazuna"><StatusBar usage={usage} version={appVersion} idle={fresh || failed} numbers={numbersAt === "bar"} accounts={accts} here={hereAccts} turns={turnsOf(messages)} busy={busy} cache={view?.cache}
       canCompact={view?.compact} compacting={view?.compacting} blocks={view?.blocks.length} onCompact={compact} thread={active}
-      onRefresh={haveView ? () => readAccounts() : undefined} refreshing={acct.busy} readAt={readAt} />
+      onRefresh={haveView ? () => readAccounts() : undefined} refreshing={acct.busy} readAt={readAt} /></Guard>
       : <footer aria-label="Demo status" className="flex h-7 flex-none items-center bg-desk px-3.5 text-[12px] text-muted">Example data, not live usage</footer>}
     </div>
     </PicturesCtx.Provider>
@@ -2005,7 +2351,7 @@ function turnsOf(messages: Message[]): Turn[] {
   let asked = "";
   for (const m of messages) {
     if (m.role === "user") asked = m.text;
-    else if (m.role === "agent" && m.meta) out.push({ ...m.meta, title: shortTitle(asked) || "(no message)", calls: m.meta.calls?.length, in: m.meta.in ?? 0, out: m.meta.out ?? 0 });
+    else if (m.role === "agent" && m.meta) out.push({ ...m.meta, title: shortTitle(asked) || "(no message)", calls: m.meta.calls?.length, models: m.meta.calls?.flatMap((c) => c.model ?? []), in: m.meta.in ?? 0, out: m.meta.out ?? 0 });
   }
   return out;
 }
@@ -2019,11 +2365,18 @@ function lastCost(v: View): number {
 /** Changes whenever a conversation's reply starts or ends (or one opens or closes): what is read again after a reply. */
 const endedKey = (ts: Thread[]) => ts.map((t) => `${t.tid}:${busyView(t.view) ? 1 : 0}`).join(",");
 
-/** The window's width, kept as it is resized. */
-function useWidth() {
-  const [w, setW] = useState(() => window.innerWidth);
-  useEffect(() => { const on = () => setW(window.innerWidth); window.addEventListener("resize", on); return () => window.removeEventListener("resize", on); }, []);
-  return w;
+/** Whether `on` has held for `ms`, of the thing `of`. */
+function useAfter(on: boolean, ms: number, of: string) {
+  const [past, set] = useState<string | null>(null);
+  useEffect(() => { if (!on) { set(null); return; } const t = setTimeout(() => set(of), ms); return () => clearTimeout(t); }, [on, ms, of]);
+  return on && past === of;
+}
+
+/** The window's width and height, kept as it is resized. */
+function useSize() {
+  const [size, set] = useState(() => [window.innerWidth, window.innerHeight]);
+  useEffect(() => { const on = () => set([window.innerWidth, window.innerHeight]); window.addEventListener("resize", on); return () => window.removeEventListener("resize", on); }, []);
+  return size;
 }
 
 /** The files a conversation changed and has not undone, each once with its lines summed over the turns. */
@@ -2048,6 +2401,8 @@ const titleOf = (first?: string) => shortTitle(first) || "New conversation";
 
 /** The header's built-in chips read this (and a plugin replacing one can too). */
 export const HeaderCtx = createContext<{ modelLabel: string; effort: string; branch: string; changed: number; review?: () => void; side?: () => void; sideOpen?: boolean;
+  /** the terminal's button: whether it shows, and whether a command runs in it out of sight */
+  terminal?: () => void; terminalOpen?: boolean; terminalBusy?: boolean;
   pr?: string | null; openPr?: () => void; cost?: number; panelOpen?: boolean; togglePanel?: (e?: { currentTarget: EventTarget | null }) => void;
   /** the files this conversation changed, counted on the work panel's switch */
   files?: number }>({ modelLabel: "", effort: "", branch: "", changed: 0 });
@@ -2071,18 +2426,28 @@ function SideChip() {
     className={`grid size-7 place-items-center rounded-md ${h.sideOpen ? "bg-field text-ink hover:bg-hover" : "text-muted hover:text-ink"}`}><MessagesSquare size={16} strokeWidth={1.5} /></button> : null;
 }
 slots.register({ id: "header.side", slot: "header.actions", order: 40, source: "tazuna", render: SideChip });
+function TerminalChip() {
+  const h = useContext(HeaderCtx), what = `${h.terminalOpen ? "Hide" : "Open"} the terminal`;
+  return h.terminal ? <button data-panel="term" onClick={h.terminal} aria-pressed={h.terminalOpen} aria-label={h.terminalBusy ? `${what}: a command is running` : what} title={`${what} (${keysOf("⌘J")})${h.terminalBusy ? ": a command is running" : ""}`}
+    className={`relative grid size-7 place-items-center rounded-md ${h.terminalOpen ? "bg-field text-ink hover:bg-hover" : "text-muted hover:text-ink"}`}><SquareTerminal size={16} strokeWidth={1.5} />
+    {h.terminalBusy && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-[7px] rounded-full bg-live shadow-[0_0_0_2px_var(--main)]" />}</button> : null;
+}
+slots.register({ id: "header.terminal", slot: "header.actions", order: 45, source: "tazuna", render: TerminalChip });
 /** The apps the folder's menu opens it in, by the ids the shell sends. */
 const APP_NAMES: Record<string, string> = { files: filesApp.replace(/^the f/, "F"), terminal: "Terminal", vscode: "VS Code", cursor: "Cursor", zed: "Zed", windsurf: "Windsurf" };
 /** Where the conversation works (design review 14, A and S1-a of mockups/v14.html): the folder's name and its branch, one
  * button whose menu holds the path, the work panel's terminal there, the file manager, Copy path and the other apps it
  * opens in (the header's "Open in" until then). A short header drops the branch first: when the folder's name would be cut,
  * or the title cut under 120 px. */
-function FolderPlace({ path, name, branch, apps, home, title, onTerminal, onOpenCli, dirs = [], onAddDir, onRemoveDir }: { path: string; name: string; branch: string | null; apps: string[]; home: string | null; title: string; onTerminal?: () => void;
+function FolderPlace({ path, name, branch, apps, home, title, context, onTerminal, onOpenCli, dirs = [], onAddDir, onRemoveDir }: { path: string; name: string; branch: string | null; apps: string[]; home: string | null; title: string; onTerminal?: () => void;
+  /** what goes with each message here (`ContextInfo`), a page of its own in the menu */
+  context?: Omit<Parameters<typeof ContextInfo>[0], "home" | "onBack" | "onSettings"> & { onSettings: (tab: string) => void };
   /** resume this conversation in the user's external terminal CLI (review 24, S6) */
   onOpenCli?: () => void;
   /** the folders added to the conversation (the core's `add_dirs`), Add folder… and a folder's × */
   dirs?: string[]; onAddDir?: () => void; onRemoveDir?: (path: string) => void }) {
   const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null), chip = useRef<HTMLSpanElement>(null);
+  const [inside, setInside] = useState(false), tokens = (context?.info?.instructions_tokens ?? 0) + (context?.info?.mcp_tokens ?? 0);
   useLayoutEffect(() => {
     // (the title, too: a new one, or another conversation's, cuts or frees the header with no resize)
     const c = chip.current, head = c?.closest("header"), h1 = head?.querySelector("h1"), label = c?.previousElementSibling;
@@ -2099,13 +2464,15 @@ function FolderPlace({ path, name, branch, apps, home, title, onTerminal, onOpen
   const ico = { size: 14, strokeWidth: 1.5, className: "flex-none text-muted" };
   const others = [...apps.filter((a) => a !== "files" && a !== "terminal"), ...apps.filter((a) => a === "terminal")];
   return <>
-    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} aria-haspopup="menu" aria-expanded={!!at} title={tilde(path, home)}
+    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setInside(false); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }} aria-haspopup="menu" aria-expanded={!!at} title={tilde(path, home)}
       className={`-ml-1.5 flex h-7 min-w-0 max-w-[45%] flex-none items-center gap-1.5 rounded-md pl-1.5 pr-1 ${at ? "bg-hover text-ink-2" : "text-muted hover:text-ink-2"}`}>
       <Folder size={14} strokeWidth={1.5} className="flex-none text-faint" /><span className="truncate">{name}</span>
       {branch && <span ref={chip} className="flex h-[22px] min-w-0 flex-none items-center gap-[5px] rounded-full border border-line px-2 text-[12px] font-normal text-ink-2 [&[hidden]]:hidden">
         <GitBranch size={12} strokeWidth={1.75} className="flex-none text-faint" /><span className="max-w-[160px] truncate">{branch}</span></span>}
       <ChevronDown size={13} strokeWidth={1.5} className="flex-none text-faint" /></button>
-    {at && <PopMenu at={at} label="Folder" anchor={button.current} onClose={() => setAt(null)}>
+    {at && inside && context && <PopMenu key="context" at={at} label="Instructions and tools" anchor={button.current} onClose={() => setAt(null)}>
+      <ContextInfo {...context} home={home} onBack={() => setInside(false)} onSettings={(tab) => { setAt(null); context.onSettings(tab); }} /></PopMenu>}
+    {at && !(inside && context) && <PopMenu key="folder" at={at} label="Folder" anchor={button.current} onClose={() => setAt(null)}>
       <div className="truncate px-3 pb-1.5 pt-1 font-mono text-[11.5px] text-faint" title={path}>{tilde(path, home)}</div>
       <MenuRule />
       {onTerminal && item(<SquareTerminal {...ico} />, "Open terminal here", onTerminal)}
@@ -2120,46 +2487,40 @@ function FolderPlace({ path, name, branch, apps, home, title, onTerminal, onOpen
           className="grid size-6 flex-none place-items-center rounded-md text-faint hover:bg-hover hover:text-ink"><X size={13} strokeWidth={1.5} /></button>}
       </div>)}
       {onAddDir && item(<FolderPlus {...ico} />, "Add folder…", onAddDir)}
+      {context && <><MenuRule />
+        <button role="menuitem" title="What goes to the model with each message here" onClick={() => setInside(true)} className={menuItem}><Layers {...ico} /><span className="flex-1">Instructions and tools</span>
+          {tokens > 0 && <span className="text-[11.5px] tabular-nums text-faint">~{short(tokens)} tokens</span>}<ChevronRight size={13} strokeWidth={1.5} className="-mr-1 flex-none text-faint" /></button></>}
       {others.length > 0 && <MenuRule />}
       {others.map((a) => item(<SquareArrowOutUpRight {...ico} />, `Open in ${APP_NAMES[a] ?? a}`, () => { if (a !== "terminal") localStorage.setItem(EDITOR, a); core.openIn(path, a).catch((e) => console.error(e)); }))}
     </PopMenu>}
   </>;
 }
 
-/** Active Context Inspector pill in a project header (review 24 S3 + review 25 S1/P4): displays real core-loaded
- * instruction files (including ~/.claude/CLAUDE.md and untracked/gitignored rules) + estimated token overhead. */
-function ContextChip({ profile, dirs, untrusted, info, home, onSettings }: {
-  profile: string; dirs: string[]; untrusted?: string | null;
+/** What goes to the model with each message of a conversation, in the folder's menu: the instruction files found, the MCP
+ * servers whose tools are described to it, the hook that runs after a reply, each with its size (the header's "Context" chip
+ * until review 55). */
+function ContextInfo({ profile, untrusted, info, home, onBack, onSettings }: {
+  profile: string; untrusted?: string | null;
   info: { instructions: { label: string; tokens: number }[]; instructions_tokens: number; mcp_on: boolean; mcp_servers: string[]; mcp_tokens: number; hook: string | null } | null;
-  home: string | null; onSettings: (tab: string) => void;
+  home: string | null; onBack: () => void; onSettings: (tab: string) => void;
 }) {
-  const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null);
-  const rules = info?.instructions ?? [];
-  const mcpCount = info?.mcp_on ? info.mcp_servers.length : 0;
-  const count = rules.length + mcpCount + (info?.hook ? 1 : 0) + dirs.length;
-  const tokEst = (info?.instructions_tokens ?? 0) + (info?.mcp_tokens ?? 0);
-  const fmtTok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+  const row = (name: string, what: string | null, none: string, tokens = 0) => (
+    <div className="px-3 py-[5px] text-[12px]">
+      <div className="flex items-baseline justify-between gap-6 text-muted">{name}{tokens > 0 && <span className="text-[11.5px] tabular-nums text-faint">~{short(tokens)} tokens</span>}</div>
+      <div className={`break-words ${what ? "font-mono text-[11.5px] text-ink" : "text-faint"}`}>{what ? tilde(what, home) : none}</div>
+    </div>);
   return <>
-    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.left, y: r.bottom + 6 }); }}
-      aria-haspopup="menu" aria-expanded={!!at} title="Active session context: instructions, MCP servers, hooks and added folders"
-      className={`flex h-6 flex-none items-center gap-1 rounded-full border border-line px-2 text-[11.5px] font-normal max-[1120px]:hidden ${at ? "bg-hover text-ink" : "text-muted hover:bg-hover hover:text-ink"}`}>
-      <Layers size={11} strokeWidth={1.75} className="flex-none text-faint" />
-      <span>Context{count > 0 ? ` ${count}` : ""}</span>
-    </button>
-    {at && <PopMenu at={at} label="Active context" anchor={button.current} onClose={() => setAt(null)}>
-      <div className="flex items-center justify-between px-3 pb-1 pt-1 text-[11.5px] font-medium text-faint">
-        <span>Session context</span>
-        {tokEst > 0 && <span className="font-normal tabular-nums">~{fmtTok(tokEst)} tok</span>}
-      </div>
-      <div className="px-3 py-1 text-[12px] text-ink-2">Profile: <span className="font-mono text-ink">{profile || "repo"}</span>{untrusted && <span className="ml-1.5 text-warn">(untrusted)</span>}</div>
-      <div className="break-words px-3 py-1 text-[12px] text-ink-2">Instructions: {rules.length ? <><span className="font-mono text-ink">{rules.map((r) => r.label).join(", ")}</span>{info?.instructions_tokens ? <span className="ml-1 text-[11px] tabular-nums text-faint">(~{fmtTok(info.instructions_tokens)} tok)</span> : null}</> : <span className="text-faint">none found</span>}</div>
-      <div className="break-words px-3 py-1 text-[12px] text-ink-2">MCP servers: {info?.mcp_on && info.mcp_servers.length > 0 ? <><span className="font-mono text-ink">{info.mcp_servers.join(", ")}</span>{info.mcp_tokens > 0 && <span className="ml-1 text-[11px] tabular-nums text-faint">(~{fmtTok(info.mcp_tokens)} tok)</span>}</> : <span className="text-faint">{info?.mcp_on ? "none added" : "off"}</span>}</div>
-      <div className="break-all px-3 py-1 text-[12px] text-ink-2">After-turn hook: {info?.hook ? <span className="font-mono text-ink">{info.hook}</span> : <span className="text-faint">none</span>}</div>
-      {dirs.length > 0 && <div className="break-words px-3 py-1 text-[12px] text-ink-2">Added folders: <span className="font-mono text-ink">{dirs.map((d) => tilde(d, home)).join(", ")}</span></div>}
-      <MenuRule />
-      <button role="menuitem" onClick={() => { setAt(null); onSettings("Tools & plugins"); }} className={menuItem}>Manage MCP &amp; plugins…</button>
-      <button role="menuitem" onClick={() => { setAt(null); onSettings("General"); }} className={menuItem}>Configure project hook…</button>
-    </PopMenu>}
+    <button role="menuitem" onClick={onBack} className={`${menuItem} text-muted`}><ChevronLeft size={14} strokeWidth={1.5} className="flex-none text-muted" />Instructions and tools</button>
+    <MenuRule />
+    <div className="w-[300px]">
+      {row("Instructions", info?.instructions.map((r) => r.label).join(", ") || null, "None found", info?.instructions_tokens)}
+      {row("MCP servers", (info?.mcp_on && info.mcp_servers.join(", ")) || null, info?.mcp_on ? "None added" : "Off", info?.mcp_on ? info.mcp_tokens : 0)}
+      {row("After each reply", info?.hook ?? null, "Nothing runs")}
+      {row("Profile", `${profile || "repo"}${untrusted ? " (not trusted)" : ""}`, "")}
+    </div>
+    <MenuRule />
+    <button role="menuitem" onClick={() => onSettings("Tools & plugins")} className={menuItem}>Manage MCP and plugins…</button>
+    <button role="menuitem" onClick={() => onSettings("General")} className={menuItem}>Set what runs after a reply…</button>
   </>;
 }
 
@@ -2185,13 +2546,13 @@ function WorktreeOnly({ path, home, onLeave }: { path: string; home: string | nu
 
 type PanelTab = "work" | "term" | "subs";
 /** The work panel (design review 14, S2-a of mockups/v14.html): its tabs on the window's top row, Work (its sections),
- * Terminal and Subagents (design review 15), a dot on Terminal while a command runs there out of sight and on Subagents
- * while one works out of sight; one width for every tab (under 300 px the tabs drop their icons). A new tab is one more
- * option and one more body here. */
-function WorkPanel({ tab, onTab, folder, over, subs, narrow, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null; over?: boolean; narrow?: boolean;
+ * Terminal (where it was moved here: `onMoveTerm` moves it back under the conversation) and Subagents (design review 15), a
+ * dot on Terminal while a command runs there out of sight and on Subagents while one works out of sight; one width for every
+ * tab (under 300 px the tabs drop their icons). A new tab is one more option and one more body here. */
+function WorkPanel({ tab: asked, onTab, folder, over, subs, narrow, onMoveTerm, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null; over?: boolean; narrow?: boolean; onMoveTerm?: (to: "side" | "bottom") => void;
   /** the Subagents tab's body, and whether one works */
   subs: { body: ReactNode; busy: boolean }; children: ReactNode }) {
-  const busy = useTerms(keyOf(folder)).list.some((s) => s.running);
+  const busy = useTerms(keyOf(folder)).list.some((s) => s.running), tab = asked === "term" && !onMoveTerm ? "work" : asked;
   const pad = over ? "px-4" : "pl-2.5 pr-4";
   const icon = (I: typeof Bot) => <I size={14} strokeWidth={1.5} className="flex-none [.tz-narrow_&]:hidden" />;
   const dot = (title: string) => <span role="img" aria-label={title} title={title} className="size-1.5 flex-none rounded-full bg-live shadow-[0_0_0_3px_var(--live-soft)]" />;
@@ -2200,13 +2561,13 @@ function WorkPanel({ tab, onTab, folder, over, subs, narrow, children }: { tab: 
       <div className={`flex h-7 flex-none items-center ${pad} ${over ? "mt-3.5" : "mt-[calc(28*var(--tz-pt)-14px)]"}`}>
         <Segmented value={tab} onChange={onTab} label="The work panel shows" tabs="tz-panel" options={[
           ["work", <span className="flex items-center gap-1.5">{icon(PanelRight)}Work</span>],
-          ["term", <span className="flex items-center gap-1.5">{icon(SquareTerminal)}Terminal{busy && tab !== "term" && dot("A command is running")}</span>],
+          ...(onMoveTerm ? [["term", <span className="flex items-center gap-1.5">{icon(SquareTerminal)}Terminal{busy && tab !== "term" && dot("A command is running")}</span>] as const] : []),
           ["subs", <span className="flex items-center gap-1.5">{icon(Bot)}Subagents{subs.busy && tab !== "subs" && dot("A subagent is working")}</span>],
         ]} />
       </div>
       <div role="tabpanel" id={`tz-panel-${tab}`} aria-labelledby={`tz-panel-tab-${tab}`} className={`flex min-h-0 flex-1 flex-col ${tab === "term" ? `pt-3.5 ${pad}` : ""}`}>
-        {tab === "work" ? children : tab === "subs" ? <div className={`@container min-h-0 flex-1 overflow-y-auto pt-3.5 ${over ? "px-2.5 [--ring:var(--pop)]" : "pl-1 pr-2.5 [--ring:var(--desk)]"} [scrollbar-width:none]`}>{subs.body}</div>
-          : inTauri ? <Suspense fallback={null}><TerminalPane folder={folder} /></Suspense> : <p className="text-[12.5px] text-muted">The terminal runs in the desktop app.</p>}</div>
+        {tab === "work" ? children : tab === "subs" ? <div className={`@container tz-tiles min-h-0 flex-1 overflow-y-auto pt-3.5 ${over ? "px-2.5 [--ring:var(--pop)]" : "pl-1 pr-2.5 [--ring:var(--desk)]"} [scrollbar-width:none]`}>{subs.body}</div>
+          : inTauri ? <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} onMove={onMoveTerm} /></Suspense></Part> : <p className="text-[12.5px] text-muted">The terminal runs in the desktop app.</p>}</div>
     </div>
   );
 }
@@ -2272,17 +2633,17 @@ function LanesChip({ lanes, views, activeTid, onSwitch, onCompare }: {
 
 /** A send the core refused, as a notice over the box (design review 14: raw red text with backticks and a CLI hint): Claude
  * Code missing in words with its install page, any other refusal in its own words made readable; "Choose another model"
- * where the model is the cause. */
-function Refusal({ text, onModel }: { text: string; onModel: () => void }) {
+ * where the model is the cause (`onSetup`: none can run, so the ways to one). */
+function Refusal({ text, onModel, onSetup }: { text: string; onModel: () => void; onSetup?: () => void }) {
   const missing = /Claude Code \(the `claude` command\) is not installed|\bclaude not installed|starting claude[^:]*: (program not found|No such file)/i.test(text);
   const said = readableError(text);
   const model = missing || /\/model\b|claude|not signed in|no key|api key|provider/i.test(text);
   return (
     <div role="alert" className="mx-auto mb-2 flex max-w-[700px] items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-2 text-[12.5px] text-ink-2">
-      <span className="min-w-0 flex-1">{missing ? <span className="text-ink">Claude Code isn't installed.</span>
+      <span className="min-w-0 flex-1">{missing ? <span className="text-ink">{onSetup ? "Not sent: no model can run yet. Claude Code isn't installed." : "Claude Code isn't installed."}</span>
         : said.split(/(`[^`]+`)/).map((p, i) => (p.startsWith("`") ? <code key={i} className="font-mono text-[11.5px] text-ink">{p.slice(1, -1)}</code> : p))}</span>
       {missing && <button onClick={() => core.openLink("https://claude.com/claude-code").catch(() => {})} className={`flex-none ${quietButton}`}>Install page</button>}
-      {model && <button onClick={onModel} className={`flex-none ${quietButton}`}>Choose another model</button>}
+      {model && <button onClick={onSetup ?? onModel} className={`flex-none ${onSetup ? accentButton : quietButton}`}>{onSetup ? "Set up a model" : "Choose another model"}</button>}
     </div>
   );
 }

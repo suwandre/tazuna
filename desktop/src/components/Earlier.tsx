@@ -1,5 +1,6 @@
 import { Fragment, useMemo, type ReactNode } from "react";
 import { looked, searchedWords, type FoundMessage, type FoundTalk, type ReadPart } from "../lib/earlier";
+import { plain } from "../lib/ansi";
 import { Markdown } from "../lib/markdown";
 import { PicturesCtx } from "./Pictures";
 
@@ -89,7 +90,7 @@ function Part({ p }: { p: ReadPart }) {
     <div className="whitespace-pre-wrap break-words font-mono text-[11.5px]">
       {p.text}
       {p.input && <Given input={p.input} />}
-      {p.output && <div className={`mt-0.5 max-h-24 overflow-auto ${p.failed ? "text-bad" : "text-faint"}`}>{p.output}</div>}
+      {p.output && <div className={`mt-0.5 max-h-24 overflow-auto ${p.failed ? "text-bad" : "text-faint"}`}>{plain(p.output)}</div>}
     </div>
   );
   return <div className={`text-[11.5px] ${p.who === "error" ? "text-bad" : "text-faint"}`}>{p.text}</div>;

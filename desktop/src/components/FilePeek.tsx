@@ -69,7 +69,7 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
   return (
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-30 grid place-items-center bg-scrim p-8">
       <div ref={dialog} data-peek-dialog role="dialog" aria-modal="true" aria-label={`Preview ${req.path}`} tabIndex={-1} onMouseDown={(e) => e.stopPropagation()}
-        className={`${dialogShell(860)} h-[min(78vh,720px)] w-full! max-w-[min(860px,calc(100vw-4rem))]!`}>
+        className={`${dialogShell(860)} max-h-[min(78vh,720px)] min-h-[160px] w-full! max-w-[min(860px,calc(100vw-4rem))]!`}>
         <div className="flex items-center gap-2 border-b border-line-soft px-4 py-2.5">
           <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-ink" title={data?.abs ?? req.path}>
             {data?.path ?? req.path}{req.line ? <span className="text-accent-ink">:{req.line}</span> : null}
@@ -83,10 +83,11 @@ export function FilePeek({ req, cwd, extraDirs, editor, onOpenEditor, onClose }:
           )}
           <button type="button" onClick={onClose} aria-label="Close" title="Close (Esc)" className="grid size-6 flex-none place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        {/* (as tall as the file: fifteen lines stood in a window of 700 px, review 55) */}
+        <div className="relative flex min-h-0 flex-auto flex-col">
         <FindBar rootSelector="[data-peek-find-root]" placeholder="Find in this file" activeWhen={() => true}
           file={{ lines, start: startIdx, reveal: setWindowLine }} />
-        <div data-peek-find-root="" className="min-h-0 flex-1 overflow-auto bg-card py-2 font-mono text-[12px] leading-[1.55] select-text">
+        <div data-peek-find-root="" className="min-h-0 flex-auto overflow-auto bg-card py-2 font-mono text-[12px] leading-[1.55] select-text">
           {!data && !err && <div className="px-4 py-2 text-faint">Reading file…</div>}
           {err && <div className="px-4 py-2 text-muted">Couldn’t preview <span className="font-mono text-ink-2">{req.path}</span>: {err}.</div>}
           {chart && <img src={chart} alt={req.path} className="mx-auto mb-3 max-h-full max-w-full object-contain" />}

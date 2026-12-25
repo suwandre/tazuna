@@ -94,8 +94,8 @@ localStorage.setItem("tazuna.projects", JSON.stringify([PROJ]));
   for (let d = 0; d < 30; d++) for (let k = 0; k < (d * 7) % 5 + 1; k++) {
     const plan = (d + k) % 6 !== 0, model = plan ? (k % 3 ? "claude-opus-5-5" : "claude-sonnet-5-5") : "deepseek-v4.1-flash";
     // __BIG__ (the sweep): a heavy month, $12,345.67 paid and billions of tokens from the cache, for figures that must not be cut
-    if (window.__BIG__) { rows.push([now - d * 86400 - k * 600, model, "0.1.176", plan, plan ? 12 + ((d * k) % 7) * 2 : 800 + (k % 3) * 20, 2000, 500, 18_000_000, 1200, null, null, null, "auto", true, [], [], plan ? null : "SubRouter"]); continue; }
-    rows.push([now - d * 86400 - k * 600, model, d < 10 ? "0.1.176" : "0.1.170", plan, plan ? 0.3 + ((d * k) % 7) * 0.12 : 0.02 + (k % 3) * 0.01, 2000, 500, 40000, 1200, null, null, null, "auto", true, (d + k) % 9 === 0 ? ["stopped"] : [], (d + k) % 7 === 0 ? ["why"] : []]);
+    if (window.__BIG__) { rows.push([now - d * 86400 - k * 600, model, "0.1.176", plan, plan ? 12 + ((d * k) % 7) * 2 : 800 + (k % 3) * 20, 2000, 500, 18_000_000, 1200, null, null, null, "auto", plan ? null : "SubRouter"]); continue; }
+    rows.push([now - d * 86400 - k * 600, model, d < 10 ? "0.1.176" : "0.1.170", plan, plan ? 0.3 + ((d * k) % 7) * 0.12 : 0.02 + (k % 3) * 0.01, 2000, 500, 40000, 1200, null, null, null, "auto"]);
   }
   return rows; };
   T.invoke = async (cmd, args) => {
@@ -414,8 +414,8 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     MISTRAL = { model: "mistral-large-3", plan: false, provider: "Mistral", price_m: [2, 0.2, 6] },
     KEYED = { model: "claude-opus-5-5", plan: false, provider: "Anthropic API", price_m: [4, 0.4, 20] }, SUBR = { model: "glm-5.3", plan: false, provider: "SubRouter", price_m: [0.6, 0.11, 2.2] };
   const at = (i) => Math.max(midnight + 60, now - i * 300);
-  const today = [...Array.from({ length: 9 }, (_, i) => [at(i + 1), "claude-opus-5-5", "0.1.176", true, 0.2 + i * 0.05, 2000, 500, 40000, 1200, null, null, null, "auto", true, [], []]),
-    ...[0.12, 0.11, 0.1, 0.08].map((c, i) => [at(i + 10), "deepseek-v4.1-flash", "0.1.176", false, c, 3000, 0, 30000, 900, null, null, null, "auto", true, [], [], "SubRouter"])];
+  const today = [...Array.from({ length: 9 }, (_, i) => [at(i + 1), "claude-opus-5-5", "0.1.176", true, 0.2 + i * 0.05, 2000, 500, 40000, 1200, null, null, null, "auto"]),
+    ...[0.12, 0.11, 0.1, 0.08].map((c, i) => [at(i + 10), "deepseek-v4.1-flash", "0.1.176", false, c, 3000, 0, 30000, 900, null, null, null, "auto", "SubRouter"])];
   T.emit = (event, payload) => {
     const m = payload?.msg;
     if (m?.type === "usage") m.rows = window.__NO_TODAY__ ? m.rows.filter((r) => r[0] < midnight) : [...m.rows.filter((r) => r[0] < midnight), ...today];
@@ -651,7 +651,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     end() { const cs = live.calls.slice(p6.calls.length); clearInterval(this.timer); this.timer = 0;
       show({ ...live, activity: "Done", live: null, blocks: [...live.blocks, { kind: "text", text: "Added `logger.test.ts`: health checks log nothing, other routes log their pattern and latency.", live: false }, done(cs)] }); },
   };
-  const vibeRows = [1, 2, 3].map((d) => [midnight - d * 86400 + 3600, VIBE.model, "0.1.226", true, 0.06 + d * 0.01, 1500, 0, 150000, 900, "completed", "claimed", null, "live", true, [], [], "Mistral Vibe"]);
+  const vibeRows = [1, 2, 3].map((d) => [midnight - d * 86400 + 3600, VIBE.model, "0.1.226", true, 0.06 + d * 0.01, 1500, 0, 150000, 900, "completed", "claimed", null, "live", "Mistral Vibe"]);
   T.invoke = async (cmd, args) => {
     if (cmd === "op" && args.msg.op === "resume" && args.msg.id === "p6") { tid6 = tids.p6 = args.tid; setTimeout(() => show(p6), 10); return null; }
     if (cmd === "op" && args.msg.op === "resume" && args.msg.id === "p7") { tids.p7 = args.tid; setTimeout(() => T.view(args.tid, p7), 10); return null; }
@@ -661,7 +661,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     const m = payload?.msg, proj = m?.type === "sessions" && m.dirs.find((d) => d.dir === "/Users/x/api-gateway");
     if (proj && !proj.list.some((e) => e.id === "p6")) proj.list.push({ id: "p6", first: "Make the request logger skip health checks and log each request's latency", last_at: now - 4 * 3600, messages: 4, model: VIBE.model },
       { id: "p7", first: "Rename the config loader to loadSettings", last_at: now - 6 * 3600, messages: 2, model: "glm-5.3" });
-    if (m?.type === "usage") m.rows = window.__REFLESS_ONLY__ ? [1, 2].map((d) => [midnight - d * 86400 + 3600, "glm-5.3", "0.1.226", true, 0, 9800, 0, 9800, 600, "completed", "claimed", null, "live", true, [], [], "Z.ai Coding Plan"])
+    if (m?.type === "usage") m.rows = window.__REFLESS_ONLY__ ? [1, 2].map((d) => [midnight - d * 86400 + 3600, "glm-5.3", "0.1.226", true, 0, 9800, 0, 9800, 600, "completed", "claimed", null, "live", "Z.ai Coding Plan"])
       : [...m.rows, ...vibeRows];
     return emit(event, payload);
   };

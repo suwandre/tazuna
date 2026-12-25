@@ -14,6 +14,7 @@ import { Diagram } from "../components/Diagram";
 import { Pictures, PicturesCtx } from "../components/Pictures";
 import { math } from "./math";
 import { core, inTauri } from "./tazuna";
+import { wide } from "./wide";
 
 /** Provided by App/Transcript: Quick File Peek links only activate inside a project conversation (never dead links in
  * plain chats where `folder` is null; review 25, D6). */
@@ -296,7 +297,7 @@ function CodeBlock({ lang, lines }: { lang: string; lines: string[] }) {
       <div className="code-head"><span title={lang || undefined}>{lang || "code"}</span>
         <button type="button" className="ml-auto" aria-pressed={wrap} onClick={() => setWrap(!wrap)} title="Wrap long lines"><WrapText size={13} strokeWidth={1.5} />Wrap</button>
         <button onClick={() => copy(lines.join("\n"))} title="Copy the code"><CopyWords done={done != null} /></button></div>
-      <pre tabIndex={wrap ? undefined : 0} className={wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "outline-offset-[-2px]"}><code>{lines.map((l, i) => <Line key={i} line={l} lang={norm} />)}</code></pre>
+      <pre tabIndex={wrap ? undefined : 0} className={wrap ? "whitespace-pre-wrap [overflow-wrap:anywhere]" : "outline-offset-[-2px]"}><span className="tz-cut"><span ref={wide} className="tz-long"><code>{lines.map((l, i) => <Line key={i} line={l} lang={norm} />)}</code></span></span></pre>
     </div>
   );
 }

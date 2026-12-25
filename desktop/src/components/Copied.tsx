@@ -16,7 +16,7 @@ export async function toClipboard(text: string): Promise<boolean> {
 
 // "Copied" for a screen reader: the button's own words change under its focus, which none reads out
 let said: HTMLElement | undefined;
-function say(words: string) {
+export function say(words: string) {
   if (!said?.isConnected) { said = document.body.appendChild(document.createElement("div")); said.className = "sr-only"; said.setAttribute("aria-live", "polite"); }
   said.textContent = "";
   setTimeout(() => { said!.textContent = words; }, 60);
