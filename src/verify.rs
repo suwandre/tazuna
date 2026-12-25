@@ -214,7 +214,7 @@ fn users_of(cwd: &Path, pkgs: &str, o: Outcome, limit: Duration, checks: &Checks
     // a package that does not build: the change's, unless it did not build before either (a C library missing here)
     let unbuilt = go_unbuilt(&raw);
     if !unbuilt.is_empty() {
-        let before = on_last_commit(cwd, |at| go_unbuilt(&run_limited(at, &format!("go test -run '^$' {users}"), TIMEOUT, checks).1)).unwrap_or_default();
+        let before = without_change(cwd, checks, |at| go_unbuilt(&run_limited(at, &format!("go test -run '^$' {users}"), TIMEOUT, checks).1)).unwrap_or_default();
         if unbuilt.iter().any(|p| !before.contains(p)) {
             failed.push("(build)".into());
         }
@@ -303,6 +303,8 @@ pub struct Checks {
     /// When all of them together must have ended (`within`), and where Go builds meanwhile.
     until: Option<Instant>,
     go_tmp: Option<std::path::PathBuf>,
+    /// What stood before the run's own commits (runlog.rs `Run::base`), where it made some.
+    base: Option<String>,
 }
 
 #[derive(Default)]
@@ -329,7 +331,17 @@ impl Checks {
     /// The same checks with one time limit for all that is started from here on; past it they count as stopped. Go builds in
     /// `go_tmp`: a `go test` that is ended leaves its build there, up to 3.6 GB of Telegraf's (2026-12-25).
     fn within(&self, limit: Duration, go_tmp: &Path) -> Self {
-        Self { work: self.work.clone(), until: Some(Instant::now() + limit), go_tmp: Some(go_tmp.into()) }
+        Self { until: Some(Instant::now() + limit), go_tmp: Some(go_tmp.into()), ..self.clone() }
+    }
+
+    /// The same checks for a run that committed on top of `base`: what failed before its change is asked there.
+    pub fn since(&self, base: Option<String>) -> Self {
+        Self { base, ..self.clone() }
+    }
+
+    /// The commit without the run's change, for git and in words.
+    fn before(&self) -> (&str, &'static str) {
+        self.base.as_deref().map_or(("HEAD", "the last commit"), |b| (b, "the commit you started from"))
     }
 
     fn out_of_time(&self) -> bool {
@@ -396,7 +408,7 @@ pub fn check(cwd: &Path, tests: Option<String>, types: Option<(String, String)>,
     let mut o = tests.map(|c| {
         let run = |cmd: &str| {
             let (o, raw) = run_whole(cwd, cmd, TIMEOUT, checks);
-            (preexisting(o, &raw, |o| failing_before(cwd, &o.cmd, &o.failed, &raw, checks)), raw)
+            (preexisting(o, &raw, checks.before().1, |o| failing_before(cwd, &o.cmd, &o.failed, &raw, checks)), raw)
         };
         let (mut o, _) = run(&c);
         // cargo stops at the first test program with a failure, `pytest -x` at the first failure: behind one that was there
@@ -622,7 +634,7 @@ pub fn failure_key(o: &Outcome) -> String {
 /// agent as "not yours", and when all of them do, the run counts as verified. k6's TestStdLogOutputIsSet times out
 /// behind the bench's proxy on untouched code too; tazuna sent it back twice in every run, the agent proved twice by hand
 /// that it failed without its change, and one run cleared the proxy variables in the test to make it pass (2026-11-10).
-fn preexisting(mut o: Outcome, raw: &str, before: impl FnOnce(&Outcome) -> Option<Vec<String>>) -> Outcome {
+fn preexisting(mut o: Outcome, raw: &str, commit: &str, before: impl FnOnce(&Outcome) -> Option<Vec<String>>) -> Outcome {
     if o.ok || o.timed_out || o.cannot_run || o.failed.is_empty() {
         return o;
     }
@@ -630,13 +642,13 @@ fn preexisting(mut o: Outcome, raw: &str, before: impl FnOnce(&Outcome) -> Optio
     let new: Vec<&str> = o.failed.iter().filter(|t| !old.contains(t)).map(String::as_str).collect();
     if new.is_empty() {
         o.ok = true;
-        o.output = format!("{} fail on the last commit too, without this change: left alone", listed(&old));
+        o.output = format!("{} fail on {commit} too, without this change: left alone", listed(&old));
     } else {
         if let Some(own) = own_lines(raw, &new, &o.output) {
             o.output = own;
         }
         if !old.is_empty() {
-            o.output = format!("{} also fail on the last commit, without your change: not yours to fix. Fix {}.\n\n{}", listed(&old), listed(&new), o.output);
+            o.output = format!("{} also fail on {commit}, without your change: not yours to fix. Fix {}.\n\n{}", listed(&old), listed(&new), o.output);
         }
     }
     o.preexisting = old;
@@ -860,20 +872,20 @@ fn quoted(s: &(impl AsRef<str> + ?Sized)) -> String {
     format!("'{}'", s.as_ref().replace('\'', "'\\''"))
 }
 
-/// `run` in a git worktree of the last commit, in its folder for `cwd`. None without git or a commit.
-fn on_last_commit<T>(cwd: &Path, run: impl FnOnce(&Path) -> T) -> Option<T> {
+/// `run` in a git worktree of the commit without the run's change, in its folder for `cwd`. None without git or a commit.
+fn without_change<T>(cwd: &Path, checks: &Checks, run: impl FnOnce(&Path) -> T) -> Option<T> {
     let git = |args: &[&str]| Command::new("git").args(args).current_dir(cwd).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success());
     let folder = String::from_utf8(git(&["rev-parse", "--show-prefix"])?.stdout).ok()?;
     let folder = folder.trim_end_matches('\n').trim_end_matches('/');
     let dir = std::env::temp_dir().join(format!("tazuna-base-{}-{}", std::process::id(), crate::platform::random::<4>().iter().map(|b| format!("{b:02x}")).collect::<String>()));
-    git(&["worktree", "add", "--detach", "-q", &dir.to_string_lossy(), "HEAD"])?;
+    git(&["worktree", "add", "--detach", "-q", &dir.to_string_lossy(), checks.before().0])?;
     let r = run(&if folder.is_empty() { dir.clone() } else { dir.join(folder) });
     git(&["worktree", "remove", "--force", &dir.to_string_lossy()]);
     Some(r)
 }
 
-/// Of `tests` (failing now, with the output `raw`), those that fail on the last commit as well, for the same reason: run in a
-/// git worktree of HEAD. Only for tazuna's own commands (`Runner`); None where it cannot tell (no git, no worktree). What a
+/// Of `tests` (failing now, with the output `raw`), those that fail without the run's change as well, for the same reason: run
+/// in a git worktree of HEAD, or of the commit its own ones stand on (`Checks::since`). Only for tazuna's own commands (`Runner`); None where it cannot tell (no git, no worktree). What a
 /// commit says about a test is remembered for the session: the next fix round does not ask again.
 // ponytail: HEAD, not the tree as the session found it; changes the user had not committed count as the agent's
 fn failing_before(cwd: &Path, cmd: &str, tests: &[String], raw: &str, checks: &Checks) -> Option<Vec<String>> {
@@ -882,7 +894,7 @@ fn failing_before(cwd: &Path, cmd: &str, tests: &[String], raw: &str, checks: &C
     let runner = Runner::of(cwd, cmd)?;
     let git = |args: &[&str]| Command::new("git").args(args).current_dir(cwd).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success());
     // the folder in the repository ("" at its top), and the commit
-    let at = String::from_utf8(git(&["rev-parse", "--show-prefix", "HEAD"])?.stdout).ok()?;
+    let at = String::from_utf8(git(&["rev-parse", "--show-prefix", checks.before().0])?.stdout).ok()?;
     let (_, head) = at.trim_end_matches('\n').split_once('\n')?;
     let key = |t: &str| (cwd.to_path_buf(), head.to_string(), t.to_string());
     let ask: Vec<String> = {
@@ -890,7 +902,7 @@ fn failing_before(cwd: &Path, cmd: &str, tests: &[String], raw: &str, checks: &C
         tests.iter().filter(|t| runner.asks(t) && !known.iter().any(|(k, _)| *k == key(t))).cloned().collect()
     };
     if !ask.is_empty() {
-        let bad = on_last_commit(cwd, |at| runner.failing(cwd, at, &ask, raw, checks))?;
+        let bad = without_change(cwd, checks, |at| runner.failing(cwd, at, &ask, raw, checks))?;
         if checks.stopped() {
             return None; // cut off: no answer to remember
         }
@@ -1057,7 +1069,8 @@ pub fn scratch_test(path: &str) -> bool {
 /// scratch test files (`scratch_test`). DeepSeek runs left both in their diffs
 /// (`fmt.Fprintf(os.Stderr, "DBG ...")`, zz_dbg_test.go; 2026-11-28).
 // ponytail: line patterns, not a parser; a pre-existing uncommitted print in a file the run changed counts as added
-pub fn leftovers(cwd: &Path, changed: &[String]) -> Vec<String> {
+/// `base`: what the run's own commits stand on, where it made some.
+pub fn leftovers(cwd: &Path, changed: &[String], base: Option<&str>) -> Vec<String> {
     let git = |args: &[&str]| {
         Command::new("git").arg("-C").arg(cwd).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()
             .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
@@ -1074,7 +1087,11 @@ pub fn leftovers(cwd: &Path, changed: &[String]) -> Vec<String> {
     let git = |args: &[&str]| git(&[args, &["--"], &only.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat());
     let (mut out, mut files) = (vec![], std::collections::BTreeMap::<String, (Vec<String>, Vec<String>)>::new());
     // new files (untracked, or added to the index); an untracked one is not in `git diff HEAD`: every line of it is added
-    for l in git(&["status", "--porcelain", "-uall"]).lines().filter(|l| l.starts_with("??") || l.starts_with('A')) {
+    // (and those in its commits)
+    let committed = base.map(|b| git(&["diff", b, "--name-only", "--no-relative", "--diff-filter=A"])).unwrap_or_default();
+    let status = git(&["status", "--porcelain", "-uall"]);
+    let status = status.lines().filter(|l| l.starts_with("??") || l.starts_with('A') && base.is_none());
+    for l in status.map(String::from).chain(committed.lines().map(|p| format!("A  {p}"))) {
         let p = l.get(3..).unwrap_or_default().trim_matches('"');
         if !mine(p) || !code(p) {
             continue;
@@ -1090,7 +1107,7 @@ pub fn leftovers(cwd: &Path, changed: &[String]) -> Vec<String> {
         }
     }
     let (mut at, mut header) = (None, false);
-    for l in git(&["diff", "HEAD", "--no-color", "--no-ext-diff", "-U0"]).lines() {
+    for l in git(&["diff", base.unwrap_or("HEAD"), "--no-color", "--no-ext-diff", "-U0"]).lines() {
         if l.starts_with("diff --git") {
             (at, header) = (None, true);
         } else if header {
@@ -1239,7 +1256,7 @@ mod tests {
         w("web/x.ts", "export const x = 1;\nconsole.log(x);\n");
         w("untouched.go", "package a\n\nfunc U() { println(\"not this run's\") }\n");
         let changed: Vec<String> = ["a.go", "b.go", "a_test.go", "c.go", "zz_dbg_test.go", "tmp_ret_test.go", "real_test.go", "web/x.ts"].map(String::from).to_vec();
-        let mut found = leftovers(&dir, &changed);
+        let mut found = leftovers(&dir, &changed, None);
         found.sort();
         assert_eq!(found, [
             "a.go: fmt.Fprintf(os.Stderr, \"DBG x=%v\\n\", 1)",
@@ -1250,13 +1267,49 @@ mod tests {
             "zz_dbg_test.go: a scratch test file",
         ]);
         let others: Vec<String> = changed.iter().filter(|p| !p.starts_with('a') && !p.starts_with('b')).cloned().collect();
-        assert!(leftovers(&dir, &others).iter().all(|f| !f.starts_with("a.go") && !f.starts_with("b.go")), "asked about its own files only");
-        assert!(leftovers(&dir, &["README.md".to_string()]).is_empty(), "no code changed: nothing to look at");
+        assert!(leftovers(&dir, &others, None).iter().all(|f| !f.starts_with("a.go") && !f.starts_with("b.go")), "asked about its own files only");
+        assert!(leftovers(&dir, &["README.md".to_string()], None).is_empty(), "no code changed: nothing to look at");
         let note = leftovers_note(&found);
         assert!(note.contains("- b.go: println(\"here\")") && note.contains("Remove each one the task does not need"), "{note}");
         // cleaned up: nothing left
         sh("git checkout -q -- a.go b.go && rm c.go zz_dbg_test.go tmp_ret_test.go web/x.ts");
-        assert!(leftovers(&dir, &changed).is_empty());
+        assert!(leftovers(&dir, &changed, None).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The run committed its change: HEAD holds it, so the checks look at what its commits stand on.
+    #[test]
+    fn a_committed_change_is_compared_with_what_it_stands_on() {
+        if no_go() {
+            return;
+        }
+        let test = |a: &str| format!("package x\n\nimport \"testing\"\n\nfunc TestOld(t *testing.T) {{ t.Fatal(\"no git-lfs\") }}\n\nfunc TestA(t *testing.T) {{ {a} }}\n");
+        let dir = project("committed", &[("go.mod", "module x\n\ngo 1.21\n"), ("a.go", "package x\n"), ("a_test.go", &test(""))]);
+        let sh = |c: &str| {
+            let o = crate::platform::shell(c, &[]).current_dir(&dir).stderr(Stdio::null()).output().unwrap();
+            assert!(o.status.success(), "{c}");
+            String::from_utf8(o.stdout).unwrap().trim().to_string()
+        };
+        let base = sh("git rev-parse HEAD");
+        std::fs::write(dir.join("a.go"), "package x\n\nfunc A() { println(\"DBG\") }\n").unwrap();
+        std::fs::write(dir.join("a_test.go"), test("t.Fatal(\"broken\")")).unwrap();
+        std::fs::write(dir.join("zz_dbg_test.go"), "package x\n").unwrap();
+        let changed: Vec<String> = ["a.go", "a_test.go", "zz_dbg_test.go"].map(String::from).to_vec();
+        let found = leftovers(&dir, &changed, None);
+        assert_eq!(found.len(), 2, "{found:?}");
+        sh("git add -A && git -c user.name=t -c user.email=t@t commit -qm work");
+        assert!(leftovers(&dir, &changed, None).is_empty(), "nothing differs from HEAD");
+        assert_eq!(leftovers(&dir, &changed, Some(&base)), found);
+        let run = |checks: &Checks| check(&dir, Some("go test ./".into()), None, checks);
+        let o = run(&Checks::default());
+        assert!(o.ok && o.preexisting.len() == 2, "HEAD has the broken test too: {:?} {}", o.preexisting, o.output);
+        let o = run(&Checks::default().since(Some(base.clone())));
+        assert!(!o.ok && o.preexisting == ["TestOld"] && o.output.contains("TestOld also fail on the commit you started from, without your change") && o.output.contains("Fix TestA."), "{:?} {}", o.preexisting, o.output);
+        // git's empty tree (a repository's first commit is the run's) has no commit to go back to: every failure counts
+        let empty = sh("git hash-object -t tree --stdin < /dev/null");
+        let o = run(&Checks::default().since(Some(empty)));
+        assert!(!o.ok && o.preexisting.is_empty(), "{:?} {}", o.preexisting, o.output);
+        assert_eq!(sh("git worktree list").lines().count(), 1, "no work tree left behind");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1546,13 +1599,13 @@ mod tests {
         let failed = |names: &[&str]| Outcome { cmd: "go test ./a/".into(), ok: false, no_tests: false, timed_out: false, cannot_run: false, code: Some(1), secs: 1.0,
             output: "the failure".into(), failed: names.iter().map(|s| s.to_string()).collect(), preexisting: vec![] };
         let old = |names: &[&str]| { let v: Vec<String> = names.iter().map(|s| s.to_string()).collect(); move |_: &Outcome| Some(v) };
-        let o = preexisting(failed(&["TestA"]), "", old(&["TestA"]));
+        let o = preexisting(failed(&["TestA"]), "", "the last commit", old(&["TestA"]));
         assert!(o.ok && o.preexisting == ["TestA"] && o.output.contains("left alone"), "{}", o.output);
-        let o = preexisting(failed(&["TestA", "TestB"]), "", old(&["TestA"]));
+        let o = preexisting(failed(&["TestA", "TestB"]), "", "the last commit", old(&["TestA"]));
         assert!(!o.ok && o.output.starts_with("TestA also fail on the last commit") && o.output.contains("Fix TestB.") && o.output.ends_with("the failure"), "{}", o.output);
-        let o = preexisting(failed(&["TestB"]), "", old(&[]));
+        let o = preexisting(failed(&["TestB"]), "", "the last commit", old(&[]));
         assert!(!o.ok && o.preexisting.is_empty() && o.output == "the failure", "new failures stay as they were");
-        let o = preexisting(failed(&["(build)", "TestA"]), "", |_| panic!("a build failure is never the last commit's"));
+        let o = preexisting(failed(&["(build)", "TestA"]), "", "the last commit", |_| panic!("a build failure is never the last commit's"));
         assert!(!o.ok);
     }
 
@@ -1563,23 +1616,23 @@ mod tests {
             Outcome { cmd: "go test ./a/".into(), ok: false, no_tests: false, timed_out: false, cannot_run: false, code: Some(1), secs: 1.0, output, failed, preexisting: vec![] } };
         let out = format!("{noise}--- FAIL: TestOld (0.10s)\n    old_test.go:3: git lfs is not here\n--- FAIL: TestNew (0.20s)\n    new_test.go:9:\n        \tError:  not equal\n    --- FAIL: TestNew/sub (0.10s)\n        new_test.go:12: want 1\n{noise}FAIL\nFAIL\tx/tests\t462.4s\n");
         assert!(!trim(&out).contains("TestNew"), "the cut loses it");
-        let o = preexisting(run(&out), &out, |_| Some(vec!["TestOld".into()]));
+        let o = preexisting(run(&out), &out, "the last commit", |_| Some(vec!["TestOld".into()]));
         assert!(!o.ok && o.output.contains("Fix TestNew.") && o.output.contains("Failing: TestNew") && o.output.contains("\tError:  not equal") && o.output.contains("new_test.go:12: want 1"), "{}", o.output);
         assert!(!o.output.contains("git lfs is not here") && !o.output.contains("TestOther") && o.output.len() < 700, "nothing else: {}", o.output);
         // a crash with its trace, and a package that did not build
         let out = format!("{noise}--- FAIL: TestCrash (0.00s)\npanic: boom [recovered]\n\ngoroutine 7 [running]:\nx.F()\n\t/x/f.go:3 +0x1\nFAIL\tx/a\t0.1s\n{noise}");
-        let o = preexisting(run(&out), &out, |_| None);
+        let o = preexisting(run(&out), &out, "the last commit", |_| None);
         assert!(o.output.contains("Failing: TestCrash") && o.output.contains("panic: boom") && o.output.contains("/x/f.go:3"), "{}", o.output);
         let out = format!("{noise}# x/a\na/a.go:3:1: undefined: Foo\nFAIL\tx/a [build failed]\n{noise}");
-        let o = preexisting(run(&out), &out, |_| panic!("a build failure is never the last commit's"));
+        let o = preexisting(run(&out), &out, "the last commit", |_| panic!("a build failure is never the last commit's"));
         assert!(o.output.contains("a/a.go:3:1: undefined: Foo") && o.output.contains("[build failed]") && !o.output.contains("TestOther"), "{}", o.output);
         // many failures: every name, and no more text than before
         let many: String = (0..40).map(|i| format!("--- FAIL: TestM{i} (0.00s)\n{}", "    m_test.go:1: a long line of a log\n".repeat(100))).collect();
-        let o = preexisting(run(&many), &many, |_| None);
+        let o = preexisting(run(&many), &many, "the last commit", |_| None);
         assert!(o.output.contains("TestM29 and 10 more") && o.output.len() < MAX_CHARS + 1500, "{}", o.output.len());
         // a short output stays as it is
         let out = "--- FAIL: TestB (0.00s)\n    b_test.go:9: want 1\nFAIL\nFAIL\tx/b\t0.1s\n";
-        assert_eq!(preexisting(run(out), out, |_| None).output, trim(out));
+        assert_eq!(preexisting(run(out), out, "the last commit", |_| None).output, trim(out));
     }
 
     #[test]

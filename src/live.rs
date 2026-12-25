@@ -404,14 +404,38 @@ fn subagents(explorer: Option<&str>, tester: Option<&str>, implementer: Option<&
     serde_json::Value::Object(agents).to_string()
 }
 
-/// `--self-review`: sent once when claude first says it is done and the run changed files.
+/// `--self-review`: sent once when claude first says it is done and the run changed files. `{diff}`: `diff_of`.
 const REVIEW: &str = "Before you finish, review your own change:
-1. Run `git diff` and read all of it.
+1. Run `{diff}` and read all of it.
 2. Go through every requirement and acceptance criterion in the task. For each, name the code that meets it, or fix the gap.
 3. Revert changes the task did not ask for.
 4. Check names and assumptions you have not read in the code (columns, functions, fields, APIs): read them now.
 5. If you changed anything, run the relevant tests again.
 Then finish with a short summary of what changed.";
+
+/// The same for the own loop. The request stands in it once more, as it is far back by then (88k tokens in the middle run
+/// of the Harness Leaderboard's coding tasks): 11 of 50 failed there, all with time left, most on one or two cases that
+/// the request names and the agent had not tried (2026-12-25).
+const REQUEST_REVIEW: &str = "Before you finish, check your work against the request, as someone who did not write it. The request again:
+
+<request>
+{request}
+</request>
+
+1. Run `{diff}` and read all of it.
+2. Go through the request sentence by sentence and list every single thing it asks for: each behaviour, name, signature, default, limit and error case, and each place it has to work in. For each, name the code that does it and how you know that it works: a test that passed, or one you run now. Look hardest at those no test has shown yet. Where a sentence can be read in more than one way, follow its plain wording.
+3. Fix what is missing or differs from the wording, and test it.
+4. Revert changes the request did not ask for.
+5. Run the project's whole test suite once (if it takes too long, the tests of what you changed and of what uses it) and fix what your change broke.
+Then finish with a short summary of what changed.";
+
+/// For what goes back to a run that committed its work: the fix belongs in a commit too.
+const COMMIT_TOO: &str = "\n\nYou committed your work: commit what you change now as well.";
+
+/// The command that shows a run's change: after its own commits, against what they stand on (runlog.rs `Run::base`).
+fn diff_of(base: Option<&str>) -> String {
+    base.map_or("git diff".into(), |b| format!("git diff {}", &b[..b.len().min(12)]))
+}
 
 /// The most an image may hold: a provider takes 5 MB, counted as sent, in base64, which is a third more than the file. (The
 /// file's own size was held against it: one of 4 to 5 MB was refused, and ended the run.)
@@ -1744,7 +1768,7 @@ impl Live {
         run.types_before = verify::typecheck_command(&self.verify, &self.cwd).map(|cmd| {
             let (cwd, tree, last, checks) = (self.cwd.clone(), run.git_before.clone(), self.types_last.clone(), self.checks());
             std::sync::Arc::new(std::sync::Mutex::new(crate::runlog::Baseline::Pending(std::thread::spawn(move || {
-                let same = last.as_ref().is_some_and(|(was, _)| tree.with(|t| t.is_some() && was.with(|w| w == t)));
+                let same = last.as_ref().is_some_and(|(was, _)| tree.with(|t| was.with(|w| w.zip(t).is_some_and(|(w, t)| w.same(t)))));
                 if let Some((_, b)) = last.filter(|_| same) && let Some(out) = b.lock().unwrap_or_else(|e| e.into_inner()).get() {
                     return Some(out);
                 }
@@ -3324,7 +3348,9 @@ impl Live {
         if self.self_review && !run.reviewed && !changed.is_empty() {
             // review before verification: its fixes get tested too
             run.reviewed = true;
-            return match self.write_user(REVIEW) {
+            let base = run.base(&self.cwd);
+            let text = if self.provider.is_some() { REQUEST_REVIEW } else { REVIEW }.replace("{diff}", &diff_of(base.as_deref())).replace("{request}", run.prompt.trim());
+            return match self.write_user(&(text + base.map_or("", |_| COMMIT_TOO))) {
                 Ok(()) => vec![self.record(json!({"type": "harness_review"}))],
                 Err(e) => {
                     let mut out = vec![self.record(json!({"type": "harness_notice", "text": format!("could not send the self-review: {e:#}"), "error": true}))];
@@ -3339,7 +3365,7 @@ impl Live {
             // the reviewer gets the task and the diff in a fresh context; verification waits for its verdict
             self.task_reviewed = true;
             self.verifying = true;
-            let (tx, g, cwd) = (self.tx.clone(), self.generation, self.cwd.clone());
+            let (tx, g, cwd, base) = (self.tx.clone(), self.generation, self.cwd.clone(), self.runs.front().and_then(|r| r.base(&self.cwd)));
             // with --lessons the reviewer checks against the repo's list too
             let task = match self.lessons.then(|| crate::lessons::load(&self.cwd)).flatten() {
                 Some(l) => format!("{}\n\n{l}", self.task),
@@ -3347,17 +3373,18 @@ impl Live {
             };
             let (m, e, k) = (model.clone(), effort.clone(), self.review_key.clone());
             std::thread::spawn(move || {
-                let _ = tx.send((g, Msg::Reviewed(review::run(&cwd, &task, &m, &e, k.as_deref()))));
+                let _ = tx.send((g, Msg::Reviewed(review::run(&cwd, &task, &m, &e, k.as_deref(), base.as_deref()))));
             });
             return vec![self.record(json!({"type": "harness_review_start", "model": model, "effort": effort}))];
         }
         let Some(run) = self.runs.front_mut() else { return vec![] };
+        let base = run.base(&self.cwd);
         // debugging leftovers go back once each before the tests run, so a fix round's prints are caught before the last one
-        let found = if matches!(self.verify, verify::Mode::Off) { vec![] } else { verify::leftovers(&self.cwd, &changed) };
+        let found = if matches!(self.verify, verify::Mode::Off) { vec![] } else { verify::leftovers(&self.cwd, &changed, base.as_deref()) };
         if found.iter().any(|f| !run.leftovers.contains(f)) {
             let text = format!("debugging leftovers sent back: {}", found.len());
             run.leftovers.extend(found.iter().cloned());
-            return match self.write_user(&verify::leftovers_note(&found)) {
+            return match self.write_user(&(verify::leftovers_note(&found) + base.map_or("", |_| COMMIT_TOO))) {
                 Ok(()) => vec![self.record(json!({"type": "harness_info", "text": text}))],
                 Err(e) => {
                     let mut out = vec![self.record(json!({"type": "harness_notice", "text": format!("could not send the leftovers: {e:#}"), "error": true}))];
@@ -3378,8 +3405,8 @@ impl Live {
         if !self.held.is_empty() {
             self.checks.give_way();
         }
-        let checks = if self.mode == "headless" { verify::Checks::default() } else { self.checks.clone() };
         let round = run.failed_rounds() + 1;
+        let checks = self.checks().since(base);
         let cmd = [tests.clone(), types.as_ref().map(|t| t.0.clone())].into_iter().flatten().collect::<Vec<_>>().join(" + ");
         let (tx, g, cwd) = (self.tx.clone(), self.generation, self.cwd.clone());
         let users = verify::checks_users(&self.verify, self.provider.is_some());
@@ -3401,12 +3428,13 @@ impl Live {
         run.add_cost(r.cost);
         run.review = Some(json!({"ok": r.ok, "issues": r.issues.len(), "cost_usd": (r.cost * 1e6).round() / 1e6, "secs": (r.secs * 10.0).round() / 10.0, "error": r.error}));
         let interrupted = run.is_interrupted();
+        let commit = run.base(&self.cwd).map_or("", |_| COMMIT_TOO);
         let mut out = vec![self.record(json!({"type": "harness_review_done", "ok": r.ok, "issues": r.issues, "cost": r.cost, "secs": r.secs, "error": r.error}))];
         if r.ok || interrupted {
             out.extend(self.after_result());
             return out;
         }
-        match self.write_user(&review::feedback(&r)) {
+        match self.write_user(&(review::feedback(&r) + commit)) {
             Ok(()) => {}
             Err(e) => {
                 out.push(self.record(json!({"type": "harness_notice", "text": format!("could not send the review: {e:#}"), "error": true})));
@@ -3457,7 +3485,7 @@ impl Live {
             "type": "harness_verify_done", "cmd": o.cmd, "ok": o.ok, "code": o.code, "secs": o.secs, "output": o.output, "final": !retry,
         }))];
         if !o.preexisting.is_empty() {
-            let text = format!("tests: {} fail on the last commit too, without this change: not counted against it", verify::listed(&o.preexisting));
+            let text = format!("tests: {} fail without this change too: not counted against it", verify::listed(&o.preexisting));
             out.push(self.record(json!({"type": "harness_info", "text": text})));
         }
         if more && repeated {
@@ -3480,7 +3508,8 @@ impl Live {
             if cross {
                 self.session_id = None;
             }
-            let feedback = verify::feedback(&o);
+            let committed = self.runs.front().and_then(|r| r.base(&self.cwd));
+            let feedback = verify::feedback(&o) + committed.map_or("", |_| COMMIT_TOO);
             let msg = if cross {
                 format!("{}\n\n---\nA cheaper model already worked on this task; its changes are in the working tree (`git diff` shows them). Its result does not pass yet. Continue from there: fix what is wrong, or redo it.\n\n{feedback}", self.task)
             } else {
@@ -6278,6 +6307,68 @@ mod tests {
         std::fs::write(dir.join("old.txt"), "c\n").unwrap();
         stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "done", "total_cost_usd": 0.0}));
         assert!(until(&mut live, "harness_verify_done").iter().any(|e| e["type"] == "harness_verify_done" && e["ok"] == true));
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A task that asks for a commit: the review and the checks come after it as after any change, and what goes back asks
+    /// for a commit too. "Commit this" afterwards changes nothing: no review.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_that_commits_its_work_is_checked_too() {
+        let (mut live, dir) = stub::live("commit-checks");
+        let git = |a: &[&str]| {
+            let o = std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(a).current_dir(&dir).output().unwrap();
+            assert!(o.status.success(), "{a:?}");
+            String::from_utf8(o.stdout).unwrap().trim().to_string()
+        };
+        std::fs::write(dir.join(".gitignore"), "*\n!*.txt\n").unwrap();
+        std::fs::write(dir.join("old.txt"), "a\n").unwrap();
+        git(&["init", "-q"]);
+        git(&["add", "-f", ".gitignore", "old.txt"]);
+        git(&["commit", "-qm", "base"]);
+        let base = git(&["rev-parse", "--short=12", "HEAD"]);
+        (live.verify, live.self_review) = (verify::Mode::Command("grep -q good old.txt || { echo the check says no; exit 1; }".into()), true);
+        let until = |live: &mut Live, kind: &str| {
+            let mut said: Vec<Value> = vec![];
+            for _ in 0..400 {
+                said.extend(live.poll().into_iter().map(|(_, e)| e));
+                if said.iter().any(|e| e["type"] == kind) {
+                    return said;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("no {kind} in {said:?}")
+        };
+        let done = json!({"type": "result", "subtype": "success", "is_error": false, "result": "done", "total_cost_usd": 0.0});
+        live.send("change it and commit").unwrap();
+        stub::started(&dir);
+        live.runs.front().unwrap().git_before.with(|t| assert!(t.is_some()));
+        std::fs::write(dir.join("old.txt"), "bad\n").unwrap();
+        git(&["commit", "-qam", "work"]);
+        stub::feed(&live, done.clone());
+        until(&mut live, "harness_review");
+        assert!(stub::sent(&dir, &format!("1. Run `git diff {base}` and read all of it.")) && stub::sent(&dir, COMMIT_TOO));
+        stub::feed(&live, done.clone());
+        let e = until(&mut live, "harness_verify_feedback");
+        assert!(e.iter().any(|e| e["type"] == "harness_verify_done" && e["ok"] == false), "{e:?}");
+        assert!(stub::sent(&dir, &format!("finish with a short summary.{COMMIT_TOO}")));
+        std::fs::write(dir.join("old.txt"), "good\n").unwrap();
+        git(&["commit", "-qam", "fixed"]);
+        stub::feed(&live, done.clone());
+        let e = until(&mut live, "harness_verify_done");
+        assert!(e.iter().any(|e| e["type"] == "harness_verify_done" && e["ok"] == true), "{e:?}");
+        assert!(live.idle());
+        // the user's own edit, committed as asked
+        std::fs::write(dir.join("old.txt"), "bad again\n").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        live.verify = verify::Mode::Off; // a command of the user's own runs whatever changed
+        live.send("commit this").unwrap();
+        live.runs.front().unwrap().git_before.with(|t| assert!(t.is_some()));
+        git(&["commit", "-qam", "theirs"]);
+        stub::feed(&live, done);
+        let e = until(&mut live, "result");
+        assert!(live.idle() && !e.iter().any(|e| e["type"] == "harness_review" || e["type"] == "harness_files"), "{e:?}");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }

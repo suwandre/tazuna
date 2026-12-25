@@ -541,7 +541,7 @@ fn main() -> Result<()> {
     if a.review_only {
         let task = std::fs::read_to_string(a.run.as_ref().context("--review-only needs --run TASK-FILE")?)?;
         let model = a.review_model.as_deref().context("--review-only needs --review-model")?;
-        let r = review::run(&std::env::current_dir()?, &task, model, &a.review_effort, a.review_key.as_deref());
+        let r = review::run(&std::env::current_dir()?, &task, model, &a.review_effort, a.review_key.as_deref(), None);
         println!("{}", json!({"ok": r.ok, "issues": r.issues, "cost": r.cost, "secs": r.secs, "error": r.error}));
         return Ok(());
     }
