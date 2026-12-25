@@ -6,7 +6,7 @@ in ptys with a home folder of its own, a scripted provider on a port nobody else
   pip install pyte && cargo build
   BIN=target/debug/tazuna python3 desktop/review/states.py [case…]     # a debug build; all: a quarter of a minute; SHOW=1 prints a failed screen
 """
-import concurrent.futures, hashlib, io, json, os, pathlib, re, subprocess, sys, threading, time
+import concurrent.futures, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, threading, time
 import recovery as R, welcome as W
 from recovery import flat, ck, box, OK, BAD
 E = lambda msg, **k: json.dumps({"error": {"message": msg, **k}})
@@ -49,7 +49,8 @@ def offline():
     hp = R.place(); s, url = serve(); var = "TAZUNA_MODEL_SERVER_" + hashlib.sha256(url.encode()).hexdigest().upper(); d = pathlib.Path(hp[0], ".local/share/tazuna/model-servers"); [f.unlink() for f in d.iterdir()]; d.joinpath(var + ".json").write_text(json.dumps({"name": "Stand In", "url": url, "key": "", "models": ["stand-in-1"], "efforts": []}))
     t = R.first(hp, rows=22); s.shutdown(); s.server_close(); t.say("fix the retry", .1); t.until("✗ Failed", 15); x = flat(t); ck("a model server that is off: which one and what to check", "! Model server http://127.0.0.1:" in x and "Check that it is running and reachable, then retry" in x, t); t.close()
     t = W.Term(*R.place(), "--provider", "https://api.nowhere-stand-in.invalid/v1", "--key-env", "K", "--price", "0,0,0", "--model", "stand-in-1", "--data", "any", rows=22, env={"K": "sk-stand-in"}); t.until("Stand In", 15); time.sleep(.5); t.say("fix the retry", .1); t.until("trying again", 15); x = flat(t); ck("no network: in words, and it goes on trying", "can't reach the provider: check your internet connection" in x and "nodename" not in x, t); t.close()
-    t = R.first(R.place(), rows=22); t.say("/update", .1); t.until("no new version", 10); ck("/update without a network", "no new version could be looked for: check your internet connection" in flat(t), t); t.close()
+    # (a copy: one in its own build folder says how it is built again, and asks nobody)
+    hp = R.place(); b = shutil.copy2(W.BIN, pathlib.Path(hp[0], "tazuna")); t = R.first(hp, rows=22, bin=str(b)); t.say("/update", .1); t.until("no new version", 10); ck("/update without a network", "no new version could be looked for: check your internet connection" in flat(t), t); t.close()
 NOTHING = {"/resume": "Nothing here yet: your conversations in this folder will be listed here.", "/usage": ("Nothing to read yet: Claude Code isn't installed.", "/login adds one."), "/compact": "nothing to compact yet: no message sent in this conversation", "/rewind": "nothing to rewind yet: no message sent",
     "/diff": "no file changed in this conversation yet", "/copy": "no reply yet", "/jira": "which ticket? /jira ABC-123", "/agent": "/agent MESSAGE sends it to the coding agent", "/loop status": "no loop started: no preset status", "/good": "no finished run to rate yet", "/hook": "no hook"}
 def empty():

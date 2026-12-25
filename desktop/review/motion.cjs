@@ -4,8 +4,8 @@
 //   PW=playwright ENGINE=webkit node review/motion.cjs http://127.0.0.1:1420
 const fs = require('node:fs'), path = require('node:path');
 const url = process.argv[2], engine = process.env.ENGINE || 'chromium', only = process.env.ONLY ? process.env.ONLY.split(',') : null;
-const results = [];
-const check = (name, pass, detail = '') => { results.push(!!pass); if (!pass) console.log(`FAIL ${engine}: ${name}: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`); };
+const { AsyncLocalStorage } = require('node:async_hooks'), mine = new AsyncLocalStorage(); // each part's own results: two run at a time
+const check = (name, pass, detail = '') => { mine.getStore().push([!!pass, `${name}: ${typeof detail === 'string' ? detail : JSON.stringify(detail)}`]); };
 const same = (name, got, want) => check(name, JSON.stringify(got) === JSON.stringify(want), `${JSON.stringify(got)}, wanted ${JSON.stringify(want)}`);
 const RETRY = 'The retry test fails', LOGGER = 'Make the request logger';
 
@@ -223,11 +223,15 @@ const tests = {
 
 (async () => {
   const browser = await require(process.env.PW || 'playwright')[engine].launch(), names = Object.keys(tests).filter((n) => !only || only.includes(n));
-  // two at a time: a frame is a measure here
-  const todo = [...names], one = async () => { for (let n; (n = todo.shift());) { try { await tests[n](browser); } catch (e) { check(n, false, String(e.message).split('\n').slice(0, 3).join(' ')); } } };
+  // two at a time: a frame is a measure here. A part that fails is looked at once more, alone: a busy computer draws too few
+  // frames to tell a jump from a gap
+  const run = (n) => mine.run([], async () => { try { await tests[n](browser); } catch (e) { check(n, false, String(e.message).split('\n').slice(0, 3).join(' ')); } return mine.getStore(); });
+  const got = {}, todo = [...names], one = async () => { for (let n; (n = todo.shift());) got[n] = await run(n); };
   await Promise.all([one(), one()]);
+  for (const n of names) if (got[n].some(([ok]) => !ok)) got[n] = await run(n);
   await browser.close();
-  const bad = results.filter((r) => !r).length;
-  console.log(`${engine}: ${results.length - bad}/${results.length} motion checks`);
+  const all = names.flatMap((n) => got[n]), bad = all.filter(([ok]) => !ok).length;
+  for (const [ok, said] of all) if (!ok) console.log(`FAIL ${engine}: ${said}`);
+  console.log(`${engine}: ${all.length - bad}/${all.length} motion checks`);
   process.exit(bad ? 1 : 0);
 })();

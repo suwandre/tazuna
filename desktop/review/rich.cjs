@@ -40,7 +40,7 @@ async function open(browser, { w = 1440, h = 900, dark = false, still = false, l
   return { p, context, wait, errors, net, a, k: p.keyboard, put: (blocks, activity) => p.evaluate(([b, a]) => window.__put(b, a), [blocks, activity]),
     show: async (text, ms = 350) => { await p.evaluate((b) => window.__put(b), [ask('Show me'), say(text), done]); await wait(ms); }, clip: () => p.evaluate(() => window.__clip.at(-1)), top: () => p.evaluate(() => { document.querySelector('[data-find-root]').scrollTop = 0; }) };
 }
-const sideways = (t) => t.p.evaluate(() => { const c = document.querySelector('[data-find-root]'); return [c.scrollWidth - c.clientWidth, document.documentElement.scrollWidth - innerWidth]; });
+const sideways = (t) => t.p.evaluate(() => { return [window.__wide(document.querySelector('[data-find-root]')), document.documentElement.scrollWidth - innerWidth]; });
 
 const KINDS = { flowchart: 'flowchart LR\n  A[Your message] --> B{Which model?}\n  B -->|Claude| C[claude]\n  B -->|Any other| D[own loop]', sequence: 'sequenceDiagram\n  M->>T: Run git push\n  T->>Y: Allow this?\n  Note over T,Y: it waits', state: 'stateDiagram-v2\n  [*] --> Idle\n  Idle --> Working: send',
   class: 'classDiagram\n  class Session {\n    +id: String\n  }\n  Session --> Live', er: 'erDiagram\n  USER ||--o{ SESSION : opens\n  USER {\n    string id PK\n  }', gantt: 'gantt\n  dateFormat YYYY-MM-DD\n  section Build\n  Pictures :a1, 2026-12-24, 2d\n  Diagrams :after a1, 1d' };
@@ -183,7 +183,7 @@ const narrow = async (t) => {
 
 (async () => {
   if (!url) throw new Error('usage: node review/rich.cjs URL');
-  const browser = await require(process.env.PW || 'playwright')[engine].launch();
+  const browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check);
   try {
     await Promise.all([...Object.entries(parts).map(([n, run]) => [n, run, {}]), ['narrow', narrow, { w: 700, h: 640, dark: true, still: true }], ['colours', colours, { lateStyles: 700 }]].filter(([name]) => !only || only.includes(name)).map(async ([name, run, how]) => {
       let t;

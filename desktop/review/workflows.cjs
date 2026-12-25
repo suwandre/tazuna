@@ -152,7 +152,7 @@ async function run(browser, theme) {
 }
 (async () => {
   if (out) fs.mkdirSync(out, { recursive: true });
-  const browser = await browserType.launch();
+  const browser = require('./tiles.cjs')(await browserType.launch(), check);
   try { for (const theme of ['light', 'dark']) await run(browser, theme); }
   finally {
     await browser.close();

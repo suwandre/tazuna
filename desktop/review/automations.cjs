@@ -25,14 +25,14 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     sentence: () => view.locator('p.font-prose').first().evaluate((e) => { const say = (n) => (n.classList?.contains('tz-pop') || n.tagName === 'INPUT' ? '' : n.nodeType === 3 ? n.data : n.tagName === 'INPUT' ? n.value : [...n.childNodes].map(say).join('')); return say(e).replace(/\s+/g, ' ').trim(); }),
     sent: (op) => p.evaluate((op) => window.__SENT__.filter((x) => x[1]?.msg?.op === op).map((x) => x[1].msg), op),
     toast: (words) => p.getByText(words).last().waitFor({ timeout: 4000 }).then(() => true, () => false),
-    sideways: () => view.locator('.tz-scroller').evaluate((r) => r.scrollWidth - r.clientWidth),
+    sideways: () => view.locator('.tz-scroller').evaluate((r) => window.__wide(r)),
     // how far apart the lightest and the darkest point of a piece of the page are, as drawn (0 to 255): words that something covers have none
     contrast: async (at) => { const png = (await at.screenshot()).toString('base64'); return p.evaluate(async (png) => { const i = new Image(); i.src = `data:image/png;base64,${png}`; await i.decode(); const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data; let lo = 255, hi = 0; for (let k = 0; k < d.length; k += 4) { const v = (d[k] + d[k + 1] + d[k + 2]) / 3; lo = Math.min(lo, v); hi = Math.max(hi, v); } return Math.round(hi - lo); }, png); },
     shot: async (name) => { if (shots) { await p.waitForTimeout(250); await p.screenshot({ path: path.join(shots, `${name}-${w < 1000 ? 'narrow-' : ''}${theme}.png`) }); } } };
 }
 
 (async () => {
-  const browser = await require(process.env.PW || 'playwright')[engine].launch();
+  const browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check);
   const looks = (theme) => async () => {
     const t = await open(browser, { theme });
     check('the sidebar says how many are new', /Automations\s*2 new/.test(await t.p.locator('aside').first().innerText()));

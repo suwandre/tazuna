@@ -19,12 +19,13 @@ const shell = `(() => { if (window !== window.top) return;
   S.change = (words, f) => { const [tid, v] = Object.entries(S.views).filter(([, v]) => v.blocks.some((b) => b.kind === "prompt" && b.text.includes(words))).pop(); const n = f(structuredClone(v)); n.from = 0; T.emit("tazuna-view", { tid, msg: n }); };
   S.end = (words) => S.change(words, (v) => { const u = { input: 1, cache_write: 0, cache_read: 1, output: 1 }; v.activity = "Done"; v.asking = null; v.blocks = v.blocks.map((b) => ({ ...b, running: false }));
     v.blocks.push({ kind: "done", ok: true, stopped: false, secs: 12, turns: 2, cost: 0.05, usage: u, run_cost: 0.01, run_usage: u, model: "claude-opus-5-5", plan: false, provider: null, price_m: null }); return v; });
-  S.did = () => S.git ? S.log.filter(([c, a]) => c === "op" && a.msg.op === "git").map(([, a]) => a.msg) : [];
+  S.update = null; S.did = () => S.git ? S.log.filter(([c, a]) => c === "op" && a.msg.op === "git").map(([, a]) => a.msg) : [];
   T.invoke = async (c, a, o) => {
     if (c === "copy_picture" || c === "save_picture") { S.log.push([c, { bytes: a.length, png: String.fromCharCode(...a.slice(1, 4)), name: o?.headers?.["x-name"] }]); if (S.refuse) throw "the clipboard did not take it"; return c === "save_picture" ? S.place : null; }
     S.log.push([c, a]);
     const m = a?.msg, say = (msg, ms = 5) => setTimeout(() => emit("tazuna-view", { tid: a.tid, msg }), ms);
     if (c === "op" && m.op === "review" && !m.path && S.review) { say({ type: "review", scope: m.scope, turn: m.turn ?? null, file: m.file ?? null, base: m.scope === "branch" ? "main" : null, prefix: "", ...S.review }); return null; }
+    if (S.update && /^update_/.test(c)) return c === "update_check" ? S.update : null;
     if (c === "op" && m.op === "mode" && S.views[a.tid]) { say({ ...S.views[a.tid], from: 0, mode: m.mode }); return null; }
     if (c === "op" && m.op === "git" && S.git) { const r = S.git(m); if (r) { const { line, wait, ...rest } = r; if (line) say({ type: "git_said", req: m.req, line }); say({ type: "git", req: m.req, do: m.do, ...rest }, wait ?? 15); } return null; }
     return inv(c, a, o);
@@ -203,7 +204,13 @@ const tests = {
     await t.list('Fix the flaky retry test').click(); await t.wait(700); await t.box.fill('And a red one?'); await t.box.press('Enter'); await t.wait(200);
     await answer(600, `(a, v, say) => say({ ...v, from: 0, activity: 'Thinking', blocks: [...v.blocks, { kind: 'prompt', text: a.text }] })`);
     await t.film(mine, 1300); await t.core((w) => window.__A.end(w), LIVE); await t.wait(1400); same('one that waited its turn stays in sight as it goes', [(await t.seen()).every((x) => x[0] === 1), (await t.log('send')).some((a) => a.text === 'And a red one?')], [true, true]);
-    await t.list('Refund for a train ticket').click(); await t.wait(700); await answer(5000, '() => {}'); const n = await t.p.locator('main [data-msg]').count(); await t.box.fill('/cost'); await t.box.press('Enter'); await t.wait(500); same('a command is no message', await t.p.locator('main [data-msg]').count(), n);
+    // a new conversation whose id the core has not said yet: the next ones, sent now and during a reply, stand there once in every
+    // frame and stay (they stood there twice, and only after a moment: a check that looks once saw one)
+    const n = await open(b, { init: 'window.__DRAFT_SEND_SUCCESS__ = true;' }), rows = (w) => n.film(`(() => [...document.querySelectorAll('main [data-msg]')].filter((e) => e.innerText.includes('${w}')).length)`, 1400);
+    await n.box.fill('First of all'); await n.box.press('Enter'); await n.wait(400); await n.box.fill('Second to that'); await n.box.press('Enter'); await n.wait(400);
+    await rows('Second to that'); await n.p.getByRole('button', { name: 'Send now' }).first().click(); await n.wait(1500); same('a waiting one sent now: once, in every frame', await n.seen(), [1]);
+    await rows('Third at last'); await n.box.fill('Third at last'); await n.box.press('Control+Enter'); await n.wait(1500); same('one sent during the reply: once', await n.seen(), [0, 1]); await n.done();
+    await t.list('Refund for a train ticket').click(); await t.wait(700); await answer(5000, '() => {}'); const all = await t.p.locator('main [data-msg]').count(); await t.box.fill('/cost'); await t.box.press('Enter'); await t.wait(500); same('a command is no message', await t.p.locator('main [data-msg]').count(), all);
     await t.done();
   },
   // from one conversation to another and back: at once, and no word on the way that is of neither
@@ -216,11 +223,22 @@ const tests = {
     const mid = (r) => Math.round(r.x + r.w / 2), note = await t.rect('.tz-float[role=status]'), box = await t.rect('[data-composer]'); check('a message at the foot stands over the box', Math.abs(mid(note) - mid(box)) <= 1 && note.y + note.h <= box.y, [note, box]);
     await t.done();
   },
+  // without Claude a new chat takes a model that runs, an earlier conversation keeps its own (its core's own empty start, there
+  // before the window had drawn it, passed for a new chat); one that could not start is read again, not started empty
+  async out(b) {
+    const t = await open(b, { init: 'window.__NO_CLAUDE__ = true;' }), picks = async () => (await t.ops('model')).map((m) => m.model);
+    await t.until(async () => (await picks()).length); same('a new chat: on what runs', await picks(), ['mock-coder-7b']);
+    for (const s of ['Names for a grey cat', 'Fix the flaky retry test', 'Refund for a train ticket']) { await t.list(s).click(); await t.wait(600); }
+    same('an earlier conversation keeps its model', [await picks(), /continued on/.test(await t.text())], [['mock-coder-7b'], false]); await t.done();
+    const f = await open(b, { init: `if (window === window.top) { const T = window.__TAURI_INTERNALS__, inv = T.invoke; window.__no = 0; T.invoke = async (c, a, o) => { if (c === 'start' && window.__no-- > 0) throw 'no such folder: /Users/x/api-gateway'; return inv(c, a, o); }; }` });
+    await f.core(() => { window.__no = 1; }); await f.list('Speed up the CI build').click(); await f.p.getByRole('button', { name: 'Look again' }).click(); await f.wait(600);
+    same('its folder is back: the conversation, not an empty one', [(await f.ops('resume')).map((m) => m.id), await f.p.locator('main [data-msg]').count() > 1], [['p3'], true]); await f.done();
+  },
   // a quiet conversation: its name comes once your first message is gone, a step's time where there is one to tell, Peek
   // under the pointer, a file's row opens what changed
   async quiet(b) {
     const t = await open(b, { row: 'Fix the flaky retry test', h: 760 }), title = () => t.p.locator('main > header h1').evaluate((e) => Number(getComputedStyle(e.parentElement).opacity)), scroll = (y) => t.p.locator('[data-find-root]').first().evaluate((e, y) => { e.scrollTop = y; }, y);
-    await scroll(0); await t.wait(400); same('your first message in sight: no name over it', await title(), 0); await scroll(1e6); await t.until(async () => await title() === 1); same('gone: its name', await title(), 1);
+    await scroll(0); await t.until(async () => await title() === 0); same('your first message in sight: no name over it', await title(), 0); await scroll(1e6); await t.until(async () => await title() === 1); same('gone: its name', await title(), 1);
     const steps = (await t.p.locator('main [data-msg] .group\\/step').allInnerTexts()).map(t.flat); check('no time under a second', steps.length > 1 && !steps.some((s) => /(^|\D)0\.\d s/.test(s)), steps);
     const row = t.p.locator('main button[aria-label$="show what changed"]').first(); same('a changed file is one button', await row.count(), 1); await row.click(); await t.wait(500); same('and opens what changed', await t.p.locator('section[aria-label="Review changes"]').count(), 1);
     await t.done();
@@ -253,8 +271,8 @@ const tests = {
     const on = async () => [await pane.getByRole('radiogroup', { name: 'What to review' }).locator('[aria-checked=true]').innerText(), (await pane.locator('nav [aria-current]').getAttribute('title')).split(',')[0]], scope = async (n) => { await pane.getByText(n, { exact: true }).first().click(); await t.wait(400); };
     await pane.locator('nav button', { hasText: 'b.ts' }).click(); await t.wait(150); same('the card’s Review is of its turn', await on(), ['Turn', 'src/b.ts']);
     await pane.getByRole('button', { name: 'Commit…' }).click(); await t.wait(500); same('its Commit… leads there, the keyboard in the box', [await on(), await box.count(), await t.at()], [['Uncommitted', 'src/b.ts'], 1, 'What changed, and why']);
-    await field.fill('Half a mess'); await scope('Turn'); same('a turn has no box', [(await on())[0], await box.count()], ['Turn', 0]); await t.k.press('c'); await t.wait(500); same('c goes there too, your words still in it', [(await on())[0], await t.at(), await field.inputValue()], ['Uncommitted', 'What changed, and why', 'Half a mess']);
-    await field.fill(''); await t.k.press('Escape'); await t.wait(300); same('Esc shuts the box alone', [await box.count(), await pane.count()], [0, 1]);
+    await field.fill('Half a mess'); await scope('Turn'); await box.waitFor({ state: 'detached' }); same('a turn has no box', [(await on())[0], await box.count()], ['Turn', 0]); await t.k.press('c'); await t.wait(500); same('c goes there too, your words still in it', [(await on())[0], await t.at(), await field.inputValue()], ['Uncommitted', 'What changed, and why', 'Half a mess']);
+    await field.fill(''); await t.k.press('Escape'); await t.until(async () => !(await box.count())); same('Esc shuts the box alone', [await box.count(), await pane.count()], [0, 1]);
     await t.k.press('c'); await t.wait(450); same('c opens it, the keyboard in it', [await box.count(), await t.at()], [1, 'What changed, and why']);
     same('one sentence says what the button does', await told(), 'Commit both files to fix/retry-backoff, and keep it on this computer.'); check('nothing written: nothing to press', await box.getByRole('button', { name: 'Commit', exact: true }).isDisabled());
     // what follows it, picked; a hook that refuses it, with what it printed and what helps
@@ -292,6 +310,78 @@ const tests = {
     // a folder without git has no such button
     const n = await open(b, { row: 'Fix the flaky retry test' }); await n.core((r) => { window.__A.review = r; }, { text: '', files: [], prefix: null }); await n.p.locator('button:has-text("Review")').first().click(); await n.wait(500); same('no repository: nothing to commit to', await n.p.locator('section[aria-label="Review changes"]').getByRole('button', { name: /^(Commit|Pull request)…$/ }).count(), 0); await n.done();
   },
+  // a commit, a push: they say what the box's words said, go on when their conversation is left or closed, and the window
+  // waits for them as for a reply (review 55: closed by hand, by "when it is done" or for an update, it ended them)
+  async gitwork(b) {
+    const diff = 'diff --git a/src/a.ts b/src/a.ts\nindex 1111111..2222222 100644\n--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1,2 +1,2 @@\n one\n-old\n+new\n';
+    const state = (o = {}) => ({ ok: true, branch: 'fix/x', born: true, remote: 'origin', host: 'github.com', web: 'https://github.com/o/r', default: 'main', pushed: true, ahead: 0, behind: 0, commits: [], under: '', message: null, dirty: 1, branches: ['main', 'fix/x'], writer: null, ...o });
+    const made = (o = {}) => ({ ok: true, id: 'ab12cd3', n: 1, branch: 'fix/x', undo: true, more: [], stopped: false, ...o }), out = (o = {}) => ({ ok: true, to: 'origin/fix/x', url: null, undo: false, ...o });
+    // an idle conversation in a folder, its box open, words in it, and what follows picked
+    const ready = async (next, { s = state(), then = 'push it to' } = {}) => {
+      const t = await open(b, { row: 'Fix the flaky retry test' }), box = t.p.locator('[data-commit]'), field = box.getByRole('textbox');
+      await t.core(([w, s, next, diff]) => { const A = window.__A; A.end(w); A.change(w, (v) => ({ ...v, tasks: [], subagents: [] })); A.K = { state: s, next }; A.review = { text: diff, files: [{ path: 'src/a.ts' }], prefix: '', staged: 0, marks: { all: 'm1', staged: 's0' } };
+        A.git = (m) => (m.do === 'state' ? A.K.state : (A.K.next[m.do] ??= []).length ? A.K.next[m.do].shift() : { ok: true }); }, [LIVE, s, next, diff]);
+      await t.p.locator('button:has-text("Review")').first().click(); await t.p.locator('section[aria-label="Review changes"]').getByText('Uncommitted', { exact: true }).first().click(); await t.wait(300); await t.k.press('c'); await t.wait(400); await field.fill('Say it');
+      if (then) { await box.locator('p').last().getByRole('button').last().click(); await t.wait(150); await t.p.getByRole('menuitemradio', { name: new RegExp(`^${then}`) }).click(); await t.wait(250); }
+      const did = async (what) => (await t.core(() => window.__A.did())).filter((m) => m.do === what), tid = await t.core(() => window.__A.log.filter(([c, a]) => c === 'op' && a.msg.op === 'git').at(-1)[1].tid);
+      return { ...t, box, field, did, ended: async () => (await t.log('stop')).some((a) => a.tid === tid), says: async () => t.text(box) };
+    };
+    const pick = ({ on, to, branch }) => ({ on, to, branch });
+    await Promise.all([
+      (async () => {
+        const t = await ready({ commit: [made({ wait: 1500 })], push: [out({ wait: 1000 })] }); await t.k.press('Control+Enter'); await t.wait(150);
+        for (const s of ['Refund for a train ticket', 'Names for a grey cat']) { await t.list(s).click(); await t.wait(250); }
+        same('left with a commit at work: its core stays', await t.ended(), false); await t.until(async () => (await t.did('push')).length); await t.wait(100); same('and with its push', await t.ended(), false);
+        check('its end is told', await t.until(async () => /Committed one file to fix\/x and pushed it/.test(await t.toast()), 6000), await t.toast());
+        same('what the words said goes along', [(await t.did('commit')).map(pick), (await t.did('push')).map(pick)], [[{ on: 'fix/x' }], [{ to: 'origin', branch: 'fix/x' }]]); await t.done();
+      })(),
+      (async () => {
+        const t = await ready({ commit: [made({ wait: 3000 })] }, { then: null }); await t.k.press('Control+Enter'); await t.wait(150);
+        await t.list('Refund for a train ticket').click(); await t.wait(250); await t.list('Fix the flaky retry test').click({ button: 'right' }); await t.wait(150); await t.p.getByRole('menuitem', { name: 'Close', exact: true }).click(); await t.wait(250);
+        same('closed by hand with a commit at work: its core stays', [await t.ended(), await t.p.locator('aside a', { hasText: 'Refund for a train ticket' }).first().getAttribute('aria-current')], [false, 'page']); check('until that is made', await t.until(() => t.ended(), 6000) && /Committed one file to fix\/x/.test(await t.toast()), await t.toast()); await t.done();
+      })(),
+      (async () => {
+        // more in it than was shown: looked at before it goes out
+        const t = await ready({ commit: [made({ n: 2, more: ['gen/a.ts'] })], push: [out()] }); await t.k.press('Control+Enter'); await t.wait(500);
+        check('a file nobody saw here: not pushed, and why', /The commit also holds gen\/a\.ts, which was not shown here\. Nothing was pushed\./.test(await t.says()) && !(await t.did('push')).length && await t.box.getByRole('button', { name: 'Undo' }).count() === 1, await t.says());
+        await t.box.getByRole('button', { name: 'Push it anyway' }).click(); await t.wait(400); same('it goes when you say so, and is out then', [(await t.did('push')).map(pick), await t.box.getByRole('button', { name: 'Undo' }).count()], [[{ to: 'origin', branch: 'fix/x' }], 0]); await t.done();
+      })(),
+      (async () => {
+        // stopped after it was made: nothing follows. Stopped in a push: it may have arrived
+        const t = await ready({ commit: [made({ stopped: true, wait: 2500 })], push: [{ ok: false, why: 'stopped', error: 'Stopped. origin may have it already.', undo: false, wait: 200 }] }); await t.k.press('Control+Enter'); await t.wait(150);
+        await t.box.getByRole('button', { name: 'Stop' }).click(); await t.wait(80); check('a stop is heard at once', /^Stopping/.test(await t.says()) && !(await t.box.getByRole('button', { name: 'Stop' }).count()) && (await t.did('stop')).length === 1, await t.says());
+        await t.until(async () => /Committed/.test(await t.says())); await t.wait(200); check('made, and nothing more', /Committed one file to fix\/x/.test(await t.says()) && !(await t.did('push')).length, await t.says());
+        await t.box.getByRole('button', { name: 'Push', exact: true }).click(); await t.wait(500); check('a push that was stopped: no Undo', /may have it already/.test(await t.says()) && !(await t.box.getByRole('button', { name: 'Undo' }).count()), await t.says()); await t.done();
+      })(),
+      (async () => {
+        // the branch's earlier commits go along; another branch is read as the window comes back; a pull request from a fork
+        const t = await ready({ commit: [made({ branch: 'patch-1' })] }, { s: state({ ahead: 2 }), then: null }), set = async (s) => { await t.core((s) => { window.__A.K.state = s; window.dispatchEvent(new Event('focus')); }, s); await t.wait(300); }, line = async () => t.flat(await t.box.locator('p').last().innerText());
+        check('kept here: no word of them', !/commits before it/.test(await t.says()), await t.says()); await t.box.getByRole('button', { name: 'keep it on this computer' }).click(); await t.wait(150); await t.p.getByRole('menuitemradio', { name: /^push it to GitHub/ }).click(); await t.wait(250);
+        check('pushed: they are told', /The 2 commits before it are not pushed yet and go along\./.test(await t.says()), await t.says());
+        await set(state({ branch: 'other', ahead: 1 })); check('another branch meanwhile: the words follow', /^Commit the one file to other, and push it to GitHub\.$/.test(await line()) && /The commit before it is/.test(await t.says()), await t.says());
+        await set(state({ branch: 'patch-1', fork: 'someone/app' })); same('from a fork: pushed there, and no request of its own', await line(), 'Commit the one file to patch-1, and push it to someone/app.');
+        await t.box.locator('p').last().getByRole('button').last().click(); await t.wait(150); same('so two ways on', await t.p.getByRole('menuitemradio').count(), 2); await t.k.press('Escape'); await t.wait(150);
+        await t.field.focus(); await t.k.press('Control+Enter'); await t.wait(400); same('its name goes along, not an address', (await t.did('push')).map(pick), [{ to: 'someone/app' , branch: 'patch-1' }]); await t.done();
+      })(),
+      (async () => {
+        // the window is asked to go while a push runs
+        const t = await ready({ commit: [made()], push: [out({ wait: 1500 })] }); await t.k.press('Control+Enter'); await t.until(async () => (await t.did('push')).length);
+        await t.core(() => window.__TAURI_INTERNALS__.emit('leaving', 1)); const card = t.p.getByRole('alertdialog'); await card.waitFor(); check('it is named, and can be waited for', /^Close tazuna\? This is still running and stops with the window\. Pushing .* Close now Close when it is done Keep it open$/.test(await t.text(card)), await t.text(card));
+        await card.getByRole('button', { name: 'Close when it is done' }).click(); await t.wait(200); check('and says for what', /tazuna closes when the push is done/.test(await t.toast()) && !(await t.log('leave')).some((a) => a.close), await t.toast());
+        same('then it goes', await t.until(async () => (await t.log('leave')).at(-1)?.close === true), true); await t.done();
+      })(),
+      (async () => {
+        // an update waits for a push, and asks about a command in a terminal
+        const t = await ready({ commit: [made()], push: [out({ wait: 2500 })] }), card = t.p.getByRole('alertdialog', { name: 'Restart tazuna?' }), n = async (c) => (await t.log(c)).length;
+        await t.k.press('Control+j'); await t.wait(900); await t.core(() => window.__TERM__.busy(window.__TERM__.ids()[0], 'npm')); await t.wait(200); await t.core(() => { window.__A.update = { version: '9.9.9' }; });
+        const ask = async () => { await t.field.click(); await t.k.press('Control+k'); await t.wait(250); await t.k.type('Check for updates'); await t.wait(250); await t.k.press('Enter'); const go = t.p.getByRole('button', { name: 'Install and restart' }); await go.first().waitFor(); await t.wait(200); await go.first().click(); await card.waitFor(); };
+        await ask(); check('a command would end with it: asked first', /npm .*Restart now Not now$/.test(await t.text(card)) && !(await n('update_download')), await t.text(card));
+        await card.getByRole('button', { name: 'Not now' }).click(); await t.wait(500); same('not now: nothing is fetched, and the offer stays', [await n('update_download'), await t.p.getByRole('button', { name: 'Install and restart' }).count()], [0, 1]);
+        await t.field.click(); await t.k.press('Control+Enter'); await t.until(async () => (await t.did('push')).length); await t.p.getByRole('button', { name: 'Install and restart' }).click(); await card.waitFor(); await card.getByRole('button', { name: 'Restart now' }).click();
+        await t.until(() => n('update_download')); await t.wait(300); same('a push runs: it waits', [await n('update_download'), await n('update_apply')], [1, 0]); same('and starts again after it', await t.until(() => n('update_apply'), 6000), 1); await t.done();
+      })(),
+    ]);
+  },
   // a receipt as a picture: copied by the shell, saved under a day's name, your words off it until you pick them
   async picture(b) {
     const t = await open(b, { row: 'Fix the flaky retry test' }), d = t.p.getByRole('dialog', { name: 'Receipt as a picture' }), pic = d.locator('canvas'), B = (name) => d.getByRole('button', { name }), kept = async (c) => (await t.log(c));
@@ -319,7 +409,7 @@ const tests = {
 
 (async () => {
   if (!url) throw new Error('usage: node review/around.cjs URL');
-  const browser = await require(process.env.PW || 'playwright')[engine].launch(), names = Object.keys(tests).filter((n) => !only || only.includes(n));
+  const browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check), names = Object.keys(tests).filter((n) => !only || only.includes(n));
   await Promise.all(names.map(async (n) => { try { await tests[n](browser); } catch (e) { check(`${n} ran to its end`, false, String(e).split('\n').slice(0, 4).join(' ')); } }));
   await browser.close();
   console.log(`${engine}: ${results.filter(Boolean).length}/${results.length} checks around a conversation`);

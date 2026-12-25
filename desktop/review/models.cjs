@@ -243,7 +243,7 @@ const setups = { many: { change: (d) => { d.choices = [on('Overflow', 'twin-o', 
 module.exports = { open, on, off, claude, LIST, LISTS, PINS, key, setups, NOW };
 if (require.main === module) (async () => {
   if (!url) throw new Error('usage: node review/models.cjs URL');
-  const browser = await require(process.env.PW || 'playwright')[engine].launch();
+  const browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check);
   try {
     await Promise.all(Object.entries(parts).filter(([name]) => !only || only.includes(name)).map(async ([name, part]) => {
       let t;

@@ -135,7 +135,7 @@ async function run(browser, theme) {
 }
 (async()=>{
   if(dest)fs.mkdirSync(dest,{recursive:true});
-  const b=await require(process.env.PW||'playwright')[process.env.ENGINE||'chromium'].launch();
+  const b=require('./tiles.cjs')(await require(process.env.PW||'playwright')[process.env.ENGINE||'chromium'].launch(),check);
   try{for(const theme of ['light','dark']) await run(b,theme)}finally{
     await b.close();const n=results.filter(x=>x[1]).length;
     console.log(n+'/'+results.length,'checks',errors.length,'page errors',Object.keys(audit).length,'audits');

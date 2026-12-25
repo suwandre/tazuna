@@ -267,7 +267,7 @@ const tests = {
 };
 
 (async () => {
-  const browser = await require(process.env.PW || 'playwright')[engine].launch(), names = Object.keys(tests).filter((n) => !only || only.includes(n));
+  const browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check), names = Object.keys(tests).filter((n) => !only || only.includes(n));
   // three at a time: each its own window
   const todo = [...names], one = async () => { for (let n; (n = todo.shift());) { try { await tests[n](browser); } catch (e) { check(n, false, String(e.message).split('\n').slice(0, 3).join(' ')); } } };
   await Promise.all([one(), one(), one()]);
