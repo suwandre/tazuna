@@ -4355,7 +4355,7 @@ dependencies = [
 
 [[package]]
 name = "tazuna-desktop"
-version = "0.16.6"
+version = "0.16.7"
 dependencies = [
  "gtk",
  "libc",

@@ -16,6 +16,30 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.16.7 (2026-12-25): in Go, the final check also tests what uses the changed code
+
+What changes for you:
+
+- **Go projects, with a model on an API key or a sign-in: tazuna notices more of what a change breaks.** After a change it ran the tests of the changed packages only, and could say "verified" while
+  a package built on them was broken. When those tests pass, it now goes on to the two packages that use the changed ones the most, and sends a failure there back to the model. A test counts only
+  if it fails twice and did not fail before the change.
+- **It costs time.** About half a minute a check on the large projects below, a few seconds on small ones, never more than two minutes. The tests of Terraform and Gitea take longer than that, so
+  there it finds nothing; after two such checks in a project tazuna stops trying until it is started again. In a chat it ends as soon as you send a message. `/verify off` turns the whole check off.
+- **Claude's changes are checked as before.** On 99 saved runs it never broke a test the old check had missed.
+- **`tazuna --run` no longer waits for tests that outran their time limit.** Only the shell around them was ended, and tazuna waited until the tests themselves were done.
+
+**Measured with a model** (own loop, DeepSeek V4.1 Flash 1214 at high, 34 runs on the two Go tasks where the old check had missed breaks, Hugo and k6): 0 runs ended with a broken test, 6 of 29 did
+before. The added packages reported 5 breaks, all five were repaired in the code (one repair also gave a second Hugo test a new error text to expect, as the project's own fix does), and there was no
+false alarm. The runs took about 5% longer. The five patches before and after the repair, judged blind by Opus 5.6 at xhigh without test results: 3.2 to 5.5 of 10, each one higher in both passes.
+About $1.00 of model money.
+
+**Measured on saved patches** (no model, 85 patches by the own loop on 16 other Go tasks in 9 projects, half of them small ones, half large): no false alarm, and no break found either. Added time: 26 s in
+the median, 39 s on average, with two checks at a time on an 8-core machine; 15 ran into the limit (Terraform 6 of 6, Gitea 6 of 6, Telegraf 2 of 6, Prometheus 1). So this is a net for the rare case
+(6 of 83 saved runs, all on two tasks), not better work on every task. Chats were not measured, only `--run`.
+
+Against 0.16.6, both built on the same Mac: binary 9,786,576 to 9,819,664 bytes; start 7.60 to 7.59 ms (290 starts each, in turn), window memory 9.2 and 9.7 MB to 9.4 and 9.4 MB, tool server
+2.7 MB both. What the model is sent is unchanged as long as nothing breaks.
+
 ## 0.16.6 (2026-12-25): a long answer is no longer cut off after 15 minutes
 
 What changes for you:
