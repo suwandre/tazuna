@@ -340,6 +340,9 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-25, each part of tazuna online has an address of its own: `tazuna.fyi` the public page, `app.tazuna.fyi` what one signs in to, `phone.tazuna.fyi` the phone's page and relay (the user's idea for the app:
+  clearer, and it can grow into a whole web app). A browser keeps addresses apart, so a fault in the public page cannot reach the key and the numbers the app keeps there. The phone moves before its first release:
+  a phone belongs to the address it was connected at. Chats in the web app would come through the same relay and be connected on their own, since signing in shows numbers and a chat steers a computer.
 - 2026-12-25, the final check of the own loop reaches further in Go again, narrower than what was ruled out on 2026-11-30 (up to eight packages: +73% time, no gain). Reason: in 6 of 83 saved own-loop
   runs a test was broken in a package the check had not run, and it had said "verified"; runs on Claude: 0 of 99, so theirs stays as it was. Now the two packages that use the most changed ones, two
   minutes for everything, a failure only if it repeats and is new. It is a net, not a gain in quality on every task: numbers and limits in CHANGELOG 0.16.7. Not built: the same for Rust, Python and

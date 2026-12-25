@@ -17,7 +17,7 @@ How to set it up is in the [guide](GUIDE.md#on-your-phone); this page is how it 
   Without a phone there is no connection and no thread, only a look once a second whether a file is there.
 - **The page** (`desktop/phone/`) is built from the window's own parts, so a conversation reads the same. It gets what changed, not the whole again (`src/phone/view.rs`); a step's output, older
   messages and pictures come when you ask for them or come near them.
-- **The relay** (`relay/worker.js`, a Cloudflare Worker at `tazuna-phone.tazuna.workers.dev`) is where the phone and the computer meet, since neither can be reached from outside. Both connect out to it. It hands on what comes and keeps no log.
+- **The relay** (`relay/worker.js`, a Cloudflare Worker at `phone.tazuna.fyi`) is where the phone and the computer meet, since neither can be reached from outside. Both connect out to it. It hands on what comes and keeps no log.
   It stores one thing, for ten minutes: which computer a typed code belongs to.
 - **Tailscale** instead of the relay: `tailscale serve` hands what comes to your computer's name in your own network on to the host. The page comes from the computer too.
   The first time, Tailscale gets a certificate for the computer, about 15 seconds; the code is shown once it is there.

@@ -4,7 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8787 --ip 127.0.0.1",
-    "deploy": "npm --prefix ../desktop run phone && wrangler deploy"
+    "deploy": "npm --prefix ../desktop run phone && wrangler deploy",
+    "deploy:tazuna": "npm run deploy -- --domain phone.tazuna.fyi"
   },
   "devDependencies": {
     "wrangler": "4.177.0"

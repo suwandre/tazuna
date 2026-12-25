@@ -5,6 +5,7 @@
   "main": "worker.js",
   "compatibility_date": "2026-12-01",
   "send_metrics": false,
+  // (tazuna's own is at phone.tazuna.fyi beside it, with `npm run deploy:tazuna`: a phone belongs to the address it was connected at)
   "workers_dev": true,
   "preview_urls": false,
   // nothing of what passes is logged
