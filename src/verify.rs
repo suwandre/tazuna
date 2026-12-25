@@ -957,14 +957,14 @@ fn run_env(cwd: &Path, cmd: &str, env: &[(&str, std::ffi::OsString)], limit: Dur
     let mut command = crate::platform::shell(&format!("{cmd} 2>&1"), &[]);
     command.current_dir(cwd).envs(checks.go_tmp.iter().map(|d| ("GOTMPDIR", d))).envs(env.iter().map(|(k, v)| (k, v))).stdin(Stdio::null()).stdout(Stdio::piped());
     let child = match &checks.work {
-        None => command.spawn().map(|p| (p, None)),
+        None => crate::platform::spawn_tree_here(&mut command),
         Some(c) => {
             // started and noted in one step: a stop finds it, or it does not start
             let mut c = c.lock().unwrap_or_else(|e| e.into_inner());
             if c.stopped {
                 return (None, String::new(), 0.0);
             }
-            crate::platform::spawn_tree(&mut command).map(|(p, t)| { c.trees.push(t.clone()); (p, Some(t)) })
+            crate::platform::spawn_tree(&mut command).inspect(|(_, t)| c.trees.push(t.clone()))
         }
     };
     let (mut child, tree) = match child {
@@ -983,10 +983,7 @@ fn run_env(cwd: &Path, cmd: &str, env: &[(&str, std::ffi::OsString)], limit: Dur
         }
         if t0.elapsed() > limit {
             // with what it started: the shell alone left the tests running, and its output open until they ended
-            match &tree {
-                Some(t) => t.kill(),
-                None => crate::platform::kill_with_children(child.id()),
-            }
+            tree.kill();
             let _ = child.kill();
             let _ = child.wait();
             break None;
