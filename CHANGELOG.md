@@ -57,6 +57,15 @@ and 9.3 MB, tool server 2.7 MB both. The window's main script 930.7 to 1,012.0 k
 What a model is sent is the same: 9 requests of two `--run`s over a local stand-in are alike byte for byte, but for how long the project's own tests took; so no paid quality run. The
 window's checks and what is left to try by hand are in [the review's results](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25).
 
+## 0.16.8 (2026-12-25): on Windows, `tazuna --run` ends tests that take too long
+
+What changes for you:
+
+- **`tazuna --run` on Windows no longer waits for tests that outran their time limit.** 0.16.7 said so for every system, but it held on macOS and Linux only: on Windows the tests ran on and tazuna
+  waited until they were done, also past the two minutes of the new Go check. Chats, in the terminal and in the desktop app, were not affected on any system.
+
+Tested on Windows with a command that takes 30 seconds and a limit of 2: it held the run for all 30, now it ends with everything it started. Nothing else changes.
+
 ## 0.16.7 (2026-12-25): in Go, the final check also tests what uses the changed code
 
 What changes for you:
@@ -67,7 +76,7 @@ What changes for you:
 - **It costs time.** About half a minute a check on the large projects below, a few seconds on small ones, never more than two minutes. The tests of Terraform and Gitea take longer than that, so
   there it finds nothing; after two such checks in a project tazuna stops trying until it is started again. In a chat it ends as soon as you send a message. `/verify off` turns the whole check off.
 - **Claude's changes are checked as before.** On 99 saved runs it never broke a test the old check had missed.
-- **`tazuna --run` no longer waits for tests that outran their time limit.** Only the shell around them was ended, and tazuna waited until the tests themselves were done.
+- **`tazuna --run` no longer waits for tests that outran their time limit** (on Windows from 0.16.8). Only the shell around them was ended, and tazuna waited until the tests themselves were done.
 
 **Measured with a model** (own loop, DeepSeek V4.1 Flash 1214 at high, 34 runs on the two Go tasks where the old check had missed breaks, Hugo and k6): 0 runs ended with a broken test, 6 of 29 did
 before. The added packages reported 5 breaks, all five were repaired in the code (one repair also gave a second Hugo test a new error text to expect, as the project's own fix does), and there was no
