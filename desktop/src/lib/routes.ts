@@ -1,7 +1,8 @@
 // One model on several providers ("routes"): which rows are the same ID, what a route's levels and price say in a few words,
 // and what the picker keeps of the ones you pin. Facts of the providers' own lists only: nothing here ranks a route (docs/
 // UI-UX-ROADMAP.md, "Ideas not advised").
-import type { Catalog, ModelChoice } from "./tazuna";
+import { isFree } from "./route";
+import type { Catalog, ModelChoice, Models } from "./tazuna";
 
 type On = Pick<ModelChoice, "model" | "url" | "key_env" | "label">;
 export const choiceKey = (c: On) => `${c.model}|${c.url ?? ""}|${c.key_env ?? ""}|${c.label ?? ""}`;
@@ -86,6 +87,16 @@ export function pinnedRows(keys: string[], info: PinInfo, choices: ModelChoice[]
   });
 }
 
+/** The free model to go on with where one keeps being refused: the best scored of those that run now, as the picker's Free
+ * group has them. Not the same route again, nor one refused in this conversation before (`tired`, by choiceKey), nor one
+ * whose provider has terms that put the account at risk; `elsewhere`: on another provider (a refused key, the day's free
+ * requests used up). */
+export function nextFree(choices: ModelChoice[], from: ModelChoice, tired: ReadonlySet<string> = new Set(), elsewhere = false, cautions: Models["cautions"] = {}): ModelChoice | null {
+  const score = (c: ModelChoice) => parseFloat(c.bench ?? "") || 0;
+  return choices.filter((c) => !c.why_not && !c.model_server && isFree(c) && !cautions?.[c.provider]?.warn && choiceKey(c) !== choiceKey(from) && !tired.has(choiceKey(c)) && !(elsewhere && c.provider === from.provider))
+    .sort((a, b) => score(b) - score(a))[0] ?? null;
+}
+
 /** "just now", "12 min ago", "5 h ago", "3 days ago", from seconds since 1970. */
 export function since(at: number, now = Date.now() / 1000): string {
   const m = Math.floor((now - at) / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
@@ -116,6 +127,10 @@ export function demo() {
   same("a pin as it is", pinnedRows([k], info, all).map((x) => x.why_not), [null]);
   same("its key taken out", pinnedRows([k], info, [c("z-ai/glm-5.4", "B", { why_not: "no key", no_key: true, url: undefined })]).map((x) => [x.why_not, x.no_key]), [["no key", true]]);
   same("gone from the list", pinnedRows([k], info, [c("other", "B")]).map((x) => x.why_not), ["not in the provider’s list now"]);
+  const free = [c("glm-5.4:free", "A", { price: "free" }), c("qwen:free", "A", { price: "free", bench: "7.1 (9)" }), c("kimi:free", "B", { price: "0 / 0", bench: "6.0 (3)" }), c("own", "Mine", { price: "free", model_server: true }),
+    c("best", "C", { price: "free", bench: "9.9 (9)", why_not: "no key" }), c("risky", "D", { price: "free", bench: "9.0 (9)" }), c("paid", "A", { bench: "9.9 (9)" })];
+  const after = (tired: ModelChoice[], elsewhere = false) => nextFree(free, free[0], new Set(tired.map(choiceKey)), elsewhere, { D: { note: "x", warn: true } })?.model ?? null;
+  same("another free model", [after([]), after([free[1]]), after([], true), after([free[1], free[2]])], ["qwen:free", "kimi:free", "kimi:free", null]);
   same("ages", [30, 720, 5 * 3600, 86400, 3 * 86400].map((s) => since(1e6 - s, 1e6)), ["just now", "12 min ago", "5 h ago", "1 day ago", "3 days ago"]);
   const cat = (provider: string, at: number | null, failed: string | null): Catalog => ({ provider, state: at == null ? "unavailable" : "ready", at, failed });
   same("lists not renewed", [oldLists([cat("A", 5, null)]), oldLists([cat("A", 5, "x"), cat("B", null, "y")]), oldLists([cat("A", 5, "x"), cat("B", 3, "y")])],

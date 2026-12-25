@@ -354,6 +354,9 @@ export const core = {
   /** any of the window's ops to thread `tid` (the side chat's) */
   opIn: (tid: string, msg: Record<string, unknown>) => invoke("op", { tid, msg }),
   interruptIn: (tid: string) => invoke("interrupt", { tid, clickedW: Date.now() }),
+  /** a conversation's model changed, its last message asked again (on screen or not) */
+  setModelIn: (tid: string, c: ModelChoice) => invoke("op", { tid, msg: { op: "model", model: c.model, url: c.url, key_env: c.key_env } }),
+  retryIn: (tid: string) => (forgetDiffs(tid), invoke("op", { tid, msg: { op: "retry" } })),
   /** creator mode: writes inside this folder (a panel's or plugin's own) need no question; the core checks the real path */
   allowRootIn: (tid: string, path: string) => invoke("op", { tid, msg: { op: "allow_root", path } }),
   setMode: (mode: string) => to("op", { msg: { op: "mode", mode } }),
@@ -514,10 +517,10 @@ export const core = {
   resume: (id: string) => (forgetDiffs(current), to("op", { msg: { op: "resume", id } })),
   onSessions: (cb: (s: Sessions) => void) => on<Sessions>("sessions", cb),
   /** the run log since `since` (seconds; 0 the whole log), the last 90 days without one, for the usage page (src/lib/usage.ts
-   * reads the rows; the signals read the recordings, for How the runs went); the reply says its `since` and `signals` back */
-  usage: (signals = false, since?: number) => to("op", { msg: { op: "usage", signals, since } }),
+   * reads the rows); the reply says its `since` back */
+  usage: (since?: number) => to("op", { msg: { op: "usage", since } }),
   /** (`none`: nothing ever ran here) */
-  onUsage: (cb: (u: { rows: import("./usage").Row[]; since?: number; signals?: boolean; none?: boolean }) => void) => on<{ rows: import("./usage").Row[]; since?: number; signals?: boolean; none?: boolean }>("usage", cb),
+  onUsage: (cb: (u: { rows: import("./usage").Row[]; since?: number; none?: boolean }) => void) => on<{ rows: import("./usage").Row[]; since?: number; none?: boolean }>("usage", cb),
   /** what each account has left (src/accounts.rs): Claude's plan from claude's own /usage (no model call), the providers'
    * credits, OmniRoute's connected accounts; takes a few seconds */
   accounts: () => to("op", { msg: { op: "accounts" } }),

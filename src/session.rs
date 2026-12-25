@@ -757,6 +757,8 @@ pub struct Session {
     pub price_m: Option<(f64, f64, f64)>,
     /// Who the own loop's calls are paid to, from its init event (and a route switch's); None on claude.
     pub provider: Option<String>,
+    /// Who answers them, by name, whoever is paid (a model server too): the errors say it (`named`).
+    served_by: Option<String>,
     /// Tokens in the latest request: how full the context is.
     pub context: u64,
     /// The model's context window, as claude's result reports it; None until then and after a switch. The own loop's
@@ -1053,6 +1055,7 @@ impl Session {
             busy_ms: 0.0,
             run_since: None,
             claude_billed: false,
+            served_by: None,
             plan_route: false,
             plans: vec![],
             billed: 0,
@@ -2215,6 +2218,7 @@ impl Session {
                 self.plan_route = e["plan"] == true;
                 self.floor = e["price_floor"] == true;
                 self.provider = e["provider"].as_str().map(String::from).or_else(|| payer.filter(|_| self.claude_billed).map(String::from));
+                self.served_by = e["served_by"].as_str().map(String::from);
                 // claude reports another folder than the worktree it was in: it left it
                 let cwd = s(&e["cwd"]);
                 if !self.cwd.is_empty() && cwd != self.cwd && self.worktree.as_ref().is_some_and(|w| !std::path::Path::new(&cwd).starts_with(w)) {
@@ -2290,7 +2294,10 @@ impl Session {
             (Some("system"), Some("call_retry")) if e["message"].is_string() => {
                 let msg = s(&e["message"]);
                 let (raw, secs) = msg.rsplit_once(", trying again in ").or_else(|| msg.rsplit_once(" · trying again in ")).map_or((msg.as_str(), 0.0), |(w, t)| (w, t.trim_end_matches('s').parse().unwrap_or(0.0)));
-                self.try_again((retry_words(raw), shown(raw, 4000)), secs, None, e["tazuna_chat"] == true, at_ms);
+                // (a router's chat answer runs beside the conversation, on a provider of its own)
+                let chat = e["tazuna_chat"] == true;
+                let why = named(&retry_words(raw), self.served_by.as_deref().filter(|_| !chat));
+                self.try_again((why, shown(raw, 4000)), secs, None, chat, at_ms);
             }
             // claude's own (it tries up to ten more times, half a minute apart at the end): the screen said "thinking" through
             // an outage of minutes (review 43)
@@ -2304,6 +2311,7 @@ impl Session {
                 // the own loop moved to another route: its prices and who is paid, for the calls from here on
                 if sub == "route_switch" && e["price_per_m"].is_array() {
                     (self.price_m, self.provider, self.plan_route) = (price_of(e), e["provider"].as_str().map(String::from), e["plan"] == true);
+                    self.served_by = e["served_by"].as_str().map(String::from);
                     self.floor = e["price_floor"] == true;
                 }
                 let what = match sub {
@@ -2719,7 +2727,7 @@ impl Session {
                     (lane["model"], lane["effort"], lane["escalate"]) = (e["model"].clone(), e["effort"].clone(), Value::Null);
                     *text = lane_text(&lane);
                 }
-                self.provider = e["provider"].as_str().map(String::from);
+                (self.provider, self.served_by) = (e["provider"].as_str().map(String::from), None); // (its own start names it)
                 self.price_m = if e["free"] == true { Some((0.0, 0.0, 0.0)) } else { None };
                 (self.context_window, self.context_window_full) = (None, None); // the next model reports its own
                 // claude going on with another Claude model (`goes_on`) writes its cache anew: cold from here, its life kept
@@ -2945,16 +2953,22 @@ impl Session {
                         let on_claude = !self.own_loop(e["tazuna_paid"] == true);
                         let signed_out = on_claude && claude_login_error(why);
                         if signed_out { crate::accounts::claude_signed_out_seen(); }
-                        let (said, need) = if on_claude { claude_refusal(why) } else { refusal(why) }.unwrap_or_else(|| (plain_start(why), None));
+                        let who = self.served_by.clone().filter(|_| !on_claude && e["tazuna_chat"] != true);
+                        let (said, need) = if on_claude { claude_refusal(why) } else { refusal(why).map(|(w, n)| (named(&w, who.as_deref()), n)) }.unwrap_or_else(|| (plain_start(why), None));
                         self.need = need;
                         // the call that was being tried again failed for good: its block says so, not a second one
                         match self.retry.and_then(|i| self.blocks.get_mut(i)) {
-                            // (claude's own block keeps its words: the result's are "API Error: 529 {…}")
+                            // (claude's own block keeps its words: the result's are "API Error: 529 {…}"; the own loop's
+                            // says the last try's reason as it said the earlier ones': "OpenRouter is rate limiting this
+                            // model", not "try again in a moment" after thirteen tries)
                             Some(Block::Retry(r)) => {
-                                if r.of.is_none() || signed_out {
+                                if signed_out {
                                     r.why = said;
+                                } else if r.of.is_none() {
+                                    r.why = named(&retry_words(why), who.as_deref());
                                 }
-                                (r.raw, r.tries, r.gave_up) = (shown(why, 4000), r.tries + 1, true);
+                                let own = why.strip_prefix("[provider error: ").and_then(|w| w.strip_suffix(']')).unwrap_or(why);
+                                (r.raw, r.tries, r.gave_up) = (shown(own, 4000), r.tries + 1, true);
                             }
                             _ => self.push(Block::Notice { text: said, error: true, ended: false }),
                         }
@@ -3452,13 +3466,25 @@ fn refusal(result: &str) -> Option<(String, Option<Need>)> {
         401 => (with("the provider refused the key"), Some(Need::Key)),
         404 => (with("the provider doesn't serve this model, or not to this account"), None),
         _ if has(&["model_not_found"]) => (with("the provider doesn't serve this model, or not to this account"), None),
-        429 => (with("rate limited by the provider: try again in a moment"), None),
-        _ if has(&["rate_limit"]) => (with("rate limited by the provider: try again in a moment"), None),
+        // (its free models share one allowance: no other of them runs before it is new)
+        _ if has(&["free-models-per-day"]) => (with("the provider's free requests for today are used up"), None),
+        429 => (with("the provider is rate limiting this model: try again in a moment"), None),
+        _ if has(&["rate_limit"]) => (with("the provider is rate limiting this model: try again in a moment"), None),
         500.. => (with("the provider failed"), None),
         400.. => (with("the provider refused this"), None),
         _ if offline(result) => ("can't reach the provider: check your internet connection".into(), None),
         _ => return None,
     })
+}
+
+/// A sentence about "the provider" with its name in it, where it has one: a conversation can have a dozen of them behind it,
+/// and the error named none (review 55).
+fn named(text: &str, who: Option<&str>) -> String {
+    let Some(who) = who else { return text.to_string() };
+    match text.contains("the provider account") {
+        true => text.replacen("the provider account", &format!("the {who} account"), 1),
+        false => text.replacen("the provider", who, 1),
+    }
 }
 
 /// An error's start, without the brackets and the name the own loop puts around it.
@@ -3536,6 +3562,7 @@ fn claude_retry_words(e: &Value) -> (String, String) {
 fn retry_words(why: &str) -> String {
     let status = why.split("HTTP ").nth(1).and_then(|r| r.get(..3)).and_then(|c| c.parse::<u16>().ok());
     match status {
+        _ if why.contains("free-models-per-day") => failure_reason(why),
         Some(429) => "the provider is rate limiting this model".into(),
         Some(c @ 500..) => format!("the provider failed (HTTP {c})"),
         _ if why.contains("timeout") || why.contains("timed out") => "the provider did not answer in time".into(),
@@ -3919,6 +3946,36 @@ mod tests {
         let n = s.blocks.len();
         let (Block::Retry(r), Block::Done(d)) = (&s.blocks[n - 2], &s.blocks[n - 1]) else { panic!() };
         assert!(r.gave_up && r.tries == 2 && r.next_ms.is_none() && !d.ok, "{} {}", r.why, r.tries);
+    }
+
+    /// Review 55: thirteen tries on a free model, and neither the retry nor the error said which provider it was.
+    #[test]
+    fn an_error_names_its_provider() {
+        let retry = |s: &mut Session, chat: bool| s.apply(&json!({"type": "system", "subtype": "call_retry", "tazuna_chat": chat, "message": "HTTP 429: busy, trying again in 30s"}), 1.0);
+        let end = |s: &mut Session, why: &str| s.apply(&json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": format!("[provider error: {why}]")}), 2.0);
+        let said = |s: &Session| s.view()["blocks"].as_array().unwrap().iter().rev().find(|b| b["kind"] == "notice").unwrap()["text"].as_str().unwrap().to_string();
+        let on = |who: Option<&str>| { let mut s = Session::new("", "medium"); s.apply(&json!({"type": "system", "subtype": "init", "model": "glm-5.3", "served_by": who}), 0.0); s };
+        let mut s = on(Some("OpenRouter"));
+        retry(&mut s, false);
+        assert_eq!(said(&s), "OpenRouter is rate limiting this model: 1 try failed, trying again (HTTP 429: busy)");
+        end(&mut s, "HTTP 429: busy");
+        assert_eq!(said(&s), "OpenRouter is rate limiting this model: 2 tries failed (HTTP 429: busy)");
+        for (why, want) in [("HTTP 401: Unauthorized", "Studio refused the key (HTTP 401: Unauthorized)"), ("HTTP 402: Pay first", "the Studio account has no balance left (HTTP 402: Pay first)"),
+            ("io: failed to lookup address information", "can't reach Studio: check your internet connection"), ("HTTP 429: Rate limit exceeded: free-models-per-day (resets in 5h 12m)", "Studio's free requests for today are used up (HTTP 429: Rate limit exceeded: free-models-per-day (resets in 5h 12m))")] {
+            let mut s = on(Some("Studio"));
+            end(&mut s, why);
+            assert_eq!(said(&s), want);
+        }
+        // an address without a name, and a router's chat answer on a provider of its own
+        let mut s = on(None);
+        end(&mut s, "HTTP 401: Unauthorized");
+        assert_eq!(said(&s), "the provider refused the key (HTTP 401: Unauthorized)");
+        let mut s = on(Some("OpenRouter"));
+        retry(&mut s, true);
+        assert!(said(&s).starts_with("the provider is rate limiting"), "{}", said(&s));
+        // another model picked: until its own start names it
+        s.apply(&json!({"type": "harness_switch", "model": "m", "effort": "low", "text": "now m"}), 3.0);
+        assert_eq!(s.served_by, None);
     }
 
     #[test]

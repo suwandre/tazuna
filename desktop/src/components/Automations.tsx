@@ -54,7 +54,7 @@ export function AutomationsView({ data, start, models, places, onModels, onClose
   // (deleted meanwhile, in another window: the list)
   const page = asked && "id" in asked && !one ? null : asked;
   const back = () => (page ? setPage(null) : onClose());
-  // the keyboard stays in the page: when it opens, and when what had the focus is gone ("Turn on" once it is on). A field
+  // the keyboard stays in the page: when it opens, and when what had the focus is gone ("Save" once it is saved). A field
   // that took it by itself keeps it
   const opened = useRef(false);
   useEffect(() => {
@@ -74,8 +74,6 @@ export function AutomationsView({ data, start, models, places, onModels, onClose
         <h1 className={page ? "sr-only" : "min-w-0 flex-1 truncate font-medium"}>{!page ? "Automations" : one ? one.name : "New automation"}</h1>{page && <span className="flex-1" />}
         {!page && list.length > 0 && <button onClick={() => setPage({ draft: blank() })} className={`${accentButton} flex flex-none items-center gap-1.5`}><Plus size={13} strokeWidth={2} />New automation</button>}
         {one && <>
-          <span className="text-[12.5px] text-muted">{one.on ? "On" : "Off"}</span>
-          <Switch label={`${one.name}: on`} on={one.on} onChange={(on) => onOn(one.id, on)} />
           <button ref={more} title="More" aria-label="More" aria-haspopup="menu" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu(menu ? null : { x: r.right - 200, y: r.bottom + 6 }); }}
             className="grid size-7 place-items-center rounded-md text-muted hover:bg-hover hover:text-ink"><Ellipsis size={16} strokeWidth={1.5} /></button>
           {menu && <PopMenu at={menu} anchor={more.current} label={one.name} onClose={() => setMenu(null)}>
@@ -88,7 +86,7 @@ export function AutomationsView({ data, start, models, places, onModels, onClose
       <div className="tz-doc-edges relative flex min-h-0 flex-1 flex-col">
         <div className="tz-scroller min-h-0 flex-1 overflow-auto py-10">
           {page ? <One key={"id" in page ? page.id : "new"} saved={one} draft={"draft" in page ? page.draft : one ? draftOf(one) : blank()} talk={"draft" in page ? page.draft.talk ?? page.talk : one?.talk} models={models} places={places} closed={data?.closed ?? null} onModels={onModels} onClosed={onClosed}
-            onSave={(d, on) => { onSave(one?.id ?? null, d, on); if (!one) setPage(null); }} onRun={(d) => { if (one) onRun(one); else onTry(d).then((id) => { if (id) setPage({ id }); }); }} onOn={() => one && onOn(one.id, true)} onStop={(r) => one && onStop(one, r)} onOpenRun={(r) => one && onOpenRun(one, r)} />
+            onSave={(d, on) => { onSave(one?.id ?? null, d, on); if (!one) setPage(null); }} onRun={(d) => { if (one) onRun(one); else onTry(d).then((id) => { if (id) setPage({ id }); }); }} onOn={(on) => one && onOn(one.id, on)} onStop={(r) => one && onStop(one, r)} onOpenRun={(r) => one && onOpenRun(one, r)} />
           : !data ? null : list.length ? <All data={data} places={places} onOpen={(id) => setPage({ id })} onOn={onOn} onClosed={onClosed} />
           : <None onPick={(d) => setPage({ draft: blank(d) })} />}
         </div>
@@ -139,8 +137,14 @@ export function Later({ list, onNow, onChange, onRemove }: { list: Automation[];
 
 /** All of them: what each is, how it went last, when it is next. */
 function All({ data, places, onOpen, onOn, onClosed }: { data: Automations; places: Place[]; onOpen: (id: string) => void; onOn: (id: string, on: boolean) => void; onClosed: (on: boolean) => void }) {
-  // the next one first, then those without a time, then the ones that are off
-  const list = useMemo(() => [...data.list].sort((a, b) => (a.on ? a.next ?? 9e11 : 9e12) - (b.on ? b.next ?? 9e11 : 9e12) || a.name.localeCompare(b.name)), [data.list]);
+  // the next one first, then those without a time, then the ones that are off: as the page opens or a new one comes. Until
+  // then each keeps its place: one turned off went down at once, and a second press there turned off another (review 55)
+  const order = useRef<string[]>([]);
+  const list = useMemo(() => {
+    const all = [...data.list].sort((a, b) => (a.on ? a.next ?? 9e11 : 9e12) - (b.on ? b.next ?? 9e11 : 9e12) || a.name.localeCompare(b.name)), at = (a: Automation) => order.current.indexOf(a.id);
+    if (all.some((a) => at(a) < 0)) order.current = all.map((a) => a.id);
+    return all.sort((a, b) => at(a) - at(b));
+  }, [data.list]);
   return (
     <div className={col}>
       <div className="divide-y divide-line-soft overflow-hidden rounded-lg border border-line bg-card">
@@ -185,7 +189,7 @@ const line = (r: AutoRun) => (r.how === "skipped" ? `Skipped: ${r.line}` : r.how
 
 /** One automation: its message, its sentence, and under them how it went. A new one is the same page, empty. */
 function One({ saved, draft, talk, models, places, closed, onModels, onClosed, onSave, onRun, onOn, onStop, onOpenRun }: { saved: Automation | null; draft: Draft; talk?: Draft["talk"]; models: Models | null; places: Place[]; closed: boolean | null; onModels: () => void; onClosed: (on: boolean) => void;
-  onSave: (d: Draft, on: boolean) => void; onRun: (d: Draft) => void; onOn: () => void; onStop: (r: AutoRun) => void; onOpenRun: (r: AutoRun) => void }) {
+  onSave: (d: Draft, on: boolean) => void; onRun: (d: Draft) => void; onOn: (on: boolean) => void; onStop: (r: AutoRun) => void; onOpenRun: (r: AutoRun) => void }) {
   const [d, setD] = useState(draft), set = (p: Partial<Draft>) => setD((x) => ({ ...x, ...p }));
   const changed = !!saved && JSON.stringify(d) !== JSON.stringify(draftOf(saved)), name = d.name.trim() || nameFrom(d.prompt), next = nextOf(d.when), running = saved?.runs.some((r) => r.how === "running");
   const ready = d.prompt.trim() && (d.when.kind !== "once" || next) && (d.only_if?.kind !== "command" || d.only_if.command.trim());
@@ -200,6 +204,8 @@ function One({ saved, draft, talk, models, places, closed, onModels, onClosed, o
         <Sentence d={d} set={set} talk={talk} models={models} places={places} onModels={onModels} />
       </div>
       <div className="mt-3 flex min-h-8 items-center gap-2 pl-5">
+        {/* its one switch, by the words that say what it does: one stood in the header and a "Turn on" here (review 55) */}
+        {saved && <span className="mr-1 flex flex-none"><Switch label={`${saved.name}: on`} on={saved.on} disabled={!saved.on && !ready} onChange={onOn} /></span>}
         <p className="min-w-0 flex-1 text-[12.5px] text-muted">
           {d.when.kind === "once" && !next ? <span className="text-bad">That time has passed.</span> : d.when.kind === "reset" ? "Waits for your plan's next 5 hours." : next && <>{saved && !saved.on ? "Off. It would go " : "Next: "}<span className="tabular-nums text-ink">{soon(next.getTime() / 1000)}</span></>}
           {closed !== true && (!saved || saved.on) && <>, if tazuna is open. <button onClick={() => onClosed(true)} className="rounded text-accent-ink underline decoration-1 underline-offset-2 hover:decoration-2">Run it when closed too</button></>}
@@ -207,7 +213,6 @@ function One({ saved, draft, talk, models, places, closed, onModels, onClosed, o
         {!changed && <button disabled={!ready || running} onClick={() => onRun({ ...d, name: name || "Automation" })} title={running ? "It is at work" : saved ? "Run it once, now" : "One run now, to see what comes back. It stays off until you turn it on"} className={`${quietButton} flex items-center gap-1.5`}><Play size={12} strokeWidth={1.75} />{saved ? "Run now" : "Try it"}</button>}
         {saved && changed && <button onClick={() => setD(draftOf(saved))} className={quietButton}>Discard</button>}
         {(!saved || changed) && <button disabled={!ready} onClick={save} className={accentButton}>{saved ? "Save" : "Turn on"}</button>}
-        {saved && !changed && !saved.on && <button disabled={!ready} onClick={onOn} className={accentButton}>Turn on</button>}
       </div>
       {saved && <Runs a={saved} onOpen={onOpenRun} onStop={onStop} />}
     </div>

@@ -10,9 +10,10 @@ import { MenuRule, PopMenu, Segmented, dialogShell, menuItem, quietButton } from
 
 // The usage page (Cmd-Shift-U, the menu, a click on the plan bar or the cost): what each account has left right now
 // (Claude's plan from claude's own /usage, OmniRoute's accounts, the providers' credits: src/accounts.rs), what a range
-// cost (the last 15 minutes to All, or one picked by hand), and how the user's own runs went. In Settings' language since desktop 0.1.68 (the second design review,
-// prototype mockups/v3.html): a section is a heading, a line on what it is, and a card of rows; a zero is a quiet line,
-// not a big "$0.000".
+// cost (the last 15 minutes to All, or one picked by hand). In Settings' language since desktop 0.1.68 (the second design
+// review, prototype mockups/v3.html): a section is a heading, a line on what it is, and a card of rows; a zero is a quiet
+// line, not a big "$0.000". How the runs went (clear misses by version) was here until review 55: it is for tuning tazuna,
+// and bench/realuse.py says it.
 const KEEP = "tazuna.usage-range", CUSTOM = "tazuna.usage-custom";
 /** A kept range, or null: a hand-picked one from 1970 on, its start not after its end. */
 const read = (key: string): Choice | null => {
@@ -59,10 +60,10 @@ function Meter({ name, of, used, at }: { name: string; of?: ReactNode; used: num
   );
 }
 
-/** A figure in a strip: its label, the number with what it is beside it ("3%  clear misses"), and the smaller numbers
- * under it each with its word ("3% pushback   467 runs"), or a quiet line when there is nothing. Until desktop 0.1.78 one
- * caption strung them with middle dots ("clear misses · 3% pushback · 467 runs", design review 6). The caption goes under
- * the number where both do not fit, never cut ("$1,045.98 at API prices, not …", the user). */
+/** A figure in a strip: its label, the number with what it is beside it ("92%  of the input"), and the smaller numbers
+ * under it each with its word ("467 runs"), or a quiet line when there is nothing. Until desktop 0.1.78 one caption strung
+ * them with middle dots (design review 6). The caption goes under the number where both do not fit, never cut ("$1,045.98
+ * at API prices, not …", the user). */
 function Figure({ label, value, caption, more = [], quiet }: { label: string; value: string; caption?: string; more?: [string, string][]; quiet?: boolean }) {
   return (
     <div className="min-w-0 px-3.5 py-3">
@@ -84,22 +85,20 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
   claude?: ClaudeSetup | null;
   /** the model catalog: names the provider of an API run the run log did not record (one recorded since 0.1.182) */
   choices?: ModelChoice[] }) {
-  // the rows, the second they start at (the last 90 days, the whole log once All or an older hand-picked range asks) and
-  // whether they carry the signals (read from the recordings: only while How the runs went is open, for the range)
-  const [got, setGot] = useState<{ rows: Row[]; since: number; signals: boolean; none?: boolean } | null>(null);
+  // the rows, and the second they start at (the last 90 days, the whole log once All or an older hand-picked range asks)
+  const [got, setGot] = useState<{ rows: Row[]; since: number; none?: boolean } | null>(null);
   const [acc, setAcc] = useState<Accounts | null | undefined>(undefined);
   const dialog = useDialog();
   const [choice, setChoice] = useState(kept);
   const choose = (c: Choice) => { setChoice(c); setTyped({}); localStorage.setItem(KEEP, JSON.stringify(c)); if (c.key === "custom") localStorage.setItem(CUSTOM, JSON.stringify(c)); };
-  const [fold, setFold] = useState(false);
   const [base] = useState(() => Math.floor(Date.now() / 1000) - 90 * 86_400);
   const need = needOf(choice, base);
-  // what the page asked last, every start it asked for (a late answer to one is no news), and what it needs now
-  const asked = useRef({ since: Infinity, signals: false }), mine = useRef(new Set<number>()), want = useRef({ since: need, signals: fold });
-  want.current = { since: need, signals: fold };
-  const ask = (w: { since: number; signals: boolean }) => {
-    asked.current = w; mine.current.add(w.since);
-    core.usage(w.signals, w.since).catch(() => setGot({ rows: [], since: w.since, signals: w.signals }));
+  // the start the page asked for last, every one it asked for (a late answer to one is no news), and the one it needs now
+  const asked = useRef(Infinity), mine = useRef(new Set<number>()), want = useRef(need);
+  want.current = need;
+  const ask = (since: number) => {
+    asked.current = since; mine.current.add(since);
+    core.usage(since).catch(() => setGot({ rows: [], since }));
   };
   // a rolling range moves on while the page is open
   const [tick, setTick] = useState(0);
@@ -114,12 +113,12 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
-    // the page's own answer, or one reaching as far back with what it needs; the start page's (90 days from later, no
-    // signals) is its refresh after a turn: the page asks its own range again, so a run just ended shows
+    // the page's own answer, or one reaching as far back; the start page's (90 days from later) is its refresh after a
+    // turn: the page asks its own range again, so a run just ended shows
     const off = core.onUsage((u) => {
-      const a = asked.current, since = u.since ?? a.since, signals = u.signals ?? true;
-      if (since <= a.since && (signals || !a.signals)) setGot({ rows: u.rows, since, signals, none: u.none });
-      else if (since > a.since && !mine.current.has(since)) ask(want.current);
+      const since = u.since ?? asked.current;
+      if (since <= asked.current) setGot({ rows: u.rows, since, none: u.none });
+      else if (!mine.current.has(since)) ask(want.current);
     });
     const minute = setInterval(() => setTick((n) => n + 1), 60_000);
     // the reading asked here started before a change of tracking that came since: that change's credits stay
@@ -136,7 +135,7 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
     window.addEventListener("keydown", esc, true);
     return () => { off.then((f) => f()); offAcc.then((f) => f()); offCredits.then((f) => f()); window.removeEventListener("keydown", esc, true); clearInterval(minute); };
   }, []);
-  useEffect(() => { const a = asked.current; if (need < a.since || (fold && !a.signals)) ask({ since: need, signals: fold }); }, [need, fold]);
+  useEffect(() => { if (need < asked.current) ask(need); }, [need]);
   const runs = useMemo(() => (got ? used(got.rows) : null), [got]);
   const ready = !!got && got.since <= need;
   const page = useMemo(() => {
@@ -190,7 +189,7 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
               {choice.key === "custom" && <span className="mb-1.5 mt-1 flex items-center gap-2">From
                 <input ref={start} type="datetime-local" aria-label="From" min="1970-01-01T00:00" value={ends!.from} aria-invalid={wrong || undefined} onChange={(e) => setEnd("from", e.target.value)} onBlur={() => endLeft("from")} className={`${field} aria-invalid:border-bad`} />to
                 <input type="datetime-local" aria-label="To" min="1970-01-01T00:00" value={ends!.to} aria-invalid={wrong || undefined} onChange={(e) => setEnd("to", e.target.value)} onBlur={() => endLeft("to")} className={`${field} aria-invalid:border-bad`} /></span>}
-              {wrong ? <span role="status" className="text-bad">The start is after the end. Below is still {words.button}.</span> : page ? words.note : "From the run log."}</>}>
+              {wrong ? <span role="status" className="text-bad">The start is after the end. Below is still {words.button}.</span> : page ? words.note : "What your runs cost, from tazuna's own log on this computer."}</>}>
             {!s || !page ? <div className="px-3.5 py-2.5 text-[12.5px] text-faint">Reading the run log…</div>
               // nothing in the range: one quiet line, no empty figures or chart frame
               : !s.runs ? <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-[12.5px] text-muted">
@@ -229,34 +228,6 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
               )}
             </>}
           </Section>
-
-          {/* how the runs went is for tuning tazuna: folded at the bottom, closed (design review 9; it was a section as
-              big as Spending, with a table per version) */}
-          <details onToggle={(e) => setFold(e.currentTarget.open)} className="group mt-6 overflow-hidden rounded-lg border border-line bg-card">
-            <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-2.5 text-[12.5px] hover:bg-hover [&::-webkit-details-marker]:hidden">
-              <ChevronRight size={14} strokeWidth={1.5} className="flex-none text-faint transition-transform group-open:rotate-90" />
-              {/* the hint under its title, not after a middle dot (design review 10) */}
-              <span className="flex-1"><span className="block font-medium text-ink-2">How the runs went</span><span className="block text-[11.5px] text-faint">For tuning tazuna: clear misses and pushback by version and model</span></span>
-            </summary>
-            <p className="border-t border-line-soft px-3.5 py-2.5 text-[12px] leading-relaxed text-muted">The same range as Spending, read from what happened next, with nothing for you to label. A clear miss: you stopped or rewound it, it ended in an error,
-            its change was thrown away, or your next message corrected it or asked the same again. Pushback: "wait, …", "why …?", "progress?".</p>
-            <div className="border-t border-line-soft">
-            {!s || !got?.signals ? <div className="px-3.5 py-2.5 text-[12.5px] text-faint">Reading the run log…</div>
-              : s.byVersion.length === 0 ? <div className="px-3.5 py-2.5 text-[12.5px] text-muted">No runs of your own {words.within}.</div> : <>
-              {s.lanes.length > 0 && <div className="grid divide-x divide-line-soft" style={{ gridTemplateColumns: `repeat(${s.lanes.length}, minmax(0, 1fr))` }}>
-                {s.lanes.map((l) => <Figure key={l.lane} label={l.lane} value={`${l.missPct}%`} caption="clear misses" more={[[`${l.softPct}%`, "pushback"], [`${l.runs}`, "runs"]]} />)}
-              </div>}
-              <table className="w-full text-[12.5px]"><thead><tr><th className={th}>Version</th><th className={th}>Model</th>
-                <th className={`${th} text-right`}>Runs</th><th className={`${th} text-right`}>Clear misses</th><th className={`${th} text-right`}>Pushback</th>
-                <th className={th}>Mostly</th></tr></thead>
-                <tbody>{s.byVersion.slice(0, 20).map((v) => (
-                  <tr key={`${v.version}${v.model}`}><td className={td}>{v.version}</td>
-                    <td className={`${td} text-ink-2`} title={v.model}>{modelLabel(v.model)}</td><td className={num}>{v.runs}</td><td className={num}>{v.missPct}%</td>
-                    <td className={num}>{v.softPct}%</td><td className={`${td} text-[12px] text-muted`}>{v.top}</td></tr>
-                ))}</tbody></table>
-            </>}
-</div>
-          </details>
         </div>
       </div>
     </div>

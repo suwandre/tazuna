@@ -45,7 +45,7 @@ import { keyId } from "./lib/keys";
 import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
 import { base, folderNames, isWorktree } from "./lib/folders";
 import { isFree, price, priceSaid } from "./components/ModelPicker";
-import { dearer, priceOf } from "./lib/routes";
+import { choiceKey, dearer, nextFree, priceOf } from "./lib/routes";
 import { Leave, type Going } from "./components/Leave";
 import { ModelServers } from "./components/ModelServers";
 import { MarkdownPeekCtx } from "./lib/markdown";
@@ -303,6 +303,15 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   };
   // your Send now goes also where the queue is on hold (after a failed reply, or with its core gone)
   const released = useRef(new Set<string>());
+  /** Going on with another model where a provider keeps refusing this one: the reply is stopped where it still runs, then the
+   * model changes, then its message is asked again, or "go on" where it had done steps (the model keeps them so). What waits
+   * behind the reply stays behind it (the drain below does it, ahead of the queue). */
+  const swaps = useRef<Record<string, { c: ModelChoice; steps: boolean }>>({});
+  const swapIn = (tid: string, c: ModelChoice, steps: boolean) => {
+    swaps.current[tid] = { c, steps };
+    if (busyView(live.current[tid]?.view ?? null)) core.interruptIn(tid).catch(() => {});
+    setTick((n) => n + 1);
+  };
   /** A thread's held messages, taken out (Stop: back into its box). */
   const unhold = (tid: string) => { const q = heldRef.current[tid] ?? []; setHeld(({ [tid]: _, ...m }) => m); return q.map((w) => w.text); };
   /** Remove one specific held message from the queue without stopping the running reply (review 24, S2). */
@@ -570,7 +579,15 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     for (const t of Object.values(threads)) {
-      const q = held[t.tid], now = Date.now(), turn = heldTurn(t.view, sent.current[t.tid], now);
+      const q = held[t.tid], now = Date.now(), turn = heldTurn(t.view, sent.current[t.tid], now), swap = swaps.current[t.tid];
+      if (swap) {
+        if (turn < 0 && !t.error) continue;
+        delete swaps.current[t.tid];
+        if (t.error) continue;
+        sent.current[t.tid] = { prompts: promptsIn(t.view), at: now };
+        core.setModelIn(t.tid, swap.c).then(() => (swap.steps ? deliver(t.tid, "go on", { agent: true }) : core.retryIn(t.tid))).then(() => core.opIn(t.tid, { op: "models" })).catch(() => {});
+        continue;
+      }
       // (on hold after a failed reply until your Send now, or until a reply is answered again)
       if (!q?.length || t.error || turn < 0 || t.coming || (failedLast(t.view) && !released.current.has(t.tid))) continue;
       if (turn > 0) { clearTimeout(waits.current[t.tid]); waits.current[t.tid] = window.setTimeout(() => setTick((n) => n + 1), turn); continue; }
@@ -605,7 +622,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const p = t.side ? threads[t.side] : t, name = p?.view ? called(p.tid, p.view) : "A conversation";
     return [{ key: t.tid, name: t.side ? `Side chat: ${name}` : name, state: v?.asking ? "asking" as const : "working" as const, since: sinceOf(t.tid), behind }];
   });
-  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
+  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, swapIn, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -681,7 +698,7 @@ export default function App() {
   }, [editing]);
   type ReviewTarget = { scope: string; turn?: number; path?: string };
   const [reviewTarget, setReviewTarget] = useState<{ tid: string; target: ReviewTarget } | null>(null);
-  const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf, going: goingIn, news, up, comingRow } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
+  const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, swapIn, listedId, refusedIn, nameOf, sinceOf, going: goingIn, news, up, comingRow } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
   // Never show the previous thread's diff (or its Send button) in a different conversation.
   const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
   const setReviewing = (target: ReviewTarget | null) => { if (target) setAuto(null); setReviewTarget(target && { tid: active, target }); };
@@ -848,7 +865,7 @@ export default function App() {
   // 90 days whatever asked: the usage page's All or an older range fed the estimate all history
   useEffect(() => { if (!inTauri) return; const off = core.onUsage((u) => setRows(lastDays(u.rows))); return () => { off.then((f) => f()); }; }, []);
   const choice = models?.choices.find((c) => c.current);
-  const [manageServers, setManageServers] = useState(false);
+  const [manageServers, setManageServers] = useState<boolean | string>(false);
   // A model or effort picked by hand shows at once: the core takes a moment to switch (a model pick reads its whole catalog,
   // then the pill waited for the model list as well: 1.8 s on a Windows PC, the user 2026-12-22). Shown until the core's
   // own view or list says the same, or for 6 s (a pick the core refused: its message says why, and the pill goes back)
@@ -875,6 +892,17 @@ export default function App() {
     setShownPick({ tid: active, at: Date.now(), choice: c });
     // Two saved servers can serve the same ID at the same effort; the view's model name won't change on that switch.
     return core.setModel(c).then(() => core.opIn(active, { op: "models" }));
+  };
+  // a free model that keeps being refused, and another that runs now (review 55): for this conversation only, the one you
+  // picked stays the start of the next
+  const tired = useRef<Record<string, Set<string>>>({});
+  const otherFree = (elsewhere: boolean, model?: string) => (models && choice && isFree(choice) && !choice.model_server && (model == null || model === choice.model)
+    ? nextFree(models.choices, choice, tired.current[active], elsewhere, models.cautions) : null);
+  const goOnWith = (c: ModelChoice, steps: boolean) => {
+    if (choice) (tired.current[active] ??= new Set()).add(choiceKey(choice));
+    setShownPick({ tid: active, at: Date.now(), choice: c });
+    if (busy) setStopAsked(active);
+    swapIn(active, c, steps);
   };
   /** An effort picked by hand: kept for new conversations of this kind too (`withEffort`). */
   const pickEffort = (e: string) => {
@@ -2017,7 +2045,9 @@ export default function App() {
           onDiff={inTauri ? (turn, path) => setReviewing({ scope: "turn", turn, path }) : undefined} onReview={inTauri ? (turn) => setReviewing({ scope: "turn", turn }) : undefined}
           onUndo={inTauri ? (turn) => core.undo(turn) : undefined} onRedo={inTauri ? (turn) => { core.redo(turn).catch(() => {}); } : undefined}
           onStop={inTauri ? stop : undefined} onChangeModel={inTauri ? () => { stop(); chooseModel(); } : undefined} onChooseModel={inTauri ? chooseModel : undefined}
-          onProviders={inTauri ? (p) => { setKeyFocus(p ?? null); settingsAt("Providers"); } : undefined}
+          otherFree={otherFree} onOtherFree={inTauri ? goOnWith : undefined}
+          // (a model server of your own has its key in its dialog, not among the providers: review 55)
+          onProviders={inTauri ? (p) => { const own = p == null && choice?.model_server && models?.servers?.find((s) => s.url === choice.url); if (own) { setManageServers(own.url); return; } setKeyFocus(p ?? null); settingsAt("Providers"); } : undefined}
           waiting={busy ? view?.waiting : null} provider={choice?.provider} /></SubOpen.Provider></MarkdownPeekCtx.Provider>}
         </div>
         {diff && <DiffView diff={diff} onClose={() => setDiff(null)} />}
@@ -2026,11 +2056,12 @@ export default function App() {
           foot={view?.asking && <Approval keys={false} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)} />} />}
         {auto && <AutomationsView key={JSON.stringify(auto)} data={autos} start={auto} models={models} onModels={() => { core.models().catch(() => {}); }} onClose={() => setAuto(null)}
           places={[{ label: "Chat", hint: "No folder: a general question", path: null }, ...projects.map((p) => ({ label: placeName(p), hint: tilde(p, home), path: p }))]}
-          onSave={(id, d, on) => { core.automationSave(id, d, on).then(() => toast(id ? `Saved “${d.name}”` : `“${d.name}” is on`, { kind: "ok", key: "auto" })).catch(couldNot("save it")); }}
-          onOn={(id, on) => { core.automationOn(id, on).catch(couldNot(on ? "turn it on" : "turn it off")); }} onClosed={(on) => { core.automationsClosed(on).catch(couldNot("change that")); }}
+          onSave={(id, d, on) => { core.automationSave(id, d, on).then(([made]) => toast(id ? `Saved “${d.name}”` : `“${d.name}” is on`, { kind: "ok", key: id ? "auto" : `on ${made}` })).catch(couldNot("save it")); }}
+          // ("… is on" stood beside a switch just turned off)
+          onOn={(id, on) => { dismissKey(`on ${id}`); core.automationOn(id, on).catch(couldNot(on ? "turn it on" : "turn it off")); }} onClosed={(on) => { core.automationsClosed(on).catch(couldNot("change that")); }}
           onRun={(a) => { core.automationRun(a.id).catch(couldNot("start it")); }} onStop={(a, r) => { core.automationStop(a.id, r.id).catch(couldNot("stop it")); }}
           onTry={(d) => core.automationSave(null, d, false).then(([id]) => core.automationRun(id).then(() => id, (e) => { couldNot("start it")(e); return id; }), (e) => { couldNot("try it")(e); return undefined; })}
-          onRemove={(id) => { const name = autos?.list.find((a) => a.id === id)?.name; core.automationRemove(id).then(() => toast(`Deleted “${name}”`, { key: "auto", action: { label: "Undo", run: () => { core.automationRemove(id, false).catch(couldNot("put it back")); } } })).catch(couldNot("delete it")); }}
+          onRemove={(id) => { const name = autos?.list.find((a) => a.id === id)?.name; dismissKey(`on ${id}`); core.automationRemove(id).then(() => toast(`Deleted “${name}”`, { key: "auto", action: { label: "Undo", run: () => { core.automationRemove(id, false).catch(couldNot("put it back")); } } })).catch(couldNot("delete it")); }}
           onOpenRun={openRun} />}
         {/* what stands over the message box, and the box: in the reading column (tz-col), the 700 px ones on the box's edges */}
         <div className="tz-col flex flex-none flex-col">
@@ -2153,7 +2184,7 @@ export default function App() {
         onOpenEditor={(abs, line) => { const ed = editorOf(openApps); if (ed) core.openFile(abs, line, ed, folder, view?.add_dirs ?? []).catch((e) => toast(`Could not open file: ${e}`, { kind: "error" })); }}
         onClose={() => setPeek(null)} />}
       {overlay === "shortcuts" && <Shortcuts readOnly={!inTauri} onClose={() => setOverlay(null)} />}
-      {manageServers && <ModelServers key={active} tid={active} servers={models?.servers ?? []} onClose={() => setManageServers(false)}
+      {manageServers && <ModelServers key={active} tid={active} servers={models?.servers ?? []} start={models?.servers?.find((s) => s.url === manageServers)} onClose={() => setManageServers(false)}
         onSaved={() => { setManageServers(false); chooseModel(); }} />}
       {bestOf && <BestOfStart choices={models?.choices ?? []} initial={bestOf} onStart={(task, ms) => { setBestOf(null); startLanes(task, ms); }} onClose={() => setBestOf(null)} />}
       {showLanes && lanes && <LanesView lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))}

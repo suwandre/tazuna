@@ -202,7 +202,8 @@ export function StatusBar({ usage: u, version, idle, numbers = true, accounts = 
     <footer aria-label="Status" className="relative z-20 flex h-7 flex-none items-center gap-4 overflow-x-clip overflow-y-visible whitespace-nowrap bg-desk px-3.5 text-[12px] tabular-nums text-muted">
       <span onMouseEnter={() => setQuiet(false)} className="group/use relative flex flex-none items-center gap-3">
         <button onClick={() => { setQuiet(true); openUsage(); }} aria-describedby="usage-card" className={button}>
-          <span className={`size-1.5 rounded-full ${tone[here.length && here.every((i) => i.level === "unknown") ? "unknown" : worst(here)]}`} aria-hidden="true" /><Here here={here} />
+          {/* (with nothing set up there is nothing in order either: it stood green beside "Usage", review 55) */}
+          {here.length > 0 && <span className={`size-1.5 rounded-full ${tone[here.every((i) => i.level === "unknown") ? "unknown" : worst(here)]}`} aria-hidden="true" />}<Here here={here} />
         </button>
         <Card all={accounts} here={here} quiet={quiet} />
       </span>

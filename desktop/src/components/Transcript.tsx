@@ -3,11 +3,11 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { Slot } from "../lib/slots";
 import { CopyWords, useCopy } from "./Copied";
 import { EARLIER_NOW } from "../lib/earlier";
-import { foldWorks, readableError, short } from "../lib/fromView";
+import { errorSaid, foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
 import { Printed } from "./Printed";
 import { answerPics, elsewhere, Viewer, type Pic } from "./Pictures";
-import { attachments, generated, IMAGE_FILE, pctText, tenths, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
+import { attachments, besidePrice, generated, IMAGE_FILE, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep } from "./Sep";
 import { timeName } from "../lib/usage";
@@ -16,6 +16,7 @@ import { plainButton, quietButton } from "./Controls";
 import { Mark } from "./Mark";
 import { Tokens } from "./Stats";
 import type { Live } from "../lib/live";
+import type { ModelChoice } from "../lib/tazuna";
 import { useFollow } from "../lib/follow";
 
 function inlineCode(text: string) {
@@ -71,6 +72,9 @@ type Props = {
   onStop?: () => void; onChangeModel?: () => void;
   /** the model picker alone (a stopped reply's "Change model": a Stop sent then reached the Retry after it) */
   onChooseModel?: () => void;
+  /** a free model that keeps being refused: another that runs now (`elsewhere`: on another provider), and going on with it
+   * (`steps`: the reply had done some, which are kept) */
+  otherFree?: (elsewhere: boolean, model?: string) => ModelChoice | null; onOtherFree?: (c: ModelChoice, steps: boolean) => void;
   /** Settings → Providers, on this one's row */
   onProviders?: (name?: string) => void;
   /** the provider holds the call open with no output yet (the view's `waiting`), and who that provider is: the Working
@@ -660,18 +664,31 @@ const WAY_OUT: Record<Need, string> = { key: "Check its key", sign_in: "Sign in 
 /** Why a reply ended without its answer: the provider's error in words, its reply as it came on request, and Retry; a
  * reply you stopped says only that. Until desktop 0.1.74 the error was its raw JSON in the answer's font, after a "⚠". */
 export function MessageFailure({ message: m, index }: { message: Message; index?: number }) {
-  const { busy, onRetry, lastReply, onStop, onChangeModel, onChooseModel, onProviders } = useTranscript();
-  const [raw, setRaw] = useState(false);
+  const { busy, onRetry, lastReply, onStop, onChangeModel, onChooseModel, onProviders, otherFree, onOtherFree } = useTranscript();
+  // the model it goes on with, from the press until its reply is there (the error's card stood there for a moment between)
+  const [raw, setRaw] = useState(false), [going, setGoing] = useState<string | null>(null), over = index !== lastReply || (m.role === "agent" && !m.retrying && !m.failure);
+  useEffect(() => { if (going) { const t = setTimeout(() => setGoing(null), over ? 0 : 10_000); return () => clearTimeout(t); } }, [going, over]);
   if (m.role !== "agent") return null;
   const notes = (m.notes ?? []).filter((n) => n !== m.failure?.raw);
-  const f = m.failure, r = m.retrying?.match(/^([\s\S]*?): (\d+ (?:try|tries) failed)(, trying again)?/);
+  const f = m.failure, r = m.retrying?.match(/^([\s\S]*?): (\d+ (?:try|tries) failed)/);
+  const said = f?.text ? errorSaid(f.text) : null;
+  // a free model keeps being refused: another one, one press away, from the second try on (review 55: one tried 13 times in
+  // 75 seconds, and nothing but "Stop" and "Change model" stood beside it)
+  const last = index === lastReply, steps = !!m.tools?.some((t) => t.kind === "tool" && !t.running);
+  const other = !last || !onOtherFree ? null : m.retrying ? (busy && (m.tries ?? 2) > 1 ? otherFree?.(false) : null)
+    : f?.text && !f.cut && !busy ? otherFree?.(!!f.need || /free requests for today/.test(f.text), f.model) : null;
+  const name = other ? besidePrice(other.model) : null;
+  const use = other && <button onClick={() => { setGoing(name); onOtherFree!(other, steps); }} title={`${m.retrying ? "Stop this try and " : ""}${steps ? "go on" : "ask again"} with ${name} on ${unDot(other.provider)}, free`.replace(/^./, (c) => c.toUpperCase())}
+    className="rounded px-1 font-medium text-accent-ink underline-offset-2 hover:underline">Use {name}, free</button>;
+  if (going && !over) return <div role="status" className="mt-1 flex items-center gap-2 text-[12.5px] text-muted"><RotateCcw size={12} strokeWidth={1.75} className="flex-none text-faint" aria-hidden="true" />Going on with {going}…</div>;
   return <>
-    {/* a call being tried again, while it is: "The provider is rate limiting this model | 2 tries failed | next try in 12 s",
-        then Stop and Change model (design review 14); without the core's time, "trying again" */}
-    {/* (no spinner of its own: the reply's one live status is under it) */}
-    {m.retrying && <div role="status" className="mt-1 flex items-center gap-2 text-[12.5px] text-muted"><RotateCcw size={12} strokeWidth={1.75} className="flex-none text-faint" aria-hidden="true" />
-      <Parts className="min-w-0" items={r ? [readableError(r[1]), m.of ? `try ${m.tries} of ${m.of} failed` : r[2], m.retryAt ? <Countdown at={m.retryAt} /> : r[3] && "trying again"] : [readableError(m.retrying)]} />
-      {busy && index === lastReply && onStop && <span className="ml-1 flex flex-none items-center gap-1">
+    {/* a call being tried again, while it is: "OpenRouter is rate limiting this model | 2 tries failed", then what you can do
+        about it (design review 14). Its clock is the reply's one live status, over the steps or under this: the same
+        countdown stood in both (review 55) */}
+    {m.retrying && <div role="status" className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-muted"><RotateCcw size={12} strokeWidth={1.75} className="flex-none text-faint" aria-hidden="true" />
+      <Parts className="min-w-0" items={r ? [readableError(r[1]), m.of ? `try ${m.tries} of ${m.of} failed` : r[2]] : [readableError(m.retrying)]} />
+      {busy && last && onStop && <span className="ml-1 flex flex-none items-center gap-1">
+        {use}
         <button onClick={onStop} title="Stop the reply (Esc)" className={textAction}>Stop</button>
         {onChangeModel && <button onClick={onChangeModel} title="Stop the reply and choose another model" className={textAction}>Change model</button>}</span>}</div>}
     {m.info?.map((n, i) => <div key={`i${i}`} className="mt-1 flex items-start gap-2 text-[12.5px] text-muted"><Info size={14} strokeWidth={1.5} className="mt-0.5 flex-none" />{n}</div>)}
@@ -682,18 +699,22 @@ export function MessageFailure({ message: m, index }: { message: Message; index?
       {onRetry && index === lastReply && !busy && <span className="ml-1.5 flex items-center gap-1">
         <button onClick={onRetry} title={m.prose.some((p) => p.trim()) ? "Ask again: a new reply takes this part's place" : "Run this turn again"} className={textAction}>Retry</button>
         {onChooseModel && <button onClick={onChooseModel} title="Choose another model, then Retry" className={textAction}>Change model</button>}</span>}</div>}
-    {f && f.text && (
+    {/* you stopped its tries and the conversation went on: a line of its history, not an error to act on (review 55) */}
+    {f?.text && f.stopped && !last && <div className="mt-1 flex items-start gap-1.5 text-[12.5px] text-muted"><Square size={11} strokeWidth={2} className="mt-1 flex-none fill-current text-warn" />
+      <Parts className="min-w-0" items={[f.retrying ? "Stopped while retrying" : "Stopped after an error", inlineCode(f.text)]} /></div>}
+    {f && f.text && !(f.stopped && !last) && (
       <div role="alert" className="mt-1 rounded-lg border border-bad/35 bg-bad/[0.06] px-3.5 py-2.5 text-[13px]">
         <div className="flex items-start gap-2.5">
           <CircleAlert size={16} strokeWidth={1.5} className="mt-px flex-none text-bad" />
           <div className="min-w-0 flex-1">
-            <div className="font-medium text-ink">{f.stopped ? (f.retrying ? "Stopped while retrying" : "Stopped after an error from the provider") : f.cut ? "This reply was cut off" : /^stopped: /i.test(f.text) ? "Stopped at a limit" : `${f.need === "claude" ? "Claude" : f.provider || "The provider"} could not answer`}</div>
+            <div className="font-medium text-ink">{f.stopped ? (f.retrying ? "Stopped while retrying" : "Stopped after an error from the provider") : f.cut ? "This reply was cut off" : /^stopped: /i.test(f.text) ? "Stopped at a limit" : said ? inlineCode(said[0]) : `${f.need === "claude" ? "Claude" : f.provider || "The provider"} could not answer`}</div>
             {/* broken off after some steps: the model knows them (S4), and Retry alone read as if they were lost (review 48) */}
-            <div className="mt-0.5 text-ink-2 [overflow-wrap:anywhere]">{f.cut && index === lastReply && m.tools?.length ? "The steps above are kept: send “go on” to continue." : inlineCode(f.text)}</div>
+            <div className="mt-0.5 text-ink-2 empty:hidden [overflow-wrap:anywhere]">{f.cut && last && m.tools?.length ? "The steps above are kept: send “go on” to continue." : inlineCode(said && !f.stopped ? said[1] : f.text)}</div>
             {/* side by side, their first words under the message's (they read as one phrase, "Change model Show its reply") */}
             <div className="-ml-1 mt-1 flex flex-wrap items-center gap-x-3 text-[12px] empty:hidden">
               {/* what helps is a button as Retry is: Retry alone looked like the way on, and cannot help before it (review 48) */}
               {onProviders && f.need && !busy && index === lastReply && <button onClick={() => onProviders(f.need === "claude" ? "Claude" : f.provider)} title="Open Settings → Providers, then Retry" className={`my-1 ml-1 ${quietButton}`}>{WAY_OUT[f.need]}</button>}
+              {use && <span className="my-1">{use}</span>}
               {onChooseModel && !f.cut && !busy && index === lastReply && <button onClick={onChooseModel} title="Choose another model, then Retry" className={textAction}>Change model</button>}
               {f.raw && f.raw.toLowerCase() !== f.text.toLowerCase() && <button onClick={() => setRaw(!raw)} aria-expanded={raw} className={textAction}>{raw ? "Hide" : "Show"} its reply <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`inline-block align-[-1px] transition-transform duration-150 ${raw ? "rotate-90" : ""}`} /></button>}
             </div>

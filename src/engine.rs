@@ -492,7 +492,7 @@ pub fn serve(args: &[String]) -> Result<()> {
     let plan = plan && crate::models::signed_listed(&key_env, &model) != Some((0.0, 0.0, 0.0));
     emit(&json!({"type": "system", "subtype": "init", "session_id": session, "model": model, "cwd": cwd, "tools": names, "slash_commands": ["compact"], "price_floor": floor,
                  "price_per_m": (!PRICE_VARIES.load(Ordering::Relaxed)).then(|| [price.0 * 1e6, price.1 * 1e6, price.2 * 1e6]),
-                 "provider": crate::models::paid_to(&url, &key_env), "plan": plan, "mcp_servers": mcp_status(hub.as_ref()), "context_window": usable,
+                 "provider": crate::models::paid_to(&url, &key_env), "served_by": crate::models::said_name(&url, &key_env), "plan": plan, "mcp_servers": mcp_status(hub.as_ref()), "context_window": usable,
                  "context_window_full": window.map(|w| w.0)}));
     let send_reasoning = reasoning_back(&url, &model);
     let as_text = AsText::new(&url, &model);
@@ -1490,7 +1490,7 @@ impl Loop {
                     self.route_calls.clear();
                     // the new route's prices and who is paid there: a receipt for the calls from here on says them
                     (self.out)(&json!({"type": "system", "subtype": "route_switch", "message": format!("now {url}: {why}"), "price_floor": floor,
-                        "price_per_m": [price.0 * 1e6, price.1 * 1e6, price.2 * 1e6], "provider": crate::models::paid_to(&url, "")}));
+                        "price_per_m": [price.0 * 1e6, price.1 * 1e6, price.2 * 1e6], "provider": crate::models::paid_to(&url, ""), "served_by": crate::models::said_name(&url, "")}));
                     return true;
                 }
                 Ok(_) => (self.out)(&json!({"type": "system", "subtype": "route_switch", "message": format!("{url} skipped: another API for this model")})),

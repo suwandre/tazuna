@@ -23,6 +23,18 @@ export function readableError(text: string): string {
   return /^[a-z]+(?:'t)? /.test(said) ? said.charAt(0).toUpperCase() + said.slice(1) : said;
 }
 
+/** An error as its card says it: what went wrong as the heading, the rest under it. "OpenRouter refused the key" and "HTTP 401:
+ * Unauthorized"; "Claude is overloaded" and "10 tries failed (HTTP 529, overloaded)". Until review 55 every card was headed
+ * "The provider could not answer", the reason in small print. Null for a text with no such start (a tool's own error). */
+export function errorSaid(text: string): [string, string] | null {
+  const up = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+  const tries = /^(.+?)(?: \(HTTP \d{3}\b.*?\))?: (\d+ (?:try|tries) failed\b[\s\S]*)$/.exec(text), at = text.search(/: |; |\. (?=[A-Z])| \(HTTP /);
+  const head = (tries ? tries[1] : at < 0 ? text : text.slice(0, at)).replace(/\.$/, "");
+  if (head.length < 8 || head.length > 90 || head.split(" ").length < (tries || text[at] === " " ? 2 : 3) || /\n|[{}]|^\W/.test(head)) return null;
+  const rest = tries ? tries[2] : at < 0 ? "" : text.slice(at).replace(/^(?:: |; |\. | )/, "");
+  return [up(head), up(/^\(.*\)\.?$/.test(rest) ? rest.replace(/^\(|\)\.?$/g, "") : rest)];
+}
+
 function target(input: Record<string, unknown>, cwd?: string): string {
   for (const k of ["file_path", "command", "pattern", "path", "url", "query", "skill", "description"]) {
     // a command that first goes to the project's folder (or a folder in it) says only what it runs there: every step read
@@ -330,8 +342,9 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       // a reply that ended without its answer says why, where a provider's error before it said (until desktop 0.1.74 the
       // error was its raw JSON, as the answer's text, and a failed reply ended with nothing)
       if (!b.ok || b.stopped) {
-        const f = current().failure = { text: lastError ? readableError(lastError) : b.stopped ? "" : "It ended before its answer was done.", cut: !lastError && !b.stopped, raw: lastError, stopped: b.stopped, ask,
-          need: b.need, provider: b.provider ?? (b.model?.startsWith("claude-") ? "Claude" : undefined),
+        // (stopped while it waited for the next try: there is none)
+        const f = current().failure = { text: lastError ? readableError(b.stopped ? lastError.replace(/(\d+ (?:try|tries) failed), trying again/, "$1") : lastError) : b.stopped ? "" : "It ended before its answer was done.", cut: !lastError && !b.stopped, raw: lastError, stopped: b.stopped, ask,
+          need: b.need, provider: b.provider ?? (b.model?.startsWith("claude-") ? "Claude" : undefined), model: b.model,
           retrying: b.stopped && !!current().retrying };
         // an answer that only repeats its error is said once, in the error card ("Not logged in · Please run /login" twice)
         current().prose = current().prose.filter((p) => !(f.text && [f.text, f.raw].some((e) => e.trim() === p.trim())));
@@ -491,7 +504,7 @@ export function demoView() {
   if (readableError("ssh: connect to host x port 22") !== "ssh: connect to host x port 22" || readableError("gpt-5 is not available") !== "gpt-5 is not available")
     throw new Error("readableError capitalised a name");
   if (timed.role !== "agent" || timed.retryAt !== 5000 || timed.tries !== 2 || halted.role !== "agent" || !halted.failure?.retrying
-    || halted.failure.text !== "The provider is rate limiting this model: 2 tries failed, trying again (HTTP 429: busy)") throw new Error(`retry countdown, stop: ${JSON.stringify([timed, halted])}`);
+    || halted.failure.text !== "The provider is rate limiting this model: 2 tries failed (HTTP 429: busy)") throw new Error(`retry countdown, stop: ${JSON.stringify([timed, halted])}`);
   // what a failed turn needs, and whose model it was: the card's heading and its way out
   const failed = (d: object, text: string) => { const m = messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "a" }, { kind: "notice", text, error: true }, { ...end, ok: false, ...d }] } as unknown as View).at(-1)!; return m.role === "agent" ? [m.failure?.text, m.failure?.need, m.failure?.provider] : []; };
   for (const [d, text, want] of [
@@ -499,6 +512,15 @@ export function demoView() {
     [{ provider: null, model: "claude-opus-5-5" }, "can't reach Claude: check your internet connection (ENOTFOUND)", ["Can't reach Claude: check your internet connection (ENOTFOUND)", undefined, "Claude"]],
     [{ provider: null, model: "qwen3" }, "Model server http://127.0.0.1:1 is off", ["Model server http://127.0.0.1:1 is off", undefined, undefined]],
   ] as const) if (JSON.stringify(failed(d, text)) !== JSON.stringify(want)) throw new Error(`a failed turn: ${JSON.stringify(failed(d, text))}`);
+  for (const [text, want] of [
+    ["OpenRouter is rate limiting this model: 13 tries failed (HTTP 429: busy)", ["OpenRouter is rate limiting this model", "13 tries failed (HTTP 429: busy)"]],
+    ["OpenRouter failed (HTTP 503: down): 3 tries failed (HTTP 503: down)", ["OpenRouter failed", "3 tries failed (HTTP 503: down)"]],
+    ["OpenRouter refused the key (HTTP 401: Unauthorized: no such key.)", ["OpenRouter refused the key", "HTTP 401: Unauthorized: no such key."]],
+    ["Can't reach Claude: check your internet connection (ENOTFOUND)", ["Can't reach Claude", "Check your internet connection (ENOTFOUND)"]],
+    ["Model server http://127.0.0.1:1 is off", ["Model server http://127.0.0.1:1 is off", ""]],
+    ["OpenRouter's content filter refused this message (its policy, not tazuna's); another provider or other words may go through", ["OpenRouter's content filter refused this message (its policy, not tazuna's)", "Another provider or other words may go through"]],
+    ["Error: spawn ENOENT", null], ["{\"odd\": true, \"and\": 1}", null], [`${"word ".repeat(30)}: x`, null],
+  ] as const) if (JSON.stringify(errorSaid(text)) !== JSON.stringify(want)) throw new Error(`an error's heading: ${JSON.stringify([text, errorSaid(text)])}`);
   const answering = messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "x" }, retry, { kind: "text", text: "Here", live: true }] } as View)[1];
   if (answering.role !== "agent" || answering.retrying) throw new Error("retry notice once the text comes");
   const refused = { kind: "notice", text: "starting claude: program not found", error: true, ended: true } as const;
@@ -780,7 +802,8 @@ export function costSaid(s: ReturnType<typeof stats>, choice: ModelChoice | unde
   }
   if (choice && isFree(choice) && !s.cost) return ["free", /^https?:\/\/(localhost|127\.|\[::1\])/.test(choice.url ?? "") ? "on this machine" : "", "Nothing paid"];
   if (busy) { const n = s.cost ?? s.done;
-    return n && s.planNow ? [money(n), "at API prices, not billed", `On your ${plan}: what it would cost at API prices so far, not billed`] : [n ? money(n) : "–", "so far", "This conversation's cost so far"]; }
+    // (no price yet, or a model server's none ever: nothing, not a dash; review 55)
+    return !n ? null : s.planNow ? [money(n), "at API prices, not billed", `On your ${plan}: what it would cost at API prices so far, not billed`] : [money(n), "so far", "This conversation's cost so far"]; }
   if (s.cost && s.planOnly) return [money(s.cost), "at API prices, not billed", `On your ${plan}: what it would cost at API prices, not billed`];
   return s.cost ? [money(s.cost), "this chat", `This conversation's cost${s.how ? `, ${s.how}` : ""}`] : null;
 }
@@ -798,7 +821,7 @@ export function demoStrip() {
     ["then a paid reply running", said(view([...plan3, p], [call(0), call(1), call(2), call(4, { model: "deepseek-v4.1-flash", cost: 0.01 })], "Tool", 0.53), true), "$0.54 so far"],
     // calls with no model (Claude's Sonnet): no running sum, the finished turns' stays
     ["a reply running with no price yet", said(view([...plan3, p], [call(0), call(1), call(2), call(4)], "Tool", 0.53), true), "$0.53 so far"],
-    ["the first reply running with no price", said(view([p], [call(1)], "Tool"), true), "– so far"],
+    ["the first reply running with no price", said(view([p], [call(1)], "Tool"), true), "none"],
     // the review of 2026-11-26: a reply running on the plan after plan turns is at API prices, not billed, as they are; after a
     // paid turn, or with a call not on the plan, "so far"
     ["a plan reply running after plan turns", said(view([...plan3, p], [call(0), call(1), call(2), call(4, { model: "claude-opus-5-5", cost: 0.01, plan: true })], "Writing", 0.53), true), "$0.54 at API prices, not billed"],

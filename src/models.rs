@@ -440,6 +440,15 @@ pub fn provider_name(url: &str, var: &str) -> String {
         .map_or_else(|| host_of(url).to_string(), |l| l.name.to_string())
 }
 
+/// A provider's name for a sentence about it ("OpenRouter refused the key"), a model server's as it was given. None where
+/// there is only an address: the sentence says "the provider" then.
+pub fn said_name(url: &str, var: &str) -> Option<String> {
+    if model_servers::is_key(var) {
+        return model_servers::get(var).filter(|s| s.url == url).map(|s| s.name).filter(|n| !n.is_empty());
+    }
+    Some(provider_name(url, var)).filter(|n| n != host_of(url))
+}
+
 /// `/model`'s providers in their order (Claude, SubRouter, Mortera, Mistral, then the rest as they come), each with its
 /// rows' indices.
 pub fn providers(cs: &[Choice]) -> Vec<(String, Vec<usize>)> {

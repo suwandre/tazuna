@@ -150,7 +150,7 @@ export type Failure = { text: string; raw: string; stopped: boolean; /** the mes
   /** cut off with no error said: tazuna or its agent ended in the middle of it */
   cut?: boolean;
   /** what would set it right, and whose model it was (not known: a server of the user's own, Claude) */
-  need?: Need; provider?: string };
+  need?: Need; provider?: string; /** the model that was asked */ model?: string };
 export type Need = "key" | "sign_in" | "claude" | "balance";
 export type Usage = { contextPct: number; contextUsed: string; contextMax: string;
   /** the model's whole window where the share is of less (`contextMax` usable: the own loop's input room), else empty */
@@ -171,6 +171,8 @@ const HYPHENED = new Set(["GPT", "GLM"]);
  * "DeepSeek V4.1 Flash 1017 Fast", "gpt-6.1-sol" "GPT-6.1 Sol", "agy/gemini-4-hydrogen-high" "Gemini 4 Hydrogen",
  * "ernie-5.5-flash-preview:free" "ERNIE 5.5 Flash Preview (free)". The terminal has the same rule (src/ui/mod.rs
  * pretty_model); until desktop 0.1.78 every model but Claude's showed its id (design review 6). */
+/** A model's name where its price stands beside it: "GLM-5.3", not "GLM-5.3 (free)" and "free" (review 55). */
+export const besidePrice = (id?: string | null) => modelLabel(id).replace(/ \(free\)$/i, "");
 export function modelLabel(id?: string | null): string {
   if (!id) return "";
   // a pinned Antseed seller's id carries its peer ("<40 hex>@deepseek-v4.1-flash"): the seller pill names it
