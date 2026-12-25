@@ -10,8 +10,16 @@ use std::{collections::HashMap, io::Write, path::{Path, PathBuf}, process::Comma
 /// A run whose changes are in no commit and gone from the working tree after this long counts as discarded.
 const DISCARD_AFTER_SECS: u64 = 24 * 3600;
 
+#[cfg(not(test))]
 pub fn dir() -> Result<PathBuf> {
     Ok(crate::platform::home().context("HOME")?.join(".local/share/tazuna"))
+}
+
+/// Tests keep out of the user's own: their empty runs stood in its log, and a linked computer went on to send.
+#[cfg(test)]
+pub fn dir() -> Result<PathBuf> {
+    static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    Ok(DIR.get_or_init(|| { let d = std::env::temp_dir().join(format!("tazuna-tests-{}", std::process::id())); std::fs::create_dir_all(&d).expect("a folder for the tests"); d }).clone())
 }
 
 fn now() -> u64 {

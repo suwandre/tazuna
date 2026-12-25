@@ -3770,7 +3770,7 @@ mod tests {
     #[test]
     #[ignore]
     fn audit_speeds() {
-        let dir = crate::labels::dir().unwrap().join("sessions");
+        let dir = crate::platform::home().unwrap().join(".local/share/tazuna/sessions");
         // model -> (calls, shown out, shown ms, formula out, formula ms, kept-back calls, burst calls, odd calls)
         let mut by: std::collections::BTreeMap<String, (u32, u64, f64, u64, f64, u32, u32, Vec<String>)> = Default::default();
         for f in std::fs::read_dir(&dir).unwrap().flatten() {

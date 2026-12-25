@@ -4200,7 +4200,7 @@ fn machine_in(dir: &Path) -> Option<String> {
 }
 
 fn data_dir() -> Result<PathBuf> {
-    let d = crate::platform::home().context("HOME not set")?.join(".local/share/tazuna");
+    let d = crate::labels::dir()?;
     std::fs::create_dir_all(&d)?;
     Ok(d)
 }
@@ -6133,6 +6133,7 @@ mod tests {
         };
         live.send("change it").unwrap();
         stub::started(&dir);
+        live.runs[0].changed_files(&dir); // (git's look at the folder before the run goes on beside it: here it is waited for)
         stub::feed(&live, json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "sed"}}]}}));
         until(&mut live, "assistant");
         std::thread::sleep(Duration::from_millis(30));
