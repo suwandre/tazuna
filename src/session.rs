@@ -2342,6 +2342,7 @@ impl Session {
                     "reasoning_resent" => "the provider asked for the reasoning: sent again with it",
                     "cache_key_dropped" => "the provider refused the cache key: sent again without it",
                     "images_dropped" => "the model takes no images: they were left out, it answers blind",
+                    "call_lost" => "provider",
                     "reasoning_as_text" => "earlier reasoning goes back to the model as text",
                     "resume_failed" => "session",
                     _ => return,

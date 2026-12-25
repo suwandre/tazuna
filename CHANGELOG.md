@@ -80,6 +80,26 @@ Hidden, the window uses no processor time at all, as before.
 What a model is sent is the same: 13 requests of three `--run`s over a local stand-in are alike byte for byte, but for how long the project's own tests took; so no paid quality run. The
 window's checks and what is left to try by hand are in [the review's results](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25).
 
+## 0.16.10 (2026-12-25): a task no longer ends when the provider loses a tool call
+
+What changes for you:
+
+- **tazuna notices when a tool call got lost.** Some providers now and then bill a whole answer and drop the tool call in it. What arrives is "Now the `bulk` command", or only the start of a tag ("<to").
+  tazuna took that for the final answer and reported the task as done, half finished. Now it asks for the call again, up to three times in a row, and a line on the screen says so. This holds in chats and in `--run`.
+- **`--run` goes on when the model only says what it does next.** Chats already did ("Now update docs/config.md:").
+- **An unseen character before the answer is gone.** Two of SubRouter's DeepSeek sellers put a zero-width space before every answer. It stood in the answer and went back to the model with every call.
+
+How it knows: the text breaks off inside a tool call's tag, or it is far shorter than what was billed (under 1.5 bytes a token; whole answers have 2.4 and more). The second counts only where every earlier answer
+in the conversation had its length, because GPT and Muse Ember bill reasoning they do not show. If the model replies that there was no call, the answer stands and tazuna stops suspecting that route.
+
+Found in the Harness Leaderboard run of 2026-12-24: GLM-5.3 Flash on Mortera, 12 of tazuna's 137 runs ended on a lost call.
+
+**Measured, 2026-12-25**, the new rules over 2,184 recorded endings of the own loop: in the GLM runs they step in at 14 of 108 (12 as lost, 2 as announced), in the other 2,076 (DeepSeek, Ernie, GPT and others) never,
+so nothing changes there. Against a stand-in provider that loses two calls in a task of three files: 0.16.9 stopped after 2 calls with 1 file and reported success, now all 3 are written in 6 calls. Without losses 4 calls each.
+Not run again on the paid benchmark. Not caught: a loss before the route has sent any answer of normal length, if the text does not say what comes next.
+
+Against 0.16.9 on the Mac: binary 9,836,208 to 9,852,736 bytes; start 7.1 and 7.2 ms to 7.6 and 7.1 ms; window memory 9.2 to 9.3 MB, tool server 2.7 to 2.6 MB, within noise.
+
 ## 0.16.9 (2026-12-25): the model sees the pictures it reads
 
 What changes for you:
