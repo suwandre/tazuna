@@ -1543,7 +1543,7 @@ dependencies = [
 
 [[package]]
 name = "tazuna"
-version = "0.16.9"
+version = "0.16.10"
 dependencies = [
  "anyhow",
  "libc",

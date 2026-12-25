@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: a task no longer ends when the provider loses a tool call
+## 0.16.10 (2026-12-25): a task no longer ends when the provider loses a tool call
 
 What changes for you:
 
