@@ -16,6 +16,34 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.16.6 (2026-12-25): a long answer is no longer cut off after 15 minutes
+
+What changes for you:
+
+- **Long answers arrive whole.** An answer that took more than 15 minutes was cut off while it was still coming in, thrown away and asked for again, and you paid for it each time. Now
+  it runs on as long as something arrives, for up to an hour. Only a provider that sends nothing at all for 15 minutes is given up on and asked again. This is for models on an API key or
+  a sign-in; Claude through the `claude` CLI never had this limit.
+- **`--run` can leave a server running.** A task such as "start a web server and leave it running" ended with the server stopped, because tazuna ends what its commands left behind. A
+  server the model starts with `nohup` now stays, the model is told so, and the result names what still runs (`left_running`). In the terminal and the app nothing changes.
+- **A commit counts as a change in `--run`.** A task that asked for a commit leaves a clean folder, and the model was told twice that it had changed nothing.
+
+Measured against 0.16.5 on the Mac: binary 9,770,048 to 9,786,576 bytes; start 7.6 and 8.1 ms to 7.7 and 7.2 ms, window memory 9.3 and 9.6 MB to 9.2 and 9.0 MB, tool server 2.7 MB
+both, all within noise. The first turn of a `--run` is 28 input tokens longer (3,183 to 3,211, Haiku 4.5, claude 2.1.357): the sentence on `nohup`. The time limit was checked in real
+time with an answer of 16.5 minutes: 0.16.1 cut it at 902 s and asked again, this one took it whole in 991 s. No paired quality run of old and new.
+
+**Harness Leaderboard, our own run (2026-12-24, bench/harbor):** these changes on 0.16.1, on the 137 tasks of the board's light set (87 Terminal-Bench 2.1, 50 DeepSWE v1.1), one attempt each,
+DeepSeek V4.1 Flash 1017 at low effort through SubRouter, beside pi 1.2.0 set up as the board does. Passes that looked the answer up online count as fails, as there (3 of tazuna's, 6 of
+pi's), and so do runs that never got an attempt the slow provider did not spoil (4 and 3).
+
+| | Passed | Score | DeepSWE | Terminal-Bench | Calls a task | Cost a task |
+|---|---|---|---|---|---|---|
+| tazuna | 107 of 137 | 78.1 | 39 of 50 | 68 of 87 | 42 | $0.0059 |
+| pi 1.2.0 | 108 of 137 | 79.9 | 42 of 50 | 66 of 87 | 33 | $0.0046 |
+
+12 tasks only tazuna solved, 13 only pi (p = 1): level. Among the board's 25 harnesses that is behind kimi-code (78.7) and opencode (78.6), but one attempt a task leaves the place
+anywhere from 1st to 17th, and our pi scores 6.8 points above the board's own pi, so this route is the easier one. Calls and cost are over the 131 tasks with a clean run of both: on
+Terminal-Bench tazuna took 33 calls to pi's 19 and twice the cost, on DeepSWE 59 to 54 at about the same cost. About $2.10 of model money and $4.90 of machines.
+
 ## 0.16.5 (2026-12-25): a message sent during a reply stands above its answer
 
 What changes for you:
