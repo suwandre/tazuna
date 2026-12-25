@@ -4,15 +4,15 @@
 @font-face { font-family: "Geist Mono"; src: url("../node_modules/geist/dist/fonts/geist-mono/GeistMono-Variable.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
 :root {
   --main: #fbfaf7; --card: #fffefb; --field: #efebe3; --ink: #23221e; --ink-2: #3f3c35; --muted: #5b574f; --faint: #69655d; --line: #e3ded3; --line-soft: #ece8df; --line-strong: #d8d2c5;
-  --accent: #1d5f86; --accent-ink: #174b6b; --accent-soft: #e7eced; --on-accent: #fff; --ok: #347045; --bad: #aa4236; --warn: #8c5811; --press: #dfdacf; --control: #857f73; --scrim: #23221e4d; --pop: #fffefb; --thumb: #fffefb;
+  --accent: #1d5f86; --accent-ink: #174b6b; --accent-soft: #e7eced; --on-accent: #fff; --ok: #347045; --bad: #aa4236; --warn: #8c5811; --press: #dfdacf; --control: #857f73; --scrim: #23221e4d; --dimmed: #bab9b5; --pop: #fffefb; --thumb: #fffefb;
   --add: color-mix(in srgb, var(--ok) 9%, transparent); --del: color-mix(in srgb, var(--bad) 9%, transparent); --addw: color-mix(in srgb, var(--ok) 22%, transparent); --delw: color-mix(in srgb, var(--bad) 20%, transparent);
   --lift: 0 1px 2px #2321190d, 0 4px 14px #23211908; --up: 0 -1px 0 #2321190a, 0 -10px 34px #23211917; --code-string: #7a5a1c; --code-number: #8a4a6b; --code-keyword: var(--accent-ink); --code-comment: var(--faint);
   --mono: "Geist Mono", ui-monospace, Menlo, monospace; --serif: "Source Serif", ui-serif, Georgia, serif; --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
-  --top: env(safe-area-inset-top, 0px); --short: 0px; --bot: max(0px, env(safe-area-inset-bottom, 0px) - var(--short)); color-scheme: light;
+  --clock: env(safe-area-inset-top, 0px); --top: var(--clock); --short: 0px; --bot: max(0px, env(safe-area-inset-bottom, 0px) - var(--short)); color-scheme: light;
 }
 @media (prefers-color-scheme: dark) { :root {
   --main: #211f1b; --card: #282622; --field: #302e29; --ink: #ece8df; --ink-2: #d2cdc2; --muted: #afaa9e; --faint: #a29d95; --line: #35322c; --line-soft: #2b2925; --line-strong: #423e37;
-  --accent: #7fb0d0; --accent-ink: #a3c8e0; --accent-soft: #2a2e2d; --on-accent: #0e1820; --ok: #7cc08f; --bad: #e08b7f; --warn: #e0b46a; --press: #1c1a17; --control: #827d73; --scrim: #0d0c0a99; --pop: #2e2c27; --thumb: #45413a;
+  --accent: #7fb0d0; --accent-ink: #a3c8e0; --accent-soft: #2a2e2d; --on-accent: #0e1820; --ok: #7cc08f; --bad: #e08b7f; --warn: #e0b46a; --press: #1c1a17; --control: #827d73; --scrim: #0d0c0a99; --dimmed: #151411; --pop: #2e2c27; --thumb: #45413a;
   --add: color-mix(in srgb, var(--ok) 10%, transparent); --del: color-mix(in srgb, var(--bad) 10%, transparent); --addw: color-mix(in srgb, var(--ok) 20%, transparent); --delw: color-mix(in srgb, var(--bad) 20%, transparent);
   --lift: none; --up: 0 0 0 1px #ffffff0a, 0 -10px 32px #00000080; --code-string: #d6b878; --code-number: #d9a0c0; color-scheme: dark;
 } }
@@ -29,6 +29,7 @@ svg { display: block; flex: none; }
 p { margin: 0; }
 #app { position: fixed; top: 0; left: 0; right: 0; height: var(--h, 100dvh); overflow: hidden; }
 .keys { --bot: 0px; }
+.under { --top: calc(var(--clock) + 28px); }
 @media (min-width: 620px) { #app { left: 50%; right: auto; width: 460px; margin-left: -230px; box-shadow: 0 0 0 1px var(--line); } }
 .page { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--main); box-shadow: -1px 0 var(--line); }
 [data-gone] { pointer-events: none; }
@@ -48,7 +49,7 @@ header.on { border-color: var(--line-soft); }
 /* iOS 26 and later blurs what is under the clock and some 40 points below it, a screen's title too, unless a bar of one
    color is fixed to the top edge: nearly as wide as the screen, more than 10px high, and not (as #app) taller than what it
    takes for the page (WebKit, LocalFrameView::fixedContainerEdges). Seen by nobody: it has the page's own color. */
-.edge { display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 4; height: max(var(--top), 12px); background: var(--main); pointer-events: none; } .ios .edge { display: block; } .edge.odd { background: color-mix(in srgb, var(--main) 99%, var(--ink)); } .edge.look { top: auto; bottom: 0; right: auto; width: 1px; height: 1px; opacity: 0; }
+.edge { display: none; position: fixed; top: 0; left: 0; right: 0; z-index: 6; height: max(var(--top), 12px); background: var(--main); pointer-events: none; transition: background-color .12s; } .ios .edge { display: block; } .edge.dim { background: var(--dimmed); }
 
 /* words */
 .scroll { position: relative; flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; scrollbar-width: none; } .scroll::-webkit-scrollbar { display: none; }

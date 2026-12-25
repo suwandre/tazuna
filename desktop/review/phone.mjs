@@ -58,16 +58,16 @@ async function phone(name, type, device, dark) {
     await sleep(320);
     await p.evaluate(() => Promise.all(document.getAnimations().filter((a) => a.effect.getTiming().iterations !== Infinity).map((a) => a.finished.catch(() => {}))));
     await shot(n);
-    // (what iOS asks for before it leaves its blur off the title: style.css `.edge`; it looks 4 px below the top, in the middle)
+    // (what iOS asks for before it leaves its blur off the title: style.css `.edge`; it looks 4 px below the top, in the middle,
+    // and paints what is under its clock in that color: the page's own, darker behind a sheet as the page is)
     const edge = type.name() === "webkit" && await p.evaluate(() => {
-      const all = [...document.querySelectorAll(".edge")], hits = (v) => all.forEach((e) => (e.style.pointerEvents = v));
-      // (one a hair off comes in turn with it: bits.tsx `Edge`)
-      const rgb = (c) => { const [r, g, b] = c.match(/[\d.]+/g).map(Number); return c.startsWith("color(") ? [r * 255, g * 255, b * 255] : [r, g, b]; }, near = (a, b) => rgb(a).every((v, i) => Math.abs(v - rgb(b)[i]) < 4);
-      hits("auto"); const e = document.elementFromPoint(innerWidth / 2, 4), r = e.getBoundingClientRect(), s = getComputedStyle(e); hits("");
-      const right = s.position === "fixed" && r.top === 0 && r.width >= innerWidth * 0.9 && (e.className === "scrim" || (r.height > 10 && r.height < innerHeight / 4 && near(s.backgroundColor, getComputedStyle(document.body).backgroundColor)));
-      return right ? "" : `${e.tagName} ${e.className} ${s.position} ${r.width}x${r.height} ${s.backgroundColor}`;
+      const all = [...document.querySelectorAll(".edge")], hits = (v) => all.forEach((e) => (e.style.pointerEvents = v)), rgba = (e) => { const [r, g, b, a = 1] = getComputedStyle(e).backgroundColor.match(/[\d.]+/g).map(Number); return [[r, g, b], a]; };
+      hits("auto"); const e = document.elementFromPoint(innerWidth / 2, 4), r = e.getBoundingClientRect(); hits("");
+      const [page] = rgba(document.body), shade = document.querySelector(".scrim:not([data-gone])"), [over, a] = shade ? rgba(shade) : [page, 0], want = page.map((v, i) => v * (1 - a) + over[i] * a), [is] = rgba(e);
+      const right = getComputedStyle(e).position === "fixed" && r.top === 0 && r.width >= innerWidth * 0.9 && r.height > 10 && r.height < innerHeight / 4 && is.every((v, i) => Math.abs(v - want[i]) < 1.5);
+      return right ? "" : `${e.tagName} ${e.className} ${r.width}x${r.height} ${is}, not ${want.map(Math.round)}`;
     });
-    ok(`${n}: a bar of the page's color at the top edge`, !edge, edge);
+    ok(`${n}: a bar of the screen's color at the top edge`, !edge, edge);
     const a = await p.evaluate(audit), low = Object.entries(a.contrast).filter(([k]) => !/^rgba\(0, 0, 0, 0\)/.test(k));
     // (a line of a change is a line: the one beside it is as good a place for a note)
     // what a finger has to hit is 36 px high at least (44 with what is around it), and 32 wide
@@ -82,8 +82,8 @@ async function phone(name, type, device, dark) {
     await p.goto(`${site}/?here&check`);
     await looks("to pair");
     await paired(async (hash) => {
+      // (the page is there already: it begins again by itself for a link's code)
       await p.goto(`${site}/?here&check#${hash}`);
-      await p.reload();
       const asks = await wait("the computer asks", () => w.phone?.asks);
       await p.locator(".num").waitFor();
       ok("the same number on both", (await p.locator(".num").innerText()) === asks.number);
@@ -312,33 +312,31 @@ async function phone(name, type, device, dark) {
     ok("320 px hold it", !wide.length, wide);
     if (shots) await still.screenshot({ path: `${shots}/${name}-small.png`, scale: "css" });
 
-    // an iPhone's Home Screen: iOS is told of the bar at the top edge again, and a page iOS 27 ends too early
-    // (it begins under the clock, and is as much too short) leaves no room at its bottom besides
+    // an icon on an iPhone's Home Screen that begins under the clock, as those from before 0.17.0: iOS blurs 40 points below
+    // the clock there, and ends the page as much too early as the clock is high
     const home = await c.newPage();
     await home.addInitScript(() => {
       Object.defineProperty(navigator, "standalone", { get: () => true });
       Object.defineProperty(screen, "height", { get: () => innerHeight + 62 });
-      window.bars = new Set(); window.turns = 0;
-      let last = "";
-      const look = () => { const e = document.querySelector(".edge"); if (e) { window.bars.add(e); const c = getComputedStyle(e).backgroundColor; if (c !== last) { last = c; window.turns++; } } requestAnimationFrame(look); };
-      look();
     });
     await home.goto(`${site}/?here&check`);
     await home.locator(".row").first().waitFor();
-    // (told again a few times after it opened, after the keyboard, and when one comes back; always the same bar)
-    const told = async (what) => { await home.evaluate(() => { window.turns = 0; }); await home.evaluate(what); await sleep(1900); return home.evaluate(() => window.turns); };
-    const turns = [await told(() => {}), await told(() => { const t = document.querySelector("textarea"); t.focus(); t.blur(); }), await told(() => document.dispatchEvent(new Event("visibilitychange")))], bars = await home.evaluate(() => window.bars.size);
-    ok("iOS is told of the bar at the top edge again", bars === 1 && (name === "iphone" ? turns[0] >= 1 && turns[1] >= 3 && turns[2] >= 3 : turns.every((t) => t === 0)), [bars, turns]);
-    const short = (top) => home.evaluate((t) => { const e = document.documentElement; e.style.setProperty("--top", t); dispatchEvent(new Event("resize")); return [getComputedStyle(e).getPropertyValue("--short").trim(), getComputedStyle(document.querySelector(".box")).paddingBottom]; }, top);
-    const cut = [await short("62px"), await short("0px")];
-    ok("what iOS leaves free at the bottom is not left free twice", JSON.stringify(cut) === JSON.stringify([[name === "iphone" ? "62px" : "0px", "8px"], ["0px", "8px"]]), cut);
+    const under = (clock) => home.evaluate((t) => {
+      const e = document.documentElement; e.style.setProperty("--clock", t); dispatchEvent(new Event("resize"));
+      return [getComputedStyle(e).getPropertyValue("--short").trim(), getComputedStyle(document.querySelector(".box")).paddingBottom, document.querySelector("header .pc span:not(.mark)").getBoundingClientRect().top];
+    }, clock);
+    const [old, now] = [await under("62px"), await under("0px")];
+    ok("its title is below what iOS blurs, and others keep the room", name === "iphone" ? old[2] >= 102 && now[2] < 40 : now[2] < 40, [old, now]);
+    ok("what iOS leaves free at the bottom is not left free twice", JSON.stringify([old.slice(0, 2), now.slice(0, 2)]) === JSON.stringify([[name === "iphone" ? "62px" : "0px", "8px"], ["0px", "8px"]]), [old, now]);
     const { width, height } = home.viewportSize(), keys = async (h) => { await home.setViewportSize({ width, height: h }); await sleep(150); return home.evaluate(() => document.documentElement.classList.contains("keys")); };
     ok("a keyboard that shrinks the page is known as one", JSON.stringify([await keys(height - 300), await keys(height)]) === "[true,false]");
     await home.close();
     await still.close();
   } catch (e) { ok("runs through", false, e.stack?.slice(0, 700)); await shot("last").catch(() => {}); }
   return async () => {
-    if (web && !(await p.evaluate(() => !!navigator.serviceWorker?.controller))) ok("(this browser keeps no page here: a newer one is not looked at)", true);
+    // (the other phone's newer pages came here too: one may be taking over right now)
+    const keeps = async (n = 5) => p.evaluate(() => !!navigator.serviceWorker?.controller).catch(async (e) => { if (!n) throw e; await sleep(400); return keeps(n - 1); });
+    if (web && !(await keeps())) ok("(this browser keeps no page here: a newer one is not looked at)", true);
     else if (web) try {
       // a newer page is there when the user comes back: it takes over where they were, but not under their finger, nor while a picture is held
       await p.goto(`${site}/?here&check`);
@@ -358,6 +356,16 @@ async function phone(name, type, device, dark) {
       await p.evaluate((c) => { window.app.atts[c] = []; }, c);
       await comes(false);
       await wait("and then it does", () => shown(2), 8000);
+      // what an iPhone puts on its Home Screen is the page as it stands: the newest, with the code of the link opened last
+      const ip = await (await b.newContext({ ...pw.devices["iPhone 15"] })).newPage(), link = (x) => `${site}/#c=${x.repeat(22)}`, at = () => ip.evaluate(() => [[...document.childNodes].concat([...document.body.childNodes]).filter((x) => x.nodeType === 8).map((x) => x.data).join(), location.hash.slice(3, 4), !!window.was]).catch(() => []);
+      await ip.goto(link("a"));
+      await ip.getByText("Put tazuna on your Home Screen").waitFor();
+      await wait("(the browser keeps it)", () => ip.evaluate(() => !!navigator.serviceWorker.controller));
+      newer();
+      await ip.goto("about:blank"); await ip.goto(link("b"));
+      await wait("a page the browser kept makes way before it is put on a Home Screen", async () => { const [t, x] = await at(); return t === `newer ${name}3` && x === "b"; }, 8000);
+      await ip.evaluate((h) => { window.was = 1; location.hash = h; }, link("c").split("#")[1]);
+      await wait("and so does one with the code from before", async () => { const [, x, was] = await at(); return x === "c" && was === false; }, 8000);
     } catch (e) { ok("a newer page", false, e.stack?.slice(0, 500)); }
     ok("no errors in the page", !errors.length, errors);
     await b.close();

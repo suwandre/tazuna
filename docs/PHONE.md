@@ -17,7 +17,7 @@ How to set it up is in the [guide](GUIDE.md#on-your-phone); this page is how it 
   Without a phone there is no connection and no thread, only a look once a second whether a file is there.
 - **The page** (`desktop/phone/`) is built from the window's own parts, so a conversation reads the same. It gets what changed, not the whole again (`src/phone/view.rs`); a step's output, older
   messages and pictures come when you ask for them or come near them.
-- **The relay** (`relay/worker.js`, a Cloudflare Worker at `tazuna-phone.tazuna.workers.dev`) is where the phone and the computer meet, since neither can be reached from outside. Both connect out to it. It hands on what comes and keeps no log.
+- **The relay** (`relay/worker.js`, a Cloudflare Worker at `phone.tazuna.fyi`) is where the phone and the computer meet, since neither can be reached from outside. Both connect out to it. It hands on what comes and keeps no log.
   It stores one thing, for ten minutes: which computer a typed code belongs to.
 - **Tailscale** instead of the relay: `tailscale serve` hands what comes to your computer's name in your own network on to the host. The page comes from the computer too.
   The first time, Tailscale gets a certificate for the computer, about 15 seconds; the code is shown once it is there.
@@ -81,9 +81,19 @@ What strangers can do there is limited: eight phones for a computer at once; one
 A newer page is looked for when it is opened, whenever you come back to it, and when the computer is reached again, as after an update of tazuna. It takes the old one's place where you were: at once while you have not touched anything, else the
 next time you come back; not while a picture is held.
 
-On an iPhone's Home Screen the page begins below the clock (`apple-mobile-web-app-status-bar-style` is `default`, which iOS reads once, when the page is added). Until 0.17.0 it drew behind the clock, and iOS 27 ends such a page 62 points too
-early, with nothing to be drawn there ([WebKit bug 313800](https://bugs.webkit.org/show_bug.cgi?id=313800)). iOS 26 and later also blurs what is under the clock, and a title just below it, unless a bar of one color is fixed to the top edge. It looks at that bar when
-something fixed comes or goes, and forgets it when the keyboard closes, so the page tells it again after that, after it opened and when you come back (`Edge` in `desktop/phone/bits.tsx`). No check here can show the blur: only an iPhone can.
+On an iPhone's Home Screen the page begins below the clock (`apple-mobile-web-app-status-bar-style` is `default`). iOS reads that once, from the page as it stands in Safari when it is added, and the icon keeps it for good. A page Safari had kept from
+before would give its old setting and its old code, so the page there makes way for a newer one, and begins again for the code of a link opened later (`putsOn` in `desktop/phone/pair.tsx`).
+
+iOS 26 and later lays a blur over the clock and 40 points below it, a screen's title too. Three things were found in Apple's simulator (iOS 27.3), where the blur is a view of its own, 102 points high, that a UI test can list:
+
+| | blur |
+| --- | --- |
+| begins below the clock, a bar of one color fixed to the top edge (`Edge` in `desktop/phone/bits.tsx`) | off: at the start, with the keyboard, after it, in light and dark, behind a sheet |
+| begins below the clock, nothing fixed to the top edge | on |
+| begins under the clock (`black-translucent`, icons from before 0.17.0) | on, with a bar or without |
+
+So in an icon of the last kind the title goes 28 points lower (`.under` in `style.css`), and what iOS 27 cuts off such a page at its bottom ([WebKit bug 313800](https://bugs.webkit.org/show_bug.cgi?id=313800)) is not left free twice. iOS paints the strip
+under the clock in the bar's color and follows it, so the bar goes darker with the page when a sheet opens. The simulator draws the blur weaker than a phone does below the clock: ask for the view, not for how a picture looks.
 
 ## What it costs
 

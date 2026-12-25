@@ -2212,7 +2212,7 @@ fn app_server(a: &Args) -> Result<()> {
                                     s.apply(&json!({"type": "harness_user", "text": text}), at);
                                     emit(&s, &untrusted, &live, model_restore.as_ref());
                                 }
-                                match picked.map(|id| labels::dir().and_then(|b| recap_for(&b, &here_ids(&live), &cwd, id))) {
+                                match picked.map(|id| labels::dir().and_then(|b| recap_for(&b, &here_ids(&live), &cwd, id, live.profile == route::Profile::Chat))) {
                                     Some(Err(e)) => {
                                         let why = format!("not sent: {e:#}");
                                         s.apply(&if early { not_started(why) } else { note(why, true) }, at);
@@ -3353,7 +3353,7 @@ fn headless(prompt_file: &PathBuf, a: &Args) -> Result<()> {
         }
     }
     if let Some(id) = &a.earlier {
-        live.recap = Some(recap_for(&labels::dir()?, &here_ids(&live), &std::env::current_dir()?, id)?);
+        live.recap = Some(recap_for(&labels::dir()?, &here_ids(&live), &std::env::current_dir()?, id, live.profile == route::Profile::Chat)?);
     }
     // each message in turn, the next one once the reply to the last is in; every reply is kept for a multi-turn run
     let mut answers = vec![];
@@ -4692,10 +4692,10 @@ impl Earlier {
 /// An earlier conversation of this folder (by any of its sessions' ids) as a summary for the next message (recap.rs): its
 /// recordings replayed into a session of their own, never into the one on screen. Not the conversation it would go into.
 /// `here`: the sessions of the conversation it would go into (live.rs `conversation_id`, `earlier_sessions`).
-fn recap_for(base: &Path, here: &[&str], cwd: &Path, id: &str) -> Result<recap::Recap> {
+fn recap_for(base: &Path, here: &[&str], cwd: &Path, id: &str, chat: bool) -> Result<recap::Recap> {
     let (e, s) = earlier_session(base, here, cwd, id)?;
     let title = e.first.lines().next().unwrap_or_default().chars().take(120).collect::<String>();
-    let (text, brief) = (recap::summary(&s, &title, &e.ago(), &e.model), recap::brief(&s, &title, &e.ago(), &e.model));
+    let (text, brief) = (recap::summary(&s, &title, &e.ago(), &e.model, chat), recap::brief(&s, &title, &e.ago(), &e.model));
     Ok(recap::Recap { handle: recall::handle(e.ids.first().unwrap_or(&e.id)), id: e.id.clone(), title, text, brief })
 }
 
@@ -7246,7 +7246,7 @@ fn run_live(
                     resume_filter = None;
                     resume_gone.clear();
                     let e = &list[i];
-                    match labels::dir().and_then(|b| recap_for(&b, &here_ids(live), &std::env::current_dir().unwrap_or_default(), &e.id)) {
+                    match labels::dir().and_then(|b| recap_for(&b, &here_ids(live), &std::env::current_dir().unwrap_or_default(), &e.id, live.profile == route::Profile::Chat)) {
                         Ok(r) => {
                             new_conversation(live, &mut s, &mut v, None);
                             (git_start, changes, changes_again) = (snapshot_later(), None, false);
@@ -12043,12 +12043,14 @@ not json"#;
             line(json!({"type": "result", "subtype": "success", "is_error": false, "result": "The token expires early.", "total_cost_usd": 0.01, "session_id": "s-1"})),
         ].join("\n")).unwrap();
         std::fs::write(base.join("runs.jsonl"), json!({"prompt": "why does the login fail?", "ts": 1, "meta": {"session_id": "s-1", "cwd": repo, "recording": rec, "model": "claude-opus-5-5"}}).to_string()).unwrap();
-        let r = recap_for(&base, &[], &repo, "s-1").unwrap();
+        let r = recap_for(&base, &[], &repo, "s-1", false).unwrap();
         assert_eq!((r.id.as_str(), r.title.as_str()), ("s-1", "why does the login fail?"));
         assert!(r.text.contains("User: why does the login fail?\nAnswer: The token expires early.\n") && r.text.contains("on Opus 5.5"), "{}", r.text);
-        assert!(recap_for(&base, &[], &base.join("other"), "s-1").is_err(), "another folder's");
-        assert!(recap_for(&base, &[], &repo, "nope").is_err());
-        assert!(format!("{:#}", recap_for(&base, &["s-1"], &repo, "s-1").unwrap_err()).contains("this conversation"));
+        assert!(r.text.contains("check the code before you rely on it"), "a repo keeps the wording its benchmarks ran on: {}", r.text);
+        assert!(recap_for(&base, &[], &repo, "s-1", true).unwrap().text.contains("the earlier part of this conversation"), "a chat is framed as continuing this conversation");
+        assert!(recap_for(&base, &[], &base.join("other"), "s-1", false).is_err(), "another folder's");
+        assert!(recap_for(&base, &[], &repo, "nope", false).is_err());
+        assert!(format!("{:#}", recap_for(&base, &["s-1"], &repo, "s-1", false).unwrap_err()).contains("this conversation"));
         std::fs::remove_dir_all(&base).ok();
     }
 

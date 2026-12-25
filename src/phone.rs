@@ -25,7 +25,7 @@ use std::process::{Command, Stdio};
 
 /// The relay that phones reach this computer through, and whose site has their page. (Another one, of your own: `relay` in
 /// phone.json; TAZUNA_PHONE_RELAY while it is worked on; "": none.)
-const RELAY: &str = "https://tazuna-phone.tazuna.workers.dev";
+const RELAY: &str = "https://phone.tazuna.fyi";
 
 pub fn relay_of(conf: &Value) -> Option<String> {
     let set = std::env::var("TAZUNA_PHONE_RELAY").ok().or_else(|| conf["relay"].as_str().map(String::from));

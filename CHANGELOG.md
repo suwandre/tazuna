@@ -54,7 +54,7 @@ Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds
 
 | | 0.16.1 | 0.17.0 |
 |---|---:|---:|
-| binary | 9,770,048 bytes | 10,778,544 bytes |
+| binary | 9,770,048 bytes | 10,778,560 bytes |
 | startup (200 runs each) | 7.0 ms | 7.0 ms |
 | CPU while animating | 1.5% | 1.5% |
 | memory of a window, no phone set up | | 27 MB |
@@ -62,6 +62,154 @@ Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds
 | the phone's own process | | 2.5 MB, 0.2 ms of CPU a second |
 
 The binary grows by 10%: 0.7 MB of code and 0.27 MB for the phone's page and its fonts.
+
+## 0.16.9 (2026-12-25): the model sees the pictures it reads
+
+What changes for you:
+
+- **Pictures can be read.** When the model opened a PNG, JPEG, GIF or WebP with its `read` tool, it got the file's bytes as up to 30,000 characters of noise and no picture. It then gave
+  up, or took the picture apart pixel by pixel in the shell. Now it sees the picture, with Claude and with every model that takes pictures, in the terminal, the app and `--run`. A model
+  or route that takes none is told so and what it can do instead. A picture over the size limit is made smaller on a Mac; elsewhere the model is told why it can't be shown.
+- **The shell goes on after its folder is gone.** If a command removed the folder the shell stood in, every later command failed with "No such file or directory" and nothing said why.
+  The shell now goes back to the project folder and says so. A command meant for the folder that is gone is not run in another one (`rm -rf *`).
+- **Pictures don't swell the saved conversation.** Claude's own record of a picture carries its data twice; the recording keeps the line about it and leaves the data out.
+
+Both were found in the Harness Leaderboard run of 2026-12-24: in 4 of 148 tazuna runs 79 commands in all failed in a shell without a folder, 56 of them in one run.
+
+**Measured, 2026-12-25** (bench/harbor, DeepSeek V4.1 Flash 1017 at low effort through SubRouter, Terminal-Bench 2.1, 0.16.6 against 0.16.6 with these changes; pairs where the slow
+provider used up a tenth or more of the time limit are left out): on the tasks with pictures, 7 pairs on 4 tasks, 5 passed against 4, 17.1 calls a run against 29.6 (95% -82 to +12%),
+$0.0039 against $0.0072 (95% -92 to -8%). The gain is where the picture is the task: code-from-image took 4 and 5 calls against 48 and 34. The shell's message came once in the
+115 runs with these changes, and the next command worked. A test picture with two lines of text: Haiku 5.5 read both for $0.0010, where 0.16.1 spent $0.0050 to say it could not; its recording is 17 KB, 103 KB
+before the data was left out.
+
+Tested in the same round and not changed: earlier reasoning sent back in its own field and not as text, 43 pairs on 24 tasks: 37 passed against 38, 14.0 calls each.
+
+Against 0.16.8 on the Mac: binary 9,819,664 to 9,836,192 bytes; start 16.1 ms to 15.4 ms (60 runs each, in turns); window memory 9.7 and 9.9 MB to 10.0 and 9.8 MB, tool server 2.7 MB both, within noise. The first turn is
+17 input tokens longer (3,217 to 3,234, Haiku 4.5, claude 2.1.357): the sentence on pictures in `read`'s description. The comparison cost $0.46 of model money and about $1 of machines.
+
+## 0.16.8 (2026-12-25): on Windows, `tazuna --run` ends tests that take too long
+
+What changes for you:
+
+- **`tazuna --run` on Windows no longer waits for tests that outran their time limit.** 0.16.7 said so for every system, but it held on macOS and Linux only: on Windows the tests ran on and tazuna
+  waited until they were done, also past the two minutes of the new Go check. Chats, in the terminal and in the desktop app, were not affected on any system.
+
+Tested on Windows with a command that takes 30 seconds and a limit of 2: it held the run for all 30, now it ends with everything it started. Nothing else changes.
+
+## 0.16.7 (2026-12-25): in Go, the final check also tests what uses the changed code
+
+What changes for you:
+
+- **Go projects, with a model on an API key or a sign-in: tazuna notices more of what a change breaks.** After a change it ran the tests of the changed packages only, and could say "verified" while
+  a package built on them was broken. When those tests pass, it now goes on to the two packages that use the changed ones the most, and sends a failure there back to the model. A test counts only
+  if it fails twice and did not fail before the change.
+- **It costs time.** About half a minute a check on the large projects below, a few seconds on small ones, never more than two minutes. The tests of Terraform and Gitea take longer than that, so
+  there it finds nothing; after two such checks in a project tazuna stops trying until it is started again. In a chat it ends as soon as you send a message. `/verify off` turns the whole check off.
+- **Claude's changes are checked as before.** On 99 saved runs it never broke a test the old check had missed.
+- **`tazuna --run` no longer waits for tests that outran their time limit** (on Windows from 0.16.8). Only the shell around them was ended, and tazuna waited until the tests themselves were done.
+
+**Measured with a model** (own loop, DeepSeek V4.1 Flash 1214 at high, 34 runs on the two Go tasks where the old check had missed breaks, Hugo and k6): 0 runs ended with a broken test, 6 of 29 did
+before. The added packages reported 5 breaks, all five were repaired in the code (one repair also gave a second Hugo test a new error text to expect, as the project's own fix does), and there was no
+false alarm. The runs took about 5% longer. The five patches before and after the repair, judged blind by Opus 5.6 at xhigh without test results: 3.2 to 5.5 of 10, each one higher in both passes.
+About $1.00 of model money.
+
+**Measured on saved patches** (no model, 85 patches by the own loop on 16 other Go tasks in 9 projects, half of them small ones, half large): no false alarm, and no break found either. Added time: 26 s in
+the median, 39 s on average, with two checks at a time on an 8-core machine; 15 ran into the limit (Terraform 6 of 6, Gitea 6 of 6, Telegraf 2 of 6, Prometheus 1). So this is a net for the rare case
+(6 of 83 saved runs, all on two tasks), not better work on every task. Chats were not measured, only `--run`.
+
+Against 0.16.6, both built on the same Mac: binary 9,786,576 to 9,819,664 bytes; start 7.60 to 7.59 ms (290 starts each, in turn), window memory 9.2 and 9.7 MB to 9.4 and 9.4 MB, tool server
+2.7 MB both. What the model is sent is unchanged as long as nothing breaks.
+
+## 0.16.6 (2026-12-25): a long answer is no longer cut off after 15 minutes
+
+What changes for you:
+
+- **Long answers arrive whole.** An answer that took more than 15 minutes was cut off while it was still coming in, thrown away and asked for again, and you paid for it each time. Now
+  it runs on as long as something arrives, for up to an hour. Only a provider that sends nothing at all for 15 minutes is given up on and asked again. This is for models on an API key or
+  a sign-in; Claude through the `claude` CLI never had this limit.
+- **`--run` can leave a server running.** A task such as "start a web server and leave it running" ended with the server stopped, because tazuna ends what its commands left behind. A
+  server the model starts with `nohup` now stays, the model is told so, and the result names what still runs (`left_running`). In the terminal and the app nothing changes.
+- **A commit counts as a change in `--run`.** A task that asked for a commit leaves a clean folder, and the model was told twice that it had changed nothing.
+
+Measured against 0.16.5 on the Mac: binary 9,770,048 to 9,786,576 bytes; start 7.6 and 8.1 ms to 7.7 and 7.2 ms, window memory 9.3 and 9.6 MB to 9.2 and 9.0 MB, tool server 2.7 MB
+both, all within noise. The first turn of a `--run` is 28 input tokens longer (3,183 to 3,211, Haiku 4.5, claude 2.1.357): the sentence on `nohup`. The time limit was checked in real
+time with an answer of 16.5 minutes: 0.16.1 cut it at 902 s and asked again, this one took it whole in 991 s. No paired quality run of old and new.
+
+**Harness Leaderboard, our own run (2026-12-24, bench/harbor):** these changes on 0.16.1, on the 137 tasks of the board's light set (87 Terminal-Bench 2.1, 50 DeepSWE v1.1), one attempt each,
+DeepSeek V4.1 Flash 1017 at low effort through SubRouter, beside pi 1.2.0 set up as the board does. Passes that looked the answer up online count as fails, as there (3 of tazuna's, 6 of
+pi's), and so do runs that never got an attempt the slow provider did not spoil (4 and 3).
+
+| | Passed | Score | DeepSWE | Terminal-Bench | Calls a task | Cost a task |
+|---|---|---|---|---|---|---|
+| tazuna | 107 of 137 | 78.1 | 39 of 50 | 68 of 87 | 42 | $0.0059 |
+| pi 1.2.0 | 108 of 137 | 79.9 | 42 of 50 | 66 of 87 | 33 | $0.0046 |
+
+12 tasks only tazuna solved, 13 only pi (p = 1): level. Among the board's 25 harnesses that is behind kimi-code (78.7) and opencode (78.6), but one attempt a task leaves the place
+anywhere from 1st to 17th, and our pi scores 6.8 points above the board's own pi, so this route is the easier one. Calls and cost are over the 131 tasks with a clean run of both: on
+Terminal-Bench tazuna took 33 calls to pi's 19 and twice the cost, on DeepSWE 59 to 54 at about the same cost. About $2.10 of model money and $4.90 of machines.
+
+## 0.16.5 (2026-12-25): a message sent during a reply stands above its answer
+
+What changes for you:
+
+- **The desktop app shows your messages in the right order again.** A message sent from the terminal while Claude works can be taken in at the reply's next step. The desktop app still
+  held it back until that reply had ended and drew it under its own answer. Each message after it was then drawn one reply too late as well, marked "Queued" while Claude was already
+  working on it, until Claude next went on by itself. Now a message stands where Claude took it in. Conversations this happened to read right when you open them again.
+- **A message Claude has taken in no longer comes back in the box** when the app is closed during that reply: it counted as still waiting.
+
+The window kept a rule from before the core said which messages still wait (`queued`, 0.1.228): any message during a reply waits for its end. `messages`, `batchOf`, `standingAt` and
+`queued` (desktop/src/lib/fromView.ts) now go by the core's word alone. No Edit on such a message, as before: the reply's files would go back to before both messages. In recordings from
+before 0.1.228 a message sent during a reply stands where it was sent, as the terminal shows it. Checked on 60 real conversations, old rule beside new: one differs, the one with such a
+message, and no message is lost or doubled. Desktop only, no core metric moves.
+
+## 0.16.4 (2026-12-24): the weekly usage window counts down to the right day
+
+The desktop usage bar read the Claude plan's weekly reset a day early (it showed "4h 11m" for a window that reset the next
+evening, "1d 4h"), and showed a different wrong time every day. Claude's `/usage` now writes the reset as "Dec 26, 3am
+(Europe/Berlin)", a comma between the date and the time; the bar still looked for the older "Dec 26 at 3am", so the date
+did not parse and it counted down to the next day's clock time instead. The 5-hour window hid the same bug, its reset
+always being less than a day off. `parseReset` (desktop/src/lib/health.ts) now reads the comma form and the "at" form, so
+it is right whichever the installed Claude CLI writes (an older one on one machine is why it looked right there and not on
+another).
+
+Desktop-only; no core metric moves. Verified against the real `/usage` text captured on the affected machine: "Dec 26,
+3am" now reads as Dec 26, not the next day. `tsc --noEmit` passes.
+
+## 0.16.3 (2026-12-24): the desktop app says when Claude has gone silent
+
+What changes for you:
+
+- **A long wait for Claude is said.** After 30 seconds with nothing coming, the desktop app shows "waiting for Claude, no output for 1 min 5 s", with Stop and Change model beside it.
+  It only knew of a call to Claude once the answer had begun, so until then it said "thinking", however long that took. Other providers and the terminal had this already; both now
+  also say it when Claude goes on by itself after a background task and its first word does not come.
+- **The line under your message no longer goes missing.** If you sent a message while Claude was going on by itself (a background task had ended) and Claude took it in on the way, the
+  older reply counted as running for good. Every later wait in that conversation then showed nothing at all, and an old reply further up said "Working". Conversations this happened to
+  are right again once the app is updated.
+- **The desktop app also gets 0.16.2's change,** which was published for the terminal only: a plain chat that continues an earlier one reads its summary as part of the conversation.
+
+Found on a real conversation: the request went out, Claude's first word came 249 seconds later, and the window stayed empty (the user, 2026-12-24). In the recordings of the last three
+weeks, 51 of 11,367 calls to Claude waited longer than 30 seconds with no command or compaction running (0.45%), and that one was the longest; the median is 0.9 seconds. A message was
+taken in by a reply Claude had begun by itself once in 778 messages.
+
+Both were played through the whole window on the real core, with a stand-in for `claude` that does the same: 0.16.2's shows no line under the message, this one "thinking" and from
+30 seconds on the wait. Nothing the model reads changes. Terminal, Mac build, 0.16.2 → 0.16.3: 9,770,048 bytes both, a recorded session drawn in 7 ms both; startup
+6.6 and 7.0 ms, CPU while drawing 1.7% and 1.8%, memory 9.2 and 9.4 MB (one run each, with other work on the machine). 809 Rust tests pass, 7 are ignored. No paid model calls.
+
+## 0.16.2 (2026-12-24): a continued chat reads its summary as this conversation, not as repo background
+
+When a plain chat continues an earlier conversation (the desktop's `@` and "Continue from…", the terminal's `c` in
+/resume), the summary tazuna puts in front of your first message is now framed as the earlier part of this conversation,
+rather than as background to check against the code. A chat has no tools and no code, so the repo wording ("it is not in
+your history… check the code before you rely on it") made the model answer as if the summary were untrusted: asked "you
+have context of this chat right?", a local model replied it would "treat that summary as background rather than verified
+history" (the user, 2026-12-24). A repo or agent conversation is unchanged — it keeps the wording its benchmarks ran on,
+and the `earlier` tool that reads the picked conversation in full.
+
+The new chat wording ends by inviting a look-up when a specific detail matters, which is how a chat already escalates:
+the model replies `[[agent]]` and tazuna hands the turn to the agent. No routing or tool change, so no benchmark covers
+it and no measured metric moves. Eyeballed on the local model that surfaced it (Nano Heretic): the same question now gets
+a plain "yes… I can see the earlier messages included here", and a question needing live data ("the weather this weekend")
+still hands over to the agent. 745 Rust tests pass.
 
 ## 0.16.1 (2026-12-24): a conversation on your own model server no longer ends because its context is full
 

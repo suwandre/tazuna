@@ -449,7 +449,7 @@ fn user_content(text: &str, cwd: &Path) -> (Value, Vec<String>) {
 
 /// An image file as it goes along: its media type and bytes. One too large, or in a format no provider takes, is made to fit
 /// by the Mac's own `sips` (2,000 pixels are more than a model looks at); elsewhere, or where that fails: why it can't go.
-fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'static str, Vec<u8>), String> {
+pub(crate) fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'static str, Vec<u8>), String> {
     let media = match ext {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
@@ -1578,6 +1578,7 @@ impl Live {
         let waits = !held && self.provider.is_none() && !self.runs.is_empty();
         if held {
             self.held.push_back((text.to_string(), attach, None));
+            self.checks.give_way();
         } else {
             self.start_run(text, attach, None)?;
             if let Some(run) = self.runs.back_mut().filter(|_| waits) {
@@ -3268,13 +3269,21 @@ impl Live {
         }
         self.verifying = true;
         self.checks.may_run();
+        if !self.held.is_empty() {
+            self.checks.give_way();
+        }
         let checks = if self.mode == "headless" { verify::Checks::default() } else { self.checks.clone() };
         let round = run.failed_rounds() + 1;
         let cmd = [tests.clone(), types.as_ref().map(|t| t.0.clone())].into_iter().flatten().collect::<Vec<_>>().join(" + ");
         let (tx, g, cwd) = (self.tx.clone(), self.generation, self.cwd.clone());
+        let users = verify::checks_users(&self.verify, self.provider.is_some());
         std::thread::spawn(move || {
             let types = types.and_then(|(cmd, b)| Some((cmd, b.lock().ok()?.get()?)));
-            let _ = tx.send((g, Msg::Verified(verify::check(&cwd, tests, types, &checks))));
+            let mut o = verify::check(&cwd, tests.clone(), types, &checks);
+            if users {
+                o = verify::check_users(&cwd, tests.as_deref(), o, &checks);
+            }
+            let _ = tx.send((g, Msg::Verified(o)));
         });
         vec![self.record(json!({"type": "harness_verify_start", "cmd": cmd, "round": round}))]
     }
@@ -3591,6 +3600,17 @@ impl Live {
     /// (a tool call's arguments alone came in 69,501 pieces of about 334 bytes in one conversation).
     fn recorded(e: &Value) -> std::borrow::Cow<'_, Value> {
         let Some(o) = e.as_object().filter(|o| o.get("type").and_then(Value::as_str) == Some("stream_event")) else {
+            // a picture a tool returned: claude's event carries its base64 twice (a 32 KB one took 88 KB), nothing reads it
+            // from there, and the file is where it was. Its line stays
+            let bytes = |v: &Value| v["type"] == "image" && v["source"]["data"].as_str().is_some_and(|d| !d.is_empty());
+            if e["type"] == "user" && (e["tool_use_result"].as_array().into_iter().flatten().any(bytes)
+                || e["message"]["content"].as_array().into_iter().flatten().any(|c| c["content"].as_array().into_iter().flatten().any(bytes))) {
+                let mut e = e.clone();
+                let drop = |list: &mut Value| list.as_array_mut().into_iter().flatten().filter(|v| bytes(v)).for_each(|v| v["source"]["data"] = json!(""));
+                drop(&mut e["tool_use_result"]);
+                e["message"]["content"].as_array_mut().into_iter().flatten().for_each(|c| if c.get("content").is_some() { drop(&mut c["content"]) });
+                return std::borrow::Cow::Owned(e);
+            }
             return std::borrow::Cow::Borrowed(e);
         };
         let o = o.iter().filter(|(k, v)| !matches!(k.as_str(), "session_id" | "uuid" | "api_message_id") && !(k.as_str() == "parent_tool_use_id" && v.is_null()));
@@ -3966,6 +3986,9 @@ impl Live {
                 let exe = std::env::current_exe().context("locating the tazuna binary")?;
                 // a handed-over turn may need the web (a chat's question about live data): the lean tools' fetch
                 let mut env = json!({"LEAN_BASH_CAP": self.bash_cap.to_string()});
+                if self.mode == "headless" {
+                    env["TAZUNA_HEADLESS"] = json!("1"); // a server the task is to leave running stays (mcp.rs `keep`)
+                }
                 if self.handoff.is_some() {
                     env["LEAN_FETCH"] = json!("1");
                 }
@@ -4420,6 +4443,20 @@ mod tests {
     }
 
     #[test]
+    fn a_picture_a_tool_returned_is_not_kept_in_the_recording() {
+        let image = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGVsbG8="}});
+        let line = json!({"type": "text", "text": "[the picture a.png, shown to you with this result]"});
+        let e = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": [line, image]}, {"type": "text", "text": "x"}]}, "tool_use_result": [line, image]});
+        let kept = Live::recorded(&e).into_owned();
+        assert!(!kept.to_string().contains("aGVsbG8=") && kept.to_string().matches("the picture a.png").count() == 2, "{kept}");
+        assert_eq!(kept["message"]["content"][0]["content"][1]["source"]["media_type"], "image/png");
+        // a result of text, one that is a string, and a pasted picture of the user's own stay as they came
+        for e in [json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}, "tool_use_result": {"stdout": "ok"}}), json!({"type": "user", "message": {"content": [image]}})] {
+            assert!(matches!(Live::recorded(&e), std::borrow::Cow::Borrowed(_)), "{e}");
+        }
+    }
+
+    #[test]
     fn attaches_named_images() {
         assert_eq!(base64(b"Man"), "TWFu");
         assert_eq!(base64(b"Ma"), "TWE=");
@@ -4712,6 +4749,17 @@ mod tests {
         assert!(t.elapsed() < Duration::from_millis(2500), "the screen froze {:?} for the baseline", t.elapsed());
         std::fs::remove_file(&live.rec_path).ok();
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_message_sent_during_the_check_cuts_its_added_part_short() {
+        let mut live = Live::new("", "").unwrap();
+        live.verifying = true;
+        live.runs.push_back(Run::new("change it", 0.0, &live.cwd));
+        assert!(!live.checks.gives_way(), "nobody waits yet");
+        live.send_message("and now the docs", false).unwrap();
+        assert!(live.checks.gives_way() && live.held.len() == 1);
+        std::fs::remove_file(&live.rec_path).ok();
     }
 
     #[test]

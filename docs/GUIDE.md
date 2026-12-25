@@ -127,7 +127,8 @@ By default, tazuna looks at changed files to pick tests. For example, a change t
 its package. To choose your own command, start a session with `tazuna --verify "cargo test"`. `--no-verify` turns
 off this automatic step. A failure goes back to the model twice at most; the last check says what all rounds came to.
 In Go, Rust and Python (pytest), a test that fails on the last commit too, for the same reason, is not counted against
-the change.
+the change. After a change by a model on an API key or a sign-in, a Go check goes on to the two packages that use the
+changed ones the most, for up to two minutes. In a chat it stops there as soon as you send a message.
 Esc stops the checks. Use `--review-model` with a model ID for a separate review.
 
 `tazuna --run task.txt` reads a prompt from a file and prints JSON. It runs without interactive approvals, even if

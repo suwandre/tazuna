@@ -4,7 +4,7 @@ import { app, useApp, type Place } from "./app";
 import { Edge } from "./bits";
 import { Home, Search } from "./home";
 import { In, Stay } from "./move";
-import { installed, iPhone, linked, Pair } from "./pair";
+import { installed, iPhone, linked, Pair, putsOn } from "./pair";
 import { Review } from "./review";
 import { Sheets } from "./sheets";
 import type { Goes } from "./say";
@@ -17,7 +17,7 @@ function App() {
   const key = p.page === "talk" || p.page === "review" ? `${p.page}` : p.page;
   return (<>
     <Stay><In key={key} way="page" as="section" className="page">{p.page === "home" ? <Home /> : p.page === "search" ? <Search /> : p.page === "pair" ? <Pair /> : p.page === "talk" ? <Talk c={p.c} dir={p.dir} /> : "c" in p && <Review c={p.c} />}</In></Stay>
-    <Edge />
+    <Edge dim={!!a.sheet} />
     <Sheets />
     <div className="toasts" aria-live="polite"><Stay>{a.toast && <In key={a.toast.n} way="rise" className="toast">{a.toast.text}</In>}</Stay></div>
   </>);
@@ -51,10 +51,12 @@ const fit = () => {
   tall = Math.max(tall, innerHeight);
   root.style.setProperty("--h", `${v.height}px`);
   root.classList.toggle("keys", v.height < tall - 120);
-  // iOS 27 ends a page that begins under the clock as much too early, and nothing can be drawn below it (WebKit bug 313800):
-  // what is free there is room enough for the bar at the bottom. One added from 0.17.0 on begins below the clock (index.html)
-  const under = parseFloat(getComputedStyle(root).getPropertyValue("--top")) || 0;
-  root.style.setProperty("--short", `${iPhone && installed && under > 0 && tall > wide ? Math.max(0, screen.height - tall) : 0}px`);
+  // An icon that got its page from before 0.17.0 begins under the clock for as long as it is there (index.html). iOS blurs 40
+  // points below the clock then, whatever the page does, so the title goes below that. And iOS 27 ends the page as much too
+  // early as the clock is high, with nothing to be drawn there (WebKit bug 313800): room enough for the bar at the bottom
+  const under = iPhone && installed && parseFloat(getComputedStyle(root).getPropertyValue("--clock")) > 0;
+  root.classList.toggle("under", under);
+  root.style.setProperty("--short", `${under && tall > wide ? Math.max(0, screen.height - tall) : 0}px`);
   if (v.offsetTop) scrollTo(0, 0);
 };
 window.visualViewport?.addEventListener("resize", fit);
@@ -74,6 +76,7 @@ document.head.append(Object.assign(document.createElement("link"), { rel: "manif
 let newer = false, came = Date.now(), touched = false, reg: ServiceWorkerRegistration | undefined;
 const look = () => void reg?.update().catch(() => {});
 const renewed = () => {
+  if (putsOn() && newer) { location.reload(); return true; }
   if (!newer || app.at.page === "pair" || app.making || Object.values(app.atts).some((a) => a.length)) return false;
   sessionStorage.setItem("at", JSON.stringify(app.at));
   location.reload();
@@ -83,7 +86,7 @@ for (const e of ["pointerdown", "keydown"]) addEventListener(e, () => { touched 
 if ("serviceWorker" in navigator && import.meta.env.PROD) {
   let had = !!navigator.serviceWorker.controller;
   navigator.serviceWorker.register("/sw.js").then((r) => { reg = r; }, () => {});
-  navigator.serviceWorker.addEventListener("controllerchange", () => { newer = had; had = true; if (!touched && Date.now() - came < 6000 && document.visibilityState === "visible") renewed(); });
+  navigator.serviceWorker.addEventListener("controllerchange", () => { newer = had; had = true; if (putsOn() || !touched && Date.now() - came < 6000 && document.visibilityState === "visible") renewed(); });
   let was = app.state;
   app.watch(() => { if (app.state !== was) { was = app.state; if (was === "on") look(); } });
   // a notification was tapped (sw.ts), here or before there was a page
