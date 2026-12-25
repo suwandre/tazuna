@@ -23,13 +23,39 @@ use std::fs::File;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// The relay that phones reach this computer through, and whose site has their page. (Another one, of your own: `relay` in
-/// phone.json; TAZUNA_PHONE_RELAY while it is worked on; "": none.)
-const RELAY: &str = "https://phone.tazuna.fyi";
-
+/// The relay that phones reach this computer through, and whose site has their page: `relay` in phone.json, set with `tazuna
+/// phone relay` (TAZUNA_PHONE_RELAY while it is worked on). None is set by itself: ours serves its owner's computers alone, so
+/// phones come through Tailscale (ROADMAP.md, 2026-12-25).
 pub fn relay_of(conf: &Value) -> Option<String> {
     let set = std::env::var("TAZUNA_PHONE_RELAY").ok().or_else(|| conf["relay"].as_str().map(String::from));
-    Some(set.unwrap_or_else(|| RELAY.into()).trim_end_matches('/').to_string()).filter(|r| !r.is_empty())
+    set.map(|r| r.trim_end_matches('/').to_string()).filter(|r| !r.is_empty())
+}
+
+/// `tazuna phone relay [URL|off]`: the relay phones may come through, or which one that is.
+fn relay(base: &Path, to: Option<&str>) -> Result<String> {
+    let site = match to {
+        None => {
+            let conf = load(base);
+            // (nothing is made for a look: the key comes with the first phone or relay)
+            return Ok(relay_of(&conf).map_or_else(|| "No relay is set: phones come through Tailscale. Another way: tazuna phone relay https://ADDRESS".into(), |r| format!("Phones may come through {r}, where this computer is {}.", key(base).map_or_else(|e| format!("not known ({e:#})"), |k| relay::room(&k)))));
+        }
+        Some("off") => String::new(),
+        Some(r) => {
+            let r = r.trim_end_matches('/');
+            let here = ["http://127.0.0.1", "http://localhost"].iter().any(|h| r.strip_prefix(h).is_some_and(|p| p.is_empty() || p.starts_with(':')));
+            let named = r.strip_prefix("https://").is_some_and(|h| !h.is_empty() && !h.contains(['/', '?', '#', ' ', '@']));
+            anyhow::ensure!(here || named, "{r:?} is no relay's address. It begins with https:// and ends with the name: https://phone.example.com");
+            r.to_string()
+        }
+    };
+    update(base, |c| {
+        c["relay"] = if site.is_empty() { Value::Null } else { json!(site) };
+        Ok(())
+    })?;
+    if site.is_empty() {
+        return Ok("No relay any more: phones come through Tailscale. Those that came through it have to be connected again.".into());
+    }
+    Ok(format!("Phones may come through {site} now. Which way they come is in /phone, under \"Goes through\".\nA relay that serves chosen computers alone knows this one as {}", relay::room(&key(base)?)))
 }
 
 /// The file that says a phone is set up.
@@ -91,12 +117,12 @@ pub fn wanted(base: &Path, cmd: &Value) -> Result<Option<Value>> {
         std::fs::write(on, "")?;
         return Ok(None);
     }
-    Ok(Some(none(&cmd["req"])))
+    Ok(Some(none(base, &cmd["req"])))
 }
 
 /// How things stand with no phone set up.
-pub fn none(req: &Value) -> Value {
-    json!({"type": "phone", "req": req, "on": false, "phones": []})
+pub fn none(base: &Path, req: &Value) -> Value {
+    json!({"type": "phone", "req": req, "on": false, "phones": [], "relay": relay_of(&load(base)).is_some()})
 }
 
 /// The host, in a process of its own that stays when this one ends. One that runs already is the only one (its lock).
@@ -117,6 +143,10 @@ pub fn main(args: &[String]) -> Result<()> {
     match args.first().map(String::as_str) {
         // --stay: the system started it at login (wake.rs): one that runs already is waited for, not left alone
         Some("host") => host::run(&base, args.get(1).is_some_and(|a| a == "--stay")),
+        Some("relay") => {
+            println!("{}", relay(&base, args.get(1).map(String::as_str))?);
+            Ok(())
+        }
         _ => bail!("Your conversations on your phone: open tazuna and send /phone, or Settings > Phone in the desktop app."),
     }
 }
@@ -142,4 +172,28 @@ pub fn only_one(base: &Path, name: &str, wait: bool) -> Result<Option<File>> {
         return Ok(Some(f));
     }
     Ok(f.try_lock().is_ok().then_some(f))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_relay_is_set_by_itself_and_only_an_address_is_taken() {
+        let b = std::env::temp_dir().join(format!("tz-relay-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&b);
+        std::fs::create_dir_all(&b).unwrap();
+        assert!(relay_of(&load(&b)).is_none() && relay(&b, None).unwrap().starts_with("No relay is set"));
+        assert!(!dir(&b).exists(), "nothing is made for a look");
+        for no in ["phone.example.com", "https://", "https://a.b/c", "https://me@a.b", "http://a.b", "http://127.0.0.1x"] {
+            assert!(relay(&b, Some(no)).unwrap_err().to_string().contains("is no relay's address"), "{no}");
+        }
+        let said = relay(&b, Some("https://phone.example.com/")).unwrap();
+        let room = said.rsplit(' ').next().unwrap();
+        assert_eq!((relay_of(&load(&b)).as_deref(), room.len()), (Some("https://phone.example.com"), 22));
+        assert!(relay(&b, None).unwrap().contains(room));
+        assert!(relay(&b, Some("http://127.0.0.1:8787")).is_ok() && relay(&b, Some("off")).unwrap().starts_with("No relay any more"));
+        assert!(relay_of(&load(&b)).is_none());
+        std::fs::remove_dir_all(&b).unwrap();
+    }
 }

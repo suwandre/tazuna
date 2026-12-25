@@ -1,7 +1,7 @@
-import { Smartphone } from "lucide-react";
+import { Check, Smartphone } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { core } from "../lib/tazuna";
-import { qrPath, seenSaid, type PhoneState } from "../lib/phone";
+import { qrPath, seenSaid, TAILSCALE, type PhoneState } from "../lib/phone";
 import { onMac } from "../lib/types";
 import { accentButton, quietButton, Segmented } from "./Controls";
 import { CopyMark, useCopy } from "./Copied";
@@ -30,10 +30,10 @@ export function PhoneSettings() {
   useEffect(() => { if (many) core.phoneStart(); }, [many]);
   const pair = () => { setAsked(true); say({ do: "pair" }); };
   if (!st) return error ? <p role="alert" className="text-[12.5px] text-bad">{error}</p> : null;
-  const asks = st.asks, code = st.code;
+  const asks = st.asks, code = st.code, offer = !asks && !code && !!st.offer;
   return (<>
     <Section title="Phone" note={many ? undefined : "Follow what runs here on your phone, answer its questions and start something new, from any network. It all still runs on this computer, and costs no more."}>
-      <div key={asks ? "asks" : code ? "code" : "none"} className="tz-fade">
+      <div key={asks ? "asks" : code ? "code" : offer ? "offer" : "none"} className="tz-fade">
         {asks ? (
           <div className="px-4 py-4" role="alertdialog" aria-label={`${asks.name} wants to connect`}>
             <div className="text-[13px] font-medium text-ink">Does {asks.name} show this number?</div>
@@ -41,8 +41,15 @@ export function PhoneSettings() {
             <p className="mb-3 text-[12px] leading-relaxed text-muted">If it shows another one, somebody is in between: say no. Allowed, it can read your conversations here and write in them until you remove it.</p>
             <div className="flex gap-2"><button onClick={() => say({ do: "allow", phone: asks.id, yes: true })} className={accentButton}>Yes, allow it</button><button onClick={() => say({ do: "allow", phone: asks.id, yes: false })} className={quietButton}>No</button></div>
           </div>
-        ) : code ? <Code code={code} off={st.off} stop={() => say({ do: "pair_stop" })} />
-          : <Row title={many ? "Connect another phone" : "Connect a phone"} note="iPhone or Android. There is nothing to install from a store.">
+        ) : code && !code.link && st.step ? <Steps now={st.step} stop={() => say({ do: "pair_stop" })} />
+          : code ? <Code code={code} off={st.off} tail={st.way === "tailscale"} stop={() => say({ do: "pair_stop" })} />
+          : offer ? (
+          <div className="px-4 py-4" role="group" aria-label="Reachable while tazuna is closed?">
+            <div className="text-[13px] font-medium text-ink">{st.phones.at(-1)?.name ?? "Your phone"} is connected. Should it reach {THIS} while tazuna is closed too?</div>
+            <p className="mb-3 mt-1 text-[12px] leading-relaxed text-muted">A small part of tazuna keeps running then, for your phone alone. You can change it below.</p>
+            <div className="flex gap-2"><button onClick={() => say({ do: "closed", on: true })} className={accentButton}>Yes, keep it reachable</button><button onClick={() => say({ do: "offer_no" })} className={quietButton}>Only while tazuna is open</button></div>
+          </div>
+        ) : <Row title={many ? "Connect another phone" : "Connect a phone"} note={st.relay ? "iPhone or Android. There is nothing to install from a store." : "iPhone or Android, through Tailscale: a free app for both."}>
             <button onClick={pair} disabled={asked} className={many ? quietButton : accentButton}>{asked ? "One moment" : "Show the code"}</button></Row>}
       </div>
     </Section>
@@ -58,9 +65,9 @@ export function PhoneSettings() {
     </Section>}
     {st.on && <Section title="Phone" label="Connection">
       <Row title="Goes through" note={<>{st.about}
-        {st.off ? <span role="status" className="mt-0.5 block text-warn">{st.off}</span> : st.off === "" ? <span role="status" className="mt-0.5 block">Connecting</span> : null}
+        {st.off && !(code && st.step) ? <span role="status" className="mt-0.5 block text-warn">{st.off}</span> : st.off === "" ? <span role="status" className="mt-0.5 block">Connecting</span> : null}
         {!!st.still?.length && <span role="status" className="mt-0.5 block">{st.still.length > 1 ? `${st.still.slice(0, -1).join(", ")} and ${st.still.at(-1)} have` : `${st.still[0]} has`} not heard of this yet. {st.way === "tailscale" ? "The relay" : "The way through Tailscale"} stays open until {st.still.length > 1 ? "they have" : "it has"} opened tazuna once.</span>}</>}>
-        <Segmented label="Goes through" value={st.way ?? "relay"} options={[["relay", "Relay"], ["tailscale", "Tailscale"]]} onChange={(way) => say({ do: "way", way })} />
+        {st.relay ? <Segmented label="Goes through" value={st.way ?? "relay"} options={[["relay", "Relay"], ["tailscale", "Tailscale"]]} onChange={(way) => say({ do: "way", way })} /> : <span className="text-[12.5px] text-ink">Tailscale</span>}
       </Row>
       <Row title="Reachable while tazuna is closed" note="A small part of tazuna keeps running, for your phone alone."><Switch label="Reachable while tazuna is closed" on={!!st.closed} onChange={(on) => say({ do: "closed", on })} /></Row>
       <Row title={`Keep ${THIS} awake while plugged in`} note={onMac ? "Asleep, it cannot be reached. With its lid closed a Mac sleeps all the same." : "Asleep, it cannot be reached."}><Switch label={`Keep ${THIS} awake while plugged in`} on={!!st.awake} onChange={(on) => say({ do: "awake", on })} /></Row>
@@ -68,9 +75,33 @@ export function PhoneSettings() {
   </>);
 }
 
+/** What has to be there before a first phone can come through Tailscale: the step it is stuck at, what is done, what comes
+ *  after. The computer looks again every few seconds, so the code takes its place by itself. */
+function Steps({ now, stop }: { now: number; stop: () => void }) {
+  return (
+    <div className="px-4 py-4">
+      <div className="text-[13px] font-medium text-ink">First, set up Tailscale</div>
+      <p className="mt-0.5 text-[12px] leading-relaxed text-muted">A free app: your phone and {THIS} in one private network. The code comes by itself after that.</p>
+      <ol className="mb-3.5 mt-3 flex flex-col gap-2.5">
+        {TAILSCALE.map((s, i) => {
+          const done = i + 1 < now, here = i + 1 === now;
+          return (
+            <li key={s.say} aria-current={here ? "step" : undefined} className={`flex items-start gap-2.5 text-[12.5px] leading-[20px] ${here ? "text-ink" : "text-muted"}`}>
+              <span className={`grid size-5 flex-none place-items-center rounded-full text-[11px] font-medium tabular-nums ${here ? "bg-accent text-on-accent" : done ? "text-ok" : "border border-line-strong"}`}>{done ? <Check size={14} strokeWidth={2} aria-label="Done" /> : i + 1}</span>
+              <span className="min-w-0 max-w-[430px]">{s.say}</span>
+              {here && s.url && <button onClick={() => void core.openLink(s.url!).catch(() => {})} title={s.url} className={`${quietButton} -my-1 ml-auto flex-none`}>{s.at}</button>}
+            </li>
+          );
+        })}
+      </ol>
+      <div className="flex items-center gap-3"><button onClick={stop} className={quietButton}>Cancel</button><span role="status" className="text-[12px] text-muted">Looking again every few seconds</span></div>
+    </div>
+  );
+}
+
 /** The picture to scan, and the same as a code to type or a link to copy. (A link with `w` leads by the relay's site to this
  * computer, which that site cannot find by a typed code.) */
-function Code({ code, off, stop }: { code: NonNullable<PhoneState["code"]>; off?: string | null; stop: () => void }) {
+function Code({ code, off, tail, stop }: { code: NonNullable<PhoneState["code"]>; off?: string | null; tail: boolean; stop: () => void }) {
   const [copied, copy] = useCopy("The link could not be copied. Scan the picture instead."), size = (code.qr?.length ?? 33) + 4, site = code.link && new URL(code.link).host;
   return (
     <div className="flex flex-wrap items-center gap-x-5 gap-y-3 px-4 py-4">
@@ -81,6 +112,8 @@ function Code({ code, off, stop }: { code: NonNullable<PhoneState["code"]>; off?
       <div className="min-w-[200px] flex-1">
         <div className="text-[13px] font-medium text-ink">{code.link ? "Scan this with your phone's camera" : off ? "There is no code yet" : "One moment"}</div>
         {(code.link || !off) && <p className="mt-0.5 text-[12px] leading-relaxed text-muted" role="status">{code.link ? "It works once, for 10 minutes, while this page is open." : code.wait}</p>}
+        {/* (without it the phone's browser only says that it cannot open the page) */}
+        {code.link && tail && <p className="mt-1.5 text-[12px] leading-relaxed text-warn">Your phone needs Tailscale switched on, or the page does not open.</p>}
         {code.link && !code.link.includes("&w=") && <p className="mt-3 text-[12px] leading-relaxed text-muted">If your phone asks for a code:<span className="mt-1 block select-text font-mono text-[17px] tracking-[.06em] text-ink">{code.code.slice(0, 4)} {code.code.slice(4)}</span><span className="block select-text">{site}</span></p>}
         {off ? <p role="status" className="mt-2 text-[12px] text-warn">{off}</p> : null}
         <div className="mt-3 flex gap-2">{code.link && <button onClick={() => void copy(code.link!)} className={`${quietButton} flex items-center gap-1.5`}><CopyMark done={copied === code.link} />Copy the link</button>}<button onClick={stop} className={quietButton}>Cancel</button></div>

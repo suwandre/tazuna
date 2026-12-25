@@ -223,8 +223,21 @@ const tests = {
     await t.button('Show the code').click(); await t.until(pic); await way('Tailscale');
     check('what is waited for', await says(/One moment ?Tailscale gets a certificate for this computer/) && !(await pic()), await t.said());
     check('then the code, of this computer', await t.until(pic) && await says(/Scan this with your phone's camera.*K7QM 4XTR ?studio\.tail1a2b\.ts\.net:7443/), await t.said());
-    await way('Relay'); await says(/tazuna-phone\.example\.dev/); await t.core(() => { window.__TAIL__ = 'Tailscale is not connected on this computer.'; }); await way('Tailscale');
+    check('and that the phone needs Tailscale too', await says(/Your phone needs Tailscale switched on/)); await way('Relay'); check('not for the relay', await says(/tazuna-phone\.example\.dev/) && !/needs Tailscale switched on/.test(await t.said())); await t.core(() => { window.__TAIL__ = 'Tailscale is not connected on this computer.'; }); await way('Tailscale');
     check('or why there is none', await says(/There is no code yet ?Tailscale is not connected on this computer\./) && !(await pic()) && !/certificate/.test(await t.said()) && !(await t.button('Copy the link').count()), await t.said());
+    await t.done();
+  },
+  // as tazuna comes, with no relay: what Tailscale needs, one step after the other, and then the code
+  async phoneFirst(b) {
+    const t = await open(b, 'Phone', { init: "sessionStorage.setItem('tz.norelay', '1')" }), says = (re) => t.until(async () => re.test(await t.said())), step = () => t.d.locator('[aria-current=step]').innerText().then((s) => s.replace(/\s+/g, ' '));
+    check('that it takes Tailscale', /iPhone or Android, through Tailscale: a free app for both\./.test(await t.said()), await t.said());
+    await t.button('Show the code').click(); check('the first step, with its page', await says(/First, set up Tailscale/) && await step() === '1 Install it here and on your phone Get Tailscale', await t.said());
+    await t.button('Get Tailscale').click(); same('it opens', (await t.sent('open_link')).map((x) => x.url), ['https://tailscale.com/download']);
+    check('no code, and nothing to choose', !(await t.d.getByRole('img', { name: 'The code to scan' }).count()) && !(await group(t, 'Goes through').count()) && !/There is no code yet/.test(await t.said()), await t.said());
+    await t.core(() => window.phoneStep(3)); check('two are done', await t.until(async () => /^3 Switch on MagicDNS/.test(await step())) && await t.d.getByLabel('Done').count() === 2, await t.said());
+    await t.core(() => window.phoneStep(0)); check('the code takes its place', await says(/Scan this with your phone's camera/) && await says(/Your phone needs Tailscale switched on/) && !/First, set up/.test(await t.said()), await t.said());
+    await t.core(() => window.phoneAsks('iPhone')); await t.button('Yes, allow it').click(); check('asked once whether it stays reachable', await says(/iPhone is connected\. Should it reach this (Mac|PC) while tazuna is closed too\?/), await t.said());
+    await t.button('Yes, keep it reachable').click(); check('and it does', await t.until(async () => await sw(t, 'Reachable while tazuna is closed').getAttribute('aria-checked') === 'true') && await says(/Connect another phone/) && await t.until(async () => !/Should it reach/.test(await t.said())), await t.said());
     await t.done();
   },
   // `/phone` in the box, as in the terminal: Settings, at Phone
@@ -243,6 +256,7 @@ const tests = {
     await t.core(() => window.phoneAsks('iPhone')); check('the number, and no picture any more', await says(/Does iPhone show this number\?.*471 920/) && await t.until(async () => !(await t.d.getByRole('img', { name: 'The code to scan' }).count())), await t.said());
     await t.button('No').click(); check('no: none is there', await t.until(() => t.button('Show the code').count()) && !(await t.d.getByText('Your phones').count()));
     await t.button('Show the code').click(); await t.core(() => window.phoneAsks('iPhone')); await t.button('Yes, allow it').click(); check('allowed: it is there, connected', await says(/iPhone ?Connected/), await t.said());
+    await t.button('Only while tazuna is open').click(); check('not kept reachable', await t.until(() => t.button('Show the code').count()) && await sw(t, 'Reachable while tazuna is closed').getAttribute('aria-checked') === 'false', await t.said());
     await group(t, 'What iPhone may do').getByRole('radio', { name: 'Only read' }).click(); await t.wait(); same('what it may do', await chosen(t, 'What iPhone may do'), ['Only read']);
     await t.core(() => window.phoneTell({ phones: [...window.__PHONE__.phones, { id: 'd2', name: 'Pixel 11', seen: Date.now() / 1000 - 2 * 86400, may: 'write', here: false }] }));
     await group(t, 'Goes through').getByRole('radio', { name: 'Tailscale' }).click(); check('one that has not heard of the new way, by name', await says(/Pixel 11 has not heard of this yet\. The relay stays open until it has opened tazuna once\./), await t.said());
@@ -251,7 +265,7 @@ const tests = {
     await t.row('iPhone').getByRole('button', { name: 'Remove' }).click(); check('asked first', await says(/Remove iPhone\?.*cut off at once/)); await t.button('Keep').click(); await t.wait(); same('kept', (await asked()).filter((m) => m.do === 'remove'), []);
     await t.row('iPhone').getByRole('button', { name: 'Remove' }).click(); await t.button('Remove').first().click(); check('taken off', await t.until(async () => !(await t.d.getByRole('radiogroup', { name: 'What iPhone may do' }).count()) && !/Remove iPhone/.test(await t.said())) && await says(/Pixel 11/), await t.said());
     await t.button('Show the code').click(); await t.d.getByRole('img', { name: 'The code to scan' }).waitFor(); await t.k.press('Escape'); await t.wait(250);
-    same('all that was asked of the core', (await asked()).map((m) => [m.do, m.yes ?? m.may ?? m.way ?? m.on ?? m.phone ?? null]), [['pair', null], ['allow', false], ['pair', null], ['allow', true], ['may', 'read'], ['way', 'tailscale'], ['closed', true], ['awake', true], ['remove', 'n7'], ['pair', null], ['pair_stop', null]]);
+    same('all that was asked of the core', (await asked()).map((m) => [m.do, m.yes ?? m.may ?? m.way ?? m.on ?? m.phone ?? null]), [['pair', null], ['allow', false], ['pair', null], ['allow', true], ['offer_no', null], ['may', 'read'], ['way', 'tailscale'], ['closed', true], ['awake', true], ['remove', 'n7'], ['pair', null], ['pair_stop', null]]);
     check('closed, it hears no more', (await t.ops('phone')).at(-1).do === 'leave'); await t.done();
   },
   // the looks: the size by keyboard, all of them back to the defaults and undone

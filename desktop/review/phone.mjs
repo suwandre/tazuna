@@ -226,7 +226,7 @@ async function phone(name, type, device, dark) {
     if (name === "iphone") await p.evaluate(() => window.app.line.ws.close()); // (WebKit here does not drop what is open)
     await c.setOffline(true);
     await p.evaluate(() => { const l = window.app.line; l.pc.url = l.pc.url.replace(/:\d+/, ":9"); l.ws?.close(); });
-    await text("asleep or offline").waitFor({ timeout: 15_000 });
+    await text(/can't be reached|This phone is offline/).waitFor({ timeout: 15_000 });
     await type_("Say hello when you are back");
     await text("Goes when your computer is back").waitFor();
     await looks("away");
@@ -312,22 +312,9 @@ async function phone(name, type, device, dark) {
     ok("320 px hold it", !wide.length, wide);
     if (shots) await still.screenshot({ path: `${shots}/${name}-small.png`, scale: "css" });
 
-    // an icon on an iPhone's Home Screen that begins under the clock, as those from before 0.17.0: iOS blurs 40 points below
-    // the clock there, and ends the page as much too early as the clock is high
     const home = await c.newPage();
-    await home.addInitScript(() => {
-      Object.defineProperty(navigator, "standalone", { get: () => true });
-      Object.defineProperty(screen, "height", { get: () => innerHeight + 62 });
-    });
     await home.goto(`${site}/?here&check`);
     await home.locator(".row").first().waitFor();
-    const under = (clock) => home.evaluate((t) => {
-      const e = document.documentElement; e.style.setProperty("--clock", t); dispatchEvent(new Event("resize"));
-      return [getComputedStyle(e).getPropertyValue("--short").trim(), getComputedStyle(document.querySelector(".box")).paddingBottom, document.querySelector("header .pc span:not(.mark)").getBoundingClientRect().top];
-    }, clock);
-    const [old, now] = [await under("62px"), await under("0px")];
-    ok("its title is below what iOS blurs, and others keep the room", name === "iphone" ? old[2] >= 102 && now[2] < 40 : now[2] < 40, [old, now]);
-    ok("what iOS leaves free at the bottom is not left free twice", JSON.stringify([old.slice(0, 2), now.slice(0, 2)]) === JSON.stringify([[name === "iphone" ? "62px" : "0px", "8px"], ["0px", "8px"]]), [old, now]);
     const { width, height } = home.viewportSize(), keys = async (h) => { await home.setViewportSize({ width, height: h }); await sleep(150); return home.evaluate(() => document.documentElement.classList.contains("keys")); };
     ok("a keyboard that shrinks the page is known as one", JSON.stringify([await keys(height - 300), await keys(height)]) === "[true,false]");
     await home.close();

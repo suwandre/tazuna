@@ -12,6 +12,8 @@ const nav = navigator as Navigator & { standalone?: boolean };
 export const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1), installed = nav.standalone === true || matchMedia("(display-mode: standalone)").matches;
 /** On an iPhone only what is on the Home Screen can tell the user something. */
 export const toInstall = iPhone && !installed;
+/** Safari since iOS 26 keeps Share in the page's menu, and what puts a page on the Home Screen behind View More. */
+const menus = /Version\/(2[6-9]|[3-9]\d)\b/.test(navigator.userAgent);
 /** It shows how to put it there. iOS takes the page as it stands then, its code and how it begins at the clock: an older one
  *  the browser kept, or the code from before, would stay on the Home Screen for good (main.tsx makes way for a newer one). */
 export const putsOn = () => toInstall && app.at.page === "pair" && !new URLSearchParams(location.search).has("here");
@@ -51,7 +53,8 @@ export function Pair() {
     {a.pcs.length > 0 && !done && <header><button className="ib" aria-label="Back" onClick={() => a.back()}><Icon n="back" size={24} /></button></header>}
     <div className="scroll"><div className="turns"><Stay>
       {step === "install" ? <In key="install" way="turn" className="pair"><Mark size={64} /><h1>Put tazuna on your Home Screen</h1><p>Then it opens like an app, and can tell you when it needs an answer.</p>
-        <ol><li><em>1</em><span>Tap Share</span><Icon n="share" size={23} /></li><li><em>2</em><span>Add to Home Screen</span><Icon n="plusbox" size={23} /></li><li><em>3</em><span>Open tazuna from there</span><Mark size={24} /></li></ol></In>
+        <ol>{menus ? <><li><em>1</em><span>Tap the menu, then Share</span><Icon n="more" size={23} /></li><li><em>2</em><span>Tap View More, then Add to Home Screen</span><Icon n="plusbox" size={23} /></li></>
+          : <><li><em>1</em><span>Tap Share</span><Icon n="share" size={23} /></li><li><em>2</em><span>Add to Home Screen</span><Icon n="plusbox" size={23} /></li></>}<li><em>3</em><span>Open tazuna from there</span><Mark size={24} /></li></ol></In>
         : step === "number" ? <In key="number" way="turn" className="pair"><Mark size={64} /><h1>Is it the same number?</h1><p>Your computer shows one too. If they match, allow this phone there.</p><div className="num">{number}</div><p className="sub pulse">Waiting for your computer</p></In>
           : step === "done" ? <In key="done" way="turn" className="pair"><Mark size={64} /><h1>Connected to {done!.name}</h1><p>{asksToTell ? "May tazuna tell you when it needs an answer, and when it is done?" : "What runs there is here now, and what you write here runs there."}</p></In>
             : <In key="code" way="turn" className="pair"><Mark size={64} /><h1>Connect your computer</h1><p>In tazuna on your computer, open Settings, then Phone. It shows a code to scan, or to type here.</p>

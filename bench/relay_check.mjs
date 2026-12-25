@@ -139,7 +139,7 @@ try {
   // (cargo build --features page: the page comes from this computer too, and nothing of it from the relay's site)
   if (own) {
     const files = [...html.matchAll(/(?:src|href)="(\/[^"]+)"/g)].map((m) => m[1]), got = await Promise.all(files.map((x) => fetch(door + x)));
-    ok("the page comes from here, whole", files.length > 3 && got.every((r) => r.ok) && got.some((r) => r.headers.get("content-encoding") === "gzip"), files.map((x, i) => [x, got[i].status]));
+    ok("the page comes from here, whole", files.length > 2 && got.every((r) => r.ok) && got.some((r) => r.headers.get("content-encoding") === "gzip"), files.map((x, i) => [x, got[i].status]));
     ok("and may do no more than on the site", home.headers.get("content-security-policy") === /Content-Security-Policy: (.*)/.exec(fs.readFileSync("desktop/phone/public/_headers", "utf8"))[1] && !/https?:\/\//.test(html), home.headers.get("content-security-policy"));
     ok("a typed code is this computer's", (await (await fetch(`${door}/code?p=ABCD`)).json()).r === "");
   } else ok("its page is the site's", home.status === 404 && direct.link.endsWith("&w=pc.a-b.ts.net:7443") && direct.link.startsWith(`http://127.0.0.1:${PORT}/#c=`), direct.link);

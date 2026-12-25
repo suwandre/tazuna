@@ -4,7 +4,7 @@ import { app, useApp, type Place } from "./app";
 import { Edge } from "./bits";
 import { Home, Search } from "./home";
 import { In, Stay } from "./move";
-import { installed, iPhone, linked, Pair, putsOn } from "./pair";
+import { iPhone, linked, Pair, putsOn } from "./pair";
 import { Review } from "./review";
 import { Sheets } from "./sheets";
 import type { Goes } from "./say";
@@ -51,12 +51,6 @@ const fit = () => {
   tall = Math.max(tall, innerHeight);
   root.style.setProperty("--h", `${v.height}px`);
   root.classList.toggle("keys", v.height < tall - 120);
-  // An icon that got its page from before 0.17.0 begins under the clock for as long as it is there (index.html). iOS blurs 40
-  // points below the clock then, whatever the page does, so the title goes below that. And iOS 27 ends the page as much too
-  // early as the clock is high, with nothing to be drawn there (WebKit bug 313800): room enough for the bar at the bottom
-  const under = iPhone && installed && parseFloat(getComputedStyle(root).getPropertyValue("--clock")) > 0;
-  root.classList.toggle("under", under);
-  root.style.setProperty("--short", `${under && tall > wide ? Math.max(0, screen.height - tall) : 0}px`);
   if (v.offsetTop) scrollTo(0, 0);
 };
 window.visualViewport?.addEventListener("resize", fit);

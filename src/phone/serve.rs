@@ -185,6 +185,7 @@ mod tests {
         let html = String::from_utf8(text("index.html")).unwrap();
         let named: Vec<&str> = html.split('"').filter_map(|p| p.strip_prefix('/')).filter(|p| p.contains('.')).collect();
         assert!(named.iter().any(|n| n.ends_with(".js")) && named.iter().all(|n| packed(PAGE, n).is_some()), "{named:?}");
+        assert!(html.contains(r#"rel="apple-touch-icon" href="data:image/png;base64,"#), "the iPhone's icon is in the page: it may be added while this computer can't be reached");
         assert!(["sw.js", "app.webmanifest", "iphone.webmanifest", "icon-512.png"].iter().all(|n| packed(PAGE, n).is_some()));
     }
 }

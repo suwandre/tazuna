@@ -97,14 +97,20 @@ export const ModelChip = ({ model, effort }: { model?: string | null; effort?: s
   <button className="chip" onClick={() => app.set({ sheet: { is: "model" } })}><Swap className="cut">{modelSaid(model, effort)}</Swap></button>
 );
 
+/** Why the computer may be out of reach: what can be, as nobody there can say it. `stays`: it is reached with tazuna closed
+ *  too; `tail`: it is reached through Tailscale, which this phone can have switched off as well. */
+export const mayBe = (stays: boolean, tail: boolean) => {
+  const l = ["it is asleep or offline", ...(stays ? [] : ["tazuna is closed there"]), ...(tail ? ["Tailscale is off on this phone"] : [])], s = l.length > 1 ? `${l.slice(0, -1).join(", ")} or ${l.at(-1)}` : l[0];
+  return `${s[0].toUpperCase()}${s.slice(1)}.`;
+};
 /** Said where the computer is out of reach. */
 export function Away({ talk }: { talk?: boolean }) {
   const a = useApp();
   if (a.why) return <div className="ban"><Icon n="warn" /><span><b>{a.why}</b></span></div>;
-  const at = a.heard ? ` since ${since(a.heard)}` : "";
+  const here = navigator.onLine === false, at = a.heard ? since(a.heard) : "";
   return (
-    <div className="ban"><Icon n="moon" /><span>{talk ? <><b>{a.pc?.name} is asleep or offline.</b> This is as it was{a.heard ? ` at ${since(a.heard)}` : " last"}.</>
-      : <><b>{a.pc?.name} is asleep or offline{at}.</b> You can read what was open here. What you write waits, and goes when it is back.</>}
+    <div className="ban"><Icon n="moon" /><span><b>{here ? "This phone is offline." : `${a.pc?.name} can't be reached.`}</b> {here ? "" : `${mayBe(!!a.home?.stays, !!a.pc && !a.pc.url.includes("/ws?r="))} `}{talk ? `This is as it was ${at ? `at ${at}` : "last"}.`
+      : at ? `Last heard: ${at}.` : ""}
       <button className="again" onClick={() => a.again()}>Try now</button></span></div>
   );
 }

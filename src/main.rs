@@ -1396,7 +1396,11 @@ fn chat_answer(live: &mut live::Live, s: &mut Session, text: String, why: &str, 
 /// the message.
 #[inline(never)]
 fn chat_event(live: &mut live::Live, s: &mut Session, cmd: &serde_json::Value, chat_last: &mut Option<ChatLast>, last_reply: &mut String) {
-    let e = &cmd["e"];
+    let mut marked = std::borrow::Cow::Borrowed(&cmd["e"]);
+    if marked["type"] == "result" && marked["subtype"] == "success" && marked["is_error"] != true && live::handoff_on() && let Some(r) = marked["result"].as_str().and_then(live::past_training) {
+        marked.to_mut()["result"] = json!(r);
+    }
+    let e = marked.as_ref();
     let mut rec = e.clone();
     if e["type"] == "result" {
         rec["tazuna_prompt"] = cmd["q"].clone(); // the message it answers (live.rs track)

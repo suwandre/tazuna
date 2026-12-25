@@ -33,6 +33,9 @@ function who(req) {
   return (b ? [...a, ...Array(Math.max(0, 8 - a.length - b.length)).fill("0"), ...b] : a).slice(0, 4).map((x) => x.replace(/^0+(?=.)/, "")).join(":");
 }
 
+/** ROOMS (a secret of the worker: rooms with a space or a comma between them): the computers it serves. Unset: any. */
+const serves = (env, room) => !env.ROOMS || env.ROOMS.split(/[\s,]+/).includes(room);
+
 /** Whether `proof` ("KEY.SECONDS.SIGNATURE") says that who asks owns `room`, here and now. */
 async function owns(room, here, proof) {
   try {
@@ -57,6 +60,7 @@ export default {
     const room = url.searchParams.get("r") ?? "";
     if (req.headers.get("Upgrade")?.toLowerCase() !== "websocket") return no(426, "a WebSocket goes here");
     if (!ROOM.test(room)) return no(400, "no such room");
+    if (!serves(env, room)) return no(403, "This relay serves its owner's computers alone.");
     if (!(await env.OPENED.limit({ key: from })).success) return no(429, "too often");
     if (url.pathname === "/host" && !(await owns(room, url.host, req.headers.get("X-Tazuna") ?? ""))) {
       // (its clock may be wrong: with the time here it asks once more)

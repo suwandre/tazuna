@@ -13,6 +13,16 @@ use std::time::{Duration, Instant};
 /// Where it is reached: a port of its own, 443 may be taken by something else the user serves.
 const PORT: u16 = 7443;
 
+/// What is missing on the way to a first phone, in the order it is done: Settings > Phone and `/phone` show them as steps.
+const INSTALL: &str = "Tailscale is not installed on this computer.";
+pub const CONNECT: &str = "Tailscale is not connected on this computer.";
+const HTTPS: &str = "Your Tailscale network has no HTTPS certificates yet.";
+
+/// The step that `why` (what `up` came to) is stuck at, from 1.
+pub fn step(why: &str) -> Option<usize> {
+    [INSTALL, CONNECT, HTTPS].iter().position(|s| *s == why).map(|i| i + 1)
+}
+
 /// Its process, for as long as it runs. A host that was killed leaves it running, and it keeps the address for a door that is
 /// gone: the next host finds it here and ends it.
 const LEFT: &str = "tail.pid";
@@ -78,10 +88,10 @@ fn tool() -> Command {
 
 /// This computer's name in the network, from `tailscale status --json`: why there is none, as the window says it.
 fn name(status: &Value) -> Result<String> {
-    ensure!(status["BackendState"] == "Running", "Tailscale is not connected on this computer.");
+    ensure!(status["BackendState"] == "Running", CONNECT);
     let name = status["Self"]["DNSName"].as_str().unwrap_or_default().trim_end_matches('.');
     ensure!(!name.is_empty() && status["CertDomains"].as_array().is_some_and(|d| d.iter().any(|d| d == name)),
-        "Your Tailscale network has no HTTPS certificates yet. Switch on MagicDNS and HTTPS Certificates in its admin console, under DNS.");
+        HTTPS);
     Ok(name.into())
 }
 
@@ -89,8 +99,8 @@ fn name(status: &Value) -> Result<String> {
 pub fn up(dir: &Path, port: u16) -> Result<Tail> {
     let left = dir.join(LEFT);
     end_left(&left);
-    let out = tool().args(["status", "--json"]).stderr(Stdio::null()).output().ok().context("Tailscale is not installed on this computer.")?;
-    let name = name(&serde_json::from_slice(&out.stdout).ok().context("Tailscale is not running on this computer.")?)?;
+    let out = tool().args(["status", "--json"]).stderr(Stdio::null()).output().ok().context(INSTALL)?;
+    let name = name(&serde_json::from_slice(&out.stdout).ok().context(CONNECT)?)?;
     let mut child = tool().args(["serve", "--yes", &format!("--https={PORT}"), &format!("http://127.0.0.1:{port}")]).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().context("Tailscale did not start.")?;
     let _ = std::fs::write(&left, child.id().to_string());
     // it says where it is reached once it is, or what is missing
@@ -157,6 +167,7 @@ mod tests {
         let s = json!({"BackendState": "Running", "Self": {"DNSName": "pc.a-b.ts.net."}, "CertDomains": ["pc.a-b.ts.net"]});
         assert_eq!(name(&s).unwrap(), "pc.a-b.ts.net");
         assert!(name(&json!({"BackendState": "Stopped"})).unwrap_err().to_string().contains("not connected"));
-        assert!(name(&json!({"BackendState": "Running", "Self": {"DNSName": "pc.a-b.ts.net."}, "CertDomains": null})).unwrap_err().to_string().contains("HTTPS Certificates"));
+        assert!(name(&json!({"BackendState": "Running", "Self": {"DNSName": "pc.a-b.ts.net."}, "CertDomains": null})).unwrap_err().to_string().contains("HTTPS certificates"));
+        assert_eq!([INSTALL, CONNECT, HTTPS, "Tailscale said: x"].map(step), [Some(1), Some(2), Some(3), None]);
     }
 }
