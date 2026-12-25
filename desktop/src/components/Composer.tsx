@@ -625,6 +625,11 @@ function Chip({ path, onImage, onRemove }: { path: string; onImage?: (path: stri
 
 // tazuna's own controls under the message box, registered in the composer.pills spot (src/builtins.tsx)
 
+/** After a pick in one of these menus the keyboard is in the box again: a model, a place, the rights are picked to write to
+ * it. (Review 16: the model's focus stayed on its pill. Review 55: the others' still did, and Enter opened their menu again
+ * where the message was to go.) Esc leaves it on the word it was opened from. */
+const toBox = () => { requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("footer textarea[aria-label=Message], textarea[aria-label=Message]")?.focus()); };
+
 /** What the pills say on the start page, in the sentence's order. */
 const SAID = ["composer.where", "composer.model", "composer.seller", "composer.mode"], LAST_SAID = "tazuna.start-said";
 const lastSaid = (): Record<string, [string, string]> => { try { return JSON.parse(localStorage.getItem(LAST_SAID) ?? "") ?? {}; } catch { return {}; } };
@@ -655,7 +660,7 @@ function StartSentence({ composer: c, ids }: { composer: ComposerBag; ids: strin
 function BranchWord({ composer: c }: { composer: ComposerBag }) {
   const [open, setOpen] = useState(false), w = c.where!;
   const row = (on: boolean, label: ReactNode, about: string, go?: () => void) => (
-    <button role="menuitemradio" aria-checked={on} onClick={() => { setOpen(false); go?.(); }} className={`${menuRow} items-start py-[6px]`}>
+    <button role="menuitemradio" aria-checked={on} onClick={() => { setOpen(false); go?.(); toBox(); }} className={`${menuRow} items-start py-[6px]`}>
       <span className="mt-0.5 w-3.5 flex-none text-accent">{on && <Check size={14} strokeWidth={1.75} />}</span>
       <span className="min-w-0 flex-1"><span className="block truncate text-ink">{label}</span><span className="block text-[11.5px] text-faint">{about}</span></span>
     </button>
@@ -689,7 +694,7 @@ export function WherePill({ composer: c, word: said }: { composer: ComposerBag; 
         <Menu onClose={() => setOpen(false)} width={280}>
           {w.choices.map((ch) => (
             <Fragment key={ch.path ?? "chat"}>
-            <button role="menuitemradio" aria-checked={here(ch)} onClick={() => { setOpen(false); w.pick(ch.path); }} title={ch.hint} className={`${menuRow} items-center py-[6px]`}>
+            <button role="menuitemradio" aria-checked={here(ch)} onClick={() => { setOpen(false); w.pick(ch.path); toBox(); }} title={ch.hint} className={`${menuRow} items-center py-[6px]`}>
               <span className="w-3.5 flex-none text-accent">{here(ch) && <Check size={14} strokeWidth={1.75} />}</span>
               <span className="min-w-0 flex-1"><span className="block truncate text-ink">{ch.label}</span><span className="block truncate text-[11.5px] text-faint">{ch.hint}</span></span>
             </button>
@@ -727,7 +732,7 @@ export function ModePill({ composer: c, word: said }: { composer: ComposerBag; w
       {open && (
         <Menu onClose={() => setOpen(false)} width={320}>
           {MODES.map(([m, about]) => (
-            <button key={m} role="menuitemradio" aria-checked={m === c.session.mode} onClick={() => { setOpen(false); c.onMode?.(m); }} className={`${menuRow} items-start py-[6px]`}>
+            <button key={m} role="menuitemradio" aria-checked={m === c.session.mode} onClick={() => { setOpen(false); c.onMode?.(m); toBox(); }} className={`${menuRow} items-start py-[6px]`}>
               <span className="mt-0.5 w-3.5 flex-none text-accent">{m === c.session.mode && <Check size={14} strokeWidth={1.75} />}</span>
               <span><span className="block text-ink">{capital(m)}</span><span className="block text-[11.5px] text-faint">{about}</span></span>
             </button>
@@ -766,9 +771,7 @@ export function ModelPill({ composer: c, word: said }: { composer: ComposerBag; 
         <ChevronDown size={13} strokeWidth={1.5} className="text-faint" /></>}
       </button>
       {/* guarded here too: the slot's own guard took this button away with it */}
-      {open && <Guard id="composer.model" source="tazuna" fallback={(again) => <PickerFailed onAgain={again} onClose={() => setOpen(false)} />}><ModelPicker models={c.models ?? null} current={c.session.model} onClose={() => setOpen(false)} onPick={(m) => { setOpen(false); c.onPickModel?.(m);
-          // back to the box: a model is picked to write to it (review 16: the focus stayed on the pill)
-          requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("footer textarea[aria-label=Message], textarea[aria-label=Message]")?.focus()); }}
+      {open && <Guard id="composer.model" source="tazuna" fallback={(again) => <PickerFailed onAgain={again} onClose={() => setOpen(false)} />}><ModelPicker models={c.models ?? null} current={c.session.model} onClose={(kept) => { setOpen(false); if (kept) toBox(); }} onPick={(m) => { setOpen(false); c.onPickModel?.(m); toBox(); }}
         onKey={c.onAddKey && ((p) => { setOpen(false); c.onAddKey!(p); })} onBestOf={c.onBestOf && ((ms) => { setOpen(false); c.onBestOf!(ms); })}
         onRefreshModelList={c.onRefreshModelList} onModelServers={c.onModelServers && (() => { setOpen(false); c.onModelServers!(); })}
         efforts={current?.efforts ?? []} effort={effort} onEffort={c.onPickEffort} /></Guard>}
@@ -792,7 +795,7 @@ export function SellerPill({ composer: c, word: said }: { composer: ComposerBag;
   const [open, setOpen] = useState(false);
   const current = currentOf(c);
   if (!current?.sellers?.length || c.sendBlocked) return null;
-  const pick = (model: string) => { setOpen(false); c.onPickModel?.({ ...current, model }); };
+  const pick = (model: string) => { setOpen(false); c.onPickModel?.({ ...current, model }); toBox(); };
   const radio = `${menuRow} items-start py-[6px]`;
   return (
     <span className={said ? wordAt : "relative"}>
@@ -832,7 +835,7 @@ export function EffortPill({ composer: c }: { composer: ComposerBag }) {
       <button tabIndex={0} disabled={c.busy || !c.onPickEffort || efforts.length < 2} onClick={() => { c.onModels?.(); setOpen(!open); }} aria-haspopup="menu" aria-expanded={open} title="Effort" className={pill}>
         <Gauge size={14} strokeWidth={1.5} />{c.session.effort}
       </button>
-      {open && <EffortMenu efforts={efforts} current={c.session.effort} onClose={() => setOpen(false)} onPick={(e) => { setOpen(false); c.onPickEffort?.(e); }} />}
+      {open && <EffortMenu efforts={efforts} current={c.session.effort} onClose={() => setOpen(false)} onPick={(e) => { setOpen(false); c.onPickEffort?.(e); toBox(); }} />}
     </span>
   );
 }

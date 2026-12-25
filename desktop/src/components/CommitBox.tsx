@@ -81,7 +81,7 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
     : !repo.commits.length ? { said: "This branch has no commits of its own yet.", commit: repo.dirty > 0 }
     : !onGitHub(repo) ? { said: repo.ahead || !repo.pushed ? `${commits(repo.commits.length)} for ${repo.default}, not on ${placeOf(repo)} yet.` : `${placeOf(repo)} has all of this branch.`, push: repo.ahead > 0 || !repo.pushed } : null;
   // (looked at first where there may be nothing to write: the field did not stand there for a moment)
-  const looking = !repo && (branching || conflicts > 0 || (!!review && !all && !staged));
+  const looking = !repo && (branching || conflicts > 0 || (!!review && !all && !staged)), form = !run && !d.done && !looking && !plain;
 
   // another form in it: the box goes to its height, and the keyboard stays with it
   const shape = run ? "run" : d.bad ? `bad ${d.bad.step} ${d.bad.why}` : d.done ? "done" : looking ? "looking" : plain ? plain.said : "form", height = useRef(0), first = useRef(true);
@@ -142,7 +142,11 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
   const shut = () => { over.current = true; onClose(); };
   return (
     <div className="border-t border-line-soft bg-main px-7 pb-[22px] pt-3.5">
-      <div ref={box} data-commit="" tabIndex={-1} role="group" aria-label={branching ? "Pull request" : "Commit"} onKeyDown={(e) => { if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); shut(); } }}
+      <div ref={box} data-commit="" tabIndex={-1} role="group" aria-label={branching ? "Pull request" : "Commit"} onKeyDown={(e) => {
+        if (e.key === "Escape" && !e.defaultPrevented) { e.preventDefault(); e.stopPropagation(); shut(); }
+        // from its words too: after a pick in a menu the keyboard is on that word
+        else if (form && e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing && !(e.target as HTMLElement).closest("[role=menu]")) { e.preventDefault(); act(); }
+      }}
         className="relative mx-auto max-w-[700px] rounded-xl border border-line-strong bg-card py-2 pl-4 pr-3 shadow-composer outline-none has-[textarea:focus]:border-typing">
         <div>
           {run ? (
@@ -193,7 +197,6 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
             <div className="grid max-h-[30vh] min-w-0 flex-1 overflow-y-auto pb-1.5 pt-1 text-[14px] leading-[1.55] *:[grid-area:1/1]">
               <span aria-hidden="true" className="pointer-events-none invisible whitespace-pre-wrap [overflow-wrap:anywhere]">{`${text}\n`}</span>
               <textarea ref={field} key={kind} rows={2} value={text} readOnly={writing} aria-label={branching ? "Title and description" : "What changed, and why"} onChange={(e) => set({ [at]: e.target.value })}
-                onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) { e.preventDefault(); act(); } }}
                 placeholder={writing ? "" : branching ? "A title. From the second line on: what changed, and why" : "What changed, and why. The first line is its title"}
                 className="block w-full resize-none overflow-hidden bg-transparent text-ink outline-none [overflow-wrap:anywhere] placeholder:text-faint" />
               {writing && <span role="status" className="tz-live pointer-events-none h-fit w-fit bg-card">Reading the changes</span>}

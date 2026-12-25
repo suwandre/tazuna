@@ -228,7 +228,7 @@ const CATALOG_STATUS = {
 const listButton = "shrink-0 rounded-md border border-line px-2 py-1 text-[11.5px] text-ink enabled:hover:bg-hover focus-visible:outline focus-visible:outline-accent disabled:text-faint";
 const names = (l: string[]) => (l.length < 4 ? andList(l) : `${l.slice(0, 2).join(", ")} and ${l.length - 2} more`);
 
-export function ModelPicker({ models, current, onPick, onClose, onKey, onRefreshModelList, onModelServers, onBestOf, efforts = [], effort, onEffort }: { models: Models | null; onPick: (c: ModelChoice) => void; onClose: () => void;
+export function ModelPicker({ models, current, onPick, onClose, onKey, onRefreshModelList, onModelServers, onBestOf, efforts = [], effort, onEffort }: { models: Models | null; onPick: (c: ModelChoice) => void; /** `kept`: with Enter, the model as it is */ onClose: (kept?: boolean) => void;
   onModelServers?: () => void;
   /** the conversation's model (its id): its row comes first, as "Current", even when it cannot run (the core marks only a
    * row that can) */
@@ -293,7 +293,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     const rows = [...(box.current?.querySelectorAll<HTMLButtonElement>("button[data-row]:not(:disabled)") ?? [])];
     const inSearch = e.target === search.current, i = rows.indexOf(e.target as HTMLButtonElement);
     const inTabs = !!(e.target as Element | null)?.closest?.("[role=tablist]");
-    if (inSearch && e.key === "Enter" && !q.trim()) { e.preventDefault(); onClose(); return; }
+    if (inSearch && e.key === "Enter" && !q.trim()) { e.preventDefault(); onClose(true); return; }
     if (!rows.length || (!inSearch && !inTabs && i < 0)) return;
     const go = (n: number) => { e.preventDefault(); touch(); const to = n < 0 ? search.current : rows[Math.min(n, rows.length - 1)]; to?.focus({ preventScroll: true }); to?.scrollIntoView({ block: "nearest" }); };
     // (Enter takes a model, never the footer's "Try on several models…")

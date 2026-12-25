@@ -569,6 +569,11 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
 /* inverse text in the plain colours (a status line in less, vim, htop): the ground's colour on ink. xterm 6 measures its
    contrast against itself and greys it to 4.5:1 (`minimumContrastRatio`, Terminal.tsx) */
 .xterm .xterm-rows span.xterm-bg-257:not([class*="xterm-fg-"]) { color: var(--term) !important; }
+/* its scrollbar as the app's others, 7 px and round, in the library's own track: as easy to take hold of. That one stood
+   there as a square grey block (review 55) */
+.xterm .xterm-scrollable-element > .scrollbar > .slider { background: none !important; }
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider::after { content: ""; position: absolute; inset: 1px 2px 1px auto; width: 7px; border-radius: 999px; background: color-mix(in srgb, var(--line-strong) 80%, transparent); transition: background-color .12s; }
+.xterm .xterm-scrollable-element > .scrollbar.vertical > .slider:is(:hover, .active)::after { background: var(--faint); }
 
 /* Automations (components/Automations.tsx) and the start page (Composer.tsx, StartSentence): one sentence says when, where and
    how one runs, and its words are the controls */
