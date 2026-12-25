@@ -1,7 +1,7 @@
 // The core's view (Session::view) turned into what the window draws.
 import { earlierCount, earlierSaid, isEarlier } from "./earlier";
 import { isFree } from "./route";
-import { rewritten, stripCd } from "./steps";
+import { rewritten, shortCommand, shortPath, stripCd } from "./steps";
 import type { ModelChoice, View } from "./tazuna";
 import { planName } from "./usage";
 import { generated, median, paidTo, pct1, usd, writing, type Call, type Checked, type Message, type ToolStep, type Usage } from "./types";
@@ -40,7 +40,8 @@ function target(input: Record<string, unknown>, cwd?: string): string {
     // a command that first goes to the project's folder (or a folder in it) says only what it runs there: every step read
     // `cd "/Users/…/application" && gh pr view …` (design review 6; the whole command is in the step's details). A cd
     // elsewhere stays: "cd /tmp && rm -rf build" is not "rm -rf build" (review of review 14)
-    const v = typeof input[k] === "string" && k === "command" ? stripCd(input[k] as string, cwd).cmd : input[k];
+    const said = input[k], file = typeof said === "string" && (k === "file_path" || k === "path") ? shortPath(said, cwd) : null;
+    const v = file ? file.dir + file.name : typeof said === "string" && k === "command" ? shortCommand(stripCd(said, cwd).cmd, cwd) : said;
     if (typeof v === "string" && v) return v.length > 80 ? `${v.slice(0, 80)}…` : v;
   }
   return "";

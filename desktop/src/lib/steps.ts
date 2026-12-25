@@ -15,11 +15,14 @@ const trim = (p?: string | null) => (p ?? "").replace(/[/\\]+$/, "");
 const homeOf = (cwd?: string | null) => trim(cwd).match(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/)?.[1] ?? null;
 const inside = (p: string, dir: string) => p.startsWith(`${dir}/`) || p.startsWith(`${dir}\\`);
 
+/** macOS keeps these under /private: a tool names the one, the project the other. */
+const real = (p: string) => p.replace(/^\/private(?=\/(?:tmp|var|etc)(?:\/|$))/, "");
+
 /** A path as a step shows it: from the project's folder inside it, else with ~ for the home folder; its folder ("" for none,
  * else ending in its separator) and its name. A plain chat's folder is the home folder: its paths keep the ~. */
 export function shortPath(path: string, cwd?: string | null): { dir: string; name: string } {
-  const root = trim(cwd), home = homeOf(cwd);
-  let p = path;
+  const root = real(trim(cwd)), home = homeOf(cwd);
+  let p = real(path);
   if (root && root !== home && inside(p, root)) p = p.slice(root.length + 1);
   else if (home && (p === home || inside(p, home))) p = `~${p.slice(home.length)}`;
   const cut = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1;
@@ -28,7 +31,7 @@ export function shortPath(path: string, cwd?: string | null): { dir: string; nam
 
 /** A path from the project's folder as git names it ("src/a.ts", a relative path as it is); null outside the folder. */
 export function projectPath(path: string, cwd?: string | null): string | null {
-  const root = trim(cwd).replace(/\\/g, "/"), p = path.replace(/\\/g, "/");
+  const root = real(trim(cwd).replace(/\\/g, "/")), p = real(path.replace(/\\/g, "/"));
   if (!/^([/~]|[A-Za-z]:)/.test(p)) return p.replace(/^\.\//, "");
   return root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : null;
 }
@@ -44,6 +47,18 @@ export function stripCd(command: string, cwd?: string | null): { cmd: string; di
     // a relative folder is in the project; not one that leaves it or names another root, a variable, home
     : !/^([/\\~$]|[A-Za-z]:|\.\.)/.test(to) ? to.replace(/^\.(\/|$)/, "") : null;
   return dir == null ? { cmd: command, dir: null } : { cmd: command.slice(m[0].length), dir };
+}
+
+/** A command as its row says it: paths in the project's folder from there, the home folder as ~ (every read said
+ * "/Users/…/api-gateway/src/retry.mjs", review 55; the step has it whole). Where the command goes to another folder first the
+ * project's stays: without it, its paths would be others. */
+export function shortCommand(command: string, cwd?: string | null): string {
+  const root = trim(cwd), home = homeOf(cwd), at = (p: string) => `(^|[\\s"'=:(<>])${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`;
+  let s = command;
+  if (root && root !== home && !/(?:^|[\s;&|(])(?:cd|pushd)\s/.test(s))
+    for (const r of new Set([root, real(root), /^\/(?:tmp|var|etc)\//.test(root) ? `/private${root}` : root]))
+      s = s.replace(new RegExp(`${at(r)}([/\\\\]?)([^\\s"';|&)]?)`, "g"), (m, before: string, slash: string, next: string) => (slash ? before + (next || ".") : next ? m : `${before}.`));
+  return home ? s.replace(new RegExp(`${at(home)}(?=[/\\\\\\s"';|&)]|$)`, "g"), "$1~") : s;
 }
 
 /** A command's words, quotes taken off (enough for the few commands read here). */
@@ -286,6 +301,8 @@ export function demo() {
   eq(stripCd(`cd '${P}/src/routes/orders' && ls`, `${P}/`), { cmd: "ls", dir: "src/routes/orders" }, "cd into a folder in it");
   eq(stripCd("cd src && make", P), { cmd: "make", dir: "src" }, "a relative cd");
   eq([stripCd("cd /tmp && ls", P).dir, stripCd("cd .. && ls", P).dir, stripCd("cd $HOME && ls", P).dir, stripCd("ls", P).dir], [null, null, null, null], "a cd elsewhere stays");
+  eq([shortCommand(`cat ${P}/src/a.ts && ls ${P}/ | wc -l`, P), shortCommand(`git -C "${P}" status`, P), shortCommand(`ls ${P}-two /Users/x/other`, P), shortCommand(`cd /tmp && cat ${P}/a.ts`, P), shortCommand("npm test", P), shortCommand("cat /private/tmp/w/a.ts", "/tmp/w")],
+    ["cat src/a.ts && ls . | wc -l", 'git -C "." status', `ls ${P.replace("/Users/x", "~")}-two ~/other`, `cd /tmp && cat ${P.replace("/Users/x", "~")}/a.ts`, "npm test", "cat a.ts"], "a command from the project's folder");
   // paths from the project, ~ outside it, the home folder's chat with ~
   eq(shortPath(`${P}/src/routes/a.ts`, P), { dir: "src/routes/", name: "a.ts" }, "in the project");
   eq(shortPath("/Users/x/other/b.py", P), { dir: "~/other/", name: "b.py" }, "outside it");

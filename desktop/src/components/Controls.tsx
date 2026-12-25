@@ -1,6 +1,7 @@
 import { Check } from "lucide-react";
 import { Children, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { keysOf } from "../lib/types";
 
 // The window's shared controls (design review 11, prototype mockups/v8.html "one control, one button, one dialog"): each
 // was drawn three ways (a lilac key in Settings, a raised one in the review, a bare one on the usage page; Cancel as plain
@@ -84,6 +85,13 @@ export const quietButton = `rounded-md border border-line-strong bg-card px-2.5 
 /** A button in a card's own line (a change card's Review and Undo): words, no border, its fill on hover; the colour is its
  * place's. Two files with four bordered buttons were the loudest thing in a conversation (review 55). */
 export const plainButton = "flex-none rounded-md px-2 py-[3px] text-[12.5px] hover:bg-hover disabled:cursor-default disabled:text-faint";
+/** What the keys do in a floating list, under it: the same words in the palette and over the message box (review 55: "esc
+ * close" in one, "Esc close" in the other, "run" and "accept"). */
+export const KeyHints = ({ items }: { items: [keys: string, does: string][] }) => (
+  <div className="flex gap-3.5 border-t border-line-soft px-3.5 py-1.5 text-[11.5px] text-faint">
+    {items.map(([k, does]) => <span key={does} className="whitespace-nowrap last:ml-auto"><kbd className="font-sans font-medium text-muted">{keysOf(k)}</kbd> {does}</span>)}
+  </div>
+);
 /** The one accent button of a dialog or a bar. */
 export const accentButton = `rounded-md border border-accent bg-accent px-2.5 py-[3px] text-[12.5px] font-medium text-on-accent disabled:bg-field ${flat}`;
 

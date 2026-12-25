@@ -372,7 +372,7 @@ export function Step({ t, solo }: { t: ToolStep;
         <span className="flex min-w-0 items-baseline gap-2 leading-[18px]">
         <span className={`flex-none whitespace-nowrap ${t.running && !t.waiting ? "tz-live" : ""}`}>{t.waiting ? <>Waits for you: <span className="text-ink-2">{asks}</span></> : t.running ? (NOW[t.verb] ?? t.verb) : t.declined ? (WAIT[t.verb] ?? t.verb) : t.verb}</span>
         {/* a file from the conversation's folder, its name in ink; anything else as the core named it */}
-        {file ? <PathLabel path={file} cwd={t.cwd} interactive={false} className="text-[11.5px]" /> : t.target && <span title={t.target} className={`truncate text-ink-2 ${handle ? "" : "font-mono text-[11.5px]"}`}>{t.target}</span>}
+        {file ? <PathLabel path={file} cwd={t.cwd} interactive={false} className="text-[11.5px]" /> : t.target && <span title={typeof t.input?.command === "string" ? t.input.command.slice(0, 600) : t.target} className={`truncate text-ink-2 ${handle ? "" : "font-mono text-[11.5px]"}`}>{t.target}</span>}
         {/* (-ml-2 takes back the row's gap: the hairline has the same room on both sides) */}
         {t.detail && <span className="-ml-2 flex flex-none items-center whitespace-nowrap text-faint"><Sep /><span className="self-baseline">{t.detail}</span></span>}
         {t.stopped && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">stopped</span></span>}

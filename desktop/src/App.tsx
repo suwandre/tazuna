@@ -51,6 +51,7 @@ import { ModelServers } from "./components/ModelServers";
 import { MarkdownPeekCtx } from "./lib/markdown";
 import { PicturesCtx, type Source as PictureSource } from "./components/Pictures";
 import { dismiss, dismissKey, toast } from "./lib/toast";
+import { clockIs } from "./lib/clock";
 import { FIND } from "./components/FindBar";
 import { dueConsoles, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
 import { Parts } from "./components/Sep";
@@ -163,7 +164,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const [totals, setTotals] = useState<Record<string, Record<string, number>>>({});
   const [full, setFull] = useState<string[]>([]);
   // saved conversations with words of yours that never went, from the window before this one, until each is opened
-  const [waiting, setWaiting] = useState<string[]>([]);
+  const [waiting, setWaiting] = useState<string[]>([]), [, sayTimes] = useState(0);
   const [home, setHome] = useState<string | null>(null);
   const live = useRef<Record<string, Thread>>({});
   // an update waits for every running reply (lib/update.ts)
@@ -497,6 +498,8 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     ];
     Promise.all(offs).then(async () => { setWaiting(recover()); if (!await handedRef.current()) open(null); }).catch(() => {});
     core.hotkey(localStorage.getItem(HOTKEY) ?? defaultHotkey).catch((e) => console.error(`quick-chat shortcut: ${e}`));
+    // (the times on screen are written again where the system writes them another way than the web view thought)
+    core.clock24().then((long) => { if (clockIs(long)) sayTimes((n) => n + 1); }).catch(() => {});
     return () => offs.forEach((p) => p.then((off) => off()));
   }, []);
   const pick = () => core.pickFolder().then((p) => p && open(p)).catch(() => {});
@@ -1724,6 +1727,8 @@ export default function App() {
   /** What an item of the Mac's menu bar or a key of the window does (main.rs `menu`, lib/keys.ts). Under a dialog the window
    * stays as it is. */
   const act = (id: string) => {
+    // (a shortcut being recorded in Settings: its keys are its own, the menu bar's too)
+    if (document.querySelector("[data-listens]")) return;
     const under = !!document.querySelector("[aria-modal=true]:not(.tz-out)");
     if (under && /^(next|previous|sidebar|panel|terminal|review|\d)$/.test(id)) return;
     switch (id) {

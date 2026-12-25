@@ -123,8 +123,9 @@ const tot = "whitespace-nowrap border-t border-line pl-3 pt-[5px] text-right";
 const speed = "@max-[500px]:hidden", ttft = "@max-[430px]:hidden";
 /** "219 t/s": the user's way, never "/s" or "tok/s" (2026-11-25) */
 export const perSec = (tps: number) => `${Math.round(tps)} t/s`;
-/** The cache's share beside a cached count, small and faint: "99.8%" ("–" with no input). */
-const Share = ({ part, whole }: { part: number; whole: number }) => <span className="ml-1 text-[11px] font-normal text-faint">{whole ? `${pctText(pct1(part, whole))}%` : "–"}</span>;
+/** A cached count, its share of the input small and faint beside it ("10.8k 99.8%"); nothing cached is a faint 0 (every
+ * first call said "0 0%", review 55). */
+const Cached = ({ part, whole }: { part: number; whole: number }) => (part ? <>{tok(part)}<span className="ml-1 text-[11px] font-normal text-faint">{pctText(pct1(part, whole))}%</span></> : <span className="font-normal text-faint">0</span>);
 
 /** The slip itself: its title beside the mark, a word on the right, the rows, the sums under a dashed rule. `float`: over
  * the window (the conversation's, from the status bar), on the popover's fill with its shadow. */
@@ -263,7 +264,7 @@ export function AnswerSlip({ meta, tools = [], toolsSaid }: { meta: Meta; tools?
               <tr key={i}>
                 <td className={`${first} max-w-0`} title={c.role === "Compaction" ? "It summarised the conversation" : c.tools || "It wrote the answer"}><span className="inline-block text-faint" style={gutter(calls.length)}>{i + 1}</span>
                   {c.model ? <>{modelLabel(c.model)} <span className="text-faint">{c.role || c.tools || "Answer"}</span></> : c.role || c.tools || "Answer"}</td>
-                <td className={num}>{tok(c.fresh + c.cached)}</td><td className={num}>{tok(c.cached)}<Share part={c.cached} whole={c.fresh + c.cached} /></td><td className={num}>{tok(c.out)}</td>
+                <td className={num}>{tok(c.fresh + c.cached)}</td><td className={num}><Cached part={c.cached} whole={c.fresh + c.cached} /></td><td className={num}>{tok(c.out)}</td>
                 <td className={`${num} ${ttft}`}>{took(c.firstMs) || "–"}</td><td className={`${num} ${speed}`}>{c.tps ? perSec(c.tps) : "–"}</td>
                 {/* what a narrow slip leaves out, on hover */}
                 <td className={num} title={[c.firstMs != null && `first token after ${took(c.firstMs)}`, c.tps && `${perSec(c.tps)} while writing`].filter(Boolean).join(", ") || undefined}>{took(c.totalMs) || "–"}</td>
@@ -281,7 +282,7 @@ export function AnswerSlip({ meta, tools = [], toolsSaid }: { meta: Meta; tools?
             {calls.length + (ran.length ? 1 : 0) > 1 && (
               <tr className="font-medium text-ink">
                 <td className="max-w-0 truncate border-t border-line pt-[5px]"><span className="inline-block" style={gutter(calls.length)} />Total</td>
-                <td className={tot}>{tok(input)}</td><td className={tot}>{tok(cached)}<Share part={cached} whole={input} /></td><td className={tot}>{tok(sum((c) => c.out) ?? 0)}</td>
+                <td className={tot}>{tok(input)}</td><td className={tot}><Cached part={cached} whole={input} /></td><td className={tot}>{tok(sum((c) => c.out) ?? 0)}</td>
                 <td className={`${tot} ${ttft}`} title="the median of the calls">{med == null ? "–" : <>{took(med)}<span className="ml-1 text-[11px] font-normal text-faint">med</span></>}</td>
                 <td className={`${tot} ${speed}`}>{tps ? perSec(tps) : "–"}</td>
                 <td className={tot}>{time == null && !ran.length ? "–" : took((time ?? 0) + toolMs)}</td>

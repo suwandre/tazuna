@@ -1,7 +1,7 @@
 // The usage page's numbers (docs/DESKTOP.md 0.2), grouped from the run log's rows (the core's {"op": "usage"}: one row per
 // run since the asked second, the last 90 days unless asked). Runs on a plan (the claude CLI on its login, or the own loop on a plan's key: Mistral Vibe, a sign-in;
 // the row's `plan`) are counted at API prices, not billed; the rest ran on the own loop against a provider's API: billed.
-import { clock } from "./health";
+import { clock } from "./clock";
 import { pct1 } from "./types";
 
 /** [ts, model, version, plan, cost, input, cache write, cache read, output, stop, verify, cache ttl, mode, provider]

@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useDialog } from "../lib/dialog";
 import { core, inTauri, menuKeys, type SearchHit } from "../lib/tazuna";
 import { keysOf, shortTitle } from "../lib/types";
-import { dialogShell, Segmented } from "./Controls";
+import { dialogShell, KeyHints, Segmented } from "./Controls";
 import { age } from "./Sidebar";
 
 /** One thing the palette can do: shown under its group, found by its label and `keywords`. */
@@ -174,9 +174,7 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
             </>
           )}
         </div>
-        <div className="flex gap-3.5 border-t border-line-soft px-3.5 py-1.5 text-[11.5px] text-faint">
-          <span><kbd className="font-mono">↑↓</kbd> move</span><span><kbd className="font-mono">↵</kbd> {mode === "msgs" ? "open" : "run"}</span><span><kbd className="font-mono">esc</kbd> close</span>
-        </div>
+        <KeyHints items={[["↑↓", "move"], ["↵", mode === "msgs" ? "open" : "run"], ["Esc", "close"]]} />
       </div>
     </div>
   );

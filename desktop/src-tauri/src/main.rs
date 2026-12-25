@@ -842,6 +842,37 @@ fn relaunch(app: AppHandle, core: State<'_, Core>) {
     app.restart()
 }
 
+/// Whether this computer writes the time with 24 hours, by its region or its own setting; None: not known, the web view's guess
+/// by the language stays (lib/clock.ts).
+#[tauri::command]
+fn clock24() -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::{class, msg_send, runtime::AnyObject};
+        // the system's own pattern for an hour ("j"): "HH" with 24 hours, "h a" with am and pm
+        // SAFETY: class methods without side effects; both answers are autoreleased and used here only
+        unsafe {
+            let locale: *mut AnyObject = msg_send![class!(NSLocale), currentLocale];
+            let hour = objc2_foundation::NSString::from_str("j");
+            let said: *mut objc2_foundation::NSString = msg_send![class!(NSDateFormatter), dateFormatFromTemplate: &*hour, options: 0usize, locale: locale];
+            said.as_ref().map(|s| !s.to_string().contains('a'))
+        }
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetLocaleInfoEx(name: *const u16, kind: u32, out: *mut u16, len: i32) -> i32;
+        }
+        let mut said = [0u16; 8];
+        // the user's own locale (null), LOCALE_ITIME: "1" is 24 hours
+        // SAFETY: writes at most the 8 letters it is told of
+        (unsafe { GetLocaleInfoEx(std::ptr::null(), 0x23, said.as_mut_ptr(), 8) } > 0).then(|| said[0] == u16::from(b'1'))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    None
+}
+
 /// The quick-chat shortcut from anywhere (Settings; empty: none): the window comes to the front and opens a new chat. A
 /// chord another app holds, or one that is not a chord, fails here and Settings says so.
 #[tauri::command]
@@ -873,10 +904,10 @@ fn shortcut(keys: &str) -> Result<Option<tauri_plugin_global_shortcut::Shortcut>
     if keys.is_empty() {
         return Ok(None);
     }
-    let s: tauri_plugin_global_shortcut::Shortcut = keys.parse().map_err(|_| format!("“{keys}” is not a shortcut: write it like Alt+Space or Cmd+Shift+K"))?;
-    // a key alone would be taken from every app: no "k" typed anywhere again
-    if s.mods.is_empty() && !keys.trim_start_matches(['F', 'f']).parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) {
-        return Err(format!("“{keys}” alone would be taken from every app: add Alt, Ctrl, Cmd or Shift"));
+    let s: tauri_plugin_global_shortcut::Shortcut = keys.parse().map_err(|_| format!("“{keys}” can't be one: take a letter, a digit, Space or an F key"))?;
+    // a key alone, or with Shift, would be taken from every app: no "k" typed anywhere again
+    if (s.mods - tauri_plugin_global_shortcut::Modifiers::SHIFT).is_empty() && !keys.rsplit('+').next().unwrap_or_default().trim().trim_start_matches(['F', 'f']).parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) {
+        return Err(format!("“{keys}” alone would be taken from every app: add Alt, Ctrl or Cmd"));
     }
     Ok(Some(s))
 }
@@ -2438,7 +2469,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--automations-due") {
         std::process::exit(automations_due());
     }
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
@@ -2850,8 +2881,16 @@ mod tests {
     fn a_shortcut_is_read_before_the_old_one_goes() {
         let ok = |k: &str| super::shortcut(k).map(|s| s.is_some());
         assert_eq!([ok("Alt+Space"), ok("Cmd+Shift+K"), ok("F5"), ok("  ")], [Ok(true), Ok(true), Ok(true), Ok(false)]);
-        assert!(ok("foo").unwrap_err().contains("not a shortcut") && ok("Alt+").is_err());
-        assert!(ok("k").unwrap_err().contains("every app"));
+        assert!(ok("foo").unwrap_err().contains("can't be one") && ok("Alt+").is_err());
+        assert!(ok("k").unwrap_err().contains("every app") && ok("Shift+K").unwrap_err().contains("every app") && ok("Shift+F5") == Ok(true));
+        // (as the window records them: a key by its place on the keyboard)
+        assert_eq!([ok("Alt+ArrowUp"), ok("Shift+Cmd+K"), ok("Ctrl+1"), ok("Super+Backquote")], [Ok(true), Ok(true), Ok(true), Ok(true)]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_system_says_how_it_writes_the_time() {
+        assert!(super::clock24().is_some());
     }
 
     #[test]

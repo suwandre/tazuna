@@ -9,7 +9,8 @@ import { Printed } from "./Printed";
 import { answerPics, elsewhere, Viewer, type Pic } from "./Pictures";
 import { attachments, besidePrice, generated, IMAGE_FILE, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
-import { Parts, Sep } from "./Sep";
+import { Parts, Sep, WrapParts } from "./Sep";
+import { exactly } from "../lib/health";
 import { timeName } from "../lib/usage";
 import { listed } from "../lib/steps";
 import { plainButton, quietButton } from "./Controls";
@@ -799,19 +800,22 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
       <div className="flex items-center">
         <button onClick={toggle} aria-expanded={open} title={`The receipt: every model call of this reply and what it cost${a.cost != null && usd(a.cost) !== usdExact(a.cost) ? ` (${usdExact(a.cost)})` : ""}`}
           // its parts wrap whole on a narrow column, never inside one (review 16: the side chat's read "3.4k / in", "(96.6% / cached)")
-          className="-ml-1.5 inline-flex min-w-0 flex-wrap items-center whitespace-nowrap rounded-md px-1.5 py-0.5 text-left hover:bg-hover hover:text-ink-2">
-          <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`mr-1.5 flex-none transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
-          {/* what a compaction's turn paid for, said first: its line was "$0.344 | 1 min 2 s" alone (the user, 2026-12-01) */}
-          {a.compaction === "only" && <><span className="text-muted">Compacting the conversation</span><Sep /></>}
-          {/* a plan without a reference price: no "$0" (the user, 2026-11-25) */}
-          <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.cost, nearOf(a))}{a.billing?.plan && !refless(a.billing) && " at API prices, not billed"}</span>
-          {/* (nothing cached, a conversation's first call: no "(0% cached)") */}
-          {a.in ? <><Sep /><span>{tok(a.in)} in{a.cachedPct != null && a.cachedPct > 0 && <span className="ml-1">({pctText(a.cachedPct)}% cached)</span>}</span><Sep /><span>{tok(a.out ?? 0)} out</span></> : null}
-          <Sep />{dur(a.secs)}
-          {/* when it ended, on the app's one clock, its date where not today (the user, 2026-12-09) */}
-          {a.endedAt != null && <><Sep /><time dateTime={new Date(a.endedAt).toISOString()} title={new Date(a.endedAt).toLocaleString()}>{timeName(a.endedAt / 1000)}</time></>}
-          {/* compacted by itself mid-turn: part of the cost went there */}
-          {a.compaction === "also" && <><Sep />includes compacting</>}
+          className="-ml-1.5 inline-flex min-w-0 items-start whitespace-nowrap rounded-md px-1.5 py-0.5 text-left hover:bg-hover hover:text-ink-2">
+          <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`mr-1.5 mt-[3px] flex-none transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
+          <WrapParts items={[
+            // what a compaction's turn paid for, said first: its line was "$0.344 | 1 min 2 s" alone (the user, 2026-12-01)
+            a.compaction === "only" && <span className="text-muted">Compacting the conversation</span>,
+            // a plan without a reference price: no "$0" (the user, 2026-11-25)
+            <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.cost, nearOf(a))}{a.billing?.plan && !refless(a.billing) && " at API prices, not billed"}</span>,
+            // (nothing cached, a conversation's first call: no "(0% cached)")
+            !!a.in && <>{tok(a.in)} in{a.cachedPct != null && a.cachedPct > 0 && <span className="ml-1">({pctText(a.cachedPct)}% cached)</span>}</>,
+            !!a.in && <>{tok(a.out ?? 0)} out</>,
+            dur(a.secs),
+            // when it ended, on the app's one clock, its date where not today (the user, 2026-12-09)
+            a.endedAt != null && <time dateTime={new Date(a.endedAt).toISOString()} title={exactly(a.endedAt)}>{timeName(a.endedAt / 1000)}</time>,
+            // compacted by itself mid-turn: part of the cost went there
+            a.compaction === "also" && "includes compacting",
+          ]} />
         </button>
         <span className="flex-1" />
         {text && <span className="inline-flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">

@@ -11,7 +11,7 @@ import { Guard, Slot } from "../lib/slots";
 import { toast } from "../lib/toast";
 import { EffortMenu, Menu, ModelPicker, PickerFailed, usePlace } from "./ModelPicker";
 import { Parts, Sep } from "./Sep";
-import { MenuRule, menuItem, menuRow } from "./Controls";
+import { KeyHints, MenuRule, menuItem, menuRow } from "./Controls";
 import { Viewer } from "./Pictures";
 
 /** What the controls under the message box get (the `composer.pills` spot's props): the session, the catalog and the
@@ -562,7 +562,7 @@ function CompleteMenu({ items, empty, sel, onHover, onPick, line }: { items: Pic
             </button>
           ))}
         </div>
-        <div className="flex gap-3 border-t border-line-soft px-3.5 py-1.5 text-[11.5px] text-faint"><span>↑↓ move</span><span>Tab or ↵ accept</span><span>Shift+↵ new line</span><span className="ml-auto">Esc close</span></div>
+        <KeyHints items={[["↑↓", "move"], ["↵ or Tab", "choose"], ["⇧↵", "new line"], ["Esc", "close"]]} />
       </>}
     </div>
   );

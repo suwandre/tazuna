@@ -4,6 +4,7 @@ import { core } from "../lib/tazuna";
 import { useDialog } from "../lib/dialog";
 import { byNeed, checksOf, fromCollaborator, oneLine, type Check, type Pr, OPEN_PR } from "../lib/pr";
 import { Sep } from "./Sep";
+import { CopyWords, useCopy } from "./Copied";
 import { accentButton, dialogShell, quietButton } from "./Controls";
 
 // The PR panel (docs/DESKTOP.md 0.3): the pull request of this folder's branch through gh. Its checks, reviews and
@@ -12,6 +13,7 @@ export function PrView({ pr, busy, worktree, onClose, onSend, onRefresh, onRemov
   pr: Pr | null; /** GitHub is being asked */ busy: boolean; worktree: boolean; onClose: () => void; onSend: (text: string) => void; onRefresh: () => void; onRemoveWorktree: () => void;
 }) {
   const dialog = useDialog();
+  const [copied, copy] = useCopy("Could not copy the command. Select it and copy manually.");
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -55,7 +57,14 @@ export function PrView({ pr, busy, worktree, onClose, onSend, onRefresh, onRemov
         <div className="overflow-auto px-5 pb-5 pt-3 text-[12.5px]">
           {!pr && <div className="text-faint">Asking GitHub…</div>}
           {/* gh missing is no error of yours: a quiet empty state with its install page (it was red raw text, design review 14) */}
-          {pr?.error && (/gh is not installed/.test(pr.error) ? <div className="py-6 text-center">
+          {pr?.error && (/gh auth login|GH_TOKEN|not logged in/i.test(pr.error) ? <div className="py-6 text-center">
+            <div className="text-[13px] text-ink-2">GitHub CLI (gh) isn't signed in.</div>
+            <div className="mt-1 text-muted">Run this in a terminal once, then check again: <code className="font-mono text-ink-2">gh auth login</code></div>
+            <div className="mt-3 flex justify-center gap-2">
+              <button onClick={() => copy("gh auth login")} className={quietButton}><CopyWords done={copied != null}>Copy command</CopyWords></button>
+              <button onClick={() => { if (!busy) onRefresh(); }} aria-disabled={busy || undefined} className={quietButton}>{busy ? "Asking GitHub…" : "Check again"}</button>
+            </div>
+          </div> : /gh is not installed/.test(pr.error) ? <div className="py-6 text-center">
             <div className="text-[13px] text-ink-2">GitHub CLI (gh) isn't installed.</div>
             <div className="mt-3 flex justify-center gap-2">
               <button onClick={() => core.openLink("https://cli.github.com").catch(() => {})} className={quietButton}>Install page</button>

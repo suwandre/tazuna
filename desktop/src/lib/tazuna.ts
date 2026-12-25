@@ -583,6 +583,8 @@ export const core = {
   /** the quick-chat shortcut from anywhere ("Alt+Space"; empty: none); fails, with the one before still on, when it is no
    * shortcut or another app holds it */
   hotkey: (keys: string) => invoke("hotkey", { keys }),
+  /** whether this computer writes the time with 24 hours (null: not known; lib/clock.ts) */
+  clock24: () => invoke<boolean | null>("clock24"),
   pickFiles: () => invoke<string[]>("pick_files"),
   /** what `/` and `@` complete to here: the conversation's commands with what each does, and the project's files */
   complete: () => to("op", { msg: { op: "complete" } }),

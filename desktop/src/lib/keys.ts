@@ -15,7 +15,30 @@ export function keyId(e: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlK
   if (e.shiftKey) return k === "g" ? "review" : null;
   return { w: "close", b: "sidebar", j: "terminal", "\\": "panel", pagedown: "next", pageup: "previous" }[k] ?? null;
 }
+
+// The quick-chat shortcut from anywhere (Settings), kept as the shell reads it: "Alt+Space", "Shift+Cmd+K".
+const MODS: [RegExp, string, string][] = [[/^(?:ctrl|control)$/i, "⌃", "Ctrl"], [/^(?:alt|option)$/i, "⌥", "Alt"], [/^shift$/i, "⇧", "Shift"], [/^(?:cmd|command|super|cmdorctrl|commandorcontrol)$/i, "⌘", "Win"]];
+const NAMES: Record<string, string> = { ArrowUp: "↑", ArrowDown: "↓", ArrowLeft: "←", ArrowRight: "→", Backquote: "`", Minus: "-", Equal: "=", BracketLeft: "[", BracketRight: "]", Backslash: "\\", Semicolon: ";", Quote: "'", Comma: ",", Period: ".", Slash: "/", PageUp: "Page Up", PageDown: "Page Down" };
+/** It as this system writes one: "⌥Space" on a Mac (it stood there as "Alt+Space", review 55), "Ctrl+Alt+Space" elsewhere. */
+export function chordSaid(chord: string, mac: boolean): string {
+  const parts = chord.trim().split("+").map((p) => p.trim()).filter(Boolean), held = MODS.flatMap(([is, sign, word]) => (parts.some((p) => is.test(p)) ? [mac ? sign : !mac && parts.some((p) => /orc/i.test(p)) && word === "Win" ? "Ctrl" : word] : []));
+  const key = parts.filter((p) => !MODS.some(([is]) => is.test(p))).map((p) => { const k = p.replace(/^(?:Key|Digit)(?=.$)/, ""); return NAMES[k] ?? (k.length === 1 ? k.toUpperCase() : k); });
+  return [...held, ...key].join(mac ? "" : "+");
+}
+/** What a press asks for: the keys held and, once one is pressed with them, the key by its place (as the shell takes it). */
+export function chordOf(e: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlKey" | "shiftKey" | "altKey">, mac: boolean): { chord: string; whole: boolean; why?: string } {
+  const held = [e.ctrlKey && "Ctrl", e.altKey && "Alt", e.shiftKey && "Shift", e.metaKey && (mac ? "Cmd" : "Super")].filter((x): x is string => !!x);
+  if (!e.code || /^(?:Control|Alt|AltGraph|Shift|Meta|OS|CapsLock|Fn|FnLock)$/.test(e.key)) return { chord: held.join("+"), whole: false };
+  const key = e.code.replace(/^(?:Key|Digit)(?=.$)/, ""), alone = !held.some((h) => h !== "Shift") && !/^F\d+$/.test(key);
+  // a letter alone, or with Shift, would be taken out of every text typed anywhere
+  return { chord: [...held, key].join("+"), whole: true, why: alone ? `With ${mac ? "⌥, ⌃ or ⌘" : "Ctrl or Alt"}, please: ${chordSaid([...held, key].join("+"), mac)} alone would be taken from every app` : undefined };
+}
+
 export function demo() {
+  const press = (keys: string, mac = true) => { const p = keys.split("+"), code = p.pop()!; return chordOf({ key: /^(Alt|Shift|Meta|Control)/.test(code) ? code.replace(/(Left|Right)$/, "") : code, code, metaKey: p.includes("cmd"), ctrlKey: p.includes("ctrl"), shiftKey: p.includes("shift"), altKey: p.includes("alt") }, mac); };
+  const chords = [chordSaid("Alt+Space", true), chordSaid("Cmd+Shift+K", true), chordSaid("Ctrl+Alt+Space", false), chordSaid("CmdOrCtrl+KeyJ", false), chordSaid("Super+ArrowUp", false), chordSaid("F5", true), press("alt+Space").chord, press("cmd+shift+KeyK").chord, press("ctrl+Digit1", false).chord,
+    String(press("alt+AltLeft").whole), press("alt+AltLeft").chord, String(!!press("KeyK").why), String(!!press("shift+KeyK").why), String(!!press("F5").why), String(!!press("alt+KeyK").why)].join(" ");
+  if (chords !== "⌥Space ⇧⌘K Ctrl+Alt+Space Ctrl+J Win+↑ F5 Alt+Space Shift+Cmd+K Ctrl+1 false Alt true true false false") throw new Error(`shortcut: ${chords}`);
   const at = (keys: string, menus: boolean, inTerm = false) => {
     const p = keys.split("+"), key = p.pop()!;
     return String(keyId({ key, code: { "1": "Digit1", "&": "Digit1", "`": "Backquote", "]": "BracketRight" }[key] ?? "", metaKey: p.includes("cmd"), ctrlKey: p.includes("ctrl"), shiftKey: p.includes("shift"), altKey: p.includes("alt") }, menus, inTerm));

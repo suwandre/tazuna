@@ -218,6 +218,10 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 /* and only such a place answers the pointer then: the rows it passes would light up with their buttons (review 32) */
 .tz-dragging * { pointer-events: none !important; }
 .tz-dragging [data-drop] { pointer-events: auto !important; }
+/* items of a line that may wrap (Sep.tsx, WrapParts): each has its hairline in the room before it, and that room lies outside
+   the line's clipped left edge for the ones a line begins with */
+.tz-parts { display: flex; flex-wrap: wrap; margin-left: -13px; } .tz-parts > span { position: relative; padding-left: 13px; }
+.tz-parts > span::before { content: ""; position: absolute; left: 6px; top: calc(50% - 0.42em); height: 0.85em; width: 1px; background: var(--line-strong); }
 .tz-edges { -webkit-mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 18px), transparent); mask-image: linear-gradient(to bottom, transparent, #000 14px, #000 calc(100% - 18px), transparent); }
 /* the transcript fades under the header and over the message box (design review 11: both cut rows in half); its own
    padding is as tall as the fades, so nothing is faded at its top or its end. Two gradients in the sheet's colour over
@@ -411,7 +415,11 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer .tz-pic-row > svg { flex: none; }
 /* a diagram, in the code block's frame: no smaller than three quarters of its size, then it scrolls by itself */
 .prose-answer .code-head > .tz-diagram-as { overflow: visible; margin-left: -10px; font-family: inherit; } .tz-diagram-as > [role=radiogroup] { font-size: 12px; }
-.tz-draw { overflow-x: auto; } .tz-draw > button { display: block; width: 100%; padding: 18px 16px; cursor: zoom-in; text-align: center; }
+/* a drawing wider than the column fades where more of it is (Diagram.tsx): cut clean, its last box out of sight, it looked
+   whole (review 55) */
+.tz-draw { overflow-x: auto; --l: 0px; --r: 0px; } .tz-draw[data-cut] { -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent); mask-image: linear-gradient(to right, transparent, #000 var(--l), #000 calc(100% - var(--r)), transparent); }
+.tz-draw[data-cut~=left] { --l: 44px; } .tz-draw[data-cut~=right] { --r: 44px; }
+.tz-draw .tz-draw > button { display: block; width: 100%; padding: 18px 16px; cursor: zoom-in; text-align: center; }
 .tz-draw > button:hover { background: none; } .tz-draw > button:focus-visible { outline-offset: -3px; }
 .tz-draw img { display: inline-block; width: auto; max-width: 100%; height: auto; vertical-align: top; }
 .prose-answer .tz-draw-wrong { display: flex; align-items: center; gap: 8px; margin: 0; padding: 8px 16px; border-top: 1px solid var(--line-soft); font: 12.5px/1.5 var(--font-ui); color: var(--muted); }

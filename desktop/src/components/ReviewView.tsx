@@ -133,7 +133,10 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     }
     setShownFor((v) => v + 1);
   };
-  const toFile = (path: string) => { setSel(path); goTo(path); };
+  // the file asked for (a change card's row, the list, a key) stays the chosen one until you scroll: near the end of the
+  // changes it cannot come up to the top, and the one above it was marked (review 55)
+  const chosen = useRef<string | null>(null);
+  const toFile = (path: string) => { chosen.current = path; setSel(path); goTo(path); };
   const go = useRef((path: string) => latest.current.toFile(path));
   const stepFile = (dir: 1 | -1) => {
     if (!listed.length) return;
@@ -144,7 +147,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     if (!all.length) return;
     const at = activeHunk ? all.findIndex((h) => h.path === activeHunk.path && h.k === activeHunk.k) : -1;
     const next = all[at < 0 ? (dir > 0 ? 0 : all.length - 1) : (at + dir + all.length) % all.length];
-    setActiveHunk(next); setSel(next.path);
+    chosen.current = next.path; setActiveHunk(next); setSel(next.path);
     goTo(next.path, next.k);
   };
   const toggleViewed = (path: string) => {
@@ -306,7 +309,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   useEffect(() => {
     if (!wanted || !files.length) return;
     const f = files.find((f) => f.path === wanted) ?? files.find((f) => f.from === wanted);
-    if (f) { cards.current.get(f.path)?.scrollIntoView({ block: "start" }); setSel(f.path); }
+    if (f) { cards.current.get(f.path)?.scrollIntoView({ block: "start" }); chosen.current = f.path; setSel(f.path); }
     setWanted(undefined);
   }, [files, wanted]);
   // about how many letters a row holds, for the height of parts not drawn yet
@@ -314,7 +317,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   // scroll-spy: highlight whichever file sits at the top of the diff viewport
   const onDiffScroll = () => {
     const box = scroller.current;
-    if (!box || !listed.length) return;
+    if (!box || !listed.length || (chosen.current && listed.some((f) => f.path === chosen.current))) return;
     const top = box.getBoundingClientRect().top + 48;
     // the last file that begins above that line, by halves: thousands of them were measured on every step
     let a = 0, b = listed.length - 1;
@@ -325,6 +328,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     const active = listed[a].path;
     setSel((cur) => (cur === active ? cur : active));
   };
+  const byHand = () => { chosen.current = null; };
   const nav = useRef<HTMLDivElement>(null), current = sel !== null && listed.some((f) => f.path === sel) ? sel : listed[0]?.path;
   useEffect(() => { nav.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }); }, [current]);
 
@@ -431,7 +435,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
         </nav>
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <FindBar rootSelector="[data-review-find-root]" placeholder="Find in this diff" file={{ lines, start: shownFor, reveal }} />
-        <div ref={scroller} data-review-find-root="" onScroll={onDiffScroll} className="min-w-0 flex-1 overflow-auto px-5 py-4 [overflow-anchor:none]">
+        <div ref={scroller} data-review-find-root="" onScroll={onDiffScroll} onWheel={byHand} onTouchMove={byHand} onPointerDown={byHand} onKeyDown={byHand} className="min-w-0 flex-1 overflow-auto px-5 py-4 [overflow-anchor:none]">
           {!review && !loadError && <div className="px-1 py-2 text-[12.5px] text-faint">Loading diff…</div>}
           {review && !files.length && <div className="mx-auto max-w-[380px] py-16 text-center">
             <p className="font-prose text-[21px] text-ink">{error ? "Nothing to compare" : "No changes to review"}</p>

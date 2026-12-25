@@ -5,7 +5,7 @@ import type { Project, Thread } from "../lib/types";
 import { toClipboard } from "./Copied";
 import { Mark } from "./Mark";
 import { Parts } from "./Sep";
-import { clock } from "../lib/health";
+import { clock } from "../lib/clock";
 import { filesApp, keysOf, modelLabel, tilde } from "../lib/types";
 import { base } from "../lib/folders";
 import { toast } from "../lib/toast";
@@ -161,7 +161,8 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nt
       // the row's own height and its name stay: it said only "Remove?" and the list jumped by 18 px (design review 11).
       // Esc, Cancel or the focus going elsewhere leaves the question. A press inside it moves no focus: WebKit on a Mac gives
       // a pressed button none and takes it off the one that had it, so the question closed before the click on Remove or Stop
-      <div onMouseDown={(e) => e.preventDefault()} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); leave(); } }}
+      // (its key: else React turns the row's own buttons into these, and `autoFocus` counts for new ones only: Enter did nothing)
+      <div key="ask" onMouseDown={(e) => e.preventDefault()} onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); leave(); } }}
         onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setEdit(null); }}
         className={`rounded-md bg-field px-[9px] ${twoLinesAsk ? "py-[5px]" : "flex items-center gap-2 py-1.5"} ${sub ? "pl-7" : ""}`}>
         <span className={`block min-w-0 flex-1 truncate text-ink ${stop ? "text-[11.5px]" : ""}`}>{!stop ? t.title : o?.id ? "Stop its reply and close?" : "Stop it? It is not saved yet"}</span>

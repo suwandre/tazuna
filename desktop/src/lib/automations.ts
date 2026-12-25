@@ -1,5 +1,6 @@
 // Automations: a message that is sent by itself, on a schedule (the page: components/Automations.tsx). The core keeps them
 // and runs them (src/automations.rs); here are their words: when one runs, what it may do, how its runs went.
+import { clock as systemClock } from "./clock";
 
 /** When it runs, in the computer's own time. `days`: 1 Monday to 7 Sunday. `reset`: once, when the Claude plan's 5 hours
  * start anew. */
@@ -75,10 +76,8 @@ export function nextOf(w: When, from = new Date()): Date | null {
 const ordinal = (n: number) => `${n}${n % 100 >= 11 && n % 100 <= 13 ? "th" : ["th", "st", "nd", "rd"][n % 10] ?? "th"}`;
 export const monthDay = (n: number) => (n >= 31 ? "last day" : ordinal(n));
 export const daysWords = (days: number[]) => [...days].sort((a, b) => a - b).map((d) => (days.length > 1 ? dayShort(d) : DAYS[d - 1])).join(", ");
-/** The user's clock has am and pm. */
-export const half = new Intl.DateTimeFormat(undefined, { hour: "numeric" }).resolvedOptions().hour12;
-/** A time as the window says it, in the user's own way. */
-export const timeSaid = (d: Date) => (half ? d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : clock(d));
+/** A time as the window says it (lib/clock.ts: as this computer writes it). */
+export const timeSaid = (d: Date) => systemClock(d);
 const said = (time: string) => timeSaid(at(new Date(), time));
 /** When it runs, in a row's few words: "Every weekday at 09:00". */
 export function whenWords(w: When, now = new Date()): string {

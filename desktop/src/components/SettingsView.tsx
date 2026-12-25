@@ -6,13 +6,15 @@ import { checkUpdate, installUpdate, progressText, useUpdate } from "../lib/upda
 import { safeMode } from "../lib/plugins";
 import { HOTKEY, core, defaultHotkey, usageReq, type Allowance, type GalleryItem, type Hook, type Learned, type Mcp, type Provider, type Settings, type SignIn, type UsageMethod, type UsageSource } from "../lib/tazuna";
 import { asked0, askUsage, cap as capital, usageAnswer, usageExpire, usageState, type Asked } from "../lib/health";
-import { andList, matchesWords, usd } from "../lib/types";
+import { andList, matchesWords, onMac, usd } from "../lib/types";
+import { chordSaid } from "../lib/keys";
 import { dryRun, summary, widgets, type UserWidget } from "../lib/widgets";
 import { ACCENT, ACCENTS, LIVE, NUMBERS, PROSE, STATS, TEXT_SIZES, THEME, ZOOM, accentNow, look } from "../lib/chrome";
 import { Parts } from "./Sep";
 import { CopyMark, useCopy } from "./Copied";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton } from "./Controls";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
+import { ShortcutKeys } from "./ShortcutKeys";
 import { PICK_MODEL } from "./Composer";
 import { openUsage } from "./Rail";
 import { Mark } from "./Mark";
@@ -88,7 +90,7 @@ const keptNow = (x: Settings): Record<Kept, string> => ({ route: x.route ? "on" 
   reasoning: x.reasoning_as_text === "off" ? "off" : "auto", recall: x.recall === false ? "off" : "on", cap: x.spend_cap == null ? "none" : String(x.spend_cap) });
 
 /** What was typed and not saved when Settings closed: there again when it opens (a key never is). */
-const left: { cap?: string; hook?: { cwd: string; text: string }; keys?: string; server?: { name: string; target: string } } = {};
+const left: { cap?: string; hook?: { cwd: string; text: string }; server?: { name: string; target: string } } = {};
 
 export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdit, onRemove, onChanged, chat, onModelServers, onBack, running = 0 }: { onClose: () => void;
   /** Settings again, after it closed with something typed and not saved */
@@ -134,8 +136,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
   // Antseed's gateway as typed on its row while its key field is open (absent: the one in use, unchanged)
   const [gateways, setGateways] = useState<Record<string, string>>({});
   const [askAny, setAskAny] = useState(false);
-  const hotkeyKept = () => localStorage.getItem(HOTKEY) ?? defaultHotkey;
-  const [keysNow, setKeysNow] = useState(() => left.keys ?? hotkeyKept());
+  const [hotkey, setHotkey] = useState(() => localStorage.getItem(HOTKEY) ?? defaultHotkey);
   const [hotkeyNote, setHotkeyNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [cap, setCap] = useState<string | null>(left.cap ?? null);
   const [capSaved, setCapSaved] = useState(false);
@@ -259,10 +260,14 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
   };
   const dropAsk = useRef<{ name: string; tid: string } | null>(null);
   const removeServer = (name: string) => { dropAsk.current = { name, tid: core.now() }; core.mcpRemove(name).catch(() => { dropAsk.current = null; }); };
-  const saveHotkey = () => core.hotkey(keysNow.trim())
-    .then(() => { localStorage.setItem(HOTKEY, keysNow.trim()); setHotkeyNote({ text: keysNow.trim() ? "Saved." : "Off." }); })
-    // the core of it says why; the one before is on again
-    .catch((e) => setHotkeyNote({ text: `Not set: ${e}.${hotkeyKept() ? ` ${hotkeyKept()} stays.` : ""}`, bad: true }));
+  const saveHotkey = (chord: string) => core.hotkey(chord)
+    .then(() => { localStorage.setItem(HOTKEY, chord); setHotkey(chord); setHotkeyNote({ text: chord ? "Saved." : "Off." }); })
+    // the shell says why; the one before is wanted back (off while the keys were pressed)
+    .catch((e) => { core.hotkey(hotkey).catch(() => {}); setHotkeyNote({ text: `Not set: ${e}.${hotkey ? ` ${chordSaid(hotkey, onMac)} stays.` : ""}`, bad: true }); });
+  const hearHotkey = (on: boolean, why?: string) => {
+    setHotkeyNote(!on ? null : why ? { text: `${why}.`, bad: true } : { text: `Press the keys you want.${hotkey ? ` Esc keeps ${chordSaid(hotkey, onMac)}.` : ""}` });
+    if (!why) core.hotkey(on ? "" : hotkey).catch(() => {});
+  };
   const refresh = () => core.settings().catch(() => {});
   // closed with something typed and not saved: said, and kept for when it opens again
   const unsaved = useRef<() => string[]>(() => []);
@@ -272,9 +277,8 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
     const hookLeft = hook && hookCmd != null && hookAsk.current == null && hookCmd.trim() !== (hook.after_turn ?? "");
     // one typed for another project stays its own
     left.hook = hookLeft ? { cwd: hook.cwd, text: hookCmd } : left.hook?.cwd !== hook?.cwd ? left.hook : undefined;
-    left.keys = keysNow.trim() !== hotkeyKept() ? keysNow : undefined;
     left.server = addAsk.current == null && (adding.name.trim() || adding.target.trim()) ? adding : undefined;
-    return [left.cap != null && "the cap", left.keys != null && "the shortcut", hookLeft && "the project hook", left.server && "the MCP server",
+    return [left.cap != null && "the cap", hookLeft && "the project hook", left.server && "the MCP server",
       ...Object.entries(keys).filter(([p, k]) => k.trim() && !(signing[p] && signing[p].ok == null)).map(([p]) => `the key for ${p}`)].filter((x): x is string => !!x);
   };
   const onClose = () => {
@@ -349,7 +353,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
     core.hook().catch(() => {});
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector("[aria-labelledby=plan-welcome], [aria-label$=' key']:focus")) return;
+      if (document.querySelector("[aria-labelledby=plan-welcome], [aria-label$=' key']:focus, [data-listens]")) return;
       const st_ = subStateRef.current;
       if (st_.reading) { e.preventDefault(); e.stopPropagation(); setReading(null); return; }
       if (st_.confirming) { e.preventDefault(); e.stopPropagation(); setConfirming(null); return; }
@@ -575,10 +579,8 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
             </Section>
           </>}
             <Section title="General" label="Quick chat">
-              <Row title="Global shortcut" note={hotkeyNote ? <span role="status" className={hotkeyNote.bad ? "text-bad" : undefined}>{hotkeyNote.text}</span> : "Brings tazuna up with a new chat, from any app: for example Alt+Space or Cmd+Shift+K. Empty: off."}>
-                <input value={keysNow} onChange={(e) => { setKeysNow(e.target.value); setHotkeyNote(null); }} onKeyDown={(e) => { if (e.key === "Enter") saveHotkey(); }} aria-label="Shortcut"
-                  placeholder="none" spellCheck={false} className={`w-40 ${input}`} />
-                <button onClick={saveHotkey} className={button}>Save</button>
+              <Row title="Global shortcut" note={hotkeyNote ? <span role="status" className={hotkeyNote.bad ? "text-bad" : undefined}>{hotkeyNote.text}</span> : "Brings tazuna up with a new chat, from any app. Press it here to record another."}>
+                <ShortcutKeys keys={hotkey} onSet={saveHotkey} onListen={hearHotkey} />
               </Row>
             </Section>
           {st && <>
@@ -804,8 +806,9 @@ function Section({ title, note, label, children }: { title: string; note?: React
   return (
     // a part may come in pieces, each under its own `label` (Providers: yours, then the rest)
     <section className="mt-6 first:mt-0">
-      {note && <p className="mb-3 text-[12.5px] leading-relaxed text-muted">{note}</p>}
-      {label && <div className="mb-2 text-[12.5px] font-medium text-ink-2">{label}</div>}
+      {/* (its words stood over the heading they are about until review 55) */}
+      {label && <div className={`text-[12.5px] font-medium text-ink-2 ${note ? "" : "mb-2"}`}>{label}</div>}
+      {note && <p className="mb-2.5 mt-0.5 text-[12px] leading-relaxed text-muted">{note}</p>}
       {children && <div className="divide-y divide-line-soft rounded-lg border border-line bg-card">{children}</div>}
     </section>
   );
