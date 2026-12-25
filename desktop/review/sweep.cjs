@@ -45,8 +45,12 @@ const log = [];
     await p.reload(); await p.waitForTimeout(1100);
     return [ctx, p];
   };
+  // a box without a scrollbar that slid: the browser moves those by its own hand (what is in them takes the keyboard, or is
+  // brought into view), and nothing brings them back
+  const slid = (p) => p.evaluate(() => [...document.querySelectorAll("*")].filter((e) => (e.scrollTop > 0 && getComputedStyle(e).overflowY === "hidden") || (e.scrollLeft > 0 && getComputedStyle(e).overflowX === "hidden"))
+    .map((e) => `${e.tagName.toLowerCase()} "${String(e.className).slice(0, 60)}" by ${e.scrollTop || e.scrollLeft} px`));
   const step = async (p, name, fn) => {
-    try { await fn(); await p.waitForTimeout(350); await p.screenshot({ path: `${OUT}/${name}.png` }); log.push(`ok ${name}`); }
+    try { await fn(); await p.waitForTimeout(350); await p.screenshot({ path: `${OUT}/${name}.png` }); const off = await slid(p); if (off.length) throw new Error(`slid: ${off.join(", ")}`); log.push(`ok ${name}`); }
     // (a click that never came says what stood over its place)
     catch (e) { log.push(`FAIL ${name}: ${String(e).split("\n")[0]}${/Timeout/.test(String(e)) ? ` ${(/<.{0,160}intercepts pointer events/.exec(String(e)) ?? /waiting for .{0,160}/.exec(String(e)) ?? [""])[0]}` : ""}`); }
   };

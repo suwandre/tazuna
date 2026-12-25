@@ -31,13 +31,16 @@ What changes for you in the desktop app:
 - **A step says what came of it**: the lines an edit changed, how many tests passed. Times under a second are gone, and so are rows such as "Thought, ~17 tokens": a
   short thought is told by the step it led to. A file's row opens its diff.
 - **The start page says what will happen in one sentence**: project, branch, model, and what it may do without asking. Click a word to change it. The box then glides to its place.
-- **Keys to get around**: ⌃Tab and ⌘1 to ⌘9 for conversations, ⌘J for the terminal, ⌘B for the sidebar, ⌃⇧G for Review; in the Mac's menu bar too. ⌘/ lists them.
+- **Keys to get around**: ⌃Tab and ⌘1 to ⌘9 for conversations, ⌘J for the terminal, ⌘B for the sidebar, ⌃⇧G for Review; in the Mac's menu bar too. ⌘/ lists them. After a pick in
+  one of the message box's menus you type on at once.
 - **The sidebar can be hidden or made wider, and the terminal stands under the conversation**, as wide as it is. At the side it was 33 characters wide.
 - **A receipt can be shared as a picture**, dark or light, to copy or save. What you asked is left out unless you switch it on.
 - **Another free model is one press away** when the one you picked keeps being refused. Nothing switches by itself.
 - **Pictures and colours show.** A drawing that names no size was 0 pixels large, and a command's colours stood as codes in its output.
 - **Your own model server counts as a model.** Without Claude the start page said "No model can run yet" beside a server that worked.
 - **Going back to a conversation shows it at once**, as you left it. The shortcut for a new chat is pressed in Settings, not typed. Times follow your computer's 12 or 24 hours.
+- **One broken part no longer takes the window with it.** It turned black with nothing to press. Now that part alone stops and says so, and if all of it does, there is a page that
+  loads the window again.
 - Gone: "How the runs went" on the usage page, the Context chip and half the title in the header, one of an automation's two switches, "Loopback" in the model list.
 
 In the terminal:

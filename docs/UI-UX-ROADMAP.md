@@ -860,7 +860,9 @@ Two finished fixes came along: Auto-compact on Claude counts from 400K, and a re
 **Found while building, fixed too.** Going back to a conversation showed a new chat's page on the default model until its core had read it; it stands there at once, as it was left. A first
 message a slow core had not answered was nowhere to be seen. A dialog left the status bar bright and in use. Tab passed every button by in the Mac app. A question left open on another page
 of Settings took the first Escape, and nothing one could see happened. Settings opened from the model picker gave the focus back to nothing. A side chat floating over the conversation had
-two dark bands. The quick-chat shortcut had to be typed as text; now it is pressed. Times stood in 12 hours on a computer set to 24.
+two dark bands. The quick-chat shortcut had to be typed as text; now it is pressed. Times stood in 12 hours on a computer set to 24. After a pick in one of the message box's menus Enter
+opened the menu again instead of sending. One part of the window that failed took all of it along and left it black; now it stops alone, and there is always a way back. And one of our own
+from this review, seen on a picture for it: a command that ended in the terminal while that was put away moved the whole window 42 px up, for good. The window's frames cannot scroll any more.
 
 ## Blocked or deliberately excluded
 

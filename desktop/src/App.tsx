@@ -2041,9 +2041,9 @@ export default function App() {
     <PicturesCtx.Provider value={pictures}>
     {/* paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
         the conversation (and a side chat or subagent beside it) is a smooth sheet on it */}
-    <div className="tz-desk-grain flex h-screen flex-col overflow-hidden bg-desk">
+    <div className="tz-desk-grain tz-frame flex h-screen flex-col bg-desk">
     {/* no level of its own: a dialog in it has to lie over the status bar too */}
-    <div data-tauri-drag-region className="relative grid min-h-0 flex-1 overflow-hidden"
+    <div data-tauri-drag-region className="tz-frame relative grid min-h-0 flex-1"
       // the right column is always a track (0 px when shut), so it slides: a track that came and went was a jump cut
       // SideChat and AgentPanel float over <main> when col.over (<1372 px with sidebar) so the reading column isn't crushed
       style={{ gridTemplateColumns: [narrow ? null : sideOn ? "var(--tz-side)" : "0px", "minmax(0, 1fr)", reviewing || auto || col.over ? "0px" : agentHere ? "440px" : side ? "380px" : panelOpen ? "var(--tz-panel)" : "0px"].filter(Boolean).join(" "), transition: "grid-template-columns .18s cubic-bezier(.2, 0, 0, 1)" }}>
@@ -2052,14 +2052,14 @@ export default function App() {
         onClick={(e) => { if (e.target === e.currentTarget) setNavOpen(false); }}
         className="tz-enter fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[248px] max-w-none shadow-[var(--shadow-pop)] open:flex backdrop:bg-scrim">
         {sidebar}
-      </dialog> : <div inert={!sideOn} className="relative flex min-h-0 justify-end overflow-hidden"><div className="flex w-[var(--tz-side)] flex-none">{sidebar}</div>
+      </dialog> : <div inert={!sideOn} className="tz-frame relative flex min-h-0 min-w-0 justify-end"><div className="flex w-[var(--tz-side)] flex-none">{sidebar}</div>
         {sideOn && <PanelEdge of="side" w={bar.w} max={bar.max} onSize={(w) => { setSideKept(w); localStorage.setItem(SIDE_W, String(w)); }} className="right-0 w-2 before:right-0" />}</div>}
       {/* relative: the review is a pane over the conversation (header and box too), not a dialog over the window. tz-keep: the
           reading column centred in the sheet, gliding with the work panel's slide, its text on the box's edges where
           scrollbars always show (design review 14; styles.css .tz-col); a side chat or a subagent's sheet beside it centres
           it in what is left, as before. --tz-lights: where the Mac's traffic lights end on its top row, with no sidebar beside it */}
       <div className="flex min-h-0 min-w-0 flex-col" style={{ "--tz-lights": noSide && macOverlay ? "calc(92 * var(--tz-pt) - 8px)" : "0px" } as CSSProperties}>
-      <main className={`relative mr-2 mt-[calc(8*var(--tz-pt))] flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden rounded-xl bg-main shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""} ${side || agentHere ? "" : "tz-keep"}`}>
+      <main className={`tz-frame relative mr-2 mt-[calc(8*var(--tz-pt))] flex min-h-0 min-w-0 flex-1 flex-col rounded-xl bg-main shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""} ${side || agentHere ? "" : "tz-keep"}`}>
         {/* the window's top row (design review 12, A2): 40 points, centred on the traffic lights' line whatever the text size
             (`--tz-pt`, styles.css); with no sidebar on a Mac the lights sit on it, so it starts after them. A drag region,
             its title too */}
@@ -2222,20 +2222,20 @@ export default function App() {
       </main>
       {/* the terminal, a sheet of its own under the conversation's (its button moves it to the work panel): it comes up from
           the window's foot at its whole height, so its lines do not break anew as it slides. Kept once opened: put away, what
-          runs in it goes on */}
+          runs in it goes on. Shown at once as it opens: what is still hidden does not take the keyboard */}
       {inTauri && termAt === "bottom" && termSeen && <div data-term inert={!termOn} style={{ height: termOn ? "calc(var(--tz-term-h) + 8px)" : "0px" }}
-        className={`relative flex-none transition-[height,visibility] duration-[.18s] ease-calm ${termOn ? "" : "invisible"}`}>
-        <section aria-label="Terminal" className={`absolute inset-x-0 top-2 mr-2 flex h-[var(--tz-term-h)] flex-col overflow-hidden rounded-t-xl bg-term shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""}`}>
+        className={`relative flex-none duration-[.18s] ease-calm ${termOn ? "transition-[height]" : "invisible transition-[height,visibility]"}`}>
+        <section aria-label="Terminal" className={`absolute inset-x-0 top-2 mr-2 tz-frame flex h-[var(--tz-term-h)] flex-col rounded-t-xl bg-term shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""}`}>
           <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} at="bottom" onMove={moveTerminal} onHide={hideTerminal} /></Suspense></Part></section>
         {termOn && <PanelEdge of="term" w={term.h} max={term.max} onSize={(h) => { setTermKept(h); localStorage.setItem(TERM_H, String(h)); }} className="top-0 h-3 before:top-[3.5px]" />}
       </div>}
       </div>
-      {agentHere && !col.over ? <div data-fades="under" className="flex min-h-0 justify-end overflow-hidden"><Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
+      {agentHere && !col.over ? <div data-fades="under" className="tz-frame flex min-h-0 min-w-0 justify-end"><Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></Part></div>
-        : side && !col.over ? <div data-fades="under" className="flex min-h-0 justify-end overflow-hidden"><Part name="The side chat"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
+        : side && !col.over ? <div data-fades="under" className="tz-frame flex min-h-0 min-w-0 justify-end"><Part name="The side chat"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
           onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} /></Part></div>
-        : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="flex min-h-0 min-w-0 flex-1 justify-end overflow-hidden"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}>
+        : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="tz-frame flex min-h-0 min-w-0 flex-1 justify-end"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}>
             <WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} /></Part></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
           {!reviewing && !auto && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="-left-2 w-3 before:left-[3.5px]" />}</div>}

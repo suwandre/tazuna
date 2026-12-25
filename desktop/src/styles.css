@@ -557,6 +557,10 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
    desk: with it at 0 the window's grid stood on a level of its own over it, and so every dialog's backdrop ended above the
    status bar, which stayed bright and could be pressed (review 55) */
 .tz-desk-grain { position: relative; isolation: isolate; }
+/* the window's frames never scroll. `hidden` still does by the browser's own hand, where something in it is brought into
+   view or takes the keyboard, and nothing brings it back: a command that ended in the terminal put away below the window's
+   foot took the whole window 42 px up with it */
+.tz-frame { overflow: clip; }
 .tz-desk-grain::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: -1; opacity: .028;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E"); }
 .dark .tz-desk-grain::before { opacity: .022; }

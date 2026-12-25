@@ -277,7 +277,12 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - The terminal stands along the foot of the conversation, as wide as it is (design review 55, ⌘J or ⌃`): in the work panel's
   300 px every line of a test run or of `ls -la` broke. It is a ground of its own on the desk (`term`), 280 px high at first,
   its upper edge dragged from 120 px to what leaves the conversation 300. "Move it to the work panel" puts it there as a tab,
-  and back; the choice is kept. Put away, what runs in it goes on, with a dot on the header's button.
+  and back; the choice is kept. Put away, what runs in it goes on, with a dot on the header's button. It has the keyboard
+  each time it comes up. Its scrollbar is the app's, 7 px and round, not xterm.js's grey block.
+- The window's frames never scroll (`tz-frame`, styles.css: `overflow: clip`): the window itself, its three columns, the
+  sheet and the terminal's. `overflow: hidden` has no scrollbar but still scrolls by the browser's own hand, where something
+  in it takes the keyboard or is brought into view, and nothing brings it back: a command that ended in the terminal put
+  away took the whole window 42 px up. `review/sweep.cjs` looks for a box that slid in every step (design review 55).
 - The work panel has tabs on the window's top row (design review 14, S2-a of `mockups/v14.html`; App.tsx `WorkPanel`, a
   Segmented as a tablist over its panels): Work (its sections) and, where it was moved there, Terminal, a `live` dot on Terminal while a command runs
   there out of sight; the tab is kept while the window runs, across conversations, but the panel's switch (⌘\, the
@@ -869,7 +874,12 @@ Design review 29 went through every screen in grayscale, every control's states 
 - Tab reaches every button. WebKit on a Mac passes them by unless the system says otherwise; the shell turns that on for the
   window (`tab_to_buttons`, src-tauri/src/main.rs; design review 55), and what the message box needs has its own `tabIndex`.
   A dialog that closes gives the focus back to what opened it, or to the message box where that is gone: what is typed next
-  never goes nowhere.
+  never goes nowhere. A pick in one of the message box's menus gives it back to the box too (Enter after it opened the same
+  menu again), and ⌘/Ctrl+Enter commits from anywhere in the commit's box.
+- A part that throws stops alone (`Part`, Stopped.tsx; design review 55): it took the whole window along, black, with
+  nothing to press. What can be shut shuts, and a toast says so; the conversation and the panels say it in their place, with
+  "Try again"; and where all of the window is gone, a page says what is safe, with "Load it again" (and "Without plugins"
+  where one runs). A new page, panel or sheet in App.tsx goes into a `Part`; a plugin's own places have theirs (`Slot`).
 - The Mac's menu bar (File, Edit, View, Window, Help) has the window's own actions with their keys, each doing what its key
   does. ⌘W closes what is on top: the terminal's session that has the keyboard, a menu or a dialog, a review or the automations
   over the conversation, what stands beside it, the conversation (one at work goes on), and from the start page the window.

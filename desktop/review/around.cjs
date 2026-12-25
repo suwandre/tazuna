@@ -107,7 +107,12 @@ const tests = {
     await t.k.press(`${M}+j`); await t.wait(900); const m = await t.rect('main'), r = await t.rect('[data-term] section'); check('at the foot, as wide as the sheet', Math.abs(r.w - m.w) <= 1 && r.h === 280 && r.y > m.y + m.h - 1, [r, m]);
     same('the keyboard is in it', await t.core(() => !!document.activeElement?.closest('.xterm')), true);
     await t.k.press('Control+`'); await t.wait(500); check('put away: the keyboard in the box, the sheet whole', await t.at() === 'Message' && (await t.rect('main')).h > 800, [await t.at(), await t.rect('main')]);
-    await t.k.press(`${M}+j`); await t.wait(500); same('and back: the same one', await term.getByRole('tab').count(), 1);
+    // what runs in it goes on out of sight, and its end moves nothing (its tab's new name was brought into view, the whole
+    // window with it)
+    const inIt = () => t.core(() => !!document.activeElement?.closest('.xterm')), place = () => t.core(() => ['main', 'aside', '[data-composer]'].map((s) => Math.round(document.querySelector(s).getBoundingClientRect().top)));
+    const stood = await place(), run = async (name) => { await t.core((n) => window.__TERM__.busy(window.__TERM__.ids()[0], n), name); await t.wait(250); };
+    await run('npm'); await run(''); same('a command that ends while it is away: the window stands still', await place(), stood);
+    await t.k.press(`${M}+j`); await t.wait(500); same('and back: the same one, the keyboard in it', [await term.getByRole('tab').count(), await inIt()], [1, true]);
     await t.p.getByRole('button', { name: 'Move it to the work panel' }).click(); await t.wait(700); same('moved to the panel', [await t.p.locator('#tz-panel-term .xterm').count(), await term.count()], [1, 0]);
     await t.p.getByRole('button', { name: 'Move it under the conversation' }).click(); await t.wait(700); same('and back under', [await t.p.locator('#tz-panel-term .xterm').count(), await term.locator('.xterm').count()], [0, 1]);
     // its scrollbar is the app's, not the library's grey block

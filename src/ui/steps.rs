@@ -377,6 +377,11 @@ fn head(d: &Did<'_>, s: &Session, th: &Theme, width: usize, open: bool, shown: b
             if d.failed {
                 said.push(Span::styled("  not changed", st(th.err)));
             } else if wrote.is_none() || added + removed > 0 {
+                // (a line changed twice counts twice here, and once at the end of the reply: "×2" says why they differ)
+                let n = d.calls.iter().filter(|c| !c.1.error).count();
+                if n > 1 && wrote.is_none() {
+                    said.push(Span::styled(format!("  ×{n}"), st(th.dim)));
+                }
                 said.extend(counts(added, removed, th));
             }
             let what = text(short_end(&d.key, room(&said)));
@@ -634,7 +639,7 @@ mod tests {
         ]);
         assert_eq!(drawn(&s, &view(), 80), [
             "⌁ read     src/retry.mjs  tests/retry.test.mjs",
-            "✓ edited   src/retry.mjs  +3 −2",
+            "✓ edited   src/retry.mjs  ×2  +3 −2",
             "   -     await wait(n);",
             "   +     await sleep(n);",
             "   … 3 more changed lines  ▸",
