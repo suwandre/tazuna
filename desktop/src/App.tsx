@@ -40,7 +40,7 @@ import { ConvNumbers, NumbersSoon } from "./components/Stats";
 import { StatusBar } from "./components/StatusBar";
 import { getVersion } from "@tauri-apps/api/app";
 import * as demo from "./lib/demo";
-import { checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock, short } from "./lib/fromView";
+import { checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, shown, standingAt, unsaved, usage as viewUsage, went, type Clock, short } from "./lib/fromView";
 import { keyId } from "./lib/keys";
 import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
 import { base, folderNames, isWorktree } from "./lib/folders";
@@ -650,7 +650,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const p = t.side ? threads[t.side] : t, name = p?.view ? called(p.tid, p.view) : "A conversation";
     return [{ key: t.tid, name: t.side ? `Side chat: ${name}` : name, state: v?.asking ? "asking" as const : "working" as const, since: sinceOf(t.tid), behind }];
   });
-  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), flying: (flights.current[active] ?? []).map((f) => f.text), busyStart: !!cur?.busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
+  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), flying: (flights.current[active] ?? []).filter((f) => !view || !shown(view, f)).map((f) => f.text), busyStart: !!cur?.busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -1394,12 +1394,11 @@ export default function App() {
   const refused = refusedIn(active, view);
   // why the queue does not go on by itself
   const onHold = error ? "tazuna stopped" : !busyView(view) && failedLast(view) ? "the last reply failed" : undefined;
-  // (one sent before the core's first view stands in it from the start: its box was empty, and nothing said it went. A first
-  // one the core has not answered in a moment does too; not at once, for a message it refuses is back in the box sooner, and
-  // not a command, which may add no message at all)
-  const onItsWay = inTauri && flying.length > 0 && (!view || !view.blocks.length && !flying[0].startsWith("/"));
-  const late = useAfter(onItsWay, view ? 150 : 0, active);
-  const onWay = onItsWay && (!view || late) ? flying.map((text) => ({ role: "user" as const, text })) : [];
+  // (one sent before the core's first view stands in it from the start: its box was empty, and nothing said it went. One the
+  // core has not answered in a moment does too; not at once, for a message it refuses is back in the box sooner, and not a
+  // command, which may add no message at all)
+  const onItsWay = inTauri ? flying.filter((t) => !view || !t.startsWith("/")) : [], late = useAfter(onItsWay.length > 0, view ? 150 : 0, active);
+  const onWay = !view || late ? onItsWay.map((text) => ({ role: "user" as const, text })) : [];
   const messages: Message[] = [...(view ? viewMessages(view, refused) : inTauri ? [] : demo.messages), ...onWay, ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
   // a conversation the agent looked up (components/Earlier.tsx), opened at the message it was about. It is named as the tool
   // names it; one older than the list goes back to is asked for with all of its folder's, and found once they are here. Also one
@@ -2115,7 +2114,7 @@ export default function App() {
           otherFree={otherFree} onOtherFree={inTauri ? goOnWith : undefined}
           // (a model server of your own has its key in its dialog, not among the providers: review 55)
           onProviders={inTauri ? (p) => { const own = p == null && choice?.model_server && models?.servers?.find((s) => s.url === choice.url); if (own) { setManageServers(own.url); return; } setKeyFocus(p ?? null); settingsAt("Providers"); } : undefined}
-          waiting={busy ? view?.waiting : null} provider={choice?.provider} /></SubOpen.Provider></MarkdownPeekCtx.Provider>}
+          waiting={busy ? view?.waiting : null} quietSince={busy ? view?.quiet_since : null} provider={choice?.provider} /></SubOpen.Provider></MarkdownPeekCtx.Provider>}
         </div>
         {diff && <DiffView diff={diff} onClose={() => setDiff(null)} />}
         {reviewing && <ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}

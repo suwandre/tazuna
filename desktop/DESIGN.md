@@ -394,7 +394,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   the window, shown queued under it (as is one the core holds, sent in the moment between a reply and its checks: its
   `queued` prompt is no turn and no title until it starts), kept on disk until it goes, and goes when the reply ends, one at a time (the next
   when the reply before it has ended); Stop puts all that wait back in the box (sent on at once, they went to
-  the agent the moment the reply was stopped).
+  the agent the moment the reply was stopped). One sent from the terminal goes straight to Claude, which may take it in
+  at the reply's next step: it then stands where it was taken in, the reply's part before it above it and the answer to
+  both below, with no Edit (the reply's files go back to before both messages).
 - A call tried again says so while the reply runs, in its place ("The provider is rate limiting this model | 2 tries
   failed | next try in 12 s", "trying again" where the core sends no time), with two quiet text actions, Stop and Change
   model (it stops the reply, then the model picker opens); it goes once the reply's text comes, or becomes the error card

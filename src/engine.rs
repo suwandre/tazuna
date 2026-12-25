@@ -280,6 +280,9 @@ fn tool_list(mode: &str, web: bool) -> Vec<Value> {
         if search && t["name"] == "bash" {
             d.push_str(" Search with grep, find files with glob and read with read: not through bash (no grep, find, ls, cat, head, tail or sed -n here).");
         }
+        if t["name"] == "bash" && headless() {
+            d.push_str(crate::mcp::KEEP_RULE);
+        }
         json!({"type": "function", "function": {"name": t["name"], "description": d, "parameters": t["inputSchema"]}})
     }).collect();
     if search {
@@ -1458,10 +1461,17 @@ fn headless() -> bool {
     std::env::var_os("TAZUNA_HEADLESS").is_some()
 }
 
-/// Uncommitted changes in the working tree (outside a git repo: assume yes, so nothing is nudged).
-fn repo_changed() -> bool {
-    std::process::Command::new("git").args(["status", "--porcelain"]).output()
-        .map_or(true, |o| !o.status.success() || !o.stdout.is_empty())
+/// The commit `dir` stands on; None outside a git repo and before its first commit.
+fn head_of(dir: &std::path::Path) -> Option<String> {
+    std::process::Command::new("git").arg("-C").arg(dir).args(["rev-parse", "--verify", "-q", "HEAD"]).output().ok()
+        .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+}
+
+/// Uncommitted changes in the working tree, or commits made since `start` (outside a git repo: assume yes, so nothing is
+/// nudged). A task that asks for a commit leaves a clean tree, and was told twice that it had changed nothing (2026-12-24).
+fn repo_changed(dir: &std::path::Path, start: Option<&str>) -> bool {
+    std::process::Command::new("git").arg("-C").arg(dir).args(["status", "--porcelain"]).output()
+        .map_or(true, |o| !o.status.success() || !o.stdout.is_empty()) || head_of(dir).as_deref() != start
 }
 
 impl Loop {
@@ -1979,6 +1989,8 @@ impl Loop {
         // `acted`: this run called a tool (a chat that says what it does next and stops there is nudged on only then)
         // `carry_ons`: the nudges on a stopped announcement, each after a tool call since the one before
         let (mut nudges, mut answered, mut acted, mut carry_ons) = (0, String::new(), false, 0);
+        let here = std::env::current_dir().unwrap_or_default();
+        let head = if headless() && !followup { head_of(&here) } else { None };
         let (mut green, mut told) = (None, false);
         // experiment (TAZUNA_BASELINE): what already fails on the last commit, found while the agent starts reading; told
         // once, with the first test run after it is known (verify.rs suite_baseline)
@@ -2042,6 +2054,11 @@ impl Loop {
             // the tries of a call that never answered: in this run, not the next one's first call
             if UNCOUNTED.get() > 0 {
                 r["tazuna_uncounted"] = json!(UNCOUNTED.replace(0));
+            }
+            // servers the task was to leave behind: `--run` ends here, and nobody else knows of them
+            let kept = crate::mcp::still_running();
+            if !kept.is_empty() {
+                r["left_running"] = kept.iter().map(|(pid, cmd)| json!({"pid": pid, "command": cmd})).collect();
             }
             (s.out)(&r);
             if let Some(id) = settling {
@@ -2451,7 +2468,7 @@ impl Loop {
                 // in one turn, 90 s apart, and one nudge left it at the second (2026-12-09)
                 let stalled = !headless() && acted && carry_ons < 5 && announces(&text);
                 if (nudges < 2 || stalled) && !followup && !done && std::env::var_os("TAZUNA_NO_NUDGE").is_none()
-                    && (text.trim().is_empty() || (headless() && !repo_changed()) || stalled) {
+                    && (text.trim().is_empty() || (headless() && !repo_changed(&here, head.as_deref())) || stalled) {
                     nudges += 1;
                     if !text.trim().is_empty() && !text.trim_start().starts_with("DONE") {
                         answered = text.clone();
@@ -3510,6 +3527,30 @@ impl<R: std::io::Read> std::io::Read for Stoppable<R> {
     }
 }
 
+/// Notes when a stream last sent something, for the limit on its silence (`silence`). Keep-alive comments alone don't count.
+struct Heard<R>(R, Arc<Mutex<std::time::Instant>>);
+
+impl<R: std::io::Read> std::io::Read for Heard<R> {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = self.0.read(buf)?;
+        if !buf[..n].split(|b| *b == b'\n').all(|l| l.trim_ascii().is_empty() || l.starts_with(b":")) {
+            *self.1.lock().unwrap() = std::time::Instant::now();
+        }
+        Ok(n)
+    }
+}
+
+/// How long a stream may send nothing, or keep-alive comments only, before its call is given up. Debug builds take a
+/// shorter one for tests (`TAZUNA_SILENCE_SECS`).
+fn silence() -> Duration {
+    let short = cfg!(debug_assertions).then(|| std::env::var("TAZUNA_SILENCE_SECS").ok()?.parse().ok()).flatten();
+    Duration::from_secs(short.unwrap_or(900))
+}
+/// The most a streamed reply may take in all; one that is not streamed has `silence()`, it says nothing until it is done.
+const LONGEST_STREAM: Duration = Duration::from_secs(3600);
+/// The start of the error of a call given up for its silence.
+const SILENT: &str = "the provider sent nothing for";
+
 /// Set by the session's engine: a streamed reply's text and reasoning go out as they arrive (`read_streaming`).
 static STREAM_TO_UI: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -3802,8 +3843,9 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
     }
     // a call that times out is tried again with twice the time (up to 15 minutes): a slow provider's long reasoning answer
     // (MiMo V2.6 Pro at the official ~30 tok/s) takes over 3 minutes and was cut off at 180 s on every try. The limit is on
-    // the reply's start; a stream that has started may run 15 minutes: cut at 180 s, UnoRouter's slow Luna calls were
-    // billed anyway (with the input twice) and then sent again.
+    // the reply's start: cut at 180 s in the middle, UnoRouter's slow Luna calls were billed anyway (with the input twice)
+    // and then sent again. A stream that has started runs on while it sends something: until 0.16.1 it was cut after 15
+    // minutes in all, so a long answer was thrown away, paid for and asked for again (2026-12-24, Harness Leaderboard tasks).
     // Shannon queues GPT calls before the first token (median 69 s, up to 396 s for gpt-6-luna) and bills a call tazuna
     // gave up on: a 180 s limit sent the first request of a run three times
     let mut limit = if url.contains("shannonapi") { Duration::from_secs(600) } else { CALL_TIMEOUT };
@@ -3824,7 +3866,7 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             }
         }
         let req = http.post(format!("{url}/{path}")).config().timeout_recv_response(Some(limit))
-            .timeout_global(Some(Duration::from_secs(900))).build().header("Content-Type", "application/json");
+            .timeout_global(Some(if stream { LONGEST_STREAM } else { silence() })).build().header("Content-Type", "application/json");
         let req = match api {
             // a sign-in's Messages (Copilot's Claude) take its token as a bearer, as Copilot's proxy asks
             Api::Messages if sign_in.is_some() => req.header("Authorization", format!("Bearer {key}")).header("anthropic-version", "2023-06-01"),
@@ -3856,7 +3898,8 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
         // a summary call's text stays off the screen; its waits and the stall limit stay
         let hide = HIDE_TEXT.load(Ordering::Relaxed);
         let (done, reply) = std::sync::mpsc::channel();
-        let c = cancel.clone();
+        let (c, heard) = (cancel.clone(), Arc::new(Mutex::new(std::time::Instant::now())));
+        let h = heard.clone();
         std::thread::spawn(move || {
             let sent = req.send(&payload).and_then(|mut r| {
                 let status = r.status().as_u16();
@@ -3864,9 +3907,11 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
                 let body = r.body_mut().with_config().limit(50 << 20);
                 let text = if status == 200 && to_ui {
                     let quiet = c.clone();
-                    read_streaming(Stoppable(body.reader(), c), api, stall_limit(), &mut |e| if !quiet.load(Ordering::Relaxed) && !(hide && e["type"] == "stream_event") { emit(e) }).map_err(ureq::Error::Io)?
+                    read_streaming(Stoppable(Heard(body.reader(), h), c), api, stall_limit(), &mut |e| if !quiet.load(Ordering::Relaxed) && !(hide && e["type"] == "stream_event") { emit(e) }).map_err(ureq::Error::Io)?
                 } else {
-                    body.read_to_string()?
+                    let mut text = Vec::new();
+                    std::io::Read::read_to_end(&mut Stoppable(Heard(body.reader(), h), c), &mut text)?;
+                    String::from_utf8_lossy(&text).into_owned()
                 };
                 Ok((status, text, after))
             });
@@ -3878,6 +3923,10 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) if stop_pending() => {
                     cancel.store(true, Ordering::Relaxed);
                     bail!("stopped");
+                }
+                Err(std::sync::mpsc::RecvTimeoutError::Timeout) if heard.lock().unwrap().elapsed() >= silence() => {
+                    cancel.store(true, Ordering::Relaxed);
+                    break Err(ureq::Error::Io(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("{SILENT} {} minutes", silence().as_secs() / 60))));
                 }
                 Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
                 Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => bail!("the model call ended without a reply"),
@@ -3902,6 +3951,8 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             Err(e) if wait > 0 => {
                 if matches!(e, ureq::Error::Timeout(_)) {
                     limit = (limit * 2).min(Duration::from_secs(900));
+                    UNCOUNTED.set(UNCOUNTED.get() + 1);
+                } else if e.to_string().contains(SILENT) {
                     UNCOUNTED.set(UNCOUNTED.get() + 1);
                 }
                 retry(&e.to_string(), Duration::from_secs(wait));
@@ -4817,6 +4868,19 @@ mod tests {
     }
 
     #[test]
+    fn a_stream_is_silent_until_it_sends_more_than_keep_alives() {
+        let old = std::time::Instant::now() - Duration::from_secs(60);
+        let heard = |bytes: &[u8]| {
+            let at = Arc::new(Mutex::new(old));
+            std::io::copy(&mut super::Heard(bytes, at.clone()), &mut std::io::sink()).unwrap();
+            let at = *at.lock().unwrap();
+            at > old
+        };
+        assert!(!heard(b"") && !heard(b": processing\n\n") && !heard(b"\r\n: held\n\n: held\n"));
+        assert!(heard(b"data: {}\n\n") && heard(b": held\n\ndata: {}\n") && heard(b"ta\": 1}"), "any piece of an event counts");
+    }
+
+    #[test]
     fn a_streamed_reply_reaches_the_screen_as_it_comes() {
         let sse_text = "data: {\"choices\":[{\"delta\":{\"reasoning\":\"let me \"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"reasoning\":\"think\"}}]}\n\n\
                         data: {\"choices\":[{\"delta\":{\"content\":\"Hel\"}}]}\n\ndata: {\"choices\":[{\"delta\":{\"content\":\"lo\"}}]}\n\ndata: [DONE]\n";
@@ -4876,6 +4940,29 @@ mod tests {
         unsafe { std::env::set_var("TAZUNA_NO_METADATA", "1") };
         assert!(super::attributed("https://api.mistral.ai/v1", body)["metadata"].is_null());
         unsafe { std::env::remove_var("TAZUNA_NO_METADATA") };
+    }
+
+    #[test]
+    fn a_commit_counts_as_a_change() {
+        let dir = std::env::temp_dir().join(format!("tazuna-committed-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(super::repo_changed(&dir, None), "outside git: assume yes");
+        let git = |a: &[&str]| std::process::Command::new("git").arg("-C").arg(&dir).args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(a).output().unwrap();
+        git(&["init", "-q"]);
+        assert!(!super::repo_changed(&dir, super::head_of(&dir).as_deref()), "no commit yet, nothing written");
+        std::fs::write(dir.join("a.go"), "package a\n").unwrap();
+        assert!(super::repo_changed(&dir, None), "a new file");
+        git(&["add", "."]);
+        git(&["commit", "-qm", "base"]);
+        assert!(super::repo_changed(&dir, None), "the first commit");
+        let start = super::head_of(&dir);
+        assert!(start.is_some() && !super::repo_changed(&dir, start.as_deref()), "nothing since the start");
+        git(&["checkout", "-qb", "work"]);
+        assert!(!super::repo_changed(&dir, start.as_deref()), "a new branch alone is no change");
+        std::fs::write(dir.join("a.go"), "package a\n\nfunc F() {}\n").unwrap();
+        git(&["commit", "-qam", "work"]);
+        assert!(super::repo_changed(&dir, start.as_deref()), "committed on the branch, clean tree");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

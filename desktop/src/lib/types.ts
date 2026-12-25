@@ -136,7 +136,8 @@ export type Message =
       /** what the core says about the conversation itself, not an error: a saved one whose model cannot run here now, the
        * own loop's auto-compaction gone off for the conversation */
       info?: string[];
-      /** its turn went on under a "Context compacted" divider: this part is done, its steps go on in the block below */
+      /** its turn went on under a "Context compacted" divider, or under a message claude took in on the way: this part is done,
+       * its steps go on in the block below */
       cut?: boolean;
       /** the subagents it started in the background: a card under the answer, which outlives the fold (mockups/v15.html, E) */
       subs?: Sub[] }
