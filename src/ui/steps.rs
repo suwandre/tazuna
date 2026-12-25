@@ -307,15 +307,15 @@ fn peek(d: &Did<'_>, th: &Theme, width: usize) -> Vec<Prefixed> {
     let tabs = |l: &str| l.replace('\t', "    ");
     let (o, n): (Vec<String>, Vec<String>) = (old.lines().map(tabs).collect(), new.lines().map(tabs).collect());
     let (or, nr): (Vec<&str>, Vec<&str>) = (o.iter().map(String::as_str).collect(), n.iter().map(String::as_str).collect());
-    let (p, q) = common_ends(&or, &nr);
-    let (gone, came) = (&or[p..or.len() - q], &nr[p..nr.len() - q]);
+    let all = line_diff(&or, &nr);
+    let (gone, came) = all.iter().position(|x| x.0.is_none() || x.1.is_none()).map_or((vec![], vec![]), |k| change_at(&all, k));
     let less = gone.len().min(4 - came.len().min(2));
     let more = came.len().min(4 - less);
-    let rows: Vec<(char, usize, &str, Option<(usize, usize)>)> = gone.iter().take(less).enumerate().map(|(j, l)| ('-', p + j, *l, came.get(j).and_then(|r| changed_span(l, r))))
-        .chain(came.iter().take(more).enumerate().map(|(j, l)| ('+', p + j, *l, gone.get(j).and_then(|r| changed_span(l, r))))).collect();
+    let rows: Vec<(char, usize, &str, Option<(usize, usize)>)> = gone.iter().take(less).enumerate().map(|(j, &a)| ('-', a, or[a], came.get(j).and_then(|&b| changed_span(or[a], nr[b]))))
+        .chain(came.iter().take(more).enumerate().map(|(j, &b)| ('+', b, nr[b], gone.get(j).and_then(|&a| changed_span(nr[b], or[a]))))).collect();
     // deep code starts at its fourth column at most: here is what changed, not how deep it stands
     let deep = rows.iter().filter(|r| !r.2.trim().is_empty()).map(|r| r.2.len() - r.2.trim_start_matches(' ').len()).min().unwrap_or(0).saturating_sub(4);
-    let w = at.map_or(0, |a| (a + p + less.max(more)).to_string().len());
+    let w = at.map_or(0, |a| (a + rows.iter().map(|r| r.1).max().unwrap_or(0)).to_string().len());
     let mut out: Vec<Prefixed> = vec![];
     for (sign, k, text, mark) in rows {
         let fg = if sign == '-' { th.err } else { th.ok };
@@ -650,6 +650,25 @@ mod tests {
         // narrow: what is named gives way, its result stays
         let narrow = drawn(&s, &view(), 36);
         assert!(narrow[0].starts_with("⌁ read     src/retry.mjs") && narrow[0].ends_with("+1 more") && narrow.iter().any(|l| l.ends_with("4 pass")), "{narrow:#?}");
+    }
+
+    /// An edit's text holds lines it left as they were, also between two changes: they count as neither gone nor come, and
+    /// stand once, as context, where the edit is opened.
+    #[test]
+    fn a_line_an_edit_kept_is_no_change() {
+        let (old, new) = ("import a;\nlet n = 0;\n\nawait wait(5);\nassert(1);\nend", "import b;\nlet n = 0;\n\nawait sleep(5);\nassert(2);\nend");
+        let s = with(&[("Edit", edit("/p/t.mjs", old, new), "ok")]);
+        assert_eq!(drawn(&s, &view(), 80), ["✓ edited   t.mjs  +3 −3", "   - import a;", "   + import b;", "   … 4 more changed lines  ▸"]);
+        let open = |s: &Session| drawn(s, &View { expand_all: true, ..view() }, 80).into_iter().filter_map(|l| l.trim_start().strip_prefix(BAR.trim_end()).map(str::to_string)).collect::<Vec<_>>();
+        assert_eq!(open(&s), [" - import a;", " + import b;", "   let n = 0;", "", " - await wait(5);", " - assert(1);", " + await sleep(5);", " + assert(2);", "   end"].map(|l| l.trim_end().to_string()));
+        // a long stretch between two changes folds as it does at the ends: three lines, a fold mark, three lines
+        let kept = |n: usize| (0..n).map(|i| format!("k{i}\n")).collect::<String>();
+        for (n, lines) in [(7, "k0 k1 k2 k3 k4 k5 k6"), (8, "k0 k1 k2 k5 k6 k7"), (12, "k0 k1 k2 k9 k10 k11")] {
+            let s = with(&[("Edit", edit("/p/t.mjs", &format!("a\n{}b", kept(n)), &format!("A\n{}B", kept(n))), "ok")]);
+            assert_eq!(open(&s).iter().map(|l| l.trim()).filter(|l| l.starts_with('k')).collect::<Vec<_>>().join(" "), lines);
+            let folds = drawn(&s, &View { expand_all: true, ..view() }, 80).iter().filter(|l| l.trim() == "⋯").count();
+            assert_eq!(folds, usize::from(n > 7), "{n}");
+        }
     }
 
     #[test]

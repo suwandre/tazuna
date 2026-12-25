@@ -329,17 +329,58 @@ pub fn locate(path: &std::path::Path, needle: &str) -> Option<Located> {
     Some((line, if line > 1 { near(line - 2) } else { None }, near(line - 1 + needle.lines().count())))
 }
 
-/// How many lines two texts share at their start and, after those, at their end.
-pub fn common_ends(o: &[&str], n: &[&str]) -> (usize, usize) {
+/// A line of an edit's old text and its place in the new one: both, or only one where it went or came.
+pub type Paired = (Option<usize>, Option<usize>);
+
+/// An edit's old text beside its new one, line by line, as git tells them apart: what went stands before what came in its
+/// place. Past 250,000 pairs of lines only what the two share at either end counts as kept.
+pub fn line_diff(o: &[&str], n: &[&str]) -> Vec<Paired> {
     let p = o.iter().zip(n).take_while(|(a, b)| a == b).count();
-    (p, o[p..].iter().rev().zip(n[p..].iter().rev()).take_while(|(a, b)| a == b).count())
+    let q = o[p..].iter().rev().zip(n[p..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let (a, b) = (&o[p..o.len() - q], &n[p..n.len() - q]);
+    let mut out: Vec<Paired> = (0..p).map(|k| (Some(k), Some(k))).collect();
+    let (mut i, mut j, mut came) = (0, 0, vec![]);
+    if a.len() * b.len() <= 250_000 {
+        // how many lines the two still have in common from each pair of places on
+        let w = b.len() + 1;
+        let mut left = vec![0u32; (a.len() + 1) * w];
+        for i in (0..a.len()).rev() {
+            for j in (0..b.len()).rev() {
+                left[i * w + j] = if a[i] == b[j] { left[(i + 1) * w + j + 1] + 1 } else { left[(i + 1) * w + j].max(left[i * w + j + 1]) };
+            }
+        }
+        while i < a.len() && j < b.len() {
+            if a[i] == b[j] {
+                out.append(&mut came);
+                out.push((Some(p + i), Some(p + j)));
+                (i, j) = (i + 1, j + 1);
+            } else if left[i * w + j + 1] >= left[(i + 1) * w + j] {
+                came.push((None, Some(p + j)));
+                j += 1;
+            } else {
+                out.push((Some(p + i), None));
+                i += 1;
+            }
+        }
+    }
+    out.extend((p + i..p + a.len()).map(|k| (Some(k), None)));
+    out.append(&mut came);
+    out.extend((p + j..p + b.len()).map(|k| (None, Some(k))));
+    out.extend((0..q).map(|k| (Some(o.len() - q + k), Some(n.len() - q + k))));
+    out
 }
 
-/// The lines an edit adds and removes: the lines its old and new text share at either end are context, not change.
+/// The change that begins at `at`: the old lines that went, and the new ones that came in their place.
+pub fn change_at(d: &[Paired], at: usize) -> (Vec<usize>, Vec<usize>) {
+    let gone: Vec<usize> = d[at..].iter().map_while(|x| x.0.filter(|_| x.1.is_none())).collect();
+    let came = d[at + gone.len()..].iter().map_while(|x| x.1.filter(|_| x.0.is_none())).collect();
+    (gone, came)
+}
+
+/// The lines an edit adds and removes: what its old and new text share is context, not change.
 pub fn change_counts(old: &str, new: &str) -> (u64, u64) {
-    let (o, n): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
-    let (p, q) = common_ends(&o, &n);
-    ((n.len() - p - q) as u64, (o.len() - p - q) as u64)
+    let d = line_diff(&old.lines().collect::<Vec<_>>(), &new.lines().collect::<Vec<_>>());
+    (d.iter().filter(|x| x.0.is_none()).count() as u64, d.iter().filter(|x| x.1.is_none()).count() as u64)
 }
 
 /// A file a run changed with its edit tools (the line under its answer): the lines added and removed, or written over
@@ -3661,6 +3702,26 @@ pub fn random_run(seed: u64, mut then: impl FnMut(&mut Session, usize, &mut dyn 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An edit's two texts side by side: each line of either once and in order, only equal lines beside each other, what
+    /// went before what came, and as few of both as can be (counted here by hand).
+    #[test]
+    fn an_edits_lines_stand_beside_each_other() {
+        let lines = |t: &'static str| t.split_whitespace().collect::<Vec<_>>();
+        for (old, new, added, removed) in [("", "", 0, 0), ("a", "", 0, 1), ("", "a b", 2, 0), ("a b c", "a b c", 0, 0), ("a b c d", "x b c y", 2, 2), ("a b c", "c a b", 1, 1),
+            ("a a b", "a b b", 1, 1), ("a x b x c", "x a x c x", 2, 2), ("p a b q", "p q", 0, 2), ("a b c a b b a", "c b a b a c", 2, 3)] {
+            let (o, n) = (lines(old), lines(new));
+            let d = line_diff(&o, &n);
+            assert_eq!(d.iter().filter_map(|x| x.0).collect::<Vec<_>>(), (0..o.len()).collect::<Vec<_>>(), "{old} > {new}: {d:?}");
+            assert_eq!(d.iter().filter_map(|x| x.1).collect::<Vec<_>>(), (0..n.len()).collect::<Vec<_>>(), "{old} > {new}: {d:?}");
+            assert!(d.iter().all(|x| !matches!(x, (Some(a), Some(b)) if o[*a] != n[*b])), "{old} > {new}: {d:?}");
+            assert!(d.windows(2).all(|w| !(w[0].0.is_none() && w[1].1.is_none())), "what went stands first: {old} > {new}: {d:?}");
+            assert_eq!(change_counts(&o.join("\n"), &n.join("\n")), (added, removed), "{old} > {new}: {d:?}");
+        }
+        // two texts too long to compare line by line: what they share at their ends still counts as kept
+        let long = |c: char| format!("top\n{}same\n{}end", format!("{c}\n").repeat(400), format!("{c}\n").repeat(400));
+        assert_eq!(change_counts(&long('a'), &long('b')), (801, 801));
+    }
 
     #[test]
     fn only_tazunas_own_tools_lose_their_prefix() {

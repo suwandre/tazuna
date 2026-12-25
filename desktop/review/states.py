@@ -21,8 +21,8 @@ SAYS = {  # what a provider answers (the shapes of real ones), what the terminal
     "limit": (429, E("Rate limit reached: 3 a minute.", type="requests", code="rate_limit_exceeded"), "Stand In is rate limiting this model", "trying again in"),
     "down": (502, "<html><head><title>502 Bad Gateway</title></head></html>", "Stand In failed (HTTP 502)", "trying again in"),
 }
-CLAUDE = {"limit": "You've hit your session limit, resets 3pm (Europe/Berlin)", "week": "You've hit your weekly limit, resets Dec 26, 3am", "spend": "You've hit your monthly spend limit: `/usage-credits` in claude to raise it",
-    "login": "Claude Code isn't signed in. Run `claude auth login` in a terminal, then send your message again.", "offline": "can't reach Claude: check your internet connection (ENOTFOUND)", "balance": "the Anthropic API account claude pays with has no balance left",
+CLAUDE = {"limit": "You've hit your session limit, resets 3pm (Europe/Berlin)", "week": "You've hit your weekly limit, resets Dec 26, 3am", "spend": "You've hit your monthly spend limit: /usage-credits in claude to raise it",
+    "login": "Claude Code isn't signed in. Run claude auth login in a terminal, then send your message again.", "offline": "can't reach Claude: check your internet connection (ENOTFOUND)", "balance": "the Anthropic API account claude pays with has no balance left",
     "model": "There's an issue with the selected model (claude-opus-9).", "orgkey": "Your organization doesn't allow API keys for Claude Code. Unset ANTHROPIC_API_KEY", "full": "Claude is overloaded: try again in a moment"}
 class H(R.Server):
     """"answer NAME" is answered with that refusal; the rest as recovery.py's server"""

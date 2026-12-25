@@ -47,11 +47,13 @@ In the terminal:
 
 - **It says what happened.** "ran 4 tools, edit ×3, bash ×1, 13 lines" is now each step by its file, its command, its tests and its changed lines, with one line at the end. Files a command
   changed are named too.
+- **Changed lines are counted as git counts them.** A line an edit left alone between two it changed stood as removed and added again.
 - **Formulas keep their value.** 2 to the power of (n − 1) was written `2^n-1`, another number. Powers are raised or in brackets, fractions, sums and sets as well.
-- **The `/` menu starts with the everyday commands**, and a name typed whole comes first.
+- **The `/` menu starts with the everyday commands**, and a name typed whole comes first. A command a notice asks you to run is set off from its sentence.
 
-Measured against 0.16.6 on the Mac: binary 9,786,576 to 9,968,496 bytes (+1.9%); start 6.8 and 6.5 ms to 6.7 and 6.6 ms, window memory 9.3 and 9.2 MB to 9.5 and 9.3 MB, tool server 2.7 MB
-both. The window's main script 930.8 to 1,007.7 kB (304 to 331 kB compressed), its page ready in 75 ms, now 80 and 81 ms, its memory 5.98 to 6.08 MB (Chromium, medians of 14, twice).
+Measured against 0.16.6 on the Mac, on battery, by turns: binary 9,786,576 to 9,985,024 bytes (+2.0%); start 7.5 and 7.4 ms to 7.4 and 7.5 ms, memory in the terminal 9.1 and 9.4 MB to 9.5
+and 9.3 MB, tool server 2.7 MB both. The window's main script 930.7 to 1,012.0 kB (303 to 331 kB compressed), its page ready in 77 ms, now 82 and 83 ms, its memory 5.98 to 6.14 MB
+(Chromium, medians of 14, twice).
 What a model is sent is the same: 9 requests of two `--run`s over a local stand-in are alike byte for byte, but for how long the project's own tests took; so no paid quality run. The
 window's checks and what is left to try by hand are in [the review's results](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25).
 

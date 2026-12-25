@@ -863,6 +863,20 @@ of Settings took the first Escape, and nothing one could see happened. Settings 
 two dark bands. The quick-chat shortcut had to be typed as text; now it is pressed. Times stood in 12 hours on a computer set to 24. After a pick in one of the message box's menus Enter
 opened the menu again instead of sending. One part of the window that failed took all of it along and left it black; now it stops alone, and there is always a way back. And one of our own
 from this review, seen on a picture for it: a command that ended in the terminal while that was put away moved the whole window 42 px up, for good. The window's frames cannot scroll any more.
+The terminal counted a line an edit had left alone, between two it changed, as removed and added: "+4 −4" over a reply that said "+3 −3". It compares line by line now, as git does (400 made-up
+edits counted by both, all alike). Two presses close together could let the text being read slip by a few pixels.
+
+**Checks on this build.** 835 Rust tests, the desktop's 42, and the 42 self-checks in the window's sources. In the terminal: receipts 68, working 144, transcript 94, welcome 96, cockpit 99,
+pickers 266, writing 129, continuity 40, recovery 46, states 73. In the window, in Chromium and WebKit: around 149 (new: this review's own), automations 92, composer 226, earlier 35,
+journeys 66, looks 1,650, models 88, motion 104, navigation 81, reading 76, review 98, rich 108, settings 123, work 155, workflows 80, and the console without a word.
+The design sweep in its 18 parts, both engines: nothing fails. It had been left behind since 0.4.1 with up to 150 steps failing; it is up to date, and now also looks at every step for a
+frame that has moved.
+By hand in the app's own shell on a Mac, over the real program and a scripted model: a start, its place and size kept, and the system's quit with nothing running.
+
+**Left for a person:** what review 48 lists, and
+- The Windows and Linux builds: their picture on the clipboard, their shortcut and their clock setting are written, not compiled here.
+- A conversation with Claude on a subscription: this review ran on scripted and free models.
+- The pages in [benchmarks](benchmarks) keep the old dark: they are of the versions they measured.
 
 ## Blocked or deliberately excluded
 
@@ -894,5 +908,6 @@ editor; [rich](../desktop/review/rich.cjs) checks their pictures, diagrams, tabl
 [work](../desktop/review/work.cjs) checks the work panel, and what asks for you;
 [settings](../desktop/review/settings.cjs) checks Settings and the usage dates. Record build metrics in the
 [changelog](../CHANGELOG.md) and keep live provider testing separate.
-[sweep](../desktop/review/sweep.cjs) is behind the interface: 122 of its checks fail on 0.9.0 itself (review 28), so
-compare it with an unmodified build until it is brought up to date.
+[around](../desktop/review/around.cjs) checks review 55's additions: closing, committing, keys, sidebar, terminal, a receipt's picture;
+[sweep](../desktop/review/sweep.cjs) goes through every screen in 18 parts for text cut off, contrast, small targets and frames that moved.
+It is up to date since review 55 and passes in both engines.

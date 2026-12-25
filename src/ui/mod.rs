@@ -5,7 +5,7 @@ pub mod cockpit;
 mod steps;
 mod zen;
 
-use crate::session::{Activity, Basis, Block, Located, Session, Tool, change_counts, common_ends};
+use crate::session::{Activity, Basis, Block, Located, Session, Tool, change_at, change_counts, line_diff};
 use ratatui::{
     Frame,
     layout::Rect,
@@ -1929,7 +1929,10 @@ fn diff_rows(old: &str, new: &str, at: Option<Located>, th: &Theme, width: usize
     let tabs = |l: &str| l.replace('\t', "    ");
     let (o, n): (Vec<String>, Vec<String>) = (old.lines().map(tabs).collect(), new.lines().map(tabs).collect());
     let (or, nr): (Vec<&str>, Vec<&str>) = (o.iter().map(String::as_str).collect(), n.iter().map(String::as_str).collect());
-    let (p, q) = common_ends(&or, &nr);
+    let d = line_diff(&or, &nr);
+    let same = |x: &&crate::session::Paired| x.0.is_some() && x.1.is_some();
+    let p = d.iter().take_while(same).count();
+    let q = d[p..].iter().rev().take_while(same).count();
     let start = at.as_ref().map(|a| a.0);
     let num = |k: usize| start.map(|s| s + k);
     // (old line, new line, sign, text, the changed span)
@@ -1943,9 +1946,24 @@ fn diff_rows(old: &str, new: &str, at: Option<Located>, th: &Theme, width: usize
         _ => {}
     }
     rows.extend((p.saturating_sub(3)..p).map(|k| (num(k), num(k), ' ', o[k].clone(), None)));
-    let (gone, came) = (&o[p..o.len() - q], &n[p..n.len() - q]);
-    rows.extend(gone.iter().enumerate().map(|(j, l)| (num(p + j), None, '-', l.clone(), came.get(j).and_then(|r| changed_span(l, r)))));
-    rows.extend(came.iter().enumerate().map(|(j, l)| (None, num(p + j), '+', l.clone(), gone.get(j).and_then(|r| changed_span(l, r)))));
+    let mut k = p;
+    while k < d.len() - q {
+        // the lines it kept between two changes: once, as context
+        let kept = d[k..].iter().take_while(same).count();
+        for (j, x) in d[k..k + kept].iter().enumerate() {
+            let &(Some(a), Some(b)) = x else { continue };
+            match j {
+                3 if kept > 7 => rows.push(skipped.clone()),
+                4.. if kept > 7 && j < kept - 3 => {}
+                _ => rows.push((num(a), num(b), ' ', o[a].clone(), None)),
+            }
+        }
+        k += kept;
+        let (gone, came) = change_at(&d, k);
+        rows.extend(gone.iter().enumerate().map(|(j, &a)| (num(a), None, '-', o[a].clone(), came.get(j).and_then(|&b| changed_span(&o[a], &n[b])))));
+        rows.extend(came.iter().enumerate().map(|(j, &b)| (None, num(b), '+', n[b].clone(), gone.get(j).and_then(|&a| changed_span(&n[b], &o[a])))));
+        k += gone.len() + came.len();
+    }
     rows.extend((0..q.min(3)).map(|j| (num(o.len() - q + j), num(n.len() - q + j), ' ', o[o.len() - q + j].clone(), None)));
     match &at {
         _ if q > 3 => rows.push(skipped),
@@ -3145,6 +3163,18 @@ pub fn usd(x: f64) -> String {
     } else {
         format!("${x:.2}")
     }
+}
+
+/// A line that names commands ("run `claude auth login` in a terminal") with each as a reply shows code, its marks gone.
+fn with_commands(text: &str, style: Style, th: &Theme) -> Vec<Span<'static>> {
+    let (mut out, mut rest) = (vec![], text);
+    while let Some((before, (code, after))) = rest.split_once('`').and_then(|(b, r)| Some((b, r.split_once('`')?))).filter(|x| !x.1.0.is_empty()) {
+        out.extend([Span::styled(before.to_string(), style), Span::styled(code.to_string(), st(th.text).bg(th.field))]);
+        rest = after;
+    }
+    out.push(Span::styled(rest.to_string(), style));
+    out.retain(|s| !s.content.is_empty());
+    out
 }
 
 /// A notice that carries a provider's raw error ("provider error in stream: {\"message\":\"[404]: … not found.\", …}",
@@ -4545,17 +4575,14 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             let shown = if open { commas(&lane_notice(text).unwrap_or_else(|| text.to_string())) } else { commas(&readable_notice(text).or_else(|| lane_notice(text)).or_else(|| model_notice(text)).unwrap_or_else(|| text.to_string())) };
             // (a page of an error is the provider's; tazuna's own words are asked for, /data's among them)
             let most = if *error { NOTICE_WHOLE } else { NOTICE_WHOLE * 2 };
-            vec![(
-                Line::from(vec![
-                    Span::styled(if *error { "! " } else { "· " }, st(if *error { th.err } else { th.faint })),
-                    // cut only where that saves rows: "(+6 chars · click to show)" took 26 to hide 6 (design review 11), and a
-                    // refusal of three rows hid its last 50, which said how to go on (review 55)
-                    Span::styled(if open || shown.chars().count() <= most { shown } else {
-                        format!("{}… (+{} chars, {})", shown.chars().take(most / 2).collect::<String>().trim_end(), shown.chars().count() - most / 2, if v.live { "click to show" } else { "e to expand" })
-                    }, st(if *error { th.err } else { th.dim })),
-                ]),
-                vec![Span::raw("  ")],
-            )]
+            // cut only where that saves rows: "(+6 chars · click to show)" took 26 to hide 6 (design review 11), and a
+            // refusal of three rows hid its last 50, which said how to go on (review 55)
+            let shown = if open || shown.chars().count() <= most { shown } else {
+                format!("{}… (+{} chars, {})", shown.chars().take(most / 2).collect::<String>().trim_end(), shown.chars().count() - most / 2, if v.live { "click to show" } else { "e to expand" })
+            };
+            let mut line = vec![Span::styled(if *error { "! " } else { "· " }, st(if *error { th.err } else { th.faint }))];
+            line.extend(with_commands(&shown, st(if *error { th.err } else { th.dim }), th));
+            vec![(Line::from(line), vec![Span::raw("  ")])]
         }
         // the first session after an upgrade (versions::update_news): a heading, then a line per version brought (its
         // title under the version, wrapped beside it), then where every note is. One dim line of "   " gaps read as a run-on
@@ -7125,6 +7152,24 @@ mod tests {
         assert_eq!(super::lane_notice("lane default: opus-5-5 medium · repo profile (4150 tracked files)").as_deref(), Some("started on Opus 5.5 (medium), repo profile (4150 tracked files)"), "a recording from before 0.3.7");
     }
 
+    /// A notice's commands are drawn as code, as in a reply and in the window; a mark without its pair stays what it is.
+    #[test]
+    fn a_notice_shows_its_commands_as_code() {
+        let th = Design::Zen.theme();
+        let parts = |t: &str| super::with_commands(t, st(th.err), th).into_iter().map(|s| (s.content.to_string(), s.style.bg == Some(th.field))).collect::<Vec<_>>();
+        let own = |t: &str, code: bool| (t.to_string(), code);
+        assert_eq!(parts("run `claude update` now"), [own("run ", false), own("claude update", true), own(" now", false)]);
+        assert_eq!(parts("`a` or `b`"), [own("a", true), own(" or ", false), own("b", true)]);
+        for plain in ["no marks", "one ` alone", "```json", "`` empty"] {
+            assert_eq!(parts(plain), [own(plain, false)]);
+        }
+        assert!(parts("").is_empty());
+        let mut s = Session::new("", "medium");
+        s.blocks.push(Block::Notice { text: super::CLAUDE_NOT_SIGNED_IN.into(), error: true, ended: false });
+        let rows = transcript(&s, &View { design: Design::Zen, ..live_view() }, th, &zen::OPTS, 120).0.iter().map(|l| l.to_string().trim_end().to_string()).collect::<Vec<_>>();
+        assert!(rows.iter().any(|r| r.starts_with("! Claude Code isn't signed in. Run claude auth login in a terminal, then")), "{rows:#?}");
+    }
+
     #[test]
     fn readable_notice_takes_the_message() {
         let old = r#"provider · provider error in stream: {"message":"[404]: x"#;
@@ -9527,6 +9572,8 @@ mod tests {
                 ["⋯", "3 3   c", "4 4   d", "5 5   e", "6 + NEW", "7 7   z"].map(String::from), "{w}: {screen}");
         }
         assert_eq!((change_counts("a\nb\nc", "a\nB\nc"), change_counts("", "x\ny"), change_counts("x", "")), ((1, 1), (2, 0), (0, 1)));
+        // a line kept between two changes is no change, wherever it went to
+        assert_eq!((change_counts("a\nb\nkept\nc", "A\nB\nkept\nC"), change_counts("a\nb\nc", "c\na\nb"), change_counts("a\n\nb\n", "x\n\nb\ny\n")), ((3, 3), (1, 1), (2, 1)));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
