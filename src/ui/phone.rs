@@ -4,6 +4,8 @@
 use super::*;
 use serde_json::{Value, json};
 
+/// Beside a code that leads through Tailscale: without it the phone's browser only says that it cannot open the page.
+const TAIL_TOO: &str = "Your phone needs Tailscale switched on, or the page does not open.";
 const THIS: &str = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
 
 #[derive(Default)]
@@ -203,6 +205,9 @@ pub(super) fn draw(f: &mut Frame, p: &PhonePanel, th: &Theme, band: Rect, now: u
             if !about.is_empty() {
                 l.extend(text(about, w, note));
             }
+            if !link.is_empty() && p.st["way"] == "tailscale" {
+                l.extend(text(TAIL_TOO, w, st(th.warn)));
+            }
             if let Some(site) = (!link.contains("&w=")).then(|| link.split("//").nth(1).and_then(|s| s.split('/').next())).flatten() {
                 let c = code["code"].as_str().unwrap_or_default();
                 l.push(Line::from(""));
@@ -369,8 +374,13 @@ mod tests {
         assert!(screen(&p, 100, 40).contains("t goes through Tailscale") && screen(&p, 60, 40).contains("t Tailscale"), "{}", screen(&p, 60, 40));
         let mut p = p;
         assert_eq!(p.key(Char('t')), Act::Say(json!({"do": "way", "way": "tailscale"})));
+        assert!(!screen(&p, 100, 40).contains("needs Tailscale switched on"));
         p.st["way"] = json!("tailscale");
         assert!(screen(&p, 100, 40).contains("t goes through the relay"));
+        for (w, h) in [(100, 40), (80, 24), (60, 40), (40, 24)] {
+            let s = screen(&p, w, h).replace(['│', '\n', '▀', '▄', '█'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(s.contains("needs Tailscale switched on") && s.contains("esc goes back"), "{w}x{h}\n{s}");
+        }
         // the way is changed: until a phone can come, why there is nothing to scan
         let (mut p2, st) = (on(json!({})), p.st.clone());
         p2.st = st;

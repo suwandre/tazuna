@@ -193,7 +193,7 @@ const tests = {
     await t.button('Show the code').click(); await t.until(pic); await way('Tailscale');
     check('what is waited for', await says(/One moment ?Tailscale gets a certificate for this computer/) && !(await pic()), await t.said());
     check('then the code, of this computer', await t.until(pic) && await says(/Scan this with your phone's camera.*K7QM 4XTR ?studio\.tail1a2b\.ts\.net:7443/), await t.said());
-    await way('Relay'); await says(/tazuna-phone\.example\.dev/); await t.core(() => { window.__TAIL__ = 'Tailscale is not connected on this computer.'; }); await way('Tailscale');
+    check('and that the phone needs Tailscale too', await says(/Your phone needs Tailscale switched on/)); await way('Relay'); check('not for the relay', await says(/tazuna-phone\.example\.dev/) && !/needs Tailscale switched on/.test(await t.said())); await t.core(() => { window.__TAIL__ = 'Tailscale is not connected on this computer.'; }); await way('Tailscale');
     check('or why there is none', await says(/There is no code yet ?Tailscale is not connected on this computer\./) && !(await pic()) && !/certificate/.test(await t.said()) && !(await t.button('Copy the link').count()), await t.said());
     await t.done();
   },
