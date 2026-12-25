@@ -159,8 +159,9 @@ const tests = {
       ['a snackbar', async (t) => { await t.p.locator('aside a[title^="Names for"]').first().click({ button: 'right' }); await t.p.getByRole('menuitem', { name: 'Pin' }).waitFor(); await t.wait(150); await t.p.getByRole('menuitem', { name: /^Copy path|^Remove/ }).last().click(); await t.wait(200); const y = t.p.locator('aside').getByRole('button', { name: /^Remove$/ }); if (await y.count()) await y.first().click(); }, async (t) => { await t.p.mouse.move(700, 5); await t.p.getByRole('button', { name: 'Dismiss' }).last().click(); }]];
     const t = await open(b, { w: 1640 });
     for (const [name, come, go] of cases) {
-      try { await come(t); await t.wait(450); const f = await t.film({ out: ['.tz-out', ''] }, 420, () => go(t)), seen = f.filter((x) => x.out.length);
-        const gone = seen.length ? seen.at(-1).t - seen[0].t : -1, os = seen.map((x) => Math.min(...x.out.map((e) => e.o)));
+      try { let f, seen, gone, os; for (let i = 0; i < 3 && !(gone > 60); i++) { // (a busy computer draws too few frames to tell: looked at again)
+          if (i) await t.wait(300); await come(t); await t.wait(450); f = await t.film({ out: ['.tz-out', ''] }, 420, () => go(t)); seen = f.filter((x) => x.out.length);
+          gone = seen.length ? seen.at(-1).t - seen[0].t : -1; os = seen.map((x) => Math.min(...x.out.map((e) => e.o))); }
         check(`${name}: fades`, os.some((o) => o > 0.02 && o < 0.98), os.join(' ')); check(`${name}: soon gone`, gone > 60 && gone < 260 && !f.at(-1).out.length, `${gone} ms`); }
       catch (e) { check(name, false, String(e.message).split('\n').slice(0, 2).join(' ')); }
       await t.wait(150);

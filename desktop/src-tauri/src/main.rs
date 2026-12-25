@@ -2122,8 +2122,8 @@ fn console_window(app: &AppHandle, c: &'static Console, mode: &str, url: &str, v
 }
 
 /// A console or sign-in window's rules (console_window, popup), with one record (Nav) for both: frames over https alone, its
-/// pages on nav_ok's list (console_page), the windows its pages open (popup). Hidden, it goes on slowly, as the main window
-/// does (tauri.conf.json): macOS put a page nobody sees to sleep three seconds after it had loaded.
+/// pages on nav_ok's list (console_page), the windows its pages open (popup). Hidden, its page goes on, only slower: macOS puts
+/// a page nobody sees to sleep some three seconds after it has loaded, and a reading waits 30 for the page's numbers.
 #[inline(never)]
 fn guard<'a>(b: tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>, app: &AppHandle, c: &'static Console, visible: bool) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
     let (nav, handle) = (std::sync::Arc::new(Mutex::new(Nav::default())), app.clone());

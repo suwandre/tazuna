@@ -39,6 +39,8 @@ What changes for you in the desktop app:
 - **Pictures and colours show.** A drawing that names no size was 0 pixels large, and a command's colours stood as codes in its output.
 - **Your own model server counts as a model.** Without Claude the start page said "No model can run yet" beside a server that worked.
 - **Going back to a conversation shows it at once**, as you left it. The shortcut for a new chat is pressed in Settings, not typed. Times follow your computer's 12 or 24 hours.
+- **Usage pages that load slowly are read to the end.** macOS puts a page nobody sees to sleep about three seconds after it has loaded; the hidden one that reads a provider's numbers stays awake
+  now until it has them.
 - **One broken part no longer takes the window with it.** It turned black with nothing to press. Now that part alone stops and says so, and if all of it does, there is a page that
   loads the window again.
 - Gone: "How the runs went" on the usage page, the Context chip and half the title in the header, one of an automation's two switches, "Loopback" in the model list.
@@ -51,9 +53,9 @@ In the terminal:
 - **Formulas keep their value.** 2 to the power of (n − 1) was written `2^n-1`, another number. Powers are raised or in brackets, fractions, sums and sets as well.
 - **The `/` menu starts with the everyday commands**, and a name typed whole comes first. A command a notice asks you to run is set off from its sentence.
 
-Measured against 0.16.6 on the Mac, on battery, by turns: binary 9,786,576 to 9,985,024 bytes (+2.0%); start 7.5 and 7.4 ms to 7.4 and 7.5 ms, memory in the terminal 9.1 and 9.4 MB to 9.5
-and 9.3 MB, tool server 2.7 MB both. The window's main script 930.7 to 1,012.0 kB (303 to 331 kB compressed), its page ready in 77 ms, now 82 and 83 ms, its memory 5.98 to 6.14 MB
-(Chromium, medians of 14, twice).
+Measured against 0.16.8 on the Mac, on battery, by turns: binary 9,819,664 to 10,001,584 bytes (+1.9%); start 7.5 and 7.6 ms to 7.3 and 7.7 ms, memory in the terminal 9.2 and 9.4 MB to 9.3
+and 9.5 MB, tool server 2.7 MB both, processor while a reply is drawn 1.14 and 1.18% to 1.16 and 1.24%. The window's main script 930.7 to 1,012.3 kB (303 to 332 kB compressed), its page ready
+in 77 ms, now 82 and 83 ms, its memory 5.98 to 6.14 MB (Chromium, medians of 14, twice). Hidden, the window uses no processor time at all, as before.
 What a model is sent is the same: 9 requests of two `--run`s over a local stand-in are alike byte for byte, but for how long the project's own tests took; so no paid quality run. The
 window's checks and what is left to try by hand are in [the review's results](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25).
 

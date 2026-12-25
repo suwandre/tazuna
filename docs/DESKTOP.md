@@ -1090,6 +1090,10 @@ Principles, from tazuna's two goals (ROADMAP.md):
 - Risk to test first: WebKit differs per OS (OpenCode left Tauri for Electron over slow, inconsistent WebKit rendering
   and a Windows sidecar that failed to start). Keep the frontend light, virtualize long transcripts, try macOS WebKit
   and Windows WebView2 in week one.
+- A window nobody sees sleeps, and that is kept: from macOS 14 on, WebKit stops a page some seconds after its window is hidden, put into the Dock or covered, its timers too. It then costs no
+  processor time; "throttle" in tauri.conf.json keeps the timers at one every two seconds for 0.03 to 0.07% of a core, and would take the usage readings every 15 minutes unseen. Only what the
+  shell sends wakes the page, for a moment. So what must happen while nobody looks hangs on an event, never on a timer: a waiting message goes as the reply ends, and "Close when it is done"
+  closes (tried in the app's own shell with the window hidden, 2026-12-25). The hidden windows that read a provider's page have "throttle": a reading waits 30 s for the page's numbers.
 - Dependency to confirm before building on it: how Anthropic counts headless `claude -p` use on a subscription
   (reports from June to October 2026 disagree on separate credits for it).
 

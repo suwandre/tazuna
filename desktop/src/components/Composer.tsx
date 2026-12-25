@@ -632,24 +632,27 @@ const toBox = () => { requestAnimationFrame(() => document.querySelector<HTMLTex
 
 /** What the pills say on the start page, in the sentence's order. */
 const SAID = ["composer.where", "composer.model", "composer.seller", "composer.mode"], LAST_SAID = "tazuna.start-said";
-const lastSaid = (): Record<string, [string, string]> => { try { return JSON.parse(localStorage.getItem(LAST_SAID) ?? "") ?? {}; } catch { return {}; } };
+const lastSaid = (): Record<string, [string, string, string?]> => { try { return JSON.parse(localStorage.getItem(LAST_SAID) ?? "") ?? {}; } catch { return {}; } };
 /** What is about to happen, and with which rights, before the first message goes (review 55, B): "In api-gateway on main, with
  * Opus 5.6, high. It asks before risky commands." Its words are the pills' own controls. A model or a right the core has not
- * named yet is a bar as wide as the words that stood there last time: the lines break where they will, and nothing is said
- * that may be another. */
+ * named yet is a bar as wide as the words that stood there last time, and so is the model's server or seller until the list
+ * that names it is here: the lines break where they will, and nothing is said that may be another. */
 function StartSentence({ composer: c, ids }: { composer: ComposerBag; ids: string[] }) {
   const w = c.where!, has = (id: string) => ids.includes(`composer.${id}`), kind = w.folder ? "project" : "chat";
   const model = c.sendBlocked ? "" : modelSaid(c), server = serverOf(c), mode = MODES.find(([m]) => m === c.session.mode)?.[2] ?? "", [last] = useState(() => lastSaid()[kind] ?? ["Opus 5.6, high", MODES[0][2]]);
-  useEffect(() => { if (model && mode) localStorage.setItem(LAST_SAID, JSON.stringify({ ...lastSaid(), [kind]: [model, mode] })); }, [model, mode, kind]);
-  const bar = (words: string) => <span aria-hidden="true" className="tz-soon">{words}</span>;
+  const from = has("seller") && sellersOf(c), at = !c.models ? last[2] : server ? `on ${bareName(server)}` : from ? `from ${sellerOf(c)}` : "";
+  const [, way, who] = (!c.models && (!model || model === last[0]) && /^(on|from) (.+)$/.exec(last[2] ?? "")) || [];
+  useEffect(() => { if (model && mode) localStorage.setItem(LAST_SAID, JSON.stringify({ ...lastSaid(), [kind]: [model, mode, at] })); }, [model, mode, at, kind]);
+  const bar = (words: string, plain = false) => <span aria-hidden="true" className={plain ? "tz-soon" : "tz-soon px-px"}>{words}</span>;
   // (each word with what follows it on one line: a full stop never starts the next one, and "It" never ends one alone)
   return (
     <p className="min-w-0 flex-[1_1_340px] font-prose text-[15.5px] leading-[1.9] text-muted">
       {has("where") && <>{w.folder ? "In " : "A "}<span className="whitespace-nowrap"><WherePill composer={c} word />{w.folder && !w.branch && has("model") && ","}</span></>}
       {has("where") && w.folder && w.branch && <> on <span className="whitespace-nowrap"><BranchWord composer={c} />{has("model") && ","}</span></>}
-      {has("model") && <>{has("where") ? " with " : "With "}<span className="whitespace-nowrap">{model || c.sendBlocked ? <ModelPill composer={c} word /> : bar(last[0])}{!server && !(has("seller") && sellersOf(c)) && "."}</span></>}
+      {has("model") && <>{has("where") ? " with " : "With "}<span className="whitespace-nowrap">{model || c.sendBlocked ? <ModelPill composer={c} word /> : bar(last[0])}{!server && !from && !who && "."}</span></>}
+      {has("model") && who && <> {way} <span className="whitespace-nowrap">{bar(who, way === "on")}.</span></>}
       {has("model") && server && <> on <span title={server}>{bareName(server)}</span>.</>}
-      {has("model") && has("seller") && sellersOf(c) && <> from <span className="whitespace-nowrap"><SellerPill composer={c} word />.</span></>}
+      {has("model") && from && <> from <span className="whitespace-nowrap"><SellerPill composer={c} word />.</span></>}
       {has("where") && !has("model") && "."}
       {has("mode") && <> <span className="whitespace-nowrap">It {mode ? <ModePill composer={c} word /> : bar(last[1])}.</span></>}
     </p>
@@ -746,6 +749,7 @@ export function ModePill({ composer: c, word: said }: { composer: ComposerBag; w
 const currentOf = (c: ComposerBag) => c.models?.choices.find((m) => m.current);
 const effortOf = (c: ComposerBag) => { const now = currentOf(c); return now?.model_server && !now.efforts?.includes(c.session.effort ?? "") ? now.effort ?? "" : c.session.effort; };
 const sellersOf = (c: ComposerBag) => !c.sendBlocked && !!currentOf(c)?.sellers?.length;
+const sellerOf = (c: ComposerBag) => currentOf(c)?.seller ?? "any seller";
 const bareName = (server: string) => server.replace(/ \([^)]*\)$/, "");
 /** The model as the sentence says it: "Opus 5.6, high" (nothing while it is not known). */
 const modelSaid = (c: ComposerBag) => { const name = modelLabel(currentOf(c)?.model ?? c.session.model), effort = effortOf(c); return name && effort && effort !== "default" ? `${name}, ${effort}` : name; };
@@ -800,7 +804,7 @@ export function SellerPill({ composer: c, word: said }: { composer: ComposerBag;
   return (
     <span className={said ? wordAt : "relative"}>
       <button tabIndex={0} disabled={c.busy || !c.onPickModel} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Antseed seller" className={said ? word : pill}>
-        {said ? <span className={cutWord}>{current.seller ?? "any seller"}</span> : <>
+        {said ? <span className={cutWord}>{sellerOf(c)}</span> : <>
         <Store size={14} strokeWidth={1.5} /><span className="max-w-[12rem] truncate">{current.seller ?? "Any seller"}</span><ChevronDown size={13} strokeWidth={1.5} className="text-faint" /></>}
       </button>
       {open && (
