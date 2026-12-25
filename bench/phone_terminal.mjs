@@ -47,6 +47,9 @@ try {
   ok("no other key allows it", t.has("Does Test phone show this number?"));
   t.key("y");
   const pc = await pairing, f = phoneOf(pc, me);
+  await until("asked once whether it stays reachable", () => t.has("Test phone is connected") && t.has("while tazuna is closed too?"));
+  await shot(t, "stays");
+  t.key("n");
   await until("it is in the list, connected", () => t.has("Test phone") && t.has("connected reads and writes"));
   await shot(t, "list");
   t.size(24, 40);
@@ -152,7 +155,7 @@ try {
   await t2.say("/phone");
   await until("the list again", () => t2.has("connected reads and writes"));
   t2.key("dd");
-  await until("it is told", () => f.why?.includes("was removed"));
+  await until("it is told", () => /was removed|not connected to this computer any more/.test(f.why ?? "")); // (the second: it was just connecting anew)
   await until("none is left", () => t2.has("Connect a phone") && !t2.has("Test phone"));
   t2.key("\x1b");
   await until("and nothing runs for it", () => !fs.existsSync(path.join(kept, "on")), 5000);

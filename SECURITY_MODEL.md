@@ -1,6 +1,6 @@
 # tazuna — security model
 
-What tazuna defends, against whom, and what is out of scope. Written for security scans and reviewers (2026-11-23), from the code and the owner's answers. There is no separate infrastructure repository: the one server is the phone's relay (`relay/worker.js`, on Cloudflare), and the release pipeline is `.github/workflows/`, both in this repo. Edit it as the design changes.
+What tazuna defends, against whom, and what is out of scope. Written for security scans and reviewers (2026-11-23), from the code and the owner's answers. There is no separate infrastructure repository: the one server is a relay for phones (`relay/worker.js`, on Cloudflare; no tazuna connects to it unless it is told to, and the author's serves the author's computers alone), and the release pipeline is `.github/workflows/`, both in this repo. Edit it as the design changes.
 
 ## System overview and trust boundaries
 tazuna is a local coding agent. A Rust CLI (`src/`) drives either the official `claude` CLI (`src/live.rs`) or tazuna's own agent loop against OpenAI-compatible providers (`src/engine.rs`). The Tauri desktop app (`desktop/`) runs the same binary as a sidecar (`tazuna app-server`, JSON lines over stdin/stdout, `src/main.rs`).
@@ -34,8 +34,8 @@ Trust boundaries:
 - Provider API responses (own loop) and the `claude` CLI stream.
 - Desktop: Tauri commands from the window, `tzplugin:` / `tzwidget:` schemes, plugins in `~/.config/tazuna/desktop/plugins/`, agent-written plugins (creator mode, dry run first).
 - `app-server` stdin protocol (local parent process only).
-- The phone host, only once a phone is set up: a port on 127.0.0.1 for the running tazunas (any local process can open it; both sides prove they can read a private file first), a connection out to the relay, and with Tailscale a port on 127.0.0.1 that `tailscale serve` hands on to the user's devices.
-- The relay: anybody on the internet can open a phone's connection to a room whose name they know, or ask for the room of a typed code's first four characters.
+- The phone host, only once a phone is set up: a port on 127.0.0.1 for the running tazunas (any local process can open it; both sides prove they can read a private file first), a port on 127.0.0.1 that `tailscale serve` hands on to the user's devices, and only where a relay is set (`tazuna phone relay`) a connection out to that.
+- A relay: with `ROOMS` set it turns every other computer's room away. Without, anybody on the internet can open a phone's connection to a room whose name they know, or ask for the room of a typed code's first four characters.
 - GitHub releases / `latest.json` (updates), `install.sh` piped from raw.githubusercontent.com.
 
 ## Assets (owner: all equally important)
@@ -68,6 +68,6 @@ Trust boundaries:
 - Nothing ruled out: everything, including `bench/`, `full` permission mode, Linux/Windows lacking the review sandbox, and the opt-in sign-ins using another app's OAuth identity, is in scope (owner, 2026-11-23).
 
 ## Open questions
-- Phone through the relay: whoever runs its site could serve a changed page, which would then have what the phone has. It is said in Settings and in docs/PHONE.md, with Tailscale or a relay of one's own as the way around it. For the owner to accept or not (2026-12-24).
+- Phone through a relay (none is set in tazuna as it comes, since 2026-12-25): whoever runs its site could serve a changed page, which would then have what the phone has. It is said in Settings and in docs/PHONE.md, with Tailscale or a relay of one's own as the way around it. For the owner to accept or not (2026-12-24).
 - CLI self-update (`upgrade_cli`) and `install.sh`/`install.ps1`: is there any checksum/signature check on the CLI tarball, or only HTTPS from GitHub? (to verify in the code)
 - Which provider endpoints are reachable over plain HTTP (e.g. local OmniRoute at `localhost:20128`) and whether any other local process can intercept keys sent there.

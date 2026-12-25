@@ -6,6 +6,9 @@ use serde_json::{Value, json};
 
 /// Beside a code that leads through Tailscale: without it the phone's browser only says that it cannot open the page.
 const TAIL_TOO: &str = "Your phone needs Tailscale switched on, or the page does not open.";
+/// What Tailscale needs before a first phone can come (tail.rs `step`, from 1): the same words as in the window.
+const STEPS: [(&str, &str); 3] = [("Install it here and on your phone:", "tailscale.com/download"), ("Sign in on both, with the same account.", ""),
+    ("Switch on MagicDNS and HTTPS Certificates, under DNS in its admin console. That lists this computer's name publicly.", "console.tailscale.com/admin/dns")];
 const THIS: &str = if cfg!(target_os = "macos") { "this Mac" } else { "this computer" };
 
 #[derive(Default)]
@@ -75,6 +78,16 @@ impl PhonePanel {
         json!({"do": "way", "way": if self.st["way"] == "tailscale" { "relay" } else { "tailscale" }})
     }
 
+    /// Whether there is more than one way: a relay is set.
+    fn ways(&self) -> bool {
+        self.st["relay"] == true
+    }
+
+    /// Asked once, after a phone was allowed.
+    fn offers(&self) -> bool {
+        self.st["offer"] == true && self.st["code"].is_null()
+    }
+
     pub fn click(&mut self, i: usize) -> bool {
         self.sure = None;
         std::mem::replace(&mut self.sel, i) == i
@@ -89,11 +102,18 @@ impl PhonePanel {
                 _ => Act::Stay,
             };
         }
+        if self.offers() {
+            return match k {
+                Char('y') => Act::Say(json!({"do": "closed", "on": true})),
+                Char('n') | Esc => Act::Say(json!({"do": "offer_no"})),
+                _ => Act::Stay,
+            };
+        }
         if self.st["code"].is_object() {
             return match k {
                 Char('c') => self.st["code"]["link"].as_str().map_or(Act::Stay, |l| Act::Copy(l.into())),
                 // (here too: the first phone may be one that is to come through Tailscale alone)
-                Char('t') => Act::Say(self.other_way()),
+                Char('t') if self.ways() => Act::Say(self.other_way()),
                 Esc | Char('q') if self.phones().is_empty() => Act::Close,
                 Esc | Char('q') => Act::Say(json!({"do": "pair_stop"})),
                 _ => Act::Stay,
@@ -121,7 +141,7 @@ impl PhonePanel {
                     Act::Say(json!({"do": "may", "phone": id, "may": if p["may"] == "read" { "write" } else { "read" }}))
                 }
                 Some(Row::Connect) if !self.st.is_null() => Act::Say(json!({"do": "pair"})),
-                Some(Row::Way) => Act::Say(self.other_way()),
+                Some(Row::Way) if self.ways() => Act::Say(self.other_way()),
                 Some(Row::Closed) => Act::Say(json!({"do": "closed", "on": self.st["closed"] != true})),
                 Some(Row::Awake) => Act::Say(json!({"do": "awake", "on": self.st["awake"] != true})),
                 _ => Act::Stay,
@@ -147,7 +167,7 @@ impl PhonePanel {
                 let note = if narrow && self.sure.is_none() { format!("{note} Enter changes that.") } else { note };
                 (name, if narrow { at } else { format!("{at}   {}", if p["may"] == "read" { "only reads" } else { "reads and writes" }) }, note)
             }
-            Row::Connect => (if self.phones().is_empty() { "Connect a phone" } else if narrow { "Connect another" } else { "Connect another phone" }.into(), String::new(), "iPhone or Android. There is nothing to install from a store.".into()),
+            Row::Connect => (if self.phones().is_empty() { "Connect a phone" } else if narrow { "Connect another" } else { "Connect another phone" }.into(), String::new(), if self.ways() { "iPhone or Android. There is nothing to install from a store." } else { "iPhone or Android, through Tailscale: a free app for both." }.into()),
             Row::Way => {
                 let tail = self.st["way"] == "tailscale";
                 let mut note = self.st["about"].as_str().unwrap_or_default().to_string();
@@ -191,12 +211,44 @@ pub(super) fn draw(f: &mut Frame, p: &PhonePanel, th: &Theme, band: Rect, now: u
         f.render_widget(Paragraph::new(lines), inside(inner));
         return Opened { frame: area, hits: vec![] };
     }
+    if p.offers() {
+        let name = p.phones().last().and_then(|d| d["name"].as_str()).unwrap_or("Your phone");
+        let mut lines = text(&format!("{name} is connected"), width, bold);
+        lines.push(Line::from(""));
+        lines.extend(text(&format!("Should it reach {THIS} while tazuna is closed too?"), width, st(th.text)));
+        lines.extend(text("A small part of tazuna keeps running then, for your phone alone.", width, note));
+        lines.append(&mut foot);
+        let area = place(lines.len());
+        let inner = overlay(f, th, area, "Phone", "", if width < 50 { "y yes   n no" } else { "y yes   n only while tazuna is open" });
+        f.render_widget(Paragraph::new(lines), inside(inner));
+        return Opened { frame: area, hits: vec![] };
+    }
     let code = &p.st["code"];
     if code.is_object() {
+        let step = p.st["step"].as_u64().map(|n| n as usize);
         let (link, off) = (code["link"].as_str().unwrap_or_default(), p.st["off"].as_str().unwrap_or_default());
         let pic = if link.is_empty() { vec![] } else { picture(link) };
         let (pw, ph) = (pic.first().map_or(0, |l| l.width()), pic.len());
         let words = |w: usize, scan: bool| {
+            if let Some(now) = step.filter(|_| link.is_empty()) {
+                let mut l = text("First, set up Tailscale", w, bold);
+                l.extend(text(&format!("A free app: your phone and {THIS} in one private network. The code comes by itself after that."), w, note));
+                l.push(Line::from(""));
+                for (i, (say, at)) in STEPS.iter().enumerate() {
+                    let (mark, style) = if i + 1 < now { ("✓".to_string(), note) } else { ((i + 1).to_string(), if i + 1 == now { st(th.text) } else { note }) };
+                    let lead = Span::styled(format!("{mark}  "), if i + 1 < now { st(th.ok) } else if i + 1 == now { st(th.accent).add_modifier(Modifier::BOLD) } else { note });
+                    // (its address with the step in hand alone; one longer than the panel goes on below, whole)
+                    let at: Vec<char> = if i + 1 == now { at.chars().collect() } else { vec![] };
+                    let say = if at.is_empty() { say.trim_end_matches(':') } else { say };
+                    let said = wrap_words(say, w.saturating_sub(3)).into_iter().map(|t| Span::styled(t, style)).chain(at.chunks(w.saturating_sub(3).max(10)).map(|c| Span::styled(c.iter().collect::<String>(), st(th.accent))));
+                    l.extend(said.enumerate().map(|(n, s)| Line::from(vec![if n == 0 { lead.clone() } else { Span::raw("   ") }, s])));
+                }
+                if !p.error.is_empty() {
+                    l.push(Line::from(""));
+                    l.extend(text(&p.error, w, st(th.warn)));
+                }
+                return l;
+            }
             let mut l = text(if scan { "Scan this with your phone's camera" } else if !off.is_empty() { "There is no code yet" } else if link.is_empty() { "One moment" } else { "Open this on your phone" }, w, bold);
             if !scan && !link.is_empty() {
                 l.extend(link.chars().collect::<Vec<_>>().chunks(w.max(10)).map(|c| Line::from(Span::styled(c.iter().collect::<String>(), st(th.accent)))));
@@ -232,7 +284,8 @@ pub(super) fn draw(f: &mut Frame, p: &PhonePanel, th: &Theme, band: Rect, now: u
         let area = place(if beside { ph.max(lines.len()) } else if under { ph + 1 + lines.len() } else { lines.len() });
         let (tail, esc) = (p.st["way"] == "tailscale", if p.phones().is_empty() { "esc closes" } else { "esc goes back" });
         let copy = |t: &str| if link.is_empty() { String::new() } else { format!("{t}   ") };
-        let keys = [format!("{}t goes through {}   {esc}", copy("c copies the link"), if tail { "the relay" } else { "Tailscale" }), format!("{}t {}   {esc}", copy("c copies"), if tail { "relay" } else { "Tailscale" })];
+        let way = |t: String| if p.ways() { format!("{t}   ") } else { String::new() };
+        let keys = [format!("{}{}{esc}", copy("c copies the link"), way(format!("t goes through {}", if tail { "the relay" } else { "Tailscale" }))), format!("{}{}{esc}", copy("c copies"), way(format!("t {}", if tail { "relay" } else { "Tailscale" })))];
         let inner = inside(overlay(f, th, area, "Phone", "", keys.iter().find(|k| k.len() <= width).unwrap_or(&keys[1])));
         if beside || under {
             f.render_widget(Paragraph::new(pic), Rect { width: (pw as u16).min(inner.width), height: (ph as u16).min(inner.height), ..inner });
@@ -254,6 +307,7 @@ pub(super) fn draw(f: &mut Frame, p: &PhonePanel, th: &Theme, band: Rect, now: u
         Some(Row::Phone(_)) if narrow => "d removes   esc closes",
         Some(Row::Phone(_)) => "enter changes what it may do   d removes it   esc closes",
         Some(Row::Connect) => "enter shows the code   esc closes",
+        Some(Row::Way) if !p.ways() => "esc closes",
         _ => "enter changes it   esc closes",
     };
     let inner = overlay(f, th, area, "Phone", "", if p.st.is_null() { "esc closes" } else { keys });
@@ -297,7 +351,7 @@ mod tests {
     fn on(more: Value) -> PhonePanel {
         let mut p = PhonePanel::default();
         let mut v = json!({"type": "phone", "on": true, "phones": [{"id": "a", "name": "iPhone", "seen": 1000, "may": "write", "here": true}, {"id": "b", "name": "Pixel", "seen": 1000, "may": "read"}],
-            "way": "relay", "closed": false, "awake": true, "asks": null, "code": null, "still": [], "off": null, "about": "tazuna's relay, from any network."});
+            "way": "relay", "relay": true, "closed": false, "awake": true, "asks": null, "code": null, "still": [], "off": null, "about": "tazuna's relay, from any network."});
         more.as_object().unwrap().iter().for_each(|(k, x)| v[k.as_str()] = x.clone());
         assert_eq!(p.hear(&v), Act::Stay);
         p
@@ -335,6 +389,40 @@ mod tests {
         }
         assert_eq!(p.key(Char('y')), Act::Say(json!({"do": "allow", "phone": 7, "yes": true})));
         assert_eq!(p.key(Esc), Act::Say(json!({"do": "allow", "phone": 7, "yes": false})));
+    }
+
+    #[test]
+    fn what_tailscale_needs_is_shown_step_by_step() {
+        let flat = |s: &str| s.replace(['│', '\n'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut p = on(json!({"way": "tailscale", "relay": false, "step": 2, "off": "Tailscale is not connected on this computer.", "code": {"code": "ABCDEF23", "link": null, "wait": "x", "secs": 600}}));
+        for (w, h) in [(100, 40), (80, 24), (40, 24)] {
+            let s = flat(&screen(&p, w, h));
+            assert!(s.contains("First, set up Tailscale") && s.contains("✓ Install it here") && s.contains("2 Sign in on both") && s.contains("3 Switch on") && s.contains("esc goes back"), "{w}x{h}\n{}", screen(&p, w, h));
+            assert!(!s.contains("There is no code yet") && !s.contains("t goes") && !s.contains("tailscale.com") && !s.contains("phone:"), "{s}");
+        }
+        p.st["step"] = json!(3);
+        assert!(screen(&p, 40, 24).replace(['│', '\n', ' '], "").contains("console.tailscale.com/admin/dns"), "{}", screen(&p, 40, 24));
+        assert_eq!(p.key(Char('t')), Act::Stay, "there is no other way");
+        p.st["step"] = json!(1);
+        assert!(flat(&screen(&p, 80, 24)).contains("1 Install it here and on your phone: tailscale.com/download"));
+        let mut p = on(json!({"way": "tailscale", "relay": false}));
+        p.sel = 3;
+        assert_eq!(p.key(Enter), Act::Stay);
+        assert!(!screen(&p, 100, 30).contains("enter changes it"));
+    }
+
+    #[test]
+    fn once_allowed_it_asks_whether_it_stays_reachable() {
+        let mut p = on(json!({"offer": true}));
+        for (w, h) in [(100, 40), (80, 24), (40, 24)] {
+            let s = screen(&p, w, h);
+            assert!(s.contains("Pixel is connected") && s.contains("y yes") && s.contains("closed"), "{w}x{h}\n{s}");
+        }
+        assert_eq!((p.key(Enter), p.key(Char('q'))), (Act::Stay, Act::Stay));
+        assert_eq!(p.key(Char('n')), Act::Say(json!({"do": "offer_no"})));
+        assert_eq!(p.key(Char('y')), Act::Say(json!({"do": "closed", "on": true})));
+        p.hear(&json!({"type": "phone", "on": true, "offer": false, "phones": [{"id": "a", "name": "iPhone"}], "asks": null, "code": null}));
+        assert!(screen(&p, 100, 30).contains("Connect another phone"));
     }
 
     #[test]

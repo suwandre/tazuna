@@ -20,7 +20,7 @@ globalThis.WebSocketRequestResponsePair = class {};
 const Plain = globalThis.Response;
 globalThis.Response = class extends Plain { constructor(b, i) { super(b, i?.status === 101 ? { status: 200 } : i); if (i?.status === 101) Object.defineProperty(this, "status", { value: 101 }); } };
 const code = fs.readFileSync(new URL("../relay/worker.js", import.meta.url), "utf8").replace(/^import \{ DurableObject \}.*$/m, "class DurableObject { constructor(ctx, env) { this.ctx = ctx; this.env = env; } }\nexport { who };");
-const { Room, Code, who } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
+const { Room, Code, who, default: site } = await import(`data:text/javascript,${encodeURIComponent(code)}`);
 
 const codes = new Map(), limits = new Map();
 const store = () => { const m = new Map(); return { storage: { get: async (k) => m.get(k), put: async (k, v) => { writes++; m.set(k, v); }, setAlarm: async () => { writes++; }, deleteAlarm: async () => {}, deleteAll: async () => { writes++; m.clear(); } } }; };
@@ -60,6 +60,11 @@ const text = (n) => "x".repeat(n);
   now += 60_000;
   await other.r.webSocketMessage(next, say("CCCC"));
   ok("and a minute later again", writes > before && (await env.CODE.get("CCCC").room()) !== null);
+}
+{
+  const mine = "A".repeat(22), seen = [], e = (ROOMS) => ({ ROOMS, OPENED: limit(120), ROOM: { idFromName: (n) => n, get: (n) => ({ fetch: async () => { seen.push(n); return new Response("in"); } }) } });
+  const ask = async (env, r) => (await site.fetch({ url: `https://relay/ws?r=${r}`, headers: new Headers({ Upgrade: "websocket", "CF-Connecting-IP": "9.9.9.9" }) }, env)).status, list = e(`${"B".repeat(22)}, ${mine}`);
+  ok("a relay with a list serves those computers alone", (await ask(list, mine)) === 200 && (await ask(list, "C".repeat(22))) === 403 && (await ask(e(undefined), "C".repeat(22))) === 200 && seen.join() === `${mine},${"C".repeat(22)}`, seen);
 }
 const from = (ip) => who({ headers: new Headers({ "CF-Connecting-IP": ip }) });
 ok("one home is one address", from("2001:db8::1") === from("2001:0db8:0:0:ffff::2") && from("2001:db8:0:1::1") !== from("2001:db8::1") && from("::1") === "0:0:0:0" && from("10.1.2.3") === "10.1.2.3", [from("2001:db8::1"), from("2001:0db8:0:0:ffff::2"), from("::1")]);

@@ -29,22 +29,25 @@ const QUIET: Duration = Duration::from_secs(28);
 const ALONE: Duration = Duration::from_secs(60);
 /// The conversations in a phone's list.
 const LISTED: usize = 60;
-/// The relay is switched off (phone.rs `relay_of`).
-const NO_RELAY: &str = "This tazuna has no relay. Go through Tailscale, or set up a relay of your own.";
-/// What a way is, as the window and the terminal say it: who is in between, and whose page the phone runs.
-fn about(direct: bool, page: bool) -> &'static str {
-    match (direct, page) {
-        (true, true) => "Your own Tailscale network, with nobody in between. A phone connected while this is on gets its page from this computer too. It needs Tailscale as well, switched on.",
-        (true, false) => "Your own Tailscale network. Only the page your phone opens comes from the relay's site. Your phone needs Tailscale too, switched on.",
-        (false, true) => "tazuna's relay, from any network. What passes is sealed here and opened on your phone, so the relay cannot read it. Your phone's page comes from its site. With Tailscale that comes from this computer.",
-        (false, false) => "tazuna's relay, from any network. What passes is sealed here and opened on your phone, so the relay cannot read it. Your phone's page comes from its site.",
+/// Built without the phone's page, and with no relay whose site has it.
+const NO_PAGE: &str = "This build of tazuna has no page for your phone. Build it with the page (docs/PHONE.md), or set a relay.";
+/// What a way is, as the window and the terminal say it: who is in between, and whose page the phone runs. `site`: the
+/// relay's, where one is set.
+fn about(direct: bool, page: bool, site: Option<&str>) -> String {
+    let at = site.map(|s| s.split("//").nth(1).unwrap_or(s));
+    match (direct, at) {
+        (true, Some(at)) if page => format!("Your own Tailscale network, with nobody in between. A phone connected while this is on gets its page from this computer, not from {at}. It needs Tailscale too, switched on."),
+        (true, Some(at)) => format!("Your own Tailscale network. Only the page your phone opens comes from {at}. Your phone needs Tailscale too, switched on."),
+        (true, None) => "Your own Tailscale network, from anywhere and with nobody in between. Your phone's page comes from this computer. It needs Tailscale too, switched on.".into(),
+        (false, at) => format!("{}, from any network. What passes is sealed here and opened on your phone, so the relay cannot read it. Your phone's page comes from its site.{}", at.unwrap_or("The relay"), if page { " With Tailscale that comes from this computer." } else { "" }),
     }
 }
 
-/// `way`: phones come through the user's Tailscale network alone. Unset: through the relay.
+/// `way`: phones come through the user's Tailscale network alone. Unset: through the relay, where one is set.
 const TAILSCALE: &str = "tailscale";
-/// Where that did not work, it is tried again after so long.
+/// Where that did not work, it is tried again after so long; sooner while a code is waited for: what was missing may be there.
 const TAIL_AGAIN: Duration = Duration::from_secs(60);
+const TAIL_SOON: Duration = Duration::from_secs(4);
 /// A phone that may look and not write.
 const READ: &str = "read";
 
@@ -214,6 +217,10 @@ pub struct Host {
     tail: Option<Tail>,
     tail_off: Option<String>,
     tail_at: Option<Instant>,
+    /// it is being tried now
+    tailing: bool,
+    /// a phone was just allowed, and "Reachable while tazuna is closed" is off: asked once
+    offer: bool,
     next: Arc<AtomicUsize>,
     ticked: SystemTime,
     awake: Option<Awake>,
@@ -240,7 +247,7 @@ pub fn run(base: &Path, stay: bool) -> Result<()> {
     }
     h.ways();
     h.stay_awake();
-    if !stay && unwakeable(&h.conf) {
+    if !stay && unwakeable(&h.conf) && h.conf["phones"].as_array().is_some_and(|p| !p.is_empty()) {
         rewake(base);
     }
     files::clean(base);
@@ -340,7 +347,7 @@ impl Host {
         let key = super::key(base)?;
         Ok(Self { base: base.into(), key, name: computer(), conf: load(base), tx, cores: BTreeMap::new(), phones: BTreeMap::new(), mine: HashMap::new(), started: 0, pairing: None, settings: HashSet::new(),
             list: vec![], list_of: None, listing: false, accounts: Value::Null, accounts_at: None, reading: false, once: vec![], dirty: false, sent_at: Instant::now(), alone_since: Instant::now(),
-            relay: None, relay_off: Some(String::new()), old_until: None, door: None, tail: None, tail_off: None, tail_at: None, next, ticked: SystemTime::now(), awake: None, awake_at: Instant::now(), news: push::News::default(), low_at: Instant::now(), over: false })
+            relay: None, relay_off: Some(String::new()), old_until: None, door: None, tail: None, tail_off: None, tail_at: None, tailing: false, offer: false, next, ticked: SystemTime::now(), awake: None, awake_at: Instant::now(), news: push::News::default(), low_at: Instant::now(), over: false })
     }
 
     fn go(&mut self, rx: &Receiver<Ev>) -> Result<()> {
@@ -413,6 +420,8 @@ impl Host {
                 }
             }
             Ev::Tail(r) => {
+                let was = self.tail_off.take();
+                self.tailing = false;
                 (self.tail, self.tail_off) = match r {
                     // (switched back meanwhile)
                     Ok(_) if !self.direct() && !self.old_way(true) => (None, None),
@@ -426,7 +435,9 @@ impl Host {
                     }
                     Err(e) => (None, Some(format!("{e:#}"))),
                 };
-                self.tell_settings();
+                if self.tail_off != was {
+                    self.tell_settings();
+                }
             }
             Ev::TailReady if self.tail.is_some() => {
                 self.tail_off = None;
@@ -446,8 +457,9 @@ impl Host {
         }
     }
 
+    /// Through Tailscale: chosen, or because no relay is set.
     fn direct(&self) -> bool {
-        self.conf["way"] == TAILSCALE
+        self.conf["way"] == TAILSCALE || (relay_of(&self.conf).is_none() && std::env::var_os("TAZUNA_PHONE_PORT").is_none())
     }
 
     /// Whether a phone still comes the old way: it was not here since the other one was chosen, and has to hear of it first.
@@ -471,21 +483,27 @@ impl Host {
                 (self.tail, self.tail_off, self.tail_at) = (None, None, None);
             }
         }
+        // (another relay was set, or none)
+        if self.relay.as_ref().is_some_and(|(url, _)| relay_of(&self.conf).as_ref() != Some(url)) {
+            self.relay.take().inspect(|(_, r)| r.end());
+        }
         if let (true, None, Some(url)) = (relay, &self.relay, relay_of(&self.conf)) && let Ok(key) = super::key(&self.base) {
             self.relay_off = Some(String::new());
             self.relay = Some((url.clone(), relay::keep(url, key, &self.tx, &self.next)));
         }
         // (Tailscale was switched off, or is not there yet)
         if self.tail.as_mut().is_some_and(Tail::ended) {
-            (self.tail, self.tail_off) = (None, Some("Tailscale is not connected on this computer.".into()));
+            (self.tail, self.tail_off) = (None, Some(tail::CONNECT.into()));
             self.tell_settings();
         }
-        if tail && self.tail.is_none() && self.tail_at.is_none_or(|t| t.elapsed() >= TAIL_AGAIN) {
+        let again = if self.pairing.is_some() { TAIL_SOON } else { TAIL_AGAIN };
+        if tail && self.tail.is_none() && !self.tailing && self.tail_at.is_none_or(|t| t.elapsed() >= again) {
             self.tail_at = Some(Instant::now());
             if self.door.is_none() {
                 self.door = serve::serve(0, &self.tx, &self.next).ok();
             }
             let (Some(port), tx, at) = (self.door, self.tx.clone(), dir(&self.base)) else { return };
+            self.tailing = true;
             std::thread::spawn(move || tx.send(Ev::Tail(tail::up(&at, port))));
         }
     }
@@ -1094,7 +1112,8 @@ impl Host {
             b.as_object_mut().map(|o| ["type", "limits", "limits_at", "limits_reset"].iter().for_each(|k| drop(o.remove(*k))));
             b
         }).collect();
-        json!({"t": "home", "pc": self.name, "v": env!("CARGO_PKG_VERSION"), "running": running, "list": self.list,
+        // (`stays`: a phone that finds nobody here may guess why)
+        json!({"t": "home", "pc": self.name, "v": env!("CARGO_PKG_VERSION"), "stays": self.conf["closed"] == true, "running": running, "list": self.list,
             "limits": self.limits().map(|b| json!({"used": b["limits"], "at": b["limits_at"], "reset": b["limits_reset"]})),
             "start": self.conf["start"], "accounts": self.accounts, "read": self.accounts_at.map(|t| now() - t.elapsed().as_secs()), "reading": self.reading})
     }
@@ -1140,13 +1159,16 @@ impl Host {
         let phones: Vec<Value> = self.conf["phones"].as_array().into_iter().flatten().map(|d| json!({"id": d["id"], "name": d["name"], "seen": d["seen"], "may": d["may"], "here": here.contains(d["id"].as_str().unwrap_or_default())})).collect();
         let asks = self.phones.iter().find_map(|(id, p)| if let Stage::Asking(_, _, m) = &p.stage { Some(json!({"id": id, "name": m.name, "number": m.number})) } else { None });
         // `off`: null while phones can come, else why not ("" for now: it is just being opened)
+        let site = relay_of(&self.conf);
         let off = match (self.direct(), &self.relay) {
+            (true, _) if site.is_none() && !serve::has_page() => Some(NO_PAGE.into()),
             (true, _) => if self.reached().is_some() { None } else { Some(self.tail_off.clone().unwrap_or_default()) },
             (false, Some(_)) => self.relay_off.clone(),
-            (false, None) if relay_of(&self.conf).is_none() && std::env::var_os("TAZUNA_PHONE_PORT").is_none() => Some(NO_RELAY.into()),
             (false, None) => None,
         };
-        json!({"on": true, "phones": phones, "asks": asks, "closed": self.conf["closed"] == true, "awake": self.conf["awake"] == true, "way": if self.direct() { TAILSCALE } else { "relay" }, "about": about(self.direct(), serve::has_page()), "off": off,
+        json!({"on": true, "phones": phones, "asks": asks, "closed": self.conf["closed"] == true, "awake": self.conf["awake"] == true, "way": if self.direct() { TAILSCALE } else { "relay" }, "about": about(self.direct(), serve::has_page(), site.as_deref()),
+            // whether there is another way to choose; what Tailscale still needs (tail.rs `step`)
+            "relay": site.is_some(), "step": off.as_deref().filter(|_| self.direct()).and_then(tail::step), "off": off, "offer": self.offer,
             // the phones that still come the way that was chosen before
             "still": self.conf["phones"].as_array().into_iter().flatten().filter(|d| comes(d, !self.direct())).map(|d| &d["name"]).collect::<Vec<_>>(),
             "code": self.pairing.as_ref().map(|p| self.shown(p))})
@@ -1189,7 +1211,9 @@ impl Host {
             Some("look") => {}
             Some("leave") => {
                 self.settings.remove(&id);
+                self.offer = false;
             }
+            Some("offer_no") => self.offer = false,
             // the model and effort new conversations start on in the window: a phone's do too, until one is picked there
             Some("start") => {
                 // (`first`: the terminal's, where nothing was picked in a window)
@@ -1202,6 +1226,7 @@ impl Host {
                 self.dirty = true;
             }
             Some("pair") => {
+                self.offer = false;
                 self.pairing = Some(Pairing { secret: seal::random::<16>().to_vec(), code: code(), until: Instant::now() + CODE, asked: 0 });
                 self.tell_code();
             }
@@ -1221,6 +1246,11 @@ impl Host {
                     p.out.send(Got::Bytes(seal.seal(json!({"t": "paired", "id": dev, "pc": self.name}).to_string().as_bytes())));
                     self.conf = load(&self.base);
                     self.enter(phone, seal, open, dev)?;
+                    self.offer = self.conf["closed"] != true;
+                    // (chosen before, and out of the system since the last phone was removed)
+                    if unwakeable(&self.conf) {
+                        rewake(&self.base);
+                    }
                 }
             }
             Some("remove") => {
@@ -1255,6 +1285,7 @@ impl Host {
             }
             Some("closed") => {
                 let on = v["on"] == true;
+                self.offer = false;
                 let by = if on { wake::at_login(true)? } else { String::new() };
                 update(&self.base, |c| {
                     c["closed"] = json!(on);
@@ -1276,9 +1307,11 @@ impl Host {
         // none left and none on its way: nothing of it runs any more
         if v["do"] != "look" && self.conf["phones"].as_array().is_none_or(Vec::is_empty) && self.pairing.is_none() && !self.phones.values().any(|p| matches!(p.stage, Stage::Asking(..) | Stage::Meeting(_))) {
             let _ = std::fs::remove_file(dir(&self.base).join(ON));
-            if self.conf["closed"] == true {
+            self.offer = false;
+            // (the choice stays, for the next phone)
+            if self.conf["closed_by"].as_str().is_some_and(|b| !b.is_empty()) {
                 update(&self.base, |c| {
-                    c["closed"] = json!(false);
+                    c["closed_by"] = json!("");
                     Ok(())
                 })?;
                 self.unwoken(id, v);
@@ -1447,14 +1480,37 @@ mod tests {
     fn a_way_that_is_not_there_says_so() {
         let mut h = host("way", json!([]));
         h.pairing = Some(Pairing { secret: vec![1; 16], code: "ABCDEF23".into(), until: Instant::now() + CODE, asked: 0 });
-        assert!(relay_of(&h.conf).is_some_and(|r| r.starts_with("https://")), "a build has a relay");
-        h.conf["relay"] = json!("");
+        // as it comes: no relay is set, so there is Tailscale and nothing to choose
         let v = h.settings_view();
-        assert_eq!((v["off"].as_str(), v["code"]["link"].as_str(), v["code"]["wait"].as_str()), (Some(NO_RELAY), None, None));
+        assert_eq!((v["way"].as_str(), v["relay"].as_bool(), v["code"]["link"].as_str()), (Some(TAILSCALE), Some(false), None));
+        assert!(v["code"]["wait"].as_str().is_some_and(|w| w.contains("certificate")));
+        assert_eq!(v["off"].as_str(), Some(if serve::has_page() { "" } else { NO_PAGE }));
+        h.conf["relay"] = json!("https://relay.example.com/");
+        let v = h.settings_view();
+        assert_eq!((v["way"].as_str(), v["relay"].as_bool()), (Some("relay"), Some(true)));
+        assert!(v["code"]["link"].as_str().is_some_and(|l| l.starts_with("https://relay.example.com/#c=")) && v["about"].as_str().is_some_and(|a| a.starts_with("relay.example.com, from any network.")), "{v}");
         h.conf["way"] = json!(TAILSCALE);
         let v = h.settings_view();
-        assert_eq!((v["off"].as_str(), v["code"]["link"].as_str()), (Some(""), None));
-        assert!(v["code"]["wait"].as_str().is_some_and(|w| w.contains("certificate")));
+        assert_eq!((v["off"].as_str(), v["code"]["link"].as_str(), v["step"].as_u64()), (Some(""), None, None));
+        // what is missing is a step, whatever else Tailscale says is said as it is
+        for (why, step) in [(tail::CONNECT, Some(2)), ("Tailscale said: no", None)] {
+            h.tail_off = Some(why.into());
+            assert_eq!((h.settings_view()["off"].as_str(), h.settings_view()["step"].as_u64()), (Some(why), step));
+        }
+    }
+
+    #[test]
+    fn the_choice_to_stay_reachable_outlives_the_last_phone() {
+        let mut h = host("stays", json!([{"id": "a", "name": "iPhone"}]));
+        update(&h.base, |c| { (c["closed"], c["closed_by"]) = (json!(true), json!("")); Ok(()) }).unwrap();
+        h.conf = load(&h.base);
+        assert_eq!(h.home()["stays"], true);
+        h.offer = true;
+        assert_eq!(h.setting(1, &json!({"do": "offer_no"})).unwrap()["offer"], false);
+        h.offer = true;
+        let v = h.setting(1, &json!({"do": "remove", "phone": "a"})).unwrap();
+        assert_eq!((v["closed"].as_bool(), v["offer"].as_bool(), v["phones"].as_array().map(Vec::len)), (Some(true), Some(false), Some(0)));
+        std::fs::remove_dir_all(&h.base).unwrap();
     }
 
     fn host(name: &str, phones: Value) -> Host {

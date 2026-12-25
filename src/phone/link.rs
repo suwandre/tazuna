@@ -186,7 +186,7 @@ impl Link {
         let on = dir(&self.base).join(ON).exists();
         // the last phone was taken away: the host ends with it, and its word that none is left may not come any more
         if std::mem::replace(&mut self.on, on) && !on {
-            let _ = tx.send(json!({"type": "tazuna_phone", "v": super::none(&Value::Null)}));
+            let _ = tx.send(json!({"type": "tazuna_phone", "v": super::none(&self.base, &Value::Null)}));
         }
         match &self.up {
             // (not before the host is there: what waits for a connection that then fails would be lost with it)
@@ -404,7 +404,7 @@ mod tests {
             link.look(&tx);
         }
         assert!(!link.is_up());
-        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [json!({"type": "tazuna_phone", "v": {"type": "phone", "req": null, "on": false, "phones": []}})], "said once, also where the host is gone already");
+        assert_eq!(rx.try_iter().collect::<Vec<_>>(), [json!({"type": "tazuna_phone", "v": {"type": "phone", "req": null, "on": false, "phones": [], "relay": false}})], "said once, also where the host is gone already");
         let _ = std::fs::remove_dir_all(&b);
     }
 

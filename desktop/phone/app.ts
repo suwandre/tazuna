@@ -17,7 +17,7 @@ export type Asking = NonNullable<View["asking"]> & { id: string };
 export type Brief = { id: string | null; ids: string[]; of?: string | null; dir: string; model: string; effort: string; mode: string; busy: boolean; stopping?: boolean; asking?: Asking | null; last: string; said?: string | null;
   doing?: { name: string; input: Record<string, unknown> | null } | null; ended_at?: number | null; ok?: boolean | null; secs?: number | null; files: number; title: string };
 export type Row = { id: string; ids: string[]; dir: string; title: string; at: number; n: number; model: string };
-export type Home = { pc: string; v: string; running: Brief[]; list: Row[]; limits?: { used: [number, number]; at?: number | null; reset?: number | null } | null; accounts?: Accounts | null; read?: number | null; reading?: boolean;
+export type Home = { pc: string; v: string; /** reached while tazuna is closed there too */ stays?: boolean; running: Brief[]; list: Row[]; limits?: { used: [number, number]; at?: number | null; reset?: number | null } | null; accounts?: Accounts | null; read?: number | null; reading?: boolean;
   start?: StartPick | null };
 export type Choice = { model: string; label: string; provider: string; url?: string | null; key_env?: string | null; efforts: string[]; price?: string };
 export type Sum = { in: number; cached: number; out: number; paid: number; plan: number };

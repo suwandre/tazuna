@@ -127,6 +127,8 @@ try {
   ok("only a browser's own service is written to", (await said(tell({ ...push.to, endpoint: "https://example.com/x" }))).includes("does not know") && (await said(tell({ ...push.to, endpoint: "https://push.apple.com.example.com/x" }))).includes("does not know") && !saved().push);
   await tell(push.to);
   ok("how it is told is kept", saved().push.endpoint === push.to.endpoint && saved().want.done === true, saved());
+  // (its beat, every 20 seconds, would say that it saw the question: none falls between the question and the phone put away)
+  clearInterval(f.line.beat);
   await f.do({ op: "send", text: "WRITE it again" });
   await until("it asks", () => f.talk.top.asking);
   await sleep(2500);

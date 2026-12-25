@@ -120,6 +120,7 @@ fn open(url: &str, key: &seal::Key, skew: &mut i64) -> Result<(Wire, Wire)> {
             }
             // (this computer's clock is wrong)
             (401, Some(t)) => *skew = t - now() as i64,
+            (403, _) => bail!("This relay serves its owner's computers alone, and does not know this one yet: {room}"),
             _ => bail!("the relay said {status}"),
         }
     }

@@ -89,15 +89,19 @@ On Windows a run that ended while tazuna was closed shows when you open it, with
 
 Follow what runs on your computer, answer its questions and start something new, from any network. Type `/phone`, in the terminal or in the desktop app (there it is also under **Settings → Phone**):
 
-1. Scan the picture with your phone's camera. On an iPhone, first put the page on your Home Screen as it says, open tazuna from there and type the code: only from there can it notify you.
-2. Both screens show a number. If it is the same, allow the phone on the computer.
+1. The first time, it shows what is missing for [Tailscale](https://tailscale.com/download), a free app that puts your phone and your computer in one private network: install it on both, sign in on both with the same account, and
+   switch on MagicDNS and HTTPS Certificates, under DNS in its [admin console](https://console.tailscale.com/admin/dns). The code comes by itself after that.
+2. Scan the picture with your phone's camera. On an iPhone, first put the page on your Home Screen as it says, open tazuna from there and type the code: only from there can it notify you.
+3. Both screens show a number. If it is the same, allow the phone on the computer. It then asks once whether your phone should reach it while tazuna is closed too.
+
+Your phone says that the computer can't be reached? It is asleep or offline, tazuna is closed there and "Reachable while tazuna is closed" is off, or Tailscale is off on the phone.
 
 The phone tells you when tazuna needs an answer, when what you asked for is done, and when a plan or a balance runs low; each can be switched off there. What you write while the computer sleeps goes when it is back.
 
 | Setting | |
 | --- | --- |
-| Goes through | **Relay** works from any network and needs nothing on the phone. **Tailscale** has no server of ours in between: install it on both, and switch on MagicDNS and HTTPS Certificates in its admin console. For the first phone, choose it under the code; in the terminal, press `t` there |
-| Reachable while tazuna is closed | A small part of tazuna keeps running, for the phone alone |
+| Goes through | **Tailscale**, your own network with nobody in between, and the phone's page from your own computer. Without Tailscale: [a relay of your own](PHONE.md#a-relay-of-your-own), which is then a choice here |
+| Reachable while tazuna is closed | A small part of tazuna keeps running, for the phone alone. Off, the phone reaches the computer while a tazuna is open |
 | Keep this Mac awake while plugged in | Asleep, a computer cannot be reached |
 | Read and write, only read | For each phone. **Remove** cuts it off at once |
 
