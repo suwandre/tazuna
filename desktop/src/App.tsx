@@ -20,6 +20,7 @@ import { UsageView } from "./components/UsageView";
 import { PrView } from "./components/PrView";
 import { BestOfStart, LanesView, laneStats, type Lane, type Lanes } from "./components/BestOf";
 import { Toaster } from "./components/Toaster";
+import { Part } from "./components/Stopped";
 import { SETUP, Setup } from "./components/Setup";
 import { checksOf as prChecks, kept, prChip, type Pr } from "./lib/pr";
 import { checkUpdate, setReplying, watchUpdates } from "./lib/update";
@@ -30,7 +31,7 @@ import { askTerminal, atWork, keyOf, useAllTerms, useTerms } from "./lib/terms";
 import { Sep } from "./components/Sep";
 import type { Turn } from "./components/Receipt";
 import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./components/Rail";
-import { Slot, slots } from "./lib/slots";
+import { Guard, Slot, slots } from "./lib/slots";
 import { SubOpen, SubPart } from "./lib/subs";
 import { FOCUSABLE } from "./lib/dialog";
 import { Sidebar, age, copyPath, macOverlay, standing, stopsOf, type Spot } from "./components/Sidebar";
@@ -88,8 +89,11 @@ const ReceiptPicture = lazy(() => import("./components/ReceiptPicture").then(asy
 /** The receipt's picture that is open (lib/picture.ts), over all else: the slip it came from may have shut. */
 function SharedReceipt() {
   const said = useShared();
-  return said && <Suspense fallback={null}><ReceiptPicture said={said} onClose={() => share(null)} /></Suspense>;
+  return said && <Part name="The receipt’s picture" onClose={() => share(null)}><Suspense fallback={null}><ReceiptPicture said={said} onClose={() => share(null)} /></Suspense></Part>;
 }
+
+function Unread({ error }: { error: unknown }): ReactNode { throw error; }
+function LeaveAnyway() { useEffect(() => { core.leave(true).catch(() => {}); }, []); return null; }
 
 const RECENT = "tazuna.projects";
 /** How many folders the list holds: the newest pushed the 13th out, and its conversations with it (review 32). */
@@ -1400,7 +1404,10 @@ export default function App() {
   // answered)
   const onItsWay = inTauri ? flying.filter((f) => !view || !f.text.startsWith("/")) : [], late = useAfter(onItsWay.length > 0, view ? 150 : 0, active);
   const onWay = onItsWay.filter((f) => !view || late || f.seen).map((f) => ({ role: "user" as const, text: f.text }));
-  const messages: Message[] = [...(view ? viewMessages(view, refused) : inTauri ? [] : demo.messages), ...onWay, ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
+  // (one whose data cannot be read says so in its own place, the transcript's: it took the window along)
+  let own: Message[] = view || inTauri ? [] : demo.messages, unread: unknown;
+  if (view) try { own = viewMessages(view, refused); } catch (e) { unread = e; }
+  const messages: Message[] = [...own, ...onWay, ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
   // a conversation the agent looked up (components/Earlier.tsx), opened at the message it was about. It is named as the tool
   // names it; one older than the list goes back to is asked for with all of its folder's, and found once they are here. Also one
   // found by ⌘K's search inside messages
@@ -1602,7 +1609,7 @@ export default function App() {
   // It is there from the window's first frame, before its core's first view (half a second to two with an empty middle and
   // the box at the foot, then the start page: review 55)
   const soon = inTauri && !view && !resuming && !failed && !busyStart;
-  const fresh = (soon || (inTauri && !!view && !busy && !view.asking && !resuming)) && !editing && !messages.some((m) => m.role === "user");
+  const fresh = (soon || (inTauri && !!view && !unread && !busy && !view.asking && !resuming)) && !editing && !messages.some((m) => m.role === "user");
   // Claude unable to run here (not installed, or signed out) and a new conversation on it with nothing sent: it starts on
   // the best free model that runs instead, said under the box (review 16: a fresh install with a free key started on Opus
   // 5.5, and its first message failed). Not kept as the kind's start model: once Claude runs, new conversations go back to
@@ -1647,9 +1654,9 @@ export default function App() {
   // on the Claude plan, as the last turn that says so ran: a subagent's slip says "not billed" under its price
   const paidBy = [...(view?.blocks ?? [])].reverse().find((b) => b.kind === "done" && b.plan != null);
   const planned = paidBy?.kind === "done" && paidBy.plan === true;
-  const subsTab = { busy: subs.some((s) => s.status === "running"), body: <Suspense fallback={null}><SubPart part="SubsTab" subs={subs} full={subFull[active] ?? {}} open={subHere}
+  const subsTab = { busy: subs.some((s) => s.status === "running"), body: <Part name="The list of subagents"><Suspense fallback={null}><SubPart part="SubsTab" subs={subs} full={subFull[active] ?? {}} open={subHere}
     onOpen={(id: string | null) => setSubOpen({ tid: active, id, focus: !!id })} onRead={(id, from) => { core.subIn(active, id, from).catch(() => {}); }}
-    onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} onTranscript={(s) => setAgent({ tid: active, call: s.calls[0] })} plan={planned} cwd={view?.cwd} focus={subOpen.focus} /></Suspense> };
+    onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} onTranscript={(s) => setAgent({ tid: active, call: s.calls[0] })} plan={planned} cwd={view?.cwd} focus={subOpen.focus} /></Suspense></Part> };
   // the first message on screen, in the conversation it was seen in: its words are there, so the header needs no title
   const [topSeen, setTopSeen] = useState<string | null>(null), titled = !fresh && topSeen !== active;
   const freshError = fresh && view ? [...view.blocks].reverse().find((b) => b.kind === "notice" && b.error) : undefined;
@@ -1841,7 +1848,7 @@ export default function App() {
   const page = fresh ? "start" : `view:${active}${resuming && !view ? ":soon" : ""}`, pageIn = useRef({ page: "", how: "" });
   if (pageIn.current.page !== page) pageIn.current = { page, how: fresh ? "" : pageIn.current.page === "start" ? "tz-come" : "tz-swap" };
   const composer = (
-        <Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} noModel={noneRuns && claudeOut} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
+        <Part key={active} name="The message box" note="What you wrote is kept."><Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} noModel={noneRuns && claudeOut} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
             onSendNow={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft, now: true }); return; }
               hold(active, text); sendHeldHere(text);
@@ -1900,7 +1907,7 @@ export default function App() {
             onPickFiles={inTauri ? core.pickFiles : undefined} onPasteImage={inTauri ? core.pasteImage : undefined} onCopiedFiles={inTauri ? core.copiedFiles : undefined} onDrop={inTauri ? core.onDrop : undefined}
             onPasteClipboardImage={inTauri && navigator.userAgent.includes("Linux") ? core.pasteClipboardImage : undefined}
             complete={complete[active] ?? null} onComplete={inTauri ? () => { core.complete().catch(() => {}); } : undefined}
-            onImage={inTauri ? (p) => core.imageData(p, folder ?? undefined) : undefined} onBestOf={inTauri && view && folder ? tryModels : undefined} />
+            onImage={inTauri ? (p) => core.imageData(p, folder ?? undefined) : undefined} onBestOf={inTauri && view && folder ? tryModels : undefined} /></Part>
   );
   const data = widgetData(view);
   // the header: the short title, then the first message in full where it is longer (variant A of mockups/v6.html)
@@ -1981,7 +1988,7 @@ export default function App() {
       state: t.error ? "stopped" : t.view?.asking ? "asking" : busyView(t.view) ? "working" : "idle", blank: !t.error && !asked(t.view, refusedIn(t.tid, t.view)).length })) : [],
     activeTid: active,
   };
-  const sidebar = <AutomationsCtx.Provider value={{ open: inTauri ? () => openAuto() : undefined, shown: !!auto, unread: autos?.list.flatMap((a) => a.runs).filter((r) => r.unread).length, running: autos?.list.some((a) => a.runs[0]?.how === "running") }}><Sidebar home={home} active={auto ? "" : inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
+  const sidebar = <AutomationsCtx.Provider value={{ open: inTauri ? () => openAuto() : undefined, shown: !!auto, unread: autos?.list.flatMap((a) => a.runs).filter((r) => r.unread).length, running: autos?.list.some((a) => a.runs[0]?.how === "running") }}><Part name="The sidebar"><Sidebar home={home} active={auto ? "" : inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
     chats={sideRows.chats} chatGroups={inTauri && home ? groups[home] ?? [] : []}
     onMove={inTauri ? moveChat : undefined} onGroup={inTauri ? groupOp : undefined}
     totals={inTauri ? totals : undefined} onMore={inTauri ? (dir) => setFull((f) => (f.includes(dir) ? f : [...f, dir])) : undefined}
@@ -2029,7 +2036,7 @@ export default function App() {
       if (go) open(t.project ?? null, t.id); else toast(`Put back “${t.title}”`, { kind: "ok", key: "removed" });
     }).catch((e) => toast(`Could not put it back: ${e}`, { kind: "error" })) : undefined}
     onDismiss={narrow ? () => setNavOpen(false) : undefined}
-    planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} /></AutomationsCtx.Provider>;
+    planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} /></Part></AutomationsCtx.Provider>;
   return (
     <PicturesCtx.Provider value={pictures}>
     {/* paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
@@ -2089,16 +2096,16 @@ export default function App() {
             one conversation to another a short fade, over the copy of what was there (lib/glide.ts) */}
         <div key={page} className={`${pageIn.current.how} flex min-h-0 flex-1 flex-col`}>
         {failed ? <CoreFailed error={error!} folder={folder} onRetry={restart} onChat={() => open(null)} onPick={pick} />
-        : fresh ? <Start home={home} place={folder ? placeName(folder) : null} composer={composer} recent={recents}
+        : fresh ? <Part name="The start page"><Start home={home} place={folder ? placeName(folder) : null} composer={composer} recent={recents}
             onSuggest={(text) => { setDraft({ text, append: true, n: Date.now() }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus()); }} onResume={(r) => open(r.dir, r.id)} onFolder={pick}
             // the day's ledger is the whole machine's: on a project's page it read as that project's (review 18), which the run
             // log's rows cannot tell apart; the project's page says what it is for instead
             today={folder ? null : rows ? todayOf(rows) : "soon"} onUsage={() => setOverlay("usage")}
-            projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: placeName(p), count: Object.values(totals[p] ?? {}).reduce((a, b) => a + b, 0) || (sessions[p]?.length ?? 0) }))} onProject={(p) => open(p)} />
+            projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: placeName(p), count: Object.values(totals[p] ?? {}).reduce((a, b) => a + b, 0) || (sessions[p]?.length ?? 0) }))} onProject={(p) => open(p)} /></Part>
         : resuming && !view ? <Coming sent={held} />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was
-        : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} place={side ? undefined : draftKey} onTop={(on) => setTopSeen(on ? active : null)} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
+        : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Part key={active} name="This conversation" note="It is saved as it was.">{unread ? <Unread error={unread} /> : <Transcript key={active} place={side ? undefined : draftKey} onTop={(on) => setTopSeen(on ? active : null)} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
           onEditHeld={inTauri ? (text) => { removeHeld(active, text); setDraft({ text, append: true, n: Date.now() }); } : undefined}
           onRemoveHeld={inTauri ? (text) => removeHeld(active, text) : undefined}
           onFork={inTauri && view?.session_id ? forkFrom : undefined}
@@ -2115,14 +2122,14 @@ export default function App() {
           otherFree={otherFree} onOtherFree={inTauri ? goOnWith : undefined}
           // (a model server of your own has its key in its dialog, not among the providers: review 55)
           onProviders={inTauri ? (p) => { const own = p == null && choice?.model_server && models?.servers?.find((s) => s.url === choice.url); if (own) { setManageServers(own.url); return; } setKeyFocus(p ?? null); settingsAt("Providers"); } : undefined}
-          waiting={busy ? view?.waiting : null} quietSince={busy ? view?.quiet_since : null} provider={choice?.provider} /></SubOpen.Provider></MarkdownPeekCtx.Provider>}
+          waiting={busy ? view?.waiting : null} quietSince={busy ? view?.quiet_since : null} provider={choice?.provider} />}</Part></SubOpen.Provider></MarkdownPeekCtx.Provider>}
         </div>
-        {diff && <DiffView diff={diff} onClose={() => setDiff(null)} />}
-        {reviewing && <ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
+        {diff && <Part name="The diff" onClose={() => setDiff(null)}><DiffView diff={diff} onClose={() => setDiff(null)} /></Part>}
+        {reviewing && <Part name="Review" onClose={() => setReviewing(null)}><ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
           work={`${busy} ${view?.changes?.length ?? 0} ${view?.blocks.length ?? 0}`} onClose={() => setReviewing(null)} onSend={(text) => say(text)}
           git={folder ? { id: active, folder, busy, pr: pr ?? null, onDone: (step) => { setGitDone((n) => n + 1); if (step !== "commit") askPr(active); }, openPr: () => setShowPr(true) } : undefined}
-          foot={view?.asking && <Approval keys={false} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)} />} />}
-        {auto && <AutomationsView key={JSON.stringify(auto)} data={autos} start={auto} models={models} onModels={() => { core.models().catch(() => {}); }} onClose={() => setAuto(null)}
+          foot={view?.asking && <Approval keys={false} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)} />} /></Part>}
+        {auto && <Part name="Automations" onClose={() => setAuto(null)}><AutomationsView key={JSON.stringify(auto)} data={autos} start={auto} models={models} onModels={() => { core.models().catch(() => {}); }} onClose={() => setAuto(null)}
           places={[{ label: "Chat", hint: "No folder: a general question", path: null }, ...projects.map((p) => ({ label: placeName(p), hint: tilde(p, home), path: p }))]}
           onSave={(id, d, on) => { core.automationSave(id, d, on).then(([made]) => toast(id ? `Saved “${d.name}”` : `“${d.name}” is on`, { kind: "ok", key: id ? "auto" : `on ${made}` })).catch(couldNot("save it")); }}
           // ("… is on" stood beside a switch just turned off)
@@ -2130,7 +2137,7 @@ export default function App() {
           onRun={(a) => { core.automationRun(a.id).catch(couldNot("start it")); }} onStop={(a, r) => { core.automationStop(a.id, r.id).catch(couldNot("stop it")); }}
           onTry={(d) => core.automationSave(null, d, false).then(([id]) => core.automationRun(id).then(() => id, (e) => { couldNot("start it")(e); return id; }), (e) => { couldNot("try it")(e); return undefined; })}
           onRemove={(id) => { const name = autos?.list.find((a) => a.id === id)?.name; dismissKey(`on ${id}`); core.automationRemove(id).then(() => toast(`Deleted “${name}”`, { key: "auto", action: { label: "Undo", run: () => { core.automationRemove(id, false).catch(couldNot("put it back")); } } })).catch(couldNot("delete it")); }}
-          onOpenRun={openRun} />}
+          onOpenRun={openRun} /></Part>}
         {/* what stands over the message box, and the box: in the reading column (tz-col), the 700 px ones on the box's edges */}
         <div className="tz-col flex flex-none flex-col">
           {view?.untrusted && (
@@ -2187,7 +2194,7 @@ export default function App() {
               <button onClick={() => enableReady(active)} className={accentButton}>Enable</button>
             </div>
           )}
-          {codeView && <DiffView diff={{ turn: 0, path: `${codeView.title} / plugin.js`, text: codeView.text }} plain onClose={() => setCodeView(null)} />}
+          {codeView && <Part name="The code" onClose={() => setCodeView(null)}><DiffView diff={{ turn: 0, path: `${codeView.title} / plugin.js`, text: codeView.text }} plain onClose={() => setCodeView(null)} /></Part>}
           {/* claude's work that goes on after the reply: a subagent or a command in the background. The conversation looked
               idle while one ran and spent the plan (the user, 2026-11-20); the terminal says "1 working in background" */}
           {/* a subagent's state is the pill's (design review 15): the commands alone keep their row */}
@@ -2204,10 +2211,10 @@ export default function App() {
           )}
           {/* the subagents since your last message (S1 a of mockups/v15.html): centred over the box, in the flow; it stays
               until the next message goes */}
-          {batch.length > 0 && !fresh && !failed && <Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
-            onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense>}
-          {view?.asking && !reviewing && <Approval asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)}
-            onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} />}
+          {batch.length > 0 && !fresh && !failed && <Guard id="window: subagents" source="tazuna"><Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
+            onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense></Guard>}
+          {view?.asking && !reviewing && <Part name="The question" note="tazuna waits for your answer."><Approval asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)}
+            onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} /></Part>}
           {laterHere.length > 0 && <Later list={laterHere} onNow={(a) => { core.automationRemove(a.id).then(() => deliver(active, a.prompt, { draft: { text: a.prompt }, prompts: null })).catch(notSent); }}
             onChange={(a) => openAuto({ id: a.id })} onRemove={(a) => { core.automationRemove(a.id).then(() => setDraft({ text: a.prompt, n: Date.now() })).catch(couldNot("take it back")); }} />}
           {!fresh && !failed && composer}
@@ -2219,60 +2226,61 @@ export default function App() {
       {inTauri && termAt === "bottom" && termSeen && <div data-term inert={!termOn} style={{ height: termOn ? "calc(var(--tz-term-h) + 8px)" : "0px" }}
         className={`relative flex-none transition-[height,visibility] duration-[.18s] ease-calm ${termOn ? "" : "invisible"}`}>
         <section aria-label="Terminal" className={`absolute inset-x-0 top-2 mr-2 flex h-[var(--tz-term-h)] flex-col overflow-hidden rounded-t-xl bg-term shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""}`}>
-          <Suspense fallback={null}><TerminalPane folder={folder} at="bottom" onMove={moveTerminal} onHide={hideTerminal} /></Suspense></section>
+          <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} at="bottom" onMove={moveTerminal} onHide={hideTerminal} /></Suspense></Part></section>
         {termOn && <PanelEdge of="term" w={term.h} max={term.max} onSize={(h) => { setTermKept(h); localStorage.setItem(TERM_H, String(h)); }} className="top-0 h-3 before:top-[3.5px]" />}
       </div>}
       </div>
-      {agentHere && !col.over ? <div data-fades="under" className="flex min-h-0 justify-end overflow-hidden"><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
+      {agentHere && !col.over ? <div data-fades="under" className="flex min-h-0 justify-end overflow-hidden"><Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
-          onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></div>
-        : side && !col.over ? <div data-fades="under" className="flex min-h-0 justify-end overflow-hidden"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
-          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} /></div>
+          onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></Part></div>
+        : side && !col.over ? <div data-fades="under" className="flex min-h-0 justify-end overflow-hidden"><Part name="The side chat"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
+          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} /></Part></div>
         : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="flex min-h-0 min-w-0 flex-1 justify-end overflow-hidden"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}>
-            <WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} /></WorkCtx.Provider></WorkPanel></div>
+            <WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} /></Part></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
           {!reviewing && !auto && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="-left-2 w-3 before:left-[3.5px]" />}</div>}
       {/* narrow windows: SideChat and AgentPanel float as lifted sheets over the conversation too */}
-      {agentHere && col.over && !reviewing && !auto && <AgentPanel over key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
+      {agentHere && col.over && !reviewing && !auto && <Part name="The subagent’s panel" onClose={() => setAgent(null)}><AgentPanel over key={agentHere.call} view={agentViews[agentHere.call] ?? null} task={agentTask} sub={agentSub} running={agentRunning}
           title={agentSub?.title || agentTask?.description || String(agentStep?.input?.description ?? "")} onClose={() => setAgent(null)}
-          onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} />}
-      {!agentHere && side && col.over && !reviewing && !auto && <SideChat over key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
-          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} />}
+          onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></Part>}
+      {!agentHere && side && col.over && !reviewing && !auto && <Part name="The side chat"><SideChat over key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
+          onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always })} /></Part>}
       {/* the panel over the conversation, under its tab (design review 12, B2 of mockups/v9.html): where the sheet beside a
           300 px panel would be under 816 px; as wide as the panel beside (to 45% of the window); nothing under it moves */}
       {floating && <div ref={popRef} data-panel tabIndex={-1} aria-label="The work panel" className={`tz-pop fixed right-5 top-[calc(48*var(--tz-pt)+47px)] z-30 flex max-h-[calc(100vh-48*var(--tz-pt)-88px)] w-[var(--tz-panel,300px)] flex-col overflow-hidden rounded-xl border border-line-strong outline-none ${panelTab === "term" ? "h-[calc(100vh-48*var(--tz-pt)-88px)]" : ""}`}>
-        <WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} over subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}><WorkCtx.Provider value={work}><Rail usage={usage} data={data} messages={messages} over /></WorkCtx.Provider></WorkPanel>
+        <WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} over subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}><WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} over /></Part></WorkCtx.Provider></WorkPanel>
         <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="left-0 w-1.5 before:left-0" /></div>}
       <Slot name="overlay" props={{ data }} />
-      {overlay === "palette" && <Palette actions={actions()} query={paletteQ}
+      {overlay === "palette" && <Part name="The search" onClose={() => setOverlay(null)}><Palette actions={actions()} query={paletteQ}
         searchDirs={[home, ...projects].filter((d): d is string => !!d)} placeName={(d) => (d === home ? "chat" : placeName(d))} home={home}
-        onOpenHit={inTauri ? (dir, h) => { open(dir, h.id); if (h.n) setLookBack({ handle: "", id: h.id, n: h.n, asked: h.asked ?? undefined, at: Date.now() }); } : undefined} onClose={() => setOverlay(null)} />}
-      {peek && inTauri && folder && <FilePeek req={peek} cwd={folder} extraDirs={view?.add_dirs ?? []}
+        onOpenHit={inTauri ? (dir, h) => { open(dir, h.id); if (h.n) setLookBack({ handle: "", id: h.id, n: h.n, asked: h.asked ?? undefined, at: Date.now() }); } : undefined} onClose={() => setOverlay(null)} /></Part>}
+      {peek && inTauri && folder && <Part name="The preview" onClose={() => setPeek(null)}><FilePeek req={peek} cwd={folder} extraDirs={view?.add_dirs ?? []}
         editor={editorOf(openApps) && APP_NAMES[editorOf(openApps)!]}
         onOpenEditor={(abs, line) => { const ed = editorOf(openApps); if (ed) core.openFile(abs, line, ed, folder, view?.add_dirs ?? []).catch((e) => toast(`Could not open file: ${e}`, { kind: "error" })); }}
-        onClose={() => setPeek(null)} />}
+        onClose={() => setPeek(null)} /></Part>}
       {overlay === "shortcuts" && <Shortcuts readOnly={!inTauri} onClose={() => setOverlay(null)} />}
       <SharedReceipt />
-      {manageServers && <ModelServers key={active} tid={active} servers={models?.servers ?? []} start={models?.servers?.find((s) => s.url === manageServers)} onClose={() => setManageServers(false)}
-        onSaved={() => { setManageServers(false); chooseModel(); }} />}
-      {bestOf && <BestOfStart choices={models?.choices ?? []} initial={bestOf} onStart={(task, ms) => { setBestOf(null); startLanes(task, ms); }} onClose={() => setBestOf(null)} />}
-      {showLanes && lanes && <LanesView lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))}
-        onOpen={(tid) => { setShowLanes(false); show(tid); }} onKeep={keepLane} onClose={() => setShowLanes(false)} />}
+      {manageServers && <Part name="The model server’s page" onClose={() => setManageServers(false)}><ModelServers key={active} tid={active} servers={models?.servers ?? []} start={models?.servers?.find((s) => s.url === manageServers)} onClose={() => setManageServers(false)}
+        onSaved={() => { setManageServers(false); chooseModel(); }} /></Part>}
+      {bestOf && <Part name="The comparison" onClose={() => setBestOf(null)}><BestOfStart choices={models?.choices ?? []} initial={bestOf} onStart={(task, ms) => { setBestOf(null); startLanes(task, ms); }} onClose={() => setBestOf(null)} /></Part>}
+      {showLanes && lanes && <Part name="The comparison" onClose={() => setShowLanes(false)}><LanesView lanes={lanes} views={Object.fromEntries(threads.map((t) => [t.tid, t.view]))}
+        onOpen={(tid) => { setShowLanes(false); show(tid); }} onKeep={keepLane} onClose={() => setShowLanes(false)} /></Part>}
       <Toaster />
-      {leaving === "ask" && <Leave going={going} onStay={() => setLeaving(null)} onLater={() => setLeaving("wait")} onNow={() => { core.leave(true).catch(() => {}); }} />}
-      {showPr && inTauri && <PrView pr={pr ?? null} worktree={inWorktree} busy={!!prBusy[active]} onClose={() => setShowPr(false)} onRefresh={() => askPr(active)}
-        onSend={(text) => { setShowPr(false); say(text); }} onOpen={() => { setShowPr(false); toCommit("branch"); }} onRemoveWorktree={() => { setShowPr(false); setWt({ remove: { path: folder! } }); }} />}
-      {overlay === "usage" && inTauri && <UsageView onClose={() => setOverlay(null)} limits={view?.limits} balance={view?.balance} choices={models?.choices} claude={claude} sources={sources} />}
-      {overlay === "setup" && inTauri && <Setup onSettings={(tab = "Providers") => { localStorage.setItem(SETUP, "1"); localStorage.setItem(TAB, tab); setOverlay("settings"); }}
+      {/* (one that cannot ask does not keep the window) */}
+      {leaving === "ask" && <Guard id="window: leaving" source="tazuna" fallback={() => <LeaveAnyway />}><Leave going={going} onStay={() => setLeaving(null)} onLater={() => setLeaving("wait")} onNow={() => { core.leave(true).catch(() => {}); }} /></Guard>}
+      {showPr && inTauri && <Part name="The pull request’s page" onClose={() => setShowPr(false)}><PrView pr={pr ?? null} worktree={inWorktree} busy={!!prBusy[active]} onClose={() => setShowPr(false)} onRefresh={() => askPr(active)}
+        onSend={(text) => { setShowPr(false); say(text); }} onOpen={() => { setShowPr(false); toCommit("branch"); }} onRemoveWorktree={() => { setShowPr(false); setWt({ remove: { path: folder! } }); }} /></Part>}
+      {overlay === "usage" && inTauri && <Part name="Usage" onClose={() => setOverlay(null)}><UsageView onClose={() => setOverlay(null)} limits={view?.limits} balance={view?.balance} choices={models?.choices} claude={claude} sources={sources} /></Part>}
+      {overlay === "setup" && inTauri && <Part name="The setup" onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); }}><Setup onSettings={(tab = "Providers") => { localStorage.setItem(SETUP, "1"); localStorage.setItem(TAB, tab); setOverlay("settings"); }}
         // closed at the first start: the focus goes to the box, where the first message is typed (it fell to the page)
-        onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); setTimeout(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus(), 50); }} />}
-      {overlay === "settings" && inTauri && <SettingsView onClose={() => { setKeyFocus(null); setOverlay(null); }} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder}
+        onClose={() => { localStorage.setItem(SETUP, "1"); setOverlay(null); setTimeout(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus(), 50); }} /></Part>}
+      {overlay === "settings" && inTauri && <Part name="Settings" onClose={() => { setKeyFocus(null); setOverlay(null); }}><SettingsView onClose={() => { setKeyFocus(null); setOverlay(null); }} focus={keyFocus} items={userWidgets} onEdit={editPanel} chat={!folder}
         onModelServers={() => { setKeyFocus(null); setOverlay(null); setManageServers(true); }}
-        onBack={() => setOverlay("settings")} running={working} onEnable={(w, on) => widgets.enable(w.id, w.print!, on).finally(reloadWidgets)} onRemove={removeWidget} onChanged={reloadWidgets} />}
+        onBack={() => setOverlay("settings")} running={working} onEnable={(w, on) => widgets.enable(w.id, w.print!, on).finally(reloadWidgets)} onRemove={removeWidget} onChanged={reloadWidgets} /></Part>}
     </div>
-    {inTauri ? <StatusBar usage={usage} version={appVersion} idle={fresh || failed} numbers={numbersAt === "bar"} accounts={accts} here={hereAccts} turns={turnsOf(messages)} busy={busy} cache={view?.cache}
+    {inTauri ? <Guard id="window: status bar" source="tazuna"><StatusBar usage={usage} version={appVersion} idle={fresh || failed} numbers={numbersAt === "bar"} accounts={accts} here={hereAccts} turns={turnsOf(messages)} busy={busy} cache={view?.cache}
       canCompact={view?.compact} compacting={view?.compacting} blocks={view?.blocks.length} onCompact={compact} thread={active}
-      onRefresh={haveView ? () => readAccounts() : undefined} refreshing={acct.busy} readAt={readAt} />
+      onRefresh={haveView ? () => readAccounts() : undefined} refreshing={acct.busy} readAt={readAt} /></Guard>
       : <footer aria-label="Demo status" className="flex h-7 flex-none items-center bg-desk px-3.5 text-[12px] text-muted">Example data, not live usage</footer>}
     </div>
     </PicturesCtx.Provider>
@@ -2502,7 +2510,7 @@ function WorkPanel({ tab: asked, onTab, folder, over, subs, narrow, onMoveTerm, 
       </div>
       <div role="tabpanel" id={`tz-panel-${tab}`} aria-labelledby={`tz-panel-tab-${tab}`} className={`flex min-h-0 flex-1 flex-col ${tab === "term" ? `pt-3.5 ${pad}` : ""}`}>
         {tab === "work" ? children : tab === "subs" ? <div className={`@container min-h-0 flex-1 overflow-y-auto pt-3.5 ${over ? "px-2.5 [--ring:var(--pop)]" : "pl-1 pr-2.5 [--ring:var(--desk)]"} [scrollbar-width:none]`}>{subs.body}</div>
-          : inTauri ? <Suspense fallback={null}><TerminalPane folder={folder} onMove={onMoveTerm} /></Suspense> : <p className="text-[12.5px] text-muted">The terminal runs in the desktop app.</p>}</div>
+          : inTauri ? <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} onMove={onMoveTerm} /></Suspense></Part> : <p className="text-[12.5px] text-muted">The terminal runs in the desktop app.</p>}</div>
     </div>
   );
 }

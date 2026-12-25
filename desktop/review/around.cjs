@@ -117,6 +117,28 @@ const tests = {
     for (const [w, h] of [[960, 640], [700, 560], [1440, 480]]) { await t.p.setViewportSize({ width: w, height: h }); await t.wait(400); const over = await t.core(() => [document.documentElement.scrollWidth - innerWidth, document.documentElement.scrollHeight - innerHeight]); check(`${w}×${h}: nothing past the window, the box in sight`, over.every((n) => n <= 0) && await t.box.isVisible() && (await t.rect('textarea[aria-label=Message]')).h > 15, over); }
     await t.done();
   },
+  // a part that throws stops alone: what can be shut shuts and says so, a conversation says it in its place, and where all of
+  // it goes there is a page with a way back, not a black window
+  async nets(b) {
+    const t = await open(b, { row: 'Fix the flaky retry test' }), alert = t.p.locator('main [role=alert]'), stopped = t.p.getByRole('button', { name: 'Load it again' }), errs = t.errors.length;
+    await t.p.route('**/ReceiptPicture-*.js', (r) => r.abort()); await t.core((w) => window.__A.end(w), LIVE); await t.wait(400);
+    await t.p.locator('main button[title^="The receipt:"]').last().click(); await t.wait(400); await t.p.getByRole('button', { name: /As a picture/ }).last().click(); await t.until(async () => /stopped working/.test(await t.toast()));
+    check('a piece that is not there: said, and shut', /The receipt’s picture stopped working and was closed\. Your conversation is as it was\./.test(await t.toast()) && await t.box.isVisible() && !(await stopped.count()), await t.toast());
+    // a page that throws as it opens, and opens once it does not
+    await t.core(() => { const get = Storage.prototype.getItem; window.__get = get; Storage.prototype.getItem = function (k) { if (k === 'tazuna.review.split') throw new Error('no'); return get.call(this, k); }; });
+    const review = t.p.locator('section[aria-label="Review changes"]'), press = async () => { await t.p.locator('button:has-text("Review")').first().click(); await t.wait(500); };
+    await press(); check('a page: the same', /Review stopped working and was closed/.test(await t.toast()) && !(await review.count()) && await t.box.isVisible(), [await t.toast(), await review.count()]);
+    await t.core(() => { Storage.prototype.getItem = window.__get; }); await press(); same('and it opens again', await review.count(), 1); await t.k.press('Escape'); await t.wait(300);
+    // a conversation that cannot be drawn: it alone, the others go on
+    await t.core((w) => window.__A.change(w, (v) => { v.blocks.splice(-1, 0, { kind: 'verify', cmd: 'npm test', ok: false, secs: 1, output: 5 }, { kind: 'verify', cmd: 'npm test', ok: true, secs: 1 }); return v; }), LIVE); await t.wait(400);
+    check('a conversation: said in its place, the box still there', /^This conversation stopped working It is saved as it was\. Try again$/.test(await t.text(alert)) && await t.box.isVisible(), await t.text(alert).catch(() => 'no alert'));
+    await t.list('Names for a grey cat').click(); await t.wait(600); same('another one is drawn', [await alert.count(), await t.p.locator('main [data-msg]').count() > 0], [0, true]);
+    // all of it
+    await t.core(() => { const [tid, v] = Object.entries(window.__A.views).pop(), msg = { ...structuredClone(v), from: 0 }; msg.blocks.find((b) => b.kind === 'prompt').text = { no: 'text' }; window.__TAURI_INTERNALS__.emit('tazuna-view', { tid, msg }); }); await t.until(() => stopped.count());
+    check('the whole window: what is safe, and what went wrong', /^The window stopped working Your conversations are saved\. .* Load it again .+/.test(t.flat(await t.p.locator('body').innerText())), t.flat(await t.p.locator('body').innerText())); same('the keyboard on the way back', await t.at(), 'Load it again');
+    await t.k.press('Enter'); await t.box.waitFor(); await t.wait(500); same('and it is back', [await stopped.count(), await t.p.locator('aside').count() > 0], [0, true]);
+    t.errors.splice(errs); await t.done();
+  },
   // the start page: one sentence says what will happen, its words are the choices, and nothing jumps on the way to the first
   // message
   async start(b) {
@@ -180,7 +202,7 @@ const tests = {
   // under the pointer, a file's row opens what changed
   async quiet(b) {
     const t = await open(b, { row: 'Fix the flaky retry test', h: 760 }), title = () => t.p.locator('main > header h1').evaluate((e) => Number(getComputedStyle(e.parentElement).opacity)), scroll = (y) => t.p.locator('[data-find-root]').first().evaluate((e, y) => { e.scrollTop = y; }, y);
-    await scroll(0); await t.wait(400); same('your first message in sight: no name over it', await title(), 0); await scroll(1e6); await t.wait(400); same('gone: its name', await title(), 1);
+    await scroll(0); await t.wait(400); same('your first message in sight: no name over it', await title(), 0); await scroll(1e6); await t.until(async () => await title() === 1); same('gone: its name', await title(), 1);
     const steps = (await t.p.locator('main [data-msg] .group\\/step').allInnerTexts()).map(t.flat); check('no time under a second', steps.length > 1 && !steps.some((s) => /0\.\d s/.test(s)), steps);
     const row = t.p.locator('main button[aria-label$="show what changed"]').first(); same('a changed file is one button', await row.count(), 1); await row.click(); await t.wait(500); same('and opens what changed', await t.p.locator('section[aria-label="Review changes"]').count(), 1);
     await t.done();

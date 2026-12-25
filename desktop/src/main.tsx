@@ -5,6 +5,8 @@ import App from "./App";
 import "./builtins";
 import { applyLooks, installExits, installMenus, installTooltips } from "./lib/chrome";
 import { installCopy } from "./lib/copy";
+import { Guard } from "./lib/slots";
+import { WindowStopped } from "./components/Stopped";
 import { inTauri } from "./lib/tazuna";
 import "./styles.css";
 
@@ -22,4 +24,4 @@ installTooltips();
 installExits();
 installMenus();
 installCopy();
-createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
+createRoot(document.getElementById("root")!).render(<StrictMode><Guard id="window" source="tazuna" fallback={() => <WindowStopped />}><App /></Guard></StrictMode>);
