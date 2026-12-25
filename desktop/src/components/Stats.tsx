@@ -284,8 +284,8 @@ export const NumbersSoon = ({ top }: { top?: boolean }) => <div aria-hidden="tru
 /** The conversation's numbers in the composer's own strip, along its lower edge or its top (design review 14, M-A of
  * mockups/v13.html; Settings › Appearance › Conversation numbers): its context against the model's window, its cost
  * (`costSaid`), the cache's share, and a speed, appended last so nothing moves when it comes: while a call streams (Live
- * stats) its time to first token, counting, then its writing speed; between calls the reply's; once it ended the last
- * reply's average. The cost opens the conversation's receipt (as the status bar's "this chat" does), the speed Stats over
+ * stats) its time to first token once the token came, then its writing speed; between calls the reply's; once it ended the
+ * last reply's average. The cost opens the conversation's receipt (as the status bar's "this chat" does), the speed Stats over
  * this turn, the rest Stats over the conversation. The Stats' and the status bar's own numbers: no sums of its own. A
  * short row drops the cache's share, then the cost's words, then "of 128k", then the cache's warmth (`data-drop`,
  * styles.css); never wraps. With Live stats on the numbers follow the call in flight every frame, in `muted` while

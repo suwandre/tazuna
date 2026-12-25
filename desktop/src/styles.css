@@ -217,6 +217,9 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 /* tz-float: the same lift for what floats without opening from a button (a toast, the status bar's cards, a chart's tip):
    they had the composer's shadow, which is none in dark (design review 11) */
 .tz-pop, .tz-float { background-color: var(--pop); }
+/* a side chat or a subagent floating over the conversation: its transcript fades into its own fill, not into the sheet's
+   (two dark bands under its header and over its box; review 55) */
+.tz-pop[data-side] { --main: var(--pop); }
 /* a list that scrolls inside a popover fades out at its lower edge, so a row cut there reads as "more below" */
 .tz-scrollfade { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); padding-bottom: 14px; }
 /* a list fades at its two ends, so a row the scroll cuts reads as "more", never as a sliced one (design review 10) */

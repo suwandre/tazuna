@@ -185,7 +185,7 @@ const tests = {
   async copies(b) {
     const t = await open(b, { rows: [LOGGER], w: 1280 });
     await t.core(([w]) => __core.change(w, (v) => { const i = v.blocks.findLastIndex((x) => x.kind === 'text'); v.blocks[i].text = 'Run it:\n\n```sh\nnpm test\n```'; }), [LOGGER]); await t.wait(200);
-    await t.p.locator('main button[title^="The receipt"]').last().click(); await t.wait(300);
+    await t.p.locator('main button[title^="The receipt:"]').last().click(); await t.wait(300);
     const cases = [['an answer', t.p.locator('main button', { hasText: 'Copied' }).filter({ hasNot: t.p.locator('.code-head') }).last()], ['its code', t.p.locator('.code-head button').last()], ['a receipt', t.p.locator('button.ml-2.h-6', { hasText: 'Copied' }).last()]];
     for (const [name, at] of cases) {
       const el = await at.elementHandle(); if (!el) { check(name, false, 'not there'); continue; }

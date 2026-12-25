@@ -354,11 +354,13 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
       if (document.querySelector("[aria-labelledby=plan-welcome], [aria-label$=' key']:focus, [data-listens]")) return;
-      const st_ = subStateRef.current;
-      if (st_.reading) { e.preventDefault(); e.stopPropagation(); setReading(null); return; }
-      if (st_.confirming) { e.preventDefault(); e.stopPropagation(); setConfirming(null); return; }
-      if (st_.asking) { e.preventDefault(); e.stopPropagation(); setDropping(null); setReloading(null); setAskAny(false); return; }
-      if (st_.keyFor) { e.preventDefault(); e.stopPropagation(); closeKey(st_.keyFor); return; }
+      // only out of one that is on screen: one left open on another page, or under the folded More providers, took the first
+      // Escape and nothing one could see happened (review 55); a key typed there is said as Settings closes ("Not saved")
+      const st_ = subStateRef.current, seen = (k: string) => !!document.querySelector(`[data-inner=${k}]`);
+      if (st_.reading && seen("reading")) { e.preventDefault(); e.stopPropagation(); setReading(null); return; }
+      if (st_.confirming && seen("confirming")) { e.preventDefault(); e.stopPropagation(); setConfirming(null); return; }
+      if (st_.asking && seen("asking")) { e.preventDefault(); e.stopPropagation(); setDropping(null); setReloading(null); setAskAny(false); return; }
+      if (st_.keyFor && seen("key")) { e.preventDefault(); e.stopPropagation(); closeKey(st_.keyFor); return; }
       e.preventDefault(); e.stopPropagation(); close.current();
     };
     window.addEventListener("keydown", esc, true);
@@ -448,7 +450,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
         aria-label={`${p.name} Google Cloud project`} placeholder="Google Cloud project ID" autoComplete="off" spellCheck={false} className={`w-44 ${input}`} />}
       {p.sign_in && <>
         {confirming === p.name ? <>
-          <button onClick={() => setConfirming(null)} className={quietButton}>Cancel</button>
+          <button data-inner="confirming" onClick={() => setConfirming(null)} className={quietButton}>Cancel</button>
           <button autoFocus onClick={() => signIn(p)} className={accentButton}>I understand, sign in</button>
         </> : p.key ? <>
           {/* plan use declined at the consent page: a sign-in that asks for it again; ChatGPT: another account in its place */}
@@ -466,7 +468,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
       </>}
       {!p.local && !p.sign_in && <>
         {dropping === p.name ? <>
-          <button onClick={() => setDropping(null)} className={quietButton}>Cancel</button>
+          <button data-inner="asking" onClick={() => setDropping(null)} className={quietButton}>Cancel</button>
           <button autoFocus onClick={(e) => { if (e.detail < 2) removeKey(p); /* not by the second half of a double click */ }} className={accentButton}>Remove key</button>
         </> : keyFor === p.name ? <>
           {/* Antseed's gateway: this machine's, or the address of one the user runs elsewhere (its key comes from its console) */}
@@ -478,7 +480,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
             placeholder={p.key ? (p.gateway != null ? "Paste a new key (empty: keep it)" : "Paste a new key") : `Paste a key${p.example ? ` (${p.example})` : ""}`} autoComplete="off" spellCheck={false} className={`w-56 ${input}`} />
           <button disabled={!savable(p)} onClick={() => save(p.name)} className={button}>Save</button>
           {p.saved && <button onClick={() => setDropping(p.name)} className={button}>Remove…</button>}
-          <button onClick={() => closeKey(p.name)} className={quietButton}>Cancel</button>
+          <button data-inner="key" onClick={() => closeKey(p.name)} className={quietButton}>Cancel</button>
         </> : <>
           {/* the same key on Mistral and Mistral Vibe: the row's line asks which it is; yes keeps it here (nothing typed is sent)
             and takes it off the other. Kept from before under Mistral Vibe: yes confirms it there, remove takes it out */}
@@ -633,7 +635,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
                   onChange={(v) => { if (v === "trusted") { setAskAny(false); if (st.data_any || waiting.data) keep("data", "trusted", () => core.setData("trusted")); } else if (!st.data_any) setAskAny(true); }} />
               </Row>
               {askAny && !st.data_any && (
-                <div className="flex items-center gap-2 px-4 py-2.5 text-[12px]">
+                <div data-inner="asking" className="flex items-center gap-2 px-4 py-2.5 text-[12px]">
                   <span className="flex-1 text-warn">For a work repository this may not be allowed.</span>
                   <button onClick={() => { setAskAny(false); keep("data", "any", () => core.setData("any", true)); }} className={button}>Allow in this conversation</button>
                   <button onClick={() => setAskAny(false)} className={quietButton}>Cancel</button>
@@ -701,7 +703,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
                 </Row>
               ))}
               {reading && (
-                <div role="region" aria-label={`${reading.w.title}: its code`} ref={shown} className="scroll-mt-2 px-4 py-3">
+                <div data-inner="reading" role="region" aria-label={`${reading.w.title}: its code`} ref={shown} className="scroll-mt-2 px-4 py-3">
                   <div className="text-[12.5px] font-medium text-ink">{reading.w.title}</div>
                   {reading.w.imported && <div className="text-[12.5px] font-medium text-warn">It came from someone else (a shared file or the gallery). Enable it only if you
                     have read the code and trust where it came from.</div>}
@@ -736,7 +738,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
               <Row title="Safe mode: start without plugins" note={<>For when a plugin breaks the window. Panels stay. The window reloads: terminals and running replies end.
                 {reloading != null && <span role="status" className="block text-warn">{running === 1 ? "A conversation is" : `${running} conversations are`} working now, and would be stopped.</span>}</>}>
                 {reloading != null ? <>
-                  <button onClick={() => setReloading(null)} className={quietButton}>Cancel</button>
+                  <button data-inner="asking" onClick={() => setReloading(null)} className={quietButton}>Cancel</button>
                   <button autoFocus onClick={(e) => { if (e.detail < 2) safe(reloading); }} className={accentButton}>Stop and reload</button>
                 </> : <Switch label="Safe mode" on={safeMode()} onChange={(on) => (running ? setReloading(on) : safe(on))} />}
               </Row>

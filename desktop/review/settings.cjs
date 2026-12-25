@@ -234,6 +234,25 @@ const tests = {
     await t.core(() => { window.__S__.hotkey = null; }); await record.click(); await t.k.press('Alt+KeyL'); await t.wait(); await record.click(); await t.wait(); await t.button('Close').click(); await t.wait(250); same('closed while it listens', (await asked()).at(-1), 'Alt+L');
     await t.done();
   },
+  // Escape steps out of a question in sight (a key's field, "Remove the saved key?") and closes the page otherwise: one left
+  // open on another page, or under the folded list, does not take it; opened from the model picker, which is gone by then,
+  // the focus ends in the message box
+  escape: async (browser) => {
+    const t = await open(browser, 'Providers', { row: 'Names for a grey cat' });
+    await t.button('Change key').first().click(); await t.wait(); await t.k.press('Escape'); await t.wait();
+    same('Escape shuts the key field, not the page', [await t.d.count(), await t.d.locator('input[type=password]').count()], [1, 0]);
+    await t.button('Change key').first().click(); await t.d.locator('input[type=password]').fill('typed-not-saved'); await t.tab('Appearance'); await t.k.press('Escape'); await t.wait(300);
+    same('a key field on another page does not take it', await t.d.count(), 0);
+    check('what was typed there is said', /^Not saved: /.test(await t.toasts()), await t.toasts());
+    await t.show(); await t.tab('Privacy & spend'); await t.d.getByRole('radio', { name: 'Any provider' }).click(); await t.wait(); await t.k.press('Escape'); await t.wait();
+    same('a question in sight takes it', [await t.d.count(), await t.d.getByText('For a work repository this may not be allowed.').count()], [1, 0]);
+    await t.k.press('Escape'); await t.wait(300);
+    await t.p.locator('[data-composer] button[aria-haspopup=dialog]').first().click(); await t.k.type('copilot'); await t.wait(300);
+    await t.p.getByText('Sign in from Settings').first().click(); await t.d.waitFor(); await t.wait(300);
+    await t.k.press('Escape'); await t.until(async () => !await t.d.count()); await t.wait(150);
+    same('one Escape, and the focus is in the message box', [await t.d.count(), await t.at()], [0, 'Message']);
+    await t.done();
+  },
   // a range typed by hand: an end past the other is said, neither moves by itself
   async dates(b) {
     const t = await open(b, null, { settings: false, init: `localStorage.setItem('tazuna.usage-range', JSON.stringify({ key: 'custom', from: new Date(2026, 10, 23, 9).getTime() / 1000, to: new Date(2026, 10, 25, 18).getTime() / 1000 }))` });
