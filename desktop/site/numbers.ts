@@ -27,7 +27,7 @@ export const loops: [string, Miss[]][] = [["tazuna", []], ["OpenCode", [[1, 3, 1
 
 /** What each task cost, in the order of the round's list. */
 export type Round = { tasks: string[]; bills: [who: string, each: number[]][] };
-/** The newest round, 2026-12-24 (bench/LOOPS.md, "The own loop against OMP and pi"; round-0150/results-own3.jsonl): twenty tasks at high effort, each
+/** The newest round, 2026-12-24 (bench/realwork/round-0150): twenty tasks at high effort, each
  *  the mean of its two runs, at one list price. All three solved 35 or 36 of 40 (OMP's one timeout counts in that, and has no cost). */
 export const newest: Round = {
   tasks: ["Caddy", "Hugo", "Hugo", "k6", "Prometheus", "Terraform", "Caddy", "Caddy", "Prometheus", "rclone", "Telegraf", "Caddy", "just", "bat", "Black", "NetworkX", "Django", "tRPC", "Astro", "Astro"],
