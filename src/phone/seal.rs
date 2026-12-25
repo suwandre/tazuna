@@ -33,6 +33,12 @@ pub fn random<const N: usize>() -> [u8; N] {
     rand::generate(&rng()).ok().map(rand::Random::expose).expect("the system has no random numbers")
 }
 
+/// A code to type: 8 letters and digits, none of which looks like another.
+pub fn code() -> String {
+    const SET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    random::<8>().iter().map(|b| SET[(b % 32) as usize] as char).collect()
+}
+
 fn sha(parts: &[&[u8]]) -> [u8; 32] {
     let mut c = digest::Context::new(&digest::SHA256);
     parts.iter().for_each(|p| c.update(p));
@@ -129,16 +135,32 @@ pub struct Seal(Way);
 /// Opens what comes from it.
 pub struct Open(Way);
 
+/// A text as it goes into a packet: whether it is deflated, its length, itself, and zeros up to the next `STEP`.
+fn packed(text: &[u8]) -> Vec<u8> {
+    let small = (text.len() > SMALL).then(|| miniz_oxide::deflate::compress_to_vec(text, 6)).filter(|d| d.len() < text.len());
+    let data = small.as_deref().unwrap_or(text);
+    let mut b = Vec::with_capacity(data.len() + 5 + STEP + 16);
+    b.push(small.is_some() as u8);
+    b.extend((data.len() as u32).to_be_bytes());
+    b.extend(data);
+    b.resize((b.len() + 16).next_multiple_of(STEP) - 16, 0);
+    b
+}
+
+fn unpacked(p: &[u8]) -> Result<Vec<u8>> {
+    ensure!(p.len() >= 5, "a packet is cut");
+    let len = u32::from_be_bytes([p[1], p[2], p[3], p[4]]) as usize;
+    let data = p.get(5..5 + len).context("a packet is cut")?;
+    match p[0] {
+        0 => Ok(data.to_vec()),
+        1 => miniz_oxide::inflate::decompress_to_vec_with_limit(data, MOST).ok().context("a packet does not unpack"),
+        _ => bail!("a packet of a newer tazuna"),
+    }
+}
+
 impl Seal {
-    /// A message: whether it is deflated, its length, itself, and zeros up to the next `STEP`.
     pub fn seal(&mut self, text: &[u8]) -> Vec<u8> {
-        let small = (text.len() > SMALL).then(|| miniz_oxide::deflate::compress_to_vec(text, 6)).filter(|d| d.len() < text.len());
-        let data = small.as_deref().unwrap_or(text);
-        let mut b = Vec::with_capacity(data.len() + 5 + STEP + 16);
-        b.push(small.is_some() as u8);
-        b.extend((data.len() as u32).to_be_bytes());
-        b.extend(data);
-        b.resize((b.len() + 16).next_multiple_of(STEP) - 16, 0);
+        let mut b = packed(text);
         let n = self.0.number();
         self.0.0.seal_in_place_append_tag(n, aead::Aad::empty(), &mut b).expect("a message under 64 GB");
         b
@@ -148,16 +170,22 @@ impl Seal {
 impl Open {
     pub fn open(&mut self, mut b: Vec<u8>) -> Result<Vec<u8>> {
         let n = self.0.number();
-        let p = self.0.0.open_in_place(n, aead::Aad::empty(), &mut b).ok().context("a packet does not open")?;
-        ensure!(p.len() >= 5, "a packet is cut");
-        let len = u32::from_be_bytes([p[1], p[2], p[3], p[4]]) as usize;
-        let data = p.get(5..5 + len).context("a packet is cut")?;
-        match p[0] {
-            0 => Ok(data.to_vec()),
-            1 => miniz_oxide::inflate::decompress_to_vec_with_limit(data, MOST).ok().context("a packet does not unpack"),
-            _ => bail!("a packet of a newer tazuna"),
-        }
+        unpacked(self.0.0.open_in_place(n, aead::Aad::empty(), &mut b).ok().context("a packet does not open")?)
     }
+}
+
+/// Something that is kept sealed (sync/): under `key`, for the place `at` alone. A random number, then the packet.
+pub fn lock(key: &[u8; 32], at: &str, text: &[u8]) -> Vec<u8> {
+    let (n, mut b) = (random::<12>(), packed(text));
+    let k = Way::new(*key).0;
+    k.seal_in_place_append_tag(aead::Nonce::assume_unique_for_key(n), aead::Aad::from(at.as_bytes()), &mut b).expect("a message under 64 GB");
+    [&n[..], &b].concat()
+}
+
+pub fn unlock(key: &[u8; 32], at: &str, sealed: &[u8]) -> Result<Vec<u8>> {
+    let (n, b) = sealed.split_first_chunk::<12>().context("a record is cut")?;
+    let mut b = b.to_vec();
+    unpacked(Way::new(*key).0.open_in_place(aead::Nonce::assume_unique_for_key(*n), aead::Aad::from(at.as_bytes()), &mut b).ok().context("a record does not open")?)
 }
 
 /// The two directions of a connection whose fresh keys came to `secret`: (host to phone, phone to host).
@@ -203,7 +231,7 @@ pub struct Met {
     pub number: String,
 }
 
-fn mac(secret: &[u8], parts: &[&[u8]]) -> Vec<u8> {
+pub fn mac(secret: &[u8], parts: &[&[u8]]) -> Vec<u8> {
     hmac::sign(&hmac::Key::new(hmac::HMAC_SHA256, secret), &parts.concat()).as_ref().to_vec()
 }
 

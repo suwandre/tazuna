@@ -1,4 +1,5 @@
 // The website (`npm run site`): the public page is HTML and a few kilobytes of script, what is behind the sign-in is Preact.
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
@@ -28,11 +29,21 @@ const weight: Plugin = { name: "weight", apply: "build", closeBundle() {
   console.log(`the page: ${sum(large)} KB and the window's ${sum(window)}, on a phone ${sum(every)}`, Object.fromEntries([...every, ...window].map((f) => [f.split("/").at(-1), size(f)])));
 } };
 
+/** What the browser may do on these pages, as `_headers` (Cloudflare reads it): our own files and nothing else, no script in the page but the one that
+ *  sets the look (by its hash). Behind the sign-in it is stricter still: nothing may be written into the page as HTML, and no other page may hold it. */
+const rules: Plugin = { name: "rules", apply: "build", closeBundle() {
+  const hashes = ["index.html", "you/index.html"].flatMap((f) => [...readFileSync(`${out}/${f}`, "utf8").matchAll(/<script>([^]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`));
+  const own = (more: string) => `default-src 'none'; script-src 'self' ${hashes.join(" ")}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; ${more}`;
+  writeFileSync(`${out}/_headers`, `/*\n  Content-Security-Policy: ${own("frame-src 'self'; frame-ancestors 'self'")}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Strict-Transport-Security: max-age=31536000\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\n  Cross-Origin-Opener-Policy: same-origin\n`
+    + `/you/*\n  Content-Security-Policy: ${own("frame-ancestors 'none'; require-trusted-types-for 'script'")}\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/window/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n`);
+} };
+
 export default defineConfig({
   root: here("."), base: "./",
-  plugins: [parts, live, weight],
+  plugins: [parts, live, weight, rules],
   resolve: { alias: [{ find: /^react-dom\/client$/, replacement: "preact/compat/client" }, { find: /^react(-dom)?$/, replacement: "preact/compat" }, { find: /^react\/jsx-(dev-)?runtime$/, replacement: "preact/jsx-runtime" }] },
   esbuild: { jsx: "automatic", jsxImportSource: "preact" },
-  server: { port: 1422, strictPort: true, fs: { allow: ["../.."] } },
+  // (the accounts: `npm run dev` in accounts/)
+  server: { port: 1422, strictPort: true, fs: { allow: ["../.."] }, proxy: { "/api": { target: "http://localhost:8788", ws: true }, "/.well-known": "http://localhost:8788" } },
   build: { target: "es2022", outDir: out, emptyOutDir: true, assetsInlineLimit: 0, modulePreload: { polyfill: false }, rollupOptions: { input: { index: here("index.html"), you: here("you/index.html") } } },
 });

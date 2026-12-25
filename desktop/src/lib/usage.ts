@@ -10,7 +10,8 @@ import { pct1 } from "./types";
 export type Row = [number, string | null, string | null, boolean, number | null, number | null, number | null, number | null, number | null, string | null, string | null, string | null, string | null,
   boolean?, string[]?, string[]?, (string | null)?];
 
-export type Run = { ts: number; day: string; model: string; version: string; plan: boolean; cost: number; read: number; cached: number; real: boolean; strong: string[]; soft: string[]; provider: string | null };
+export type Run = { ts: number; day: string; model: string; version: string; plan: boolean; cost: number; read: number; cached: number; real: boolean; strong: string[]; soft: string[]; provider: string | null;
+  /** how many runs it stands for: another computer's come by the hour (lib/sync.ts), `ts` the hour's start */ n: number; hour?: boolean };
 
 const dayOf = (ts: number) => { const d = new Date(ts * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 
@@ -20,7 +21,7 @@ export function run(r: Row): Run {
   const [ts, model, version, plan, cost, input, write, read, , , , , , real, strong, soft, provider] = r;
   const i = input ?? 0, w = write ?? 0, cr = read ?? 0;
   return { ts, day: dayOf(ts), model: model || "(default)", version: version || "?", plan, cost: cost ?? 0, read: i + w + cr, cached: cr,
-    real: !!real, strong: strong ?? [], soft: soft ?? [], provider: provider ?? null };
+    real: !!real, strong: strong ?? [], soft: soft ?? [], provider: provider ?? null, n: 1 };
 }
 
 /** A plan by its provider: "Mistral Vibe plan", "Z.ai Coding Plan" (not a second "plan"), "Claude plan" where the row names
@@ -105,7 +106,8 @@ export const lastDays = (rows: Row[], now = Date.now() / 1000) => rows.filter((r
 
 /** The page for a span (seconds), from `used`'s runs. */
 export function summarize(all: Run[], sp: Span) {
-  const runs = all.filter((r) => r.ts >= sp.from && r.ts <= sp.to);
+  // (an hour that the range begins in counts whole)
+  const runs = all.filter((r) => r.ts >= sp.from - (r.hour ? 3599 : 0) && r.ts <= sp.to), count = (xs: Run[]) => sum(xs, (r) => r.n);
   const sum = (xs: Run[], f: (r: Run) => number) => xs.reduce((a, r) => a + f(r), 0);
   const group = (xs: Run[], key: (r: Run) => string) => { const m = new Map<string, Run[]>(); for (const r of xs) { const k = key(r), g = m.get(k); if (g) g.push(r); else m.set(k, [r]); } return m; };
   // every bar of the range, empty ones too (a bar chart's gaps are information)
@@ -114,11 +116,11 @@ export function summarize(all: Run[], sp: Span) {
   for (const r of runs) {
     let lo = 0, hi = bars.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (bars[mid].at <= r.ts) lo = mid; else hi = mid - 1; }
-    bars[lo][r.plan ? "plan" : "api"] += r.cost; bars[lo].runs++;
+    bars[lo][r.plan ? "plan" : "api"] += r.cost; bars[lo].runs += r.n;
   }
   const byModel: ByModel[] = [...group(runs, (r) => `${r.plan}|${r.model}|${r.provider ?? ""}`).values()].map((rs) => {
     const read = sum(rs, (r) => r.read);
-    return { model: rs[0].model, plan: rs[0].plan, provider: rs[0].provider, runs: rs.length, cost: sum(rs, (r) => r.cost), cachePct: read ? pct1(sum(rs, (r) => r.cached), read) : 0 };
+    return { model: rs[0].model, plan: rs[0].plan, provider: rs[0].provider, runs: count(rs), cost: sum(rs, (r) => r.cost), cachePct: read ? pct1(sum(rs, (r) => r.cached), read) : 0 };
   }).sort((a, b) => b.cost - a.cost);
   // real use only (your own work, src/realuse.rs): how often a run missed (strong signals) or met pushback (soft only)
   const mine = runs.filter((r) => r.real);
@@ -131,12 +133,12 @@ export function summarize(all: Run[], sp: Span) {
     return { version: rs[0].version, model: rs[0].model, ...rate(rs), top };
   }).sort((a, b) => newer(a.version, b.version) || b.runs - a.runs);
   // the plans apart, by provider, the costliest first
-  const plans = [...group(runs.filter((r) => r.plan), (r) => planName(r.provider))].map(([name, rs]) => ({ name, cost: sum(rs, (r) => r.cost), runs: rs.length })).sort((a, b) => b.cost - a.cost);
+  const plans = [...group(runs.filter((r) => r.plan), (r) => planName(r.provider))].map(([name, rs]) => ({ name, cost: sum(rs, (r) => r.cost), runs: count(rs) })).sort((a, b) => b.cost - a.cost);
   const minePlans = new Set(mine.filter((r) => r.plan).map((r) => planName(r.provider)));
   const lanes: Lane[] = [[minePlans.size === 1 ? [...minePlans][0] : "Plans", mine.filter((r) => r.plan)], ["API providers", mine.filter((r) => !r.plan)]]
     .filter(([, rs]) => (rs as Run[]).length).map(([lane, rs]) => ({ lane: lane as string, ...rate(rs as Run[]) }));
   return {
-    runs: runs.length, api: sum(runs.filter((r) => !r.plan), (r) => r.cost), plan: sum(runs.filter((r) => r.plan), (r) => r.cost),
+    runs: count(runs), api: sum(runs.filter((r) => !r.plan), (r) => r.cost), plan: sum(runs.filter((r) => r.plan), (r) => r.cost),
     cached: sum(runs, (r) => r.cached), read: sum(runs, (r) => r.read), bars, byModel, byVersion, lanes, plans,
   };
 }
@@ -215,6 +217,10 @@ export function demo() {
   const v = sum([...rows, vibe]);
   if (JSON.stringify(v.plans) !== JSON.stringify([{ name: "Claude plan", cost: 0.5, runs: 1 }, { name: "Mistral Vibe plan", cost: 0.05, runs: 1 }]) || v.lanes[0].lane !== "Plans"
     || !near(today([...rows, vibe], now)!.paid, 0.03) || planName("Z.ai Coding Plan") !== "Z.ai Coding Plan" || s.lanes[0].lane !== "Claude plan") throw new Error(`plans: ${JSON.stringify(v.plans)}`);
+  // another computer's hours count as many runs as they stand for, and the hour a range begins in counts whole
+  const there = (ts: number, n: number): Run => ({ ts, hour: true, n, day: "", model: "claude-opus-5-5", version: "", plan: true, cost: 1, read: 10, cached: 9, real: false, strong: [], soft: [], provider: null });
+  const both = summarize([...used(rows), there(now - 3600, 7), there(now - 41 * 86400, 5)], d30), hour = summarize([there(now - 1800, 3), there(now - 7300, 2)], spanOf({ key: "1h" }, now));
+  if (both.runs !== 10 || !near(both.plan, 1.5) || both.byModel[0].runs !== 8 || both.plans[0].runs !== 8 || both.bars.reduce((a, b) => a + b.runs, 0) !== 10 || hour.runs !== 3 || both.byVersion.length !== s.byVersion.length) throw new Error(`hours: ${JSON.stringify([both, hour.runs])}`);
   ranges(now);
   console.log("usage ok");
 }

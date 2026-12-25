@@ -3550,6 +3550,8 @@ impl Live {
         let appended = std::fs::OpenOptions::new().create(true).append(true).open(&self.runs_log).and_then(|mut f| f.write_all(format!("{line}{room}\n").as_bytes()));
         if let Err(e) = appended {
             eprintln!("run log: {e}");
+        } else if let Some(base) = self.runs_log.parent() {
+            crate::sync::ran(base);
         }
     }
 
@@ -4118,6 +4120,7 @@ impl Drop for Live {
         if self.mode != "headless" {
             self.leave("");
         }
+        crate::sync::leave();
         let running = self.left.unwrap_or(!self.runs.is_empty());
         if let Some(mut c) = self.child.take() {
             // quitting mid-run (ctrl-d): the engine's command runs in a process group of its own, which killing the engine

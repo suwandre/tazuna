@@ -11,6 +11,7 @@ import { dryRun, summary, widgets, type UserWidget } from "../lib/widgets";
 import { ACCENT, ACCENTS, LIVE, NUMBERS, PROSE, STATS, TEXT_SIZES, THEME, ZOOM, accentNow, look } from "../lib/chrome";
 import { Parts } from "./Sep";
 import { PhoneSettings } from "./PhoneSettings";
+import { SyncSettings } from "./SyncSettings";
 import { CopyMark, useCopy } from "./Copied";
 import { accentButton, Segmented, Swatches, dialogShell, quietButton } from "./Controls";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
@@ -39,6 +40,7 @@ const SETTINGS_TABS = [
   ["Appearance", Palette],
   ["Providers", KeyRound],
   ["Phone", Smartphone],
+  ["Sync", RefreshCw],
   ["Privacy & spend", Shield],
   ["Tools & plugins", Blocks],
   ["About", Info],
@@ -54,6 +56,7 @@ function normalizeTab(raw: string | null): string {
     case "Tools & plugins": case "Tools from MCP servers": case "Panels and plugins": return "Tools & plugins";
     case "About": return "About";
     case "Phone": return "Phone";
+    case "Sync": return "Sync";
     default: return "Appearance";
   }
 }
@@ -515,6 +518,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
         <div key={tab} className="flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
           <TabCtx.Provider value={tab}>
           {tab === "Phone" && <PhoneSettings />}
+          {tab === "Sync" && <SyncSettings />}
           {tab === "Appearance" && <div className="mb-4 flex items-center gap-3 rounded-lg border border-line bg-card px-3.5 py-3">
             <Mark size={24} />
             <div className="min-w-0 flex-1">

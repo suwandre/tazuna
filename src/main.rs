@@ -41,6 +41,7 @@ mod models;
 mod outcap;
 mod platform;
 mod phone;
+mod sync;
 mod replay;
 mod repomap;
 mod review;
@@ -461,6 +462,10 @@ fn main() -> Result<()> {
         // `tazuna phone [add|remove|...]`: this computer's conversations on a phone (phone.rs)
         return phone::main(&std::env::args().skip(2).collect::<Vec<_>>());
     }
+    if std::env::args().nth(1).as_deref() == Some("sync") {
+        // `tazuna sync send`: what is new goes to the user's other computers (sync.rs), after tazuna has ended
+        return sync::main(&std::env::args().skip(2).collect::<Vec<_>>());
+    }
     if std::env::args().nth(1).as_deref() == Some("pack-recordings") {
         return rec::pack_now();
     }
@@ -582,6 +587,7 @@ fn main() -> Result<()> {
     if a.run.is_none() && a.snapshot.is_none() {
         platform::end_with_terminal(); // before the first read of the terminal, the background probe's
         runlog::recover_open(&base); // before `-c` and the lists look for them
+        sync::ran(&base);
     }
     // `--resume ID`: in that conversation's folder, before anything reads this one's (a headless run stays where it is)
     let went = match &a.resume {
@@ -1963,6 +1969,7 @@ fn app_server(a: &Args) -> Result<()> {
     }
     if let Ok(base) = labels::dir() {
         runlog::recover_open(&base);
+        sync::ran(&base);
     }
     let mut live = live::Live::new("", "")?;
     live.user_settings = a.user_settings;
@@ -2040,7 +2047,7 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 70] = ["phone", "alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+        const OPS: [&str; 71] = ["phone", "sync", "alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -2065,6 +2072,8 @@ fn app_server(a: &Args) -> Result<()> {
     let redo_top: std::cell::Cell<Option<usize>> = std::cell::Cell::new(None);
     // the phone's way in (phone/link.rs): nothing while no phone is set up
     let link = std::cell::RefCell::new(labels::dir().ok().map(|b| phone::link::Link::new(&b)));
+    // this computer being linked to the user's others, while Settings > Sync shows its code (sync/link.rs)
+    let mut linking: Option<sync::link::Linking> = None;
     // a message the core did not take, back to the box it came from: the window's, or the phone's
     let send_back = |event: &serde_json::Value, draft: &serde_json::Value| {
         if draft["door"] == true {
@@ -3171,6 +3180,11 @@ fn app_server(a: &Args) -> Result<()> {
                                 l.ask(cmd.clone(), &tx);
                             }
                         }
+                        // Settings > Sync: how it stands comes back as a `sync` line, and each step of linking
+                        Some("sync") => {
+                            drop(linking.take());
+                            sync_op(cmd["do"].as_str().unwrap_or_default(), &mut linking, say_line);
+                        }
                         Some("tazuna_phone") => {
                             let mut o = out.lock();
                             let _ = writeln!(o, "{}", cmd["v"]);
@@ -3430,7 +3444,7 @@ impl Fx {
 }
 
 fn view(design: Design, live: bool, speed: f64) -> View {
-    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }
+    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }
 }
 
 fn snapshot(mut replay: Replay, n: usize, (w, h): (u16, u16), design: Design) -> Result<()> {
@@ -4513,7 +4527,7 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
     for (c, what) in [
         ("model", "Pick the model and its effort"), ("effort", "The model's effort level"), ("login", "Connect a provider, or take its key out"), ("usage", "Plan use and API balance; track a provider"),
         ("resume", "Continue an earlier conversation"), ("project", "File this conversation in a project (none: out of it)"), ("rewind", "Go back to before an earlier message"), ("diff", "What this conversation changed"),
-        ("copy", "Copy last reply (or /copy code)"), ("desktop", "This conversation in the desktop app"), ("phone", "Your conversations on your phone"),
+        ("copy", "Copy last reply (or /copy code)"), ("desktop", "This conversation in the desktop app"), ("phone", "Your conversations on your phone"), ("sync", "What all your computers used, together"),
         ("new", "A fresh conversation"), ("mcp", "Your MCP servers (on, off, add)"), ("boss", "A lead model directs Haiku workers"),
         ("loop", "Build TODO.md's items one run at a time"), ("vim", "Vim keys in the message box"), ("changelog", "What each tazuna version changed"),
         ("update", "Install the newest tazuna"), ("keys", "All keyboard shortcuts"),
@@ -5149,11 +5163,46 @@ fn usage_reply(since: u64, signals: bool) {
         let read = |f: &str| base.as_ref().and_then(|b| std::fs::read_to_string(b.join(f)).ok()).unwrap_or_default();
         let log = read("runs.jsonl");
         let rows = usage_rows(&log, since, &read("labels.jsonl"), signals);
-        use std::io::Write;
-        let mut o = std::io::stdout().lock();
-        let _ = writeln!(o, "{}", json!({"type": "usage", "rows": rows, "since": since, "signals": signals, "none": log.trim().is_empty()}));
-        let _ = o.flush();
+        let sync = base.as_deref().map(sync::others).unwrap_or_default();
+        say_line(json!({"type": "usage", "rows": rows, "since": since, "signals": signals, "none": log.trim().is_empty(), "sync": sync}));
+        // the page is open: the other computers' newest, where these are a while old
+        if let Some(b) = base.filter(|b| sync::stale(b)) && sync::send(&b).is_ok() {
+            say_line(json!({"type": "usage_sync", "sync": sync::others(&b)}));
+        }
     });
+}
+
+/// A line to the window from another thread than the command loop's.
+fn say_line(v: serde_json::Value) {
+    use std::io::Write;
+    let mut o = std::io::stdout().lock();
+    let _ = writeln!(o, "{v}");
+    let _ = o.flush();
+}
+
+/// What Settings > Sync and `/sync` ask: `look`, `link` (a code, until `linking` ends), `stop`, `send`, `unlink`. `say` hears how it
+/// stands, off the thread that asked: the server may take its time.
+fn sync_op(what: &str, linking: &mut Option<sync::link::Linking>, say: impl Fn(serde_json::Value) + Send + 'static) {
+    let Ok(base) = labels::dir() else { return };
+    match what {
+        "link" if !sync::linked(&base) => *linking = Some(sync::link::start(base, say)),
+        _ => {
+            let what = what.to_string();
+            std::thread::spawn(move || {
+                say(sync::state(&base));
+                let done = match what.as_str() {
+                    "unlink" => sync::unlink(&base),
+                    "look" | "send" if sync::linked(&base) && (what == "send" || sync::stale(&base)) => sync::send(&base),
+                    _ => return,
+                };
+                let mut v = sync::state(&base);
+                if let (Err(e), "unlink") = (done, what.as_str()) {
+                    v["error"] = json!(format!("{e:#}"));
+                }
+                say(v);
+            });
+        }
+    }
 }
 
 /// The run log's runs since `since` (seconds), each as [ts, model, version, on the claude CLI (the plan), cost, input,
@@ -5580,6 +5629,8 @@ fn run_live(
     let mut autos = labels::dir().ok().map(|b| automations::Watch::new(&b));
     // the phone's way in (phone/door.rs), and the chat answers under way, for a stop from there
     let mut door = labels::dir().ok().map(|b| phone::door::Door::new(&b));
+    // this computer being linked to the user's others, while /sync shows its code (sync/link.rs)
+    let mut linking: Option<sync::link::Linking> = None;
     let mut chats = AppChats::default();
     // the start screen's last line, read off the start's path
     let mut last_here = earlier.is_none().then(|| {
@@ -6031,7 +6082,7 @@ fn run_live(
         }
         // messages that ended in another window on this conversation: here at once, unless the reader is in the middle of something
         let reading = v.scroll > 0 || sel.is_some() || tasks_open || viewing.is_some() || v.list.is_some() || v.diff.is_some() || pick.is_some()
-            || login.is_some() || resume_pick.is_some() || rewind_sel.is_some() || v.phone.is_some() || creating.is_some() || looping.is_some();
+            || login.is_some() || resume_pick.is_some() || rewind_sel.is_some() || v.phone.is_some() || v.sync.is_some() || creating.is_some() || looping.is_some();
         match elsewhere.look(live, &mut s, !reading) {
             continuity::Came::Nothing => {}
             continuity::Came::Said => news = true,
@@ -6107,6 +6158,10 @@ fn run_live(
                 // the phone host's, for /phone
                 Some("tazuna_phone") => if let Some(act) = v.phone.as_mut().map(|p| p.hear(&e["v"])) {
                     phone_act(act, &mut v, &mut door, live, &status_tx);
+                },
+                // how it stands with the user's other computers, for /sync
+                Some("tazuna_sync") => if let Some(act) = v.sync.as_mut().map(|p| p.hear(&e["v"])) {
+                    sync_act(act, &mut v, &mut linking, &status_tx);
                 },
                 // the router's verdict on a message without code signals
                 Some("tazuna_route") => {
@@ -6427,7 +6482,7 @@ fn run_live(
                     }
                     continue;
                 }
-                if rewind_sel.is_some() || tasks_open || v.diff.is_some() || v.list.is_some() || v.phone.is_some() {
+                if rewind_sel.is_some() || tasks_open || v.diff.is_some() || v.list.is_some() || v.phone.is_some() || v.sync.is_some() {
                     continue;
                 }
                 if paste_own_copy(&mut ed, &mut own_copy, &text, |t| { let _ = platform::copy_text(t); }) {
@@ -6445,7 +6500,7 @@ fn run_live(
             }
             Event::Mouse(m) => {
                 // gate mouse events while a modal overlay is open so clicks/scrolls/hovers never bleed into dimmed panels behind it
-                let modal_open = pick.is_some() || login.is_some() || resume_pick.is_some() || rewind_sel.is_some() || v.phone.is_some();
+                let modal_open = pick.is_some() || login.is_some() || resume_pick.is_some() || rewind_sel.is_some() || v.phone.is_some() || v.sync.is_some();
                 if modal_open {
                     (v.hover, v.hover_call, v.mouse, v.over) = (None, None, None, Some((m.column, m.row)));
                     let at = ratatui::layout::Position::new(m.column, m.row);
@@ -6493,6 +6548,9 @@ fn run_live(
                                     resume_gone.clear();
                                 }
                                 (pick, rewind_sel) = (None, None);
+                                if v.sync.is_some() {
+                                    sync_act(ui::sync::Act::Close, &mut v, &mut linking, &status_tx);
+                                }
                                 if v.phone.is_some() {
                                     phone_act(ui::phone::Act::Close, &mut v, &mut door, live, &status_tx);
                                 }
@@ -6690,7 +6748,7 @@ fn run_live(
             Event::Key(k) if k.kind == KeyEventKind::Press && !late.swallows(&k) => k,
             _ => continue,
         };
-        let in_box = pick.is_none() && login.is_none() && resume_pick.is_none() && rewind_sel.is_none() && v.phone.is_none() && v.diff.is_none() && v.list.is_none() && !tasks_open && viewing.is_none() && live.pending.is_empty();
+        let in_box = pick.is_none() && login.is_none() && resume_pick.is_none() && rewind_sel.is_none() && v.phone.is_none() && v.sync.is_none() && v.diff.is_none() && v.list.is_none() && !tasks_open && viewing.is_none() && live.pending.is_empty();
         let key = match key.code {
             // vim: esc and the key right after it can arrive as one, alt with that key
             KeyCode::Char(c) if vim && in_box && key.modifiers - KeyModifiers::SHIFT == KeyModifiers::ALT && c.is_ascii_graphic() => {
@@ -7000,6 +7058,11 @@ fn run_live(
         if let (Some(p), false) = (v.phone.as_mut(), stop_key) {
             let act = p.key(key.code);
             phone_act(act, &mut v, &mut door, live, &status_tx);
+            continue;
+        }
+        if let (Some(p), false) = (v.sync.as_mut(), stop_key) {
+            let act = p.key(key.code);
+            sync_act(act, &mut v, &mut linking, &status_tx);
             continue;
         }
         // a list (a tool's calls, the model calls) owns the keyboard while open
@@ -7605,6 +7668,11 @@ fn run_live(
                     if let Some(d) = &mut door {
                         d.ask(json!({"do": "look"}), &status_tx);
                     }
+                    continue;
+                }
+                if text == "/sync" {
+                    v.sync = Some(Default::default());
+                    sync_act(ui::sync::Act::Say("look"), &mut v, &mut linking, &status_tx);
                     continue;
                 }
                 if text == "/vim" {
@@ -8361,6 +8429,30 @@ fn phone_act(act: ui::phone::Act, v: &mut View, door: &mut Option<phone::door::D
             }
             d.ask(json!({"do": "leave"}), tx);
         }
+    }
+}
+
+/// What a key in `/sync` asks for, and what the panel does with it.
+fn sync_act(act: ui::sync::Act, v: &mut View, linking: &mut Option<sync::link::Linking>, tx: &std::sync::mpsc::Sender<serde_json::Value>) {
+    use ui::sync::Act;
+    match act {
+        Act::Stay => {}
+        Act::Say(what) => {
+            let tx = tx.clone();
+            sync_op(what, linking, move |v| drop(tx.send(json!({"type": "tazuna_sync", "v": v}))));
+        }
+        Act::Open(link) => if let Err(e) = platform::open_url(&link) {
+            v.toast = Some((format!("no browser opened ({e}): c copies the link"), Instant::now()));
+        },
+        Act::Copy(link) => {
+            let said = match platform::copy_text(&link) {
+                Ok(_) => "the link is copied: open it in a browser".to_string(),
+                Err(e) => format!("not copied: {e}"),
+            };
+            v.toast = Some((said, Instant::now()));
+        }
+        // (a code is good while it is shown)
+        Act::Close => (v.sync, *linking) = (None, None),
     }
 }
 

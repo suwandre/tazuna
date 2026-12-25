@@ -1,7 +1,10 @@
+import { modelLabel } from "../../src/lib/types.ts";
+import type { All, Hour } from "./account.ts";
+
 /** What a computer sends (sealed): one row per hour, model and way of paying. Nothing about what was asked, or where. */
 export type Row = { h: number; c: number; m: number; paid: boolean; usd: number; fresh: number; cached: number; out: number; n: number };
-/** `c` is what its rows carry; an unlinked one stays as long as its numbers do. */
-export type Computer = { c: number; gone?: boolean; name: string; system: string; version: string; ago: number; linked: string };
+/** `c` is what its rows carry; an unlinked one stays as long as its numbers do. `ago`: minutes since it sent, null: it never did. */
+export type Computer = { c: number; id?: string; gone?: boolean; name: string; system: string; version: string; ago: number | null; linked: string };
 export type Plan = { name: string; left: number; resets: string };
 export type Data = { now: number; computers: Computer[]; models: string[]; rows: Row[]; plans: Plan[]; from: string };
 export const HOUR = 3600e3, DAY = 24 * HOUR;
@@ -27,6 +30,28 @@ export function sample(): Data {
   return { now: +now, rows, from: "sample", models: ["Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "DeepSeek V4.1 Flash", "GPT-6.3 Astra", "Qwen3.8 on your PC"],
     computers: [{ c: 0, name: "MacBook Pro", system: "macOS 27.3", version: "0.17.0", ago: 4, linked: "3 March" }, { c: 1, name: "Workshop PC", system: "Windows 11", version: "0.17.0", ago: 62, linked: "3 March" }, { c: 2, name: "Laptop at home", system: "Ubuntu 26.04", version: "0.16.1", ago: 1190, linked: "19 July" }],
     plans: [{ name: "Claude, 5 hours", left: 64, resets: "in 2 h 14 min" }, { name: "Claude, week", left: 41, resets: "on Friday, 09:00" }] };
+}
+
+/** The account as the pages show it. Times are said: "today", "on 3 March". */
+export type Me = { d: Data; /** when the recovery key was made */ words: string | null; passkeys: { id: string; name: string; made: string; used: string; opens: boolean; here: boolean }[];
+  newest: { computer: string; box: string; rows: { hour: string; model: string; plan: boolean; cost: number; fresh: number; cached: number; out: number; n: number }[] } | null };
+const numbers = new Map<string, number>();
+/** A computer keeps its number for as long as the page is open, whichever others go. */
+const numberOf = (id: string) => numbers.get(id) ?? (numbers.set(id, numbers.size), numbers.size - 1);
+const when = (t: number, now: number) => { const a = midnight(t), days = Math.round((midnight(now) - a) / DAY); return days <= 0 ? "today" : days === 1 ? "yesterday" : `on ${new Date(t).toLocaleDateString("en-GB", { day: "numeric", month: "long", ...(now - t > 300 * DAY && { year: "numeric" }) })}`; };
+const clock = (h: number) => { const d = new Date(h * 1000), p = (n: number) => String(n).padStart(2, "0"); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`; };
+const row = ([h, model, , plan, usd, input, wrote, read, out, n]: Hour) => ({ hour: clock(h), model: modelLabel(model), plan, cost: Math.round(usd * 1e4) / 1e4, fresh: input + wrote, cached: read, out, n });
+export function real(all: All): Me {
+  const models = new Map<string, number>(), rows: Row[] = [];
+  for (const [id, hours] of all.hours) for (const [h, model, , plan, usd, input, wrote, read, out, n] of hours) {
+    const name = modelLabel(model) || "Not recorded"; if (!models.has(name)) models.set(name, models.size);
+    rows.push({ h: h * 1000, c: numberOf(id), m: models.get(name)!, paid: !plan, usd, fresh: input + wrote, cached: read, out, n });
+  }
+  // (two of one name are told apart, the older one keeps it)
+  const names = new Map<string, number>(), called = (n: string) => { const k = (names.get(n) ?? 0) + 1; names.set(n, k); return k > 1 ? `${n} ${k}` : n; };
+  const computers = all.computers.map((c): Computer => ({ c: numberOf(c.id), id: c.id, gone: !!c.gone, name: called(c.name), system: c.system, version: c.version, ago: c.seen && Math.max(0, Math.round((all.now - c.seen) / 60_000)), linked: when(c.made, all.now).replace(/^on /, "") }));
+  return { d: { now: all.now, computers, models: [...models.keys()], rows, plans: [], from: "real" }, words: all.words ? when(all.words, all.now) : null, passkeys: all.passkeys.map((p) => ({ ...p, made: when(p.made, all.now), used: when(p.used, all.now) })),
+    newest: all.newest && all.newest.rows.length ? { computer: computers.find((c) => c.id === all.newest!.computer)?.name ?? "", box: all.newest.box, rows: all.newest.rows.map(row) } : null };
 }
 
 /** Numbers of this computer's own, only while the preview runs here (`node site/you/local.mjs` writes the file, git ignores it). */

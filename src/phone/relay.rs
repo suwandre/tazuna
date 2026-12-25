@@ -115,7 +115,7 @@ fn open(url: &str, key: &seal::Key, skew: &mut i64) -> Result<(Wire, Wire)> {
         match (status, ws::header(&h, "x-now").and_then(|t| t.parse::<i64>().ok())) {
             (101, _) => {
                 // (`talk` looks whether it lives; on Windows a copy of a connection has limits of its own)
-                r.tcp.set_read_timeout(None)?;
+                r.patient()?;
                 return Ok((w, r));
             }
             // (this computer's clock is wrong)
@@ -229,11 +229,12 @@ pub struct Wire {
     plain: VecDeque<u8>,
 }
 
-fn dial(uri: &Uri) -> Result<(Wire, Wire)> {
+/// A connection to `uri`, to write on and to read on.
+pub(crate) fn dial(uri: &Uri) -> Result<(Wire, Wire)> {
     let host = uri.host().context("no host")?.to_string();
     let safe = uri.scheme_str() == Some("https");
     let near = matches!(host.as_str(), "127.0.0.1" | "localhost");
-    ensure!(safe || near, "the relay's address has to begin with https://");
+    ensure!(safe || near, "the address has to begin with https://");
     let port = uri.port_u16().unwrap_or(if safe { 443 } else { 80 });
     let proxy = ureq::Proxy::try_from_env().filter(|p| !near && p.protocol() == ureq::ProxyProtocol::Http && !p.is_no_proxy(uri));
     let mut tcp = match &proxy {
@@ -263,6 +264,18 @@ fn dial(uri: &Uri) -> Result<(Wire, Wire)> {
     };
     let other = Wire { tcp: tcp.try_clone()?, tls: tls.clone(), plain: VecDeque::new() };
     Ok((Wire { tcp, tls, plain: VecDeque::new() }, other))
+}
+
+impl Wire {
+    /// Reads wait for as long as it takes (`dial` lets an answer take 8 seconds).
+    pub(crate) fn patient(&self) -> Result<()> {
+        Ok(self.tcp.set_read_timeout(None)?)
+    }
+
+    /// Ends the connection for both sides: who reads from it reads no more.
+    pub(crate) fn end(&self) {
+        let _ = self.tcp.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 fn reach(host: &str, port: u16) -> Result<TcpStream> {

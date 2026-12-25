@@ -1,0 +1,109 @@
+# Your computers together
+
+What tazuna used, on every computer you link, added up: in tazuna itself (Usage, and `/sync` in the terminal) and on the website. This page is how it works, what is sent, who is trusted
+with what, and how to run a server of your own. Not online yet.
+
+## Linking a computer
+
+1. Send `/sync` (or Settings > Sync in the desktop app). It shows a code, and opens the website with it when you say so.
+2. The website asks for your passkey, or makes an account with one. On a computer without your passkey, type the code on one that is signed in already, a phone included.
+3. Both show a number of six digits. If it is the same, say so there: that is all.
+
+The computer then sends what its run log holds so far, and from then on what is new: five minutes after a run at the latest while tazuna is open, and when it closes.
+
+## What is sent
+
+One row for each hour, model, provider and way of paying: cost, tokens (new input, written to the cache, read from it, output) and how many replies. The rows of one day (UTC) make one record, about 1 kB; a day that changed is sent
+again. Beside that the computer's name, its system and tazuna's version. All of it is sealed before it leaves.
+
+Never sent: what you asked, answers, folders, file names, API keys. Settings, automations and chats are not synced.
+
+A computer counts the runs of its own log. Runs that another computer wrote into it (a copied data folder; `meta.machine`) are left out, so that nothing counts twice.
+
+## The parts
+
+```
+ tazuna on your Mac ──┐                                       ┌── the website in your browser
+                      ├── server (accounts/worker.js) ────────┤
+ tazuna on your PC ───┘   sealed records, passkeys' public keys
+```
+
+- **tazuna** (`src/sync.rs`, `src/sync/`): adds the run log up, seals, sends, and keeps what the other computers sent in `sync/` in its private folder. Nothing of it runs while no computer is linked: one look at whether a file is there
+  after each run. No tokens are spent on any of it.
+- **The server** (`accounts/worker.js`, a Cloudflare Worker): one small database for each account. It has no email address, no name and no key that opens anything.
+- **The website** (`desktop/site/you/`): opens the records in your browser.
+
+## The keys
+
+| | made by | who has it |
+| --- | --- | --- |
+| **K**, 32 random bytes: seals every record | your browser, with the account | your browser, and each linked computer (`sync/sync.json`) |
+| your passkey | your device | your device. The server has its public half |
+| the recovery key, six words | your browser, when you ask for one | you, on paper |
+| a computer's signing key (ECDSA P-256) | the computer | the computer. The server has its public half, and each request is signed with it |
+
+The server keeps K only locked: once for each passkey that can open it, and once for the recovery key.
+
+- **By passkey**: the passkey gives a secret of its own besides signing you in (WebAuthn's PRF extension); HKDF makes a key of it that opens K. Apple's, Google's and Windows 11's passkeys do this, some password managers and Windows 10
+  do not. There, signing in works and your six words open K, once in each browser.
+- **By recovery key**: six words of 2,048 (66 bits), made slow to guess with PBKDF2 (600,000 rounds). It gives three keys: one that finds the account, one that proves you know the words, one that opens K. The words themselves
+  are never sent.
+- **Lost everything?** Make a new account and link your computers again. They still have their own numbers, and send them again.
+
+Records are AES-256-GCM. Each is bound to its computer and its place, so the server cannot swap two or pass one off as another's. A record's name is an HMAC of computer and day, so the names say nothing; sizes are rounded up to 256 bytes.
+
+## How linking is sealed
+
+The same exchange as with a phone (`src/phone/seal.rs`, `desktop/phone/seal.ts`), the browser in the phone's part. The first four letters of the code find the computer at the server, all eight prove that you saw its screen, and
+the number shows that nobody sits in between: the browser commits to its keys before it sees the computer's. Over that K goes to the computer. Only a signed-in browser that just used its passkey can add a computer.
+
+The number is also what protects you from a link somebody sends you: their code opens the same page, but your tazuna shows no number.
+
+## Who is trusted with what
+
+| | sees | could, if it turned against you |
+| --- | --- | --- |
+| The server | that an account has so many computers and passkeys, when each sends, how much, and the addresses they come from | hold numbers back, show older ones, or delete them. It cannot read, change or invent any |
+| The website's files | | **send your browser a changed page, and that page could read what you can read there** |
+| A computer you unlinked | nothing new: the server refuses it, and tazuna on it deletes K and the others' numbers | keep what it had, if it was changed not to delete it |
+
+The server and the website are the same place, as with any web app. If you would rather not trust ours, run your own.
+
+## A server of your own
+
+It runs on Cloudflare's free plan (100,000 requests a day; a computer in use all day makes about a hundred).
+
+```sh
+cd accounts && npm install
+npx wrangler login
+npm run deploy      # builds the website too
+```
+
+`wrangler.jsonc` says at which address (`RP`, `ORIGINS`), and how many accounts there may be (`ACCOUNTS`). Then start tazuna once with `TAZUNA_SYNC=https://your.address` and link: it stays with the server it was linked at.
+
+**Another address later.** Passkeys belong to the address they were made at. The old one can vouch for the new one (`ORIGINS`, given out at `/.well-known/webauthn`), which Chrome and Safari follow; `RP` stays the old one. The recovery key
+opens the account at any address.
+
+## Between them
+
+`POST /api/…`, JSON both ways. The page's requests carry its session (a cookie no script can read, 30 days) and are only taken from `ORIGINS`.
+
+| | |
+| --- | --- |
+| `ask` | a challenge, good once and for five minutes; with `new`, the account's future name too |
+| `make`, `open`, `words` | an account made with a passkey; signed in with one; signed in with the recovery key |
+| `all` | the records since a number, the computers, the passkeys |
+| `sure` | the passkey once more. The next five minutes these are allowed: `computer`, `passkey`, `unpasskey`, `recovery`, `erase` |
+| `unlink`, `forget`, `leave` | a computer sends no more; an unlinked one's records are deleted; signed out |
+| `sync` | a computer's: puts records, gets the others'. Signed: `X-Tazuna: ACCOUNT.COMPUTER.MILLISECONDS.SIGNATURE` over the address, those and the body's hash. Each time is taken once |
+| `GET link?p=ABCD` | a WebSocket to the other side of a code, `as=computer` or `as=page` |
+
+## Checks
+
+All of them run here and cost nothing:
+
+| | |
+| --- | --- |
+| `cargo test sync::` | the sums against the usage page's, the seal, what a refused or unlinked computer does |
+| `node bench/sync_units.mjs` | what the server lets strangers do, on a stand-in runtime |
+| `node bench/sync_check.mjs` | two computers, the real worker, and a browser with a passkey of its own, end to end |

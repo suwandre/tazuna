@@ -60,6 +60,8 @@ window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, cur
     if (op === "models") { const c = (o) => ({ efforts: ["low", "medium", "high", "max"], effort: "high", bench: "", why_not: null, key_env: null, url: null, current: false, ...o });
       this.msg(args.tid, { type: "models", rebuild: null, choices: [c({ model: "claude-opus-5-5", label: "Opus 5.5", place: "Claude · subscription", provider: "Claude", price: "plan", current: true })] }); return null; }
     if (op === "usage") { this.msg(args.tid, { type: "usage", rows: [] }); return null; }
+    // Sync (core src/sync.rs): not linked, unless a page says how it stands (__SYNC__); the usage page's other computers are __SYNCED__
+    if (op === "sync") { if (args.msg.do !== "stop") this.msg(args.tid, { type: "sync", on: false, site: "tazuna.fyi", ended: "", ...(window.__SYNC__ ?? {}) }); return null; }
     return null;
   },
 };
@@ -99,7 +101,7 @@ localStorage.setItem("tazuna.projects", JSON.stringify([PROJ]));
   }
   return rows; };
   T.invoke = async (cmd, args) => {
-    if (cmd === "op" && args.msg.op === "usage") { const r = rows ?? build(); setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "usage", rows: r } }), 20); return null; }
+    if (cmd === "op" && args.msg.op === "usage") { const r = rows ?? build(); setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "usage", rows: r, sync: window.__SYNCED__ ?? null } }), 20); return null; }
     return inv(cmd, args);
   };
 })();

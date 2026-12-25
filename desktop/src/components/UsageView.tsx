@@ -4,6 +4,7 @@ import { core, type Accounts, type ClaudeSetup, type ModelChoice, type UsageSour
 import { useDialog } from "../lib/dialog";
 import { RANGES, barName, fieldOf, floorTo, fromField, needOf, perUnit, planName, rangeWords, spanOf, summarize, used, type Bar, type Choice, type Row, type Unit } from "../lib/usage";
 import { modelLabel, pct1, pctText, unDot, usd } from "../lib/types";
+import { hoursOf, type Synced } from "../lib/sync";
 import { creditLevel, exactly, fallbackCredit, parseReset, trackedOnly, whenReset, type Credit } from "../lib/health";
 import { Sep } from "./Sep";
 import { MenuRule, PopMenu, Segmented, dialogShell, menuItem, quietButton } from "./Controls";
@@ -13,7 +14,7 @@ import { MenuRule, PopMenu, Segmented, dialogShell, menuItem, quietButton } from
 // cost (the last 15 minutes to All, or one picked by hand), and how the user's own runs went. In Settings' language since desktop 0.1.68 (the second design review,
 // prototype mockups/v3.html): a section is a heading, a line on what it is, and a card of rows; a zero is a quiet line,
 // not a big "$0.000".
-const KEEP = "tazuna.usage-range", CUSTOM = "tazuna.usage-custom";
+const KEEP = "tazuna.usage-range", CUSTOM = "tazuna.usage-custom", WHOSE = "tazuna.usage-computer";
 /** A kept range, or null: a hand-picked one from 1970 on, its start not after its end. */
 const read = (key: string): Choice | null => {
   try {
@@ -95,6 +96,8 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
   const [base] = useState(() => Math.floor(Date.now() / 1000) - 90 * 86_400);
   const need = needOf(choice, base);
   // what the page asked last, every start it asked for (a late answer to one is no news), and what it needs now
+  // the user's other computers (Settings > Sync), and whose numbers are shown: "all", "here", or one's id
+  const [synced, setSynced] = useState<Synced | null>(null), [whose, setWhose] = useState(() => localStorage.getItem(WHOSE) ?? "all");
   const asked = useRef({ since: Infinity, signals: false }), mine = useRef(new Set<number>()), want = useRef({ since: need, signals: fold });
   want.current = { since: need, signals: fold };
   const ask = (w: { since: number; signals: boolean }) => {
@@ -118,9 +121,11 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
     // signals) is its refresh after a turn: the page asks its own range again, so a run just ended shows
     const off = core.onUsage((u) => {
       const a = asked.current, since = u.since ?? a.since, signals = u.signals ?? true;
+      if (u.sync !== undefined) setSynced(u.sync);
       if (since <= a.since && (signals || !a.signals)) setGot({ rows: u.rows, since, signals, none: u.none });
       else if (since > a.since && !mine.current.has(since)) ask(want.current);
     });
+    const offSync = core.onUsageSync(setSynced);
     const minute = setInterval(() => setTick((n) => n + 1), 60_000);
     // the reading asked here started before a change of tracking that came since: that change's credits stay
     const askedAcc = Date.now();
@@ -134,17 +139,25 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
       e.preventDefault(); e.stopPropagation(); close.current();
     };
     window.addEventListener("keydown", esc, true);
-    return () => { off.then((f) => f()); offAcc.then((f) => f()); offCredits.then((f) => f()); window.removeEventListener("keydown", esc, true); clearInterval(minute); };
+    return () => { off.then((f) => f()); offSync.then((f) => f()); offAcc.then((f) => f()); offCredits.then((f) => f()); window.removeEventListener("keydown", esc, true); clearInterval(minute); };
   }, []);
   useEffect(() => { const a = asked.current; if (need < a.since || (fold && !a.signals)) ask({ since: need, signals: fold }); }, [need, fold]);
-  const runs = useMemo(() => (got ? used(got.rows) : null), [got]);
+  const mineRuns = useMemo(() => (got ? used(got.rows) : null), [got]);
+  const others = synced?.others ?? [], one = others.find((o) => o.id === whose), who = !others.length || whose === "here" ? "here" : one ? one.id : "all";
+  const runs = useMemo(() => {
+    if (!mineRuns || who === "here") return mineRuns;
+    const theirs = (one ? [one] : others).flatMap((o) => hoursOf(o.rows));
+    return one ? theirs.sort((a, b) => a.ts - b.ts) : [...mineRuns, ...theirs].sort((a, b) => a.ts - b.ts);
+  }, [mineRuns, synced, who]);
   const ready = !!got && got.since <= need;
   const page = useMemo(() => {
     if (!runs || !ready) return null;
     const now = Date.now() / 1000, sp = spanOf(choice, now, runs[0]?.ts);
-    return { sp, s: summarize(runs, sp), words: rangeWords(choice, sp, now) };
-  }, [runs, ready, choice, tick]);
-  const s = page?.s, words = page?.words ?? rangeWords(choice, spanOf(choice, Date.now() / 1000));
+    const s = summarize(runs, sp);
+    // (how the runs went is told by this computer's own log alone)
+    return { sp, s, went: runs === mineRuns ? s : summarize(mineRuns ?? [], sp), words: rangeWords(choice, sp, now) };
+  }, [runs, mineRuns, ready, choice, tick]);
+  const s = page?.s, went = page?.went, words = page?.words ?? rangeWords(choice, spanOf(choice, Date.now() / 1000));
   // a range picked by hand is the last one picked (kept as it was), else the one shown to this minute; the focus goes to
   // its start
   const custom = () => {
@@ -185,12 +198,12 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
 
           {/* the range by the sections it changes, not in the page's header: there it read as changing "Right now" too,
               which it never did (the user, desktop 0.1.72) */}
-          <Section title="Spending" action={<RangeMenu choice={choice} label={words.button} onChoose={(k) => (k === "custom" ? custom() : choose({ key: k }))} />}
+          <Section title="Spending" action={<>{others.length > 0 && <ComputerMenu value={who} here={synced?.here ?? null} others={others} onChoose={(id) => { setWhose(id); localStorage.setItem(WHOSE, id); }} />}<RangeMenu choice={choice} label={words.button} onChoose={(k) => (k === "custom" ? custom() : choose({ key: k }))} /></>}
             note={<>
               {choice.key === "custom" && <span className="mb-1.5 mt-1 flex items-center gap-2">From
                 <input ref={start} type="datetime-local" aria-label="From" min="1970-01-01T00:00" value={ends!.from} aria-invalid={wrong || undefined} onChange={(e) => setEnd("from", e.target.value)} onBlur={() => endLeft("from")} className={`${field} aria-invalid:border-bad`} />to
                 <input type="datetime-local" aria-label="To" min="1970-01-01T00:00" value={ends!.to} aria-invalid={wrong || undefined} onChange={(e) => setEnd("to", e.target.value)} onBlur={() => endLeft("to")} className={`${field} aria-invalid:border-bad`} /></span>}
-              {wrong ? <span role="status" className="text-bad">The start is after the end. Below is still {words.button}.</span> : page ? words.note : "From the run log."}</>}>
+              {wrong ? <span role="status" className="text-bad">The start is after the end. Below is still {words.button}.</span> : !page ? "From the run log." : who === "here" ? words.note : `${words.note.replace(/ (?:in|from) the run log/, one ? ` on ${one.name}` : " on all your computers")} ${one ? "It sends" : "The others send"} by the hour.`}</>}>
             {!s || !page ? <div className="px-3.5 py-2.5 text-[12.5px] text-faint">Reading the run log…</div>
               // nothing in the range: one quiet line, no empty figures or chart frame
               : !s.runs ? <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-[12.5px] text-muted">
@@ -236,20 +249,20 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
             <summary className="flex cursor-pointer list-none items-center gap-2 px-3.5 py-2.5 text-[12.5px] hover:bg-hover [&::-webkit-details-marker]:hidden">
               <ChevronRight size={14} strokeWidth={1.5} className="flex-none text-faint transition-transform group-open:rotate-90" />
               {/* the hint under its title, not after a middle dot (design review 10) */}
-              <span className="flex-1"><span className="block font-medium text-ink-2">How the runs went</span><span className="block text-[11.5px] text-faint">For tuning tazuna: clear misses and pushback by version and model</span></span>
+              <span className="flex-1"><span className="block font-medium text-ink-2">How the runs went</span><span className="block text-[11.5px] text-faint">For tuning tazuna: clear misses and pushback by version and model{who !== "here" && ", on this computer"}</span></span>
             </summary>
             <p className="border-t border-line-soft px-3.5 py-2.5 text-[12px] leading-relaxed text-muted">The same range as Spending, read from what happened next, with nothing for you to label. A clear miss: you stopped or rewound it, it ended in an error,
             its change was thrown away, or your next message corrected it or asked the same again. Pushback: "wait, …", "why …?", "progress?".</p>
             <div className="border-t border-line-soft">
-            {!s || !got?.signals ? <div className="px-3.5 py-2.5 text-[12.5px] text-faint">Reading the run log…</div>
-              : s.byVersion.length === 0 ? <div className="px-3.5 py-2.5 text-[12.5px] text-muted">No runs of your own {words.within}.</div> : <>
-              {s.lanes.length > 0 && <div className="grid divide-x divide-line-soft" style={{ gridTemplateColumns: `repeat(${s.lanes.length}, minmax(0, 1fr))` }}>
-                {s.lanes.map((l) => <Figure key={l.lane} label={l.lane} value={`${l.missPct}%`} caption="clear misses" more={[[`${l.softPct}%`, "pushback"], [`${l.runs}`, "runs"]]} />)}
+            {!went || !got?.signals ? <div className="px-3.5 py-2.5 text-[12.5px] text-faint">Reading the run log…</div>
+              : went.byVersion.length === 0 ? <div className="px-3.5 py-2.5 text-[12.5px] text-muted">No runs of your own {words.within}.</div> : <>
+              {went.lanes.length > 0 && <div className="grid divide-x divide-line-soft" style={{ gridTemplateColumns: `repeat(${went.lanes.length}, minmax(0, 1fr))` }}>
+                {went.lanes.map((l) => <Figure key={l.lane} label={l.lane} value={`${l.missPct}%`} caption="clear misses" more={[[`${l.softPct}%`, "pushback"], [`${l.runs}`, "runs"]]} />)}
               </div>}
               <table className="w-full text-[12.5px]"><thead><tr><th className={th}>Version</th><th className={th}>Model</th>
                 <th className={`${th} text-right`}>Runs</th><th className={`${th} text-right`}>Clear misses</th><th className={`${th} text-right`}>Pushback</th>
                 <th className={th}>Mostly</th></tr></thead>
-                <tbody>{s.byVersion.slice(0, 20).map((v) => (
+                <tbody>{went.byVersion.slice(0, 20).map((v) => (
                   <tr key={`${v.version}${v.model}`}><td className={td}>{v.version}</td>
                     <td className={`${td} text-ink-2`} title={v.model}>{modelLabel(v.model)}</td><td className={num}>{v.runs}</td><td className={num}>{v.missPct}%</td>
                     <td className={num}>{v.softPct}%</td><td className={`${td} text-[12px] text-muted`}>{v.top}</td></tr>
@@ -417,6 +430,21 @@ function Contributing({ notes }: { notes: string[] }) {
       )}
     </details>
   );
+}
+
+/** Whose numbers: all of the user's computers, this one, or one of the others. */
+function ComputerMenu({ value, here, others, onChoose }: { value: string; here: string | null; others: Synced["others"]; onChoose: (id: string) => void }) {
+  const [at, setAt] = useState<{ x: number; y: number } | null>(null), button = useRef<HTMLButtonElement>(null);
+  const items: [string, string, string?][] = [["all", "All computers"], ["here", here || "This computer", "this one"], ...others.map((o): [string, string, string?] => [o.id, o.name, o.gone ? "unlinked" : undefined])];
+  return <>
+    <button ref={button} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setAt(at ? null : { x: r.right - 200, y: r.bottom + 6 }); }} aria-haspopup="menu" aria-expanded={!!at} aria-label={`Computer: ${items.find(([id]) => id === value)?.[1]}`}
+      className={`flex max-w-[220px] items-center gap-1 ${quietButton}`}><span className="truncate">{items.find(([id]) => id === value)?.[1]}</span><ChevronDown size={13} strokeWidth={1.5} className="flex-none text-faint" /></button>
+    {at && <PopMenu at={at} label="Computer" anchor={button.current} onClose={() => setAt(null)}>
+      {items.map(([id, name, more], i) => <Fragment key={id}>{i === 1 && <MenuRule />}
+        <button role="menuitem" onClick={() => { setAt(null); onChoose(id); }} className={menuItem}><span className="min-w-0 flex-1 truncate">{name}</span>{more && <span className="text-faint">{more}</span>}
+          {value === id && <Check size={14} strokeWidth={1.75} className="flex-none text-muted" />}</button></Fragment>)}
+    </PopMenu>}
+  </>;
 }
 
 /** The range's button and its menu (PopMenu: the arrows, Esc): the presets, All and a range picked by hand, the chosen one

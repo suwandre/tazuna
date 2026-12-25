@@ -437,7 +437,7 @@ impl Host {
             // (the code that is shown keeps its long secret: whoever scanned it is not turned away)
             Ev::Code(false) if self.pairing.is_some() => {
                 if let Some(p) = &mut self.pairing {
-                    p.code = code();
+                    p.code = seal::code();
                 }
                 self.tell_code();
                 self.tell_settings();
@@ -1202,7 +1202,7 @@ impl Host {
                 self.dirty = true;
             }
             Some("pair") => {
-                self.pairing = Some(Pairing { secret: seal::random::<16>().to_vec(), code: code(), until: Instant::now() + CODE, asked: 0 });
+                self.pairing = Some(Pairing { secret: seal::random::<16>().to_vec(), code: seal::code(), until: Instant::now() + CODE, asked: 0 });
                 self.tell_code();
             }
             Some("pair_stop") => drop(self.end_code()),
@@ -1324,12 +1324,6 @@ fn names_of(b: &Value) -> HashSet<String> {
 
 fn session_folder(p: &Path) -> PathBuf {
     crate::session_folder(p)
-}
-
-/// A code to type: 8 letters and digits, none of which looks like another.
-fn code() -> String {
-    const SET: &[u8; 32] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    seal::random::<8>().iter().map(|b| SET[(b % 32) as usize] as char).collect()
 }
 
 /// A conversation's name where it has none: its first words, without the files that came along; those alone name it by the

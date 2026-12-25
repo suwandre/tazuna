@@ -57,6 +57,34 @@ const group = (t, name) => t.d.getByRole('radiogroup', { name }), chosen = (t, n
 const NO_WRITE = '/Users/x/.config/tazuna/route: Permission denied (os error 13)', PLUGIN = { id: 'clock', title: 'Clock', kind: 'plugin', state: 'new', print: 'p1', about: 'Shows the time' };
 
 const tests = {
+  // Sync: linked by a code that the browser is opened with, one number on both, what each computer used; unlinked after a question
+  async sync(b) {
+    const t = await open(b, 'Sync', { init: `window.__SYNC__ = {};` }), hear = (m) => t.core((m) => { window.__SYNC__ = m; const T = window.__TAURI_INTERNALS__; T.emit('tazuna-view', { tid: window.__S__.log.findLast((x) => x[0] === 'op')[1].tid, msg: { type: 'sync', on: false, site: 'tazuna.fyi', ended: '', ...m } }); }, m).then(() => t.wait(150));
+    const opened = () => t.p.evaluate(() => window.__S__.log.filter((x) => /open/.test(x[0]) && /#link/.test(JSON.stringify(x[1]))).length);
+    check('what it is, before anything is sent', /Never what you asked, nor in which folder/.test(await t.said()) && (await t.ops('sync')).every((m) => m.do === 'look'), await t.ops('sync'));
+    await t.d.getByRole('button', { name: /^Link this/ }).click(); await t.wait(); same('it asks for a code', (await t.ops('sync')).at(-1).do, 'link');
+    const code = { code: 'K7QF2M9X', link: 'https://tazuna.fyi/you/#link/K7QF2M9X' }; await hear({ code }); same('the browser opens, once', await opened(), 1); check('the code for another one', /K7QF 2M9X/.test(await t.said())); if (process.env.SHOTS) await t.d.screenshot({ path: `${process.env.SHOTS}/sync-code.png` });
+    await hear({ code }); same('and not again', await opened(), 1); await hear({ code, asks: { number: '471 920', name: 'Safari on macOS' } }); check('one number on both', /Safari on macOS wants to link this .* 471 920/.test(await t.said())); if (process.env.SHOTS) await t.d.screenshot({ path: `${process.env.SHOTS}/sync-number.png` });
+    await hear({ error: 'The connection broke off' }); check('what went wrong, and it can be tried again', /The connection broke off/.test(await t.said()) && await t.d.getByRole('button', { name: /^Link this/ }).count() === 1, await t.said());
+    const now = Date.now(), pc = (id, name, more) => ({ id, name, system: 'macOS 26.6', version: '0.17.0', made: now, seen: now - 240_000, gone: null, here: false, plan: 812.4, paid: 3.2, runs: 900, ...more });
+    const on = { on: true, page: 'https://tazuna.fyi/you/', sent: Math.floor(now / 1000) - 240, trouble: null, computers: [pc('a', 'MacBook Pro', { here: true }), pc('b', 'Desk', { system: 'Windows 11', plan: 96.1, paid: 41.77 }), pc('c', 'Old laptop', { system: 'Ubuntu 24.04', gone: now, plan: 0, paid: 0 })] };
+    await hear(on); check('what they used together', /plans covered \$90[89](\.\d+)? and you paid \$44\.97/.test(await t.said()), await t.said()); check('each of them, and one that is unlinked', /Desk Windows 11, tazuna 0\.17\.0\. Sent 4 minutes ago/.test(await t.said()) && /Old laptop .*Unlinked/.test(await t.said()), await t.said()); if (process.env.SHOTS) await t.d.screenshot({ path: `${process.env.SHOTS}/sync-on.png` });
+    await hear({ ...on, trouble: 'tazuna.fyi cannot be reached' }); check('a send that failed is said, and is tried again', /did not get through: tazuna\.fyi cannot be reached\. It is tried again by itself/.test(await t.said()));
+    same('only this one is unlinked here', await t.button('Unlink').count(), 1); await t.button('Unlink').click(); await t.wait(); check('it asks first', /It sends no more, and forgets the others' numbers/.test(await t.said())); await t.button('Keep').click(); await t.wait(); same('kept', (await t.ops('sync')).some((m) => m.do === 'unlink'), false);
+    await t.button('Unlink').click(); await t.button('Unlink').click(); await t.wait(); same('unlinked', (await t.ops('sync')).at(-1).do, 'unlink'); await hear({ ended: 'This computer was unlinked at tazuna.fyi.' }); check('and it says so', /This computer was unlinked at tazuna\.fyi\./.test(await t.said()));
+    await t.done();
+  },
+  // the usage page: every computer, or one of them; what the others' hours add up to is what is shown
+  async synced(b) {
+    const hour = Math.floor(Date.now() / 3.6e6) * 3600, init = `window.__SYNCED__ = { here: 'MacBook Pro', others: [{ id: 'b', name: 'Desk', gone: false, seen: Date.now(), rows: [[${hour}, 'qwen3.8-flash', 'Qwen', false, 1234.56, 1, 2, 3, 4, 77], [${hour - 86400}, 'claude-opus-5-6', null, true, 2, 1, 2, 3, 4, 5]] }] };`;
+    const t = await open(b, null, { settings: false, init: init + "localStorage.removeItem('tazuna.usage-computer');" }); await t.k.press(engine === 'webkit' ? 'Meta+Shift+u' : 'Control+Shift+u');
+    const u = t.p.getByRole('dialog', { name: 'Usage' }), said = () => t.said(u), shot = (n) => process.env.SHOTS && u.screenshot({ path: `${process.env.SHOTS}/${n}.png` }), pick = async (name) => { await u.getByRole('button', { name: /^Computer: / }).click(); await t.wait(200); await shot('usage-menu'); await t.p.getByRole('menuitem', { name }).click(); await t.wait(250); };
+    await u.getByRole('button', { name: 'Last 7 days' }).or(u.getByRole('button', { name: /^Last|^All time/ })).first().click(); await t.wait(200); await t.p.getByRole('menuitem', { name: 'Last 30 days' }).click(); await t.wait(250);
+    const all = await said(); check('all computers together', /All computers/.test(all) && /\$1,2\d\d/.test(all) && /Qwen/.test(all), all.slice(0, 500)); await shot('usage-all');
+    await pick(/^Desk/); const desk = await said(); check('one of them', /\$1,235|\$1,234\.56/.test(desk) && !/DeepSeek/.test(desk), desk.slice(0, 500)); await shot('usage-desk');
+    await pick(/^MacBook Pro/); const here = await said(); check('this one alone', !/\$1,2\d\d/.test(here) && !/Qwen3/.test(here), here.slice(0, 500));
+    await t.done();
+  },
   // each setting the core keeps: at once, a spinner until it is kept; refused: its own value again and why
   async kept(b) {
     const t = await open(b, 'General'), route = sw(t, 'Answer general questions as a chat'), text = sw(t, 'Send earlier reasoning back as text');

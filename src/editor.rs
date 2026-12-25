@@ -808,6 +808,7 @@ pub fn describe(cmd: &str) -> &'static str {
         "login" => "Save a provider's API key, or sign in (ChatGPT, Copilot, SuperGrok)",
         "automations" => "Messages that send themselves at a time (add, run, on, off)",
         "phone" => "Your conversations on your phone: connect one, or take it off",
+        "sync" => "What all your computers used, together: link this one, or unlink it",
         "loop" => "Build TODO.md's items one run at a time (/loop stop)",
         "mcp" => "Your MCP servers for every model (on, off, add)",
         "model" => "Pick the model and its effort",

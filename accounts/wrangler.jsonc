@@ -1,0 +1,31 @@
+// The website and its accounts on Cloudflare (docs/SYNC.md): `npm install && npm run dev` here, `npm run deploy` to your own account.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tazuna-site",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "tazuna.fyi", "custom_domain": true }],
+  // nothing of what passes is logged
+  "observability": { "enabled": false },
+  "vars": {
+    // whose passkeys these are: the address they were made at, for good (docs/SYNC.md, "Another address later")
+    "RP": "tazuna.fyi",
+    "ORIGINS": "https://tazuna.fyi",
+    // how many accounts there may be
+    "ACCOUNTS": "1"
+  },
+  // the website (`npm run site:build` in desktop/): its files are served without the worker, and cost nothing
+  "assets": { "directory": "../desktop/dist-site", "binding": "SITE", "run_worker_first": ["/api/*", "/.well-known/webauthn"] },
+  "durable_objects": { "bindings": [{ "name": "ACCOUNT", "class_name": "Account" }, { "name": "WORDS", "class_name": "Words" }, { "name": "GATE", "class_name": "Gate" }, { "name": "LINK", "class_name": "Link" }] },
+  "exports": { "Account": { "type": "durable-object", "storage": "sqlite" }, "Words": { "type": "durable-object", "storage": "sqlite" }, "Gate": { "type": "durable-object", "storage": "sqlite" }, "Link": { "type": "durable-object", "storage": "sqlite" } },
+  // in a minute: what a page asks and recovery keys tried (of one address), codes shown or opened (the same), a computer's sends
+  "ratelimits": [
+    { "name": "ASKS", "namespace_id": "5311", "simple": { "limit": 120, "period": 60 } },
+    { "name": "TRIES", "namespace_id": "5312", "simple": { "limit": 5, "period": 60 } },
+    { "name": "LINKS", "namespace_id": "5313", "simple": { "limit": 20, "period": 60 } },
+    { "name": "SENDS", "namespace_id": "5314", "simple": { "limit": 30, "period": 60 } }
+  ]
+}

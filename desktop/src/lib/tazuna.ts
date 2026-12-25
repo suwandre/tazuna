@@ -5,6 +5,7 @@ import type { Automations, Draft } from "./automations";
 import { savedPick, type StartPick } from "./startPick";
 import type { Question } from "./asking";
 import type { PhoneState } from "./phone";
+import type { Synced, SyncState } from "./sync";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -362,6 +363,9 @@ export const core = {
    * comes back as `phone`, and again whenever it changes while the page is open */
   phone: (msg: Record<string, unknown>) => to("op", { msg: { op: "phone", ...msg } }),
   onPhone: (cb: (p: PhoneState & { error?: string }) => void) => on<PhoneState & { error?: string }>("phone", cb),
+  /** Settings > Sync (lib/sync.ts): `do` look, link, stop, send, unlink; how it stands comes back as `sync`, and each step of linking */
+  sync: (msg: { do: string }) => to("op", { msg: { op: "sync", ...msg } }),
+  onSync: (cb: (s: SyncState) => void) => on<SyncState>("sync", cb),
   /** what new conversations start on here, for those a phone starts */
   phoneStart: () => void to("op", { msg: { op: "phone", do: "start", pick: savedPick("project") ?? savedPick("chat") } }).catch(() => {}),
   diff: (turn: number, path: string) => to("op", { msg: { op: "diff", turn, path } }),
@@ -523,7 +527,9 @@ export const core = {
    * reads the rows; the signals read the recordings, for How the runs went); the reply says its `since` and `signals` back */
   usage: (signals = false, since?: number) => to("op", { msg: { op: "usage", signals, since } }),
   /** (`none`: nothing ever ran here) */
-  onUsage: (cb: (u: { rows: import("./usage").Row[]; since?: number; signals?: boolean; none?: boolean }) => void) => on<{ rows: import("./usage").Row[]; since?: number; signals?: boolean; none?: boolean }>("usage", cb),
+  onUsage: (cb: (u: { rows: import("./usage").Row[]; since?: number; signals?: boolean; none?: boolean; sync?: Synced | null }) => void) => on<{ rows: import("./usage").Row[]; since?: number; signals?: boolean; none?: boolean; sync?: Synced | null }>("usage", cb),
+  /** the other computers' newest, a moment after `usage` where those were a while old */
+  onUsageSync: (cb: (s: Synced | null) => void) => on<{ sync: Synced | null }>("usage_sync", (m) => cb(m.sync)),
   /** what each account has left (src/accounts.rs): Claude's plan from claude's own /usage (no model call), the providers'
    * credits, OmniRoute's connected accounts; takes a few seconds */
   accounts: () => to("op", { msg: { op: "accounts" } }),

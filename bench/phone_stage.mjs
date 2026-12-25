@@ -143,7 +143,7 @@ export async function stage(exe, web, more = {}, project = "proj") {
   };
   /** tazuna in a terminal of its own (pty_screen.py; python with pyte: uv brings it, or PYTHON has it). */
   const openTerminal = (args = [], rows = 40, cols = 100, more = {}) => {
-    const run = [path.resolve("bench/pty_screen.py"), rows, cols, EXE, "--allow-non-git", ...args].map(String), [cmd, ...first] = process.env.PYTHON ? [process.env.PYTHON] : ["uv", "run", "-q", "--with", "pyte==0.8.2", "python3"];
+    const run = [path.join(import.meta.dirname, "pty_screen.py"), rows, cols, EXE, "--allow-non-git", ...args].map(String), [cmd, ...first] = process.env.PYTHON ? [process.env.PYTHON] : ["uv", "run", "-q", "--with", "pyte==0.8.2", "python3"];
     // (never this user's browser or clipboard)
     const p = spawn(cmd, [...first, ...run], { cwd: repo, env: { ...env, UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? path.join(os.homedir(), ".cache/uv"), TAZUNA_NO_UPDATE_CHECK: "1", TAZUNA_CLIPBOARD_FILE: path.join(tmp, "clip"), ...more }, stdio: ["pipe", "pipe", "inherit"] }), t = { p, text: "", ended: undefined, paged: 0 };
     createInterface({ input: p.stdout }).on("line", (l) => { const v = JSON.parse(l); if (v.text != null) t.text = v.text; if (v.page) t.paged += 1; if ("ended" in v) t.ended = v.ended; });
