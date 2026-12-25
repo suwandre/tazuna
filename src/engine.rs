@@ -526,7 +526,8 @@ pub fn serve(args: &[String]) -> Result<()> {
         as_text,
         mistral: host(&url) == "api.mistral.ai",
         cache_key: std::env::var_os("TAZUNA_NO_CACHE_KEY").is_none(),
-        drop_images: false,
+        // Devin's wire carries text alone (devin.rs)
+        drop_images: crate::models::sign_in_of(&key_env).is_some_and(|l| l.api == "devin"),
         routes,
         plan,
         route_calls: vec![],
@@ -1765,7 +1766,7 @@ impl Loop {
     /// The next request's input as well as it can be told before it goes: the last call's, and what came since (its reply,
     /// what the tools returned) at as many tokens a byte as the conversation before it; a third where no call has said.
     fn next_input(&self) -> u64 {
-        let size = |msgs: &[Value]| msgs.iter().map(|m| m.to_string().len()).sum::<usize>() as f64;
+        let size = |msgs: &[Value]| msgs.iter().map(weight).sum::<usize>() as f64;
         let (before, since) = self.msgs.split_at(self.comp.sent.min(self.msgs.len()));
         let (input, was) = (self.comp.last_input as f64, size(before));
         let per_byte = if input > 0.0 && was > 0.0 { (input / was).min(0.5) } else { 1.0 / 3.0 };
@@ -2489,6 +2490,8 @@ impl Loop {
             }
             acted = true;
             let (mut results, mut note, notes) = (vec![], None, pass_notes(self.effort.as_deref()));
+            // the pictures `read` returned in this step, as (their call's place in `results`, the image block)
+            let mut pictures: Vec<(usize, Value)> = vec![];
             // `agent` calls in a row go side by side where the first of them stands (`agents`); every call keeps its place,
             // so a write before an agent call is done when it starts. Results by position: a reply may repeat an id
             let spawn = self.spawn.clone().filter(|_| self.tools.iter().any(|t| t["function"]["name"] == "agent"));
@@ -2551,7 +2554,18 @@ impl Loop {
                             None => ("MCP is off: the user turns it on with /mcp on".to_string(), true),
                         },
                         Permit::Allow(input) => match self.server.call(&json!({"name": name, "arguments": input})) {
-                            Ok(r) => (r["content"][0]["text"].as_str().unwrap_or_default().to_string(), r["isError"] == true),
+                            Ok(r) => {
+                                let image = r["content"].as_array().into_iter().flatten().find(|c| c["type"] == "image");
+                                let text = r["content"][0]["text"].as_str().unwrap_or_default();
+                                match image {
+                                    Some(_) if self.drop_images => (format!("{text}\n{BLIND}"), false),
+                                    Some(i) => {
+                                        pictures.push((results.len(), json!({"type": "image", "source": {"type": "base64", "media_type": i["mimeType"], "data": i["data"]}})));
+                                        (text.to_string(), false)
+                                    }
+                                    None => (text.to_string(), r["isError"] == true),
+                                }
+                            }
                             Err((_, e)) => (e, true),
                         },
                         Permit::Deny(why) => (why, true),
@@ -2576,18 +2590,33 @@ impl Loop {
                 }
                 results.push(json!({"type": "tool_result", "tool_use_id": id, "content": text, "is_error": is_error}));
             }
+            // a tool result takes text alone in every API but Messages: there the pictures follow the results as a user turn, as
+            // pi sends them. On the screen and in the recording the line about each stands for it
+            let mut sent = results.clone();
+            if self.api == Api::Messages {
+                for (at, image) in pictures {
+                    sent[at]["content"] = json!([{"type": "text", "text": sent[at]["content"]}, image]);
+                }
+            } else if !pictures.is_empty() {
+                let blocks: Vec<Value> = std::iter::once(json!({"type": "text", "text": PICTURES})).chain(pictures.into_iter().map(|p| p.1)).collect();
+                self.msgs.push(json!({"role": "user", "content": shaped_user_content(&json!(blocks), self.api, false)}));
+                TAZUNA_WROTE.set(true);
+            }
             // the note is a user turn of its own: appended to the tool output (0.0.80), DeepSeek ran 79-95 more turns after it
             let note = note.map(|n| json!({"type": "text", "text": n.trim()}));
             if note.is_some() {
                 TAZUNA_WROTE.set(true);
             }
             match (self.api, &note) {
-                (Api::Messages, Some(n)) => results.push(n.clone()),
+                (Api::Messages, Some(n)) => {
+                    sent.push(n.clone());
+                    results.push(n.clone());
+                }
                 (_, Some(n)) => self.msgs.push(json!({"role": "user", "content": n["text"]})),
                 _ => {}
             }
             if self.api == Api::Messages {
-                self.msgs.push(json!({"role": "user", "content": results}));
+                self.msgs.push(json!({"role": "user", "content": sent}));
             }
             worked.set(true);
             self.save_step();
@@ -3185,7 +3214,7 @@ impl Loop {
         };
         let (api, model, effort, price, max_out, session) = (self.api, self.model.clone(), self.effort.clone(), self.price, self.max_out, format!("{}-{id}", self.session));
         let (cost, task, plan, connector, root) = (batch.0, self.task, self.plan, self.connector, self.server.root().to_path_buf());
-        let (send_reasoning, mistral, cache_key, call) = (self.send_reasoning, self.mistral, self.cache_key, format!("{id}/{i}"));
+        let (send_reasoning, mistral, cache_key, drop_images, call) = (self.send_reasoning, self.mistral, self.cache_key, self.drop_images, format!("{id}/{i}"));
         let (as_text, window) = (self.as_text.follow(), self.comp.window);
         std::thread::spawn(move || {
             SUBAGENT.set(Some(batch));
@@ -3216,7 +3245,7 @@ impl Loop {
                     as_text,
                     mistral,
                     cache_key,
-                    drop_images: false,
+                    drop_images,
                     routes: VecDeque::new(),
                     plan,
                     route_calls: vec![],
@@ -3456,18 +3485,49 @@ fn refused_images(e: &str) -> bool {
         && ["not support", "unsupported", "does not support", "cannot", "can't", "invalid", "must not", "not allowed", "unknown type"].iter().any(|w| e.contains(w))
 }
 
-/// Every image part out of the history (for a route that takes none); true where one was, so the call is worth
-/// sending again, false where the refusal was about something else.
+/// Before the pictures the last tool calls returned, which go as a user turn of their own.
+const PICTURES: &str = "[the pictures you just read]";
+/// Said to the model where a picture it read is left out: its line alone would have it believe it had seen it.
+const BLIND: &str = "[not shown: this model takes no pictures. Work on the file in bash instead, with an image library or OCR]";
+
+/// Every image part out of the history (for a route that takes none), those in tool results too; true where one was, so
+/// the call is worth sending again, false where the refusal was about something else.
 fn strip_images(msgs: &mut [Value]) -> bool {
     let mut stripped = false;
     for m in msgs.iter_mut() {
         if let Value::Array(blocks) = &mut m["content"] {
+            for b in blocks.iter_mut().filter(|b| b["type"] == "tool_result") {
+                if let Value::Array(inner) = &mut b["content"] && inner.iter().any(image_block) {
+                    inner.retain(|b| !image_block(b));
+                    inner.push(json!({"type": "text", "text": BLIND}));
+                    stripped = true;
+                }
+            }
             let before = blocks.len();
             blocks.retain(|b| !image_block(b));
-            stripped |= blocks.len() != before;
+            if blocks.len() != before {
+                stripped = true;
+                if let Some(b) = blocks.first_mut().filter(|b| b["text"] == PICTURES) {
+                    b["text"] = json!(BLIND);
+                }
+            }
         }
     }
     stripped
+}
+
+/// A message's length for estimates of its tokens: a picture's base64 is no text (a megabyte of it looked like 300,000
+/// tokens and would have had the conversation compacted), it counts as 6,000 characters, about what providers bill.
+fn weight(m: &Value) -> usize {
+    let len = m.to_string().len();
+    if len < 20_000 {
+        return len;
+    }
+    let blocks = || m["content"].as_array().into_iter().flatten();
+    let n = blocks().filter(|b| image_block(b)).count()
+        + blocks().flat_map(|b| b["content"].as_array().into_iter().flatten()).filter(|b| image_block(b)).count();
+    let mut bare = [m.clone()];
+    if n > 0 && strip_images(&mut bare) { bare[0].to_string().len() + 6000 * n } else { len }
 }
 
 /// "data:image/png;base64,XX" as ("image/png", "XX"); Gemini's parts want the two apart.
@@ -5271,6 +5331,74 @@ session: "s".into(),
 
         assert_eq!(super::data_url_parts("data:image/png;base64,XX"), Some(("image/png", "XX")));
         assert_eq!(super::data_url_parts("https://x/y.png"), None);
+    }
+
+    /// A picture the model reads goes to it as one, in every API's shape, and stays a line on the screen; a model that takes
+    /// none is told, in this step and in every later one (its bytes as text cost a run 40 turns, 2026-12-24).
+    #[test]
+    fn a_picture_the_model_reads_is_shown_to_it() {
+        let dir = std::env::temp_dir().join(format!("tazuna-readpic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x02\0\0\0\x03\x08\x02\0\0\0rest";
+        std::fs::write(dir.join("a.png"), png).unwrap();
+        let data = crate::mcp::base64(png);
+        for (api, takes) in [(Api::Chat, true), (Api::Messages, true), (Api::Responses, true), (Api::Chat, false), (Api::Messages, false)] {
+            let read = |id: &str| match api {
+                Api::Messages => json!({"content": [{"type": "tool_use", "id": id, "name": "read", "input": {"path": "a.png"}}], "stop_reason": "tool_use", "usage": {}}),
+                Api::Responses => json!({"output": [{"type": "function_call", "call_id": id, "name": "read", "arguments": "{\"path\":\"a.png\"}"}], "usage": {}}),
+                _ => json!({"choices": [{"message": {"content": null, "tool_calls": [{"id": id, "type": "function", "function": {"name": "read", "arguments": "{\"path\":\"a.png\"}"}}]}}], "usage": {}}),
+            };
+            let done = match api {
+                Api::Messages => json!({"content": [{"type": "text", "text": "a cat"}], "stop_reason": "end_turn", "usage": {}}),
+                Api::Responses => json!({"output": [{"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "a cat"}]}], "usage": {}}),
+                _ => json!({"choices": [{"message": {"content": "a cat"}}], "usage": {}}),
+            };
+            let events = Rc::new(RefCell::new(vec![]));
+            let mut l = asking_loop("bypassPermissions", &dir, events.clone(), None);
+            let replies = RefCell::new(VecDeque::from([read("c1"), read("c2"), done]));
+            let sent = Rc::new(RefCell::new(vec![]));
+            let s = sent.clone();
+            (l.api, l.call) = (api, Box::new(move |b: &Value| {
+                s.borrow_mut().push(b.clone());
+                if !takes && b.to_string().contains("base64") {
+                    anyhow::bail!("HTTP 400: this model does not support images")
+                }
+                Ok(replies.borrow_mut().pop_front().unwrap())
+            }));
+            let (_tx, rx) = std::sync::mpsc::channel();
+            l.run(&json!("what is in a.png?"), false, &rx);
+            let sent = sent.borrow();
+            let body = sent[1].to_string();
+            assert!(body.contains(&data), "{api:?}: the picture goes with the next call: {body}");
+            match api {
+                Api::Chat => assert_eq!(sent[1]["messages"].as_array().unwrap().last().unwrap()["content"][1]["image_url"]["url"], format!("data:image/png;base64,{data}")),
+                Api::Messages => assert_eq!(sent[1]["messages"].as_array().unwrap().last().unwrap()["content"][0]["content"][1]["source"]["data"], data.as_str()),
+                _ => assert_eq!(sent[1]["input"].as_array().unwrap().last().unwrap()["content"][1]["type"], "input_image"),
+            }
+            let last = sent.last().unwrap().to_string();
+            if takes {
+                assert_eq!(sent.len(), 3, "{api:?}");
+            } else {
+                assert!(sent.len() == 4 && !last.contains("base64"), "{api:?}: refused once, then without pictures");
+                assert_eq!(last.matches(super::BLIND).count(), 2, "{api:?}: told for the one taken out and for the next: {last}");
+            }
+            let shown = json!(*events.borrow()).to_string();
+            assert!(shown.contains("the picture a.png, 2x3 pixels") && !shown.contains(&data), "{api:?}: a line on the screen and in the recording");
+        }
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_picture_weighs_what_it_costs_not_its_base64() {
+        let big = "A".repeat(1_000_000);
+        let chat = json!({"role": "user", "content": [{"type": "text", "text": super::PICTURES}, {"type": "image_url", "image_url": {"url": format!("data:image/png;base64,{big}")}}]});
+        let tool = json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": [{"type": "text", "text": "x"}, {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": big}}]}]});
+        for m in [chat, tool] {
+            let w = super::weight(&m);
+            assert!((6000..7000).contains(&w), "{w}");
+        }
+        let text = json!({"role": "user", "content": "A".repeat(50_000)});
+        assert_eq!(super::weight(&text), text.to_string().len());
     }
 
     #[test]

@@ -59,6 +59,30 @@ in 77 ms, now 82 and 83 ms, its memory 5.98 to 6.14 MB (Chromium, medians of 14,
 What a model is sent is the same: 9 requests of two `--run`s over a local stand-in are alike byte for byte, but for how long the project's own tests took; so no paid quality run. The
 window's checks and what is left to try by hand are in [the review's results](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25).
 
+## 0.16.9 (2026-12-25): the model sees the pictures it reads
+
+What changes for you:
+
+- **Pictures can be read.** When the model opened a PNG, JPEG, GIF or WebP with its `read` tool, it got the file's bytes as up to 30,000 characters of noise and no picture. It then gave
+  up, or took the picture apart pixel by pixel in the shell. Now it sees the picture, with Claude and with every model that takes pictures, in the terminal, the app and `--run`. A model
+  or route that takes none is told so and what it can do instead. A picture over the size limit is made smaller on a Mac; elsewhere the model is told why it can't be shown.
+- **The shell goes on after its folder is gone.** If a command removed the folder the shell stood in, every later command failed with "No such file or directory" and nothing said why.
+  The shell now goes back to the project folder and says so. A command meant for the folder that is gone is not run in another one (`rm -rf *`).
+- **Pictures don't swell the saved conversation.** Claude's own record of a picture carries its data twice; the recording keeps the line about it and leaves the data out.
+
+Both were found in the Harness Leaderboard run of 2026-12-24: in 4 of 148 tazuna runs 79 commands in all failed in a shell without a folder, 56 of them in one run.
+
+**Measured, 2026-12-25** (bench/harbor, DeepSeek V4.1 Flash 1017 at low effort through SubRouter, Terminal-Bench 2.1, 0.16.6 against 0.16.6 with these changes; pairs where the slow
+provider used up a tenth or more of the time limit are left out): on the tasks with pictures, 7 pairs on 4 tasks, 5 passed against 4, 17.1 calls a run against 29.6 (95% -82 to +12%),
+$0.0039 against $0.0072 (95% -92 to -8%). The gain is where the picture is the task: code-from-image took 4 and 5 calls against 48 and 34. The shell's message came once in the
+115 runs with these changes, and the next command worked. A test picture with two lines of text: Haiku 5.5 read both for $0.0010, where 0.16.1 spent $0.0050 to say it could not; its recording is 17 KB, 103 KB
+before the data was left out.
+
+Tested in the same round and not changed: earlier reasoning sent back in its own field and not as text, 43 pairs on 24 tasks: 37 passed against 38, 14.0 calls each.
+
+Against 0.16.8 on the Mac: binary 9,819,664 to 9,836,192 bytes; start 16.1 ms to 15.4 ms (60 runs each, in turns); window memory 9.7 and 9.9 MB to 10.0 and 9.8 MB, tool server 2.7 MB both, within noise. The first turn is
+17 input tokens longer (3,217 to 3,234, Haiku 4.5, claude 2.1.357): the sentence on pictures in `read`'s description. The comparison cost $0.46 of model money and about $1 of machines.
+
 ## 0.16.8 (2026-12-25): on Windows, `tazuna --run` ends tests that take too long
 
 What changes for you:

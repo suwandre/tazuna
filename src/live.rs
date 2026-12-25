@@ -449,7 +449,7 @@ fn user_content(text: &str, cwd: &Path) -> (Value, Vec<String>) {
 
 /// An image file as it goes along: its media type and bytes. One too large, or in a format no provider takes, is made to fit
 /// by the Mac's own `sips` (2,000 pixels are more than a model looks at); elsewhere, or where that fails: why it can't go.
-fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'static str, Vec<u8>), String> {
+pub(crate) fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'static str, Vec<u8>), String> {
     let media = match ext {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),
@@ -3683,6 +3683,17 @@ impl Live {
     /// (a tool call's arguments alone came in 69,501 pieces of about 334 bytes in one conversation).
     fn recorded(e: &Value) -> std::borrow::Cow<'_, Value> {
         let Some(o) = e.as_object().filter(|o| o.get("type").and_then(Value::as_str) == Some("stream_event")) else {
+            // a picture a tool returned: claude's event carries its base64 twice (a 32 KB one took 88 KB), nothing reads it
+            // from there, and the file is where it was. Its line stays
+            let bytes = |v: &Value| v["type"] == "image" && v["source"]["data"].as_str().is_some_and(|d| !d.is_empty());
+            if e["type"] == "user" && (e["tool_use_result"].as_array().into_iter().flatten().any(bytes)
+                || e["message"]["content"].as_array().into_iter().flatten().any(|c| c["content"].as_array().into_iter().flatten().any(bytes))) {
+                let mut e = e.clone();
+                let drop = |list: &mut Value| list.as_array_mut().into_iter().flatten().filter(|v| bytes(v)).for_each(|v| v["source"]["data"] = json!(""));
+                drop(&mut e["tool_use_result"]);
+                e["message"]["content"].as_array_mut().into_iter().flatten().for_each(|c| if c.get("content").is_some() { drop(&mut c["content"]) });
+                return std::borrow::Cow::Owned(e);
+            }
             return std::borrow::Cow::Borrowed(e);
         };
         let o = o.iter().filter(|(k, v)| !matches!(k.as_str(), "session_id" | "uuid" | "api_message_id") && !(k.as_str() == "parent_tool_use_id" && v.is_null()));
@@ -4511,6 +4522,20 @@ mod tests {
         // other events as they came: the reply's uuid and session id are read (rewind, resume)
         let reply = json!({"type": "assistant", "session_id": "s-1", "uuid": "u-2", "parent_tool_use_id": null, "message": {"content": []}});
         assert_eq!(*Live::recorded(&reply), reply);
+    }
+
+    #[test]
+    fn a_picture_a_tool_returned_is_not_kept_in_the_recording() {
+        let image = json!({"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "aGVsbG8="}});
+        let line = json!({"type": "text", "text": "[the picture a.png, shown to you with this result]"});
+        let e = json!({"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": [line, image]}, {"type": "text", "text": "x"}]}, "tool_use_result": [line, image]});
+        let kept = Live::recorded(&e).into_owned();
+        assert!(!kept.to_string().contains("aGVsbG8=") && kept.to_string().matches("the picture a.png").count() == 2, "{kept}");
+        assert_eq!(kept["message"]["content"][0]["content"][1]["source"]["media_type"], "image/png");
+        // a result of text, one that is a string, and a pasted picture of the user's own stay as they came
+        for e in [json!({"type": "user", "message": {"content": [{"type": "tool_result", "content": "ok"}]}, "tool_use_result": {"stdout": "ok"}}), json!({"type": "user", "message": {"content": [image]}})] {
+            assert!(matches!(Live::recorded(&e), std::borrow::Cow::Borrowed(_)), "{e}");
+        }
     }
 
     #[test]

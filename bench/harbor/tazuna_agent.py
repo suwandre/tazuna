@@ -19,10 +19,11 @@ class Tazuna(BaseInstalledAgent):
     TASK = "/tmp/tazuna-task.md"
 
     def __init__(self, *args: Any, binary: str = "~/bin/tazuna", effort: str = "low", meter: str = "http://172.17.0.1:8790/v1",
-                 context_window: int = 1_048_576, price: str = "0.13,0.002,0.59", **kwargs: Any) -> None:
+                 context_window: int = 1_048_576, price: str = "0.13,0.002,0.59", env: str = "", **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._binary, self._effort, self._meter = Path(binary).expanduser(), effort, meter
         self._window, self._price = int(context_window), price
+        self._env = dict(v.split("=", 1) for v in env.split(",") if v)  # settings under test: NAME=VALUE,NAME=VALUE
 
     @staticmethod
     @override
@@ -46,7 +47,7 @@ class Tazuna(BaseInstalledAgent):
         await self._upload_config_text(environment, content=instruction, remote_path=self.TASK, filename="tazuna-task.md")
         flags = ["--run", self.TASK, "--provider", self._meter, "--key-env", "TAZUNA_BENCH_KEY", "--model", str(self.model_name),
                  "--effort", self._effort, "--price", self._price, "--data", "any", "--allow-non-git"]
-        env = {"TAZUNA_BENCH_KEY": self.logs_dir.parent.name, "TAZUNA_CONTEXT_WINDOW": str(self._window), "TAZUNA_MAX_USD": "1000"}
+        env = {"TAZUNA_BENCH_KEY": self.logs_dir.parent.name, "TAZUNA_CONTEXT_WINDOW": str(self._window), "TAZUNA_MAX_USD": "1000", **self._env}
         try:
             await self.exec_as_agent(environment, env=env, command=(
                 f"{self.BIN} {shlex.join(flags)} > /logs/agent/tazuna.json 2> /logs/agent/tazuna.stderr"))
