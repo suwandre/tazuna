@@ -449,7 +449,7 @@ fn user_content(text: &str, cwd: &Path) -> (Value, Vec<String>) {
 
 /// An image file as it goes along: its media type and bytes. One too large, or in a format no provider takes, is made to fit
 /// by the Mac's own `sips` (2,000 pixels are more than a model looks at); elsewhere, or where that fails: why it can't go.
-fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'static str, Vec<u8>), String> {
+pub(crate) fn image_to_send(path: &Path, ext: &str, size: u64) -> Result<(&'static str, Vec<u8>), String> {
     let media = match ext {
         "png" => Some("image/png"),
         "jpg" | "jpeg" => Some("image/jpeg"),

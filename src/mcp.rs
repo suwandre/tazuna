@@ -318,6 +318,7 @@ impl Server {
             .map(|p| format!("\n[{p} is from the project root ({}), not from bash's directory ({})]", self.root.display(), self.cwd.display()))
             .unwrap_or_default();
         let s = |k: &str| a[k].as_str().unwrap_or_default();
+        let mut picture = None;
         let out: Result<String, String> = match name {
             "earlier" => match (crate::recall::offered(), earlier()) {
                 (crate::recall::Offer::Off, None) => return Err((-32000, format!("unknown tool {name}"))),
@@ -337,14 +338,23 @@ impl Server {
                 let default = if builds_or_tests(s("command")) { BUILD_TIMEOUT } else { BASH_TIMEOUT };
                 Ok(self.bash(s("command"), t.map_or(default, |t| Duration::from_secs(t.clamp(1, MAX_TIMEOUT)))))
             }
-            "read" => read_range(&a["offset"], &a["limit"]).and_then(|(o, l)| self.read(path.unwrap_or_default(), o, l)),
+            "read" => {
+                let path = path.unwrap_or_default();
+                match image_ext(&path) {
+                    Some(ext) => self.picture(path, ext).map(|(text, image)| {
+                        picture = image;
+                        text
+                    }),
+                    None => read_range(&a["offset"], &a["limit"]).and_then(|(o, l)| self.read(path, o, l)),
+                }
+            }
             "write" => write(&path.unwrap_or_default(), s("content")),
             "edit" => edit(&path.unwrap_or_default(), s("old"), s("new")),
             "fetch" => fetch(s("url")),
             _ => return Err((-32000, format!("unknown tool {name}"))),
         };
         Ok(match out {
-            Ok(text) => json!({"content": [{"type": "text", "text": again + &text + &moved}]}),
+            Ok(text) => json!({"content": std::iter::once(json!({"type": "text", "text": again + &text + &moved})).chain(picture).collect::<Vec<_>>()}),
             Err(e) => json!({"content": [{"type": "text", "text": again + &e + &moved}], "isError": true}),
         })
     }
@@ -385,6 +395,32 @@ impl Server {
         }
         // the number lets a later repeat point back to this result
         Ok(if self.seen.is_some() { format!("[read #{}]\n{text}", self.reads) } else { text })
+    }
+
+    /// A picture for the model to look at: a line about it and the image as MCP carries it, or the line alone where the same
+    /// picture was read before. Read as text it was up to 30,000 characters of noise, and the model then took the picture
+    /// apart pixel by pixel in bash (Terminal-Bench's code-from-image: 44 turns, pi with the picture 4; 2026-12-24).
+    fn picture(&mut self, path: PathBuf, ext: &str) -> Result<(String, Option<Value>), String> {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let size = std::fs::metadata(&path).map_err(|e| io_err(&path, e))?.len();
+        let (media, data) = crate::live::image_to_send(&path, ext, size)
+            .map_err(|why| format!("{name} is a picture that can't be shown to you: {why}. Make a copy that fits in bash, or work on it there with an image library or OCR"))?;
+        self.reads += 1;
+        if let Some(seen) = self.seen.as_mut() {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            data.hash(&mut h);
+            match seen.insert((path.clone(), 0, 0), (h.finish(), self.reads)) {
+                Some((hash, n)) if hash == h.finish() => {
+                    seen.insert((path, 0, 0), (hash, n));
+                    return Ok((format!("[unchanged since read #{n} above: the same picture]"), None));
+                }
+                _ => {}
+            }
+        }
+        let pixels = crate::live::png_size(&path).map_or(String::new(), |(w, h)| format!(", {w}x{h} pixels"));
+        let number = if self.seen.is_some() { format!("read #{}: ", self.reads) } else { String::new() };
+        Ok((format!("[{number}the picture {name}{pixels}, shown to you with this result]"), Some(json!({"type": "image", "data": base64(&data), "mimeType": media}))))
     }
 
     fn resolve(&self, p: &str) -> PathBuf {
@@ -574,7 +610,7 @@ pub(crate) fn tools() -> Value {
     json!([
         {"name": "bash", "description": "Run shell command. Working directory persists between calls. It stops after 120 s (test and build commands: 600 s) unless you give a timeout in seconds (up to 1800): give one for longer runs rather than running them in the background.",
          "inputSchema": {"type": "object", "properties": {"command": s, "timeout": i}, "required": ["command"]}},
-        {"name": "read", "description": "Read file: the whole file (up to 2000 lines) unless you give a 1-based offset or a limit. Use it rather than cat, head or sed. Relative paths start at the project root.",
+        {"name": "read", "description": "Read file: the whole file (up to 2000 lines) unless you give a 1-based offset or a limit. Use it rather than cat, head or sed. A PNG, JPEG, GIF or WebP file is shown to you as a picture. Relative paths start at the project root.",
          "inputSchema": {"type": "object", "properties": {"path": s, "offset": i, "limit": i}, "required": ["path"]}},
         {"name": "write", "description": "Write file, creating dirs. Relative paths start at the project root.",
          "inputSchema": {"type": "object", "properties": {"path": s, "content": s}, "required": ["path", "content"]}},
@@ -870,6 +906,25 @@ fn read_range(offset: &Value, limit: &Value) -> Result<(u64, Option<u64>), Strin
     }
 }
 
+/// The kind of picture a file is, by its first bytes (a name can lie, and a text file stays text), None: not one. A format
+/// no provider takes goes by its name: it is made to fit where that can be done, or said to be a picture.
+fn image_ext(path: &Path) -> Option<&'static str> {
+    let mut head = [0u8; 12];
+    let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
+    let h = &head[..n];
+    let named = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    match h {
+        _ if h.starts_with(b"\x89PNG\r\n\x1a\n") => Some("png"),
+        _ if h.starts_with(b"\xff\xd8\xff") => Some("jpg"),
+        _ if h.starts_with(b"GIF87a") || h.starts_with(b"GIF89a") => Some("gif"),
+        _ if h.starts_with(b"RIFF") && h.ends_with(b"WEBP") => Some("webp"),
+        _ if h.starts_with(b"BM") && named == "bmp" => Some("bmp"),
+        _ if (h.starts_with(b"II*\0") || h.starts_with(b"MM\0*")) && matches!(named.as_str(), "tif" | "tiff") => Some("tiff"),
+        _ if n == 12 && &h[4..8] == b"ftyp" && matches!(named.as_str(), "heic" | "heif") => Some("heic"),
+        _ => None,
+    }
+}
+
 fn read(path: &Path, offset: u64, limit: Option<u64>, max: usize) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| io_err(path, e))?;
     let text = String::from_utf8_lossy(&bytes);
@@ -968,6 +1023,34 @@ fn cap(s: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_picture_is_read_as_one_and_a_text_file_as_text() {
+        let dir = std::env::temp_dir().join(format!("tz-pic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x04\xb0\0\0\x03\x24\x08\x06\0\0\0";
+        for (name, bytes) in [("chart.png", &png[..]), ("photo", b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01"), ("notes.png", b"just text\n"), ("tiny.png", b"")] {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        let mut s = super::Server::new(dir.clone()).with_read_dedupe();
+        let mut read = |p: &str| s.call(&json!({"name": "read", "arguments": {"path": p}})).unwrap();
+        let r = read("chart.png");
+        assert_eq!(r["content"][0]["text"], "[read #1: the picture chart.png, 1200x804 pixels, shown to you with this result]");
+        assert_eq!(r["content"][1], json!({"type": "image", "data": super::base64(png), "mimeType": "image/png"}));
+        let r = read("chart.png");
+        assert!(r["content"].as_array().unwrap().len() == 1 && r["content"][0]["text"] == "[unchanged since read #1 above: the same picture]", "{r}");
+        assert_eq!(read("photo")["content"][1]["mimeType"], "image/jpeg", "by its bytes, not its name");
+        assert_eq!(read("notes.png")["content"], json!([{"type": "text", "text": "[read #4]\njust text"}]));
+        assert!(read("tiny.png")["content"].as_array().unwrap().len() == 1 && read("gone.png")["isError"] == true);
+        // too large for any provider: said, never its bytes
+        #[cfg(not(target_os = "macos"))]
+        {
+            std::fs::write(dir.join("big.png"), [&png[..], &vec![0; 5 << 20]].concat()).unwrap();
+            let r = read("big.png");
+            assert!(r["isError"] == true && r["content"][0]["text"].as_str().unwrap().contains("the most a provider takes"), "{r}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn bash_goes_on_after_its_directory_is_removed() {
         let root = std::env::temp_dir().join(format!("tz-gone-{}", std::process::id()));
@@ -1176,7 +1259,7 @@ mod tests {
         assert_eq!(ask(&mut s, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#), None);
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap(),
-            r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"bash","description":"Run shell command. Working directory persists between calls. It stops after 120 s (test and build commands: 600 s) unless you give a timeout in seconds (up to 1800): give one for longer runs rather than running them in the background.","inputSchema":{"type":"object","properties":{"command":{"type":"string"},"timeout":{"type":"integer"}},"required":["command"]}},{"name":"read","description":"Read file: the whole file (up to 2000 lines) unless you give a 1-based offset or a limit. Use it rather than cat, head or sed. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"}},"required":["path"]}},{"name":"write","description":"Write file, creating dirs. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}},{"name":"edit","description":"Replace exact unique text in file. Use it for every change to an existing file, rather than sed or scripts. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"}},"required":["path","old","new"]}}]}}"#
+            r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"bash","description":"Run shell command. Working directory persists between calls. It stops after 120 s (test and build commands: 600 s) unless you give a timeout in seconds (up to 1800): give one for longer runs rather than running them in the background.","inputSchema":{"type":"object","properties":{"command":{"type":"string"},"timeout":{"type":"integer"}},"required":["command"]}},{"name":"read","description":"Read file: the whole file (up to 2000 lines) unless you give a 1-based offset or a limit. Use it rather than cat, head or sed. A PNG, JPEG, GIF or WebP file is shown to you as a picture. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"}},"required":["path"]}},{"name":"write","description":"Write file, creating dirs. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}},{"name":"edit","description":"Replace exact unique text in file. Use it for every change to an existing file, rather than sed or scripts. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"}},"required":["path","old","new"]}}]}}"#
         );
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read","arguments":{"path":"f.txt","offset":2,"limit":1}}}"#).unwrap(),
