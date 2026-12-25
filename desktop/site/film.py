@@ -1,5 +1,7 @@
-"""The recording of film.mjs, small enough for the page: `python3 desktop/site/film.py OUT` writes film.json (each line of the screen kept
-once, each screen as the lines that changed) and terminal.html (the screen as it asks, for a page without script)."""
+"""The recordings, small enough for the page (each line of the screen kept once, each screen as the lines that changed):
+`python3 desktop/site/film.py OUT` writes film.json from film.mjs's and terminal.html, the screen as it asks, for a page without script;
+`python3 desktop/site/film.py OUT views` writes views.json from views.mjs's two cockpit.html, its last screen, and place.html,
+the screen after the first message."""
 import html, json, re, sys
 from pathlib import Path
 
@@ -16,7 +18,7 @@ def look(fg, bg, bold):
 
 def signs(t):
     """What Geist Mono has no sign for comes from another font: it gets a box one character wide, so the line keeps its columns."""
-    return "".join(f"<u>{c}</u>" if c in "⌁▸✓" or 0x2800 <= ord(c) < 0x2900 else html.escape(c, False) for c in t)
+    return "".join(f"<u>{c}</u>" if c in "⌁▸✓✗" or 0x2800 <= ord(c) < 0x2900 else html.escape(c, False) for c in t)
 
 
 def line(runs):
@@ -45,6 +47,22 @@ def pack(frames, before, longest=900):
     return reel, before
 
 
+def told(film):
+    print({k: (len(v), sum(f[0] for f in v) if k != "lines" else "") for k, v in film.items()}, "characters:", "".join(sorted({c for l in lines for c in html.unescape(l) if ord(c) > 126})))
+
+
+if sys.argv[2:] == ["views"]:
+    film = {}
+    for view in ("zen", "cockpit"):
+        film[view], stop = pack(load(view), None)
+    film["lines"] = list(lines)
+    page = lambda name, stop: (here / f"{name}.html").write_text("".join(f"<div>{lines[n]}</div>" for n in stop) + "\n")
+    page("cockpit", stop)
+    page("place", pack(load("place"), None)[1])
+    (here / "views.json").write_text(json.dumps(film, ensure_ascii=False, separators=(",", ":")) + "\n")
+    told(film)
+    sys.exit()
+
 yes, no = load("yes"), load("no")
 at = {n: float((out / f"{n}.asked").read_text()) for n in ("yes", "no")}
 part = lambda film, n, after: [f for f in film if (f["t"] > at[n]) == after]
@@ -52,4 +70,4 @@ ask, stop = pack(part(yes, "yes", False), None)
 film = {"ask": ask, "yes": pack(part(yes, "yes", True), stop)[0], "no": pack(part(no, "no", True), stop)[0], "lines": lines}
 (here / "film.json").write_text(json.dumps(film, ensure_ascii=False, separators=(",", ":")) + "\n")
 (here / "terminal.html").write_text("".join(f"<div>{lines[n]}</div>" for n in stop) + "\n")
-print({k: (len(v), sum(f[0] for f in v) if k != "lines" else "") for k, v in film.items()}, "characters:", "".join(sorted({c for l in lines for c in html.unescape(l) if ord(c) > 126})))
+told(film)

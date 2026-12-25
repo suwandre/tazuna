@@ -1,6 +1,7 @@
 /* The site's ground: tazuna's own warm dark (the window's tokens, desktop/src/styles.css), one typeface, hairlines. Light when it is picked. */
 @font-face { font-family: "Geist"; src: url("./fonts/sans.woff2") format("woff2"); font-weight: 400 600; font-display: swap; }
 @font-face { font-family: "Geist Mono"; src: url("./fonts/mono.woff2") format("woff2"); font-display: swap; }
+@font-face { font-family: "Tazuna Kanji"; src: url("./fonts/kanji.woff2") format("woff2"); font-display: swap; unicode-range: U+624B, U+7DB1; }
 :root {
   --bg: #171613; --card: #211f1b; --lift: #302e29; --ink: #ece8df; --muted: #afaa9e; --faint: #8f897d; --dot: #6d685f; --line: #ece8df1a; --line-2: #ece8df33; --full: #ece8df; --on-full: #1a1916; --paid: #e0b46a; --plan: #ece8df; --ok: #7cc08f; --win: #92d9a6; --bad: #ee8474; --veil: #171613b8; --cut: #fffef2;
   --sans: "Geist", system-ui, sans-serif; --mono: "Geist Mono", ui-monospace, Menlo, monospace; --ease: cubic-bezier(.2, 0, 0, 1); --out: cubic-bezier(.16, 1, .3, 1); --side: clamp(20px, 4.4vw, 64px); color-scheme: dark;
