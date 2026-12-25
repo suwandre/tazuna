@@ -1909,15 +1909,18 @@ pub fn written_by_tools(s: &Session, skip: &[String]) -> Vec<Changed> {
     out
 }
 
-/// The span of `a` that differs from `b`, in characters, widened to whole words: None where the two share nothing at
-/// either end (the whole line is new), or `a` lost nothing.
+/// The span of `a` that differs from `b`, in characters, a word it cuts through taken whole ("tries = 3" beside "tries =
+/// 30"), one it ends beside left alone ("tries = 3)" beside "tries = 3, sleep = wait)": the 3 stood as changed until review
+/// 55): None where the two share nothing at either end (the whole line is new), or `a` lost nothing.
 fn changed_span(a: &str, b: &str) -> Option<(usize, usize)> {
     let (x, y): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     let pre = x.iter().zip(&y).take_while(|(p, q)| p == q).count();
     let suf = x[pre..].iter().rev().zip(y[pre..].iter().rev()).take_while(|(p, q)| p == q).count();
     let word = |c: &char| c.is_alphanumeric() || *c == '_';
-    let start = (0..=pre).rev().find(|&i| i == 0 || !word(&x[i - 1])).unwrap_or(0);
-    let end = (x.len() - suf..=x.len()).find(|&i| i == x.len() || !word(&x[i])).unwrap_or(x.len());
+    let cut = |i: usize, j: usize| [(&x, i), (&y, j)].iter().any(|(l, i)| *i > 0 && *i < l.len() && word(&l[i - 1]) && word(&l[*i]));
+    let start = (0..=pre).rev().find(|&i| i == 0 || !cut(pre, pre) || !word(&x[i - 1])).unwrap_or(0);
+    let whole = cut(x.len() - suf, y.len() - suf);
+    let end = (x.len() - suf..=x.len()).find(|&i| i == x.len() || !whole || !word(&x[i])).unwrap_or(x.len());
     (pre + suf > 0 && start < end).then_some((start, end))
 }
 
@@ -9489,6 +9492,25 @@ mod tests {
                 assert!(b[(area.x, y - 1)].bg != th.surface && b[(area.x, y + wrapped)].bg != th.surface, "air around the band");
                 assert!(!rows.iter().any(|r| r.contains("▎ you") || r.contains("│ you")), "{design:?} {w}: {screen}");
             }
+        }
+    }
+
+    /// What a line changed is marked as the window marks it: a word cut through whole, the word beside a change not at all,
+    /// and nothing on a line that lost nothing (review 55).
+    #[test]
+    fn a_line_marks_what_it_changed_and_no_word_beside_it() {
+        let mark = |a: &str, b: &str| changed_span(a, b).map(|(x, y)| a.chars().skip(x).take(y - x).collect::<String>());
+        for (a, b, was, is) in [
+            ("run(tries = 3) {", "run(tries = 3, sleep = wait) {", None, Some(", sleep = wait")),
+            ("tries = 3;", "tries = 30;", Some("3"), Some("30")),
+            ("old_name(x)", "new_name(x)", Some("old_name"), Some("new_name")),
+            ("  await wait(n);", "  await sleep(n);", Some("wait"), Some("sleep")),
+            ("let größe = 1;", "let größen = 1;", Some("größe"), Some("größen")),
+            ("a, b", "a, b, c", None, Some(", c")),
+            ("one", "two", None, None),
+            ("same", "same", None, None),
+        ] {
+            assert_eq!((mark(a, b).as_deref(), mark(b, a).as_deref()), (was, is), "{a} / {b}");
         }
     }
 
