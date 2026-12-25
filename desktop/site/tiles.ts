@@ -17,7 +17,7 @@ function paint(size: number, ground: [string, string], glyph: string, edge: stri
 /** `areas` are the boxes the piles stand in (tall ones stack up from the ground, flat ones run to the right). */
 export function tiles(canvas: HTMLCanvasElement, areas: () => { box: DOMRect; flat: boolean }[], heights: (px: number[]) => void) {
   const g = canvas.getContext("2d")!; let all: Tile[] = [], counts: number[] = [], pick = 0, up = calm.matches, there = calm.matches, w = 0, h = 0, d = 1, frame = 0, before = 0, big = 1, cx = 0, cy = 0, dim: HTMLCanvasElement, lit: HTMLCanvasElement; const mouse = { x: -999, y: -999 };
-  const sprites = () => { const light = document.documentElement.dataset.look === "light"; dim = light ? paint(big * d, ["#d9d4c9", "#cfc9bd"], "#8d877b", "#23221e14") : paint(big * d, ["#2b2925", "#24221f"], "#8a847a", "#ffffff17"); lit = paint(big * d, ["#34322d", "#1d1c19"], "#f3efe6", light ? "#00000000" : "#ffffff3d"); };
+  const sprites = () => { const light = document.documentElement.dataset.look === "light"; dim = light ? paint(big * d, ["#d9d4c9", "#cfc9bd"], "#8d877b", "#23221e14") : paint(big * d, ["#25231f", "#1d1c18"], "#8a847a", "#ffffff17"); lit = paint(big * d, ["#34322d", "#1d1c19"], "#f3efe6", light ? "#00000000" : "#ffffff3d"); };
   /** Where every tile stands: in the mark, and in its pile. */
   const aim = () => {
     const at = canvas.getBoundingClientRect(), boxes = areas(), top = Math.max(...counts) - 0.08, flat = boxes[0].flat; w = at.width; h = at.height; let pitch: number, per = 1;

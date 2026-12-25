@@ -1,15 +1,17 @@
-// The website's screens, all of them real: one conversation about a test that really fails, run by tazuna in its terminal, opened again
-// by the desktop's window and answered on the phone's page. Only the model's words come from a script.
-//   node desktop/site/screens.mjs OUT        after `cargo build`, `npm run phone` and `vite build --outDir WIN`
-import fs from "node:fs"; import path from "node:path"; import http from "node:http"; import { createRequire } from "node:module"; import { fileURLToPath } from "node:url";
+// The website's picture of the phone, a real one: a conversation about a test that really fails, run by tazuna in its terminal, opened again
+// by the desktop's side and answered on the phone's page. Only the model's words come from a script.
+//   node desktop/site/screens.mjs OUT        after `cargo build` and `npm run phone`
+import fs from "node:fs"; import path from "node:path"; import { createRequire } from "node:module"; import { fileURLToPath } from "node:url";
 process.chdir(fileURLToPath(new URL("../..", import.meta.url)));
 const { MODEL, PLAY, ok, sleep, stage, until, wrong } = await import("../../bench/phone_stage.mjs"), pw = createRequire(import.meta.url)(process.env.PW ?? "playwright"), { ASK, SAY, STEPS, branch } = await import("./story.mjs");
-const OUT = path.resolve(process.argv[2] ?? "out/site"), WIN = process.env.WIN, EXE = process.env.EXE ?? "target/debug/tazuna"; fs.mkdirSync(OUT, { recursive: true });
+const OUT = path.resolve(process.argv[2] ?? "out/site"), EXE = process.env.EXE ?? "target/debug/tazuna"; fs.mkdirSync(OUT, { recursive: true });
 
 const NEXT = "Good. Merge it into main.";
 /** (as long as a model takes over a step: the times on the screens are the run's own) */
 PLAY.wait = 1400; PLAY["fails on CI"] = [STEPS, SAY.yes]; PLAY["Merge it into main"] = [[["bash", { command: "git switch main && git merge fix/retry" }]], "Merged into `main`."];
 MODEL.model = "your-model";
+/** The app's darker dark (review 55), in the phone page's names: goes when desktop/phone/style.css has it. */
+const INK = "--main: #171613; --card: #1f1e1a; --field: #26241f; --ink: #f5f1e9; --ink-2: #d8d3c9; --muted: #aaa499; --faint: #9a9489; --line: #2c2a25; --line-soft: #22211d; --line-strong: #3c3933; --accent: #86b9db; --accent-soft: #222627; --press: #121110; --scrim: #060504a6; --pop: #23211d; --thumb: #38352f;".replaceAll(";", " !important;");
 
 const s = await stage(EXE, "desktop/dist-phone", { TAZUNA_PHONE_IDLE: "600" }, "api-gateway");
 try {
@@ -25,30 +27,13 @@ try {
   const w = s.openWindow(); await until("window", () => w.view); w.say({ op: "sessions" });
   const row = fs.readFileSync(path.join(s.home, ".local/share/tazuna/runs.jsonl"), "utf8").trim().split("\n").map(JSON.parse).at(-1), id = row.meta.session_id;
   w.say({ op: "resume", id }); await until("the conversation", () => w.blocks.some((b) => b.kind === "done")); await sleep(500);
-  const [added, removed] = s.git("diff", "--numstat", "HEAD~1").toString().split("\t").map(Number), view = { ...w.view, cwd: "/Users/x/api-gateway" };
-  if (!view.changes?.length) view.changes = [{ turn: 0, at_block: view.blocks.findIndex((b) => b.kind === "done"), undone: false, can_undo: true, files: [{ path: "test/retry.test.js", added, removed, status: "M" }] }]; fs.writeFileSync(path.join(OUT, "view.json"), JSON.stringify(view));
-  const serve = (dir) => new Promise((r) => { const h = http.createServer((q, a) => { const f = path.join(dir, q.url.split("?")[0] === "/" ? "index.html" : decodeURIComponent(q.url.split("?")[0])); if (!fs.existsSync(f)) { a.writeHead(404); return a.end(); } a.setHeader("content-type", { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".svg": "image/svg+xml", ".woff2": "font/woff2" }[path.extname(f)] ?? "application/octet-stream"); a.end(fs.readFileSync(f)); }).listen(0, "127.0.0.1", () => r(`http://127.0.0.1:${h.address().port}`)); });
-  const mock = fs.readFileSync("desktop/review/mock.js", "utf8").replace("const views = {\n  p1: {", `const REAL = ${JSON.stringify(view)};\nconst views = {\n  p1: { ...REAL, limits: base.limits, limits_reset: base.limits_reset, profile: "repo", session_id: "p1" }, was: {`);
-  const diff = s.git("diff", "HEAD~1").toString(), shown = mock.replace(/const diff = "(?:[^"\\]|\\.)*"/, () => `const diff = ${JSON.stringify(diff)}`).replaceAll('"0.1.64"', '"0.17.0"').replaceAll("Opus 5.5", "Opus 5.6").replaceAll("claude-opus-5-5", "claude-opus-5-6").replaceAll("fix/retry-backoff", "main").replace(/\{ provider: "Devin"[\s\S]*?unlimited: false \}\] \}\]/, "]");
-  if (!mock.includes("const REAL") || !shown.includes("retry.test.js") || shown.includes("0.1.64")) throw new Error("the mock's shape changed");
-  const at = await serve(WIN), b = await pw.webkit.launch();
-  for (const dark of [false, true]) {
-    const c = await b.newContext({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: dark ? "dark" : "light", reducedMotion: "reduce" }), p = await c.newPage(); p.setDefaultTimeout(5000);
-    p.on("pageerror", (e) => console.log("window:", e.message)); await p.addInitScript(shown); await p.goto(at); await sleep(1500);
-    await p.locator("aside a[title*='flaky retry'], aside a[title*='retry']").first().click(); await sleep(1500);
-    const shot = async (n) => { await p.evaluate(() => document.activeElement?.blur()); await p.mouse.move(700, 2); await sleep(500); await p.screenshot({ path: path.join(OUT, `${n}-${dark ? "dark" : "light"}.png`) }); };
-    await p.getByRole("button", { name: /^Worked/ }).first().click(); await sleep(500);
-    await p.getByRole("button", { name: /retry\.test\.js/ }).last().click().catch((e) => console.log("step:", e.message.slice(0, 200))); await shot("window");
-    await p.locator("button:has-text('Review')").first().click().catch((e) => console.log("review:", e.message.slice(0, 200))); await sleep(1200); await shot("review"); await c.close();
-  }
-  await b.close();
 
   // on the phone: it asks before it pushes
   w.say({ op: "mode", mode: "ask" }); w.say({ op: "phone", do: "pair", req: 1 });
   for (const dark of [false, true]) {
     w.phone = null; w.say({ op: "phone", do: "pair", req: dark ? 3 : 1 }); const link = (await until("code", () => w.phone?.code)).link, b = await pw.webkit.launch();
     const c = await b.newContext({ ...pw.devices["iPhone 15 Pro"], viewport: { width: 393, height: 812 }, colorScheme: dark ? "dark" : "light", deviceScaleFactor: 3 }), p = await c.newPage(); p.setDefaultTimeout(8000);
-    await p.addInitScript(() => addEventListener("DOMContentLoaded", () => { const e = document.createElement("style"); e.textContent = ":root { --top: 54px !important; --bot: 20px !important; }"; document.head.append(e); }));
+    await p.addInitScript((INK) => addEventListener("DOMContentLoaded", () => { const e = document.createElement("style"); e.textContent = `:root { --top: 54px !important; --bot: 20px !important; } @media (prefers-color-scheme: dark) { :root { ${INK} } }`; document.head.append(e); }), INK);
     await p.goto(`http://127.0.0.1:${s.PORT}/?here&check${link.slice(link.indexOf("#"))}`);
     const ask = await until("number", () => [w.phone?.asks].flat()[0]); w.say({ op: "phone", do: "allow", phone: ask.id, yes: true, req: 2 }); await sleep(1200);
     await p.locator(".box button, .pair button").last().click().catch(() => {}); await sleep(600); const skip = p.getByText("Not now"); if (await skip.count()) await skip.click();

@@ -1,0 +1,48 @@
+/* The app's darker dark (sumi ink, review 55), word for word from desktop/src/styles.css on ux/review-55: this file goes when that is merged. */
+.dark {
+  --canvas: #0f0e0c;
+  --main: #171613;
+  --sidebar: #0c0b0a;
+  --card: #1f1e1a;
+  --field: #26241f;
+  --hover: #2d2b26;
+  --selected: #222b30;
+  --ink: #f5f1e9;
+  --ink-2: #d8d3c9;
+  --muted: #aaa499;
+  --faint: #9a9489;
+  --line: #2c2a25;
+  --line-soft: #22211d;
+  --line-strong: #3c3933;
+  --accent: #86b9db;
+  --accent-ink: #a3c8e0;
+  --accent-soft: #222627;
+  --on-accent: #0e1820;
+  --live: #86b9db;
+  --live-ink: #a3c8e0;
+  --live-soft: #222627;
+  --ok: #7cc08f;
+  --bad: #e08b7f;
+  --warn: #e0b46a;
+  --code-string: #d6b878;
+  --code-number: #d9a0c0;
+  --code-keyword: var(--live-ink);
+  --code-comment: var(--faint);
+  --diff-add: color-mix(in srgb, var(--ok) 10%, transparent);
+  --diff-del: color-mix(in srgb, var(--bad) 10%, transparent);
+  --diff-add-word: color-mix(in srgb, var(--ok) 18%, transparent);
+  --diff-del-word: color-mix(in srgb, var(--bad) 18%, transparent);
+  --press: #121110;
+  --control: #827d73;
+  --key: #38352f;
+  --shadow-composer: inset 0 1px 0 #ffffff08, 0 10px 30px #00000040;
+  --shadow-pop: 0 0 0 1px #ffffff0f, 0 12px 36px #000000a0;
+  --pop: #23211d;
+  --scrim: #060504a6;
+  --desk: #090807;
+  --shadow-sheet: 0 0 0 1px #ffffff14, inset 0 1px 0 #ffffff0a, 0 18px 50px #000000b0;
+  --term: #11100e;
+  --term-cyan: #7cc4c7;
+  --on-badge: #16140f;
+  color-scheme: dark;
+}
