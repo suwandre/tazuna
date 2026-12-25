@@ -30,13 +30,15 @@ What changes for you:
 - **A reply still running is no longer shown as cut off in a second window.** Another window on the conversation, or a phone, said "It ended before its answer was done." Where Claude had gone on by
   itself after a background command, it also let you send a message beside the reply. Now it says that the conversation is at work, holds your message back, and shows the reply when it is there.
 
-Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds against 0.16.1:
+Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds against 0.16.9:
 
-| | 0.16.1 | 0.17.0 |
+| | 0.16.9 | 0.17.0 |
 |---|---:|---:|
-| binary | 9,770,048 bytes | 10,778,560 bytes |
-| startup (200 runs each) | 7.0 ms | 7.0 ms |
-| CPU while animating | 1.5% | 1.5% |
+| binary | 9,836,192 bytes | 10,844,704 bytes |
+| start (`--version`, 200 runs each) | 3.3 ms | 3.3 ms |
+| first frame of a recording | 7.2 ms | 7.2 ms |
+| CPU while animating (two runs each) | 1.0 to 1.2% | 1.0 to 1.6% |
+| memory while animating | 9.3 MB | 9.2 to 9.6 MB |
 | memory of a window, no phone set up | | 27 MB |
 | the same with a phone looking on | | 27 MB, and 0.5 ms of CPU a second more |
 | the phone's own process | | 2.5 MB, 0.2 ms of CPU a second |
