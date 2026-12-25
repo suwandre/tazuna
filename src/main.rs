@@ -2895,22 +2895,23 @@ fn app_server(a: &Args) -> Result<()> {
                         // thread: a hook runs the project's tests, a push goes over the network
                         Some("git") if cmd["do"] == "stop" => desk.stop(),
                         Some("git") => {
-                            let (dir, desk, c, request) = (cwd.clone(), desk.clone(), RouteCtx::of(&live), s.last_prompt.clone());
+                            let (dir, c, request) = (cwd.clone(), RouteCtx::of(&live), s.last_prompt.clone());
+                            let step = (cmd["do"] != "write").then(|| changes::commit::begin(&cwd, &cmd, &desk));
                             std::thread::spawn(move || {
                                 let say = |v: &serde_json::Value| {
                                     let mut o = std::io::stdout().lock();
                                     let _ = writeln!(o, "{v}");
                                     let _ = o.flush();
                                 };
-                                let v = if cmd["do"] == "write" {
-                                    let mut v = written(&c, &dir, cmd["what"].as_str().unwrap_or_default(), &request);
-                                    (v["type"], v["do"], v["req"]) = (json!("git"), json!("write"), cmd["req"].clone());
-                                    v
-                                } else {
-                                    let mut v = changes::commit::answer(&dir, &cmd, &desk, &|line| say(&json!({"type": "git_said", "req": cmd["req"], "line": line})));
+                                let v = if let Some(step) = step {
+                                    let mut v = step(&|line| say(&json!({"type": "git_said", "req": cmd["req"], "line": line})));
                                     if cmd["do"] == "state" {
                                         v["writer"] = json!(quick_model(&c));
                                     }
+                                    v
+                                } else {
+                                    let mut v = written(&c, &dir, cmd["what"].as_str().unwrap_or_default(), &request);
+                                    (v["type"], v["do"], v["req"]) = (json!("git"), json!("write"), cmd["req"].clone());
                                     v
                                 };
                                 say(&v);

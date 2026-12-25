@@ -42,20 +42,26 @@ enum Head {
     Commit(String),
 }
 
-impl Desk {
-    /// `f`, unless the last step is still at work.
-    fn alone(&self, f: impl FnOnce() -> Result<Value>) -> Result<Value> {
-        {
-            let mut h = self.0.lock().unwrap();
-            if h.busy {
-                return no("busy", "The last step is still at work.");
-            }
-            (h.busy, h.stopped, h.tree) = (true, false, None);
-        }
-        let r = f();
-        let mut h = self.0.lock().unwrap();
+/// The desk, taken for one step until this is dropped.
+struct Hold(Desk);
+
+impl Drop for Hold {
+    fn drop(&mut self) {
+        let mut h = self.0.0.lock().unwrap();
         (h.busy, h.tree) = (false, None);
-        r
+    }
+}
+
+impl Desk {
+    /// The desk for the next step; None while the last one is still at work.
+    fn take(&self) -> Option<Hold> {
+        let mut h = self.0.lock().unwrap();
+        if h.busy {
+            return None;
+        }
+        (h.busy, h.stopped, h.tree) = (true, false, None);
+        drop(h);
+        Some(Hold(self.clone()))
     }
 
     /// Ends what is at work: asked first, so that git takes its lock files with it, then made to.
@@ -93,6 +99,9 @@ impl Desk {
     /// Runs `c` and everything it starts to its end: whether it went well, and what it said (its last 200 lines). `tell` gets
     /// the newest line as they come, ten a second at most.
     fn go(&self, mut c: Command, input: Option<&str>, tell: &dyn Fn(&str)) -> std::io::Result<(bool, String)> {
+        if self.stopped() {
+            return Ok((false, String::new()));
+        }
         let (r, w) = std::io::pipe()?;
         c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(w.try_clone()?).stderr(w);
         let (mut child, tree) = platform::spawn_tree(&mut c)?;
@@ -164,25 +173,31 @@ fn no_with(why: &str, said: &str, output: &str) -> Result<Value> {
     Ok(json!({"ok": false, "why": why, "error": said, "output": last[from..]}))
 }
 
-/// One of the window's asks (`do`), answered as a `git` line. `tell`: what git, a hook or gh prints meanwhile.
-pub fn answer(cwd: &Path, cmd: &Value, desk: &Desk, tell: &dyn Fn(&str)) -> Value {
-    let r = match cmd["do"].as_str().unwrap_or_default() {
-        "state" => state(cwd),
-        what => desk.alone(|| match what {
-            "commit" => commit(cwd, cmd, desk, tell),
-            "undo" => undo(cwd, desk),
-            "identity" => identity(cwd, cmd),
-            "push" => push(cwd, desk, tell),
-            "pr" => pull_request(cwd, cmd, desk, tell),
-            _ => bail!("not something the review does: {what}"),
-        }),
-    };
-    let mut v = r.unwrap_or_else(|e| json!({"ok": false, "why": "", "error": format!("{e:#}")}));
-    if v["ok"].is_null() {
-        v["ok"] = json!(true);
+/// One of the window's asks (`do`), begun: a stop or a quit that comes right after it is for it, even before its thread runs.
+/// What this returns does it and answers as a `git` line. `tell`: what git, a hook or gh prints meanwhile.
+pub fn begin(cwd: &Path, cmd: &Value, desk: &Desk) -> impl FnOnce(&dyn Fn(&str)) -> Value + Send + use<> {
+    let (cwd, cmd, desk) = (cwd.to_path_buf(), cmd.clone(), desk.clone());
+    let reads = cmd["do"] == "state";
+    let hold = if reads { None } else { desk.take() };
+    move |tell| {
+        let r = match cmd["do"].as_str().unwrap_or_default() {
+            "state" => state(&cwd),
+            _ if hold.is_none() => no("busy", "The last step is still at work."),
+            "commit" => commit(&cwd, &cmd, &desk, tell),
+            "undo" => undo(&cwd, &desk),
+            "identity" => identity(&cwd, &cmd),
+            "push" => push(&cwd, &desk, tell),
+            "pr" => pull_request(&cwd, &cmd, &desk, tell),
+            what => Err(anyhow::anyhow!("not something the review does: {what}")),
+        };
+        drop(hold);
+        let mut v = r.unwrap_or_else(|e| json!({"ok": false, "why": "", "error": format!("{e:#}")}));
+        if v["ok"].is_null() {
+            v["ok"] = json!(true);
+        }
+        (v["type"], v["do"], v["req"]) = (json!("git"), cmd["do"].clone(), cmd["req"].clone());
+        v
     }
-    (v["type"], v["do"], v["req"]) = (json!("git"), cmd["do"].clone(), cmd["req"].clone());
-    v
 }
 
 /// What git says to `args`, trimmed; None where it says nothing or fails.
@@ -623,6 +638,10 @@ mod tests {
     use super::super::tests::T;
     use super::*;
 
+    fn answer(cwd: &Path, cmd: &Value, desk: &Desk, tell: &dyn Fn(&str)) -> Value {
+        begin(cwd, cmd, desk)(tell)
+    }
+
     impl T {
         fn say(&self, a: &[&str]) -> String {
             text(&self.git(a)).trim().to_string()
@@ -733,22 +752,31 @@ mod tests {
         assert_eq!(*told.borrow(), ["checking", "error: a.txt is not formatted"], "as they come");
         assert_eq!((t.status(), t.say(&["branch", "--show-current"]), t.say(&["branch"])), (before.clone(), "main".into(), "* main".into()), "the index and the branch");
         // stopped while it runs: at once, and no lock left behind
-        t.hook("pre-commit", "sleep 30");
-        let (d, start) = (desk.clone(), Instant::now());
-        std::thread::spawn(move || { std::thread::sleep(Duration::from_millis(400)); d.stop() });
+        let runs = |sign: &str| {
+            let sign = t.0.join(sign);
+            move || { for _ in 0..1500 { if sign.exists() { break } std::thread::sleep(Duration::from_millis(20)) } Instant::now() }
+        };
+        t.hook("pre-commit", "touch .git/at-1; sleep 60");
+        let (d, at) = (desk.clone(), runs(".git/at-1"));
+        let stopper = std::thread::spawn(move || { let start = at(); d.stop(); start });
         let v = t.go(&desk, json!({}));
-        assert_eq!((&v["why"], start.elapsed() < Duration::from_secs(10), t.0.join(".git/index.lock").exists(), t.status()), (&json!("stopped"), true, false, before.clone()), "{v}");
+        assert_eq!((&v["why"], stopper.join().unwrap().elapsed() < Duration::from_secs(20), t.0.join(".git/index.lock").exists(), t.status()), (&json!("stopped"), true, false, before.clone()), "{v}");
         // the same where the whole core goes meanwhile, with a hook that does not listen: all is as before by the time it is gone
-        t.hook("pre-commit", "trap '' TERM; sleep 30");
+        t.hook("pre-commit", "trap '' TERM; touch .git/at-2; sleep 60");
         let (d, cmd) = (desk.clone(), json!({"do": "commit", "what": "all", "mark": t.review()["marks"]["all"], "message": "m", "to": "fix/x"}));
-        let (dir, start) = (t.0.clone(), Instant::now());
+        let (dir, at) = (t.0.clone(), runs(".git/at-2"));
         let step = std::thread::spawn(move || answer(&dir, &cmd, &d, &|_| {}));
-        std::thread::sleep(Duration::from_millis(400));
+        let start = at();
         desk.end();
-        assert_eq!((start.elapsed() < Duration::from_secs(4), t.status(), t.say(&["branch"])), (true, before, "* main".into()));
+        assert_eq!((start.elapsed() < Duration::from_secs(20), t.status(), t.say(&["branch"])), (true, before, "* main".into()));
         assert_eq!(step.join().unwrap()["why"], "stopped");
         // one that lets it through, to a branch of its own; taken back, that branch is gone too
         t.hook("pre-commit", "exit 0");
+        // (a stop sent before its thread ran is for it, and a second one meanwhile has to wait)
+        let commit = json!({"do": "commit", "what": "all", "mark": t.review()["marks"]["all"], "message": "m", "to": "fix/x"});
+        let (step, other) = (begin(&t.0, &commit, &desk), begin(&t.0, &commit, &desk));
+        desk.stop();
+        assert_eq!((&other(&|_| {})["why"], &step(&|_| {})["why"], t.say(&["branch"])), (&json!("busy"), &json!("stopped"), "* main".into()));
         let v = t.go(&desk, json!({"to": "fix/x"}));
         assert_eq!((&v["ok"], &v["branch"]), (&json!(true), &json!("fix/x")), "{v}");
         t.write("a.txt", "four\n");

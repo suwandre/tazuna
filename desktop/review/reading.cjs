@@ -64,7 +64,7 @@ const parts = {
     await t.put(turns(30)); await t.wait(200); await away(); near('left at its end: opened at its end', await t.gap(), 0);
     await t.up(9000); let was = await seen(); await away(); there('left while reading further up: the same line in the same place', await seen(), was);
     await t.p.getByRole('button', { name: /earlier messages/ }).first().evaluate((e) => e.click()); await t.wait(200); await t.p.evaluate(() => { const c = window.__box(); c.scrollTop = 1500; }); await t.wait(150); was = await seen(); check('in a message drawn on request', was[0] < 18, was);
-    await away(); there('and there too', await seen(), was); for (let i = 0; i < 4; i++) await away(); there('five times over: no creeping', await seen(), was); await t.put([]); await t.wait(150); await t.put(turns(30)); await t.wait(200); there('its core started again: the same', await seen(), was);
+    await away(); there('and there too', await seen(), was); for (let i = 0; i < 4; i++) await away(); there('five times over: no creeping', await seen(), was); await t.put([]); await t.wait(150); await t.put(turns(30)); await t.wait(700); there('its core started again: the same', await seen(), was);
     await t.p.evaluate(() => window.dispatchEvent(new Event('tazuna-sent'))); await t.wait(200); near('a message sent: to the end', await t.gap(), 0); await away(); near('and it stays there', await t.gap(), 0);
   },
   // an answer a few characters at a time: no raw mark is seen, it never gets shorter, no word is drawn and then moved

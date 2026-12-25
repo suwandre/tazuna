@@ -35,7 +35,9 @@ async function run(browser, theme) {
   };
   await msg.waitFor(); await wait(650);
   await shot('attachments');
-  check('bounded attachment list', (await p.locator('[data-composer]').boundingBox()).height < 280);
+  const files = await p.locator('[data-composer]').boundingBox();
+  // (eighteen files: three rows and a part of the fourth, over the start page's three lines)
+  check('bounded attachment list', files.height < 310, files.height);
   await p.evaluate(() => { localStorage.removeItem('tazuna.draft-files.new'); });
   await p.reload(); await msg.waitFor(); await wait(700);
   await p.evaluate(() => {
@@ -143,7 +145,7 @@ async function run(browser, theme) {
   check('terminal search fits minimum width', await terminalFind.evaluate(e => { const r = e.closest('[role=search]').getBoundingClientRect(), parent = e.closest('#tz-term-panel').getBoundingClientRect(); return r.left >= parent.left && r.right <= parent.right; }));
   await p.getByLabel('Close terminal find').focus(); await key('Escape'); check('terminal find closes from its controls', !await terminalFind.isVisible());
   await click(tab('Work')); await open('The upload e2e');
-  if (!await p.locator('#tz-panel-tab-subs').isVisible()) await click(p.locator('button[data-panel]'));
+  if (!await p.locator('#tz-panel-tab-subs').isVisible()) await click(p.locator('button[data-panel=true]'));
   await click(p.locator('#tz-panel-tab-subs')); await wait(350); await shot('subagents');
   check('agent groups', (await p.locator('body').innerText()).includes('Running'));
   await p.close();

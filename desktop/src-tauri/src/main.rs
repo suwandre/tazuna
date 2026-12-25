@@ -2458,6 +2458,24 @@ fn ask_at_quit(app: &AppHandle) {
     }
 }
 
+/// Tab goes to every button, as in tazuna for Windows and Linux: the Mac's web view stops at text fields only, unless told so
+/// (its Safari keeps that as a setting), and most of the window was out of the keyboard's reach.
+#[cfg(target_os = "macos")]
+fn tab_to_buttons(app: &AppHandle) {
+    use objc2::{msg_send, runtime::AnyObject};
+    let Some(w) = app.get_webview_window("main") else { return };
+    // SAFETY: on the main thread, with the window's own WKWebView; `tabFocusesLinks` is there from macOS 12.3, asked first
+    let _ = w.with_webview(|w| unsafe {
+        let view: *mut AnyObject = w.inner().cast();
+        let config: *mut AnyObject = msg_send![view, configuration];
+        let prefs: *mut AnyObject = msg_send![config, preferences];
+        let has: bool = msg_send![prefs, respondsToSelector: objc2::sel!(setTabFocusesLinks:)];
+        if has {
+            let _: () = msg_send![prefs, setTabFocusesLinks: true];
+        }
+    });
+}
+
 /// A window gone: the main one takes the cores and the console windows with it (until the console reader, any window's end
 /// stopped every core); a console window's end tells Settings, which shows what was learned.
 #[inline(never)]
@@ -2595,6 +2613,7 @@ fn main() {
                 let handle = app.handle().clone();
                 app.set_menu(menu(&handle)?)?;
                 ask_at_quit(&handle);
+                tab_to_buttons(&handle);
                 app.on_menu_event(|app, e| {
                     if e.id().0 == "quit" {
                         if may_leave(app) {

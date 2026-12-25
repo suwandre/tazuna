@@ -48,7 +48,9 @@ async function look(browser, engine, theme, url) {
   await p.mouse.down(); await wait(30); is('and turns at once when pressed', await fill(row) === press, await fill(row)); await letGo();
   await row.click(); await wait(700);
   const current = p.locator('aside[aria-label=Conversations] a[aria-current]').first(); await over(current);
-  is('the chosen row keeps its fill and its edge under the pointer', await fill(current) === selected && (await css(current, 'boxShadow')).includes('2px 0px 0px 0px inset'), `${await fill(current)}, ${await css(current, 'boxShadow')}`);
+  // (its edge is a short bar of the accent, inside it)
+  const bar = await current.evaluate((e) => { const s = getComputedStyle(e, '::before'), i = document.createElement('i'); i.style.color = 'var(--accent)'; document.body.append(i); const accent = getComputedStyle(i).color; i.remove(); return [s.content !== 'none' && s.position === 'absolute', parseFloat(s.width), parseFloat(s.height) <= Math.min(20, e.offsetHeight - 10), s.backgroundColor === accent]; });
+  is('the chosen row keeps its fill and its bar under the pointer', await fill(current) === selected && JSON.stringify(bar) === '[true,2.5,true,true]', `${await fill(current)}, ${JSON.stringify(bar)}`);
   await p.keyboard.press('Control+n'); await wait(500); await p.getByTitle('Model and effort').click(); await wait(400);
   const picker = p.locator('[role=dialog][aria-label="Model and effort"]'), chosen = picker.locator('.bg-selected:not(.border)').first(), other = picker.locator('div.group', { hasText: 'Sonnet 5.5' }).first();
   is("the picker's rows are inset and round", (await chosen.boundingBox()).x - (await picker.boundingBox()).x >= 5 && await css(chosen, 'borderTopLeftRadius') === '7px', await css(chosen, 'borderTopLeftRadius'));

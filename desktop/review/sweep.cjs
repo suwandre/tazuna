@@ -36,7 +36,8 @@ const log = [];
     // the terminal as a tab of the work panel (its place under the conversation: around.cjs)
     await ctx.addInitScript('if (window === window.top) localStorage.getItem("tazuna.terminal-at") ?? localStorage.setItem("tazuna.terminal-at", "side")');
     if (extra) await ctx.addInitScript(extra);
-    const p = await ctx.newPage(); p.errs = [];
+    // (what a step looks for and is not there costs it seconds, not half a minute)
+    const p = await ctx.newPage(); p.errs = []; p.setDefaultTimeout(6000);
     p.on("pageerror", (e) => p.errs.push(String(e)));
     await p.goto(BASE);
     await p.evaluate(([t, s]) => { if (s) localStorage.setItem("tazuna.setup", "1"); else { localStorage.removeItem("tazuna.setup"); sessionStorage.setItem("tz.firstRun", "1"); } localStorage.setItem("tazuna.theme", t); }, [theme, setup]);
@@ -241,7 +242,7 @@ const log = [];
         const r = await slip(p); must(r.text.includes("Total at Claude's API prices") && /On your Claude plan\s+not billed/.test(r.text), `Claude's plan: ${r.text}`); });
       // the usage page: each plan by its provider
       await step(p, `${T}-usage-plans`, async () => { await p.keyboard.press("Control+Shift+U"); await p.waitForTimeout(900);
-        await p.getByText("The last 30 days from the run log.").scrollIntoViewIfNeeded();
+        await p.getByText("What your runs cost, from tazuna's own log on this computer.").scrollIntoViewIfNeeded();
         const text = await p.getByRole("dialog", { name: "Usage" }).innerText();
         must(text.includes("Mistral Vibe plan") && /Plans\s/.test(text) && text.includes("Plans, at API prices") && !text.includes("Claude on your plan"), "the usage page's plans"); });
       await esc(p);
@@ -264,7 +265,7 @@ const log = [];
     }
     { const [c5, q] = await ctxOf({ extra: "window.__NO_TODAY__ = true; window.__REFLESS_ONLY__ = true;" });
       await step(q, "stats-usage-no-ref", async () => { await q.keyboard.press("Control+Shift+U"); await q.waitForTimeout(900);
-        await q.getByText("The last 30 days from the run log.").scrollIntoViewIfNeeded();
+        await q.getByText("What your runs cost, from tazuna's own log on this computer.").scrollIntoViewIfNeeded();
         const text = await q.getByRole("dialog", { name: "Usage" }).innerText();
         must(text.includes("Z.ai Coding Plan") && /Z\.ai Coding Plan\s+not billed/.test(text) && !text.includes("No plan runs") && !/\$0(?!\.)/.test(text), `only plans with no price: ${text}`); });
       await c5.close(); }
@@ -310,7 +311,7 @@ const log = [];
     const openFix = async (p) => { await side(p).locator('a[title^="Fix the flaky retry test"], a[title^="The retry test fails"]').first().click({ timeout: 4000 }); await p.waitForTimeout(800); };
     // back to 300 by the keyboard, the focus given back
     const reset = async (p) => { await p.locator(SEP).focus(); await p.keyboard.press("Enter"); await p.locator(SEP).blur(); await p.waitForTimeout(300); };
-    const openPanel = async (p) => { if (!(await p.locator(RAIL).count())) { await p.evaluate(() => document.querySelector("main > header button[data-panel]").click()); await p.waitForTimeout(450); } };
+    const openPanel = async (p) => { if (!(await p.locator(RAIL).count())) { await p.evaluate(() => document.querySelector("main > header button[data-panel=true]").click()); await p.waitForTimeout(450); } };
     for (const theme of ["dark", "light"]) {
       const T = `resize-${theme[0]}`, [ctx, p] = await ctxOf({ theme, w: 1440, h: 900, extra: AGAIN });
       await p.evaluate(() => localStorage.removeItem("tazuna.panel-width"));
@@ -511,36 +512,37 @@ const log = [];
         must(await p.getByRole("menuitem", { name: "Last hour" }).evaluate((e) => e === document.activeElement), "the menu's arrows"); });
       await step(p, `${T}-menu-esc`, async () => { await p.keyboard.press("Escape"); await p.waitForTimeout(250);
         must(await dlg.isVisible() && await btn.evaluate((e) => e === document.activeElement), "Esc shuts the menu alone, the focus back on its button"); });
-      const want = { "Last 15 minutes": [/The last 15 minutes from the run log/, /max \$\S+ a minute/, [15, 16]], "Last hour": [/The last hour/, /per 5 minutes/, [12, 13]], "Last 3 hours": [/The last 3 hours/, /per 15 minutes/, [12, 13]],
-        "Last 24 hours": [/The last 24 hours/, /an hour/, [24, 25]], "Last 7 days": [/The last 7 days/, /a day/, [7]], "Last 30 days": [/The last 30 days/, /a day/, [30]], "Last 90 days": [/The last 90 days/, /a day/, [90]],
-        "All time": [/Everything in the run log, since \w+ \d+ \(the first run\)/, /a day/, [30, 31]] };
+      // (the button says the range: the line under the heading says what it is, and for all time since when)
+      const own = /What your runs cost, from tazuna's own log on this computer\./;
+      const want = { "Last 15 minutes": [own, /max \$\S+ a minute/, [15, 16]], "Last hour": [own, /per 5 minutes/, [12, 13]], "Last 3 hours": [own, /per 15 minutes/, [12, 13]],
+        "Last 24 hours": [own, /an hour/, [24, 25]], "Last 7 days": [own, /a day/, [7]], "Last 30 days": [own, /a day/, [30]], "Last 90 days": [own, /a day/, [90]],
+        "All time": [/What your runs cost, from tazuna's own log on this computer, since your first run on \w+ \d+\./, /a day/, [30, 31]] };
       for (const [name, [note, max, bars]] of Object.entries(want)) await step(p, `${T}-${name.toLowerCase().replace(/\s+/g, "-")}`, async () => {
         await pick(name); const text = await dlg.innerText(), f = await fits();
         must(note.test(text) && max.test(text) && bars.includes(f.bars) && f.wide <= 0 && f.apart && (await btn.innerText()).trim() === name, `${name}: ${JSON.stringify(f)} ${text.slice(text.indexOf("Spending"), text.indexOf("Spending") + 260)}`);
         await dlg.locator("[role=group]").hover(); });
-      // the lower half under the last hour: the table and How the runs went, open, on the same range
-      // the signals (every recording read) only once the fold opens, for the page's range
-      await step(p, `${T}-last-hour-below`, async () => { await pick("Last hour"); const before = await asks();
-        await dlg.getByText("How the runs went").click(); await p.waitForTimeout(200); const after = await asks();
-        must(before.length && before.every((a) => !a.signals) && after.length === before.length + 1 && after.at(-1).signals && after.at(-1).since === before[0].since, `the signals: ${JSON.stringify([before, after.at(-1)])}`);
-        await dlg.getByText("The same range as Spending").scrollIntoViewIfNeeded(); must((await fits()).wide <= 0, "the lower half wider than the page"); });
-      await dlg.getByText("How the runs went").click({ timeout: 3000 }).catch(() => {});
-      // the start page's refresh after a turn (90 days from later, no signals): the page asks its own range again, and keeps its rows meanwhile
-      await step(p, `${T}-refresh`, async () => { const before = await asks(), a = before.at(-1);
-        await p.evaluate((a) => window.__TAURI_INTERNALS__.emit("tazuna-view", { tid: a.tid, msg: { type: "usage", rows: [], since: a.since + 3600, signals: false } }), a); await p.waitForTimeout(300);
-        const after = await asks(), f = await fits(); must(after.length === before.length + 1 && after.at(-1).since === a.since && [12, 13].includes(f.bars), `the refresh: ${JSON.stringify([a, after.at(-1), f])}`); });
+      // the lower half under the last hour: the table, and nothing for tuning tazuna (bench/realuse.py has that; no recording
+      // is read for this page)
+      await step(p, `${T}-last-hour-below`, async () => { await pick("Last hour"); const all = await asks(), text = await dlg.innerText();
+        must(all.length && all.every((a) => !("signals" in a)) && !/clear misses|pushback/i.test(text), `asked: ${JSON.stringify(all)}`);
+        await dlg.locator("table").last().scrollIntoViewIfNeeded(); must((await fits()).wide <= 0, "the lower half wider than the page"); });
+      // the start page's refresh after a turn (90 days from later): the page asks its own range again, the last 90 days for
+      // any that short, and keeps its rows meanwhile
+      await step(p, `${T}-refresh`, async () => { const before = await asks(), a = before.at(-1), first = before[0].since;
+        await p.evaluate((a) => window.__TAURI_INTERNALS__.emit("tazuna-view", { tid: a.tid, msg: { type: "usage", rows: [], since: Date.now() / 1000 - 3600 } }), a); await p.waitForTimeout(300);
+        const after = await asks(), f = await fits(); must(after.length === before.length + 1 && Math.abs(after.at(-1).since - first) < 90 && [12, 13].includes(f.bars), `the refresh: ${JSON.stringify([before, after.at(-1), f])}`); });
       // yesterday 9am to 2pm today: hours over midnight
       const now = new Date(), y9 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 9), t14 = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 14);
       await step(p, `${T}-custom`, async () => { await pick("Custom range…");
-        must(await dlg.getByLabel("From").evaluate((e) => e === document.activeElement), "the range's start takes the focus");
-        await dlg.getByLabel("From").fill(local(y9)); await dlg.getByLabel("To").fill(local(t14)); await p.waitForTimeout(300);
+        must(await dlg.getByLabel("From", { exact: true }).evaluate((e) => e === document.activeElement), "the range's start takes the focus");
+        await dlg.getByLabel("From", { exact: true }).fill(local(y9)); await dlg.getByLabel("To", { exact: true }).fill(local(t14)); await p.waitForTimeout(300);
         const text = await dlg.innerText(), f = await fits(), label = (await btn.innerText()).trim();
-        must(/^\w+ \d+, 9am – \w+ \d+, 2pm$/.test(label) && text.includes(`${label.replace(" – ", " to ")} from the run log.`) && /an hour/.test(text) && f.bars === 30 && f.wide <= 0 && f.apart, `custom: ${label} ${JSON.stringify(f)}`); });
+        must(/^\w+ \d+, 9am – \w+ \d+, 2pm$/.test(label) && own.test(text) && /an hour/.test(text) && f.bars === 30 && f.wide <= 0 && f.apart, `custom: ${label} ${JSON.stringify(f)}`); });
       // an end before the start: said, neither end moves by itself and the figures stay (it took the start along; review 36)
       await step(p, `${T}-custom-swap`, async () => { const label = (await btn.innerText()).trim(), to = dlg.getByLabel("To", { exact: true }); await to.fill(local(new Date(y9.getTime() - 3600e3))); await p.waitForTimeout(250);
         must(await dlg.getByLabel("From", { exact: true }).inputValue() === local(y9) && await to.getAttribute("aria-invalid") === "true" && /The start is after the end/.test(await dlg.innerText()) && (await btn.innerText()).trim() === label, "start after end"); });
       // 8pm to 2am: nothing ran then in the test data
-      await step(p, `${T}-custom-empty`, async () => { await dlg.getByLabel("From").fill(local(new Date(y9.getTime() + 11 * 3600e3))); await dlg.getByLabel("To").fill(local(new Date(t14.getTime() - 12 * 3600e3))); await p.waitForTimeout(300);
+      await step(p, `${T}-custom-empty`, async () => { await dlg.getByLabel("From", { exact: true }).fill(local(new Date(y9.getTime() + 11 * 3600e3))); await dlg.getByLabel("To", { exact: true }).fill(local(new Date(t14.getTime() - 12 * 3600e3))); await p.waitForTimeout(300);
         const text = await dlg.innerText(); must(/Nothing ran from \w+ \d+, 8pm to \w+ \d+, 2am\./.test(text) && !(await fits()).bars, `custom empty: ${text.slice(text.indexOf("Spending"), text.indexOf("Spending") + 200)}`); });
       // a year before 1970 (years 1 to 99 read as 1901 to 1999) is no start: the range stays, the page never waits on it
       await step(p, `${T}-custom-1970`, async () => { const label = (await btn.innerText()).trim();
@@ -656,13 +658,13 @@ const log = [];
         await p.evaluate(() => window.__MOCK__.emit("p6", (v) => v)); await p.waitForTimeout(300); });
       // the reading column beside the panel: centred (equal sheet each side within 1 px), at 1440 and 1600; the glide sampled
       // the header's panel button, pressed in the page (the pointer resting on it takes its title for the tooltip)
-      const panelKey = () => p.evaluate(() => document.querySelector("main > header button[data-panel]").click());
+      const panelKey = () => p.evaluate(() => document.querySelector("main > header button[data-panel=true]").click());
       for (const w of [1440, 1600]) await step(p, `${T}-centred-${w}`, async () => {
         await p.setViewportSize({ width: w, height: 900 }); await p.waitForTimeout(300); await open(p, "Why is the CI build");
         if (await p.locator("aside[aria-label='The work']").evaluate((a) => a.getBoundingClientRect().width > 0).catch(() => false)) { await panelKey(); await p.waitForTimeout(400); }
         const shut = await gaps(p);
         const frames = await p.evaluate(async () => { const el = document.querySelector("[data-msg]"), out = []; const t0 = performance.now();
-          document.querySelector("main > header button[data-panel]").click();
+          document.querySelector("main > header button[data-panel=true]").click();
           while (performance.now() - t0 < 320) { await new Promise((r) => requestAnimationFrame(r)); out.push([Math.round(performance.now() - t0), Math.round(el.getBoundingClientRect().left * 10) / 10]); } return out; });
         const open_ = await gaps(p);
         const steps = frames.slice(1).map((f, i) => f[1] - frames[i][1]), most = Math.max(...steps.map(Math.abs)), travel = Math.abs(frames.at(-1)[1] - frames[0][1]);
@@ -693,7 +695,7 @@ const log = [];
       // reduced motion: the column snaps (its first frame is already the last)
       const [c3, q] = await ctxOf({ theme, w: 1440, h: 900, motion: "reduce" });
       await step(q, `${T}-centred-snap`, async () => { await open(q, "Why is the CI build");
-        const frames = await q.evaluate(async () => { const el = document.querySelector("[data-msg]"), out = []; document.querySelector("main > header button[data-panel]").click();
+        const frames = await q.evaluate(async () => { const el = document.querySelector("[data-msg]"), out = []; document.querySelector("main > header button[data-panel=true]").click();
           for (let i = 0; i < 8; i++) { await new Promise((r) => requestAnimationFrame(r)); out.push(Math.round(el.getBoundingClientRect().left)); } return out; });
         log.push(`${T} reduced motion: ${frames.join(" ")}`); ok(new Set(frames).size === 1, `it glided under reduced motion: ${frames}`); });
       await c3.close();
@@ -736,10 +738,10 @@ const log = [];
         ok(s.at === "under" && s.h === 32 && Math.abs(s.first) <= 1 && !/context|cache \d|this chat \$/.test(s.bar), `the strip under the box, the status bar without the numbers: ${JSON.stringify(s)}`); await box("under"); });
       await step(p, `${T}-opens-stats`, async () => { await p.locator(".tz-nums button").first().click(); await p.waitForTimeout(700);
         const sc = await p.getByRole("radio", { name: "Conversation" }).getAttribute("aria-checked"); ok(sc === "true", `Stats not over the conversation: ${sc}`); });
-      await p.evaluate(() => document.querySelector("main > header button[data-panel]")?.click()); await p.waitForTimeout(400);
+      await p.evaluate(() => document.querySelector("main > header button[data-panel=true]")?.click()); await p.waitForTimeout(400);
       await step(p, `${T}-keys`, async () => { await p.getByRole("textbox", { name: "Message" }).focus(); await p.keyboard.press("ArrowLeft"); await p.locator(".tz-nums button").first().focus(); await box("focus");
         await p.keyboard.press("Enter"); await p.waitForTimeout(600); ok(await p.locator("section[aria-label=Stats]").count() === 1, "Enter on a number did not open Stats"); });
-      await p.evaluate(() => document.querySelector("main > header button[data-panel]")?.click()); await p.waitForTimeout(400);
+      await p.evaluate(() => document.querySelector("main > header button[data-panel=true]")?.click()); await p.waitForTimeout(400);
       // a plan at API prices (the Mistral Vibe plan), then one with no reference price (Z.ai Coding Plan)
       await step(p, `${T}-plan`, async () => { await open(p, VIBE); await p.mouse.move(5, 400); const s = await strip(p); log.push(`${T} plan: ${JSON.stringify(s)}`);
         ok(/\$[\d.]+ at API prices, not billed/.test(s.text) && s.titles.some((t) => /On your Mistral Vibe plan/.test(t)), `the plan's cost: ${JSON.stringify(s)}`); await box("plan"); });
@@ -764,7 +766,7 @@ const log = [];
         // its Cost tile: "$0" quiet, not a big number
         await p.locator(".tz-nums button").first().click(); await p.waitForTimeout(500);
         const q = await p.evaluate(() => [...document.querySelectorAll("section[aria-label=Stats] .leading-\\[25px\\]")].map((e) => e.textContent));
-        await p.evaluate(() => document.querySelector("main > header button[data-panel]")?.click()); await p.waitForTimeout(300);
+        await p.evaluate(() => document.querySelector("main > header button[data-panel=true]")?.click()); await p.waitForTimeout(300);
         ok(q.includes("$0"), `the free model's Cost tile: ${JSON.stringify(q)}`); });
       await p.evaluate(() => { window.__free = false; window.__TAURI_INTERNALS__.invoke("op", { tid: window.__lastView.tid, msg: { op: "models" } }); }); await p.waitForTimeout(300);
       // the route line: a paid model says nothing under the box now
@@ -805,16 +807,16 @@ const log = [];
         ok(during.titles.some((x) => x.startsWith("This conversation's cost so far")) && during.titles.at(-1).startsWith("The reply's writing speed"), `the titles during a reply: ${JSON.stringify(during.titles)}`);
         await p.locator(".tz-nums button").last().click(); await p.waitForTimeout(600);
         ok(await p.getByRole("radio", { name: "This turn" }).getAttribute("aria-checked") === "true", "the speed did not open Stats at this turn");
-        await p.evaluate(() => document.querySelector("main > header button[data-panel]")?.click()); await p.evaluate(() => window.__MOCK__.emit("p6", (v) => v)); await p.waitForTimeout(400); });
+        await p.evaluate(() => document.querySelector("main > header button[data-panel=true]")?.click()); await p.evaluate(() => window.__MOCK__.emit("p6", (v) => v)); await p.waitForTimeout(400); });
       // a side chat has the column: a number opens nothing, nor later by itself, and a Stats opened by hand is not flipped
       await step(p, `${T}-side-chat-owns`, async () => { await open(p, VIBE); await p.getByRole("button", { name: "Side chat", exact: true }).click(); await p.waitForTimeout(500);
         await p.locator(".tz-nums button").first().click(); await p.waitForTimeout(300);
         await p.getByRole("button", { name: "Side chat", exact: true }).click(); await p.waitForTimeout(500);
         const opened = await p.locator("section[aria-label=Stats]").count();
-        await p.evaluate(() => document.querySelector("main > header button[data-panel]").click()); await p.waitForTimeout(600);
+        await p.evaluate(() => document.querySelector("main > header button[data-panel=true]").click()); await p.waitForTimeout(600);
         const scope = await p.getByRole("radio", { name: "This turn" }).getAttribute("aria-checked");
         ok(!opened && scope === "true", `with a side chat: opened by itself ${opened}, This turn ${scope}`);
-        await p.evaluate(() => document.querySelector("main > header button[data-panel]").click()); await p.waitForTimeout(400); });
+        await p.evaluate(() => document.querySelector("main > header button[data-panel=true]").click()); await p.waitForTimeout(400); });
       // the palette's efforts and the picker's effort keys in sentence case; the providers' line on one line
       await step(p, `${T}-providers-one-line`, async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(300); await p.getByRole("button", { name: "Providers" }).click(); await p.waitForTimeout(300);
         const h = await p.getByText("Claude runs on your subscription; other providers take a key or a sign-in.").evaluate((e) => Math.round(e.getBoundingClientRect().height)); ok(h <= 22, `the providers' line is ${h} px high`); });
@@ -1087,7 +1089,7 @@ const log = [];
       });
       await p.mouse.move(w / 2, h / 2);
       await step(p, `${T}-panel-work`, async () => {
-        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(500);
+        await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(500);
         const tabs = await ptab(p).allInnerTexts();
         ok(tabs.join(",") === "Work,Terminal,Subagents", `the panel's tabs: ${tabs}`);
         ok(await p.locator(`#${await ptab(p, "Work").getAttribute("aria-controls")}[role=tabpanel]`).count() === 1, "the Work tab controls no panel");
@@ -1206,7 +1208,7 @@ const log = [];
         await p.locator("[data-composer] textarea").first().focus();
         await open(p, "Bump the TLS library"); await p.waitForTimeout(500);
         if (w < 1372) {
-          await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400);
+          await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(400);
           ok(await ptab(p, "Work").getAttribute("aria-selected") === "true", "the panel's switch did not open it on Work");
           await ptab(p, /^Terminal/).click(); await p.waitForTimeout(400);
         } else ok(!(await inTerm(p)), "the terminal took the keyboard on a switch");
@@ -1219,7 +1221,7 @@ const log = [];
         const n = (await sent(p, "pty_open")).length;
         await p.evaluate(() => { const ids = window.__TERM__.ids(); window.__TERM__.busy(ids[ids.length - 1], "node"); }); await p.waitForTimeout(200);
         await open(p, "Names for a grey cat"); await p.waitForTimeout(500);
-        if (w < 1372) { await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400); }
+        if (w < 1372) { await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(400); }
         else {
           ok(!(await stabs(p).count()) && (await p.locator("main ~ div").filter({ hasText: "No terminal open" }).count()) > 0, "another folder shows this one's sessions");
           ok((await p.locator("main ~ div").filter({ hasText: "1 open in another folder" }).count()) > 0, "the project's terminal is not counted");
@@ -1240,7 +1242,7 @@ const log = [];
       const T = "v14-light-1440-linux", [ctx, p] = await ctxOf({ theme: "light", w: 1440, h: 900, extra: APPS });
       await step(p, `${T}-term-keys`, async () => {
         await open(p, "Fix the flaky retry test");
-        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400);
+        await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(400);
         await ptab(p, /^Terminal/).click(); await p.waitForTimeout(800);
         ok(await inTerm(p), "the Terminal tab pressed: the keyboard is not in the terminal");
         await p.keyboard.press("Control+k"); await p.waitForTimeout(300);
@@ -1261,7 +1263,7 @@ const log = [];
       const T = "v14-light-1440-windows", [ctx, p] = await ctxOf({ theme: "light", w: 1440, h: 900, win: true, extra: APPS });
       await step(p, `${T}-term-close`, async () => {
         await open(p, "Fix the flaky retry test");
-        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400);
+        await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(400);
         await ptab(p, /^Terminal/).click(); await p.waitForTimeout(800);
         ok(await stopBtn(p).count() === 1, "no Stop on Windows");
         await closeX(p).click(); await p.waitForTimeout(250);
@@ -1348,10 +1350,10 @@ const log = [];
       // footprint: another conversation, its panel's tabs, nothing of the subagents' code loads
       await step(p, `${T}-none-loaded`, async () => {
         await open(p, "Fix the flaky retry test");
-        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(500);
+        await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(500);
         ok((await ptab(p).allInnerTexts()).join(",") === "Work,Terminal,Subagents", `the panel's tabs: ${await ptab(p).allInnerTexts()}`);
         ok(!asked.length, `the subagents' code loaded with no subagent: ${asked}`);
-        if (w === 1100) await p.locator("main > header button[data-panel]").click(); else await p.locator("main > header button[data-panel]").click();
+        if (w === 1100) await p.locator("main > header button[data-panel=true]").click(); else await p.locator("main > header button[data-panel=true]").click();
         await p.waitForTimeout(300);
       });
       await step(p, `${T}-moment-bg`, async () => {
@@ -1485,7 +1487,7 @@ const log = [];
       const T = `v15-${theme}-1440-pw${pw}`, [ctx, p] = await ctxOf({ theme, w: 1440, h: 900, mac: true, extra: `localStorage.setItem("tazuna.panel-width", "${pw}");` });
       await step(p, `${T}-list`, async () => {
         await open(p, "The upload e2e test fails"); await moment(p, "bg");
-        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400);
+        await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(400);
         await ptab(p, /^Subagents/).click(); await p.waitForTimeout(400);
         const fit = await p.getByRole("tablist", { name: "The work panel shows" }).evaluate((e) => ({ right: e.getBoundingClientRect().right, w: innerWidth, sw: e.scrollWidth, cw: e.clientWidth }));
         ok(fit.sw <= fit.cw + 1 && fit.right <= fit.w - 8, `the tabs do not fit at ${pw}: ${JSON.stringify(fit)}`);
@@ -2017,7 +2019,7 @@ const log = [];
       await step(p, `${T}-branch`, async () => {
         await side(p).locator('a[title^="Fix the flaky retry test"], a[title^="The retry test fails"]').first().click({ timeout: 4000 }); await p.waitForTimeout(800);
         await p.evaluate(() => window.__pr({ number: 42, title: "Offer retry backoff for long-running uploads", state: "OPEN", headRefName: "fix/offer-retry-backoff-for-long-running-uploads-section", baseRefName: "main", statusCheckRollup: [], reviews: [], comments: [] }));
-        if (!(await p.locator("aside[aria-label='The work']").count())) { await p.evaluate(() => document.querySelector("main > header button[data-panel]").click()); await p.waitForTimeout(450); }
+        if (!(await p.locator("aside[aria-label='The work']").count())) { await p.evaluate(() => document.querySelector("main > header button[data-panel=true]").click()); await p.waitForTimeout(450); }
         for (const w of [300, 260]) {
           if (w === 260) { await p.locator("[role=separator][aria-label='Width of the work panel']").focus(); await p.keyboard.press("Home"); await p.waitForTimeout(300); }
           const b = await p.evaluate(() => { const e = [...document.querySelectorAll("aside[aria-label='The work'] div.font-mono")].find((d) => d.textContent.includes(" → ")), a = document.querySelector("aside[aria-label='The work']");

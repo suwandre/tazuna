@@ -79,7 +79,7 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     same(`${locale}: and while it is edited`, await gaps(), ['a space']);
     check(`${locale}: the field shows, its words do not`, await t.view.locator('.tz-field > input').evaluate((i) => getComputedStyle(i).opacity === '1' && getComputedStyle(i.previousElementSibling).display === 'none'));
     await t.view.getByLabel('At what time').fill('17:30'); await t.view.getByRole('textbox', { name: 'What it should do' }).focus(); await t.wait();
-    check(`${locale}: a new time reads the same way`, (await t.sentence()).includes(locale === 'en-US' ? 'at 5:30 PM in' : 'at 17:30 in'), await t.sentence());
+    check(`${locale}: a new time reads the same way`, (await t.sentence()).includes(locale === 'en-US' ? 'at 5:30pm in' : 'at 17:30 in'), await t.sentence());
     await t.pick('How often', /^Once/); await t.wait();
     check(`${locale}: once, on its day`, /^Once on (Mon|Tue|Wed|Thu|Fri|Sat|Sun), [A-Z][a-z]{2} \d+(, \d{4})? at /.test(await t.sentence()), await t.sentence());
     same(`${locale}: a space behind the day and the time`, await gaps(), ['a space', 'a space']);
@@ -87,7 +87,7 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     same(`${locale}: no errors`, t.errors, []);
     await t.context.close();
   };
-  const parts = [reads('en-US', '9:00 AM'), reads('en-GB', '09:00'), looks('light'), looks('dark'), async () => {
+  const parts = [reads('en-US', '9am'), reads('en-GB', '09:00'), looks('light'), looks('dark'), async () => {
     // changed: every part of the sentence, saved as it reads
     const t = await open(browser);
     await t.one('Morning brief');
@@ -155,8 +155,10 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     await t.view.getByRole('button', { name: 'Try it' }).click(); await t.wait(300);
     check('tried: kept, off, at work', /Nightly tests/.test(await t.view.getByLabel('Name').inputValue()) && /Working/.test(await t.text()) && await t.view.getByRole('switch', { name: 'Nightly tests: on' }).getAttribute('aria-checked') === 'false', await t.text());
     await t.shot('tried');
-    await t.view.getByRole('button', { name: 'Turn on' }).click(); await t.wait(200);
-    same('turned on there', [await t.view.getByRole('switch', { name: 'Nightly tests: on' }).getAttribute('aria-checked'), await t.view.getByRole('button', { name: 'Turn on' }).count()], ['true', 0]);
+    // (one switch turns it on and off, by the words that say what it does)
+    const on = t.view.getByRole('switch', { name: 'Nightly tests: on' });
+    await on.click(); await t.wait(200);
+    same('turned on there', [await on.count(), await on.getAttribute('aria-checked'), await t.view.getByRole('button', { name: 'Turn on' }).count()], [1, 'true', 0]);
     await t.p.keyboard.press('Escape'); await t.wait(); await t.view.getByRole('button', { name: 'New automation' }).click(); await t.wait();
     check('nothing to turn on yet', await t.view.getByRole('button', { name: 'Turn on' }).isDisabled());
     await t.p.keyboard.type('Say hello. Then stop'); await t.p.keyboard.press(process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter'); await t.wait(250);
@@ -197,7 +199,7 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     }
     await t.context.close();
     const u = await open(browser, { locale: 'en-US' });
-    check('the user\'s own clock', /Every weekday at 9:00\sAM/.test(await u.text()), await u.text());
+    check('the user\'s own clock', /Every weekday at 9am/.test(await u.text()), await u.text());
     await u.context.close();
   }];
   await Promise.all(parts.map((f, i) => f().catch((e) => check(`part ${i + 1} ran`, false, String(e).split('\n').slice(0, 4).join(' ')))));

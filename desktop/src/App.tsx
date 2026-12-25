@@ -1394,8 +1394,13 @@ export default function App() {
   const refused = refusedIn(active, view);
   // why the queue does not go on by itself
   const onHold = error ? "tazuna stopped" : !busyView(view) && failedLast(view) ? "the last reply failed" : undefined;
-  // (one sent before the core's first view stands in it from the start: its box was empty, and nothing said it went)
-  const messages: Message[] = [...(view ? viewMessages(view, refused) : inTauri ? flying.map((text) => ({ role: "user" as const, text })) : demo.messages), ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
+  // (one sent before the core's first view stands in it from the start: its box was empty, and nothing said it went. A first
+  // one the core has not answered in a moment does too; not at once, for a message it refuses is back in the box sooner, and
+  // not a command, which may add no message at all)
+  const onItsWay = inTauri && flying.length > 0 && (!view || !view.blocks.length && !flying[0].startsWith("/"));
+  const late = useAfter(onItsWay, view ? 150 : 0, active);
+  const onWay = onItsWay && (!view || late) ? flying.map((text) => ({ role: "user" as const, text })) : [];
+  const messages: Message[] = [...(view ? viewMessages(view, refused) : inTauri ? [] : demo.messages), ...onWay, ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
   // a conversation the agent looked up (components/Earlier.tsx), opened at the message it was about. It is named as the tool
   // names it; one older than the list goes back to is asked for with all of its folder's, and found once they are here. Also one
   // found by ⌘K's search inside messages
@@ -2030,8 +2035,8 @@ export default function App() {
     {/* paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
         the conversation (and a side chat or subagent beside it) is a smooth sheet on it */}
     <div className="tz-desk-grain flex h-screen flex-col overflow-hidden bg-desk">
-    {/* relative z-[1]: keeps the static Sidebar cleanly above .tz-desk-grain::before (review 25, P4) */}
-    <div data-tauri-drag-region className="relative z-[1] grid min-h-0 flex-1 overflow-hidden"
+    {/* no level of its own: a dialog in it has to lie over the status bar too */}
+    <div data-tauri-drag-region className="relative grid min-h-0 flex-1 overflow-hidden"
       // the right column is always a track (0 px when shut), so it slides: a track that came and went was a jump cut
       // SideChat and AgentPanel float over <main> when col.over (<1372 px with sidebar) so the reading column isn't crushed
       style={{ gridTemplateColumns: [narrow ? null : sideOn ? "var(--tz-side)" : "0px", "minmax(0, 1fr)", reviewing || auto || col.over ? "0px" : agentHere ? "440px" : side ? "380px" : panelOpen ? "var(--tz-panel)" : "0px"].filter(Boolean).join(" "), transition: "grid-template-columns .18s cubic-bezier(.2, 0, 0, 1)" }}>
@@ -2295,6 +2300,13 @@ function lastCost(v: View): number {
 /** Changes whenever a conversation's reply starts or ends (or one opens or closes): what is read again after a reply. */
 const endedKey = (ts: Thread[]) => ts.map((t) => `${t.tid}:${busyView(t.view) ? 1 : 0}`).join(",");
 
+/** Whether `on` has held for `ms`, of the thing `of`. */
+function useAfter(on: boolean, ms: number, of: string) {
+  const [past, set] = useState<string | null>(null);
+  useEffect(() => { if (!on) { set(null); return; } const t = setTimeout(() => set(of), ms); return () => clearTimeout(t); }, [on, ms, of]);
+  return on && past === of;
+}
+
 /** The window's width and height, kept as it is resized. */
 function useSize() {
   const [size, set] = useState(() => [window.innerWidth, window.innerHeight]);
@@ -2351,7 +2363,7 @@ function SideChip() {
 slots.register({ id: "header.side", slot: "header.actions", order: 40, source: "tazuna", render: SideChip });
 function TerminalChip() {
   const h = useContext(HeaderCtx), what = `${h.terminalOpen ? "Hide" : "Open"} the terminal`;
-  return h.terminal ? <button data-panel onClick={h.terminal} aria-pressed={h.terminalOpen} aria-label={h.terminalBusy ? `${what}: a command is running` : what} title={`${what} (${keysOf("⌘J")})${h.terminalBusy ? ": a command is running" : ""}`}
+  return h.terminal ? <button data-panel="term" onClick={h.terminal} aria-pressed={h.terminalOpen} aria-label={h.terminalBusy ? `${what}: a command is running` : what} title={`${what} (${keysOf("⌘J")})${h.terminalBusy ? ": a command is running" : ""}`}
     className={`relative grid size-7 place-items-center rounded-md ${h.terminalOpen ? "bg-field text-ink hover:bg-hover" : "text-muted hover:text-ink"}`}><SquareTerminal size={16} strokeWidth={1.5} />
     {h.terminalBusy && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-[7px] rounded-full bg-live shadow-[0_0_0_2px_var(--main)]" />}</button> : null;
 }

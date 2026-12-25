@@ -16,7 +16,7 @@ const shell = `(() => {
     S.log.push([c, a]);
     if (c === "op" && S.dead) throw "no such conversation";
     if (c === "op" && S.mute.includes(a.msg.op)) return null;
-    if (c === "hotkey") { if (S.hotkey) throw S.hotkey; return null; }
+    if (c === "hotkey") { if (S.hotkey && a.keys === S.hotkey[0]) throw S.hotkey[1]; return null; }
     if (c === "widgets_list") return S.plugins;
     if (c === "plugins_code") return { code: "tazuna.slot('rail', () => null)\\n".repeat(30), print: "p1" };
     if (c === "plugins_enable") { if (S.changed) throw "its code changed since you read it"; S.plugins = S.plugins.map((w) => (w.id === a.id ? { ...w, state: a.on ? "enabled" : "new" } : w)); return null; }
@@ -206,17 +206,32 @@ const tests = {
   },
   // closed with something typed: said, and there again; a key never is
   async leaving(b) {
-    const t = await open(b, 'General'), hotkey = t.d.getByLabel('Shortcut');
+    const t = await open(b, 'General');
     await t.k.press('Escape'); await t.wait(); same('nothing typed: no word', await t.toasts(), ''); await t.show();
-    await t.d.getByLabel('Command after each turn').fill('make fmt'); await hotkey.fill('foo'); await t.tab('Privacy & spend'); await t.d.getByLabel('Cap in dollars per 24 hours').fill('9');
+    await t.d.getByLabel('Command after each turn').fill('make fmt'); await t.tab('Privacy & spend'); await t.d.getByLabel('Cap in dollars per 24 hours').fill('9');
     await t.tab('Providers'); await t.button('Change key', t.row('Groq')).click(); await t.d.getByLabel('Groq key').fill('sk-stand-in'); await t.button('Close').click(); await t.wait(250);
-    same('what was not saved, by name', await t.toasts(), 'Not saved: the cap, the shortcut, the project hook and the key for Groq Back to Settings');
+    same('what was not saved, by name', await t.toasts(), 'Not saved: the cap, the project hook and the key for Groq Back to Settings');
     await t.undo('Back to Settings'); await t.d.waitFor(); await t.wait(200); same('the key is gone', [await t.d.getByLabel('Groq key').count(), await t.core(() => document.body.innerHTML.includes('sk-stand-in'))], [0, false]);
-    await t.tab('General'); same('the rest is there', [await t.d.getByLabel('Command after each turn').inputValue(), await hotkey.inputValue()], ['make fmt', 'foo']); await t.tab('Privacy & spend'); same('the cap too', await t.d.getByLabel('Cap in dollars per 24 hours').inputValue(), '9');
-    // a shortcut the system refuses: why, and the one before stays
-    await t.tab('General'); await t.core(() => { window.__S__.hotkey = '“foo” is not a shortcut: write it like Alt+Space or Cmd+Shift+K'; }); await hotkey.press('Enter'); await t.wait();
-    check('why it is not set', /Not set: “foo” is not a shortcut: write it like .*\. .* stays\./.test(await t.said(t.row('Global shortcut'))), await t.said(t.row('Global shortcut')));
-    await hotkey.fill('Alt+K'); check('typed on: no old word', !/Not set/.test(await t.said(t.row('Global shortcut')))); await t.core(() => { window.__S__.hotkey = null; }); await hotkey.press('Enter'); await t.wait(); check('set', /Saved\./.test(await t.said(t.row('Global shortcut'))));
+    await t.tab('General'); same('the rest is there', await t.d.getByLabel('Command after each turn').inputValue(), 'make fmt'); await t.tab('Privacy & spend'); same('the cap too', await t.d.getByLabel('Cap in dollars per 24 hours').inputValue(), '9');
+    await t.done();
+  },
+  // the quick-chat shortcut is pressed, not typed: what alone would be taken from every app is said, what the system refuses
+  // too, and the one before stays; while it listens that one is off, so that its own keys can be pressed again
+  async shortcut(b) {
+    const t = await open(b, 'General'), row = t.row('Global shortcut'), record = row.getByRole('button', { name: /^(Shortcut:|Press the keys|Record a shortcut)/ }), said = () => t.said(row);
+    const kept = () => t.core(() => localStorage.getItem('tazuna.hotkey')), asked = async () => (await t.sent('hotkey')).map((a) => a.keys), was = (await record.innerText()).trim(), n = async () => { const all = await asked(); return all.slice(from); };
+    let from = (await asked()).length;
+    await record.click(); await t.wait(); check('it listens and says so', await record.innerText() === 'Press the keys' && new RegExp(`Press the keys you want\\. Esc keeps ${was.replace(/\+/g, '\\+')}\\.`).test(await said()), await said()); same('the one in use is off meanwhile', await n(), ['']);
+    await t.k.press('KeyK'); await t.wait(); check('a letter alone is not taken', /K alone would be taken from every app/.test(await said()) && await record.innerText() === 'Press the keys', await said());
+    await t.k.press('Escape'); await t.wait(); same('Esc keeps the one before, Settings stay', [(await record.innerText()).trim(), (await n()).length, (await n()).at(-1) !== '', await t.d.count()], [was, 2, true, 1]);
+    from = (await asked()).length; await record.click(); await t.k.down('Control'); await t.k.down('Shift'); await t.wait(); check('the keys held so far', /^Ctrl\+Shift\+…$/.test(await record.innerText()), await record.innerText());
+    await t.k.press('KeyK'); await t.k.up('Shift'); await t.k.up('Control'); await t.wait(); same('pressed: set, kept, said', [await n(), await kept(), (await record.innerText()).trim(), /Saved\./.test(await said())], [['', 'Ctrl+Shift+K'], 'Ctrl+Shift+K', 'Ctrl+Shift+K', true]);
+    await t.core(() => { window.__S__.hotkey = ['Alt+J', 'another app has it']; }); from = (await asked()).length; await record.click(); await t.k.press('Alt+KeyJ'); await t.wait(200);
+    check('one the system refuses: why, and the one before stays', /Not set: another app has it\. Ctrl\+Shift\+K stays\./.test(await said()) && await kept() === 'Ctrl+Shift+K' && (await n()).at(-1) === 'Ctrl+Shift+K', [await said(), await n()]);
+    from = (await asked()).length; await record.click(); await t.d.getByText('Quick chat', { exact: true }).first().click(); await t.wait(); same('a press elsewhere keeps it', [(await record.innerText()).trim(), (await n()).at(-1)], ['Ctrl+Shift+K', 'Ctrl+Shift+K']);
+    await t.button('Turn off', row).click(); await t.wait(); same('off', [await kept(), (await n()).at(-1), (await record.innerText()).trim(), await t.button('Turn off', row).count()], ['', '', 'Record', 0]);
+    // closed while it listens: the one in use is back
+    await t.core(() => { window.__S__.hotkey = null; }); await record.click(); await t.k.press('Alt+KeyL'); await t.wait(); await record.click(); await t.wait(); await t.button('Close').click(); await t.wait(250); same('closed while it listens', (await asked()).at(-1), 'Alt+L');
     await t.done();
   },
   // a range typed by hand: an end past the other is said, neither moves by itself

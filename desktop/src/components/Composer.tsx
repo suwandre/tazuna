@@ -409,12 +409,12 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
           {!said.length && <span className="flex-1" />}
           {/* Stop stays while a draft waits to go after the reply (review 17: typing hid it, Esc alone was left), and the
               focus stays in the box once it is gone (review 18: it fell to the page) */}
-          {busy && <button onClick={() => { onStop?.(); box.current?.focus(); }} aria-label={stopping ? "Stopping" : "Stop"} title={stopping ? "Stopping… (click again to stop it at once)" : "Stop (Esc)"}
+          {busy && <button tabIndex={0} onClick={() => { onStop?.(); box.current?.focus(); }} aria-label={stopping ? "Stopping" : "Stop"} title={stopping ? "Stopping… (click again to stop it at once)" : "Stop (Esc)"}
             className="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas hover:bg-ink-2">
             {stopping ? <LoaderCircle size={14} strokeWidth={2} className="animate-spin" /> : <Square size={12} strokeWidth={2} fill="currentColor" />}</button>}
           {busy && !ready ? null
             // solid only when there is something to send (a faded accent read as broken)
-            : <button onClick={() => send()} aria-label="Send" title={readOnly ? "Read-only demo — no agent connected" : busy ? `Send after this reply (Enter; ${keysOf("⌘↵")} sends now)` : "Send (Enter)"} disabled={!ready}
+            : <button tabIndex={0} onClick={() => send()} aria-label="Send" title={readOnly ? "Read-only demo — no agent connected" : busy ? `Send after this reply (Enter; ${keysOf("⌘↵")} sends now)` : "Send (Enter)"} disabled={!ready}
                 className={`grid size-[30px] flex-none place-items-center rounded-full ${ready ? "bg-accent text-on-accent" : "border border-line bg-field text-faint"}`}><ArrowUp size={16} strokeWidth={1.75} /></button>}
     </>
   );
@@ -445,7 +445,7 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
               <MessageCircle size={13} strokeWidth={1.5} className="flex-none text-muted" />
               <span className="truncate">Continues from “{from.title}”</span>
               {busy && <span className="flex flex-none items-center text-faint"><Sep />Send when this reply ends</span>}
-              <button onClick={() => { setFrom(null); box.current?.focus(); }} aria-label={`Don't continue from “${from.title}”`} className="grid size-6 flex-none place-items-center rounded text-faint hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
+              <button tabIndex={0} onClick={() => { setFrom(null); box.current?.focus(); }} aria-label={`Don't continue from “${from.title}”`} className="grid size-6 flex-none place-items-center rounded text-faint hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
             </span>
           </div>
         )}
@@ -602,7 +602,7 @@ function Chip({ path, onImage, onRemove }: { path: string; onImage?: (path: stri
     <>
       <span title={src ? `${name}: click to preview` : path} className="inline-flex max-w-[260px] items-center gap-1 rounded-lg border border-line bg-field py-1 pl-1 pr-1 text-[12px] text-ink-2">
         {src ? (
-          <button type="button" onClick={() => setOpen(true)} aria-label={`Preview ${name}`}
+          <button type="button" tabIndex={0} onClick={() => setOpen(true)} aria-label={`Preview ${name}`}
             className="flex min-w-0 flex-1 items-center gap-1.5 rounded-md pr-1 text-left hover:text-ink">
             <img src={src} alt={name} onLoad={(e) => setDim([e.currentTarget.naturalWidth, e.currentTarget.naturalHeight])} className="size-7 flex-none rounded-md object-cover" />
             <span className="min-w-0 flex-1">
@@ -616,7 +616,7 @@ function Chip({ path, onImage, onRemove }: { path: string; onImage?: (path: stri
             <span className="truncate">{name}</span>
           </span>
         )}
-        <button type="button" onClick={onRemove} aria-label={`Remove ${name}`} title="Remove" className="grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
+        <button type="button" tabIndex={0} onClick={onRemove} aria-label={`Remove ${name}`} title="Remove" className="grid size-6 flex-none place-items-center rounded text-faint hover:bg-hover hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
       </span>
       {open && src && <Viewer pics={[{ src, name, path }]} dim={dim} onRemove={onRemove} onClose={() => setOpen(false)} />}
     </>
@@ -829,7 +829,7 @@ export function EffortPill({ composer: c }: { composer: ComposerBag }) {
   if (!c.session.effort) return null;
   return (
     <span className="relative">
-      <button disabled={c.busy || !c.onPickEffort || efforts.length < 2} onClick={() => { c.onModels?.(); setOpen(!open); }} aria-haspopup="menu" aria-expanded={open} title="Effort" className={pill}>
+      <button tabIndex={0} disabled={c.busy || !c.onPickEffort || efforts.length < 2} onClick={() => { c.onModels?.(); setOpen(!open); }} aria-haspopup="menu" aria-expanded={open} title="Effort" className={pill}>
         <Gauge size={14} strokeWidth={1.5} />{c.session.effort}
       </button>
       {open && <EffortMenu efforts={efforts} current={c.session.effort} onClose={() => setOpen(false)} onPick={(e) => { setOpen(false); c.onPickEffort?.(e); }} />}
@@ -846,7 +846,7 @@ export function LaterButton({ composer: c }: { composer: ComposerBag }) {
     <button role="menuitem" onClick={() => { setOpen(false); later.send(when); }} className={menuItem}><span className="flex-1">{label}</span><span className="text-[11.5px] tabular-nums text-faint">{hint}</span></button>);
   return (
     <span className="relative">
-      <button disabled={!later.ready} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} aria-label="Send later" title={later.ready ? "Send later, or again and again" : "Send later: write the message first"} className="block rounded-full px-2 py-[3px] text-muted hover:bg-hover disabled:opacity-40"><Clock size={14} strokeWidth={1.5} /></button>
+      <button tabIndex={0} disabled={!later.ready} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} aria-label="Send later" title={later.ready ? "Send later, or again and again" : "Send later: write the message first"} className="block rounded-full px-2 py-[3px] text-muted hover:bg-hover disabled:opacity-40"><Clock size={14} strokeWidth={1.5} /></button>
       {open && <Menu onClose={() => setOpen(false)} width={292}>
         {later.resetAt ? row("When the 5-hour limit resets", timeSaid(new Date(later.resetAt * 1000)), { kind: "reset" }) : null}
         {now.getHours() < 18 && row("This evening", timeSaid(new Date(day(0, 19) * 1000)), { kind: "once", at: day(0, 19) })}
@@ -860,7 +860,7 @@ export function LaterButton({ composer: c }: { composer: ComposerBag }) {
 
 export function AttachButton({ composer: c }: { composer: ComposerBag }) {
   return (
-    <button disabled={!c.onPickFiles} onClick={() => c.onPickFiles?.().then(c.attach)} title={c.readOnly ? "Attachments — available in the desktop app" : "Attach files or images (or drop them on the window)"}
+    <button tabIndex={0} disabled={!c.onPickFiles} onClick={() => c.onPickFiles?.().then(c.attach)} title={c.readOnly ? "Attachments — available in the desktop app" : "Attach files or images (or drop them on the window)"}
       className="rounded-full px-2 py-[3px] text-muted hover:bg-hover disabled:opacity-40"><Paperclip size={14} strokeWidth={1.5} /></button>
   );
 }
