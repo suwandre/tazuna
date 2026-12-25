@@ -125,15 +125,16 @@ $(".gone").innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 
 const purse = threads($<HTMLCanvasElement>(".cents canvas"), true, () => {}); purse.set([newest.bills[0], newest.bills[2]]); setTimeout(purse.play, 950);
 $$(".why b").forEach((b) => rise(b, 950, 1150));
 
-/** What stands above a picture: one after the other by itself, each as long as its ground takes to fill, until the visitor picks one. It rests while
- *  nobody sees it, and while the pointer is on it. */
+/** What stands above a picture: one after the other by itself, each as long as its ground takes to fill. A picked one starts from nothing and gets more
+ *  time; then it goes on. It rests while nobody sees it, while the pointer is on the picture or the keyboard is in it, and for good (until another is
+ *  picked) once the picture was used by hand: what someone works with must not change under them. */
 function ways(part: Element, over: Element, ms: number | number[], pick: (i: number, picked: boolean) => void) {
   const list = $(".ways", part), row = $(".row", list), all = $$<HTMLButtonElement>("button", row), about = $$(".about p", list), on = make("span", "on"); let at = 0, near = false, held = false; row.prepend(on);
   const lay = () => { const b = all[at]; on.style.cssText = `width:${b.offsetWidth}px;transform:translateX(${b.offsetLeft}px)`; };
   const mark = () => { all.forEach((b, k) => { b.classList.toggle("now", k === at); b.ariaPressed = String(k === at); }); about.forEach((p, k) => p.classList.toggle("now", k === at)); lay(); if (row.scrollWidth > row.clientWidth) row.scrollTo({ left: all[at].offsetLeft - (row.clientWidth - all[at].offsetWidth) / 2, behavior: calm.matches ? "auto" : "smooth" }); };
-  const go = (i: number, picked = false) => { at = i; list.style.setProperty("--ms", `${typeof ms === "number" ? ms : ms[i]}ms`); mark(); if (picked) list.classList.add("mine"); pick(i, picked); }, rest = () => list.classList.toggle("still", !near || held);
+  const go = (i: number, picked = false) => { at = i; list.style.setProperty("--ms", `${(typeof ms === "number" ? ms : ms[i]) * (picked ? 1.6 : 1)}ms`); list.classList.remove("mine"); all[i].classList.remove("now"); void row.offsetWidth; mark(); pick(i, picked); }, rest = () => list.classList.toggle("still", !near || held);
   all.forEach((b, i) => b.addEventListener("click", () => go(i, true))); list.addEventListener("animationend", (e) => { if (e.animationName === "pass") go((at + 1) % all.length); }); new ResizeObserver(lay).observe(row);
-  new IntersectionObserver(([e]) => { near = e.isIntersecting; rest(); }, { threshold: 0.4 }).observe(over); for (const e of [list, over]) { e.addEventListener("pointerenter", (x) => { held = (x as PointerEvent).pointerType === "mouse"; rest(); }); e.addEventListener("pointerleave", () => { held = false; rest(); }); }
+  new IntersectionObserver(([e]) => { near = e.isIntersecting; rest(); }, { threshold: 0.4 }).observe(over); over.addEventListener("pointerenter", (x) => { held = (x as PointerEvent).pointerType === "mouse"; rest(); }); over.addEventListener("pointerleave", () => { held = false; rest(); }); for (const e of [list, over]) { e.addEventListener("focusin", (x) => { if ((x.target as Element).matches(":focus-visible")) { held = true; rest(); } }); e.addEventListener("focusout", () => { held = over.matches(":hover"); rest(); }); }
   rest(); go(0); return { go, next: () => go((at + 1) % all.length, true), /** It was moved by other means: this one is it now. */ is(i: number) { at = i; list.classList.add("mine"); mark(); } };
 }
 
@@ -179,7 +180,7 @@ const shows = ways($(".app-part"), pane, 7200, (i) => { shown = i; if (roomy) vo
 const mount = () => {
   const f = document.createElement("iframe"), WIDE = 1440; f.src = `./window/index.html?look=${root.dataset.look ?? "dark"}`; f.title = "tazuna's desktop app, live, with made-up work in it"; f.tabIndex = -1; pane.append(f); new ResizeObserver(() => { f.style.transform = `scale(${pane.clientWidth / WIDE})`; }).observe(pane);
   // scrolling the page past the window must not get caught in it: it takes the mouse once that moves by itself, and the wheel once something was clicked
-  let last = 0, used = false; const open = (on: boolean) => { pane.classList.toggle("open", on); if (!on) used = false; };
+  let last = 0, used = false; const open = (on: boolean) => { pane.classList.toggle("taken", on); if (!on) used = false; };
   addEventListener("scroll", () => { last = performance.now(); open(false); }, { passive: true }); pane.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" && performance.now() - last > 250) open(true); }); pane.addEventListener("pointerleave", () => open(false));
   f.addEventListener("load", async () => {
     const w = f.contentWindow as Live | null; if (!w?.tazuna) return void f.remove(); const t = w.tazuna, d = w.document;

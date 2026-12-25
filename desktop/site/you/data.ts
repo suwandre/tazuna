@@ -1,6 +1,7 @@
 /** What a computer sends (sealed): one row per hour, model and way of paying. Nothing about what was asked, or where. */
 export type Row = { h: number; c: number; m: number; paid: boolean; usd: number; fresh: number; cached: number; out: number; n: number };
-export type Computer = { name: string; system: string; version: string; ago: number; linked: string };
+/** `c` is what its rows carry; an unlinked one stays as long as its numbers do. */
+export type Computer = { c: number; gone?: boolean; name: string; system: string; version: string; ago: number; linked: string };
 export type Plan = { name: string; left: number; resets: string };
 export type Data = { now: number; computers: Computer[]; models: string[]; rows: Row[]; plans: Plan[]; from: string };
 export const HOUR = 3600e3, DAY = 24 * HOUR;
@@ -24,14 +25,14 @@ export function sample(): Data {
     }
   }
   return { now: +now, rows, from: "sample", models: ["Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "DeepSeek V4.1 Flash", "GPT-6.3 Astra", "Qwen3.8 on your PC"],
-    computers: [{ name: "MacBook Pro", system: "macOS 27.3", version: "0.17.0", ago: 4, linked: "3 March" }, { name: "Workshop PC", system: "Windows 11", version: "0.17.0", ago: 62, linked: "3 March" }, { name: "Laptop at home", system: "Ubuntu 26.04", version: "0.16.1", ago: 1190, linked: "19 July" }],
+    computers: [{ c: 0, name: "MacBook Pro", system: "macOS 27.3", version: "0.17.0", ago: 4, linked: "3 March" }, { c: 1, name: "Workshop PC", system: "Windows 11", version: "0.17.0", ago: 62, linked: "3 March" }, { c: 2, name: "Laptop at home", system: "Ubuntu 26.04", version: "0.16.1", ago: 1190, linked: "19 July" }],
     plans: [{ name: "Claude, 5 hours", left: 64, resets: "in 2 h 14 min" }, { name: "Claude, week", left: 41, resets: "on Friday, 09:00" }] };
 }
 
 /** Numbers of this computer's own, only while the preview runs here (`node site/you/local.mjs` writes the file, git ignores it). */
 export async function mine(): Promise<Data | null> {
   if (!import.meta.env.DEV) return null;
-  try { const r = await fetch("./local.json"); return r.ok && r.headers.get("content-type")?.includes("json") ? await r.json() : null; } catch { return null; }
+  try { const r = await fetch("./local.json"); return r.ok && r.headers.get("content-type")?.includes("json") ? ((d: Data) => ({ ...d, computers: d.computers.map((c, i) => ({ ...c, c: i })) }))(await r.json()) : null; } catch { return null; }
 }
 
 export type Range = "7" | "30" | "12";
@@ -45,9 +46,9 @@ export function buckets(now: number, range: Range): Bucket[] {
   if (range === "12") return Array.from({ length: 12 }, (_, i) => { const d = new Date(midnight(now)); d.setDate(1); d.setMonth(d.getMonth() - 11 + i); const e = new Date(d); e.setMonth(e.getMonth() + 1); return { from: +d, to: +e, label: month(+d), tick: mon(+d), plan: 0, paid: 0, n: 0 }; });
   const n = +range; return Array.from({ length: n }, (_, i) => { const a = midnight(now, n - 1 - i), b = midnight(now, n - 2 - i); return { from: a, to: b, label: i === n - 1 ? "Today" : long(a), tick: n === 7 ? wday(a) : short(a), plan: 0, paid: 0, n: 0 }; });
 }
-export type Sum = { bars: Bucket[]; plan: number; paid: number; fresh: number; cached: number; out: number; n: number; models: { m: number; usd: number; paid: boolean; n: number }[]; computers: { usd: number; n: number }[]; ridges: { label: string; hours: number[] }[] };
+export type Sum = { bars: Bucket[]; plan: number; paid: number; fresh: number; cached: number; out: number; n: number; models: { m: number; usd: number; paid: boolean; n: number }[]; ridges: { label: string; hours: number[] }[] };
 export function sum(d: Data, range: Range, only: number | null): Sum {
-  const bars = buckets(d.now, range), first = bars[0].from, by = new Map<string, Sum["models"][number]>(), s: Sum = { bars, plan: 0, paid: 0, fresh: 0, cached: 0, out: 0, n: 0, models: [], computers: d.computers.map(() => ({ usd: 0, n: 0 })), ridges: [] };
+  const bars = buckets(d.now, range), first = bars[0].from, by = new Map<string, Sum["models"][number]>(), s: Sum = { bars, plan: 0, paid: 0, fresh: 0, cached: 0, out: 0, n: 0, models: [], ridges: [] };
   const weeks = range === "30" ? Array.from({ length: 5 }, (_, i) => ({ from: midnight(d.now, 6 + 7 * (4 - i)), label: i === 4 ? "This week" : `From ${short(midnight(d.now, 6 + 7 * (4 - i)))}` })) : bars.map((b) => ({ from: b.from, label: range === "7" ? (b.label === "Today" ? "Today" : wday(b.from)) : b.tick }));
   s.ridges = weeks.map((w) => ({ label: w.label, hours: Array(24).fill(0) }));
   for (const r of d.rows) {
@@ -55,11 +56,20 @@ export function sum(d: Data, range: Range, only: number | null): Sum {
     let k = weeks.length - 1; while (k >= 0 && r.h < weeks[k].from) k--; if (k >= 0) s.ridges[k].hours[new Date(r.h).getHours()] += r.n;
     if (r.h < first) continue;
     let i = bars.length - 1; while (r.h < bars[i].from) i--;
-    bars[i][r.paid ? "paid" : "plan"] += r.usd; bars[i].n += r.n; s[r.paid ? "paid" : "plan"] += r.usd; s.fresh += r.fresh; s.cached += r.cached; s.out += r.out; s.n += r.n; s.computers[r.c].usd += r.usd; s.computers[r.c].n += r.n;
+    bars[i][r.paid ? "paid" : "plan"] += r.usd; bars[i].n += r.n; s[r.paid ? "paid" : "plan"] += r.usd; s.fresh += r.fresh; s.cached += r.cached; s.out += r.out; s.n += r.n;
     const key = `${r.m}${r.paid}`, m = by.get(key) ?? { m: r.m, usd: 0, paid: r.paid, n: 0 }; m.usd += r.usd; m.n += r.n; by.set(key, m);
   }
   s.models = [...by.values()].sort((a, b) => b.usd - a.usd || b.n - a.n); return s;
 }
+/** How this time compares with as much time right before it, up to the same hour; nothing when there is too little to compare with. */
+export function change(d: Data, range: Range, only: number | null): string {
+  if (range === "12") return ""; const days = +range, from = buckets(d.now, range)[0].from, back = midnight(from, days); let now = 0, then = 0;
+  if (!d.rows.some((r) => r.h < back + DAY)) return "";
+  for (const r of d.rows) if (only === null || r.c === only) { if (r.h >= from) now += r.usd; else if (r.h >= back && r.h <= d.now - days * DAY) then += r.usd; }
+  if (then < 0.5) return ""; const x = now / then, by = Math.round(Math.abs(x - 1) * 100), before = `the ${range === "7" ? "seven" : "thirty"} days before`;
+  return by < 2 ? `About as much as in ${before}` : x >= 3 ? `${Math.round(x)} times as much as in ${before}` : `${by}% ${x > 1 ? "more" : "less"} than in ${before}`;
+}
+export const older = (a: string, b: string) => a.localeCompare(b, "en", { numeric: true }) < 0;
 export const usd = (v: number) => (v >= 1000 ? `$${Math.round(v).toLocaleString("en-US")}` : v >= 100 ? `$${v.toFixed(0)}` : `$${v.toFixed(2)}`);
 export const many = (v: number) => (v >= 1e9 ? `${(v / 1e9).toFixed(1)}B` : v >= 1e6 ? `${(v / 1e6).toFixed(v < 1e7 ? 1 : 0)}M` : v >= 1e3 ? `${Math.round(v / 1e3)}K` : String(Math.round(v)));
 export const ago = (min: number) => (min < 1 ? "just now" : min < 60 ? `${min} min ago` : min < 1440 ? `${Math.round(min / 60)} h ago` : `${Math.round(min / 1440)} days ago`);
