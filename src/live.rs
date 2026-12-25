@@ -190,6 +190,11 @@ pub const HANDOFF_ONCE: &str = "once only: the agent is answering a chat's quest
 /// The scope of a destructive command auto asks about (risky.rs): yes or no, never always (design review 13).
 pub const RISKY_ONCE: &str = "once only: auto asks before a destructive command";
 
+/// Whether a chat may hand its message to the agent (TAZUNA_CHAT_HANDOFF=0: benchmarks of the plain model).
+pub fn handoff_on() -> bool {
+    std::env::var_os("TAZUNA_CHAT_HANDOFF").is_none_or(|v| v != "0")
+}
+
 /// The chat profile's system prompt (both paths, and the router's chat answers): the one line, on the own loop the model
 /// and route tazuna sent it to (asked "what model are you?", DeepSeek V4.1 Flash on Mortera answered Claude, then GPT,
 /// 2026-11-30), said as what was requested and not as a fact: the user asks to catch a provider that serves another model,
@@ -202,7 +207,7 @@ pub fn chat_prompt(today: &str, own: Option<(&str, &str)>) -> String {
         format!(" tazuna sends this conversation to the model {model} through {host}; you cannot check which model really answers. Asked what model you are, say that it was sent to {model} through {host} and that you cannot verify that yourself.")
     });
     let mut p = format!("{CHAT_PROMPT}{name} Today is {today}.");
-    if std::env::var_os("TAZUNA_CHAT_HANDOFF").is_none_or(|v| v != "0") {
+    if handoff_on() {
         p.push(' ');
         p.push_str(CHAT_HANDOFF);
     }
@@ -224,6 +229,21 @@ pub fn hands_off(reply: &str) -> bool {
     const LIVE: [&str; 12] = ["live market", "live data", "live feed", "live prices", "real-time data", "real-time access", "real-time prices",
         "realtime data", "browse the web", "browse the internet", "internet access", "access to the internet"];
     head.split(['.', '!', '?', ';', '\n']).any(|sentence| NO.iter().any(|n| sentence.contains(n)) && LIVE.iter().any(|l| sentence.contains(l)))
+}
+
+/// A chat's reply that opens by saying the question is past what it learned, or that it did not look it up, instead of
+/// handing it over: marked as the hand-off it should have been, so that all that follows takes it for one. The user met it
+/// as "4.0.0 came out after my training data, so I don't know its exact changes", where another harness would have looked
+/// (2026-12-25). Tried on 3,155 recorded chat answers and the 1,123 ordinary ones of bench/handoff.py: two and none caught,
+/// both questions to be looked up. Never for the agent's own answer, which may well open so before what it found.
+pub fn past_training(reply: &str) -> Option<String> {
+    let head: String = reply.trim_start().chars().take(400).collect::<String>().to_lowercase().replace('\u{2019}', "'");
+    const UNKNOWN: [&str; 9] = ["don't know", "do not know", "didn't know", "haven't ", "have not ", "hadn't ", "not aware", "can't ", "cannot "];
+    const PAST: [&str; 12] = ["after my training", "after my knowledge", "past my training", "past my knowledge", "beyond my training", "beyond my knowledge",
+        "since my training", "my knowledge stops", "my knowledge ends", "my training stops", "my training ends", "my training data ends"];
+    const NOT_LOOKED: [&str; 8] = ["i haven't looked it up", "i haven't looked that up", "i haven't looked this up", "i have not looked it up", "i can't look it up", "i can't look that up", "i can't look up", "i cannot look up"];
+    let says = |s: &str| NOT_LOOKED.iter().any(|p| s.contains(p)) || (UNKNOWN.iter().any(|u| s.contains(u)) && PAST.iter().any(|p| s.contains(p)));
+    (!hands_off(reply) && head.split(['.', '!', '?', ';', '\n']).any(says)).then(|| format!("{HANDOFF} {}", reply.trim_start()))
 }
 
 /// A chat message with the exchanges before it that its conversation does not hold (question, answer): a router chat
@@ -3079,6 +3099,10 @@ impl Live {
                         if let Some(id) = e["tazuna_settling"].as_str() {
                             self.settling.push((id.into(), None, Some(self.generation)));
                         }
+                        if self.profile == Profile::Chat && self.handoff.is_none() && self.mode != "headless" && e["subtype"] == "success" && e["is_error"] != true
+                            && handoff_on() && let Some(r) = e["result"].as_str().and_then(past_training) {
+                            e["result"] = json!(r);
+                        }
                         // the message it answers, for the conversation's exchanges (`track`)
                         if let Some(run) = self.runs.front().filter(|r| r.prompt != BACKGROUND_PROMPT) {
                             e["tazuna_prompt"] = json!(run.prompt);
@@ -3156,7 +3180,7 @@ impl Live {
         let success = self.last_result.as_ref().is_some_and(|r| r["subtype"] == "success" && r["is_error"] != true);
         // the chat replied [[agent]]: its message goes to the agent (main.rs does the same for the router's chat answers)
         let reply = self.last_result.as_ref().and_then(|r| r["result"].as_str()).unwrap_or_default();
-        if self.profile == Profile::Chat && self.mode != "headless" && success && hands_off(reply) {
+        if self.profile == Profile::Chat && self.handoff.is_none() && self.mode != "headless" && success && hands_off(reply) {
             // its question, read before `finish_front` starts the next message: the agent takes it with the exchanges the
             // chat saw, before the messages sent after it (and after any hand-off waiting before it). The chat's conversation
             // goes on as it is, the marker in it; its next message carries the agent's answer (`start_run`)
@@ -4904,6 +4928,21 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_that_says_it_does_not_know_what_is_past_its_training_hands_off() {
+        for yes in ["I don\u{2019}t know about it from memory, since my knowledge stops around mid-2026. If it happened later, tell me more.",
+            "Set `FLASH_SIZE` first. One caveat: 4.0.0 came out after my training data, so I don't know its exact changes.",
+            "I haven't looked it up, but the usual answer is 12.", "Honest answer: I can't look up today's headlines."] {
+            let r = past_training(yes).unwrap_or_else(|| panic!("{yes}"));
+            assert!(hands_off(&r) && r.ends_with(yes));
+        }
+        for no in ["My knowledge stops in October 2026.", "Models can't answer what came after their training.", "You can't look up a key by its value in a HashMap; keep a second map.",
+            "I don't know your budget, so here are three plans.", "[[agent]]", ""] {
+            assert!(past_training(no).is_none(), "{no}");
+        }
+        assert!(past_training(&format!("{} I don't know what came after my training.", "Halvings cut issuance. ".repeat(20))).is_none(), "past the opening: an answer");
+    }
+
+    #[test]
     fn the_fields_and_sites_rules_go_out_only_when_switched_on() {
         assert_eq!(own_rules(false, false, false, false), format!("{API_RULE}{PLAN_RULE}"), "off: the prompt's bytes as before");
         assert_eq!(own_rules(true, false, false, false), format!("{API_SCOPE_RULE}{PLAN_RULE}"));
@@ -5504,7 +5543,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_mode_change_during_a_hand_off_waits_for_the_session() {
-        let (mut live, dir) = stub::live("handoff-mode");
+        let (mut live, dir) = stub::live("handoff-asks");
         (live.profile, live.permission_mode) = (Profile::Chat, "default".into());
         live.resume("chat-1");
         live.send_agent("how full is my disk?").unwrap();
@@ -6615,6 +6654,16 @@ mod tests {
         stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "The text [[agent]] is tazuna's hand-off.", "total_cost_usd": 0.001}));
         assert_eq!(kinds(&live.poll()), ["result"]);
         assert!(live.profile == Profile::Chat && !live.handing_off());
+        // one that says it does not know what is past its training goes there too; the agent's own answer may open so
+        let late = "I don't know about it from memory, since my knowledge stops in 2026.";
+        for (said, kind) in [(late, vec!["result", "harness_handoff"]), ("I hadn't heard, it came after my training: the web says it was fixed.", vec!["result", "harness_process_end"])] {
+            if live.idle() {
+                live.runs.push_back(Run::new("did you hear of the exploit?", 0.0, &live.cwd));
+            }
+            stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": said, "total_cost_usd": 0.001}));
+            assert_eq!(kinds(&live.poll()), kind);
+        }
+        assert!(live.profile == Profile::Chat && live.idle());
         // /agent and "send to agent" there: the same agent, under its own line
         let (_, e) = live.send_agent("how full is my disk?").unwrap();
         assert!(e["type"] == "harness_user" && live.handing_off() && live.profile == Profile::Lean);

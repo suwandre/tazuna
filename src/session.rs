@@ -2542,7 +2542,7 @@ impl Session {
                 let last = self.blocks.iter().rposition(|b| matches!(b, Block::Prompt(_)));
                 let at = self.blocks.iter().rposition(|b| matches!(b, Block::Prompt(p) if *p == q)).or(last);
                 let from = at.map_or(0, |i| i + 1);
-                let marker = self.blocks[from..].iter().position(|b| matches!(b, Block::Text { text, .. } if crate::live::hands_off(text)));
+                let marker = self.blocks[from..].iter().position(|b| matches!(b, Block::Text { text, .. } if crate::live::hands_off(text) || crate::live::past_training(text).is_some()));
                 if let Some(m) = marker.map(|i| from + i) {
                     let think = self.blocks[..m].iter().rev().take_while(|b| matches!(b, Block::Thinking { .. })).count();
                     let done = self.blocks[m..].iter().position(|b| matches!(b, Block::Done(_))).map(|i| m + i);

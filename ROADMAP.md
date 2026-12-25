@@ -340,6 +340,8 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-25, a chat's reply that opens with "past my training, so I don't know" is a hand-off as well (the user: other harnesses "wouldve searched about it directly", people "might think tazuna is dumber because of this chat mode"). By its wording,
+  since the prompt's line already asks for it and a longer one made ordinary answers shorter (0.1.194). Free to check: 2 of 3,155 recorded answers caught, both rightly, 0 of 1,123 ordinary ones. Tools in the chat itself stay out: measured no better, and dearer (0.1.123).
 - 2026-12-25, 0.17.0 comes without a relay: phones go through the user's own Tailscale, and `phone.tazuna.fyi` serves the author's computers alone (the user's yes). Reason: a relay open to everybody is a public service, and in Germany
   that needs a name and a postal address on it, which the user is not sure about. What it costs: a first setup of three steps in another app, shown one after the other. What it gains: nothing of ours in between, and the page from
   the user's own computer. A relay can be set (`tazuna phone relay`), so ours can be switched on for all with one line once an address is published.

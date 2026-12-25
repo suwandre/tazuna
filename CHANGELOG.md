@@ -26,6 +26,8 @@ What changes for you:
 - **Usage at a glance** on the phone: what is left of each plan and balance, tokens and spend for a day, a week and a month.
 - **Nobody in between.** It is your own private network, everything is sealed between the two as well, and the page itself comes from your computer. [Who is trusted with what](docs/PHONE.md#who-is-trusted-with-what).
   Without Tailscale: [a relay of your own](docs/PHONE.md#a-relay-of-your-own), with `tazuna phone relay`.
+- **A chat that doesn't know looks it up.** A question that needs the web or your files goes from a chat to the agent by itself. A few answers slipped through with "that came out after my training data, so I don't know": now those go to the
+  agent too. On 3,155 recorded chat answers the rule caught two, both rightly, and none of 1,123 ordinary benchmark answers.
 - **Claude's questions can be answered in the terminal too,** with the arrows or a number. Until now it offered only yes or no there, not the choices.
 - **`/keys` and longer notes wrap** in a narrow terminal, such as one on a phone over SSH.
 - **A reply still running is no longer shown as cut off in a second window.** Another window on the conversation, or a phone, said "It ended before its answer was done." Where Claude had gone on by
