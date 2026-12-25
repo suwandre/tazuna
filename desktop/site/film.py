@@ -87,6 +87,21 @@ def pack(frames, before, longest=900):
     return reel, before
 
 
+def brisk(reel, typing=620, work=1650, gap=34):
+    """The first film, cut to what somebody waits for: it asks its question after `typing` + `work` milliseconds. Every step stays, in its order;
+    pictures that would follow each other within `gap` go into one."""
+    sent = next(i for i, f in enumerate(reel) if any("Working" in lines[n] for n in f[2::2]))
+    clock = lambda part, ms: [ms * sum(f[0] for f in part[:i + 1]) / max(1, sum(f[0] for f in part)) for i in range(len(part))]
+    at = [*clock(reel[:sent], typing), *(typing + t for t in clock(reel[sent:], work))]
+    out, rows, last = [], {}, 0
+    for i, (f, t) in enumerate(zip(reel, at)):
+        rows.update(zip(f[1::2], f[2::2]))
+        if i == 0 or t - last >= gap or i == len(reel) - 1:
+            out.append([round(t - last), *(x for r in rows.items() for x in r)])
+            rows, last = {}, t
+    return out
+
+
 def told(film, kind):
     """What was written, and its colours with both looks' values (each part of the page has a sheet of its own: the views' comes with them)."""
     (here / f"{kind}.css").write_text("".join(f".{kind} .{k}{n}{{{'color' if k == 'a' else 'background'}:light-dark({','.join('#' + x for x in looks(c, INK if k == 'a' else BACK))})}}\n" for k, all in used.items() for c, n in all.items()))
@@ -109,7 +124,10 @@ yes, no = load("yes"), load("no")
 at = {n: float((out / f"{n}.asked").read_text()) for n in ("yes", "no")}
 part = lambda film, n, after: [f for f in film if (f["t"] > at[n]) == after]
 ask, stop = pack(part(yes, "yes", False), None)
-film = {"ask": ask, "yes": pack(part(yes, "yes", True), stop)[0], "no": pack(part(no, "no", True), stop)[0], "lines": lines}
+film = {"ask": brisk(ask), "yes": pack(part(yes, "yes", True), stop)[0], "no": pack(part(no, "no", True), stop)[0], "lines": lines}
+used_lines = sorted({n for k in ("ask", "yes", "no") for f in film[k] for n in f[2::2]} | set(stop))
+number = {n: i for i, n in enumerate(used_lines)}
+film = {**{k: [[f[0], *(x for r, n in zip(f[1::2], f[2::2]) for x in (r, number[n]))] for f in film[k]] for k in ("ask", "yes", "no")}, "lines": [lines[n] for n in used_lines]}
 (here / "film.json").write_text(json.dumps(film, ensure_ascii=False, separators=(",", ":")) + "\n")
 (here / "terminal.html").write_text("".join(f"<div>{lines[n]}</div>" for n in stop) + "\n")
 told(film, "film")

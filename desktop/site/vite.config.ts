@@ -21,7 +21,7 @@ const weight: Plugin = { name: "weight", apply: "build", closeBundle() {
   const css = used.filter((f) => f.endsWith(".css")).map((f) => readFileSync(`${out}/${f}`, "utf8")).join(""), fonts = [...css.matchAll(/url\((?:\.\/|\/assets\/)?([^)]+\.woff2)\)/g)].map((m) => `assets/${m[1].split("/").at(-1)}`);
   const js = readdirSync(`${out}/assets`).filter((f) => f.endsWith(".js") && !/^you/.test(f));
   const size = (f: string) => (/\.(css|js|html)$/.test(f) ? gzipSync(readFileSync(`${out}/${f}`), { level: 9 }).length : statSync(`${out}/${f}`).size), sum = (all: string[]) => Math.round(all.reduce((n, f) => n + size(f), 0) / 1000);
-  const every = [...new Set(["index.html", ...used, ...fonts, ...js.map((f) => `assets/${f}`)])].filter((f) => !/-light-|silk.*avif/.test(f) && !/\/you/.test(f)), large = every.filter((f) => !/(side|automations|models|usage)-dark/.test(f));
+  const every = [...new Set(["index.html", ...used, ...fonts, ...js.map((f) => `assets/${f}`)])].filter((f) => !/-light-|silk.*avif/.test(f) && !/\/you/.test(f)), large = every.filter((f) => !/(side|automations|models)-dark/.test(f));
   // (what the window asks for when it opens: its page, its script and style, and the fonts it writes in)
   const door = readFileSync(`${app}/index.html`, "utf8"), window = ["window/index.html", ...[...door.matchAll(/(?:src|href)="\.\/(assets\/[^"]+)"/g)].map((m) => `window/${m[1]}`), ...readdirSync(`${app}/assets`).filter((f) => /^(geist|source-serif-4-latin-wght-normal).*woff2$/i.test(f)).map((f) => `window/assets/${f}`)];
   writeFileSync(`${out}/index.html`, page.replace("<!--with-->", String(sum([...large, ...window]))).replace("<!--without-->", String(sum(every))));

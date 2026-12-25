@@ -2,6 +2,7 @@ import { RIBBON, silk, type View } from "./silk.ts";
 import film from "./film.json";
 import { app, before, beside, from, idle, loops, NEEDS, newest, pairs, pc, tasks, type Line, type System } from "./numbers.ts";
 import { threads, type End } from "./threads.ts";
+import talkDark from "./img/talk-dark.avif"; import talkLight from "./img/talk-light.avif"; import reviewDark from "./img/review-dark.avif"; import reviewLight from "./img/review-light.avif"; import usageDark from "./img/usage-dark.avif"; import usageLight from "./img/usage-light.avif";
 import { dots, plan, tiles } from "./tiles.ts";
 
 const $ = <T extends Element = HTMLElement>(s: string, e: ParentNode = document) => e.querySelector<T>(s)!, $$ = <T extends Element = HTMLElement>(s: string, e: ParentNode = document) => [...e.querySelectorAll<T>(s)];
@@ -35,7 +36,7 @@ const OS: Record<string, { cmd: string; file: string; hint: string }> = {
   Windows: { cmd: `irm ${RAW}install.ps1 | iex`, file: "x64-setup.exe", hint: "The command is for PowerShell and needs Git for Windows." },
   Linux: { cmd: `curl -fsSL ${RAW}install.sh | sh`, file: "amd64.AppImage", hint: 'As an AppImage. <a href="https://github.com/suwandre/tazuna/releases">Packages for Debian and Fedora</a>' },
 }, gets = $$(".get:not(.small)"), apps = $$<HTMLAnchorElement>(".get .app"), agent = navigator.userAgent;
-const system = (os: string) => { apps.forEach((a) => { a.href = APP + OS[os].file; say($("span", a), `Download for ${os}`); }); gets.forEach((g) => { const o = OS[os]; say($(".os span", g), os); say($("code", g), o.cmd); const h = g.querySelector(".hint"); if (h) h.innerHTML = o.hint; $$(".pick li", g).forEach((l) => (l.ariaSelected = String(l.textContent === os))); }); };
+const system = (os: string) => { apps.forEach((a) => { a.href = APP + OS[os].file; if (a.closest(".small")) say($("span", a), `Download for ${os}`); }); gets.forEach((g) => { const o = OS[os]; say($(".os span", g), os); say($("code", g), o.cmd); const h = g.querySelector(".hint"); if (h) h.innerHTML = o.hint; $$(".pick li", g).forEach((l) => (l.ariaSelected = String(l.textContent === os))); }); };
 for (const g of gets) {
   const open = $<HTMLButtonElement>(".os", g), list = $(".pick", g), copy = $<HTMLButtonElement>(".copy", g); list.append(...Object.keys(OS).map((os) => Object.assign(document.createElement("li"), { role: "option", tabIndex: -1, textContent: os })));
   const show = (on: boolean, back = true) => { list.hidden = !on; open.ariaExpanded = String(on); if (on) ($("[aria-selected=true]", list) as HTMLElement).focus({ preventScroll: true }); else if (back) open.focus({ preventScroll: true }); };
@@ -92,7 +93,7 @@ const kinds = $(".from > .tabs"); kinds.append(...Object.keys(from).map((who) =>
 tabs(kinds, (b) => { tool = b.textContent!; say($(".whom b"), tool); $(".from thead .them").textContent = tool; rows($(".does"), from[tool].work, tool); needs(); }, (b) => b.textContent === "Claude Code");
 
 // what the threads are doing, from where the page is: a loose sheet gathered at the terminal, then behind the three places, and loose again at the end
-const ride = $(".ride"), glass = $(".glass"), bar = $("header"), set = $(".set"), last = $(".last");
+const ride = $(".ride"), glass = $(".stack"), bar = $("header"), set = $(".set"), last = $(".last");
 const view = (): View => {
   const w = innerWidth, h = innerHeight, small = w < 1001, g = (p: number[], dy: number) => p.map((v, i) => (i % 2 ? v * h + dy : v * w)), base = { a: RIBBON, b: RIBBON, t: 0, wide: [h * 0.4, h * 0.1, h * 0.6] as [number, number, number] };
   const end = last.getBoundingClientRect().top; if (end < h) return { ...base, alpha: soft((h * (small ? 0.6 : 0.8) - end) / (h * 0.55)), guide: g(small ? [1.4, 0.0, 0.5, 0.05, 0.6, 0.5, -0.4, 0.3] : [1.12, -0.1, 0.62, -0.1, 0.58, 0.72, -0.12, 0.34], end * 0.9) };
@@ -100,7 +101,7 @@ const view = (): View => {
   const at = glass.getBoundingClientRect(), out = ride.getBoundingClientRect().bottom;
   return { ...base, wide: small ? [h * 0.2, h * 0.09, h * 0.05] : [h * 0.46, h * 0.13, h * 0.07], alpha: soft(out / (h * 0.6)), guide: [...g(small ? [-0.4, 0.05, 0.35, -0.22, 2.2, 0.06] : [-0.14, 0.02, 0.36, -0.3, 0.94, -0.08], -scrollY * 0.4), at.left + at.width * (small ? 0.9 : 0.6), at.top + 40] };
 };
-const free = (e: PointerEvent) => e.button === 0 && e.pointerType === "mouse" && !(e.target as Element).closest?.("a, button, code, p, .get, .glass, header") && !!(e.target as Element).closest?.(".ride, .last");
+const free = (e: PointerEvent) => e.button === 0 && e.pointerType === "mouse" && !(e.target as Element).closest?.("a, button, code, p, .get, .device, header") && !!(e.target as Element).closest?.(".ride, .last");
 const reins = silk($("canvas"), view, (e) => { if (!free(e)) return false; root.classList.add("pulled"); return true; }); if (!reins.ok) root.classList.add("plain");
 
 // the headline's last word: the mark runs open into it and closes again, over and over, while it is seen. A click turns it, a finger or the mouse pulls it
@@ -118,18 +119,19 @@ word.addEventListener("pointerdown", (e) => {
   word.addEventListener("pointermove", move); word.addEventListener("pointerup", up); word.addEventListener("pointercancel", up);
 });
 
-// what the three numbers mean, in small squares, and the numbers count along
+// what the three numbers mean, each in a small drawing of what stands further down (the balance is in the page itself), and the numbers count along
 const cell = (name: string, i = 0) => { const s = make("s", name); s.style.setProperty("--i", String(i)); return s; }, some = (n: number, name: string) => Array.from({ length: n }, (_, i) => cell(name, i)), group = (...c: HTMLElement[]) => { const e = make("em"); e.append(...c); return e; };
-$(".cents").append(...some(64, ""), ...some(36, "v")); $(".gone").append(group(...some(5, "o")), ...loops.slice(1).map(([, m]) => group(...some(m.reduce((n, x) => n + x[3], 0), "x")))); $(".tens").append(group(cell("v")), group(...some(21, "n")));
+$(".gone").innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 10.5 4.8 4.8L17 5.2"/></svg>'; $(".gone").append(...loops.slice(1).map(([, m]) => group(...some(m.reduce((n, x) => n + x[3], 0), ""))));
+const purse = threads($<HTMLCanvasElement>(".cents canvas"), true, () => {}); purse.set([newest.bills[0], newest.bills[2]]); setTimeout(purse.play, 950);
 $$(".why b").forEach((b) => rise(b, 950, 1150));
 
 /** What stands above a picture: one after the other by itself, each as long as its ground takes to fill, until the visitor picks one. It rests while
  *  nobody sees it, and while the pointer is on it. */
-function ways(part: Element, over: Element, ms: number, pick: (i: number, picked: boolean) => void) {
-  const list = $(".ways", part), row = $(".row", list), all = $$<HTMLButtonElement>("button", row), about = $$(".about p", list), on = make("span", "on"); let at = 0, near = false, held = false; list.style.setProperty("--ms", `${ms}ms`); row.prepend(on);
+function ways(part: Element, over: Element, ms: number | number[], pick: (i: number, picked: boolean) => void) {
+  const list = $(".ways", part), row = $(".row", list), all = $$<HTMLButtonElement>("button", row), about = $$(".about p", list), on = make("span", "on"); let at = 0, near = false, held = false; row.prepend(on);
   const lay = () => { const b = all[at]; on.style.cssText = `width:${b.offsetWidth}px;transform:translateX(${b.offsetLeft}px)`; };
   const mark = () => { all.forEach((b, k) => { b.classList.toggle("now", k === at); b.ariaPressed = String(k === at); }); about.forEach((p, k) => p.classList.toggle("now", k === at)); lay(); if (row.scrollWidth > row.clientWidth) row.scrollTo({ left: all[at].offsetLeft - (row.clientWidth - all[at].offsetWidth) / 2, behavior: calm.matches ? "auto" : "smooth" }); };
-  const go = (i: number, picked = false) => { at = i; mark(); if (picked) list.classList.add("mine"); pick(i, picked); }, rest = () => list.classList.toggle("still", !near || held);
+  const go = (i: number, picked = false) => { at = i; list.style.setProperty("--ms", `${typeof ms === "number" ? ms : ms[i]}ms`); mark(); if (picked) list.classList.add("mine"); pick(i, picked); }, rest = () => list.classList.toggle("still", !near || held);
   all.forEach((b, i) => b.addEventListener("click", () => go(i, true))); list.addEventListener("animationend", (e) => { if (e.animationName === "pass") go((at + 1) % all.length); }); new ResizeObserver(lay).observe(row);
   new IntersectionObserver(([e]) => { near = e.isIntersecting; rest(); }, { threshold: 0.4 }).observe(over); for (const e of [list, over]) { e.addEventListener("pointerenter", (x) => { held = (x as PointerEvent).pointerType === "mouse"; rest(); }); e.addEventListener("pointerleave", () => { held = false; rest(); }); }
   rest(); go(0); return { go, next: () => go((at + 1) % all.length, true), /** It was moved by other means: this one is it now. */ is(i: number) { at = i; list.classList.add("mine"); mark(); } };
@@ -138,14 +140,23 @@ function ways(part: Element, over: Element, ms: number, pick: (i: number, picked
 // the terminal: a recording of the real one (film.mjs). It runs up to its question and waits; the visitor's answer decides how it ends
 type Reel = number[][]; const reel = film as unknown as { ask: Reel; yes: Reel; no: Reel; lines: string[] }, pre = $(".glass pre"), ask = $(".ask"), saying = $(".ask p"), buttons = $(".ask span"); let take = 0, waits = false;
 const draw = (f: number[], on: Element = pre, lines = reel.lines) => { for (let i = 1; i < f.length; i += 2) on.children[f[i]].innerHTML = lines[f[i + 1]]; };
-const inSight = (e: Element) => { const r = e.getBoundingClientRect(); return !document.hidden && r.bottom > 80 && r.top < innerHeight - 60; }, seenNow = () => inSight(glass);
+const inSight = (e: Element) => { const r = e.getBoundingClientRect(); return !document.hidden && r.bottom > 80 && r.top < innerHeight - 60; }, seenNow = () => inSight(glass) && device.dataset.at === "0";
 /** Plays a part; it stands still while nobody can see it, and stops when another part begins. */
-const play = async (part: Reel, on: (i: number) => void = () => {}) => { const me = ++take; if (calm.matches) { part.forEach((f) => draw(f)); return true; } for (const [i, f] of part.entries()) { await wait(f[0]); while (me === take && !seenNow()) await wait(300); if (me !== take) return false; draw(f); on(i); } return me === take; };
+const play = async (part: Reel) => { const me = ++take; if (calm.matches) { part.forEach((f) => draw(f)); return true; } let due = performance.now(); for (const f of part) { due += f[0]; const left = due - performance.now(); if (left > 3) await wait(left); while (me === take && !seenNow()) { await wait(250); due = performance.now(); } if (me !== take) return false; draw(f); } return me === take; };
 const button = (name: string, key: string, words: string, go: () => void) => { const b = make("button", `btn ${name}`, words) as HTMLButtonElement; b.type = "button"; if (key) b.append(make("kbd", "", key)); b.addEventListener("click", go); return b; };
 const question = () => { waits = true; saying.textContent = "It wants to rewrite your branch."; buttons.replaceChildren(button("line", "n", "Decline", () => void answer(false)), button("full", "y", "Allow", () => void answer(true))); ask.classList.add("on"); reins.send(-1); };
-const answer = async (yes: boolean) => { if (!waits) return; waits = false; ask.classList.remove("on"); reins.send(1); if (!(await play(yes ? reel.yes : reel.no))) return; saying.textContent = yes ? "Pushed, because you said yes." : "Not pushed, because you said no."; buttons.replaceChildren(button("line", "", "Play it again", () => void begin())); ask.classList.add("on"); };
-const begin = async () => { waits = false; ask.classList.remove("on"); if (!calm.matches) pre.querySelectorAll("div").forEach((d) => (d.innerHTML = "")); if (await play(reel.ask)) { await wait(calm.matches ? 0 : 500); question(); } };
+const answer = async (yes: boolean) => { if (!waits) return; waits = false; two.is(0); ask.classList.remove("on"); reins.send(1); if (!(await play(yes ? reel.yes : reel.no))) return; saying.textContent = yes ? "Pushed, because you said yes." : "Not pushed, because you said no."; buttons.replaceChildren(button("line", "", "Play it again", () => void begin()), button("line", "", "See the desktop app", () => two.go(1, true))); ask.classList.add("on"); };
+const begin = async () => { waits = false; ask.classList.remove("on"); if (!calm.matches) pre.querySelectorAll("div").forEach((d) => (d.innerHTML = "")); if (await play(reel.ask)) { await wait(calm.matches ? 0 : 120); question(); } };
 addEventListener("keydown", (e) => { if (waits && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "y" || e.key === "n") && seenNow() && !(e.target as Element).closest?.("[role=listbox]")) void answer(e.key === "y"); });
+
+// beside it the desktop app, for a quick look (the live one has its own part further down): three pictures, and a pointer that clicks its way through them.
+// The two windows lie on each other like cards; the one behind comes forward by its tab, by a click on it, or when the terminal has waited long enough
+const STILLS = { dark: [talkDark, reviewDark, usageDark], light: [talkLight, reviewLight, usageLight] }, device = $(".device"), peek = $(".peek"), still = $(".glance"), hand = $(".hand"), STEPS = [[1, 82.4, 23.8], [2, 6.3, 98.4], [0, 74.6, 7]]; let looks: HTMLImageElement[] = [], peeks = 0;
+const load = () => { const set = STILLS[root.dataset.look === "light" ? "light" : "dark"]; if (!looks.length) { looks = set.map(() => Object.assign(document.createElement("img"), { alt: "", width: 2240, height: 1400 })); still.prepend(...looks); looks[0].className = "on"; } looks.forEach((im, i) => { if (im.src !== new URL(set[i], location.href).href) im.src = set[i]; }); };
+const stand = (i: number) => looks.forEach((im, k) => im.classList.toggle("on", k === i)), reach = (x: number, y: number) => { hand.style.transform = `translate(${((x / 100) * still.clientWidth).toFixed(1)}px,${((y / 100) * still.clientHeight).toFixed(1)}px)`; };
+const tour = async () => { const me = ++peeks, here2 = () => me === peeks; load(); stand(0); hand.classList.remove("on"); reach(56, 62); if (calm.matches) return; await wait(700); while (here2()) for (const [to, x, y] of STEPS) { while (here2() && !inSight(glass)) await wait(300); if (!here2()) return; hand.classList.add("on"); reach(x, y); await wait(950); if (!here2()) return; hand.classList.remove("tap"); void hand.offsetWidth; hand.classList.add("tap"); await wait(170); if (!here2()) return; stand(to); await wait(2150); } };
+const two = ways(device, $(".stack"), [11000, 10600], (i) => { if (device.dataset.at !== String(i)) { device.dataset.at = String(i); if (inSight(glass)) reins.send(1); } if (i) void tour(); else peeks++; });
+$(".stack").addEventListener("click", (e) => { const back = device.dataset.at === "0" ? peek : $(".glass"); if (back.contains(e.target as Node)) two.go(back === peek ? 1 : 0, true); }); new MutationObserver(() => { if (looks.length) load(); }).observe(root, { attributeFilter: ["data-look"] }); window.setTimeout(load, 4200);
 
 // its two views: both recordings run side by side, one lying on the other, and the seam between them shows more of the one or the other
 const both = $(".both"), zen = $(".zen"), pit = $(".pit"), seam = $(".seam"), split = (n: number) => { both.style.setProperty("--seam", String(n)); seam.ariaValueNow = String(Math.round(n)); }, pulled = (n: number) => { split(n); sight.is(n < 50 ? 1 : 0); }; let run = 0, done = true, twin: { zen: Reel; cockpit: Reel; lines: string[] } | undefined;
@@ -163,7 +174,7 @@ addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "t" && inSight(b
 // the desktop app. Where there is room it is the app itself, in a frame of its own, with a stand-in for what it talks to (window/core.ts): it comes once the
 // page gets near, and lies over the first picture when it is ready. On a phone the pictures stay
 type Live = Window & { tazuna?: { go(way: string): Promise<unknown>; look(look: string): void; moved: ((way: string) => void) | null; ready: Promise<unknown> } };
-const WAY = ["talk", "side", "review", "automations", "models", "usage"], pane = $(".window"), pics = $$("figure", pane), roomy = matchMedia("(min-width: 761px)").matches && !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData; let inner: Live["tazuna"], shown = 0; root.classList.toggle("live", roomy);
+const WAY = ["talk", "side", "review", "automations", "models", "usage"], pane = $(".window"), pics = $$("figure", pane), roomy = matchMedia("(min-width: 761px)").matches && !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData; let inner: Live["tazuna"], shown = 0; root.classList.toggle("live", roomy); if (!roomy) $(".peek a").textContent = "See more";
 const shows = ways($(".app-part"), pane, 7200, (i) => { shown = i; if (roomy) void inner?.go(WAY[i]); else pics.forEach((p, k) => p.classList.toggle("on", k === i)); }); if (!roomy) pane.addEventListener("click", () => shows.next());
 const mount = () => {
   const f = document.createElement("iframe"), WIDE = 1440; f.src = `./window/index.html?look=${root.dataset.look ?? "dark"}`; f.title = "tazuna's desktop app, live, with made-up work in it"; f.tabIndex = -1; pane.append(f); new ResizeObserver(() => { f.style.transform = `scale(${pane.clientWidth / WIDE})`; }).observe(pane);

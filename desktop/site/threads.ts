@@ -14,12 +14,12 @@ type Thread = { who: string; at: (u: number) => number; was: Float64Array; to: F
 /** `place` hears, with each picture, where every thread stands and what it has come to (the page's own words stand there). */
 export function threads(canvas: HTMLCanvasElement, small: boolean, place: (ends: End[]) => void) {
   const g = canvas.getContext("2d")!, M = small ? 70 : 220, STRANDS = small ? 9 : 26, WIDE = small ? 4 : 12.5, TIME = small ? 1.7 : 3.1; let all: Thread[] = [], w = 0, h = 0, d = 1, p = calm.matches ? 1 : 0, going = false, k = 1, rest = 0, clock = 0, frame = 0, before = 0, us = "", other = "", ground = "";
-  const plucks: { who: string; u: number; t: number; up: number }[] = [], top = small ? 10 : 18, foot = small ? 6 : 12;
+  const plucks: { who: string; u: number; t: number; up: number }[] = [], top = small ? 7 : 18, foot = small ? 5 : 12;
   const ink = () => { const c = getComputedStyle(canvas); us = c.getPropertyValue("--win"); other = c.getPropertyValue("--thread"); ground = c.getPropertyValue("--bg"); };
   const high = (t: Thread, u: number) => { const x = fit(u) * M, i = Math.min(M - 1, Math.floor(x)), f = x - i, e = soft(k), v = (a: Float64Array) => a[i] + (a[i + 1] - a[i]) * f; return h - foot - (h - top - foot) * (v(t.was) + (v(t.to) - v(t.was)) * e); };
   const bend = (t: Thread, u: number) => { let y = 0; for (const o of plucks) if (o.who === t.who) y += o.up * Math.exp(-4.2 * o.t) * Math.cos(27 * o.t) * Math.exp(-((((u - o.u) * w) / (small ? 46 : 105)) ** 2)); return y; };
   const draw = () => {
-    if (!w || !all.length) return; g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); g.lineCap = "round"; g.lineJoin = "round"; const mine = all[0], dear = all.filter((t) => t.want).reduce((a, b) => (b.to[M] > a.to[M] ? b : a)), last = Math.floor(p * M), wide = WIDE * (all.length > 3 ? 0.6 : 1) * Math.min(1, w / (small ? 100 : 520));
+    if (!w || !all.length) return; g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, w, h); g.lineCap = "round"; g.lineJoin = "round"; const mine = all[0], dear = all.filter((t) => t.want).reduce((a, b) => (b.to[M] > a.to[M] ? b : a)), last = Math.floor(p * M), wide = WIDE * (all.length > 3 ? 0.6 : 1) * Math.min(1, w / (small ? 230 : 520));
     // what stayed
     g.strokeStyle = us; g.lineWidth = 1; const pitch = small ? 5 : 7; for (let x = pitch; x <= p * w - 1; x += pitch) { const u = x / w, a = high(dear, u) + bend(dear, u), b = high(mine, u) + bend(mine, u); if (b - a < 3) continue; g.globalAlpha = (0.1 + 0.3 * u) * soft((p * w - x) / 60); g.beginPath(); g.moveTo(x, a); g.lineTo(x, b); g.stroke(); }
     for (const t of [...all].reverse()) {
