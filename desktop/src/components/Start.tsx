@@ -1,3 +1,4 @@
+import { bare } from "../lib/computers";
 import { ArrowUpRight, CircleAlert, FolderOpen, FolderX, History, MessageSquare, Plus, RotateCcw } from "lucide-react";
 import type { ReactNode } from "react";
 import { age } from "./Sidebar";
@@ -68,7 +69,7 @@ const STARTERS: [string, string][] = [
   ["Review my changes", "Review my uncommitted changes: anything wrong, missing or risky?"],
 ];
 
-export function Start({ place, composer, recent, projects, onResume, onProject, onFolder, today, onUsage, home, onSuggest }: {
+export function Start({ place, on, away, composer, recent, projects, onResume, onProject, onFolder, today, onUsage, home, onSuggest }: {
   /** a starter chip clicked (a project only): its words into the box */
   onSuggest?: (text: string) => void;
   /** the home folder: the projects' paths from ~ */
@@ -77,6 +78,8 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
   today?: { runs: number; paid: number; cachePct: number | null } | null; onUsage?: () => void;
   /** the project's name, or null in a chat */
   place: string | null;
+  /** the other computer it runs on (lib/computers.ts) */
+  on?: string; away?: boolean;
   composer: ReactNode; recent: StartItem[]; projects: StartProject[];
   onResume: (s: StartItem) => void; onProject: (path: string) => void; onFolder: () => void;
 }) {
@@ -103,7 +106,7 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
           {today.paid > 0 && <><Sep /><b className="mr-1 font-medium text-ink">{usd(today.paid)}</b>paid</>}
           {today.cachePct != null && <><Sep /><b className="mr-1 font-medium text-ink">{pctText(today.cachePct)}%</b>from the cache</>}
         </button>
-      ) : <div className="mb-3 py-0.5 text-center text-[12.5px] text-muted">{place ? "A change in this project, or a question about it." : "A question for a chat, or a change in one of your projects."}</div>}
+      ) : <div className="mb-3 py-0.5 text-center text-[12.5px] text-muted">{away ? "What you opened here before can still be read." : on ? `This runs on ${on}, with its files, keys and models.` : place ? "A change in this project, or a question about it." : "A question for a chat, or a change in one of your projects."}</div>}
       <div className="w-full max-w-[756px]">{composer}</div>
       {place && onSuggest && (
         <div className="-mt-2.5 mb-2 flex w-full max-w-[756px] flex-wrap gap-2 px-7" aria-label="Start with">
@@ -114,7 +117,7 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
         </div>
       )}
       {(recent.length > 0 || !place) && (
-        <div className={`mt-3 grid w-full max-w-[756px] grid-cols-1 gap-6 px-5 ${recent.length > 0 && !place ? "sm:grid-cols-2" : ""}`}>
+        <div className={`mt-3 grid w-full max-w-[756px] grid-cols-1 gap-6 px-5 ${recent.length > 0 && !place && !away ? "sm:grid-cols-2" : ""}`}>
           {recent.length > 0 && (
             <section className="min-w-0">
               <div className={head}><History size={15} strokeWidth={1.5} />Recent conversations</div>
@@ -129,19 +132,19 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
               ))}
             </section>
           )}
-          {!place && <section className="min-w-0">
+          {!place && !away && <section className="min-w-0">
             <div className={head}><FolderOpen size={15} strokeWidth={1.5} />Start in a project</div>
             {projects.map((p) => (
-              <button key={p.path} onClick={() => onProject(p.path)} title={p.path} className={row}>
+              <button key={p.path} onClick={() => onProject(p.path)} title={bare(p.path)} className={row}>
                 <FolderOpen size={14} strokeWidth={1.5} className="flex-none text-muted" />
                 <span className="min-w-0 flex-1"><span className="block truncate text-ink">{p.name}</span>
-                  <span className="block truncate text-[11.5px] text-faint"><span className="flex min-w-0"><span className="truncate">{tilde(p.path, home)}</span>{p.count ? <span className="flex flex-none items-center"><Sep />{p.count} conversation{p.count === 1 ? "" : "s"}</span> : null}</span></span></span>
+                  <span className="block truncate text-[11.5px] text-faint"><span className="flex min-w-0"><span className="truncate">{tilde(bare(p.path), home)}</span>{p.count ? <span className="flex flex-none items-center"><Sep />{p.count} conversation{p.count === 1 ? "" : "s"}</span> : null}</span></span></span>
               </button>
             ))}
-            <button onClick={onFolder} className={`${row} ${projects.length ? "" : "mx-2 w-[calc(100%-1rem)]! border border-dashed border-line-strong bg-card py-4!"}`}>
+            {!on && <button onClick={onFolder} className={`${row} ${projects.length ? "" : "mx-2 w-[calc(100%-1rem)]! border border-dashed border-line-strong bg-card py-4!"}`}>
               <Plus size={14} strokeWidth={1.5} className="flex-none text-muted" />
               <span className="min-w-0 flex-1 text-ink">Open a folder…</span>
-            </button>
+            </button>}
           </section>}
         </div>
       )}

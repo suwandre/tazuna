@@ -1181,6 +1181,23 @@ pub struct SessionsPanel {
     pub filter: Option<String>,
     /// total rows before filtering, for the count badge
     pub total: usize,
+    /// the user's computers, this one first, once another one is linked; whose rows these are; and what is said over them
+    /// (offline, not shared yet) with the rows that can't be opened then
+    pub computers: Vec<Computer>,
+    pub computer: usize,
+    pub about: String,
+    pub shut: Vec<bool>,
+    /// it was asked for its chats, and shows the number this one shows
+    pub asked: bool,
+}
+
+/// One of the computers over `/resume`'s list.
+#[derive(Clone, Default)]
+pub struct Computer {
+    pub name: String,
+    pub off: bool,
+    pub asks: bool,
+    pub works: bool,
 }
 
 pub struct RewindPanel {
@@ -2266,10 +2283,27 @@ pub fn files_n(n: usize) -> String {
     if n == 1 { "1 file".into() } else { format!("{n} files") }
 }
 
+/// The computers over the list, the one whose rows these are filled: a question waiting there, work going on, out of reach.
+fn computers_line(p: &SessionsPanel, th: &Theme) -> Line<'static> {
+    let mut out = vec![Span::raw(" ")];
+    for (i, c) in p.computers.iter().enumerate() {
+        let on = i == p.computer;
+        let base = if on { Style::new().fg(th.text).bg(th.field).add_modifier(Modifier::BOLD) } else { st(if c.off { th.faint } else { th.dim }) };
+        out.push(Span::styled(format!(" {} ", c.name), base));
+        let mark = if c.off { Some(("○", th.faint)) } else if c.asks { Some(("●", th.warn)) } else if c.works { Some(("●", th.accent)) } else { None };
+        if let Some((glyph, color)) = mark {
+            out.push(Span::styled(format!("{glyph} "), base.fg(color)));
+        }
+        out.push(Span::raw(" "));
+    }
+    Line::from(out)
+}
+
 fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Opened {
     // the pinned ones, then by project once any is in one: a heading where each group starts (the rows come in that order,
     // main.rs by_project)
     let filed = p.groups.iter().any(|g| !g.is_empty());
+    let far = p.computer > 0;
     let group = |i: usize| (filed || p.pins > 0).then(|| (i < p.pins, if i < p.pins { "" } else { p.groups.get(i).map_or("", String::as_str) }));
     let lines_all = with_heads(p.rows.len(), &group);
     let keys = match (&p.rename, &p.filter, p.rows.is_empty(), p.gone > 0) {
@@ -2278,7 +2312,9 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
         (None, Some(_), true, _) => "esc clears search".into(),
         (None, Some(_), ..) => "type to filter   ↑↓ move   enter opens   esc clears search".into(),
         (None, None, true, true) => "u puts it back   esc closes".into(),
+        (None, None, true, false) if far => format!("{}tab the next computer   esc closes", if p.asked { "c takes it back   " } else { "enter asks   " }),
         (None, None, true, false) => "esc closes".into(),
+        (None, None, false, _) if !p.computers.is_empty() => "↑↓ move   enter opens   tab the next computer   / find   esc closes".into(),
         (None, None, false, gone) => format!("↑↓ move   enter opens{}   / find   p {}   r renames   m moves   d removes   esc closes",
             if gone { "   u puts it back" } else { "" }, if p.selected < p.pins { "unpins" } else { "pins" }),
     };
@@ -2286,20 +2322,25 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
     let narrow = keys.width() > (band.width as usize).saturating_sub(4) || band.width < 80;
     let about = match () {
         // (nothing to use them on; one taken out can still come back)
+        _ if !p.about.is_empty() => wrap_words(&p.about, (band.width as usize).saturating_sub(3).max(10)),
         _ if band.height < 10 || (p.rows.is_empty() && p.filter.is_none()) => vec![],
         _ if narrow && band.height < 16 => wrap_words("c fresh with a summary, / find, p pin, r rename, m move, d remove", (band.width as usize).saturating_sub(3).max(10)),
         _ => wrap_words(if narrow { "c starts fresh with a summary, / finds, p pins, r renames, m moves, d removes." }
             else if filed { "By project, newest first. Enter resumes on the last model. c starts fresh with a summary." }
             else { "Enter resumes on the last model. c starts fresh with a summary." }, (band.width as usize).saturating_sub(3).max(10)),
     };
-    let search_h = usize::from(p.filter.is_some());
+    let search_h = usize::from(p.filter.is_some()) + if p.computers.is_empty() { 0 } else { 2 };
     let gap = usize::from(band.height >= 14);
     let area = overlay_area(band, lines_all.len().max(1) + about.len() + gap + search_h, false);
     let count = if p.rows.is_empty() { String::new() } else if p.total > p.rows.len() { format!("{}/{} ({})", p.selected.min(p.rows.len() - 1) + 1, p.rows.len(), p.total) } else { format!("{}/{}", p.selected.min(p.rows.len() - 1) + 1, p.rows.len()) };
     let inner = overlay(f, th, area, "resume a conversation", &count, &keys);
     let room = (inner.height as usize).saturating_sub(about.len() + gap + search_h).max(1);
     let iw = (inner.width as usize).saturating_sub(2);
-    let mut lines: Vec<Line<'static>> = about.into_iter().map(|l| Line::from(Span::styled(format!(" {l}"), st(th.faint)))).collect();
+    let mut lines: Vec<Line<'static>> = vec![];
+    if !p.computers.is_empty() {
+        lines.extend([computers_line(p, th), Line::from("")]);
+    }
+    lines.extend(about.into_iter().map(|l| Line::from(Span::styled(format!(" {l}"), st(if p.about.is_empty() { th.faint } else { th.dim })))));
     if let Some(q) = &p.filter {
         lines.push(Line::from(vec![Span::styled(" › ", st(th.accent)), Span::styled(typed_end(q, iw.saturating_sub(3)), st(th.text)), Span::styled("▍", st(th.accent)),
             Span::styled(if q.is_empty() { "   type to filter" } else { "" }, st(th.faint))]));
@@ -2307,7 +2348,7 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
     if gap > 0 {
         lines.push(Line::from(""));
     }
-    if p.rows.is_empty() {
+    if p.rows.is_empty() && !far {
         lines.push(Line::from(Span::styled(if p.filter.is_some() { " no conversation matches" } else { " Nothing here yet: your conversations in this folder will be listed here." }, st(th.faint))));
     }
     let mut hits = vec![];
@@ -2315,6 +2356,8 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
         if head {
             let (text, color) = match p.groups.get(i).map_or("", String::as_str) {
                 _ if i < p.pins => ("pinned".to_string(), th.accent),
+                g @ "newest first" => (g.to_string(), th.faint),
+                g @ "needs you" => (g.to_string(), th.warn),
                 "" => (if filed { "not in a project" } else { "newest first" }.to_string(), th.faint),
                 g => (ellipsis(g, iw), th.accent),
             };
@@ -2350,7 +2393,7 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
                 lines.push(Line::from(vec![
                     Span::raw(" "),
                     Span::styled(head, st(th.faint)),
-                    Span::styled(title_fit, st(th.text)),
+                    Span::styled(title_fit, st(if p.shut.get(i) == Some(&true) { th.faint } else { th.text })),
                     Span::raw(gap),
                     Span::styled(model_fit, st(th.dim)),
                 ]));
@@ -2992,6 +3035,11 @@ pub fn st(c: Color) -> Style {
 
 const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"];
 
+/// A step's or a reply's spinner; a chat whose computer can't be reached stands still.
+fn spin_of(s: &Session, v: &View) -> &'static str {
+    if matches!(s.on, Some((_, Some(_)))) { "○" } else { spinner(v.clock_ms) }
+}
+
 pub fn spinner(clock_ms: f64) -> &'static str {
     SPINNER[(clock_ms / 80.0) as usize % SPINNER.len()]
 }
@@ -3009,6 +3057,9 @@ pub fn activity(s: &Session, v: &View, th: &Theme) -> (&'static str, String, Col
     // dot (design review 14)
     if v.asking.is_some() {
         return ("", "needs you".into(), th.warn);
+    }
+    if matches!(s.on, Some((_, Some(_)))) {
+        return ("", "only to read".into(), th.faint);
     }
     if let Some(secs) = s.retry_in(v.clock_ms) {
         return (spin, if secs > 0.0 { format!("retrying in {}", wait_str(secs)) } else { "retrying".into() }, th.err);
@@ -4075,7 +4126,7 @@ fn kept_rows(i: usize, (flags, words): (u8, &str), th: &Theme, width: usize, blo
 /// shows, and zen's status says it in short. Through a provider's keep-alives too: the row and its clock went away after
 /// 30 s of them, just when the time began to matter (review 43).
 pub fn working(s: &Session, v: &View) -> bool {
-    v.live && v.asking.is_none() && s.retry_in(v.clock_ms).is_none()
+    v.live && v.asking.is_none() && !matches!(s.on, Some((_, Some(_)))) && s.retry_in(v.clock_ms).is_none()
         && matches!(s.activity, Activity::Starting | Activity::Waiting | Activity::Thinking | Activity::Writing | Activity::Tool | Activity::Verifying)
 }
 
@@ -5011,7 +5062,7 @@ fn tool_lines(t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts, open: bool,
         // cut off when its run was stopped: it has an end and no result
         (None, _) if t.done_ms.is_some() => ("■", th.dim),
         (None, _) if behind(t, s, v) => ("·", th.faint),
-        (None, _) => (spinner(v.clock_ms), th.accent),
+        (None, _) => (spin_of(s, v), th.accent),
         (Some(_), _) if t.declined() || t.stopped() => ("■", th.dim),
         (Some(_), false) => ("✓", th.ok),
         (Some(_), true) => ("✗", th.err),
@@ -5231,7 +5282,7 @@ fn group_lines(blocks: &[Block], s: &Session, v: &View, th: &Theme, o: &Opts, op
     };
     let mut spans = vec![
         // the call a question is about waits for the user: no spinner, and it is drawn under this line, not counted in it
-        Span::styled(if busy { format!("{} ", spinner(v.clock_ms)) } else { "⌁ ".into() }, st(if busy { th.accent } else { th.faint })),
+        Span::styled(if busy { format!("{} ", spin_of(s, v)) } else { "⌁ ".into() }, st(if busy { th.accent } else { th.faint })),
         Span::styled(whole(&what), st(th.dim)),
         Span::styled(if ran == 0 { String::new() } else { if !ended && (running.is_some() || waits.is_some()) { if ran > 1 { format!("   {mix}") } else { String::new() } } else { format!("   {mix}   {}", whole(&lines_n(lines))) } }, st(th.faint)),
     ];
@@ -6407,6 +6458,9 @@ fn asking_rows(q: &str, th: &Theme, width: u16, confirm: bool, typed: bool, (wai
         "Edit" | "Write" | "MultiEdit" | "NotebookEdit" | "edit" | "write" => "Allow this edit?".to_string(),
         t => format!("Allow {t}?"),
     };
+    // (a chat on another computer: "on PC 1")
+    let on = by.strip_prefix("on ");
+    let (ask, by) = match on { Some(name) => (format!("{} on {name}?", ask.trim_end_matches('?')), ""), None => (ask, by) };
     let mut out = vec![Line::from(vec![Span::styled(" ? ", st(th.warn).add_modifier(Modifier::BOLD)), Span::styled(ask, st(th.warn).add_modifier(Modifier::BOLD))])];
     if waiting > 0 {
         let room = (width as usize).saturating_sub(out[0].width());
@@ -6766,6 +6820,24 @@ const CURSOR: &str = "▍";
 
 /// The empty message box's line, in both designs and the window's (design review 14: "say something…", "Message tazuna…").
 const PLACEHOLDER: &str = "/ for commands, @ for files";
+
+/// What an empty message box says: its keys, or why nothing can be sent.
+fn placeholder(s: &Session) -> String {
+    match &s.on {
+        Some((name, Some(ago))) => format!("{name} is offline: this is the chat as it was {ago}"),
+        _ => PLACEHOLDER.into(),
+    }
+}
+
+/// The other computer an open chat runs on, beside the mark: " PC 1 ", and that it can't be reached.
+fn on_computer(s: &Session, th: &Theme) -> Vec<Span<'static>> {
+    let Some((name, off)) = &s.on else { return vec![] };
+    let mut out = vec![Span::raw("  "), Span::styled(format!(" {name} "), Style::new().fg(if off.is_some() { th.faint } else { th.text }).bg(th.field))];
+    if off.is_some() {
+        out.push(Span::styled(" offline", st(th.warn)));
+    }
+    out
+}
 
 /// Under a message that starts with `!`.
 const SHELL_HINT: &str = "! runs it here, then sends the output to the model: a turn starts";
@@ -10293,5 +10365,122 @@ mod tests {
         // with nothing open there is no picker to click in
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
         term.draw(|f| { let a = draw(f, &Session::new("", ""), &live_view()); assert!(a.picker.is_none() && a.hits.is_empty()); }).unwrap();
+    }
+
+    /// Not a check: the frames of the clickable preview (`OUT=FILE cargo test computers_preview -- --ignored`), drawn by the
+    /// program itself: `/resume` on each computer with each row chosen, and the chats it opens.
+    #[test]
+    #[ignore]
+    fn computers_preview() {
+        use serde_json::{Value, json};
+        const W: u16 = 112;
+        const H: u16 = 32;
+        let color = |c: Color| match c { Color::Rgb(r, g, b) => json!(format!("#{r:02x}{g:02x}{b:02x}")), _ => Value::Null };
+        let cells = |b: &ratatui::buffer::Buffer| -> Value {
+            (0..H).map(|y| {
+                let mut runs: Vec<(String, Value)> = vec![];
+                for x in 0..W {
+                    let c = &b[(x, y)];
+                    let (mut fg, mut bg) = (c.fg, c.bg);
+                    if c.modifier.contains(Modifier::REVERSED) { std::mem::swap(&mut fg, &mut bg); }
+                    let style = json!([color(fg), color(bg), u8::from(c.modifier.contains(Modifier::BOLD)) + 2 * u8::from(c.modifier.contains(Modifier::ITALIC))]);
+                    match runs.last_mut() { Some((t, s)) if *s == style => t.push_str(c.symbol()), _ => runs.push((c.symbol().to_string(), style)) }
+                }
+                runs.into_iter().map(|(t, s)| json!([t, s[0], s[1], s[2]])).collect::<Value>()
+            }).collect()
+        };
+        let say = |s: &mut Session, t: &str, at: f64| s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}}), at);
+        let step = |s: &mut Session, id: &str, name: &str, input: Value, at: f64, out: Option<(&str, f64)>| {
+            s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}}), at);
+            if let Some((o, end)) = out { s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": o}]}}), end); }
+        };
+        let end = |s: &mut Session, at: f64, cost: f64| s.apply(&json!({"type": "result", "subtype": "success", "result": "", "total_cost_usd": cost, "duration_ms": at, "num_turns": 2,
+            "usage": {"input_tokens": 900, "cache_read_input_tokens": 16_000, "cache_creation_input_tokens": 0, "output_tokens": 300}}), at);
+        let start = |prompt: &str, on: bool, dir: &str| { let mut s = Session::new(prompt, "high"); (s.model, s.cwd) = ("claude-opus-5-6".into(), dir.into()); s.on = on.then(|| ("PC 1".to_string(), None)); s };
+        // PC 1's chat at work: `n` of its steps
+        let prices = |n: usize| {
+            let mut s = start("Import the supplier's new price list. It is in Downloads. Tell me what went up by more than 10%.", true, "C:\\code\\price-watch");
+            step(&mut s, "a", "Bash", json!({"command": "Get-Item ~\\Downloads\\prices-2027.xlsx"}), 1000.0, Some(("prices-2027.xlsx  1.4 MB", 1200.0)));
+            step(&mut s, "b", "Read", json!({"file_path": "src/import.py"}), 1500.0, Some(("def load(path):", 1600.0)));
+            say(&mut s, "The price now comes per pack, with the pack size beside it. The importer would have read a pack's price as a piece's, so I teach it the pack size first.", 4000.0);
+            step(&mut s, "c", "Bash", json!({"command": "python -m pytest tests/test_import.py"}), 5000.0, Some(("9 passed in 3.8s", 9100.0)));
+            step(&mut s, "d", "Bash", json!({"command": "python -m price_watch import prices-2027.xlsx"}), 10_000.0, (n > 0).then_some(("4,120 rows, 0 errors", 36_000.0)));
+            if n > 0 { step(&mut s, "e", "Bash", json!({"command": "python -m price_watch compare --over 10"}), 37_000.0, (n > 1).then_some(("37 parts", 51_000.0))); }
+            if n > 1 { say(&mut s, "All 4,120 rows are in. **37 parts went up by more than 10%**, most of them cables:\n\n| Part | Was | Is now | |\n|---|---:|---:|---:|\n| HDMI cable, 2 m | €4.10 | €5.90 | +44% |\n| 60 mm fan | €3.20 | €4.05 | +27% |\n| USB-C sockets | €0.38 | €0.46 | +21% |\n\nThe whole list is in `reports/over-10.csv`.", 58_000.0); end(&mut s, 58_000.0, 0.22); }
+            s
+        };
+        let stock = |answered: Option<bool>| {
+            let mut s = start("Tidy up the old stock tables. Remove the ones nothing uses any more.", true, "C:\\code\\inventory");
+            (s.model, s.effort) = ("deepseek-v4.1-flash".into(), "high".into());
+            step(&mut s, "a", "Bash", json!({"command": "rg -n \"stock_old|stock_2024\" --type py"}), 1000.0, Some(("(nothing found)", 1300.0)));
+            step(&mut s, "b", "Bash", json!({"command": "sqlite3 inventory.db .tables"}), 1500.0, Some(("parts  stock  stock_2024  stock_old  suppliers", 1600.0)));
+            say(&mut s, "Nothing reads `stock_old` or `stock_2024`: no code, no view, no trigger. I made a copy of the database first (`inventory-before.db`).", 4000.0);
+            let drop = "sqlite3 inventory.db \"drop table stock_old; drop table stock_2024;\"";
+            step(&mut s, "c", "Bash", json!({"command": drop}), 5000.0, answered.map(|y| (if y { "" } else { "declined" }, 5400.0)));
+            if let Some(yes) = answered { say(&mut s, if yes { "Both are gone, and the program starts and counts as before. The copy stays in `inventory-before.db` until you delete it." } else { "I left both tables as they are." }, 7000.0); end(&mut s, 7000.0, 0.002); }
+            s
+        };
+        let minimum = || {
+            let mut s = start("Which parts are under their minimum?", true, "C:\\code\\inventory");
+            step(&mut s, "a", "Bash", json!({"command": "sqlite3 inventory.db < queries/below_minimum.sql"}), 1000.0, Some(("14 rows", 1200.0)));
+            say(&mut s, "Fourteen, and three of them are empty:\n\n| Part | In stock | Minimum |\n|---|---:|---:|\n| M3 screws, 8 mm | 0 | 500 |\n| 60 mm fan | 0 | 12 |\n| USB-C sockets | 0 | 40 |\n| Heat sinks | 6 | 20 |\n\nThe other ten miss only a few. The fans take the longest to come: 16 days the last time.", 8000.0);
+            end(&mut s, 9000.0, 0.06); s
+        };
+        let slow = || {
+            let mut s = start("Why is the CI build so slow? Give me the top three fixes.", false, "/Users/you/api-gateway");
+            step(&mut s, "a", "Read", json!({"file_path": ".github/workflows/ci.yml"}), 1000.0, Some(("name: CI", 1100.0)));
+            step(&mut s, "b", "Bash", json!({"command": "gh run list --limit 20 --json databaseId,conclusion"}), 1500.0, Some(("20 runs", 3900.0)));
+            say(&mut s, "Most of it is spent before the first test starts:\n\n1. **Cache the npm store**, keyed on the lock file. It saves about a minute.\n2. **Run the type check beside the tests.** They share nothing.\n3. **Split the slowest test file**, `gateway.e2e.test.js`: 31 s on its own.\n\nTogether that is about 230 s down to 120.", 30_000.0);
+            end(&mut s, 38_000.0, 0.31); s
+        };
+        let off = |mut s: Session| { s.on = Some(("PC 1".into(), Some("just now".into()))); s };
+        let here = [("needs you", "2m", 2, "Bump the TLS library to the latest minor", "DeepSeek V4.1"), ("newest first", "now", 3, "The retry test fails on CI but passes here", "DeepSeek V4.1"), ("newest first", "3h", 1, "Why is the CI build so slow?", "Opus 5.6"),
+            ("newest first", "5h", 1, "Do you remember yesterday, when we fixed the refund rounding?", "Opus 5.6"), ("newest first", "1d", 4, "Refunds are off by a cent on some orders", "Opus 5.6")];
+        let there = [("needs you", "3m", 1, "Tidy up the old stock tables", "DeepSeek V4.1"), ("working", "now", 1, "Import the supplier's new price list", "Opus 5.6"), ("newest first", "3h", 2, "Which parts are under their minimum?", "Opus 5.6"),
+            ("newest first", "1d", 1, "A quiet fan curve for this PC", "Qwen3.8 27B"), ("newest first", "2d", 1, "Is my graphics driver up to date?", "Qwen3.8 27B"), ("newest first", "3d", 5, "Tell me by email when a price drops", "Opus 5.6")];
+        // (`left`: what still goes on there: nothing asks, nothing works)
+        let list = |at: usize, sel: usize, how: &str| {
+            let (off, open) = (how == "off", at == 0 || matches!(how, "on" | "off"));
+            let rows: Vec<_> = if at == 0 { here.to_vec() } else { there.to_vec() }.into_iter().map(|r| if off && at == 1 { ("newest first", if r.0 == "working" { "now" } else { r.1 }, r.2, r.3, r.4) } else { r }).collect();
+            let mut rows = if open { rows } else { vec![] };
+            if off && at == 1 { rows.swap(0, 1); }
+            SessionsPanel { rows: rows.iter().map(|r| format!("{}\t{} msg\t{}\t{}", r.1, r.2, r.3, r.4)).collect(), groups: rows.iter().map(|r| r.0.to_string()).collect(), selected: sel, total: rows.len(),
+                computers: vec![Computer { name: "This Mac".into(), ..Default::default() }, Computer { name: "PC 1".into(), off, asks: how == "on", works: false }], computer: at,
+                about: match (at, how) {
+                    (0, _) => "Enter resumes on the last model. c starts fresh with a summary.",
+                    (_, "on") => "They run on PC 1. Enter opens one live, tab goes back to this Mac.",
+                    (_, "off") => "PC 1 is offline, last seen just now. What you opened here before can still be read.",
+                    (_, "new") => "PC 1's chats are not open to this Mac yet. They stay on PC 1 and run there; you read and answer them here. Enter asks PC 1.",
+                    _ => "Say yes on PC 1. It shows this number too: 4 7 2",
+                }.into(),
+                asked: how == "asks",
+                shut: rows.iter().map(|r| off && at == 1 && !["Import", "Which", "A quiet"].iter().any(|w| r.3.starts_with(w))).collect(), ..Default::default() }
+        };
+        let mut out = serde_json::Map::new();
+        for light in [false, true] {
+            LIGHT_ON.store(light, std::sync::atomic::Ordering::Relaxed);
+            for design in [Design::Zen, Design::Cockpit] {
+                let mut all = serde_json::Map::new();
+                let mut put = |name: String, s: &Session, v: &View| { all.insert(name, cells(&frame(s, v, W, H).0)); };
+                let base = || View { design, last_here: None, ..live_view() };
+                let home = slow();
+                put("home".into(), &home, &base());
+                for (at, how, n) in [(0, "on", 5), (0, "off", 5), (0, "new", 5), (0, "asks", 5), (1, "on", 6), (1, "off", 6), (1, "new", 1), (1, "asks", 1)] {
+                    for sel in 0..n { put(format!("list {at} {how} {sel}"), &home, &View { sessions: Some(list(at, sel, how)), ..base() }); }
+                }
+                for n in 0..3 { let s = prices(n); let t = [20_000.0, 44_000.0, 60_000.0][n];
+                    for i in 0..if n < 2 { 8 } else { 1 } { put(format!("prices {n} {i}"), &s, &View { clock_ms: t + 125.0 * f64::from(i), ..base() }); }
+                    put(format!("prices {n} off"), &off(prices(n)), &View { clock_ms: t, ..base() }); }
+                let ask = "bash: sqlite3 inventory.db \"drop table stock_old; drop table stock_2024;\"";
+                put("stock ask".into(), &stock(None), &View { asking: Some(ask.into()), ask_by: "on PC 1".into(), clock_ms: 9000.0, ..base() });
+                put("stock off".into(), &off(stock(None)), &View { clock_ms: 9000.0, ..base() });
+                for (n, y) in [("yes", true), ("no", false)] { put(format!("stock {n}"), &stock(Some(y)), &View { clock_ms: 9000.0, ..base() }); put(format!("stock {n} off"), &off(stock(Some(y))), &View { clock_ms: 9000.0, ..base() }); }
+                put("minimum on".into(), &minimum(), &base());
+                put("minimum off".into(), &off(minimum()), &base());
+                out.insert(format!("{} {}", if design == Design::Zen { "zen" } else { "cockpit" }, if light { "light" } else { "dark" }), Value::Object(all));
+            }
+        }
+        LIGHT_ON.store(false, std::sync::atomic::Ordering::Relaxed);
+        std::fs::write(std::env::var("OUT").expect("OUT"), Value::Object(out).to_string()).unwrap();
     }
 }

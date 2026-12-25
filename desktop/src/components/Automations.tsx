@@ -23,8 +23,8 @@ type Page = { id: string } | { draft: Draft; talk?: Draft["talk"] } | null;
 /** The sidebar's entry: how many results wait unread, the live dot while one runs. */
 export const AutomationsCtx = createContext<{ open?: () => void; shown?: boolean; unread?: number; running?: boolean }>({});
 export function AutomationsButton() {
-  const { open, shown, unread, running } = useContext(AutomationsCtx), { onNewChat } = useContext(SidebarCtx);
-  if (!onNewChat) return null;
+  const { open, shown, unread, running } = useContext(AutomationsCtx), { onNewChat, far } = useContext(SidebarCtx);
+  if (!onNewChat || far) return null;
   return (
     <button onClick={open} aria-current={shown ? "page" : undefined} className={`group flex w-full items-center gap-2 rounded-md px-[9px] py-[7px] text-left text-ink transition-colors ${shown ? "bg-selected shadow-[inset_2px_0_0_var(--accent)]" : "hover:bg-hover"}`}>
       <CalendarClock size={16} strokeWidth={1.5} className="flex-none text-muted" /><span className="flex-1">Automations</span>

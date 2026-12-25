@@ -20,7 +20,7 @@ import { Viewer } from "./Pictures";
 export type Where = { label: string; folder: boolean; choices: { label: string; hint: string; path: string | null }[];
   /** the folder it runs in (null: a chat): which choice is it, by path (two projects can have one name) */
   path?: string | null;
-  pick: (path: string | null) => void; pickFolder: () => void;
+  pick: (path: string | null) => void; pickFolder?: () => void;
   /** a new conversation in a worktree of the project chosen (the palette's action, under the project: design review 14) */
   worktree?: () => void };
 
@@ -622,9 +622,9 @@ export function WherePill({ composer: c }: { composer: ComposerBag }) {
             )}
             </Fragment>
           ))}
-          <MenuRule />
-          <button role="menuitem" onClick={() => { setOpen(false); w.pickFolder(); }} className={menuItem}>
-            <span className="w-3.5 flex-none text-muted"><Plus size={14} strokeWidth={1.5} /></span>Open a folder…</button>
+          {w.pickFolder && <><MenuRule />
+          <button role="menuitem" onClick={() => { setOpen(false); w.pickFolder!(); }} className={menuItem}>
+            <span className="w-3.5 flex-none text-muted"><Plus size={14} strokeWidth={1.5} /></span>Open a folder…</button></>}
         </Menu>
       )}
     </span>

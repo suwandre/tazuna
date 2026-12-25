@@ -1,6 +1,7 @@
 // The bridge to tazuna's core (src-tauri/src/main.rs runs one `tazuna app-server` per open conversation, a "thread").
 // Commands go to the thread on screen (`use`); views come from every thread, tagged. Outside the Tauri window (a plain
 // browser preview) there is no core: the app shows its demo data instead.
+import type { Computers } from "./computers";
 import type { Automations, Draft } from "./automations";
 import { savedPick, type StartPick } from "./startPick";
 import type { Question } from "./asking";
@@ -369,6 +370,9 @@ export const core = {
   /** Settings > Sync (lib/sync.ts): `do` look, link, stop, send, unlink; how it stands comes back as `sync`, and each step of linking */
   sync: (msg: { do: string }) => to("op", { msg: { op: "sync", ...msg } }),
   onSync: (cb: (s: SyncState) => void) => on<SyncState>("sync", cb),
+  /** the user's other computers and their conversations (lib/computers.ts): `do` look, ask, ours (what one may do here) */
+  computers: (msg: { do: string; id?: string; may?: string }) => to("op", { msg: { op: "computers", ...msg } }),
+  onComputers: (cb: (c: Computers) => void) => on<Computers>("computers", cb),
   /** what new conversations start on here, for those a phone starts */
   phoneStart: () => void to("op", { msg: { op: "phone", do: "start", pick: savedPick("project") ?? savedPick("chat") } }).catch(() => {}),
   diff: (turn: number, path: string) => to("op", { msg: { op: "diff", turn, path } }),

@@ -102,9 +102,10 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
             extras.push(Span::styled(format!("  [cache cold: next re-reads {}]", human(v.cold)), st(th.warn)));
         }
         let used = 4 + Line::from(extras.clone()).width();
-        let ph = placeholder_fit(PLACEHOLDER, (text_w as usize).saturating_sub(used));
+        let ph = placeholder(s);
+        let ph = placeholder_fit(&ph, (text_w as usize).saturating_sub(used));
         if !ph.is_empty() {
-            sp.push(Span::styled(ph, st(th.faint).add_modifier(Modifier::ITALIC)));
+            sp.push(Span::styled(ph.to_string(), st(th.faint).add_modifier(Modifier::ITALIC)));
         }
         sp.extend(extras);
         vec![Line::from(sp)]
@@ -121,7 +122,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     ])
     .areas(col);
     let text = Rect { x: input.x - shift, width: text_w, ..input };
-    split_row(f, top, Line::from(Span::styled("tazuna", st(th.faint).add_modifier(Modifier::ITALIC))), Line::from(right), None);
+    split_row(f, top, Line::from([vec![Span::styled("tazuna", st(th.faint).add_modifier(Modifier::ITALIC))], on_computer(s, th)].concat()), Line::from(right), None);
     if !one_row && !extra.is_empty() {
         split_row(f, under, Line::default(), Line::from(extra), None);
     }

@@ -854,6 +854,8 @@ pub struct Session {
     /// or its `activeWorktreeSession` in ~/.claude.json, live.rs `claude_worktree`); None once it left (ExitWorktree, an
     /// init in another folder) or where nothing says so. The view's `worktree_isolated`.
     pub worktree: Option<String>,
+    /// The other computer it runs on (its name, and since when it can't be reached: "4 minutes ago"); None: this one.
+    pub on: Option<(String, Option<String>)>,
     /// The folders added to the conversation (`/add-dir`, the desktop's Add folder…), as live.rs keeps them.
     pub add_dirs: Vec<String>,
     /// The wall clock (Unix ms) at the session's 0 ms, as of the last call's start or retry: the window's countdown to the
@@ -1024,7 +1026,7 @@ impl Session {
             unsent: vec![],
             unanswered: None,
             need: None,
-            worktree: None,
+            worktree: None, on: None,
             add_dirs: Vec::new(),
             epoch_ms: 0.0,
             verify_cancelled: false,

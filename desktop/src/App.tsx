@@ -33,7 +33,7 @@ import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./com
 import { Slot, slots } from "./lib/slots";
 import { SubOpen, SubPart } from "./lib/subs";
 import { FOCUSABLE } from "./lib/dialog";
-import { Sidebar, age, copyPath, macOverlay, type Spot } from "./components/Sidebar";
+import { Sidebar, age, copyPath, macOverlay, type Open as SidebarOpen, type Spot } from "./components/Sidebar";
 import { Transcript } from "./components/Transcript";
 import { CoreFailed, Start, type StartItem } from "./components/Start";
 import { ConvNumbers } from "./components/Stats";
@@ -43,6 +43,8 @@ import * as demo from "./lib/demo";
 import { checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, standingAt, unsaved, usage as viewUsage, went, type Clock } from "./lib/fromView";
 import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
 import { base, folderNames, isWorktree } from "./lib/folders";
+import { bare, farHome, farOf, opens, shortName, type Computers } from "./lib/computers";
+import { OnComputer, ReadOnly, THIS } from "./components/Computers";
 import { isFree, price, priceSaid } from "./components/ModelPicker";
 import { dearer, priceOf } from "./lib/routes";
 import { ModelServers } from "./components/ModelServers";
@@ -151,6 +153,10 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   // saved conversations with words of yours that never went, from the window before this one, until each is opened
   const [waiting, setWaiting] = useState<string[]>([]);
   const [home, setHome] = useState<string | null>(null);
+  // the user's other computers (lib/computers.ts), and whose conversations the sidebar lists (null: this one's). It goes with
+  // the conversation on screen; looking at another's list opens nothing
+  const [pcs, setPcs] = useState<Computers | null>(null), [pcAt, setPcAt] = useState<string | null>(null);
+  useEffect(() => { if (!inTauri) return; const off = core.onComputers(setPcs); return () => { void off.then((f) => f()); }; }, []);
   const live = useRef<Record<string, Thread>>({});
   // an update waits for every running reply (lib/update.ts)
   setReplying(() => Object.values(live.current).some((t) => busyView(t.view)));
@@ -240,6 +246,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const modelsBy = useRef<Record<string, Models>>({});
   const show = (tid: string) => {
     core.use(tid); setActiveTid(tid); setModels(modelsBy.current[tid] ?? null); patch(tid, { used: Date.now() });
+    if (live.current[tid]) setPcAt(farOf(live.current[tid].folder));
     setNews((m) => { if (!m[tid]) return m; const { [tid]: _, ...rest } = m; return rest; });
     if (!modelsBy.current[tid] && live.current[tid]?.view) core.opIn(tid, { op: "models" }).catch(() => {});
   };
@@ -364,7 +371,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   /** A new conversation in a folder (null: a chat), or `resume` an earlier one: on screen at once, in a thread of its
    * own; an earlier conversation already open is shown, not opened twice. */
   const open = (path: string | null, resume?: string, opts: { creator?: "new" | "edit"; keepActive?: boolean; then?: (tid: string) => void } = {}) => {
-    if (path && !opts.creator) keepFolders((p) => [path, ...p.filter((x) => x !== path)].slice(0, FOLDERS));
+    if (path && !opts.creator && !farOf(path)) keepFolders((p) => [path, ...p.filter((x) => x !== path)].slice(0, FOLDERS));
     const already = !opts.creator && !opts.keepActive && Object.values(live.current).find((t) => resume ? idsOf(t).includes(resume)
       : t.folder === path && !t.creator && !t.resume && !asked(t.view, refusedIn(t.tid, t.view)).length && !t.error && !unsentIn(t.tid));
     // an open one is reused; what was to follow its start (`then`) follows now
@@ -377,7 +384,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     // the one on screen goes when it is idle (unless `keepActive` protects a sibling lane/fork booting in parallel; review 25, D5)
     const was = live.current[activeRef.current];
     if (!opts.keepActive && was && !was.creator && !was.side && !was.error && !unsaved(was.view, refusedIn(was.tid, was.view)) && !unsentIn(was.tid) && (!was.view || (!keepsWorking(was.view) && !was.view.asking))) close(was.tid);
-    show(tid);
+    show(tid); setPcAt(farOf(path));
     core.start(tid, path ?? undefined, path ? undefined : "chat", resume ? null : startModel(path))
       .then((dir) => { if (!path) setHome(dir); if (resume) return core.resumeIn(tid, resume).then(() => opts.then?.(tid)); opts.then?.(tid); })
       .catch((e) => patch(tid, { error: String(e) }));
@@ -464,14 +471,20 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const key = (e: KeyboardEvent) => {
       if (menuKeys || !(e.metaKey || e.ctrlKey) || e.shiftKey || (e.target as Element | null)?.closest?.(".xterm")) return;
       const k = e.key.toLowerCase();
-      if (k === "n") { e.preventDefault(); open(null); }
+      if (k === "n") { e.preventDefault(); newHere.current(); }
       if (k === "o") { e.preventDefault(); pick(); }
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, []);
+  // whose list is shown: New chat (and ⌘N) starts there
+  const pc = pcs?.list.find((c) => !c.here && c.id === pcAt) ?? null;
+  const newHere = useRef(() => {});
+  newHere.current = () => { if (!pc) open(null); else if (opens(pc) && pc.on && pc.may === "write") open(pc.home); else toast(`${shortName(pc.name)} ${pc.on ? "does not take new chats from here" : "is offline"}: ${THIS} is one click away in the sidebar`, { key: "far" }); };
   const cur = threads[active];
   const view = cur?.view ?? null, folder = cur?.folder ?? null, error = cur?.error ?? null;
+  // (there is a core to ask once a conversation is open)
+  useEffect(() => { if (inTauri && view && !pcs) core.computers({ do: "look" }).catch(() => {}); }, [!!view, !pcs]);
   // the catalog for the picker and the model's name: again after each switch, so the current row is right
   const model = view ? `${active}|${view.model}|${view.effort}|${!!view.model_restore}` : "";
   useEffect(() => { if (inTauri && model) core.models().catch(() => {}); }, [model]);
@@ -479,14 +492,15 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   // folder. Until design review 12 by the view's `turns`, its model calls: the last refresh came during the reply's last
   // call, before the run log had the turn, and a new conversation left the sidebar when its first reply ended
   const turns = endedKey(Object.values(threads));
+  const farDirs = (pcs?.list ?? []).filter(opens).flatMap((c) => [c.home, ...c.folders]);
   const refreshSessions = () => {
-    const dirs = [home, ...projects].filter((d): d is string => !!d);
+    const dirs = [home, ...projects, ...farDirs].filter((d): d is string => !!d);
     if (inTauri && dirs.length) core.sessions(dirs, false, full).catch(() => {});
   };
   // also once the conversation on screen has its view: one opened before its core answered (a project picked right after
   // launch) skipped the fetch, and the sidebar and start page stayed empty until another switch (desktop 0.1.76); and once
   // a core that was gone is back (its last reply ended with nobody to ask)
-  useEffect(() => { if (view) refreshSessions(); }, [turns, folder, home, projects.length, active, !!view, full.length, !error]);
+  useEffect(() => { if (view) refreshSessions(); }, [turns, folder, home, projects.length, active, !!view, full.length, !error, farDirs.join()]);
   // the removed ones: once there is a core to ask, for another folder, and after a removal or a put back (not after every
   // reply, as the lists: nothing else changes them)
   const refreshRemoved = () => {
@@ -560,7 +574,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   namesRef.current = names;
   const nameOf = (t?: Thread) => (t ? idsOf(t).map((id) => names.get(id)).find(Boolean) ?? (t.resume ? names.get(t.resume) : undefined) : undefined);
   const sinceOf = (tid: string) => { const c = clocks.current[tid]; return c && c.start + c.paused; };
-  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf, news };
+  return { pcs, pc, pcAt, setPcAt, newHere, view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf, news };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -657,7 +671,7 @@ export default function App() {
     });
     return () => { off.then((f) => f()); };
   }, []);
-  const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf, news } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
+  const { pcs, pc, pcAt, setPcAt, newHere, view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, listedId, refusedIn, nameOf, sinceOf, news } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
   // Never show the previous thread's diff (or its Send button) in a different conversation.
   const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
   const setReviewing = (target: ReviewTarget | null) => { if (target) setAuto(null); setReviewTarget(target && { tid: active, target }); };
@@ -1410,8 +1424,14 @@ export default function App() {
     ? { model: mine?.choice?.model ?? (view.model || "default"), effort: mine?.effort ?? mine?.choice?.effort ?? (view.effort || ""), mode: view.mode, branch: "", changed: 0, lastCost: lastCost(view) }
     : inTauri ? { model: "", effort: "", mode: "auto", branch: "", changed: 0, lastCost: 0 } : demo.session;
   // (the folder on screen too: it can be off the list)
-  const folderNamed = useMemo(() => folderNames(projects), [projects]), placeName = (dir: string) => folderNamed.get(dir)?.place ?? base(dir);
-  const place = inTauri ? (folder ? placeName(folder) : "Chat") : "api-gateway";
+  const folderNamed = useMemo(() => folderNames(projects), [projects]),
+    farNamed = useMemo(() => new Map((pcs?.list ?? []).map((c) => [c.id, folderNames(c.folders)])), [pcs]),
+    placeName = (dir: string) => (farHome(dir) ? "chat" : (farNamed.get(farOf(dir) ?? "") ?? folderNamed).get(dir)?.place ?? base(dir));
+  // the other computer the conversation on screen is on: named in its header, on its questions and where nothing can be sent
+  const pcHere = pcs?.list.find((c) => !c.here && c.id === farOf(folder)) ?? null, pcShut = pcHere && (!pcHere.on || pcHere.may === "read"),
+    // (a computer that went out of reach in the middle of a reply left a step without an end)
+    wasBusy = !!pcHere && !pcHere.on && !!view?.blocks.length && view.blocks.at(-1)!.kind !== "done";
+  const place = inTauri ? (folder && !farHome(folder) ? placeName(folder) : "Chat") : "api-gateway";
   const actions = (): Action[] => {
     const a: Action[] = [
       { id: "new", group: "Start", label: "New chat", keys: "⌘N", run: () => open(null) },
@@ -1421,6 +1441,8 @@ export default function App() {
       ...projects.map((p) => ({ id: `p:${p}`, group: "Folders", label: placeName(p), hint: tilde(p, home), keywords: "open project folder", run: () => open(p) })),
       ...[...(home ? (sessions[home] ?? []).map((r) => [r, null] as const) : []), ...projects.flatMap((p) => (sessions[p] ?? []).map((r) => [r, p] as const))].sort(([a], [b]) => b.last_at - a.last_at)
         .map(([r, dir]) => ({ id: `s:${r.id}`, group: "Conversations", label: shortTitle(r.first, r.named) || "(no message)", hint: dir ? placeName(dir) : "chat", keywords: `resume continue ${r.first}`, run: () => open(dir, r.id) })),
+      ...(pcs?.list ?? []).filter(opens).flatMap((c) => [c.home, ...c.folders].flatMap((d) => (sessions[d] ?? []).map((r) => [r, d] as const)).sort(([a], [b]) => b.last_at - a.last_at)
+        .map(([r, d]) => ({ id: `s:${r.id}`, group: `On ${shortName(c.name)}`, label: shortTitle(r.first, r.named) || "(no message)", hint: placeName(d), keywords: `resume continue ${r.first}`, unavailable: c.on || c.kept.includes(r.id) ? undefined : `${shortName(c.name)} is offline`, run: () => open(d, r.id) }))),
     ];
     if (busy) a.unshift({ id: "stop", group: "This conversation", label: "Stop the reply", keys: "Esc", run: stop });
     const undo = view?.changes?.find((c) => c.can_undo);
@@ -1531,9 +1553,12 @@ export default function App() {
   useEffect(() => { if (fresh) core.usage().catch(() => {}); }, [fresh, active, day]);
   useEffect(() => { const t = setTimeout(() => setDay((n) => n + 1), new Date().setHours(24, 0, 1, 0) - Date.now()); return () => clearTimeout(t); }, [day]);
   // in a project, its own conversations; in a chat, everything by when it last ran
-  const startRecent: StartItem[] = Object.entries(sessions).filter(([dir]) => !folder || dir === folder).flatMap(([dir, rows]) => rows.map((r) => ({ id: r.id, title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first),
+  const startRecent: StartItem[] = Object.entries(sessions).filter(([dir]) => (farHome(folder) ? farOf(dir) === pcHere?.id : folder ? dir === folder : !farOf(dir))).flatMap(([dir, rows]) => rows.filter((r) => !pcHere || pcHere.on || pcHere.kept.includes(r.id)).map((r) => ({ id: r.id, title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first),
     place: dir === home ? "chat" : placeName(dir), dir: dir === home ? null : dir, at: r.last_at, unsent: waiting.includes(r.id) }))).sort((a, b) => b.at - a.at).slice(0, 3);
-  const where = { label: folder ? placeName(folder) : "Chat", folder: !!folder, path: folder, pickFolder: pick,
+  const where = pcHere ? { label: farHome(folder) ? "Chat" : placeName(folder!), folder: !farHome(folder), path: folder, pickFolder: undefined,
+    choices: [{ label: "Chat", hint: `no folder, on ${shortName(pcHere.name)}`, path: pcHere.home as string | null }, ...pcHere.folders.slice(0, 6).map((p) => ({ label: placeName(p), hint: bare(p), path: p as string | null }))],
+    pick: (path: string | null) => { if (path !== folder) open(path); }, worktree: undefined }
+    : { label: folder ? placeName(folder) : "Chat", folder: !!folder, path: folder, pickFolder: pick,
     choices: [{ label: "Chat", hint: "no folder: a general question", path: null as string | null }, ...projects.slice(0, 6).map((p) => ({ label: placeName(p), hint: p, path: p as string | null }))],
     pick: (path: string | null) => { if (path !== folder) open(path); }, worktree: inTauri && view && folder ? worktreeNew : undefined };
   // the terminal's panels and switches, typed in the box (or taken from its `/` menu), open the window's own. Before, the
@@ -1589,8 +1614,8 @@ export default function App() {
       else if (!auto) toast(`${a.name}: ${r.line}`, { key: `auto-${r.id}`, kind: r.how === "failed" ? "error" : undefined, action: r.session ? { label: "Open", run: () => openRun(a, r) } : { label: "Show", run: () => openAuto({ id: a.id }) } });
     }
   };
-  const composer = (
-        <Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
+  const composer = pcShut ? <ReadOnly c={pcHere} fresh={fresh} busy={wasBusy} onHere={() => open(null)} /> : (
+        <Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && (!folder || farHome(folder))} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
             onSendNow={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft, now: true }); return; }
               hold(active, text); sendHeldHere(text);
@@ -1721,23 +1746,36 @@ export default function App() {
   // how many other conversations wait for you, for the narrow window's button: its list is out of sight there
   const waits = threads.filter((t) => t.tid !== active && (t.error || t.view?.asking)).length;
   const needYou = waits ? `${waits} need${waits === 1 ? "s" : ""} you` : "";
+  // what is going on at a computer: the conversations open in this window, and the others it told of
+  const farLive = (pcs?.live ?? []).filter((c) => !threads.some((t) => listedId(t) === c.id));
+  const nowAt = (id: string | null) => {
+    const all = [...threads.filter((t) => farOf(t.folder) === id).map((t) => (t.view?.asking ? "asking" : busyView(t.view) ? "working" : "")), ...farLive.filter((c) => farOf(c.dir) === id).map((c) => c.state)];
+    return { asking: all.filter((s) => s === "asking").length, working: all.filter((s) => s === "working").length };
+  };
+  // (its name goes on a row only where that is not the computer whose list this is)
+  const pcName = (dir: string | null) => { const id = farOf(dir); return id === pcAt ? undefined : id === null ? THIS : pcs?.list.find((c) => c.id === id)?.name; };
+  const farRows = (dir: string, place?: string) => listRows(sessions[dir], place, dir).map((r) => ({ ...r, shut: !!pc && !pc.on && !pc.kept.includes(r.id) }));
   const listRows = (...of: Parameters<typeof rowsOf>) => rowsOf(...of).map((r) => (waiting.includes(r.id) ? { ...r, unsent: true } : newsOf.has(r.id) ? { ...r, news: newsOf.get(r.id) } : r));
   const sidebar = <AutomationsCtx.Provider value={{ open: inTauri ? () => openAuto() : undefined, shown: !!auto, unread: autos?.list.flatMap((a) => a.runs).filter((r) => r.unread).length, running: autos?.list.some((a) => a.runs[0]?.how === "running") }}><Sidebar home={home} active={auto ? "" : inTauri ? listedId(threads.find((t) => t.tid === active)) ?? folder ?? "" : "t1"}
-    chats={inTauri ? listRows(home ? sessions[home] : undefined) : demo.chats} chatGroups={inTauri && home ? groups[home] ?? [] : []}
-    onMove={inTauri ? moveChat : undefined} onGroup={inTauri ? groupOp : undefined}
+    computers={pcs && pcs.list.length > 1 ? { list: pcs.list, at: pcAt, now: nowAt, onPick: setPcAt, onAsk: () => void core.computers({ do: "ask", id: pcAt! }).catch(() => {}), onLeave: () => void core.computers({ do: "leave", id: pcAt! }).catch(() => {}) } : undefined}
+    chats={pc ? opens(pc) ? farRows(pc.home) : [] : inTauri ? listRows(home ? sessions[home] : undefined) : demo.chats} chatGroups={inTauri && home && !pc ? groups[home] ?? [] : []}
+    onMove={inTauri && !pc ? moveChat : undefined} onGroup={inTauri && !pc ? groupOp : undefined}
     totals={inTauri ? totals : undefined} onMore={inTauri ? (dir) => setFull((f) => (f.includes(dir) ? f : [...f, dir])) : undefined}
-    onNewChatIn={inTauri ? (dir, group) => open(dir === home ? null : dir, undefined, { then: (tid) => { fileLater.current[tid] = { dir, group }; } }) : undefined}
+    onNewChatIn={pc ? (pc.on && pc.may === "write" ? (dir) => open(dir) : undefined) : inTauri ? (dir, group) => open(dir === home ? null : dir, undefined, { then: (tid) => { fileLater.current[tid] = { dir, group }; } }) : undefined}
     // by name: when they were last used is what the days above are for, and a list that moved with every conversation opened
     // had to be read anew each time (review 32)
-    projects={inTauri ? [...folderNamed].map(([p, f]) => ({ name: f.name, before: f.before, path: p, open: p === folder, threads: listRows(sessions[p], f.place, p), groups: groups[p] ?? [] })) : demo.projects}
-    pinned={inTauri ? pinned.flatMap((r) => listRows([r], r.dir === home ? undefined : placeName(r.dir), r.dir === home ? undefined : r.dir)) : undefined}
-    onPin={inTauri ? (t, on) => { core.pin(t.id, t.project ?? home ?? "", on).then(() => { refreshSessions(); toast(on ? `Pinned “${cut(t.title)}”` : `Unpinned “${cut(t.title)}”`, { kind: "ok", key: "moved" }); }).catch(couldNot(on ? "pin it" : "unpin it")); } : undefined}
-    onForget={inTauri ? (path) => { const i = projects.indexOf(path); forget(path); toast(`Took “${cut(placeName(path))}” off the list`, { key: "moved", action: { label: "Undo", run: () => unforget(path, i) } }); } : undefined}
-    onNewChat={inTauri ? () => { setAuto(null); open(null); } : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => { if (p.path) { setAuto(null); open(p.path); } } : undefined}
-    onOpenThread={inTauri ? (t) => { setAuto(null); open(t.project ?? null, t.id); } : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => setOverlay("settings") : undefined}
-    open={inTauri ? threads.filter((t) => t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length).map((t) => ({ tid: t.tid, id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(asked(t.view, refusedIn(t.tid, t.view))[0]), place: t.folder ? placeName(t.folder) : "chat",
-      state: t.error ? "stopped" : t.view?.asking ? "asking" : busyView(t.view) ? "working" : "idle", blank: !t.error && !asked(t.view, refusedIn(t.tid, t.view)).length })) : []}
-    activeTid={auto ? "" : active} onSwitch={(tid) => { setAuto(null); show(tid); }}
+    projects={pc ? (opens(pc) ? [...farNamed.get(pc.id) ?? []] : []).map(([p, f]) => ({ name: f.name, before: f.before, path: p, open: p === folder, threads: farRows(p, f.place), groups: [] }))
+      : inTauri ? [...folderNamed].map(([p, f]) => ({ name: f.name, before: f.before, path: p, open: p === folder, threads: listRows(sessions[p], f.place, p), groups: groups[p] ?? [] })) : demo.projects}
+    pinned={pc ? [] : inTauri ? pinned.flatMap((r) => listRows([r], r.dir === home ? undefined : placeName(r.dir), r.dir === home ? undefined : r.dir)) : undefined}
+    onPin={inTauri && !pc ? (t, on) => { core.pin(t.id, t.project ?? home ?? "", on).then(() => { refreshSessions(); toast(on ? `Pinned “${cut(t.title)}”` : `Unpinned “${cut(t.title)}”`, { kind: "ok", key: "moved" }); }).catch(couldNot(on ? "pin it" : "unpin it")); } : undefined}
+    onForget={inTauri && !pc ? (path) => { const i = projects.indexOf(path); forget(path); toast(`Took “${cut(placeName(path))}” off the list`, { key: "moved", action: { label: "Undo", run: () => unforget(path, i) } }); } : undefined}
+    onNewChat={inTauri && (!pc || (opens(pc) && pc.on && pc.may === "write")) ? () => { setAuto(null); newHere.current(); } : undefined} onOpenFolder={inTauri ? pick : undefined} onOpenProject={inTauri ? (p) => { if (p.path) { setAuto(null); open(p.path); } } : undefined}
+    onOpenThread={inTauri ? (t) => { setAuto(null); open(t.project ?? null, t.id); } : undefined} onSearch={() => setOverlay("palette")} onSettings={inTauri ? () => (pc && !opens(pc) ? settingsAt("Sync") : setOverlay("settings")) : undefined}
+    // a question is shown whatever the list: it holds work up, on any computer
+    open={inTauri ? [...threads.filter((t) => (farOf(t.folder) === pcAt || t.view?.asking) && (t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length)).map((t): SidebarOpen => ({ tid: t.tid, pc: pcName(t.folder), far: !!farOf(t.folder), id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(asked(t.view, refusedIn(t.tid, t.view))[0]), place: t.folder ? placeName(t.folder) : "chat",
+      state: t.error ? "stopped" : t.view?.asking ? "asking" : busyView(t.view) ? "working" : "idle", blank: !t.error && !asked(t.view, refusedIn(t.tid, t.view)).length })),
+      ...farLive.filter((c) => farOf(c.dir) === pcAt || c.state === "asking").map((c): SidebarOpen => ({ tid: `far:${c.id}`, id: c.id, pc: pcName(c.dir), title: c.title, place: placeName(c.dir), state: c.state }))].sort((a, b) => Number(!!a.pc) - Number(!!b.pc)) : []}
+    activeTid={auto ? "" : active} onSwitch={(tid) => { setAuto(null); const f = farLive.find((c) => tid === `far:${c.id}`); if (f) open(f.dir, f.id); else show(tid); }}
     // the one on screen closed: the open one used before it takes its place (review 18: a blank "New conversation" did, and
     // the closed one seemed to survive a delete); with none, a new one in its folder
     onClose={(tid) => {
@@ -1745,16 +1783,16 @@ export default function App() {
       close(tid);
       if (tid === active) { if (next) show(next.tid); else open(t?.folder ?? null); }
     }}
-    onRename={inTauri ? (t, title) => core.rename(t.id, title).then(refreshSessions) : undefined}
+    onRename={inTauri && (!pc || (pc.on && pc.may === "write")) ? (t, title) => core.rename(t.id, title).then(refreshSessions) : undefined}
     // a new conversation in its folder (null for a plain chat, never home), holding the earlier one as a chip. Kept under
     // its key, not only handed to the box on screen: an empty one already open is shown in the same render, and its box
     // mounts with the draft already there and takes it for an old one (the chip went missing, 2026-12-18)
-    onContinue={inTauri ? (t) => open(t.project ?? null, undefined, { then: (tid) => restoreDraft(tid, { text: "", earlier: { id: t.id, title: t.title } }) }) : undefined}
-    onOpenCli={inTauri ? (t) => toTerminal(t.project ?? null, t.id) : undefined}
-    onReveal={openApps.includes("files") ? (path) => { core.openIn(path, "files").catch((e) => console.error(e)); } : undefined}
+    onContinue={inTauri && (!pc || pc.on) ? (t) => open(t.project ?? null, undefined, { then: (tid) => restoreDraft(tid, { text: "", earlier: { id: t.id, title: t.title } }) }) : undefined}
+    onOpenCli={inTauri && !pc ? (t) => toTerminal(t.project ?? null, t.id) : undefined}
+    onReveal={openApps.includes("files") && !pc ? (path) => { core.openIn(path, "files").catch((e) => console.error(e)); } : undefined}
     // the conversation removed is closed where it is open: it stayed on screen, and a message sent there brought it back to
     // the list (the user, 2026-11-24); on screen, a new one in its place takes over
-    onHide={inTauri ? (t) => core.hide(t.id).then(() => {
+    onHide={inTauri && (!pc || (pc.on && pc.may === "write")) ? (t) => core.hide(t.id).then(() => {
       const shown = threads.find((x) => listedId(x) === t.id);
       const was = !!shown && shown.tid === active;
       if (shown) { close(shown.tid); if (was) open(shown.folder ?? null); }
@@ -1800,11 +1838,12 @@ export default function App() {
         <header data-tauri-drag-region="deep" className={`flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center justify-between gap-3 border-b border-line-soft pr-4 ${narrow && macOverlay ? "pl-[calc(92*var(--tz-pt)-8px)]" : "pl-7"}`}>
           <div className="flex min-w-0 flex-1 items-center gap-2 font-medium">
             {narrow && <button onClick={(e) => { e.currentTarget.focus(); setNavOpen(true); }} aria-label={needYou ? `Conversations, ${needYou}` : "Conversations"} aria-haspopup="dialog" aria-controls="conversation-drawer" title={needYou ? `Conversations: ${needYou}` : "Conversations"} className={`${macOverlay ? "" : "-ml-3"} relative grid size-7 flex-none place-items-center rounded-md text-muted hover:text-ink`}><PanelLeft size={16} strokeWidth={1.5} />{needYou && <span aria-hidden="true" className="absolute right-0.5 top-0.5 size-[7px] rounded-full bg-warn shadow-[0_0_0_2px_var(--main)]" />}</button>}
-            {inTauri && folder ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} apps={openApps} home={home} title={title} onTerminal={side ? undefined : openTerminal}
+            {pcHere && <OnComputer name={pcHere.name} off={!pcHere.on} icon />}
+            {inTauri && folder && !pcHere ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} apps={openApps} home={home} title={title} onTerminal={side ? undefined : openTerminal}
               onOpenCli={() => toTerminal(folder)}
               dirs={view?.add_dirs ?? []} onAddDir={side ? undefined : addFolder} onRemoveDir={side ? undefined : removeFolder} />
               : <span className="min-w-0 max-w-[30%] truncate text-muted">{place}</span>}
-            {inTauri && folder && view && <ContextChip profile={view.profile} dirs={view.add_dirs ?? []} untrusted={view.untrusted}
+            {inTauri && folder && !pcHere && view && <ContextChip profile={view.profile} dirs={view.add_dirs ?? []} untrusted={view.untrusted}
               info={ctxBy[active] ?? null} home={home} onSettings={(tab) => settingsAt(tab)} />}
             {inTauri && folder && view?.worktree_isolated && <WorktreeOnly path={view.worktree_isolated.path} home={home} onLeave={side ? undefined : () => say(LEAVE_WORKTREE)} />}<span className="text-faint" aria-hidden="true">/</span><h1 key={`title:${active}`} title={firstAsked || title} className={`tz-enter truncate text-[inherit] font-[inherit] ${view && more ? "max-w-[60%] flex-none" : ""} min-w-0`}>{title}</h1>
             {view && more && <span title={firstAsked || title} className="min-w-0 truncate text-[12px] font-normal text-faint">— {more}</span>}</div>
@@ -1825,12 +1864,12 @@ export default function App() {
         </div>}
         <div key={`view:${active}`} className="tz-enter flex min-h-0 flex-1 flex-col">
         {failed ? <CoreFailed error={error!} folder={folder} onRetry={restart} onChat={() => open(null)} onPick={pick} />
-        : fresh ? <Start home={home} place={folder ? placeName(folder) : null} composer={composer} recent={startRecent}
+        : fresh ? <Start home={home} place={folder && !farHome(folder) ? placeName(folder) : null} on={pcHere ? shortName(pcHere.name) : undefined} away={!!pcHere && !pcHere.on} composer={composer} recent={startRecent}
             onSuggest={(text) => { setDraft({ text, append: true, n: Date.now() }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus()); }} onResume={(r) => open(r.dir, r.id)} onFolder={pick}
             // the day's ledger is the whole machine's: on a project's page it read as that project's (review 18), which the run
             // log's rows cannot tell apart; the project's page says what it is for instead
             today={folder ? null : todayOf(rows)} onUsage={() => setOverlay("usage")}
-            projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: placeName(p), count: Object.values(totals[p] ?? {}).reduce((a, b) => a + b, 0) || (sessions[p]?.length ?? 0) }))} onProject={(p) => open(p)} />
+            projects={(pcHere?.folders ?? projects).filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: placeName(p), count: Object.values(totals[p] ?? {}).reduce((a, b) => a + b, 0) || (sessions[p]?.length ?? 0) }))} onProject={(p) => open(p)} />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was
         : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} place={side ? undefined : draftKey} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}
@@ -1937,7 +1976,7 @@ export default function App() {
               until the next message goes */}
           {batch.length > 0 && !fresh && !failed && <Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
             onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense>}
-          {view?.asking && !reviewing && <Approval asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
+          {view?.asking && !reviewing && !pcShut && <Approval on={pcHere ? shortName(pcHere.name) : undefined} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
             onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} />}
           {laterHere.length > 0 && <Later list={laterHere} onNow={(a) => { core.automationRemove(a.id).then(() => deliver(active, a.prompt, { draft: { text: a.prompt }, prompts: null })).catch(notSent); }}
             onChange={(a) => openAuto({ id: a.id })} onRemove={(a) => { core.automationRemove(a.id).then(() => setDraft({ text: a.prompt, n: Date.now() })).catch(couldNot("take it back")); }} />}

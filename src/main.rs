@@ -6007,7 +6007,7 @@ fn run_live(
             let shown: Vec<&Earlier> = l.iter().filter(|e| e.matches(&q)).collect();
             ui::SessionsPanel { rows: shown.iter().map(|e| e.row()).collect(), groups: shown.iter().map(|e| e.project.clone().unwrap_or_default()).collect(),
                 pins: shown.iter().filter(|e| e.pinned > 0).count(), selected: *i,
-                rename: resume_name.clone(), filing: resume_file.clone(), gone: resume_gone.len(), filter: resume_filter.clone(), total: l.len() }
+                rename: resume_name.clone(), filing: resume_file.clone(), gone: resume_gone.len(), filter: resume_filter.clone(), total: l.len(), ..Default::default() }
         });
         v.rewind = rewind_sel.map(|i| ui::RewindPanel { items: live.checkpoints.iter().map(|c| c.text.clone()).collect(), selected: i });
         let login_now = login.as_ref().map(LoginPick::stamp);
