@@ -1,8 +1,9 @@
 // The core's view (Session::view) turned into what the window draws.
 import { earlierCount, earlierSaid, isEarlier } from "./earlier";
+import { once, start } from "./once";
 import { isFree } from "./route";
 import { rewritten, shortCommand, shortPath, stripCd } from "./steps";
-import type { ModelChoice, View } from "./tazuna";
+import type { ModelChoice, Sub, View } from "./tazuna";
 import { planName } from "./usage";
 import { generated, median, paidTo, pct1, usd, writing, type Call, type Checked, type Message, type ToolStep, type Usage } from "./types";
 
@@ -35,23 +36,24 @@ export function errorSaid(text: string): [string, string] | null {
   return [up(head), up(/^\(.*\)\.?$/.test(rest) ? rest.replace(/^\(|\)\.?$/g, "") : rest)];
 }
 
-function target(input: Record<string, unknown>, cwd?: string): string {
+const target = once((input: Record<string, unknown>, cwd?: string): string => {
   for (const k of ["file_path", "command", "pattern", "path", "url", "query", "skill", "description"]) {
     // a command that first goes to the project's folder (or a folder in it) says only what it runs there: every step read
     // `cd "/Users/…/application" && gh pr view …` (design review 6; the whole command is in the step's details). A cd
     // elsewhere stays: "cd /tmp && rm -rf build" is not "rm -rf build" (review of review 14)
     const said = input[k], file = typeof said === "string" && (k === "file_path" || k === "path") ? shortPath(said, cwd) : null;
     const v = file ? file.dir + file.name : typeof said === "string" && k === "command" ? shortCommand(stripCd(said, cwd).cmd, cwd) : said;
-    if (typeof v === "string" && v) return v.length > 80 ? `${v.slice(0, 80)}…` : v;
+    if (typeof v === "string" && v) return v.length > 80 ? `${start(v, 80)}…` : v;
   }
   return "";
-}
+});
 
+const VERBS: Record<string, string> = { Read: "Read", read: "Read", Bash: "Ran", bash: "Ran", Grep: "Searched", Glob: "Listed", Edit: "Edited", edit: "Edited", MultiEdit: "Edited", multi_edit: "Edited", Write: "Wrote", write: "Wrote",
+    Task: "Asked a subagent", Agent: "Asked a subagent", fetch: "Fetched", WebFetch: "Fetched", Skill: "Used skill", WebSearch: "Searched the web", search: "Searched the web" };
 function verb(name: string, input?: Record<string, unknown> | null): string {
   if (isEarlier(name)) return earlierSaid(input, []).verb;
   const n = name.replace(/^mcp__\w+__/, "");
-  return ({ Read: "Read", read: "Read", Bash: "Ran", bash: "Ran", Grep: "Searched", Glob: "Listed", Edit: "Edited", edit: "Edited", MultiEdit: "Edited", multi_edit: "Edited", Write: "Wrote", write: "Wrote",
-    Task: "Asked a subagent", Agent: "Asked a subagent", fetch: "Fetched", WebFetch: "Fetched", Skill: "Used skill", WebSearch: "Searched the web", search: "Searched the web" } as Record<string, string>)[n] ?? n;
+  return VERBS[n] ?? n;
 }
 
 /** Each call with what it called: the tool blocks from its start to the next call's (or the end). */
@@ -205,22 +207,38 @@ export const asked = (v: View | null | undefined, refused: ReadonlyMap<number, s
   return (v?.blocks ?? []).flatMap((b, k) => (went(b) && !gone.has(k) ? [b.text] : []));
 };
 
+/** Where messages() stands between two replies' parts, no message open: the blocks behind it and the messages made of them,
+ * and what it goes on with from there. */
+type Mark = { at: number; out: number; taken: number; ask: string; lastError: string; open: boolean; turnAt: number; found: string[] };
+/** The last messages of each conversation (by its first block) and the mark they are kept up to: a running reply sends up to 20
+ * views a second, each the one before and a few words more, and the whole conversation was made anew for each, however long
+ * (review 55). Kept only where all that went into them is the same; what is kept is the same object, so its row is not drawn
+ * again either. */
+const before = new WeakMap<object, { blocks: View["blocks"]; calls: View["calls"]; subs: Sub[]; rest: string; mark: Mark; out: Message[] }>();
+
 /** `refused` (App's alone): the error notices of sends the core refused whose words went back into the box, each with
  * those words as the box sent them ("" not known); a side chat or a subagent keeps every error a row */
 export function messages(v: View, refused: ReadonlyMap<number, string> = new Map()): Message[] {
-  const out: Message[] = [];
+  const gone = orphans(v, refused), subs = v.subagents ?? [], rest = JSON.stringify([v.cwd, v.profile, !!v.asking, v.edit_points, v.changes, [...refused], [...gone]]);
+  const had = v.blocks.length ? before.get(v.blocks[0]) : undefined;
+  // (a call's price can come once its reply is over: the calls are compared too)
+  const kept = had && had.rest === rest && had.mark.at <= v.blocks.length && had.subs.length === subs.length && sameUpTo(had.subs, subs, subs.length) && sameUpTo(had.calls ?? [], v.calls ?? [], had.mark.taken)
+    && sameUpTo(had.blocks, v.blocks, had.mark.at) ? had : undefined;
+  // (a check's result can come for a reply that is kept: then all of it anew)
+  const again = () => { before.delete(v.blocks[0]); return messages(v, refused); };
+  const out: Message[] = kept ? kept.out.slice(0, kept.mark.out) : [];
   // the calls not yet given to a reply: each done block takes those that began before it
-  const pending = calls(v);
-  let agent: Extract<Message, { role: "agent" }> | null = null, ask = "";
+  let taken = kept?.mark.taken ?? 0, left: ReturnType<typeof calls> | null = null;
+  const pending = () => (left ??= calls(v).slice(taken));
+  let agent: Extract<Message, { role: "agent" }> | null = null, ask = kept?.mark.ask ?? "";
   // the last error a reply met (an error notice, or a provider's retry): what a failed or stopped reply shows
-  let lastError = "";
+  let lastError = kept?.mark.lastError ?? "";
   // a reply to a message of yours runs: no done yet
-  let open = false;
+  let open = kept?.mark.open ?? false;
   const edits = new Map((v.edit_points ?? []).map((e) => [e.block, e]));
   let at = 0;
-  const gone = orphans(v, refused);
   // where the turn now drawn began (its message, or claude going on by itself): the "N subagents ended" divider's from
-  let turnAt = -1;
+  let turnAt = kept?.mark.turnAt ?? -1;
   // a message stands where claude took it: one sent during a reply waits as `queued` until then, and claude may take it in at
   // the reply's next step. Held here until that reply's done, it was drawn under its own answer, and each message after it
   // under its own too (the user, 2026-12-24)
@@ -236,7 +254,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
   // (no message of yours between): a quiet divider before it, "2 subagents ended" (mockups/v15.html, E)
   // (those that ended since the turn before began, each counted once: one that ends during a later reply and wakes claude
   // after it is counted there)
-  const subs = v.subagents ?? [], byCall = new Map(subs.flatMap((x) => x.calls.map((c) => [c, x] as const))), counted = new Set<string>();
+  const byCall = new Map(subs.flatMap((x) => x.calls.map((c) => [c, x] as const))), counted = new Set<string>();
   const current = () => {
     if (!agent && out[out.length - 1]?.role === "agent") {
       const ended = subs.filter((x) => x.background && !counted.has(x.id) && x.ended_block != null && x.ended_block > turnAt && x.ended_block <= at);
@@ -267,13 +285,22 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
   };
   const changeAt = new Map((v.changes ?? []).map((c) => [c.at_block, c]));
   // what looks at earlier conversations gave, the latest first: a later one reads a conversation they named
-  const found: string[] = [];
-  for (const [k, b] of v.blocks.entries()) {
+  const found: string[] = [...(kept?.mark.found ?? [])];
+  let mark: Mark | null = null;
+  // (the subagents counted so far need no keeping: they ended before `turnAt`)
+  const standsAt = (k: number): Mark => ({ at: k, out: out.length, taken, ask, lastError, open, turnAt, found: [...found] });
+  for (let k = kept?.mark.at ?? 0; k < v.blocks.length; k++) {
+    const b = v.blocks[k];
     at = k;
+    if (!agent) mark = standsAt(k);
     // (one the core still holds is drawn last; a refused one's words are back in the box)
     if (b.kind === "prompt") { if (!b.queued && !gone.has(k)) prompt(b.text); }
     // the summary that went in front of the message just before it: its card, under that message
-    else if (b.kind === "earlier") { const u = [...out].reverse().find((m) => m.role === "user"); if (u?.role === "user") u.earlier = { title: b.title, text: b.text, tokens: b.tokens }; }
+    else if (b.kind === "earlier") {
+      const i = lastOf(out, "user"), u = out[i];
+      if (kept && i < kept.mark.out) return again();
+      if (u?.role === "user") { u.earlier = { title: b.title, text: b.text, tokens: b.tokens }; mark = null; }
+    }
     // the router answered it as a chat (app server, 0.1.127's router): the reply carries the tag and the ask, for "send to agent"
     else if (b.kind === "notice" && b.text.startsWith("answered as a chat")) { Object.assign(current(), { routedChat: true, ask }); }
     // the agent answered in a chat's place (the chat replied [[agent]], or you sent it there)
@@ -308,8 +335,8 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     // (it showed in every hand-off and added "used 1 other tool" to the summary; real window, 2026-11-22)
     else if (b.kind === "tool" && b.name === "ToolSearch") { /* nothing */ }
     else if (b.kind === "tool") {
-      const t: ToolStep = { kind: "tool", id: b.id, name: b.name, verb: verb(b.name, b.input), target: target(b.input ?? {}, v.cwd), secs: b.secs ?? 0, ok: !b.error,
-        running: b.running, stopped: b.stopped, declined: b.declined, input: b.input, result: b.declined ? undefined : b.result,
+      const t: ToolStep = { kind: "tool", id: b.id, name: b.name, verb: verb(b.name, b.input), target: b.input ? target(b.input, v.cwd) : "", secs: b.secs ?? 0, ok: !b.error && !b.tests?.[1],
+        running: b.running, stopped: b.stopped, declined: b.declined, refused: b.refused, unclear: b.unclear, input: b.input, result: b.declined && !b.refused ? undefined : b.result ?? undefined,
         waiting: !!(b.running && v.asking), cwd: v.cwd, sub: byCall.get(b.id), tests: b.tests };
       // a look at earlier conversations: the words searched for and how many it found, one read by its title
       if (isEarlier(b.name)) {
@@ -333,8 +360,8 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       // a call belongs to the first done block from where it began (`block`: the blocks there were then): a call that
       // added no block began at the done's own place, and went under the next reply
       let n = 0;
-      while (n < pending.length && pending[n].block <= k) n++;
-      const mine = pending.splice(0, n).map(({ block: _, ...c }) => c), unknown = mine.filter((c) => c.cost == null).length;
+      while (n < pending().length && pending()[n].block <= k) n++;
+      const mine = pending().splice(0, n).map(({ block: _, ...c }) => c), unknown = mine.filter((c) => c.cost == null).length;
       // a turn that compacted the conversation: all it did (a /compact: no words, no steps), or beside its work
       const worked = current().prose.length > 0 || (current().tools ?? []).some((t) => t.kind !== "thinking");
       current().meta = { cost: b.run_cost === undefined ? b.cost : b.run_cost, tokens: total, in: read, cached: u.cache_read, out: u.output, cachedPct: read ? pct1(u.cache_read, read) : undefined, secs: b.secs, endedAt: b.ended_at,
@@ -374,10 +401,12 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       }
       agent = null;
       open = false;
+      taken += n;
     }
     // tazuna's check of the reply that just ended, and whether its failure went back (the reply under it is the fix)
     else if (b.kind === "verify" || (b.kind === "notice" && b.text.startsWith("↻ sent the fail"))) {
-      const last = [...out].reverse().find((m) => m.role === "agent") as Extract<Message, { role: "agent" }> | undefined;
+      const i = lastOf(out, "agent"), last = out[i] as Extract<Message, { role: "agent" }> | undefined;
+      if (kept && i < kept.mark.out) return again();
       if (last && b.kind === "verify") last.checked = checkedOf(b);
       else if (last?.checked) last.checked.sentBack = true;
     }
@@ -406,8 +435,53 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     a.tools = a.tools!.filter((t) => !back.includes(t));
     a.prose = [...back.map((s) => s.text!), ...a.prose];
   }
+  if (!agent) mark = standsAt(v.blocks.length);
+  if (mark?.at) before.set(v.blocks[0], { blocks: v.blocks, calls: v.calls, subs, rest, mark, out });
   for (const text of queued(v)) out.push({ role: "user", text, queued: true });
   return out;
+}
+const lastOf = (out: Message[], role: Message["role"]) => { let i = out.length - 1; while (i >= 0 && out[i].role !== role) i--; return i; };
+const sameUpTo = <T,>(a: T[], b: T[], n: number) => { for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false; return true; };
+
+/** A check: what messages() goes on from is what it would have made anew, part by part and whatever comes late, and a
+ * message handed out is never changed in place (its row would not be drawn again). */
+export function demoKept() {
+  const usage = { input: 1, cache_write: 1, cache_read: 1, output: 1 }, base = { profile: "repo", cwd: "/p", activity: "Writing", usage, calls: [] } as unknown as View, was = new WeakMap<Message, string>();
+  // each of the views in turn, the next one of the same parts
+  const go = (what: string, ...views: ({ blocks: object[]; refused?: [number, string][] } & Record<string, unknown>)[]) => views.map(({ refused, ...v }, n) => {
+    const full = { ...base, ...v } as unknown as View, map = new Map(refused), got = messages(full, map), anew = JSON.stringify(messages(structuredClone(full), map));
+    if (JSON.stringify(got) !== anew) throw new Error(`kept (${what} ${n}): ${JSON.stringify(got)}\n  anew: ${anew}`);
+    for (const m of got) { const said = JSON.stringify(m); if ((was.get(m) ?? said) !== said) throw new Error(`kept (${what} ${n}): changed in place: ${was.get(m)} is ${said}`); was.set(m, said); }
+    return got;
+  });
+  const prompt = (text: string, queued?: boolean) => ({ kind: "prompt", text, queued }), text = (t: string, live = false) => ({ kind: "text", text: t, live }), note = (t: string, error = false) => ({ kind: "notice", text: t, error });
+  const tool = (id: string, more: object = {}) => ({ kind: "tool", id, name: "Agent", input: { description: id }, result: "ok", error: false, running: false, ...more }), done = { kind: "done", ok: true, secs: 1, turns: 1, cost: 1, usage, stopped: false };
+  const checked = { kind: "verify", cmd: "test", ok: false, secs: 1 }, earlier = { kind: "earlier", id: "x", title: "E", text: "s", tokens: 1 }, packed = note("── context compacted: earlier turns are now a summary ──");
+  // a conversation as it grows, and its last answer word by word
+  const all = [prompt("a"), text("I look first."), tool("1"), packed, tool("2"), text("Done."), done, checked, note("↻ sent the failure back"), text("Fixed."), done, prompt("b"), earlier, tool("3"), text("Yes."), done, prompt("c")];
+  const calls = [0, 2, 4, 9, 13].map((block) => ({ block, fresh: 1, cached: 1, out: 1, cost: null })), upTo = (k: number) => ({ blocks: all.slice(0, k), calls: calls.filter((c) => c.block < k) }), v = upTo(all.length);
+  go("growing", ...all.map((_, k) => upTo(k + 1)));
+  const [one, two] = go("words", { ...v, blocks: [...all, text("So", true)] }, { ...v, blocks: [...all, text("So it", true)] });
+  // (the point of it: what is over is the same object, so nothing of it is worked out or drawn again)
+  if (one.length !== two.length || one.slice(0, -1).some((m, i) => m !== two[i]) || one.at(-1) === two.at(-1)) throw new Error("kept: a finished message was made anew");
+  // back to a message, and a summary come in the middle of a reply and gone again
+  go("back", v, upTo(14), upTo(12), upTo(9), upTo(8), upTo(3)); go("summary", { blocks: [all[0], all[1], earlier] }, { blocks: [all[0], all[1]] });
+  // what comes late, each alone: a price, a change and its undo, a message's Edit, a question while a step runs, a chat, a folder
+  const change = { turn: 0, at_block: 6, undone: false, can_undo: true, files: [] }, sub = { id: "s", calls: ["1"], background: true, status: "running", block: 3, ended_block: null };
+  go("price", v, { ...v, calls: calls.map((c, i) => (i ? c : { ...c, cost: 2 })) }); go("change", v, { ...v, changes: [change] }, { ...v, changes: [{ ...change, undone: true }] });
+  go("Edit", v, { ...v, edit_points: [{ cp: 0, block: 0 }] }); go("Edit of the next", { blocks: [all[0]], edit_points: [{ cp: 0, block: 1 }] }, { blocks: [all[0], prompt("b")], edit_points: [{ cp: 0, block: 1 }] });
+  const runs = [all[0], tool("1", { running: true }), done, prompt("b")];
+  go("question", { blocks: runs }, { blocks: runs, asking: { id: "q" } }); go("chat", v, { ...v, profile: "chat" }); go("folder", v, { ...v, cwd: "/q" });
+  // a subagent that ends after its reply, and what claude goes on with by itself then
+  const wakes = [all[0], tool("1"), done], woke = [...wakes, text("It says"), done], subagents = [{ ...sub, status: "done", ended_block: 3 }];
+  go("subagent", { blocks: wakes, subagents: [sub] }, { blocks: wakes, subagents }, { blocks: woke, subagents }, { blocks: [...woke, text("And"), done], subagents });
+  // what a reply takes from before it: its message, an error, an earlier conversation's title
+  const failed = { ...done, ok: false }, look = (input: object, result: string) => tool("e", { name: "mcp__tazuna_history__earlier", input, result }), found = look({ query: "x" }, "1 conversation, latest first.\n[k3f9a] “fix the login” (yesterday 14:02, 3 messages)");
+  go("ask", { blocks: [all[0]] }, { blocks: [all[0], failed] }); const err = [all[0], note("provider error HTTP 500")]; go("error", { blocks: err }, { blocks: [...err, failed] });
+  go("title", { blocks: [all[0], found, done] }, { blocks: [all[0], found, done, look({ conversation: "k3f9a" }, "x")] });
+  // sends the core refused: their words, known or not, and which message they were
+  const sent = [prompt("a"), note("This conversation ran on X"), note("Not now", true)], more = [...sent, prompt("b")];
+  go("refused", { blocks: sent, refused: [[2, "a"]] }, { blocks: [sent[0], text("Yes."), sent[2]], refused: [[2, "a"]] }); go("a row again", { blocks: more, refused: [[2, ""]] }, { blocks: more });
 }
 
 /** The error shown beside the box: the last refused send's (`refused`, as messages() has it), until a message goes; a
@@ -445,6 +519,10 @@ export function demoView() {
     check(true, { whole: { fixes: 1, cost: 0.2, plan: false, secs: 5, estimate: false } })] } as View;
   const told = messages(twice).flatMap((x) => (x.role === "agent" ? [`${x.checked?.state}/${!!x.checked?.sentBack}/${x.checked?.output ?? ""}/${x.checked?.whole?.fixes ?? 0}`] : [])).join(" ");
   if (told !== "failed/true/FAILED/0 passed/false//1" || checksFail(twice) || !checksFail({ ...twice, blocks: twice.blocks.slice(0, 3) } as View)) throw new Error(`checks: ${told}`);
+  // a step's own result: tests that failed behind a pipe are a failure, and what was refused says why where a "no" of yours does not
+  const step = (more: object) => (messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "x" }, { kind: "tool", id: "a", name: "Bash", input: { command: "npm test | tail -5" }, result: "why", error: false, running: false, ...more }, end] } as View)[1] as Extract<Message, { role: "agent" }>).tools![0];
+  const went = [step({}), step({ tests: [3, 1] }), step({ error: true, declined: true }), step({ error: true, declined: true, refused: true }), step({ result: null, error: true, stopped: true })].map((s) => `${s.ok}/${s.result ?? ""}`).join(" ");
+  if (went !== "true/why false/why false/ false/why false/") throw new Error(`steps' results: ${went}`);
   const none = [check(false, { stopped: true }), check(false, { timed_out: true, secs: 600 }), check(false, { cannot_run: true }), check(true, { no_tests: true }), check(null)]
     .map((b) => checkedOf(b as Parameters<typeof checkedOf>[0])).map((c) => c.why ?? c.state).join(", ");
   if (none !== "stopped, Checks stopped after 10 min, not verified, Checks can't run here, not verified, No tests found, running") throw new Error(`no result: ${none}`);
@@ -596,6 +674,11 @@ export function demoView() {
   const f = { text: "x", at: 0, prompts: 0 }, saved = { ...idle, session_id: "d" } as View;
   if ([landed(null, f, 9000), landed(idle, f, 9000), landed(saved, f, 1), landed(saved, { ...f, prompts: 1 }, 1), landed(saved, { ...f, prompts: 1 }, 2500), landed({ ...saved, activity: "Tool" }, { ...f, prompts: 1 }, 2500),
     landed(saved, { ...f, prompts: null }, 1), landed(saved, { ...f, prompts: null, text: "y" }, 1)].join() !== "false,false,true,false,true,false,true,false") throw new Error("landed");
+  // a second message sent before the conversation has its id: once there it is not on its way any more; a command ahead of it
+  // counts for none, one not there yet for one; and its words tell it where the count is off
+  const has = (...t: string[]) => ({ ...saved, session_id: null, blocks: t.map((text) => ({ kind: "prompt", text })) }) as View, a = { text: "a", prompts: 0, from: 0 }, b = (...onWay: Sent[]) => ({ text: "b", prompts: askedBefore(has("a"), onWay), from: 1 });
+  if ([b(a).prompts, b(a, { text: "/cost", prompts: 1 }).prompts, b(a, { text: "c", prompts: 1, from: 1 }).prompts].join() !== "1,1,2" || shown(has("a"), b(a)) || !shown(has("a", "b"), b(a)) || !shown(has("a", "b"), { ...b(), prompts: 5 }) || shown(has("a", "c"), { ...b(), prompts: 5 }))
+    throw new Error("a second message on its way");
   // a view whose core is gone: nothing runs in it
   const over = coreGone({ ...idle, activity: "Tool", asking: { tool: "Bash", what: "ls", note: "", once: false, queued: 0 }, blocks: [{ kind: "tool", id: "1", name: "Bash", input: null, error: false, running: true }, { kind: "text", text: "a", live: true }],
     tasks: [{ running: true }], subagents: [{ status: "running" }] } as unknown as View, 5);
@@ -746,21 +829,28 @@ export function failedLast(v: View | null): boolean {
   return b?.kind === "done" && !b.ok && !b.stopped;
 }
 
-/** A sent message is in its conversation, which is saved under its id with it: nothing is lost with the window any more.
- * `f.prompts`: how many of yours there were before it (null: an earlier one sent again, known by its words). A command
- * that adds none is done with once idle for 2 s. */
-export function landed(v: View | null, f: { text: string; at: number; prompts: number | null }, now: number): boolean {
+/** A message sent. `prompts`: how many of yours there were before it (null: an earlier one sent again, known by its words);
+ * `from`: how many the view held as it went. */
+type Sent = { text: string; prompts: number | null; from?: number };
+/** Whether it is one of the view's: by its place among yours, or by its words among those that came since. */
+export function there(v: View, f: Sent): boolean {
+  const mine = v.blocks.filter(went), is = (b?: { text: string }) => b?.text.trim() === f.text.trim();
+  return f.prompts === null ? is(mine[mine.length - 1]) : mine.length > f.prompts || mine.slice(f.from ?? f.prompts).some(is);
+}
+/** How many of yours come before the next one: those in the view, and those on their way that it does not hold yet (a first
+ * message is on its way until its conversation has an id: counted in both, it left the second one standing twice). A command
+ * counts for none, most add no message. */
+export const askedBefore = (v: View | null | undefined, onWay: Sent[]) => promptsIn(v) + onWay.filter((f) => !f.text.startsWith("/") && !(v && there(v, f))).length;
+
+/** A sent message is in its conversation, which is saved under its id with it: nothing is lost with the window any more. A
+ * command that adds none is done with once idle for 2 s. */
+export function landed(v: View | null, f: Sent & { at: number }, now: number): boolean {
   if (!v) return false;
-  const mine = v.blocks.filter(went);
-  const there = f.prompts === null ? mine[mine.length - 1]?.text.trim() === f.text.trim() : mine.length > f.prompts;
-  return there ? !!v.session_id : ["Ready", "Done"].includes(v.activity) && now - f.at > 2000;
+  return there(v, f) ? !!v.session_id : ["Ready", "Done"].includes(v.activity) && now - f.at > 2000;
 }
 
 /** Whether the view shows that message: as a turn, or waiting in the core behind a reply. */
-export function shown(v: View, f: { text: string; prompts: number | null }): boolean {
-  const mine = v.blocks.filter(went), is = (t?: string) => t?.trim() === f.text.trim();
-  return queued(v).some(is) || (f.prompts === null ? is(mine[mine.length - 1]?.text) : mine.length > f.prompts);
-}
+export const shown = (v: View, f: Sent): boolean => queued(v).some((t) => t.trim() === f.text.trim()) || there(v, f);
 
 /** A view whose core is gone: what it had written stays, and nothing in it runs or asks any more (it said "Working" for
  * good, P0 review). */

@@ -157,7 +157,7 @@ export function Timeline({ messages }: { messages: Message[] }) {
     <Section title="Your messages" right={mine.length} fill>
       {/* rows keep their height and the list scrolls: a long list squeezed them and cut the letters' tails (design review 6);
           as tall as the room left in the panel, at least its rows up to nine (24 px each) where the cards take it all */}
-      <div className="-mx-1 flex flex-[1_1_0px] flex-col overflow-y-auto *:shrink-0" style={{ minHeight: Math.min(mine.length, 9) * 24 }}>
+      <div className="tz-tiles -mx-1 flex flex-[1_1_0px] flex-col overflow-y-auto *:shrink-0" style={{ minHeight: Math.min(mine.length, 9) * 24 }}>
         {mine.map((m) => (
           <button key={m.i} title={m.text} onClick={() => window.dispatchEvent(new CustomEvent("tazuna-jump", { detail: m.i }))}
             className="truncate rounded px-1 py-[3px] text-left text-[12px] leading-[18px] text-ink-2 hover:bg-hover">{m.text || "(attachment)"}</button>
@@ -208,7 +208,7 @@ export function Rail({ usage, data, messages, over }: { usage: Usage; data?: unk
     // grid), the cards do not reflow in it. With no card (a plain chat) it says so, not a blank column. Under the panel's tabs
     // (App's WorkPanel, on the window's top row since design review 14); `over`: on its own sheet over the conversation
     // (B2), even sides
-    <aside aria-label="The work" className={`tz-enter flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto pb-4 pt-3.5 w-full ${over ? "px-4" : "pl-2.5 pr-4"} empty:after:text-[12.5px] empty:after:leading-relaxed empty:after:text-faint empty:after:content-['Nothing_here_for_a_plain_chat._In_a_project_this_shows_its_changes,_checks_and_pull_request.']`}>
+    <aside aria-label="The work" className={`tz-enter tz-tiles flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto pb-4 pt-3.5 w-full ${over ? "px-4" : "pl-2.5 pr-4"} empty:after:text-[12.5px] empty:after:leading-relaxed empty:after:text-faint empty:after:content-['Nothing_here_for_a_plain_chat._In_a_project_this_shows_its_changes,_checks_and_pull_request.']`}>
       <Slot name="rail" props={{ usage, data, messages }} />
     </aside>
   );

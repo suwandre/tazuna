@@ -419,7 +419,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
       {models?.rebuild && <div className="border-b border-line-soft px-3 py-1.5 text-[12px] text-warn">Switching between Claude models: {models.rebuild}</div>}
       {/* scroll room under the sticky column heads and over the bottom fade (22 px; the last row needs the room under it
           too): a row reached by the keyboard is not under either */}
-      <div ref={list} onPointerMove={touch} onWheel={touch} className={`scroll-pt-7 overflow-auto ${above ? "min-h-0 flex-1" : ""} ${scrolls ? "tz-scrollfade scroll-pb-6 pb-6!" : "pb-1.5"}`}>
+      <div ref={list} onPointerMove={touch} onWheel={touch} className={`tz-tiles scroll-pt-7 overflow-auto ${above ? "min-h-0 flex-1" : ""} ${scrolls ? "tz-scrollfade scroll-pb-6 pb-6!" : "pb-1.5"}`}>
         {quick.length > 0 && (
           <div className="border-b border-line-soft px-3 py-2">
             <div className="mb-1.5 text-[11px] font-medium text-faint">Recent</div>

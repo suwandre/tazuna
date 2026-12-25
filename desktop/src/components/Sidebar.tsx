@@ -1,11 +1,13 @@
 import { ArchiveRestore, ChevronRight, Copy, Ellipsis, FolderInput, FolderOpen, Layers, LoaderCircle, MessageSquare, MessageSquarePlus, PanelLeft, Pencil, Pin, PinOff, Plus, Search, Settings, SquareTerminal, Trash2, X } from "lucide-react";
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Slot } from "../lib/slots";
 import type { Project, Thread } from "../lib/types";
 import { toClipboard } from "./Copied";
 import { Mark } from "./Mark";
 import { Parts } from "./Sep";
 import { clock } from "../lib/clock";
+import { floatsOn } from "../lib/dialog";
 import { filesApp, keysOf, modelLabel, tilde } from "../lib/types";
 import { base } from "../lib/folders";
 import { toast } from "../lib/toast";
@@ -576,7 +578,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
   return (
     // the column's whole width, whatever its rows: with a short list it shrank to them and left a strip of the window's
     // background between it and the conversation (desktop 0.1.75)
-    <aside aria-label="Conversations" className="flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden bg-desk px-2.5 pb-3.5">
+    <aside aria-label="Conversations" className="flex min-w-0 flex-1 flex-col gap-0.5 overflow-hidden px-2.5 pb-3.5">
       {/* the window's one top row (design review 12, A2 of mockups/v9.html): the traffic lights, then the brand on their line,
           the sheet's header centred on it too (y 28); a drag region, its words too ("deep": Tauri's drag ignores children) */}
       <div data-tauri-drag-region="deep" className={`-mx-2.5 mb-1.5 flex h-[calc(48*var(--tz-pt))] flex-none items-center gap-2 pt-[calc(8*var(--tz-pt))] font-semibold tracking-[-0.01em] ${macOverlay ? "pl-[calc(92*var(--tz-pt))]" : "pl-[18px]"}`}>
@@ -595,7 +597,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
           flex column squeezed every row to fit and they overlapped (desktop 0.1.64, with many saved conversations) */}
       {/* relative: the rows' offsetTop for the sliding; tz-edges fades the list at its ends, so a row cut by the scroll reads
           as more to come, not as a sliced heading (design review 10) */}
-      <div ref={listRef} onKeyDown={arrows} onFocus={(e) => { const el = navOf(e); if (el) stopAt(wasOn.current = el); }} className={`tz-edges relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pb-[18px] *:shrink-0 ${drag ? "tz-dragging" : ""}`}>
+      <div ref={listRef} onKeyDown={arrows} onFocus={(e) => { const el = navOf(e); if (el) stopAt(wasOn.current = el); }} className={`tz-edges tz-tiles relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pb-[18px] *:shrink-0 ${drag ? "tz-dragging" : ""}`}>
       {/* the conversations open now by what they need: an answer from you, time to work, nothing (when more than one is open);
           then every saved one by when it last ran, its project and age under its name; then the projects (2026-11-18) */}
       {([["Needs you", needs], ["Working", working], ["Open", idle]] as const).map(([head, list]) => list.length > 0 && (
@@ -684,11 +686,11 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
       {removed.length > 0 && <RemovedGroup rows={removed} total={removedTotal} onMore={onMoreRemoved} onRestore={onRestore} />}
       </div>
       <div className="mt-auto"><Slot name="sidebar.footer" props={{ planLeft }} /></div>
-      {/* what is dragged, and where it goes when let go */}
-      {drag && <div className="pointer-events-none fixed z-50 flex max-w-[280px] items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] text-ink" style={{ left: drag.x + 14, top: drag.y + 10, background: "var(--pop)", boxShadow: "var(--shadow-pop)" }}>
+      {/* what is dragged, and where it goes when let go (over the whole window: the sidebar is a level of its own) */}
+      {drag && createPortal(<div className="pointer-events-none fixed z-50 flex max-w-[280px] items-center gap-1.5 rounded-md px-2.5 py-1 text-[12.5px] text-ink" style={{ left: drag.x + 14, top: drag.y + 10, background: "var(--pop)", boxShadow: "var(--shadow-pop)" }}>
         <span className="truncate">{drag.item.kind === "chat" ? drag.item.t.title : drag.item.name}</span>
         {drag.over && <span className="flex-none text-accent-ink">→ {spotName(spotOf(drag.over))}</span>}
-      </div>}
+      </div>, floatsOn())}
       </SidebarCtx.Provider>
     </aside>
   );

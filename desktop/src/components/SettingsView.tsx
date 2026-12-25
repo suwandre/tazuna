@@ -515,7 +515,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
           <span className="flex-1 font-medium">{tab}</span>
           <button onClick={onClose} title="Close (Esc)" aria-label="Close" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
-        <div key={tab} className="flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
+        <div key={tab} className="tz-tiles flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
           <TabCtx.Provider value={tab}>
           {tab === "Appearance" && <div className="mb-4 flex items-center gap-3 rounded-lg border border-line bg-card px-3.5 py-3">
             <Mark size={24} />

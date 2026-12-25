@@ -1,10 +1,11 @@
 //! The desktop review's last steps (review 55): what changed committed, pushed, and a pull request opened. Each only when
 //! the window asks for it, by the user's own git and gh, with their settings and the project's hooks.
 //!
-//! A commit holds what the window shows: it sends back the `mark` its review came with, and where something changed since,
-//! nothing is written. What was staged, and the branch, are as before when git or a hook refuses, and after an Undo.
+//! A commit holds what the window shows: it sends back the `mark` its review came with and the branch its sentence names,
+//! and where one of them is another by now, nothing is written. What was staged, and the branch, are as before when git or
+//! a hook refuses, and after an Undo; what another program did here meanwhile stays.
 
-use super::{ALL, FILES, File, Index, Repo, SHARE, copy_index, mark, run, text};
+use super::{ALL, DIFF, FILES, File, Index, LOCKED, Repo, SHARE, added, mark, run, text};
 use crate::platform::{self, Tree};
 use anyhow::{Context, Result, bail};
 use serde_json::{Value, json};
@@ -14,6 +15,9 @@ use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
+/// How long a step that was asked to end has for it. pre-commit puts files back meanwhile: ended in that, it lost them.
+const PATIENCE: Duration = Duration::from_secs(if cfg!(test) { 4 } else { 10 });
+
 /// What is at work for the window (one step at a time), and the last commit made for it.
 #[derive(Clone, Default)]
 pub struct Desk(Arc<Mutex<Held>>);
@@ -22,24 +26,98 @@ pub struct Desk(Arc<Mutex<Held>>);
 struct Held {
     busy: bool,
     stopped: bool,
+    /// it was ended, not only asked to: a lock it held is still there
+    killed: bool,
     tree: Option<Tree>,
     last: Option<Made>,
 }
 
-/// A commit made here and what takes it back: the one before it, the index as it was, and where it got a branch of its own,
-/// that and where HEAD was.
+/// A commit made here and what takes it back: the one before it, the index as it was, the branch it was made on, and where
+/// it got that branch for itself, where HEAD was.
 struct Made {
     id: String,
     parent: Option<String>,
-    index: Index,
-    from: Option<(String, Head)>,
+    index: Kept,
+    on: Head,
+    from: Option<Head>,
 }
 
 /// Where HEAD stands: on a branch (its whole ref), or on a commit alone.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 enum Head {
     Branch(String),
     Commit(String),
+}
+
+impl Head {
+    fn branch(&self) -> Option<&str> {
+        match self {
+            Head::Branch(r) => Some(short(r)),
+            Head::Commit(_) => None,
+        }
+    }
+}
+
+/// A branch's name from its whole ref. (git's own short form of it is `heads/v1` where a tag is called v1 too.)
+fn short(r: &str) -> &str {
+    r.strip_prefix("refs/heads/").unwrap_or(r)
+}
+
+/// The index as it was, kept aside until a step is over or taken back.
+struct Kept {
+    real: PathBuf,
+    /// none: there was none yet
+    copy: Option<Index>,
+}
+
+impl Kept {
+    /// An error where it cannot be kept: nothing is begun then.
+    fn of(repo: &Repo) -> Result<Kept> {
+        let real = git_path(repo, "index")?;
+        if !real.exists() {
+            return Ok(Kept { real, copy: None });
+        }
+        let copy = Index { at: std::env::temp_dir().join(format!("tazuna-index-{}-{:x}", std::process::id(), u64::from_le_bytes(platform::random()))), new: vec![] };
+        std::fs::File::create_new(&copy.at).and_then(|to| with_time(&real, to)).context("What is staged could not be kept aside, so nothing was begun")?;
+        Ok(Kept { real, copy: Some(copy) })
+    }
+
+    /// Put back as git writes it: beside it under its lock, then in its place at once. What cannot be written leaves the one
+    /// that is there: it was taken away first once, and on a full disk every file stood as deleted.
+    fn back(&self) -> Result<()> {
+        let Some(copy) = &self.copy else {
+            return match std::fs::remove_file(&self.real) {
+                Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+                _ => Ok(()),
+            };
+        };
+        if std::fs::read(&self.real).ok() == Some(std::fs::read(&copy.at)?) {
+            return Ok(());
+        }
+        let (lock, from) = (locked(&self.real), Instant::now());
+        let put = loop {
+            match std::fs::File::create_new(&lock) {
+                Ok(to) => break with_time(&copy.at, to).and_then(|()| std::fs::rename(&lock, &self.real)).inspect_err(|_| drop(std::fs::remove_file(&lock))),
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && from.elapsed() < Duration::from_secs(2) => std::thread::sleep(Duration::from_millis(40)),
+                Err(e) => break Err(e),
+            }
+        };
+        put.context("What was staged could not be put back as it was; the files themselves are untouched")
+    }
+}
+
+/// The file git holds an index by while it writes it.
+fn locked(index: &Path) -> PathBuf {
+    let mut l = index.as_os_str().to_owned();
+    l.push(".lock");
+    l.into()
+}
+
+/// A file's content written to a new one, with its time (`copy_index` says why).
+fn with_time(from: &Path, mut to: std::fs::File) -> std::io::Result<()> {
+    let mut f = std::fs::File::open(from)?;
+    std::io::copy(&mut f, &mut to)?;
+    to.set_modified(f.metadata()?.modified()?)
 }
 
 /// The desk, taken for one step until this is dropped.
@@ -59,31 +137,38 @@ impl Desk {
         if h.busy {
             return None;
         }
-        (h.busy, h.stopped, h.tree) = (true, false, None);
+        (h.busy, h.stopped, h.killed, h.tree) = (true, false, false, None);
         drop(h);
         Some(Hold(self.clone()))
     }
 
-    /// Ends what is at work: asked first, so that git takes its lock files with it, then made to.
+    /// Ends what is at work: asked first (`Tree::ask_to_end`), made to after `PATIENCE`. Once: a second Ctrl+C would break into
+    /// what a hook puts back after the first.
     pub fn stop(&self) {
         let mut h = self.0.lock().unwrap();
-        if !h.busy {
-            return;
-        }
-        h.stopped = true;
-        if let Some(t) = h.tree.clone() {
-            t.ask_to_end();
-            let desk = self.clone();
-            std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(1500));
-                if desk.0.lock().unwrap().tree.as_ref().is_some_and(|n| n.pid == t.pid) {
-                    t.kill();
-                }
-            });
+        if h.busy && !h.stopped {
+            h.stopped = true;
+            self.ask(&mut h);
         }
     }
 
-    /// The core goes: what is at work is ended, and the repository is as it was before that, within 2.5 seconds.
+    fn ask(&self, h: &mut Held) {
+        let Some(t) = h.tree.clone() else { return };
+        h.killed = cfg!(windows);
+        t.ask_to_end();
+        let desk = self.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(PATIENCE);
+            let mut h = desk.0.lock().unwrap();
+            if h.tree.as_ref().is_some_and(|n| n.pid == t.pid) {
+                h.killed = true;
+                t.kill();
+            }
+        });
+    }
+
+    /// The core goes: what is at work is asked to end, and the repository is as it was before that, within 2.5 seconds. A hook
+    /// that takes longer is left to it: git is gone by then, so nothing is committed.
     pub fn end(&self) {
         self.stop();
         let from = Instant::now();
@@ -94,6 +179,10 @@ impl Desk {
 
     fn stopped(&self) -> bool {
         self.0.lock().unwrap().stopped
+    }
+
+    fn killed(&self) -> bool {
+        self.0.lock().unwrap().killed
     }
 
     /// Runs `c` and everything it starts to its end: whether it went well, and what it said (its last 200 lines). `tell` gets
@@ -108,9 +197,9 @@ impl Desk {
         drop(c); // and with it this side's end of the pipe it writes to
         {
             let mut h = self.0.lock().unwrap();
-            h.tree = Some(tree.clone());
+            h.tree = Some(tree);
             if h.stopped {
-                tree.kill();
+                self.ask(&mut h);
             }
         }
         if let (Some(i), Some(mut to)) = (input, child.stdin.take()) {
@@ -148,8 +237,8 @@ impl Desk {
             if ended.is_none() && child.try_wait()?.is_some() {
                 ended = Some(Instant::now());
             }
-            // (what a hook left running holds the pipe open)
-            if ended.is_some_and(|t| t.elapsed() > Duration::from_millis(500)) {
+            // (what a hook left running holds the pipe open. After a stop it is waited for: it may be putting files back)
+            if ended.is_some_and(|t| t.elapsed() > Duration::from_millis(500)) && (!self.stopped() || self.killed()) {
                 break;
             }
         }
@@ -186,7 +275,7 @@ pub fn begin(cwd: &Path, cmd: &Value, desk: &Desk) -> impl FnOnce(&dyn Fn(&str))
             "commit" => commit(&cwd, &cmd, &desk, tell),
             "undo" => undo(&cwd, &desk),
             "identity" => identity(&cwd, &cmd),
-            "push" => push(&cwd, &desk, tell),
+            "push" => push(&cwd, &cmd, &desk, tell),
             "pr" => pull_request(&cwd, &cmd, &desk, tell),
             what => Err(anyhow::anyhow!("not something the review does: {what}")),
         };
@@ -194,6 +283,9 @@ pub fn begin(cwd: &Path, cmd: &Value, desk: &Desk) -> impl FnOnce(&dyn Fn(&str))
         let mut v = r.unwrap_or_else(|e| json!({"ok": false, "why": "", "error": format!("{e:#}")}));
         if v["ok"].is_null() {
             v["ok"] = json!(true);
+        }
+        if v["undo"].is_null() {
+            v["undo"] = json!(desk.0.lock().unwrap().last.is_some());
         }
         (v["type"], v["do"], v["req"]) = (json!("git"), cmd["do"].clone(), cmd["req"].clone());
         v
@@ -227,7 +319,24 @@ fn under_way(repo: &Repo) -> &'static str {
 }
 
 fn branch_of(repo: &Repo) -> Option<String> {
-    asked(repo, &["symbolic-ref", "-q", "--short", "HEAD"])
+    asked(repo, &["symbolic-ref", "-q", "HEAD"]).map(|r| short(&r).to_string())
+}
+
+/// A pull request from a fork, taken over with `gh pr checkout`: its branch goes to an address, not to one of the remotes. That
+/// address, and the branch's name there. (Its push went to origin, as a new branch, and was said to be in the request.)
+fn fork_of(repo: &Repo, branch: &str) -> Option<(String, String)> {
+    let set = |k: &str| asked(repo, &["config", "--get", k]);
+    let to = set(&format!("branch.{branch}.pushRemote")).or_else(|| set("remote.pushDefault")).or_else(|| set(&format!("branch.{branch}.remote")))?;
+    if !to.contains([':', '/']) || asked(repo, &["remote"]).is_some_and(|all| all.lines().any(|r| r == to)) {
+        return None;
+    }
+    let name = set(&format!("branch.{branch}.merge")).and_then(|m| m.strip_prefix("refs/heads/").map(String::from));
+    Some((to, name.unwrap_or_else(|| branch.to_string())))
+}
+
+/// What a fork is called: whose it is and its name, never its address (a token may stand in it).
+fn called(address: &str) -> String {
+    page(address).map_or("its fork".into(), |(host, p)| p.trim_start_matches(&format!("https://{host}/")).to_string())
 }
 
 /// The remote a branch goes to, as git picks it: the one set for its pushes, for all pushes, the branch's own, else origin.
@@ -266,14 +375,15 @@ fn default_of(repo: &Repo, remote: Option<&str>) -> Option<String> {
 fn state(cwd: &Path) -> Result<Value> {
     let repo = Repo::at(cwd)?;
     let ask = |a: &[&str]| asked(&repo, a);
-    let branch = branch_of(&repo);
-    let born = ask(&["rev-parse", "-q", "--verify", "HEAD^{commit}"]).is_some();
+    let (branch, born) = (branch_of(&repo), repo.born);
+    let fork = branch.as_deref().and_then(|b| fork_of(&repo, b));
     let remote = remote_of(&repo, branch.as_deref());
     let default = default_of(&repo, remote.as_deref());
     let there = remote.as_ref().zip(branch.as_ref()).map(|(r, b)| format!("refs/remotes/{r}/{b}")).filter(|r| ask(&["rev-parse", "-q", "--verify", r]).is_some());
     let count = |s: Option<String>| s.and_then(|n| n.parse::<u64>().ok()).unwrap_or(0);
     let (ahead, behind) = match (&there, &remote) {
-        _ if !born => (0, 0),
+        // (what a fork has is nowhere here)
+        _ if !born || fork.is_some() => (0, 0),
         (Some(t), _) => (count(ask(&["rev-list", "--count", &format!("{t}..HEAD")])), count(ask(&["rev-list", "--count", &format!("HEAD..{t}")]))),
         (None, Some(r)) => (count(ask(&["rev-list", "--count", "HEAD", "--not", &format!("--remotes={r}")])), 0),
         (None, None) => (0, 0),
@@ -287,12 +397,20 @@ fn state(cwd: &Path) -> Result<Value> {
         std::fs::read_to_string(git_path(&repo, "MERGE_MSG")?).ok().map(|m| m.lines().filter(|l| !l.starts_with('#')).collect::<Vec<_>>().join("\n").trim().to_string())
     };
     let at = remote.as_ref().and_then(|r| ask(&["config", "--get", &format!("remote.{r}.url")])).and_then(|u| page(&u));
+    // names a new branch cannot have: those here, and those the remote has (pushed, it would meet that one's commits)
+    let mut names: Vec<String> = ask(&["for-each-ref", "--count=1000", "--format=%(refname:lstrip=2)", "refs/heads"]).unwrap_or_default().lines().map(String::from).collect();
+    if let Some(r) = &remote {
+        let far = ask(&["for-each-ref", "--count=1000", "--format=%(refname)", &format!("refs/remotes/{r}")]).unwrap_or_default();
+        names.extend(far.lines().filter_map(|l| l.strip_prefix(&format!("refs/remotes/{r}/"))).filter(|n| *n != "HEAD" && !names.iter().any(|h| h == n)).map(String::from).collect::<Vec<_>>());
+    }
+    // a pull request nobody here may write to: a push makes a branch of its own
+    let apart = branch.as_ref().is_some_and(|b| ask(&["config", "--get", &format!("branch.{b}.merge")]).is_some_and(|m| m.starts_with("refs/pull/")));
     // (a rename is two names of one)
     let dirty = run(repo.git().args(["status", "--porcelain", "--no-renames"]), None).map_or(0, |o| o.split(|b| *b == b'\n').filter(|l| !l.is_empty()).count());
     Ok(json!({
         "branch": branch, "born": born, "remote": remote, "host": at.as_ref().map(|a| &a.0), "web": at.as_ref().map(|a| &a.1), "default": default,
         "pushed": there.is_some(), "ahead": ahead, "behind": behind, "commits": commits, "under": under, "message": message, "dirty": dirty,
-        "branches": ask(&["for-each-ref", "--count=1000", "--format=%(refname:short)", "refs/heads"]).unwrap_or_default().lines().collect::<Vec<_>>(),
+        "branches": names, "fork": fork.map(|(a, _)| called(&a)), "apart": apart,
     }))
 }
 
@@ -300,14 +418,88 @@ fn head_of(repo: &Repo) -> Head {
     asked(repo, &["symbolic-ref", "-q", "HEAD"]).map_or_else(|| Head::Commit(repo.base.clone()), Head::Branch)
 }
 
-/// HEAD back where it was, and the branch made meanwhile gone. (No file is touched: both are the same commit.)
-fn head_back(repo: &Repo, made: &str, was: &Head) -> Result<()> {
+/// Where `rev` points; None: nowhere.
+fn tip(repo: &Repo, rev: &str) -> Option<String> {
+    asked(repo, &["rev-parse", "-q", "--verify", &format!("{rev}^{{commit}}")])
+}
+
+/// Why no new branch can be called `b`; None: it can. git keeps a name as a path, so `fix` leaves no room for `fix/x`.
+fn taken(repo: &Repo, b: &str) -> Option<String> {
+    if asked(repo, &["check-ref-format", "--branch", b]).as_deref() != Some(b) {
+        return Some(format!("A branch cannot be called “{b}”. Letters, numbers, - and / always work."));
+    }
+    if tip(repo, &format!("refs/heads/{b}")).is_some() {
+        return Some(format!("There is already a branch called {b}."));
+    }
+    let over = b.match_indices('/').map(|(i, _)| &b[..i]).find(|p| tip(repo, &format!("refs/heads/{p}")).is_some()).map(String::from);
+    if let Some(n) = over.or_else(|| asked(repo, &["for-each-ref", "--count=1", "--format=%(refname:lstrip=2)", &format!("refs/heads/{b}/")])) {
+        return Some(format!("There is a branch called {n}, so none can be called {b}."));
+    }
+    let r = remote_of(repo, None)?;
+    tip(repo, &format!("refs/remotes/{r}/{b}")).map(|_| format!("There is already a branch called {b} on {r}."))
+}
+
+/// A branch of its own for what is committed next. By its ref, not by a checkout: that lets go of a merge under way, and its
+/// hook can refuse with the branch made already. No file differs, so there is nothing to check out.
+fn start(repo: &Repo, b: &str, was: &Head) -> Result<()> {
+    let r = format!("refs/heads/{b}");
+    if repo.born {
+        run(repo.git().args(["update-ref", "--create-reflog", "-m", "branch: Created from HEAD", &r, &repo.base, ""]), None)?;
+    }
+    let from = match was { Head::Branch(w) => short(w), Head::Commit(id) => id };
+    run(repo.git().args(["symbolic-ref", "-m", &format!("checkout: moving from {from} to {b}"), "HEAD", &r]), None).map(drop).inspect_err(|_| {
+        let _ = run(repo.git().args(["update-ref", "-d", &r]), None);
+    })
+}
+
+/// HEAD back from the branch made for a commit, and that branch gone, where both still stand at `base`: one that somebody
+/// went on with stays. (No file is touched: it is the same commit.)
+fn head_back(repo: &Repo, made: &str, was: &Head, base: Option<&str>) -> Result<()> {
+    if asked(repo, &["symbolic-ref", "-q", "HEAD"]).as_deref() != Some(made) || tip(repo, made).as_deref() != base {
+        return Ok(());
+    }
     match was {
         Head::Branch(r) => run(repo.git().args(["symbolic-ref", "HEAD", r]), None)?,
         Head::Commit(id) => run(repo.git().args(["update-ref", "--no-deref", "HEAD", id]), None)?,
     };
-    let _ = run(repo.git().args(["branch", "-q", "-D", "--", made]), None); // (none before a repository's first commit)
+    if let Some(b) = base {
+        let _ = run(repo.git().args(["update-ref", "-d", made, b]), None);
+    }
     Ok(())
+}
+
+/// The commit made on top of the one HEAD stood on; None: there is none.
+fn next(repo: &Repo) -> Option<String> {
+    let since = if repo.born { format!("{}..HEAD", repo.base) } else { "HEAD".into() };
+    let id = asked(repo, &["rev-list", "--first-parent", "--reverse", &since])?.lines().next()?.to_string();
+    (tip(repo, &format!("{id}^")).as_deref() == repo.born.then_some(repo.base.as_str())).then_some(id)
+}
+
+/// The files whose edits are not staged, with their content now. pre-commit sets those aside while it runs, and one that is
+/// ended in the middle leaves them out of the files.
+fn unstaged(repo: &Repo) -> Vec<(PathBuf, Vec<u8>)> {
+    let mut room = 64_000_000;
+    changed(repo).into_iter().filter_map(|p| {
+        let m = std::fs::symlink_metadata(&p).ok().filter(|m| m.is_file() && m.len() <= room)?;
+        room -= m.len();
+        std::fs::read(&p).ok().map(|b| (p, b))
+    }).collect()
+}
+
+/// The files that differ from what is staged.
+fn changed(repo: &Repo) -> Vec<PathBuf> {
+    let names = run(repo.git().args(["diff", "--name-only", "--no-renames", "-z"]), None).unwrap_or_default();
+    names.split(|b| *b == 0).filter(|n| !n.is_empty()).map(|n| repo.top.join(text(n))).collect()
+}
+
+/// Those that lost their edits have them again: they are as staged now. One that was written since is left alone.
+fn put_back(repo: &Repo, kept: &[(PathBuf, Vec<u8>)]) {
+    let still = if kept.is_empty() { vec![] } else { changed(repo) };
+    for (p, was) in kept.iter().filter(|(p, _)| !still.contains(p)) {
+        if std::fs::read(p).is_ok_and(|now| now != *was) {
+            let _ = std::fs::write(p, was);
+        }
+    }
 }
 
 fn hooked(repo: &Repo, names: &[&str]) -> bool {
@@ -326,6 +518,11 @@ fn commit(cwd: &Path, cmd: &Value, desk: &Desk, tell: &dyn Fn(&str)) -> Result<V
     if message.is_empty() {
         return no("message", "Say what changed first.");
     }
+    let was = head_of(&repo);
+    if let Some(on) = cmd.get("on").filter(|on| on.as_str() != was.branch()) {
+        let (now, then) = (was.branch().map_or("on no branch".into(), |b| format!("on {b}")), on.as_str().map_or(String::new(), |b| format!(", not on {b}")));
+        return no("moved", &format!("This folder is {now} now{then}. Nothing was committed; this is how it is now."));
+    }
     let (new, over) = repo.with_new(&[]);
     let files = repo.diff(&[&repo.base], new.as_ref(), SHARE, ALL)?;
     let staged = repo.diff(&["--cached", &repo.base], None, SHARE, ALL)?;
@@ -339,49 +536,72 @@ fn commit(cwd: &Path, cmd: &Value, desk: &Desk, tell: &dyn Fn(&str)) -> Result<V
     if all && over + files.len() > FILES {
         return no("many", "More files changed than the review can list. Stage those that belong together, or commit in a terminal.");
     }
-    if cmd["sure"] != true && let Some((path, line)) = key_in(mine) {
+    let base = repo.base.as_str();
+    let key = || Ok::<_, anyhow::Error>(match key_in(mine) {
+        // (past its share of the review a file is there by its counts alone)
+        None if mine.iter().any(|f| f.left_out && !f.is_binary()) => {
+            let mut c = repo.git();
+            c.args(DIFF).args(["-M", "--no-rename-empty", base]).args((!all).then_some("--cached"));
+            if let Some(i) = new.as_ref().filter(|_| all) {
+                c.env("GIT_INDEX_FILE", &i.at);
+            }
+            added(c, looks_key)?
+        }
+        k => k,
+    });
+    if cmd["sure"] != true && let Some((path, line)) = key()? {
         let said = if line == 0 { format!("{path} is a file that usually holds keys.") } else { format!("Line {line} of {path} looks like a key.") };
         return Ok(json!({"ok": false, "why": "key", "error": said, "path": path, "line": line}));
     }
-    let (was, to) = (head_of(&repo), cmd["to"].as_str().map(str::trim).filter(|b| !b.is_empty()));
-    if let Some(b) = to {
-        if asked(&repo, &["check-ref-format", "--branch", b]).as_deref() != Some(b) {
-            return no("name", &format!("A branch cannot be called “{b}”. Letters, numbers, - and / always work."));
-        }
-        if asked(&repo, &["rev-parse", "-q", "--verify", &format!("refs/heads/{b}")]).is_some() {
-            return no("name", &format!("There is already a branch called {b}."));
-        }
+    let to = cmd["to"].as_str().map(str::trim).filter(|b| !b.is_empty());
+    if let Some(said) = to.and_then(|b| taken(&repo, b)) {
+        return no("name", &said);
     }
-    let real = git_path(&repo, "index")?;
-    let index = Index(std::env::temp_dir().join(format!("tazuna-index-{}-{:x}", std::process::id(), u64::from_le_bytes(platform::random()))));
-    copy_index(&real, &index.0);
+    let edits = if all { vec![] } else { unstaged(&repo) };
+    let index = Kept::of(&repo)?;
     if let Some(b) = to {
-        run(own(&repo).args(["checkout", "-q", "-b", b]), None)?;
+        start(&repo, b, &was)?;
     }
-    let back = || {
-        copy_index(&index.0, &real);
-        to.map_or(Ok(()), |b| head_back(&repo, b, &was))
+    // everything as it was, but for a commit somebody else made here meanwhile: with the index from before, it would stand
+    // there taken back
+    let back = |other: bool| {
+        if desk.killed() {
+            let _ = std::fs::remove_file(locked(&index.real)); // (git held it, and could not take it with it)
+        }
+        let marks = new.as_ref().filter(|_| all).map(|i| i.new.as_slice()).unwrap_or_default();
+        let r = if !other { index.back() } else { run(repo.git().args(["update-index", "--force-remove", "-z", "--stdin"]), Some(marks)).map(drop) };
+        put_back(&repo, &edits);
+        to.map_or(Ok(()), |b| head_back(&repo, &format!("refs/heads/{b}"), &was, repo.born.then_some(base))).and(r)
     };
+    let mut c = own(&repo);
+    c.args(["commit", "-q", "-F", "-", "--cleanup=whitespace"]);
     if all {
-        // with those whose change is staged alone (their file is as in the last commit): the commit is the folder as it is
-        let paths: Vec<&str> = files.iter().chain(&staged).flat_map(|f| std::iter::once(f.path.as_str()).chain(f.from.as_deref())).collect();
-        if let Err(e) = run(repo.git().args(["update-index", "--add", "--remove", "--replace", "-z", "--stdin"]), Some(paths.join("\0").as_bytes())) {
-            back()?;
+        // the folder as it is, as git itself takes it: new files are marked, `-a` stages all that git knows. By their names, what
+        // was taken out of git came back in, a file kept out by .gitignore with its keys too. It holds the index meanwhile
+        c.arg("-a");
+        if let Some(i) = &new && let Err(e) = repo.mark_new(&i.new, None) {
+            back(false)?;
             return Err(e);
         }
     }
-    let mut c = own(&repo);
-    c.args(["commit", "-q", "-F", "-", "--cleanup=whitespace"]);
     let r = desk.go(c, Some(message), tell);
-    let Ok((true, _)) = r else {
-        back()?;
-        let said = r.context("running git")?.1;
-        return if desk.stopped() { no("stopped", "Stopped. Nothing was committed.") } else { refused(&said, hooked(&repo, &["pre-commit", "prepare-commit-msg", "commit-msg"])) };
+    // git's word that it is made, or a commit there with these words: stopped in a hook that runs after it, it is made too
+    let title = message.lines().next().unwrap_or_default().trim();
+    let made = next(&repo);
+    let mine_is = |id: &String| matches!(r, Ok((true, _))) || asked(&repo, &["log", "-1", "--format=%B", id]).is_some_and(|b| b.contains(title));
+    let Some(id) = made.clone().filter(mine_is) else {
+        let said = back(made.is_some()).and(r.context("running git"))?.1;
+        return if desk.stopped() { no("stopped", "Stopped. Nothing was committed.") }
+            else if made.is_some() { no("moved", "Another commit was made here meanwhile. Yours was not; this is how it is now.") }
+            else { refused(&said, hooked(&repo, &["pre-commit", "prepare-commit-msg", "commit-msg"])) };
     };
-    let id = asked(&repo, &["rev-parse", "HEAD"]).context("git does not say what it committed")?;
-    let v = json!({"id": id[..7.min(id.len())], "n": mine.len(), "branch": branch_of(&repo), "undo": under.is_empty()});
-    let parent = asked(&repo, &["rev-parse", "-q", "--verify", "HEAD^"]);
-    desk.0.lock().unwrap().last = under.is_empty().then(|| Made { id, parent, index, from: to.map(|b| (b.to_string(), was)) });
+    // what it holds: a hook may have staged more than the window showed, or another program before git had the index
+    let holds = run(repo.git().args(["diff", "--name-only", "-z", "-M", "--no-rename-empty", base, &id]), None)?;
+    let holds: Vec<String> = holds.split(|b| *b == 0).filter(|n| !n.is_empty()).map(text).collect();
+    let more: Vec<&String> = holds.iter().filter(|p| !mine.iter().any(|f| f.path == **p || f.from.as_ref() == Some(*p))).collect();
+    let v = json!({"id": id[..7.min(id.len())], "n": holds.len(), "branch": branch_of(&repo), "undo": under.is_empty(), "more": more, "stopped": desk.stopped()});
+    let made = Made { parent: tip(&repo, &format!("{id}^")), id, index, on: head_of(&repo), from: to.map(|_| was) };
+    desk.0.lock().unwrap().last = under.is_empty().then_some(made);
     Ok(v)
 }
 
@@ -403,7 +623,7 @@ fn refused(said: &str, hooks: bool) -> Result<Value> {
         return no("identity", "Git needs your name and your email address before it can commit.");
     }
     if has("index.lock") {
-        return no("lock", "Another git command is at work in this repository. Nothing was committed; try again in a moment.");
+        return no("lock", &format!("{LOCKED}. Nothing was committed; try again in a moment."));
     }
     if has("nothing to commit") || has("nothing added to commit") {
         return no("nothing", "There is nothing to commit.");
@@ -418,47 +638,74 @@ fn refused(said: &str, hooks: bool) -> Result<Value> {
 
 fn undo(cwd: &Path, desk: &Desk) -> Result<Value> {
     let made = desk.0.lock().unwrap().last.take().context("This commit can no longer be undone here.")?;
-    let (repo, short) = (Repo::at(cwd)?, &made.id[..7]);
+    let (repo, id) = (Repo::at(cwd)?, &made.id[..7]);
     if repo.base != made.id {
-        bail!("There is a newer commit by now, so {short} stays.");
+        bail!("There is a newer commit by now, so {id} stays.");
+    }
+    let now = head_of(&repo);
+    if now != made.on {
+        bail!("This folder is on {} now, so {id} stays.", now.branch().map_or("no branch".into(), |b| b.to_string()));
     }
     if asked(&repo, &["for-each-ref", "--count=1", "--contains", &made.id, "refs/remotes"]).is_some() {
-        bail!("{short} is on the remote already, so it stays.");
+        bail!("{id} is on the remote already, so it stays.");
     }
+    // staged since: that stays staged, and what the commit held with it
+    let more = run(repo.git().args(["diff", "--cached", "--quiet", "HEAD"]), None).is_err();
     match &made.parent {
         Some(p) => run(repo.git().args(["reset", "-q", "--soft", p]), None)?,
         None => run(repo.git().args(["update-ref", "-d", "HEAD"]), None)?,
     };
-    copy_index(&made.index.0, &git_path(&repo, "index")?);
-    if let Some((b, was)) = &made.from {
-        head_back(&repo, b, was)?;
+    if !more {
+        made.index.back()?;
+    }
+    // the branch it had for itself goes, unless the other one went on meanwhile: from there, the files would read as taken back
+    if let (Some(was), Head::Branch(b)) = (&made.from, &made.on) {
+        let there = match was { Head::Branch(r) => tip(&repo, r), Head::Commit(c) => Some(c.clone()) };
+        if there == made.parent {
+            head_back(&repo, b, was, made.parent.as_deref())?;
+        }
     }
     Ok(json!({}))
 }
 
-/// The branch pushed to one of its own name, never to another: one made from `origin/main` follows main, and a plain push
-/// can be set to go there.
-fn push(cwd: &Path, desk: &Desk, tell: &dyn Fn(&str)) -> Result<Value> {
+/// The branch the window's words name (`branch`), pushed where they say (`to`), whatever this folder is on by now: to one of
+/// its own name, never to another (one made from `origin/main` follows main, and a plain push can be set to go there), or for
+/// a pull request from a fork to that one's.
+fn push(cwd: &Path, cmd: &Value, desk: &Desk, tell: &dyn Fn(&str)) -> Result<Value> {
     let repo = Repo::at(cwd)?;
-    let Some(branch) = branch_of(&repo) else { return no("branch", "This folder is on no branch, so there is nothing to push.") };
-    let Some(remote) = remote_of(&repo, Some(&branch)) else { return no("remote", "This repository has no remote yet, so there is nowhere to push it to.") };
+    let Some(branch) = cmd["branch"].as_str().map(String::from).or_else(|| branch_of(&repo)) else { return no("branch", "This folder is on no branch, so there is nothing to push.") };
+    let from = format!("refs/heads/{branch}");
+    if tip(&repo, &from).is_none() {
+        return no("moved", &format!("There is no commit on a branch {branch} here. Nothing was pushed; this is how it is now."));
+    }
+    let fork = fork_of(&repo, &branch);
+    let Some(remote) = fork.as_ref().map(|(a, _)| called(a)).or_else(|| remote_of(&repo, Some(&branch))) else { return no("remote", "This repository has no remote yet, so there is nowhere to push it to.") };
+    if cmd["to"].as_str().is_some_and(|to| to != remote) {
+        return no("moved", &format!("{branch} goes to {remote} now. Nothing was pushed; this is how it is now."));
+    }
     let mut c = own(&repo);
     c.arg("push");
     // (one that is fetched from another remote than it is pushed to keeps following that)
-    if asked(&repo, &["config", "--get", &format!("branch.{branch}.remote")]).is_none_or(|r| r == remote) {
+    if fork.is_none() && asked(&repo, &["config", "--get", &format!("branch.{branch}.remote")]).is_none_or(|r| r == remote) {
         c.arg("--set-upstream");
     }
-    c.args([&remote, &format!("HEAD:refs/heads/{branch}")]);
+    let (to, name) = fork.as_ref().map_or((&remote, &branch), |(a, n)| (a, n));
+    c.args([to, &format!("{from}:refs/heads/{name}")]);
     let (ok, said) = desk.go(c, None, tell).context("running git")?;
-    if desk.stopped() {
-        return no("stopped", "Stopped before it was done.");
+    let has = |w: &[&str]| w.iter().any(|w| said.contains(w));
+    // perhaps out: ended or cut off on the way, the remote may have all of it. Such a commit is not taken back, nor one that a
+    // fork has (what a remote has, git knows itself)
+    if ok && fork.is_some() || !ok && desk.stopped() || !ok && has(&["hung up", "unexpected disconnect", "RPC failed", "early EOF", "Broken pipe", "Connection reset"]) {
+        desk.0.lock().unwrap().last = None;
     }
     if ok {
         // the page GitHub, GitLab and others offer for a new branch
         let url = said.lines().filter(|l| l.starts_with("remote:")).find_map(|l| l.split_whitespace().find(|w| w.starts_with("https://")));
-        return Ok(json!({"to": format!("{remote}/{branch}"), "url": url}));
+        return Ok(json!({"to": if fork.is_some() { remote } else { format!("{remote}/{branch}") }, "url": url, "undo": false}));
     }
-    let has = |w: &[&str]| w.iter().any(|w| said.contains(w));
+    if desk.stopped() {
+        return no("stopped", &format!("Stopped. {remote} may have it already."));
+    }
     if has(&["[remote rejected]"]) {
         let why = said.lines().filter_map(|l| l.strip_prefix("remote: ")).map(|l| l.trim().trim_start_matches("error: ")).find(|l| !l.is_empty() && !l.starts_with("http") && !l.starts_with('-'));
         return no_with("refused", &format!("{remote} refused it{}", why.map_or(".".into(), |w| format!(": {w}"))), &said);
@@ -482,7 +729,7 @@ fn push(cwd: &Path, desk: &Desk, tell: &dyn Fn(&str)) -> Result<Value> {
 /// A pull request for the branch, which is on GitHub already, opened with gh.
 fn pull_request(cwd: &Path, cmd: &Value, desk: &Desk, tell: &dyn Fn(&str)) -> Result<Value> {
     let repo = Repo::at(cwd)?;
-    let Some(branch) = branch_of(&repo) else { return no("branch", "This folder is on no branch, so there is nothing to ask for.") };
+    let Some(branch) = cmd["branch"].as_str().map(String::from).or_else(|| branch_of(&repo)) else { return no("branch", "This folder is on no branch, so there is nothing to ask for.") };
     let (title, body) = (cmd["title"].as_str().unwrap_or_default().trim(), cmd["body"].as_str().unwrap_or_default().trim());
     if title.is_empty() {
         return no("message", "Give it a title first.");
@@ -651,6 +898,9 @@ mod tests {
             let marks = self.review()["marks"].clone();
             let what = more["what"].as_str().unwrap_or("all").to_string();
             (more["do"], more["mark"], more["what"]) = (json!("commit"), marks[&what].clone(), json!(what));
+            if more.get("on").is_none() {
+                more["on"] = Some(self.say(&["branch", "--show-current"])).filter(|b| !b.is_empty()).into();
+            }
             if more["message"].is_null() {
                 more["message"] = json!("Say it");
             }
@@ -668,6 +918,220 @@ mod tests {
         fn status(&self) -> String {
             text(&self.git(&["status", "--porcelain"])).trim_end().to_string()
         }
+        /// `step`, stopped once the hook that writes `sign` has begun.
+        fn stopped(&self, desk: &Desk, sign: &str, step: impl FnOnce() -> Value) -> Value {
+            let (d, sign) = (desk.clone(), self.0.join(sign));
+            let stopper = std::thread::spawn(move || { for _ in 0..1500 { if sign.exists() { break } std::thread::sleep(Duration::from_millis(20)) } d.stop() });
+            let v = step();
+            stopper.join().unwrap();
+            v
+        }
+    }
+
+    /// Everything on the page is the folder as it is, not a list of names: by their names, what was taken out of git came back.
+    #[test]
+    fn what_was_taken_out_of_git_stays_out() {
+        let (t, desk) = (T::new("commit-out"), Desk::default());
+        for (p, b) in [(".env", "K=old\n"), ("a.txt", "one\n"), ("button.tsx", "b\n"), ("dir/in.txt", "x\n"), ("file", "y\n"), ("in/a.txt", "a\n"), ("out/b.txt", "b\n")] {
+            t.write(p, b);
+        }
+        t.commit();
+        t.git(&["rm", "-q", "--cached", ".env"]);
+        t.write(".gitignore", ".env\n");
+        t.write(".env", "K=new\n");
+        t.write("a.txt", "two\n");
+        t.git(&["mv", "button.tsx", "Button.tsx"]);
+        std::fs::remove_dir_all(t.0.join("dir")).unwrap();
+        t.write("dir", "a file now\n");
+        std::fs::remove_file(t.0.join("file")).unwrap();
+        t.write("file/in.txt", "a folder now\n");
+        let v = t.go(&desk, json!({}));
+        assert_eq!((&v["ok"], &v["more"], t.status()), (&json!(true), &json!([]), String::new()), "{v}");
+        assert_eq!(t.say(&["ls-tree", "-r", "--name-only", "HEAD"]), ".gitignore\nButton.tsx\na.txt\ndir\nfile/in.txt\nin/a.txt\nout/b.txt");
+        assert_eq!(std::fs::read_to_string(t.0.join(".env")).unwrap(), "K=new\n");
+        // a merge that brings something to a folder this checkout leaves out
+        t.git(&["checkout", "-q", "-b", "side"]);
+        t.write("out/b.txt", "theirs\n");
+        t.commit();
+        t.git(&["checkout", "-q", "main"]);
+        t.write("a.txt", "three\n");
+        t.commit();
+        t.git(&["sparse-checkout", "set", "in"]);
+        assert!(!t.0.join("out").exists());
+        t.git(&["merge", "-q", "--no-commit", "side"]);
+        // to a branch of its own: still a merge, and one a hook refuses is still under way
+        t.hook("pre-commit", "exit 1");
+        assert_eq!((&t.go(&desk, json!({"to": "merged"}))["why"], &t.step(&desk, "state")["under"], t.say(&["branch", "--show-current"])), (&json!("hook"), &json!("merge"), "main".into()));
+        t.hook("pre-commit", "exit 0");
+        t.hook("post-checkout", "exit 1");
+        let v = t.go(&desk, json!({"to": "merged"}));
+        assert_eq!((&v["ok"], &v["branch"], t.say(&["show", "HEAD:out/b.txt"]), t.say(&["rev-list", "--count", "HEAD^2..HEAD"])), (&json!(true), &json!("merged"), "theirs".into(), "2".into()), "{v}");
+    }
+
+    /// A stop is Ctrl+C: a hook that set the edits aside that are not staged puts them back, and where it does not, this does.
+    #[test]
+    #[cfg(unix)] // (Windows ends it at once: the second hook's case, which the first of these is then too)
+    fn a_stop_keeps_what_is_not_staged() {
+        let (t, desk) = (T::new("commit-aside"), Desk::default());
+        for p in ["a.txt", "b.txt"] {
+            t.write(p, "one\n");
+        }
+        t.commit();
+        t.write("a.txt", "two\n");
+        t.git(&["add", "a.txt"]);
+        t.write("a.txt", "two and more\n");
+        t.write("b.txt", "b, not staged\n");
+        let before = t.status();
+        let aside = "git diff > .git/aside; git checkout -- .; ";
+        for (i, hook) in [format!("{aside}trap 'sleep 1; git apply .git/aside; touch .git/tidied; exit 1' INT; touch .git/at-0; sleep 60; exit 1"), format!("{aside}touch .git/at-1; sleep 60")].iter().enumerate() {
+            t.hook("pre-commit", hook);
+            let v = t.stopped(&desk, &format!(".git/at-{i}"), || t.go(&desk, json!({"what": "staged"})));
+            assert_eq!((&v["why"], t.status(), std::fs::read_to_string(t.0.join("a.txt")).unwrap(), std::fs::read_to_string(t.0.join("b.txt")).unwrap()), (&json!("stopped"), before.clone(), "two and more\n".into(), "b, not staged\n".into()), "{i}: {v}");
+        }
+        assert!(t.0.join(".git/tidied").exists(), "it had the time for it");
+    }
+
+    /// What another program does here while a hook runs is not taken back, and a commit that is there is not said to be missing.
+    #[test]
+    fn what_happens_while_a_hook_runs() {
+        let (t, desk) = (T::new("commit-meanwhile"), Desk::default());
+        t.write("a.txt", "one\n");
+        t.commit();
+        t.write("a.txt", "two\n");
+        t.write("new.txt", "n\n");
+        // another commit, made by its parts: the index is held
+        let other = "c=$(git commit-tree 'HEAD^{tree}' -p HEAD -m other); git update-ref HEAD $c";
+        t.hook("pre-commit", other);
+        let v = t.go(&desk, json!({"to": "fix/x"}));
+        assert_eq!((&v["why"], t.say(&["log", "--format=%s", "fix/x"]).lines().next().unwrap().to_string(), t.status()), (&json!("moved"), "other".into(), " M a.txt\n?? new.txt".into()), "{v}");
+        // a hook that stages more than was shown
+        t.hook("pre-commit", "echo g > made.txt; git add made.txt");
+        let v = t.go(&desk, json!({}));
+        assert_eq!((&v["n"], &v["more"], t.status()), (&json!(3), &json!(["made.txt"]), String::new()), "{v}");
+        std::fs::remove_file(t.0.join(".git/hooks/pre-commit")).unwrap();
+        // stopped in a hook that runs after the commit: it is made, and can be taken back
+        t.hook("post-commit", "touch .git/at; sleep 60");
+        t.write("a.txt", "three\n");
+        let v = t.stopped(&desk, ".git/at", || t.go(&desk, json!({"message": "Three"})));
+        assert_eq!((&v["ok"], &v["stopped"], t.say(&["log", "-1", "--format=%s"]), t.0.join(".git/index.lock").exists()), (&json!(true), &json!(true), "Three".into(), false), "{v}");
+        assert_eq!((&t.step(&desk, "undo")["ok"], t.status()), (&json!(true), " M a.txt".into()));
+    }
+
+    /// The branch the window's words name, or none.
+    #[test]
+    fn it_goes_where_the_words_say() {
+        let (t, far, fork, desk) = (T::new("commit-on"), T::new("commit-on-far"), T::new("commit-on-fork"), Desk::default());
+        t.write("a.txt", "one\n");
+        t.commit();
+        t.git(&["remote", "add", "origin", &far.0.to_string_lossy()]);
+        t.write("a.txt", "two\n");
+        t.git(&["checkout", "-q", "-b", "fix/x"]);
+        let v = t.go(&desk, json!({"on": "main"}));
+        assert_eq!((&v["why"], &v["error"], t.say(&["rev-list", "--count", "HEAD"])), (&json!("moved"), &json!("This folder is on fix/x now, not on main. Nothing was committed; this is how it is now."), "1".into()), "{v}");
+        assert_eq!(t.go(&desk, json!({"on": null}))["why"], "moved");
+        // committed here, then this folder goes to another branch: the push is of the one that was named
+        assert_eq!(t.go(&desk, json!({}))["ok"], true);
+        t.git(&["checkout", "-q", "main"]);
+        let push = |branch: &str, to: &str| answer(&t.0, &json!({"do": "push", "branch": branch, "to": to}), &desk, &|_| {});
+        assert_eq!((&push("fix/x", "upstream")["why"], &push("gone", "origin")["why"]), (&json!("moved"), &json!("moved")));
+        assert_eq!(push("fix/x", "origin")["to"], "origin/fix/x");
+        assert_eq!(far.say(&["for-each-ref", "--format=%(refname) %(subject)"]), "refs/heads/fix/x Say it");
+        // a tag of the same name makes git's short form of the branch another one
+        t.git(&["checkout", "-q", "-b", "v1"]);
+        t.git(&["tag", "v1"]);
+        let s = t.step(&desk, "state");
+        assert_eq!((&s["branch"], &push("v1", "origin")["to"], far.say(&["for-each-ref", "--format=%(refname)", "refs/heads/v1"])), (&json!("v1"), &json!("origin/v1"), "refs/heads/v1".into()), "{s}");
+        // a pull request from a fork, as gh takes it over: its commits go there, and nowhere else
+        t.git(&["checkout", "-q", "-b", "theirs"]);
+        t.git(&["config", "branch.theirs.remote", &fork.0.to_string_lossy()]);
+        t.git(&["config", "branch.theirs.merge", "refs/heads/patch-1"]);
+        t.write("a.txt", "for the fork\n");
+        assert_eq!(t.go(&desk, json!({}))["ok"], true);
+        let s = t.step(&desk, "state");
+        assert_eq!((&s["fork"], &s["ahead"], &push("theirs", "origin")["why"], &push("theirs", "its fork")["to"]), (&json!("its fork"), &json!(0), &json!("moved"), &json!("its fork")), "{s}");
+        assert_eq!((fork.say(&["for-each-ref", "--format=%(refname)"]), far.say(&["for-each-ref", "refs/heads/theirs"])), ("refs/heads/patch-1".into(), String::new()));
+        assert!(t.step(&desk, "undo")["error"].as_str().unwrap().contains("no longer"), "it is out");
+        assert_eq!((called("https://alex:tok@github.com/acme/app.git"), called("git@github.com:acme/app.git")), ("acme/app".into(), "acme/app".into()));
+        t.git(&["config", "branch.v1.merge", "refs/pull/7/head"]);
+        t.git(&["checkout", "-q", "v1"]);
+        let s = t.step(&desk, "state");
+        assert_eq!((&s["apart"], &s["fork"]), (&json!(true), &json!(null)), "one nobody here may write to");
+        // names a new branch cannot have, the remote's too
+        assert_eq!(s["branches"], json!(["fix/x", "main", "theirs", "v1"]));
+        t.git(&["branch", "-q", "-D", "fix/x"]);
+        t.write("a.txt", "five\n");
+        for (name, said) in [("fix/x", "on origin"), ("main/x", "called main, so"), ("a b", "cannot be called"), ("the", "")] {
+            let v = t.go(&desk, json!({"to": name}));
+            assert_eq!((&v["ok"], v["error"].as_str().unwrap_or_default().contains(said)), (&json!(said.is_empty()), true), "{name}: {v}");
+        }
+        t.write("a.txt", "six\n");
+        t.git(&["branch", "-q", "a/b"]);
+        assert_eq!(t.go(&desk, json!({"to": "a"}))["error"], "There is a branch called a/b, so none can be called a.");
+    }
+
+    /// An Undo takes back its own commit and nothing that came after it.
+    #[test]
+    fn an_undo_takes_back_that_commit_alone() {
+        let (t, far, desk) = (T::new("undo"), T::new("undo-far"), Desk::default());
+        for p in ["a.txt", "b.txt"] {
+            t.write(p, "one\n");
+        }
+        t.commit();
+        // staged since: it stays staged
+        t.write("a.txt", "two\n");
+        t.go(&desk, json!({}));
+        t.write("b.txt", "two\n");
+        t.git(&["add", "b.txt"]);
+        assert_eq!((&t.step(&desk, "undo")["ok"], t.status()), (&json!(true), "M  a.txt\nM  b.txt".into()));
+        // this folder went to another branch since: that one is not moved
+        t.go(&desk, json!({}));
+        let at = t.say(&["rev-parse", "HEAD"]);
+        t.git(&["checkout", "-q", "-b", "other"]);
+        let v = t.step(&desk, "undo");
+        assert_eq!((v["error"].as_str().unwrap().contains("on other now"), t.say(&["rev-parse", "other"]), t.say(&["rev-parse", "main"])), (true, at.clone(), at), "{v}");
+        // the branch it came from went on: from there, the files would read as taken back
+        t.git(&["checkout", "-q", "main"]);
+        t.write("a.txt", "three\n");
+        assert_eq!(t.go(&desk, json!({"to": "own"}))["branch"], "own");
+        let newer = t.say(&["commit-tree", "main^{tree}", "-p", "main", "-m", "newer"]);
+        t.git(&["update-ref", "refs/heads/main", &newer]);
+        assert_eq!((&t.step(&desk, "undo")["ok"], t.say(&["branch", "--show-current"]), t.status(), t.say(&["rev-parse", "main"])), (&json!(true), "own".into(), " M a.txt".into(), newer));
+        // a push that was stopped may have arrived
+        t.git(&["remote", "add", "origin", &far.0.to_string_lossy()]);
+        t.go(&desk, json!({}));
+        t.hook("pre-push", "touch .git/at; sleep 60");
+        let v = t.stopped(&desk, ".git/at", || t.step(&desk, "push"));
+        assert_eq!((&v["why"], &v["error"], &v["undo"]), (&json!("stopped"), &json!("Stopped. origin may have it already."), &json!(false)), "{v}");
+        assert!(t.step(&desk, "undo")["error"].as_str().unwrap().contains("no longer"));
+        // one that did not get there for sure leaves the Undo
+        t.write("a.txt", "four\n");
+        t.go(&desk, json!({}));
+        t.hook("pre-push", "exit 1");
+        assert_eq!((&t.step(&desk, "push")["undo"], &t.step(&desk, "undo")["ok"]), (&json!(true), &json!(true)));
+    }
+
+    /// The index is never taken away: where what was staged cannot be put back, what is there stays.
+    #[test]
+    fn an_index_that_cannot_be_put_back_is_left() {
+        let t = T::new("commit-index");
+        t.write("a.txt", "one\n");
+        t.commit();
+        t.write("a.txt", "two\n");
+        t.git(&["add", "a.txt"]);
+        let kept = Kept::of(&Repo::at(&t.0).unwrap()).unwrap();
+        t.git(&["reset", "-q"]);
+        let lock = t.0.join(".git/index.lock");
+        std::fs::write(&lock, "").unwrap();
+        assert!(kept.back().is_err());
+        assert_eq!((lock.exists(), t.status()), (true, " M a.txt".into()), "another git's lock is its own");
+        std::fs::remove_file(&lock).unwrap();
+        kept.back().unwrap();
+        assert_eq!((lock.exists(), t.status()), (false, "M  a.txt".into()));
+        // its copy gone, as a disk that is full or a folder that was cleared would have it
+        t.git(&["reset", "-q"]);
+        std::fs::remove_file(&kept.copy.as_ref().unwrap().at).unwrap();
+        assert!(kept.back().is_err());
+        assert_eq!((lock.exists(), t.status()), (false, " M a.txt".into()));
     }
 
     #[test]
@@ -761,15 +1225,19 @@ mod tests {
         let stopper = std::thread::spawn(move || { let start = at(); d.stop(); start });
         let v = t.go(&desk, json!({}));
         assert_eq!((&v["why"], stopper.join().unwrap().elapsed() < Duration::from_secs(20), t.0.join(".git/index.lock").exists(), t.status()), (&json!("stopped"), true, false, before.clone()), "{v}");
-        // the same where the whole core goes meanwhile, with a hook that does not listen: all is as before by the time it is gone
-        t.hook("pre-commit", "trap '' TERM; touch .git/at-2; sleep 60");
+        // the same where the whole core goes meanwhile: all is as before by the time it is gone
+        t.hook("pre-commit", "touch .git/at-2; sleep 60");
         let (d, cmd) = (desk.clone(), json!({"do": "commit", "what": "all", "mark": t.review()["marks"]["all"], "message": "m", "to": "fix/x"}));
         let (dir, at) = (t.0.clone(), runs(".git/at-2"));
         let step = std::thread::spawn(move || answer(&dir, &cmd, &d, &|_| {}));
         let start = at();
         desk.end();
-        assert_eq!((start.elapsed() < Duration::from_secs(20), t.status(), t.say(&["branch"])), (true, before, "* main".into()));
+        assert_eq!((start.elapsed() < Duration::from_secs(20), t.status(), t.say(&["branch"])), (true, before.clone(), "* main".into()));
         assert_eq!(step.join().unwrap()["why"], "stopped");
+        // one that does not listen is ended after a while
+        t.hook("pre-commit", "trap '' INT; touch .git/at-3; sleep 60; sleep 60");
+        let v = t.stopped(&desk, ".git/at-3", || t.go(&desk, json!({})));
+        assert_eq!((&v["why"], t.0.join(".git/index.lock").exists(), t.status()), (&json!("stopped"), false, before.clone()), "{v}");
         // one that lets it through, to a branch of its own; taken back, that branch is gone too
         t.hook("pre-commit", "exit 0");
         // (a stop sent before its thread ran is for it, and a second one meanwhile has to wait)
@@ -928,6 +1396,16 @@ mod tests {
         let (_, text) = brief(&t.0, "all", "fix the key").unwrap();
         assert!(!text.contains(&key) && text.contains("a.ts: +2 -0 lines, left out") && text.contains("Cargo.lock: +50 -0") && !text.contains("name = ") && text.contains("<request>\nfix the key"), "{text}");
         assert_eq!(t.go(&desk, json!({"sure": true}))["ok"], true);
+        // in a file the review shows by its counts alone, and only among what is new in it
+        let long: String = (0..12_000).map(|i| format!("a line of a long file, number {i}\n")).collect();
+        t.write("data/long.txt", format!("{long}token = {key}\n"));
+        let v = t.go(&desk, json!({}));
+        assert_eq!((&v["why"], &v["path"], &v["line"]), (&json!("key"), &json!("data/long.txt"), &json!(12_001)), "{v}");
+        t.git(&["add", "data"]);
+        assert_eq!(t.go(&desk, json!({"what": "staged"}))["line"], 12_001);
+        assert_eq!(t.go(&desk, json!({"sure": true}))["ok"], true);
+        t.write("data/long.txt", format!("{}token = {key}\n", long.replace("a line", "one line")));
+        assert_eq!(t.go(&desk, json!({}))["ok"], true);
         t.write("web/.env.local", "A=1\n");
         assert_eq!((&t.go(&desk, json!({}))["path"], &t.go(&desk, json!({}))["line"]), (&json!("web/.env.local"), &json!(0)));
         std::fs::rename(t.0.join("web/.env.local"), t.0.join("web/.env.example")).unwrap();

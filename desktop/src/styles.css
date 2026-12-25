@@ -222,6 +222,21 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 .tz-pop[data-side] { --main: var(--pop); }
 /* a list that scrolls inside a popover fades out at its lower edge, so a row cut there reads as "more below" */
 .tz-scrollfade { -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); mask-image: linear-gradient(to bottom, #000 calc(100% - 22px), transparent); padding-bottom: 14px; }
+/* the Mac's web engine draws what scrolls in one piece while it is up to 2,048 px long and in tiles once it is longer, and
+   never gives the piece back when it goes from one to the other: 35 MB each time a fold opens and shuts or a reply ends, over
+   1 GB after a day's work (review 55; a page with nothing of tazuna in it does it too, macOS 26.6). What reaches that far to
+   the side is in tiles from the start. Nothing is there to see, and it cannot be scrolled to (`installTiles`, lib/chrome.ts).
+   (`-apple-system-body`: this engine alone knows it) */
+@supports (font: -apple-system-body) {
+  .tz-tiles { position: relative; overflow-x: hidden; }
+  .tz-tiles::before { content: ""; position: absolute; top: 0; left: 2100px; width: 1px; height: 1px; visibility: hidden; }
+  /* an answer's code or table that is wider than it (`data-wide`, lib/wide.ts): what moves is long enough for tiles, and
+     what makes it long is cut off below its last line. (Code is as wide as its longest line, the box's padding after it) */
+  pre:not(.whitespace-pre-wrap) > .tz-cut { display: flow-root; }
+  pre:not(.whitespace-pre-wrap) > .tz-cut > .tz-long { display: block; box-sizing: content-box; width: max-content; min-width: calc(100% - 16px); padding-right: 16px; }
+  [data-wide] > .tz-cut { display: flow-root; overflow-y: clip; }
+  [data-wide] > .tz-cut > .tz-long { margin-bottom: -2100px; padding-bottom: 2100px; will-change: transform; }
+}
 /* a list fades at its two ends, so a row the scroll cuts reads as "more", never as a sliced one (design review 10) */
 /* where a dragged conversation or project goes (Sidebar.tsx) */
 .tz-drop { background: var(--accent-soft) !important; box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--ink); }
@@ -320,7 +335,7 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 /* Settings, Appearance: answers in the window's own type */
 .prose-sans .prose-answer { font-family: var(--font-ui); font-size: 14.5px; line-height: 1.6; }
 .prose-answer p { margin: 0 0 10px; }
-.prose-answer :not(pre) > code { font-size: 0.84em; background: var(--field); border-radius: 4px; padding: 1px 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.prose-answer :not(pre, .tz-long) > code { font-size: 0.84em; background: var(--field); border-radius: 4px; padding: 1px 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 .prose-answer pre { margin: 0 0 12px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 7px; background: var(--card);
   font-size: 12.5px; line-height: 1.55; overflow-x: auto; }
 /* a fenced block: its language and copy over it, one bordered box */
@@ -561,7 +576,9 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
    view or takes the keyboard, and nothing brings it back: a command that ended in the terminal put away below the window's
    foot took the whole window 42 px up with it */
 .tz-frame { overflow: clip; }
-.tz-desk-grain::before { content: ""; position: fixed; inset: 0; pointer-events: none; z-index: -1; opacity: .028;
+/* (absolute, not fixed: a fixed one is a layer of its own for the engine, and then so is all that is drawn over it, each as
+   large as the window. The start page took 105 MB that way, 65 this way: review 55) */
+.tz-desk-grain::before { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: -1; opacity: .028;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E"); }
 .dark .tz-desk-grain::before { opacity: .022; }
 @media (prefers-reduced-motion: reduce) { .tz-desk-grain::before { display: none; } }

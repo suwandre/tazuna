@@ -32,6 +32,10 @@ export type ToolStep = {
   stopped?: boolean;
   /** you said no to it: neither done nor failed (its result is the sentence written for the model, not shown) */
   declined?: boolean;
+  /** (with `declined`) not you: tazuna's reviewer, or an automation's rights; its result says why */
+  refused?: boolean;
+  /** nothing tells how a command went: a pipe hides its exit code, and its output has no count and no last word */
+  unclear?: boolean;
   /** still open while a question to you is: it has not started (it read "Running … 3.0 s" while the card asked) */
   waiting?: boolean;
   /** the call's id: a subagent's own conversation is asked for by it */

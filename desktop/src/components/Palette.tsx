@@ -139,7 +139,7 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
             <Segmented label="Search scope" value={mode} options={[["all", "Commands"], ["msgs", "Messages"]]} onChange={(v) => switchMode(v)} />
           )}
         </div>
-        <div ref={list} className="overflow-auto py-1">
+        <div ref={list} className="tz-tiles overflow-auto py-1">
           {mode === "msgs" ? (
             <>
               {q.trim().length < 2 && <div className="px-3.5 py-3 text-[12.5px] text-faint">Type at least 2 characters to search across all saved conversations.</div>}

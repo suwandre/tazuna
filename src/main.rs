@@ -598,7 +598,7 @@ fn main() -> Result<()> {
             execute!(std::io::stdout(), EnableMouseCapture)?;
             let r = run_replay(&mut term, replay, &a);
             let _ = execute!(std::io::stdout(), DisableMouseCapture);
-            ratatui::restore();
+            let _ = ratatui::try_restore(); // (`restore` prints what fails, and dies of it where the terminal is gone)
             r
         }
         (None, _) if a.run.is_some() => {
@@ -1100,12 +1100,11 @@ fn quick_answer(c: &RouteCtx, system: &str, user: &str, max: u32, wait: Duration
             ask(first).or_else(|| ask(second))
         }
         None => {
-            // a long text on stdin: Windows takes 32,767 characters of arguments, and they stand in the list of processes
-            let long = user.len() > 6000;
+            // the text on stdin: arguments stand in the list of processes, for every program here, and Windows takes 32,767
+            // characters of them
             let mut k = std::process::Command::new("claude");
-            k.arg("-p").args((!long).then_some(user));
-            k.args(["--model", QUICK_CLAUDE, "--system-prompt", system, "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]);
-            k.stdin(if long { std::process::Stdio::piped() } else { std::process::Stdio::null() }).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+            k.args(["-p", "--model", QUICK_CLAUDE, "--system-prompt", system, "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]);
+            k.stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
             let mut child = k.spawn().ok()?;
             if let Some(mut i) = child.stdin.take() {
                 let _ = std::io::Write::write_all(&mut i, user.as_bytes());
@@ -2378,6 +2377,11 @@ fn app_server(a: &Args) -> Result<()> {
                             // by any of its sessions' ids (the window may know it by an earlier one)
                             match sessions_of(&labels::dir()?, &cwd).into_iter().find(|e| e.ids.iter().any(|i| i == id)) {
                                 Some(e) => {
+                                    // in the mode it was left in: this core started in its own
+                                    if let Some(m) = continuity::mode_left(&e, cmd["mode"].as_str(), live::in_git_repo(), live.profile) {
+                                        let (t, ev) = live.set_mode(m);
+                                        s.apply(&ev, t);
+                                    }
                                     if let Err(err) = restart_session(&mut live, &mut s, Some(&e)) {
                                         info(&mut s, format!("{err:#}"));
                                     }
@@ -2675,7 +2679,7 @@ fn app_server(a: &Args) -> Result<()> {
                             let task = live.bg.iter().find(|t| t.calls.iter().any(|c| c.0 == call)).cloned().or_else(|| s.blocks.iter().find_map(|b| match b {
                                 session::Block::Tool(t) if t.id == call && matches!(t.name.as_str(), "Agent" | "Task") => Some(live::BgTask {
                                     id: String::new(), kind: "local_agent".into(), description: t.input["description"].as_str().unwrap_or_default().into(),
-                                    status: if t.error { "failed" } else if t.done_ms.is_some() { "completed" } else { "running" }.into(), started: Instant::now(),
+                                    status: if t.stopped() { "stopped" } else if t.failed() || t.declined() { "failed" } else if t.done_ms.is_some() { "completed" } else { "running" }.into(), started: Instant::now(),
                                     ended: t.done_ms.map(|_| Instant::now()), output: String::new(), agent: t.input["subagent_type"].as_str().unwrap_or_default().into(),
                                     tokens: 0, tools: 0, doing: String::new(), calls: vec![(call.to_string(), t.input["prompt"].as_str().unwrap_or_default().to_string())] }),
                                 _ => None,
@@ -4273,6 +4277,7 @@ fn settle_mode(live: &mut live::Live, s: &mut Session, pending: &mut Option<(Str
 fn apply_mode(live: &mut live::Live, s: &mut Session, mode: &str) {
     let (t, e) = live.set_mode(mode);
     s.apply(&e, t);
+    continuity::keep_mode(live);
     for (t, e) in live.answer_for_mode() {
         s.apply(&e, t);
     }
@@ -4399,7 +4404,9 @@ fn tool_calls(s: &Session, name: &str) -> ui::ListPanel {
     let rows = calls.iter().enumerate().map(|(i, t)| {
         let took = t.secs().map_or("running".to_string(), ui::tenths);
         let what: String = ui::plain(&ui::tool_summary(t, s)).chars().take(200).collect();
-        (format!("{:>3}  {:>7}  {}  {what}", i + 1, took, if t.error { "✗" } else if t.done_ms.is_some() { "✓" } else { "…" }), if t.error { ui::Tone::Bad } else { ui::Tone::Plain })
+        // (one stopped or not allowed did not fail)
+        let mark = if t.failed() { "✗" } else if t.stopped() || t.declined() { "■" } else if t.done_ms.is_some() { "✓" } else { "…" };
+        (format!("{:>3}  {:>7}  {mark}  {what}", i + 1, took), if t.failed() { ui::Tone::Bad } else { ui::Tone::Plain })
     }).collect();
     // a fetched page's row links to it (the label is its title)
     let links = calls.iter().map(|t| matches!(ui::short_name(&t.name), "fetch" | "WebFetch").then(|| t.input["url"].as_str().map(String::from)).flatten()).collect();
@@ -4604,6 +4611,8 @@ struct Earlier {
     pinned: u64,
     /// another provider's model picked for it after its last message (continuity.rs `take_pick`)
     pick: Option<serde_json::Value>,
+    /// the permission mode it was left in, and when it was last in it ("": from a tazuna that did not write it down)
+    mode: (u64, String),
 }
 
 impl Earlier {
@@ -4744,7 +4753,7 @@ impl SessionList {
             continues.insert(sid.to_string(), c.to_string());
         }
         let i = out.iter().position(|s| s.id == sid).unwrap_or_else(|| {
-            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: r["prompt"].as_str().unwrap_or_default().to_string(), last_at: ts, messages: 0, recordings: vec![], named: false, project: None, pinned: 0, pick: None });
+            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: r["prompt"].as_str().unwrap_or_default().to_string(), last_at: ts, messages: 0, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() });
             last_line.push(0);
             out.len() - 1
         });
@@ -4756,6 +4765,9 @@ impl SessionList {
         e.key_env = m["key_env"].as_str().unwrap_or_default().to_string();
         e.effort = m["effort"].as_str().unwrap_or_default().to_string();
         e.last_at = e.last_at.max(ts);
+        if let Some(p) = m["permission"].as_str() {
+            e.mode = (ts, p.to_string());
+        }
         if let Some(p) = rec.filter(|p| !e.recordings.contains(p)) {
             e.recordings.push(p);
         }
@@ -4793,6 +4805,7 @@ impl SessionList {
             e.project = e.ids.iter().rev().find_map(|id| names[id]["project"].as_str()).filter(|p| !p.is_empty()).map(String::from);
             e.pinned = e.ids.iter().rev().find_map(|id| names[id]["pinned"].as_u64()).unwrap_or(0);
             continuity::take_pick(&mut e, names);
+            continuity::take_mode(&mut e, names);
             e
         }).collect()
     }
@@ -4864,6 +4877,14 @@ fn project_name(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(60).collect()
 }
 
+/// A conversation's first message in a list: 120 characters of it at most, ended after a whole word and "…" where it goes on.
+fn opening(text: &str) -> String {
+    let start: String = text.chars().take(120).collect();
+    if start.len() == text.len() { return start; }
+    let whole = if text[start.len()..].starts_with(char::is_whitespace) { &start } else { start.rsplit_once(char::is_whitespace).map_or(start.as_str(), |(words, _)| words) };
+    format!("{}…", whole.trim_end())
+}
+
 /// The window's lists, one per place: its projects, how many conversations each project holds ("" for none), and its newest
 /// 30 conversations, or all of them for a place in `full`; `folder`: the place's one real path, so the same folder by two
 /// paths is known as one. Then the pinned conversations in the order they were pinned, of any folder (`dir`), listed or not.
@@ -4881,7 +4902,7 @@ fn sessions_reply(base: &Path, dirs: &[PathBuf], removed: bool, full: &[&str]) -
     let runs = automations::sessions(base);
     lists.values_mut().for_each(|l| l.retain(|e| !automations::only_run(&runs, e)));
     let row = |e: &Earlier| json!({
-        "id": e.id, "first": e.first.chars().take(120).collect::<String>(), "last_at": e.last_at, "messages": e.messages,
+        "id": e.id, "first": opening(&e.first), "last_at": e.last_at, "messages": e.messages,
         // what the `earlier` tool calls it: the window opens the conversations a search found
         "handle": recall::handle(recall::first_id(e)),
         // its latest run's model: the desktop's sidebar marks each conversation with its provider
@@ -4933,7 +4954,7 @@ fn search_conversations(base: &Path, dirs: &[String], q: &str) -> Option<Vec<ser
     rows.sort_by_key(|(_, e, _)| (!named(e), std::cmp::Reverse(e.last_at)));
     rows.truncate(25);
     (!over()).then(|| rows.into_iter().map(|(d, e, m)| {
-        let (n, asked, snippet) = m.map_or((None, None, e.first.chars().take(120).collect()), |m| (Some(m.n), Some(m.asked), m.snippet));
+        let (n, asked, snippet) = m.map_or((None, None, opening(&e.first)), |m| (Some(m.n), Some(m.asked), m.snippet));
         json!({"id": e.id, "dir": d, "title": e.first, "named": e.named, "snippet": snippet, "at": e.last_at, "n": n, "asked": asked})
     }).collect())
 }
@@ -5437,7 +5458,7 @@ fn restart_session_saying(live: &mut live::Live, s: &mut Session, earlier: Optio
         // what the next message runs on, not what the replayed switches left: the effort stayed the recording's, so the
         // window said xhigh while claude ran at medium (2026-12-22)
         (s.model, s.effort) = (live.model.clone(), live.effort.clone());
-        s.mode = if live.reviewer { "review" } else { session::mode_name(&live.permission_mode) }.into();
+        s.mode = live.mode_shown().into();
         s.sitting = s.runs_ended();
     }
     // the plan's windows as last read anywhere: the replay above applied the conversation's own last reading as if it came
@@ -5524,7 +5545,7 @@ fn run_live(
     if let Some(text) = went {
         s.apply(&json!({"type": "harness_info", "text": text}), 0.0);
     }
-    s.mode = session::mode_name(&live.permission_mode).to_string();
+    s.mode = live.mode_shown().to_string();
     // Propagate initial CLI `--provider` / `--model` provider name & free pricing before turn 1 so Zen and Cockpit
     // immediately show `free` and the active provider's quota instead of `≈$0` + Claude 5h/wk (review 25, C2).
     if let Some((ref url, ref key_env)) = live.provider {
@@ -8617,16 +8638,24 @@ fn inside_root(req: &serde_json::Value, root: &std::path::Path) -> bool {
     real.starts_with(root)
 }
 
-/// The prompt block of each of claude's checkpoints (the messages /rewind can go back to), in order: matched by text,
-/// since a message answered as a chat has a prompt and no checkpoint.
+/// The prompt block of each checkpoint (the messages /rewind, Edit and Fork can go back to), in order: matched by text, since
+/// a message answered as a chat has a prompt and no checkpoint.
 fn edit_points(s: &Session, live: &live::Live) -> Vec<usize> {
-    let mut out = vec![];
-    let mut cps = live.checkpoints.iter().peekable();
-    for (i, b) in s.blocks.iter().enumerate() {
-        if let session::Block::Prompt(text) = b && cps.peek().is_some_and(|c| c.text == *text) {
-            out.push(i);
-            cps.next();
-        }
+    let prompts: Vec<(usize, &str)> = s.blocks.iter().enumerate().filter_map(|(i, b)| if let session::Block::Prompt(t) = b { Some((i, t.as_str())) } else { None }).collect();
+    let (mut out, mut from) = (vec![], 0);
+    for c in &live.checkpoints {
+        // one from before this window opened the conversation is the nth with its words, one sent from here comes after all
+        // of those: an earlier message with the same words may be no point (it ran before a change of provider), and Edit
+        // stood on that one ("go on" twice, review 55)
+        let after = if c.reopened { from } else { from.max(live.before_here.checked_sub(1).and_then(|n| prompts.get(n)).map_or(0, |p| p.0 + 1)) };
+        let mut same = prompts.iter().filter(|p| p.1 == c.text);
+        let at = match c.place {
+            Some((_, nth)) => same.nth(nth).filter(|p| p.0 >= from),
+            None => same.find(|p| p.0 >= after),
+        };
+        let Some((i, _)) = at else { break };
+        out.push(*i);
+        from = i + 1;
     }
     out
 }
@@ -9891,7 +9920,7 @@ mod tests {
         s.apply(&json!({"type": "harness_user", "text": "before the resume"}), 0.0);
         s.apply(&json!({"type": "result", "subtype": "success", "duration_ms": 9_000, "total_cost_usd": 0.0}), 1.0);
         let earlier = super::Earlier { id: "earlier-1".into(), ids: vec!["earlier-1".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-            first: "the earlier task".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0, pick: None };
+            first: "the earlier task".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
         assert!(s.blocks.iter().any(|b| matches!(b, session::Block::Prompt(p) if p == "the earlier task")), "the earlier conversation is replayed");
         this_sitting(&mut s);
@@ -9904,7 +9933,7 @@ mod tests {
     #[test]
     fn every_tool_is_listed_with_its_failures_and_times() {
         let mut s = Session::new("", "");
-        let tool = |name: &str, error: bool, done: Option<f64>| session::Block::Tool(session::Tool { id: String::new(), name: name.into(), input: json!({}), result: done.map(|_| "x".into()), error, started_ms: 0.0, done_ms: done, sub: None, at: None, tests: None });
+        let tool = |name: &str, error: bool, done: Option<f64>| session::Block::Tool(session::Tool { id: String::new(), name: name.into(), input: json!({}), result: done.map(|_| "x".into()), error, started_ms: 0.0, done_ms: done, sub: None, at: None, tests: None, word: None });
         s.blocks = vec![tool("Read", false, Some(500.0)), tool("Bash", true, Some(4_000.0)), tool("Bash", false, Some(2_000.0)), tool("Bash", false, None), tool("mcp__issues__search", false, None)].into();
         let l = every_tool(&s);
         assert_eq!(l.title, "tools   3, 5 calls");
@@ -9932,7 +9961,7 @@ mod tests {
         };
         let recordings = vec![sitting(1, 27.0), sitting(2, 5.0)];
         let whole = super::Earlier { id: "twice".into(), ids: vec!["twice".into()], model: "claude-opus-5-6".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-            first: "part 1".into(), last_at: 0, messages: 2, recordings: recordings.clone(), named: false, project: None, pinned: 0, pick: None };
+            first: "part 1".into(), last_at: 0, messages: 2, recordings: recordings.clone(), named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         let mut live = live::Live::new("claude-opus-5-6", "medium").unwrap();
         let (mut by_flag, mut by_command) = (Session::new("", "medium"), Session::new("", "medium"));
         super::continue_from(&mut by_flag, &mut live, recordings.last().cloned(), Some(&whole));
@@ -9948,6 +9977,49 @@ mod tests {
         assert_eq!((alone.turns, alone.cost()), (1, 5.0));
         std::fs::remove_file(&live.rec_path).ok();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The window's Edit in a conversation opened again: a point stands on its own message, not on an earlier one with the
+    /// same words that is no point (it ran before a change of provider), after an edit and with the older points gone too
+    /// (review 55).
+    #[cfg(unix)]
+    #[test]
+    fn a_point_stands_on_its_own_message_among_those_with_the_same_words() {
+        let (mut live, dir) = live::stub::live("edit-points");
+        live.resume("c-9");
+        let mut s = Session::new("", "high");
+        // "a", "go on" and "b" ran on another provider: only the first and those after "c" can be gone back to
+        for (i, (text, session)) in [("a", "own"), ("go on", "own"), ("b", "own"), ("c", "c-9"), ("go on", "c-9"), ("d", "c-9")].iter().enumerate() {
+            for e in [json!({"type": "harness_user", "text": text}), json!({"type": "assistant", "session_id": session, "parent_tool_use_id": null, "uuid": format!("r-{i}"), "message": {"content": [{"type": "text", "text": "ok"}]}}),
+                json!({"type": "result", "subtype": "success", "result": "ok", "duration_ms": 1000, "total_cost_usd": 0.0})] {
+                live.heard_before(&e);
+                s.apply(&e, i as f64);
+            }
+        }
+        live.reopened();
+        // each point's message, counted among the typed ones
+        let on = |s: &Session, live: &live::Live| {
+            let typed: Vec<usize> = s.blocks.iter().enumerate().filter(|(_, b)| matches!(b, session::Block::Prompt(_))).map(|(i, _)| i).collect();
+            edit_points(s, live).iter().map(|b| typed.iter().position(|t| t == b).unwrap()).collect::<Vec<_>>()
+        };
+        assert_eq!(live.checkpoints.iter().map(|c| c.text.as_str()).collect::<Vec<_>>(), ["a", "go on", "d"]);
+        assert_eq!(on(&s, &live), [0, 4, 5], "the second \"go on\", not the first");
+        // the same words sent from here are the last ones; edited, the new message stands where the old one was
+        let say = |live: &mut live::Live, s: &mut Session, text: &str| { let (t, e) = live.send_typed(text).unwrap(); s.apply(&e, t); };
+        say(&mut live, &mut s, "go on");
+        assert_eq!(on(&s, &live), [0, 4, 5, 6]);
+        live::stub::started(&dir);
+        live::stub::feed(&live, json!({"type": "result", "subtype": "success", "result": "ok", "duration_ms": 1000, "total_cost_usd": 0.0}));
+        live.poll().into_iter().for_each(|(t, e)| s.apply(&e, t));
+        let (t, e) = live.rewind(1, false, true).unwrap();
+        s.apply(&e, t);
+        assert_eq!(on(&s, &live), [0]);
+        say(&mut live, &mut s, "go on");
+        assert_eq!(on(&s, &live), [0, 4]);
+        // with no point at all from before (its history is gone), one sent from here is not taken for an earlier one
+        live.checkpoints.retain(|c| !c.reopened);
+        assert_eq!(on(&s, &live), [4]);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A reopened conversation's cache counts from its own last call, not from the file's time: by the wall clock its line
@@ -9991,7 +10063,7 @@ mod tests {
         let mut live = live::Live::new("", "").unwrap();
         for (id, warm_until) in [("conv-a", stamp as f64 * 1000.0 + 301_000.0), ("conv-b", b_wall + 300_000.0)] {
             let earlier = super::Earlier { id: id.into(), ids: ids(id), model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-                first: String::new(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0, pick: None };
+                first: String::new(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
             let mut s = Session::new("", "medium");
             super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
             let got = s.view()["cache"]["warm_until"].as_f64();
@@ -10035,7 +10107,7 @@ mod tests {
         let all = [&[one * 1000 + 4_000], &last[..]].concat();
         let ended = |s: &Session| s.view()["blocks"].as_array().unwrap().iter().filter(|b| b["kind"] == "done").map(|b| b["ended_at"].as_u64().unwrap()).collect::<Vec<_>>();
         let earlier = super::Earlier { id: "conv".into(), ids: vec!["conv".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-            first: String::new(), last_at: 0, messages: 4, recordings: vec![old, new.clone()], named: false, project: None, pinned: 0, pick: None };
+            first: String::new(), last_at: 0, messages: 4, recordings: vec![old, new.clone()], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         let mut live = live::Live::new("", "").unwrap();
         let mut s = Session::new("", "medium");
         super::restart_session(&mut live, &mut s, Some(&earlier)).unwrap();
@@ -10070,7 +10142,7 @@ mod tests {
         let lines: Vec<_> = events.iter().map(|(t, e)| json!({"t": t, "e": e}).to_string()).collect();
         std::fs::write(&rec, lines.join("\n")).unwrap();
         let earlier = super::Earlier { id: "retry".into(), ids: vec!["retry".into()], model: "claude-opus-5-5".into(), provider: String::new(), key_env: String::new(), effort: String::new(),
-            first: "answer".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0, pick: None };
+            first: "answer".into(), last_at: 0, messages: 1, recordings: vec![rec.clone()], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         let mut live = live::Live::new("", "").unwrap();
         let mut reopened = Session::new("", "medium");
         super::restart_session(&mut live, &mut reopened, Some(&earlier)).unwrap();
@@ -10367,7 +10439,7 @@ mod tests {
             note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let cs = [opus, row];
         let earlier = |model: &str| super::Earlier { id: "own-1-2".into(), ids: vec!["own-1-2".into()], model: model.into(), provider: "Antseed".into(),
-            key_env: "ANTSEED_API_KEY".into(), effort: String::new(), first: String::new(), last_at: 0, messages: 2, recordings: vec![], named: false, project: None, pinned: 0, pick: None };
+            key_env: "ANTSEED_API_KEY".into(), effort: String::new(), first: String::new(), last_at: 0, messages: 2, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         // the seller it ran on, pinned again
         let pinned = format!("{b}@glm-5.3-flash");
         let c = super::resume_in(&cs, &earlier(&pinned)).expect("its model's row");
@@ -10611,7 +10683,7 @@ mod tests {
     #[test]
     fn pinned_conversations_come_first() {
         let e = |id: &str, last_at: u64, pinned: u64, project: Option<&str>| super::Earlier { id: id.into(), ids: vec![id.into()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: id.into(), last_at,
-            messages: 1, recordings: vec![], named: false, project: project.map(String::from), pinned, pick: None };
+            messages: 1, recordings: vec![], named: false, project: project.map(String::from), pinned, pick: None, mode: Default::default() };
         let mut l = vec![e("a", 9, 0, None), e("b", 8, 70, Some("ui")), e("c", 7, 0, Some("ui")), e("d", 6, 20, None), e("e", 5, 0, Some("lost")), e("f", 4, 0, Some("api"))];
         let order = ["api".to_string(), "ui".into()];
         let ids = |l: &[super::Earlier]| l.iter().map(|e| e.id.as_str()).collect::<String>();
@@ -10721,7 +10793,7 @@ mod tests {
         let own = id.starts_with("own-");
         super::Earlier { id: id.into(), ids: vec![id.into()], model: model.into(), provider: if own { "DeepSeek".into() } else { String::new() },
             key_env: if own { "DEEPSEEK_API_KEY".into() } else { String::new() }, effort: effort.into(), first: String::new(), last_at: 0, messages: 1,
-            recordings: vec![], named: false, project: None, pinned: 0, pick: None }
+            recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() }
     }
     const ALL: [&str; 5] = models::LEVELS;
 
@@ -10976,7 +11048,7 @@ mod tests {
         let row = |state| models::Choice { model: "glm-5".into(), label: "glm-5".into(), route: Some(("https://api.z.ai/api/paas/v4".into(), "ZAI_API_KEY".into(), "1,0.1,3".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state, bench: String::new(), aa: String::new(), pins: vec![] };
         let e = super::Earlier { id: "own-1-b".into(), ids: vec!["5f0c-claude".into(), "own-1-b".into()], model: "glm-5".into(), provider: "Z.ai".into(), key_env: String::new(), effort: String::new(),
-            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0, pick: None };
+            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         assert!(super::resume_on("5f0c-claude", &e, &[row(models::State::Ready)]).unwrap().is_none(), "its claude session stays on claude");
         assert!(super::resume_on("own-1-b", &e, &[row(models::State::Unchecked)]).unwrap().is_some(), "an unchecked route as /model takes it");
         assert!(super::resume_on("own-1-b", &e, &[row(models::State::NoKey)]).is_err(), "no way back: the start says why, not claude --resume own-…");
@@ -10987,7 +11059,7 @@ mod tests {
         let row = |url: &str, var: &str| models::Choice { model: "glm-5".into(), label: "glm-5".into(), route: Some((url.into(), var.into(), "1,0.1,3".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let cs = [row("https://api.z.ai/api/paas/v4", "ZAI_API_KEY")];
-        let e = |provider: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "glm-5".into(), provider: provider.into(), key_env: String::new(), effort: String::new(), first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0, pick: None };
+        let e = |provider: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "glm-5".into(), provider: provider.into(), key_env: String::new(), effort: String::new(), first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         // it ran on the Coding Plan, which is gone here: shown, not continued on pay-as-you-go Z.ai, which lists the same id
         assert!(super::resume_in(&cs, &e("Z.ai Coding Plan")).is_none());
         assert_eq!(super::resume_in(&cs, &e("Z.ai")).and_then(|c| c.route).map(|r| r.0).as_deref(), Some("https://api.z.ai/api/paas/v4"));
@@ -11072,7 +11144,7 @@ mod tests {
         let row = |var: &str| models::Choice { model: "codestral-2508".into(), label: "codestral-2508".into(), route: Some(("https://api.mistral.ai/v1".into(), var.into(), "0,0,0".into())),
             place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let e = |provider: &str, key_env: &str| super::Earlier { id: "own-1-a".into(), ids: vec![], model: "codestral-2508".into(), provider: provider.into(), key_env: key_env.into(), effort: String::new(),
-            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0, pick: None };
+            first: String::new(), last_at: 0, messages: 1, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() };
         let both = [row("MISTRAL_API_KEY"), row("MISTRAL_VIBE_API_KEY")];
         let var = |c: Option<models::Choice>| c.and_then(|c| c.route).map(|r| r.1);
         assert_eq!(var(super::resume_in(&both, &e("Mistral", "MISTRAL_API_KEY"))).as_deref(), Some("MISTRAL_API_KEY"));
@@ -11575,6 +11647,15 @@ not json"#;
     }
 
     #[test]
+    fn a_long_first_message_ends_after_a_whole_word_in_a_list() {
+        assert_eq!(opening("Fix the flaky test"), "Fix the flaky test");
+        let long = "You care a lot about the looks and the functions of tazuna, and you test it as someone would who has never seen it before, from A to Z";
+        assert_eq!(opening(long), "You care a lot about the looks and the functions of tazuna, and you test it as someone would who has never seen it…");
+        assert_eq!(opening(&"é".repeat(121)), format!("{}…", "é".repeat(120)), "one long word is cut where it is too long");
+        assert_eq!(opening(&format!("{} more", "word ".repeat(23) + "words")), format!("{}…", "word ".repeat(23) + "words"), "a word that ends at the 120th stays");
+    }
+
+    #[test]
     fn batches_session_lists_without_merging_folders() {
         let base = std::env::temp_dir().join(format!("tazuna-session-folders-{}", std::process::id()));
         let a = base.join("a");
@@ -12007,7 +12088,7 @@ not json"#;
         std::fs::write(&recording, lines).unwrap();
         let earlier = Earlier {
             id: "earlier".into(), ids: vec!["earlier".into()], model: live.model.clone(), provider: String::new(),
-            key_env: String::new(), effort: String::new(), first: "First message".into(), last_at: 0, messages: 1, recordings: vec![recording], named: false, project: None, pinned: 0, pick: None,
+            key_env: String::new(), effort: String::new(), first: "First message".into(), last_at: 0, messages: 1, recordings: vec![recording], named: false, project: None, pinned: 0, pick: None, mode: Default::default(),
         };
         let mut s = Session::new("", "high");
         for (mode, permission_mode, shown) in [("auto", "auto", "auto"), ("review", "acceptEdits", "review")] {

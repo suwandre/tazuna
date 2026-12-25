@@ -2,6 +2,8 @@
 
 use serde_json::{Value, json};
 
+mod ran;
+
 /// A session's blocks, and the first one that may have changed since the window's last view: the window's core built and
 /// compared the whole conversation ten times a second while a reply streamed, a fifth of a processor core on a long one
 /// (Sign-off, 2026-12-23). `drawn` is the same since the terminal's last frame. Reading is a `Vec`'s; every way to change one
@@ -224,87 +226,10 @@ pub struct Tool {
     /// An edit's place in its file (`locate`): found by its old text when it was asked for, by its new text when its result
     /// came, so the screen reads no file while it draws (design review 13).
     pub at: Option<Located>,
-    /// A command's tests, where its output sums them up: how many passed, how many failed (`tests_said`).
+    /// A command's tests, where its output sums them up: how many passed, how many failed (ran.rs, `tests_said`).
     pub tests: Option<(u64, u64)>,
-}
-
-/// How many tests a command's output says passed and failed, by the line its runner ends on: cargo's ("test result: ok. 4
-/// passed; 0 failed", one for each test binary, added up), pytest's, Jest's and Vitest's ("Tests: 1 failed, 4 passed"), node's
-/// ("# pass 4", "ℹ fail 0", added up too), Mocha's ("4 passing"), Bun's ("4 pass"), Deno's, Playwright's, nextest's, RSpec's ("10 examples, 1
-/// failure"), PHPUnit's, unittest's, Maven's, .NET's and Swift's. None where none of them stands: `go test` names no number.
-pub fn tests_said(out: &str) -> Option<(u64, u64)> {
-    // the number before a word, and the one after it
-    fn before(l: &str, w: &str) -> Option<u64> {
-        l.match_indices(w).find_map(|(i, _)| l[..i].rsplit(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
-    }
-    fn after(l: &str, w: &str) -> Option<u64> {
-        l.split_once(w)?.1.trim_start().split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
-    }
-    // the whole line is one count ("4 pass", "4 passing (12ms)", "1 failed")
-    fn alone(l: &str, w: &str) -> Option<u64> {
-        let (n, rest) = l.split_once(' ')?;
-        let rest = rest.strip_prefix(w)?;
-        (rest.is_empty() || rest.starts_with(" (")).then(|| n.parse().ok())?
-    }
-    // cargo's and node's lines, one for each test binary or package; any other runner's last word
-    let (mut each, mut last): (Vec<(u64, u64)>, Option<(u64, u64)>) = (vec![], None);
-    let mut ran = None;
-    for l in out.lines() {
-        if l.len() > 400 {
-            continue;
-        }
-        let bare;
-        let l = if l.contains('\u{1b}') { bare = crate::ui::plain(l); bare.trim() } else { l.trim() };
-        let l = l.trim_start_matches(['=', '#', 'ℹ', '✔', '✘', '│', ' ']);
-        if let Some(r) = l.strip_prefix("test result: ") {
-            each.push((before(r, " passed").unwrap_or(0), before(r, " failed").unwrap_or(0)));
-        } else if let Some(n) = l.strip_prefix("pass ").and_then(|n| n.parse::<u64>().ok()) {
-            each.push((n, 0));
-        } else if let Some(n) = l.strip_prefix("fail ").and_then(|n| n.parse::<u64>().ok()) {
-            match each.last_mut() { Some(x) => x.1 += n, None => each.push((0, n)) }
-        } else if l.starts_with("Tests") && (before(l, " passed").is_some() || before(l, " failed").is_some()) && !l.starts_with("Tests run") {
-            last = Some((before(l, " passed").unwrap_or(0), before(l, " failed").unwrap_or(0)));
-        } else if (l.contains(" passed") || l.contains(" failed") || l.contains(" error")) && l.starts_with(|c: char| c.is_ascii_digit())
-            && l.split_once(" in ").is_some_and(|(_, t)| t.starts_with(|c: char| c.is_ascii_digit())) {
-            // pytest: "1 failed, 4 passed, 1 error in 0.12s"
-            last = Some((before(l, " passed").unwrap_or(0), before(l, " failed").unwrap_or(0) + before(l, " error").unwrap_or(0)));
-        } else if let Some(n) = l.split_once(" tests run: ").or_else(|| l.split_once(" test run: ")).map(|x| x.1) {
-            last = Some((before(n, " passed").unwrap_or(0), before(n, " failed").unwrap_or(0)));
-        } else if (l.starts_with("ok | ") || l.starts_with("FAILED | ")) && l.contains(" passed") {
-            last = Some((before(l, " passed").unwrap_or(0), before(l, " failed").unwrap_or(0)));
-        } else if let Some(n) = alone(l, "passing").or_else(|| alone(l, "passed")).or_else(|| alone(l, "pass")) {
-            last = Some((n, last.map_or(0, |x| x.1)));
-        } else if let Some(n) = alone(l, "failing").or_else(|| alone(l, "failed")).or_else(|| alone(l, "fail")) {
-            last = Some((last.map_or(0, |x| x.0), n));
-        } else if let Some(n) = before(l, " examples, ").or_else(|| before(l, " example, ")).or_else(|| before(l, " tests, ")).filter(|_| l.contains(" failure") && l.starts_with(|c: char| c.is_ascii_digit())) {
-            let bad = before(l, " failure").unwrap_or(0);
-            last = Some((n.saturating_sub(bad), bad));
-        } else if let Some(n) = l.strip_prefix("OK (").and_then(|r| before(r, " test")) {
-            last = Some((n, 0));
-        } else if l.starts_with("Tests: ") && l.contains("Assertions: ") {
-            let bad = after(l, "Failures: ").unwrap_or(0) + after(l, "Errors: ").unwrap_or(0);
-            last = after(l, "Tests: ").map(|n| (n.saturating_sub(bad), bad));
-        } else if l.contains("Tests run: ") && l.contains("Failures: ") {
-            let bad = after(l, "Failures: ").unwrap_or(0) + after(l, "Errors: ").unwrap_or(0);
-            last = after(l, "Tests run: ").map(|n| (n.saturating_sub(bad + after(l, "Skipped: ").unwrap_or(0)), bad));
-        } else if let (Some(f), Some(p), true) = (after(l, "Failed: "), after(l, "Passed: "), l.contains("Total: ")) {
-            last = Some((p, f));
-        } else if let Some(n) = l.strip_prefix("Executed ").and_then(|r| before(r, " test")) {
-            let bad = before(l, " failure").unwrap_or(0);
-            last = Some((n.saturating_sub(bad), bad));
-        } else if let Some(n) = l.strip_prefix("Ran ").filter(|r| r.contains(" in ")).and_then(|r| before(r, " test")) {
-            ran = Some(n);
-        } else if let (Some(n), true) = (ran, l == "OK" || l.starts_with("OK (skipped")) {
-            last = Some((n, 0));
-        } else if let (Some(n), true) = (ran, l.starts_with("FAILED (")) {
-            let bad = after(l, "failures=").unwrap_or(0) + after(l, "errors=").unwrap_or(0);
-            last = Some((n.saturating_sub(bad), bad));
-        }
-    }
-    // the same number three times and more is one suite run again ("for i in 1 2 3 4 5; do npm test"), not that many tests
-    each.retain(|n| *n != (0, 0));
-    let whole = if each.len() > 2 && each.iter().all(|n| *n == each[0]) { each.first().copied() } else { each.into_iter().reduce(|a, b| (a.0 + b.0, a.1 + b.1)) };
-    whole.or(last).filter(|(p, f)| p + f > 0)
+    /// What a build says of itself at its end, where a pipe hides its exit code: false, it failed (ran.rs, `last_word`).
+    pub word: Option<bool>,
 }
 
 /// Where an edit is in its file: the line it starts on, and the lines just above and under it.
@@ -422,6 +347,9 @@ pub fn own_name(name: &str) -> &str {
     ["lean", HISTORY].iter().find_map(|s| name.strip_prefix("mcp__")?.strip_prefix(s)?.strip_prefix("__")).unwrap_or(name)
 }
 
+/// What claude gives a call that the user's stop cut off: tazuna answers its questions itself, so nothing else says it.
+const CUT: &str = "The user doesn't want to proceed with this tool use";
+
 impl Tool {
     /// What an edit tool replaced, as (old, new) pairs, borrowed from its input: a write or a notebook cell all new. None
     /// for any other tool.
@@ -438,10 +366,42 @@ impl Tool {
         })
     }
 
-    /// A call the user said no to. Its result is the sentence written for the model ("The user declined this. Ask what
-    /// they want instead…"), which the screen showed in red as an error and counted as a failure (design review 11).
+    /// A call that did not run because it was not allowed. Its result is the sentence written for the model ("The user
+    /// declined this. Ask what they want instead…"), which the screen showed in red as an error and counted as a failure
+    /// (design review 11).
     pub fn declined(&self) -> bool {
-        self.error && self.result.as_deref().is_some_and(|r| r.starts_with("The user declined this"))
+        self.no().is_some()
+    }
+
+    /// The word for a call that was not allowed: "declined" by the user, or "refused" for them, by tazuna's reviewer, an
+    /// automation's rights, a run with nobody there (live.rs `respond`, `answer_reviewed`): "✗ ran rm -rf build failed" stood
+    /// for one that never ran (review 55).
+    pub fn no(&self) -> Option<&'static str> {
+        let said = self.result.as_deref().filter(|_| self.error)?;
+        if said.starts_with("The user declined this") {
+            return Some("declined");
+        }
+        ["tazuna's reviewer refused this", "The user did not let this automation do that", "No user is present in this run"].iter().any(|w| said.starts_with(w)).then_some("refused")
+    }
+
+    /// Its result is only a sentence for the model, which says nothing the word on its row does not.
+    pub fn unsaid(&self) -> bool {
+        self.no() == Some("declined") || self.stopped() && self.result.as_deref().is_some_and(|r| r.starts_with(CUT) || r == "interrupted")
+    }
+
+    /// A command, whichever loop ran it.
+    pub fn is_command(&self) -> bool {
+        self.name.to_lowercase().ends_with("bash")
+    }
+
+    /// It ran and went wrong: by its own word, by its tests', or by a build's whose exit code a pipe hides.
+    pub fn failed(&self) -> bool {
+        (self.error || self.tests.is_some_and(|n| n.1 > 0) || self.word == Some(false)) && !self.declined() && !self.stopped()
+    }
+
+    /// Nothing tells how it went: a pipe hides the exit code, and its output has no count and no last word ("make | tail -5").
+    pub fn unclear(&self) -> bool {
+        self.is_command() && self.result.is_some() && self.tests.is_none() && self.word.is_none() && !self.error && ran::piped(crate::ui::tool_arg(self, "command"))
     }
 
     pub fn secs(&self) -> Option<f64> {
@@ -453,12 +413,12 @@ impl Tool {
         self.result.is_none() && self.done_ms.is_none()
     }
 
-    /// Cut off by the user's stop, or by its run's end: no result, or the note the tool server ends a killed command's
-    /// output with.
+    /// Cut off by the user's stop, or by its run's end: no result, the note the tool server ends a killed command's output
+    /// with, or claude's own sentence for it ("✗ ran npm run build failed" stood for a stop, review 55).
     pub fn stopped(&self) -> bool {
         match &self.result {
             None => self.done_ms.is_some(),
-            Some(r) => r.trim_end().lines().last().is_some_and(|l| l.starts_with("[stopped by the user")),
+            Some(r) => self.error && (r.starts_with(CUT) || r == "interrupted") || r.trim_end().lines().last().is_some_and(|l| l.starts_with("[stopped by the user")),
         }
     }
 }
@@ -515,6 +475,8 @@ pub struct Summary {
     pub sub_calls: usize,
     /// The files its edit tools changed, fixed when it ended: the line under the answer was worked out again every frame.
     pub changes: Vec<FileChange>,
+    /// What its tests came to, if that still holds at its end (ran.rs, `at_the_end`).
+    pub tests: Option<(u64, u64)>,
     /// It compacted the conversation (claude's /compact or its own mid-turn, the own loop's): some or all of its cost went there.
     pub compaction: bool,
     /// When it ended, Unix ms (None: not known, a recording without its start in its name).
@@ -1380,8 +1342,8 @@ impl Session {
                 None => json!({"kind": "text", "text": if self.hidden(i) { "" } else { text }, "live": live}),
             },
             Block::Thinking { tokens, live, exact, text } => json!({"kind": "thinking", "tokens": tokens, "live": live, "exact": exact, "text": text.chars().take(20_000).collect::<String>()}),
-            Block::Tool(t) => json!({"kind": "tool", "id": t.id, "name": t.name, "input": t.input, "result": t.result.as_deref().map(|r| cut(r, 4000)), "tests": t.tests,
-                "error": t.error, "declined": t.declined(), "secs": t.secs(), "running": t.done_ms.is_none(), "stopped": t.stopped(), "sub": t.sub.as_ref().map(|(n, last)| json!({"calls": n, "last": last}))}),
+            Block::Tool(t) => json!({"kind": "tool", "id": t.id, "name": t.name, "input": t.input, "result": t.result.as_deref().filter(|_| !t.unsaid()).map(|r| cut(r, 4000)), "tests": t.tests,
+                "error": t.error || t.failed(), "declined": t.declined(), "refused": t.no() == Some("refused"), "unclear": t.unclear(), "secs": t.secs(), "running": t.done_ms.is_none(), "stopped": t.stopped(), "sub": t.sub.as_ref().map(|(n, last)| json!({"calls": n, "last": last}))}),
             Block::Done(d) => {
                 let mut v = json!({"kind": "done", "ok": d.ok, "secs": d.secs, "turns": d.turns, "cost": d.cost, "usage": usage(&d.usage), "stopped": d.stopped,
                     "run_cost": d.run_cost, "run_usage": usage(&d.run_usage)});
@@ -1771,7 +1733,8 @@ impl Session {
         // when it ended, for the window's receipt (the user, 2026-12-09): now, or the recording's base plus its time
         let ended_at = if self.replaying { self.replay_base.map(|b| b + self.now_ms) } else { Some(wall_ms()) };
         let need = self.need.take();
-        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, compaction, ended_at, cut: false, need, settling: None }));
+        let tests = ran::at_the_end(&self.blocks, &self.cwd);
+        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, tests, compaction, ended_at, cut: false, need, settling: None }));
     }
 
     /// The files the run ending now changed with its edit tools, in the order first changed (design review 13). A write
@@ -2900,10 +2863,15 @@ impl Session {
                         // a command that ran and failed is a failure on screen too: the lean tool server reports it as
                         // text alone ("[exit 1]", which every provider's model reads the same), and the step was ticked
                         // green (design review, 2026-11-19)
-                        let command = t.name.to_lowercase().ends_with("bash");
+                        let command = t.is_command();
                         t.error = error || (command && exit_line(&text).is_some());
-                        // (not of a file read or searched, or a log fetched: those are another run's numbers)
-                        t.tests = if command && !reads_only(crate::ui::tool_arg(t, "command")) { tests_said(&text) } else { None };
+                        if command {
+                            let cmd = crate::ui::tool_arg(t, "command");
+                            // (not of a file read or searched, or a log fetched: those are another run's numbers)
+                            let tests = if ran::reads_only(cmd) { None } else { ran::tests_said(cmd, &text) };
+                            let word = if t.error { None } else { ran::last_word(cmd, &text) };
+                            (t.tests, t.word) = (tests, word);
+                        }
                         // claude's worktree isolation: entered, something outside it refused, or left
                         let wt = match t.name.as_str() {
                             "ExitWorktree" if !error => Some(None),
@@ -3144,6 +3112,7 @@ impl Session {
                             sub: None,
                             at: None,
                             tests: None,
+                            word: None,
                         }));
                         self.activity = Activity::Tool;
                     }
@@ -3625,13 +3594,6 @@ fn retry_words(why: &str) -> String {
         _ if why == crate::engine::CUT_OFF || BROKEN.iter().any(|b| why.to_lowercase().contains(b)) => "the connection to the provider broke off".into(),
         _ => failure_reason(why),
     }
-}
-
-/// A command that only shows what is there: its output is a file's, a log's or the history's, not its own doing.
-fn reads_only(cmd: &str) -> bool {
-    let cmd = cmd.rsplit_once("&&").map_or(cmd, |x| x.1).trim_start();
-    matches!(cmd.split(|c: char| c.is_whitespace()).next().unwrap_or_default(),
-        "cat" | "head" | "tail" | "sed" | "awk" | "grep" | "egrep" | "rg" | "less" | "nl" | "bat" | "ls" | "find" | "echo" | "printf" | "git" | "gh" | "curl" | "jq" | "wc" | "diff")
 }
 
 /// The last line of a command's output when it says the command failed: "[exit 1]", "[timed out after 120s; …]" (the
@@ -4907,45 +4869,6 @@ mod tests {
         let (h5, d7, at, _) = last_limits(&dir).unwrap();
         assert_eq!((h5, (d7 * 10.0).round(), at), (0.0, 140.0, now - 600 + 5), "the newest reading; its 5-hour window has reset");
         std::fs::remove_dir_all(&dir).ok();
-    }
-
-    /// The last lines of real runs, one of each runner.
-    #[test]
-    fn a_commands_tests_are_counted_from_its_runners_last_words() {
-        let is = |out: &str, want: Option<(u64, u64)>| assert_eq!(super::tests_said(out), want, "{out}");
-        is("running 2 tests\n..\ntest result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\n   Doc-tests x\n\ntest result: ok. 1 passed; 0 failed; 0 ignored", Some((3, 0)));
-        is("test result: FAILED. 9 passed; 2 failed; 1 ignored; 0 measured; 0 filtered out; finished in 0.31s", Some((9, 2)));
-        is("Summary [   0.015s] 4 tests run: 3 passed, 1 failed, 0 skipped", Some((3, 1)));
-        is("....F\n=========================== short test summary info ===\nFAILED t.py::a - assert\n========================= 1 failed, 4 passed in 0.12s =========================", Some((4, 1)));
-        is("5 passed, 2 warnings in 0.05s", Some((5, 0)));
-        is("\u{1b}[32m\u{1b}[1m94 passed\u{1b}[0m\u{1b}[32m in 1.05s\u{1b}[0m", Some((94, 0)));
-        is("collected 0 items\n\n=== no tests ran in 0.01s ===", None);
-        is("# tests 4\n# suites 0\n# pass 4\n# fail 0\n# cancelled 0", Some((4, 0)));
-        is("ℹ tests 4\nℹ pass 3\nℹ fail 1", Some((3, 1)));
-        // two packages add up; one suite run five times does not
-        is("# pass 4\n# fail 0\n# pass 7\n# fail 1", Some((11, 1)));
-        is(&"# pass 4\n# fail 0\n".repeat(5), Some((4, 0)));
-        is("Test Suites: 1 failed, 2 passed, 3 total\nTests:       1 failed, 14 passed, 15 total\nSnapshots:   0 total\nTime:        1.2 s", Some((14, 1)));
-        is(" Test Files  1 passed (1)\n      Tests  48 passed (48)\n   Duration  312ms", Some((48, 0)));
-        is(" Test Files  1 failed (1)\n      Tests  2 failed | 3 passed (5)", Some((3, 2)));
-        is("  4 passing (12ms)\n  1 failing\n", Some((4, 1)));
-        is(" 12 pass\n 0 fail\n 24 expect() calls\nRan 12 tests across 2 files. [15.00ms]", Some((12, 0)));
-        is("ok | 6 passed | 0 failed (45ms)", Some((6, 0)));
-        is("  1 failed\n    a.spec.ts:3:1 › x\n  4 passed (3.2s)", Some((4, 1)));
-        is("Finished in 0.01 seconds\n10 examples, 1 failure", Some((9, 1)));
-        is("OK (4 tests, 9 assertions)", Some((4, 0)));
-        is("FAILURES!\nTests: 4, Assertions: 9, Failures: 1.", Some((3, 1)));
-        is("....\n----------------------------------------------------------------------\nRan 4 tests in 0.001s\n\nOK", Some((4, 0)));
-        is("Ran 4 tests in 0.001s\n\nFAILED (failures=1, errors=1)", Some((2, 2)));
-        is("[INFO] Tests run: 7, Failures: 0, Errors: 0, Skipped: 2", Some((5, 0)));
-        is("Passed!  - Failed:     0, Passed:    42, Skipped:     0, Total:    42, Duration: 1 s", Some((42, 0)));
-        is("Executed 3 tests, with 1 failure (0 unexpected) in 0.002 (0.004) seconds", Some((2, 1)));
-        is("4 tests, 0 failures", Some((4, 0)));
-        // no runner's line: nothing is counted
-        is("ok  \texample.com/x\t0.31s", None);
-        is("I passed 3 trees and failed 1 exam in 2 days", None);
-        is("src/a.rs:4: assert!(out.contains(\"test result: ok. 3 passed\"))", None);
-        is("Compiling 4 passed values", None);
     }
 
     #[test]

@@ -23,7 +23,7 @@ import { Toaster } from "./components/Toaster";
 import { Part } from "./components/Stopped";
 import { SETUP, Setup } from "./components/Setup";
 import { checksOf as prChecks, kept, prChip, type Pr } from "./lib/pr";
-import { checkUpdate, setReplying, watchUpdates } from "./lib/update";
+import { checkUpdate, setCommands, setReplying, watchUpdates } from "./lib/update";
 import { routeLine } from "./lib/route";
 import { lastDays, today as todayOf, type Row } from "./lib/usage";
 import { PANEL, capital, filesApp, generated, tilde, unDot, usd, type ChangedFile, type Message, escFor, keysOf, panelState, sideSize, termSize } from "./lib/types";
@@ -35,13 +35,13 @@ import { Guard, Slot, slots } from "./lib/slots";
 import { SubOpen, SubPart } from "./lib/subs";
 import { FOCUSABLE } from "./lib/dialog";
 import { Sidebar, age, copyPath, macOverlay, standing, stopsOf, type Spot } from "./components/Sidebar";
-import { Coming, Transcript } from "./components/Transcript";
+import { Coming, SWAP_OFF, Transcript } from "./components/Transcript";
 import { CoreFailed, Start, type StartItem } from "./components/Start";
 import { ConvNumbers, NumbersSoon } from "./components/Stats";
 import { StatusBar } from "./components/StatusBar";
 import { getVersion } from "@tauri-apps/api/app";
 import * as demo from "./lib/demo";
-import { checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, shown, standingAt, unsaved, usage as viewUsage, went, type Clock, short } from "./lib/fromView";
+import { askedBefore, checksFail, asked, askedInput, batchOf, changedCount, clockOf, coreGone, failedLast, heldTurn, landed, messages as viewMessages, promptsIn, queued, readableError, replyOut, resetIn, sessionIds, shown, standingAt, there, unsaved, usage as viewUsage, went, type Clock, short } from "./lib/fromView";
 import { keyId } from "./lib/keys";
 import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
 import { base, folderNames, isWorktree } from "./lib/folders";
@@ -55,7 +55,7 @@ import { share, useShared } from "./lib/picture";
 import { dismiss, dismissKey, toast } from "./lib/toast";
 import { clockIs } from "./lib/clock";
 import { FIND } from "./components/FindBar";
-import { deskOf, doneSaid, onLeft, setDesk, STEPS, useAtWork, type Desk } from "./lib/commit";
+import { afterGit, deskOf, doneSaid, ENDS, gitAtWork, onLeft, setDesk, STEPS, useAtWork, type Desk } from "./lib/commit";
 import { dueConsoles, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
 import { Parts } from "./components/Sep";
 
@@ -196,7 +196,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const [home, setHome] = useState<string | null>(null);
   const live = useRef<Record<string, Thread>>({});
   // an update waits for every running reply (lib/update.ts)
-  setReplying(() => Object.values(live.current).some((t) => busyView(t.view)));
+  setReplying(() => Object.values(live.current).some((t) => busyView(t.view)) || gitAtWork());
   live.current = threads;
   // each conversation's earlier sessions, newest first: a change of model and a Retry go on in a new session (core C5), and
   // the saved lists know it by an earlier id until a turn has run in the new one. It stays one conversation: one row, the
@@ -238,17 +238,24 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const all = flights.current[tid], left = all?.filter((f) => !landed(v, f, Date.now()));
     if (left && left.length < all.length) fly(tid, left);
   };
+  /** One that did not go (refused, or its core gone): those sent after it have one fewer of yours before them. */
+  const unfly = (tid: string, f?: Flight) => {
+    const all = flights.current[tid] ?? [], i = f ? all.indexOf(f) : -1, v = live.current[tid]?.view;
+    if (!f || i < 0) return;
+    if (!f.text.startsWith("/") && !(v && there(v, f))) for (const x of all.slice(i + 1)) if (x.prompts) x.prompts--;
+    fly(tid, all.filter((x) => x !== f));
+  };
   /** Every message of yours to a conversation goes through here. `prompts`: see `Flight`. */
   const deliver = async (tid: string, text: string, o: { agent?: boolean; draft?: SendDraft; prompts?: number | null; seen?: boolean } = {}) => {
     const t = live.current[tid], ahead = flights.current[tid] ?? [];
-    const f: Flight = { key: t ? draftKeyOf(t) : NEW, text, draft: o.draft, at: Date.now(), prompts: o.prompts === undefined ? promptsIn(t?.view) + ahead.length : o.prompts, seen: o.seen };
+    const f: Flight = { key: t ? draftKeyOf(t) : NEW, text, draft: o.draft, at: Date.now(), prompts: o.prompts === undefined ? askedBefore(t?.view, ahead) : o.prompts, from: promptsIn(t?.view), seen: o.seen };
     fly(tid, [...ahead, f]);
     began.current.add(tid);
     setTick((n) => n + 1);
     // a command that adds no message of yours: seen to be done once idle, with no view to say so
     setTimeout(() => settle(tid), 2100);
     try { await (o.draft ? core.sendDraft(tid, text, o.draft, o.agent) : core.sendIn(tid, text, o.agent ?? false)); }
-    catch (e) { fly(tid, (flights.current[tid] ?? []).filter((x) => x !== f)); throw e; }
+    catch (e) { unfly(tid, f); throw e; }
   };
   // a send the core refused (send_rejected: claude not found, an untrusted folder), its words put back in the box: its
   // error notice says so (`rejected`); a core before that field sends send_rejected before the view that brings the
@@ -276,7 +283,14 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     while (at >= r.from && !is(v.blocks[at])) at--;
     if (at >= r.from) (refusals.current[tid] ??= []).push({ at, text: (v.blocks[at] as { text: string }).text, back: r.back });
   };
-  const patch = (tid: string, p: Partial<Thread>) => setThreads((t) => (t[tid] ? { ...t, [tid]: { ...t[tid], ...p } } : t));
+  // (in `live` at once, not from the next draw on: what comes in the same moment goes by it. A new core's own empty start,
+  // come before that draw, passed for the earlier conversation it is to read: a new one, and with Claude out the start page's
+  // pick below moved it to another model)
+  const patch = (tid: string, p: Partial<Thread>) => {
+    const t = live.current[tid];
+    if (t) live.current = { ...live.current, [tid]: { ...t, ...p } };
+    setThreads((t) => (t[tid] ? { ...t, [tid]: { ...t[tid], ...p } } : t));
+  };
   // each thread's model list as its core last sent it: showing a thread puts its own back (review 20: switching to an open
   // conversation, or clicking its own row, left the list empty, and with it the free chip, the provider's meter and the
   // side chat's route), and asks its core again when there is none yet
@@ -332,6 +346,10 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   };
   // your Send now goes also where the queue is on hold (after a failed reply, or with its core gone)
   const released = useRef(new Set<string>());
+  /** What you just sent goes as soon as its conversation can take it, behind what waited already: its core gone, that is
+   * started again; its messages still on their way, once they are here. Two sent so went out in reverse, and one sent while
+   * a conversation opened whose last reply had failed waited for a word it had had (review 55). */
+  const goOn = (tid: string) => { released.current.add(tid); if (live.current[tid]?.error) reopen(tid); };
   /** Going on with another model where a provider keeps refusing this one: the reply is stopped where it still runs, then the
    * model changes, then its message is asked again, or "go on" where it had done steps (the model keeps them so). What waits
    * behind the reply stays behind it (the drain below does it, ahead of the queue). */
@@ -341,6 +359,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     if (busyView(live.current[tid]?.view ?? null)) core.interruptIn(tid).catch(() => {});
     setTick((n) => n + 1);
   };
+  /** "Use X" taken back, by a Stop pressed after it: the model changed and the message was asked again all the same. True where
+   * the change was still to come. */
+  const noSwap = (tid: string) => { const had = !!swaps.current[tid]; delete swaps.current[tid]; return had; };
   /** A thread's held messages, taken out (Stop: back into its box). */
   const unhold = (tid: string) => { const q = heldRef.current[tid] ?? []; setHeld(({ [tid]: _, ...m }) => m); return q.map((w) => w.text); };
   /** Remove one specific held message from the queue without stopping the running reply (review 24, S2). */
@@ -350,11 +371,11 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   });
   /** The queue as it stands (the core's and the window's), kept under the conversation's id while it holds anything: after
    * a restart it comes back in the box. From each view and whenever the window's queue changes (a long quiet command sends
-   * no view, and a message queued then the app quit was lost). */
+   * no view, and a message queued then the app quit was lost); one sent to a conversation still opening, which has none
+   * either, under the id it is opened by. */
   const keepQueue = (tid: string, v: View | null) => {
-    if (!v) return;
-    const key = sessionIds(v, earlier.current[tid])[0] ?? startedKey(tid), had = queuedAt.current[tid];
-    const q = [...(busyView(v) ? queued(v) : []), ...(heldRef.current[tid] ?? []).map((w) => w.text)];
+    const key = sessionIds(v, earlier.current[tid])[0] ?? live.current[tid]?.resume ?? startedKey(tid), had = queuedAt.current[tid];
+    const q = [...(v && busyView(v) ? queued(v) : []), ...(heldRef.current[tid] ?? []).map((w) => w.text)];
     if (q.length) { keep(QUEUE + key, JSON.stringify(q)); queuedAt.current[tid] = key; } else delete queuedAt.current[tid];
     // (its id came, or its next session's: not left under the old one, to come back a second time)
     if (had && had !== queuedAt.current[tid]) localStorage.removeItem(QUEUE + had);
@@ -378,7 +399,10 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const gone = live.current[tid], ids = gone && !gone.side && !gone.error && !gone.coming && gone.view && !busyView(gone.view) ? idsOf(gone) : [];
     if (ids.length) leftAs.current = [{ ids, view: gone.view!, models: modelsBy.current[tid] }, ...leftAs.current.filter((x) => !x.ids.some((i) => ids.includes(i)))].slice(0, KEEP_PAGES);
     read.current.delete(tid);
-    core.stop(tid).catch(() => {});
+    // a commit or a push at work in it goes on to its end, and its core with it: the core ends them as it goes. Its reply
+    // does not wait for that
+    if (busyView(gone?.view ?? null)) core.interruptIn(tid).catch(() => {});
+    afterGit(tid, () => { core.stop(tid).catch(() => {}); });
     // one that never got an id: its box's words go on in the next new conversation's, as they do from place to place
     const own = startedKey(tid);
     if (hasDraft(own) && !hasDraft(NEW)) moveDraft(own, NEW);
@@ -425,7 +449,9 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
    * own; an earlier conversation already open is shown, not opened twice. */
   const open = (path: string | null, resume?: string, opts: { creator?: "new" | "edit"; keepActive?: boolean; then?: (tid: string) => void; busyStart?: boolean } = {}) => {
     if (path && !opts.creator) keepFolders((p) => [path, ...p.filter((x) => x !== path)].slice(0, FOLDERS));
-    const already = !opts.creator && !opts.keepActive && Object.values(live.current).find((t) => resume ? idsOf(t).includes(resume)
+    // (one that could not start, or is still on its way, by the id it was to open: a second copy opened beside it, and what
+    // had been sent to the first was out of sight for good)
+    const already = !opts.creator && !opts.keepActive && Object.values(live.current).find((t) => resume ? idsOf(t).includes(resume) || t.resume === resume
       : t.folder === path && !t.creator && !t.resume && !asked(t.view, refusedIn(t.tid, t.view)).length && !t.error && !unsentIn(t.tid));
     // an open one is reused; what was to follow its start (`then`) follows now
     if (already) { bring(already.tid); opts.then?.(already.tid); return; }
@@ -436,13 +462,15 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const page = resume ? leftAs.current.find((x) => x.ids.includes(resume)) : undefined;
     if (page?.models) modelsBy.current[tid] = page.models;
     const starts = resume ? null : startModel(path);
-    setThreads((t) => ({ ...t, [tid]: { tid, folder: path, view: page?.view ?? null, error: null, used: Date.now(), creator: opts.creator, resume, coming: !!resume, starts, busyStart: opts.busyStart } }));
+    const one: Thread = { tid, folder: path, view: page?.view ?? null, error: null, used: Date.now(), creator: opts.creator, resume, coming: !!resume, starts, busyStart: opts.busyStart };
+    live.current = { ...live.current, [tid]: one };
+    setThreads((t) => ({ ...t, [tid]: one }));
     // the one on screen goes when it is idle (unless `keepActive` protects a sibling lane/fork booting in parallel; review 25, D5)
     const was = live.current[activeRef.current];
     if (!opts.keepActive && was && !was.creator && !was.side && !was.error && !unsaved(was.view, refusedIn(was.tid, was.view)) && !unsentIn(was.tid) && (!was.view || (!keepsWorking(was.view) && !was.view.asking))) close(was.tid);
     show(tid);
     core.start(tid, path ?? undefined, path ? undefined : "chat", starts)
-      .then((dir) => { if (!path) setHome(dir); if (resume) return core.resumeIn(tid, resume).then(() => opts.then?.(tid)); opts.then?.(tid); })
+      .then((dir) => { if (!path) setHome(dir); if (resume) return core.resumeIn(tid, resume, page?.view.mode).then(() => opts.then?.(tid)); opts.then?.(tid); })
       .catch((e) => patch(tid, { error: String(e), coming: false }));
     trim(tid);
   };
@@ -473,7 +501,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
         const v = live.current[tid]?.view;
         // nothing goes on in it, and what it had not taken yet is yours again
         const back = (flights.current[tid] ?? []).map((f) => f.draft ?? { text: f.text });
-        fly(tid, []); starting.current.delete(tid); was.current[tid] = "idle";
+        fly(tid, []); starting.current.delete(tid); read.current.delete(tid); was.current[tid] = "idle";
         // gone in the middle of its work while you were elsewhere
         if (v && !live.current[tid]?.side && (busyView(v) || v.asking) && !(tid === activeRef.current && document.hasFocus())) core.notify("tazuna stopped", called(tid, v)).catch(() => {});
         if (back.length) restoreDraft(tid, { text: joined(back.map((d) => d.text)), files: back.flatMap((d) => d.files ?? []), earlier: back.find((d) => d.earlier)?.earlier });
@@ -484,7 +512,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
       core.onSendRejected(({ text, files }, tid) => {
         const words = composed({ text: text ?? "", files }), all = flights.current[tid] ?? [], f = all.find((x) => (x.draft ? composed(x.draft) : x.text) === words) ?? all[0];
         rejected.current[tid] = { from: live.current[tid]?.view?.blocks.length ?? 0, back: words, at: Date.now() };
-        fly(tid, all.filter((x) => x !== f));
+        unfly(tid, f);
         restoreDraft(tid, { text, files });
       }),
       core.onResumed((tid) => read.current.add(tid)),
@@ -577,13 +605,19 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   useEffect(() => { const back = () => { if (inTauri) handedRef.current().catch(() => {}); again.current(); }; window.addEventListener("focus", back); return () => window.removeEventListener("focus", back); }, []);
   const list = Object.values(threads).filter((t) => !t.side).sort((a, b) => b.used - a.used);
   const side = Object.values(threads).find((t) => t.side === active);
-  /** The thread on screen started again in its folder (after trusting the folder: its settings load at start). */
+  /** A thread's core started again and conversation `id` read in it, or none yet: in the permission mode its page says. */
+  const boot = (t: Thread, id: string | undefined, starts: Thread["starts"]) => {
+    const mode = t.view?.mode;
+    return core.start(t.tid, t.folder ?? undefined, t.folder ? undefined : "chat", starts).then(() => (id ? core.resumeIn(t.tid, id, mode) : mode ? core.modeIn(t.tid, mode) : undefined));
+  };
+  /** The thread on screen, which could not start, once more: an earlier conversation is read again (its folder is back). One
+   * with nothing said yet starts anew (its folder is trusted now). */
   const restart = () => {
     const t = live.current[activeRef.current];
     if (!t) return;
     const starts = t.resume ? null : startModel(t.folder);
-    patch(t.tid, { view: null, error: null, starts });
-    core.start(t.tid, t.folder ?? undefined, t.folder ? undefined : "chat", starts).catch((e) => patch(t.tid, { error: String(e) }));
+    patch(t.tid, { view: null, error: null, starts, coming: !!t.resume });
+    boot(t, t.resume, starts).catch((e) => patch(t.tid, { error: String(e), coming: false }));
   };
   /** A conversation whose core is gone, started again where its recording ends (one with no id yet: from the start, its
    * words in the box). */
@@ -596,8 +630,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     // (the messages and `error` stay until it is back: nothing is sent before)
     const starts = id ? null : startModel(t.folder);
     patch(tid, id ? { error: REOPENING, resume: id, coming: true } : { error: null, view: null, starts });
-    core.start(tid, t.folder ?? undefined, t.folder ? undefined : "chat", starts)
-      .then(() => (id ? core.resumeIn(tid, id) : undefined)).catch((e) => { starting.current.delete(tid); patch(tid, { error: String(e), coming: false }); });
+    boot(t, id, starts).catch((e) => { starting.current.delete(tid); patch(tid, { error: String(e), coming: false }); });
   };
   /** An open conversation on screen, its core started again where it is gone. */
   const bring = (tid: string) => { show(tid); const t = live.current[tid]; if (t?.error && t.view) reopen(tid); };
@@ -654,7 +687,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const p = t.side ? threads[t.side] : t, name = p?.view ? called(p.tid, p.view) : "A conversation";
     return [{ key: t.tid, name: t.side ? `Side chat: ${name}` : name, state: v?.asking ? "asking" as const : "working" as const, since: sinceOf(t.tid), behind }];
   });
-  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), flying: (flights.current[active] ?? []).filter((f) => !view || !shown(view, f)), busyStart: !!cur?.busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
+  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, goOn, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), flying: (flights.current[active] ?? []).filter((f) => !view || !shown(view, f)), busyStart: !!cur?.busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -730,7 +763,7 @@ export default function App() {
   }, [editing]);
   type ReviewTarget = { scope: string; turn?: number; path?: string };
   const [reviewTarget, setReviewTarget] = useState<{ tid: string; target: ReviewTarget } | null>(null);
-  const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, flying, busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, listedId, refusedIn, nameOf, sinceOf, going: goingIn, news, up, comingRow } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
+  const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, goOn, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, flying, busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going: goingIn, news, up, comingRow } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
   // Never show the previous thread's diff (or its Send button) in a different conversation.
   const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
   const setReviewing = (target: ReviewTarget | null) => { if (target) setAuto(null); setReviewTarget(target && { tid: active, target }); };
@@ -745,7 +778,8 @@ export default function App() {
     window.addEventListener(PEEK_FILE, on);
     return () => window.removeEventListener(PEEK_FILE, on);
   }, []);
-  useEffect(() => { setPeek(null); setReviewTarget(null); setAuto(null); }, [active]);
+  // (one opened with its conversation, a failed commit's Show, stays)
+  useEffect(() => { setPeek(null); setReviewTarget((r) => (r?.tid === active ? r : null)); setAuto(null); }, [active]);
   // the automations: a page over the conversation too, opened on the list, on one, or with a message to send later
   const [auto, setAuto] = useState<AutoStart | null>(null), [autos, setAutos] = useState<Automations | null>(null);
   const openAuto = (start: AutoStart = {}) => { setReviewTarget(null); setPeek(null); setNavOpen(false); setAuto(start); };
@@ -1184,8 +1218,8 @@ export default function App() {
   /** To the conversation on screen: behind its reply while one runs; with its core gone, once that is back. */
   const post = (text: string, agent = false, draft?: SendDraft) => {
     window.dispatchEvent(new Event("tazuna-sent")); // (the transcript goes to its end)
-    if (error && view) { hold(active, text, agent, draft); sendHeldNow(active, text); return; }
-    if (busy || resuming) { hold(active, text, agent, draft); return; }
+    if ((error && view) || resuming) { hold(active, text, agent, draft); goOn(active); return; }
+    if (busy) { hold(active, text, agent, draft); return; }
     const tid = active;
     deliver(tid, text, { agent, draft }).catch((e) => { restoreDraft(tid, draft ?? { text }); notSent(e); });
   };
@@ -1276,7 +1310,11 @@ export default function App() {
       core.onWorktreeRemoved((r) => {
         if (r.error) { setWt({ remove: { path: r.path, dirty: r.error } }); return; }
         setWt(null);
-        for (const t of threadsRef.current) if (t.folder === r.path) close(t.tid);
+        // (the one on screen among them: another takes its place, as where one is closed by hand. The window was left with none,
+        // on a start page whose box sent nowhere and lost what was typed)
+        const gone = threadsRef.current.filter((t) => t.folder === r.path), here = gone.some((t) => t.tid === core.now()), next = threadsRef.current.find((t) => t.folder !== r.path);
+        for (const t of gone) close(t.tid);
+        if (here) { if (next) show(next.tid); else open(null); }
         forget(r.path);
       }),
     ];
@@ -1439,7 +1477,12 @@ export default function App() {
   // 8.7 s looked like clicks that did nothing, 2026-12-12)
   const [stopAsked, setStopAsked] = useState<string | null>(null);
   const sendHeldHere = (text: string) => { if (busy) setStopAsked(active); sendHeldNow(active, text); };
-  const stop = () => { setStopAsked(active); core.interrupt().catch(() => {}); const q = unhold(active); if (q.length) setDraft({ text: q.join("\n\n"), n: Date.now(), append: true }); };
+  const stop = () => {
+    setStopAsked(active); core.interrupt().catch(() => {});
+    // (the model it was to go on with is not in the box any more, nor "Going on with" under the reply)
+    if (noSwap(active)) { setShownPick(null); window.dispatchEvent(new Event(SWAP_OFF)); }
+    const q = unhold(active); if (q.length) setDraft({ text: q.join("\n\n"), n: Date.now(), append: true });
+  };
   // the core did not start: its reason and a way to try again, no conversation (until desktop 0.1.77 the demo's title,
   // plan and cost filled the window around a small red line)
   const failed = inTauri && !view && !!error;
@@ -1635,7 +1678,8 @@ export default function App() {
   // said until a message has gone on that model once (review 20: it stood under every new conversation's box for good)
   useEffect(() => { if (startedOn && startedOn.tid === active && !fresh && view?.model === startedOn.model) localStorage.setItem(STARTED_SEEN, "1"); }, [fresh, active, startedOn, view?.model]);
   useEffect(() => {
-    if (!fresh || !view || !models || !claude || autoPicked.current.has(active)) return;
+    // (an earlier conversation keeps the model it ran on, also when Claude is out)
+    if (!fresh || !view || !models || !claude || autoPicked.current.has(active) || threads.find((t) => t.tid === active)?.resume) return;
     const why = claude.claude === null ? "Claude Code isn't installed" : claude.claude_login === false ? "Claude isn't signed in" : "";
     if (!why || choice?.url || !/^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model)) return;
     // the one last picked for this kind of conversation, or for the other (this core started before it was known that Claude
@@ -1647,7 +1691,7 @@ export default function App() {
     if (!best) return;
     autoPicked.current.add(active);
     const label = modelLabel(best.model);
-    core.setModel(best, (mine && left?.effort) || undefined).then(() => setStartedOn({ tid: active, model: best.model, label, free: isFree(best) && !/\bfree\b/i.test(label), why })).catch(() => {});
+    core.setModelIn(active, best, (mine && left?.effort) || undefined).then(() => setStartedOn({ tid: active, model: best.model, label, free: isFree(best) && !/\bfree\b/i.test(label), why })).catch(() => {});
   }, [fresh, view?.model, models, claude, active]);
   // the subagents: the pill's batch (since your last message) and the tab's body (every one of the conversation)
   const batch = batchOf(view, refused);
@@ -1727,7 +1771,7 @@ export default function App() {
     const d: Draft = { name: nameFrom(text), prompt: text, dir: folder, url: on?.url ?? null, key_env: on?.key_env ?? null, talk: when === "repeat" ? null : talk, when: when === "repeat" ? { kind: "weekday", time: "09:00" } : when ?? whenOf("once"), only_if: null, may: mayOf(session.mode, folder), model: session.model, effort: session.effort };
     if (when === null || when === "repeat") { openAuto({ draft: d, talk }); return; }
     core.automationSave(null, d, true).then(([id]) => { if (!talk || d.may === "read") toast(`Goes ${when.kind === "reset" ? "when your 5-hour limit resets" : whenWords(when).replace("Once, ", "")}. It ${MAYS.find(([m]) => m === d.may)![1]}`, { key: "auto", action: { label: "Change", run: () => openAuto({ id }) } }); })
-      .catch((e) => { setDraft({ text, n: Date.now() }); couldNot("save it for later")(e); });
+      .catch((e) => { setDraft({ text, append: true, n: Date.now() }); couldNot("save it for later")(e); });
   };
   /** A run's conversation, in the folder it worked in (a copy's own). */
   const openRun = (a: Automation, r: AutoRun) => { if (r.unread) core.automationRead(a.id, r.id).catch(() => {}); setAuto(null); open(r.dir ?? a.dir, r.session!); };
@@ -1745,10 +1789,12 @@ export default function App() {
   // once the replies are done ("wait"), or not at all
   const allTerms = useAllTerms(), commits = useAtWork();
   const going: Going[] = inTauri ? [...goingIn(), ...atWork(allTerms, onWindows).map((x) => ({ key: `term ${x.id}`, name: x.running || "Terminal", state: "command" as const, place: x.key ? placeName(x.key) : "home folder" })),
-    ...commits.map((c) => ({ key: `git ${c.key}`, name: STEPS[c.step], state: "command" as const, place: placeName(threads.find((t) => t.tid === c.key)?.folder ?? "") }))] : [];
+    ...commits.map((c) => ({ key: `git ${c.key}`, name: STEPS[c.step], state: "step" as const, ends: ENDS[c.step], place: placeName(threads.find((t) => t.tid === c.key)?.folder ?? "") }))] : [];
   const goingNow = useRef(going);
   goingNow.current = going;
-  const [leaving, setLeaving] = useState<"ask" | "wait" | null>(null), goes = going.length > 0, replies_ = going.filter((g) => g.state !== "command").length, asks_ = going.filter((g) => g.state === "asking").length;
+  // (`ends_`: what comes to its end by itself, a reply or a git step; a command in a terminal, a server say, may never)
+  const [leaving, setLeaving] = useState<"ask" | "wait" | null>(null), goes = going.length > 0, ends_ = going.filter((g) => g.state !== "command"), asks_ = going.filter((g) => g.state === "asking").length;
+  const until = ends_.every((g) => g.state !== "step") ? (ends_.length === 1 ? "the reply is" : `the ${ends_.length} replies are`) : ends_.length === 1 ? `${ends_[0].ends} is` : "all of it is";
   useEffect(() => { if (inTauri) core.busy(goes).catch(() => {}); }, [goes]);
   useEffect(() => {
     if (!inTauri) return;
@@ -1758,10 +1804,15 @@ export default function App() {
   useEffect(() => {
     if (leaving !== "wait") { dismissKey("leaving"); return; }
     // (a moment after the last one: its record is written by then)
-    if (!replies_) { const t = setTimeout(() => { core.leave(true).catch(() => {}); }, 1200); return () => clearTimeout(t); }
+    if (!ends_.length) { const t = setTimeout(() => { core.leave(true).catch(() => {}); }, 1200); return () => clearTimeout(t); }
     const stay = () => setLeaving(null);
-    toast(`tazuna closes when ${replies_ === 1 ? "the reply is" : `the ${replies_} replies are`} done${asks_ ? `. ${asks_ === replies_ && asks_ === 1 ? "It waits" : asks_ === 1 ? "One waits" : `${asks_} wait`} for your answer` : ""}`, { key: "leaving", sticky: true, action: { label: "Keep it open", run: stay }, shut: stay });
-  }, [leaving, replies_, asks_]);
+    toast(`tazuna closes when ${until} done${asks_ ? `. ${asks_ === ends_.length && asks_ === 1 ? "It waits" : asks_ === 1 ? "One waits" : `${asks_} wait`} for your answer` : ""}`, { key: "leaving", sticky: true, action: { label: "Keep it open", run: stay }, shut: stay });
+  }, [leaving, until, ends_.length, asks_]);
+  // a restart (an update, a newer Claude Code) waits for replies and git steps by itself; a command in a terminal would never
+  // let it, so it is asked about (lib/update.ts)
+  const commandsNow = () => goingNow.current.filter((g) => g.state === "command");
+  const [restarting, setRestarting] = useState<((yes: boolean) => void) | null>(null);
+  setCommands({ keys: () => commandsNow().map((g) => g.key), ask: () => new Promise((answer) => setRestarting(() => (yes: boolean) => { setRestarting(null); answer(yes); })) });
   /** ⌘W, what is on top first: the terminal's session with the keyboard in it, a menu or a dialog, a page over the conversation,
    * what stands beside it, the conversation (one at work goes on, its row says so), and from the start page the window. */
   const closeTop = () => {
@@ -1778,7 +1829,8 @@ export default function App() {
     }
     if (agentHere) { setAgent(null); return; }
     if (side) { sideCloseRequest.current?.(); return; }
-    if (view && !fresh) { open(folder); return; }
+    // (a saved one too that is still on its way, or could not start: the whole window went)
+    if ((view && !fresh) || threads.find((t) => t.tid === active)?.resume) { open(folder); return; }
     import("@tauri-apps/api/window").then(({ getCurrentWindow }) => getCurrentWindow().close()).catch(() => {});
   };
   /** The sidebar's conversations in its order, for the keys that go through them (Sidebar.tsx `stopsOf`). */
@@ -1889,7 +1941,7 @@ export default function App() {
                   setPaidAsk(null);
                   if (ask.now) { hold(active, ask.text); sendHeldHere(ask.text); } else sendNow(ask.text, ask.draft);
                 }} className={accentButton}>{paidAsk.now ? "Send now" : "Send"}</button>
-                <button onClick={() => { setDraft({ ...paidAsk.draft, n: Date.now() }); setPaidAsk(null); }} className={quietButton}>Cancel</button>
+                <button onClick={() => { setDraft({ ...paidAsk.draft, append: true, n: Date.now() }); setPaidAsk(null); }} className={quietButton}>Cancel</button>
               </div>
             ) : editing ? (
               <div className="mx-auto mb-2 flex max-w-[700px] items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-2 text-[12.5px] text-ink-2">
@@ -2050,9 +2102,12 @@ export default function App() {
       {narrow ? <dialog ref={navDialog} id="conversation-drawer" aria-label="Conversations"
         onCancel={(e) => { e.preventDefault(); setNavOpen(false); }}
         onClick={(e) => { if (e.target === e.currentTarget) setNavOpen(false); }}
-        className="tz-enter fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[248px] max-w-none shadow-[var(--shadow-pop)] open:flex backdrop:bg-scrim">
+        className="tz-enter fixed inset-y-0 left-0 m-0 h-dvh max-h-none w-[248px] max-w-none bg-desk shadow-[var(--shadow-pop)] open:flex backdrop:bg-scrim">
         {sidebar}
-      </dialog> : <div inert={!sideOn} className="tz-frame relative flex min-h-0 min-w-0 justify-end"><div className="flex w-[var(--tz-side)] flex-none">{sidebar}</div>
+      </dialog> : /* its ground lies under the sheet's shadow, what is on it over it (z-[1]): with that shadow drawn over its
+        list the Mac kept the sheet, and every level over it, as pictures of their own once the list scrolled: 113 MB for the
+        start page, 76 this way (review 55) */
+      <div inert={!sideOn} className="tz-frame relative flex min-h-0 min-w-0 justify-end bg-desk"><div className="relative z-[1] flex w-[var(--tz-side)] flex-none">{sidebar}</div>
         {sideOn && <PanelEdge of="side" w={bar.w} max={bar.max} onSize={(w) => { setSideKept(w); localStorage.setItem(SIDE_W, String(w)); }} className="right-0 w-2 before:right-0" />}</div>}
       {/* relative: the review is a pane over the conversation (header and box too), not a dialog over the window. tz-keep: the
           reading column centred in the sheet, gliding with the work panel's slide, its text on the box's edges where
@@ -2127,7 +2182,7 @@ export default function App() {
         {diff && <Part name="The diff" onClose={() => setDiff(null)}><DiffView diff={diff} onClose={() => setDiff(null)} /></Part>}
         {reviewing && <Part name="Review" onClose={() => setReviewing(null)}><ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
           work={`${busy} ${view?.changes?.length ?? 0} ${view?.blocks.length ?? 0}`} onClose={() => setReviewing(null)} onSend={(text) => say(text)}
-          git={folder ? { id: active, folder, busy, pr: pr ?? null, onDone: (step) => { setGitDone((n) => n + 1); if (step !== "commit") askPr(active); }, openPr: () => setShowPr(true) } : undefined}
+          git={folder ? { id: active, folder, branch, busy, pr: pr ?? null, onDone: (step) => { setGitDone((n) => n + 1); if (step !== "commit") askPr(active); }, openPr: () => setShowPr(true) } : undefined}
           foot={view?.asking && <Approval keys={false} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)} />} /></Part>}
         {auto && <Part name="Automations" onClose={() => setAuto(null)}><AutomationsView key={JSON.stringify(auto)} data={autos} start={auto} models={models} onModels={() => { core.models().catch(() => {}); }} onClose={() => setAuto(null)}
           places={[{ label: "Chat", hint: "No folder: a general question", path: null }, ...projects.map((p) => ({ label: placeName(p), hint: tilde(p, home), path: p }))]}
@@ -2143,7 +2198,8 @@ export default function App() {
           {view?.untrusted && (
             <div className="mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] text-ink-2">
               <span className="flex-1">This folder's settings run code ({view.untrusted}). tazuna works here without them until you trust it.</span>
-              <button onClick={() => core.trust().then(restart)} className={`${quietButton} font-medium`}>Trust folder</button>
+              {/* (its core starts again with the folder's settings: not under a reply or a commit, and what was said is read again) */}
+              <button disabled={busy || resuming || commits.some((c) => c.key === active)} title={busy ? "Once the reply has ended: tazuna starts again here with the folder's settings" : undefined} onClick={() => { core.trust().then(() => (fresh ? restart() : reopen(active))).catch(couldNot("trust it")); }} className={`${quietButton} font-medium`}>Trust folder</button>
             </div>
           )}
           {error && !failed && <div role="alert" className={`mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] ${error === REOPENING ? "text-muted" : "text-bad"}`}><span className="flex-1">{error}</span>
@@ -2216,7 +2272,7 @@ export default function App() {
           {view?.asking && !reviewing && <Part name="The question" note="tazuna waits for your answer."><Approval asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)}
             onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} /></Part>}
           {laterHere.length > 0 && <Later list={laterHere} onNow={(a) => { core.automationRemove(a.id).then(() => deliver(active, a.prompt, { draft: { text: a.prompt }, prompts: null })).catch(notSent); }}
-            onChange={(a) => openAuto({ id: a.id })} onRemove={(a) => { core.automationRemove(a.id).then(() => setDraft({ text: a.prompt, n: Date.now() })).catch(couldNot("take it back")); }} />}
+            onChange={(a) => openAuto({ id: a.id })} onRemove={(a) => { core.automationRemove(a.id).then(() => setDraft({ text: a.prompt, append: true, n: Date.now() })).catch(couldNot("take it back")); }} />}
           {!fresh && !failed && composer}
         </div>
       </main>
@@ -2268,6 +2324,7 @@ export default function App() {
       <Toaster />
       {/* (one that cannot ask does not keep the window) */}
       {leaving === "ask" && <Guard id="window: leaving" source="tazuna" fallback={() => <LeaveAnyway />}><Leave going={going} onStay={() => setLeaving(null)} onLater={() => setLeaving("wait")} onNow={() => { core.leave(true).catch(() => {}); }} /></Guard>}
+      {restarting && !leaving && <Guard id="window: restarting" source="tazuna" fallback={() => null}><Leave restart going={going.filter((g) => g.state === "command")} onStay={() => restarting(false)} onNow={() => restarting(true)} /></Guard>}
       {showPr && inTauri && <Part name="The pull request’s page" onClose={() => setShowPr(false)}><PrView pr={pr ?? null} worktree={inWorktree} busy={!!prBusy[active]} onClose={() => setShowPr(false)} onRefresh={() => askPr(active)}
         onSend={(text) => { setShowPr(false); say(text); }} onOpen={() => { setShowPr(false); toCommit("branch"); }} onRemoveWorktree={() => { setShowPr(false); setWt({ remove: { path: folder! } }); }} /></Part>}
       {overlay === "usage" && inTauri && <Part name="Usage" onClose={() => setOverlay(null)}><UsageView onClose={() => setOverlay(null)} limits={view?.limits} balance={view?.balance} choices={models?.choices} claude={claude} sources={sources} /></Part>}
@@ -2509,7 +2566,7 @@ function WorkPanel({ tab: asked, onTab, folder, over, subs, narrow, onMoveTerm, 
         ]} />
       </div>
       <div role="tabpanel" id={`tz-panel-${tab}`} aria-labelledby={`tz-panel-tab-${tab}`} className={`flex min-h-0 flex-1 flex-col ${tab === "term" ? `pt-3.5 ${pad}` : ""}`}>
-        {tab === "work" ? children : tab === "subs" ? <div className={`@container min-h-0 flex-1 overflow-y-auto pt-3.5 ${over ? "px-2.5 [--ring:var(--pop)]" : "pl-1 pr-2.5 [--ring:var(--desk)]"} [scrollbar-width:none]`}>{subs.body}</div>
+        {tab === "work" ? children : tab === "subs" ? <div className={`@container tz-tiles min-h-0 flex-1 overflow-y-auto pt-3.5 ${over ? "px-2.5 [--ring:var(--pop)]" : "pl-1 pr-2.5 [--ring:var(--desk)]"} [scrollbar-width:none]`}>{subs.body}</div>
           : inTauri ? <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} onMove={onMoveTerm} /></Suspense></Part> : <p className="text-[12.5px] text-muted">The terminal runs in the desktop app.</p>}</div>
     </div>
   );

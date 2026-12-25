@@ -83,7 +83,7 @@ export function AutomationsView({ data, start, models, places, onModels, onClose
         </>}
       </div>
       <div className="tz-doc-edges relative flex min-h-0 flex-1 flex-col">
-        <div className="tz-scroller min-h-0 flex-1 overflow-auto py-10">
+        <div className="tz-scroller tz-tiles min-h-0 flex-1 overflow-auto py-10">
           {page ? <One key={"id" in page ? page.id : "new"} saved={one} draft={"draft" in page ? page.draft : one ? draftOf(one) : blank()} talk={"draft" in page ? page.draft.talk ?? page.talk : one?.talk} models={models} places={places} closed={data?.closed ?? null} onModels={onModels} onClosed={onClosed}
             onSave={(d, on) => { onSave(one?.id ?? null, d, on); if (!one) setPage(null); }} onRun={(d) => { if (one) onRun(one); else onTry(d).then((id) => { if (id) setPage({ id }); }); }} onOn={(on) => one && onOn(one.id, on)} onStop={(r) => one && onStop(one, r)} onOpenRun={(r) => one && onOpenRun(one, r)} />
           : !data ? null : list.length ? <All data={data} places={places} onOpen={(id) => setPage({ id })} onOn={onOn} onClosed={onClosed} />

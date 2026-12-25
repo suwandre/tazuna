@@ -89,7 +89,8 @@ fn sorted<'a>(base: usize, blocks: &'a [Block], s: &Session, v: &View) -> Run<'a
         } else if t.open() {
             run.now.push((k, t));
         } else {
-            let (kind, key) = if t.declined() { (Kind::Declined, String::new()) } else if t.stopped() { (Kind::Stopped, String::new()) } else { kind(t, s) };
+            // (the user's own no and tazuna's apart: the row's word is the key)
+            let (kind, key) = if let Some(no) = t.no() { (Kind::Declined, no.to_string()) } else if t.stopped() { (Kind::Stopped, String::new()) } else { kind(t, s) };
             // claude's look for a tool of its own says nothing of the work
             if short_name(&t.name) == "ToolSearch" && !t.error {
                 continue;
@@ -104,12 +105,12 @@ fn sorted<'a>(base: usize, blocks: &'a [Block], s: &Session, v: &View) -> Run<'a
                     d.calls.push((k, t));
                     match kind {
                         // the command where it last ran: "edited …", then "npm test ×2  4 pass"
-                        Kind::Ran => (d.at, d.failed) = (k, went_wrong(t)),
+                        Kind::Ran => (d.at, d.failed) = (k, t.failed()),
                         Kind::File => d.failed &= t.error,
                         _ => {}
                     }
                 }
-                None => run.did.push(Did { at: k, kind, key, failed: match kind { Kind::Ran => went_wrong(t), Kind::File | Kind::Asked => t.error, _ => own }, calls: vec![(k, t)] }),
+                None => run.did.push(Did { at: k, kind, key, failed: match kind { Kind::Ran => t.failed(), Kind::File | Kind::Asked => t.error, _ => own }, calls: vec![(k, t)] }),
             }
         }
     }
@@ -118,11 +119,6 @@ fn sorted<'a>(base: usize, blocks: &'a [Block], s: &Session, v: &View) -> Run<'a
     fold(&mut run.did, Kind::Asked, FILES, "agents");
     run.did.sort_by_key(|d| d.at);
     run
-}
-
-/// A command failed, or its tests did: a pipe into `tail` hides the exit code, not the count.
-fn went_wrong(t: &Tool) -> bool {
-    t.error || t.tests.is_some_and(|(_, failed)| failed > 0)
 }
 
 /// Of more than `most` rows of one kind, the ones that say most keep theirs: the tests, what failed, the last, what ran
@@ -174,12 +170,13 @@ fn named(t: &Tool, s: &Session) -> String {
 }
 
 /// A command as its row says it: its first line without the way into the project's folder, and how many follow. `short`:
-/// nor what only trims its output ("npm test 2>&1 | tail -20").
+/// nor what only trims its output ("npm test 2>&1 | tail -20"), unless that hides how it went: then the row says no more
+/// than what is known ("✓ ran cargo test" stood for one that did not build, review 55).
 fn command(t: &Tool, s: &Session, short: bool) -> String {
     let mut said = tool_summary(t, s).replace('\t', " ");
     if short && !said.contains(" … +") {
         said = said.replace(" 2>&1", "");
-        if let Some((head, tail)) = said.rsplit_once(" | ") && matches!(tail.split(' ').next(), Some("tail" | "head")) && !head.trim().is_empty() {
+        if let Some((head, tail)) = said.rsplit_once(" | ") && !t.unclear() && matches!(tail.split(' ').next(), Some("tail" | "head")) && !head.trim().is_empty() {
             said = head.trim_end().to_string();
         }
     }
@@ -265,7 +262,7 @@ fn result(d: &Did<'_>, th: &Theme) -> Vec<Span<'static>> {
     let said = t.result.as_deref().unwrap_or_default();
     match t.tests {
         Some(x) if !t.error || x.1 > 0 => out.extend(tests(x, th)),
-        _ if t.error => {
+        _ if t.failed() => {
             let how = match crate::session::exit_line(said) {
                 Some(l) if l.starts_with("[exit ") => format!("exit {}", l.trim_start_matches("[exit ").trim_end_matches(']')),
                 Some(_) => "timed out".to_string(),
@@ -284,9 +281,9 @@ fn result(d: &Did<'_>, th: &Theme) -> Vec<Span<'static>> {
 }
 
 /// The lines a file's edits added and removed, and what a write left in it.
-fn changed(d: &Did<'_>) -> (Option<usize>, u64, u64) {
+fn changed<'a>(calls: impl IntoIterator<Item = &'a Tool>) -> (Option<usize>, u64, u64) {
     let (mut wrote, mut added, mut removed) = (None, 0, 0);
-    for t in d.calls.iter().map(|c| c.1).filter(|t| !t.error) {
+    for t in calls.into_iter().filter(|t| !t.error) {
         for (old, new) in t.replaced().unwrap_or_default() {
             if short_name(&t.name) == "edit" {
                 let (a, r) = change_counts(old, new);
@@ -297,6 +294,20 @@ fn changed(d: &Did<'_>) -> (Option<usize>, u64, u64) {
         }
     }
     (wrote, added, removed)
+}
+
+/// The same for the files one row stands for, each by its own calls: a write starts its own file's count anew, not the
+/// others' ("12 more files +0" for 197 lines added in them, review 55).
+fn changed_in_all(d: &Did<'_>, s: &Session) -> (usize, u64, u64) {
+    let mut files: Vec<(String, Vec<&Tool>)> = vec![];
+    for (_, t) in &d.calls {
+        let name = kind(t, s).1;
+        match files.iter_mut().find(|f| f.0 == name) {
+            Some(f) => f.1.push(t),
+            None => files.push((name, vec![t])),
+        }
+    }
+    files.into_iter().map(|f| changed(f.1)).fold((0, 0, 0), |a, (wrote, more, less)| (a.0 + wrote.unwrap_or(0), a.1 + more, a.2 + less))
 }
 
 /// The first change of a file's edits under its row: two lines gone and two come at most, their words marked, then how many
@@ -334,7 +345,7 @@ fn peek(d: &Did<'_>, th: &Theme, width: usize) -> Vec<Prefixed> {
         spans.retain(|s| !s.content.is_empty());
         out.push((Line::from(spans), vec![]));
     }
-    let (_, added, removed) = changed(d);
+    let (_, added, removed) = changed(d.calls.iter().map(|c| c.1));
     let left = (added + removed).saturating_sub((less + more) as u64);
     if left > 0 && !out.is_empty() {
         out.push((Line::from(vec![Span::raw("   "), Span::styled(whole(&format!("… {left} more changed line{}", if left == 1 { "" } else { "s" })), st(th.faint)), Span::styled(FOLD_SHUT, st(th.faint))]), vec![]));
@@ -366,10 +377,10 @@ fn head(d: &Did<'_>, s: &Session, th: &Theme, width: usize, open: bool, shown: b
         Kind::Ran => {
             let said = result(d, th);
             let what = text(ellipsis(&command(t, s, !open), room(&said)));
-            row(if d.failed { bad } else { good }, "ran", what, said, fold, th)
+            row(if d.failed { bad } else if t.unclear() { quiet } else { good }, "ran", what, said, fold, th)
         }
         Kind::File => {
-            let (wrote, added, removed) = changed(d);
+            let (wrote, added, removed) = changed(d.calls.iter().map(|c| c.1));
             let mut said = vec![];
             if let Some(n) = wrote {
                 said.push(Span::styled(format!("  {}", lines_n(n)), st(th.dim)));
@@ -409,11 +420,16 @@ fn head(d: &Did<'_>, s: &Session, th: &Theme, width: usize, open: bool, shown: b
         Kind::More(what) => {
             let mut said = vec![];
             if d.key != "0" {
-                said.push(Span::styled(format!("  {} failed", d.key), st(th.err)));
+                said.push(Span::styled(format!("  {} {}", d.key, if what == "files" { "not changed" } else { "failed" }), st(th.err)));
             }
             if what == "files" {
-                let (_, added, removed) = changed(d);
-                said = counts(added, removed, th);
+                let (wrote, added, removed) = changed_in_all(d, s);
+                if added + removed > 0 {
+                    said.extend(counts(added, removed, th));
+                }
+                if wrote > 0 {
+                    said.push(Span::styled(format!("  {} written", lines_n(wrote)), st(th.dim)));
+                }
             }
             let n = { let mut keys: Vec<String> = d.calls.iter().map(|c| kind(c.1, s).1).collect(); keys.sort_unstable(); keys.dedup(); keys.len() };
             let mut spans = vec![Span::styled(format!("  … {n} more {what}"), st(th.faint))];
@@ -435,7 +451,7 @@ fn head(d: &Did<'_>, s: &Session, th: &Theme, width: usize, open: bool, shown: b
                 }
             }
             let (mark, verb) = match k {
-                Kind::Declined => (("■", th.dim), "declined"),
+                Kind::Declined => (("■", th.dim), d.key.as_str()),
                 Kind::Stopped => (("■", th.dim), "stopped"),
                 Kind::Read => (quiet, "read"),
                 Kind::Fetched => (quiet, "fetched"),
@@ -576,20 +592,6 @@ pub(super) fn on_rows(files: &[crate::session::FileChange], s: &Session, i: usiz
     files.iter().all(|f| shown.iter().any(|n| ends(n, &f.path) || ends(&f.path, n)))
 }
 
-/// What the tests of the run that ended at block `i` came to: the last time they ran, if nothing was changed after it.
-pub(super) fn tests_of(s: &Session, i: usize) -> Option<(u64, u64)> {
-    for b in s.blocks[..i].iter().rev().take_while(|b| !matches!(b, Block::Prompt(_))) {
-        let Block::Tool(t) = b else { continue };
-        if t.tests.is_some() {
-            return t.tests;
-        }
-        if t.replaced().is_some() && !t.error {
-            return None;
-        }
-    }
-    None
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -685,6 +687,9 @@ mod tests {
             ("Edit", edit("/p/b.rs", "x", "y"), "!String to replace not found in file."),
             ("Bash", bash("npm publish"), no),
             ("Edit", edit("/p/c.rs", "x", "y"), no),
+            // stopped by the user in claude's words, and refused for them: neither failed
+            ("Bash", bash("npm run long"), "!The user doesn't want to proceed with this tool use. The tool use was rejected (eg. if it was a file edit, the new_string was NOT written to the file). STOP what you are doing and wait for the user to tell you how to proceed."),
+            ("Bash", bash("rm -rf build"), "!tazuna's reviewer refused this: it deletes files. Do it another way, or ask the user."),
         ]);
         assert_eq!(drawn(&s, &view(), 80), [
             "✗ read     nope.txt  failed  ▸",
@@ -694,7 +699,38 @@ mod tests {
             "✗ ran      npm test  1 failed, 3 pass  ▸",
             "✗ edit     b.rs  not changed  ▸",
             "■ declined npm publish  edit c.rs",
+            "■ stopped  npm run long",
+            "■ refused  rm -rf build",
         ]);
+        assert_eq!(cockpit::tool_tally(&s).iter().map(|t| t.2).collect::<Vec<_>>(), [2, 3, 1], "failed reads, commands and edits");
+        // a pipe hides how these went: each says what is known of it
+        let one = |c: &str, out: &str| drawn(&with(&[("Bash", bash(c), out)]), &view(), 80).remove(0);
+        assert_eq!(one("cargo test 2>&1 | tail -20", "error[E0425]: cannot find value\nerror: could not compile `p` (lib) due to 1 previous error"), "✗ ran      cargo test  failed  ▸");
+        assert_eq!(one("make docs 2>&1 | tail -5", "written"), "⌁ ran      make docs | tail -5");
+        assert_eq!(one("npm run build 2>&1 | tail -3", "✓ built in 1.20s"), "✓ ran      npm run build");
+        assert_eq!(one("npm test 2>&1 | tail -3", "# pass 4\n# fail 0"), "✓ ran      npm test  4 pass");
+        // opened: the reviewer's reason stands under it, claude's sentence to the model does not
+        let open = |c: &str, out: &str| { let mut v = view(); v.expand_all = true; drawn(&with(&[("Bash", bash(c), out)]), &v, 120).join("\n") };
+        assert!(open("rm -rf build", "!tazuna's reviewer refused this: it deletes files. Do it another way, or ask the user.").contains("it deletes files"));
+        let cut = open("npm run long", "!The user doesn't want to proceed with this tool use. The tool use was rejected");
+        assert!(cut.contains("stopped") && !cut.contains("rejected"), "{cut}");
+    }
+
+    /// One write reset the count of all the files its row stood for: "12 more files +0" (review 55).
+    #[test]
+    fn a_row_of_files_counts_each_by_its_own() {
+        let write = |p: &str, text: &str| ("Write", json!({"file_path": p, "content": text}), "ok");
+        let one = |p: &str| ("Edit", edit(p, "x", "y\nz"), "ok");
+        let first = [one("/p/a"), one("/p/b"), one("/p/c"), one("/p/d")];
+        let more = |rest: Vec<(&'static str, Value, &'static str)>| {
+            let s = with(&[first.to_vec(), rest].concat());
+            drawn(&s, &view(), 90).into_iter().find(|r| r.contains("more files")).unwrap()
+        };
+        assert_eq!(more(vec![one("/p/e"), one("/p/f"), write("/p/g", "1\n2\n3\n")]), "  … 3 more files  +4 −2  3 lines written  ▸");
+        // a write starts its own file's count anew
+        assert_eq!(more(vec![one("/p/e"), one("/p/f"), write("/p/f", "1\n")]), "  … 2 more files  +2 −1  1 line written  ▸");
+        assert_eq!(more(vec![write("/p/e", "1\n"), write("/p/f", "2\n")]), "  … 2 more files  2 lines written  ▸");
+        assert_eq!(more(vec![one("/p/e"), one("/p/g"), ("Edit", edit("/p/f", "x", "y"), "!String to replace not found in file.")]), "  … 3 more files  1 not changed  +4 −2  ▸");
     }
 
     #[test]

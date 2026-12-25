@@ -365,8 +365,9 @@ export function Step({ t, solo }: { t: ToolStep;
           : thinking ? <Brain size={14} strokeWidth={1.5} className={`flex-none ${t.running ? "animate-pulse text-live" : "text-faint"}`} />
           : t.running ? <LoaderCircle size={14} strokeWidth={1.75} className="flex-none animate-spin text-live" />
           // cut off when its reply was stopped: neither done nor failed
-          : t.stopped || t.declined ? <Square size={10} strokeWidth={2} fill="currentColor" className="mx-0.5 flex-none text-faint" aria-label={t.declined ? "declined" : "stopped"} />
-          : t.ok ? <Check size={14} strokeWidth={1.5} className="flex-none text-ok" />
+          : t.stopped || t.declined ? <Square size={10} strokeWidth={2} fill="currentColor" className="mx-0.5 flex-none text-faint" aria-label={t.declined ? (t.refused ? "refused" : "declined") : "stopped"} />
+          // green is for what is known to have gone well: a pipe hides the exit code of what feeds it
+          : t.ok ? <Check size={14} strokeWidth={1.5} className={`flex-none ${t.unclear ? "text-faint" : "text-ok"}`}>{t.unclear && <title>It ran. Its output went through a pipe, which hides whether it failed.</title>}</Check>
           : <X size={14} strokeWidth={1.75} className="flex-none text-bad" aria-label="failed" />}
         {/* one baseline for its words, whatever their font (Transcript.tsx, CheckRow) */}
         <span className="flex min-w-0 items-baseline gap-2 leading-[18px]">
@@ -376,7 +377,7 @@ export function Step({ t, solo }: { t: ToolStep;
         {/* (-ml-2 takes back the row's gap: the hairline has the same room on both sides) */}
         {t.detail && <span className="-ml-2 flex flex-none items-center whitespace-nowrap text-faint"><Sep /><span className="self-baseline">{t.detail}</span></span>}
         {t.stopped && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">stopped</span></span>}
-        {t.declined && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">declined</span></span>}
+        {t.declined && <span className="-ml-2 flex items-center text-faint"><Sep /><span className="self-baseline">{t.refused ? "refused" : "declined"}</span></span>}
         {!thinking && <Said t={t} />}
         {/* the time beside the step, not at the far right (the eye went 600 px for it), from a second up: under it, it was
             "<0.1 s" on every row (review 55) */}
@@ -442,5 +443,9 @@ export async function demo() {
   // a multi-edit's piece without numbers has an empty gutter beside a numbered one (their code in one column)
   const multi = draw({ name: "MultiEdit", input: { file_path: "/p/a.ts", edits: [{ old_string: "b", new_string: "B" }, { old_string: "zz", new_string: "yy" }] } }, true, d);
   must(nums(multi) === "2,2" && (multi.match(/class="tz-gut/g) ?? []).length === 12, "a multi-edit's gutters do not line up");
+  // how it went, as far as it is known: green only for that, and one not allowed by tazuna is not "declined" by you (review 55)
+  const ran = (more: Partial<ToolStep>) => html(<Step t={{ kind: "tool", name: "Bash", verb: "Ran", target: "make | tail -5", secs: 0, ok: true, input: { command: "make | tail -5" }, ...more }} />);
+  must(ran({}).includes("text-ok") && !ran({ unclear: true }).includes("text-ok") && ran({ unclear: true }).includes("hides whether it failed"), "a pipe's hidden exit code ticked green");
+  must(ran({ ok: false, declined: true, refused: true }).includes(">refused<") && ran({ ok: false, declined: true }).includes(">declined<") && !ran({ ok: false, declined: true, refused: true }).includes("text-bad"), "refused and declined");
   console.log(`step ok (${Math.round(ms)} ms)`);
 }

@@ -41,6 +41,8 @@ thread_local! {
 /// `git diff`'s flags for the same: no colours, no other program, three lines around a change, whole object ids.
 pub const DIFF: [&str; 6] = ["diff", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "--full-index"];
 
+const LOCKED: &str = "Another git command is at work in this repository";
+
 fn run(c: &mut Command, input: Option<&[u8]>) -> Result<Vec<u8>> {
     c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
     let mut child = c.spawn().context("running git")?;
@@ -52,7 +54,7 @@ fn run(c: &mut Command, input: Option<&[u8]>) -> Result<Vec<u8>> {
     if !o.status.success() {
         let said = String::from_utf8_lossy(&o.stderr);
         if said.contains("index.lock") {
-            bail!("Another git command is at work in this repository. Nothing was written; try again in a moment.");
+            bail!("{LOCKED}. Nothing was written; try again in a moment.");
         }
         bail!("{}", said.lines().find(|l| !l.trim().is_empty() && !l.starts_with("warning:")).unwrap_or("git failed").trim_start_matches("error: ").trim_start_matches("fatal: "));
     }
@@ -79,6 +81,8 @@ struct Repo {
     top: PathBuf,
     prefix: String,
     base: String,
+    /// it has a commit: `base` is HEAD
+    born: bool,
 }
 
 impl Repo {
@@ -88,11 +92,13 @@ impl Repo {
         let mut l = out.lines();
         let top = PathBuf::from(l.next().unwrap_or_default());
         let prefix = l.next().unwrap_or_default().to_string();
-        let base = match run(git(&top).args(["rev-parse", "--verify", "-q", "HEAD^{commit}"]), None) {
+        let head = run(git(&top).args(["rev-parse", "--verify", "-q", "HEAD^{commit}"]), None);
+        let born = head.is_ok();
+        let base = match head {
             Ok(h) => text(&h).trim().to_string(),
             Err(_) => text(&run(git(&top).args(["hash-object", "-t", "tree", "--stdin"]), Some(b""))?).trim().to_string(),
         };
-        Ok(Repo { top, prefix, base })
+        Ok(Repo { top, prefix, base, born })
     }
 
     /// git on whole paths from the root (`:(top)` or `*` in a file's name is its name).
@@ -114,17 +120,33 @@ impl Repo {
         new.truncate(FILES);
         let Some(real) = run(self.git().args(["rev-parse", "--path-format=absolute", "--git-path", "index"]), None).ok().filter(|_| !new.is_empty()) else { return (None, 0) };
         static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let index = Index(std::env::temp_dir().join(format!("tazuna-review-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))));
-        copy_index(Path::new(text(&real).trim_end()), &index.0);
-        let add = |args: &[&str], paths: &[&str], input: Option<&[u8]>| run(self.git().args(["add", "-N", "--ignore-errors"]).args(args).args(paths).env("GIT_INDEX_FILE", &index.0), input);
-        if add(&["--pathspec-from-file=-", "--pathspec-file-nul"], &[], Some(&new.join(&0u8))).is_err() {
+        let index = Index { at: std::env::temp_dir().join(format!("tazuna-review-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed))), new: new.join(&0u8) };
+        copy_index(Path::new(text(&real).trim_end()), &index.at);
+        let _ = self.mark_new(&index.new, Some(&index.at));
+        (Some(index), over)
+    }
+
+    /// New files (their names, a NUL between two) marked as such in `index`, or in the user's own: git then has them in a diff,
+    /// and in `commit -a`. An error where another git has the index.
+    fn mark_new(&self, names: &[u8], index: Option<&Path>) -> Result<()> {
+        let add = |args: &[&str], input: Option<&[u8]>| {
+            let mut c = self.git();
+            if let Some(i) = index {
+                c.env("GIT_INDEX_FILE", i);
+            }
+            run(c.args(["add", "-N", "--ignore-errors"]).args(args), input)
+        };
+        if let Err(e) = add(&["--pathspec-from-file=-", "--pathspec-file-nul"], Some(names)) {
+            if e.to_string().starts_with(LOCKED) {
+                return Err(e);
+            }
             // a git before 2.25 takes no list of names; one name it will not take leaves the others in
-            let names: Vec<String> = new.iter().map(|p| text(p)).collect();
+            let names: Vec<String> = names.split(|b| *b == 0).map(text).collect();
             for some in names.chunks(100) {
-                let _ = add(&["--"], &some.iter().map(String::as_str).collect::<Vec<_>>(), None);
+                let _ = add(&[&["--"][..], &some.iter().map(String::as_str).collect::<Vec<_>>()].concat(), None);
             }
         }
-        (Some(index), over)
+        Ok(())
     }
 
     /// The files between `args` (a base and the work tree, or two trees), renames found.
@@ -133,7 +155,7 @@ impl Repo {
         // two empty files are no rename of each other
         c.args(DIFF).args(["-M", "--no-rename-empty"]).args(args);
         if let Some(i) = index {
-            c.env("GIT_INDEX_FILE", &i.0);
+            c.env("GIT_INDEX_FILE", &i.at);
         }
         read(c, share, all)
     }
@@ -192,11 +214,14 @@ impl Repo {
     }
 }
 
-/// A private index file, gone with its use.
-struct Index(PathBuf);
+/// A private index file, gone with its use, and the new files marked in it (a NUL between two names, as git gives them).
+struct Index {
+    at: PathBuf,
+    new: Vec<u8>,
+}
 impl Drop for Index {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let _ = std::fs::remove_file(&self.at);
     }
 }
 
@@ -385,6 +410,39 @@ fn read(mut c: Command, share: usize, all: usize) -> Result<Vec<File>> {
     Ok(files)
 }
 
+/// The lines a diff adds, one after the other and none kept, whatever a file's size: each with its file and where it stands
+/// there, until `look` says yes to one.
+fn added(mut c: Command, look: impl Fn(&str) -> bool) -> Result<Option<(String, usize)>> {
+    let mut child = c.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().context("running git")?;
+    let mut out = BufReader::new(child.stdout.take().context("git's output")?);
+    let (mut f, mut path, mut at, mut line) = (File::default(), String::new(), None, vec![]);
+    let mut found = None;
+    while { line.clear(); out.read_until(b'\n', &mut line)? > 0 } {
+        if line.starts_with(b"diff --git ") {
+            (f, at) = (File { head: line.clone(), ..File::default() }, None);
+        } else if line.starts_with(b"@@ ") {
+            if at.is_none() {
+                path = names(&f).0;
+            }
+            at = text(&line).split(" +").nth(1).and_then(|n| n.split([',', ' ']).next()?.parse::<usize>().ok());
+        } else if let Some(n) = &mut at {
+            match line[0] {
+                b'+' if look(&text(&line[1..])) => { found = Some((path, *n)); break }
+                b'+' | b' ' => *n += 1,
+                _ => {}
+            }
+        } else {
+            f.head.extend(&line);
+        }
+    }
+    drop(out); // (one found early: git ends as nobody reads on)
+    let ended = child.wait()?.success();
+    if found.is_none() && !ended {
+        bail!("git could not compare the files");
+    }
+    Ok(found)
+}
+
 /// `base` with the changes of `hunks`, each at the line its header names: nothing is searched for, so a repeated block never
 /// takes another's change.
 fn made(base: &[u8], hunks: &[&Hunk]) -> Result<Vec<u8>> {
@@ -552,7 +610,7 @@ pub fn counts(cwd: &Path, paths: &[String]) -> Result<Vec<Count>> {
     let mut c = repo.git();
     c.args(["diff", "--numstat", "-z", "--no-color", "--no-ext-diff", "--no-textconv", "-M", "--no-rename-empty", &repo.base, "--"]).args(&of);
     if let Some(i) = &new {
-        c.env("GIT_INDEX_FILE", &i.0);
+        c.env("GIT_INDEX_FILE", &i.at);
     }
     // "added TAB removed TAB name", a rename's names after it: "added TAB removed TAB", old, new; "-" for a binary's counts
     let out = text(&run(&mut c, None)?);

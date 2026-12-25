@@ -37,7 +37,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   /** differs once the agent may have changed files */ work?: string;
   /** under the diff: a question tazuna asks meanwhile (Review lies over the conversation, and it with it) */ foot?: ReactNode;
   /** a commit and a pull request from here (CommitBox.tsx): the conversation, its folder and its pull request */
-  git?: { id: string; folder: string; busy: boolean; pr: Pr | null; onDone: (step: Step) => void; openPr: () => void };
+  git?: { id: string; folder: string; branch: string | null; busy: boolean; pr: Pr | null; onDone: (step: Step) => void; openPr: () => void };
 }) {
   const [scope, setScope] = useState(start);
   const [review, setReview] = useState<Review | null>(null);
@@ -434,7 +434,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
       </div>
       <div className="flex min-h-0 flex-1">
         <nav aria-label="Changed files" className="flex w-60 flex-none flex-col border-r border-line-soft">
-          <div ref={nav} className="flex min-h-0 flex-1 flex-col overflow-auto p-2">
+          <div ref={nav} className="tz-tiles flex min-h-0 flex-1 flex-col overflow-auto p-2">
           {loadError ? <div role="alert" className="px-2 py-1.5 text-[12.5px] text-muted">Couldn’t load changes. <button onClick={load} className={quietButton}>Retry</button></div>
             : !review && <div className="px-2 py-1.5 text-[12.5px] text-faint">Loading…</div>}
           {review && files.length === 0 && <div className="px-2 py-1.5 text-[12.5px] text-faint">{error ? "Nothing to compare." : "No changes."}</div>}
@@ -475,7 +475,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
         </nav>
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <FindBar rootSelector="[data-review-find-root]" placeholder="Find in this diff" file={{ lines, start: shownFor, reveal }} />
-        <div ref={scroller} data-review-find-root="" onScroll={onDiffScroll} onWheel={byHand} onTouchMove={byHand} onPointerDown={byHand} onKeyDown={byHand} className="min-w-0 flex-1 overflow-auto px-5 py-4 [overflow-anchor:none]">
+        <div ref={scroller} data-review-find-root="" onScroll={onDiffScroll} onWheel={byHand} onTouchMove={byHand} onPointerDown={byHand} onKeyDown={byHand} className="tz-tiles min-w-0 flex-1 overflow-auto px-5 py-4 [overflow-anchor:none]">
           {!review && !loadError && <div className="px-1 py-2 text-[12.5px] text-faint">Loading diff…</div>}
           {review && !files.length && <div className="mx-auto max-w-[380px] py-16 text-center">
             <p className="font-prose text-[21px] text-ink">{error ? "Nothing to compare" : "No changes to review"}</p>
@@ -496,7 +496,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
         </div>
         </div>
       </div>
-      {canBox && <CommitPlace open={boxOn} id={git!.id} kind={scope.scope === "branch" ? "branch" : "commit"} folder={git!.folder} review={scope.scope === "uncommitted" ? review : null} busy={git!.busy} pr={git!.pr}
+      {canBox && <CommitPlace open={boxOn} id={git!.id} kind={scope.scope === "branch" ? "branch" : "commit"} folder={git!.folder} branch={git!.branch} review={scope.scope === "uncommitted" ? review : null} busy={git!.busy} pr={git!.pr}
         onSay={(text) => { onSend(text); onClose(); }} onReload={() => { void latest.current.load(); }} onShow={showLine} onDone={git!.onDone} openPr={git!.openPr} onClose={() => openBox(false)}
         onKind={(k) => { setScope({ scope: k === "branch" ? "branch" : "uncommitted", turn: undefined }); setSel(null); }} />}
       {foot && <div className="flex-none border-t border-line-soft bg-main pb-1 pt-3">{foot}</div>}

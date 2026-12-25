@@ -176,7 +176,7 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
           <span className="flex-1 font-medium">Usage</span>
           <button onClick={onClose} title="Close (Esc)" aria-label="Close" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
-        <div className="overflow-auto bg-main px-6 pb-7 pt-5">
+        <div className="tz-tiles overflow-auto bg-main px-6 pb-7 pt-5">
           {/* in words for anyone: it named "your OmniRoute accounts" to a new user (design review 14) */}
           <Section title="Right now" note="How much of each plan and account is used, and the credit left with each provider.">
             <RightNow acc={acc && trackedOnly(acc, sources)} limits={limits} balance={balance} claude={claude} />

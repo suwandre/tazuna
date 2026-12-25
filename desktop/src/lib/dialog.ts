@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 let covers = 0;
 
+/** Where what floats over the window goes: the body, or the modal dialog open over it (the sidebar in a narrow window), under
+ * which the body's own can be neither seen nor pressed (its rows' menus could not, review 55). */
+export const floatsOn = () => [...document.querySelectorAll<HTMLElement>("dialog[open]")].pop() ?? document.body;
+
 export const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
 /** A modal panel's keyboard behaviour (accessibility pass, 0.1.34): focus moves into it when it opens (unless something

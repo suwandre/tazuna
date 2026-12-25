@@ -71,7 +71,9 @@ export type ViewBlock =
   | { kind: "thinking"; tokens: number; live: boolean; text?: string }
   | { kind: "tool"; id: string; name: string; input: Record<string, unknown> | null; result?: string; error: boolean; declined?: boolean; secs?: number; running: boolean; stopped?: boolean;
       /** a command's tests, passed and failed, where its output sums them up (newer cores) */
-      tests?: [number, number] | null }
+      tests?: [number, number] | null;
+      /** not allowed, and not by you; a command whose exit code a pipe hides (session.rs `no`, `unclear`) */
+      refused?: boolean; unclear?: boolean }
   | { kind: "done"; ok: boolean; secs: number; turns: number; cost: number; usage: Usage; stopped: boolean;
       routed_chat?: boolean;
       /** a failed turn that waits for something of the user's: another key, signing in again, money on the account */
@@ -352,7 +354,9 @@ export const core = {
   /** Ends thread `tid`'s core. */
   stop: (tid: string) => (forgetDiffs(tid), forgetSeqs(tid), invoke("stop", { tid })),
   /** Resumes a conversation in thread `tid` (right after its start, before it is the current one). */
-  resumeIn: (tid: string, id: string) => (forgetDiffs(tid), invoke("op", { tid, msg: { op: "resume", id } })),
+  /** `mode`: the permission mode its page here says ("" with none of it on screen): the core goes on in the one it was left
+   * in, in full only where that page still said so (continuity.rs `mode_left`) */
+  resumeIn: (tid: string, id: string, mode = "") => (forgetDiffs(tid), invoke("op", { tid, msg: { op: "resume", id, mode } })),
   /** A message to thread `tid` whether or not it is on screen (creator mode's first message). */
   sendIn: (tid: string, text: string, agent = true) => invoke("send", { tid, text, agent }),
   modeIn: (tid: string, mode: string) => invoke("op", { tid, msg: { op: "mode", mode } }),
@@ -360,7 +364,7 @@ export const core = {
   opIn: (tid: string, msg: Record<string, unknown>) => invoke("op", { tid, msg }),
   interruptIn: (tid: string) => invoke("interrupt", { tid, clickedW: Date.now() }),
   /** a conversation's model changed, its last message asked again (on screen or not) */
-  setModelIn: (tid: string, c: ModelChoice) => invoke("op", { tid, msg: { op: "model", model: c.model, url: c.url, key_env: c.key_env } }),
+  setModelIn: (tid: string, c: ModelChoice, effort?: string) => invoke("op", { tid, msg: { op: "model", model: c.model, url: c.url, key_env: c.key_env, effort } }),
   retryIn: (tid: string) => (forgetDiffs(tid), invoke("op", { tid, msg: { op: "retry" } })),
   /** creator mode: writes inside this folder (a panel's or plugin's own) need no question; the core checks the real path */
   allowRootIn: (tid: string, path: string) => invoke("op", { tid, msg: { op: "allow_root", path } }),

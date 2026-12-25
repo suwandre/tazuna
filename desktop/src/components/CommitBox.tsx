@@ -1,7 +1,7 @@
 import { ArrowUpRight, Check, CircleAlert, PenLine, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { core, type Review } from "../lib/tazuna";
-import { askFor, branchFor, comparePage, deskOf, doneSaid, finish, keepThen, lastThen, onGitHub, onScreen, parts, placeOf, requestFrom, requestWith, setDesk, STEPS, thens, useDesk, whatSaid, type Bad, type Desk, type GitState, type Step, type Then } from "../lib/commit";
+import { askFor, branchFor, comparePage, deskOf, doneSaid, finish, goesTo, keepThen, lastThen, onGitHub, onScreen, parts, placeOf, requestFrom, requestWith, setDesk, STEPS, thens, useDesk, whatSaid, type Bad, type Desk, type GitState, type Step, type Then } from "../lib/commit";
 import type { Pr } from "../lib/pr";
 import { EASE, grow } from "../lib/glide";
 import { still } from "../lib/live";
@@ -18,10 +18,10 @@ const commits = (n: number) => (n === 1 ? "One commit" : `${n} commits`);
  * changed in your words, and one sentence that says what the button does ("Commit all 3 files to fix/x, and open a pull
  * request."), each choice in it a word with its menu, as on the start page. Over the branch's review the same box opens the
  * pull request. Nothing leaves this computer but by a button that says so. */
-function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow, onKind, onDone, openPr, onClose }: {
+function CommitBox({ id, kind, folder, branch, review, busy, pr, onSay, onReload, onShow, onKind, onDone, openPr, onClose }: {
   /** the conversation: what goes on is kept by it (lib/commit.ts) */ id: string;
   /** of uncommitted changes a commit, of the branch a pull request */ kind: "commit" | "branch";
-  folder: string; review: Review | null; /** tazuna is at work: more may change */ busy: boolean; pr: Pr | null;
+  folder: string; /** the one it is on, as the header has it: another reads the words again */ branch?: string | null; review: Review | null; /** tazuna is at work: more may change */ busy: boolean; pr: Pr | null;
   onSay: (text: string) => void; onReload: () => void; onShow: (path: string, line: number) => void; onKind: (kind: "commit" | "branch") => void;
   /** a step is done: the branch, or what is on GitHub, is another */ onDone: (step: Step) => void; openPr: () => void; onClose: () => void;
 }) {
@@ -31,6 +31,9 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
 
   // where it goes and what can follow: read again as the changes do, and after each step
   const [repo, setRepo] = useState<GitState | null>(null), reads = useRef(0);
+  // (and as the window comes back: a branch may have been changed or pushed in a terminal)
+  const [back, setBack] = useState(0);
+  useEffect(() => { const again = () => setBack((n) => n + 1); window.addEventListener("focus", again); return () => window.removeEventListener("focus", again); }, []);
   useEffect(() => {
     if (d.run) return;
     const n = ++reads.current;
@@ -41,7 +44,7 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
       // git's own words for a merge, the branch's commits for its pull request: until yours stand there
       if (given && given !== now.given[at] && (!now[at].trim() || now[at] === now.given[at])) set({ [at]: given, given: { ...now.given, [at]: given } });
     }).catch(() => {});
-  }, [review?.marks?.all, review?.marks?.staged, kind, d.done, !d.run]);
+  }, [review?.marks?.all, review?.marks?.staged, kind, d.done, !d.run, branch, back]);
 
   // the keyboard is in it as it opens, and as its own buttons bring its other form; the review's switch keeps it
   const mine = useRef(true);
@@ -61,7 +64,7 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
   const [picked, setWhat] = useState<"all" | "staged">("staged"), what = staged && picked === "staged" ? "staged" : "all";
   // what follows it: as chosen here, else as after the last commit in this folder, where that can be
   const [own, setOwn] = useState<boolean | null>(null), [named, setNamed] = useState<string | null>(null), [chosen, setThen] = useState<Then | null>(null);
-  const isOpen = pr?.number && pr.state === "OPEN" ? pr.number : undefined, open = own || !repo?.branch || (pr?.headRefName && pr.headRefName !== repo.branch) ? undefined : isOpen;
+  const isOpen = pr?.number && pr.state === "OPEN" ? pr.number : undefined, open = own || !repo?.branch || repo.apart || (pr?.headRefName && pr.headRefName !== repo.branch && !repo.fork) ? undefined : isOpen;
   const can = repo ? thens(repo, open) : [], wish = chosen ?? lastThen(folder), then: Then = can.some((c) => c.id === wish) ? wish! : open && (wish === "pr" || wish === "draft") ? "push" : "keep";
   const asks = then === "pr" || then === "draft";
   // a branch of its own: picked, or needed (none here, or a pull request from the branch it would go into)
@@ -72,8 +75,10 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
   const plain: { said: string; ask?: "rebase" | "conflict"; commit?: boolean; push?: boolean; request?: boolean; see?: boolean } | null = !repo ? null
     : repo.under === "rebase" ? { said: "A rebase is under way here. It has to be finished before anything else.", ask: "rebase" }
     : !branching ? conflicts ? { said: `${conflicts === 1 ? "One file is" : `${conflicts} files are`} in conflict. That has to be settled before a commit.`, ask: "conflict" }
-      : review && !all && !staged && !repo.under ? { said: `There is nothing to commit.${repo.remote && repo.ahead ? ` ${commits(repo.ahead)} ${repo.ahead === 1 ? "is" : "are"} not pushed yet.` : open ? ` Pull request #${open} has all of it.` : ""}`, push: !!repo.remote && !!repo.branch && repo.ahead > 0, see: !!open,
-        request: onGitHub(repo) && !open && !!repo.branch && repo.branch !== repo.default && repo.commits.length > 0 } : null
+      : review && !all && !staged && !repo.under ? { said: `There is nothing to commit.${repo.fork ? "" : repo.remote && repo.ahead ? ` ${commits(repo.ahead)} ${repo.ahead === 1 ? "is" : "are"} not pushed yet.` : open ? ` Pull request #${open} has all of it.` : ""}`, push: !!repo.fork || (!!repo.remote && !!repo.branch && repo.ahead > 0), see: !!open,
+        request: onGitHub(repo) && !open && !repo.fork && !!repo.branch && repo.branch !== repo.default && repo.commits.length > 0 } : null
+    // (what a fork has is not known here: its pull request's page says it)
+    : repo.fork ? { said: `${open ? `Pull request #${open}` : "This branch"} comes from ${repo.fork}. A push sends your commits there.`, push: true, see: !!open }
     : !repo.branch ? { said: "This folder is on no branch. A commit can start one.", commit: repo.dirty > 0 }
     : !repo.remote ? { said: "This repository has no remote yet, so there is nowhere to push it to." }
     : repo.branch === repo.default ? { said: `This is ${repo.branch}, the branch the others go into.${repo.ahead ? ` ${commits(repo.ahead)} ${repo.ahead === 1 ? "is" : "are"} not pushed yet.` : ""}`, push: repo.ahead > 0, commit: repo.dirty > 0 }
@@ -105,17 +110,19 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
   const commit = (sure = false) => {
     if (!ready || d.run) return;
     keepThen(folder, then);
-    void finish(id, { commit: { do: "commit", what, mark: review!.marks![what], message: text.trim(), to: fresh ? name : undefined, sure }, then,
+    void finish(id, { commit: { do: "commit", what, mark: review!.marks![what], message: text.trim(), on: repo!.branch, to: fresh ? name : undefined, sure }, then, to: goesTo(repo!),
       request: asks ? { ...requestWith(text, repo.commits), base: repo.default ?? undefined } : undefined }, after);
   };
-  const push = () => { if (!d.run) void finish(id, { then: "push" }, after); };
-  const request = () => { if (ready && !d.run) void finish(id, { then: draft ? "draft" : "pr", request: { title, body: text.split("\n").slice(1).join("\n").trim(), base: repo.default ?? undefined } }, after); };
+  const here = () => ({ branch: repo?.branch, to: repo && goesTo(repo) });
+  const push = () => { if (!d.run) void finish(id, { then: "push", ...here() }, after); };
+  const request = () => { if (ready && !d.run) void finish(id, { then: draft ? "draft" : "pr", ...here(), request: { title, body: text.split("\n").slice(1).join("\n").trim(), base: repo.default ?? undefined } }, after); };
   const act = branching ? request : () => commit();
   /** A second try: of what was not done yet. */
   const again = () => {
     if (d.bad?.step === "commit") return commit(!!d.todo?.commit?.sure && d.todo.commit.mark === review?.marks?.[what]);
     if (branching && !d.done) return d.todo?.then === "push" ? push() : request();
-    if (d.todo) void finish(id, { ...d.todo, commit: undefined, then: d.todo.then === "keep" ? "push" : d.todo.then }, after);
+    // (where the words were out of date, they are read again by now)
+    if (d.todo) void finish(id, { ...d.todo, ...(d.bad?.why === "moved" && here()), commit: undefined, then: d.todo.then === "keep" ? "push" : d.todo.then }, after);
   };
   const undo = async () => {
     const done = d.done!, r = await core.gitHere()({ do: "undo" });
@@ -133,7 +140,7 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
     set(r.ok ? { run: null, [at]: r.text!, made: r.text! } : { run: null, bad: { step: "write", at: Date.now(), why: "", error: `It was not written: ${r.error ?? "no answer came."}` } });
     requestAnimationFrame(go);
   };
-  const stop = () => { if (writing) { writes.current++; set({ run: null }); go(); } else core.gitStop().catch(() => {}); };
+  const stop = () => { if (writing) { writes.current++; set({ run: null }); go(); } else if (d.run) { set({ run: { ...d.run, stopping: true } }); core.gitStop().catch(() => {}); } };
   /** Handed to tazuna: the trouble is its matter now. */
   const say = (t: string) => { set({ bad: null }); onSay(t); };
 
@@ -152,10 +159,11 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
           {run ? (
             <div role="status" className="flex min-h-[34px] items-center gap-3">
               <span className="flex min-w-0 flex-1 items-baseline gap-2">
-                <span className="tz-live flex-none font-prose text-[15.5px]">{STEPS[run.step as Step]}</span>
+                {/* (a hook may take a moment to put its files back) */}
+                <span className="tz-live flex-none font-prose text-[15.5px]">{run.stopping ? "Stopping" : STEPS[run.step as Step]}</span>
                 <span className="flex-none text-[12px] tabular-nums text-faint"><Elapsed key={run.at} secs={(Date.now() - run.at) / 1000} /></span>
                 <span className="min-w-0 truncate font-mono text-[11.5px] text-faint">{run.line}</span></span>
-              <button tabIndex={0} onClick={stop} className={plainButton}>Stop</button>
+              {!run.stopping && <button tabIndex={0} onClick={stop} className={plainButton}>Stop</button>}
             </div>
           ) : d.done ? <>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -168,10 +176,10 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
                   <button tabIndex={0} onClick={openPr} className={plainButton}>Checks and reviews</button>
                   <button tabIndex={0} onClick={() => { core.openLink(d.done!.pr!.url).catch(() => {}); }} className={`flex items-center gap-1 ${quietButton}`}>Open on GitHub<ArrowUpRight size={13} strokeWidth={1.5} /></button>
                 </> : !d.bad && repo && <>
-                  {!d.done.pushed && repo.remote && <button tabIndex={0} onClick={push} title={open ? `To ${placeOf(repo)}: pull request #${open} gets it` : `To ${placeOf(repo)}, for others to see`} className={quietButton}>{open ? `Push to #${open}` : "Push"}</button>}
+                  {!d.done.pushed && goesTo(repo) && <button tabIndex={0} onClick={push} title={open ? `To ${repo.fork ?? placeOf(repo)}: pull request #${open} gets it` : `To ${repo.fork ?? placeOf(repo)}, for others to see`} className={quietButton}>{open ? `Push to #${open}` : "Push"}</button>}
                   {d.done.pushed && open && <button tabIndex={0} onClick={openPr} className={quietButton}>Pull request #{open}</button>}
                   {d.done.pushed && d.done.url && !onGitHub(repo) && <button tabIndex={0} onClick={() => { core.openLink(d.done!.url!).catch(() => {}); }} title={d.done.url} className={`flex items-center gap-1 ${quietButton}`}>Open its page<ArrowUpRight size={13} strokeWidth={1.5} /></button>}
-                  {onGitHub(repo) && !open && repo.branch && repo.branch !== repo.default && <button tabIndex={0} onClick={() => { set({ done: null }); other("branch"); }} className={d.done.pushed ? quietButton : plainButton}>Pull request…</button>}
+                  {onGitHub(repo) && !open && !repo.fork && repo.branch && repo.branch !== repo.default && <button tabIndex={0} onClick={() => { set({ done: null }); other("branch"); }} className={d.done.pushed ? quietButton : plainButton}>Pull request…</button>}
                 </>}
                 <button tabIndex={0} onClick={shut} aria-label="Done" title="Done (Esc)" className={x}><X size={14} strokeWidth={1.5} /></button>
               </span>
@@ -186,7 +194,7 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
                 {plain.ask && <button tabIndex={0} onClick={() => say(askFor({ step: "commit", at: 0, why: plain.ask!, error: "" }, repo)!.text)} className={quietButton}>{askFor({ step: "commit", at: 0, why: plain.ask, error: "" }, repo)!.label}</button>}
                 {plain.request && <button tabIndex={0} onClick={() => other("branch")} className={plain.push ? plainButton : quietButton}>Pull request…</button>}
                 {plain.commit && <button tabIndex={0} onClick={() => other("commit")} className={plain.push ? plainButton : quietButton}>Commit…</button>}
-                {plain.push && <button tabIndex={0} onClick={push} title={`To ${placeOf(repo!)}`} className={accentButton}>{repo!.ahead > 1 ? `Push ${repo!.ahead} commits` : "Push it"}</button>}
+                {plain.push && <button tabIndex={0} onClick={push} title={`To ${repo!.fork ?? placeOf(repo!)}`} className={accentButton}>{repo!.ahead > 1 ? `Push ${repo!.ahead} commits` : "Push it"}</button>}
                 <button tabIndex={0} onClick={shut} aria-label="Close" title="Close (Esc)" className={x}><X size={14} strokeWidth={1.5} /></button>
               </span>
             </div>
@@ -209,6 +217,8 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
             {trouble}
             {branching && repo && repo.dirty > 0 ? <p className="mb-1 text-[12px] text-faint">{repo.dirty === 1 ? "One file here is not committed yet and stays out of it." : `${repo.dirty} files here are not committed yet and stay out of it.`} <button tabIndex={0} onClick={() => other("commit")} className="rounded text-accent-ink hover:underline">Commit first</button></p>
               : busy && !branching ? <p className="mb-1 text-[12px] text-faint">tazuna is still at work here: more may change.</p> : null}
+            {/* a push takes the whole branch */}
+            {!branching && then !== "keep" && repo && repo.ahead > 0 && <p className="mb-1 text-[12px] text-faint">{repo.ahead === 1 ? "The commit before it is not pushed yet and goes along." : `The ${repo.ahead.toLocaleString("en-US")} commits before it are not pushed yet and go along.`}</p>}
             <div className="flex flex-wrap items-end justify-end gap-x-3 gap-y-1.5 pb-0.5">
               {branching ? (
                 <p className={sentence}>Open <Word said={draft ? "a draft pull request" : "a pull request"} title="Whether it is ready to be looked at">{(shut) => <>
@@ -302,7 +312,7 @@ function Trouble({ bad: b, repo, request, onSay, onShow, onAgain, onSure }: { ba
   const input = "min-w-0 flex-[1_1_150px] rounded-md border border-line-strong bg-field px-2 py-1 text-[12.5px] text-ink outline-none placeholder:text-faint focus:border-typing";
   return (
     <div role="alert" className="mb-2 mt-1 rounded-lg border border-line bg-field/60 px-3 py-2.5 text-[12.5px]">
-      <div className="flex items-start gap-2 text-ink-2"><CircleAlert size={14} strokeWidth={1.5} className={`mt-[2.5px] flex-none ${["key", "moved", "identity", "gh", "gh-login"].includes(b.why) ? "text-warn" : "text-bad"}`} aria-hidden="true" />
+      <div className="flex items-start gap-2 text-ink-2"><CircleAlert size={14} strokeWidth={1.5} className={`mt-[2.5px] flex-none ${["key", "moved", "more", "identity", "gh", "gh-login"].includes(b.why) ? "text-warn" : "text-bad"}`} aria-hidden="true" />
         <span className="min-w-0 [overflow-wrap:anywhere]">{no || b.error}{b.why === "identity" && !no && " They stand in every commit you make on this computer from now on."}
           {b.why === "key" && " Once pushed, others can read it, and it stays in the history."}
           {noGh && page && " GitHub's own page can open it too, with your words in it."}</span></div>
@@ -322,7 +332,7 @@ function Trouble({ bad: b, repo, request, onSay, onShow, onAgain, onSure }: { ba
           {b.why === "key" && <button tabIndex={0} onClick={onSure} className={`${plainButton} text-muted hover:text-ink`}>Commit it anyway</button>}
           {signIn && <button tabIndex={0} onClick={() => copy("gh auth login")} className={page ? plainButton : quietButton}><CopyWords done={copied != null}>Copy the command</CopyWords></button>}
           {b.why === "gh" && <button tabIndex={0} onClick={() => { core.openLink("https://cli.github.com").catch(() => {}); }} className={plainButton}>Get gh</button>}
-          {!ONCE.includes(b.why) && b.step !== "undo" && b.step !== "write" && <button tabIndex={0} onClick={onAgain} className={plainButton}>Try again</button>}
+          {(!ONCE.includes(b.why) || (b.why === "moved" && b.step !== "commit")) && b.step !== "undo" && b.step !== "write" && <button tabIndex={0} onClick={onAgain} className={plainButton}>{b.why === "more" ? "Push it anyway" : "Try again"}</button>}
         </div>
       </>}
     </div>

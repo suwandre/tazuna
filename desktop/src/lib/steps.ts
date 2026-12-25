@@ -247,7 +247,7 @@ export function rewritten(step: Call, later: Call[], cwd?: string | null): boole
  * once), or how long the file is that it wrote; what a write wrote over is not known to it. Null for any other call. */
 export function lineCounts(c: Call): { added: number; removed: number; every: boolean } | { lines: number } | null {
   const text = c.input?.content, pieces = piecesOf(c);
-  if (/^(Write|write)$/.test(bare(c.name ?? "")) && typeof text === "string") return { lines: linesOf(text).length };
+  if (/^(Write|write)$/.test(bare(c.name ?? "")) && typeof text === "string") return { lines: text ? linesOf(text).length : 0 };
   if (!pieces.length || pieces.some((p) => typeof (p.old_string ?? p.old) !== "string")) return null;
   const all = pieces.flatMap((p) => editPiece((p.old_string ?? p.old)!, p.new_string ?? p.new ?? "").lines), of = (sign: string) => all.filter((l) => l[0] === sign).length;
   return { added: of("+"), removed: of("-"), every: pieces.some((p) => p.replace_all === true) };
@@ -282,6 +282,7 @@ export function demo() {
   // what an edit changed, what a write left
   eq([lineCounts({ name: "Edit", input: { old_string: "a\nb\nc", new_string: "a\nB\nc\nd" } }), lineCounts({ name: "edit", input: { old: "x", new: "y", replace_all: true } }), lineCounts({ name: "MultiEdit", input: { edits: [{ old_string: "a", new_string: "b" }, { old_string: "c", new_string: "" }] } })],
     [{ added: 2, removed: 1, every: false }, { added: 1, removed: 1, every: true }, { added: 1, removed: 2, every: false }], "lineCounts of edits");
+  eq(lineCounts({ name: "Write", input: { content: "" } }), { lines: 0 }, "an empty file has no line");
   eq([lineCounts({ name: "mcp__lean__write", input: { content: "a\nb\n" } }), lineCounts({ name: "Bash", input: { command: "ls" } }), lineCounts({ name: "Edit", input: {} })], [{ lines: 2 }, null, null], "lineCounts of a write, of anything else");
   // a short thought goes into the step it led to; the last one, a long one, one still coming keep their rows
   const th = (text: string, more: Partial<ToolStep> = {}): ToolStep => ({ kind: "thinking", verb: "Thought", target: "", secs: 0, ok: true, text, ...more }), did = (target: string): ToolStep => ({ kind: "tool", verb: "Read", target, secs: 0, ok: true });

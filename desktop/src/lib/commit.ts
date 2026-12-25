@@ -10,22 +10,27 @@ export type GitState = {
   default: string | null; pushed: boolean; ahead: number; behind: number;
   /** the branch's own commits against the default branch, oldest first, each whole */ commits: string[];
   under: "" | "merge" | "rebase" | "cherry-pick" | "revert"; /** git's own words for that */ message?: string | null;
-  /** files not committed */ dirty: number; branches: string[];
+  /** files not committed */ dirty: number; /** names a new branch cannot have: those here and those the remote has */ branches: string[];
+  /** a pull request's branch from a fork, checked out with gh: whose it is, and where a push goes (what it has is not known here) */ fork?: string | null;
+  /** a pull request nobody here may write to: a push makes a branch of its own */ apart?: boolean;
   /** the model that would write the message; none: this one cannot */ writer?: string | null };
-export type GitAsk = { do: "state" } | { do: "commit"; what: "all" | "staged"; mark: string; message: string; to?: string; sure?: boolean } | { do: "push" } | { do: "undo" }
-  | { do: "pr"; title: string; body: string; base?: string; draft?: boolean } | { do: "write"; what: "all" | "staged" | "branch" } | { do: "identity"; name: string; email: string };
+// (`on`, `branch`, `to`: what the box's words said. The core refuses where it is another by now)
+export type GitAsk = { do: "state" } | { do: "commit"; what: "all" | "staged"; mark: string; message: string; on: string | null; to?: string; sure?: boolean } | { do: "push"; branch?: string | null; to?: string | null } | { do: "undo" }
+  | { do: "pr"; branch?: string | null; title: string; body: string; base?: string; draft?: boolean } | { do: "write"; what: "all" | "staged" | "branch" } | { do: "identity"; name: string; email: string };
 export type GitReply = { ok: boolean; /** what kept it from being done, for what is offered next */ why?: string; error?: string; output?: string;
+  /** files the commit holds that the review did not show */ more?: string[]; /** it is made, and was stopped in what runs after it */ stopped?: boolean;
   path?: string; line?: number; id?: string; n?: number; branch?: string | null; undo?: boolean; to?: string; url?: string | null; number?: number | null; there?: boolean; text?: string };
 
 /** What follows a commit: nothing, a push, or a pull request (which pushes it first). */
 export type Then = "keep" | "push" | "pr" | "draft";
 export type Step = "commit" | "push" | "pr";
 export type Bad = { step: Step | "undo" | "write"; /** when */ at: number; why: string; error: string; output?: string; path?: string; line?: number };
-/** One press: the commit (none: it is made already), and what follows it. */
-export type Todo = { commit?: Extract<GitAsk, { do: "commit" }>; then: Then; request?: { title: string; body: string; base?: string } };
+/** One press: the commit (none: it is made already), what follows it, and where its words said that goes (`branch` with no
+ * commit: the one that is pushed). */
+export type Todo = { commit?: Extract<GitAsk, { do: "commit" }>; then: Then; branch?: string | null; to?: string | null; request?: { title: string; body: string; base?: string } };
 /** What was done, as far as it got. */
 export type Done = { id?: string; n?: number; branch?: string | null; undo?: boolean; message?: string; pushed?: string; url?: string | null; pr?: { number: number | null; url: string; there: boolean } };
-export type Desk = { open: boolean; run: { step: Step | "write"; at: number; line: string } | null; bad: Bad | null; done: Done | null; /** the last press, for a second try */ todo: Todo | null;
+export type Desk = { open: boolean; run: { step: Step | "write"; at: number; line: string; /** asked to end */ stopping?: boolean } | null; bad: Bad | null; done: Done | null; /** the last press, for a second try */ todo: Todo | null;
   /** the words in the box, of a commit and of a pull request; `made`: a model's, untouched since; `given`: put there from git (a
    * merge's own message, the branch's commits), which come again as git's change until yours stand there */
   text: string; request: string; made: string; given: { text: string; request: string } };
@@ -39,7 +44,16 @@ export const useDesk = (key: string) => useSyncExternalStore(hear, () => deskOf(
 /** Every step at work, of any conversation: the window asks before it closes on one. */
 let atWork: { key: string; step: Step }[] = [];
 export const useAtWork = () => { useSyncExternalStore(hear, () => atWork.map((w) => `${w.key} ${w.step}`).join()); return atWork; };
+/** Whether one is at work, in conversation `key` or in any: its core goes on until it is over. */
+export const gitAtWork = (key?: string) => atWork.some((w) => key === undefined || w.key === key);
+/** `then`, once `key`'s step is over (at once with none). */
+export const afterGit = (key: string, then: () => void) => {
+  if (!gitAtWork(key)) return then();
+  const off = hear(() => { if (!gitAtWork(key)) { off(); then(); } });
+};
 export const STEPS: Record<Step, string> = { commit: "Committing", push: "Pushing", pr: "Opening the pull request" };
+/** The same as a thing that ends. */
+export const ENDS: Record<Step, string> = { commit: "the commit", push: "the push", pr: "the pull request" };
 
 /** The boxes on screen; an end none of them shows is told to `onLeft`'s. */
 const shown = new Set<string>();
@@ -55,6 +69,8 @@ export function parts(message: string): { title: string; body: string } {
 
 /** The place a push goes to, by the name people have for it. */
 export const placeOf = (s: GitState) => (s.host === "github.com" ? "GitHub" : s.host === "gitlab.com" ? "GitLab" : s.host === "bitbucket.org" ? "Bitbucket" : s.host ?? s.remote);
+/** Where its branch is pushed, as the core names it. */
+export const goesTo = (s: GitState) => s.fork ?? s.remote;
 /** gh opens pull requests on GitHub, and on a company's own (whose address says so). */
 export const onGitHub = (s: GitState) => !!s.host && /(^|\.)github\./.test(s.host);
 
@@ -75,11 +91,11 @@ export function branchFor(message: string, taken: string[]): string {
 
 /** What can follow a commit here, in the order they are offered. */
 export function thens(s: GitState, open?: number): { id: Then; said: string; about: string }[] {
-  const place = placeOf(s);
-  if (!s.remote || !place) return [];
+  const place = s.fork ?? placeOf(s);
+  if (!goesTo(s) || !place) return [];
   return [{ id: "keep", said: "keep it on this computer", about: "Only a commit. You can push it later" },
-    open ? { id: "push", said: `push it to pull request #${open}`, about: `It joins the pull request that is open` } : { id: "push", said: `push it to ${place}`, about: "The branch and its commits, for others to see" },
-    ...(onGitHub(s) && !open ? [{ id: "pr" as const, said: "open a pull request", about: "Pushes it first. Your words become its text" },
+    open ? { id: "push", said: `push it to pull request #${open}`, about: s.fork ? `It goes to ${s.fork}, where the pull request comes from` : `It joins the pull request that is open` } : { id: "push", said: `push it to ${place}`, about: "The branch and its commits, for others to see" },
+    ...(onGitHub(s) && !open && !s.fork ? [{ id: "pr" as const, said: "open a pull request", about: "Pushes it first. Your words become its text" },
       { id: "draft" as const, said: "open a draft pull request", about: "The same, marked as not ready yet" }] : [])];
 }
 const THEN = "tazuna.review.then";
@@ -127,6 +143,13 @@ export function askFor(b: Bad, s: GitState | null): { label: string; text: strin
   return null;
 }
 
+/** Why a commit is looked at before it goes out: it holds something the box's words did not say. */
+export function oddSaid(r: GitReply, meant: string | null): string | null {
+  const more = r.more ?? [], n = more.length;
+  if ((r.branch ?? null) !== meant) return `The commit went to ${r.branch ?? "no branch"}, not to ${meant ?? "no branch"}: this folder changed its branch meanwhile. Nothing was pushed.`;
+  return n ? `The commit also holds ${n === 1 ? `${more[0]}, which was` : `${n} files that were`} not shown here${n === 1 ? "" : `: ${more.slice(0, 3).join(", ")}${n > 3 ? ` and ${n - 3} more` : ""}`}. Nothing was pushed.` : null;
+}
+
 /** The whole way from one press: the commit, then what was chosen to follow it. It goes on when the review is left;
  * `after` hears of each step that was done, and of the end. */
 export async function finish(key: string, ask: Todo, after: (step: Step | "end") => void) {
@@ -142,27 +165,32 @@ export async function finish(key: string, ask: Todo, after: (step: Step | "end")
   };
   try {
     if (ask.commit) {
-      const r = await go("commit", ask.commit);
+      const r = await go("commit", ask.commit), odd = ask.then === "keep" ? null : oddSaid(r, ask.commit.to ?? ask.commit.on);
       done = { id: r.id, n: r.n, branch: r.branch, undo: r.undo, message: ask.commit.message };
       setDesk(key, { done, text: "", made: "", given: { ...deskOf(key).given, text: "" } });
       after("commit");
+      // (a stop is for all of it)
+      if (r.stopped) throw { ok: false, why: "stopped" };
+      if (odd) { step = "push"; throw { ok: false, why: "more", error: odd }; }
     }
+    const branch = done.branch ?? ask.branch;
     if (ask.then !== "keep") {
-      const r = await go("push", { do: "push" });
+      const r = await go("push", { do: "push", branch, to: ask.to });
       done = { ...done, pushed: r.to, url: r.url, undo: false };
       setDesk(key, { done });
       after("push");
     }
     if (ask.then === "pr" || ask.then === "draft") {
-      const r = await go("pr", { do: "pr", ...ask.request!, draft: ask.then === "draft" });
+      const r = await go("pr", { do: "pr", branch, ...ask.request!, draft: ask.then === "draft" });
       done = { ...done, pr: { number: r.number ?? null, url: r.url!, there: !!r.there } };
       setDesk(key, { done, request: "", made: "", given: { ...deskOf(key).given, request: "" } });
       after("pr");
     }
     setDesk(key, { run: null, bad: null });
   } catch (e) {
-    const r = e as GitReply, bad: Bad | null = r.why === "stopped" && step === "commit" ? null : { step, at: Date.now(), why: r.why ?? "", error: r.error ?? String(e), output: r.output, path: r.path, line: r.line };
-    setDesk(key, { run: null, bad });
+    const r = e as GitReply, bad: Bad | null = r.why === "stopped" && step === "commit" ? null : { step, at: Date.now(), why: r.why ?? "", error: r.error ?? String(e), output: r.output, path: r.path, line: r.line }, now = deskOf(key).done;
+    // (a push that was cut off may have arrived: that commit is not taken back)
+    setDesk(key, { run: null, bad, ...(now && step !== "commit" && r.undo === false && { done: { ...now, undo: false } }) });
   }
   after("end");
   if (shown.has(key)) return;
@@ -189,6 +217,12 @@ export function demo() {
   eq("on GitHub", ids(s), ["keep: keep it on this computer", "push: push it to GitHub", "pr: open a pull request", "draft: open a draft pull request"]);
   eq("one is open", ids(s, 12), ["keep: keep it on this computer", "push: push it to pull request #12"]);
   eq("elsewhere", [ids({ ...s, host: "gitlab.com" })[1], ids({ ...s, host: null })[1], ids({ ...s, remote: null, host: null }).length, onGitHub({ ...s, host: "github.example.com" }), onGitHub({ ...s, host: "notgithub.com" })], ["push: push it to GitLab", "push: push it to origin", 0, true, false]);
+  const f: GitState = { ...s, fork: "someone/app", ahead: 0 };
+  eq("from a fork", [...ids(f, 12), ...ids({ ...f, remote: null }), goesTo(f), goesTo(s)], ["keep: keep it on this computer", "push: push it to pull request #12", "keep: keep it on this computer", "push: push it to someone/app", "someone/app", "origin"]);
+  const odd = (r: Partial<GitReply>, meant: string | null = "fix/x") => oddSaid({ ok: true, branch: "fix/x", ...r }, meant);
+  eq("what was not said", [odd({}), odd({ more: [] }), odd({ branch: "main" }), odd({ more: ["a.ts"] }), odd({ more: ["a", "b", "c", "d", "e"] }), odd({ branch: null }, null)],
+    [null, null, "The commit went to main, not to fix/x: this folder changed its branch meanwhile. Nothing was pushed.", "The commit also holds a.ts, which was not shown here. Nothing was pushed.",
+      "The commit also holds 5 files that were not shown here: a, b, c and 2 more. Nothing was pushed.", null]);
   eq("what goes in", [whatSaid("all", 1, 0, 0), whatSaid("all", 2, 0, 0), whatSaid("all", 1200, 0, 0), whatSaid("staged", 5, 1, 0), whatSaid("staged", 5, 2, 1), whatSaid("staged", 5, 1, 1)], ["the one file", "both files", "all 1,200 files", "the staged file", "what is staged of 2 files", "the staged part of one file"]);
   eq("a page", comparePage(s, "fix/a b", "T & c", "x\ny"), "https://github.com/acme/app/compare/main...fix%2Fa%20b?expand=1&title=T%20%26%20c&body=x%0Ay");
   eq("a request's words", [requestFrom(["One\n\nwhy"], "fix/x"), requestFrom(["One\nwhy", "Two"], "fix/retry-on_5xx-only"), requestFrom([], "x"), requestFrom(["a", "b"], "alex/T-123-login_page").split("\n")[0], requestFrom(["a", "b"], "T-9").split("\n")[0]],

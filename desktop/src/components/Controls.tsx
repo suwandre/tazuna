@@ -1,6 +1,7 @@
 import { Check } from "lucide-react";
 import { Children, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { floatsOn } from "../lib/dialog";
 import { keysOf } from "../lib/types";
 
 // The window's shared controls (design review 11, prototype mockups/v8.html "one control, one button, one dialog"): each
@@ -141,7 +142,7 @@ export function PopMenu({ at, onClose, label, children, anchor }: { at: { x: num
   close.current = onClose;
   const [pos, setPos] = useState<{ x: number; y: number; max?: number } | null>(null);
   // what had the focus, read while rendering: the first item takes it before any effect runs
-  const [back] = useState(() => document.activeElement as HTMLElement | null);
+  const [back] = useState(() => document.activeElement as HTMLElement | null), [on] = useState(floatsOn);
   const items = () => [...(box.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)") ?? [])];
   useLayoutEffect(() => {
     // (offset sizes: the menu is still growing in, its rectangle a little small)
@@ -176,7 +177,7 @@ export function PopMenu({ at, onClose, label, children, anchor }: { at: { x: num
     <div ref={box} role="menu" aria-label={label} onKeyDown={(e) => { keys(e); e.stopPropagation(); }} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} style={{ left: pos?.x ?? at.x, top: pos?.y ?? at.y, maxHeight: pos?.max, opacity: pos ? undefined : 0 }}
       className="tz-pop fixed z-50 max-h-[calc(100vh-16px)] min-w-[200px] max-w-[320px] overflow-y-auto rounded-xl border border-line-strong py-[5px] text-[13px] [overflow-wrap:anywhere] [&_button:focus-visible]:bg-hover [&_button]:outline-offset-[-2px]">
       {children}
-    </div>, document.body);
+    </div>, on);
 }
 /** A row of any floating list (a menu, the picker, the / menu): inset and rounded as the palette's and the sidebar's are, its
  * words 12 px in, under a heading's (review 29: these ran edge to edge, square in a round box). */

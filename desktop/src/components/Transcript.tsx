@@ -12,6 +12,7 @@ import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep, WrapParts } from "./Sep";
 import { exactly } from "../lib/health";
 import { timeName } from "../lib/usage";
+import { mark, once } from "../lib/once";
 import { listed } from "../lib/steps";
 import { plainButton, quietButton } from "./Controls";
 import { Mark } from "./Mark";
@@ -315,7 +316,7 @@ export function Transcript({ messages, activity, jumps = true, onTop, ...props }
     {/* find in the conversation on screen (not a side chat's) */}
     {jumps && <FindBar />}
     <section ref={page.box} data-find-root={jumps ? "" : undefined} {...page.on}
-      className="tz-col tz-scroller min-h-0 flex-1 overflow-auto pb-9 pt-7 [overflow-anchor:none]">
+      className="tz-col tz-scroller tz-tiles min-h-0 flex-1 overflow-auto pb-9 pt-7 [overflow-anchor:none]">
       <div ref={page.body}>
       {hidden > 0 && (
         <div className="mx-auto mb-5 max-w-[756px] px-7">
@@ -347,24 +348,25 @@ export function Transcript({ messages, activity, jumps = true, onTop, ...props }
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
 /** Two steps run the same thing: the same command once a `cd … &&` and a program's version digits are off ("python -m
- * pytest" and "python3 -m pytest"), or the same file. */
+ * pytest" and "python3 -m pytest"; not `SEED=1 npm test` and `SEED=2 npm test`), or the same file. */
 export function sameRun(a: ToolStep, b: ToolStep): boolean {
-  const said = (t: ToolStep) => {
-    const c = typeof t.input?.command === "string" ? (t.input.command as string) : typeof t.input?.cmd === "string" ? (t.input.cmd as string) : null;
-    if (c == null) return t.target;
-    // (and what only trims its output: "2>&1", "| tail -15")
-    return c.replace(/^\s*cd\s+\S+\s*&&\s*/, "").replace(/\s*2>&1/g, "").replace(/\s*\|\s*(tail|head)\b[^|]*$/, "").trim()
-      .replace(/^(\S+?)[\d.]+(?=\s|$)/, "$1").replace(/\s+/g, " ");
-  };
+  const said = (t: ToolStep) => (t.input ? ranOf(t.input) : null) ?? t.target;
   return said(a) === said(b);
 }
+/** The command, as a number to compare by: each one's text was 5 MB in a conversation of 3,800 parts (review 55). */
+const ranOf = once((input: Record<string, unknown>) => {
+  const c = typeof input.command === "string" ? input.command : typeof input.cmd === "string" ? input.cmd : null;
+  // (and what only trims its output: "2>&1", "| tail -15")
+  return c == null ? null : mark(c.replace(/^\s*cd\s+\S+\s*&&\s*/, "").replace(/\s*2>&1/g, "").replace(/\s*\|\s*(tail|head)\b[^|]*$/, "").trim()
+    .replace(/^([^\s=/]+?)[\d.]+(?=\s|$)/, "$1").replace(/\s+/g, " "));
+});
 
 /** What a reply's steps did, in a few words: "read 2 files, edited 1, ran 3 commands". */
 export function workSummary(tools: ToolStep[]): string {
   const n = new Map<string, number>();
   // a step you declined did not happen: said apart ("declined 1"), not "ran 1 command" (real window, 2026-11-22)
   for (const t of tools) if (t.kind !== "thinking" && t.kind !== "said" && !t.declined && !t.waiting) n.set(t.verb, (n.get(t.verb) ?? 0) + 1);
-  const declined = tools.filter((t) => t.declined).length;
+  const refused = tools.filter((t) => t.refused).length, declined = tools.filter((t) => t.declined).length - refused;
   // each file once (review 18: three edits of two files read "edited 3 files" over a card of 2 files changed)
   const edits = new Set(tools.filter((t) => (t.verb === "Edited" || t.verb === "Wrote") && t.kind !== "thinking" && t.kind !== "said" && !t.declined && !t.waiting).map((t) => t.target)).size;
   n.delete("Edited"); n.delete("Wrote");
@@ -386,6 +388,7 @@ export function workSummary(tools: ToolStep[]): string {
   const other = [...n].filter(([v]) => !known.includes(v)).reduce((a, [, c]) => a + c, 0);
   if (other) parts.push(`used ${plural(other, "other tool")}`);
   if (declined) parts.push(`declined ${declined}`);
+  if (refused) parts.push(`refused ${refused}`);
   // not while a step waits for you: "Waiting for you | thought it through" (design review 12); nor while the thought is
   // still coming: "Working 34 s | thought it through" over a "Thinking" row (the user, 2026-12-08)
   if (!parts.length && tools.some((t) => t.kind === "thinking") && !tools.some((t) => t.waiting || (t.kind === "thinking" && t.running))) parts.push("thought it through");
@@ -676,6 +679,9 @@ function Attachments({ files }: { files: string[] }) {
   );
 }
 
+/** The window event that says "Use X" was taken back: a Stop pressed before the change came (App.tsx `stop`). */
+export const SWAP_OFF = "tazuna-swap-off";
+
 /** What a failed reply waits for, as its button says it. */
 const WAY_OUT: Record<Need, string> = { key: "Check its key", sign_in: "Sign in again", claude: "Sign in to Claude", balance: "Provider settings" };
 
@@ -685,7 +691,12 @@ export function MessageFailure({ message: m, index }: { message: Message; index?
   const { busy, onRetry, lastReply, onStop, onChangeModel, onChooseModel, onProviders, otherFree, onOtherFree } = useTranscript();
   // the model it goes on with, from the press until its reply is there (the error's card stood there for a moment between)
   const [raw, setRaw] = useState(false), [going, setGoing] = useState<string | null>(null), over = index !== lastReply || (m.role === "agent" && !m.retrying && !m.failure);
-  useEffect(() => { if (going) { const t = setTimeout(() => setGoing(null), over ? 0 : 10_000); return () => clearTimeout(t); } }, [going, over]);
+  useEffect(() => {
+    if (!going) return;
+    const off = () => setGoing(null), t = setTimeout(off, over ? 0 : 10_000);
+    window.addEventListener(SWAP_OFF, off);
+    return () => { clearTimeout(t); window.removeEventListener(SWAP_OFF, off); };
+  }, [going, over]);
   if (m.role !== "agent") return null;
   const notes = (m.notes ?? []).filter((n) => n !== m.failure?.raw);
   const f = m.failure, r = m.retrying?.match(/^([\s\S]*?): (\d+ (?:try|tries) failed)/);
@@ -856,5 +867,9 @@ export async function demo() {
     <UserMessage message={{ role: "user", text: "and progress of the runs?", queued: true, held: true }} /></TranscriptCtx.Provider>);
   must(held(false).includes(">Send now</button>") && !held(false).includes("Stopping"), "Send now");
   must(/<button[^>]*>Stopping…<\/button>/.test(held(true)) && !held(true).includes(">Send now<") && !/<button[^>]*disabled[^>]*>Stopping/.test(held(true)), "Stopping…");
+  // another seed is another run, a program's version is not; what tazuna refused for you is no "declined" of yours (review 55)
+  const ran = (command: string, more: Partial<ToolStep> = {}): ToolStep => ({ kind: "tool", name: "Bash", verb: "Ran", target: command, secs: 0, ok: true, input: { command }, ...more });
+  must(!sameRun(ran("SEED=1 npm test"), ran("SEED=2 npm test")) && !sameRun(ran("./day1"), ran("./day2")) && sameRun(ran("python -m pytest"), ran("cd /p && python3 -m pytest 2>&1 | tail -5")), "the same run");
+  must(workSummary([ran("ls"), ran("rm -rf a", { ok: false, declined: true, refused: true }), ran("rm b", { ok: false, declined: true })]) === "ran 1 command, declined 1, refused 1", "refused in the fold's words");
   console.log("transcript ok");
 }

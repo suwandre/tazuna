@@ -1,7 +1,7 @@
 import { CircleAlert, CircleCheck, Info, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { useDialog } from "../lib/dialog";
+import { floatsOn, useDialog } from "../lib/dialog";
 import { dismiss, hold, useToasts, type Toast } from "../lib/toast";
 import { progressText, useUpdate } from "../lib/update";
 import { accentButton, dialogShell, quietButton } from "./Controls";
@@ -43,9 +43,12 @@ export function Toaster() {
   // above the message box, not on it (review 20: "Undone… Redo" and "Removed… Undo" sat on the box's words and pickers):
   // 12 px over the visible box's top, or 112 px up where there is none
   const [lift, setLift] = useState(112);
+  // (over the narrow window's sidebar too, "Removed… Undo" is about a row in it)
+  const [on, setOn] = useState<HTMLElement>(document.body);
   useLayoutEffect(() => {
     if (!shown) return;
     const place = () => {
+      setOn(floatsOn());
       const page = [...document.querySelectorAll("[aria-modal=true]")].pop()?.getBoundingClientRect(), review = document.querySelector("section[aria-label='Review changes']")?.getBoundingClientRect();
       const box = [...document.querySelectorAll<HTMLElement>("main [data-composer], [data-composer]")].find((e) => e.offsetParent);
       const r = box?.getBoundingClientRect();
@@ -64,8 +67,8 @@ export function Toaster() {
     };
     place();
     const t = setInterval(place, 400);
-    addEventListener("resize", place);
-    return () => { clearInterval(t); removeEventListener("resize", place); };
+    addEventListener("resize", place); document.addEventListener("close", place, true);
+    return () => { clearInterval(t); removeEventListener("resize", place); document.removeEventListener("close", place, true); };
   }, [shown]);
   // the snackbars wait while the pointer is on them or drags them (one gone mid-drag lost the drag and its new place)
   const [over, setOver] = useState(false), [dragging, setDragging] = useState(false);
@@ -105,7 +108,7 @@ export function Toaster() {
   };
   const grab = `touch-none ${dragging ? "cursor-grabbing select-none" : "cursor-grab"}`;
   return <>
-    {/* on the body: under a page it lies on the status bar, which is over everything in the window's own part */}
+    {/* on the body (`floatsOn`): under a page it lies on the status bar, which is over everything in the window's own part */}
     {shown && createPortal(<div data-fades className="pointer-events-none fixed inset-x-0 z-50 flex justify-center" style={{ bottom: lift }}>
      <div ref={stack} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)} className="flex flex-col items-center gap-2" style={{ transform: `translate(${off[0]}px, ${off[1]}px)` }}>
       {/* an update on its way: its progress until the restart (no close: it cannot be stopped halfway) */}
@@ -130,7 +133,7 @@ export function Toaster() {
         </div>
       ))}
      </div>
-    </div>, document.body)}
+    </div>, on)}
     {modal && <ToastDialog key={modal.id} t={modal} />}
   </>;
 }

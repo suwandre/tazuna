@@ -807,9 +807,14 @@ impl<W: std::io::Write> ratatui::backend::Backend for Tty<W> {
         }
         Ok(())
     }
+    /// ratatui's last act as well (its `Drop`), which prints what failed: with the terminal gone that failed too, and every
+    /// closed window ended as a crash, with macOS's report of one (review 55).
     fn show_cursor(&mut self) -> std::io::Result<()> {
         self.left = None;
-        self.inner.show_cursor()
+        match self.inner.show_cursor() {
+            Err(_) if crate::platform::told_to_leave() => Ok(()),
+            r => r,
+        }
     }
     fn get_cursor_position(&mut self) -> std::io::Result<ratatui::layout::Position> {
         self.inner.get_cursor_position()
@@ -3623,12 +3628,15 @@ pub fn strip_cd<'a>(cmd: &'a str, cwd: &str) -> &'a str {
 
 /// A command as itself, to tell one run again from another command: without its `cd <project> &&`, what only trims its output
 /// ("2>&1", "| tail -15") and a program's version digits ("python -m pytest" and "python3 -m pytest").
-fn run_key(t: &Tool, cwd: &str) -> String {
+pub fn run_key(t: &Tool, cwd: &str) -> String {
     let c = strip_cd(tool_arg(t, "command"), cwd).replace(" 2>&1", "");
     let c = match c.rsplit_once('|') { Some((head, tail)) if ["tail", "head"].contains(&tail.trim_start().split(' ').next().unwrap_or("")) => head, _ => &c };
     let mut w = c.split_whitespace();
-    let first = w.next().unwrap_or_default().trim_end_matches(|ch: char| ch.is_ascii_digit() || ch == '.').to_string();
-    w.fold(first, |a, b| a + " " + b)
+    // a program's version ("python3"), not what a variable is set to or a script's own number: `SEED=1 cargo test` failed,
+    // `SEED=2 cargo test` passed, and one row said they had (review 55)
+    let first = w.next().unwrap_or_default();
+    let first = if first.contains(['=', '/']) { first } else { first.trim_end_matches(|ch: char| ch.is_ascii_digit() || ch == '.') };
+    w.fold(first.to_string(), |a, b| a + " " + b)
 }
 
 /// A fetch call as its page's title (from the result's first line) or the URL's host and path, not the URL in full
@@ -4029,7 +4037,7 @@ fn asked_elsewhere(s: &Session, v: &View) -> Option<Tool> {
     let (name, input) = s.asked.front().filter(|_| v.asking.is_some())?;
     let here = s.asked_call().is_some_and(|i| matches!(&s.blocks[i], Block::Tool(x) if x.name == *name && x.input == *input));
     (!here && !matches!(name.as_str(), "ExitPlanMode" | "AskUserQuestion")).then(|| Tool {
-        id: String::new(), name: name.clone(), input: input.clone(), result: None, error: false, started_ms: v.clock_ms, done_ms: None, sub: None, at: None, tests: None,
+        id: String::new(), name: name.clone(), input: input.clone(), result: None, error: false, started_ms: v.clock_ms, done_ms: None, sub: None, at: None, tests: None, word: None,
     })
 }
 
@@ -4737,7 +4745,7 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                 // their own rows above, and under this one once it is opened (review 55)
                 first.push(Span::styled(format!("  {}", whole(&took)), st(th.dim)));
                 first.extend(if steps::on_rows(files, s, i) { files_whole(files, th) } else { file_spans(files, th) });
-                if let Some((passed, failed)) = steps::tests_of(s, i) {
+                if let Some((passed, failed)) = d.tests {
                     let all = passed + failed;
                     first.push(if failed == 0 { Span::styled(format!("   {}", whole(&format!("{all} test{} pass", if all == 1 { "" } else { "s" }))), st(th.dim)) }
                         else { Span::styled(format!("   {}", whole(&format!("{failed} of {all} tests fail"))), st(th.err)) });
@@ -5064,22 +5072,25 @@ fn tool_rows(under: bool, t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts,
     let itself = || s.asked.front().is_some_and(|(n, i)| *n == t.name && *i == t.input);
     let waits = (asked(t, s, v) && !matches!(name, "ExitPlanMode" | "AskUserQuestion") && (!matches!(name, "Agent" | "Task") || itself())) || t.id.is_empty();
     let open = open || waits;
-    let (glyph, gcolor) = match (&t.result, t.error) {
-        (None, _) if waits || asked(t, s, v) => ("?", th.warn),
+    let (glyph, gcolor) = match &t.result {
+        None if waits || asked(t, s, v) => ("?", th.warn),
         // cut off when its run was stopped: it has an end and no result
-        (None, _) if t.done_ms.is_some() => ("■", th.dim),
-        (None, _) if behind(t, s, v) => ("·", th.faint),
-        (None, _) => (spinner(v.clock_ms), th.accent),
-        (Some(_), _) if t.declined() || t.stopped() => ("■", th.dim),
-        (Some(_), false) => ("✓", th.ok),
-        (Some(_), true) => ("✗", th.err),
+        None if t.done_ms.is_some() => ("■", th.dim),
+        None if behind(t, s, v) => ("·", th.faint),
+        None => (spinner(v.clock_ms), th.accent),
+        Some(_) if t.declined() || t.stopped() => ("■", th.dim),
+        Some(_) if t.failed() => ("✗", th.err),
+        // a pipe hides how it went
+        Some(_) if t.unclear() => ("⌁", th.faint),
+        Some(_) => ("✓", th.ok),
     };
     // each fact whole, so the row's fold mark takes no half of one with it (`wrap`)
     let mut meta = whole(&match (&t.result, name) {
-        (Some(_), _) if t.declined() => "declined".to_string(),
+        (Some(_), _) if t.declined() => t.no().unwrap_or_default().to_string(),
         (Some(_), _) if t.stopped() => "stopped".to_string(),
-        // a failed command says how it ended ("exit 1"), anything else "error"
+        // a failed command says how it ended ("exit 1"), or its tests did, anything else "error"
         (Some(r), _) if t.error => crate::session::exit_line(r).and_then(|l| l.strip_prefix("[exit ")).map_or("error".to_string(), |c| format!("exit {}", c.trim_end_matches(']'))),
+        (Some(_), _) if t.failed() => t.tests.map_or("failed".to_string(), |n| format!("{} failed", n.1)),
         (Some(_), "edit") => {
             let (added, removed) = change_counts(arg("old"), arg("new"));
             format!("+{added} −{removed}")
@@ -5119,7 +5130,7 @@ fn tool_rows(under: bool, t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts,
     }
     let cut = long || !script.is_empty();
     let prompt = if matches!(name, "Agent" | "Task") { t.input["prompt"].as_str().unwrap_or_default() } else { "" };
-    let more = cut || !prompt.is_empty() || (!t.declined() && t.result.as_deref().is_some_and(|r| !r.trim().is_empty()));
+    let more = cut || !prompt.is_empty() || (!t.unsaid() && t.result.as_deref().is_some_and(|r| !r.trim().is_empty()));
     if more && !matches!(name, "edit" | "TodoWrite") {
         meta.push_str(if open { FOLD_OPEN } else { FOLD_SHUT });
     }
@@ -5203,7 +5214,7 @@ fn tool_rows(under: bool, t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts,
             .collect(),
         // a JSON reply laid out, and a line past three screen widths cut: one 4,000-character line of a gh query filled
         // the screen as a wall (design review 5)
-        _ if open && !t.declined() => {
+        _ if open && !t.unsaid() => {
             // (npm and others open their output with an empty line)
             let raw = t.result.as_deref().unwrap_or_default().trim_start_matches(['\r', '\n']);
             let pretty = raw.trim_start().starts_with(['{', '[']).then(|| serde_json::from_str::<serde_json::Value>(raw).ok()).flatten()
@@ -5650,7 +5661,44 @@ fn small_tex(body: &str) -> bool {
 /// `2^{n-1}` read "2^n-1", another number (review 55).
 fn math(body: &str) -> Option<String> {
     let (out, rest) = tex_text(body.trim(), 0)?;
-    rest.is_empty().then(|| out.split_whitespace().collect::<Vec<_>>().join(" "))
+    rest.is_empty().then(|| beside(&out).split_whitespace().collect::<Vec<_>>().join(" "))
+}
+
+/// The marks `tex_command` puts round a fraction and a root, until all of the formula is there (`beside`).
+const FRACTION: char = '\u{e000}';
+const ROOT: char = '\u{e001}';
+const END: char = '\u{e002}';
+
+/// Those marks taken out: a fraction or a root that touches something gets what keeps its value, brackets or a space.
+/// `2\frac{1}{2}` read "21/2", and `\sqrt{2}x` and `\sqrt{2x}` both "√2x" (review 55).
+fn beside(t: &str) -> String {
+    let c: Vec<char> = t.chars().collect();
+    let (mut out, mut open) = (String::new(), vec![]);
+    for (i, x) in c.iter().enumerate() {
+        match *x {
+            FRACTION | ROOT => open.push((*x, out.len())),
+            END => {
+                let Some((mark, at)) = open.pop() else { continue };
+                let next = c.get(i + 1).copied().unwrap_or(' ');
+                let raised = "^_!⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻⁼⁽ⁿ₀₁₂₃₄₅₆₇₈₉".contains(next);
+                let touches = next.is_alphanumeric() || matches!(next, '(' | '[' | '√' | '∑' | '∏' | '∫' | FRACTION | ROOT);
+                let (was, far) = (out[..at].chars().next_back().unwrap_or(' '), out[..at].trim_end());
+                let whole = |t: &str| t.chars().all(|c| c.is_ascii_digit() || c == '/');
+                if mark == ROOT && touches && !raised {
+                    out.push(' ');
+                } else if mark == FRACTION && was.is_ascii_digit() && !touches && !raised && whole(&out[at..]) {
+                    // a mixed number: two and a half
+                    out.insert(at, ' ');
+                } else if raised || mark == FRACTION && (touches || was.is_alphanumeric() || matches!(was, ')' | ']' | '\'') || far.ends_with(['/', '÷'])
+                    || ["log", "ln", "exp", "sin", "cos", "tan", "gcd"].iter().any(|f| far.strip_suffix(f).is_some_and(|b| !b.ends_with(char::is_alphabetic)))) {
+                    out.insert(at, '(');
+                    out.push(')');
+                }
+            }
+            x => out.push(x),
+        }
+    }
+    out
 }
 
 /// `rest` as text up to the brace that closes it (`depth` over 0) or its end, and what is left after that.
@@ -5713,7 +5761,14 @@ fn tex_command(rest: &str, depth: u8) -> Option<(String, &str)> {
     }
     let after = &rest[name.len()..];
     // whole as they are: a letter, a number, a name, with what is raised or lowered on it
-    let one = |t: &str| if t.chars().all(|c| c.is_alphanumeric() || "._^√∞⁺⁻⁼⁽⁾".contains(c)) { t.to_string() } else { format!("({t})") };
+    let plain = |t: &str| t.chars().all(|c| c.is_alphanumeric() || "._^√∞⁺⁻⁼⁽⁾".contains(c) || matches!(c, ROOT | END));
+    let one = |t: &str| if plain(t) { t.to_string() } else { format!("({t})") };
+    // several things beside each other ("2x", "x²y"): over a line they stand as they are, under one and under a root not
+    let several = |t: &str| {
+        let kind = |c: char| if c.is_ascii_digit() || c == '.' { 1 } else if c.is_alphabetic() && c != 'ⁿ' { 2 } else if c.is_alphanumeric() { 3 } else { 0 };
+        t.chars().zip(t.chars().skip(1)).any(|(a, b)| matches!((kind(a), kind(b)), (1, 2) | (2, 1) | (3, 1) | (3, 2)))
+    };
+    let under = |t: &str| if plain(t) && !several(t) { t.to_string() } else { format!("({t})") };
     match name {
         "text" | "mathrm" | "textbf" | "textit" | "mathbf" | "mathit" | "operatorname" | "mathcal" | "mathsf" | "mathtt" | "mbox" => {
             let body = after.trim_start().strip_prefix('{')?;
@@ -5728,11 +5783,11 @@ fn tex_command(rest: &str, depth: u8) -> Option<(String, &str)> {
         "frac" | "dfrac" | "tfrac" => {
             let (a, r) = tex_arg(after, depth)?;
             let (b, r) = tex_arg(r, depth)?;
-            Some((format!("{}/{}", one(a.trim()), one(b.trim())), r))
+            Some((format!("{FRACTION}{}/{}{END}", one(a.trim()), under(b.trim())), r))
         }
         "sqrt" if !after.starts_with('[') => {
             let (t, r) = tex_arg(after, depth)?;
-            Some((format!("√{}", one(t.trim())), r))
+            Some((format!("{ROOT}√{}{END}", under(t.trim())), r))
         }
         "sum" | "prod" | "int" | "lim" | "max" | "min" => {
             let sign = match name { "sum" => "∑", "prod" => "∏", "int" => "∫", n => n };
@@ -6950,7 +7005,7 @@ mod tests {
         t.blocks.push(Block::Text { text: "its own reply".into(), live: false });
         assert_eq!(text(&draw(&t, &v, 100)), text(&fresh(&t, &v, 100)), "another session at the same places");
         // the text after a run of steps was taken back and a step came in its place: the run goes on
-        let step = || Block::Tool(Tool { id: "t".into(), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None });
+        let step = || Block::Tool(Tool { id: "t".into(), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None });
         let words = || Block::Text { text: "words".into(), live: false };
         t.blocks.extend([step(), words(), words()]);
         draw(&t, &v, 100);
@@ -7006,7 +7061,7 @@ mod tests {
     /// messages before stay as they are, and so do the finished steps of the message at work.
     #[test]
     fn a_frame_makes_the_rows_of_the_live_end_only() {
-        let tool = |k: usize| Block::Tool(Tool { id: format!("t{k}"), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None });
+        let tool = |k: usize| Block::Tool(Tool { id: format!("t{k}"), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None });
         let text = |t: &str, live: bool| Block::Text { text: t.into(), live };
         for (o, th) in [(&zen::OPTS, Design::Zen.theme()), (&cockpit::OPTS, Design::Cockpit.theme())] {
             let mut s = Session::new("", "medium");
@@ -7187,10 +7242,13 @@ mod tests {
 
     #[test]
     fn a_failed_command_run_again_and_passed_is_retried() {
-        let tool = |cmd: &str, error: bool| Tool { id: String::new(), name: "bash".into(), input: serde_json::json!({"command": cmd}), result: Some("x".into()), error, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None };
+        let tool = |cmd: &str, error: bool| Tool { id: String::new(), name: "bash".into(), input: serde_json::json!({"command": cmd}), result: Some("x".into()), error, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None };
         let cwd = "/p";
         assert_eq!(run_key(&tool("python -m pytest -q", true), cwd), run_key(&tool("cd /p && python3 -m pytest -q 2>&1 | tail -15", false), cwd));
         assert_ne!(run_key(&tool("npm test", true), cwd), run_key(&tool("ls", false), cwd));
+        // another seed, another script: not the same command again (one row hid the one that failed, review 55)
+        assert_ne!(run_key(&tool("SEED=1 cargo test", true), cwd), run_key(&tool("SEED=2 cargo test", false), cwd));
+        assert_ne!(run_key(&tool("./day1", true), cwd), run_key(&tool("./day2", false), cwd));
     }
 
     #[test]
@@ -7228,7 +7286,7 @@ mod tests {
 
     #[test]
     fn claude_and_lean_edits_read_the_same() {
-        let tool = |name: &str, input: serde_json::Value| Tool { id: String::new(), name: name.into(), input, result: None, error: false, started_ms: 0.0, done_ms: None, sub: None, at: None, tests: None };
+        let tool = |name: &str, input: serde_json::Value| Tool { id: String::new(), name: name.into(), input, result: None, error: false, started_ms: 0.0, done_ms: None, sub: None, at: None, tests: None, word: None };
         let lean = tool("mcp__lean__edit", serde_json::json!({"path": "/r/a.ts", "old": "x", "new": "y"}));
         let claude = tool("Edit", serde_json::json!({"file_path": "/r/a.ts", "old_string": "x", "new_string": "y", "replace_all": false}));
         for t in [&lean, &claude] {
@@ -7622,9 +7680,9 @@ mod tests {
         let prompt = "Repo: /x. Read scripts/load-secrets.sh from the PR branch.\n\nAnswer with line numbers:\n".to_string() + &"1. How is fetch_secret invoked? ".repeat(40);
         s.blocks.push(Block::Tool(Tool { id: "a".into(), name: "Agent".into(),
             input: serde_json::json!({"subagent_type": "explorer", "description": "Inspect load-secrets.sh retry impact", "prompt": prompt}),
-            result: Some("It runs sequentially.".into()), error: false, started_ms: 0.0, done_ms: Some(6700.0), sub: None, at: None, tests: None }));
+            result: Some("It runs sequentially.".into()), error: false, started_ms: 0.0, done_ms: Some(6700.0), sub: None, at: None, tests: None, word: None }));
         s.blocks.push(Block::Tool(Tool { id: "b".into(), name: "Bash".into(), input: serde_json::json!({"command": format!("gh run view 1 --jq '{}'", "x".repeat(400))}),
-            result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(4300.0), sub: None, at: None, tests: None }));
+            result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(4300.0), sub: None, at: None, tests: None, word: None }));
         let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let text = |v: &View| { let (l, _, owners) = transcript(&s, v, Design::Cockpit.theme(), &cockpit::OPTS, 100); (l.iter().map(|l| l.spans.iter().map(|x| x.content.to_string()).collect::<String>()).collect::<Vec<_>>(), owners) };
         let (closed, owners) = text(&v);
@@ -8473,7 +8531,7 @@ mod tests {
     fn cockpit_tools_show_the_average_and_tokens_an_axis() {
         let mut s = Session::new("", "medium");
         for i in 0..14 {
-            s.blocks.push(Block::Tool(Tool { id: format!("a{i}"), name: "Agent".into(), input: serde_json::json!({"description": "look"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(131_600.0), sub: None, at: None, tests: None }));
+            s.blocks.push(Block::Tool(Tool { id: format!("a{i}"), name: "Agent".into(), input: serde_json::json!({"description": "look"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(131_600.0), sub: None, at: None, tests: None, word: None }));
         }
         s.turn_usage = (0..40).map(|i| crate::session::Usage { input: 10, cache_write: 100, cache_read: 50_000, output: 200 + 300 * (i % 7) }).collect();
         s.usage.cache_write = 4_000;
@@ -8839,7 +8897,7 @@ mod tests {
     #[test]
     fn earlier_rows_say_what_was_looked_for() {
         let mut s = Session::new("claude-opus-5-5", "high");
-        let tool = |input: serde_json::Value, result: Option<&str>| Tool { id: "e".into(), name: "mcp__tazuna_history__earlier".into(), input, result: result.map(String::from), error: false, started_ms: 0.0, done_ms: result.map(|_| 1.0), sub: None, at: None, tests: None };
+        let tool = |input: serde_json::Value, result: Option<&str>| Tool { id: "e".into(), name: "mcp__tazuna_history__earlier".into(), input, result: result.map(String::from), error: false, started_ms: 0.0, done_ms: result.map(|_| 1.0), sub: None, at: None, tests: None, word: None };
         let read = |c: serde_json::Value| tool(c, None);
         assert_eq!(tool_summary(&read(serde_json::json!({"query": " refund rounding "})), &s), "refund rounding");
         assert_eq!(tool_summary(&read(serde_json::json!({})), &s), "the latest");
@@ -8856,7 +8914,7 @@ mod tests {
 
     #[test]
     fn fetch_rows_show_a_title_link_and_scroll_sideways() {
-        let tool = |result: &str, url: &str| Tool { id: "f".into(), name: "fetch".into(), input: serde_json::json!({"url": url}), result: Some(result.into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None };
+        let tool = |result: &str, url: &str| Tool { id: "f".into(), name: "fetch".into(), input: serde_json::json!({"url": url}), result: Some(result.into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None };
         assert_eq!(fetch_label(&tool("[fetched https://x.com/a titled \"Crypto prices today\", HTTP 200: web content]\nbody", "https://x.com/a")), "Crypto prices today");
         assert_eq!(fetch_label(&tool("[fetched https://x.com/a · \"Crypto prices today\", HTTP 200: web content]\nbody", "https://x.com/a")), "Crypto prices today", "a recording from before 0.3.7");
         assert_eq!(fetch_label(&tool("[fetched https://api.coingecko.com/api/v3/global, HTTP 200: web content]\n{}", "https://api.coingecko.com/api/v3/global?x=1")), "api.coingecko.com/api/v3/global");
@@ -9046,7 +9104,7 @@ mod tests {
     fn files_git_misses_get_the_tools_own_diff() {
         let mut s = Session::new("", "medium");
         s.cwd = "/repo".into();
-        let tool = |id: &str, name: &str, input: serde_json::Value, error: bool| Block::Tool(Tool { id: id.into(), name: name.into(), input, result: Some("ok".into()), error, started_ms: 0.0, done_ms: Some(10.0), sub: None, at: None, tests: None });
+        let tool = |id: &str, name: &str, input: serde_json::Value, error: bool| Block::Tool(Tool { id: id.into(), name: name.into(), input, result: Some("ok".into()), error, started_ms: 0.0, done_ms: Some(10.0), sub: None, at: None, tests: None, word: None });
         s.blocks.push(tool("a", "Edit", serde_json::json!({"file_path": "/repo/src/a.ts", "old_string": "let x = 1;", "new_string": "let x = 2;\nlet y = 3;"}), false));
         s.blocks.push(tool("b", "Write", serde_json::json!({"file_path": "/tmp/notes.md", "content": "one\ntwo"}), false));
         s.blocks.push(tool("c", "Edit", serde_json::json!({"file_path": "/repo/src/b.ts", "old_string": "x", "new_string": "y"}), true));
@@ -9677,6 +9735,11 @@ mod tests {
         for (t, want) in [("attempt $n$ is $t_n = 80 \\cdot 2^{n-1} \\cdot (1 + r)$ with $r \\in [0, 0.25]$", "attempt n is t_n = 80 · 2ⁿ⁻¹ · (1 + r) with r ∈ [0, 0.25]"),
             ("$$T_{max} = \\sum_{n=1}^{3} 80 \\cdot 2^{n-1} \\cdot 1.25 = 700\\text{ ms}$$", "T_max = ∑(n=1…3) 80 · 2ⁿ⁻¹ · 1.25 = 700 ms"),
             ("$x_{i+1} = x_i^{a+b}$", "x_(i+1) = x_i^(a+b)"), ("$\\frac{a+b}{2} \\le \\sqrt{x^2 + 1}$", "(a+b)/2 ≤ √(x² + 1)"), ("$\\frac{1}{2}$ of $x_{12}$", "1/2 of x₁₂"),
+            // beside something else a fraction and a root keep their value
+            ("$2\\frac{1}{2}$ kg", "2 1/2 kg"), ("$x\\frac{1}{2}$", "x(1/2)"), ("$\\frac{1}{2}x^{2}$", "(1/2)x²"), ("$\\frac{1}{2x}$ is not $\\frac{1}{2}x$", "1/(2x) is not (1/2)x"), ("$\\frac{2x}{3}$", "2x/3"),
+            ("$\\sqrt{2}x$ is not $\\sqrt{2x}$", "√2 x is not √(2x)"), ("$\\sqrt{x}^{2}$", "(√x)²"), ("$\\frac{\\sqrt{2}}{2}$", "√2/2"), ("$\\frac{a}{b}\\frac{c}{d}$", "(a/b)(c/d)"), ("$\\frac{\\frac{1}{2}}{3}$", "(1/2)/3"),
+            ("$\\log\\frac{a}{b} = \\log \\frac{a}{b}$", "log(a/b) = log (a/b)"), ("$x \\div \\frac{1}{2}$", "x ÷ (1/2)"), ("$1 - \\frac{1}{2} + \\frac{\\text{read}}{\\text{total}}$", "1 - 1/2 + read/total"), ("$x^{\\frac{1}{2}}$", "x^(1/2)"),
+            ("$\\frac{1}{2^{n}}$ and $\\frac{1}{x_{1}}$", "1/2ⁿ and 1/x₁"),
             ("$\\lim_{n \\to \\infty} \\left(1 + \\frac{1}{n}\\right)^n$", "lim(n → ∞) (1 + 1/n)ⁿ"), ("$O(n \\log n)$ and $n$", "O(n log n) and n"), ("$90^\\circ$", "90°")] {
             assert_eq!(plain(t), want);
         }
@@ -9704,7 +9767,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         assert_eq!(recap(&s, &[]), None);
         let file = |path: &str, added: u64, removed: u64| crate::session::FileChange { path: path.into(), added, removed, ..Default::default() };
-        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ended_at: None, cut: false, need: None, settling: None, ok: true, secs, turns: 1, compaction: false,
+        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, ok: true, secs, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: cost, run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0, changes,
             bill: Some(crate::session::Bill { model: "m".into(), plan, provider: None, price_m: None, providers: vec![] }) });
         s.blocks.extend([run(60.0, Some(0.01), false, vec![file("notes.txt", 3, 0)]), run(90.0, Some(0.03), true, vec![file("main.rs", 1, 1)]), run(90.0, Some(0.02), false, vec![])]);
@@ -9725,7 +9788,7 @@ mod tests {
     fn plan_money_names_its_plan() {
         assert_eq!([plan_word("Mistral Vibe"), plan_word("Alibaba Coding Plan China"), plan_word("MiniMax Plan"), plan_word("Xiaomi Token Plan Europe")],
             ["on Mistral Vibe plan", "on Alibaba Coding Plan China", "on MiniMax Plan", "on Xiaomi Token Plan Europe"]);
-        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ended_at: None, cut: false, need: None, settling: None, ok: true, secs: 60.0, turns: 1, compaction: false,
+        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, ok: true, secs: 60.0, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: Some(cost), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,
             changes: vec![], bill: Some(crate::session::Bill { model: "m".into(), plan: true, provider: provider.map(String::from), price_m, providers: vec![] }) });
         let mut s = Session::new("", "medium");
@@ -9983,6 +10046,7 @@ mod tests {
         // C5: Done summary colors +added green (th.ok) and −removed red (th.err) separately
         let mut sd = Session::new("", "medium");
         sd.blocks.push(Block::Done(crate::session::Summary {
+            tests: None,
             ended_at: None, cut: false, need: None, settling: None, ok: true, secs: 2.0, turns: 1, compaction: false, cost: 0.0, usage: Default::default(), stopped: false,
             routed_chat: false, run_cost: Some(0.0), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,
             changes: vec![crate::session::FileChange { path: "src/calc.py".into(), added: 1, removed: 2, ..Default::default() }], bill: None,
@@ -10112,7 +10176,7 @@ mod tests {
         s.limits_at = Some(crate::session::unix_now() - 23 * 3600);
         for (k, name) in ["Read", "Edit", "Bash", "mcp__github__create_issue_comment", "mcp__github__search", "mcp__linear__search", "Agent", "Grep", "Glob", "Write", "WebFetch", "TodoWrite"].into_iter().enumerate() {
             for i in 0..(k * 37 % 130 + 1) {
-                s.blocks.push(Block::Tool(Tool { id: format!("{k}-{i}"), name: name.into(), input: serde_json::json!({}), result: Some("ok".into()), error: name == "Bash" && i < 12, started_ms: 0.0, done_ms: Some(if name == "Agent" { 359_000.0 } else { 59_900.0 }), sub: None, at: None, tests: None }));
+                s.blocks.push(Block::Tool(Tool { id: format!("{k}-{i}"), name: name.into(), input: serde_json::json!({}), result: Some("ok".into()), error: name == "Bash" && i < 12, started_ms: 0.0, done_ms: Some(if name == "Agent" { 359_000.0 } else { 59_900.0 }), sub: None, at: None, tests: None, word: None }));
             }
         }
         let v = View { clock_ms: 0.0, since_ms: -445_860_000.0, changed: (0..9).map(|i| Changed { path: format!("services/api-gateway/src/routes/{i}_handlers_of_the_edge.rs"), added: 1_200 + i, removed: 340, from: None, diff: None }).collect(), ..live_view() };
