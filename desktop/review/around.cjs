@@ -336,9 +336,9 @@ const tests = {
         same('what the words said goes along', [(await t.did('commit')).map(pick), (await t.did('push')).map(pick)], [[{ on: 'fix/x' }], [{ to: 'origin', branch: 'fix/x' }]]); await t.done();
       })(),
       (async () => {
-        const t = await ready({ commit: [made({ wait: 3000 })] }, { then: null }); await t.k.press('Control+Enter'); await t.wait(150);
+        const t = await ready({ commit: [made({ wait: 7000 })] }, { then: null }); await t.k.press('Control+Enter'); await t.wait(150);
         await t.list('Refund for a train ticket').click(); await t.wait(250); await t.list('Fix the flaky retry test').click({ button: 'right' }); await t.wait(150); await t.p.getByRole('menuitem', { name: 'Close', exact: true }).click(); await t.wait(250);
-        same('closed by hand with a commit at work: its core stays', [await t.ended(), await t.p.locator('aside a', { hasText: 'Refund for a train ticket' }).first().getAttribute('aria-current')], [false, 'page']); check('until that is made', await t.until(() => t.ended(), 6000) && /Committed one file to fix\/x/.test(await t.toast()), await t.toast()); await t.done();
+        same('closed by hand with a commit at work: its core stays', [await t.ended(), await t.p.locator('aside a', { hasText: 'Refund for a train ticket' }).first().getAttribute('aria-current')], [false, 'page']); check('until that is made', await t.until(() => t.ended(), 12000) && /Committed one file to fix\/x/.test(await t.toast()), await t.toast()); await t.done();
       })(),
       (async () => {
         // more in it than was shown: looked at before it goes out

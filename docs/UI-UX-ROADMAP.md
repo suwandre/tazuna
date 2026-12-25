@@ -879,7 +879,7 @@ page's sentence said "on Studio" a fifth of a second after its first frame; it k
   failed now and then for "load" was this fault. None of 52 now, and one turn moves the page once.
 - *The terminal's window closed.* tazuna ended by a crash after all was saved, each time. The check had sent the signal and left the terminal open; it closes it now.
 
-**Checks on this build.** 864 Rust tests, the desktop's 42, and the 44 self-checks in the window's sources. In the terminal: receipts 68, working 144, transcript 94, welcome 96, cockpit 99,
+**Checks on this build**, 0.16.10 merged into it. 868 Rust tests, the desktop's 42, and the 44 self-checks in the window's sources. In the terminal: receipts 68, working 144, transcript 94, welcome 96, cockpit 99,
 pickers 266, writing 129, continuity 40, recovery 53, states 73. In the window, in Chromium and WebKit: around 200 (new: this review's own), turns 47 (new: conversations in unusual orders),
 automations 92, composer 226, earlier 35, journeys 66, looks 1,652, models 88, motion 104, navigation 81, reading 94, review 98, rich 108, settings 123, work 155, workflows 80, and the
 console without a word. With the machine busy one check in some thousands can fail for its timing; each that did passed when it was run again.
@@ -892,7 +892,8 @@ closes five seconds after the quit, and what was written until then is saved. Th
 and what hangs on an event still happens ([how](DESKTOP.md#architecture)).
 
 **Left for a person:** what review 48 lists, and
-- The Windows and Linux builds: their picture on the clipboard, their shortcut and their clock setting are written, not compiled here. On Windows a Stop ends a commit's hook at once.
+- The Windows and Linux builds: their picture on the clipboard, their shortcut and their clock setting have not run. For Windows the program and the app's shell are type-checked. On Windows a
+  Stop ends a commit's hook at once.
 - The packaged app with its menu bar, and VoiceOver.
 - A conversation with Claude on a subscription: this review ran on scripted and free models.
 - The pages in [benchmarks](benchmarks) keep the old dark: they are of the versions they measured.

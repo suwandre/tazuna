@@ -73,10 +73,11 @@ In the terminal:
 | After going to another conversation | 534 to 540 MB | 113 to 120 MB |
 | Its processor time while a reply is written there | 71% of a core | 22% |
 
-Measured against 0.16.9 on the Mac, by turns: binary 9,836,192 to 10,100,768 bytes (+2.7%); start 6.6 to 7.3 ms and now 6.7 to 7.4 ms, memory in the terminal 9.3 to 9.5 MB and now 9.4 to
-9.5 MB, tool server 2.7 MB both, processor while a reply is drawn 1.4 to 2.4% and now 1.2 to 2.0%; a conversation of 238 MB opens in 1.16 to 1.18 s (1.12 to 1.14), with the same memory. The
-window's main script 930.7 to 1,020.5 kB (302 to 333 kB compressed), its page ready in 79 and 74 ms, now 81 and 79 ms, its memory for scripts 5.98 to 6.16 MB (Chromium, medians of 14, twice).
-Hidden, the window uses no processor time at all, as before.
+Measured against 0.16.10 on the Mac, by turns: binary 9,852,720 to 10,100,768 bytes (+2.5%); memory in the terminal 9.1 to 9.3 MB and now 9.5 to 9.7 MB, tool
+server 2.6 to 2.7 MB; start 6.7 to 6.9 ms and now 6.8 to 7.0 ms, processor while a reply is drawn 1.1 to 1.3% and now 1.1 to 1.8%, both within noise.
+Against 0.16.9, whose window 0.16.10 left as it was: a conversation of 238 MB opens in 1.16 to 1.18 s (1.12 to 1.14), with the same memory. The window's main script 930.7 to 1,020.5 kB
+(302 to 333 kB compressed), its page ready in 79 and 74 ms, now 81 and 79 ms, its memory for scripts 5.98 to 6.16 MB (Chromium, medians of 14, twice). Hidden, the window uses no processor
+time at all, as before.
 What a model is sent is the same: 13 requests of three `--run`s over a local stand-in are alike byte for byte, but for how long the project's own tests took; so no paid quality run. The
 window's checks and what is left to try by hand are in [the review's results](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25).
 
