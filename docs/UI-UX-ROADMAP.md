@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 49 (2026-12-23), the user's answers to Sign-off. All 21 groups are done, approved and released: P0 to D3 in 0.10.0, D4 to D9, C1 to C6, S1, S3 to S5
-and Sign-off in 0.11.0. What needs a person is left (end of the review 49 results); then comes a time of using the app, and another round after it. Record each result with the version,
+Resume here after review 55 (2026-12-25): the round after Sign-off, both clients beside seven harnesses, everything on its list built, not released yet. Before it, all 21 groups below
+were done, approved and released: P0 to D3 in 0.10.0, D4 to D9, C1 to C6, S1, S3 to S5 and Sign-off in 0.11.0. What needs a person is left (end of reviews 49 and 55). Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -309,7 +309,7 @@ without git. "Before" is D5's build. $0.
 | A project in a subfolder | Stage and Revert outside it do nothing | They work |
 | `diff.external`, `color.ui=always` | "No changes" | The changes |
 
-Known limits: Review settles no merge conflicts and makes no commits. A file past 8 MB of diff, or the files past 3,000, are
+Known limits: Review settles no merge conflicts and makes no commits (it does since review 55). A file past 8 MB of diff, or the files past 3,000, are
 counted, not shown. A line edited beyond recognition loses its comment's place (it is sent as it was). The terminal's
 `/diff` was not touched (C2). A Windows or Linux window was not looked at.
 
@@ -825,6 +825,42 @@ down by. The user keeps what was open: "go on" remembers the steps, `/desktop` o
 Two finished fixes came along: Auto-compact on Claude counts from 400K, and a reply that thought until its output limit ends the run.
 
 **Left for a person:** what review 48 lists, without the macOS question.
+
+## Review 55: beside seven harnesses (2026-12-24 to 12-25)
+
+0.16.1 in the terminal and in the window, every tab, menu and movement by hand, over a scripted model and one run on a free model. The same bug report went to opencode and T3 Code
+(windows) and to Claude Code, Codex, opencode, pi, omp and kilo (terminals); the Codex and Claude desktop apps were compared from their documentation. The user took the whole list.
+
+| | Before | Now |
+|---|---|---|
+| **Bugs** | | |
+| The red button, ⌘W, ⌘Q, the Dock's Quit | Every running reply and terminal ended, no question | They ask while something runs, by name, and can close once it is done. ⌘W closes what is on top first |
+| Edit and Fork on your messages | Gone once the conversation was opened again | They stay, after a restart too. A fork ends at its message, a message edited away stays gone |
+| The first message with no model that can run | Lost from the box in 7 of 10 fresh starts (WebKit) | Back in the box, with the reason |
+| An SVG with a viewBox and no size | 0 by 0 px in an answer | At its own units, 240 px wide at least |
+| A command that prints colours | Its codes in the text | Its colours |
+| 2 to the power of (n − 1) in the terminal | `2^n-1`, another number | Raised or in brackets; fractions, sums and sets keep their value too |
+| Your own model server, without Claude | "No model can run yet" | It counts as a model and is started on |
+| Small slips | The chosen row brown under the pointer, messages at the foot centred on the window, half a line of code over a file's name in Review, "[read #1]" on a file, two countdowns on one retry | Gone |
+| **Ideas** | | |
+| The dark theme | Olive brown (#211f1b under the text) | Ink (#171613), every text at 4.5:1 or more |
+| A step | "edited main.rs", Peek, "0.1 s", "Thought, ~17 tokens" before most of them | What came of it: the lines an edit changed, the tests that passed, a time from one second up; a short thought is told by the step it led to. The row opens its diff |
+| The start page's choices | Four pills | One sentence whose words are the choices |
+| The box after the first message | In the middle in one frame, at the foot in the next | It glides there in 260 ms |
+| The terminal's steps | "ran 4 tools, edit ×3, bash ×1, 13 lines" | Each step by its file, command and test count, one line at the end; the ground fills the window |
+| **Added** | | |
+| Commit and pull request | Staging was the end | `c` in Review: one box, what goes in, to which branch and what follows in one sentence; undo; a failure says what helps |
+| Keys | None for the next conversation, the terminal, the sidebar | ⌃Tab, ⌘1 to ⌘9, ⌘J, ⌘B, ⌃⇧G and more, in the Mac's menu bar too |
+| The sidebar | 248 px on every screen | 208 to 400 px, or hidden |
+| The terminal | 33 characters wide at the side | Under the conversation, as wide as it is; the side is one click away |
+| A receipt | To copy as text | As a picture too, dark or light, your own words off it until you pick them |
+| A free model that keeps being refused | 13 tries in 75 s, nothing offered | Another free one, one press away, from the second try on |
+| **Removed** | "How the runs went" on Usage, the Context chip, the title's second half in the header, one of an automation's two switches, "Loopback" in the model list, the two-line note that opened a terminal conversation | |
+
+**Found while building, fixed too.** Going back to a conversation showed a new chat's page on the default model until its core had read it; it stands there at once, as it was left. A first
+message a slow core had not answered was nowhere to be seen. A dialog left the status bar bright and in use. Tab passed every button by in the Mac app. A question left open on another page
+of Settings took the first Escape, and nothing one could see happened. Settings opened from the model picker gave the focus back to nothing. A side chat floating over the conversation had
+two dark bands. The quick-chat shortcut had to be typed as text; now it is pressed. Times stood in 12 hours on a computer set to 24.
 
 ## Blocked or deliberately excluded
 

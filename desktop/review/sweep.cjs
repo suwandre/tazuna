@@ -2629,10 +2629,9 @@ const log = [];
     log.push(`${theme} signed in: ${await p.getByRole("button", { name: "Sign out" }).count()} sign-out, ${await p.getByRole("button", { name: "Other account" }).count()} other-account button (1, 1 wanted)`);
     await esc(p);
     await step(p, `${T}-picker-signed-in`, async () => { await p.getByTitle("Model and effort").click(); await p.keyboard.type("gpt-6"); });
-    // a plan's model picked: the line under the message box says the plan pays (it read as the same model on a paid route)
-    // the second GPT-6.2 Sol: ChatGPT's (the first is SubRouter's)
-    await step(p, `${T}-composer-plan-line`, async () => { await p.getByText("GPT-6.2 Sol", { exact: true }).nth(1).click(); await p.waitForTimeout(500); await esc(p); });
-    log.push(`${theme} plan line: ${JSON.stringify(await p.evaluate(() => [...document.querySelectorAll("span")].map((e) => e.textContent).find((t) => t?.startsWith("→ ")) ?? null))} (→ GPT-6.2 Sol on your ChatGPT plan wanted)`);
+    // a plan's model picked: the plan's row, under the model's name beside SubRouter's (one name, two providers)
+    await step(p, `${T}-composer-plan-line`, async () => { await p.getByRole("dialog", { name: "Model and effort" }).getByRole("button").filter({ hasText: "on your plan" }).first().click(); await p.waitForTimeout(500); });
+    log.push(`${theme} plan's model picked: ${JSON.stringify(await p.getByTitle("Model and effort").innerText())} ("GPT-6.2 Sol, high" wanted)`);
     await esc(p); await esc(p);
     // Google's two (core 0.1.198): their warning first, Google's sign-in in the browser, the account's project, signed in;
     // Antigravity's plan in the picker with Claude among its models

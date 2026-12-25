@@ -881,6 +881,11 @@ ones that can't into "8 more that can't run yet · Show"; Settings says "Key fro
 terminal's words were "in this terminal only") with Save it; Reduce Motion covers Jump to latest and Review's file list;
 Esc in Review gives the focus back to the box; Stop has a name for screen readers. review/audit.cjs reads color(srgb …).
 
+Next (not released), design review 55 ([before and now, line by line](UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25)); it changes these of the notes on this page:
+the grounds of the dark theme (0.1.97's lifted sheet is ink now); the start page's pill for where it runs (0.1.68) is a word of one sentence; the numbers on how your runs went (0.1.18,
+0.1.25, 0.1.68) are off the usage page; Review (0.1.7) also commits, pushes and opens the pull request; the terminal (0.1.144) stands under the conversation, its tab in the work panel a
+choice; the shortcut from anywhere (0.1.15) is pressed in Settings, not typed; ⌘W closes what is on top before the window, and closing asks while something runs; ⌘B hides the sidebar.
+
 0.3.6 (with tazuna 0.3.5). Review's scopes are one switch of three (Uncommitted, Branch, Turn) with the turn picked in a
 menu beside it (ReviewView.tsx `TurnMenu`: newest first, the latest marked, the one in view ticked): a segment per turn ran
 off the header past the thirteenth with no way to reach the rest. Turn goes back to the turn last in view.

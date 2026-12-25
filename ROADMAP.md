@@ -340,6 +340,25 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-25, design review 55 (0.16.1 in the terminal and the window beside opencode, T3 Code, Claude Code, Codex, pi, omp and kilo): the user took the whole list, 8 bugs, 4 ideas,
+  6 things to add and 7 to remove ([what came of each](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25)). Where it changes a direction:
+  - **Review commits, pushes and opens the pull request.** Until now it stopped at staging (review 34: "makes no commits"), so one checked every piece here and then went to a terminal to
+    finish. The core does the steps with git and `gh`, no model needed; the words are typed, or written by a model when asked. What goes in is what was on screen: if a file moved since,
+    nothing is written and the box says so. Nothing is pushed unless the sentence on the button's side says so, and the last choice is kept per folder.
+  - **Closing asks while something runs, and ⌘W closes what is on top.** The red button, ⌘W, ⌘Q and the Dock's Quit ended every reply and terminal without a word, and in the apps people come
+    from ⌘W closes a tab. The question names what would stop and can wait for it. Nothing asks when nothing runs.
+  - **The dark theme is ink, not brown.** The grounds of 2026-11-21 (#211f1b under the text) read as olive beside every other window's dark. Now #171613, near black with a trace of warmth,
+    each text level still at 4.5:1 or more on every ground it stands on, and the same ink in the terminal. Light is unchanged.
+  - **Less is said twice.** No stripe on your messages, no row for a thought of a few words, no time under a second, no chip that repeats the pill beside it. In return a step says what it did:
+    the lines an edit changed, how many tests passed. The title comes into the header once your first message has scrolled away.
+  - **The start page says what will happen in one sentence** ("In api-gateway on main, with Opus 5.6, high. It asks before risky commands."), as an automation does. Four pills left it to
+    the reader how project, model and rights belong together, and the rights are what one has to know before Enter.
+  - **The terminal stands under the conversation.** In the work panel's 300 px it was 33 characters wide and every line of a test run broke. The panel is still one click away.
+  - **A receipt can be shared as a picture.** An honest receipt per answer is what no other harness here has, and until now nobody else could see one. Made in the window, sent nowhere: it is
+    copied or saved, and your own words stay off it until you pick them.
+  - **A free model that keeps being refused offers another free one**, from its second try on: one tried 13 times in 75 seconds and never offered any. One press, never by itself, never a paid
+    one, since a provider is never changed for the user (review 27's rule).
+  - **"How the runs went" is off the usage page.** It was there to tune tazuna, and its user can do nothing with it. `bench/realuse.py` prints the same numbers.
 - 2026-12-24, pictures, diagrams and tables in answers (the user asked whether tazuna should show what chatgpt.com does). Taken: what helps with code. Pictures where the answer names
   them, Mermaid's six kinds that fit code, tables that sort, copy and turn into bars. Left out: shopping carts, badges as decoration, and pictures from the web that load by themselves,
   since a picture's address can carry out what the agent has read, and tells its server that you read the answer. They wait for a click, with the whole address shown. The size was

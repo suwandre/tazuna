@@ -16,6 +16,42 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased: commit from Review, a darker dark, and the rest of design review 55
+
+What changes for you in the desktop app:
+
+- **Closing asks first while something runs.** The red button, ⌘W, ⌘Q and the Dock's Quit ended every running reply and terminal without a word. Now the question names what would stop, and
+  "Close when they are done" waits for it. ⌘W closes what is on top first: a terminal, a menu, a page, the conversation, and only then the window.
+- **Review can finish the job.** `c` or "Commit…" opens a box: write what changed, or have a model write it, and one sentence says what the button does ("Commit all 6 files to
+  fix/retry-backoff, and push it to GitHub."). Its words are the choices: what goes in, the branch, and whether it is pushed or becomes a pull request. Undo takes the commit back. If a step
+  fails it says why and what helps.
+- **Edit and Fork stay on your messages** when you open another conversation and come back, and after a restart.
+- **A first message is never lost.** One that could not be sent vanished from the box in most fresh starts on a Mac. It is back in the box with the reason.
+- **The dark theme is darker**, ink in place of olive brown, in the terminal too. Your messages have no stripe any more, and the box no blue ring while you type.
+- **A step says what came of it**: the lines an edit changed, how many tests passed. Times under a second are gone, and so are rows such as "Thought, ~17 tokens": a
+  short thought is told by the step it led to. A file's row opens its diff.
+- **The start page says what will happen in one sentence**: project, branch, model, and what it may do without asking. Click a word to change it. The box then glides to its place.
+- **Keys to get around**: ⌃Tab and ⌘1 to ⌘9 for conversations, ⌘J for the terminal, ⌘B for the sidebar, ⌃⇧G for Review; in the Mac's menu bar too. ⌘/ lists them.
+- **The sidebar can be hidden or made wider, and the terminal stands under the conversation**, as wide as it is. At the side it was 33 characters wide.
+- **A receipt can be shared as a picture**, dark or light, to copy or save. What you asked is left out unless you switch it on.
+- **Another free model is one press away** when the one you picked keeps being refused. Nothing switches by itself.
+- **Pictures and colours show.** A drawing that names no size was 0 pixels large, and a command's colours stood as codes in its output.
+- **Your own model server counts as a model.** Without Claude the start page said "No model can run yet" beside a server that worked.
+- **Going back to a conversation shows it at once**, as you left it. The shortcut for a new chat is pressed in Settings, not typed. Times follow your computer's 12 or 24 hours.
+- Gone: "How the runs went" on the usage page, the Context chip and half the title in the header, one of an automation's two switches, "Loopback" in the model list.
+
+In the terminal:
+
+- **It says what happened.** "ran 4 tools, edit ×3, bash ×1, 13 lines" is now each step by its file, its command, its tests and its changed lines, with one line at the end. Files a command
+  changed are named too.
+- **Formulas keep their value.** 2 to the power of (n − 1) was written `2^n-1`, another number. Powers are raised or in brackets, fractions, sums and sets as well.
+- **The `/` menu starts with the everyday commands**, and a name typed whole comes first.
+
+Measured against 0.16.6 on the Mac: binary 9,786,576 to 9,968,496 bytes (+1.9%); start 6.8 and 6.5 ms to 6.7 and 6.6 ms, window memory 9.3 and 9.2 MB to 9.5 and 9.3 MB, tool server 2.7 MB
+both. The window's main script 930.8 to 1,007.7 kB (304 to 331 kB compressed), its page ready in 75 ms, now 80 and 81 ms, its memory 5.98 to 6.08 MB (Chromium, medians of 14, twice).
+What a model is sent is the same: 9 requests of two `--run`s over a local stand-in are alike byte for byte, but for how long the project's own tests took; so no paid quality run. The
+window's checks and what is left to try by hand are in [the review's results](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25).
+
 ## 0.16.6 (2026-12-25): a long answer is no longer cut off after 15 minutes
 
 What changes for you:

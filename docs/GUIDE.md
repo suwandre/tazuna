@@ -27,6 +27,40 @@ Open a folder and select a model. To add a provider, open **Settings → Provide
 conversations: `/desktop` in the terminal opens the one you are in there, and **Open conversation in CLI** in the folder's menu goes the other way.
 It can stay open in both. What you send in one shows in the other; while one works, the other keeps your message in the box.
 
+On the start page, the sentence under the message box says what goes with your first message: the project and branch, the model, and what it may do without asking.
+Click a word in it to change it.
+
+### Commit and open a pull request
+
+Open **Review** and press `c`, or choose **Commit…** in the work panel. Write what changed and why. The sentence beside the button says what it does, for example
+"Commit all 6 files to fix/retry-backoff, and push it to GitHub." Click its words to commit only what you staged, to start a new branch, to push, or to open a pull request.
+
+- **Write it for me** has a model write the message from the changes: Claude Haiku on your plan, or the conversation's own model on an API key.
+- Nothing is committed if a file changed after you looked at it, and a key or password in the changes is shown to you first.
+- **Undo** takes the commit back while nothing else came after it.
+- Pull requests need GitHub's [`gh`](https://cli.github.com), signed in once with `gh auth login`.
+
+### Share a receipt
+
+Click what an answer cost to see its receipt. **Copy** takes it as text. **Picture…** makes a picture of it, dark or light, to copy or save. The picture is drawn on
+your computer and sent nowhere. What you asked is left out unless you switch it on.
+
+### Keys
+
+| Task | macOS | Windows and Linux |
+| --- | --- | --- |
+| Next or previous conversation | `⌃Tab`, `⌃⇧Tab` | `Ctrl+Tab`, `Ctrl+Shift+Tab` |
+| The first nine conversations | `⌘1` to `⌘9` | `Ctrl+1` to `Ctrl+9` |
+| Review the changes | `⌃⇧G` | `Ctrl+Shift+G` |
+| The terminal | `⌘J` | `Ctrl+J` |
+| The sidebar, the work panel | `⌘B`, `⌘\` | `Ctrl+B`, `Ctrl+\` |
+| Close what is on top, then the conversation, then the window | `⌘W` | `Ctrl+W` |
+| A new chat, from any app | `⌥Space` | `Ctrl+Alt+Space` |
+| All keys | `⌘/` | `Ctrl+/` |
+
+To change the key for a new chat, open **Settings → General**, click it and press the keys you want. While a reply or a command runs, closing the window or quitting
+asks first; **Close when they are done** closes the window once they have finished.
+
 ## Sessions
 
 Use `tazuna -c` to continue the latest session in this repository, or `/resume` to choose one; `p` there pins it. `tazuna --resume ID`
@@ -157,7 +191,7 @@ An empty list disables the override. Omit `default`; tazuna adds it.
 
 tazuna reads the model's context size from the same list when a conversation starts: `context_length`, `max_model_len` (vLLM)
 or `meta.n_ctx` (llama.cpp). It keeps a quarter of it free for the reply, 16,384 tokens at most, and compacts the conversation
-before the rest is full (Settings › Auto-compact, 90% by default). A server that lists no size still works: the conversation
+before the rest is full (Settings › General › Auto-compact, 90% by default). A server that lists no size still works: the conversation
 is compacted once the server refuses a request or cuts a reply off. To set the size yourself, start tazuna with
 `TAZUNA_CONTEXT_WINDOW=65536`.
 

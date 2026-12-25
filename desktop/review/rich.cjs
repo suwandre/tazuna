@@ -17,7 +17,7 @@ const system = `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bi
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { window.__clip.push(t); } } });
   const pic = (w, h) => "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><rect width="100%" height="100%" fill="#5b8"/></svg>');
   T.invoke = async (cmd, args, o) => {
-    if (cmd === "image_data") { window.__asked.push(args.path); const m = /(\\d+)x(\\d+)[^/]*\\.\\w+$/.exec(args.path); if (/broken/.test(args.path)) return "data:image/png;base64,AAAA"; if (/huge/.test(args.path)) throw "larger than 8 MB"; if (!m) throw "No such file or directory (os error 2)"; return pic(m[1], m[2]); }
+    if (cmd === "image_data") { window.__asked.push(args.path); const m = /(\\d+)x(\\d+)[^/]*\\.\\w+$/.exec(args.path); if (/broken/.test(args.path)) return "data:image/png;base64,AAAA"; if (/huge/.test(args.path)) throw "larger than 8 MB"; const v = /drawn-(\\d+)-(\\d+)\\.svg$/.exec(args.path); if (v) return "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + v[1] + " " + v[2] + '"><rect width="100%" height="100%" fill="#5b8"/></svg>'); if (!m) throw "No such file or directory (os error 2)"; return pic(m[1], m[2]); }
     if (cmd === "web_image") { window.__web.push(args.url); await new Promise((r) => setTimeout(r, 60)); if (/fails/.test(args.url) && window.__web.filter((u) => u === args.url).length < 2) throw "the site could not be reached"; return pic(800, 500); }
     return inv(cmd, args, o); }; })()`;
 
@@ -58,6 +58,9 @@ const parts = {
     check('in a table the two are beside each other', b.old[2] === b.new[2] && b.old[1] <= 221, [b.old, b.new]);
     same('what is only named is under the answer, once', await t.p.evaluate(() => [...document.querySelectorAll('[data-msg] > :not(.prose-answer) [data-pic]')].map((e) => e.dataset.pic)), ['out/320x200.png']);
     same('nothing goes sideways', await sideways(t), [0, 0]); same('nothing came from the web', t.net, []);
+    // (review 55: a drawing with a viewBox and no size was 0 by 0 px)
+    await t.show('The chart:\n\n![Latency](out/drawn-500-300.svg)\n\nAnd the mark:\n\n![Mark](out/drawn-24-24.svg)');
+    same('a drawing that names no size stands at its own units, an icon large enough to see', await t.p.evaluate(() => [...document.querySelectorAll('.prose-answer .tz-pic img')].map((i) => { const r = i.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })), [[500, 300], [240, 240]]);
     await t.show('Gone: ![An old chart](out/gone.png)\n\n![Not one](out/broken.png)\n\n![](out/huge.png)\n\n![Far](//server/share/1x300x200.png) ![](file:////server/share/2x300x200.png) ![](%5C%5Cserver/3x300x200.png), `//server/share/4x300x200.png`');
     const says = (await t.a.last().innerText()).replace(/\n+/g, ' | '); check('one that is gone, broken or too large says so', /An old chart \| out\/gone\.png \| There is no file there \| Not one \| out\/broken\.png \| Not a picture \| out\/huge\.png \| Larger than 8 MB \| Open/.test(says), says);
     same("another computer's is never asked for", await t.p.evaluate(() => window.__asked.filter((p) => /server/.test(p))), []); check('and says why', /Not on this computer, so it is not loaded/.test(says), says);
