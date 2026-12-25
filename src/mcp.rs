@@ -392,7 +392,26 @@ impl Server {
         if p.is_absolute() { p.to_path_buf() } else { self.root.join(p) }
     }
 
+    /// Bash's directory is gone (a command removed the folder it stood in): every later command failed to start, with "No such
+    /// file or directory" and no word on why (79 calls in 4 of 148 Terminal-Bench runs, 56 in one, 2026-12-24). It goes
+    /// back to the project root. A command that begins with a `cd` to an absolute path runs there as asked; any other was
+    /// meant for the folder that is gone (`rm -rf *`), so it is not run in another one.
+    fn back_from_gone(&mut self, command: &str) -> Option<String> {
+        if self.cwd.is_dir() || !self.root.is_dir() {
+            return None;
+        }
+        let gone = std::mem::replace(&mut self.cwd, self.root.clone());
+        let to = command.trim_start().strip_prefix("cd ").map(|c| c.trim_start().trim_start_matches(['"', '\'']));
+        if to.is_some_and(|c| c.starts_with('/') || c.starts_with('~') || c.as_bytes().get(1) == Some(&b':')) {
+            return None;
+        }
+        Some(format!("[not run: bash's directory {} no longer exists. Bash is now in {}; send the command again if it is meant for there]", gone.display(), self.cwd.display()))
+    }
+
     fn bash(&mut self, command: &str, timeout: Duration) -> String {
+        if let Some(note) = self.back_from_gone(command) {
+            return note;
+        }
         // Git Bash's $PWD is /c/...; `pwd -W` gives the C:/... path Windows programs read
         let pwd = if cfg!(windows) { "$(pwd -W)" } else { "$PWD" };
         // model providers' keys are out of the command's environment, and unset after the login shell's profile too (it
@@ -949,6 +968,28 @@ fn cap(s: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn bash_goes_on_after_its_directory_is_removed() {
+        let root = std::env::temp_dir().join(format!("tz-gone-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        std::fs::write(root.join("keep.txt"), "k").unwrap();
+        let mut s = super::Server::new(root.clone());
+        let mut run = |c: &str| s.bash(c, std::time::Duration::from_secs(20));
+        let leave = |run: &mut dyn FnMut(&str) -> String| {
+            std::fs::create_dir_all(root.join("work")).unwrap();
+            run("cd work");
+            std::fs::remove_dir_all(root.join("work")).unwrap();
+        };
+        leave(&mut run);
+        let r = run("rm -rf *");
+        assert!(r.starts_with("[not run: bash's directory") && root.join("keep.txt").exists(), "meant for the folder that is gone: {r}");
+        assert!(run("ls").contains("keep.txt"), "in the project root from then on");
+        leave(&mut run);
+        let r = run(&format!("cd \"{}\" && ls", root.display().to_string().replace('\\', "/")));
+        assert!(r.contains("keep.txt") && !r.contains("not run"), "a cd to an absolute path needs no second try: {r}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// A write is whole or not at all, and the file stays what it was: its rights, a link to it, its other names.
     #[cfg(unix)]
     #[test]
