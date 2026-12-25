@@ -81,9 +81,19 @@ What strangers can do there is limited: eight phones for a computer at once; one
 A newer page is looked for when it is opened, whenever you come back to it, and when the computer is reached again, as after an update of tazuna. It takes the old one's place where you were: at once while you have not touched anything, else the
 next time you come back; not while a picture is held.
 
-On an iPhone's Home Screen the page begins below the clock (`apple-mobile-web-app-status-bar-style` is `default`, which iOS reads once, when the page is added). Until 0.17.0 it drew behind the clock, and iOS 27 ends such a page 62 points too
-early, with nothing to be drawn there ([WebKit bug 313800](https://bugs.webkit.org/show_bug.cgi?id=313800)). iOS 26 and later also blurs what is under the clock, and a title just below it, unless a bar of one color is fixed to the top edge. It looks at that bar when
-something fixed comes or goes, and forgets it when the keyboard closes, so the page tells it again after that, after it opened and when you come back (`Edge` in `desktop/phone/bits.tsx`). No check here can show the blur: only an iPhone can.
+On an iPhone's Home Screen the page begins below the clock (`apple-mobile-web-app-status-bar-style` is `default`). iOS reads that once, from the page as it stands in Safari when it is added, and the icon keeps it for good. A page Safari had kept from
+before would give its old setting and its old code, so the page there makes way for a newer one, and begins again for the code of a link opened later (`putsOn` in `desktop/phone/pair.tsx`).
+
+iOS 26 and later lays a blur over the clock and 40 points below it, a screen's title too. Three things were found in Apple's simulator (iOS 27.3), where the blur is a view of its own, 102 points high, that a UI test can list:
+
+| | blur |
+| --- | --- |
+| begins below the clock, a bar of one color fixed to the top edge (`Edge` in `desktop/phone/bits.tsx`) | off: at the start, with the keyboard, after it, in light and dark, behind a sheet |
+| begins below the clock, nothing fixed to the top edge | on |
+| begins under the clock (`black-translucent`, icons from before 0.17.0) | on, with a bar or without |
+
+So in an icon of the last kind the title goes 28 points lower (`.under` in `style.css`), and what iOS 27 cuts off such a page at its bottom ([WebKit bug 313800](https://bugs.webkit.org/show_bug.cgi?id=313800)) is not left free twice. iOS paints the strip
+under the clock in the bar's color and follows it, so the bar goes darker with the page when a sheet opens. The simulator draws the blur weaker than a phone does below the clock: ask for the view, not for how a picture looks.
 
 ## What it costs
 

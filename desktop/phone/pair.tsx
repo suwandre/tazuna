@@ -12,6 +12,10 @@ const nav = navigator as Navigator & { standalone?: boolean };
 export const iPhone = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1), installed = nav.standalone === true || matchMedia("(display-mode: standalone)").matches;
 /** On an iPhone only what is on the Home Screen can tell the user something. */
 export const toInstall = iPhone && !installed;
+/** It shows how to put it there. iOS takes the page as it stands then, its code and how it begins at the clock: an older one
+ *  the browser kept, or the code from before, would stay on the Home Screen for good (main.tsx makes way for a newer one). */
+export const putsOn = () => toInstall && app.at.page === "pair" && !new URLSearchParams(location.search).has("here");
+addEventListener("hashchange", () => { if (linked()) location.reload(); });
 const site = `${location.protocol === "https:" ? "wss" : "ws"}://${location.host}`;
 /** The code a scanned link carries, after its `#`: it never leaves the phone with a request. Beside it where the computer is
  *  reached: `r`, its room at the relay, or `w`, its name in the user's Tailscale network; neither: where this page is from. */
@@ -21,7 +25,7 @@ const phoneName = () => { const u = navigator.userAgent, m = /Android[^;)]*;\s*(
 
 export function Pair() {
   const a = useApp(), [link] = useState(linked), [code, setCode] = useState(""), [number, setNumber] = useState<string | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false), [done, setDone] = useState<Pc | null>(null), begun = useRef(false);
-  const install = toInstall && !new URLSearchParams(location.search).has("here");
+  const install = putsOn();
   /** `at`: from a link; without, it was typed, and the relay knows where */
   const go = async (secret: Uint8Array<ArrayBuffer>, at?: string) => {
     setBusy(true); setError("");

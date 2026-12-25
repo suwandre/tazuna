@@ -23,24 +23,9 @@ export const Mark = ({ size }: { size: number }) => (
 export const Sep = () => <span className="sep" />;
 /** It works: the turning ring of the desktop's list, wherever a conversation is at work. */
 export const Ring = ({ size = 15 }: { size?: number }) => <span className="ring spin" aria-hidden="true"><Icon n="ring" size={size} w={2.25} /></span>;
-/** Behind an iPhone's clock (style.css `.edge`): on every screen, and on what covers one. iOS forgets it when the keyboard
- *  goes, and can have looked before it had made room for the clock: the title below was blurred until the phone went from
- *  light to dark. So it is told again, after each of those, and once more when what moved has come to rest: by a color nobody
- *  can tell from the last one, and by something fixed that comes or goes, which is what makes iOS look. The bar itself stays:
- *  after the first touch a new one may not be looked at. */
-export function Edge() {
-  const [n, again] = useReducer((x: number) => x + 1, 0);
-  useEffect(() => {
-    if (!document.documentElement.classList.contains("ios")) return;
-    let all: ReturnType<typeof setTimeout>[] = [];
-    const tell = () => { all.forEach(clearTimeout); all = [60, 350, 800, 1600].map((ms) => setTimeout(again, ms)); };
-    const on = [[window, "resize"], [window.visualViewport, "resize"], [document, "focusout"], [document, "visibilitychange"], [matchMedia("(prefers-color-scheme: dark)"), "change"]] as [EventTarget | null, string][];
-    on.forEach(([t, e]) => t?.addEventListener(e, tell));
-    tell();
-    return () => { all.forEach(clearTimeout); on.forEach(([t, e]) => t?.removeEventListener(e, tell)); };
-  }, []);
-  return <><i className={`edge ${n % 2 ? "odd" : ""}`} aria-hidden="true" />{n % 2 > 0 && <i className="edge look" aria-hidden="true" />}</>;
-}
+/** Behind an iPhone's clock (style.css `.edge`): on every screen, and on what covers one. iOS paints the
+ *  strip under its clock in the bar's color: `dim` where the screen is darker for a sheet. */
+export const Edge = ({ dim }: { dim?: boolean }) => <i className={`edge ${dim ? "dim" : ""}`} aria-hidden="true" />;
 export const Parts = ({ of }: { of: ReactNode[] }) => <>{of.filter((p) => p != null && p !== false && p !== "").map((p, i) => <span key={i}>{i > 0 && <Sep />}{p}</span>)}</>;
 
 export const nameOf = (dir: string) => dir.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || dir;
