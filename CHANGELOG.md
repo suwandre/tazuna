@@ -1085,7 +1085,7 @@ runs judged from the work they left.
 | tazuna 0.4.27 | 271 / 272 | 33 / 39, 2 timeouts | 1.3 M / 7.2 M | **7.66** | **6.33** |
 | OMP | 271 / 272 | 32 / 38, 2 timeouts | 1.2 M / 8.3 M | 7.56 | 6.25 |
 | Freehand | 257 / 272 | not run | 1.0 M | 7.28 | not run |
-| OpenCode | 271 / 272 | not run | (under-reported) | 7.22 | not run |
+| OpenCode | 271 / 272 | not run | 0.8 M (corrected 2026-12-25) | 7.22 | not run |
 | pi | 248 / 248, 1 timeout | 30 / 32, 3 timeouts | 0.6 M / 4.4 M | 7.00 | 6.04 |
 
 - tazuna comes first under the judge on both task sets, as on DeepSeek V4.1 Flash, but every gap to the next harness is
@@ -1244,7 +1244,10 @@ the most expensive setup down and stopped at the night's 99% rule, so Sonnet hig
 - tazuna is the one harness with every shape-task test passed at both levels; the judges put it first on the shape tasks
   at high (both) and at low (Astra; Sol has pi and OpenCode 0.23 and 0.04 ahead). On Go all five are within 0.65 under either judge:
   noise.
-- OpenCode's token counts (0.5-1.7 M input against 4.6-64 M for the others) look under-reported and are not compared.
+- OpenCode's token counts were ours to get wrong (corrected 2026-12-25): it already reports input without the cache reads, and
+  our parser took them off again, so every row had a negative input. Put right, it sent 6.8 / 5.9 M on the shape tasks and
+  54.5 / 32.8 M on Go (high / low). At one list price for all ($0.30 / 0.006 / 1.20 per M) the 84 runs cost: tazuna $3.82, pi
+  $3.94, OpenCode $4.01, Freehand $4.12, OMP $4.74. On the shape tasks alone OpenCode is 4% cheaper than tazuna.
 - An effort probe on the same model (six questions): none 3.6k tokens and 2 of 6 right, low 8.5k and 6 of 6, high 10k
   and 6 of 6.
 

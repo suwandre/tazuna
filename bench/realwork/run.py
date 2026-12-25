@@ -1409,7 +1409,7 @@ def run_opencode_sub(h, w, prompt, then=None):
     t = BENCH_HOMES / base_name(h) / "transcripts"  # where leakscan.py looks
     t.mkdir(parents=True, exist_ok=True)
     (t / f"{w.name}.jsonl").write_text("".join(r.stdout for r in rs))
-    return both_replies([parse_opencode(r, cached_in_input=pid != "mistral") for r in rs])
+    return both_replies([parse_opencode(r) for r in rs])
 
 
 def run_cmd_sub(h, w, prompt):
@@ -1581,9 +1581,10 @@ def run_omp_dvn(h, w, prompt, then=None):
     (t / f"{w.name}.jsonl").write_text("".join(r.stdout for r in rs))
     return both_replies([parse_pi_events(r.stdout, r.stderr, r.returncode) for r in rs])
 
-def parse_opencode(r, cached_in_input=True):
-    """`cached_in_input`: the step's input counts its cache reads too (the OpenAI-compatible SDK); @ai-sdk/mistral's leaves
-    them out (a probe's second call: input 88, cache read 6528)."""
+def parse_opencode(r):
+    """OpenCode's `input` leaves out what came from the cache, with every provider (`nonCachedInputTokens` in its
+    packages/core/src/session/usage.ts). Until 2026-12-25 the cache reads were taken off once more here: in older rows whose
+    `inp` is negative, the input sent is `inp + cache_r`."""
     tok, turns, final = dict(inp=0, cache_w=0, cache_r=0, out=0), 0, ""
     for line in r.stdout.splitlines():
         try:
@@ -1595,7 +1596,7 @@ def parse_opencode(r, cached_in_input=True):
             t = part.get("tokens") or {}
             c = t.get("cache") or {}
             turns += 1
-            tok["inp"] += t.get("input", 0) - (c.get("read", 0) if cached_in_input else 0)
+            tok["inp"] += t.get("input", 0)
             tok["cache_r"] += c.get("read", 0)
             tok["cache_w"] += c.get("write", 0)
             tok["out"] += t.get("output", 0) + t.get("reasoning", 0)
