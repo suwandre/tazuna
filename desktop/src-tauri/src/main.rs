@@ -2381,7 +2381,7 @@ async fn console_learned(app: AppHandle, provider: String) -> Result<Option<serd
     }))
 }
 
-/// Closing the main window ends every reply and terminal in it, and until 0.18 it did without a word (review 55). The page
+/// Closing the main window ends every reply and terminal in it, and until 0.17 it did without a word (review 55). The page
 /// says when something begins or ends to run (`busy`); while something does, a close (the window's button, ⌘W, ⌘Q, Quit in
 /// the Dock, logging out) is asked about in the page first (`leaving`), which says what is to happen (`leave`).
 /// `asked`: how often it was; `heard`: the last ask the page took.

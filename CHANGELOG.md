@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: commit from Review, a darker dark, and the rest of design review 55
+## 0.17.0 (2026-12-26): commit from Review, a darker dark, and a Mac app that stays light
 
 What changes for you in the desktop app:
 

@@ -1,5 +1,5 @@
 //! A run of steps, folded (zen): a row for each thing it did, by its own name. The files it read, each command and how it
-//! went, each file it changed with its lines, the first change shown. Until 0.18 it was one line that counted tools ("⌁ ran 4
+//! went, each file it changed with its lines, the first change shown. Until 0.17 it was one line that counted tools ("⌁ ran 4
 //! tools   edit ×3  bash ×1   13 lines ▸"): it named no file and no command, and every change was behind ctrl-o (review 55).
 //! A click opens what a row stands for where it stands; ctrl-o opens every step of the conversation.
 

@@ -881,7 +881,7 @@ ones that can't into "8 more that can't run yet · Show"; Settings says "Key fro
 terminal's words were "in this terminal only") with Save it; Reduce Motion covers Jump to latest and Review's file list;
 Esc in Review gives the focus back to the box; Stop has a name for screen readers. review/audit.cjs reads color(srgb …).
 
-Next (not released), design review 55 ([before and now, line by line](UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25)); it changes these of the notes on this page:
+0.17.0, design review 55 ([before and now, line by line](UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25)); it changes these of the notes on this page:
 the grounds of the dark theme (0.1.97's lifted sheet is ink now); the start page's pill for where it runs (0.1.68) is a word of one sentence; the numbers on how your runs went (0.1.18,
 0.1.25, 0.1.68) are off the usage page; Review (0.1.7) also commits, pushes and opens the pull request; the terminal (0.1.144) stands under the conversation, its tab in the work panel a
 choice; the shortcut from anywhere (0.1.15) is pressed in Settings, not typed; ⌘W closes what is on top before the window, and closing asks while something runs; ⌘B hides the sidebar.
@@ -922,7 +922,7 @@ machine. Saving doesn't switch models; select a saved model to use it. Models ca
 for discovery, refresh and manual setup.
 
 0.1.173: installing an update no longer stops a running reply: the update downloads, says "Update ready: tazuna
-restarts once the work here is done" while any reply runs (or, since 0.18, a commit or a push), then installs and restarts. Since 0.18 it asks first where a command in a terminal would end with it. From this version's next update on.
+restarts once the work here is done" while any reply runs (or, since 0.17, a commit or a push), then installs and restarts. Since 0.17 it asks first where a command in a terminal would end with it. From this version's next update on.
 
 0.1.172 (with tazuna 0.1.269): a model's longer notes between its steps fold into the steps once the reply has an
 answer of its own after them; with only a short last line ("Done.") they stay the answer. A side chat of a home

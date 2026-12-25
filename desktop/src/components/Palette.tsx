@@ -180,7 +180,7 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
   );
 }
 
-/** The window's keys by what they are for (one list of twenty-one until 0.18, with no key to another conversation, Review or
+/** The window's keys by what they are for (one list of twenty-one until 0.17, with no key to another conversation, Review or
  * the terminal in it). Several keys of one row are apart by a space: each is a key of its own on the sheet. */
 const SHORTCUTS: [string, [string, string][]][] = [
   ["Conversations", [["⌘N", "New chat"], ["⌘O", "Open a folder"], ["⌘K", "Search and commands"], ["⌃Tab ⌃⇧Tab", "Next, previous"], ["⌘1 … ⌘9", "The first nine in the sidebar"], ["⌘W", "Close what is on top"]]],

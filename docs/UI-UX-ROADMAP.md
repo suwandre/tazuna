@@ -1,6 +1,6 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 55 (2026-12-25): the round after Sign-off, both clients beside seven harnesses, everything on its list built, not released yet. Before it, all 21 groups below
+Resume here after review 55 (2026-12-25): the round after Sign-off, both clients beside seven harnesses, everything on its list built and released in 0.17.0. Before it, all 21 groups below
 were done, approved and released: P0 to D3 in 0.10.0, D4 to D9, C1 to C6, S1, S3 to S5 and Sign-off in 0.11.0. What needs a person is left (end of reviews 49 and 55). Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.

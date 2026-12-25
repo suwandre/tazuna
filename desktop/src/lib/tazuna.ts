@@ -594,7 +594,7 @@ export const core = {
   /** what the terminal had not sent in a conversation resumed here, for its box (newer cores) */
   onUnsent: (cb: (m: { text: string }, tid: string) => void) => on<{ text: string }>("unsent", cb),
   /** The earlier conversation asked for (`resumeIn`) has been read, or is not there: the next view has it, or says why (core
-   * 0.18.0 on). */
+   * 0.17.0 on). */
   onResumed: (cb: (tid: string) => void) => on<{ id: string }>("resumed", (_, tid) => cb(tid)),
   trust: () => to("trust"),
   /** the automations (lib/automations.ts): the list, answered as `automations` and sent again whenever one changes or runs;
