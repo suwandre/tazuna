@@ -26,7 +26,7 @@ export type Work = {
   checks: { cmd: string; ok?: boolean; secs: number; none?: string; undone?: boolean }[];
   pr?: Pr | null;
   folder?: string | null;
-  review?: (path?: string) => void; openPr?: () => void;
+  review?: (path?: string) => void; openPr?: () => void; /** the review with its box: a commit, a pull request */ commit?: () => void; newPr?: () => void;
   /** a message to the agent (the PR section's "Ask tazuna to open one") */
   ask?: (text: string) => void;
   /** the conversation as the core sends it, and the window's id for it: the Stats read its calls (the user, 2026-11-25) */
@@ -101,7 +101,8 @@ export function ChangesSection() {
         {made.length > 0 && side.length > 0 && !showSide && <button onClick={() => setShowSide(true)} title={side.map((f) => f.path).join("\n")}
           className="mt-0.5 flex min-h-6 w-full items-center gap-2 py-[3px] text-left text-[12px] text-faint hover:text-ink">
           <span className="flex-1">{side.length} generated file{side.length === 1 ? "" : "s"} (caches, build output)</span><span className="text-accent-ink">Show</span></button>}
-        {w.review && <div className="mt-2 flex gap-1.5"><button onClick={() => w.review!()} title="Go through the uncommitted changes piece by piece: stage or revert" className={btn}>Review</button></div>}
+        {w.review && <div className="mt-2 flex gap-1.5"><button onClick={() => w.review!()} title="Go through the uncommitted changes piece by piece: stage or revert" className={btn}>Review</button>
+          {w.commit && <button onClick={w.commit} title="Commit what changed, and push it or open a pull request with it" className={btn}>Commit…</button>}</div>}
       </>}
     </Section>
   );
@@ -141,7 +142,8 @@ export function PrSection() {
           {said && <><Sep /><span className={said.tone === "bad" ? "text-bad" : said.tone === "ok" ? "text-ok" : ""}>{said.text}</span></>}</div>
         {p.stale && <div className="text-[11.5px] text-faint" title={p.stale}>As last read: GitHub did not answer since</div>}
       </>}
-      {p.none ? w.ask && <div className="mt-2 flex gap-1.5"><button onClick={() => w.ask!(OPEN_PR)} title="tazuna commits what is ready, pushes the branch and opens it with gh" className={btn}>Ask tazuna to open one</button></div>
+      {p.none ? (w.newPr || w.ask) && <div className="mt-2 flex flex-wrap gap-1.5">{w.newPr && <button onClick={w.newPr} title="In the branch's review: a title, what changed, and it is open" className={btn}>Open one…</button>}
+          {w.ask && <button onClick={() => w.ask!(OPEN_PR)} title="tazuna commits what is ready, pushes the branch and opens it with gh" className={btn}>Ask tazuna to</button>}</div>
         : w.openPr && <div className="mt-2 flex gap-1.5"><button onClick={w.openPr} className={btn}>Checks and reviews</button></div>}
     </Section>
   );

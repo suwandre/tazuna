@@ -635,6 +635,14 @@ pub fn spawn_tree(cmd: &mut Command) -> std::io::Result<(std::process::Child, Tr
 }
 
 impl Tree {
+    /// Asks the command and everything it started to end (git then takes its lock files with it); Windows has only the stop.
+    pub fn ask_to_end(&self) {
+        #[cfg(unix)]
+        let _ = Command::new("kill").args(["-TERM", "--", &format!("-{}", self.pid)]).stderr(std::process::Stdio::null()).status();
+        #[cfg(windows)]
+        self.kill();
+    }
+
     /// Stops the command and everything it started.
     pub fn kill(&self) {
         #[cfg(unix)]

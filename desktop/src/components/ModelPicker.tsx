@@ -20,7 +20,7 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width
   useLayoutEffect(() => {
     const el = box.current, anchor = el?.parentElement;
     if (!el || !anchor) return;
-    const card = anchor.closest("[data-composer]") ?? anchor;
+    const card = anchor.closest("[data-composer], [data-commit]") ?? anchor;
     let clip: Element | null = card.parentElement;
     while (clip && clip !== document.body && !/auto|scroll|hidden/.test(getComputedStyle(clip).overflowY)) clip = clip.parentElement;
     const boundary = clip ?? document.body;

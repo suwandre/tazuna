@@ -283,10 +283,10 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 /* break-word: a long link, path or unbroken word wraps inside the sheet (it ran off it and the transcript scrolled
    sideways, design review 11); not `anywhere`, which would let a table's columns shrink to one letter */
 .prose-answer { font-family: var(--font-prose); font-size: 15.5px; line-height: 1.62; user-select: text; overflow-wrap: break-word; }
-[data-composer]:focus-within { box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-composer); }
+[data-composer]:focus-within, [data-commit]:has(textarea:focus) { box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-composer); }
 /* The composer is the single raised writing surface. Leave a second line on the start page,
    without taking transcript space once a conversation begins. */
-[data-composer] { transition: border-color .12s ease-out, box-shadow .16s ease-out; }
+[data-composer], [data-commit] { transition: border-color .12s ease-out, box-shadow .16s ease-out; }
 @media (min-height: 700px) { .tz-scroller [data-composer] textarea[aria-label=Message] { min-height: 68px; }
   /* room for the sentence's two lines, so the page stands still as a word of it changes */
   .tz-scroller .tz-pills { min-height: 59px; } }

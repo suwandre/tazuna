@@ -92,6 +92,9 @@ export const KeyHints = ({ items }: { items: [keys: string, does: string][] }) =
     {items.map(([k, does]) => <span key={does} className="whitespace-nowrap last:ml-auto"><kbd className="font-sans font-medium text-muted">{keysOf(k)}</kbd> {does}</span>)}
   </div>
 );
+/** A choice said as a word of a sentence (the start page, the commit box): ink over a dashed line, its menu under it (placed by
+ * `wordAt`), cut where it is long. */
+export const word = "tz-word cursor-pointer whitespace-nowrap", wordAt = "relative inline-block max-w-full font-prose", cutWord = "inline-block max-w-[26ch] truncate align-bottom";
 /** The one accent button of a dialog or a bar. */
 export const accentButton = `rounded-md border border-accent bg-accent px-2.5 py-[3px] text-[12.5px] font-medium text-on-accent disabled:bg-field ${flat}`;
 

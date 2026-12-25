@@ -12,6 +12,8 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
+pub mod commit;
+
 /// The text of a whole review, one file's share of it, and a file asked for alone; past them a file is told by its counts.
 const ALL: usize = 2_000_000;
 const SHARE: usize = 400_000;
@@ -277,6 +279,15 @@ impl File {
     }
 }
 
+/// What tells these files from any others, and from themselves with other content: the window sends it back with a commit,
+/// so that one holds what was on screen.
+fn mark(files: &[File]) -> String {
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut h = DefaultHasher::new();
+    files.iter().for_each(|f| File::mark(&text(&f.head)).hash(&mut h));
+    format!("{:x}", h.finish())
+}
+
 /// A name as git writes it in a diff: in quotes with C's escapes where it holds a quote, a backslash or a control character.
 fn name(b: &[u8]) -> String {
     let b = b.strip_suffix(b"\t").unwrap_or(b);
@@ -502,6 +513,12 @@ fn fill(cwd: &Path, cmd: &Value, turn: Option<&crate::session::Change>, v: &mut 
     } else {
         vec![]
     };
+    // for a commit: which files, with what in them, all of them and those staged; how many are staged (one whose file is as in
+    // the last commit again is not among the files)
+    if let Some(s) = staged.as_ref().filter(|_| alone.is_none()) {
+        v["marks"] = json!({"all": mark(&files), "staged": mark(s)});
+        v["staged"] = json!(s.len());
+    }
     over += files.len().saturating_sub(FILES);
     files.truncate(FILES);
     if over > 0 {
@@ -777,9 +794,9 @@ mod tests {
     }
 
     /// A repository of its own with its git's name, and what the tests ask of it.
-    struct T(PathBuf);
+    pub(super) struct T(pub(super) PathBuf);
     impl T {
-        fn new(name: &str) -> T {
+        pub(super) fn new(name: &str) -> T {
             let dir = std::env::temp_dir().join(format!("tazuna-changes-{name}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
@@ -789,12 +806,12 @@ mod tests {
             }
             t
         }
-        fn git(&self, args: &[&str]) -> Vec<u8> {
+        pub(super) fn git(&self, args: &[&str]) -> Vec<u8> {
             let o = Command::new("git").args(args).current_dir(&self.0).output().unwrap();
             assert!(o.status.success(), "git {args:?}: {}", text(&o.stderr));
             o.stdout
         }
-        fn write(&self, p: &str, b: impl AsRef<[u8]>) {
+        pub(super) fn write(&self, p: &str, b: impl AsRef<[u8]>) {
             let f = self.0.join(p);
             std::fs::create_dir_all(f.parent().unwrap()).unwrap();
             std::fs::write(f, b).unwrap();
@@ -802,14 +819,14 @@ mod tests {
         fn disk(&self, p: &str) -> String {
             std::fs::read(self.0.join(p)).map_or("(none)".into(), |b| text(&b))
         }
-        fn index(&self, p: &str) -> String {
+        pub(super) fn index(&self, p: &str) -> String {
             text(&Command::new("git").args(["show", &format!(":{p}")]).current_dir(&self.0).output().unwrap().stdout)
         }
-        fn commit(&self) {
+        pub(super) fn commit(&self) {
             self.git(&["add", "-A"]);
             self.git(&["commit", "-qm", "c"]);
         }
-        fn review(&self) -> Value {
+        pub(super) fn review(&self) -> Value {
             review(&self.0, &json!({"scope": "uncommitted"}), None)
         }
         /// The review's file `p` as the window has it: what is said of it, git's lines before its pieces, its pieces.

@@ -1031,7 +1031,7 @@ fn route_general(c: &RouteCtx, last: &str, msg: &str, chat: bool) -> bool {
     // ("Every evening, Elias climbed…") with the instruction only in the system prompt
     let user = format!("Classify the new message below; do not answer it. Reply with exactly one word: CODE or GENERAL.\n\n<last_assistant_message kind=\"{}\">{}</last_assistant_message>\n\n<new_message>{msg}</new_message>",
         if chat { "chat" } else { "agent" }, if last.is_empty() { "(none: this is the first message)" } else { &last });
-    quick_answer(c, ROUTE_SYSTEM, &user, 5).is_some_and(|a| says_general(&a))
+    quick_answer(c, ROUTE_SYSTEM, &user, 5, Duration::from_secs(20)).is_some_and(|a| says_general(&a))
 }
 
 /// The router's one word, read leniently: "**GENERAL**", "General." and "GENERAL" are GENERAL (a strict prefix read
@@ -1041,21 +1041,45 @@ fn says_general(answer: &str) -> bool {
     a.contains("GENERAL") && !a.contains("CODE")
 }
 
+/// The model claude's own short answers come from.
+const QUICK_CLAUDE: &str = "claude-haiku-5-5";
+
+/// The model that would write a commit's message for this session (`quick_answer`'s); None: it cannot.
+fn quick_model(c: &RouteCtx) -> Option<&str> {
+    match &c.provider {
+        Some((_, key_env)) if models::sign_in_of(key_env).is_some() => None,
+        Some(_) => Some(&c.model),
+        None => Some(QUICK_CLAUDE),
+    }
+}
+
+/// The message of a commit or the text of a pull request, written by that model from the changes and the last request
+/// (changes/commit.rs `brief`).
+fn written(c: &RouteCtx, cwd: &std::path::Path, what: &str, request: &str) -> serde_json::Value {
+    let text = changes::commit::brief(cwd, what, request).and_then(|(system, user)| {
+        let user = format!("{user}\n\nWrite {} now, and nothing else.", if what == "branch" { "the title and the description" } else { "the commit message" });
+        quick_answer(c, system, &user, if what == "branch" { 900 } else { 400 }, Duration::from_secs(90)).as_deref().and_then(changes::commit::words).context("The model did not answer.")
+    });
+    match text {
+        Ok(t) => json!({"ok": true, "text": t}),
+        Err(e) => json!({"ok": false, "why": "", "error": format!("{e:#}")}),
+    }
+}
+
 /// One short answer from the session's model, for the router and the reviewer: the own loop asks its own model (no
 /// reasoning, `max` tokens; with its default thinking where it refuses that), claude asks Haiku through the official CLI.
 /// None on any failure.
 #[inline(never)]
-fn quick_answer(c: &RouteCtx, system: &str, user: &str, max: u32) -> Option<String> {
+fn quick_answer(c: &RouteCtx, system: &str, user: &str, max: u32, wait: Duration) -> Option<String> {
     match &c.provider {
         // a sign-in's token stays with the engine (and ChatGPT's plan takes Responses only): no side call on it
         Some((_, key_env)) if models::sign_in_of(key_env).is_some() => None,
         Some((url, key_env)) => {
-            let timeout = Duration::from_secs(20);
             let (http, key) = if model_servers::is_key(key_env) {
                 let server = model_servers::get(key_env).filter(|s| &s.url == url)?;
-                (model_servers::http(timeout), server.key)
+                (model_servers::http(wait), server.key)
             } else {
-                (ureq::Agent::config_builder().timeout_global(Some(timeout)).build().into(), std::env::var(key_env).ok().or_else(|| models::key(key_env))?)
+                (ureq::Agent::config_builder().timeout_global(Some(wait)).build().into(), std::env::var(key_env).ok().or_else(|| models::key(key_env))?)
             };
             let ask = |body: serde_json::Value| -> Option<String> {
                 let mut req = http.post(&format!("{}/chat/completions", url.trim_end_matches('/'))).header("Content-Type", "application/json");
@@ -1075,11 +1099,19 @@ fn quick_answer(c: &RouteCtx, system: &str, user: &str, max: u32) -> Option<Stri
             let [first, second] = quick_bodies(url, &c.model, system, user, max);
             ask(first).or_else(|| ask(second))
         }
-        None => std::process::Command::new("claude")
-            .args(["-p", user, "--model", "claude-haiku-5-5", "--system-prompt", system, "--tools", "", "--setting-sources", "",
-                "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"])
-            .stdin(std::process::Stdio::null()).output().ok().filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).into_owned()),
+        None => {
+            // a long text on stdin: Windows takes 32,767 characters of arguments, and they stand in the list of processes
+            let long = user.len() > 6000;
+            let mut k = std::process::Command::new("claude");
+            k.arg("-p").args((!long).then_some(user));
+            k.args(["--model", QUICK_CLAUDE, "--system-prompt", system, "--tools", "", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands", "--no-session-persistence"]);
+            k.stdin(if long { std::process::Stdio::piped() } else { std::process::Stdio::null() }).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null());
+            let mut child = k.spawn().ok()?;
+            if let Some(mut i) = child.stdin.take() {
+                let _ = std::io::Write::write_all(&mut i, user.as_bytes());
+            }
+            child.wait_with_output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        }
     }
 }
 
@@ -1141,7 +1173,7 @@ fn review_pending(live: &live::Live, s: &mut Session, reviewing: &mut Option<Str
     std::thread::spawn(move || {
         let task: String = task.chars().take(1500).collect();
         let user = format!("Approve or refuse this command. Reply with one line: ALLOW, DENY: <reason> or ASK: <reason>.\n\n<task>{task}</task>\n\n<project_folder>{}</project_folder>\n\n<command>{command}</command>", cwd.display());
-        let (v, why) = match verdict(quick_answer(&c, REVIEW_SYSTEM, &user, 80).as_deref()) {
+        let (v, why) = match verdict(quick_answer(&c, REVIEW_SYSTEM, &user, 80, Duration::from_secs(20)).as_deref()) {
             Verdict::Allow => ("allow", String::new()),
             Verdict::Deny(w) => ("deny", w),
             Verdict::Ask(w) => ("ask", w),
@@ -2023,8 +2055,8 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 69] = ["alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
-            "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
+        const OPS: [&str; 70] = ["alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+            "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
@@ -2119,6 +2151,7 @@ fn app_server(a: &Args) -> Result<()> {
     let mut redoable: Vec<(usize, String)> = Vec::new();
     // what the review reverted last, for its Undo (changes.rs)
     let mut reverted: Vec<changes::Reverted> = Vec::new();
+    let desk = changes::commit::Desk::default();
     let mut model_restore: Option<SavedModelRestore> = None;
     let mut picked = false; // the window picked a model (its saved pick too)
     let mut elsewhere = continuity::Elsewhere::default();
@@ -2857,6 +2890,32 @@ fn app_server(a: &Args) -> Result<()> {
                                 Err(e) => info(&mut s, format!("{e:#}")),
                             }
                         }
+                        // the review's last steps (changes/commit.rs): a commit, a push, a pull request, and where they would go
+                        // (`state`), answered as a `git` line; `git_said`: what git or a hook prints meanwhile. Off this
+                        // thread: a hook runs the project's tests, a push goes over the network
+                        Some("git") if cmd["do"] == "stop" => desk.stop(),
+                        Some("git") => {
+                            let (dir, desk, c, request) = (cwd.clone(), desk.clone(), RouteCtx::of(&live), s.last_prompt.clone());
+                            std::thread::spawn(move || {
+                                let say = |v: &serde_json::Value| {
+                                    let mut o = std::io::stdout().lock();
+                                    let _ = writeln!(o, "{v}");
+                                    let _ = o.flush();
+                                };
+                                let v = if cmd["do"] == "write" {
+                                    let mut v = written(&c, &dir, cmd["what"].as_str().unwrap_or_default(), &request);
+                                    (v["type"], v["do"], v["req"]) = (json!("git"), json!("write"), cmd["req"].clone());
+                                    v
+                                } else {
+                                    let mut v = changes::commit::answer(&dir, &cmd, &desk, &|line| say(&json!({"type": "git_said", "req": cmd["req"], "line": line})));
+                                    if cmd["do"] == "state" {
+                                        v["writer"] = json!(quick_model(&c));
+                                    }
+                                    v
+                                };
+                                say(&v);
+                            });
+                        }
                         // one file's diff in a turn, answered as a `diff` line
                         Some("diff") => {
                             let (i, path) = (cmd["turn"].as_u64().unwrap_or(u64::MAX) as usize, cmd["path"].as_str().unwrap_or_default());
@@ -3218,7 +3277,10 @@ fn app_server(a: &Args) -> Result<()> {
                             }
                             let _ = o.flush();
                         }
-                        Some("quit") => return Ok(()),
+                        Some("quit") => {
+                            desk.end();
+                            return Ok(());
+                        }
                         _ => info(&mut s, format!("unknown command: {cmd}")),
                     }
                     changed = true;

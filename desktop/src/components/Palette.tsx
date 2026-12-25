@@ -186,7 +186,7 @@ const SHORTCUTS: [string, [string, string][]][] = [
   ["Conversations", [["⌘N", "New chat"], ["⌘O", "Open a folder"], ["⌘K", "Search and commands"], ["⌃Tab ⌃⇧Tab", "Next, previous"], ["⌘1 … ⌘9", "The first nine in the sidebar"], ["⌘W", "Close what is on top"]]],
   ["Writing", [["↵", "Send"], ["⇧↵", "New line"], ["⌘↵", "Send now, while a reply runs"], ["↑ ↓", "Your earlier messages"], ["⌘⇧M", "Next permission mode"], ["Esc", "Close a menu, or stop the reply"]]],
   ["When it asks", [["y a n", "Allow, always allow, decline"], ["⇧Tab", "To the question's buttons"]]],
-  ["Review", [["⌃⇧G", "Open or close Review"], ["j k", "Next, previous change"], ["] [", "Next, previous file"], ["v", "File viewed"]]],
+  ["Review", [["⌃⇧G", "Open or close Review"], ["j k", "Next, previous change"], ["] [", "Next, previous file"], ["v", "File viewed"], ["c", "Commit, or open a pull request"]]],
   ["Window", [["⌘B", "Sidebar"], ["⌘\\", "Work panel"], ["⌘J", "Terminal"], ["F6", "Out of the terminal"], ["⌘F", "Find in what is on screen"], ["⌘⇧U", "Usage"], ["⌘,", "Settings"], ["⌘⇧L", "Light or dark"], ["⌘+ ⌘-", "Text size"], ["⌘/", "This sheet"]]],
 ];
 const DEMO = ["⌘K", "⌘/", "⇧↵", "⌘\\", "⌘⇧L"];

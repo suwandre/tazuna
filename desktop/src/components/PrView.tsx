@@ -8,9 +8,9 @@ import { CopyWords, useCopy } from "./Copied";
 import { accentButton, dialogShell, quietButton } from "./Controls";
 
 // The PR panel (docs/DESKTOP.md 0.3): the pull request of this folder's branch through gh. Its checks, reviews and
-// comments; a failing check or the review comments go to the agent in one click; no PR yet: ask tazuna to open one.
-export function PrView({ pr, busy, worktree, onClose, onSend, onRefresh, onRemoveWorktree }: {
-  pr: Pr | null; /** GitHub is being asked */ busy: boolean; worktree: boolean; onClose: () => void; onSend: (text: string) => void; onRefresh: () => void; onRemoveWorktree: () => void;
+// comments; a failing check or the review comments go to the agent in one click; no PR yet: open one, or ask tazuna to.
+export function PrView({ pr, busy, worktree, onClose, onSend, onRefresh, onOpen, onRemoveWorktree }: {
+  pr: Pr | null; /** GitHub is being asked */ busy: boolean; worktree: boolean; onClose: () => void; onSend: (text: string) => void; onRefresh: () => void; /** by hand, in the branch's review */ onOpen: () => void; onRemoveWorktree: () => void;
 }) {
   const dialog = useDialog();
   const [copied, copy] = useCopy("Could not copy the command. Select it and copy manually.");
@@ -74,8 +74,9 @@ export function PrView({ pr, busy, worktree, onClose, onSend, onRefresh, onRemov
           {pr?.stale && <div role="status" className="mb-2.5 rounded-md border border-line px-3 py-2 text-ink-2">GitHub did not answer: this is what it last said. <span className="text-faint [overflow-wrap:anywhere]">{oneLine(pr.stale, 200)}</span></div>}
           {pr?.none && <>
             <div className="text-ink-2">No pull request for the branch <span className="font-mono">{pr.branch}</span> yet.</div>
-            <button onClick={() => onSend(OPEN_PR)}
-              className={`mt-3 ${quietButton}`}>Ask tazuna to open one</button>
+            <div className="mt-3 flex gap-2">
+              <button onClick={onOpen} title="In the branch's review: a title, what changed, and it is open" className={quietButton}>Open one…</button>
+              <button onClick={() => onSend(OPEN_PR)} title="tazuna commits what is ready, pushes the branch and opens it with gh" className={quietButton}>Ask tazuna to open one</button></div>
           </>}
           {pr && !pr.none && !pr.error && <>
             <div className="flex flex-wrap gap-x-3 text-muted">

@@ -228,7 +228,9 @@ export type WorktreeMade = { ask_setup?: boolean; script?: string; id?: string; 
 export type Review = { scope: string; turn?: number | null; base?: string | null; text: string; path?: string | null; prefix?: string | null;
   /** core 0.11 on: what there is to say of each file of `text`, in its order (none: an older core); the one file asked for
    * alone; why there is nothing to compare; how many files past the most it lists */
-  files?: ReviewFacts[]; file?: string | null; error?: string | null; more?: number };
+  files?: ReviewFacts[]; file?: string | null; error?: string | null; more?: number;
+  /** of the uncommitted changes, what a commit sends back so that it takes these and no others (lib/commit.ts), and how many
+   * files have something staged */ marks?: { all: string; staged: string }; staged?: number };
 /** `left_out`: too big for the whole review, so counts and size alone; `staged` and `pieces` (each piece's): 2 all of it is in the
  * next commit, 1 a part or an earlier version; `sides`: a binary's size before and after, and whether that side is text. */
 export type ReviewFacts = { path: string; from?: string; left_out?: number; added?: number; removed?: number; submodule?: boolean; conflict?: boolean;
@@ -435,6 +437,27 @@ export const core = {
   /** the pull request of thread `tid`'s branch (gh) */
   prIn: (tid: string) => invoke("op", { tid, msg: { op: "pr" } }),
   onPr: (cb: (p: import("./pr").Pr, tid: string) => void) => on<import("./pr").Pr>("pr", cb),
+  /** A commit's, push's or pull request's steps in the thread on screen as this is called (lib/commit.ts), whichever is on
+   * screen by the time one is done. Its answer comes as it is, a refusal too; `said` hears what git or a hook prints. A core
+   * that went away meanwhile answers nothing more: said as such. */
+  gitHere: () => {
+    const tid = current;
+    return async (msg: import("./commit").GitAsk, said?: (line: string) => void): Promise<import("./commit").GitReply> => {
+      type Reply = import("./commit").GitReply & { req: number };
+      const req = ++asks;
+      let answer: (r: import("./commit").GitReply) => void = () => {};
+      const reply = new Promise<import("./commit").GitReply>((res) => (answer = res));
+      const offs = await Promise.all([on<Reply>("git", (r, from) => { if (from === tid && r.req === req) answer(r); }),
+        on<{ req: number; line: string }>("git_said", (r, from) => { if (from === tid && r.req === req) said?.(r.line); }),
+        listen<string>("tazuna-exit", (e) => { if (e.payload === tid) answer({ ok: false, why: "gone", error: "tazuna's core for this conversation stopped. Look at the changes again before you go on." }); })]);
+      try {
+        await invoke("op", { tid, msg: { op: "git", ...msg, req } });
+        return await reply;
+      } catch (e) { return { ok: false, error: String(e) }; } finally { offs.forEach((off) => off()); }
+    };
+  },
+  /** stops the step under way: its own answer says so */
+  gitStop: () => to("op", { msg: { op: "git", do: "stop" } }),
   /** the cap on paid API spend per 24 hours (null: none) */
   setSpendCap: (value: number | null) => to("op", { msg: { op: "spend_cap", value } }),
   /** Claude's auto-compact threshold, a percent (null: Claude's default); taken as each claude process starts */

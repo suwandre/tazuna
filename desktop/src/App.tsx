@@ -53,6 +53,7 @@ import { PicturesCtx, type Source as PictureSource } from "./components/Pictures
 import { dismiss, dismissKey, toast } from "./lib/toast";
 import { clockIs } from "./lib/clock";
 import { FIND } from "./components/FindBar";
+import { deskOf, doneSaid, onLeft, setDesk, STEPS, useAtWork, type Desk } from "./lib/commit";
 import { dueConsoles, items as accountItems, mine as accountOf, trackedOnly, withLive } from "./lib/health";
 import { Parts } from "./components/Sep";
 
@@ -347,8 +348,8 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     if (had && had !== queuedAt.current[tid]) localStorage.removeItem(QUEUE + had);
   };
   useEffect(() => { for (const t of Object.values(live.current)) keepQueue(t.tid, t.view); }, [held]);
-  /** Messages of yours still to go there: it is not idle. */
-  const unsentIn = (tid: string) => inFlight(tid) || !!heldRef.current[tid]?.length;
+  /** Messages of yours still to go there, or a commit or a push of the review's under way: it is not idle. */
+  const unsentIn = (tid: string) => inFlight(tid) || !!heldRef.current[tid]?.length || !!deskOf(tid).run;
   /** Too many idle conversations open: the oldest idle ones close (not the one on screen, nothing working or asking). */
   const trim = (keep: string) => {
     const idle = Object.values(live.current).filter((t) => t.tid !== keep && !t.side && !keepsWorking(t.view) && !t.view?.asking && !unsentIn(t.tid)).sort((a, b) => b.used - a.used);
@@ -721,6 +722,8 @@ export default function App() {
   // Never show the previous thread's diff (or its Send button) in a different conversation.
   const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
   const setReviewing = (target: ReviewTarget | null) => { if (target) setAuto(null); setReviewTarget(target && { tid: active, target }); };
+  /** The review with its box open: a commit of what changed, or the branch's pull request (components/CommitBox.tsx). */
+  const toCommit = (scope: "uncommitted" | "branch" = "uncommitted") => { setDesk(active, { open: true }); setReviewing({ scope }); };
   const sideCloseRequest = useRef<(() => void) | null>(null);
   const discardSide = () => closeSide(active);
   // Quick File Peek sheet (review 24, S1): listens for clickable PathLabel & inline file:line spans
@@ -1003,6 +1006,19 @@ export default function App() {
   const replies = view ? view.blocks.reduce((n, b) => n + (b.kind === "done" ? 1 : 0), 0) : 0;
   useEffect(() => { if (inTauri && folder && up) askPr(active); }, [active, folder, up, replies]);
   const pr = prs[active];
+  // a commit or a push from the review: the header's branch and the pull request again
+  const [gitDone, setGitDone] = useState(0);
+  // one that ended with its box out of sight (another conversation, the review left) says so
+  const leftGit = useRef<(tid: string, d: Desk) => void>(() => {});
+  leftGit.current = (tid, d) => {
+    const key = `git ${tid}`, there = threads.some((t) => t.tid === tid);
+    if (d.bad) {
+      if (d.bad.why === "stopped") return;
+      const scope = d.todo?.commit || d.done?.id ? "uncommitted" : "branch";
+      toast(d.bad.error, { kind: "error", key, action: there ? { label: "Show", run: () => { setDesk(tid, { open: true }); setAuto(null); show(tid); setReviewTarget({ tid, target: { scope } }); } } : undefined });
+    } else if (d.done) toast(doneSaid(d.done), { kind: "ok", key, action: d.done.pr ? { label: "Open on GitHub", run: () => { core.openLink(d.done!.pr!.url).catch(() => {}); } } : undefined });
+  };
+  useEffect(() => onLeft((tid, d) => leftGit.current(tid, d)), []);
   const [appVersion, setAppVersion] = useState("");
   // what a project's folder can open in on this machine (the file manager, a terminal, the editors installed): asked once
   const [openApps, setOpenApps] = useState<string[]>([]);
@@ -1018,7 +1034,7 @@ export default function App() {
     read();
     window.addEventListener("focus", read);
     return () => window.removeEventListener("focus", read);
-  }, [folder, replies, termBack]);
+  }, [folder, replies, termBack, gitDone]);
   useEffect(() => { if (inTauri) getVersion().then(setAppVersion).catch(() => {}); }, []);
   // the work panel (the right column): by rule (lib/types.ts `panelState`), and by hand (⌘\, the header's button): one
   // choice for the window, kept like its width, so moving to another conversation keeps the layout (the user, 2026-11-27:
@@ -1177,6 +1193,7 @@ export default function App() {
     pr: pr ?? null, folder,
     review: inTauri && folder ? (path?: string) => setReviewing({ scope: "uncommitted", path }) : undefined,
     openPr: inTauri && folder ? () => setShowPr(true) : undefined,
+    commit: inTauri && folder ? () => toCommit() : undefined, newPr: inTauri && folder ? () => toCommit("branch") : undefined,
     ask: inTauri ? (text) => say(text) : undefined,
     view, active, statsAsk,
   };
@@ -1531,7 +1548,9 @@ export default function App() {
     if (side) a.push({ id: "side-close", group: "This conversation", label: "Close the side chat", run: () => sideCloseRequest.current?.() });
     if (view && folder) a.push(
       { id: "review-uncommitted", group: "Review", label: "Review uncommitted changes", keys: "⌃⇧G", keywords: "diff stage revert hunk", run: () => setReviewing({ scope: "uncommitted" }) },
-      { id: "review-branch", group: "Review", label: "Review the branch against its base", keywords: "diff pr", run: () => setReviewing({ scope: "branch" }) });
+      { id: "review-branch", group: "Review", label: "Review the branch against its base", keywords: "diff pr", run: () => setReviewing({ scope: "branch" }) },
+      { id: "commit", group: "Review", label: "Commit…", hint: "what changed here", keywords: "git save push stage", run: () => toCommit() },
+      ...(pr?.number && pr.state === "OPEN" ? [] : [{ id: "pr-new", group: "Review", label: "Open a pull request…", hint: "from this branch", keywords: "pr github push merge request new", run: () => toCommit("branch") }]));
     if (view) {
       // each mode with what it does (the palette listed bare "auto, ask, edits", review 3); a plain chat's too (its
       // hand-offs ask, see ModePill)
@@ -1704,8 +1723,9 @@ export default function App() {
   };
   // closing the window ends what runs in it, and the shell asks here first while something does (components/Leave.tsx): now,
   // once the replies are done ("wait"), or not at all
-  const allTerms = useAllTerms();
-  const going: Going[] = inTauri ? [...goingIn(), ...atWork(allTerms, onWindows).map((x) => ({ key: `term ${x.id}`, name: x.running || "Terminal", state: "command" as const, place: x.key ? placeName(x.key) : "home folder" }))] : [];
+  const allTerms = useAllTerms(), commits = useAtWork();
+  const going: Going[] = inTauri ? [...goingIn(), ...atWork(allTerms, onWindows).map((x) => ({ key: `term ${x.id}`, name: x.running || "Terminal", state: "command" as const, place: x.key ? placeName(x.key) : "home folder" })),
+    ...commits.map((c) => ({ key: `git ${c.key}`, name: STEPS[c.step], state: "command" as const, place: placeName(threads.find((t) => t.tid === c.key)?.folder ?? "") }))] : [];
   const goingNow = useRef(going);
   goingNow.current = going;
   const [leaving, setLeaving] = useState<"ask" | "wait" | null>(null), goes = going.length > 0, replies_ = going.filter((g) => g.state !== "command").length, asks_ = going.filter((g) => g.state === "asking").length;
@@ -2087,6 +2107,7 @@ export default function App() {
         {diff && <DiffView diff={diff} onClose={() => setDiff(null)} />}
         {reviewing && <ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}
           work={`${busy} ${view?.changes?.length ?? 0} ${view?.blocks.length ?? 0}`} onClose={() => setReviewing(null)} onSend={(text) => say(text)}
+          git={folder ? { id: active, folder, busy, pr: pr ?? null, onDone: (step) => { setGitDone((n) => n + 1); if (step !== "commit") askPr(active); }, openPr: () => setShowPr(true) } : undefined}
           foot={view?.asking && <Approval keys={false} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always)} />} />}
         {auto && <AutomationsView key={JSON.stringify(auto)} data={autos} start={auto} models={models} onModels={() => { core.models().catch(() => {}); }} onClose={() => setAuto(null)}
           places={[{ label: "Chat", hint: "No folder: a general question", path: null }, ...projects.map((p) => ({ label: placeName(p), hint: tilde(p, home), path: p }))]}
@@ -2226,7 +2247,7 @@ export default function App() {
       <Toaster />
       {leaving === "ask" && <Leave going={going} onStay={() => setLeaving(null)} onLater={() => setLeaving("wait")} onNow={() => { core.leave(true).catch(() => {}); }} />}
       {showPr && inTauri && <PrView pr={pr ?? null} worktree={inWorktree} busy={!!prBusy[active]} onClose={() => setShowPr(false)} onRefresh={() => askPr(active)}
-        onSend={(text) => { setShowPr(false); say(text); }} onRemoveWorktree={() => { setShowPr(false); setWt({ remove: { path: folder! } }); }} />}
+        onSend={(text) => { setShowPr(false); say(text); }} onOpen={() => { setShowPr(false); toCommit("branch"); }} onRemoveWorktree={() => { setShowPr(false); setWt({ remove: { path: folder! } }); }} />}
       {overlay === "usage" && inTauri && <UsageView onClose={() => setOverlay(null)} limits={view?.limits} balance={view?.balance} choices={models?.choices} claude={claude} sources={sources} />}
       {overlay === "setup" && inTauri && <Setup onSettings={(tab = "Providers") => { localStorage.setItem(SETUP, "1"); localStorage.setItem(TAB, tab); setOverlay("settings"); }}
         // closed at the first start: the focus goes to the box, where the first message is typed (it fell to the page)

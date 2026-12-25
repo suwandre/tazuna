@@ -12,7 +12,7 @@ import { Guard, Slot, slots, useSlots } from "../lib/slots";
 import { toast } from "../lib/toast";
 import { EffortMenu, Menu, ModelPicker, PickerFailed, usePlace } from "./ModelPicker";
 import { Parts, Sep } from "./Sep";
-import { KeyHints, MenuRule, menuItem, menuRow } from "./Controls";
+import { cutWord, KeyHints, MenuRule, menuItem, menuRow, word, wordAt } from "./Controls";
 import { Viewer } from "./Pictures";
 
 /** What the controls under the message box get (the `composer.pills` spot's props): the session, the catalog and the
@@ -189,8 +189,7 @@ async function png(f: File): Promise<File> {
 
 // one line always (a narrow window wrapped "Opus 5.5" onto two), and readable while a reply runs (faded, they read as broken).
 // No fill: a hairline on hover and focus (`tz-pill`, styles.css; design review 14, S2 of mockups/v12.html)
-// The same controls are the words of the start page's sentence (`word`), as the Automations page has one: ink over a dashed line
-const word = "tz-word cursor-pointer whitespace-nowrap", wordAt = "relative inline-block max-w-full font-prose", cutWord = "inline-block max-w-[26ch] truncate align-bottom";
+// The same controls are the words of the start page's sentence (`word`, Controls.tsx)
 const pill = "tz-pill inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2 py-[3px] text-[12px] text-ink-2 enabled:hover:bg-transparent enabled:hover:text-ink disabled:cursor-default disabled:text-faint";
 
 export function Composer({ session, where, chat, noModel, busy, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onCopiedFiles, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, onLater, resetAt, earlier, commands = {}, readOnly = false, asking = false }: Props) {

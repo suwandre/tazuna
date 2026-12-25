@@ -52,8 +52,9 @@ export function Toaster() {
       // the middle of what it stands over, whole inside the window
       const under = page ?? review ?? (r?.width ? r : document.querySelector("main")?.getBoundingClientRect()), half = (stack.current?.offsetWidth ?? 0) / 2, room = Math.max(0, innerWidth / 2 - 8 - half);
       setMid(under ? Math.round(Math.min(room, Math.max(-room, under.left + under.width / 2 - innerWidth / 2))) : 0);
-      // the review covers the box: at its foot, off the lines being read (review 34)
-      if (review) { setLift(44); return; }
+      // the review covers the box: at its foot, off the lines being read (review 34), over its own box where that is open
+      const commit = review && document.querySelector("[data-commit]")?.getBoundingClientRect();
+      if (review) { setLift(commit ? Math.round(innerHeight - commit.top + 12) : 44); return; }
       // the start page has its box in the middle: at the window's foot, off the "Today" line over the box (review 36)
       const up = !r || r.top <= 0 || r.top >= innerHeight ? 112 : r.bottom < innerHeight - 140 ? 44 : Math.max(16, Math.round(innerHeight - r.top + 12));
       // a page over it all that reaches down there: under its foot, or at the window's edge (one snackbar is some 42 px;

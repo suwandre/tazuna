@@ -3,18 +3,25 @@
 import { flushSync } from "react-dom";
 import { still } from "./live";
 
-const EASE = "cubic-bezier(0.2, 0, 0, 1)";
+export const EASE = "cubic-bezier(0.2, 0, 0, 1)";
 
 /** `change` puts something else in `box`: the box goes to its new height, what is in it fades in. */
 export function glide(box: HTMLElement | null, change: () => void) {
   const from = box?.offsetHeight ?? 0;
   flushSync(change);
+  grow(box, from);
+}
+/** The same where the change was already made: from the height it had. */
+export function grow(box: HTMLElement | null, from: number) {
   if (!box || !from || still()) return;
+  // (one still on its way goes on from where it is)
+  const going = () => box.getAnimations().filter((a) => a.id === "tz-grow");
+  for (const a of going()) a.cancel();
   const to = box.offsetHeight;
   if (from !== to) {
     box.style.overflow = "clip";
-    const a = box.animate({ height: [`${from}px`, `${to}px`] }, { duration: 180, easing: EASE });
-    a.onfinish = a.oncancel = () => { box.style.overflow = ""; };
+    const a = box.animate({ height: [`${from}px`, `${to}px`] }, { id: "tz-grow", duration: 180, easing: EASE });
+    a.onfinish = a.oncancel = () => { if (!going().length) box.style.overflow = ""; };
   }
   box.firstElementChild?.animate({ opacity: [0, 1] }, { duration: 160, easing: "ease-out" });
 }
