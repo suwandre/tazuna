@@ -12,7 +12,7 @@ import { dryRun, summary, widgets, type UserWidget } from "../lib/widgets";
 import { ACCENT, ACCENTS, LIVE, NUMBERS, PROSE, STATS, TEXT_SIZES, THEME, ZOOM, accentNow, look } from "../lib/chrome";
 import { Parts } from "./Sep";
 import { CopyMark, useCopy } from "./Copied";
-import { accentButton, Segmented, Swatches, dialogShell, quietButton } from "./Controls";
+import { accentButton, Segmented, Swatches, dialogShell, quietButton, Switch } from "./Controls";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
 import { ShortcutKeys } from "./ShortcutKeys";
 import { PICK_MODEL } from "./Composer";
@@ -925,18 +925,6 @@ function UsageLine({ u, learned, busy, track, check, allow, note, say, refreshLe
       {!isConsole && learned?.store && <div className="flex items-center gap-2"><p className="min-w-0 flex-1 text-faint">Console sign-in kept</p>{forget("Forget")}</div>}
       {note && <p role="status" className={note.bad ? "text-bad" : "text-ink-2"}>{note.text}</p>}
     </div>
-  );
-}
-
-/** On or off, told apart by shape as well as colour (review 29): on, a filled track with a full knob in the accent's own ink
- * (white on a dark theme's pale accent was 1.7-2.6:1); off, an outline with a smaller one. `busy` while its change is being
- * saved: a click then does nothing. */
-export function Switch({ on, onChange, label, busy, disabled }: { on: boolean; onChange: (on: boolean) => void; label: string; busy?: boolean; disabled?: boolean }) {
-  return (
-    <button role="switch" aria-checked={on} aria-label={label} aria-busy={busy || undefined} disabled={disabled} onClick={() => { if (!busy) onChange(!on); }}
-      className={`relative h-5 w-9 flex-none rounded-full disabled:opacity-50 ${on ? "bg-accent" : "bg-field shadow-[inset_0_0_0_1.5px_var(--control)] hover:bg-hover"}`}>
-      <span className={`absolute left-0.5 top-0.5 size-4 rounded-full transition-[translate,scale,background-color] duration-150 ${on ? "translate-x-4 bg-on-accent" : "scale-[.7] bg-control"}`} />
-    </button>
   );
 }
 

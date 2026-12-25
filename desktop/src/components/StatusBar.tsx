@@ -123,7 +123,7 @@ export function ChatCost({ cost, turns, busy, className, title = "This conversat
     return () => { window.removeEventListener("keydown", key, true); window.removeEventListener("mousedown", away); };
   }, [open]);
   return (
-    <span ref={box} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); }} className="relative flex flex-none">
+    <span ref={box} data-opens-slip="" onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); }} className="relative flex flex-none">
       {/* tabIndex: WebKit's Tab skips buttons */}
       <button ref={button} tabIndex={0} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" title={title}
         className={`${className} ${open ? "bg-hover text-ink" : ""}`}>{children}</button>

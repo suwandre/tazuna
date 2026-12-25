@@ -68,6 +68,8 @@ type Props = {
   lastReply?: number;
   /** the last chat answer with a receipt, which keeps its line in a plain chat (set by Transcript) */
   lastChatReceipt?: number;
+  /** your message a reply answers, by the reply's place: its receipt's picture can show it (set by Transcript) */
+  askedOf?: (reply: number) => string | undefined;
   /** an image file an answer names, as a data URL (it fails for a file that is not there) */
   onImage?: (path: string) => Promise<string>;
   /** Stop, and Stop with the model picker after it: the actions of a call being tried again */
@@ -198,7 +200,8 @@ export function Transcript({ messages, activity, jumps = true, onTop, ...props }
   // and in a plain chat the last answer with a receipt keeps its line: not the last reply, which a failure or a stop at once
   // leaves with none, and hid every line (design review 13, D3)
   const rest = { ...props, lastReply: messages.reduce((n, m, i) => (m.role === "agent" ? i : n), -1),
-    lastChatReceipt: messages.reduce((n, m, i) => (m.role === "agent" && m.chat && hasReceipt(m) ? i : n), -1) };
+    lastChatReceipt: messages.reduce((n, m, i) => (m.role === "agent" && m.chat && hasReceipt(m) ? i : n), -1),
+    askedOf: (reply: number) => { for (let i = reply - 1; i >= 0; i--) { const m = messages[i]; if (m.role === "user") return m.text; } } };
   // a reply with steps says it is working in its fold; the line under the transcript only until the first step
   const folded = foldWorks(messages, !!busy);
   // a call being tried again: the live status says so, with the time to the next try (design review 14)
@@ -784,7 +787,7 @@ export function MessageImages({ message: m }: { message: Message }) {
 const hasReceipt = (m: Message) => m.role === "agent" && !!m.meta && (!!m.prose.join("\n\n") || !!m.meta.in || !!m.meta.out || (m.meta.cost ?? 0) > 0);
 
 export function MessageMeta({ message: m, index }: { message: Message; index?: number }) {
-  const { busy, onSendToAgent, lastChatReceipt } = useTranscript();
+  const { busy, onSendToAgent, lastChatReceipt, askedOf } = useTranscript();
   const [open, setOpen] = useState(false);
   const [body, toggle] = useFold(open, setOpen);
   // the slip opens into view (under the last answer it opened below the message box's edge)
@@ -833,7 +836,7 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
             className="inline-flex items-center gap-1 rounded px-1 hover:bg-hover hover:text-ink disabled:opacity-50"><SquareTerminal size={12} strokeWidth={1.5} />Send to agent</button>}
           <CopyAnswer text={text} /></span>}
       </div>
-      {open && <div ref={body} className="scroll-mb-10 pb-1 pt-2"><AnswerSlip meta={a} tools={m.tools} toolsSaid={workSummary(m.tools ?? [])} /></div>}
+      {open && <div ref={body} className="scroll-mb-10 pb-1 pt-2"><AnswerSlip meta={a} tools={m.tools} toolsSaid={workSummary(m.tools ?? [])} asked={index == null ? undefined : askedOf?.(index)} /></div>}
     </div>
   );
 }

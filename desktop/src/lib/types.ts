@@ -358,9 +358,10 @@ export const usd = (n: number) => {
   const t = n.toFixed(n < 0.01 ? 4 : n < 1 ? 3 : 2);
   return Number(t) >= 1000 ? big(Number(t)) : `$${t.replace(/(\.\d\d\d*?)0+$/, "$1")}`;
 };
-/** Dollars as they are: cents from ten cents up ($0.41), three decimals below ($0.042), two significant digits below a
- * tenth of a cent ($0.000019) so a cheap call does not read as free; $0 for nothing. */
-export const usdExact = (n: number) => (n <= 0 ? "$0" : n < 0.001 ? `$${n.toPrecision(2)}` : n < 0.1 ? `$${n.toFixed(3)}` : Number(n.toFixed(2)) >= 1000 ? big(n) : `$${n.toFixed(2)}`);
+/** Dollars as they are: as `usd` says them, and below a tenth of a cent with two significant digits ($0.000019), so a cheap
+ * call does not read as free; $0 for nothing. (It rounded to cents from ten cents up: a receipt's total was "$0.17" over a
+ * "$0.175", review 55.) */
+export const usdExact = (n: number) => (n > 0 && n < 0.001 ? `$${n.toPrecision(2)}` : usd(n));
 /** Names in a sentence: "a", "a and b", "a, b and c". */
 export const andList = (l: string[]) => l.join(", ").replace(/, ([^,]*)$/, " and $1");
 /** Seconds to a tenth ("2.4 s"), "<0.1 s" under a tenth: a step, a call's time to first token, never "0.0 s". */
@@ -372,7 +373,7 @@ export function demoNumbers() {
   // near a thousand: the rounded figure decides
   const near = [usd(999.994), usd(999.995), usdExact(999.996), usdExact(999.994), usd(1000)].join(" ");
   if (near !== "$999.99 $1,000.00 $1,000.00 $999.99 $1,000.00") throw new Error(`usd near 1000: ${near}`);
-  if (usdExact(0.000019) !== "$0.000019" || [0, 0.04, 0.1, 2.345].map(tenths).join(" ") !== "<0.1 s <0.1 s 0.1 s 2.3 s") throw new Error("usdExact, tenths");
+  if ([0, 0.000019, 0.0042, 0.042, 0.1746, 0.41, 2.345].map(usdExact).join(" ") !== "$0 $0.000019 $0.0042 $0.042 $0.175 $0.41 $2.35" || [0, 0.04, 0.1, 2.345].map(tenths).join(" ") !== "<0.1 s <0.1 s 0.1 s 2.3 s") throw new Error("usdExact, tenths");
   // the cache's share to a tenth: 99.96% of the input is "99.9%", never "100%" short of all of it; a whole share keeps no ".0"
   const shares = [pct1(0, 100), pct1(1, 3), pct1(998, 1000), pct1(9996, 10000), pct1(100, 100), pct1(101, 100)].join(" ");
   if (shares !== "0 33.3 99.8 99.9 100 100") throw new Error(`pct1: ${shares}`);

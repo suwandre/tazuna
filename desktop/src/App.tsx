@@ -50,6 +50,7 @@ import { Leave, type Going } from "./components/Leave";
 import { ModelServers } from "./components/ModelServers";
 import { MarkdownPeekCtx } from "./lib/markdown";
 import { PicturesCtx, type Source as PictureSource } from "./components/Pictures";
+import { share, useShared } from "./lib/picture";
 import { dismiss, dismissKey, toast } from "./lib/toast";
 import { clockIs } from "./lib/clock";
 import { FIND } from "./components/FindBar";
@@ -82,6 +83,13 @@ import { listen } from "@tauri-apps/api/event";
 import { CheckRow, MenuRule, PopMenu, Segmented, accentButton, menuItem, quietButton } from "./components/Controls";
 // the work panel's Terminal tab: xterm.js and its shells load the first time it shows (components/Terminal.tsx)
 const TerminalPane = lazy(() => import("./components/Terminal"));
+// (its first drawing waits for its faces, so it never shows in others)
+const ReceiptPicture = lazy(() => import("./components/ReceiptPicture").then(async (m) => { await m.faces(); return m; }));
+/** The receipt's picture that is open (lib/picture.ts), over all else: the slip it came from may have shut. */
+function SharedReceipt() {
+  const said = useShared();
+  return said && <Suspense fallback={null}><ReceiptPicture said={said} onClose={() => share(null)} /></Suspense>;
+}
 
 const RECENT = "tazuna.projects";
 /** How many folders the list holds: the newest pushed the 13th out, and its conversations with it (review 32). */
@@ -2239,6 +2247,7 @@ export default function App() {
         onOpenEditor={(abs, line) => { const ed = editorOf(openApps); if (ed) core.openFile(abs, line, ed, folder, view?.add_dirs ?? []).catch((e) => toast(`Could not open file: ${e}`, { kind: "error" })); }}
         onClose={() => setPeek(null)} />}
       {overlay === "shortcuts" && <Shortcuts readOnly={!inTauri} onClose={() => setOverlay(null)} />}
+      <SharedReceipt />
       {manageServers && <ModelServers key={active} tid={active} servers={models?.servers ?? []} start={models?.servers?.find((s) => s.url === manageServers)} onClose={() => setManageServers(false)}
         onSaved={() => { setManageServers(false); chooseModel(); }} />}
       {bestOf && <BestOfStart choices={models?.choices ?? []} initial={bestOf} onStart={(task, ms) => { setBestOf(null); startLanes(task, ms); }} onClose={() => setBestOf(null)} />}
@@ -2272,7 +2281,7 @@ function turnsOf(messages: Message[]): Turn[] {
   let asked = "";
   for (const m of messages) {
     if (m.role === "user") asked = m.text;
-    else if (m.role === "agent" && m.meta) out.push({ ...m.meta, title: shortTitle(asked) || "(no message)", calls: m.meta.calls?.length, in: m.meta.in ?? 0, out: m.meta.out ?? 0 });
+    else if (m.role === "agent" && m.meta) out.push({ ...m.meta, title: shortTitle(asked) || "(no message)", calls: m.meta.calls?.length, models: m.meta.calls?.flatMap((c) => c.model ?? []), in: m.meta.in ?? 0, out: m.meta.out ?? 0 });
   }
   return out;
 }

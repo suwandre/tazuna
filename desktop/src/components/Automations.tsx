@@ -4,12 +4,11 @@ import { KINDS, MAYS, STARTS, clock, daysWords, kindWords, monthDay, nameFrom, n
 
 import type { ModelChoice, Models } from "../lib/tazuna";
 import { capital, modelLabel, usd } from "../lib/types";
-import { CheckRow, MenuRule, PopMenu, accentButton, menuItem, menuRow, quietButton } from "./Controls";
+import { accentButton, CheckRow, menuItem, menuRow, MenuRule, PopMenu, quietButton, Switch } from "./Controls";
 import { Mark } from "./Mark";
 import { Menu, ModelPicker } from "./ModelPicker";
 import { Sep } from "./Sep";
 import { SidebarCtx } from "./Sidebar";
-import { Switch } from "./SettingsView";
 
 // Automations: messages that send themselves. A pane over the conversation as the review is, with two pages: all of them,
 // and one. There is no form: what it does is a message box as everywhere, and when, where and how it runs is one sentence

@@ -620,6 +620,20 @@ export const core = {
   pasteImage: async (f: File) => invoke<string>("paste_image", new Uint8Array(await f.arrayBuffer()),
     { headers: { "x-ext": (f.type.split("/")[1] ?? "png").replace("jpeg", "jpg") } }),
   pasteClipboardImage: () => invoke<string | null>("paste_clipboard_image"),
+  /** a picture the window drew, on the clipboard: by the shell on a Mac and Linux, by the page itself on Windows and in a
+   * browser */
+  copyPicture: async (png: Blob) => {
+    if (inTauri && !navigator.userAgent.includes("Windows")) await invoke("copy_picture", new Uint8Array(await png.arrayBuffer()));
+    else await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+  },
+  /** the same as a file, where the user picks; null when they picked nowhere */
+  savePicture: async (png: Blob, name: string) => {
+    if (inTauri) return invoke<string | null>("save_picture", new Uint8Array(await png.arrayBuffer()), { headers: { "x-name": name } });
+    const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(png), download: name });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    return name;
+  },
   /** the files copied in the system's file manager, by path, in its order (a paste hands the page their contents alone) */
   copiedFiles: () => invoke<string[]>("copied_files"),
   /** files dropped on the window (and native drag enter/over/leave state for the drop overlay; review 25, D4). Anything

@@ -104,6 +104,18 @@ export const accentButton = `rounded-md border border-accent bg-accent px-2.5 py
 export const dialogShell = (width: 420 | 600 | 780 | 860) =>
   `tz-dialog flex max-h-[calc(100vh-5rem)] max-w-[calc(100vw-5rem)] flex-col overflow-hidden rounded-xl border border-line-strong bg-main ${width === 420 ? "w-[420px]" : width === 600 ? "w-[600px]" : width === 780 ? "w-[780px]" : "w-[860px]"}`;
 
+/** On or off, told apart by shape as well as colour (review 29): on, a filled track with a full knob in the accent's own ink
+ * (white on a dark theme's pale accent was 1.7-2.6:1); off, an outline with a smaller one. `busy` while its change is being
+ * saved: a click then does nothing. */
+export function Switch({ on, onChange, label, busy, disabled }: { on: boolean; onChange: (on: boolean) => void; label: string; busy?: boolean; disabled?: boolean }) {
+  return (
+    <button role="switch" aria-checked={on} aria-label={label} aria-busy={busy || undefined} disabled={disabled} onClick={() => { if (!busy) onChange(!on); }}
+      className={`relative h-5 w-9 flex-none rounded-full disabled:opacity-50 ${on ? "bg-accent" : "bg-field shadow-[inset_0_0_0_1.5px_var(--control)] hover:bg-hover"}`}>
+      <span className={`absolute left-0.5 top-0.5 size-4 rounded-full transition-[translate,scale,background-color] duration-150 ${on ? "translate-x-4 bg-on-accent" : "scale-[.7] bg-control"}`} />
+    </button>
+  );
+}
+
 /** A choice of several that can be on together, as a row: a drawn 14 px box (the accent when on), the row's hover as the
  * model picker's rows have it, the focus ring inside the row, Space (or Enter, or a click) to toggle. The best-of dialog's
  * were the browser's own boxes (design review 14). */

@@ -1388,6 +1388,89 @@ fn copied_files_come_by_path_in_order() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The PNG in a request's body, of 20 MB at most; anything else is refused.
+fn picture_bytes(body: &tauri::ipc::InvokeBody) -> Result<Cow<'_, [u8]>, String> {
+    let png = paste_bytes(body)?;
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.len() > 20 << 20 { return Err("no picture to take".into()); }
+    Ok(png)
+}
+
+/// A picture the window drew (a receipt to share) on the system's clipboard. Windows' own web view does it from the page
+/// (lib/tazuna.ts copyPicture), so there it is refused here.
+#[tauri::command]
+fn copy_picture(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let png = picture_bytes(request.body())?;
+    #[cfg(target_os = "macos")]
+    return picture_on(&objc2_app_kit::NSPasteboard::generalPasteboard(), &png);
+    #[cfg(target_os = "linux")]
+    {
+        let image = gtk::gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(png.into_owned())).map_err(|e| e.to_string())?;
+        let board = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+        board.set_image(&image);
+        // (kept by the desktop once this window is gone)
+        board.store();
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        drop(png);
+        Err("the page copies it here".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn picture_on(board: &objc2_app_kit::NSPasteboard, png: &[u8]) -> Result<(), String> {
+    board.clearContents();
+    // SAFETY: a constant of AppKit's
+    let kind = unsafe { objc2_app_kit::NSPasteboardTypePNG };
+    if board.setData_forType(Some(&objc2_foundation::NSData::with_bytes(png)), kind) { Ok(()) } else { Err("the clipboard did not take it".into()) }
+}
+
+/// The same picture as a file, saved where the user picks; its path, or None when the dialog was cancelled. The name offered
+/// is in an `x-name` header.
+#[tauri::command]
+async fn save_picture(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let png = picture_bytes(request.body())?.into_owned();
+    let name = picture_name(request.headers().get("x-name").and_then(|v| v.to_str().ok()));
+    let Some(path) = app.dialog().file().add_filter("PNG", &["png"]).set_file_name(name).blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    std::fs::write(&path, png).map_err(|e| e.to_string())?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// A plain file name, never a path.
+fn picture_name(asked: Option<&str>) -> String {
+    asked.filter(|n| n.len() < 80 && n.ends_with(".png") && !n.starts_with('.') && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))).unwrap_or("tazuna-receipt.png").to_string()
+}
+
+#[cfg(test)]
+#[test]
+fn a_picture_is_a_png_under_a_plain_name() {
+    use tauri::ipc::InvokeBody;
+    let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
+    assert_eq!(picture_bytes(&InvokeBody::Raw(png.clone())).unwrap().as_ref(), &png[..]);
+    // (the web view's other way in sends them as numbers)
+    assert_eq!(picture_bytes(&InvokeBody::Json(serde_json::json!(png))).unwrap().as_ref(), &png[..]);
+    for other in [b"GIF89a".to_vec(), vec![], b"<svg/>".to_vec()] { assert!(picture_bytes(&InvokeBody::Raw(other)).is_err()); }
+    assert!(picture_bytes(&InvokeBody::Raw([&png[..], &vec![0; 20 << 20]].concat())).is_err());
+    assert_eq!(picture_name(Some("tazuna-receipt-2026-12-25.png")), "tazuna-receipt-2026-12-25.png");
+    for odd in [None, Some("../x.png"), Some("/etc/x.png"), Some(".png"), Some("x.app"), Some("a b.png")] { assert_eq!(picture_name(odd), "tazuna-receipt.png", "{odd:?}"); }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn a_picture_goes_on_the_clipboard_as_it_is() {
+    use objc2_foundation::NSString;
+    // a pasteboard of the test's own: the user's clipboard is not touched
+    let board = objc2_app_kit::NSPasteboard::pasteboardWithUniqueName();
+    let (png, text) = (b"\x89PNG\r\n\x1a\nrest", unsafe { objc2_app_kit::NSPasteboardTypeString });
+    board.clearContents();
+    board.setString_forType(&NSString::from_str("what was there"), text);
+    picture_on(&board, png).unwrap();
+    assert_eq!(board.dataForType(unsafe { objc2_app_kit::NSPasteboardTypePNG }).unwrap().to_vec(), png);
+    assert!(board.stringForType(text).is_none(), "the words copied before are gone with it");
+}
+
 fn save_pasted_image(bytes: &[u8], ext: &str) -> Result<String, String> {
     if bytes.is_empty() || bytes.len() > 20 << 20 { return Err("an image up to 20 MB".into()); }
     let dir = std::env::temp_dir().join("tazuna-desktop-images");
@@ -2469,7 +2552,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--automations-due") {
         std::process::exit(automations_due());
     }
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing

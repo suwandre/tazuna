@@ -261,6 +261,9 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 .tz-slip { background: var(--card); padding: 12px 16px 21px; border-radius: 6px 6px 0 0; line-height: 1.5;
   -webkit-mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; mask: conic-gradient(from -45deg at bottom, #0000, #000 1deg 89deg, #0000 90deg) 50% / 14px 100%; }
 .tz-slip-wrap.float .tz-slip { background: var(--pop); }
+/* its picture (ReceiptPicture.tsx) comes out from under the dialog's bar, as a till prints one */
+.tz-prints { animation: tz-prints .56s cubic-bezier(.2, .75, .2, 1) backwards; }
+@keyframes tz-prints { from { transform: translateY(-100%); } }
 /* selected text in the accent, not the system's blue */
 ::selection { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 /* what closes goes out as it came in: lib/chrome.ts leaves a copy of a closed menu or dialog for this long */
