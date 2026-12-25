@@ -1,16 +1,14 @@
 // The usage page's numbers (docs/DESKTOP.md 0.2), grouped from the run log's rows (the core's {"op": "usage"}: one row per
 // run since the asked second, the last 90 days unless asked). Runs on a plan (the claude CLI on its login, or the own loop on a plan's key: Mistral Vibe, a sign-in;
 // the row's `plan`) are counted at API prices, not billed; the rest ran on the own loop against a provider's API: billed.
-import { clock } from "./health";
+import { clock } from "./clock";
 import { pct1 } from "./types";
 
-/** [ts, model, version, plan, cost, input, cache write, cache read, output, stop, verify, cache ttl, mode, real use, strong
- * signals, soft signals, provider] (src/main.rs usage_rows; the signals from src/realuse.rs; the provider of an API run
- * since 0.1.182, "SubRouter") */
-export type Row = [number, string | null, string | null, boolean, number | null, number | null, number | null, number | null, number | null, string | null, string | null, string | null, string | null,
-  boolean?, string[]?, string[]?, (string | null)?];
+/** [ts, model, version, plan, cost, input, cache write, cache read, output, stop, verify, cache ttl, mode, provider]
+ * (src/main.rs usage_rows; the provider of an API run since 0.1.182, "SubRouter") */
+export type Row = [number, string | null, string | null, boolean, number | null, number | null, number | null, number | null, number | null, string | null, string | null, string | null, string | null, (string | null)?];
 
-export type Run = { ts: number; day: string; model: string; version: string; plan: boolean; cost: number; read: number; cached: number; real: boolean; strong: string[]; soft: string[]; provider: string | null;
+export type Run = { ts: number; day: string; model: string; plan: boolean; cost: number; read: number; cached: number; provider: string | null;
   /** how many runs it stands for: another computer's come by the hour (lib/sync.ts), `ts` the hour's start */ n: number; hour?: boolean };
 
 const dayOf = (ts: number) => { const d = new Date(ts * 1000); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -18,10 +16,9 @@ const dayOf = (ts: number) => { const d = new Date(ts * 1000); return `${d.getFu
 /** One run. The cache's share is in tokens, not dollars: worked back from each run's cost, Anthropic's price ratios gave input
  * prices from a tenth to twenty times the list (2026-11-16, 560 runs), so a dollar figure would be invented. */
 export function run(r: Row): Run {
-  const [ts, model, version, plan, cost, input, write, read, , , , , , real, strong, soft, provider] = r;
+  const [ts, model, , plan, cost, input, write, read, , , , , , provider] = r;
   const i = input ?? 0, w = write ?? 0, cr = read ?? 0;
-  return { ts, day: dayOf(ts), model: model || "(default)", version: version || "?", plan, cost: cost ?? 0, read: i + w + cr, cached: cr,
-    real: !!real, strong: strong ?? [], soft: soft ?? [], provider: provider ?? null, n: 1 };
+  return { ts, day: dayOf(ts), model: model || "(default)", plan, cost: cost ?? 0, read: i + w + cr, cached: cr, provider: provider ?? null, n: 1 };
 }
 
 /** A plan by its provider: "Mistral Vibe plan", "Z.ai Coding Plan" (not a second "plan"), "Claude plan" where the row names
@@ -30,11 +27,6 @@ export const planName = (provider: string | null) => { const n = provider ?? "Cl
 
 export type Bar = { at: number; plan: number; api: number; runs: number };
 export type ByModel = { model: string; plan: boolean; provider: string | null; runs: number; cost: number; cachePct: number };
-export type ByVersion = { version: string; model: string; runs: number; missPct: number; softPct: number; top: string };
-export type Lane = { lane: string; runs: number; missPct: number; softPct: number };
-
-const vkey = (v: string) => v.split(/\D+/).filter(Boolean).map(Number);
-const newer = (a: string, b: string) => { const x = vkey(a), y = vkey(b); for (let i = 0; i < Math.max(x.length, y.length); i++) if ((x[i] ?? 0) !== (y[i] ?? 0)) return (y[i] ?? 0) - (x[i] ?? 0); return 0; };
 
 /** The runs that called a model, oldest first: a run that read and wrote nothing (a lean start, a stopped start) is not
  * usage. */
@@ -122,24 +114,11 @@ export function summarize(all: Run[], sp: Span) {
     const read = sum(rs, (r) => r.read);
     return { model: rs[0].model, plan: rs[0].plan, provider: rs[0].provider, runs: count(rs), cost: sum(rs, (r) => r.cost), cachePct: read ? pct1(sum(rs, (r) => r.cached), read) : 0 };
   }).sort((a, b) => b.cost - a.cost);
-  // real use only (your own work, src/realuse.rs): how often a run missed (strong signals) or met pushback (soft only)
-  const mine = runs.filter((r) => r.real);
-  const rate = (rs: Run[]) => ({ runs: rs.length, missPct: Math.round((100 * rs.filter((r) => r.strong.length).length) / rs.length),
-    softPct: Math.round((100 * rs.filter((r) => r.soft.length && !r.strong.length).length) / rs.length) });
-  const byVersion: ByVersion[] = [...group(mine, (r) => `${r.version}|${r.model}`).values()].map((rs) => {
-    const count = new Map<string, number>();
-    for (const s of rs.flatMap((r) => [...r.strong, ...r.soft])) count.set(s, (count.get(s) ?? 0) + 1);
-    const top = [...count.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3).map(([s, n]) => `${s} ${n}`).join(", ");
-    return { version: rs[0].version, model: rs[0].model, ...rate(rs), top };
-  }).sort((a, b) => newer(a.version, b.version) || b.runs - a.runs);
   // the plans apart, by provider, the costliest first
   const plans = [...group(runs.filter((r) => r.plan), (r) => planName(r.provider))].map(([name, rs]) => ({ name, cost: sum(rs, (r) => r.cost), runs: count(rs) })).sort((a, b) => b.cost - a.cost);
-  const minePlans = new Set(mine.filter((r) => r.plan).map((r) => planName(r.provider)));
-  const lanes: Lane[] = [[minePlans.size === 1 ? [...minePlans][0] : "Plans", mine.filter((r) => r.plan)], ["API providers", mine.filter((r) => !r.plan)]]
-    .filter(([, rs]) => (rs as Run[]).length).map(([lane, rs]) => ({ lane: lane as string, ...rate(rs as Run[]) }));
   return {
     runs: count(runs), api: sum(runs.filter((r) => !r.plan), (r) => r.cost), plan: sum(runs.filter((r) => r.plan), (r) => r.cost),
-    cached: sum(runs, (r) => r.cached), read: sum(runs, (r) => r.read), bars, byModel, byVersion, lanes, plans,
+    cached: sum(runs, (r) => r.cached), read: sum(runs, (r) => r.read), bars, byModel, plans,
   };
 }
 
@@ -155,15 +134,16 @@ export const barName = (t: number, unit: Unit, now = Date.now() / 1000) => SECS[
 export const perUnit = (unit: Unit) => (/^\d/.test(unit) ? `per ${unit}` : unit === "hour" ? "an hour" : `a ${unit}`);
 
 /** What the page says about its range: the button ("Last hour", "Nov 20, 2pm – Nov 26, 1pm"), the line under the heading
- * ("The last hour from the run log.", "Everything in the run log, since Nov 3 (the first run).") and an empty one's words
- * ("in the last hour"). */
+ * (what it is, and for All since when: the button beside it says the range already, which this line repeated until review
+ * 55) and an empty one's words ("in the last hour"). */
+const COST_NOTE = "What your runs cost, from tazuna's own log on this computer.";
 export function rangeWords(c: Choice, sp: Span, now = Date.now() / 1000) {
   // both ends with their dates: "Nov 20, 2pm – 1pm" read as one day
   const at = (t: number) => `${dateName(t, now)}, ${clock(new Date(t * 1000))}`;
-  if (c.key === "custom") { const a = at(c.from), b = at(c.to); return { button: `${a} – ${b}`, note: `${a} to ${b} from the run log.`, within: `from ${a} to ${b}` }; }
-  if (c.key === "all") return { button: "All time", note: `Everything in the run log, since ${dateName(sp.from, now)} (the first run).`, within: `since ${dateName(sp.from, now)}` };
+  if (c.key === "custom") { const a = at(c.from), b = at(c.to); return { button: `${a} – ${b}`, note: COST_NOTE, within: `from ${a} to ${b}` }; }
+  if (c.key === "all") return { button: "All time", note: `${COST_NOTE.slice(0, -1)}, since your first run on ${dateName(sp.from, now)}.`, within: `since ${dateName(sp.from, now)}` };
   const label = RANGES.find(([k]) => k === c.key)![2];
-  return { button: label, note: `The ${label.toLowerCase()} from the run log.`, within: `in the ${label.toLowerCase()}` };
+  return { button: label, note: COST_NOTE, within: `in the ${label.toLowerCase()}` };
 }
 
 /** A datetime-local field's value for a second, and back (this machine's clock; NaN for a cleared field and a year before
@@ -190,9 +170,9 @@ export function demo() {
   // on two days there
   const now = new Date(2027, 0, 15, 12).getTime() / 1000;
   const rows: Row[] = [
-    [now - 100, "claude-opus-5-5", "0.1.130", true, 0.5, 0, 0, 1_000_000, 0, "completed", "claimed", "1h", "live", true, [], ["pushback"]],
-    [now - 200, "deepseek-v4.1-flash", "0.1.130", false, 0.01, 1000, 0, 0, 100, "stopped", "claimed", null, "live", true, ["stopped", "correction"], []],
-    [now - 300, "deepseek-v4.1-flash", "0.1.131", false, 0.02, 1000, 0, 0, 100, "completed", "verify_failed", null, "headless", false, [], []],
+    [now - 100, "claude-opus-5-5", "0.1.130", true, 0.5, 0, 0, 1_000_000, 0, "completed", "claimed", "1h", "live"],
+    [now - 200, "deepseek-v4.1-flash", "0.1.130", false, 0.01, 1000, 0, 0, 100, "stopped", "claimed", null, "live"],
+    [now - 300, "deepseek-v4.1-flash", "0.1.131", false, 0.02, 1000, 0, 0, 100, "completed", "verify_failed", null, "headless"],
     [now - 40 * 86400, "claude-opus-5-5", "0.1.120", true, 9, 10, 0, 0, 0, "completed", null, "1h", "live"],
     [now - 50, "", "0.1.138", false, 0, 0, 0, 0, 0, "completed", "claimed", "1h", "live"],
   ];
@@ -200,27 +180,24 @@ export function demo() {
   const s = sum(rows);
   const near = (a: number, b: number) => Math.abs(a - b) < 1e-9;
   const ok = s.runs === 3 && near(s.api, 0.03) && near(s.plan, 0.5) && s.cached === 1_000_000 && s.read === 1_002_000 && s.bars.length === 30
-    && s.bars[29].runs === 3 && s.byModel[0].model === "claude-opus-5-5" && s.byModel[1].runs === 2
-    && s.byVersion.length === 2 && s.byVersion[0].version === "0.1.130" && s.byVersion.find((v) => v.model.startsWith("deepseek"))!.missPct === 100
-    && s.byVersion.find((v) => v.model.startsWith("claude"))!.softPct === 100 && s.lanes.length === 2 && s.lanes[1].missPct === 100
-    && s.byVersion.find((v) => v.model.startsWith("deepseek"))!.top === "stopped 1, correction 1";
+    && s.bars[29].runs === 3 && s.byModel[0].model === "claude-opus-5-5" && s.byModel[1].runs === 2;
   if (!ok) throw new Error(`usage: ${JSON.stringify(s)}`);
   // the ledger: today's three runs (the empty one is no run), the paid ones' cost, the cache's share; none the day after
   const t = today(rows, now);
   if (!t || t.runs !== 3 || !near(t.paid, 0.03) || t.cachePct !== 99.8 || today(rows, now + 86400) !== null || today(rows.slice(1, 3), now)!.cachePct !== null) throw new Error(`today: ${JSON.stringify(t)}`);
   // a claude run on an API key: the run log says it is not the plan (core, design review 12), so it is paid, to Anthropic
-  const keyed: Row = [now - 150, "claude-opus-5-5", "0.1.193", false, 0.42, 2000, 0, 0, 500, "completed", "claimed", "5m", "live", true, [], [], "Anthropic API"];
+  const keyed: Row = [now - 150, "claude-opus-5-5", "0.1.193", false, 0.42, 2000, 0, 0, 500, "completed", "claimed", "5m", "live", "Anthropic API"];
   const k = today([...rows, keyed], now), byKey = sum([...rows, keyed]).byModel.find((m) => m.provider === "Anthropic API");
   if (!k || !near(k.paid, 0.45) || !byKey || byKey.plan || !near(byKey.cost, 0.42)) throw new Error(`keyed: ${JSON.stringify([k, byKey])}`);
   // a plan's own loop (Mistral Vibe): plan money under its own name, apart from Claude's; not paid on the start page
-  const vibe: Row = [now - 120, "deepseek-v4.1-flash-1017", "0.1.226", true, 0.05, 1000, 0, 9000, 300, "completed", "claimed", null, "live", true, [], [], "Mistral Vibe"];
+  const vibe: Row = [now - 120, "deepseek-v4.1-flash-1017", "0.1.226", true, 0.05, 1000, 0, 9000, 300, "completed", "claimed", null, "live", "Mistral Vibe"];
   const v = sum([...rows, vibe]);
-  if (JSON.stringify(v.plans) !== JSON.stringify([{ name: "Claude plan", cost: 0.5, runs: 1 }, { name: "Mistral Vibe plan", cost: 0.05, runs: 1 }]) || v.lanes[0].lane !== "Plans"
-    || !near(today([...rows, vibe], now)!.paid, 0.03) || planName("Z.ai Coding Plan") !== "Z.ai Coding Plan" || s.lanes[0].lane !== "Claude plan") throw new Error(`plans: ${JSON.stringify(v.plans)}`);
+  if (JSON.stringify(v.plans) !== JSON.stringify([{ name: "Claude plan", cost: 0.5, runs: 1 }, { name: "Mistral Vibe plan", cost: 0.05, runs: 1 }])
+    || !near(today([...rows, vibe], now)!.paid, 0.03) || planName("Z.ai Coding Plan") !== "Z.ai Coding Plan") throw new Error(`plans: ${JSON.stringify(v.plans)}`);
   // another computer's hours count as many runs as they stand for, and the hour a range begins in counts whole
-  const there = (ts: number, n: number): Run => ({ ts, hour: true, n, day: "", model: "claude-opus-5-5", version: "", plan: true, cost: 1, read: 10, cached: 9, real: false, strong: [], soft: [], provider: null });
+  const there = (ts: number, n: number): Run => ({ ts, hour: true, n, day: "", model: "claude-opus-5-5", plan: true, cost: 1, read: 10, cached: 9, provider: null });
   const both = summarize([...used(rows), there(now - 3600, 7), there(now - 41 * 86400, 5)], d30), hour = summarize([there(now - 1800, 3), there(now - 7300, 2)], spanOf({ key: "1h" }, now));
-  if (both.runs !== 10 || !near(both.plan, 1.5) || both.byModel[0].runs !== 8 || both.plans[0].runs !== 8 || both.bars.reduce((a, b) => a + b.runs, 0) !== 10 || hour.runs !== 3 || both.byVersion.length !== s.byVersion.length) throw new Error(`hours: ${JSON.stringify([both, hour.runs])}`);
+  if (both.runs !== 10 || !near(both.plan, 1.5) || both.byModel[0].runs !== 8 || both.plans[0].runs !== 8 || both.bars.reduce((a, b) => a + b.runs, 0) !== 10 || hour.runs !== 3) throw new Error(`hours: ${JSON.stringify([both, hour.runs])}`);
   ranges(now);
   console.log("usage ok");
 }
@@ -291,7 +268,7 @@ function ranges(now: number) {
   if (lastDays([row(now - 91 * 86_400), row(now - 89 * 86_400)], now).length !== 1) fail("the start page's 90 days", null);
   // the words
   const words = rangeWords({ key: "1h" }, spanOf({ key: "1h" }, now), now);
-  if (words.button !== "Last hour" || words.note !== "The last hour from the run log." || words.within !== "in the last hour" || perUnit("5 minutes") !== "per 5 minutes" || perUnit("hour") !== "an hour" || perUnit("week") !== "a week" || perUnit("year") !== "a year"
+  if (words.button !== "Last hour" || words.note !== COST_NOTE || !rangeWords({ key: "all" }, spanOf({ key: "all" }, now, now - 86_400), now).note.endsWith(`your first run on ${dateName(now - 86_400, now)}.`) || words.within !== "in the last hour" || perUnit("5 minutes") !== "per 5 minutes" || perUnit("hour") !== "an hour" || perUnit("week") !== "a week" || perUnit("year") !== "a year"
     || rangeWords({ key: "all" }, spanOf({ key: "all" }, now, now - 86_400), now).within !== `since ${dateName(now - 86_400, now)}` || rangeWords(late, spanOf(late, now), now).button !== `${dateName(ten, now)}, 10pm – ${dateName(late.to, now)}, 1:59am` || fromField(fieldOf(ten)) !== ten || !Number.isNaN(fromField("")))
     fail("words", words);
 }

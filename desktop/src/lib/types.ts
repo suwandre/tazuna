@@ -32,6 +32,10 @@ export type ToolStep = {
   stopped?: boolean;
   /** you said no to it: neither done nor failed (its result is the sentence written for the model, not shown) */
   declined?: boolean;
+  /** (with `declined`) not you: tazuna's reviewer, or an automation's rights; its result says why */
+  refused?: boolean;
+  /** nothing tells how a command went: a pipe hides its exit code, and its output has no count and no last word */
+  unclear?: boolean;
   /** still open while a question to you is: it has not started (it read "Running … 3.0 s" while the card asked) */
   waiting?: boolean;
   /** the call's id: a subagent's own conversation is asked for by it */
@@ -46,6 +50,10 @@ export type ToolStep = {
   unsure?: boolean[];
   /** the subagent an Agent call started (core subagents.rs): its row in the fold, or "Started … in the background" */
   sub?: Sub;
+  /** a command's tests, passed and failed, where its output sums them up (newer cores) */
+  tests?: [number, number] | null;
+  /** the short thought that led to it, shown in its details (lib/steps.ts `listed`) */
+  why?: string;
 };
 export type ChangedFile = { path: string; added: number | null; removed: number | null; status: string };
 /** What one turn changed (the core's git snapshots before and after it). */
@@ -147,7 +155,7 @@ export type Failure = { text: string; raw: string; stopped: boolean; /** the mes
   /** cut off with no error said: tazuna or its agent ended in the middle of it */
   cut?: boolean;
   /** what would set it right, and whose model it was (not known: a server of the user's own, Claude) */
-  need?: Need; provider?: string };
+  need?: Need; provider?: string; /** the model that was asked */ model?: string };
 export type Need = "key" | "sign_in" | "claude" | "balance";
 export type Usage = { contextPct: number; contextUsed: string; contextMax: string;
   /** the model's whole window where the share is of less (`contextMax` usable: the own loop's input room), else empty */
@@ -168,6 +176,8 @@ const HYPHENED = new Set(["GPT", "GLM"]);
  * "DeepSeek V4.1 Flash 1017 Fast", "gpt-6.1-sol" "GPT-6.1 Sol", "agy/gemini-4-hydrogen-high" "Gemini 4 Hydrogen",
  * "ernie-5.5-flash-preview:free" "ERNIE 5.5 Flash Preview (free)". The terminal has the same rule (src/ui/mod.rs
  * pretty_model); until desktop 0.1.78 every model but Claude's showed its id (design review 6). */
+/** A model's name where its price stands beside it: "GLM-5.3", not "GLM-5.3 (free)" and "free" (review 55). */
+export const besidePrice = (id?: string | null) => modelLabel(id).replace(/ \(free\)$/i, "");
 export function modelLabel(id?: string | null): string {
   if (!id) return "";
   // a pinned Antseed seller's id carries its peer ("<40 hex>@deepseek-v4.1-flash"): the seller pill names it
@@ -353,9 +363,10 @@ export const usd = (n: number) => {
   const t = n.toFixed(n < 0.01 ? 4 : n < 1 ? 3 : 2);
   return Number(t) >= 1000 ? big(Number(t)) : `$${t.replace(/(\.\d\d\d*?)0+$/, "$1")}`;
 };
-/** Dollars as they are: cents from ten cents up ($0.41), three decimals below ($0.042), two significant digits below a
- * tenth of a cent ($0.000019) so a cheap call does not read as free; $0 for nothing. */
-export const usdExact = (n: number) => (n <= 0 ? "$0" : n < 0.001 ? `$${n.toPrecision(2)}` : n < 0.1 ? `$${n.toFixed(3)}` : Number(n.toFixed(2)) >= 1000 ? big(n) : `$${n.toFixed(2)}`);
+/** Dollars as they are: as `usd` says them, and below a tenth of a cent with two significant digits ($0.000019), so a cheap
+ * call does not read as free; $0 for nothing. (It rounded to cents from ten cents up: a receipt's total was "$0.17" over a
+ * "$0.175", review 55.) */
+export const usdExact = (n: number) => (n > 0 && n < 0.001 ? `$${n.toPrecision(2)}` : usd(n));
 /** Names in a sentence: "a", "a and b", "a, b and c". */
 export const andList = (l: string[]) => l.join(", ").replace(/, ([^,]*)$/, " and $1");
 /** Seconds to a tenth ("2.4 s"), "<0.1 s" under a tenth: a step, a call's time to first token, never "0.0 s". */
@@ -367,7 +378,7 @@ export function demoNumbers() {
   // near a thousand: the rounded figure decides
   const near = [usd(999.994), usd(999.995), usdExact(999.996), usdExact(999.994), usd(1000)].join(" ");
   if (near !== "$999.99 $1,000.00 $1,000.00 $999.99 $1,000.00") throw new Error(`usd near 1000: ${near}`);
-  if (usdExact(0.000019) !== "$0.000019" || [0, 0.04, 0.1, 2.345].map(tenths).join(" ") !== "<0.1 s <0.1 s 0.1 s 2.3 s") throw new Error("usdExact, tenths");
+  if ([0, 0.000019, 0.0042, 0.042, 0.1746, 0.41, 2.345].map(usdExact).join(" ") !== "$0 $0.000019 $0.0042 $0.042 $0.175 $0.41 $2.35" || [0, 0.04, 0.1, 2.345].map(tenths).join(" ") !== "<0.1 s <0.1 s 0.1 s 2.3 s") throw new Error("usdExact, tenths");
   // the cache's share to a tenth: 99.96% of the input is "99.9%", never "100%" short of all of it; a whole share keeps no ".0"
   const shares = [pct1(0, 100), pct1(1, 3), pct1(998, 1000), pct1(9996, 10000), pct1(100, 100), pct1(101, 100)].join(" ");
   if (shares !== "0 33.3 99.8 99.9 100 100") throw new Error(`pct1: ${shares}`);
@@ -380,15 +391,15 @@ export const onMac = typeof navigator !== "undefined" && navigator.userAgent.inc
  * and Linux, where the window showed ⌘ on keyboards that have none (design review 11). */
 /** A word as a label starts: "Auto", "High" (a mode, an effort: their values stay lower case). */
 export const capital = (w: string) => w.charAt(0).toUpperCase() + w.slice(1);
-export const keysOf = (k: string, mac = onMac) => (mac ? k : k.replace(/⌘/g, "Ctrl+").replace(/⇧/g, "Shift+").replace(/↵/g, "Enter"));
+export const keysOf = (k: string, mac = onMac) => (mac ? k : k.replace(/[⌘⌃]/g, "Ctrl+").replace(/⇧/g, "Shift+").replace(/↵/g, "Enter"));
 /** The file manager as this system names it: "Finder", "Explorer", the file manager elsewhere ("Open in Finder"). */
 export const filesApp = typeof navigator === "undefined" ? "Finder" : onMac ? "Finder" : navigator.userAgent.includes("Windows") ? "Explorer" : "the file manager";
 /** A path from the home folder: "~/code/shop-web"; whole where the home is not known yet, or the path is not in it. */
 export const tilde = (path: string, home?: string | null) =>
   home && (path === home || (path.startsWith(home) && /[\\/]/.test(path[home.length]))) ? `~${path.slice(home.length)}` : path;
 export function demoKeys() {
-  const got = [keysOf("⌘⇧U", false), keysOf("⌘K", false), keysOf("⇧Tab", false), keysOf("⌘↵", false), keysOf("⌘\\", true)].join(" ");
-  if (got !== "Ctrl+Shift+U Ctrl+K Shift+Tab Ctrl+Enter ⌘\\") throw new Error(`keys: ${got}`);
+  const got = [keysOf("⌘⇧U", false), keysOf("⌘K", false), keysOf("⇧Tab", false), keysOf("⌘↵", false), keysOf("⌃⇧Tab", false), keysOf("⌘\\", true)].join(" ");
+  if (got !== "Ctrl+Shift+U Ctrl+K Shift+Tab Ctrl+Enter Ctrl+Shift+Tab ⌘\\") throw new Error(`keys: ${got}`);
   const homes = [["/Users/x/code/shop-web", "/Users/x"], ["/Users/x", "/Users/x"], ["C:\\Users\\x\\code", "C:\\Users\\x"], ["/Users/xavier/a", "/Users/x"],
     ["/Users/Shared/build", "/Users/x"], ["/Users/x/a", null]].map(([p, h]) => tilde(p!, h)).join(" ");
   if (homes !== "~/code/shop-web ~ ~\\code /Users/xavier/a /Users/Shared/build /Users/x/a") throw new Error(`tilde: ${homes}`);
@@ -414,8 +425,23 @@ export function demoKeys() {
  * it needs room: 45% alone. Beside or over is the window's choice, not the width's: a width that decided it would flip the
  * panel onto the conversation in the middle of a drag. */
 export const PANEL = { min: 260, base: 300 };
-export function panelState(a: { project: boolean; width: number; choice?: boolean; pane?: boolean; panel?: number; sbw?: number }): { open: boolean; tab: boolean; over: boolean; left: number; w: number; max: number } {
-  const sheet = a.width - (a.width < 1000 ? 16 : 256);   // the sheet with the panel shut: 8 px from the window's edges, the sidebar's 248 px
+/** The sidebar's width, the user's too (dragged by its edge, kept for the window): 248 px at first, 208 at the least, at the
+ * most 400 and a third of the window. */
+export const SIDE = { min: 208, base: 248, most: 400 };
+export const sideSize = (kept: number, width: number) => {
+  const max = Math.max(SIDE.min, Math.min(SIDE.most, Math.floor(width / 3)));
+  return { w: Math.round(Math.min(max, Math.max(SIDE.min, kept || SIDE.base))), max };
+};
+/** The terminal's height at the foot of the conversation, in the same way: 280 px at first, 120 at the least, at the most
+ * what leaves the conversation over it 300 px (its top row, its box and some lines). */
+export const TERM = { min: 120, base: 280, above: 300 };
+export const termSize = (kept: number, height: number) => {
+  const max = Math.max(TERM.min, height - 44 - TERM.above);
+  return { h: Math.round(Math.min(max, Math.max(TERM.min, kept || TERM.base))), max };
+};
+/** `side`: the sidebar's width beside the sheet, 0 with it hidden (under 1000 px there is none). */
+export function panelState(a: { project: boolean; width: number; choice?: boolean; pane?: boolean; panel?: number; sbw?: number; side?: number }): { open: boolean; tab: boolean; over: boolean; left: number; w: number; max: number } {
+  const side = a.width < 1000 ? 0 : a.side ?? SIDE.base, sheet = a.width - (side ? side + 8 : 16);   // the sheet with the panel shut: 8 px from the window's edges
   const over = sheet - PANEL.base < 816;                   // a panel of 300 px would leave the sheet under 816 px
   const tab = a.project && a.width >= 1280, open = !!a.choice && !a.pane;
   const max = Math.max(PANEL.min, Math.floor(Math.min(a.width * 0.45, over ? Infinity : sheet - 636 - (a.sbw ?? 0))));
@@ -448,6 +474,11 @@ export function demoPanel() {
     ["the opened one closed again: its tab is back", st({ ...P, choice: panelChoice(true) }), "shut+tab"],
     ["a side chat or a subagent has the column", st({ ...P, choice: true, pane: true }), "shut"],
     ["1440 px: beside, the column centred 64 px in (700 px of text, 92 px each side of it)", st({ project: true, width: 1440, choice: true }), "open@64"],
+    ["1440 px, the sidebar hidden: beside, centred 184 px in", st({ project: true, width: 1440, choice: true, side: 0 }), "open@184"],
+    ["1280 px, the sidebar hidden: beside now, centred 104 px in", st({ project: true, width: 1280, choice: true, side: 0 }), "open@104"],
+    ["1440 px, the sidebar dragged to 400: over", st({ project: true, width: 1440, choice: true, side: 400 }), "open+tab+over"],
+    ["the sidebar: 248 at first, held between 208 and 400 or a third of the window", [[0, 1440], [100, 1440], [900, 1440], [900, 1020], [NaN, 1440]].map(([k, w]) => sideSize(k, w).w).join(" "), "248 208 400 340 248"],
+    ["the terminal at the foot: 280 at first, 300 px of conversation left over it", [[0, 900], [50, 900], [2000, 900], [2000, 400]].map(([k, h]) => termSize(k, h).h).join(" "), "280 120 556 120"],
     ["1440 px, shut: centred 214 px in", `${panelState({ project: true, width: 1440 }).left}`, "214"],
     ["1600 px: beside, centred 144 px in", st({ project: true, width: 1600, choice: true }), "open@144"],
     ["1372 px: an 816 px sheet, still beside, centred 30 px in", st({ project: true, width: 1372, choice: true }), "open@30"],

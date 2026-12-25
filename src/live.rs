@@ -785,6 +785,83 @@ pub struct Checkpoint {
     /// Sent into a session that already had a history: `before` None then means a reply this window does not know (a
     /// reopened conversation), not the start of the conversation.
     pub continued: bool,
+    /// From before this process opened the conversation (`reopened`): not sent from here.
+    pub reopened: bool,
+    /// Such a one's place among the typed messages, and among those with the same words: "go on" is said more than once.
+    pub place: Option<(usize, usize)>,
+}
+
+/// A typed message of a conversation opened again, as its recordings have it.
+struct Heard {
+    text: String,
+    /// The id claude keeps it by (what `rewind_files` takes), as claude said it back.
+    uuid: String,
+    /// Claude's reply before it, where the session it goes on in has that reply.
+    before: Option<String>,
+    images: bool,
+    recap: Option<crate::recap::Recap>,
+}
+
+/// What a conversation opened again says of its typed messages (`heard_before`), until they are the points it can go back to
+/// (`reopened`).
+#[derive(Default)]
+struct Reopening {
+    heard: Vec<Heard>,
+    /// The session claude's last reply was in, and that reply.
+    session: Option<String>,
+    reply: Option<String>,
+    /// The next session holds what came before it (an edit, a retry: a fork). Any other new one starts without it (a switch).
+    forks: bool,
+}
+
+impl Reopening {
+    fn take(&mut self, e: &Value) {
+        let text = e["text"].as_str().unwrap_or_default();
+        match e["type"].as_str().unwrap_or_default() {
+            "harness_user" => self.heard.push(Heard { text: text.into(), uuid: String::new(), before: self.reply.clone(), images: e["images"] == true, recap: None }),
+            // taken back before it went
+            "harness_unqueued" => {
+                if let Some(i) = self.heard.iter().rposition(|h| h.text == text) {
+                    self.heard.remove(i);
+                }
+            }
+            "harness_earlier" => {
+                if let Some(h) = self.heard.last_mut() {
+                    let s = |k: &str| e[k].as_str().unwrap_or_default().to_string();
+                    h.recap = Some(crate::recap::Recap { id: s("id"), title: s("title"), text: s("text"), ..Default::default() });
+                }
+            }
+            "harness_notice" if text.starts_with("── rewound conversation") || text.starts_with("── rewound files and conversation") => {
+                if let Some(i) = e["q"].as_str().and_then(|q| self.heard.iter().rposition(|h| h.text == q)) {
+                    self.reply = self.heard[i].before.clone();
+                    self.heard.truncate(i);
+                }
+                self.forks = true;
+            }
+            "harness_retry" => self.forks = true,
+            "user" if e["isReplay"] == true => {
+                let words = match &e["message"]["content"] {
+                    Value::String(s) => s.clone(),
+                    parts => parts.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
+                };
+                let sent = |h: &&mut Heard| h.uuid.is_empty() && words.trim_end().ends_with(h.text.trim_end());
+                if let (Some(h), Some(id)) = (self.heard.iter_mut().find(sent), e["uuid"].as_str()) {
+                    h.uuid = id.into();
+                }
+            }
+            "assistant" if e["parent_tool_use_id"].is_null() => {
+                let (Some(id), Some(reply)) = (e["session_id"].as_str(), e["uuid"].as_str()) else { return };
+                if self.session.as_deref() != Some(id) {
+                    if self.session.is_some() && !self.forks {
+                        self.heard.iter_mut().for_each(|h| h.before = None);
+                    }
+                    (self.session, self.forks) = (Some(id.into()), false);
+                }
+                self.reply = Some(reply.into());
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Where the next process resumes after a retry or an edit (`back_before`, then `resume_before`).
@@ -889,7 +966,7 @@ pub struct Live {
     /// How much of the run log this conversation knows (`elsewhere`): its length when it was last read here.
     log_seen: u64,
     /// The recording this conversation was read from, where that ends inside a reply: with another process still on the
-    /// conversation, the reply is on its way there. ponytail: for tazunas before 0.17.0, which put no mark in `open/` for the
+    /// conversation, the reply is on its way there. ponytail: for tazunas before 0.18.0, which put no mark in `open/` for the
     /// replies claude starts by itself; goes once nobody runs those next to a newer one.
     pub cut_there: Option<PathBuf>,
     /// tazuna is closing (`leave`), and whether a run was at work then: its engine gets a moment to save its history.
@@ -899,6 +976,8 @@ pub struct Live {
     /// The last message of the conversation as it was opened, claude's reply before it, and whether images went with it
     /// (`retry`).
     last_heard: Option<(String, Option<String>, bool)>,
+    /// A conversation being opened again.
+    reopening: Reopening,
     /// The message it waited on with nothing of an answer yet (`leave`).
     pub unanswered: Option<String>,
     rec: File,
@@ -999,6 +1078,8 @@ pub struct Live {
     pub bg: Vec<BgTask>,
     /// The messages the user sent in this process's conversation, oldest first: what /rewind offers.
     pub checkpoints: Vec<Checkpoint>,
+    /// How many typed messages were there when this process opened the conversation: what it sends itself comes after them.
+    pub before_here: usize,
     /// The tree at the last run's start and the type check baseline taken there (`start_run`).
     types_last: Option<(crate::runlog::Before, crate::runlog::SharedBaseline)>,
     /// The checks at work, for a stop to end.
@@ -1160,6 +1241,7 @@ impl Live {
             unsent: 0,
             unanswered: None,
             last_heard: None,
+            reopening: Reopening::default(),
             rec,
             rec_path,
             t0: Instant::now(),
@@ -1202,6 +1284,7 @@ impl Live {
             tasks: Default::default(),
             bg: Vec::new(),
             checkpoints: Vec::new(),
+            before_here: 0,
             types_last: None,
             checks: verify::Checks::stoppable(),
             last_assistant: None,
@@ -1273,6 +1356,11 @@ impl Live {
     /// The conversation this is, before its first message too: the session it resumed (a routed chat's `continues`).
     pub fn conversation_id(&self) -> Option<&str> {
         self.session_id().or(self.continues.as_deref())
+    }
+
+    /// The permission mode in tazuna's words, as the window's pill and the terminal's line have it.
+    pub fn mode_shown(&self) -> &str {
+        if self.reviewer { "review" } else { crate::session::mode_name(&self.permission_mode) }
     }
 
     /// Continue an earlier claude session (`--continue`, `--resume`): the first message resumes it instead of starting fresh.
@@ -1422,6 +1510,7 @@ impl Live {
     /// conversation does not hold yet go with its next message, as they would have before.
     #[inline(never)]
     pub fn heard_before(&mut self, e: &Value) {
+        self.reopening.take(e);
         // the folders it had added, as they were last
         if e["type"] == "harness_user" {
             self.last_heard = e["text"].as_str().map(|t| (t.to_string(), self.last_assistant.clone(), e["images"] == true));
@@ -1744,7 +1833,7 @@ impl Live {
         let uuid = self.handoff.is_none().then(new_uuid);
         if let Some(u) = &uuid {
             self.checkpoints.push(Checkpoint { uuid: u.clone(), text: text.to_string(), before: self.last_assistant.clone(), carry: carry.clone(), attach, epoch: self.switches, recap: recap.clone(),
-                continued: self.session_id.is_some() });
+                continued: self.session_id.is_some(), reopened: false, place: None });
         }
         // the images the user's own words name (not the earlier messages' or a repo map's), with all that is sent
         let (mut content, notes) = if attach { user_content(text, &self.cwd) } else { (Value::Null, vec![]) };
@@ -2087,6 +2176,8 @@ impl Live {
         }
         self.respawn(self.model.clone(), self.effort.clone());
         self.checkpoints.clear();
+        self.before_here = 0;
+        self.reopening = Reopening::default();
         self.seen_elsewhere(); // the caller reads all of it now
         // a conversation's own: a resumed one gets its folders back from its recordings (`heard_before`)
         self.add_dirs.clear();
@@ -2320,6 +2411,9 @@ impl Live {
             bail!("wait until the run has finished (or stop it with esc), then rewind");
         }
         let cp = self.checkpoints.get(i).cloned().context("no such message")?;
+        if files && cp.uuid.is_empty() {
+            bail!("this conversation's recordings lack what claude calls that message, so its files can't go back: c takes the conversation back alone");
+        }
         if files {
             if self.child.is_none() {
                 self.spawn()?;
@@ -2339,6 +2433,7 @@ impl Live {
         let gone = conversation && self.checkpoints[i..].iter().any(|c| c.recap.is_some());
         if conversation {
             self.checkpoints.truncate(i);
+            self.before_here = cp.place.map_or(self.before_here, |p| p.0);
             self.back_before(&cp);
             if let Some(j) = self.conv.iter().rposition(|c| c.0 == cp.text) {
                 self.conv.truncate(j);
@@ -2371,21 +2466,27 @@ impl Live {
         if !self.idle() {
             bail!("wait until the run has finished (or stop it), then retry");
         }
-        // its checkpoint: a message this process sent to the model (one sent before the window opened the conversation, or
-        // handed to the agent in a turn of its own, has none: the history could not go back before it)
-        let cp = self.checkpoints.last().filter(|c| c.text == text).cloned();
+        // its checkpoint: a message this process sent to the model (one handed to the agent in a turn of its own has none: the
+        // history could not go back before it). One from before the window opened the conversation is not it: the own loop's
+        // last point may be an earlier message with the same words, answered since ("go on" twice, review 55)
+        let cp = self.checkpoints.last().filter(|c| !c.reopened && c.text == text).cloned();
         // the conversation opened again after a crash or a quit: every message in it is from before (the button said "cannot be
         // sent again from here", review 46). Claude goes back to the reply before it; the own loop, whose history has no
         // unanswered message and names none of these, takes it after the steps of the first try
         let (before, images) = self.last_heard.clone().filter(|h| h.0 == text).map_or((None, false), |h| (h.1, h.2));
-        let again = self.checkpoints.is_empty() && self.session_id.is_some() && self.profile != Profile::Chat;
-        let cp = cp.or_else(|| (again && self.provider.is_none()).then(|| Checkpoint { uuid: String::new(), text: text.to_string(), before, carry: vec![], attach: images, epoch: self.switches, recap: None, continued: true }));
+        let again = self.checkpoints.iter().all(|c| c.reopened) && self.session_id.is_some() && self.profile != Profile::Chat;
+        let cp = cp.or_else(|| (again && self.provider.is_none()).then(|| Checkpoint { uuid: String::new(), text: text.to_string(), before, carry: vec![], attach: images, epoch: self.switches, recap: None, continued: true, reopened: true, place: None }));
         if cp.is_none() && !again {
             bail!("that message cannot be sent again from here (it was handed to the agent): send it again");
         }
         self.within_cap()?;
+        if again {
+            // on screen since before, sent from here now
+            self.before_here = self.before_here.saturating_sub(1);
+        }
         if let Some(cp) = &cp {
-            self.checkpoints.pop();
+            // (its own alone: one that claude's recordings give no reply before has none)
+            self.checkpoints.pop_if(|c| c.text == text && (!c.reopened || c.before == cp.before));
             self.back_before(cp);
             self.resume_before();
         }
@@ -2435,6 +2536,47 @@ impl Live {
             self.earlier.push(id.clone());
         }
         self.continues = Some(id);
+    }
+
+    /// The points a conversation opened again can go back to (`/rewind`, the window's Edit and Fork): its typed messages as
+    /// its recordings have them, once they were read back (`heard_before`). Until 0.17 only a message sent from this process
+    /// had one, so looking at another conversation and coming back took Edit and Fork off every message, and a fork from an
+    /// earlier message kept all that came after it (review 55).
+    ///
+    /// Claude goes back to the reply before a message, where the session it goes on in has that reply; the own loop's saved
+    /// history says where each message begins. A message neither knows gets no point.
+    pub fn reopened(&mut self) {
+        let Reopening { heard, session, .. } = std::mem::take(&mut self.reopening);
+        self.before_here = heard.len();
+        let Some(id) = self.session_id.clone() else { return };
+        let point = |i: usize, uuid: String, carry| {
+            let h: &Heard = &heard[i];
+            Checkpoint { uuid, text: h.text.clone(), before: h.before.clone(), carry, attach: h.images, epoch: self.switches, recap: h.recap.clone(), continued: true, reopened: true,
+                place: Some((i, heard[..i].iter().filter(|x| x.text == h.text).count())) }
+        };
+        let mut points = vec![];
+        if self.provider.is_some() {
+            let mut next = 0;
+            for p in crate::engine::points(&id) {
+                // its words end what went to the model (a map of the repository or the exchanges before a switch went first)
+                let Some(i) = (next..heard.len()).find(|&i| p.words.trim_end().ends_with(heard[i].text.trim_end())) else { continue };
+                // the first of a session that a switch began: the exchanges before it go with it again
+                let carry = if p.first && i > 0 { carried(&self.conv[..self.conv.iter().position(|c| c.0 == heard[i].text).unwrap_or(0)]) } else { vec![] };
+                points.push(point(i, p.id, carry));
+                next = i + 1;
+            }
+        } else {
+            let here = session.is_some() && session == self.session_id;
+            for (i, h) in heard.iter().enumerate() {
+                if here && h.before.is_some() {
+                    points.push(point(i, h.uuid.clone(), vec![]));
+                } else if i == 0 {
+                    // nothing before it: a fresh session
+                    points.push(Checkpoint { before: None, continued: false, ..point(i, h.uuid.clone(), vec![]) });
+                }
+            }
+        }
+        self.checkpoints = points;
     }
 
     /// Every earlier session the conversation continues from, oldest first (the view's `earlier_sessions`).
@@ -3532,6 +3674,9 @@ impl Live {
             "plan": if self.provider.is_some() { self.on_plan() } else { self.claude_bill.0 },
             // the session this one continues: the lists show them as one conversation (main.rs sessions_of)
             "continues": self.continues,
+            // the permission mode it ended in, for where the conversation opens next (continuity.rs `mode_left`); none of a run
+            // nobody sat at (`--run`, an automation's), whose mode is not the user's choice for the conversation
+            "permission": (self.mode != "headless" && self.alone.is_none()).then(|| self.mode_shown()),
         })
     }
 
@@ -6332,6 +6477,76 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// "go on" was answered, a second "go on" stopped before a step, then the conversation opened again: Retry sends the
+    /// second again after all there is. The last point has the same words, and the loop lost the answer to the first (review
+    /// 55).
+    #[cfg(unix)]
+    #[test]
+    fn a_retry_in_a_reopened_conversation_of_the_own_loop_keeps_what_was_answered() {
+        let (mut live, dir) = stub::live("retry-own");
+        live.provider = Some(("http://127.0.0.1:1/v1".into(), "LM_STUDIO_API_KEY".into()));
+        live.resume("own-1");
+        for e in [json!({"type": "harness_user", "text": "a"}), json!({"type": "result", "subtype": "success", "result": "1", "tazuna_prompt": "a"}),
+            json!({"type": "harness_user", "text": "go on"}), json!({"type": "result", "subtype": "success", "result": "2", "tazuna_prompt": "go on"}), json!({"type": "harness_user", "text": "go on"})] {
+            live.heard_before(&e);
+        }
+        live.reopened();
+        // as its saved history has them: the unanswered one is not in it
+        let point = |uuid: &str, text: &str, at: usize| Checkpoint { uuid: uuid.into(), text: text.into(), before: None, carry: vec![], attach: false, epoch: 0, recap: None, continued: true, reopened: true, place: Some((at, 0)) };
+        live.checkpoints = vec![point("m-1", "a", 0), point("m-2", "go on", 1)];
+        let _ = live.retry("go on"); // (the engine it starts is this test binary, which knows no such words and ends)
+        // cut and forked, the next session would continue this one (`continue_from`)
+        assert!(live.continues.is_none() && live.pending_resume.is_none() && live.session_id.as_deref() == Some("own-1"), "the history whole");
+        assert_eq!(live.checkpoints.iter().map(|c| (c.uuid.as_str(), c.reopened)).take(2).collect::<Vec<_>>(), [("m-1", true), ("m-2", true)], "and its points");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A conversation opened again can go back to its messages (the window's Edit and Fork, `/rewind`): each at the reply
+    /// before it, the first to a fresh session. Those edited away are none of them, and after a switch to a model that took
+    /// no history the ones before it aren't either.
+    #[cfg(unix)]
+    #[test]
+    fn a_reopened_conversation_goes_back_to_its_messages() {
+        let user = |t: &str| json!({"type": "harness_user", "text": t});
+        let said_back = |t: &str, u: &str| json!({"type": "user", "isReplay": true, "uuid": u, "message": {"role": "user", "content": format!("a map\n---\n\n{t}")}});
+        let reply = |s: &str, u: &str| json!({"type": "assistant", "session_id": s, "parent_tool_use_id": null, "uuid": u, "message": {"content": [{"type": "text", "text": "ok"}]}});
+        let opened = |name: &str, id: &str, events: &[Value]| {
+            let (mut live, dir) = stub::live(name);
+            live.resume(id);
+            events.iter().for_each(|e| live.heard_before(e));
+            live.reopened();
+            (live, dir)
+        };
+        let points = |live: &Live| live.checkpoints.iter().map(|c| (c.text.clone(), c.before.clone(), c.continued)).collect::<Vec<_>>();
+        let p = |t: &str, b: Option<&str>| (t.to_string(), b.map(String::from), b.is_some());
+        // "b" was edited into "c", in a fork: its session holds the replies up to there
+        let (mut live, dir) = opened("points", "c-2", &[user("a"), reply("c-1", "u-1"), user("b"), reply("c-1", "u-2"),
+            json!({"type": "harness_notice", "text": "── rewound conversation to before: b ──", "q": "b"}), user("c"), reply("c-2", "u-3"), user("d"), reply("c-2", "u-4")]);
+        assert_eq!(points(&live), [p("a", None), p("c", Some("u-1")), p("d", Some("u-3"))]);
+        live.rewind(1, false, true).unwrap();
+        live.send_typed("e").unwrap();
+        let a = stub::started(&dir);
+        assert_eq!((stub::flag(&a, "--resume").as_deref(), stub::flag(&a, "--resume-session-at").as_deref()), (Some("c-2"), Some("u-1")));
+        assert!(a.contains(&"--fork-session".to_string()) && live.checkpoints.len() == 2 && !live.checkpoints[1].reopened);
+        std::fs::remove_dir_all(&dir).ok();
+        // before the first message there is nothing: a fresh session
+        let (mut live, dir) = opened("points-first", "c-1", &[user("a"), said_back("a", "m-1"), reply("c-1", "u-1"), user("b"), reply("c-1", "u-2")]);
+        assert_eq!(live.checkpoints.iter().map(|c| c.uuid.as_str()).collect::<Vec<_>>(), ["m-1", ""], "claude's id for its files, where it said one");
+        assert!(live.rewind(1, true, true).is_err_and(|e| e.to_string().contains("c takes the conversation back alone")) && live.checkpoints.len() == 2);
+        live.rewind(0, false, true).unwrap();
+        live.send_typed("a, better").unwrap();
+        assert!(stub::flag(&stub::started(&dir), "--resume").is_none());
+        std::fs::remove_dir_all(&dir).ok();
+        // a new session without a rewind or a retry before it: a switch, which carried the conversation as text
+        let (live, dir) = opened("points-switch", "c-9", &[user("a"), reply("own", "o-1"), user("b"), reply("own", "o-2"), user("c"), reply("c-9", "u-1"), user("d"), reply("c-9", "u-2")]);
+        assert_eq!(points(&live), [p("a", None), p("d", Some("u-1"))]);
+        std::fs::remove_dir_all(&dir).ok();
+        // a message taken back before it went is none
+        let (live, dir) = opened("points-unsent", "c-1", &[user("a"), reply("c-1", "u-1"), user("b"), json!({"type": "harness_unqueued", "text": "b"})]);
+        assert_eq!(points(&live), [p("a", None)]);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// A reopened conversation whose recordings lack the reply before its first message from here: a retry or an edit of
     /// that message resumes the whole session and says so. A new conversation's first message still starts afresh, never
     /// at the reply of the conversation before it.
@@ -6610,7 +6825,7 @@ mod tests {
             json!({"type": "harness_user", "text": "and a limerick?"})] {
             live.heard_before(&e);
         }
-        live.checkpoints.push(Checkpoint { uuid: "m-2".into(), text: "and a limerick?".into(), before: None, carry: vec![], attach: true, epoch: 0, recap: None, continued: true });
+        live.checkpoints.push(Checkpoint { uuid: "m-2".into(), text: "and a limerick?".into(), before: None, carry: vec![], attach: true, epoch: 0, recap: None, continued: true, reopened: false, place: None });
         live.switch("claude-opus-5-5".into(), "high".into(), None).unwrap();
         live.retry("and a limerick?").unwrap();
         let a = stub::started(&dir);
@@ -6619,7 +6834,7 @@ mod tests {
         assert!(!stub::sent(&dir, "asked: and a limerick?"));
         assert_eq!((live.continues.as_deref(), live.earlier_sessions()), (Some("own-1"), &["own-1".to_string()][..]));
         // the other way: a Claude message's reply id never reaches the own loop
-        live.checkpoints.push(Checkpoint { uuid: "m-3".into(), text: "x".into(), before: Some("claude-reply".into()), carry: vec![], attach: true, epoch: 1, recap: None, continued: true });
+        live.checkpoints.push(Checkpoint { uuid: "m-3".into(), text: "x".into(), before: Some("claude-reply".into()), carry: vec![], attach: true, epoch: 1, recap: None, continued: true, reopened: false, place: None });
         live.switches = 2;
         live.provider = Some(("http://127.0.0.1:1/v1".into(), "LM_STUDIO_API_KEY".into()));
         let cp = live.checkpoints.last().cloned().unwrap();

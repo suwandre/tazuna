@@ -19,7 +19,7 @@ export type Synced = { here: string | null; others: { id: string; name: string; 
 
 /** Another computer's hours as the usage page counts runs: each stands for as many. */
 export const hoursOf = (rows: HourRow[]): Run[] => rows.map(([ts, model, provider, plan, cost, i, w, r, , n]) =>
-  ({ ts, hour: true, n, day: "", model: model || "(default)", version: "", plan, cost, read: i + w + r, cached: r, real: false, strong: [], soft: [], provider }));
+  ({ ts, hour: true, n, day: "", model: model || "(default)", plan, cost, read: i + w + r, cached: r, provider }));
 
 /** "just now", "4 minutes ago", "3 hours ago", "2 days ago". */
 export function agoSaid(ms: number, now = Date.now()): string {

@@ -5,6 +5,8 @@ import { useSyncExternalStore } from "react";
 
 export type Toast = { id: number; text: string; kind?: "ok" | "info" | "error"; action?: { label: string; run: () => void }; sticky?: boolean;
   modal?: boolean; detail?: string;
+  /** closed by its × (not by its time, its action or a newer one) */
+  shut?: () => void;
   /** one at a time per key: a new one replaces the last ("0.1.110 is out" replaces "0.1.109 is out") */
   key?: string };
 let toasts: Toast[] = [];
@@ -17,6 +19,8 @@ export const useToasts = () => useSyncExternalStore((l) => { listeners.add(l); r
 export function dismiss(id: number) {
   set(toasts.filter((t) => t.id !== id));
 }
+/** The one with this key gone, if it is there. */
+export const dismissKey = (key: string) => { if (toasts.some((t) => t.key === key)) set(toasts.filter((t) => t.key !== key)); };
 
 /** While the pointer is on the snackbars or drags them (Toaster), their time does not run out: they go a second after. */
 let held = false;

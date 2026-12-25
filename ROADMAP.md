@@ -83,7 +83,7 @@ Two paths, chosen by where the code may go (`--data trusted|any`):
 ## Next
 
 **The user's next features** (2026-12-24, order and reasons in the decision log): finding earlier conversations
-(0.13.0); automations, prompts on a schedule (0.14.0); the phone, with a way to this computer from any network (built as 0.17.0, docs/PHONE.md, through Tailscale; the relay serves the user's own computers; waits for the user's own test and word); the website, with
+(0.13.0); automations, prompts on a schedule (0.14.0); the phone, with a way to this computer from any network (built as 0.18.0, docs/PHONE.md, through Tailscale; the relay serves the user's own computers; waits for the user's own test and word); the website, with
 sign-in and synced usage (both built, the sign-in online for the user alone; docs/SYNC.md), settings later. Each is designed first, and measured where it touches tokens or quality.
 
 1. **Daily-driver gaps** (the user's bar for real use: "not comfortable yet"). Done in 0.0.18: permission modes and plan
@@ -280,6 +280,7 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 | Idea | Result | Reason |
 |---|---|---|
+| Own loop: four neutral lines instead of the coding rules in a folder that is no git repository; earlier reasoning in its own field instead of as text (2026-12-25, DeepSeek V4.1 Flash low, Terminal-Bench 2.1) | 55 pairs on 30 tasks: 15.7 calls each (95% -12 to +12%), 43 passed against 44; 43 pairs on 24 tasks: 14.0 calls each, 37 against 38 | meant to save calls on small tasks, no effect on calls, cost or passes; two bugs were what cost them (0.16.9: pictures read as bytes, a shell whose folder was gone) |
 | jevgrep in cc-mid | −0.7 to −0.8 judge | no saving on Opus medium |
 | Own loop: covering tests while working, the changed packages once at the end (`TAZUNA_OWN_TEST_FOCUS`, 2026-11-12) | hugo and k6, 3 runs each, Fable judge: 5.00 vs 4.33 and 6.00 vs 5.67 (within noise), but 20-79 min vs 16-43 | meant to save test time, it ran longer; the speed gap had closed anyway (0.1.104-0.1.106) |
 | Claude path at Opus low instead of medium (tazuna 0.1.106, 2026-11-12) | six tasks x 3 runs, Fable judge: 5.83 vs 6.83, hidden 60 vs 63/72, $6.29 vs $12.43, 4 vs 7 min | lower on 5 of 6 tasks, a point beyond noise: half the price is not worth it; medium stays |
@@ -342,12 +343,34 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 - 2026-12-25, a chat's reply that opens with "past my training, so I don't know" is a hand-off as well (the user: other harnesses "wouldve searched about it directly", people "might think tazuna is dumber because of this chat mode"). By its wording,
   since the prompt's line already asks for it and a longer one made ordinary answers shorter (0.1.194). Free to check: 2 of 3,155 recorded answers caught, both rightly, 0 of 1,123 ordinary ones. Tools in the chat itself stay out: measured no better, and dearer (0.1.123).
-- 2026-12-25, 0.17.0 comes without a relay: phones go through the user's own Tailscale, and `phone.tazuna.fyi` serves the author's computers alone (the user's yes). Reason: a relay open to everybody is a public service, and in Germany
+- 2026-12-25, 0.18.0 comes without a relay: phones go through the user's own Tailscale, and `phone.tazuna.fyi` serves the author's computers alone (the user's yes). Reason: a relay open to everybody is a public service, and in Germany
   that needs a name and a postal address on it, which the user is not sure about. What it costs: a first setup of three steps in another app, shown one after the other. What it gains: nothing of ours in between, and the page from
   the user's own computer. A relay can be set (`tazuna phone relay`), so ours can be switched on for all with one line once an address is published.
 - 2026-12-25, each part of tazuna online has an address of its own: `tazuna.fyi` the public page, `app.tazuna.fyi` what one signs in to, `phone.tazuna.fyi` the phone's page and relay (the user's idea for the app:
   clearer, and it can grow into a whole web app). A browser keeps addresses apart, so a fault in the public page cannot reach the key and the numbers the app keeps there. The phone moves before its first release:
   a phone belongs to the address it was connected at. Chats in the web app would come through the same relay and be connected on their own, since signing in shows numbers and a chat steers a computer.
+- 2026-12-25, design review 55 (0.16.1 in the terminal and the window beside opencode, T3 Code, Claude Code, Codex, pi, omp and kilo): the user took the whole list, 8 bugs, 4 ideas,
+  6 things to add and 7 to remove ([what came of each](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25)). Where it changes a direction:
+  - **Review commits, pushes and opens the pull request.** Until now it stopped at staging (review 34: "makes no commits"), so one checked every piece here and then went to a terminal to
+    finish. The core does the steps with git and `gh`, no model needed; the words are typed, or written by a model when asked. What goes in is what was on screen: if a file moved since,
+    nothing is written and the box says so. Nothing is pushed unless the sentence on the button's side says so, and the last choice is kept per folder.
+  - **Closing asks while something runs, and ⌘W closes what is on top.** The red button, ⌘W, ⌘Q and the Dock's Quit ended every reply and terminal without a word, and in the apps people come
+    from ⌘W closes a tab. The question names what would stop and can wait for it. Nothing asks when nothing runs.
+  - **The dark theme is ink, not brown.** The grounds of 2026-11-21 (#211f1b under the text) read as olive beside every other window's dark. Now #171613, near black with a trace of warmth,
+    each text level still at 4.5:1 or more on every ground it stands on, and the same ink in the terminal. Light is unchanged.
+  - **Less is said twice.** No stripe on your messages, no row for a thought of a few words, no time under a second, no chip that repeats the pill beside it. In return a step says what it did:
+    the lines an edit changed, how many tests passed. The title comes into the header once your first message has scrolled away.
+  - **The start page says what will happen in one sentence** ("In api-gateway on main, with Opus 5.6, high. It asks before risky commands."), as an automation does. Four pills left it to
+    the reader how project, model and rights belong together, and the rights are what one has to know before Enter.
+  - **The terminal stands under the conversation.** In the work panel's 300 px it was 33 characters wide and every line of a test run broke. The panel is still one click away.
+  - **A receipt can be shared as a picture.** An honest receipt per answer is what no other harness here has, and until now nobody else could see one. Made in the window, sent nowhere: it is
+    copied or saved, and your own words stay off it until you pick them.
+  - **A free model that keeps being refused offers another free one**, from its second try on: one tried 13 times in 75 seconds and never offered any. One press, never by itself, never a paid
+    one, since a provider is never changed for the user (review 27's rule).
+  - **"How the runs went" is off the usage page.** It was there to tune tazuna, and its user can do nothing with it. `bench/realuse.py` prints the same numbers.
+  - **A conversation keeps its permission mode**, as it keeps its model: one left in Plan was in Auto, which writes files, after a look at another one. Full access does not come back by
+    itself on another day, only while the window still shows it: that right is given where it is used.
+  - **A tick is a claim.** It stands only where the exit code or the program's own last words say so. Where a pipe hides both, the tick is grey: "unknown" is said, not guessed.
 - 2026-12-25, the final check of the own loop reaches further in Go again, narrower than what was ruled out on 2026-11-30 (up to eight packages: +73% time, no gain). Reason: in 6 of 83 saved own-loop
   runs a test was broken in a package the check had not run, and it had said "verified"; runs on Claude: 0 of 99, so theirs stays as it was. Now the two packages that use the most changed ones, two
   minutes for everything, a failure only if it repeats and is new. It is a net, not a gain in quality on every task: numbers and limits in CHANGELOG 0.16.7. Not built: the same for Rust, Python and

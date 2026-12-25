@@ -1155,6 +1155,8 @@ mod tests {
         let long = std::time::Duration::from_secs(60);
         let run = |limit| super::run_limited(&dir, "sleep 30 & echo $! > pid; wait", limit, &checks);
         let pid = || std::fs::read_to_string(dir.join("pid")).ok().filter(|p| p.ends_with('\n'));
+        // (a killed process is still there until the system has cleared it away: a moment longer on a busy computer)
+        let gone = || (0..250).any(|_| !crate::platform::pid_lives(&pid().unwrap()) || { std::thread::sleep(std::time::Duration::from_millis(20)); false });
         std::thread::scope(|s| {
             let running = s.spawn(|| run(long));
             while pid().is_none() && !running.is_finished() {
@@ -1165,18 +1167,18 @@ mod tests {
             let (_, _, secs) = running.join().unwrap();
             assert!(secs < 25.0, "it waited for the sleep: {secs}");
         });
-        assert!(crate::platform::pid_goes(&pid().unwrap()), "gone with the check");
+        assert!(gone(), "gone with the check");
         assert_eq!(run(long), (None, String::new(), 0.0), "stopped: none starts");
         checks.may_run();
         std::fs::remove_file(dir.join("pid")).unwrap();
         let (code, out, _) = run(std::time::Duration::from_secs(5));
         assert!(code.is_none() && out.contains("killed after 5s"), "{out}");
-        assert!(crate::platform::pid_goes(&pid().unwrap()), "out of time: gone too");
+        assert!(gone(), "out of time: gone too");
         // a headless run's checks share its process group: until 2026-12-24 one that hung held the run until it ended by itself
         std::fs::remove_file(dir.join("pid")).unwrap();
         let (code, out, secs) = super::run_limited(&dir, "sleep 30 & echo $! > pid; wait", std::time::Duration::from_secs(2), &super::Checks::default());
         assert!(code.is_none() && out.contains("killed after 2s") && secs < 20.0, "{secs} {out}");
-        assert!(crate::platform::pid_goes(&pid().unwrap()), "gone in a headless run too");
+        assert!(gone(), "gone in a headless run too");
         std::fs::remove_dir_all(&dir).ok();
     }
 

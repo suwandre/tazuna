@@ -123,7 +123,7 @@ export function ChatCost({ cost, turns, busy, className, title = "This conversat
     return () => { window.removeEventListener("keydown", key, true); window.removeEventListener("mousedown", away); };
   }, [open]);
   return (
-    <span ref={box} onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); }} className="relative flex flex-none">
+    <span ref={box} data-opens-slip="" onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) setOpen(false); }} className="relative flex flex-none">
       {/* tabIndex: WebKit's Tab skips buttons */}
       <button ref={button} tabIndex={0} onClick={() => setOpen(!open)} aria-expanded={open} aria-haspopup="dialog" title={title}
         className={`${className} ${open ? "bg-hover text-ink" : ""}`}>{children}</button>
@@ -202,7 +202,8 @@ export function StatusBar({ usage: u, version, idle, numbers = true, accounts = 
     <footer aria-label="Status" className="relative z-20 flex h-7 flex-none items-center gap-4 overflow-x-clip overflow-y-visible whitespace-nowrap bg-desk px-3.5 text-[12px] tabular-nums text-muted">
       <span onMouseEnter={() => setQuiet(false)} className="group/use relative flex flex-none items-center gap-3">
         <button onClick={() => { setQuiet(true); openUsage(); }} aria-describedby="usage-card" className={button}>
-          <span className={`size-1.5 rounded-full ${tone[here.length && here.every((i) => i.level === "unknown") ? "unknown" : worst(here)]}`} aria-hidden="true" /><Here here={here} />
+          {/* (with nothing set up there is nothing in order either: it stood green beside "Usage", review 55) */}
+          {here.length > 0 && <span className={`size-1.5 rounded-full ${tone[here.every((i) => i.level === "unknown") ? "unknown" : worst(here)]}`} aria-hidden="true" />}<Here here={here} />
         </button>
         <Card all={accounts} here={here} quiet={quiet} />
       </span>

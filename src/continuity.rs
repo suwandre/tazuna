@@ -109,6 +109,37 @@ pub fn keep_pick(live: &live::Live) {
     }
 }
 
+/// The permission mode picked for this conversation, kept with it as the model is (conversations.json, "mode"): the run log
+/// has the one its last run ended in. Until review 55 neither was read: a conversation left in plan mode for another one
+/// was back in auto, which writes files and runs commands, with not a word said.
+pub fn keep_mode(live: &live::Live) {
+    if live.fork_next {
+        return;
+    }
+    if let Some(id) = live.conversation_id() {
+        let _ = name_conversation(live.places().0, id, "mode", json!({"at": session::unix_now(), "mode": live.mode_shown()}));
+    }
+}
+
+/// The mode kept with conversation `e`, where it was picked after the last run that has one.
+pub fn take_mode(e: &mut Earlier, names: &serde_json::Value) {
+    let kept = e.ids.iter().rev().find_map(|id| names[id.as_str()].get("mode"));
+    if let Some((at, m)) = kept.and_then(|m| Some((m["at"].as_u64()?, m["mode"].as_str()?))).filter(|(at, _)| *at >= e.mode.0) {
+        e.mode = (at, m.to_string());
+    }
+}
+
+/// The mode the window's conversation `e` goes on in: the one it was left in (`Live::set_mode`'s name). `shown`: what its page
+/// says, "" with none of it on screen yet; None where nobody asks for it (an automation's run has its own). Full, and auto in
+/// a project outside git (`start_mode`), only where the window still showed them: they are chosen where they are used, not
+/// found on another day (`hand_over`).
+pub fn mode_left(e: &Earlier, shown: Option<&str>, in_git: bool, profile: route::Profile) -> Option<&'static str> {
+    let shown = shown?;
+    let left = if e.mode.1.is_empty() { shown } else { &e.mode.1 };
+    let m = session::mode_from(left)?;
+    (left == shown || (m != "bypassPermissions" && start_mode(m, in_git, profile) == m)).then_some(m)
+}
+
 /// The pick kept with conversation `e`, where it is newer than its last run. What the conversation can go on with as it is
 /// (another Claude model or level, another level of the same model) stands for what it ran on; another provider's comes
 /// after the resume, as /model there would (`Earlier::pick`, `go_on_with_pick`).
@@ -280,7 +311,7 @@ mod tests {
 
     /// A reply at work reads as that in a second window, never as "It ended before its answer was done.", and no message goes
     /// out beside it (the user's phone, 2026-12-24): one asked for (the line of the opening ended it), and one claude starts
-    /// by itself as a background command of it ends. That one has no mark in a tazuna before 0.17.0: known by its recording,
+    /// by itself as a background command of it ends. That one has no mark in a tazuna before 0.18.0: known by its recording,
     /// as long as that process has it open.
     #[cfg(unix)]
     #[test]
@@ -353,6 +384,39 @@ mod tests {
         // another provider's model: after the resume, on the history the resume has
         assert_eq!(with(e("own-1", "K", "deepseek-v4.1-flash"), "own-1", 200, "claude-opus-5-5", "high", ""), said("deepseek-v4.1-flash", "medium", true));
         assert_eq!(with(e("c-1", "", "claude-opus-5-5"), "c-1", 200, "deepseek-v4.1-flash", "high", "K"), said("claude-opus-5-5", "medium", true));
+    }
+
+    /// The mode a conversation was left in is the one it opens in: its last run's, or one picked since. Full and auto outside
+    /// git only where the window still showed them, and nobody's pick is an automation's or a `--run`'s.
+    #[cfg(unix)]
+    #[test]
+    fn a_conversation_opens_in_the_mode_it_was_left_in() {
+        use route::Profile::{Chat, Repo};
+        let (mut live, dir) = live::stub::live("mode-kept");
+        let mut s = Session::new("", "medium");
+        let row = || sessions_of(&dir, &dir).remove(0);
+        let left = |shown: Option<&str>| mode_left(&row(), shown, true, Repo);
+        // picked before the first message, when there is no conversation yet to keep it with
+        apply_mode(&mut live, &mut s, "plan");
+        assert!(!dir.join("conversations.json").exists());
+        turn(&mut live, &mut s, "c-1", "one", true);
+        assert_eq!((left(Some("")), left(None)), (Some("plan"), None), "for the window's resume alone");
+        // picked since
+        apply_mode(&mut live, &mut s, "review");
+        assert_eq!((row().mode.1.as_str(), left(Some("plan"))), ("review", Some("review")));
+        apply_mode(&mut live, &mut s, "bypassPermissions");
+        assert_eq!((left(Some("")), left(Some("plan")), left(Some("full"))), (None, None, Some("bypassPermissions")), "full only where it was still shown");
+        // an automation's message in it, in a mode of its own
+        apply_mode(&mut live, &mut s, "default");
+        (live.alone, live.permission_mode) = (Some("folder".into()), "auto".into());
+        turn(&mut live, &mut s, "c-1", "two", true);
+        assert_eq!((row().messages, left(Some(""))), (2, Some("default")));
+        let auto = Earlier { mode: (1, "auto".into()), ..Default::default() };
+        assert_eq!(mode_left(&auto, Some(""), false, Repo), None, "outside git: as it starts there, asking");
+        assert_eq!((mode_left(&auto, Some("auto"), false, Repo), mode_left(&auto, Some(""), false, Chat)), (Some("auto"), Some("auto")));
+        assert_eq!(mode_left(&Earlier::default(), Some(""), true, Repo), None, "none known, from an older tazuna: as it starts");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// The start screen's line: this folder's last conversation as it is listed there (its name, one moved here), never a

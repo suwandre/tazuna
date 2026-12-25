@@ -2,9 +2,9 @@ import { base } from "../lib/folders";
 import { Search } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useDialog } from "../lib/dialog";
-import { core, inTauri, type SearchHit } from "../lib/tazuna";
+import { core, inTauri, menuKeys, type SearchHit } from "../lib/tazuna";
 import { keysOf, shortTitle } from "../lib/types";
-import { dialogShell, Segmented } from "./Controls";
+import { dialogShell, KeyHints, Segmented } from "./Controls";
 import { age } from "./Sidebar";
 
 /** One thing the palette can do: shown under its group, found by its label and `keywords`. */
@@ -139,7 +139,7 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
             <Segmented label="Search scope" value={mode} options={[["all", "Commands"], ["msgs", "Messages"]]} onChange={(v) => switchMode(v)} />
           )}
         </div>
-        <div ref={list} className="overflow-auto py-1">
+        <div ref={list} className="tz-tiles overflow-auto py-1">
           {mode === "msgs" ? (
             <>
               {q.trim().length < 2 && <div className="px-3.5 py-3 text-[12.5px] text-faint">Type at least 2 characters to search across all saved conversations.</div>}
@@ -174,23 +174,22 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
             </>
           )}
         </div>
-        <div className="flex gap-3.5 border-t border-line-soft px-3.5 py-1.5 text-[11.5px] text-faint">
-          <span><kbd className="font-mono">↑↓</kbd> move</span><span><kbd className="font-mono">↵</kbd> {mode === "msgs" ? "open" : "run"}</span><span><kbd className="font-mono">esc</kbd> close</span>
-        </div>
+        <KeyHints items={[["↑↓", "move"], ["↵", mode === "msgs" ? "open" : "run"], ["Esc", "close"]]} />
       </div>
     </div>
   );
 }
 
-const onMacKeys = typeof navigator !== "undefined" && navigator.userAgent.includes("Mac");
-const SHORTCUTS: [string, string][] = [
-  ["⌘K", "Command palette"], ["⌘N", "New chat"], ["⌘O", "Open a folder"], ["⌘/", "These shortcuts"], ["⌘F", "Find in conversation, diff or file"], ["⌘,", "Settings"],
-  ["Enter", "Send"], ["⇧Enter", "New line"], ["⌘↵", "Send now while a reply runs"], ["↑ / ↓", "Previous / next sent prompt"],
-  ["Esc", "Close overlay or stop the reply"], ["⌘⇧M", "Next permission mode"], ["⇧Tab", "A question's buttons when one asks"],
-  ["y / a / n", "Allow, always, decline a question"], ["j / k", "Next / previous hunk in Review"], ["[ / ] / v", "Prev / next file & mark Viewed in Review"],
-  ["⌘\\", "The work panel"], [onMacKeys ? "⌘W" : "Ctrl+Shift+W", onMacKeys ? "Close terminal tab or window" : "Close active terminal tab"],
-  ["F6", "Leave the integrated terminal"], ["⌘⇧L", "Light or dark"], ["⌘+ / ⌘-", "Larger / smaller text"], ["⌘⇧U", "Usage"],
+/** The window's keys by what they are for (one list of twenty-one until 0.17, with no key to another conversation, Review or
+ * the terminal in it). Several keys of one row are apart by a space: each is a key of its own on the sheet. */
+const SHORTCUTS: [string, [string, string][]][] = [
+  ["Conversations", [["⌘N", "New chat"], ["⌘O", "Open a folder"], ["⌘K", "Search and commands"], ["⌃Tab ⌃⇧Tab", "Next, previous"], ["⌘1 … ⌘9", "The first nine in the sidebar"], ["⌘W", "Close what is on top"]]],
+  ["Writing", [["↵", "Send"], ["⇧↵", "New line"], ["⌘↵", "Send now, while a reply runs"], ["↑ ↓", "Your earlier messages"], ["⌘⇧M", "Next permission mode"], ["Esc", "Close a menu, or stop the reply"]]],
+  ["When it asks", [["y a n", "Allow, always allow, decline"], ["⇧Tab", "To the question's buttons"]]],
+  ["Review", [["⌃⇧G", "Open or close Review"], ["j k", "Next, previous change"], ["] [", "Next, previous file"], ["v", "File viewed"], ["c", "Commit, or open a pull request"]]],
+  ["Window", [["⌘B", "Sidebar"], ["⌘\\", "Work panel"], ["⌘J", "Terminal"], ["F6", "Out of the terminal"], ["⌘F", "Find in what is on screen"], ["⌘⇧U", "Usage"], ["⌘,", "Settings"], ["⌘⇧L", "Light or dark"], ["⌘+ ⌘-", "Text size"], ["⌘/", "This sheet"]]],
 ];
+const DEMO = ["⌘K", "⌘/", "⇧↵", "⌘\\", "⌘⇧L"];
 
 /** Cmd-/: the keyboard shortcuts. */
 export function Shortcuts({ onClose, readOnly = false }: { onClose: () => void; readOnly?: boolean }) {
@@ -202,15 +201,22 @@ export function Shortcuts({ onClose, readOnly = false }: { onClose: () => void; 
   }, [onClose]);
   return (
     <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-30 grid place-items-center bg-scrim">
-      <div ref={dialog} role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()} className={`${dialogShell(420)} overflow-y-auto! px-4 py-3`}>
-        <div className="mb-2 text-[11.5px] font-medium text-faint">Keyboard shortcuts</div>
+      <div ref={dialog} role="dialog" aria-modal="true" aria-label="Keyboard shortcuts" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()} className={`${dialogShell(readOnly ? 420 : menuKeys ? 600 : 780)} overflow-y-auto! px-6 py-5`}>
+        <h2 className="mb-3 text-[15px] font-semibold text-ink">Keyboard shortcuts</h2>
         {readOnly && <p className="mb-2 text-[12px] text-muted">Read-only demo: shortcuts for this preview</p>}
-        {(readOnly ? SHORTCUTS.filter(([k]) => ["⌘K", "⌘/", "⇧Enter", "⌘\\", "⌘⇧L"].includes(k)) : SHORTCUTS).map(([k, what]) => (
-          <div key={k} className="flex items-center py-[5px] text-ink-2">
-            <span className="flex-1">{what}</span>
-            <kbd className="rounded-[5px] border border-line px-[6px] py-px font-mono text-[11.5px] text-muted">{keysOf(k)}</kbd>
-          </div>
-        ))}
+        <div className={readOnly ? "" : "columns-2 gap-9 max-[640px]:columns-1"}>
+          {(readOnly ? [["Window", SHORTCUTS.flatMap(([, rows]) => rows).filter(([k]) => DEMO.includes(k))] as const] : SHORTCUTS).map(([group, rows]) => (
+            <section key={group} className="mb-4 break-inside-avoid">
+              <h3 className="mb-0.5 text-[11.5px] font-semibold text-faint">{group}</h3>
+              {rows.map(([keys, what]) => (
+                <div key={keys} className="flex items-center gap-1 border-b border-line-soft py-[5px] text-[13px] text-ink-2 last:border-0">
+                  <span className="min-w-0 flex-1">{what}</span>
+                  {keys.split(" ").map((k) => (k === "…" ? <span key={k} className="text-faint">to</span> : <kbd key={k} className="min-w-[22px] flex-none rounded-[5px] border border-line px-[6px] py-px text-center font-mono text-[11.5px] text-muted">{keysOf(k)}</kbd>))}
+                </div>
+              ))}
+            </section>
+          ))}
+        </div>
       </div>
     </div>
   );

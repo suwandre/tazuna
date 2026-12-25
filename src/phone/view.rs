@@ -58,7 +58,7 @@ fn slim(b: &Value) -> Value {
     let keep = |keys: &[&str]| -> Value { keys.iter().filter_map(|k| Some((k.to_string(), b.get(*k)?.clone()))).collect::<Map<_, _>>().into() };
     match b["kind"].as_str() {
         Some("tool") => {
-            let mut v = keep(&["kind", "id", "name", "error", "declined", "secs", "running", "stopped"]);
+            let mut v = keep(&["kind", "id", "name", "error", "declined", "refused", "unclear", "tests", "secs", "running", "stopped"]);
             v["input"] = slim_input(&b["input"]);
             v
         }

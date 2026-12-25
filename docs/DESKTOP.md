@@ -881,6 +881,11 @@ ones that can't into "8 more that can't run yet · Show"; Settings says "Key fro
 terminal's words were "in this terminal only") with Save it; Reduce Motion covers Jump to latest and Review's file list;
 Esc in Review gives the focus back to the box; Stop has a name for screen readers. review/audit.cjs reads color(srgb …).
 
+0.17.0, design review 55 ([before and now, line by line](UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25)); it changes these of the notes on this page:
+the grounds of the dark theme (0.1.97's lifted sheet is ink now); the start page's pill for where it runs (0.1.68) is a word of one sentence; the numbers on how your runs went (0.1.18,
+0.1.25, 0.1.68) are off the usage page; Review (0.1.7) also commits, pushes and opens the pull request; the terminal (0.1.144) stands under the conversation, its tab in the work panel a
+choice; the shortcut from anywhere (0.1.15) is pressed in Settings, not typed; ⌘W closes what is on top before the window, and closing asks while something runs; ⌘B hides the sidebar.
+
 0.3.6 (with tazuna 0.3.5). Review's scopes are one switch of three (Uncommitted, Branch, Turn) with the turn picked in a
 menu beside it (ReviewView.tsx `TurnMenu`: newest first, the latest marked, the one in view ticked): a segment per turn ran
 off the header past the thirteenth with no way to reach the rest. Turn goes back to the turn last in view.
@@ -917,7 +922,7 @@ machine. Saving doesn't switch models; select a saved model to use it. Models ca
 for discovery, refresh and manual setup.
 
 0.1.173: installing an update no longer stops a running reply: the update downloads, says "Update ready: tazuna
-restarts when the reply ends" while any reply runs, then installs and restarts. From this version's next update on.
+restarts once the work here is done" while any reply runs (or, since 0.17, a commit or a push), then installs and restarts. Since 0.17 it asks first where a command in a terminal would end with it. From this version's next update on.
 
 0.1.172 (with tazuna 0.1.269): a model's longer notes between its steps fold into the steps once the reply has an
 answer of its own after them; with only a short last line ("Done.") they stay the answer. A side chat of a home
@@ -1085,6 +1090,23 @@ Principles, from tazuna's two goals (ROADMAP.md):
 - Risk to test first: WebKit differs per OS (OpenCode left Tauri for Electron over slow, inconsistent WebKit rendering
   and a Windows sidecar that failed to start). Keep the frontend light, virtualize long transcripts, try macOS WebKit
   and Windows WebView2 in week one.
+- A window nobody sees sleeps, and that is kept: from macOS 14 on, WebKit stops a page some seconds after its window is hidden, put into the Dock or covered, its timers too. It then costs no
+  processor time; "throttle" in tauri.conf.json keeps the timers at one every two seconds for 0.03 to 0.07% of a core, and would take the usage readings every 15 minutes unseen. Only what the
+  shell sends wakes the page, for a moment. So what must happen while nobody looks hangs on an event, never on a timer: a waiting message goes as the reply ends, and "Close when it is done"
+  closes (tried in the app's own shell with the window hidden, 2026-12-25). The hidden windows that read a provider's page have "throttle": a reading waits 30 s for the page's numbers.
+- What is over stays the same object. The core sends a view from the first part that changed, the window keeps the parts before it as they are, and what it works out of a part or a finished reply is
+  kept with that object (`once` in lib/once.ts; `messages` in lib/fromView.ts goes on from the last finished reply, once everything before it is found to be the same). A running reply then costs
+  what is new, not the whole conversation again. What runs on every view and walks all of it should keep its result the same way.
+- Most of the window's memory on a Mac is pictures: what the engine gives a layer of its own costs its pixels times four, often twice (one as large as the window: 21 MB at 1440 by 900 on a Retina
+  display). A fixed, animated or blurred element gets one, and then so does all that is drawn over it. `footprint PID` of the page's process counts them as "graphics"; Playwright's WebKit draws no
+  layers, so look in the app or in a bare WKWebView. Three things keep them few (styles.css says how):
+  - An area that scrolls and may get past 2,048 px has the class `tz-tiles`. Without it the engine keeps a picture of it for good each time it gets longer than that or shorter again: a fold opened
+    and shut, a reply that ends, a search in the model picker.
+  - An answer's code or table that is wider than the answer (`data-wide`, lib/wide.ts) is drawn in tiles too. Without that a picture of all of it is kept while the conversation is open, seen or
+    not, and one more for good once it is longer than 2,048 px.
+  - Nothing large is drawn over an area that scrolls. The sheet's shadow reaches 50 px into the sidebar: drawn over its list, it made pictures of their own of the sheet and of every level over it
+    as soon as the list scrolled (the start page: 113 MB instead of 76). The sidebar's ground lies under that shadow and its rows over it.
+  `review/tiles.cjs` looks at every area that scrolls, in every frame of all the window's checks but motion's, and fails the run where one gets past that length with neither.
 - Dependency to confirm before building on it: how Anthropic counts headless `claude -p` use on a subscription
   (reports from June to October 2026 disagree on separate credits for it).
 

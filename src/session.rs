@@ -2,6 +2,8 @@
 
 use serde_json::{Value, json};
 
+mod ran;
+
 /// A session's blocks, and the first one that may have changed since the window's last view: the window's core built and
 /// compared the whole conversation ten times a second while a reply streamed, a fifth of a processor core on a long one
 /// (Sign-off, 2026-12-23). `drawn` is the same since the terminal's last frame. Reading is a `Vec`'s; every way to change one
@@ -224,6 +226,10 @@ pub struct Tool {
     /// An edit's place in its file (`locate`): found by its old text when it was asked for, by its new text when its result
     /// came, so the screen reads no file while it draws (design review 13).
     pub at: Option<Located>,
+    /// A command's tests, where its output sums them up: how many passed, how many failed (ran.rs, `tests_said`).
+    pub tests: Option<(u64, u64)>,
+    /// What a build says of itself at its end, where a pipe hides its exit code: false, it failed (ran.rs, `last_word`).
+    pub word: Option<bool>,
 }
 
 /// Where an edit is in its file: the line it starts on, and the lines just above and under it.
@@ -248,17 +254,58 @@ pub fn locate(path: &std::path::Path, needle: &str) -> Option<Located> {
     Some((line, if line > 1 { near(line - 2) } else { None }, near(line - 1 + needle.lines().count())))
 }
 
-/// How many lines two texts share at their start and, after those, at their end.
-pub fn common_ends(o: &[&str], n: &[&str]) -> (usize, usize) {
+/// A line of an edit's old text and its place in the new one: both, or only one where it went or came.
+pub type Paired = (Option<usize>, Option<usize>);
+
+/// An edit's old text beside its new one, line by line, as git tells them apart: what went stands before what came in its
+/// place. Past 250,000 pairs of lines only what the two share at either end counts as kept.
+pub fn line_diff(o: &[&str], n: &[&str]) -> Vec<Paired> {
     let p = o.iter().zip(n).take_while(|(a, b)| a == b).count();
-    (p, o[p..].iter().rev().zip(n[p..].iter().rev()).take_while(|(a, b)| a == b).count())
+    let q = o[p..].iter().rev().zip(n[p..].iter().rev()).take_while(|(a, b)| a == b).count();
+    let (a, b) = (&o[p..o.len() - q], &n[p..n.len() - q]);
+    let mut out: Vec<Paired> = (0..p).map(|k| (Some(k), Some(k))).collect();
+    let (mut i, mut j, mut came) = (0, 0, vec![]);
+    if a.len() * b.len() <= 250_000 {
+        // how many lines the two still have in common from each pair of places on
+        let w = b.len() + 1;
+        let mut left = vec![0u32; (a.len() + 1) * w];
+        for i in (0..a.len()).rev() {
+            for j in (0..b.len()).rev() {
+                left[i * w + j] = if a[i] == b[j] { left[(i + 1) * w + j + 1] + 1 } else { left[(i + 1) * w + j].max(left[i * w + j + 1]) };
+            }
+        }
+        while i < a.len() && j < b.len() {
+            if a[i] == b[j] {
+                out.append(&mut came);
+                out.push((Some(p + i), Some(p + j)));
+                (i, j) = (i + 1, j + 1);
+            } else if left[i * w + j + 1] >= left[(i + 1) * w + j] {
+                came.push((None, Some(p + j)));
+                j += 1;
+            } else {
+                out.push((Some(p + i), None));
+                i += 1;
+            }
+        }
+    }
+    out.extend((p + i..p + a.len()).map(|k| (Some(k), None)));
+    out.append(&mut came);
+    out.extend((p + j..p + b.len()).map(|k| (None, Some(k))));
+    out.extend((0..q).map(|k| (Some(o.len() - q + k), Some(n.len() - q + k))));
+    out
 }
 
-/// The lines an edit adds and removes: the lines its old and new text share at either end are context, not change.
+/// The change that begins at `at`: the old lines that went, and the new ones that came in their place.
+pub fn change_at(d: &[Paired], at: usize) -> (Vec<usize>, Vec<usize>) {
+    let gone: Vec<usize> = d[at..].iter().map_while(|x| x.0.filter(|_| x.1.is_none())).collect();
+    let came = d[at + gone.len()..].iter().map_while(|x| x.1.filter(|_| x.0.is_none())).collect();
+    (gone, came)
+}
+
+/// The lines an edit adds and removes: what its old and new text share is context, not change.
 pub fn change_counts(old: &str, new: &str) -> (u64, u64) {
-    let (o, n): (Vec<&str>, Vec<&str>) = (old.lines().collect(), new.lines().collect());
-    let (p, q) = common_ends(&o, &n);
-    ((n.len() - p - q) as u64, (o.len() - p - q) as u64)
+    let d = line_diff(&old.lines().collect::<Vec<_>>(), &new.lines().collect::<Vec<_>>());
+    (d.iter().filter(|x| x.0.is_none()).count() as u64, d.iter().filter(|x| x.1.is_none()).count() as u64)
 }
 
 /// A file a run changed with its edit tools (the line under its answer): the lines added and removed, or written over
@@ -300,6 +347,9 @@ pub fn own_name(name: &str) -> &str {
     ["lean", HISTORY].iter().find_map(|s| name.strip_prefix("mcp__")?.strip_prefix(s)?.strip_prefix("__")).unwrap_or(name)
 }
 
+/// What claude gives a call that the user's stop cut off: tazuna answers its questions itself, so nothing else says it.
+const CUT: &str = "The user doesn't want to proceed with this tool use";
+
 impl Tool {
     /// What an edit tool replaced, as (old, new) pairs, borrowed from its input: a write or a notebook cell all new. None
     /// for any other tool.
@@ -316,10 +366,42 @@ impl Tool {
         })
     }
 
-    /// A call the user said no to. Its result is the sentence written for the model ("The user declined this. Ask what
-    /// they want instead…"), which the screen showed in red as an error and counted as a failure (design review 11).
+    /// A call that did not run because it was not allowed. Its result is the sentence written for the model ("The user
+    /// declined this. Ask what they want instead…"), which the screen showed in red as an error and counted as a failure
+    /// (design review 11).
     pub fn declined(&self) -> bool {
-        self.error && self.result.as_deref().is_some_and(|r| r.starts_with("The user declined this"))
+        self.no().is_some()
+    }
+
+    /// The word for a call that was not allowed: "declined" by the user, or "refused" for them, by tazuna's reviewer, an
+    /// automation's rights, a run with nobody there (live.rs `respond`, `answer_reviewed`): "✗ ran rm -rf build failed" stood
+    /// for one that never ran (review 55).
+    pub fn no(&self) -> Option<&'static str> {
+        let said = self.result.as_deref().filter(|_| self.error)?;
+        if said.starts_with("The user declined this") {
+            return Some("declined");
+        }
+        ["tazuna's reviewer refused this", "The user did not let this automation do that", "No user is present in this run"].iter().any(|w| said.starts_with(w)).then_some("refused")
+    }
+
+    /// Its result is only a sentence for the model, which says nothing the word on its row does not.
+    pub fn unsaid(&self) -> bool {
+        self.no() == Some("declined") || self.stopped() && self.result.as_deref().is_some_and(|r| r.starts_with(CUT) || r == "interrupted")
+    }
+
+    /// A command, whichever loop ran it.
+    pub fn is_command(&self) -> bool {
+        self.name.to_lowercase().ends_with("bash")
+    }
+
+    /// It ran and went wrong: by its own word, by its tests', or by a build's whose exit code a pipe hides.
+    pub fn failed(&self) -> bool {
+        (self.error || self.tests.is_some_and(|n| n.1 > 0) || self.word == Some(false)) && !self.declined() && !self.stopped()
+    }
+
+    /// Nothing tells how it went: a pipe hides the exit code, and its output has no count and no last word ("make | tail -5").
+    pub fn unclear(&self) -> bool {
+        self.is_command() && self.result.is_some() && self.tests.is_none() && self.word.is_none() && !self.error && ran::piped(crate::ui::tool_arg(self, "command"))
     }
 
     pub fn secs(&self) -> Option<f64> {
@@ -331,12 +413,12 @@ impl Tool {
         self.result.is_none() && self.done_ms.is_none()
     }
 
-    /// Cut off by the user's stop, or by its run's end: no result, or the note the tool server ends a killed command's
-    /// output with.
+    /// Cut off by the user's stop, or by its run's end: no result, the note the tool server ends a killed command's output
+    /// with, or claude's own sentence for it ("✗ ran npm run build failed" stood for a stop, review 55).
     pub fn stopped(&self) -> bool {
         match &self.result {
             None => self.done_ms.is_some(),
-            Some(r) => r.trim_end().lines().last().is_some_and(|l| l.starts_with("[stopped by the user")),
+            Some(r) => self.error && (r.starts_with(CUT) || r == "interrupted") || r.trim_end().lines().last().is_some_and(|l| l.starts_with("[stopped by the user")),
         }
     }
 }
@@ -393,6 +475,8 @@ pub struct Summary {
     pub sub_calls: usize,
     /// The files its edit tools changed, fixed when it ended: the line under the answer was worked out again every frame.
     pub changes: Vec<FileChange>,
+    /// What its tests came to, if that still holds at its end (ran.rs, `at_the_end`).
+    pub tests: Option<(u64, u64)>,
     /// It compacted the conversation (claude's /compact or its own mid-turn, the own loop's): some or all of its cost went there.
     pub compaction: bool,
     /// When it ended, Unix ms (None: not known, a recording without its start in its name).
@@ -676,6 +760,8 @@ pub struct Session {
     pub price_m: Option<(f64, f64, f64)>,
     /// Who the own loop's calls are paid to, from its init event (and a route switch's); None on claude.
     pub provider: Option<String>,
+    /// Who answers them, by name, whoever is paid (a model server too): the errors say it (`named`).
+    served_by: Option<String>,
     /// Tokens in the latest request: how full the context is.
     pub context: u64,
     /// The model's context window, as claude's result reports it; None until then and after a switch. The own loop's
@@ -979,6 +1065,7 @@ impl Session {
             busy_ms: 0.0,
             run_since: None,
             claude_billed: false,
+            served_by: None,
             plan_route: false,
             plans: vec![],
             billed: 0,
@@ -1263,8 +1350,8 @@ impl Session {
                 None => json!({"kind": "text", "text": if self.hidden(i) { "" } else { text }, "live": live}),
             },
             Block::Thinking { tokens, live, exact, text } => json!({"kind": "thinking", "tokens": tokens, "live": live, "exact": exact, "text": text.chars().take(20_000).collect::<String>()}),
-            Block::Tool(t) => json!({"kind": "tool", "id": t.id, "name": t.name, "input": t.input, "result": t.result.as_deref().map(|r| cut(r, 4000)),
-                "error": t.error, "declined": t.declined(), "secs": t.secs(), "running": t.done_ms.is_none(), "stopped": t.stopped(), "sub": t.sub.as_ref().map(|(n, last)| json!({"calls": n, "last": last}))}),
+            Block::Tool(t) => json!({"kind": "tool", "id": t.id, "name": t.name, "input": t.input, "result": t.result.as_deref().filter(|_| !t.unsaid()).map(|r| cut(r, 4000)), "tests": t.tests,
+                "error": t.error || t.failed(), "declined": t.declined(), "refused": t.no() == Some("refused"), "unclear": t.unclear(), "secs": t.secs(), "running": t.done_ms.is_none(), "stopped": t.stopped(), "sub": t.sub.as_ref().map(|(n, last)| json!({"calls": n, "last": last}))}),
             Block::Done(d) => {
                 let mut v = json!({"kind": "done", "ok": d.ok, "secs": d.secs, "turns": d.turns, "cost": d.cost, "usage": usage(&d.usage), "stopped": d.stopped,
                     "run_cost": d.run_cost, "run_usage": usage(&d.run_usage)});
@@ -1654,7 +1741,8 @@ impl Session {
         // when it ended, for the window's receipt (the user, 2026-12-09): now, or the recording's base plus its time
         let ended_at = if self.replaying { self.replay_base.map(|b| b + self.now_ms) } else { Some(wall_ms()) };
         let need = self.need.take();
-        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, compaction, ended_at, cut: false, need, settling: None }));
+        let tests = ran::at_the_end(&self.blocks, &self.cwd);
+        self.push(Block::Done(Summary { ok, secs, turns, cost, usage, stopped, routed_chat, run_cost: priced.then_some(run_cost), run_usage, bill, estimate, basis, uncounted, sub_calls, changes, tests, compaction, ended_at, cut: false, need, settling: None }));
     }
 
     /// The files the run ending now changed with its edit tools, in the order first changed (design review 13). A write
@@ -2166,6 +2254,7 @@ impl Session {
                 self.plan_route = e["plan"] == true;
                 self.floor = e["price_floor"] == true;
                 self.provider = e["provider"].as_str().map(String::from).or_else(|| payer.filter(|_| self.claude_billed).map(String::from));
+                self.served_by = e["served_by"].as_str().map(String::from);
                 // claude reports another folder than the worktree it was in: it left it
                 let cwd = s(&e["cwd"]);
                 if !self.cwd.is_empty() && cwd != self.cwd && self.worktree.as_ref().is_some_and(|w| !std::path::Path::new(&cwd).starts_with(w)) {
@@ -2241,7 +2330,10 @@ impl Session {
             (Some("system"), Some("call_retry")) if e["message"].is_string() => {
                 let msg = s(&e["message"]);
                 let (raw, secs) = msg.rsplit_once(", trying again in ").or_else(|| msg.rsplit_once(" · trying again in ")).map_or((msg.as_str(), 0.0), |(w, t)| (w, t.trim_end_matches('s').parse().unwrap_or(0.0)));
-                self.try_again((retry_words(raw), shown(raw, 4000)), secs, None, e["tazuna_chat"] == true, at_ms);
+                // (a router's chat answer runs beside the conversation, on a provider of its own)
+                let chat = e["tazuna_chat"] == true;
+                let why = named(&retry_words(raw), self.served_by.as_deref().filter(|_| !chat));
+                self.try_again((why, shown(raw, 4000)), secs, None, chat, at_ms);
             }
             // claude's own (it tries up to ten more times, half a minute apart at the end): the screen said "thinking" through
             // an outage of minutes (review 43)
@@ -2255,6 +2347,7 @@ impl Session {
                 // the own loop moved to another route: its prices and who is paid, for the calls from here on
                 if sub == "route_switch" && e["price_per_m"].is_array() {
                     (self.price_m, self.provider, self.plan_route) = (price_of(e), e["provider"].as_str().map(String::from), e["plan"] == true);
+                    self.served_by = e["served_by"].as_str().map(String::from);
                     self.floor = e["price_floor"] == true;
                 }
                 let what = match sub {
@@ -2266,6 +2359,7 @@ impl Session {
                     "reasoning_resent" => "the provider asked for the reasoning: sent again with it",
                     "cache_key_dropped" => "the provider refused the cache key: sent again without it",
                     "images_dropped" => "the model takes no images: they were left out, it answers blind",
+                    "call_lost" => "provider",
                     "reasoning_as_text" => "earlier reasoning goes back to the model as text",
                     "resume_failed" => "session",
                     _ => return,
@@ -2671,7 +2765,7 @@ impl Session {
                     (lane["model"], lane["effort"], lane["escalate"]) = (e["model"].clone(), e["effort"].clone(), Value::Null);
                     *text = lane_text(&lane);
                 }
-                self.provider = e["provider"].as_str().map(String::from);
+                (self.provider, self.served_by) = (e["provider"].as_str().map(String::from), None); // (its own start names it)
                 self.price_m = if e["free"] == true { Some((0.0, 0.0, 0.0)) } else { None };
                 (self.context_window, self.context_window_full) = (None, None); // the next model reports its own
                 // claude going on with another Claude model (`goes_on`) writes its cache anew: cold from here, its life kept
@@ -2708,8 +2802,16 @@ impl Session {
                 }
                 // a compaction it was running went with it (its run, if any, says it compacted)
                 self.compacting = None;
+                let runs = self.blocks.len();
                 self.close_run(secs, stopped, cut);
                 self.run_compacted = false;
+                // it ended before the model said a word: it failed, nothing was cut off ("✗ Cut off 0.1 s" under a key that is
+                // not set, review 55)
+                let said = self.blocks[..runs].iter().rev().take_while(|b| !matches!(b, Block::Prompt(_))).any(|b| matches!(b, Block::Text { .. } | Block::Tool(_) | Block::Thinking { .. }));
+                if e["exited"] == true && !said && self.blocks.len() > runs && let Some(Block::Done(d)) = self.blocks.last_mut() {
+                    d.cut = false;
+                    d.need = e["text"].as_str().filter(|t| t.starts_with(crate::engine::NO_KEY)).map(|_| Need::Key);
+                }
                 // the process ended: its reported cost is final, the next one starts from $0
                 self.close_process();
                 self.blocks.end_tools(|t| t.result.is_none(), |t| (t.result, t.error, t.done_ms) = (Some("interrupted".into()), true, Some(at_ms)));
@@ -2780,7 +2882,15 @@ impl Session {
                         // a command that ran and failed is a failure on screen too: the lean tool server reports it as
                         // text alone ("[exit 1]", which every provider's model reads the same), and the step was ticked
                         // green (design review, 2026-11-19)
-                        t.error = error || (t.name.to_lowercase().ends_with("bash") && exit_line(&text).is_some());
+                        let command = t.is_command();
+                        t.error = error || (command && exit_line(&text).is_some());
+                        if command {
+                            let cmd = crate::ui::tool_arg(t, "command");
+                            // (not of a file read or searched, or a log fetched: those are another run's numbers)
+                            let tests = if ran::reads_only(cmd) { None } else { ran::tests_said(cmd, &text) };
+                            let word = if t.error { None } else { ran::last_word(cmd, &text) };
+                            (t.tests, t.word) = (tests, word);
+                        }
                         // claude's worktree isolation: entered, something outside it refused, or left
                         let wt = match t.name.as_str() {
                             "ExitWorktree" if !error => Some(None),
@@ -2886,16 +2996,22 @@ impl Session {
                         let on_claude = !self.own_loop(e["tazuna_paid"] == true);
                         let signed_out = on_claude && claude_login_error(why);
                         if signed_out { crate::accounts::claude_signed_out_seen(); }
-                        let (said, need) = if on_claude { claude_refusal(why) } else { refusal(why) }.unwrap_or_else(|| (plain_start(why), None));
+                        let who = self.served_by.clone().filter(|_| !on_claude && e["tazuna_chat"] != true);
+                        let (said, need) = if on_claude { claude_refusal(why) } else { refusal(why).map(|(w, n)| (named(&w, who.as_deref()), n)) }.unwrap_or_else(|| (plain_start(why), None));
                         self.need = need;
                         // the call that was being tried again failed for good: its block says so, not a second one
                         match self.retry.and_then(|i| self.blocks.get_mut(i)) {
-                            // (claude's own block keeps its words: the result's are "API Error: 529 {…}")
+                            // (claude's own block keeps its words: the result's are "API Error: 529 {…}"; the own loop's
+                            // says the last try's reason as it said the earlier ones': "OpenRouter is rate limiting this
+                            // model", not "try again in a moment" after thirteen tries)
                             Some(Block::Retry(r)) => {
-                                if r.of.is_none() || signed_out {
+                                if signed_out {
                                     r.why = said;
+                                } else if r.of.is_none() {
+                                    r.why = named(&retry_words(why), who.as_deref());
                                 }
-                                (r.raw, r.tries, r.gave_up) = (shown(why, 4000), r.tries + 1, true);
+                                let own = why.strip_prefix("[provider error: ").and_then(|w| w.strip_suffix(']')).unwrap_or(why);
+                                (r.raw, r.tries, r.gave_up) = (shown(own, 4000), r.tries + 1, true);
                             }
                             _ => self.push(Block::Notice { text: said, error: true, ended: false }),
                         }
@@ -3014,6 +3130,8 @@ impl Session {
                             done_ms: None,
                             sub: None,
                             at: None,
+                            tests: None,
+                            word: None,
                         }));
                         self.activity = Activity::Tool;
                     }
@@ -3392,13 +3510,25 @@ fn refusal(result: &str) -> Option<(String, Option<Need>)> {
         401 => (with("the provider refused the key"), Some(Need::Key)),
         404 => (with("the provider doesn't serve this model, or not to this account"), None),
         _ if has(&["model_not_found"]) => (with("the provider doesn't serve this model, or not to this account"), None),
-        429 => (with("rate limited by the provider: try again in a moment"), None),
-        _ if has(&["rate_limit"]) => (with("rate limited by the provider: try again in a moment"), None),
+        // (its free models share one allowance: no other of them runs before it is new)
+        _ if has(&["free-models-per-day"]) => (with("the provider's free requests for today are used up"), None),
+        429 => (with("the provider is rate limiting this model: try again in a moment"), None),
+        _ if has(&["rate_limit"]) => (with("the provider is rate limiting this model: try again in a moment"), None),
         500.. => (with("the provider failed"), None),
         400.. => (with("the provider refused this"), None),
         _ if offline(result) => ("can't reach the provider: check your internet connection".into(), None),
         _ => return None,
     })
+}
+
+/// A sentence about "the provider" with its name in it, where it has one: a conversation can have a dozen of them behind it,
+/// and the error named none (review 55).
+fn named(text: &str, who: Option<&str>) -> String {
+    let Some(who) = who else { return text.to_string() };
+    match text.contains("the provider account") {
+        true => text.replacen("the provider account", &format!("the {who} account"), 1),
+        false => text.replacen("the provider", who, 1),
+    }
 }
 
 /// An error's start, without the brackets and the name the own loop puts around it.
@@ -3476,6 +3606,7 @@ fn claude_retry_words(e: &Value) -> (String, String) {
 fn retry_words(why: &str) -> String {
     let status = why.split("HTTP ").nth(1).and_then(|r| r.get(..3)).and_then(|c| c.parse::<u16>().ok());
     match status {
+        _ if why.contains("free-models-per-day") => failure_reason(why),
         Some(429) => "the provider is rate limiting this model".into(),
         Some(c @ 500..) => format!("the provider failed (HTTP {c})"),
         _ if why.contains("timeout") || why.contains("timed out") => "the provider did not answer in time".into(),
@@ -3552,6 +3683,26 @@ pub fn random_run(seed: u64, mut then: impl FnMut(&mut Session, usize, &mut dyn 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An edit's two texts side by side: each line of either once and in order, only equal lines beside each other, what
+    /// went before what came, and as few of both as can be (counted here by hand).
+    #[test]
+    fn an_edits_lines_stand_beside_each_other() {
+        let lines = |t: &'static str| t.split_whitespace().collect::<Vec<_>>();
+        for (old, new, added, removed) in [("", "", 0, 0), ("a", "", 0, 1), ("", "a b", 2, 0), ("a b c", "a b c", 0, 0), ("a b c d", "x b c y", 2, 2), ("a b c", "c a b", 1, 1),
+            ("a a b", "a b b", 1, 1), ("a x b x c", "x a x c x", 2, 2), ("p a b q", "p q", 0, 2), ("a b c a b b a", "c b a b a c", 2, 3)] {
+            let (o, n) = (lines(old), lines(new));
+            let d = line_diff(&o, &n);
+            assert_eq!(d.iter().filter_map(|x| x.0).collect::<Vec<_>>(), (0..o.len()).collect::<Vec<_>>(), "{old} > {new}: {d:?}");
+            assert_eq!(d.iter().filter_map(|x| x.1).collect::<Vec<_>>(), (0..n.len()).collect::<Vec<_>>(), "{old} > {new}: {d:?}");
+            assert!(d.iter().all(|x| !matches!(x, (Some(a), Some(b)) if o[*a] != n[*b])), "{old} > {new}: {d:?}");
+            assert!(d.windows(2).all(|w| !(w[0].0.is_none() && w[1].1.is_none())), "what went stands first: {old} > {new}: {d:?}");
+            assert_eq!(change_counts(&o.join("\n"), &n.join("\n")), (added, removed), "{old} > {new}: {d:?}");
+        }
+        // two texts too long to compare line by line: what they share at their ends still counts as kept
+        let long = |c: char| format!("top\n{}same\n{}end", format!("{c}\n").repeat(400), format!("{c}\n").repeat(400));
+        assert_eq!(change_counts(&long('a'), &long('b')), (801, 801));
+    }
 
     #[test]
     fn only_tazunas_own_tools_lose_their_prefix() {
@@ -3852,6 +4003,36 @@ mod tests {
         let n = s.blocks.len();
         let (Block::Retry(r), Block::Done(d)) = (&s.blocks[n - 2], &s.blocks[n - 1]) else { panic!() };
         assert!(r.gave_up && r.tries == 2 && r.next_ms.is_none() && !d.ok, "{} {}", r.why, r.tries);
+    }
+
+    /// Review 55: thirteen tries on a free model, and neither the retry nor the error said which provider it was.
+    #[test]
+    fn an_error_names_its_provider() {
+        let retry = |s: &mut Session, chat: bool| s.apply(&json!({"type": "system", "subtype": "call_retry", "tazuna_chat": chat, "message": "HTTP 429: busy, trying again in 30s"}), 1.0);
+        let end = |s: &mut Session, why: &str| s.apply(&json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": format!("[provider error: {why}]")}), 2.0);
+        let said = |s: &Session| s.view()["blocks"].as_array().unwrap().iter().rev().find(|b| b["kind"] == "notice").unwrap()["text"].as_str().unwrap().to_string();
+        let on = |who: Option<&str>| { let mut s = Session::new("", "medium"); s.apply(&json!({"type": "system", "subtype": "init", "model": "glm-5.3", "served_by": who}), 0.0); s };
+        let mut s = on(Some("OpenRouter"));
+        retry(&mut s, false);
+        assert_eq!(said(&s), "OpenRouter is rate limiting this model: 1 try failed, trying again (HTTP 429: busy)");
+        end(&mut s, "HTTP 429: busy");
+        assert_eq!(said(&s), "OpenRouter is rate limiting this model: 2 tries failed (HTTP 429: busy)");
+        for (why, want) in [("HTTP 401: Unauthorized", "Studio refused the key (HTTP 401: Unauthorized)"), ("HTTP 402: Pay first", "the Studio account has no balance left (HTTP 402: Pay first)"),
+            ("io: failed to lookup address information", "can't reach Studio: check your internet connection"), ("HTTP 429: Rate limit exceeded: free-models-per-day (resets in 5h 12m)", "Studio's free requests for today are used up (HTTP 429: Rate limit exceeded: free-models-per-day (resets in 5h 12m))")] {
+            let mut s = on(Some("Studio"));
+            end(&mut s, why);
+            assert_eq!(said(&s), want);
+        }
+        // an address without a name, and a router's chat answer on a provider of its own
+        let mut s = on(None);
+        end(&mut s, "HTTP 401: Unauthorized");
+        assert_eq!(said(&s), "the provider refused the key (HTTP 401: Unauthorized)");
+        let mut s = on(Some("OpenRouter"));
+        retry(&mut s, true);
+        assert!(said(&s).starts_with("the provider is rate limiting"), "{}", said(&s));
+        // another model picked: until its own start names it
+        s.apply(&json!({"type": "harness_switch", "model": "m", "effort": "low", "text": "now m"}), 3.0);
+        assert_eq!(s.served_by, None);
     }
 
     #[test]
@@ -4707,6 +4888,33 @@ mod tests {
         let (h5, d7, at, _) = last_limits(&dir).unwrap();
         assert_eq!((h5, (d7 * 10.0).round(), at), (0.0, 140.0, now - 600 + 5), "the newest reading; its 5-hour window has reset");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn only_a_commands_own_tests_count() {
+        let ran = |name: &str, cmd: &str| {
+            let mut s = Session::new("", "medium");
+            s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "x", "name": name, "input": {"command": cmd}}]}}), 1.0);
+            s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "x", "content": "# pass 4\n# fail 0"}]}}), 2.0);
+            match &s.blocks[0] { Block::Tool(t) => t.tests, _ => panic!() }
+        };
+        assert_eq!([ran("Bash", "cd /p && npm test"), ran("bash", "cat ci.log"), ran("Bash", "cd /p && tail -5 out.txt"), ran("Read", "")], [Some((4, 0)), None, None, None]);
+    }
+
+    /// A key that is not set: the run failed before it began, and the row under it says where a key is added (review 55).
+    #[test]
+    fn a_run_that_never_began_failed_and_was_not_cut_off() {
+        let end = |more: &[serde_json::Value], text: &str| {
+            let mut s = Session::new("", "medium");
+            s.apply(&json!({"type": "harness_user", "text": "go"}), 0.0);
+            more.iter().for_each(|e| s.apply(e, 50.0));
+            s.apply(&json!({"type": "harness_notice", "text": text, "error": true, "exited": true}), 100.0);
+            match s.blocks.last() { Some(Block::Done(d)) => (d.cut, d.need), _ => panic!("no end: the run goes on") }
+        };
+        assert_eq!(end(&[], &format!("{}OPENAI_API_KEY is not set", crate::engine::NO_KEY)), (false, Some(Need::Key)));
+        assert_eq!(end(&[], "claude exited (code 1)"), (false, None));
+        let word = json!({"type": "assistant", "message": {"content": [{"type": "text", "text": "I'll look"}]}});
+        assert_eq!(end(&[word], "claude exited (code 1)"), (true, None), "after a word it was cut off");
     }
 
     #[test]

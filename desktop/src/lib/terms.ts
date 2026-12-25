@@ -44,6 +44,10 @@ export const chose = (s: Terms, key: string, id: number): Terms => (s[key]?.list
 export const nudged = (s: Terms, key: string): Terms => (s[key] ? { ...s, [key]: { ...s[key], back: s[key].back + 1 } } : s);
 /** How many sessions are open in folders other than `key`'s (an ended one is not). */
 export const elsewhere = (s: Terms, key: string) => Object.entries(s).filter(([k]) => k !== key).reduce((n, [, f]) => n + f.list.filter((x) => !x.ended).length, 0);
+/** The sessions with work in them, in every folder: a command in front of the shell. A console on Windows does not tell
+ * (`blind`): there one counts once a command was entered in its folder. */
+export const atWork = (s: Terms, blind = false) => Object.entries(s).flatMap(([key, f]) =>
+  f.list.filter((x) => !x.ended && (x.running || (blind && f.back > 0))).map((x) => ({ key, id: x.id, running: x.running })));
 /** A session's name on its tab: what runs in front of its shell, else the folder's name with its number past the first;
  * `short`: the number alone (one of many: "api-ga…" five times told nothing). */
 export const label = (x: TermSession, name: string, short?: boolean) => x.running || (short ? String(x.n) : x.n > 1 ? `${name} ${x.n}` : name);
@@ -76,6 +80,8 @@ export const terms = {
 export const useTerms = (key: string) => useSyncExternalStore(subscribe, () => state[key] ?? NONE);
 /** How many sessions run a command in other folders, kept current. */
 export const useElsewhere = (key: string) => useSyncExternalStore(subscribe, () => elsewhere(state, key));
+/** Every folder's sessions, kept current (for `atWork`). */
+export const useAllTerms = () => useSyncExternalStore(subscribe, () => state);
 /** The user asked for a terminal in `key`'s folder; `focus`: and the keyboard with it (not when the arrows reached its tab). */
 export const askTerminal = (key: string, focus = true) => { asked = { key, n: asked.n + 1, taken: asked.taken, focus }; subs.forEach((f) => f()); };
 /** The ask's count, to re-render on a new one. */
@@ -98,6 +104,14 @@ export function demoTerms() {
     ["the last closed: none", ((s = removed(s, 4)), show("/p")), " on null"],
     ["an unknown id changes nothing", String(removed(s, 99) === s), "true"],
     ["open in other folders, running or not", String(elsewhere(ran(added(added(added(s, "/q", 5), "/r", 6), "/r", 7), 6, "vite"), "/q")), "3"],
+    ["at work: what runs, in any folder, not one that ended", (() => {
+      const next = over(ran(ran(added(added(s, "/q", 5), "/r", 6), 5, "vite"), 6, "node"), 6, "This shell was killed.");
+      return atWork(next).map((x) => `${x.key}:${x.running}`).join(",");
+    })(), "/q:vite"],
+    ["at work where the console does not tell: once a command was entered", (() => {
+      const next = added(added({}, "/q", 5), "/r", 6);
+      return `${atWork(next, true).length} ${atWork(nudged(next, "/r"), true).map((x) => x.key).join(",")}`;
+    })(), "0 /r"],
     ["numbers given at the start and kept", ((s = added(added(s, "/n", 8), "/n", 9)), (s = ran(s, 8, "node")),
       s["/n"].list.map((x) => label(x, "api")).join(",")), "node,api 2"],
     ["a new one after a close: past the highest", ((s = added(removed(s, 8), "/n", 10)), s["/n"].list.map((x) => label(x, "api")).join(",")), "api 2,api 3"],

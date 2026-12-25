@@ -1,6 +1,8 @@
 import { Check } from "lucide-react";
 import { Children, Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
+import { floatsOn } from "../lib/dialog";
+import { keysOf } from "../lib/types";
 
 // The window's shared controls (design review 11, prototype mockups/v8.html "one control, one button, one dialog"): each
 // was drawn three ways (a lilac key in Settings, a raised one in the review, a bare one on the usage page; Cancel as plain
@@ -81,6 +83,19 @@ export function Swatches<T extends string>({ value, options, onChange, label }: 
 const flat = "disabled:cursor-default disabled:border-line disabled:text-faint";
 /** The quiet button beside the one accent button (Cancel, Later, Close, Skip): bordered, on the card's fill. */
 export const quietButton = `rounded-md border border-line-strong bg-card px-2.5 py-[3px] text-[12.5px] text-ink hover:bg-hover disabled:bg-transparent ${flat}`;
+/** A button in a card's own line (a change card's Review and Undo): words, no border, its fill on hover; the colour is its
+ * place's. Two files with four bordered buttons were the loudest thing in a conversation (review 55). */
+export const plainButton = "flex-none rounded-md px-2 py-[3px] text-[12.5px] hover:bg-hover disabled:cursor-default disabled:text-faint";
+/** What the keys do in a floating list, under it: the same words in the palette and over the message box (review 55: "esc
+ * close" in one, "Esc close" in the other, "run" and "accept"). */
+export const KeyHints = ({ items }: { items: [keys: string, does: string][] }) => (
+  <div className="flex gap-3.5 border-t border-line-soft px-3.5 py-1.5 text-[11.5px] text-faint">
+    {items.map(([k, does]) => <span key={does} className="whitespace-nowrap last:ml-auto"><kbd className="font-sans font-medium text-muted">{keysOf(k)}</kbd> {does}</span>)}
+  </div>
+);
+/** A choice said as a word of a sentence (the start page, the commit box): ink over a dashed line, its menu under it (placed by
+ * `wordAt`), cut where it is long. */
+export const word = "tz-word cursor-pointer whitespace-nowrap", wordAt = "relative inline-block max-w-full font-prose", cutWord = "inline-block max-w-[26ch] truncate align-bottom";
 /** The one accent button of a dialog or a bar. */
 export const accentButton = `rounded-md border border-accent bg-accent px-2.5 py-[3px] text-[12.5px] font-medium text-on-accent disabled:bg-field ${flat}`;
 
@@ -89,6 +104,18 @@ export const accentButton = `rounded-md border border-accent bg-accent px-2.5 py
  * palette alone keeps a geometry of its own (560 px, near the window's top, at most 60% of its height). */
 export const dialogShell = (width: 420 | 600 | 780 | 860) =>
   `tz-dialog flex max-h-[calc(100vh-5rem)] max-w-[calc(100vw-5rem)] flex-col overflow-hidden rounded-xl border border-line-strong bg-main ${width === 420 ? "w-[420px]" : width === 600 ? "w-[600px]" : width === 780 ? "w-[780px]" : "w-[860px]"}`;
+
+/** On or off, told apart by shape as well as colour (review 29): on, a filled track with a full knob in the accent's own ink
+ * (white on a dark theme's pale accent was 1.7-2.6:1); off, an outline with a smaller one. `busy` while its change is being
+ * saved: a click then does nothing. */
+export function Switch({ on, onChange, label, busy, disabled }: { on: boolean; onChange: (on: boolean) => void; label: string; busy?: boolean; disabled?: boolean }) {
+  return (
+    <button role="switch" aria-checked={on} aria-label={label} aria-busy={busy || undefined} disabled={disabled} onClick={() => { if (!busy) onChange(!on); }}
+      className={`relative h-5 w-9 flex-none rounded-full disabled:opacity-50 ${on ? "bg-accent" : "bg-field shadow-[inset_0_0_0_1.5px_var(--control)] hover:bg-hover"}`}>
+      <span className={`absolute left-0.5 top-0.5 size-4 rounded-full transition-[translate,scale,background-color] duration-150 ${on ? "translate-x-4 bg-on-accent" : "scale-[.7] bg-control"}`} />
+    </button>
+  );
+}
 
 /** A choice of several that can be on together, as a row: a drawn 14 px box (the accent when on), the row's hover as the
  * model picker's rows have it, the focus ring inside the row, Space (or Enter, or a click) to toggle. The best-of dialog's
@@ -115,7 +142,7 @@ export function PopMenu({ at, onClose, label, children, anchor }: { at: { x: num
   close.current = onClose;
   const [pos, setPos] = useState<{ x: number; y: number; max?: number } | null>(null);
   // what had the focus, read while rendering: the first item takes it before any effect runs
-  const [back] = useState(() => document.activeElement as HTMLElement | null);
+  const [back] = useState(() => document.activeElement as HTMLElement | null), [on] = useState(floatsOn);
   const items = () => [...(box.current?.querySelectorAll<HTMLButtonElement>("[role=menuitem]:not(:disabled)") ?? [])];
   useLayoutEffect(() => {
     // (offset sizes: the menu is still growing in, its rectangle a little small)
@@ -150,7 +177,7 @@ export function PopMenu({ at, onClose, label, children, anchor }: { at: { x: num
     <div ref={box} role="menu" aria-label={label} onKeyDown={(e) => { keys(e); e.stopPropagation(); }} onClick={(e) => e.stopPropagation()} onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }} style={{ left: pos?.x ?? at.x, top: pos?.y ?? at.y, maxHeight: pos?.max, opacity: pos ? undefined : 0 }}
       className="tz-pop fixed z-50 max-h-[calc(100vh-16px)] min-w-[200px] max-w-[320px] overflow-y-auto rounded-xl border border-line-strong py-[5px] text-[13px] [overflow-wrap:anywhere] [&_button:focus-visible]:bg-hover [&_button]:outline-offset-[-2px]">
       {children}
-    </div>, document.body);
+    </div>, on);
 }
 /** A row of any floating list (a menu, the picker, the / menu): inset and rounded as the palette's and the sidebar's are, its
  * words 12 px in, under a heading's (review 29: these ran edge to edge, square in a round box). */

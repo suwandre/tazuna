@@ -35,7 +35,7 @@ def still(t, name): time.sleep(.3); ck(name, not SPIN.search(t.text()), t)
 KINDS = [("rate_limit", "Claude is rate limiting this model"), ("overloaded", "Claude is overloaded"), ("server_error", "Claude failed (HTTP 500)"), ("unknown", "Claude did not answer in 1 min 30 s")]
 def retries():
     def one(k):
-        kind, say = k; t = claude(); t.say(f"retry {kind} 2 1.5", .1); sees(t, f"{kind}: said, the second try too", f"! {say} try 2 of 11 failed", "trying again in", "esc stops"); ck(f"{kind}: the status counts too", "retrying in" in flat(t), t)
+        kind, say = k; t = claude(); t.say(f"retry {kind} 2 1.5", .1); sees(t, f"{kind}: said, the second try too", f"! {say} try 2 of 11 failed", "trying again in", "esc stops"); ck(f"{kind}: said once, not in the status too", flat(t).count("again in") == 1 and "retrying in" not in flat(t), t)
         s = sees(t, f"{kind}: answered", "Answered after 2 tries.", "✓ Done"); ck(f"{kind}: one quiet line is left", f"· {say} 2 tries failed" in s and "trying again" not in s, t); t.close()
     def up(d):
         t = claude(80, 24, d); t.say("fail overloaded 2 .4", .1); s = sees(t, f"gives up, {d}", "Claude is overloaded gave up after 3 tries", ("✗ Failed", "failed")); ck(f"gives up, {d}: no raw error", "API Error" not in s, t)
@@ -59,10 +59,10 @@ def questions():
 def typed():
     def takes(d):
         t = claude(96, 36, d); t.say("tool 3", .5); [t.say(m, .15) for m in ("and the linter", "then the docs")]; s = sees(t, f"{d}: they wait, and it says when they go", "2 queued, Claude reads them after this step", "▎ then the docs"); ck(f"{d}: said once for both", s.count("queued,") == 1, t)
-        ck(f"{d}: the command it runs, not thinking", "running make all" in s and "thinking" not in s, t); s = sees(t, f"{d}: taken into the turn, in order", "And about “and the linter”: noted.", "✓ Done"); a = [s.find(w) for w in ("▎ tool 3", "▎ and the linter", "▎ then the docs", "The build is through.")]; ck(f"{d}: the answer stands under them", a == sorted(a) and a[0] >= 0 and "queued," not in s, t)
+        ck(f"{d}: the command it runs, not thinking", ("running make all" if d == "zen" else "running bash") in s and "thinking" not in s, t); s = sees(t, f"{d}: taken into the turn, in order", "And about “and the linter”: noted.", "✓ Done"); a = [s.find(w) for w in ("▎ tool 3", "▎ and the linter", "▎ then the docs", "The build is through.")]; ck(f"{d}: the answer stands under them", a == sorted(a) and a[0] >= 0 and "queued," not in s, t)
         t.say("wait 1.5", .4); t.say("on its own", .1); sees(t, f"{d}: one waits", "queued, Claude"); sees(t, f"{d}: then its own turn", "You said: on its own"); ck(f"{d}: none left waiting", "queued," not in flat(t), t); t.close()
     def back(_):
-        t = claude(); t.say("tool 9", .6); [t.say(m, .15) for m in ("one more", "and another")]; t.key("half typed", .2); t.key(E, .3); t.key(E, .1); s = sees(t, "a stop gives them back", "not sent, back in the box: one more", "■ Stopped"); ck("both in the box", "one more" in W.box(t) and "and another" in t.text().split("›")[-1], t); still(t, "nothing spins under stopped"); ck("the step reads as stopped", "stopped bash" in flat(t) and "0 lines" not in flat(t), t); t.close()
+        t = claude(); t.say("tool 9", .6); [t.say(m, .15) for m in ("one more", "and another")]; t.key("half typed", .2); t.key(E, .3); t.key(E, .1); s = sees(t, "a stop gives them back", "not sent, back in the box: one more", "■ Stopped"); ck("both in the box", "one more" in W.box(t) and "and another" in t.text().split("›")[-1], t); still(t, "nothing spins under stopped"); ck("the step reads as stopped", "■ stopped make all" in flat(t) and "0 lines" not in flat(t), t); t.close()
     def dies(_):
         t = claude(); t.say("die", .3); t.say("one that waited", .1); sees(t, "claude dies: it comes back", "claude exited (code 3)", "back in the box: one that waited"); time.sleep(.3); ck("in the box", "one that waited" in W.box(t), t); t.close()
     def silence(_):
@@ -95,18 +95,18 @@ class Model(X.Model):
             sse({"choices": [], "usage": {"prompt_tokens": 1800, "completion_tokens": 80}}); self.wfile.write(b"data: [DONE]\n\n"); self.wfile.flush(); self.close_connection = True
         except OSError: pass
 def limits():
-    def slow(_): t = own(); t.say("err 429 2", .1); sees(t, "429: said and counted down", "the provider is rate limiting this model try 1 failed", "trying again in"); sees(t, "429: the second try", "try 2 failed"); sees(t, "429: answered", "All of it ran", "2 tries failed", s=14); t.close()
+    def slow(_): t = own(); t.say("err 429 2", .1); sees(t, "429: said and counted down", "LM Studio is rate limiting this model try 1 failed", "trying again in"); sees(t, "429: the second try", "try 2 failed"); sees(t, "429: answered", "All of it ran", "2 tries failed", s=14); t.close()
     def asked(_): t = own(); t.say("err 429 1 9", .1); sees(t, "Retry-After is kept to", "trying again in 9 s"); t.key(E, .1); sees(t, "stopped in the wait", "■ Stopped"); t.say("go on", .1); sees(t, "and on", "All of it ran: go on"); t.close()
     each(lambda f: f(0), [slow, asked])
 def breaks():
-    def one(m): t = own(); t.say(m, .1); s = sees(t, f"{m}: said in words", "the connection to the provider broke off try 1 failed"); ck(f"{m}: no system's words, no half", not re.search("Peer|io:|os error|first half", s), t); s = sees(t, f"{m}: the whole answer", "All of it ran", "✓ Done", s=9); ck(f"{m}: once", "first half" not in s, t); t.close()
+    def one(m): t = own(); t.say(m, .1); s = sees(t, f"{m}: said in words", "the connection to LM Studio broke off try 1 failed"); ck(f"{m}: no system's words, no half", not re.search("Peer|io:|os error|first half", s), t); s = sees(t, f"{m}: the whole answer", "All of it ran", "✓ Done", s=9); ck(f"{m}: once", "first half" not in s, t); t.close()
     each(one, ["cut 1", "drop 1", "end 1"])
     # a server that never says its end is taken at its word the second time, and from there on at once
     t = own(); t.say("end 9", .1); sees(t, "a server that never says its end: believed", "This is the first half of an", "✓ Done", s=9); t.say("end 8", .1); s = sees(t, "and from then on", "✓ Done", s=9); ck("without another try", flat(t).count("1 try failed") == 1, t); t.close()
 def held():
-    t = own(); t.say("alive 33", 4); sees(t, "keep-alives: at work", "Working"); time.sleep(27); s = sees(t, "half a minute of them: the clock stays, and why", "Working 3", "waiting for the provider", "no output for 3", "no output yet esc stops"); sees(t, "then the answer", "Here after all.", s=8); t.close()
+    t = own(); t.say("alive 33", 4); sees(t, "keep-alives: at work", "Working"); time.sleep(27); s = sees(t, "half a minute of them: the clock stays, and why", "Working 3", "waiting for the provider", "no output for 3", "esc stops"); sees(t, "then the answer", "Here after all.", s=8); t.close()
 def stops():
-    t = own("--mode", "full"); t.say("then after.txt", .1); sees(t, "the step at work and those behind it", "running 3 tools", "running sleep 20, 2 more"); time.sleep(.5); t.key(E, .1); sees(t, "stopped", "■ Stopped", "stopped 3 tools"); time.sleep(2.5); left = [f.name for f in pathlib.Path(t.p).iterdir() if "after" in f.name]; ck(f"no step starts after a stop: {left}", not left, t)
+    t = own("--mode", "full"); t.say("then after.txt", .1); sees(t, "the step at work and those behind it", "running sleep 20", "2 more"); time.sleep(.5); t.key(E, .1); sees(t, "stopped", "■ Stopped", "stopped sleep 20"); time.sleep(2.5); left = [f.name for f in pathlib.Path(t.p).iterdir() if "after" in f.name]; ck(f"no step starts after a stop: {left}", not left, t)
     t.say("go on", .1); sees(t, "on after a stop", "All of it ran: go on"); said = next((d for d in map(json.dumps, reversed(SEEN)) if "go on" in d), ""); ck("the model still knows the task and where it was stopped", "then after.txt" in said and "not run: the user stopped" in said and "The user stopped you here" in said, t); t.close()
     t = own("--mode", "ask"); t.say("run rm -rf a && rm -rf b", .1); sees(t, "it asks", "rm -rf a", "Allow this command?"); time.sleep(1); t.key(C3, .1); sees(t, "ctrl-c at a question", "■ Stopped"); time.sleep(.6); ck("the next call asks no more", "Allow this command?" not in t.text(), t); still(t, "nothing spins under it"); t.close()
 def behind():

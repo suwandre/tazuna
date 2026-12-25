@@ -56,13 +56,16 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     // as it takes (six at most, then it scrolls) with the `@` and `/` completions under it, or the placeholder. It was one
     // row that showed the end of a draft and no completions (design review 11).
     let (glyph, label, color) = activity(s, v, th);
-    // while a reply runs: the state in short and the key that stops it; its time, output and step are on the working row
-    // at the transcript's end (design review 13; "⠹ Working 12 s" stood here since review 11). A retry's wait and a
-    // question keep their own words.
+    // while a reply runs: the key that stops it. Its state, time and step are at the transcript's end, right above; said here
+    // too, there were two spinners a few rows apart, and "✓ done" under "✓ Done" (review 55). Scrolled up, that end is out of
+    // sight and the state is here. A question, what keeps tazuna from running and work in the background are said always.
     let busy = working(s, v);
+    let above = v.scroll == 0 && v.asking.is_none() && (busy || s.retry_in(v.clock_ms).is_some() || (matches!(s.activity, Activity::Ready | Activity::Done) && v.bg_running == 0 && glyph != "!"));
     // nothing can run yet: in a narrow column the command alone (at 40 columns the sentence left no room for the prompt)
     let label = match &v.cant_run { Some(why) if col.width < 60 && glyph == "!" => why.status(true).to_string(), _ => label };
-    let said = vec![Span::styled(format!("{glyph} {}", if busy && s.waiting_note.is_none() { "working" } else { &label }).trim_start().to_string(), st(color)), Span::styled(if busy { esc_hint(v) } else { "" }, st(th.faint))];
+    let state = if above { String::new() } else { format!("{glyph} {}", if busy && s.waiting_note.is_none() { "working" } else { &label }).trim_start().to_string() };
+    let hint = if busy { esc_hint(v) } else { "" };
+    let said = vec![Span::styled(state.clone(), st(color)), Span::styled(if state.is_empty() { hint.trim_start() } else { hint }, st(th.faint))];
     let typing = v.live && !v.input.is_empty() && v.asking.is_none();
     // a note for a moment ("copied 12 chars", the design ctrl-t switched to); while typing it is the row under the draft
     // (and under a question it stands in for the answers' keys, composer_rows_in)
@@ -84,7 +87,9 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View, th: &Theme) -> Areas {
     if typing && room(&pill) < 30 {
         pill = mode_pill(&v.mode, th, true);
     }
-    pill.push(Span::raw(if v.live { "  " } else { "" }));
+    if v.live && Line::from(rest.clone()).width() > 0 {
+        pill.push(Span::raw("  "));
+    }
     pill.splice(0..0, vim_pill(v, th));
     let status = Line::from(if alone { vec![] } else { [vec![Span::styled(note, st(th.ok))], pill, rest].concat() });
     // in narrow windows while typing, put status on its own row under the draft so upper lines use the full column

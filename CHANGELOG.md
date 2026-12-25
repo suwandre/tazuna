@@ -26,9 +26,9 @@ What changes for you:
   [Who is trusted with what](docs/SYNC.md#who-is-trusted-with-what)
 - **No email, no password.** A passkey is the account, and six words are the way back in without it.
 
-Nothing of it runs until a computer is linked, and it spends no tokens. Mac builds against 0.17.0; a send on a run log of 7,300 runs (11 MB):
+Nothing of it runs until a computer is linked, and it spends no tokens. Mac builds against 0.18.0; a send on a run log of 7,300 runs (11 MB):
 
-| | 0.17.0 | with sync |
+| | 0.18.0 | with sync |
 |---|---:|---:|
 | binary | 10,778,560 bytes | 11,026,672 bytes |
 | start (`--version`, 200 runs each) | 3.2 ms | 3.2 to 3.4 ms |
@@ -36,7 +36,7 @@ Nothing of it runs until a computer is linked, and it spends no tokens. Mac buil
 | a send with nothing new | | 20 ms, under 10 ms of CPU, 5 MB |
 | three months for a new browser | | 131 KB |
 
-## 0.17.0 (not released): your conversations on your phone
+## 0.18.0 (not released): your conversations on your phone
 
 What changes for you:
 
@@ -53,9 +53,9 @@ What changes for you:
 - **A reply still running is no longer shown as cut off in a second window.** Another window on the conversation, or a phone, said "It ended before its answer was done." Where Claude had gone on by
   itself after a background command, it also let you send a message beside the reply. Now it says that the conversation is at work, holds your message back, and shows the reply when it is there.
 
-Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds against 0.16.9:
+Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds against 0.17.0:
 
-| | 0.16.9 | 0.17.0 |
+| | 0.17.0 | 0.18.0 |
 |---|---:|---:|
 | binary | 9,836,192 bytes | 10,844,704 bytes |
 | start (`--version`, 200 runs each) | 3.3 ms | 3.3 ms |
@@ -67,6 +67,91 @@ Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds
 | the phone's own process | | 2.5 MB, 0.2 ms of CPU a second |
 
 The binary grows by 10%: 0.7 MB of code and 0.27 MB for the phone's page and its fonts.
+
+## 0.17.0 (2026-12-26): commit from Review, a darker dark, and a Mac app that stays light
+
+What changes for you in the desktop app:
+
+- **Closing asks first while something runs.** The red button, ⌘W, ⌘Q and the Dock's Quit ended every running reply and terminal without a word. Now the question names what would stop, and
+  "Close when they are done" waits for it. ⌘W closes what is on top first: a terminal, a menu, a page, the conversation, and only then the window.
+- **Review can finish the job.** `c` or "Commit…" opens a box: write what changed, or have a model write it, and one sentence says what the button does ("Commit all 6 files to
+  fix/retry-backoff, and push it to GitHub."). Its words are the choices: what goes in, the branch, and whether it is pushed or becomes a pull request. Undo takes the commit back. If a step
+  fails it says why and what helps.
+- **You can scroll up while a reply is written.** On a Mac the page went straight back to its end: one turn of the wheel was lost two times out of three, Page Up and Home nearly
+  always. The find bar's match was lost the same way, on Windows too.
+- **Long sessions stay light on a Mac.** The Mac's web engine kept a picture of every long thing it had drawn, for good. Eight long answers with code took the window to 580 MB, and 540 of
+  it stayed when you went to another conversation; now it is 190 and 115. A window open for a day had held 1.6 GB. A reply in a very long conversation takes 22% of a processor core, not 71%.
+- **A tick means it worked.** A build or a test run that failed behind `| tail` got a green tick: 195 of 17,922 commands in recorded conversations. Its own last lines decide now, and where
+  nothing tells, the tick is grey. What you stopped or refused is no failure. Test counts add up every run, leave out what was skipped, and a reply's last line has them only where nothing
+  changed after them. In the terminal too.
+- **A conversation keeps its permission mode.** One left in Plan or Ask was back in Auto when you opened it again. Full access comes back only while the window still shows it.
+- **What you send while a conversation opens, or after its process has ended, goes in order, once.** It could be lost, overtake the one before it, or stand there twice after "Send now".
+- **Edit and Fork stay on your messages** when you open another conversation and come back, and after a restart.
+- **A first message is never lost.** One that could not be sent vanished from the box in most fresh starts on a Mac. It is back in the box with the reason.
+- **The dark theme is darker**, ink in place of olive brown, in the terminal too. Your messages have no stripe any more, and the box no blue ring while you type.
+- **A step says what came of it**: the lines an edit changed, how many tests passed. Times under a second are gone, and so are rows such as "Thought, ~17 tokens": a
+  short thought is told by the step it led to. A file's row opens its diff.
+- **The start page says what will happen in one sentence**: project, branch, model, and what it may do without asking. Click a word to change it. The box then glides to its place.
+- **Keys to get around**: ⌃Tab and ⌘1 to ⌘9 for conversations, ⌘J for the terminal, ⌘B for the sidebar, ⌃⇧G for Review; in the Mac's menu bar too. ⌘/ lists them. After a pick in
+  one of the message box's menus you type on at once.
+- **The sidebar can be hidden or made wider, and the terminal stands under the conversation**, as wide as it is. At the side it was 33 characters wide.
+- **A receipt can be shared as a picture**, dark or light, to copy or save. What you asked is left out unless you switch it on.
+- **Another free model is one press away** when the one you picked keeps being refused. Nothing switches by itself.
+- **Pictures and colours show.** A drawing that names no size was 0 pixels large, and a command's colours stood as codes in its output.
+- **Your own model server counts as a model.** Without Claude the start page said "No model can run yet" beside a server that worked.
+- **Going back to a conversation shows it at once**, as you left it. The shortcut for a new chat is pressed in Settings, not typed. Times follow your computer's 12 or 24 hours.
+- **Usage pages that load slowly are read to the end.** macOS puts a page nobody sees to sleep about three seconds after it has loaded; the hidden one that reads a provider's numbers stays awake
+  now until it has them.
+- **One broken part no longer takes the window with it.** It turned black with nothing to press. Now that part alone stops and says so, and if all of it does, there is a page that
+  loads the window again.
+- **An update waits for a commit or a push too**, and asks before it ends a command in a terminal. "Look again" opens the conversation whose folder is back; it started an empty one. In a
+  narrow window the menus of the sidebar's rows can be pressed.
+- Gone: "How the runs went" on the usage page, the Context chip and half the title in the header, one of an automation's two switches, "Loopback" in the model list.
+
+In the terminal:
+
+- **It says what happened.** "ran 4 tools, edit ×3, bash ×1, 13 lines" is now each step by its file, its command, its tests and its changed lines, with one line at the end. Files a command
+  changed are named too.
+- **Changed lines are counted as git counts them.** A line an edit left alone between two it changed stood as removed and added again.
+- **Formulas keep their value.** 2 to the power of (n − 1) was written `2^n-1`, another number. Powers are raised or in brackets, fractions, sums and sets as well.
+- **The `/` menu starts with the everyday commands**, and a name typed whole comes first. A command a notice asks you to run is set off from its sentence.
+- **Closing the terminal's window ends tazuna without a crash.** Each time it ended as one, and macOS wrote a report. Nothing was lost by it.
+
+| The window on a Mac, in its own web view (1440 by 900, Retina) | 0.16.9 | Now |
+|---|--:|--:|
+| Start page | 104 MB | 65 MB |
+| A conversation of about 4,000 parts open | 158 to 193 MB | 125 to 139 MB |
+| Eight answers of 208 lines of code written in it | 574 to 580 MB | 185 to 197 MB |
+| After going to another conversation | 534 to 540 MB | 113 to 120 MB |
+| Its processor time while a reply is written there | 71% of a core | 22% |
+
+Measured against 0.16.10 on the Mac, by turns: binary 9,852,720 to 10,100,768 bytes (+2.5%); memory in the terminal 9.1 to 9.3 MB and now 9.5 to 9.7 MB, tool
+server 2.6 to 2.7 MB; start 6.7 to 6.9 ms and now 6.8 to 7.0 ms, processor while a reply is drawn 1.1 to 1.3% and now 1.1 to 1.8%, both within noise.
+Against 0.16.9, whose window 0.16.10 left as it was: a conversation of 238 MB opens in 1.16 to 1.18 s (1.12 to 1.14), with the same memory. The window's main script 930.7 to 1,020.5 kB
+(302 to 333 kB compressed), its page ready in 79 and 74 ms, now 81 and 79 ms, its memory for scripts 5.98 to 6.16 MB (Chromium, medians of 14, twice). Hidden, the window uses no processor
+time at all, as before.
+What a model is sent is the same: 13 requests of three `--run`s over a local stand-in are alike byte for byte, but for how long the project's own tests took; so no paid quality run. The
+window's checks and what is left to try by hand are in [the review's results](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25).
+
+## 0.16.10 (2026-12-25): a task no longer ends when the provider loses a tool call
+
+What changes for you:
+
+- **tazuna notices when a tool call got lost.** Some providers now and then bill a whole answer and drop the tool call in it. What arrives is "Now the `bulk` command", or only the start of a tag ("<to").
+  tazuna took that for the final answer and reported the task as done, half finished. Now it asks for the call again, up to three times in a row, and a line on the screen says so. This holds in chats and in `--run`.
+- **`--run` goes on when the model only says what it does next.** Chats already did ("Now update docs/config.md:").
+- **An unseen character before the answer is gone.** Two of SubRouter's DeepSeek sellers put a zero-width space before every answer. It stood in the answer and went back to the model with every call.
+
+How it knows: the text breaks off inside a tool call's tag, or it is far shorter than what was billed (under 1.5 bytes a token; whole answers have 2.4 and more). The second counts only where every earlier answer
+in the conversation had its length, because GPT and Muse Ember bill reasoning they do not show. If the model replies that there was no call, the answer stands and tazuna stops suspecting that route.
+
+Found in the Harness Leaderboard run of 2026-12-24: GLM-5.3 Flash on Mortera, 12 of tazuna's 137 runs ended on a lost call.
+
+**Measured, 2026-12-25**, the new rules over 2,184 recorded endings of the own loop: in the GLM runs they step in at 14 of 108 (12 as lost, 2 as announced), in the other 2,076 (DeepSeek, Ernie, GPT and others) never,
+so nothing changes there. Against a stand-in provider that loses two calls in a task of three files: 0.16.9 stopped after 2 calls with 1 file and reported success, now all 3 are written in 6 calls. Without losses 4 calls each.
+Not run again on the paid benchmark. Not caught: a loss before the route has sent any answer of normal length, if the text does not say what comes next.
+
+Against 0.16.9 on the Mac: binary 9,836,208 to 9,852,736 bytes; start 7.1 and 7.2 ms to 7.6 and 7.1 ms; window memory 9.2 to 9.3 MB, tool server 2.7 to 2.6 MB, within noise.
 
 ## 0.16.9 (2026-12-25): the model sees the pictures it reads
 

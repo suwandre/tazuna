@@ -48,7 +48,17 @@ async function look(browser, engine, theme, url) {
   await p.mouse.down(); await wait(30); is('and turns at once when pressed', await fill(row) === press, await fill(row)); await letGo();
   await row.click(); await wait(700);
   const current = p.locator('aside[aria-label=Conversations] a[aria-current]').first(); await over(current);
-  is('the chosen row keeps its fill and its edge under the pointer', await fill(current) === selected && (await css(current, 'boxShadow')).includes('2px 0px 0px 0px inset'), `${await fill(current)}, ${await css(current, 'boxShadow')}`);
+  // (its edge is a short bar of the accent, inside it)
+  const bar = await current.evaluate((e) => { const s = getComputedStyle(e, '::before'), i = document.createElement('i'); i.style.color = 'var(--accent)'; document.body.append(i); const accent = getComputedStyle(i).color; i.remove(); return [s.content !== 'none' && s.position === 'absolute', parseFloat(s.width), parseFloat(s.height) <= Math.min(20, e.offsetHeight - 10), s.backgroundColor === accent]; });
+  is('the chosen row keeps its fill and its bar under the pointer', await fill(current) === selected && JSON.stringify(bar) === '[true,2.5,true,true]', `${await fill(current)}, ${JSON.stringify(bar)}`);
+  // as drawn: the sheet's shadow lies under the sidebar's rows, not over their ends (review 55: the chosen row went dark there)
+  await letGo(); await wait(250);
+  const drawn = (await current.screenshot()).toString('base64'), ends = await p.evaluate(async (png) => {
+    const i = new Image(); i.src = `data:image/png;base64,${png}`; await i.decode();
+    const c = document.createElement('canvas'); c.width = i.width; c.height = i.height; const g = c.getContext('2d'); g.drawImage(i, 0, 0);
+    return [i.width / 2, i.width - 10].map((x) => [...g.getImageData(x, 4, 1, 1).data].slice(0, 3));
+  }, drawn);
+  is("the chosen row's fill is one colour to its end", ends[0].every((v, i) => Math.abs(v - ends[1][i]) <= 1), JSON.stringify(ends));
   await p.keyboard.press('Control+n'); await wait(500); await p.getByTitle('Model and effort').click(); await wait(400);
   const picker = p.locator('[role=dialog][aria-label="Model and effort"]'), chosen = picker.locator('.bg-selected:not(.border)').first(), other = picker.locator('div.group', { hasText: 'Sonnet 5.5' }).first();
   is("the picker's rows are inset and round", (await chosen.boundingBox()).x - (await picker.boundingBox()).x >= 5 && await css(chosen, 'borderTopLeftRadius') === '7px', await css(chosen, 'borderTopLeftRadius'));
@@ -72,7 +82,7 @@ async function look(browser, engine, theme, url) {
   colours();
   const url = process.argv[2];
   if (url) {
-    const engine = process.env.ENGINE || 'chromium', browser = await require(process.env.PW || 'playwright')[engine].launch();
+    const engine = process.env.ENGINE || 'chromium', browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check);
     try { await Promise.all(['light', 'dark'].map((theme) => look(browser, engine, theme, url))); } finally { await browser.close(); }
   }
   console.log(`${results.filter(Boolean).length}/${results.length} checks passed`);

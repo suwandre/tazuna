@@ -27,6 +27,41 @@ Open a folder and select a model. To add a provider, open **Settings → Provide
 conversations: `/desktop` in the terminal opens the one you are in there, and **Open conversation in CLI** in the folder's menu goes the other way.
 It can stay open in both. What you send in one shows in the other; while one works, the other keeps your message in the box.
 
+On the start page, the sentence under the message box says what goes with your first message: the project and branch, the model, and what it may do without asking.
+Click a word in it to change it.
+
+### Commit and open a pull request
+
+Open **Review** and press `c`, or choose **Commit…** in the work panel. Write what changed and why. The sentence beside the button says what it does, for example
+"Commit all 6 files to fix/retry-backoff, and push it to GitHub." Click its words to commit only what you staged, to start a new branch, to push, or to open a pull request.
+
+- **Write it for me** has a model write the message from the changes: Claude Haiku on your plan, or the conversation's own model on an API key.
+- Nothing is committed if a file changed after you looked at it. A key or password in the changes, or in earlier commits that would go along with a push, is shown to you first.
+- You can stop a commit. Your files, what was staged and the branch are then as they were.
+- **Undo** takes the commit back while nothing else came after it.
+- Pull requests need GitHub's [`gh`](https://cli.github.com), signed in once with `gh auth login`.
+
+### Share a receipt
+
+Click what an answer cost to see its receipt. **Copy** takes it as text. **Picture…** makes a picture of it, dark or light, to copy or save. The picture is drawn on
+your computer and sent nowhere. What you asked is left out unless you switch it on.
+
+### Keys
+
+| Task | macOS | Windows and Linux |
+| --- | --- | --- |
+| Next or previous conversation | `⌃Tab`, `⌃⇧Tab` | `Ctrl+Tab`, `Ctrl+Shift+Tab` |
+| The first nine conversations | `⌘1` to `⌘9` | `Ctrl+1` to `Ctrl+9` |
+| Review the changes | `⌃⇧G` | `Ctrl+Shift+G` |
+| The terminal | `⌘J` | `Ctrl+J` |
+| The sidebar, the work panel | `⌘B`, `⌘\` | `Ctrl+B`, `Ctrl+\` |
+| Close what is on top, then the conversation, then the window | `⌘W` | `Ctrl+W` |
+| A new chat, from any app | `⌥Space` | `Ctrl+Alt+Space` |
+| All keys | `⌘/` | `Ctrl+/` |
+
+To change the key for a new chat, open **Settings → General**, click it and press the keys you want. While a reply, a command, a commit or a push runs, closing the window or quitting
+asks first; **Close when they are done** closes the window once they have finished.
+
 ## Sessions
 
 Use `tazuna -c` to continue the latest session in this repository, or `/resume` to choose one; `p` there pins it. `tazuna --resume ID`
@@ -198,7 +233,7 @@ An empty list disables the override. Omit `default`; tazuna adds it.
 
 tazuna reads the model's context size from the same list when a conversation starts: `context_length`, `max_model_len` (vLLM)
 or `meta.n_ctx` (llama.cpp). It keeps a quarter of it free for the reply, 16,384 tokens at most, and compacts the conversation
-before the rest is full (Settings › Auto-compact, 90% by default). A server that lists no size still works: the conversation
+before the rest is full (Settings › General › Auto-compact, 90% by default). A server that lists no size still works: the conversation
 is compacted once the server refuses a request or cuts a reply off. To set the size yourself, start tazuna with
 `TAZUNA_CONTEXT_WINDOW=65536`.
 
@@ -210,6 +245,7 @@ or changes no file, for example `--escalate claude-opus-5-5`.
 
 - In a Git project, the default `auto` mode can edit files and run commands. It asks about commands it recognizes as destructive. That check isn't a sandbox. Review changes with `/diff` or `git diff`.
 - Use `--mode ask` for approvals, `--mode plan` to plan without editing, or `Shift+Tab` to cycle modes. `full` skips approvals. Outside a Git repository, project sessions start in ask mode by default.
+- The desktop app opens a conversation in the mode you left it in. `full` comes back only while the window still shows it, never on another day.
 - `CLAUDE.md` and `AGENTS.md` can supply project instructions. Use `--no-project-instructions` to skip them. Only approve repository hooks and skills you trust.
 - API keys stored by tazuna aren't exported to the shell. Keys you export yourself can be visible to commands Claude runs. Plan logins and MCP credentials are stored separately in `~/.config/tazuna/logins/` and `~/.config/tazuna/mcp-auth/`.
 

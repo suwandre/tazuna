@@ -2,6 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 let covers = 0;
 
+/** Where what floats over the window goes: the body, or the modal dialog open over it (the sidebar in a narrow window), under
+ * which the body's own can be neither seen nor pressed (its rows' menus could not, review 55). */
+export const floatsOn = () => [...document.querySelectorAll<HTMLElement>("dialog[open]")].pop() ?? document.body;
+
 export const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])';
 
 /** A modal panel's keyboard behaviour (accessibility pass, 0.1.34): focus moves into it when it opens (unless something
@@ -33,11 +37,19 @@ export function useDialog() {
     const back = (e: FocusEvent) => { if (!el.contains(e.target as Node) && !(e.target as HTMLElement).closest?.("[role=dialog], [role=alertdialog], [role=menu]")) el.focus(); };
     document.addEventListener("focusin", back);
     // focus goes back once the panel is really gone (React's development mode detaches and attaches it once on opening)
-    // and only when nothing else took it (an action that moved on, such as New chat into the composer, keeps its focus)
+    // and only when nothing else took it (an action that moved on, such as New chat into the composer, keeps its focus).
+    // What opened it may be gone with its menu (the model picker's "Sign in from Settings"; in WebKit nothing has the focus
+    // by then): to the message box, or what is typed next went nowhere (review 55); not over a selection, which it would
+    // clear, nor out of a review
     cleanup.current = () => {
       el.removeEventListener("keydown", trap);
       document.removeEventListener("focusin", back);
-      setTimeout(() => { if (!el.isConnected && before?.isConnected && (!document.activeElement || document.activeElement === document.body)) before.focus(); });
+      setTimeout(() => {
+        if (el.isConnected || !before || (document.activeElement && document.activeElement !== document.body)) return;
+        if (before.isConnected && before !== document.body) before.focus();
+        else if (getSelection()?.isCollapsed !== false && !document.querySelector("[role=dialog]:not(.tz-out), [role=alertdialog]:not(.tz-out), section[aria-label='Review changes']"))
+          document.querySelector<HTMLElement>("textarea[aria-label=Message]")?.focus();
+      });
     };
   }, [before]);
 }

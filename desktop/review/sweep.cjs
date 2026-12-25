@@ -24,7 +24,7 @@ const LIGHTS = `;addEventListener("DOMContentLoaded", () => { const d = document
 fs.mkdirSync(OUT, { recursive: true });
 const log = [];
 (async () => {
-  const browser = await chromium.launch();
+  const browser = require("./tiles.cjs")(await chromium.launch(), (name, _, what) => log.push(`FAIL ${name}: ${what}`));
   const ctxOf = async ({ theme = "dark", w = 1280, h = 800, setup = true, extra = "", mac = false, win = false, scale = 1, motion = "no-preference" } = {}) => {
     // a Linux agent: on a Mac one the app leaves its shortcuts to the native menus, which a browser does not have. `mac`:
     // a Mac's agent all the same, for the title bar's row (the overlay's traffic lights drawn where the real window has them).
@@ -33,21 +33,35 @@ const log = [];
     // `win`: a Windows agent (the terminal's Windows ways)
     await ctx.addInitScript(mac ? MOCK.replace("X11; Linux x86_64) Chrome/140", "Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15") + (process.env.LIGHTS === "0" ? "" : LIGHTS)
       : win ? MOCK.replace("X11; Linux x86_64", "Windows NT 10.0; Win64; x64") : MOCK);
+    // the terminal as a tab of the work panel (its place under the conversation: around.cjs)
+    await ctx.addInitScript('if (window === window.top) localStorage.getItem("tazuna.terminal-at") ?? localStorage.setItem("tazuna.terminal-at", "side")');
     if (extra) await ctx.addInitScript(extra);
-    const p = await ctx.newPage(); p.errs = [];
+    // (what a step looks for and is not there costs it seconds, not half a minute)
+    const p = await ctx.newPage(); p.errs = []; p.setDefaultTimeout(6000);
     p.on("pageerror", (e) => p.errs.push(String(e)));
-    await p.goto(BASE);
+    // (in the blank page's place, not after it: the app has no page behind it either, and WebKit's Backspace goes back one)
+    await Promise.all([p.waitForURL((u) => String(u).startsWith(BASE)), p.evaluate((u) => { setTimeout(() => location.replace(u)); }, BASE)]);
     await p.evaluate(([t, s]) => { if (s) localStorage.setItem("tazuna.setup", "1"); else { localStorage.removeItem("tazuna.setup"); sessionStorage.setItem("tz.firstRun", "1"); } localStorage.setItem("tazuna.theme", t); }, [theme, setup]);
     await p.reload(); await p.waitForTimeout(1100);
     return [ctx, p];
   };
+  // a box without a scrollbar that slid: the browser moves those by its own hand (what is in them takes the keyboard, or is
+  // brought into view), and nothing brings them back
+  const slid = (p) => p.evaluate(() => [...document.querySelectorAll("*")].filter((e) => (e.scrollTop > 0 && getComputedStyle(e).overflowY === "hidden") || (e.scrollLeft > 0 && getComputedStyle(e).overflowX === "hidden"))
+    .map((e) => `${e.tagName.toLowerCase()} "${String(e.className).slice(0, 60)}" by ${e.scrollTop || e.scrollLeft} px`));
   const step = async (p, name, fn) => {
-    try { await fn(); await p.waitForTimeout(350); await p.screenshot({ path: `${OUT}/${name}.png` }); log.push(`ok ${name}`); }
-    catch (e) { log.push(`FAIL ${name}: ${String(e).split("\n")[0]}`); }
+    try { await fn(); await p.waitForTimeout(350); await p.screenshot({ path: `${OUT}/${name}.png` }); const off = await slid(p); if (off.length) throw new Error(`slid: ${off.join(", ")}`); log.push(`ok ${name}`); }
+    // (a click that never came says what stood over its place)
+    catch (e) { log.push(`FAIL ${name}: ${String(e).split("\n")[0]}${/Timeout/.test(String(e)) ? ` ${(/<.{0,160}intercepts pointer events/.exec(String(e)) ?? /waiting for .{0,160}/.exec(String(e)) ?? [""])[0]}` : ""}`); }
   };
   const side = (p) => p.locator("aside[aria-label=Conversations]");
   const open = async (p, title) => { await side(p).locator(`a[title^="${title}"]`).first().click({ timeout: 4000 }); await p.waitForTimeout(800); };
   const esc = async (p) => { await p.keyboard.press("Escape"); await p.waitForTimeout(250); };
+  // the work panel open, whether it was (it stays open from one conversation to another, and over a reload)
+  const panelUp = async (p) => { const b = p.getByTitle(/^Open the work panel/); if (await b.count()) await b.click(); };
+  // the side chat closed from the header: with something said in it, it asks first
+  const sideShut = async (p) => { await p.locator("main > header button[aria-label='Side chat']").click(); await p.waitForTimeout(200);
+    const yes = p.locator("aside[aria-label='Side chat']").getByRole("button", { name: "Close", exact: true }); if (await yes.count()) await yes.click(); await p.waitForTimeout(500); };
   // the conversation's numbers in the status bar (Settings › Appearance; they are the composer's strip by default): its
   // "this chat" opens the conversation's receipt
   const toBar = (p) => p.evaluate(() => { localStorage.setItem("tazuna.numbers", "bar"); window.dispatchEvent(new Event("tz-looks")); });
@@ -80,9 +94,9 @@ const log = [];
         return inv(c, a);
       }; })();`;
     const [ctx, p] = await ctxOf({ extra: SLOW });
-    // one pill for model and effort ("Sonnet 5.6 · medium"), the levels at the picker's top (since desktop 0.1.70)
+    // one pill for model and effort ("Sonnet 5.6, medium" on the start page), the levels at the picker's top (since desktop 0.1.70)
     const modelPill = p.locator('[data-composer] button[title="Model and effort"]').first();
-    const shown = async () => (await modelPill.innerText()).replace(/[\s·]+/g, " ").trim();
+    const shown = async () => (await modelPill.innerText()).replace(/[\s,]+/g, " ").trim();
     // the list in first, as the window has it after a launch
     await p.evaluate(() => window.__TAURI_INTERNALS__.invoke("op", { tid: "", msg: { op: "models" } })); await p.waitForTimeout(1800);
     await step(p, "pick-model-at-once", async () => {
@@ -124,13 +138,13 @@ const log = [];
       const probe = document.createElement("i"); probe.style.color = "var(--live)"; s.append(probe); const live = getComputedStyle(probe).color; probe.remove();
       const cut = [...s.querySelectorAll(".truncate")].filter((e) => e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent);
       const sub = [...s.querySelectorAll("div")].find((d) => d.textContent === "Cost" && d.className.includes("text-faint"))?.nextElementSibling?.nextElementSibling?.textContent ?? null;
-      return { first: s.parentElement.firstElementChild === s, in: tile("In"), out: tile("Out"), cost: tile("Cost"), costSub: sub, calls: tile("Calls"), text: s.innerText.replace(/\s+/g, " "),
+      return { under: [...(s.closest("aside")?.querySelectorAll("section, [role=region]") ?? [])].indexOf(s), in: tile("In"), out: tile("Out"), cost: tile("Cost"), costSub: sub, calls: tile("Calls"), text: s.innerText.replace(/\s+/g, " "),
         strokes: [...s.querySelectorAll("path")].map((e) => getComputedStyle(e).stroke), live, wide: s.scrollWidth - s.clientWidth, cut,
         tip: s.querySelector(".tz-float")?.textContent ?? null }; });
     for (const theme of ["dark", "light"]) {
       const [ctx, p] = await ctxOf({ theme, w: 1440, h: 900 }), T = `${theme[0]}-stats`;
       await open(p, VIBE);
-      await step(p, `${T}-receipt-wide`, async () => { await p.getByTitle(/^The receipt/).first().click(); await p.waitForTimeout(500);
+      await step(p, `${T}-receipt-wide`, async () => { await p.getByTitle(/^The receipt:/).first().click(); await p.waitForTimeout(500);
         const r = await slip(p); log.push(`${T} receipt: ${r.width} px, ${r.cols} | ${r.total}`);
         must(r.cols === "Call,In,Cached,Out,TTFT,Speed,Time,Price" && r.over <= 0, `wide receipt: ${JSON.stringify(r)}`);
         must(/^Total 1\.2M 1\.1M ?87\.1% 8\.7k 0\.9 s ?med 225 t\/s 49 s \$0\.064$/.test(r.total), `totals row: ${r.total}`);
@@ -141,7 +155,7 @@ const log = [];
         const frames = await p.evaluate(async () => {
           const out = [];
           const t0 = performance.now();
-          document.querySelector("button[title^='The receipt']").click();
+          document.querySelector("button[title^='The receipt:']").click();
           const sample = () => {
             const e = document.querySelector(".scroll-mb-10");
             out.push(e ? { h: e.getBoundingClientRect().height, op: Number(getComputedStyle(e).opacity) } : null);
@@ -157,24 +171,24 @@ const log = [];
         // once small and faint it stays small and faint: no frame back at full height or opacity on the way out
         const small = before.findIndex((f) => f.h < 40);
         must(small >= 0 && before.slice(small).every((f) => f.h < 40 && f.op < 0.2), `the close flashed back: ${JSON.stringify(before)}`);
-        await p.getByTitle(/^The receipt/).first().click(); await p.waitForTimeout(400); // open again for what follows
+        await p.getByTitle(/^The receipt:/).first().click(); await p.waitForTimeout(400); // open again for what follows
       });
       // the Stats beside the conversation (1440): this turn, then the conversation
       await step(p, `${T}-turn`, async () => { await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(700);
         const s = await stats(p); log.push(`${T} turn: ${JSON.stringify(s)}`);
-        must(s && s.first && s.calls === "3" && s.in === "469.9k" && s.out === "910" && s.text.includes("at API prices, not billed") && s.text.includes("t/s") && !/tok\/s|\d \/s/.test(s.text), `this turn: ${JSON.stringify(s)}`);
+        must(s && s.calls === "3" && s.in === "469.9k" && s.out === "910" && s.text.includes("at API prices, not billed") && s.text.includes("t/s") && !/tok\/s|\d \/s/.test(s.text), `this turn: ${JSON.stringify(s)}`);
         must(s.wide <= 0 && !s.cut.length && s.strokes.length === 3 && s.strokes.every((c) => c === s.live), `fit and colour: ${JSON.stringify(s)}`); });
       await step(p, `${T}-conversation`, async () => { await p.getByRole("radio", { name: "Conversation" }).click(); await p.waitForTimeout(300);
         const s = await stats(p); must(s.calls === "11" && s.in === "1.7M", `the conversation: ${JSON.stringify(s)}`);
         // two shares of the cache that differ: of all the tokens (In), and call by call; each says which it is
         must(/% from cache overall/.test(s.text) && /Cached per call [\d.]+% median [\d.]+%/.test(s.text) && s.wide <= 0 && !s.cut.length, `the cache's two shares: ${s.text}`); });
-      // the pointer over the speed line: a crosshair and "call N · 219 t/s"; the keyboard on the first line: the arrows
+      // the pointer over the speed line: a crosshair and "call N: 219 t/s"; the keyboard on the first line: the arrows
       await step(p, `${T}-hover`, async () => { const g = p.locator("[role=group][aria-label^='Writing speed']"), b = await g.boundingBox();
         await p.mouse.move(b.x + b.width * 0.42, b.y + b.height / 2); await p.waitForTimeout(150);
-        const s = await stats(p); log.push(`${T} tip: ${s.tip}`); must(/^call \d+ · \d+ t\/s$/.test(s.tip ?? ""), `the speed's tip: ${s.tip}`); });
+        const s = await stats(p); log.push(`${T} tip: ${s.tip}`); must(/^call \d+: \d+ t\/s$/.test(s.tip ?? ""), `the speed's tip: ${s.tip}`); });
       await step(p, `${T}-keys`, async () => { await p.mouse.move(700, 450); await p.locator("[role=group][aria-label^='Time to first token']").focus(); await p.keyboard.press("ArrowLeft");
         const label = await p.evaluate(() => document.activeElement.getAttribute("aria-label")), s = await stats(p);
-        must(label === "Time to first token: call 10, 0.8 s" && s.tip === "call 10 · 0.8 s", `keys: ${label} | ${s.tip}`); });
+        must(label === "Time to first token: call 10, 0.8 s" && s.tip === "call 10: 0.8 s", `keys: ${label} | ${s.tip}`); });
       await p.keyboard.press("Tab");
       // every accent: the lines stay live, never the accent
       for (const accent of ["indigo", "jade", "amber", "rose", "graphite"]) await step(p, `${T}-accent-${accent}`, async () => {
@@ -222,24 +236,24 @@ const log = [];
         const s = await stats(p); must(s.cost === "–" && !s.costSub && !/\$0(?!\.)/.test(s.text), `a call without its model: ${JSON.stringify(s)}`); });
       await p.evaluate(() => window.__MOCK__.emit("p6", (v) => v)); await p.waitForTimeout(300);
       // a plan whose catalog lists no price: no amount, never $0 (receipt line and footer); Claude's plan by name
-      await step(p, `${T}-receipt-refless`, async () => { await open(p, "Rename the config loader"); await p.getByTitle(/^The receipt/).first().click(); await p.waitForTimeout(500);
-        const r = await slip(p), line = await p.getByTitle(/^The receipt/).first().innerText();
+      await step(p, `${T}-receipt-refless`, async () => { await open(p, "Rename the config loader"); await p.getByTitle(/^The receipt:/).first().click(); await p.waitForTimeout(500);
+        const r = await slip(p), line = await p.getByTitle(/^The receipt:/).first().innerText();
         must(/On your Z\.ai Coding Plan\s+not billed/.test(r.text) && !r.text.includes("API prices") && !/\$0(?!\.)/.test(r.text) && line.startsWith("not billed"), `no reference: ${line} | ${r.text}`); });
       await step(p, `${T}-chat-receipt-no-ref`, async () => { await toBar(p); await p.getByTitle(/^This conversation's receipt/).click(); await p.waitForTimeout(400);
         const t = await p.getByRole("dialog", { name: "This conversation's receipt" }).innerText();
         must(/On your Z\.ai Coding Plan\s+not billed/.test(t) && /Rename the config loader[^\n]*\s+2\s+9 s\s+not billed/.test(t) && !/\$0(?!\.)/.test(t), `the conversation's slip, no reference: ${t}`); });
       await esc(p);
-      await step(p, `${T}-running-no-ref`, async () => { await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(600);
+      await step(p, `${T}-running-no-ref`, async () => { await panelUp(p); await p.waitForTimeout(600);
         await p.evaluate(() => window.__MOCK__.emit("p7", (v) => ({ ...v, model: "glm-5.3", activity: "Tool", blocks: [...v.blocks, { kind: "prompt", text: "Rename it back" }],
           calls: [...v.calls, { block: v.blocks.length + 1, fresh: 900, cached: 12000, out: 60, cost: 0, first_ms: 900, tps: 90, total_ms: 1700, model: "glm-5.3", role: null, provider: "Z.ai Coding Plan" }] })));
         await p.waitForTimeout(500); const s = await stats(p);
         must(s.cost === "–" && !s.costSub && !/\$0(?!\.)/.test(s.text), `a running turn on a plan with no reference: ${JSON.stringify(s)}`); });
       await p.getByTitle(/^Close the work panel/).click().catch(() => {});
-      await step(p, `${T}-receipt-claude`, async () => { await open(p, "Why is the CI build"); await p.getByTitle(/^The receipt/).first().click(); await p.waitForTimeout(500);
+      await step(p, `${T}-receipt-claude`, async () => { await open(p, "Why is the CI build"); await p.getByTitle(/^The receipt:/).first().click(); await p.waitForTimeout(500);
         const r = await slip(p); must(r.text.includes("Total at Claude's API prices") && /On your Claude plan\s+not billed/.test(r.text), `Claude's plan: ${r.text}`); });
       // the usage page: each plan by its provider
       await step(p, `${T}-usage-plans`, async () => { await p.keyboard.press("Control+Shift+U"); await p.waitForTimeout(900);
-        await p.getByText("The last 30 days from the run log.").scrollIntoViewIfNeeded();
+        await p.getByText("What your runs cost, from tazuna's own log on this computer.").scrollIntoViewIfNeeded();
         const text = await p.getByRole("dialog", { name: "Usage" }).innerText();
         must(text.includes("Mistral Vibe plan") && /Plans\s/.test(text) && text.includes("Plans, at API prices") && !text.includes("Claude on your plan"), "the usage page's plans"); });
       await esc(p);
@@ -254,7 +268,7 @@ const log = [];
       for (const [w, cols] of [[600, "Call,In,Cached,Out,TTFT,Time,Price"], [520, "Call,In,Cached,Out,Time,Price"]]) {
         const [c4, q] = await ctxOf({ theme, w, h: 800 });
         await step(q, `${T}-receipt-${w}`, async () => { await q.getByRole("button", { name: "Conversations", exact: true }).click(); await open(q, VIBE);
-          await q.getByTitle(/^The receipt/).first().click(); await q.waitForTimeout(500);
+          await q.getByTitle(/^The receipt:/).first().click(); await q.waitForTimeout(500);
           const s = await slip(q); log.push(`${T} receipt at ${w}: ${s.width} px, ${s.cols} | ${s.total}`);
           must(s.cols === cols && s.over <= 0 && /87\.1%/.test(s.total), `narrow ${w}: ${JSON.stringify(s)}`); });
         await c4.close();
@@ -262,7 +276,7 @@ const log = [];
     }
     { const [c5, q] = await ctxOf({ extra: "window.__NO_TODAY__ = true; window.__REFLESS_ONLY__ = true;" });
       await step(q, "stats-usage-no-ref", async () => { await q.keyboard.press("Control+Shift+U"); await q.waitForTimeout(900);
-        await q.getByText("The last 30 days from the run log.").scrollIntoViewIfNeeded();
+        await q.getByText("What your runs cost, from tazuna's own log on this computer.").scrollIntoViewIfNeeded();
         const text = await q.getByRole("dialog", { name: "Usage" }).innerText();
         must(text.includes("Z.ai Coding Plan") && /Z\.ai Coding Plan\s+not billed/.test(text) && !text.includes("No plan runs") && !/\$0(?!\.)/.test(text), `only plans with no price: ${text}`); });
       await c5.close(); }
@@ -296,8 +310,8 @@ const log = [];
       const els = [...a.querySelectorAll("*")].filter((e) => e.getBoundingClientRect().width > 0);
       // what shows of an element: its box inside every ancestor that clips (a truncated row's spans run on under its cut)
       const shown = (e) => { let b = e.getBoundingClientRect(), l = b.left, rt = b.right; for (let q = e.parentElement; q && q !== a; q = q.parentElement) if (getComputedStyle(q).overflowX !== "visible") { const c = q.getBoundingClientRect(); l = Math.max(l, c.left); rt = Math.min(rt, c.right); } return [l, rt]; };
-      return { wide: a.scrollWidth - a.clientWidth, past: els.filter((e) => { const [l, rt] = shown(e); return rt > l && (rt > r.right + 0.5 || l < r.left - 0.5); }).map(name),
-        cut: els.filter((e) => e.scrollWidth > e.clientWidth + 1 && getComputedStyle(e).overflowX !== "visible" && e !== a && !e.closest("[title]") && !e.closest("[role=group]")).map(name) }; }, RAIL);
+      return { wide: window.__wide(a), past: els.filter((e) => { const [l, rt] = shown(e); return rt > l && (rt > r.right + 0.5 || l < r.left - 0.5); }).map(name),
+        cut: els.filter((e) => window.__wide(e) > 1 && getComputedStyle(e).overflowX !== "visible" && e !== a && !e.closest("[title]") && !e.closest("[role=group]")).map(name) }; }, RAIL);
     // long lines put in: a check's command, the branch, deep paths in Changes
     const long = (p) => p.evaluate(() => { window.__again((v) => ({ ...v,
       blocks: v.blocks.map((b) => (b.kind === "verify" ? { ...b, cmd: "cargo test --workspace --all-features -- --test-threads=1 --nocapture integration::retry::backoff_respects_the_jitter_window" } : b)),
@@ -308,7 +322,7 @@ const log = [];
     const openFix = async (p) => { await side(p).locator('a[title^="Fix the flaky retry test"], a[title^="The retry test fails"]').first().click({ timeout: 4000 }); await p.waitForTimeout(800); };
     // back to 300 by the keyboard, the focus given back
     const reset = async (p) => { await p.locator(SEP).focus(); await p.keyboard.press("Enter"); await p.locator(SEP).blur(); await p.waitForTimeout(300); };
-    const openPanel = async (p) => { if (!(await p.locator(RAIL).count())) { await p.evaluate(() => document.querySelector("main > header button[data-panel]").click()); await p.waitForTimeout(450); } };
+    const openPanel = async (p) => { if (!(await p.locator(RAIL).count())) { await p.evaluate(() => document.querySelector("main > header button[data-panel=true]").click()); await p.waitForTimeout(450); } };
     for (const theme of ["dark", "light"]) {
       const T = `resize-${theme[0]}`, [ctx, p] = await ctxOf({ theme, w: 1440, h: 900, extra: AGAIN });
       await p.evaluate(() => localStorage.removeItem("tazuna.panel-width"));
@@ -436,7 +450,7 @@ const log = [];
     const num = (t) => parseFloat(t) * (/k$/.test(t) ? 1000 : 1);
     // the setting: Settings › Appearance › Live stats, On by default, kept
     for (const theme of ["dark", "light"]) { const [ctx, p] = await ctxOf({ theme, w: 1280, h: 800 });
-      await step(p, `${theme[0]}-live-setting`, async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(300); await p.getByRole("button", { name: "Appearance" }).click();
+      await step(p, `${theme[0]}-live-setting`, async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(300); await p.getByRole("button", { name: "Appearance", exact: true }).click();
         const g = p.getByRole("radiogroup", { name: "Live stats" });
         must(await g.getByRole("radio", { name: "On" }).getAttribute("aria-checked") === "true", "Live stats is not on by default");
         await g.getByRole("radio", { name: "Off" }).click(); await p.waitForTimeout(150); const off = await p.evaluate(() => localStorage.getItem("tazuna.live-stats"));
@@ -453,7 +467,8 @@ const log = [];
       const start = []; for (let i = 0; i < 12; i++) { start.push(ctxOfStrip(await read(p))); await p.waitForTimeout(30); }
       await step(p, `${T}-wait`, async () => { const r = await read(p); log.push(`${T} waiting: ${r.strip}; the context at the start ${[...new Set(start)].join(" → ")}`);
         if (mode === "on") must(new Set(start).size >= 3 && start.every((x, i) => !i || x >= start[i - 1]), `the start jumped: ${start.join(" ")}`);
-        must(mode === "on" ? /^(<0\.1|\d\.\d) s$/.test(r.speed) && r.speedTitle.startsWith("Time to first token, counting") : /t\/s$/.test(r.speed), `the first token's wait: ${r.speed} | ${r.speedTitle}`); });
+        // (the reply's Working row counts the wait, the strip has no second clock: review 16)
+        must(mode === "on" ? /cached$/.test(r.speed) && !/ s$/.test(r.strip) : /t\/s$/.test(r.speed), `the first token's wait: ${r.strip}`); });
       await p.waitForTimeout(700);
       await step(p, `${T}-mid`, async () => {
         const seen = []; for (let i = 0; i < 50; i++) { seen.push(await read(p)); await p.waitForTimeout(25); }
@@ -497,8 +512,8 @@ const log = [];
     for (const theme of ["dark", "light"]) {
       const T = `range-${theme[0]}`, [ctx, p] = await ctxOf({ theme, w: 1000, h: 900 });
       const dlg = p.getByRole("dialog", { name: "Usage" }), btn = dlg.locator("button[aria-haspopup=menu]");
-      const fits = () => dlg.evaluate((d) => { const body = d.querySelector(".overflow-auto"), axis = [...d.querySelectorAll(".justify-between > span")].map((s) => s.getBoundingClientRect());
-        return { wide: body.scrollWidth - body.clientWidth, apart: axis.every((r, i) => !i || r.left >= axis[i - 1].right + 4), bars: d.querySelectorAll("[role=group] > span").length }; });
+      const fits = () => dlg.evaluate((d) => { const body = d.querySelector(".overflow-auto"), axis = [...d.querySelectorAll(".mt-1\\.5.justify-between > span")].map((s) => s.getBoundingClientRect());
+        return { wide: window.__wide(body), apart: axis.every((r, i) => !i || r.left >= axis[i - 1].right + 4), bars: d.querySelectorAll("[role=group] > span").length }; });
       const pick = async (name) => { await btn.click(); await p.getByRole("menuitem", { name }).click(); await p.waitForTimeout(300); };
       // what the page asks the core (the start page's own asks have no `since`)
       await p.evaluate(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T); window.__asks = [];
@@ -509,37 +524,40 @@ const log = [];
         must(await p.getByRole("menuitem", { name: "Last hour" }).evaluate((e) => e === document.activeElement), "the menu's arrows"); });
       await step(p, `${T}-menu-esc`, async () => { await p.keyboard.press("Escape"); await p.waitForTimeout(250);
         must(await dlg.isVisible() && await btn.evaluate((e) => e === document.activeElement), "Esc shuts the menu alone, the focus back on its button"); });
-      const want = { "Last 15 minutes": [/The last 15 minutes from the run log/, /max \$\S+ a minute/, [15, 16]], "Last hour": [/The last hour/, /per 5 minutes/, [12, 13]], "Last 3 hours": [/The last 3 hours/, /per 15 minutes/, [12, 13]],
-        "Last 24 hours": [/The last 24 hours/, /an hour/, [24, 25]], "Last 7 days": [/The last 7 days/, /a day/, [7]], "Last 30 days": [/The last 30 days/, /a day/, [30]], "Last 90 days": [/The last 90 days/, /a day/, [90]],
-        "All time": [/Everything in the run log, since \w+ \d+ \(the first run\)/, /a day/, [30, 31]] };
+      // (the button says the range: the line under the heading says what it is, and for all time since when)
+      const own = /What your runs cost, from tazuna's own log on this computer\./;
+      const want = { "Last 15 minutes": [own, /max \$\S+ a minute/, [15, 16]], "Last hour": [own, /per 5 minutes/, [12, 13]], "Last 3 hours": [own, /per 15 minutes/, [12, 13]],
+        "Last 24 hours": [own, /an hour/, [24, 25]], "Last 7 days": [own, /a day/, [7]], "Last 30 days": [own, /a day/, [30]], "Last 90 days": [own, /a day/, [90]],
+        "All time": [/What your runs cost, from tazuna's own log on this computer, since your first run on \w+ \d+\./, /a day/, [30, 31]] };
       for (const [name, [note, max, bars]] of Object.entries(want)) await step(p, `${T}-${name.toLowerCase().replace(/\s+/g, "-")}`, async () => {
         await pick(name); const text = await dlg.innerText(), f = await fits();
         must(note.test(text) && max.test(text) && bars.includes(f.bars) && f.wide <= 0 && f.apart && (await btn.innerText()).trim() === name, `${name}: ${JSON.stringify(f)} ${text.slice(text.indexOf("Spending"), text.indexOf("Spending") + 260)}`);
         await dlg.locator("[role=group]").hover(); });
-      // the lower half under the last hour: the table and How the runs went, open, on the same range
-      // the signals (every recording read) only once the fold opens, for the page's range
-      await step(p, `${T}-last-hour-below`, async () => { await pick("Last hour"); const before = await asks();
-        await dlg.getByText("How the runs went").click(); await p.waitForTimeout(200); const after = await asks();
-        must(before.length && before.every((a) => !a.signals) && after.length === before.length + 1 && after.at(-1).signals && after.at(-1).since === before[0].since, `the signals: ${JSON.stringify([before, after.at(-1)])}`);
-        await dlg.getByText("The same range as Spending").scrollIntoViewIfNeeded(); must((await fits()).wide <= 0, "the lower half wider than the page"); });
-      await dlg.getByText("How the runs went").click({ timeout: 3000 }).catch(() => {});
-      // the start page's refresh after a turn (90 days from later, no signals): the page asks its own range again, and keeps its rows meanwhile
-      await step(p, `${T}-refresh`, async () => { const before = await asks(), a = before.at(-1);
-        await p.evaluate((a) => window.__TAURI_INTERNALS__.emit("tazuna-view", { tid: a.tid, msg: { type: "usage", rows: [], since: a.since + 3600, signals: false } }), a); await p.waitForTimeout(300);
-        const after = await asks(), f = await fits(); must(after.length === before.length + 1 && after.at(-1).since === a.since && [12, 13].includes(f.bars), `the refresh: ${JSON.stringify([a, after.at(-1), f])}`); });
+      // the lower half under the last hour: the table, and nothing for tuning tazuna (bench/realuse.py has that; no recording
+      // is read for this page)
+      await step(p, `${T}-last-hour-below`, async () => { await pick("Last hour"); const all = await asks(), text = await dlg.innerText();
+        must(all.length && all.every((a) => !("signals" in a)) && !/clear misses|pushback/i.test(text), `asked: ${JSON.stringify(all)}`);
+        await dlg.locator("table").last().scrollIntoViewIfNeeded(); must((await fits()).wide <= 0, "the lower half wider than the page"); });
+      // the start page's refresh after a turn (90 days from later): the page asks its own range again, the last 90 days for
+      // any that short, and keeps its rows meanwhile
+      await step(p, `${T}-refresh`, async () => { const before = await asks(), a = before.at(-1), first = before[0].since;
+        await p.evaluate((a) => window.__TAURI_INTERNALS__.emit("tazuna-view", { tid: a.tid, msg: { type: "usage", rows: [], since: Date.now() / 1000 - 3600 } }), a); await p.waitForTimeout(300);
+        const after = await asks(), f = await fits(); must(after.length === before.length + 1 && Math.abs(after.at(-1).since - first) < 90 && [12, 13].includes(f.bars), `the refresh: ${JSON.stringify([before, after.at(-1), f])}`); });
       // yesterday 9am to 2pm today: hours over midnight
       const now = new Date(), y9 = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1, 9), t14 = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 14);
       await step(p, `${T}-custom`, async () => { await pick("Custom range…");
-        must(await dlg.getByLabel("From").evaluate((e) => e === document.activeElement), "the range's start takes the focus");
-        await dlg.getByLabel("From").fill(local(y9)); await dlg.getByLabel("To").fill(local(t14)); await p.waitForTimeout(300);
+        must(await dlg.getByLabel("From", { exact: true }).evaluate((e) => e === document.activeElement), "the range's start takes the focus");
+        await dlg.getByLabel("From", { exact: true }).fill(local(y9)); await dlg.getByLabel("To", { exact: true }).fill(local(t14)); await p.waitForTimeout(300);
         const text = await dlg.innerText(), f = await fits(), label = (await btn.innerText()).trim();
-        must(/^\w+ \d+, 9am – \w+ \d+, 2pm$/.test(label) && text.includes(`${label.replace(" – ", " to ")} from the run log.`) && /an hour/.test(text) && f.bars === 30 && f.wide <= 0 && f.apart, `custom: ${label} ${JSON.stringify(f)}`); });
+        must(/^\w+ \d+, 9am – \w+ \d+, 2pm$/.test(label) && own.test(text) && /an hour/.test(text) && f.bars === 30 && f.wide <= 0 && f.apart, `custom: ${label} ${JSON.stringify(f)}`); });
       // an end before the start: said, neither end moves by itself and the figures stay (it took the start along; review 36)
       await step(p, `${T}-custom-swap`, async () => { const label = (await btn.innerText()).trim(), to = dlg.getByLabel("To", { exact: true }); await to.fill(local(new Date(y9.getTime() - 3600e3))); await p.waitForTimeout(250);
         must(await dlg.getByLabel("From", { exact: true }).inputValue() === local(y9) && await to.getAttribute("aria-invalid") === "true" && /The start is after the end/.test(await dlg.innerText()) && (await btn.innerText()).trim() === label, "start after end"); });
-      // 8pm to 2am: nothing ran then in the test data
-      await step(p, `${T}-custom-empty`, async () => { await dlg.getByLabel("From").fill(local(new Date(y9.getTime() + 11 * 3600e3))); await dlg.getByLabel("To").fill(local(new Date(t14.getTime() - 12 * 3600e3))); await p.waitForTimeout(300);
-        const text = await dlg.innerText(); must(/Nothing ran from \w+ \d+, 8pm to \w+ \d+, 2am\./.test(text) && !(await fits()).bars, `custom empty: ${text.slice(text.indexOf("Spending"), text.indexOf("Spending") + 200)}`); });
+      // six hours with nothing in them: the test data runs at this time of each day and just before it (8pm to 2am was not
+      // empty in the evening)
+      const none = new Date(now.getTime() - 17 * 3600e3); none.setMinutes(0, 0, 0);
+      await step(p, `${T}-custom-empty`, async () => { await dlg.getByLabel("From", { exact: true }).fill(local(none)); await dlg.getByLabel("To", { exact: true }).fill(local(new Date(none.getTime() + 6 * 3600e3))); await p.waitForTimeout(300);
+        const text = await dlg.innerText(); must(/Nothing ran from \w+ \d+, \d+[ap]m to (\w+ \d+, )?\d+[ap]m\./.test(text) && !(await fits()).bars, `custom empty: ${text.slice(text.indexOf("Spending"), text.indexOf("Spending") + 200)}`); });
       // a year before 1970 (years 1 to 99 read as 1901 to 1999) is no start: the range stays, the page never waits on it
       await step(p, `${T}-custom-1970`, async () => { const label = (await btn.innerText()).trim();
         for (const v of ["1950-01-01T00:00", "0050-01-01T00:00"]) { await dlg.getByLabel("From").fill(v); await p.waitForTimeout(200); }
@@ -593,7 +611,7 @@ const log = [];
         ok(/rgba\(0, 0, 0, 0\)|transparent/.test(rest.bg) && /rgba\(0, 0, 0, 0\)|transparent/.test(rest.border) && rest.icon && /^[A-Z]/.test(rest.text), `the pill at rest: ${JSON.stringify(rest)}`);
         ok(hover.border === lineStrong && /rgba\(0, 0, 0, 0\)|transparent/.test(hover.bg), `the pill on hover: ${JSON.stringify(hover)} (${lineStrong} wanted)`);
         const ph = await p.getByRole("textbox", { name: "Message" }).getAttribute("placeholder");
-        ok(ph === "/ for commands, @ for files", `the placeholder: ${ph}`);
+        ok(ph === "/ for commands, @ for files and earlier conversations", `the placeholder: ${ph}`);
         await box.screenshot({ path: `${OUT}/${T}-pills-hover-box.png` });
         await mode.focus(); await p.keyboard.press("Tab"); await p.keyboard.press("Shift+Tab"); await p.waitForTimeout(150);
         await box.screenshot({ path: `${OUT}/${T}-pills-focus-box.png` });
@@ -621,14 +639,14 @@ const log = [];
         const got = await p.evaluate(() => { const r = getComputedStyle(document.documentElement), row = document.querySelector("aside[aria-label=Conversations] .bg-selected");
           return { kept: localStorage.getItem("tazuna.accent"), attr: document.documentElement.dataset.accent ?? "-", accent: r.getPropertyValue("--accent").trim(), live: r.getPropertyValue("--live").trim(), selected: r.getPropertyValue("--selected").trim(), row: row ? getComputedStyle(row).backgroundColor : null }; });
         log.push(`${T} Ai: ${JSON.stringify(got)}`);
-        ok(got.kept === null && got.attr === "-" && got.accent === (theme === "dark" ? "#7fb0d0" : "#1d5f86") && got.live === got.accent && got.selected === (theme === "dark" ? "#303638" : "#e0e7e9"), `Ai: ${JSON.stringify(got)}`);
+        ok(got.kept === null && got.attr === "-" && got.accent === (theme === "dark" ? "#86b9db" : "#1d5f86") && got.live === got.accent && got.selected === (theme === "dark" ? "#222b30" : "#e0e7e9"), `Ai: ${JSON.stringify(got)}`);
         const a = await p.evaluate(AUDIT); log.push(`${T} Ai audit, conversation: ${JSON.stringify({ contrast: a.contrast, clipped: a.clipped, overflowX: a.overflowX })}`);
       });
       // the Stats: tiles by default; rows from Settings, kept over a reload, no live dot, lines from 8 calls
       await step(p, `${T}-stats-tiles`, async () => { await open(p, VIBE); await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(700);
         const r = await rowsOf(p); ok(r.tiles >= 4 && !r.rows.length, `tiles by default: ${JSON.stringify(r)}`); });
       await step(p, `${T}-settings-stats`, async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(300);
-        await p.getByRole("button", { name: "Appearance" }).click(); await p.waitForTimeout(200);
+        await p.getByRole("button", { name: "Appearance", exact: true }).click(); await p.waitForTimeout(200);
         const text = await p.getByRole("dialog", { name: "Settings" }).innerText();
         ok(!/System follows|Buttons, focus|larger or smaller|The type an answer/.test(text) && /Stats\s*Tiles\s*Rows/.test(text), `Appearance: ${text}`);
         await p.getByRole("radiogroup", { name: "Stats" }).getByRole("radio", { name: "Rows" }).click(); await p.waitForTimeout(200);
@@ -642,7 +660,7 @@ const log = [];
       await step(p, `${T}-stats-rows-running`, async () => { await p.getByRole("radio", { name: "This turn" }).click();
         await p.evaluate(() => window.__MOCK__.emit("p6", (v) => ({ ...v, activity: "Thinking", blocks: [...v.blocks, { kind: "prompt", text: "And the README" }] }))); await p.waitForTimeout(500);
         const r = await rowsOf(p); log.push(`${T} rows, running with no call: ${JSON.stringify(r)}`); ok(!r.dot && r.quiet.includes("Calls") && !r.rows.some((x) => /–/.test(x)), `rows while running: ${JSON.stringify(r)}`); });
-      await step(p, `${T}-stats-rows-kept`, async () => { await p.reload(); await p.waitForTimeout(1100); await open(p, VIBE); await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(700);
+      await step(p, `${T}-stats-rows-kept`, async () => { await p.reload(); await p.waitForTimeout(1100); await open(p, VIBE); await panelUp(p); await p.waitForTimeout(700);
         const r = await rowsOf(p); ok(r.rows.length >= 7, `rows after a reload: ${JSON.stringify(r)}`); });
       // the tiles' empty states: back to tiles, a reply with one call so far: no sparkline box, quiet zeros, never an empty "–" box
       await step(p, `${T}-stats-tiles-empty`, async () => { await p.evaluate(() => { localStorage.setItem("tazuna.stats", "tiles"); window.dispatchEvent(new Event("tz-looks")); });
@@ -654,13 +672,13 @@ const log = [];
         await p.evaluate(() => window.__MOCK__.emit("p6", (v) => v)); await p.waitForTimeout(300); });
       // the reading column beside the panel: centred (equal sheet each side within 1 px), at 1440 and 1600; the glide sampled
       // the header's panel button, pressed in the page (the pointer resting on it takes its title for the tooltip)
-      const panelKey = () => p.evaluate(() => document.querySelector("main > header button[data-panel]").click());
+      const panelKey = () => p.evaluate(() => document.querySelector("main > header button[data-panel=true]").click());
       for (const w of [1440, 1600]) await step(p, `${T}-centred-${w}`, async () => {
         await p.setViewportSize({ width: w, height: 900 }); await p.waitForTimeout(300); await open(p, "Why is the CI build");
         if (await p.locator("aside[aria-label='The work']").evaluate((a) => a.getBoundingClientRect().width > 0).catch(() => false)) { await panelKey(); await p.waitForTimeout(400); }
         const shut = await gaps(p);
         const frames = await p.evaluate(async () => { const el = document.querySelector("[data-msg]"), out = []; const t0 = performance.now();
-          document.querySelector("main > header button[data-panel]").click();
+          document.querySelector("main > header button[data-panel=true]").click();
           while (performance.now() - t0 < 320) { await new Promise((r) => requestAnimationFrame(r)); out.push([Math.round(performance.now() - t0), Math.round(el.getBoundingClientRect().left * 10) / 10]); } return out; });
         const open_ = await gaps(p);
         const steps = frames.slice(1).map((f, i) => f[1] - frames[i][1]), most = Math.max(...steps.map(Math.abs)), travel = Math.abs(frames.at(-1)[1] - frames[0][1]);
@@ -691,7 +709,7 @@ const log = [];
       // reduced motion: the column snaps (its first frame is already the last)
       const [c3, q] = await ctxOf({ theme, w: 1440, h: 900, motion: "reduce" });
       await step(q, `${T}-centred-snap`, async () => { await open(q, "Why is the CI build");
-        const frames = await q.evaluate(async () => { const el = document.querySelector("[data-msg]"), out = []; document.querySelector("main > header button[data-panel]").click();
+        const frames = await q.evaluate(async () => { const el = document.querySelector("[data-msg]"), out = []; document.querySelector("main > header button[data-panel=true]").click();
           for (let i = 0; i < 8; i++) { await new Promise((r) => requestAnimationFrame(r)); out.push(Math.round(el.getBoundingClientRect().left)); } return out; });
         log.push(`${T} reduced motion: ${frames.join(" ")}`); ok(new Set(frames).size === 1, `it glided under reduced motion: ${frames}`); });
       await c3.close();
@@ -704,9 +722,9 @@ const log = [];
         const t = await r.locator("main").innerText(); ok(!t.includes("any project on this machine"), "the start page's subline is back"); });
       await step(r, `${T}-1000-providers`, async () => { await r.keyboard.press("Control+,"); await r.waitForTimeout(300); await r.getByRole("button", { name: "Providers" }).click(); await r.waitForTimeout(300);
         const t = await r.getByRole("dialog", { name: "Settings" }).innerText(); ok(t.includes("Claude runs on your subscription; other providers take a key or a sign-in."), "the providers' line"); });
-      await step(r, `${T}-1000-mcp`, async () => { await r.getByRole("button", { name: "Tools from MCP servers" }).click(); await r.waitForTimeout(300);
+      await step(r, `${T}-1000-mcp`, async () => { await r.getByRole("button", { name: "Tools & plugins" }).click(); await r.waitForTimeout(300);
         const t = await r.getByRole("dialog", { name: "Settings" }).innerText(); ok(!/terminal's|\/mcp\b(?!\.)/.test(t.replace(/https?:\S+/g, "")), `a terminal command in Settings: ${t}`); });
-      await step(r, `${T}-1000-appearance`, async () => { await r.getByRole("button", { name: "Appearance" }).click(); await r.waitForTimeout(200); });
+      await step(r, `${T}-1000-appearance`, async () => { await r.getByRole("button", { name: "Appearance", exact: true }).click(); await r.waitForTimeout(200); });
       await esc(r);
       await step(r, `${T}-1000-setup`, async () => { await r.keyboard.press("Control+k"); await r.keyboard.type("Set up tazuna"); await r.keyboard.press("Enter"); await r.waitForTimeout(500);
         const t = await r.getByRole("dialog").first().innerText(); ok(t.includes("Everything here can wait. Ctrl+K › Set up tazuna brings this back."), `the setup's first line: ${t.slice(0, 200)}`); });
@@ -734,10 +752,10 @@ const log = [];
         ok(s.at === "under" && s.h === 32 && Math.abs(s.first) <= 1 && !/context|cache \d|this chat \$/.test(s.bar), `the strip under the box, the status bar without the numbers: ${JSON.stringify(s)}`); await box("under"); });
       await step(p, `${T}-opens-stats`, async () => { await p.locator(".tz-nums button").first().click(); await p.waitForTimeout(700);
         const sc = await p.getByRole("radio", { name: "Conversation" }).getAttribute("aria-checked"); ok(sc === "true", `Stats not over the conversation: ${sc}`); });
-      await p.evaluate(() => document.querySelector("main > header button[data-panel]")?.click()); await p.waitForTimeout(400);
+      await p.evaluate(() => document.querySelector("main > header button[data-panel=true]")?.click()); await p.waitForTimeout(400);
       await step(p, `${T}-keys`, async () => { await p.getByRole("textbox", { name: "Message" }).focus(); await p.keyboard.press("ArrowLeft"); await p.locator(".tz-nums button").first().focus(); await box("focus");
         await p.keyboard.press("Enter"); await p.waitForTimeout(600); ok(await p.locator("section[aria-label=Stats]").count() === 1, "Enter on a number did not open Stats"); });
-      await p.evaluate(() => document.querySelector("main > header button[data-panel]")?.click()); await p.waitForTimeout(400);
+      await p.evaluate(() => document.querySelector("main > header button[data-panel=true]")?.click()); await p.waitForTimeout(400);
       // a plan at API prices (the Mistral Vibe plan), then one with no reference price (Z.ai Coding Plan)
       await step(p, `${T}-plan`, async () => { await open(p, VIBE); await p.mouse.move(5, 400); const s = await strip(p); log.push(`${T} plan: ${JSON.stringify(s)}`);
         ok(/\$[\d.]+ at API prices, not billed/.test(s.text) && s.titles.some((t) => /On your Mistral Vibe plan/.test(t)), `the plan's cost: ${JSON.stringify(s)}`); await box("plan"); });
@@ -762,7 +780,7 @@ const log = [];
         // its Cost tile: "$0" quiet, not a big number
         await p.locator(".tz-nums button").first().click(); await p.waitForTimeout(500);
         const q = await p.evaluate(() => [...document.querySelectorAll("section[aria-label=Stats] .leading-\\[25px\\]")].map((e) => e.textContent));
-        await p.evaluate(() => document.querySelector("main > header button[data-panel]")?.click()); await p.waitForTimeout(300);
+        await p.evaluate(() => document.querySelector("main > header button[data-panel=true]")?.click()); await p.waitForTimeout(300);
         ok(q.includes("$0"), `the free model's Cost tile: ${JSON.stringify(q)}`); });
       await p.evaluate(() => { window.__free = false; window.__TAURI_INTERNALS__.invoke("op", { tid: window.__lastView.tid, msg: { op: "models" } }); }); await p.waitForTimeout(300);
       // the route line: a paid model says nothing under the box now
@@ -774,7 +792,7 @@ const log = [];
       await step(p, `${T}-in-bar`, async () => { await setNumbers(p, "bar"); await p.waitForTimeout(200); const s = await strip(p); log.push(`${T} in the status bar: ${s.bar}`); ok(s.at === "none" && /context|this chat/.test(s.bar), `the status bar: ${JSON.stringify(s)}`);
         await p.screenshot({ path: `${OUT}/${T}-in-bar-window.png` }); });
       await step(p, `${T}-off`, async () => { await setNumbers(p, "off"); await p.waitForTimeout(200); const s = await strip(p); ok(s.at === "none" && !/context|this chat/.test(s.bar), `off: ${JSON.stringify(s)}`); });
-      await step(p, `${T}-settings-numbers`, async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(300); await p.getByRole("button", { name: "Appearance" }).click();
+      await step(p, `${T}-settings-numbers`, async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(300); await p.getByRole("button", { name: "Appearance", exact: true }).click();
         await p.getByRole("radiogroup", { name: "Conversation numbers" }).getByRole("radio", { name: "Under the box" }).click(); await p.waitForTimeout(200);
         ok(await p.evaluate(() => localStorage.getItem("tazuna.numbers")) === "under", "Under the box was not kept"); });
       await esc(p);
@@ -784,8 +802,10 @@ const log = [];
         await p.locator(".tz-nums button").nth(1).click(); await p.waitForTimeout(400);
         const t = await p.getByRole("dialog", { name: "This conversation's receipt" }).innerText(); ok(/Total|Mistral Vibe/.test(t), `the slip from the strip: ${t.slice(0, 120)}`);
         await p.screenshot({ path: `${OUT}/${T}-cost-slip.png` }); await esc(p); });
-      await step(p, `${T}-tab-reach`, async () => { await p.getByRole("textbox", { name: "Message" }).focus(); await p.keyboard.press("Tab");
-        const at = await p.evaluate(() => !!document.activeElement?.closest(".tz-nums")); ok(at, "Tab from the box does not reach the numbers"); });
+      await step(p, `${T}-tab-reach`, async () => { await p.getByRole("textbox", { name: "Message" }).focus(); let at = 0;
+        // the mode, the model, attach, then the numbers
+        for (let i = 1; i < 6 && !at; i++) { await p.keyboard.press("Tab"); if (await p.evaluate(() => !!document.activeElement?.closest(".tz-nums"))) at = i; }
+        ok(at === 4, `Tab from the box reaches the numbers after ${at} steps`); });
       await step(p, `${T}-shift-tab-above`, async () => { await setNumbers(p, "above"); await p.waitForTimeout(200); const mode0 = await p.locator("[data-composer] button[aria-haspopup=menu]").first().innerText();
         await p.getByRole("textbox", { name: "Message" }).focus(); await p.keyboard.press("Shift+Tab"); await p.waitForTimeout(150);
         const at = await p.evaluate(() => !!document.activeElement?.closest(".tz-nums")), mode1 = await p.locator("[data-composer] button[aria-haspopup=menu]").first().innerText();
@@ -803,16 +823,16 @@ const log = [];
         ok(during.titles.some((x) => x.startsWith("This conversation's cost so far")) && during.titles.at(-1).startsWith("The reply's writing speed"), `the titles during a reply: ${JSON.stringify(during.titles)}`);
         await p.locator(".tz-nums button").last().click(); await p.waitForTimeout(600);
         ok(await p.getByRole("radio", { name: "This turn" }).getAttribute("aria-checked") === "true", "the speed did not open Stats at this turn");
-        await p.evaluate(() => document.querySelector("main > header button[data-panel]")?.click()); await p.evaluate(() => window.__MOCK__.emit("p6", (v) => v)); await p.waitForTimeout(400); });
+        await p.evaluate(() => document.querySelector("main > header button[data-panel=true]")?.click()); await p.evaluate(() => window.__MOCK__.emit("p6", (v) => v)); await p.waitForTimeout(400); });
       // a side chat has the column: a number opens nothing, nor later by itself, and a Stats opened by hand is not flipped
       await step(p, `${T}-side-chat-owns`, async () => { await open(p, VIBE); await p.getByRole("button", { name: "Side chat", exact: true }).click(); await p.waitForTimeout(500);
         await p.locator(".tz-nums button").first().click(); await p.waitForTimeout(300);
-        await p.getByRole("button", { name: "Side chat", exact: true }).click(); await p.waitForTimeout(500);
+        await sideShut(p);
         const opened = await p.locator("section[aria-label=Stats]").count();
-        await p.evaluate(() => document.querySelector("main > header button[data-panel]").click()); await p.waitForTimeout(600);
+        await p.evaluate(() => document.querySelector("main > header button[data-panel=true]").click()); await p.waitForTimeout(600);
         const scope = await p.getByRole("radio", { name: "This turn" }).getAttribute("aria-checked");
         ok(!opened && scope === "true", `with a side chat: opened by itself ${opened}, This turn ${scope}`);
-        await p.evaluate(() => document.querySelector("main > header button[data-panel]").click()); await p.waitForTimeout(400); });
+        await p.evaluate(() => document.querySelector("main > header button[data-panel=true]").click()); await p.waitForTimeout(400); });
       // the palette's efforts and the picker's effort keys in sentence case; the providers' line on one line
       await step(p, `${T}-providers-one-line`, async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(300); await p.getByRole("button", { name: "Providers" }).click(); await p.waitForTimeout(300);
         const h = await p.getByText("Claude runs on your subscription; other providers take a key or a sign-in.").evaluate((e) => Math.round(e.getBoundingClientRect().height)); ok(h <= 22, `the providers' line is ${h} px high`); });
@@ -850,7 +870,7 @@ const log = [];
           await r.keyboard.press("Escape"); await r.waitForTimeout(300); const back = await r.evaluate(() => !!document.activeElement?.closest(".tz-nums"));
           ok(one === 1 && two === 1 && back, `the floating panel: open ${one}, after a second press ${two}, focus back ${back}`); });
         await step(z, `${T}-1000-larger-settings`, async () => { await z.keyboard.press("Control+,"); await z.waitForTimeout(300);
-          await z.getByRole("button", { name: "Appearance" }).click(); await z.waitForTimeout(200);
+          await z.getByRole("button", { name: "Appearance", exact: true }).click(); await z.waitForTimeout(200);
           const fit = await z.evaluate(() => { const g = document.querySelector("[role=radiogroup][aria-label='Conversation numbers']").getBoundingClientRect(), card = document.querySelector("[role=radiogroup][aria-label='Conversation numbers']").closest(".rounded-lg").getBoundingClientRect(); return { past: Math.round(g.right - card.right) }; });
           log.push(`${T} Larger text, the numbers' keys: ${JSON.stringify(fit)}`); ok(fit.past <= 0, `past the card: ${JSON.stringify(fit)}`); });
         await c6.close(); await c7.close(); }
@@ -1011,7 +1031,7 @@ const log = [];
       await step(q, `${theme}-settings-1000`, async () => { await q.keyboard.press("Control+,"); await q.waitForTimeout(600); await q.getByRole("button", { name: "Providers", exact: true }).click(); await q.waitForTimeout(500); });
       await step(q, `${theme}-settings-1000-lower`, async () => { await q.getByRole("switch", { name: "Track Qwen Cloud Token Plan's usage" }).scrollIntoViewIfNeeded(); });
       await step(q, `${theme}-settings-1000-cli`, async () => { await q.getByRole("radiogroup", { name: "How tazuna reads Qwen Cloud Token Plan's usage" }).getByRole("radio", { name: "CLI" }).click(); await q.waitForTimeout(400);
-        const wide = await q.evaluate(() => { const b = document.querySelector("[role=dialog] .overflow-auto"); return b.scrollWidth - b.clientWidth; }); ok(wide <= 0, `the page is ${wide} px wider than the dialog`); });
+        const wide = await q.evaluate(() => window.__wide(document.querySelector("[role=dialog] .overflow-auto"))); ok(wide <= 0, `the page is ${wide} px wider than the dialog`); });
       await c2.close();
     }
     // the usage page with large values: every figure's caption whole (it was "$1,045.98 at API prices, not …"), at 1000 and 1440
@@ -1072,7 +1092,7 @@ const log = [];
       await step(p, `${T}-head-menu`, async () => {
         await place().click(); await p.waitForTimeout(250);
         const items = await p.getByRole("menu").locator("[role=menuitem], [role=separator], div.font-mono").evaluateAll((es) => es.map((e) => e.getAttribute("role") === "separator" ? "|" : e.textContent));
-        ok(items.join(",") === "~/api-gateway,|,Open terminal here,Open in File manager,Copy path,|,Open in VS Code,Open in Zed,Open in Terminal" || items.join(",") === "~/api-gateway,|,Open terminal here,Open in the file manager,Copy path,|,Open in VS Code,Open in Zed,Open in Terminal" || items.join(",") === "~/api-gateway,|,Open terminal here,Open in Finder,Copy path,|,Open in VS Code,Open in Zed,Open in Terminal", `the folder's menu: ${items}`);
+        ok(/^~\/api-gateway,\|,Open terminal here,Open conversation in CLI,Open in (Finder|the file manager|File manager),Copy path,\|,Add folder…,\|,Instructions and tools,\|,Open in VS Code,Open in Zed,Open in Terminal$/.test(items.join(",")), `the folder's menu: ${items}`);
         await audit(p, `${T}-head-menu`);
       });
       await esc(p);
@@ -1085,7 +1105,7 @@ const log = [];
       });
       await p.mouse.move(w / 2, h / 2);
       await step(p, `${T}-panel-work`, async () => {
-        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(500);
+        await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(500);
         const tabs = await ptab(p).allInnerTexts();
         ok(tabs.join(",") === "Work,Terminal,Subagents", `the panel's tabs: ${tabs}`);
         ok(await p.locator(`#${await ptab(p, "Work").getAttribute("aria-controls")}[role=tabpanel]`).count() === 1, "the Work tab controls no panel");
@@ -1144,7 +1164,8 @@ const log = [];
         // closing one that runs a command asks first; Esc takes the question back
         const kills = (await sent(p, "pty_kill")).length;
         await closeX(p).click(); await p.waitForTimeout(250);
-        ok((await stabs(p).allInnerTexts()).join(",") === "api-gateway,Stop and close?" && (await sent(p, "pty_kill")).length === kills, `the question: ${await stabs(p).allInnerTexts()}`);
+        // (the question is read whole: the other's name gives way, down to its icon in a narrow panel)
+        ok((await stabs(p).allTextContents()).join(",") === "api-gateway,Stop and close?" && (await sent(p, "pty_kill")).length === kills, `the question: ${await stabs(p).allTextContents()}`);
         await p.screenshot({ path: `${OUT}/${T}-term-confirm-asked.png` });
         await stabs(p).nth(1).focus(); await p.keyboard.press("Escape"); await p.waitForTimeout(200);
         ok((await stabs(p).allInnerTexts()).join(",") === "api-gateway,node", `after Esc: ${await stabs(p).allInnerTexts()}`);
@@ -1184,12 +1205,12 @@ const log = [];
         await stabs(p).first().focus();
         await p.evaluate(() => window.__TAURI_INTERNALS__.emit("menu", "close")); await p.waitForTimeout(300);
         ok(!(await stabs(p).count()) && (await sent(p, "pty_kill")).length >= 2 && !(await sent(p, "plugin:window|close")).length, "⌘W on the session's tab closed the window, or no session");
-        ok((await p.locator("main ~ div, [data-panel]").filter({ hasText: "No terminal open" }).count()) > 0, "no empty state");
+        ok((await p.locator("#tz-panel-term").filter({ hasText: "No terminal open" }).count()) > 0, "no empty state");
       });
       await step(p, `${T}-term-failed`, async () => {
         await p.evaluate(() => { window.__TERM__.fail = "not a folder: /Users/x/api-gateway"; });
         await p.getByRole("button", { name: "New terminal" }).last().click(); await p.waitForTimeout(500);
-        ok((await p.locator("main ~ div, [data-panel]").filter({ hasText: "Could not start a terminal: not a folder: /Users/x/api-gateway" }).count()) > 0, "the failure is not said");
+        ok((await p.locator("#tz-panel-term").filter({ hasText: "Could not start a terminal: not a folder: /Users/x/api-gateway" }).count()) > 0, "the failure is not said");
         await audit(p, `${T}-term-failed`);
       });
       await step(p, `${T}-term-kept`, async () => {
@@ -1204,7 +1225,7 @@ const log = [];
         await p.locator("[data-composer] textarea").first().focus();
         await open(p, "Bump the TLS library"); await p.waitForTimeout(500);
         if (w < 1372) {
-          await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400);
+          await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(400);
           ok(await ptab(p, "Work").getAttribute("aria-selected") === "true", "the panel's switch did not open it on Work");
           await ptab(p, /^Terminal/).click(); await p.waitForTimeout(400);
         } else ok(!(await inTerm(p)), "the terminal took the keyboard on a switch");
@@ -1217,10 +1238,10 @@ const log = [];
         const n = (await sent(p, "pty_open")).length;
         await p.evaluate(() => { const ids = window.__TERM__.ids(); window.__TERM__.busy(ids[ids.length - 1], "node"); }); await p.waitForTimeout(200);
         await open(p, "Names for a grey cat"); await p.waitForTimeout(500);
-        if (w < 1372) { await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400); }
+        if (w < 1372) { await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(400); }
         else {
-          ok(!(await stabs(p).count()) && (await p.locator("main ~ div").filter({ hasText: "No terminal open" }).count()) > 0, "another folder shows this one's sessions");
-          ok((await p.locator("main ~ div").filter({ hasText: "1 open in another folder" }).count()) > 0, "the project's terminal is not counted");
+          ok(!(await stabs(p).count()) && (await p.locator("#tz-panel-term").filter({ hasText: "No terminal open" }).count()) > 0, "another folder shows this one's sessions");
+          ok((await p.locator("#tz-panel-term").filter({ hasText: "1 open in another folder" }).count()) > 0, "the project's terminal is not counted");
         }
         ok((await sent(p, "pty_open")).length === n && !(await inTerm(p)), "a shell started or took the keyboard in another folder");
         ok(!(await place().count()), "a plain chat's header has the folder's button");
@@ -1238,7 +1259,7 @@ const log = [];
       const T = "v14-light-1440-linux", [ctx, p] = await ctxOf({ theme: "light", w: 1440, h: 900, extra: APPS });
       await step(p, `${T}-term-keys`, async () => {
         await open(p, "Fix the flaky retry test");
-        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400);
+        await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(400);
         await ptab(p, /^Terminal/).click(); await p.waitForTimeout(800);
         ok(await inTerm(p), "the Terminal tab pressed: the keyboard is not in the terminal");
         await p.keyboard.press("Control+k"); await p.waitForTimeout(300);
@@ -1259,7 +1280,7 @@ const log = [];
       const T = "v14-light-1440-windows", [ctx, p] = await ctxOf({ theme: "light", w: 1440, h: 900, win: true, extra: APPS });
       await step(p, `${T}-term-close`, async () => {
         await open(p, "Fix the flaky retry test");
-        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400);
+        await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(400);
         await ptab(p, /^Terminal/).click(); await p.waitForTimeout(800);
         ok(await stopBtn(p).count() === 1, "no Stop on Windows");
         await closeX(p).click(); await p.waitForTimeout(250);
@@ -1292,20 +1313,20 @@ const log = [];
       });
       await ctx.close();
     }
-    // a short header drops the branch first (the folder's name would be cut): at 1100 with the side chat beside the sheet
+    // a short header drops the branch first (the folder's name would be cut): beside the widest panel
     for (const theme of ["light", "dark"]) {
       // each conversation's last view, to send one of them again changed (by its session's id)
       const LAST = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); window.__views = {}; T.emit = (e, p) => { if (p?.msg?.type === "view") window.__views[p.tid] = p; return emit(e, p); };
         window.__again = (sid, f) => { const { tid, msg } = Object.values(window.__views).find((v) => v.msg.session_id === sid); T.view(tid, f({ ...msg, from: 0 })); }; })();`;
-      const T = `v14-${theme}-1100`, [ctx, p] = await ctxOf({ theme, w: 1100, h: 750, mac: true, extra: APPS + LAST });
+      const T = `v14-${theme}-1440`, [ctx, p] = await ctxOf({ theme, w: 1440, h: 900, mac: true, extra: APPS + LAST + ';localStorage.setItem("tazuna.panel-width", "548");' });
       await step(p, `${T}-head-narrow`, async () => {
         await open(p, "Fix the flaky retry test");
-        await p.locator("main > header button[aria-label='Side chat']").click(); await p.waitForTimeout(600);
+        await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(600);
         const chip = p.locator("main > header button[aria-haspopup=menu] span.rounded-full"), name = p.locator("main > header button[aria-haspopup=menu] > span.truncate");
         ok(await chip.count() === 1 && !(await chip.isVisible()), "the branch stayed in a short header");
         ok(await name.evaluate((e) => e.scrollWidth <= e.clientWidth), "the folder's name is cut");
-        await p.screenshot({ path: `${OUT}/${T}-head-narrow-side.png` });
-        await p.locator("main > header button[aria-label='Side chat']").click(); await p.waitForTimeout(600);
+        await p.screenshot({ path: `${OUT}/${T}-head-narrow-panel.png` });
+        await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(600);
         ok(await chip.isVisible(), "the branch did not come back with the room");
         // a new title (no resize): measured again, the branch stays where the name still fits
         await p.evaluate(() => window.__again("p1", (v) => ({ ...v, blocks: v.blocks.map((b, i) => (i === 0 ? { ...b, text: "Make the flaky retry test wait on the fake clock instead of a real sleep, then run the suite ten times" } : b)) })));
@@ -1346,10 +1367,10 @@ const log = [];
       // footprint: another conversation, its panel's tabs, nothing of the subagents' code loads
       await step(p, `${T}-none-loaded`, async () => {
         await open(p, "Fix the flaky retry test");
-        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(500);
+        await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(500);
         ok((await ptab(p).allInnerTexts()).join(",") === "Work,Terminal,Subagents", `the panel's tabs: ${await ptab(p).allInnerTexts()}`);
         ok(!asked.length, `the subagents' code loaded with no subagent: ${asked}`);
-        if (w === 1100) await p.locator("main > header button[data-panel]").click(); else await p.locator("main > header button[data-panel]").click();
+        if (w === 1100) await p.locator("main > header button[data-panel=true]").click(); else await p.locator("main > header button[data-panel=true]").click();
         await p.waitForTimeout(300);
       });
       await step(p, `${T}-moment-bg`, async () => {
@@ -1360,7 +1381,7 @@ const log = [];
           ok(!(await p.locator("main [data-msg] button").filter({ hasText: /^(Watch|Open)$/ }).count()), "Watch or Open with a side chat open");
           await pill(p).click(); await p.waitForTimeout(250);
           ok(!(await p.getByRole("button", { name: /All subagents/ }).count()), "All subagents with a side chat open");
-          await esc(p); await p.locator("main > header button[aria-label='Side chat']").click(); await p.waitForTimeout(500);
+          await esc(p); await sideShut(p);
         }
         ok(asked.length > 0, "the subagents' code did not load with them");
         const t = await pill(p).innerText();
@@ -1483,7 +1504,7 @@ const log = [];
       const T = `v15-${theme}-1440-pw${pw}`, [ctx, p] = await ctxOf({ theme, w: 1440, h: 900, mac: true, extra: `localStorage.setItem("tazuna.panel-width", "${pw}");` });
       await step(p, `${T}-list`, async () => {
         await open(p, "The upload e2e test fails"); await moment(p, "bg");
-        await p.locator("main > header button[data-panel]").click(); await p.waitForTimeout(400);
+        await p.locator("main > header button[data-panel=true]").click(); await p.waitForTimeout(400);
         await ptab(p, /^Subagents/).click(); await p.waitForTimeout(400);
         const fit = await p.getByRole("tablist", { name: "The work panel shows" }).evaluate((e) => ({ right: e.getBoundingClientRect().right, w: innerWidth, sw: e.scrollWidth, cw: e.clientWidth }));
         ok(fit.sw <= fit.cw + 1 && fit.right <= fit.w - 8, `the tabs do not fit at ${pw}: ${JSON.stringify(fit)}`);
@@ -1522,7 +1543,7 @@ const log = [];
       const contrast = Object.fromEntries(Object.entries(a.contrast).filter(([k]) => !k.startsWith("rgba(0, 0, 0, 0)") && !/ on rgb\(0\.\d/.test(k)));
       if (Object.keys(contrast).length || a.clipped.length || a.overflowX) log.push(`FAIL ${name} audit: ${JSON.stringify({ contrast, clipped: a.clipped, overflowX: a.overflowX })}`); };
     const moment = (p, m) => p.evaluate((x) => window.__COMPACT__.moment(x), m).then(() => p.waitForTimeout(500));
-    const receipt = (p) => p.locator("button[title^='The receipt']").last();
+    const receipt = (p) => p.locator("button[title^='The receipt:']").last();
     try { require("child_process").execFileSync("npx", ["tsx", "-e", `import("./src/lib/fromView.ts").then((m) => m.demoView())`], { cwd: path.join(__dirname, ".."), stdio: "pipe" }); log.push("ok compact-check-demoView"); }
     catch (e) { log.push(`FAIL compact-check-demoView: ${String(e.stderr || e).split("\n").find((l) => /Error/.test(l)) ?? e}`); }
     try { require("child_process").execFileSync("npx", ["tsx", "-e", `import("./src/lib/drafts.ts").then((m) => m.demoDrafts())`], { cwd: path.join(__dirname, ".."), stdio: "pipe" }); log.push("ok drafts-check"); }
@@ -1551,8 +1572,8 @@ const log = [];
       await step(p, `${T}-done`, async () => {
         await moment(p, "done");
         const line = (await receipt(p).innerText()).replace(/\s+/g, " ").trim();
-        ok(line === "Compacting the conversation $0.344 1 min 2 s", `the receipt line: "${line}"`);
-        const before = (await p.locator("button[title^='The receipt']").first().innerText()).replace(/\s+/g, " ");
+        ok(line === "Compacting the conversation $0.344 at API prices, not billed 1 min 2 s", `the receipt line: "${line}"`);
+        const before = (await p.locator("button[title^='The receipt:']").first().innerText()).replace(/\s+/g, " ");
         ok(/includes compacting$/.test(before.trim()), `the turn that compacted by itself: "${before}"`);
         ok(await p.getByText("Context compacted", { exact: true }).count() === 2, "the dividers");
         ok(!(await p.locator(".tz-nums").innerText()).includes("Compact"), "Compact after the compaction");
@@ -1563,20 +1584,20 @@ const log = [];
       });
       await step(p, `${T}-earlier-slip`, async () => {
         await receipt(p).click(); await p.waitForTimeout(300);
-        await p.locator("button[title^='The receipt']").first().click(); await p.waitForTimeout(400);
+        await p.locator("button[title^='The receipt:']").first().click(); await p.waitForTimeout(400);
         const slip = (await p.locator(".tz-slip").first().innerText()).replace(/\s+/g, " ");
         ok(slip.startsWith("Receipt") && slip.includes("Compacting the conversation is in the total, not in the rows."), `the earlier turn's slip: "${slip}"`);
         await p.locator(".tz-slip").first().scrollIntoViewIfNeeded();
       });
       await step(p, `${T}-failed`, async () => {
         // the earlier slip shut, the end in sight
-        await p.locator("button[title^='The receipt']").first().click(); await p.waitForTimeout(300);
+        await p.locator("button[title^='The receipt:']").first().click(); await p.waitForTimeout(300);
         await moment(p, "failed");
         await p.locator("section.tz-scroller").evaluate((el) => { el.scrollTop = el.scrollHeight; }); await p.waitForTimeout(200);
         const note = p.getByText("Compaction failed: Conversation too long.", { exact: false });
         ok(await note.count() === 1, "the failure is not said");
         const line = (await receipt(p).innerText()).replace(/\s+/g, " ").trim();
-        ok(line === "Compacting the conversation $0.12 31 s", `the failed one's receipt: "${line}"`);
+        ok(line === "Compacting the conversation $0.12 at API prices, not billed 31 s", `the failed one's receipt: "${line}"`);
       });
       await ctx.close();
     }
@@ -1657,7 +1678,7 @@ const log = [];
       const T = `r14-${theme[0]}`, [ctx, p] = await ctxOf({ theme, extra: L14 });
       await step(p, `${T}-row-menu`, async () => {
         // (by its place in the list: the tooltip takes a hovered row's title away)
-        const row = side(p).locator("a[data-flip]").first();
+        const row = side(p).locator("[data-flip] > a").first();
         await row.click({ button: "right" }); await p.waitForTimeout(200);
         const menu = p.getByRole("menu");
         ok((await menu.innerText()).includes("Rename") && (await menu.innerText()).includes("Remove from the list"), `the row's menu: ${await menu.innerText()}`);
@@ -1666,7 +1687,7 @@ const log = [];
         await p.keyboard.press("Escape"); await p.waitForTimeout(150); ok(!(await menu.count()), "Esc left the menu open");
         // by the keyboard: Shift+F10 on the focused row, the arrows, Esc, and the focus back on the row
         await row.focus(); await p.keyboard.press("Shift+F10"); await p.waitForTimeout(200); ok(await menu.count(), "Shift+F10 opened no menu");
-        await p.keyboard.press("ArrowDown"); ok(/Remove/.test(await p.evaluate(() => document.activeElement?.textContent ?? "")), "ArrowDown did not move");
+        await p.keyboard.press("ArrowDown"); ok(await p.evaluate(() => { const a = document.activeElement, all = [...a.closest("[role=menu]").querySelectorAll("[role=menuitem]")]; return all.indexOf(a) === 1; }), "ArrowDown did not move");
         await p.keyboard.press("Escape"); await p.waitForTimeout(150);
         ok(await row.evaluate((r) => document.activeElement === r), "the focus did not come back to the row");
       });
@@ -1681,7 +1702,7 @@ const log = [];
         await open(p, "Fix the flaky retry test");
         await p.locator("main > header button[aria-haspopup=menu][title^='~']").click(); await p.waitForTimeout(200);
         const items = await p.getByRole("menu").locator("[role=menuitem], [role=separator]").evaluateAll((es) => es.map((e) => e.getAttribute("role") === "separator" ? "|" : e.textContent));
-        ok(items.join(",") === "|,Open terminal here,Open in the file manager,Copy path,|,Open in VS Code,Open in Zed,Open in Terminal", `Open in: ${items}`);
+        ok(items.join(",") === "|,Open terminal here,Open conversation in CLI,Open in the file manager,Copy path,|,Add folder…,|,Instructions and tools,|,Open in VS Code,Open in Zed,Open in Terminal", `Open in: ${items}`);
         await p.screenshot({ path: `${OUT}/${T}-open-in-menu.png` });
         await p.getByRole("menuitem", { name: "Open in Zed" }).click(); await p.waitForTimeout(100);
         ok(JSON.stringify(await p.evaluate(() => window.__opened)) === '["/Users/x/api-gateway","zed"]', `opened ${JSON.stringify(await p.evaluate(() => window.__opened))}`);
@@ -1709,7 +1730,8 @@ const log = [];
           { kind: "notice", text: "the provider is rate limiting this model: 2 tries failed, trying again (HTTP 429: busy)", error: false, retry_at: Date.now() + 12_000, tries: 2 }] })));
         await p.waitForTimeout(300);
         const st = await p.getByRole("status").allInnerTexts(), all = st.join(" | ").replace(/\s+/g, " ");
-        ok(/The provider is rate limiting this model.*2 tries failed.*next try in 1\d s.*Stop.*Change model/.test(all) && /waiting to retry.*next try in 1\d s/.test(all), `the retry: ${all}`);
+        // (its clock once, in the reply's own status: review 55)
+        ok(/The provider is rate limiting this model.*2 tries failed.*Stop.*Change model/.test(all) && /waiting to retry.*next try in 1\d s/.test(all) && all.match(/next try in/g).length === 1, `the retry: ${all}`);
         await p.screenshot({ path: `${OUT}/${T}-retry-countdown.png` });
       });
       await step(p, `${T}-held-below-status`, async () => {
@@ -1733,7 +1755,7 @@ const log = [];
       await step(q, `${T}-picker-search-order`, async () => {
         await q.keyboard.type("qwen3.8"); await q.waitForTimeout(300);
         const heads = await q.locator("input[aria-label='Search models and providers']").locator("xpath=ancestor::div[contains(@class,'tz-pop')]").locator("div.font-semibold").allInnerTexts();
-        ok(heads[0] === "Qwen Cloud Token Plan" && heads.includes("Alibaba Model Studio"), `the search's groups: ${heads.slice(0, 4)}`);
+        ok(heads[0] === "Qwen Cloud Token Plan" && await q.getByText("1 more that can't run yet").count() === 1, `the search's groups: ${heads.slice(0, 4)}`);
       });
       await c2.close();
     }
@@ -1792,7 +1814,7 @@ const log = [];
           ok(s.warm === said && (s.warmColour === warn) === /<1m|cold/.test(said), `${n}: the warmth "${s.warm}" in ${s.warmColour}`);
           ok(s.over <= 0 && +s.drop < 4, `${n}: the strip runs over by ${s.over} (drop ${s.drop})`);
           ok(n !== "100-cold" || s.placeholder === "Cache cold: the next message re-reads 1.2M tokens", `${n}: the placeholder "${s.placeholder}"`);
-          ok(n === "100-cold" || s.placeholder === "/ for commands, @ for files", `${n}: the placeholder "${s.placeholder}"`);
+          ok(n === "100-cold" || s.placeholder === "/ for commands, @ for files and earlier conversations", `${n}: the placeholder "${s.placeholder}"`);
           ok(!s.warmTitle.includes("·"), `${n}: a middle dot in "${s.warmTitle}"`);
           await box(p, `${T}-${n}-box`);
         });
@@ -1894,7 +1916,7 @@ const log = [];
       await step(p, `${T}-own-loop`, async () => {
         await p.evaluate(() => window.__again((v) => ({ ...v, model: "deepseek-v4.1-flash", activity: "Done", context: 940_000, context_window: 1_000_000, cache: null, compact: true }))); await p.waitForTimeout(300);
         const s = await strip(p); log.push(`${T} own loop: ${JSON.stringify(s)}`);
-        ok(!s.warm && s.compact === "Compact" && s.pct === warn && s.placeholder === "/ for commands, @ for files", `own loop: ${JSON.stringify(s)}`);
+        ok(!s.warm && s.compact === "Compact" && s.pct === warn && s.placeholder === "/ for commands, @ for files and earlier conversations", `own loop: ${JSON.stringify(s)}`);
         await box(p, `${T}-own-loop-box`);
       });
       // narrow rows: the strip never runs over; the cache's share goes before its warmth, which goes last
@@ -1983,9 +2005,9 @@ const log = [];
         await sec.screenshot({ path: `${OUT}/${T}-stats-cost-large.png` });
       });
       await esc(p);
-      // Settings › Providers: Auto-compact, the choice at once with a spinner until the settings come back
+      // Settings › General: Auto-compact, the choice at once with a spinner until the settings come back
       await step(p, `${T}-settings-autocompact`, async () => {
-        await p.evaluate(() => { window.__SETTINGS_MS__ = 1500; localStorage.setItem("tazuna.settings.tab", "Providers"); });
+        await p.evaluate(() => { window.__SETTINGS_MS__ = 1500; localStorage.setItem("tazuna.settings.tab", "General"); });
         await side(p).locator("button", { hasText: "Settings" }).last().click(); await p.waitForTimeout(1900);
         const group = p.getByRole("radiogroup", { name: "Auto-compact" }), dialog = p.locator("[role=dialog][aria-label=Settings]");
         ok(await group.getByRole("radio", { name: "Default" }).getAttribute("aria-checked") === "true", "the default is not chosen at first");
@@ -2015,7 +2037,7 @@ const log = [];
       await step(p, `${T}-branch`, async () => {
         await side(p).locator('a[title^="Fix the flaky retry test"], a[title^="The retry test fails"]').first().click({ timeout: 4000 }); await p.waitForTimeout(800);
         await p.evaluate(() => window.__pr({ number: 42, title: "Offer retry backoff for long-running uploads", state: "OPEN", headRefName: "fix/offer-retry-backoff-for-long-running-uploads-section", baseRefName: "main", statusCheckRollup: [], reviews: [], comments: [] }));
-        if (!(await p.locator("aside[aria-label='The work']").count())) { await p.evaluate(() => document.querySelector("main > header button[data-panel]").click()); await p.waitForTimeout(450); }
+        if (!(await p.locator("aside[aria-label='The work']").count())) { await p.evaluate(() => document.querySelector("main > header button[data-panel=true]").click()); await p.waitForTimeout(450); }
         for (const w of [300, 260]) {
           if (w === 260) { await p.locator("[role=separator][aria-label='Width of the work panel']").focus(); await p.keyboard.press("Home"); await p.waitForTimeout(300); }
           const b = await p.evaluate(() => { const e = [...document.querySelectorAll("aside[aria-label='The work'] div.font-mono")].find((d) => d.textContent.includes(" → ")), a = document.querySelector("aside[aria-label='The work']");
@@ -2083,10 +2105,10 @@ const log = [];
         ok(s.compact === "Compacting…" && sent?.[1]?.text === "/compact" && sent[1].draft == null, `pending: ${JSON.stringify(s)} sent ${JSON.stringify(sent)}`);
         await box(p, `${T}-pending-box`);
       });
-      // the summary call runs (the view's `compacting`): no Compact, the working row says "compacting", not "thinking"
+      // the summary call runs (the view's `compacting`): "Compacting…" in Compact's place, and the working row says so too
       await step(p, `${T}-running`, async () => {
         await p.evaluate(() => window.__again((v) => ({ ...v, activity: "Thinking", compacting: true, blocks: [...v.blocks, { kind: "prompt", text: "/compact" }] }))); await p.waitForTimeout(300);
-        const s = await strip(p); ok(!s.compact, `Compact while the summary runs: ${JSON.stringify(s)}`);
+        const s = await strip(p); ok(s.compact === "Compacting…", `Compact while the summary runs: ${JSON.stringify(s)}`);
         const row = await p.evaluate(() => document.querySelector("[role=status]")?.innerText.replace(/\s+/g, " ") ?? "");
         log.push(`${T} running: ${row}`);
         ok(/^compacting/.test(row) && !/thinking/.test(row), `the working row: "${row}"`);
@@ -2108,18 +2130,19 @@ const log = [];
         await column(p, `${T}-done-column`);
       });
       await step(p, `${T}-receipt`, async () => {
-        await p.getByTitle(/^The receipt/).last().click(); await p.waitForTimeout(500);
+        await p.getByTitle(/^The receipt:/).last().click(); await p.waitForTimeout(500);
         const t = await p.evaluate(() => [...document.querySelectorAll(".tz-slip")].pop()?.innerText ?? "");
         log.push(`${T} receipt: ${t.replace(/\s+/g, " ")}`);
         ok(/Compaction/.test(t) && !/Answer/.test(t), `the receipt: ${t}`);
         const s = await p.locator(".tz-slip").last().boundingBox(); await p.screenshot({ path: `${OUT}/${T}-receipt-slip.png`, clip: { x: s.x - 12, y: s.y - 8, width: s.width + 24, height: s.height + 16 } });
-        await p.getByTitle(/^The receipt/).last().click(); await p.waitForTimeout(400);
+        await p.getByTitle(/^The receipt:/).last().click(); await p.waitForTimeout(400);
       });
       // compacting inside a run: the turn's fold says "Compacting" while the summary runs
       await step(p, `${T}-mid-run-compacting`, async () => {
         await p.evaluate(() => window.__again((v) => ({ ...v, activity: "Thinking", compacting: true, blocks: [...v.blocks, { kind: "prompt", text: "Now add a test for the names" },
           { kind: "tool", id: "r1", name: "read", input: { path: "cat_names.py" }, result: "NAMES = [...]", error: false, secs: 0.1, running: false }] }))); await p.waitForTimeout(400);
-        const fold = await p.evaluate(() => [...document.querySelectorAll("[data-msg] button[aria-expanded]")].pop()?.innerText.replace(/\s+/g, " ") ?? "");
+        // (its last fold with a clock: a step under it has one of its own)
+        const fold = await p.evaluate(() => [...document.querySelectorAll("[data-msg] button[aria-expanded]")].map((b) => b.innerText.replace(/\s+/g, " ").trim()).filter((t) => /\d s\b/.test(t)).pop() ?? "");
         log.push(`${T} mid-run compacting: ${fold}`);
         ok(/^Compacting/.test(fold), `the fold: "${fold}"`);
         await column(p, `${T}-mid-run-compacting-column`);
@@ -2145,7 +2168,7 @@ const log = [];
         const below = tail[2] ?? "";
         // the /compact turn's cost line above stays in the flow, under the divider, never over the next message
         const overlap = await p.evaluate(() => { const ms = [...document.querySelectorAll("[data-msg]")], u = ms.find((e) => e.innerText.startsWith("Now add a test for the names"));
-          const line = [...document.querySelectorAll("[data-msg] button[title^='The receipt']")].map((b) => b.getBoundingClientRect()), r = u?.getBoundingClientRect();
+          const line = [...document.querySelectorAll("[data-msg] button[title^='The receipt:']")].map((b) => b.getBoundingClientRect()), r = u?.getBoundingClientRect();
           return r ? line.filter((b) => b.bottom > r.top && b.top < r.bottom && b.width > 0).length : -1; });
         ok(overlap === 0, `a cost line over the next message: ${overlap}`);
         // (in a block its notes come after its answer, as always)
@@ -2243,7 +2266,7 @@ const log = [];
         if (k === "read-ts") {
           const code = el.locator(".border-line.bg-card");
           ok(JSON.stringify(await guts(code)) === JSON.stringify(["88", "89", "90", "91", "92", "93", "94", "95"]), `the read's gutter: ${await guts(code)}`);
-          const c = await copied(code);
+          const c = (await copied(code)).replace(/^\n/, ""); // (Chromium begins a whole box with a line break)
           ok(c.startsWith("  // A hold") && !/\b88\b/.test(c), `a copy of the read takes its numbers: ${c.slice(0, 60)}`);
           // the long comment wraps under its indent, in the code's column: its second line starts right of its first and of the gutter
           const wrap = await code.locator(".tok-comment").first().evaluate((e) => { const r = document.createRange(); r.selectNodeContents(e); const rs = [...r.getClientRects()];
@@ -2341,7 +2364,7 @@ const log = [];
         await p.getByTitle(/Go through this turn/).first().click(); await p.waitForTimeout(600);
         const pane = p.locator("section[aria-label='Review changes']");
         ok(await pane.locator(".bg-diff-add").count() > 3 && await pane.locator("mark.bg-diff-add-word").count() > 0, "the review's rows lost their tints or marks");
-        const first = pane.locator("[role=button][aria-label^='Comment on line']").first();
+        const first = pane.locator("[aria-label^='Comment on line']").first();
         ok(!/^\s*\d/.test(await copied(first)), "a copy of the review's line takes its number");
         // the steps' numbers are the pane's for the same lines
         const paneRows = await rowNums(pane);
@@ -2357,7 +2380,8 @@ const log = [];
     if (process.env.ONLY === "steps") { fs.writeFileSync(`${OUT}/log.txt`, log.join("\n")); console.log(log.filter((l) => !l.startsWith("ok")).join("\n") || "every step ok"); await browser.close(); if (log.some((l) => l.startsWith("FAIL"))) process.exitCode = 1; return; }
   }
   const rows = [];
-  for (const [mac, theme, w, h] of [true, false].flatMap((mac) => ["dark", "light"].flatMap((theme) => (mac ? [[1440, 900], [1280, 800], [960, 600], [760, 640]] : [[1440, 900], [960, 600]]).map(([w, h]) => [mac, theme, w, h])))) {
+  // (ONLY=main: what comes after these rows, alone)
+  for (const [mac, theme, w, h] of (process.env.ONLY === "main" ? [] : [true, false]).flatMap((mac) => ["dark", "light"].flatMap((theme) => (mac ? [[1440, 900], [1280, 800], [960, 600], [760, 640]] : [[1440, 900], [960, 600]]).map(([w, h]) => [mac, theme, w, h])))) {
     const [ctx, p] = await ctxOf({ theme, w, h, mac }), N = `rows-${mac ? "mac" : "linux"}-${theme[0]}-${w}`;
     const nav = async () => { if (w < 1000) { await p.getByRole("button", { name: "Conversations", exact: true }).click(); await p.waitForTimeout(250); } };
     await step(p, `${N}-start`, async () => {});
@@ -2449,7 +2473,9 @@ const log = [];
     await ctx.close(); }
   log.push(...rows);
   if (process.env.ONLY === "rows") { fs.writeFileSync(`${OUT}/log.txt`, log.join("\n")); console.log(log.filter((l) => !l.startsWith("ok")).join("\n")); await browser.close(); if (log.some((l) => l.startsWith("FAIL"))) process.exitCode = 1; return; }
-  for (const theme of ["dark", "light"]) {
+  // each of what follows opens windows of its own, four of them at the same time (AT_ONCE=1: one after the other)
+  const blocks = [], block = (f) => blocks.push(f);
+  for (const theme of ["dark", "light"]) block(async () => {
     const [ctx, p] = await ctxOf({ theme }), T = theme[0];
     await step(p, `${T}-start`, async () => {});
     await step(p, `${T}-start-where-menu`, async () => { await p.getByTitle(/Where it runs/).click(); }); await esc(p);
@@ -2485,11 +2511,11 @@ const log = [];
       await p.getByRole("button", { name: "Open full transcript" }).click(); await p.waitForTimeout(600); });
     await p.getByRole("button", { name: "Close", exact: true }).click().catch(() => {});
     await open(p, "Why is the CI build");
-    await step(p, `${T}-mode-menu-thread`, async () => { await p.getByTitle("Permission mode (shift-tab)").click(); }); await esc(p);
+    await step(p, `${T}-mode-menu-thread`, async () => { await p.getByTitle(/^Permission mode/).click(); }); await esc(p);
     await step(p, `${T}-palette`, async () => { await p.keyboard.press("Control+k"); await p.keyboard.type("fix"); }); await esc(p);
     await step(p, `${T}-shortcuts`, async () => { await p.keyboard.press("Control+/"); }); await esc(p);
     await step(p, `${T}-settings`, async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(600); });
-    for (const t of ["Providers", "Tools from MCP servers", "Panels and plugins"]) await step(p, `${T}-settings-${t.split(" ")[0].toLowerCase()}`, async () => { await p.getByRole("button", { name: t, exact: true }).click(); });
+    for (const t of ["General", "Providers", "Privacy & spend", "Tools & plugins", "About"]) await step(p, `${T}-settings-${t.split(" ")[0].toLowerCase()}`, async () => { await p.getByRole("button", { name: t, exact: true }).click(); });
     await step(p, `${T}-settings-key`, async () => { await p.getByRole("button", { name: "Providers", exact: true }).click(); await p.getByRole("button", { name: /Change key|Add key/ }).first().click(); });
     await p.getByRole("button", { name: "Appearance", exact: true }).click();
     await esc(p);
@@ -2499,30 +2525,30 @@ const log = [];
     await esc(p);
     log.push(`${theme} page errors: ${JSON.stringify(p.errs.slice(0, 5))}`);
     await ctx.close();
-  }
+  });
   // desktop 0.1.97 (design review 11, the look): the start page's ledger and a day without a run, an answer's receipt (on
   // the plan and paid), the conversation's from the status bar, the empty work panel's tab and the panel opened from it,
   // the transcript's faded edges, and the dialogs the first loop does not open
-  for (const theme of ["dark", "light"]) {
+  for (const theme of ["dark", "light"]) block(async () => {
     const [ctx, p] = await ctxOf({ theme }), T = theme[0];
     await open(p, "Why is the CI build");
     await step(p, `${T}-receipt-line`, async () => { await p.mouse.move(640, 400); await p.mouse.wheel(0, 9000); });
-    await step(p, `${T}-receipt-open`, async () => { await p.getByTitle(/^The receipt/).first().click(); await p.waitForTimeout(500); });
+    await step(p, `${T}-receipt-open`, async () => { await p.getByTitle(/^The receipt:/).first().click(); await p.waitForTimeout(500); });
     // the same conversation's second turn ran on another model, paid to a provider: its own slip says so, and the
     // conversation's slip has the plan's part and the provider's on a line each
-    await step(p, `${T}-receipt-mixed`, async () => { await p.getByTitle(/^The receipt/).nth(1).click(); await p.waitForTimeout(500); await p.mouse.move(640, 400); await p.mouse.wheel(0, 9000); });
+    await step(p, `${T}-receipt-mixed`, async () => { await p.getByTitle(/^The receipt:/).nth(1).click(); await p.waitForTimeout(500); await p.mouse.move(640, 400); await p.mouse.wheel(0, 9000); });
     await step(p, `${T}-receipt-chat`, async () => { await toBar(p); await p.getByTitle(/^This conversation's receipt/).click(); }); await esc(p);
     await step(p, `${T}-panel-tab`, async () => { await p.mouse.move(640, 400); await p.mouse.wheel(0, -9000); });
     await step(p, `${T}-panel-open`, async () => { await p.getByTitle(/^Open the work panel/).click(); await p.waitForTimeout(500); });
     const col = () => p.evaluate(() => `${document.querySelector('[style*="grid-template-columns"]').style.gridTemplateColumns.split(" ").pop()} column, ${document.querySelectorAll('button[aria-label*="the work panel"]').length} switch`);
     log.push(`${theme} panel opened by its tab: ${await col()} (0px, 1 tab wanted: at 1280 it opens over the conversation, design review 12)`);
-    await step(p, `${T}-receipt-paid`, async () => { await open(p, "Speed up the CI build"); await p.waitForTimeout(300); await p.getByTitle(/^The receipt/).first().click(); await p.waitForTimeout(500); });
+    await step(p, `${T}-receipt-paid`, async () => { await open(p, "Speed up the CI build"); await p.waitForTimeout(300); await p.getByTitle(/^The receipt:/).first().click(); await p.waitForTimeout(500); });
     log.push(`${theme} then another empty project conversation: ${await col()} (0px, 1 tab wanted)`);
     await step(p, `${T}-edges`, async () => { await open(p, "Question 1"); await p.mouse.move(640, 400); await p.mouse.wheel(0, -700); });
     log.push(`${theme} then a plain chat: ${await col()} (0px, 0 tab wanted)`);
     // a turn saved before the core said how it was paid: its total alone, no price per call; and the conversation's slip
     // while a reply runs, with a row for what is not a finished turn yet
-    await step(p, `${T}-receipt-old`, async () => { await open(p, "Fix the flaky retry test"); await p.getByTitle(/^The receipt/).first().click(); await p.waitForTimeout(500); });
+    await step(p, `${T}-receipt-old`, async () => { await open(p, "Fix the flaky retry test"); await p.getByTitle(/^The receipt:/).first().click(); await p.waitForTimeout(500); });
     await step(p, `${T}-receipt-chat-running`, async () => { await toBar(p); await p.getByTitle(/^This conversation's receipt/).click(); }); await esc(p);
     // the segmented control by keyboard: Tab stops on the chosen key, the arrows move and choose
     await step(p, `${T}-segmented-keys`, async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(600); await p.getByRole("radio", { name: "Serif" }).focus(); await p.keyboard.press("ArrowRight"); });
@@ -2541,50 +2567,50 @@ const log = [];
     await step(r, `${T}-pr-error-tab`, async () => { await open(r, "Why is the CI build"); });
     log.push(`${theme} gh's error: ${await r.evaluate(() => `${document.querySelector('[style*="grid-template-columns"]').style.gridTemplateColumns.split(" ").pop()} column, ${document.querySelectorAll('button[aria-label*="the work panel"]').length} switch`)} (0px, 1 tab wanted)`);
     await ctx3.close();
-  }
-  { const [ctx, p] = await ctxOf({ w: 760, h: 640 });
-    await step(p, "w760-receipt-open", async () => { await p.getByRole("button", { name: "Conversations", exact: true }).click(); await open(p, "Why is the CI build"); await p.getByTitle(/^The receipt/).first().click(); await p.waitForTimeout(500); });
+  });
+  block(async () => { const [ctx, p] = await ctxOf({ w: 760, h: 640 });
+    await step(p, "w760-receipt-open", async () => { await p.getByRole("button", { name: "Conversations", exact: true }).click(); await open(p, "Why is the CI build"); await p.getByTitle(/^The receipt:/).first().click(); await p.waitForTimeout(500); });
     await step(p, "w760-receipt-chat", async () => { await toBar(p); await p.getByTitle(/^This conversation's receipt/).click(); });
-    await ctx.close(); }
-  for (const [w, h] of [[873, 545], [768, 480]]) {
+    await ctx.close(); });
+  for (const [w, h] of [[873, 545], [768, 480]]) block(async () => {
     const [ctx, p] = await ctxOf({ w, h });
     await step(p, `z${w}-start`, async () => {});
-    await step(p, `z${w}-receipt-open`, async () => { await p.getByRole("button", { name: "Conversations", exact: true }).click(); await open(p, "Why is the CI build"); await p.getByTitle(/^The receipt/).first().click(); await p.waitForTimeout(500); });
+    await step(p, `z${w}-receipt-open`, async () => { await p.getByRole("button", { name: "Conversations", exact: true }).click(); await open(p, "Why is the CI build"); await p.getByTitle(/^The receipt:/).first().click(); await p.waitForTimeout(500); });
     await step(p, `z${w}-receipt-chat`, async () => { await toBar(p); await p.getByTitle(/^This conversation's receipt/).click(); });
     log.push(`z${w} the conversation's slip: ${await p.evaluate(() => { const r = document.querySelector('[role=dialog][aria-label="This conversation\'s receipt"]').getBoundingClientRect(); return `y ${Math.round(r.top)}..${Math.round(r.bottom)} of ${innerHeight}, x ${Math.round(r.left)}..${Math.round(r.right)} of ${innerWidth}${r.top < 0 || r.left < 0 || r.right > innerWidth ? " CUT" : ""}`; })}`);
-    await ctx.close(); }
-  for (const [w, h] of [[980, 720], [760, 640], [1680, 1050]]) {
+    await ctx.close(); });
+  for (const [w, h] of [[980, 720], [760, 640], [1680, 1050]]) block(async () => {
     const [ctx, p] = await ctxOf({ w, h });
     await step(p, `w${w}-start`, async () => {});
     if (w < 1000) await step(p, `w${w}-nav`, async () => { await p.getByRole("button", { name: "Conversations", exact: true }).click(); });
     await step(p, `w${w}-markdown`, async () => { await open(p, "Why is the CI build"); });
     await ctx.close();
-  }
+  });
   // a new user's window: tall, one project, no saved conversation (the sidebar shrank to its rows and the start page sat
   // high, desktop 0.1.75)
-  { const none = `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T); T.invoke = async (c, a) => { if (c === "op" && a.msg.op === "sessions") { setTimeout(() => T.emit("tazuna-view", { tid: a.tid, msg: { type: "sessions", dirs: [] } }), 20); return null; } return inv(c, a); }; })();`;
+  block(async () => { const none = `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T); T.invoke = async (c, a) => { if (c === "op" && a.msg.op === "sessions") { setTimeout(() => T.emit("tazuna-view", { tid: a.tid, msg: { type: "sessions", dirs: [] } }), 20); return null; } return inv(c, a); }; })();`;
     const [ctx, p] = await ctxOf({ w: 1700, h: 1300, extra: none });
     await step(p, "new-user-tall", async () => {});
     log.push(`new-user sidebar ${await p.evaluate(() => Math.round(document.querySelector("aside[aria-label=Conversations]").getBoundingClientRect().width))} px (248 wanted)`);
-    await ctx.close(); }
+    await ctx.close(); });
   // a core that answers late, and a project opened before it did: the lists were never fetched (desktop 0.1.76)
-  { const slow = `(() => { const go = () => { const T = window.__TAURI_INTERNALS__; if (!T) return setTimeout(go, 0); const v = T.view.bind(T); T.view = (tid, m) => setTimeout(() => v(tid, m), 700); }; go(); })();`;
+  block(async () => { const slow = `(() => { const go = () => { const T = window.__TAURI_INTERNALS__; if (!T) return setTimeout(go, 0); const v = T.view.bind(T); T.view = (tid, m) => setTimeout(() => v(tid, m), 700); }; go(); })();`;
     const ctx = await browser.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: "dark", userAgent: "Mozilla/5.0 (X11; Linux x86_64) Chrome/140" });
     await ctx.addInitScript(MOCK); await ctx.addInitScript(slow);
     const p = await ctx.newPage();
     await p.goto(BASE); await p.evaluate(() => localStorage.setItem("tazuna.setup", "1")); await p.reload(); await p.waitForTimeout(150);
     await step(p, "project-opened-early", async () => { await side(p).locator('button[title="~/api-gateway"]').click(); await p.waitForTimeout(2500); });
     log.push(`project opened early: ${await side(p).locator("a").count()} conversations in the sidebar (some wanted)`);
-    await ctx.close(); }
+    await ctx.close(); });
   // the core does not start: its reason and Try again, no demo numbers around it (desktop 0.1.77)
-  { const fail = `(() => { const go = () => { const T = window.__TAURI_INTERNALS__; if (!T) return setTimeout(go, 0); const inv = T.invoke.bind(T); T.invoke = async (c, a) => { if (c === "start") throw "could not start tazuna app-server: No such file or directory (os error 2)"; return inv(c, a); }; }; go(); })();`;
+  block(async () => { const fail = `(() => { const go = () => { const T = window.__TAURI_INTERNALS__; if (!T) return setTimeout(go, 0); const inv = T.invoke.bind(T); T.invoke = async (c, a) => { if (c === "start") throw "could not start tazuna app-server: No such file or directory (os error 2)"; return inv(c, a); }; }; go(); })();`;
     const [ctx, p] = await ctxOf({ extra: fail });
     await step(p, "core-fails", async () => { await p.waitForTimeout(600); });
     log.push(`core fails: ${await p.getByText("tazuna could not start").count() ? "failure screen" : "NO failure screen"}, ${await p.getByText("Retry test fails on CI").count() ? "DEMO TITLE SHOWN" : "no demo title"}`);
-    await ctx.close(); }
+    await ctx.close(); });
   // some seventy providers (core 0.1.196): yours first, the rest folded under More providers and searched, their terms quiet
   // or in the warning colour; a model whose provider has no key opens Settings on that provider, its key field open
-  for (const theme of ["dark", "light"]) {
+  for (const theme of ["dark", "light"]) block(async () => {
     const [ctx, p] = await ctxOf({ theme }), T = theme[0];
     await step(p, `${T}-providers`, async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(600); await p.getByRole("button", { name: "Providers", exact: true }).click(); });
     await step(p, `${T}-providers-more`, async () => { await p.getByRole("button", { name: /^More providers/ }).click(); });
@@ -2611,10 +2637,9 @@ const log = [];
     log.push(`${theme} signed in: ${await p.getByRole("button", { name: "Sign out" }).count()} sign-out, ${await p.getByRole("button", { name: "Other account" }).count()} other-account button (1, 1 wanted)`);
     await esc(p);
     await step(p, `${T}-picker-signed-in`, async () => { await p.getByTitle("Model and effort").click(); await p.keyboard.type("gpt-6"); });
-    // a plan's model picked: the line under the message box says the plan pays (it read as the same model on a paid route)
-    // the second GPT-6.2 Sol: ChatGPT's (the first is SubRouter's)
-    await step(p, `${T}-composer-plan-line`, async () => { await p.getByText("GPT-6.2 Sol", { exact: true }).nth(1).click(); await p.waitForTimeout(500); await esc(p); });
-    log.push(`${theme} plan line: ${JSON.stringify(await p.evaluate(() => [...document.querySelectorAll("span")].map((e) => e.textContent).find((t) => t?.startsWith("→ ")) ?? null))} (→ GPT-6.2 Sol on your ChatGPT plan wanted)`);
+    // a plan's model picked: the plan's row, under the model's name beside SubRouter's (one name, two providers)
+    await step(p, `${T}-composer-plan-line`, async () => { await p.getByRole("dialog", { name: "Model and effort" }).getByRole("button").filter({ hasText: "on your plan" }).first().click(); await p.waitForTimeout(500); });
+    log.push(`${theme} plan's model picked: ${JSON.stringify(await p.getByTitle("Model and effort").innerText())} ("GPT-6.2 Sol, high" wanted)`);
     await esc(p); await esc(p);
     // Google's two (core 0.1.198): their warning first, Google's sign-in in the browser, the account's project, signed in;
     // Antigravity's plan in the picker with Claude among its models
@@ -2631,33 +2656,33 @@ const log = [];
     await esc(p); await esc(p);
     log.push(`${theme} providers page errors: ${JSON.stringify(p.errs.slice(0, 5))}`);
     await ctx.close();
-  }
+  });
   // ChatGPT signed in with plan use declined at its consent page: said in the warning colour, "Allow plan use" beside Sign out
-  { const off = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { if (p?.msg?.type === "settings") p.msg.providers = p.msg.providers.map((x) => x.name === "ChatGPT" ? { ...x, key: "signed in, plan use not allowed", plan_off: true } : x); return emit(e, p); }; })();`;
+  block(async () => { const off = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { if (p?.msg?.type === "settings") p.msg.providers = p.msg.providers.map((x) => x.name === "ChatGPT" ? { ...x, key: "signed in, plan use not allowed", plan_off: true } : x); return emit(e, p); }; })();`;
     const [ctx, p] = await ctxOf({ extra: off });
     await step(p, "d-sign-in-plan-off", async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(600); await p.getByRole("button", { name: "Providers", exact: true }).click(); });
     log.push(`plan off: ${await p.getByRole("button", { name: "Allow plan use" }).count()} allow button (1 wanted)`);
-    await ctx.close(); }
+    await ctx.close(); });
   // a key saved for both Mistral and Mistral Vibe before the split (core 0.1.198): neither uses it, each row asks which it is;
   // "Yes" sends nothing typed, even after a key typed and cancelled; how it went says so on the row
-  { const unsure = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T), inv = T.invoke.bind(T); let pair = true; T.invoke = async (c, a) => { if (c === "op" && a.msg.op === "login") { window.__sent = a.msg; pair = false; } return inv(c, a); }; T.emit = (e, p) => { if (p?.msg?.type === "settings" && pair) p.msg.providers = p.msg.providers.map((x) => x.name === "Mistral" ? { ...x, key: "same key as Mistral Vibe: is it an API key?", trusted: true, unsure: "pair" } : x.name === "Mistral Vibe" ? { ...x, key: "same key as Mistral: is it a Vibe key?", unsure: "pair" } : x); return emit(e, p); }; })();`;
+  block(async () => { const unsure = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T), inv = T.invoke.bind(T); let pair = true; T.invoke = async (c, a) => { if (c === "op" && a.msg.op === "login") { window.__sent = a.msg; pair = false; } return inv(c, a); }; T.emit = (e, p) => { if (p?.msg?.type === "settings" && pair) p.msg.providers = p.msg.providers.map((x) => x.name === "Mistral" ? { ...x, key: "same key as Mistral Vibe: is it an API key?", trusted: true, unsure: "pair" } : x.name === "Mistral Vibe" ? { ...x, key: "same key as Mistral: is it a Vibe key?", unsure: "pair" } : x); return emit(e, p); }; })();`;
     const [ctx, p] = await ctxOf({ extra: unsure });
     await step(p, "d-mistral-unsure", async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(600); await p.getByRole("button", { name: "Providers", exact: true }).click(); await p.getByText("Mistral Vibe", { exact: true }).first().scrollIntoViewIfNeeded(); });
     log.push(`mistral unsure: ${await p.getByRole("button", { name: "Yes", exact: true }).count()} yes buttons (2 wanted)`);
     await step(p, "d-mistral-yes", async () => { await p.getByRole("button", { name: "Change key" }).nth(2).click(); await p.getByLabel("Mistral Vibe key").fill("abandoned"); await p.getByRole("button", { name: "Cancel" }).click();
       await p.getByRole("button", { name: "Yes", exact: true }).nth(1).click(); await p.waitForTimeout(500); });
     log.push(`mistral yes sent: ${JSON.stringify(await p.evaluate(() => window.__sent))} (key "" wanted)`);
-    await ctx.close(); }
+    await ctx.close(); });
   // that key kept under Mistral Vibe after a new API key: both rows ask, Yes or Remove it; MISTRAL_API_KEY from the
   // environment may be a Vibe key: said on Mistral's row; a Workspace Gemini CLI account: its project on the row
-  { const kept = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { if (p?.msg?.type === "settings") p.msg.providers = p.msg.providers.map((x) => x.name === "Mistral" ? { ...x, key: "key in the environment", trusted: true, unsure: "old_vibe", hint: "MISTRAL_API_KEY in your environment bills per token here; if it is a Vibe key, set MISTRAL_VIBE_API_KEY instead" } : x.name === "Mistral Vibe" ? { ...x, key: "kept from before: is it your Vibe key?", unsure: "old_vibe" } : x.name === "Gemini CLI" ? { ...x, needs_project: "", confirmed: true } : x); return emit(e, p); }; })();`;
+  block(async () => { const kept = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { if (p?.msg?.type === "settings") p.msg.providers = p.msg.providers.map((x) => x.name === "Mistral" ? { ...x, key: "key in the environment", trusted: true, unsure: "old_vibe", hint: "MISTRAL_API_KEY in your environment bills per token here; if it is a Vibe key, set MISTRAL_VIBE_API_KEY instead" } : x.name === "Mistral Vibe" ? { ...x, key: "kept from before: is it your Vibe key?", unsure: "old_vibe" } : x.name === "Gemini CLI" ? { ...x, needs_project: "", confirmed: true } : x); return emit(e, p); }; })();`;
     const [ctx, p] = await ctxOf({ extra: kept });
     await step(p, "d-mistral-kept", async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(600); await p.getByRole("button", { name: "Providers", exact: true }).click(); await p.getByText("Mistral Vibe", { exact: true }).first().scrollIntoViewIfNeeded(); });
     log.push(`mistral kept: ${await p.getByRole("button", { name: "Remove it" }).count()} remove buttons (2 wanted)`);
     await step(p, "d-gemini-project", async () => { await p.getByRole("button", { name: /^More providers/ }).click(); await p.getByLabel("Search providers").fill("gemini cli"); await p.getByLabel("Gemini CLI Google Cloud project").fill("my-project-123"); });
-    await ctx.close(); }
+    await ctx.close(); });
   // a fresh install: no key yet, nothing running here
-  { const none = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { if (p?.msg?.type === "settings") p.msg.providers = p.msg.providers.filter((x) => !x.local).map((x) => ({ ...x, key: "" })); return emit(e, p); }; })();`;
+  block(async () => { const none = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { if (p?.msg?.type === "settings") p.msg.providers = p.msg.providers.filter((x) => !x.local).map((x) => ({ ...x, key: "" })); return emit(e, p); }; })();`;
     const [ctx, p] = await ctxOf({ extra: `${none} window.__NO_CLAUDE__ = true;` });
     await step(p, "d-send-no-provider", async () => {
       await p.getByRole("textbox", { name: "Message" }).fill("  Hello\nWorld  ");
@@ -2665,7 +2690,7 @@ const log = [];
       // design review 14: the refusal in words, not the core's raw text
       await p.getByRole("alert").filter({ hasText: "Claude Code isn't installed." }).waitFor({ state: "visible", timeout: 4000 });
       if (await p.getByRole("alert").getByText(/starting claude/).count()) throw new Error("the refusal's raw text is on screen");
-      await p.waitForFunction(() => document.querySelector('textarea[aria-label="Message"]')?.value === "  Hello\nWorld  ", null, { timeout: 4000 });
+      await p.waitForFunction(() => document.querySelector('textarea[aria-label="Message"]')?.value === "  Hello\nWorld", null, { timeout: 4000 });
     });
     await step(p, "d-send-rejected-attachments", async () => {
       const box = p.getByRole("textbox", { name: "Message" });
@@ -2674,13 +2699,13 @@ const log = [];
       await p.getByTitle("Attach files or images (or drop them on the window)").click();
       await remove.waitFor({ state: "visible" });
       await p.getByTitle("Send (Enter)").click();
-      await p.waitForFunction(() => document.querySelector('textarea[aria-label="Message"]')?.value === "  Look at this\nplease  ", null, { timeout: 4000 });
+      await p.waitForFunction(() => document.querySelector('textarea[aria-label="Message"]')?.value === "  Look at this\nplease", null, { timeout: 4000 });
       await remove.waitFor({ state: "visible", timeout: 4000 });
       await p.getByRole("button", { name: "Remove retry-policy.md" }).waitFor({ state: "visible", timeout: 4000 });
     });
     await step(p, "d-providers-none", async () => { await p.keyboard.press("Control+,"); await p.waitForTimeout(600); await p.getByRole("button", { name: "Providers", exact: true }).click(); });
-    await ctx.close(); }
-  { const [ctx, p] = await ctxOf({ extra: "window.__DRAFT_SEND_SUCCESS__ = true;" });
+    await ctx.close(); });
+  block(async () => { const [ctx, p] = await ctxOf({ extra: "window.__DRAFT_SEND_SUCCESS__ = true;" });
     const box = p.getByRole("textbox", { name: "Message" });
     await step(p, "d-send-clears-draft", async () => {
       await box.fill("First message");
@@ -2699,21 +2724,23 @@ const log = [];
     // row of the transcript while it waits (desktop 0.1.12x): its words show at once, so what is waited for is the queued
     // line going (read at once, it was still there for the few ms the stop takes)
     const sentNow = (why) => p.getByText("Queued: goes after this reply").waitFor({ state: "detached", timeout: 2000 }).catch(() => { throw new Error(why); });
+    // (and once: a second copy came a moment after the first)
+    const once = async (words) => { await p.waitForTimeout(500); const n = await p.locator("[data-msg]").getByText(words, { exact: true }).count(); if (n !== 1) throw new Error(`"${words}" stands there ${n} times`); };
     await step(p, "d-send-now", async () => {
       await p.getByRole("button", { name: "Send now" }).first().click();
       await sentNow("the message sent now still reads as queued");
-      await p.locator("[data-msg]").getByText("Second message", { exact: true }).waitFor({ state: "visible", timeout: 4000 });
+      await once("Second message");
     });
     // ⌘↩ (Ctrl+Enter here) during a reply: the same, from the box
     await step(p, "d-send-now-key", async () => {
       await box.fill("Third message");
       await box.press("Control+Enter");
       await sentNow("Ctrl+Enter left the message queued");
-      await p.locator("[data-msg]").getByText("Third message", { exact: true }).waitFor({ state: "visible", timeout: 4000 });
+      await once("Third message");
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // Cmd-V of an image (a screenshot, or an image file copied in Finder, which brings its name as text too): an attachment
-  { const [ctx, p] = await ctxOf({});
+  block(async () => { const [ctx, p] = await ctxOf({});
     const box = p.getByRole("textbox", { name: "Message" });
     await step(p, "d-paste-image", async () => {
       await box.fill("what is wrong here?");
@@ -2732,10 +2759,10 @@ const log = [];
       await p.getByText("paste-clipboard.png").waitFor({ state: "visible", timeout: 4000 });
       if (await box.inputValue() !== "what is wrong here?") throw new Error("the fallback changed the draft");
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // the saved conversation clicked is its row from the start (no "New conversation" of its own while its messages come), and
   // removing the one on screen closes it (it stayed, and a message sent there brought it back)
-  { const slow = "window.addEventListener('DOMContentLoaded', () => { const T = window.__TAURI_INTERNALS__; const v = T.view.bind(T); T.view = (tid, x) => setTimeout(() => v(tid, x), x && x.session_id ? 1500 : 0); });";
+  block(async () => { const slow = "window.addEventListener('DOMContentLoaded', () => { const T = window.__TAURI_INTERNALS__; const v = T.view.bind(T); T.view = (tid, x) => setTimeout(() => v(tid, x), x && x.session_id ? 1500 : 0); });";
     const [ctx, p] = await ctxOf({ extra: slow });
     const side = p.locator('aside[aria-label="Conversations"]');
     await step(p, "d-open-saved-no-new-row", async () => {
@@ -2747,22 +2774,22 @@ const log = [];
         await p.waitForTimeout(100);
       }
     });
-    await ctx.close(); }
-  { const [ctx, p] = await ctxOf({});
+    await ctx.close(); });
+  block(async () => { const [ctx, p] = await ctxOf({});
     const side = p.locator('aside[aria-label="Conversations"]');
     await step(p, "d-remove-open-conversation", async () => {
       const row = side.locator("a").filter({ hasText: "What is a haiku?" }).first();
       await row.click();
       await p.waitForTimeout(800);
       await row.hover();
-      await row.getByTitle("Remove from the list (its recording stays)").click();
+      await row.locator("xpath=..").getByTitle("Remove from the list (its recording stays)").click();
       await side.getByRole("button", { name: "Remove", exact: true }).click();
       await p.getByText("What are we working on?").waitFor({ state: "visible", timeout: 4000 });
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // typing keeps the conversation still: the box measured itself by shrinking to one line, the conversation's scroll was
   // pulled back a line and pinned again on the next key, so the text above jumped with each key (2026-11-24)
-  { const [ctx, p] = await ctxOf({});
+  block(async () => { const [ctx, p] = await ctxOf({});
     await step(p, "d-typing-keeps-scroll", async () => {
       await p.locator('aside[aria-label="Conversations"] a').filter({ hasText: "Fix the flaky retry test" }).first().click();
       await p.waitForTimeout(1500);
@@ -2775,9 +2802,9 @@ const log = [];
       }
       for (let i = 2; i < tops.length; i++) if (tops[i] === tops[i - 2] && tops[i] !== tops[i - 1]) throw new Error(`the conversation jumped back and forth while typing: ${tops.join(",")}`);
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // a sent message's attachments: a thumbnail under it (not its path in the text), whole over the window on a click
-  { const [ctx, p] = await ctxOf({ extra: "window.__DRAFT_SEND_SUCCESS__ = true;" });
+  block(async () => { const [ctx, p] = await ctxOf({ extra: "window.__DRAFT_SEND_SUCCESS__ = true;" });
     const box = p.getByRole("textbox", { name: "Message" });
     await step(p, "d-message-attachment", async () => {
       await box.fill("is this intended?");
@@ -2796,18 +2823,18 @@ const log = [];
       await p.keyboard.press("Escape");
       await p.getByRole("dialog", { name: "paste-1.png" }).waitFor({ state: "detached", timeout: 4000 });
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // the model picker's search takes the typing as it opens (0.1.74 to 0.1.76 it did not)
-  { const [ctx, p] = await ctxOf({});
+  block(async () => { const [ctx, p] = await ctxOf({});
     await p.getByTitle("Model and effort").click(); await p.waitForTimeout(400);
     log.push(`picker focus: ${await p.evaluate(() => document.activeElement?.getAttribute("placeholder") || document.activeElement?.tagName)}`);
-    await ctx.close(); }
-  { const [ctx, p] = await ctxOf({ w: 1024, h: 768 });
+    await ctx.close(); });
+  block(async () => { const [ctx, p] = await ctxOf({ w: 1024, h: 768 });
     await step(p, "d-project-model-picker-fits", async () => {
       await side(p).locator('button[title="~/api-gateway"]').click();
       await p.getByTitle("Model and effort").click();
       await p.getByLabel("Search models and providers").fill("opus");
-      const price = p.getByText("$ per M, in / out", { exact: true });
+      const price = p.getByText("$ per M, in / cached / out", { exact: true });
       await price.waitFor({ state: "visible", timeout: 4000 });
       await p.waitForFunction(() => {
         const picker = document.querySelector('[aria-label="Search models and providers"]')?.closest(".tz-pop");
@@ -2816,7 +2843,7 @@ const log = [];
         return pop.left >= frame.left && pop.right <= frame.right && pop.width >= 459;
       }, null, { timeout: 4000 });
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // design review 13: the permission card, the work fold, the model picker's keys and a send the core refused; every check
   // a step's own failure. `must`: fail the step with what was seen
   const must = (ok, what) => { if (!ok) throw new Error(what); };
@@ -2827,7 +2854,7 @@ const log = [];
   // A force push auto asks about, its note as the core writes it (no `risky` field: the note says so): why under the title,
   // Allow as plain as Decline; no key typed in the box answers, not even a first one after a pause; Shift+Tab from the box
   // reaches the buttons; a key outside it after a pause does
-  { const risky = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg; if (m?.type === "view" && m.session_id === "p2" && m.asking) { m.asking = { ...m.asking, what: "git push --force origin main", once: true, note: "once only · auto asks: git push --force: rewrites the remote's history" }; } return emit(e, p); }; })();`;
+  block(async () => { const risky = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg; if (m?.type === "view" && m.session_id === "p2" && m.asking) { m.asking = { ...m.asking, what: "git push --force origin main", once: true, note: "once only · auto asks: git push --force: rewrites the remote's history" }; } return emit(e, p); }; })();`;
     const [ctx, p] = await ctxOf({ extra: risky + LAST });
     const box = p.getByRole("textbox", { name: "Message" });
     await step(p, "d-asks-risky", async () => {
@@ -2870,9 +2897,9 @@ const log = [];
       must(!(await p.getByRole("button", { name: /^Decline/ }).isDisabled()), "the buttons never came back");
       must((await answersOf(p)).join() === "deny,deny", `a key in the second question's first 600 ms answered: ${await answersOf(p)} (deny,deny wanted)`);
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // keys something else takes: the palette (typing "auto" there), an input method composing, the window coming back
-  { const [ctx, p] = await ctxOf({});
+  block(async () => { const [ctx, p] = await ctxOf({});
     await step(p, "d-asks-palette", async () => {
       await open(p, "Bump the TLS library"); await p.waitForTimeout(700);
       await p.locator("body").click({ position: { x: 640, y: 120 } }); await p.waitForTimeout(900);
@@ -2905,17 +2932,17 @@ const log = [];
       must((await answersOf(p)).join() === "allow", `y after a pause, outside the box: ${await answersOf(p)} (one allow wanted)`);
       must(await p.evaluate(() => document.activeElement?.matches("[data-composer] textarea:not([aria-hidden])")), "a key's answer left the focus on the page");
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // Shift+Tab onto the card, then n at once: a key on its own buttons needs no pause (it did nothing for 800 ms)
-  { const [ctx, p] = await ctxOf({});
+  block(async () => { const [ctx, p] = await ctxOf({});
     await step(p, "d-asks-on-card", async () => {
       await open(p, "Bump the TLS library"); await p.waitForTimeout(700);
       await p.getByRole("textbox", { name: "Message" }).focus(); await p.keyboard.press("Shift+Tab"); await p.keyboard.press("n"); await p.waitForTimeout(200);
       must((await answersOf(p)).join() === "deny", `n on the card right after Shift+Tab: ${await answersOf(p)} (one deny wanted)`);
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // the narrow window's sidebar (a native dialog): Escape in it shuts it and answers nothing
-  { const [ctx, p] = await ctxOf({ w: 900, h: 700 });
+  block(async () => { const [ctx, p] = await ctxOf({ w: 900, h: 700 });
     await step(p, "d-asks-drawer", async () => {
       await open(p, "Bump the TLS library").catch(() => {});
       if (!(await p.getByText("Allow a shell command?").count())) { await p.getByRole("button", { name: "Conversations" }).first().click(); await p.locator("dialog[open]").locator('a[title^="Bump the TLS"]').first().click(); await p.waitForTimeout(900); }
@@ -2924,14 +2951,14 @@ const log = [];
       must(!(await answersOf(p)).length, `Escape in the sidebar answered: ${await answersOf(p)}`);
       must(!(await p.locator("dialog[open]").count()), "the sidebar stayed open");
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // what makes a question destructive: the core's `risky` (with its `risky_why`), an older core's note with "always =",
   // risky with a note that is no reason (a chat's hand-off): never Always, `a` allows nothing, the reason or else the note
   for (const [name, asking, reason] of [
     ["d-asks-risky-field", { risky: true, risky_why: "git reset --hard: drops uncommitted changes", once: true, note: "once only" }, "git reset --hard: drops uncommitted changes"],
     ["d-asks-risky-old-note", { once: false, note: "auto asks: git push --force: rewrites the remote's history · always = this command" }, "git push --force: rewrites the remote's history"],
     ["d-asks-risky-handoff", { risky: true, once: true, note: "once only: the agent is answering a chat's question" }, "once only: the agent is answering a chat's question"],
-  ]) {
+  ]) block(async () => {
     const [ctx, p] = await ctxOf({ extra: `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg; if (m?.type === "view" && m.session_id === "p2" && m.asking) m.asking = { ...m.asking, what: "git push --force origin main", ...${JSON.stringify(asking)} }; return emit(e, p); }; })();` });
     await step(p, name, async () => {
       await open(p, "Bump the TLS library"); await p.getByText("Allow a shell command?").waitFor(); await p.waitForTimeout(700);
@@ -2942,20 +2969,20 @@ const log = [];
       must(!(await answersOf(p)).length, `a answered a destructive question: ${await answersOf(p)}`);
     });
     await ctx.close();
-  }
+  });
   // a failed step said folded too, in the result colour ("1 failed"); a stopped, declined or running one is no failure
-  { const fail = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg; if (m?.type === "view" && m.session_id === "p1") m.blocks = m.blocks.map((b) => b.id === "t3" ? { ...b, error: true, result: "cat: nope.txt: No such file or directory" } : b.id === "t2" ? { ...b, error: true, stopped: true } : b.id === "t4" ? { ...b, error: true, declined: true } : b.id === "t7" ? { ...b, error: true } : b); return emit(e, p); }; })();`;
+  block(async () => { const fail = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg; if (m?.type === "view" && m.session_id === "p1") m.blocks = m.blocks.map((b) => b.id === "t3" ? { ...b, error: true, result: "cat: nope.txt: No such file or directory" } : b.id === "t2" ? { ...b, error: true, stopped: true } : b.id === "t4" ? { ...b, error: true, declined: true } : b.id === "t7" ? { ...b, error: true } : b); return emit(e, p); }; })();`;
     const [ctx, p] = await ctxOf({ extra: fail });
     await step(p, "d-workfold-failed", async () => {
-      await open(p, "Fix the flaky retry test"); await p.getByText(/^Worked \d+ s/).first().waitFor({ timeout: 4000 });
+      await open(p, "The upload e2e test fails"); await p.getByText(/^Worked \d+ (min|s)/).first().waitFor({ timeout: 4000 });
       const folds = await p.locator("main button[aria-expanded]").filter({ hasText: /^(Worked|Working)/ }).allInnerTexts();
-      must(/\b1 failed$/.test(folds[0]?.replace(/\n/g, " ") ?? ""), `the done fold: "${folds[0]}" (… 1 failed wanted)`);
-      must(!/failed/.test(folds[1] ?? ""), `the running fold counts a failure: "${folds[1]}"`);
+      const said = folds.map((f) => f.replace(/\s+/g, " ").trim());
+      must(said.filter((f) => /\b1 failed$/.test(f)).length === 1 && /^Worked 2 min 48 s/.test(said.find((f) => /failed/.test(f)) ?? ""), `the folds: ${JSON.stringify(said)} (one … 1 failed wanted)`);
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // a name the user gave stands while its reply runs: the working row and the header showed the first message instead,
   // and the name only once the reply ended (the user, 2026-11-25)
-  { const named = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg; if (m?.type === "sessions") m.dirs = m.dirs.map((d) => ({ ...d, list: d.list.map((r) => r.id === "p1" ? { ...r, first: "Office lunch app", named: true } : r) })); return emit(e, p); }; })();`;
+  block(async () => { const named = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg; if (m?.type === "sessions") m.dirs = m.dirs.map((d) => ({ ...d, list: d.list.map((r) => r.id === "p1" ? { ...r, first: "Office lunch app", named: true } : r) })); return emit(e, p); }; })();`;
     const [ctx, p] = await ctxOf({ extra: named });
     await step(p, "d-renamed-while-working", async () => {
       await open(p, "Office lunch app"); await p.waitForTimeout(500);
@@ -2963,11 +2990,11 @@ const log = [];
       must(head === "Office lunch app", `the header: "${head}" (the name wanted)`);
       must(!/Fix the flaky retry test/.test(rows), "a sidebar row still shows the first message");
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // the model picker from the keyboard: the arrows through the rows and back up, Home and End, never a disabled row, the
   // row reached never under the sticky heads; Enter takes the one match, a "no key" row opens Settings on its key, an
   // empty search only shuts it, an input method's Enter picks nothing (the mock keeps a pick to itself: it is caught)
-  { const [ctx, p] = await ctxOf({ extra: `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T); T.invoke = async (c, a) => { if (c === "op" && a?.msg?.op === "model") window.__picked = a.msg.model; return inv(c, a); }; })();` });
+  block(async () => { const [ctx, p] = await ctxOf({ extra: `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T); T.invoke = async (c, a) => { if (c === "op" && a?.msg?.op === "model") window.__picked = a.msg.model; return inv(c, a); }; })();` });
     const search = p.getByLabel("Search models and providers");
     const row = () => p.evaluate(() => [...document.querySelectorAll("button[data-row]:not(:disabled)")].indexOf(document.activeElement));
     // (the pill by its role: a title is the tooltip's once the pointer has been on it)
@@ -2987,7 +3014,9 @@ const log = [];
       const hidden = () => p.evaluate(() => { const r = document.activeElement.getBoundingClientRect(), list = document.activeElement.closest(".tz-scrollfade").getBoundingClientRect(), head = document.querySelector(".tz-pop .sticky")?.getBoundingClientRect();
         return [head ? Math.round(head.bottom - r.top) : 0, Math.round(r.bottom - (list.bottom - 22))]; });
       await search.fill("a"); await p.waitForTimeout(200); await search.focus();
-      for (const [key, n] of [["ArrowDown", 16], ["End", 1], ["ArrowUp", 16]]) for (let i = 0; i < n; i++) {
+      // (as many steps as there are rows: one more up is the search's)
+      const all = await p.locator("button[data-row]:not(:disabled)").count(); must(all > 8, `a list of ${all} rows`);
+      for (const [key, n] of [["ArrowDown", all], ["End", 1], ["ArrowUp", all - 1]]) for (let i = 0; i < n; i++) {
         await p.keyboard.press(key); const [top, bottom] = await hidden();
         must(top <= 0 && bottom <= 0, `after ${key}: a row ${top > 0 ? `${top} px under the sticky heads` : `${bottom} px into the bottom fade`}`);
       }
@@ -3021,11 +3050,11 @@ const log = [];
       const at = await p.evaluate(() => document.activeElement?.getAttribute("aria-label"));
       must(at === "Cerebras key", `Enter on a no-key row: focus on ${at} (Cerebras key wanted)`);
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // a message claude cannot take, in a conversation: back in the box, the error beside it, no row; a mode's notice leaves
   // it; after a message that goes, nothing of it at the top either; an error of the core's that is no refused send (a
   // command's reply) stays a row, as before
-  { const [ctx, p] = await ctxOf({ extra: "window.__NO_CLAUDE__ = true;" + LAST });
+  block(async () => { const [ctx, p] = await ctxOf({ extra: "window.__NO_CLAUDE__ = true;" + LAST });
     const box = p.getByRole("textbox", { name: "Message" }), alert = () => p.getByRole("alert").filter({ hasText: "Claude Code isn't installed." });
     await step(p, "d-send-refused-conversation", async () => {
       await open(p, "Names for a grey cat"); await box.fill("write me a haiku about rain"); await p.getByTitle("Send (Enter)").click();
@@ -3057,10 +3086,10 @@ const log = [];
       await p.locator("[data-msg]").getByText("linear: added, connecting…").waitFor({ state: "visible", timeout: 4000 });
       must(!(await p.getByRole("alert").count()), "a later error was taken for the refusal");
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // the core's word for it (`rejected` on the notice) where the message showed first (the router's check, then the
   // refusal): message and error leave the conversation, the words are back in the box once, the error over it
-  { const routed = `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T); T.invoke = async (c, a) => { if (c === "send" && window.__lastView) { const { tid, msg } = window.__lastView;
+  block(async () => { const routed = `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T); T.invoke = async (c, a) => { if (c === "send" && window.__lastView) { const { tid, msg } = window.__lastView;
       T.view(tid, { ...msg, from: 0, blocks: [...msg.blocks, { kind: "prompt", text: a.text }, ...(window.__modeBetween ? [{ kind: "notice", text: "mode: plan", error: false }] : [])] });
       setTimeout(() => { T.emit("tazuna-view", { tid, msg: { type: "send_rejected", ...a.draft } }); T.view(tid, { ...window.__lastView.msg, from: 0, blocks: [...window.__lastView.msg.blocks, { kind: "notice", text: "starting claude (is it installed and on PATH?): No such file or directory (os error 2)", error: true, ended: true, rejected: true }] }); }, 60); return null; } return inv(c, a); }; })();`;
     const [ctx, p] = await ctxOf({ extra: LAST + routed });
@@ -3099,13 +3128,13 @@ const log = [];
       must(!(await p.locator("[data-msg]").getByText("write me a haiku about rain", { exact: true }).count()), "the refused message is still a row");
       must(!(await p.locator("[data-msg]").getByText(/starting claude/).count()), "the error is a row");
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // design review 13, D1-D4 of mockups/v10.html
   // D1: the mark writes on the running reply's Working row and pulses in the sidebar;
   // mark at work; with reduced motion all of it still. Its tokens are the output of the calls after the last finished turn,
   // from the view alone: a reply begun out of sight counts its calls at once, a message queued during it does not start the
   // count again, and a subagent's tokens (its whole context) are not added
-  { const live = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg; if (m?.type === "view" && m.session_id === "p1" && !m.calls.some((c) => c.block === 10)) m.calls.push({ block: 10, fresh: 3000, cached: 9000, out: 1234, cost: 0.01, first_ms: 800, tps: 60, total_ms: 4000 }); return emit(e, p); }; })();`;
+  block(async () => { const live = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg; if (m?.type === "view" && m.session_id === "p1" && !m.calls.some((c) => c.block === 10)) m.calls.push({ block: 10, fresh: 3000, cached: 9000, out: 1234, cost: 0.01, first_ms: 800, tps: 60, total_ms: 4000 }); return emit(e, p); }; })();`;
     const task = { id: "bg1", kind: "local_agent", agent: "explorer", description: "Find the flaky tests", status: "running", running: true, doing: "", tokens: 47000, tools: 2, calls: [], secs: null };
     for (const [motion, R] of [["no-preference", ""], ["reduce", "-still"]]) for (const theme of ["dark", "light"]) {
       const [ctx, p] = await ctxOf({ theme, extra: live + LAST, scale: 2, motion }), N = `${theme[0]}-d1-working${R}`;
@@ -3173,15 +3202,15 @@ const log = [];
       if (!R) await step(p, `${N}-other`, async () => {
         await open(p, "Why is the CI build");
         must(await brand.locator("svg").evaluate((svg) => getComputedStyle(svg).animationName) === "tz-mark-pulse", "the sidebar's mark stopped while p1 runs");
-        await p.getByTitle(/^The receipt/).last().click();
+        await p.getByTitle(/^The receipt:/).last().click();
         const receipt = await p.locator("main .tz-slip .tz-mark").evaluate((mark) => [mark.querySelectorAll("path").length, mark.getAnimations({ subtree: true }).length]);
         must(receipt.join() === "4,0", `receipt's mark: ${receipt} (four still strokes wanted)`);
       });
       await ctx.close();
-    } }
+    } });
   // a side chat drawn again (away to another conversation and back; its own is working, so it stays open) still counts its
   // running reply's tokens
-  { const sideBusy = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg; if (m?.type === "view" && m.session_id === "f1") { m.activity = "Thinking"; if (!m.blocks.some((b) => b.text === "why the fake clock?")) m.blocks.push({ kind: "prompt", text: "why the fake clock?" }); m.calls = [{ block: m.blocks.length, fresh: 900, cached: 8000, out: 1234, cost: 0.002, first_ms: 500, tps: 60, total_ms: 2000 }]; } return emit(e, p); }; })();`;
+  block(async () => { const sideBusy = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg; if (m?.type === "view" && m.session_id === "f1") { m.activity = "Thinking"; if (!m.blocks.some((b) => b.text === "why the fake clock?")) m.blocks.push({ kind: "prompt", text: "why the fake clock?" }); m.calls = [{ block: m.blocks.length, fresh: 900, cached: 8000, out: 1234, cost: 0.002, first_ms: 500, tps: 60, total_ms: 2000 }]; } return emit(e, p); }; })();`;
     const [ctx, p] = await ctxOf({ extra: sideBusy }), st = p.locator('aside[aria-label="Side chat"] [role=status]').first();
     await step(p, "d1-side-chat-remount", async () => {
       await open(p, "Fix the flaky retry test"); await p.getByRole("button", { name: "Side chat", exact: true }).click(); await st.waitFor({ timeout: 4000 });
@@ -3192,10 +3221,10 @@ const log = [];
       await open(p, "The retry test fails on CI"); await st.waitFor({ timeout: 4000 });
       must(/↓ 1\.2k tokens/.test(await st.innerText()), `the side chat drawn again: "${await st.innerText()}"`);
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // a conversation out of sight that finishes is notified by the name the user gave it, found through every session it has
   // been (here an earlier one, not the one it was opened by)
-  { const named = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg;
+  block(async () => { const named = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg;
       if (m?.type === "sessions") m.dirs = m.dirs.map((d) => d.list.some((r) => r.id === "p1") ? { ...d, list: [...d.list.filter((r) => r.id !== "p0"), { id: "p0", first: "Office lunch app", named: true, last_at: 1, messages: 2, model: "claude-opus-5-5" }] } : d);
       if (m?.type === "view" && m.session_id === "p1") { m.earlier_sessions = ["p0"]; window.__p1 = { tid: p.tid, msg: m }; }
       return emit(e, p); }; })();`;
@@ -3206,10 +3235,10 @@ const log = [];
       const told = await p.evaluate(() => window.__SENT__.filter(([c]) => c === "notify").map(([, a]) => `${a.title}: ${a.body}`));
       must(told.includes("tazuna is done: Office lunch app"), `notified: ${JSON.stringify(told)} ("tazuna is done: Office lunch app" wanted)`);
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // D2: each accent, chosen in Settings, in both themes: its tokens set and kept, on-accent text, the selected row and the
   // accent-soft tag read 4.5:1 or more; the swatches by keyboard; the accents in the command palette
-  { const ACC = { Ai: ["#1d5f86", "#7fb0d0"], Indigo: ["#3d4aa8", "#8f9bf0"], Jade: ["#2f7a5e", "#6cc3a0"], Amber: ["#9a5f12", "#e3b25f"], Rose: ["#a8425f", "#ec8fae"], Graphite: ["#45433e", "#c9c4b9"] };
+  block(async () => { const ACC = { Ai: ["#1d5f86", "#86b9db"], Indigo: ["#3d4aa8", "#8f9bf0"], Jade: ["#2f7a5e", "#6cc3a0"], Amber: ["#9a5f12", "#e3b25f"], Rose: ["#a8425f", "#ec8fae"], Graphite: ["#45433e", "#c9c4b9"] };
     const contrast = (p) => p.evaluate(() => {
       const rgb = (v) => { const d = document.createElement("i"); d.style.color = v; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); const n = c.replace(/^[^(]*\(/, "").match(/[\d.]+/g).map(Number); return c.startsWith("color(") ? n.slice(0, 3).map((x) => x * 255) : n.slice(0, 3); };
       const L = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
@@ -3230,18 +3259,18 @@ const log = [];
         await p.screenshot({ path: `${OUT}/${T}-d2-accent-${n.toLowerCase()}-settings.png` });
         await esc(p);
       });
-      // the selected row is ringed in the accent, so it never reads as a hovered one (Graphite's fill is a hover's grey)
+      // the selected row has a bar in the accent at its left, so it never reads as a hovered one (Graphite's fill is a hover's grey)
       await step(p, `${T}-d2-selected-${n.toLowerCase()}`, async () => {
         await side(p).locator("a:not(.bg-selected)").nth(2).hover(); await p.waitForTimeout(200);
         const sel = await p.evaluate(() => {
           const rgb = (v) => { const d = document.createElement("i"); d.style.color = v; document.body.append(d); const c = getComputedStyle(d).color; d.remove(); const n = c.replace(/^[^(]*\(/, "").match(/[\d.]+/g).map(Number); return c.startsWith("color(") ? n.slice(0, 3).map((x) => x * 255) : n.slice(0, 3); };
           const L = (c) => { const [r, g, b] = c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
           const cr = (a, b) => { const [x, y] = [L(rgb(a)), L(rgb(b))]; return +((Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05)).toFixed(2); };
-          const row = document.querySelector("aside[aria-label=Conversations] .bg-selected");
-          return { shadow: row ? getComputedStyle(row).boxShadow : "no selected row", ring: cr("color-mix(in srgb, var(--accent) 35%, var(--selected))", "var(--selected)"), fill: cr("var(--selected)", "var(--hover)") };
+          const row = document.querySelector("aside[aria-label=Conversations] .bg-selected"), bar = row && getComputedStyle(row, "::before");
+          return { bar: bar ? `${bar.width} × ${parseFloat(bar.height)}` : "no selected row", wide: parseFloat(bar?.width) >= 2 && parseFloat(bar?.height) >= 12, told: bar ? cr(bar.backgroundColor, "var(--selected)") : 0, fill: cr("var(--selected)", "var(--hover)") };
         });
         log.push(`${T}-d2 ${n} selected: ${JSON.stringify(sel)}`);
-        must(/inset/.test(sel.shadow) && sel.ring >= 1.3, `${n}: the selected row is not told from a hovered one: ${JSON.stringify(sel)}`);
+        must(sel.wide && sel.told >= 3, `${n}: the selected row is not told from a hovered one: ${JSON.stringify(sel)}`);
       }); }
       // kept: a new window comes up in it
       await step(p, `${T}-d2-accent-kept`, async () => { await p.reload(); await p.waitForTimeout(900); must(await p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()) === (theme === "dark" ? ACC.Graphite[1] : ACC.Graphite[0]), "the accent did not last a reload"); });
@@ -3263,10 +3292,10 @@ const log = [];
       await p.evaluate(() => { localStorage.removeItem("tazuna.accent"); });
       log.push(`${theme} D2 page errors: ${JSON.stringify(p.errs.slice(0, 5))}`);
       await ctx.close();
-    } }
+    } });
   // the accent is an attribute, not the root's inline style: a plugin's theme.set (that style) outlives a flip of the theme
   // and a change in Settings, and wins over the chosen accent; Ai (the default) takes the attribute off
-  { const [ctx, p] = await ctxOf({ theme: "dark" });
+  block(async () => { const [ctx, p] = await ctxOf({ theme: "dark" });
     const now = () => p.evaluate(() => `${getComputedStyle(document.documentElement).getPropertyValue("--accent").trim()} ${document.documentElement.dataset.accent ?? "-"}`);
     await step(p, "d2-plugin-accent-kept", async () => {
       await p.evaluate(() => document.documentElement.style.setProperty("--accent", "#b4473a"));
@@ -3282,12 +3311,12 @@ const log = [];
       await p.keyboard.press("Control+,"); await p.getByRole("radio", { name: "Indigo" }).click(); await p.waitForTimeout(200);
       must((await now()) === "#8f9bf0 indigo", `Indigo: ${await now()}`);
       await p.getByRole("radio", { name: "Ai" }).click(); await p.waitForTimeout(200);
-      must((await now()) === "#7fb0d0 -", `Ai: ${await now()}`);
+      must((await now()) === "#86b9db -", `Ai: ${await now()}`);
     });
-    await esc(p); await ctx.close(); }
+    await esc(p); await ctx.close(); });
   // what means a state keeps the live indigo under any accent: the status bar's meters, the sidebar's working row, a
   // running step's spinner (an amber or rose accent read as a warning or an error)
-  for (const theme of ["dark", "light"]) for (const accent of ["Amber", "Rose"]) {
+  for (const theme of ["dark", "light"]) for (const accent of ["Amber", "Rose"]) block(async () => {
     const [ctx, p] = await ctxOf({ theme, extra: `localStorage.setItem("tazuna.accent", "${accent}");` }), N = `${theme[0]}-d2-state-${accent.toLowerCase()}`;
     await step(p, N, async () => {
       await open(p, "Fix the flaky retry test"); await p.waitForTimeout(300);
@@ -3297,14 +3326,14 @@ const log = [];
         return { accent: getComputedStyle(document.documentElement).getPropertyValue("--accent").trim(), live, fills: fills.length, marks: marks.length, off: [...fills, ...marks].filter((c) => c !== want(live)) };
       });
       log.push(`${N}: ${JSON.stringify(seen)}`);
-      must(seen.live === (theme === "dark" ? "#7fb0d0" : "#1d5f86") && seen.accent !== seen.live, `the tokens: ${JSON.stringify(seen)}`);
+      must(seen.live === (theme === "dark" ? "#86b9db" : "#1d5f86") && seen.accent !== seen.live, `the tokens: ${JSON.stringify(seen)}`);
       must(seen.fills >= 2 && seen.marks >= 2 && !seen.off.length, `the state marks: ${JSON.stringify(seen)}`);
     });
     await ctx.close();
-  }
+  });
   // D3: in a plain chat the last answer keeps its numbers and the older ones show theirs on hover and focus, their actions
   // too; an agent's run (and a chat's answers by the agent) keep every line
-  { const [ctx, p] = await ctxOf({}), shown = () => p.evaluate(() => [...document.querySelectorAll("[data-msg] div.scroll-mb-3")].map((e) => getComputedStyle(e).opacity));
+  block(async () => { const [ctx, p] = await ctxOf({}), shown = () => p.evaluate(() => [...document.querySelectorAll("[data-msg] div.scroll-mb-3")].map((e) => getComputedStyle(e).opacity));
     const answers = p.locator("[data-msg]").filter({ has: p.locator("div.scroll-mb-3") });
     await step(p, "d3-chat-numbers", async () => {
       await open(p, "Question 1"); await p.mouse.move(5, 400); await p.waitForTimeout(300);
@@ -3326,9 +3355,9 @@ const log = [];
     });
     await step(p, "d3-agent-numbers", async () => { await open(p, "Why is the CI build"); await p.mouse.move(5, 400); await p.waitForTimeout(300); const o = await shown(); must(o.length > 1 && o.every((x) => x === "1"), `an agent's run: ${o}`); });
     await step(p, "d3-handoff-numbers", async () => { await open(p, "Will it rain in Berlin"); await p.mouse.move(5, 400); await p.waitForTimeout(300); const o = await shown(); must(o.length === 3 && o.every((x) => x === "1"), `a chat's answers by the agent: ${o}`); });
-    await ctx.close(); }
+    await ctx.close(); });
   // a chat whose last reply failed at once (no answer, nothing spent, so no receipt): the answer before it keeps its line
-  { const failed = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg; if (m?.type === "view" && m.session_id === "c5" && !m.blocks.some((b) => b.text === "And edge case 9?"))
+  block(async () => { const failed = `(() => { const T = window.__TAURI_INTERNALS__, emit = T.emit.bind(T); T.emit = (e, p) => { const m = p?.msg; if (m?.type === "view" && m.session_id === "c5" && !m.blocks.some((b) => b.text === "And edge case 9?"))
       m.blocks.push({ kind: "prompt", text: "And edge case 9?" }, { kind: "notice", text: "[500]: the provider could not answer", error: true }, { kind: "done", ok: false, secs: 0, turns: 0, cost: 0, usage: { input: 0, cache_write: 0, cache_read: 0, output: 0 }, stopped: false });
       return emit(e, p); }; })();`;
     const [ctx, p] = await ctxOf({ extra: failed }), shown = () => p.evaluate(() => [...document.querySelectorAll("[data-msg] div.scroll-mb-3")].map((e) => getComputedStyle(e).opacity));
@@ -3337,10 +3366,10 @@ const log = [];
       const o = await shown();
       must(o.length > 2 && o.slice(0, -1).every((x) => x === "0") && o.at(-1) === "1", `after a failed last reply: ${o} (the last answer's line alone wanted)`);
     });
-    await ctx.close(); }
+    await ctx.close(); });
   // D4: the mode pill's tints: full warn-tinted with a filled shield and its words, plan in the accent, the rest grey; the
   // menu keeps its descriptions (the mock answers a mode with the view in it)
-  { const modes = `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T); T.invoke = async (c, a) => { if (c === "op" && a?.msg?.op === "mode") { setTimeout(() => window.__again((m) => ({ ...m, mode: a.msg.mode })), 10); return null; } return inv(c, a); }; })();`;
+  block(async () => { const modes = `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T); T.invoke = async (c, a) => { if (c === "op" && a?.msg?.op === "mode") { setTimeout(() => window.__again((m) => ({ ...m, mode: a.msg.mode })), 10); return null; } return inv(c, a); }; })();`;
     for (const [theme, w, h] of [["dark", 1280, 800], ["light", 1280, 800], ["dark", 760, 640]]) {
       const [ctx, p] = await ctxOf({ theme, w, h, extra: LAST + modes }), N = `${theme[0]}-d4${w === 1280 ? "" : `-w${w}`}`;
       const pill = p.locator("[data-composer] button[aria-haspopup=menu]").filter({ hasText: /^(Auto|Ask|Edits|Review|Plan|Full)/ });
@@ -3369,8 +3398,9 @@ const log = [];
         must(plan.color === plan.liveInk && full.color === full.warn && plan.border !== full.border, `${accent}: plan ${JSON.stringify(plan)}, full ${JSON.stringify(full)}`);
       });
       await ctx.close();
-    } }
-  { const [ctx, p] = await ctxOf({ setup: false }); await step(p, "first-run-setup", async () => { await p.waitForTimeout(600); }); await ctx.close(); }
+    } });
+  block(async () => { const [ctx, p] = await ctxOf({ setup: false }); await step(p, "first-run-setup", async () => { await p.waitForTimeout(600); }); await ctx.close(); });
+  await Promise.all(Array.from({ length: Number(process.env.AT_ONCE) || 4 }, async () => { for (let f; (f = blocks.shift()); ) await f(); }));
   fs.writeFileSync(`${OUT}/log.txt`, log.join("\n"));
   console.log(log.filter((l) => !l.startsWith("ok")).join("\n") || "every step ok", `· ${log.length} steps in ${OUT}`);
   await browser.close();

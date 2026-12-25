@@ -25,13 +25,13 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 /** The steps of a reply on one line, each of them under it when it is opened. */
 function Steps({ tools, open, set, at }: { tools: ToolStep[]; open: boolean; set: (v: boolean) => void; at: (id: string) => number }) {
   const said = cap(workSummary(tools)), fails = tools.filter((t) => t.kind === "tool" && !t.ok && !t.running && !t.stopped && !t.declined);
-  const failed = fails.filter((f) => !tools.slice(tools.indexOf(f) + 1).some((l) => l.kind === "tool" && l.ok && l.verb === f.verb && sameRun(l, f))).length;
+  const failed = fails.filter((f) => !tools.slice(tools.indexOf(f) + 1).some((l) => l.kind === "tool" && l.ok && l.verb === f.verb && sameRun(l, f))).length, retried = fails.length - failed;
   if (!said) return null;
   return (<div>
-    <button className="step" aria-expanded={open} onClick={() => set(!open)}><Icon n="steps" size={17} /><span>{said}{failed > 0 && <><Sep /><span className="m">{failed} failed</span></>}</span><span className="c"><Icon n="right" size={16} w={2} /></span></button>
+    <button className="step" aria-expanded={open} onClick={() => set(!open)}><Icon n="steps" size={17} /><span>{said}{failed > 0 && <><Sep /><span className="m">{failed} failed</span></>}{retried > 0 && <><Sep />{retried} retried</>}</span><span className="c"><Icon n="right" size={16} w={2} /></span></button>
     <Stay>{open && <In key="list" way="grow"><div className="steps">{tools.map((t, i) => t.kind === "thinking" ? null
       : t.kind === "said" ? <p key={i} className="aside">{t.text}</p>
-        : <button key={i} onClick={() => { const k = t.id ? at(t.id) : -1; if (k >= 0) app.set({ sheet: { is: "step", step: `${k}` } }); }}><span className={t.ok || t.running || t.stopped ? "" : "m"}>{t.declined ? "Declined" : t.verb}</span> <code>{t.target || t.detail || ""}</code></button>)}</div></In>}</Stay>
+        : <button key={i} onClick={() => { const k = t.id ? at(t.id) : -1; if (k >= 0) app.set({ sheet: { is: "step", step: `${k}` } }); }}><span className={t.ok || t.running || t.stopped ? "" : "m"}>{t.refused ? "Refused" : t.declined ? "Declined" : t.verb}</span> <code>{t.target || t.detail || ""}</code></button>)}</div></In>}</Stay>
   </div>);
 }
 

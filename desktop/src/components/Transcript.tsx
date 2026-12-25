@@ -3,18 +3,23 @@ import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState
 import { Slot } from "../lib/slots";
 import { CopyWords, useCopy } from "./Copied";
 import { sameRun, workSummary } from "../lib/worked";
-import { foldWorks, readableError, short } from "../lib/fromView";
+import { errorSaid, foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
+import { Printed } from "./Printed";
 import { answerPics, elsewhere, Viewer, type Pic } from "./Pictures";
-import { attachments, generated, IMAGE_FILE, pctText, tenths, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
+import { attachments, besidePrice, generated, IMAGE_FILE, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
-import { Parts, Sep } from "./Sep";
+import { Parts, Sep, WrapParts } from "./Sep";
+import { exactly } from "../lib/health";
 import { timeName } from "../lib/usage";
-import { quietButton } from "./Controls";
+import { listed } from "../lib/steps";
+import { plainButton, quietButton } from "./Controls";
 import { Mark } from "./Mark";
 import { Tokens } from "./Stats";
 import type { Live } from "../lib/live";
+import type { ModelChoice } from "../lib/tazuna";
 import { useFollow } from "../lib/follow";
+import { leaves } from "../lib/glide";
 
 function inlineCode(text: string) {
   return text.split(/(`[^`]+`)/).map((part, i) => part.startsWith("`") ? <code key={i}>{part.slice(1, -1)}</code> : part);
@@ -53,6 +58,8 @@ type Props = {
   editFrom?: number;
   /** follows the rail's "tazuna-jump" (not the side chat's transcript) */
   jumps?: boolean;
+  /** the conversation's first message comes on screen, or leaves it */
+  onTop?: (seen: boolean) => void;
   /** runs the last failed turn again, without a second message (core C11) */
   onRetry?: () => void;
   /** a message waiting behind the reply: stop the reply and send this one now */
@@ -61,12 +68,17 @@ type Props = {
   lastReply?: number;
   /** the last chat answer with a receipt, which keeps its line in a plain chat (set by Transcript) */
   lastChatReceipt?: number;
+  /** your message a reply answers, by the reply's place: its receipt's picture can show it (set by Transcript) */
+  askedOf?: (reply: number) => string | undefined;
   /** an image file an answer names, as a data URL (it fails for a file that is not there) */
   onImage?: (path: string) => Promise<string>;
   /** Stop, and Stop with the model picker after it: the actions of a call being tried again */
   onStop?: () => void; onChangeModel?: () => void;
   /** the model picker alone (a stopped reply's "Change model": a Stop sent then reached the Retry after it) */
   onChooseModel?: () => void;
+  /** a free model that keeps being refused: another that runs now (`elsewhere`: on another provider), and going on with it
+   * (`steps`: the reply had done some, which are kept) */
+  otherFree?: (elsewhere: boolean, model?: string) => ModelChoice | null; onOtherFree?: (c: ModelChoice, steps: boolean) => void;
   /** Settings → Providers, on this one's row */
   onProviders?: (name?: string) => void;
   /** the provider holds the call open with no output yet (the view's `waiting`), and who that provider is: the Working
@@ -101,7 +113,7 @@ function CheckRow({ c, undone, className = "" }: { c: Checked; undone?: boolean;
         </span>
         {c.output && !undone && <button onClick={() => setOpen(!open)} aria-expanded={open} className={quietButton}>{open ? "Hide output" : "Show output"}</button>}
       </div>
-      {open && !undone && <pre className="mx-3 mb-2.5 max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]">{c.output}</pre>}
+      {open && !undone && <pre className="mx-3 mb-2.5 max-h-60 overflow-auto whitespace-pre-wrap rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] leading-[1.5] text-ink-2 [overflow-wrap:anywhere]"><Printed text={c.output ?? ""} /></pre>}
     </div>
   );
 }
@@ -110,7 +122,7 @@ function CheckRow({ c, undone, className = "" }: { c: Checked; undone?: boolean;
 const Whole = ({ w }: { w: NonNullable<Checked["whole"]> }) => <>{w.fixes} fix round{w.fixes === 1 ? "" : "s"}<Sep />
   {w.cost == null ? "cost not known" : <>{priceSaid(w.cost, nearOf(w))}{w.plan && " at API prices"}</>} and {dur(w.secs)} in all</>;
 
-/** What a turn changed: each file with its lines added and removed and its diff; undo for the last turn. */
+/** What a turn changed: each file with its lines added and removed, a row that opens its diff; undo for the last turn. */
 function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }: { change: Change; checked?: Checked; busy?: boolean; onDiff?: Props["onDiff"]; onUndo?: Props["onUndo"]; onRedo?: Props["onRedo"]; onReview?: Props["onReview"] }) {
   const [all, setAll] = useState(false);
   // what a build or test run wrote (bytecode, caches) after the files the turn edited, folded into one row until opened
@@ -120,10 +132,10 @@ function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }:
   const files = all ? listed : listed.slice(0, 6);
   return (
     <div className="mt-1 rounded-lg border border-line bg-card text-[12.5px]">
-      {/* undone: its files go faint, not see-through (at 60% they read 2.5-3.4:1, review 29), and there is no diff to show, so no
-          button for one: the files are as they were. Its footer (and Redo there) stays */}
-      {files.map((f) => (
-        <div key={f.path} className={`flex items-center gap-2.5 border-b border-line-soft px-3 py-[7px] last:border-b-0 ${change.undone ? "min-h-[41px]" : ""}`}>
+      {/* undone: its files go faint, not see-through (at 60% they read 2.5-3.4:1, review 29), and there is no diff to show, so
+          the row opens none: the files are as they were. Its footer (and Redo there) stays */}
+      {files.map((f) => {
+        const row = "flex w-full items-center gap-2.5 border-b border-line-soft px-3 py-[8px] text-left last:border-b-0 first:rounded-t-[9px]", said = <>
           <span className={`flex min-w-0 flex-1 items-center gap-[7px] font-mono text-[12px] ${change.undone ? "text-faint" : "text-ink-2"}`} title={`${STATUS[f.status] ?? f.status}: ${f.path}`}>
             <FileText size={14} strokeWidth={1.5} className="flex-none" /><span className="truncate">{f.path}</span>
             {f.status !== "M" && <span className="flex-none font-sans text-[11px] text-faint">{STATUS[f.status] ?? f.status}</span>}
@@ -134,24 +146,27 @@ function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }:
             {f.added > 0 && <span className={`text-[12px] font-medium tabular-nums ${change.undone ? "text-faint line-through" : "text-ok"}`}>+{f.added}</span>}
             {(f.removed ?? 0) > 0 && <span className={`text-[12px] font-medium tabular-nums ${change.undone ? "text-faint line-through" : "text-bad"}`}>−{f.removed}</span>}
           </>}
-          {!change.undone && <button disabled={!onDiff} title={!onDiff ? "Diff — available in the desktop app" : undefined} onClick={() => onDiff?.(change.turn, f.path)} className={quietButton}>Diff</button>}
-        </div>
-      ))}
+          </>;
+        // (undone, it keeps its height: nothing under the card moves)
+        return change.undone || !onDiff ? <div key={f.path} className={`${row} ${change.undone ? "pr-[38px]" : ""}`}>{said}</div>
+          : <button key={f.path} onClick={() => onDiff(change.turn, f.path)} aria-label={`${f.path}: show what changed`} className={`group/file ${row} hover:bg-hover focus-visible:-outline-offset-2`}>{said}
+            <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" className="flex-none text-faint group-hover/file:text-ink-2" /></button>;
+      })}
       {side.length > 0 && made.length > 0 && !showSide && (
         <button data-more onClick={() => setShowSide(true)} title={side.map((f) => f.path).join("\n")}
           className="flex w-full items-center gap-2.5 border-b border-line-soft px-3 py-[7px] text-left text-[12px] text-faint hover:bg-hover">
           <span className="flex-1">{side.length} generated file{side.length === 1 ? "" : "s"} (caches, build output)</span><span className="text-accent-ink">Show</span>
         </button>)}
       {checked && <CheckRow c={checked} undone={change.undone} className="border-b border-line-soft" />}
-      <div className="flex items-center gap-2 px-3 py-[7px] text-[12px] text-muted">
+      <div className="flex min-h-[38px] items-center gap-1 py-[5px] pl-3 pr-1.5 text-[12px] text-muted">
         <span className="flex-1">{made.length || change.files.length} file{(made.length || change.files.length) === 1 ? "" : "s"} changed in this turn{checked?.whole && <><Sep /><Whole w={checked.whole} /></>}
           {listed.length > 6 && !all && <button data-more onClick={() => setAll(true)} className="ml-2 text-accent-ink">Show all</button>}</span>
         {!change.undone && onReview && <button onClick={() => onReview(change.turn)} title="Go through this turn's changes piece by piece"
-          className={quietButton}>Review</button>}
-        {change.undone ? <span className="flex items-center gap-2 text-faint">Undone
-            {change.canRedo && onRedo && <button disabled={busy} onClick={() => onRedo(change.turn)} title="Put these files back as this turn left them" className={quietButton}>Redo</button>}</span>
+          className={`${plainButton} text-accent-ink`}>Review</button>}
+        {change.undone ? <span className="flex items-center gap-1 text-faint">Undone
+            {change.canRedo && onRedo ? <button disabled={busy} onClick={() => onRedo(change.turn)} title="Put these files back as this turn left them" className={`${plainButton} text-accent-ink`}>Redo</button> : <span className="w-1.5" />}</span>
           : change.canUndo && <button disabled={busy || !onUndo} onClick={() => onUndo?.(change.turn)} title={!onUndo ? "Undo — available in the desktop app" : "Put these files back as they were before this turn"}
-              className={quietButton}>Undo</button>}
+              className={`${plainButton} text-muted hover:text-ink`}>Undo</button>}
       </div>
     </div>
   );
@@ -162,16 +177,33 @@ function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }:
 export const TranscriptCtx = createContext<Omit<Props, "messages" | "activity">>({});
 export const useTranscript = () => useContext(TranscriptCtx);
 
+/** An earlier conversation on its way for the first time: the shape of one, once it takes longer than a moment. What you
+ * sent meanwhile (`sent`) stands at its foot at once: it goes once the conversation is there, and was out of sight till then. */
+export const Coming = ({ sent = [] }: { sent?: string[] }) => (
+  <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div role="status" aria-label="Opening the conversation" className="tz-late tz-col min-h-0 flex-1 overflow-hidden pt-7">
+      <div className="mx-auto max-w-[756px] px-7">
+        <div className="mb-8 h-10 w-2/5 rounded-xl bg-field" />
+        {["w-[94%]", "w-[88%]", "w-[91%]", "w-[46%]"].map((w) => <div key={w} className={`mb-3.5 h-3 rounded bg-field ${w}`} />)}
+      </div>
+    </div>
+    {sent.length > 0 && <div className="tz-col max-h-[60%] flex-none overflow-hidden"><div className="mx-auto max-w-[756px] px-7">
+      {sent.map((text, i) => <div key={i} className="pb-6"><UserMessage message={{ role: "user", text }} /></div>)}
+    </div></div>}
+  </div>
+);
+
 /** No first token for this long: the live status says the provider is silent, with Stop and Change model (review 20). */
 const SILENT_MS = 30_000;
 
-export function Transcript({ messages, activity, jumps = true, ...props }: Props) {
+export function Transcript({ messages, activity, jumps = true, onTop, ...props }: Props) {
   const { busy, editFrom } = props;
   // Retry runs the last failed turn again: only the last reply's error card offers it
   // and in a plain chat the last answer with a receipt keeps its line: not the last reply, which a failure or a stop at once
   // leaves with none, and hid every line (design review 13, D3)
   const rest = { ...props, lastReply: messages.reduce((n, m, i) => (m.role === "agent" ? i : n), -1),
-    lastChatReceipt: messages.reduce((n, m, i) => (m.role === "agent" && m.chat && hasReceipt(m) ? i : n), -1) };
+    lastChatReceipt: messages.reduce((n, m, i) => (m.role === "agent" && m.chat && hasReceipt(m) ? i : n), -1),
+    askedOf: (reply: number) => { for (let i = reply - 1; i >= 0; i--) { const m = messages[i]; if (m.role === "user") return m.text; } } };
   // a reply with steps says it is working in its fold; the line under the transcript only until the first step
   const folded = foldWorks(messages, !!busy);
   // a call being tried again: the live status says so, with the time to the next try (design review 14)
@@ -207,6 +239,19 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
     if (m == null || messages.length <= m) return;
     if (hidden > m) setLimit(messages.length - m); else page.back();
   });
+  // another conversation comes: what is read here stays a moment under it
+  useLayoutEffect(() => () => leaves(page.box.current, "[data-msg]"), []);
+  // (measured before the first paint, after the page went to its end: the title over it never flashes)
+  const first = hidden === 0 && messages.length > 0;
+  useLayoutEffect(() => {
+    const root = page.box.current, el = first ? root?.querySelector('[data-msg="0"]') : null;
+    if (!onTop || !root || !el) { onTop?.(false); return; }
+    const top = 20, r = el.getBoundingClientRect(), b = root.getBoundingClientRect();
+    onTop(r.bottom > b.top + top && r.top < b.bottom);
+    const io = new IntersectionObserver((all) => onTop(all[all.length - 1].isIntersecting), { root, rootMargin: `-${top}px 0px 0px 0px` });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [first]);
   // the rail's list of your messages (or a plugin) asks for message i with a "tazuna-jump" event: drawn if it was not, then
   // scrolled to
   const [jump, setJump] = useState<number | null>(null);
@@ -270,7 +315,7 @@ export function Transcript({ messages, activity, jumps = true, ...props }: Props
     {/* find in the conversation on screen (not a side chat's) */}
     {jumps && <FindBar />}
     <section ref={page.box} data-find-root={jumps ? "" : undefined} {...page.on}
-      className="tz-col tz-scroller min-h-0 flex-1 overflow-auto pb-9 pt-7 [overflow-anchor:none]">
+      className="tz-col tz-scroller tz-tiles min-h-0 flex-1 overflow-auto pb-9 pt-7 [overflow-anchor:none]">
       <div ref={page.body}>
       {hidden > 0 && (
         <div className="mx-auto mb-5 max-w-[756px] px-7">
@@ -422,8 +467,8 @@ function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, comp
       </div>
       {shown && (
         <div ref={body} className="ml-[5px] mt-1 flex flex-col gap-0.5 border-l border-line pl-3.5">
-          {/* a short thought with nothing to read is no step of its own (rows of "Thought ~14 tokens" between the commands) */}
-          {tools.filter((t) => !(t.kind === "thinking" && !t.running && !t.text?.trim() && !/k tokens/.test(t.detail ?? ""))).map((t, j, shown) => <Slot key={j} name="tool.view" props={{ step: t, solo: thoughtOnly && shown.length === 1 }} only />)}
+          {/* a short thought is no step of its own (rows of "Thought ~14 tokens" between the commands): `listed` */}
+          {listed(tools).map(([k, t], _, shown) => <Slot key={k} name="tool.view" props={{ step: t, solo: thoughtOnly && shown.length === 1 }} only />)}
         </div>
       )}
     </div>
@@ -506,10 +551,10 @@ export function UserMessage({ message: m }: { message: Message }) {
       <div className="flex items-start gap-1">
         {/* a long message (a pasted log, eight lines of links) folds to six lines; all of it on a click (design review 5) */}
         <div className="min-w-0">
-          {/* your message: the field block with an accent edge on its left, the turn's start you scan for (review 16: a small
-              grey pill; the terminal's ▎ bar marked it better) */}
+          {/* your message: the field block, the turn's start you scan for. Until review 55 with the accent down its left edge,
+              bent round the block's corners: every message had one, and so had the chosen row beside them */}
           {said && <div className={`inline-block max-w-full select-text rounded-lg px-3.5 py-2.5 text-ink ${m.queued
-            ? "border border-dashed border-line-strong bg-card" : "bg-field shadow-[inset_2px_0_0_color-mix(in_srgb,var(--accent)_65%,transparent)]"}`}>
+            ? "border border-dashed border-line-strong bg-card" : "bg-field"}`}>
             {/* as typed or pasted: its line breaks and tabs kept (a pasted table or list ran together into one paragraph) */}
             <div className={`whitespace-pre-wrap break-words ${!all && long ? "line-clamp-6" : ""}`}>{inlineCode(said)}</div>
             {long && <button onClick={() => setAll(!all)} className="mt-1 inline-flex min-h-6 items-center rounded px-1.5 -ml-1.5 text-[12px] text-muted hover:bg-hover hover:text-ink">{all ? "Show less" : "Show all"}</button>}
@@ -584,24 +629,45 @@ function Attachments({ files }: { files: string[] }) {
   );
 }
 
+/** The window event that says "Use X" was taken back: a Stop pressed before the change came (App.tsx `stop`). */
+export const SWAP_OFF = "tazuna-swap-off";
+
 /** What a failed reply waits for, as its button says it. */
 const WAY_OUT: Record<Need, string> = { key: "Check its key", sign_in: "Sign in again", claude: "Sign in to Claude", balance: "Provider settings" };
 
 /** Why a reply ended without its answer: the provider's error in words, its reply as it came on request, and Retry; a
  * reply you stopped says only that. Until desktop 0.1.74 the error was its raw JSON in the answer's font, after a "⚠". */
 export function MessageFailure({ message: m, index }: { message: Message; index?: number }) {
-  const { busy, onRetry, lastReply, onStop, onChangeModel, onChooseModel, onProviders } = useTranscript();
-  const [raw, setRaw] = useState(false);
+  const { busy, onRetry, lastReply, onStop, onChangeModel, onChooseModel, onProviders, otherFree, onOtherFree } = useTranscript();
+  // the model it goes on with, from the press until its reply is there (the error's card stood there for a moment between)
+  const [raw, setRaw] = useState(false), [going, setGoing] = useState<string | null>(null), over = index !== lastReply || (m.role === "agent" && !m.retrying && !m.failure);
+  useEffect(() => {
+    if (!going) return;
+    const off = () => setGoing(null), t = setTimeout(off, over ? 0 : 10_000);
+    window.addEventListener(SWAP_OFF, off);
+    return () => { clearTimeout(t); window.removeEventListener(SWAP_OFF, off); };
+  }, [going, over]);
   if (m.role !== "agent") return null;
   const notes = (m.notes ?? []).filter((n) => n !== m.failure?.raw);
-  const f = m.failure, r = m.retrying?.match(/^([\s\S]*?): (\d+ (?:try|tries) failed)(, trying again)?/);
+  const f = m.failure, r = m.retrying?.match(/^([\s\S]*?): (\d+ (?:try|tries) failed)/);
+  const said = f?.text ? errorSaid(f.text) : null;
+  // a free model keeps being refused: another one, one press away, from the second try on (review 55: one tried 13 times in
+  // 75 seconds, and nothing but "Stop" and "Change model" stood beside it)
+  const last = index === lastReply, steps = !!m.tools?.some((t) => t.kind === "tool" && !t.running);
+  const other = !last || !onOtherFree ? null : m.retrying ? (busy && (m.tries ?? 2) > 1 ? otherFree?.(false) : null)
+    : f?.text && !f.cut && !busy ? otherFree?.(!!f.need || /free requests for today/.test(f.text), f.model) : null;
+  const name = other ? besidePrice(other.model) : null;
+  const use = other && <button onClick={() => { setGoing(name); onOtherFree!(other, steps); }} title={`${m.retrying ? "Stop this try and " : ""}${steps ? "go on" : "ask again"} with ${name} on ${unDot(other.provider)}, free`.replace(/^./, (c) => c.toUpperCase())}
+    className="rounded px-1 font-medium text-accent-ink underline-offset-2 hover:underline">Use {name}, free</button>;
+  if (going && !over) return <div role="status" className="mt-1 flex items-center gap-2 text-[12.5px] text-muted"><RotateCcw size={12} strokeWidth={1.75} className="flex-none text-faint" aria-hidden="true" />Going on with {going}…</div>;
   return <>
-    {/* a call being tried again, while it is: "The provider is rate limiting this model | 2 tries failed | next try in 12 s",
-        then Stop and Change model (design review 14); without the core's time, "trying again" */}
-    {/* (no spinner of its own: the reply's one live status is under it) */}
-    {m.retrying && <div role="status" className="mt-1 flex items-center gap-2 text-[12.5px] text-muted"><RotateCcw size={12} strokeWidth={1.75} className="flex-none text-faint" aria-hidden="true" />
-      <Parts className="min-w-0" items={r ? [readableError(r[1]), m.of ? `try ${m.tries} of ${m.of} failed` : r[2], m.retryAt ? <Countdown at={m.retryAt} /> : r[3] && "trying again"] : [readableError(m.retrying)]} />
-      {busy && index === lastReply && onStop && <span className="ml-1 flex flex-none items-center gap-1">
+    {/* a call being tried again, while it is: "OpenRouter is rate limiting this model | 2 tries failed", then what you can do
+        about it (design review 14). Its clock is the reply's one live status, over the steps or under this: the same
+        countdown stood in both (review 55) */}
+    {m.retrying && <div role="status" className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[12.5px] text-muted"><RotateCcw size={12} strokeWidth={1.75} className="flex-none text-faint" aria-hidden="true" />
+      <Parts className="min-w-0" items={r ? [readableError(r[1]), m.of ? `try ${m.tries} of ${m.of} failed` : r[2]] : [readableError(m.retrying)]} />
+      {busy && last && onStop && <span className="ml-1 flex flex-none items-center gap-1">
+        {use}
         <button onClick={onStop} title="Stop the reply (Esc)" className={textAction}>Stop</button>
         {onChangeModel && <button onClick={onChangeModel} title="Stop the reply and choose another model" className={textAction}>Change model</button>}</span>}</div>}
     {m.info?.map((n, i) => <div key={`i${i}`} className="mt-1 flex items-start gap-2 text-[12.5px] text-muted"><Info size={14} strokeWidth={1.5} className="mt-0.5 flex-none" />{n}</div>)}
@@ -612,18 +678,22 @@ export function MessageFailure({ message: m, index }: { message: Message; index?
       {onRetry && index === lastReply && !busy && <span className="ml-1.5 flex items-center gap-1">
         <button onClick={onRetry} title={m.prose.some((p) => p.trim()) ? "Ask again: a new reply takes this part's place" : "Run this turn again"} className={textAction}>Retry</button>
         {onChooseModel && <button onClick={onChooseModel} title="Choose another model, then Retry" className={textAction}>Change model</button>}</span>}</div>}
-    {f && f.text && (
+    {/* you stopped its tries and the conversation went on: a line of its history, not an error to act on (review 55) */}
+    {f?.text && f.stopped && !last && <div className="mt-1 flex items-start gap-1.5 text-[12.5px] text-muted"><Square size={11} strokeWidth={2} className="mt-1 flex-none fill-current text-warn" />
+      <Parts className="min-w-0" items={[f.retrying ? "Stopped while retrying" : "Stopped after an error", inlineCode(f.text)]} /></div>}
+    {f && f.text && !(f.stopped && !last) && (
       <div role="alert" className="mt-1 rounded-lg border border-bad/35 bg-bad/[0.06] px-3.5 py-2.5 text-[13px]">
         <div className="flex items-start gap-2.5">
           <CircleAlert size={16} strokeWidth={1.5} className="mt-px flex-none text-bad" />
           <div className="min-w-0 flex-1">
-            <div className="font-medium text-ink">{f.stopped ? (f.retrying ? "Stopped while retrying" : "Stopped after an error from the provider") : f.cut ? "This reply was cut off" : /^stopped: /i.test(f.text) ? "Stopped at a limit" : `${f.need === "claude" ? "Claude" : f.provider || "The provider"} could not answer`}</div>
+            <div className="font-medium text-ink">{f.stopped ? (f.retrying ? "Stopped while retrying" : "Stopped after an error from the provider") : f.cut ? "This reply was cut off" : /^stopped: /i.test(f.text) ? "Stopped at a limit" : said ? inlineCode(said[0]) : `${f.need === "claude" ? "Claude" : f.provider || "The provider"} could not answer`}</div>
             {/* broken off after some steps: the model knows them (S4), and Retry alone read as if they were lost (review 48) */}
-            <div className="mt-0.5 text-ink-2 [overflow-wrap:anywhere]">{f.cut && index === lastReply && m.tools?.length ? "The steps above are kept: send “go on” to continue." : inlineCode(f.text)}</div>
+            <div className="mt-0.5 text-ink-2 empty:hidden [overflow-wrap:anywhere]">{f.cut && last && m.tools?.length ? "The steps above are kept: send “go on” to continue." : inlineCode(said && !f.stopped ? said[1] : f.text)}</div>
             {/* side by side, their first words under the message's (they read as one phrase, "Change model Show its reply") */}
             <div className="-ml-1 mt-1 flex flex-wrap items-center gap-x-3 text-[12px] empty:hidden">
               {/* what helps is a button as Retry is: Retry alone looked like the way on, and cannot help before it (review 48) */}
               {onProviders && f.need && !busy && index === lastReply && <button onClick={() => onProviders(f.need === "claude" ? "Claude" : f.provider)} title="Open Settings → Providers, then Retry" className={`my-1 ml-1 ${quietButton}`}>{WAY_OUT[f.need]}</button>}
+              {use && <span className="my-1">{use}</span>}
               {onChooseModel && !f.cut && !busy && index === lastReply && <button onClick={onChooseModel} title="Choose another model, then Retry" className={textAction}>Change model</button>}
               {f.raw && f.raw.toLowerCase() !== f.text.toLowerCase() && <button onClick={() => setRaw(!raw)} aria-expanded={raw} className={textAction}>{raw ? "Hide" : "Show"} its reply <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`inline-block align-[-1px] transition-transform duration-150 ${raw ? "rotate-90" : ""}`} /></button>}
             </div>
@@ -683,7 +753,7 @@ export function MessageImages({ message: m }: { message: Message }) {
 const hasReceipt = (m: Message) => m.role === "agent" && !!m.meta && (!!m.prose.join("\n\n") || !!m.meta.in || !!m.meta.out || (m.meta.cost ?? 0) > 0);
 
 export function MessageMeta({ message: m, index }: { message: Message; index?: number }) {
-  const { busy, onSendToAgent, lastChatReceipt } = useTranscript();
+  const { busy, onSendToAgent, lastChatReceipt, askedOf } = useTranscript();
   const [open, setOpen] = useState(false);
   const [body, toggle] = useFold(open, setOpen);
   // the slip opens into view (under the last answer it opened below the message box's edge)
@@ -708,19 +778,22 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
       <div className="flex items-center">
         <button onClick={toggle} aria-expanded={open} title={`The receipt: every model call of this reply and what it cost${a.cost != null && usd(a.cost) !== usdExact(a.cost) ? ` (${usdExact(a.cost)})` : ""}`}
           // its parts wrap whole on a narrow column, never inside one (review 16: the side chat's read "3.4k / in", "(96.6% / cached)")
-          className="-ml-1.5 inline-flex min-w-0 flex-wrap items-center whitespace-nowrap rounded-md px-1.5 py-0.5 text-left hover:bg-hover hover:text-ink-2">
-          <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`mr-1.5 flex-none transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
-          {/* what a compaction's turn paid for, said first: its line was "$0.344 | 1 min 2 s" alone (the user, 2026-12-01) */}
-          {a.compaction === "only" && <><span className="text-muted">Compacting the conversation</span><Sep /></>}
-          {/* a plan without a reference price: no "$0" (the user, 2026-11-25) */}
-          <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.cost, nearOf(a))}{a.billing?.plan && !refless(a.billing) && " at API prices, not billed"}</span>
-          {/* (nothing cached, a conversation's first call: no "(0% cached)") */}
-          {a.in ? <><Sep /><span>{tok(a.in)} in{a.cachedPct != null && a.cachedPct > 0 && <span className="ml-1">({pctText(a.cachedPct)}% cached)</span>}</span><Sep /><span>{tok(a.out ?? 0)} out</span></> : null}
-          <Sep />{dur(a.secs)}
-          {/* when it ended, on the app's one clock, its date where not today (the user, 2026-12-09) */}
-          {a.endedAt != null && <><Sep /><time dateTime={new Date(a.endedAt).toISOString()} title={new Date(a.endedAt).toLocaleString()}>{timeName(a.endedAt / 1000)}</time></>}
-          {/* compacted by itself mid-turn: part of the cost went there */}
-          {a.compaction === "also" && <><Sep />includes compacting</>}
+          className="-ml-1.5 inline-flex min-w-0 items-start whitespace-nowrap rounded-md px-1.5 py-0.5 text-left hover:bg-hover hover:text-ink-2">
+          <ChevronRight size={12} strokeWidth={1.5} aria-hidden="true" className={`mr-1.5 mt-[3px] flex-none transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
+          <WrapParts items={[
+            // what a compaction's turn paid for, said first: its line was "$0.344 | 1 min 2 s" alone (the user, 2026-12-01)
+            a.compaction === "only" && <span className="text-muted">Compacting the conversation</span>,
+            // a plan without a reference price: no "$0" (the user, 2026-11-25)
+            <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.cost, nearOf(a))}{a.billing?.plan && !refless(a.billing) && " at API prices, not billed"}</span>,
+            // (nothing cached, a conversation's first call: no "(0% cached)")
+            !!a.in && <>{tok(a.in)} in{a.cachedPct != null && a.cachedPct > 0 && <span className="ml-1">({pctText(a.cachedPct)}% cached)</span>}</>,
+            !!a.in && <>{tok(a.out ?? 0)} out</>,
+            dur(a.secs),
+            // when it ended, on the app's one clock, its date where not today (the user, 2026-12-09)
+            a.endedAt != null && <time dateTime={new Date(a.endedAt).toISOString()} title={exactly(a.endedAt)}>{timeName(a.endedAt / 1000)}</time>,
+            // compacted by itself mid-turn: part of the cost went there
+            a.compaction === "also" && "includes compacting",
+          ]} />
         </button>
         <span className="flex-1" />
         {text && <span className="inline-flex gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
@@ -729,7 +802,7 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
             className="inline-flex items-center gap-1 rounded px-1 hover:bg-hover hover:text-ink disabled:opacity-50"><SquareTerminal size={12} strokeWidth={1.5} />Send to agent</button>}
           <CopyAnswer text={text} /></span>}
       </div>
-      {open && <div ref={body} className="scroll-mb-10 pb-1 pt-2"><AnswerSlip meta={a} tools={m.tools} toolsSaid={workSummary(m.tools ?? [])} /></div>}
+      {open && <div ref={body} className="scroll-mb-10 pb-1 pt-2"><AnswerSlip meta={a} tools={m.tools} toolsSaid={workSummary(m.tools ?? [])} asked={index == null ? undefined : askedOf?.(index)} /></div>}
     </div>
   );
 }
@@ -744,5 +817,9 @@ export async function demo() {
     <UserMessage message={{ role: "user", text: "and progress of the runs?", queued: true, held: true }} /></TranscriptCtx.Provider>);
   must(held(false).includes(">Send now</button>") && !held(false).includes("Stopping"), "Send now");
   must(/<button[^>]*>Stopping…<\/button>/.test(held(true)) && !held(true).includes(">Send now<") && !/<button[^>]*disabled[^>]*>Stopping/.test(held(true)), "Stopping…");
+  // another seed is another run, a program's version is not; what tazuna refused for you is no "declined" of yours (review 55)
+  const ran = (command: string, more: Partial<ToolStep> = {}): ToolStep => ({ kind: "tool", name: "Bash", verb: "Ran", target: command, secs: 0, ok: true, input: { command }, ...more });
+  must(!sameRun(ran("SEED=1 npm test"), ran("SEED=2 npm test")) && !sameRun(ran("./day1"), ran("./day2")) && sameRun(ran("python -m pytest"), ran("cd /p && python3 -m pytest 2>&1 | tail -5")), "the same run");
+  must(workSummary([ran("ls"), ran("rm -rf a", { ok: false, declined: true, refused: true }), ran("rm b", { ok: false, declined: true })]) === "ran 1 command, declined 1, refused 1", "refused in the fold's words");
   console.log("transcript ok");
 }
