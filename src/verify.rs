@@ -72,15 +72,6 @@ fn detect(cwd: &Path, changed: &[String]) -> Option<String> {
             .collect();
         pkgs.sort();
         pkgs.dedup();
-        // TAZUNA_VERIFY_IMPORTERS (2026-11-29, an experiment until measured): also the module's packages that import a
-        // changed one, one level, with tests, at most 8. The bench's suites run them, and the own loop's check passed on
-        // a change whose own package passed while the package that uses it failed (prometheus: promql/parser passed,
-        // promql/promqltest failed; judged 3.5 where the other runs had 6.5-8)
-        if std::env::var_os("TAZUNA_VERIFY_IMPORTERS").is_some() && !pkgs.is_empty() {
-            pkgs.extend(go_importers(cwd, &pkgs));
-            pkgs.sort();
-            pkgs.dedup();
-        }
         return (!pkgs.is_empty()).then(|| format!("go test {}", pkgs.join(" ")));
     }
     if has(".rs") && cwd.join("Cargo.toml").exists() {
@@ -125,33 +116,126 @@ fn detect(cwd: &Path, changed: &[String]) -> Option<String> {
     None
 }
 
-/// The module's packages with tests that import one of `pkgs` ("./dir/" as `detect` writes them), in their own code or
-/// their tests, as "./dir/", sorted, at most 8; none when `go list` fails or takes over two minutes.
-fn go_importers(cwd: &Path, pkgs: &[String]) -> Vec<String> {
-    const MAX: usize = 8;
-    let f = "{{.ImportPath}}|{{.Dir}}|{{len .TestGoFiles}}{{len .XTestGoFiles}}|{{join .Imports \",\"}},{{join .TestImports \",\"}},{{join .XTestImports \",\"}}";
-    let (code, out, _) = run_limited(cwd, &format!("go list -e -f '{f}' ./..."), Duration::from_secs(120), &Checks::default());
+/// The packages with tests that use the changed ones (`pkgs`, "./dir/" as `detect` writes them) in their own code or their
+/// tests: the two that use the most of them, of equals the ones with the most test files. In a Go module those are the
+/// packages that test the parts together (Hugo's hugolib, k6's internal/cmd/tests). On 8 saved patches that broke a test the
+/// check had not run, the broken one was in these two each time (CHANGELOG 0.16.7); all of them, or the first 8 by
+/// name (0.1.238), took too long.
+fn go_users(cwd: &Path, pkgs: &[&str], checks: &Checks) -> Vec<String> {
+    const MAX: usize = 2;
+    let f = "{{.ImportPath}}|{{.Dir}}|{{len .TestGoFiles}} {{len .XTestGoFiles}}|{{join .Imports \",\"}},{{join .TestImports \",\"}},{{join .XTestImports \",\"}}";
+    let (code, out, _) = run_limited(cwd, &format!("go list -e -f '{f}' ./..."), TIMEOUT, checks);
     if code != Some(0) {
         return vec![];
     }
     let root = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    let rel = |dir: &str| Path::new(dir).canonicalize().ok().and_then(|d| d.strip_prefix(&root).ok().map(|r| r.to_string_lossy().into_owned()))
+    let rel = |dir: &str| Path::new(dir).canonicalize().ok().and_then(|d| d.strip_prefix(&root).ok().map(|r| r.to_string_lossy().replace('\\', "/")))
         .map(|r| if r.is_empty() { "./".to_string() } else { format!("./{r}/") });
-    let rows: Vec<(&str, Option<String>, bool, Vec<&str>)> = out.lines().filter_map(|l| {
+    // (import path, folder, test files, imports)
+    let rows: Vec<(&str, String, usize, std::collections::HashSet<&str>)> = out.lines().filter_map(|l| {
         let mut p = l.splitn(4, '|');
         let (path, dir, tests, imports) = (p.next()?, p.next()?, p.next()?, p.next()?);
-        Some((path, rel(dir), tests != "00", imports.split(',').filter(|i| !i.is_empty()).collect()))
+        Some((path, rel(dir)?, tests.split(' ').filter_map(|n| n.parse::<usize>().ok()).sum(), imports.split(',').collect()))
     }).collect();
-    let changed: Vec<&str> = rows.iter().filter(|r| r.1.as_ref().is_some_and(|d| pkgs.contains(d))).map(|r| r.0).collect();
-    let mut found: Vec<String> = rows.iter()
-        .filter(|r| r.2 && r.3.iter().any(|i| changed.contains(i)))
-        .filter_map(|r| r.1.clone())
-        .filter(|d| !pkgs.contains(d) && !d.starts_with("./vendor/") && safe_path(d))
+    let changed: Vec<&str> = rows.iter().filter(|r| pkgs.contains(&r.1.as_str())).map(|r| r.0).collect();
+    let mut found: Vec<(usize, usize, &str)> = rows.iter()
+        .filter(|r| r.2 > 0 && !pkgs.contains(&r.1.as_str()) && !r.1.starts_with("./vendor/") && safe_path(&r.1))
+        .map(|r| (changed.iter().filter(|c| r.3.contains(*c)).count(), r.2, r.1.as_str()))
+        .filter(|r| r.0 > 0)
         .collect();
-    found.sort();
-    found.dedup();
+    found.sort_by(|a, b| (b.0, b.1).cmp(&(a.0, a.1)).then(a.2.cmp(b.2)));
     found.truncate(MAX);
-    found
+    found.into_iter().map(|r| r.2.to_string()).collect()
+}
+
+/// How long the check of the packages that use a changed one may take in all, with the second run of what failed and the look
+/// at the last commit. Past it they say nothing. (A limit on the first run alone let one on Gitea take 325 s, 2026-12-25.)
+const USERS_LIMIT: Duration = Duration::from_secs(120);
+
+/// Whether the check goes on to the packages that use a changed one: after the own loop's changes. It broke a test there in 6
+/// of 83 saved Go runs, claude in none of 99, for whom it would only take time (CHANGELOG 0.16.7).
+pub fn checks_users(mode: &Mode, own_loop: bool) -> bool {
+    matches!(mode, Mode::Auto) && own_loop
+}
+
+/// The changed Go packages' tests passed (`o`, by tazuna's own command `tests`): now those of the packages that use them
+/// (`go_users`). A failure there counts only if it is the change's: it fails again when run again, and not on the last commit.
+pub fn check_users(cwd: &Path, tests: Option<&str>, o: Outcome, checks: &Checks) -> Outcome {
+    users_within(cwd, tests, o, USERS_LIMIT, checks)
+}
+
+fn users_within(cwd: &Path, tests: Option<&str>, o: Outcome, limit: Duration, checks: &Checks) -> Outcome {
+    // a project whose tests outran the limit twice is not asked a third time by this tazuna: in a chat it would cost every
+    // reply two minutes for nothing (Terraform's take that long). Twice: the first time may have been the build
+    static SLOW: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+    let slow = || SLOW.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(Runner::Go(pkgs)) = tests.filter(|_| o.ok).and_then(|t| Runner::of(cwd, t)) else { return o };
+    if slow().iter().filter(|p| *p == cwd).count() >= 2 || !checks.start_added() {
+        return o;
+    }
+    let t0 = Instant::now();
+    // inside the user's own GOTMPDIR, if there is one
+    let tmp = std::env::var_os("GOTMPDIR").filter(|d| !d.is_empty()).map_or_else(std::env::temp_dir, Into::into)
+        .join(format!("tazuna-go-{}-{}", std::process::id(), crate::platform::random::<4>().iter().map(|b| format!("{b:02x}")).collect::<String>()));
+    if std::fs::create_dir_all(&tmp).is_err() {
+        return o;
+    }
+    let checks = &checks.within(limit, &tmp);
+    let out = users_of(cwd, pkgs, o, limit, checks);
+    if checks.out_of_time() {
+        slow().push(cwd.to_path_buf());
+    }
+    // what was ended may write for a moment longer
+    for _ in 0..20 {
+        if std::fs::remove_dir_all(&tmp).is_ok() || !tmp.exists() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    Outcome { secs: out.secs + t0.elapsed().as_secs_f64(), ..out }
+}
+
+fn users_of(cwd: &Path, pkgs: &str, o: Outcome, limit: Duration, checks: &Checks) -> Outcome {
+    let users = go_users(cwd, &pkgs.split(' ').collect::<Vec<_>>(), checks).join(" ");
+    if users.is_empty() {
+        return o;
+    }
+    let cmd = format!("go test {users}");
+    let (u, raw) = run_whole(cwd, &cmd, limit, checks);
+    if u.code.is_none() || u.cannot_run {
+        return o; // out of time, stopped, or no build cache: no result
+    }
+    let runner = Runner::Go(&users);
+    let named: Vec<String> = u.failed.iter().filter(|t| *t != "(build)" && runner.asks(t)).cloned().collect();
+    // Caddy's and Prometheus' tests of the whole program fail now and then: 3 of 37 saved patches (2026-12-24)
+    let mut failed: Vec<String> = if named.is_empty() { vec![] } else { runner.failing(cwd, cwd, &named, &raw, checks).into_iter().map(|(t, _)| t).collect() };
+    let old = if failed.is_empty() { vec![] } else { failing_before(cwd, &cmd, &failed, &raw, checks).unwrap_or_default() };
+    failed.retain(|t| !old.contains(t));
+    // a package that does not build: the change's, unless it did not build before either (a C library missing here)
+    let unbuilt = go_unbuilt(&raw);
+    if !unbuilt.is_empty() {
+        let before = on_last_commit(cwd, |at| go_unbuilt(&run_limited(at, &format!("go test -run '^$' {users}"), TIMEOUT, checks).1)).unwrap_or_default();
+        if unbuilt.iter().any(|p| !before.contains(p)) {
+            failed.push("(build)".into());
+        }
+    }
+    if checks.stopped() {
+        return o;
+    }
+    if failed.is_empty() {
+        return Outcome { cmd: format!("{} + {cmd}", o.cmd), preexisting: [o.preexisting, old].concat(), ..o };
+    }
+    let own = own_lines(&raw, &failed.iter().map(String::as_str).collect::<Vec<_>>(), "").unwrap_or_else(|| trim(&raw));
+    let others: Vec<&String> = named.iter().filter(|t| !failed.contains(t)).collect();
+    let others = if others.is_empty() { String::new() } else { format!(" Not yours to fix, they fail without your change or only now and then: {}.", listed(&others)) };
+    Outcome { cmd, ok: false, no_tests: false, timed_out: false, cannot_run: false, code: u.code, secs: o.secs,
+        output: format!("These packages use the ones you changed.{others}\n\n{own}"), failed, preexisting: old }
+}
+
+/// The packages a `go test` output reports as not built.
+fn go_unbuilt(out: &str) -> Vec<String> {
+    out.lines().filter(|l| l.starts_with("FAIL") && (l.contains("[build failed]") || l.contains("[setup failed]")))
+        .filter_map(|l| l.split_whitespace().nth(1)).map(String::from).collect()
 }
 
 /// A JavaScript workspace root: npm or yarn `workspaces`, pnpm-workspace.yaml, or lerna.json.
@@ -214,29 +298,85 @@ pub fn new_type_errors(before: &str, after: &str) -> Vec<String> {
 /// ten minutes. The default: nobody can stop them (a headless run: ctrl-c reaches them with tazuna, so they stay in its
 /// process group; here each has its own, as the terminal's keys are tazuna's).
 #[derive(Clone, Default)]
-pub struct Checks(Option<std::sync::Arc<std::sync::Mutex<(bool, Vec<crate::platform::Tree>)>>>);
+pub struct Checks {
+    work: Option<std::sync::Arc<std::sync::Mutex<AtWork>>>,
+    /// When all of them together must have ended (`within`), and where Go builds meanwhile.
+    until: Option<Instant>,
+    go_tmp: Option<std::path::PathBuf>,
+}
+
+#[derive(Default)]
+struct AtWork {
+    stopped: bool,
+    trees: Vec<crate::platform::Tree>,
+    /// A message waits for the check to end, and whether the added packages (`check_users`) are what runs.
+    waiting: bool,
+    added: bool,
+}
+
+impl AtWork {
+    fn stop(&mut self) {
+        self.stopped = true;
+        self.trees.iter().for_each(|t| t.kill());
+    }
+}
 
 impl Checks {
     pub fn stoppable() -> Self {
-        Self(Some(Default::default()))
+        Self { work: Some(Default::default()), ..Self::default() }
+    }
+
+    /// The same checks with one time limit for all that is started from here on; past it they count as stopped. Go builds in
+    /// `go_tmp`: a `go test` that is ended leaves its build there, up to 3.6 GB of Telegraf's (2026-12-25).
+    fn within(&self, limit: Duration, go_tmp: &Path) -> Self {
+        Self { work: self.work.clone(), until: Some(Instant::now() + limit), go_tmp: Some(go_tmp.into()) }
+    }
+
+    fn out_of_time(&self) -> bool {
+        self.until.is_some_and(|u| Instant::now() >= u)
+    }
+
+    fn at_work(&self) -> Option<std::sync::MutexGuard<'_, AtWork>> {
+        self.work.as_ref().map(|c| c.lock().unwrap_or_else(|e| e.into_inner()))
     }
 
     fn stopped(&self) -> bool {
-        self.0.as_ref().is_some_and(|c| c.lock().unwrap_or_else(|e| e.into_inner()).0)
+        self.out_of_time() || self.at_work().is_some_and(|c| c.stopped)
     }
 
     /// Ends the checks at work and everything they started; none starts until `may_run`.
     pub fn stop(&self) {
-        if let Some(c) = &self.0 {
-            let mut c = c.lock().unwrap_or_else(|e| e.into_inner());
-            c.0 = true;
-            c.1.iter().for_each(|t| t.kill());
+        if let Some(mut c) = self.at_work() {
+            c.stop();
         }
     }
 
+    /// A message waits for the check: the added packages end, or do not start. What the changed ones' own tests said stays.
+    pub fn give_way(&self) {
+        if let Some(mut c) = self.at_work() {
+            c.waiting = true;
+            if c.added {
+                c.stop();
+            }
+        }
+    }
+
+    /// The added packages' turn: not with a message waiting.
+    fn start_added(&self) -> bool {
+        self.at_work().is_none_or(|mut c| {
+            c.added = !c.waiting && !c.stopped;
+            c.added
+        })
+    }
+
+    #[cfg(test)]
+    pub fn gives_way(&self) -> bool {
+        !self.start_added()
+    }
+
     pub fn may_run(&self) {
-        if let Some(c) = &self.0 {
-            c.lock().unwrap_or_else(|e| e.into_inner()).0 = false;
+        if let Some(mut c) = self.at_work() {
+            (c.stopped, c.waiting, c.added) = (false, false, false);
         }
     }
 }
@@ -720,6 +860,18 @@ fn quoted(s: &(impl AsRef<str> + ?Sized)) -> String {
     format!("'{}'", s.as_ref().replace('\'', "'\\''"))
 }
 
+/// `run` in a git worktree of the last commit, in its folder for `cwd`. None without git or a commit.
+fn on_last_commit<T>(cwd: &Path, run: impl FnOnce(&Path) -> T) -> Option<T> {
+    let git = |args: &[&str]| Command::new("git").args(args).current_dir(cwd).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success());
+    let folder = String::from_utf8(git(&["rev-parse", "--show-prefix"])?.stdout).ok()?;
+    let folder = folder.trim_end_matches('\n').trim_end_matches('/');
+    let dir = std::env::temp_dir().join(format!("tazuna-base-{}-{}", std::process::id(), crate::platform::random::<4>().iter().map(|b| format!("{b:02x}")).collect::<String>()));
+    git(&["worktree", "add", "--detach", "-q", &dir.to_string_lossy(), "HEAD"])?;
+    let r = run(&if folder.is_empty() { dir.clone() } else { dir.join(folder) });
+    git(&["worktree", "remove", "--force", &dir.to_string_lossy()]);
+    Some(r)
+}
+
 /// Of `tests` (failing now, with the output `raw`), those that fail on the last commit as well, for the same reason: run in a
 /// git worktree of HEAD. Only for tazuna's own commands (`Runner`); None where it cannot tell (no git, no worktree). What a
 /// commit says about a test is remembered for the session: the next fix round does not ask again.
@@ -731,17 +883,14 @@ fn failing_before(cwd: &Path, cmd: &str, tests: &[String], raw: &str, checks: &C
     let git = |args: &[&str]| Command::new("git").args(args).current_dir(cwd).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success());
     // the folder in the repository ("" at its top), and the commit
     let at = String::from_utf8(git(&["rev-parse", "--show-prefix", "HEAD"])?.stdout).ok()?;
-    let (folder, head) = at.trim_end_matches('\n').split_once('\n')?;
+    let (_, head) = at.trim_end_matches('\n').split_once('\n')?;
     let key = |t: &str| (cwd.to_path_buf(), head.to_string(), t.to_string());
     let ask: Vec<String> = {
         let known = KNOWN.lock().ok()?;
         tests.iter().filter(|t| runner.asks(t) && !known.iter().any(|(k, _)| *k == key(t))).cloned().collect()
     };
     if !ask.is_empty() {
-        let dir = std::env::temp_dir().join(format!("tazuna-base-{}-{}", std::process::id(), crate::platform::random::<4>().iter().map(|b| format!("{b:02x}")).collect::<String>()));
-        git(&["worktree", "add", "--detach", "-q", &dir.to_string_lossy(), "HEAD"])?;
-        let bad = runner.failing(cwd, &if folder.is_empty() { dir.clone() } else { dir.join(folder.trim_end_matches('/')) }, &ask, raw, checks);
-        git(&["worktree", "remove", "--force", &dir.to_string_lossy()]);
+        let bad = on_last_commit(cwd, |at| runner.failing(cwd, at, &ask, raw, checks))?;
         if checks.stopped() {
             return None; // cut off: no answer to remember
         }
@@ -801,17 +950,21 @@ fn run_limited(cwd: &Path, cmd: &str, limit: Duration, checks: &Checks) -> (Opti
 
 fn run_env(cwd: &Path, cmd: &str, env: &[(&str, std::ffi::OsString)], limit: Duration, checks: &Checks) -> (Option<i32>, String, f64) {
     let t0 = Instant::now();
+    let limit = checks.until.map_or(limit, |u| limit.min(u.saturating_duration_since(t0)));
+    if limit.is_zero() {
+        return (None, String::new(), 0.0);
+    }
     let mut command = crate::platform::shell(&format!("{cmd} 2>&1"), &[]);
-    command.current_dir(cwd).envs(env.iter().map(|(k, v)| (k, v))).stdin(Stdio::null()).stdout(Stdio::piped());
-    let child = match &checks.0 {
+    command.current_dir(cwd).envs(checks.go_tmp.iter().map(|d| ("GOTMPDIR", d))).envs(env.iter().map(|(k, v)| (k, v))).stdin(Stdio::null()).stdout(Stdio::piped());
+    let child = match &checks.work {
         None => command.spawn().map(|p| (p, None)),
         Some(c) => {
             // started and noted in one step: a stop finds it, or it does not start
             let mut c = c.lock().unwrap_or_else(|e| e.into_inner());
-            if c.0 {
+            if c.stopped {
                 return (None, String::new(), 0.0);
             }
-            crate::platform::spawn_tree(&mut command).map(|(p, t)| { c.1.push(t.clone()); (p, Some(t)) })
+            crate::platform::spawn_tree(&mut command).map(|(p, t)| { c.trees.push(t.clone()); (p, Some(t)) })
         }
     };
     let (mut child, tree) = match child {
@@ -830,8 +983,9 @@ fn run_env(cwd: &Path, cmd: &str, env: &[(&str, std::ffi::OsString)], limit: Dur
         }
         if t0.elapsed() > limit {
             // with what it started: the shell alone left the tests running, and its output open until they ended
-            if let Some(t) = &tree {
-                t.kill();
+            match &tree {
+                Some(t) => t.kill(),
+                None => crate::platform::kill_with_children(child.id()),
             }
             let _ = child.kill();
             let _ = child.wait();
@@ -839,8 +993,8 @@ fn run_env(cwd: &Path, cmd: &str, env: &[(&str, std::ffi::OsString)], limit: Dur
         }
         std::thread::sleep(Duration::from_millis(100));
     };
-    if let Some(c) = &checks.0 {
-        c.lock().unwrap_or_else(|e| e.into_inner()).1.retain(|t| t.pid != child.id());
+    if let Some(mut c) = checks.at_work() {
+        c.trees.retain(|t| t.pid != child.id());
     }
     let mut output = reader.join().unwrap_or_default();
     if status.is_none() {
@@ -1023,29 +1177,11 @@ mod tests {
         let (code, out, _) = run(std::time::Duration::from_secs(5));
         assert!(code.is_none() && out.contains("killed after 5s"), "{out}");
         assert!(gone(), "out of time: gone too");
-        std::fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn go_importers_are_the_modules_packages_with_tests_that_use_a_changed_one() {
-        if std::process::Command::new("go").arg("version").output().is_err() {
-            return; // no Go here
-        }
-        let dir = std::env::temp_dir().join(format!("tz-imp-{}", std::process::id()));
-        let w = |p: &str, s: &str| {
-            let f = dir.join(p);
-            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
-            std::fs::write(f, s).unwrap();
-        };
-        w("go.mod", "module example.com/m\n\ngo 1.21\n");
-        w("a/a.go", "package a\n\nfunc A() int { return 1 }\n");
-        w("b/b.go", "package b\n\nimport \"example.com/m/a\"\n\nfunc B() int { return a.A() }\n");
-        w("b/b_test.go", "package b\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) { _ = B() }\n");
-        w("c/c.go", "package c\n\nimport \"example.com/m/a\"\n\nfunc C() int { return a.A() }\n");
-        w("d/d.go", "package d\n\nfunc D() int { return 2 }\n");
-        w("d/d_test.go", "package d\n\nimport (\n\t\"testing\"\n\t\"example.com/m/a\"\n)\n\nfunc TestD(t *testing.T) { _ = a.A() }\n");
-        assert_eq!(super::go_importers(&dir, &["./a/".to_string()]), vec!["./b/".to_string(), "./d/".to_string()],
-            "b imports a and has tests; c imports it without tests; d's test imports it");
+        // a headless run's checks share its process group: until 2026-12-24 one that hung held the run until it ended by itself
+        std::fs::remove_file(dir.join("pid")).unwrap();
+        let (code, out, secs) = super::run_limited(&dir, "sleep 30 & echo $! > pid; wait", std::time::Duration::from_secs(2), &super::Checks::default());
+        assert!(code.is_none() && out.contains("killed after 2s") && secs < 20.0, "{secs} {out}");
+        assert!(gone(), "gone in a headless run too");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1156,6 +1292,155 @@ mod tests {
         let git = "git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm base";
         assert!(crate::platform::shell(git, &[]).current_dir(&dir).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success());
         dir
+    }
+
+    fn no_go() -> bool {
+        Command::new("go").arg("version").stdout(Stdio::null()).status().is_err() // some CI runners
+    }
+
+    const A: (&str, &str) = ("a/a.go", "package a\n\nfunc A() int { return 1 }\n");
+
+    /// A Go test file of package `p` that imports `m/<import>` for each of `imports` and holds `body`.
+    fn go_test(p: &str, imports: &[&str], body: &str) -> String {
+        format!("package {p}\n\nimport (\n\t\"os\"\n\t\"testing\"\n\t\"time\"\n{})\n\nvar _ = os.Getpid\nvar _ = time.Now\n\n{body}\n", imports.iter().map(|i| format!("\t\"m/{i}\"\n")).collect::<String>())
+    }
+
+    #[test]
+    fn go_users_are_the_two_packages_that_use_the_most_changed_ones() {
+        if no_go() {
+            return;
+        }
+        let t = |p: &str, imports: &[&str]| go_test(p, imports, &format!("func Test{}(t *testing.T) {{ _ = {} }}", p.to_uppercase(), imports.iter().map(|i| format!("{i}.{}()", i.to_uppercase())).collect::<Vec<_>>().join(" + ")));
+        let dir = project("users", &[("go.mod", "module m\n\ngo 1.21\n"), A, ("b/b.go", "package b\n\nfunc B() int { return 2 }\n"),
+            ("one/one_test.go", &t("one", &["a"])), ("two/two_test.go", &t("two", &["a"])), ("two/more_test.go", "package two\n"),
+            ("both/both_test.go", &t("both", &["a", "b"])), ("other/other_test.go", "package other\n"),
+            ("untested/u.go", "package untested\n\nimport \"m/a\"\n\nvar U = a.A()\n")]);
+        let users = |pkgs: &[&str]| go_users(&dir, pkgs, &Checks::default());
+        assert_eq!(users(&["./a/", "./b/"]), ["./both/", "./two/"], "the most changed ones first, then the most test files");
+        assert_eq!(users(&["./b/"]), ["./both/"]);
+        assert_eq!(users(&["./a/", "./both/"]), ["./two/", "./one/"], "a changed one is tested already");
+        assert!(users(&["./other/"]).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_user_of_a_changed_package_that_breaks_is_the_changes_failure() {
+        if no_go() {
+            return;
+        }
+        // once: fails the first time it runs in a folder, as an unstable test does; old: failed before the change too
+        let body = "func TestSum(t *testing.T) { if a.A() != 1 { t.Fatal(\"A is\", a.A()) } }\n\n\
+            func TestOnce(t *testing.T) { if _, err := os.Stat(\"ran\"); err != nil { os.WriteFile(\"ran\", nil, 0o644); t.Fatal(\"unstable\") } }\n\n\
+            func TestOld(t *testing.T) { t.Fatal(\"broken before\") }";
+        let dir = project("breaks", &[("go.mod", "module m\n\ngo 1.21\n"), A, ("a/a_test.go", &go_test("a", &[], "func TestA(t *testing.T) {}")), ("u/u_test.go", &go_test("u", &["a"], body))]);
+        let tests = Some("go test ./a/");
+        let run = |limit: u64| users_within(&dir, tests, check(&dir, tests.map(String::from), None, &Checks::default()), Duration::from_secs(limit), &Checks::default());
+        let o = run(100);
+        assert!(o.ok && o.preexisting == ["TestOld"] && o.cmd == "go test ./a/ + go test ./u/", "nothing is the change's: {} {:?} {}", o.cmd, o.failed, o.output);
+
+        std::fs::write(dir.join("a/a.go"), "package a\n\nfunc A() int { return 3 }\n").unwrap();
+        std::fs::remove_file(dir.join("u/ran")).unwrap();
+        let o = run(100);
+        assert!(!o.ok && o.failed == ["TestSum"] && o.preexisting == ["TestOld"] && o.cmd == "go test ./u/", "{} {:?} {}", o.cmd, o.failed, o.output);
+        assert!(o.output.contains("A is 3") && !o.output.contains("broken before") && o.output.contains("now and then: TestOnce, TestOld."), "{}", o.output);
+
+        std::fs::write(dir.join("a/a.go"), "package a\n\nfunc A(n int) int { return n }\n").unwrap();
+        let o = run(100);
+        assert!(!o.ok && o.failed == ["(build)"] && o.output.contains("not enough arguments"), "the user no longer builds: {:?} {}", o.failed, o.output);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn users_that_say_nothing_change_nothing() {
+        if no_go() {
+            return;
+        }
+        let slow = go_test("u", &["a"], "func TestSlow(t *testing.T) { time.Sleep(time.Minute); _ = a.A() }");
+        let dir = project("quiet", &[("go.mod", "module m\n\ngo 1.21\n"), A, ("a/a_test.go", &go_test("a", &[], "func TestA(t *testing.T) {}")),
+            ("u/u_test.go", &slow), ("w/w.go", "package w\n\nvar W int = missing\n"), ("w/w_test.go", "package w\n\nimport _ \"m/b\"\n"), ("b/b.go", "package b\n")]);
+        let after = |tests: &str, limit: u64| users_within(&dir, Some(tests), check(&dir, Some(tests.into()), None, &Checks::default()), Duration::from_secs(limit), &Checks::default());
+        let o = after("go test ./a/", 3);
+        assert!(o.ok && o.cmd == "go test ./a/" && !o.timed_out, "out of time: {} {}", o.cmd, o.output);
+        let o = after("go test ./b/", 100);
+        assert!(o.ok && o.failed.is_empty(), "it did not build before either: {:?} {}", o.failed, o.output);
+        let o = after("go test ./w/", 100);
+        assert!(!o.ok && o.cmd == "go test ./w/", "a failure of the changed package's own stays what it was: {}", o.cmd);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The second run of what failed and the look at the last commit count too, and a project that is too slow twice is left alone.
+    #[test]
+    fn the_added_packages_have_one_time_limit_for_everything() {
+        if no_go() {
+            return;
+        }
+        let body = "func TestSlowFail(t *testing.T) { f, _ := os.OpenFile(\"runs\", os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); f.WriteString(\"x\"); f.Close(); time.Sleep(6 * time.Second); t.Fatal(\"A is\", a.A()) }";
+        let dir = project("one-limit", &[("go.mod", "module m\n\ngo 1.21\n"), A, ("a/a_test.go", &go_test("a", &[], "func TestA(t *testing.T) {}")), ("u/u_test.go", &go_test("u", &["a"], body))]);
+        // built before, so that the limit meets the tests and not the compiler
+        assert_eq!(run_limited(&dir, "go test -run '^$' ./...", TIMEOUT, &Checks::default()).0, Some(0));
+        let tests = Some("go test ./a/");
+        let runs = || std::fs::read_to_string(dir.join("u/runs")).map_or(0, |s| s.len());
+        for round in 1..=3 {
+            let before = runs();
+            let (o, t) = (check(&dir, tests.map(String::from), None, &Checks::default()), Instant::now());
+            let o = users_within(&dir, tests, o, Duration::from_secs(9), &Checks::default());
+            assert!(o.ok && o.cmd == "go test ./a/", "cut off in the second run: no result: {} {:?} {}", o.cmd, o.failed, o.output);
+            assert!(t.elapsed() < Duration::from_secs(14), "round {round}: {:?}", t.elapsed());
+            assert_eq!(runs() > before, round < 3, "round {round}: the third is not started");
+        }
+        // what a cut-off build leaves goes too (those of the tests beside this one as they end)
+        let left = || std::fs::read_dir(std::env::temp_dir()).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with(&format!("tazuna-go-{}-", std::process::id()))).count();
+        let t = Instant::now();
+        while left() > 0 && t.elapsed() < Duration::from_secs(90) {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        assert_eq!(left(), 0, "a build left behind");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// In a chat the next message waits for the check: the added packages must not make it wait longer.
+    #[test]
+    fn the_added_packages_give_way_to_a_message() {
+        if no_go() {
+            return;
+        }
+        let slow = go_test("u", &["a"], "func TestSlow(t *testing.T) { os.WriteFile(\"started\", nil, 0o644); time.Sleep(time.Minute); _ = a.A() }");
+        let dir = project("gives-way", &[("go.mod", "module m\n\ngo 1.21\n"), A, ("a/a_test.go", &go_test("a", &[], "func TestA(t *testing.T) {}")), ("u/u_test.go", &slow)]);
+        let tests = Some("go test ./a/");
+        let first = |checks: &Checks| check(&dir, tests.map(String::from), None, checks);
+
+        let checks = Checks::stoppable();
+        let (o, c, started) = (first(&checks), checks.clone(), dir.join("u/started"));
+        let message = std::thread::spawn(move || {
+            let t = Instant::now();
+            while !started.exists() && t.elapsed() < Duration::from_secs(50) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            c.give_way();
+        });
+        let t = Instant::now();
+        let o = check_users(&dir, tests, o, &checks);
+        message.join().unwrap();
+        assert!(o.ok && o.cmd == "go test ./a/" && t.elapsed() < Duration::from_secs(55), "what the changed package said stays: {} {:?} {:?}", o.cmd, o.failed, t.elapsed());
+
+        // sent while the changed packages' own tests run: those go on, the added ones do not start
+        checks.may_run();
+        std::fs::remove_file(dir.join("u/started")).unwrap();
+        checks.give_way();
+        let o = first(&checks);
+        assert!(o.ok && !checks.stopped(), "{}", o.output);
+        let o = check_users(&dir, tests, o, &checks);
+        assert!(o.ok && o.cmd == "go test ./a/" && !dir.join("u/started").exists());
+        // the next check runs them again
+        checks.may_run();
+        assert!(checks.start_added());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn only_the_own_loop_gets_the_added_packages() {
+        assert!(checks_users(&Mode::Auto, true) && !checks_users(&Mode::Auto, false));
+        assert!(!checks_users(&Mode::Off, true) && !checks_users(&Mode::Command("go test ./x/".into()), true), "the user's own command is the whole check");
     }
 
     /// `just` (2026-12-24): two of its tests need a runtime folder the machine does not have. Both runs were sent back for it,
