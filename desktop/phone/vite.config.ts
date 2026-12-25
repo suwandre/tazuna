@@ -28,9 +28,13 @@ const worker: Plugin = { name: "service-worker", apply: "build", async closeBund
   writeFileSync(`${out}.page`, Buffer.concat(own.flatMap((f) => { const b = readFileSync(`${out}/${f}`), z = gzipSync(b, { level: 9 }), packed = z.length < b.length * 0.95; return [Buffer.from(`${f} ${packed ? 1 : 0} ${(packed ? z : b).length}\n`), packed ? z : b]; })));
 } };
 
+/** The iPhone's icon in the page itself: Safari opens the page from what it kept while the computer can't be reached, but would
+ * have to fetch the icon then, and puts a grey "T" on the Home Screen, for good. */
+const icon: Plugin = { name: "icon-inside", apply: "build", transformIndexHtml: (html) => html.replace("/icon-180.png", `data:image/png;base64,${readFileSync(here("./public/icon-180.png")).toString("base64")}`) };
+
 export default defineConfig({
   root: here("."),
-  plugins: [own, worker],
+  plugins: [own, icon, worker],
   resolve: { alias: [{ find: /^react-dom\/client$/, replacement: "preact/compat/client" }, { find: /^react(-dom)?$/, replacement: "preact/compat" }, { find: /^react\/jsx-(dev-)?runtime$/, replacement: "preact/jsx-runtime" }] },
   esbuild: { jsx: "automatic", jsxImportSource: "preact" },
   server: { port: 1421, strictPort: true, fs: { allow: ["../.."] } },

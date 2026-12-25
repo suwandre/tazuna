@@ -82,7 +82,7 @@ What strangers can do there is limited: eight phones for a computer at once; one
 A newer page is looked for when it is opened, whenever you come back to it, and when the computer is reached again, as after an update of tazuna. It takes the old one's place where you were: at once while you have not touched anything, else the
 next time you come back; not while a picture is held.
 
-On an iPhone's Home Screen the page begins below the clock (`apple-mobile-web-app-status-bar-style` is `default`). iOS reads that once, from the page as it stands in Safari when it is added, and the icon keeps it for good. A page Safari had kept from
+On an iPhone's Home Screen the page begins below the clock (`apple-mobile-web-app-status-bar-style` is `default`). iOS reads that once, from the page as it stands in Safari when it is added, and the icon keeps it for good. A page Safari had kept from The icon itself is in the page too (`icon` in `desktop/phone/vite.config.ts`): Safari opens a page it kept while the computer can't be reached, could not fetch the icon then, and put a grey "T" on the Home Screen.
 before would give its old setting and its old code, so the page there makes way for a newer one, and begins again for the code of a link opened later (`putsOn` in `desktop/phone/pair.tsx`).
 
 iOS 26 and later lays a blur over the clock and 40 points below it, a screen's title too. Three things were found in Apple's simulator (iOS 27.3), where the blur is a view of its own, 102 points high, that a UI test can list:
