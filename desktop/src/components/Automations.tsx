@@ -279,9 +279,9 @@ function Sentence({ d, set, talk, models, places, onModels }: { d: Draft; talk?:
           onPick={(k) => set({ only_if: k === "every" ? null : k === "commits" ? { kind: "commits" } : d.only_if?.kind === "command" ? d.only_if : { kind: "command", command: "" } })}
           options={[{ v: "every", label: "Always" }, { v: "commits", label: "Only if there are new commits", about: "Since its last run. Otherwise skipped, at no cost", off: git ? undefined : "Only in a Git repository" },
             { v: "command", label: "Only if a command succeeds", about: "Your own check, without a model. Otherwise skipped, at no cost" }]} />}</Word></>}
-        {". It "}
-        <Word label={<span className={d.may === "all" ? "text-warn" : undefined}>{may[1]}</span>} about="What it may do while nobody is there">{(close) => <Choices<May> value={d.may} onClose={close} width={320} onPick={(m) => set({ may: m })}
-          options={MAYS.map(([v, label, about]) => ({ v, label: capital(label), about, tint: v === "all", off: d.dir === null && (v === "copy" || v === "folder") ? "Only in a project" : v === "copy" && !git ? "Only in a Git repository" : undefined }))} />}</Word>
+        {". "}
+        <span className="whitespace-nowrap">It <Word label={<span className={d.may === "all" ? "text-warn" : undefined}>{may[1]}</span>} about="What it may do while nobody is there">{(close) => <Choices<May> value={d.may} onClose={close} width={320} onPick={(m) => set({ may: m })}
+          options={MAYS.map(([v, label, about]) => ({ v, label: capital(label), about, tint: v === "all", off: d.dir === null && (v === "copy" || v === "folder") ? "Only in a project" : v === "copy" && !git ? "Only in a Git repository" : undefined }))} />}</Word></span>
         {/* a conversation goes on with its own model */}
         {!d.talk && <>, with <ModelWord d={d} models={models} choice={choice} onModels={onModels} set={set} /></>}.
       </p>

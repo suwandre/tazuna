@@ -637,7 +637,7 @@ function StartSentence({ composer: c, ids }: { composer: ComposerBag; ids: strin
   const model = c.sendBlocked ? "" : modelSaid(c), server = serverOf(c), mode = MODES.find(([m]) => m === c.session.mode)?.[2] ?? "", [last] = useState(() => lastSaid()[kind] ?? ["Opus 5.6, high", MODES[0][2]]);
   useEffect(() => { if (model && mode) localStorage.setItem(LAST_SAID, JSON.stringify({ ...lastSaid(), [kind]: [model, mode] })); }, [model, mode, kind]);
   const bar = (words: string) => <span aria-hidden="true" className="tz-soon">{words}</span>;
-  // (each word with what follows it on one line: a full stop never starts the next one)
+  // (each word with what follows it on one line: a full stop never starts the next one, and "It" never ends one alone)
   return (
     <p className="min-w-0 flex-[1_1_340px] font-prose text-[15.5px] leading-[1.9] text-muted">
       {has("where") && <>{w.folder ? "In " : "A "}<span className="whitespace-nowrap"><WherePill composer={c} word />{w.folder && !w.branch && has("model") && ","}</span></>}
@@ -646,7 +646,7 @@ function StartSentence({ composer: c, ids }: { composer: ComposerBag; ids: strin
       {has("model") && server && <> on <span title={server}>{bareName(server)}</span>.</>}
       {has("model") && has("seller") && sellersOf(c) && <> from <span className="whitespace-nowrap"><SellerPill composer={c} word />.</span></>}
       {has("where") && !has("model") && "."}
-      {has("mode") && <> It <span className="whitespace-nowrap">{mode ? <ModePill composer={c} word /> : bar(last[1])}.</span></>}
+      {has("mode") && <> <span className="whitespace-nowrap">It {mode ? <ModePill composer={c} word /> : bar(last[1])}.</span></>}
     </p>
   );
 }

@@ -53,6 +53,7 @@ async function open(browser, { w = 1300, h = 860, theme = 'light', none = false,
     await t.shot('copy');
     await t.p.keyboard.press('Escape'); await t.wait(); await t.one('Morning brief'); await t.wait();
     same('its sentence', await t.sentence(), 'Every weekday at 09:00 in api-gateway, only if there are new commits. It only reads, with Opus 5.5, low.');
+    { const was = t.p.viewportSize(), alone = []; for (const width of [1440, 1280, 1180, 1100, 1020]) { await t.p.setViewportSize({ width, height: 900 }); await t.wait(200); const off = await t.view.locator('.tz-word[title^="What it may do"]').evaluate((b) => { const n = document.createTreeWalker(b.closest('p'), NodeFilter.SHOW_TEXT), r = document.createRange(); while (n.nextNode() && !/\bIt\b/.test(n.currentNode.data)); const i = n.currentNode.data.indexOf('It'); r.setStart(n.currentNode, i); r.setEnd(n.currentNode, i + 2); const x = r.getBoundingClientRect(), y = b.getBoundingClientRect(); return Math.abs(x.top + x.height / 2 - y.top - y.height / 2); }); if (off > 8) alone.push([width, Math.round(off)]); } await t.p.setViewportSize(was); await t.wait(200); same('"It" stands beside its words at every width', alone, []); }
     check('skipped in a row is one line, a late one says why', /no new commits, 2 times/.test(await t.text()) && /when tazuna was closed or your computer asleep/.test(await t.text()), await t.text());
     await t.shot('one');
     await t.word('How often').click(); await t.shot('one-when'); await t.p.keyboard.press('Escape'); await t.wait();
