@@ -1563,6 +1563,7 @@ impl Live {
         let waits = !held && self.provider.is_none() && !self.runs.is_empty();
         if held {
             self.held.push_back((text.to_string(), attach, None));
+            self.checks.give_way();
         } else {
             self.start_run(text, attach, None)?;
             if let Some(run) = self.runs.back_mut().filter(|_| waits) {
@@ -3233,13 +3234,21 @@ impl Live {
         }
         self.verifying = true;
         self.checks.may_run();
+        if !self.held.is_empty() {
+            self.checks.give_way();
+        }
         let checks = if self.mode == "headless" { verify::Checks::default() } else { self.checks.clone() };
         let round = run.failed_rounds() + 1;
         let cmd = [tests.clone(), types.as_ref().map(|t| t.0.clone())].into_iter().flatten().collect::<Vec<_>>().join(" + ");
         let (tx, g, cwd) = (self.tx.clone(), self.generation, self.cwd.clone());
+        let users = verify::checks_users(&self.verify, self.provider.is_some());
         std::thread::spawn(move || {
             let types = types.and_then(|(cmd, b)| Some((cmd, b.lock().ok()?.get()?)));
-            let _ = tx.send((g, Msg::Verified(verify::check(&cwd, tests, types, &checks))));
+            let mut o = verify::check(&cwd, tests.clone(), types, &checks);
+            if users {
+                o = verify::check_users(&cwd, tests.as_deref(), o, &checks);
+            }
+            let _ = tx.send((g, Msg::Verified(o)));
         });
         vec![self.record(json!({"type": "harness_verify_start", "cmd": cmd, "round": round}))]
     }
@@ -4677,6 +4686,17 @@ mod tests {
         assert!(t.elapsed() < Duration::from_millis(2500), "the screen froze {:?} for the baseline", t.elapsed());
         std::fs::remove_file(&live.rec_path).ok();
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_message_sent_during_the_check_cuts_its_added_part_short() {
+        let mut live = Live::new("", "").unwrap();
+        live.verifying = true;
+        live.runs.push_back(Run::new("change it", 0.0, &live.cwd));
+        assert!(!live.checks.gives_way(), "nobody waits yet");
+        live.send_message("and now the docs", false).unwrap();
+        assert!(live.checks.gives_way() && live.held.len() == 1);
+        std::fs::remove_file(&live.rec_path).ok();
     }
 
     #[test]
