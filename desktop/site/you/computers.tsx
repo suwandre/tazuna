@@ -6,21 +6,22 @@ import { Tiles } from "./charts.tsx";
 import { ago, older, sample, sum, usd, type Data } from "./data.ts";
 import { Sure, Wrong, useDoing, type Acts } from "./parts.tsx";
 
-/** Links a computer: the word to send there, its code, then a number that both show. The number is drawn from the keys of both, so nobody in between can fake it.
+/** Links a computer: the word to send there, its code, then a number that both show. The number is drawn from the keys of both, so nobody in between can fake it as long as both sides are asked.
  *  `code`: tazuna opened this page with it. */
 export function Link({ code, acts, done, close }: { code: string | null; acts: Acts; done: () => void; close?: () => void }) {
-  const [typed, type] = useState(""), [met, setMet] = useState<Linking | null>(null), [sends, setSends] = useState(false), look = useDoing(), yes = useDoing(), now = useRef<Linking | null>(null), field = useRef<HTMLInputElement>(null), same = useRef<HTMLButtonElement>(null);
+  const [typed, type] = useState(""), [met, setMet] = useState<Linking | null>(null), [sends, setSends] = useState(false), look = useDoing(), yes = useDoing(), now = useRef<Linking | null>(null), field = useRef<HTMLInputElement>(null), asks = useRef<HTMLElement>(null);
   now.current = met;
-  const back = (why = "") => { setMet(null); type(""); look.setWrong(why); };
+  const back = (why = "") => { now.current = null; setMet(null); type(""); look.setWrong(why); };
   const go = (c: string) => void look.run(async () => { try { setMet(await acts.meet(c, back)); } catch (e) { type(""); throw e; } });
   useEffect(() => { if (code) go(code); else if (matchMedia("(hover: hover)").matches) field.current?.focus({ preventScroll: true }); return () => now.current?.close(); }, []);
-  useLayoutEffect(() => { if (met) same.current?.focus({ preventScroll: true }); }, [met]);
+  // (the question has the focus, not its answer: an enter pressed for something else must not say yes)
+  useLayoutEffect(() => { if (met) asks.current?.focus({ preventScroll: true }); }, [met]);
   const put = (t: string) => { const c = t.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 8); type(c.length > 4 ? `${c.slice(0, 4)} ${c.slice(4)}` : c); look.setWrong(""); if (c.length === 8) { const whole = readCode(c); if (whole) go(whole); else look.setWrong("That is not a code of tazuna's. It has no 0, 1, I or O."); } };
   if (sends) return <div class="link"><p role="status"><i class="wait" /> Linked. It is sending what it has so far.</p><Wrong>{yes.wrong}</Wrong></div>;
   return <div class="link"><ol>
-    <li class={met || look.busy ? "ok" : "now"}><b>{met ? "Your computer has answered" : "Send this in tazuna, on the computer you want to link"}</b><code>/sync</code><p class="sub">{met ? "It shows a number now." : "Or in the desktop app: Settings, then Sync."}</p></li>
-    {met ? <li class="now"><b>Does tazuna show the same number?</b><p class="code" aria-label={met.number}>{[...met.number].map((c, i) => c === " " ? <i key={i} /> : <span key={i} style={{ animationDelay: `${i * 45}ms` }}>{c}</span>)}</p>
-      <p class="btns"><button class="btn main" type="button" ref={same} aria-busy={yes.busy} onClick={() => void yes.run(async () => { const id = await met.yes(); now.current = null; setSends(true); await acts.linked(id); done(); })}>{yes.busy ? "Linking" : "It is the same"}</button><button class="btn quiet" type="button" disabled={yes.busy} onClick={() => { met.close(); back("Nothing was linked. Somebody may sit between this page and that computer: try it in another network."); }}>It is different</button></p><Wrong>{yes.wrong}</Wrong></li>
+    <li class={met || look.busy ? "ok" : "now"}><b>{met ? "Your computer has answered" : "Send this in tazuna, on the computer you want to link"}</b><code>/sync</code><p class="sub">{met ? "It asks you the same. Press y there, or the button in the desktop app." : "Or in the desktop app: Settings, then Sync."}</p></li>
+    {met ? <li class="now"><b ref={asks} tabIndex={-1}>Does your tazuna show the same number?</b><p class="code" aria-label={met.number}>{[...met.number].map((c, i) => c === " " ? <i key={i} /> : <span key={i} style={{ animationDelay: `${i * 45}ms` }}>{c}</span>)}</p>
+      {yes.busy ? <p class="sub waits" role="status"><i class="wait" /> Now say so in tazuna too.</p> : <p class="btns"><button class="btn main" type="button" onClick={() => void yes.run(async () => { const id = await met.yes().catch((e) => { if (met.there()) throw e; back((e as Error).message); return null; }); if (!id) return; now.current = null; setSends(true); await acts.linked(id); done(); })}>It is the same</button><button class="btn quiet" type="button" onClick={() => { met.close(); back("Nothing was linked. Somebody may sit between this page and that computer: try it in another network."); }}>It is different</button></p>}<Wrong>{yes.wrong}</Wrong></li>
       : <li class={look.busy ? "now" : ""}><label><b>Then type the code it shows</b><input ref={field} value={typed || (look.busy && code ? `${code.slice(0, 4)} ${code.slice(4)}` : "")} placeholder="K7QF 2M9X" aria-invalid={!!look.wrong} autocomplete="off" autocapitalize="characters" spellcheck={false} readOnly={look.busy} onInput={(e) => put(e.currentTarget.value)} /></label>
         {look.wrong ? <Wrong>{look.wrong}</Wrong> : <p class="sub" role="status">{look.busy ? <><i class="wait" /> Looking for it</> : "Is it on this computer? Then press enter there: tazuna opens this page with the code."}</p>}
         {close && <p class="btns"><button class="btn quiet" type="button" onClick={close}>Cancel</button></p>}</li>}

@@ -36,8 +36,9 @@ export function SyncSettings() {
           <div className="px-4 py-4">
             <div className="text-[13px] font-medium text-ink">{asks.name} wants to link {THIS}. Does it show this number?</div>
             <div role="status" className="my-3 font-mono text-[30px] leading-none tracking-[.04em] text-ink">{asks.number}</div>
-            <p className="mb-3 text-[12px] leading-relaxed text-muted">If it does, say so there. If it shows another one, somebody is in between: say that it is different.</p>
-            <button onClick={() => say("stop")} className={quietButton}>Stop</button>
+            <p role="status" className="mb-3 text-[12px] leading-relaxed text-muted">{asks.same ? "Now say so in the browser too." : "The same number there: say so here, and in the browser too. Another one, or no browser of yours that asks: say that it is different."}</p>
+            <div className="flex flex-wrap gap-2">{!asks.same && <button onClick={() => say("yes")} className={accentButton}>It is the same</button>}
+              <button onClick={() => say("no")} className={quietButton}>It is different</button><button onClick={() => say("stop")} className={quietButton}>Stop</button></div>
           </div>
         ) : code ? <Code code={code} site={st.site} stop={() => say("stop")} />
           : <Row title={`Link ${THIS}`} note={st.ended || `Opens ${st.site} in your browser. A passkey signs you in: no email, no password.`}>

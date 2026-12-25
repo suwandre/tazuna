@@ -25,8 +25,17 @@ const EVERY: u64 = 300;
 const SETTLES: u64 = 10;
 /// Somebody who looks at the numbers gets new ones, but not more often than this.
 const FRESH: u64 = 30;
-/// Records in one request.
+/// Records in one request, and what they come to in letters (it takes two million).
 const PUTS: usize = 200;
+const LARGE: usize = 1_500_000;
+/// The largest record the server takes, in letters (accounts/worker.js `BOX`), and the longest answer read from it: a server
+/// that turned bad can say much, and this runs beside the user's work.
+const BOX: usize = 32_000;
+const ANSWER: u64 = 8 << 20;
+/// It says a thousand records at once, and thirty computers: an answer with more parts than that comes to would only fill the
+/// memory here.
+const PARTS: usize = 10_000;
+const COMPUTERS: usize = 40;
 
 const KEPT: &str = "sync.json";
 const OTHERS: &str = "others.json";
@@ -139,6 +148,12 @@ impl Keys {
         (id, b64url(&sealed))
     }
 
+    /// The same, in a size that is taken: a day of very many models gives up its hours, not its sums.
+    fn fits(&self, computer: &str, day: i64, rows: &[sums::Row]) -> (String, String) {
+        let whole = self.lock(computer, day, rows);
+        if whole.1.len() <= BOX { whole } else { self.lock(computer, day, &sums::folded(rows)) }
+    }
+
     /// The rows of a record, where it is what its name says.
     fn unlock(&self, computer: &str, id: &str, sealed: &str) -> Result<Value> {
         let mut v: Value = serde_json::from_slice(&seal::unlock(&self.records, &format!("record\n{computer}\n{id}"), &unb64url(sealed)?)?)?;
@@ -178,17 +193,21 @@ fn post(kept: &mut Kept, body: &Value) -> std::result::Result<Value, No> {
             .map_err(|_| anyhow!("{} cannot be reached", named(&kept.server)))?;
         kept.said = at;
         let status = r.status().as_u16();
-        let v: Value = r.body_mut().with_config().limit(64 << 20).read_to_string().ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+        let text = r.body_mut().with_config().limit(ANSWER).read_to_string().unwrap_or_default();
+        let few = text.bytes().filter(|b| b"[{,".contains(b)).count() < PARTS;
+        let v: Value = if few { serde_json::from_str(&text).unwrap_or_default() } else { Value::Null };
         match (status, v["now"].as_i64()) {
             (200, _) if v.is_object() => return Ok(v),
+            (200, _) => return Err(No::Why(anyhow!("{} said something that cannot be read", named(&kept.server)))),
             // (this computer's clock is wrong, or was put back)
-            (401, Some(there)) if !again => {
+            // (a time that people could live in: one far away would be signed with for good)
+            (401, Some(there)) if !again && (1_600_000_000_000..10_000_000_000_000).contains(&there) => {
                 kept.behind = there - now_ms();
                 kept.said = kept.said.min(there);
             }
             (410, _) => return Err(No::Gone),
             _ => return Err(No::Why(match v["why"].as_str() {
-                Some(why) => anyhow!("{}: {why}", named(&kept.server)),
+                Some(why) => anyhow!("{}: {}", named(&kept.server), crate::session::shown(why, 200)),
                 None => anyhow!("{} said {status}", named(&kept.server)),
             })),
         }
@@ -254,7 +273,7 @@ fn exchange(base: &Path, kept: &mut Kept) -> std::result::Result<(), No> {
         for (day, rows) in sums::days(&text, machine.as_deref(), platform::utc_offset) {
             let h = hash(&serde_json::to_string(&rows)?);
             if kept.sent.get(&day) != Some(&h) {
-                put.push((day, h, keys.lock(&kept.computer, day, &rows)));
+                put.push((day, h, keys.fits(&kept.computer, day, &rows)));
             }
         }
     }
@@ -262,12 +281,14 @@ fn exchange(base: &Path, kept: &mut Kept) -> std::result::Result<(), No> {
     let me_hash = hash(&me.to_string());
     let mut first = true;
     loop {
-        let rest = put.split_off(put.len().min(PUTS));
+        let mut size = 0;
+        let fit = put.iter().take(PUTS).take_while(|p| { size += p.2.1.len(); size <= LARGE }).count();
+        let rest = put.split_off(fit);
         let mut ask = json!({"since": others.since, "put": put.iter().map(|p| &p.2).collect::<Vec<_>>()});
         if first && kept.about != me_hash {
             ask["about"] = json!(b64url(&seal::lock(&keys.records, &format!("about\n{}", kept.computer), me.to_string().as_bytes())));
         }
-        let v = post(kept, &ask)?;
+        let (v, before) = (post(kept, &ask)?, others.since);
         kept.about.clone_from(&me_hash);
         kept.sent.extend(put.drain(..).map(|(day, h, _)| (day, h)));
         take(&mut others, &keys, &v);
@@ -276,7 +297,8 @@ fn exchange(base: &Path, kept: &mut Kept) -> std::result::Result<(), No> {
         write(base, KEPT, kept)?;
         first = false;
         put = rest;
-        if put.is_empty() && v["more"] != true {
+        // (more, and nothing new with it: it would never end)
+        if put.is_empty() && (v["more"] != true || others.since <= before) {
             break;
         }
     }
@@ -298,7 +320,7 @@ fn take(others: &mut Others, keys: &Keys, v: &Value) {
     if let Some(all) = v["computers"].as_array() {
         // (two of one name are told apart, the older one keeps it: as on the website)
         let mut names: BTreeMap<String, u32> = BTreeMap::new();
-        others.computers = all.iter().map(|c| {
+        others.computers = all.iter().filter(|c| c["id"].as_str().is_some_and(|id| id.len() == 22)).take(COMPUTERS).map(|c| {
             let id = said(&c["id"]);
             let open = |s: &str| serde_json::from_slice::<Value>(&seal::unlock(&keys.records, &format!("about\n{id}"), &unb64url(s)?)?).map_err(anyhow::Error::from);
             let a = c["about"].as_str().and_then(|s| open(s).ok()).unwrap_or_default();
@@ -308,7 +330,7 @@ fn take(others: &mut Others, keys: &Keys, v: &Value) {
             if *n > 1 {
                 name = format!("{name} {n}");
             }
-            json!({"id": id, "name": name, "system": text("system", ""), "version": text("version", ""), "made": c["made"], "seen": c["seen"], "gone": c["gone"]})
+            json!({"id": id, "name": name, "system": text("system", ""), "version": text("version", ""), "made": c["made"].as_u64(), "seen": c["seen"].as_u64(), "gone": c["gone"].as_u64()})
         }).collect();
         // numbers that were deleted there are deleted here
         others.records.retain(|_, r| all.iter().any(|c| c["id"] == r.0.as_str()));
@@ -507,6 +529,57 @@ mod tests {
         let times: Vec<&str> = said.iter().map(|s| s.0.split('.').nth(2).unwrap()).collect();
         assert!(times[0] < times[1] && times[1] < times[2], "{times:?}");
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    /// A server that turned bad: its clock, its words and its numbers are taken for what they can be.
+    #[test]
+    fn a_server_that_lies_does_no_lasting_harm() {
+        let base = folder("lies");
+        let far = json!({"why": "\u{1b}[2Jcome ".to_string() + &"x".repeat(9000), "now": 9_223_372_036_854_775_000i64});
+        let endless = json!({"n": 7, "more": true, "got": [], "computers": []});
+        let (at, said) = server(vec![(401, far), (200, endless.clone()), (200, endless)]);
+        link(&base, &at);
+        runs(&base, &[(20_000, 1.0)]);
+        let why = send(&base).unwrap_err().to_string();
+        assert!(why.len() < 400 && !why.contains('\u{1b}'), "{why}");
+        send(&base).unwrap();
+        let said = said.lock().unwrap();
+        assert_eq!(said.len(), 3, "more of nothing is not asked for again and again");
+        let at: i64 = said[2].0.split('.').nth(2).unwrap().parse().unwrap();
+        assert!((at - now_ms()).abs() < 60_000, "its clock was not taken");
+        drop(said);
+        let one = |i: usize| json!({"id": b64url(&[i as u8; 16]), "made": "x", "seen": [1], "gone": {}});
+        let bad = [json!({"computers": vec![one(1); PARTS / 4]}), json!({"got": vec![[""; 3]; PARTS]}), json!([1]), json!("x")];
+        let (at, _) = server(bad.iter().map(|v| (200, v.clone())).chain([(200, json!({"n": -1, "got": [[[[]]], 5], "computers": std::iter::once(json!({"id": "x"})).chain((0..90).map(one)).collect::<Vec<_>>()}))]).collect());
+        let mut kept: Kept = read(&base, KEPT).unwrap();
+        kept.server = at;
+        write(&base, KEPT, &kept).unwrap();
+        for v in bad {
+            assert!(send(&base).unwrap_err().to_string().contains("cannot be read"), "{}", v.to_string().chars().take(80).collect::<String>());
+        }
+        send(&base).unwrap();
+        let o: Others = read(&base, OTHERS).unwrap();
+        assert_eq!((o.since, o.computers.len(), &o.computers[0]["name"], &o.computers[0]["made"]), (7, COMPUTERS, &json!("Computer"), &Value::Null));
+        std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn a_day_too_large_to_be_taken_gives_up_its_hours_and_not_its_sums() {
+        let keys = Keys::of(&b64url(&[7; 32])).unwrap();
+        let day = |models: usize| -> Vec<sums::Row> { (0..24).flat_map(|h| (0..models).map(move |m| {
+            let odd = seal::mac(b"x", &[&[h as u8], &m.to_le_bytes()]);
+            sums::Row(20_000 * 86_400 + h * 3600, format!("model-{m}"), Some("somebody".into()), m % 2 == 0, f64::from(odd[0]) / 7.0, odd[1].into(), odd[2].into(), u64::from(odd[3]) << 9, odd[4].into(), 1)
+        })).collect() };
+        for (models, rows) in [(6, 144), (400, 400)] {
+            let all = day(models);
+            let (id, sealed) = keys.fits("pc", 20_000, &all);
+            assert!(sealed.len() <= BOX, "{models} models: {}", sealed.len());
+            let got: Vec<sums::Row> = serde_json::from_value(keys.unlock("pc", &id, &sealed).unwrap()).unwrap();
+            let sum = |r: &[sums::Row]| (r.iter().map(|r| r.4).sum::<f64>(), r.iter().map(|r| r.5 + r.6 + r.7 + r.8).sum::<u64>(), r.iter().map(|r| r.9).sum::<u64>());
+            let (a, b) = (sum(&all), sum(&got));
+            assert!((a.0 - b.0).abs() < 1e-6 && (a.1, a.2) == (b.1, b.2), "{a:?} {b:?}");
+            assert_eq!(got.len(), rows);
+        }
     }
 
     #[test]

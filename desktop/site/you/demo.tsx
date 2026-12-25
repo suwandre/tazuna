@@ -16,7 +16,7 @@ export function Demo({ real: Real }: { real: FunctionComponent }) {
   const base = state === "own" && own ? own : made, me = useMemo((): Me => { const c = pcs ?? base.computers, there = new Set(c.map((x) => x.c)), rows = base.rows.filter((r) => there.has(r.c)), r = rows.at(-1);
     return { d: { ...base, computers: c, rows }, words, passkeys: keys, newest: r ? { computer: c.find((x) => x.c === r.c)!.name, box: BOX, rows: [{ hour: "2026-12-25 16:00", model: base.models[r.m], plan: !r.paid, cost: Math.round(r.usd * 1e4) / 1e4, fresh: r.fresh, cached: r.cached, out: r.out, n: r.n }] } : null }; }, [base, pcs, keys, words]);
   const acts: Acts = {
-    async meet() { await soon(1400); return { number: "471 920", close() {}, async yes() { await soon(); return "x"; } }; },
+    async meet() { await soon(1400); return { number: "471 920", there: () => true, close() {}, async yes() { await soon(1600); return "x"; } }; },
     async linked() { await soon(1400); setPcs((was) => [...(was ?? base.computers), ...(was?.length === 0 ? base.computers.slice(0, 1) : [{ c: 9, name: "New computer", system: "Windows 11", version: "0.17.0", ago: 0, linked: "today" }])]); if (state === "new") set("in"); },
     async unlink(c) { await soon(); setPcs((pcs ?? base.computers).map((x) => (x.c === c.c ? { ...x, gone: true } : x))); }, async forget(c) { await soon(); setPcs((pcs ?? base.computers).filter((x) => x.c !== c.c)); },
     async addPasskey() { await soon(); setKeys([...keys, { id: String(keys.length), name: "Google Password Manager", made: "today", used: "today", opens: true, here: false }]); }, async removePasskey(id) { await soon(); setKeys(keys.filter((k) => k.id !== id)); },

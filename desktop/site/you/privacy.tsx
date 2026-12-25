@@ -15,7 +15,7 @@ export function Privacy({ me }: { me: Me }) {
   return <><h1 class="said mid">Only what you used leaves your computers.</h1><p class="note">It is sealed there first, with a key that only your computers and your browser have. The server keeps it and cannot read it.</p>
     <div class={me.newest ? "two even" : "two even alone"}><section><h2>What is sent, and what is not</h2><ul class="switches">{LEAVES.map(([a, b, c]) => <li key={a} class="never"><div><b>{a}</b><p class="sub">{b}</p></div><span class="sub yes">{c}</span></li>)}{STAYS.map(([a, b]) => <li key={a} class="never"><div><b>{a}</b><p class="sub">{b}</p></div><span class="sub">Never sent</span></li>)}</ul></section>
       {me.newest && <section><h2>Your newest record</h2><p class="sub">Whoever runs the server, or breaks into it, gets only the second one.</p><Sealed of={me.newest} /></section>}</div>
-    <p class="note">Two things you should know: the server sees when a computer sends and how much. And this page comes from it, so you trust whoever runs it not to change the page. <a href="https://github.com/suwandre/tazuna/blob/main/docs/SYNC.md">How it all works</a>, and how to run your own.</p></>;
+    <p class="note">Two things you should know: the server sees when a computer sends, how much, and from which address. And this page comes from it, so you trust whoever runs it not to change the page. <a href="https://github.com/suwandre/tazuna/blob/main/docs/SYNC.md">How it all works</a>, and how to run your own.</p></>;
 }
 
 /** Six words to write down. They count from the moment you say that you have them. */

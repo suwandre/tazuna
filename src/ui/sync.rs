@@ -60,6 +60,9 @@ impl SyncPanel {
         match k {
             Esc | Char('q') if sure => Act::Stay,
             Esc | Char('q') => Act::Close,
+            // (enter does nothing here: it is what a hand presses without reading)
+            Char('y') if self.st["asks"].is_object() && self.st["asks"]["same"] != true => Act::Say("yes"),
+            Char('n') if self.st["asks"].is_object() => Act::Say("no"),
             _ if self.st["asks"].is_object() || self.st.is_null() => Act::Stay,
             Enter | Char(' ') => match (self.st["on"] == true, link(&self.st)) {
                 (true, _) => self.st["page"].as_str().map_or(Act::Stay, |p| Act::Open(p.into())),
@@ -96,8 +99,13 @@ pub(super) fn draw(f: &mut Frame, p: &SyncPanel, th: &Theme, band: Rect, now: u6
     } else if let Some(n) = p.st["asks"]["number"].as_str() {
         lines.extend(text(&format!("{} wants to link {THIS}. Does it show this number?", p.st["asks"]["name"].as_str().unwrap_or("A browser")), bold));
         lines.extend([Line::from(""), big(n), Line::from("")]);
-        lines.extend(text("If it does, say so there. If it shows another one, somebody is in between: say that it is different.", note));
-        keys = &["esc stops it"];
+        if p.st["asks"]["same"] == true {
+            lines.extend(text("Now say so in the browser too.", plain));
+            keys = &["n it is different   esc stops it"];
+        } else {
+            lines.extend(text("The same number there: press y here, and say so in the browser too. Another one, or no browser of yours that asks: press n.", note));
+            keys = &["y it is the same   n it is not   esc stops it", "y the same   n not   esc stops"];
+        }
     } else if p.st["on"] == true {
         let all = p.st["computers"].as_array().map_or(&[][..], |a| a);
         let sum = |k: &str| all.iter().filter_map(|c| c[k].as_f64()).sum::<f64>();
@@ -199,11 +207,15 @@ mod tests {
             assert!(s.contains("K7QF 2M9X") && s.contains("Press enter") && s.contains("esc closes"), "{s}");
         }
         assert_eq!((p.key(Enter), p.key(Char('c')), p.key(Char('u'))), (Act::Open(link.into()), Act::Copy(link.into()), Act::Stay));
-        // its number: nothing here says yes to it
+        // its number: only a y says yes to it
         p.hear(&json!({"type": "sync", "on": false, "site": "tazuna.fyi", "code": {"code": "K7QF2M9X", "link": link}, "asks": {"number": "471 920", "name": "Safari on macOS"}}));
         let s = screen(&p, 80, 24);
         assert!(s.contains("Safari on macOS wants to link") && s.contains("471 920"), "{s}");
-        assert_eq!((p.key(Enter), p.key(Char('y')), p.key(Esc)), (Act::Stay, Act::Stay, Act::Close));
+        assert!(s.contains("y it is the same"), "{s}");
+        assert_eq!([Enter, Char(' '), Char('y'), Char('n'), Esc].map(|k| p.key(k)), [Act::Stay, Act::Stay, Act::Say("yes"), Act::Say("no"), Act::Close]);
+        p.hear(&json!({"type": "sync", "on": false, "site": "tazuna.fyi", "code": {"code": "K7QF2M9X", "link": link}, "asks": {"number": "471 920", "name": "Safari on macOS", "same": true}}));
+        assert!(screen(&p, 40, 24).contains("Now say so in the browser too"));
+        assert_eq!((p.key(Char('y')), p.key(Char('n'))), (Act::Stay, Act::Say("no")));
         // it ended: enter shows a new code
         p.hear(&json!({"type": "sync", "on": false, "site": "tazuna.fyi", "error": "The code is ten minutes old, and no longer good."}));
         let s = screen(&p, 80, 24);

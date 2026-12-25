@@ -20,7 +20,7 @@ counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
 What changes for you:
 
-- **Your Mac and your PC add up.** Send `/sync` once on each, or open Settings → Sync in the desktop app: a passkey in the browser, a number to compare, done. From then on `/sync`, Usage in the desktop app and the website
+- **Your Mac and your PC add up.** Send `/sync` once on each, or open Settings → Sync in the desktop app: a passkey in the browser, a number to compare, a yes on both sides, done. From then on `/sync`, Usage in the desktop app and the website
   show all your computers, or one.
 - **Sealed before it leaves.** The server keeps what it cannot read. Sent are cost, tokens, model, provider and hour, and the computer's name; never what you asked, answers, files, folders or keys.
   [Who is trusted with what](docs/SYNC.md#who-is-trusted-with-what)
@@ -30,8 +30,8 @@ Nothing of it runs until a computer is linked, and it spends no tokens. Mac buil
 
 | | 0.17.0 | with sync |
 |---|---:|---:|
-| binary | 10,778,560 bytes | 10,993,600 bytes |
-| start (`--version`, 200 runs each) | 3.4 ms | 3.4 ms |
+| binary | 10,778,560 bytes | 11,026,672 bytes |
+| start (`--version`, 200 runs each) | 3.2 ms | 3.2 to 3.4 ms |
 | a send with one new run | | 30 ms, 20 ms of CPU, 21 MB for that moment |
 | a send with nothing new | | 20 ms, under 10 ms of CPU, 5 MB |
 | three months for a new browser | | 131 KB |

@@ -7,7 +7,11 @@ const MINUTE = 60_000, DAY = 86_400_000;
 /** A challenge is good for so long, a session, and a passkey that was just used. */
 const ASKED = 5 * MINUTE, SESSION = 30 * DAY, SURE = 5 * MINUTE;
 /** Of one account, and of one request: what a request may bring, in letters. */
-const PASSKEYS = 20, COMPUTERS = 30, SESSIONS = 30, RECORDS = 20_000, PUTS = 400, GOTS = 1000, BOX = 90_000, SMALL = 64 << 10, LARGE = 2 << 20;
+const PASSKEYS = 20, COMPUTERS = 30, SESSIONS = 30, RECORDS = 20_000, PUTS = 200, GOTS = 1000, BOX = 32_000, SMALL = 64 << 10, LARGE = 2 << 20;
+/** All records of an account together, in one answer, and how many it may write in a day (a first link brings years at once). */
+const ALL = 32 << 20, ANSWER = 4 << 20, WRITES = 6000;
+/** New accounts from one address in a day, and how long one stays that never linked a computer. */
+const NEW = 10, EMPTY = 7 * DAY;
 /** A code is good for so long (as at the computer, src/sync/link.rs); one side says at most so much. */
 const GOOD = 10 * MINUTE, WORDS = 40, LONGEST = 8192;
 const ID = /^[\w-]{22}$/, HASH = /^[\w-]{43}$/, SEALED = /^[\w-]+$/, START = /^[A-Z2-9]{4}$/;
@@ -112,19 +116,25 @@ const account = (env, a) => its(env, "ACCOUNT", a);
 const door = (env, find) => its(env, "WORDS", find);
 const enters = (url, a, r) => (r.no ? answer(r) : said({ ...r, token: undefined }, 200, keeps(url, `${a}.${r.token}`, SESSION / 1000)));
 
+/** Whether somebody may make an account: everyone once `OPEN` is "yes", before that whoever has the word in the secret `INVITE` (without one, nobody). */
+const welcome = async (env, v) => env.OPEN === "yes" || (!!env.INVITE && text(v.invite, 200) && same(await sha(v.invite), await sha(env.INVITE)));
+const FULL = no(403, "New accounts are not open yet.", { full: true });
+
 /** What a page asks that is not signed in. */
 const STRANGER = {
   async ask(env, url, v) {
     if (!v.new) return said({ rp: env.RP, challenge: await challenge(env, "in") });
-    if (!(await gate(env).room())) return answer(no(403, "New accounts are not open yet.", { full: true }));
+    if (!(await welcome(env, v)) || !(await gate(env).room())) return answer(FULL);
     const a = random(16);
     return said({ rp: env.RP, a, challenge: await challenge(env, a) });
   },
-  async make(env, url, v) {
+  async make(env, url, v, from) {
     if (!ID.test(v.a ?? "")) return answer(BAD);
+    if (!(await welcome(env, v))) return answer(FULL);
     const key = await made(env, v, v.a);
     if (!key) return answer(no(400, "This passkey could not be read. Try once more."));
-    if (!(await gate(env).enter())) return answer(no(403, "New accounts are not open yet.", { full: true }));
+    const full = await gate(env).enter(from);
+    if (full) return answer(full);
     const r = await account(env, v.a).make(v.a, key);
     if (r.no) await gate(env).leave();
     return enters(url, v.a, r);
@@ -142,10 +152,21 @@ const STRANGER = {
 /** What a page asks that is. */
 const OWNER = ["all", "sure", "computer", "passkey", "unpasskey", "recovery", "unlink", "forget", "leave", "erase"];
 
+/** The text of a request, or null as soon as it is too long: what it says of its length may be missing. */
 async function read(req, most) {
   if (Number(req.headers.get("Content-Length") ?? 0) > most) return null;
-  const t = await req.text();
-  return t.length > most ? null : t;
+  const parts = [];
+  let n = 0;
+  if (req.body) for (const r = req.body.getReader(); ; ) {
+    const { done, value } = await r.read();
+    if (done) break;
+    if ((n += value.length) > most) { await r.cancel(); return null; }
+    parts.push(value);
+  }
+  const all = new Uint8Array(n);
+  let at = 0;
+  for (const p of parts) { all.set(p, at); at += p.length; }
+  return new TextDecoder().decode(all);
 }
 
 export default {
@@ -157,14 +178,14 @@ export default {
     try {
       if (name === "link") return await link(req, env, url, from);
       if (req.method !== "POST") return answer(no(405, "Nothing is here."));
-      if (name === "sync") return await sync(req, env, url);
+      if (name === "sync") return await sync(req, env, url, from);
       if (!origins(env).includes(req.headers.get("Origin")) || !req.headers.get("Content-Type")?.startsWith("application/json")) return answer(no(403, "Only this website may ask that."));
       if (!(await env.ASKS.limit({ key: from })).success || (name === "words" && !(await env.TRIES.limit({ key: from })).success)) return answer(no(429, "Too many tries. Wait a minute."));
       const t = await read(req, SMALL);
       let v = null;
       try { v = JSON.parse(t); } catch { /* said below */ }
       if (!v || typeof v !== "object") return answer(BAD);
-      if (Object.hasOwn(STRANGER, name)) return await STRANGER[name](env, url, v);
+      if (Object.hasOwn(STRANGER, name)) return await STRANGER[name](env, url, v, from);
       if (!OWNER.includes(name)) return answer(no(404, "Nothing is here."));
       const s = session(req, url);
       if (!s) return answer(OUT);
@@ -180,10 +201,11 @@ export default {
 };
 
 /** A computer brings its records and gets the others'. */
-async function sync(req, env, url) {
+async function sync(req, env, url, from) {
   const [a, c, at, sig] = (req.headers.get("X-Tazuna") ?? "").split(".");
   if (!ID.test(a) || !ID.test(c ?? "") || !/^\d{13}$/.test(at ?? "") || !sig) return answer(BAD);
-  if (!(await env.SENDS.limit({ key: c })).success) return answer(no(429, "Too often."));
+  // (by its address first: a name is quickly invented)
+  if (!(await env.ASKS.limit({ key: `sync ${from}` })).success || !(await env.SENDS.limit({ key: c })).success) return answer(no(429, "Too often."));
   // (its clock may be wrong: with the time here it asks once more)
   if (Math.abs(Date.now() - Number(at)) > 2 * MINUTE) return answer(no(401, "The clock is wrong.", { now: Date.now() }));
   const body = await read(req, LARGE);
@@ -213,10 +235,16 @@ export class Gate extends DurableObject {
     return s;
   }
   async room() { return ((await this.ctx.storage.get("accounts")) ?? 0) < Number(this.env.ACCOUNTS); }
-  async enter() {
-    if (!(await this.room())) return false;
+  /** One more, or why not. How many came from an address today is remembered here and never written down. */
+  async enter(from) {
+    if (!(await this.room())) return FULL;
+    const today = Math.floor(Date.now() / DAY);
+    if (this.day !== today) (this.day = today), (this.from = new Map());
+    const n = this.from.get(from) ?? 0;
+    if (n >= NEW) return no(429, "Too many new accounts from here today.");
+    this.from.set(from, n + 1);
     await this.ctx.storage.put("accounts", ((await this.ctx.storage.get("accounts")) ?? 0) + 1);
-    return true;
+    return null;
   }
   async leave() { await this.ctx.storage.put("accounts", Math.max(0, ((await this.ctx.storage.get("accounts")) ?? 0) - 1)); }
 }
@@ -263,14 +291,37 @@ export class Account extends DurableObject {
       "passkeys (id TEXT PRIMARY KEY, alg TEXT, key TEXT, aaguid TEXT, lock TEXT, made INTEGER, used INTEGER)",
       "sessions (hash TEXT PRIMARY KEY, by TEXT, until INTEGER, sure INTEGER) WITHOUT ROWID",
       "computers (id TEXT PRIMARY KEY, key TEXT, about TEXT, made INTEGER, seen INTEGER, at INTEGER, gone INTEGER)",
-      "records (id TEXT PRIMARY KEY, computer TEXT, n INTEGER, box TEXT)"]) this.rows(`CREATE TABLE ${t}`);
+      "records (computer TEXT, id TEXT, n INTEGER, box TEXT, PRIMARY KEY (computer, id)) WITHOUT ROWID"]) this.rows(`CREATE TABLE ${t}`);
     this.rows("CREATE INDEX by_n ON records (n)");
     this.is = true;
     this.set("a", a);
     this.set("made", Date.now());
     this.once(key.challenge);
     this.add(key);
+    await this.ctx.storage.setAlarm(Date.now() + EMPTY);
     return { token: await this.enter(key.id), a };
+  }
+  /** One that never linked a computer goes again: whoever makes them for nothing takes nobody's place for long. */
+  async alarm() { if (this.there() && !this.get("used")) await this.end(); }
+  async end() {
+    const find = this.get("find");
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.is = false;
+    if (find) await door(this.env, find).free();
+    await gate(this.env).leave();
+  }
+  /** The records after `since` that fit into one answer, and whether there are more. */
+  after(since, but = "") {
+    const got = [];
+    let size = 0, more = false;
+    for (const r of this.ctx.storage.sql.exec("SELECT id, computer, n, box FROM records WHERE n > ? AND computer != ? ORDER BY n", since, but)) {
+      if (got.length === GOTS || (got.length && size + r.box.length > ANSWER)) { more = true; break; }
+      got.push(r);
+      size += r.box.length;
+    }
+    // (all of it: next time from the newest there is, whoever's that was)
+    return { n: more ? got.at(-1).n : Number(this.get("n") ?? 0), more, all: got.map((r) => [r.id, r.computer, r.box]) };
   }
 
   /** A passkey's word that it is here: which one, or null. */
@@ -308,8 +359,8 @@ export class Account extends DurableObject {
     switch (name) {
       case "here": return {};
       case "all": {
-        const since = Number(v.since) || 0, got = this.rows("SELECT id, computer, n, box FROM records WHERE n > ? ORDER BY n LIMIT ?", since, GOTS);
-        return { now: Date.now(), a: this.get("a"), made: this.get("made"), n: got.at(-1)?.n ?? since, more: got.length === GOTS, records: got.map((r) => [r.id, r.computer, r.box]), computers: this.computers(),
+        const got = this.after(Number(v.since) || 0);
+        return { now: Date.now(), a: this.get("a"), made: this.get("made"), n: got.n, more: got.more, records: got.all, computers: this.computers(),
           passkeys: this.rows("SELECT id, aaguid, made, used, lock IS NOT NULL AS opens FROM passkeys ORDER BY made"), by: s.by, words: this.get("words"), until: s.until };
       }
       case "sure": {
@@ -324,6 +375,7 @@ export class Account extends DurableObject {
         if (this.one("SELECT COUNT(*) AS n FROM computers").n >= COMPUTERS) return no(409, `An account holds ${COMPUTERS} computers. Delete the numbers of one you no longer have.`);
         const id = random(16);
         this.rows("INSERT INTO computers (id, key, made, at) VALUES (?, ?, ?, 0)", id, v.key, Date.now());
+        this.set("used", 1);
         return { id };
       }
       case "passkey": {
@@ -355,18 +407,11 @@ export class Account extends DurableObject {
       case "unlink": this.rows("UPDATE computers SET gone = ? WHERE id = ? AND gone IS NULL", Date.now(), String(v.id)); return {};
       case "forget": {
         if (!this.one("SELECT 1 FROM computers WHERE id = ? AND gone IS NOT NULL", String(v.id))) return no(409, "Unlink it first.");
-        this.ctx.storage.transactionSync(() => { this.rows("DELETE FROM records WHERE computer = ?", v.id); this.rows("DELETE FROM computers WHERE id = ?", v.id); });
+        this.ctx.storage.transactionSync(() => { this.rows("DELETE FROM records WHERE computer = ?", v.id); this.rows("DELETE FROM computers WHERE id = ?", v.id); const left = this.one("SELECT COUNT(*) AS n, COALESCE(SUM(LENGTH(box)), 0) AS size FROM records"); this.set("holds", `${left.n} ${left.size}`); });
         return {};
       }
       case "leave": this.rows("DELETE FROM sessions WHERE hash = ?", hash); return {};
-      case "erase": {
-        const find = this.get("find");
-        await this.ctx.storage.deleteAll();
-        this.is = false;
-        if (find) await door(this.env, find).free();
-        await gate(this.env).leave();
-        return {};
-      }
+      case "erase": await this.end(); return {};
     }
     return BAD;
   }
@@ -382,26 +427,38 @@ export class Account extends DurableObject {
     } catch { /* it does not */ }
     if (!fits) return no(403, "That is not this computer's signature.");
     if (pc.gone) return gone;
-    // (read again: another request of it may have come in meanwhile)
-    const last = this.one("SELECT at FROM computers WHERE id = ?", c)?.at;
-    if (last === undefined) return gone;
+    // (read again: meanwhile another request of it may have come in, or it was unlinked)
+    const now = this.one("SELECT at, gone FROM computers WHERE id = ?", c), last = now?.at;
+    if (!now || now.gone) return gone;
     if (at <= last) return no(401, "The clock is wrong.", { now: Math.max(Date.now(), last + 1) });
     let v;
     try { v = JSON.parse(body); } catch { return BAD; }
     const put = v?.put ?? [];
     if (!Array.isArray(put) || put.length > PUTS || !put.every((p) => Array.isArray(p) && ID.test(p[0]) && text(p[1], BOX, SEALED)) || !(v.about === undefined || text(v.about, 2000, SEALED))) return BAD;
     if (v.leave === true) { this.rows("UPDATE computers SET gone = ?, at = ? WHERE id = ?", Date.now(), at, c); return {}; }
-    if (put.length && this.one("SELECT COUNT(*) AS n FROM records").n + put.length > RECORDS) return no(409, "This account is full.");
-    // (a name is a secret of the account's: that of another computer's record is never taken over)
-    const other = put.find((p) => { const r = this.one("SELECT computer FROM records WHERE id = ?", p[0]); return r && r.computer !== c; });
-    if (other) return BAD;
-    this.ctx.storage.transactionSync(() => {
-      let n = put.length ? this.next(put.length) - put.length : 0;
-      for (const [id, box] of put) this.rows("INSERT OR REPLACE INTO records (id, computer, n, box) VALUES (?, ?, ?, ?)", id, c, ++n, box);
-      this.rows("UPDATE computers SET at = ?, seen = ?, about = COALESCE(?, about) WHERE id = ?", at, Date.now(), v.about ?? null, c);
-    });
-    const since = Number(v.since) || 0, got = this.rows("SELECT id, computer, n, box FROM records WHERE n > ? AND computer != ? ORDER BY n LIMIT ?", since, c, GOTS);
-    return { n: got.at(-1)?.n ?? since, more: got.length === GOTS, got: got.map((r) => [r.id, r.computer, r.box]), computers: this.computers() };
+    const two = (k) => String(this.get(k) ?? "0 0").split(" ").map(Number), [day, wrote] = two("wrote"), today = Math.floor(Date.now() / DAY), all = (day === today ? wrote : 0) + put.length;
+    if (put.length && all > WRITES) return no(429, "That is all for today. The rest goes tomorrow.");
+    let full = false;
+    try {
+      this.ctx.storage.transactionSync(() => {
+        if (put.length) {
+          // (how much there is, is kept: to add it up would read every record each time)
+          let n = this.next(put.length) - put.length, [rows, size] = two("holds");
+          for (const [id, box] of put) {
+            const old = this.one("SELECT LENGTH(box) AS n FROM records WHERE computer = ? AND id = ?", c, id);
+            if (!old) rows++;
+            size += box.length - (old?.n ?? 0);
+            this.rows("INSERT OR REPLACE INTO records (computer, id, n, box) VALUES (?, ?, ?, ?)", c, id, ++n, box);
+          }
+          if ((full = rows > RECORDS || size > ALL)) throw new Error("full");
+          this.set("holds", `${rows} ${size}`);
+          this.set("wrote", `${today} ${all}`);
+        }
+        this.rows("UPDATE computers SET at = ?, seen = ?, about = COALESCE(?, about) WHERE id = ?", at, Date.now(), v.about ?? null, c);
+      });
+    } catch (e) { if (!full) throw e; return no(409, "This account is full. Delete the numbers of a computer you no longer have."); }
+    const got = this.after(Number(v.since) || 0, c);
+    return { n: got.n, more: got.more, got: got.all, computers: this.computers() };
   }
 }
 

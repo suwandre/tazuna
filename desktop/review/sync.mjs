@@ -13,13 +13,13 @@ import { MODEL, ok, sleep, stage, until as comes, wrong } from "../../bench/phon
 
 const require = createRequire(import.meta.url), pw = require(process.env.PW || "playwright"), audit = require("./audit.cjs"), root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../.."), shots = process.argv[2], windows = process.platform === "win32";
 if (shots) fs.mkdirSync(shots, { recursive: true });
-const PORT = 20000 + Math.floor(Math.random() * 20000), SITE = `http://localhost:${PORT}`, EXE = path.join(process.env.CARGO_TARGET_DIR || path.join(root, "target"), `debug/tazuna${windows ? ".exe" : ""}`), began = Date.now();
+const PORT = 20000 + Math.floor(Math.random() * 20000), SITE = `http://localhost:${PORT}`, EXE = path.join(process.env.CARGO_TARGET_DIR || path.join(root, "target"), `debug/tazuna${windows ? ".exe" : ""}`), began = Date.now(), INVITE = "a-long-random-word";
 setTimeout(() => { console.log("too long"); process.exit(1); }, 150_000).unref();
 const until = async (what, f, ms = 12_000) => (await comes(what, f, ms)) || (() => { throw new Error(what); })();
 
 // ---- the server
 const pc = await stage(EXE, null, { TAZUNA_SYNC: SITE, TAZUNA_NO_UPDATE_CHECK: "1" }), kept = path.join(pc.tmp, "server"), accounts = path.join(root, "accounts");
-const server = spawn(process.execPath, [path.join(accounts, "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", kept, "--local-upstream", `localhost:${PORT}`, "--upstream-protocol", "http", "--var", "RP:localhost", "--var", `ORIGINS:${SITE}`, "--var", "ACCOUNTS:1000", "--var", "WHERE:", "--var", "LOUD:1"],
+const server = spawn(process.execPath, [path.join(accounts, "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", kept, "--local-upstream", `localhost:${PORT}`, "--upstream-protocol", "http", "--var", "RP:localhost", "--var", `ORIGINS:${SITE}`, "--var", "ACCOUNTS:1000", "--var", "WHERE:", "--var", "OPEN:", "--var", `INVITE:${INVITE}`, "--var", "LOUD:1"],
   { cwd: accounts, detached: !windows, stdio: ["ignore", process.env.LOG ? "inherit" : "ignore", process.env.LOG ? "inherit" : "ignore"], env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } });
 const halt = () => { try { if (windows) server.kill(); else process.kill(-server.pid); } catch { /* gone */ } };
 process.on("exit", halt);
@@ -71,6 +71,7 @@ async function main() {
   await p.goto(`${SITE}/you/`); await b.is("Sign in");
   ok("a stranger's visit asks the server nothing", b.asked.length === 0, b.asked);
   await b.shot("door"); await b.press("Continue with a passkey"); await b.has("If you have none for tazuna yet, make an account.");
+  await b.press("New here? Make an account"); await b.has("New accounts are not open yet."); await p.goto(`${SITE}/you/#invite/${INVITE}`); await b.has("You are invited"); ok("the invitation is out of the address", !p.url().includes(INVITE), p.url());
   await b.refuse(); await b.press("New here? Make an account"); await b.has("No passkey was used.");
   await b.press("New here? Make an account"); await b.is("Nothing here yet"); await b.shot("first");
 
@@ -83,9 +84,15 @@ async function main() {
   const guess = code.slice(0, 4) + (code.endsWith("2222") ? "3333" : "2222"); await p.fill(".link input", guess); await b.has("That was not the whole code. The computer shows a new one now.");
   const second = await until("a new code after a wrong one", () => mac.sync?.code?.code !== code && !mac.sync.asks && mac.sync?.code?.code);
   await p.fill(".link input", second.toLowerCase()); let number = await linkUp(b); await until("tazuna asks", () => mac.sync.asks); ok("both show one number", number === mac.sync.asks.number && mac.sync.asks.name.startsWith("Chrome on "), [number, mac.sync.asks]);
-  await b.shot("number"); await b.press("It is different"); await b.has("Nothing was linked."); const third = await until("and another after that", () => mac.sync?.code?.code !== second && !mac.sync.asks && mac.sync?.code?.code);
+  await sleep(500); await b.shot("number"); const tall = () => p.evaluate(() => document.querySelector(".link").offsetHeight), was = await tall(); await b.press("It is different"); await b.has("Nothing was linked."); const third = await until("and another after that", () => mac.sync?.code?.code !== second && !mac.sync.asks && mac.sync?.code?.code);
   ok("nothing was handed over", !fs.existsSync(path.join(share(macHome), "sync/sync.json")));
-  await p.fill(".link input", third); number = await linkUp(b); await b.press("It is the same");
+  // the browser says yes, the computer no: whoever sits in between could have made up the browser
+  const keptHere = () => fs.existsSync(path.join(share(macHome), "sync/sync.json")), asksMac = () => until("tazuna asks", () => mac.sync.asks);
+  await p.fill(".link input", third); await linkUp(b); await asksMac(); ok("an enter says no yes", await p.evaluate(() => document.activeElement.tagName !== "BUTTON")); await b.press("It is the same"); await b.has("Now say so in tazuna too"); await sleep(600); await b.shot("waits"); ok("the box stays as it is while it waits", (await tall()) === was, [await tall(), was]); ok("no key is taken before somebody said yes at the computer", !keptHere() && !!mac.sync.asks);
+  mac.say({ op: "sync", do: "no" }); await b.has("Nothing was linked: that computer went away, or somebody there said"); const fourth = await until("another code after a no there", () => mac.sync?.code?.code !== third && !mac.sync.asks && mac.sync?.code?.code);
+  ok("and the computer is not left in the list", !keptHere() && (await p.evaluate(() => fetch("/api/all", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.json()))).computers.length === 0);
+  // the computer first, then the browser
+  await p.fill(".link input", fourth); number = await linkUp(b); await asksMac(); mac.say({ op: "sync", do: "yes" }); await until("it waits for the browser", () => mac.sync.asks?.same); await sleep(300); ok("nor before somebody said yes in the browser", !keptHere()); await b.press("It is the same");
   const one = sum(logs.mac); await b.is(says(one), 20_000); await until("the Mac knows it is linked", () => mac.sync.on && mac.sync.computers.length === 1);
   ok("tazuna counts the same", near(mac.sync.computers[0].plan, one.plan) && near(mac.sync.computers[0].paid, one.paid) && mac.sync.computers[0].runs === one.n, [mac.sync.computers[0], one]);
   if (!windows) ok("the key is this user's file alone", (fs.statSync(path.join(share(macHome), "sync/sync.json")).mode & 0o77) === 0);
@@ -96,7 +103,7 @@ async function main() {
   const link = await until("a code in the terminal", () => /\b([A-HJ-NP-Z2-9]{4}) ([A-HJ-NP-Z2-9]{4})\b/.exec(t.flat())); if (shots) await t.page(path.join(shots, "terminal-code.html"));
   t.key("c"); const url = await until("c copies the link", () => fs.existsSync(path.join(pc.tmp, "clip")) && fs.readFileSync(path.join(pc.tmp, "clip"), "utf8")); ok("the link is this code's", url === `${SITE}/you/#link/${link[1]}${link[2]}`, url);
   await p.goto(url); number = await linkUp(b); ok("the code is out of the address", !p.url().includes("link/"), p.url()); await until("the terminal shows the number", () => t.has(number)); if (shots) await t.page(path.join(shots, "terminal-number.html"));
-  await b.press("It is the same"); await b.is("Two computers send their numbers here.", 20_000);
+  await b.press("It is the same"); await b.has("Now say so in tazuna too"); t.key("\r"); await sleep(400); ok("an enter says no yes in the terminal either", t.has(number) && !fs.existsSync(path.join(share(pc.home), "sync/sync.json"))); t.key("y"); await b.is("Two computers send their numbers here.", 20_000);
   const both = sum(logs.mac, logs.pc); await b.go("usage"); await b.is(says(both)); await until("the terminal has both", () => t.has(`covered ${usd(both.plan)} and you paid ${usd(both.paid)}`)); if (shots) await t.page(path.join(shots, "terminal-both.html"));
   await p.getByRole("radio", { name: /./ }).nth(4).click(); await b.is(says(sum(logs.mac))); await p.getByRole("radio", { name: "All computers" }).click();
 
@@ -122,9 +129,12 @@ async function main() {
   ok("the server has nothing that can be read", whole.length > 100_000 && !secrets.some((s) => whole.includes(s)), [whole.length, secrets.filter((s) => whole.includes(s)).length]);
 
   // unlinking from the page, from the terminal, and all of it gone
-  await b.go("computers"); await b.shot("computers"); const macRow = p.locator(".computers > li").first(); await macRow.getByRole("button", { name: "Unlink" }).click(); await macRow.locator(".sure .bad").click(); await b.is("One computer sends its numbers here."); await b.has("Sends nothing");
+  await b.go("computers"); await b.shot("computers"); const first = p.locator(".computers > li").first(); await first.getByRole("button", { name: "Unlink" }).click(); await first.locator(".sure .bad").click(); await b.is("One computer sends its numbers here."); await b.has("Sends nothing");
   await send(mac.env); mac.say({ op: "sync", do: "look" }); await until("the Mac hears it", () => mac.sync.on === false && mac.sync.ended); ok("and forgets the key and the others", !["sync.json", "others.json"].some((f) => fs.existsSync(path.join(share(macHome), "sync", f))), mac.sync);
-  await macRow.getByRole("button", { name: "Delete its numbers" }).click(); await macRow.locator(".sure .bad").click(); await until("one is left", async () => (await p.locator(".computers > li").count()) === 1); await b.go("usage"); await b.is(says(sum(logs.pc)));
+  // linked again, its old numbers do not count twice
+  mac.say({ op: "sync", do: "link" }); const again = await until("a code to link it again", () => mac.sync?.code?.code); await b.press("Link a computer"); await p.fill(".link input", again); await linkUp(b); await asksMac(); mac.say({ op: "sync", do: "yes" }); await b.press("It is the same");
+  await b.is("Two computers send their numbers here.", 20_000); await until("the old copy goes by itself", async () => (await p.locator(".computers > li").count()) === 2); await b.go("usage"); await b.is(says(three)); await b.go("computers");
+  mac.say({ op: "sync", do: "unlink" }); await until("the Mac unlinks itself", () => !keptHere()); await p.reload(); await b.is("One computer sends its numbers here."); const macRow = p.locator(".computers > li.gone"); await macRow.getByRole("button", { name: "Delete its numbers" }).click(); await macRow.locator(".sure .bad").click(); await until("one is left", async () => (await p.locator(".computers > li").count()) === 1); await b.go("usage"); await b.is(says(sum(logs.pc)));
   t.key("s"); await until("the terminal is alone", () => !t.has(usd(three.plan)) && t.has(`covered ${usd(sum(logs.pc).plan)}`)); t.key("u"); await until("it asks", () => t.has("Press u again to unlink")); if (shots) await t.page(path.join(shots, "terminal-unlink.html")); t.key("u"); await until("unlinked in the terminal", () => !fs.existsSync(path.join(share(pc.home), "sync/sync.json"))); await p.reload(); await b.go("computers"); await b.is("No computer sends its numbers here.");
   await b.go("account"); await b.press("Delete"); await b.press("Delete everything"); await b.is("Sign in"); await b.has("Everything is deleted."); ok("the browser took the passkey off its list", (await b.keys()).length === 0);
   await c.p.reload(); await c.is("Sign in"); await c.press("Continue with a passkey"); await c.has("This passkey opens no account here.");
@@ -133,7 +143,7 @@ async function main() {
 
 /** Whose passkey has no secret of its own: its six words come first, and open it in a new browser. */
 async function plain() {
-  const b = await browser("plain", false); await b.p.goto(`${SITE}/you/#link/ABCDEFGH`); await b.has("To link your computer, sign in or make an account."); await b.press("New here? Make an account"); await b.is("write down your recovery key"); await b.shot("must");
+  const b = await browser("plain", false); await b.p.goto(`${SITE}/you/#invite/${INVITE}`); await b.has("You are invited"); await b.p.evaluate(() => { location.hash = "link/ABCDEFGH"; }); await b.has("To link your computer, sign in or make an account."); await b.press("New here? Make an account"); await b.is("write down your recovery key"); await b.shot("must");
   const words = await sixOf(b); await b.press("I have written them down"); await b.is("Link your first computer."); await b.p.reload(); await b.is("Nothing here yet");
   const c = await browser("sealed", false); await c.bring(await b.keys()); await c.p.goto(`${SITE}/you/`); await c.press("Continue with a passkey"); await c.is("Almost in"); await c.shot("almost"); await c.p.reload(); await c.is("Almost in");
   await c.p.fill("textarea", words); await c.p.keyboard.press("Enter"); await c.is("Nothing here yet"); await c.p.reload(); await c.is("Nothing here yet");

@@ -7,7 +7,7 @@ with what, and how to run a server of your own. Not online yet.
 
 1. Send `/sync` (or Settings > Sync in the desktop app). It shows a code, and opens the website with it when you say so.
 2. The website asks for your passkey, or makes an account with one. On a computer without your passkey, type the code on one that is signed in already, a phone included.
-3. Both show a number of six digits. If it is the same, say so there: that is all.
+3. Both show a number of six digits. If it is the same, say so on both: `y` in the terminal, "It is the same" in the desktop app and on the website.
 
 The computer then sends what its run log holds so far, and from then on what is new: five minutes after a run at the latest while tazuna is open, and when it closes.
 
@@ -18,7 +18,9 @@ again. Beside that the computer's name, its system and tazuna's version. All of 
 
 Never sent: what you asked, answers, folders, file names, API keys. Settings, automations and chats are not synced.
 
-A computer counts the runs of its own log. Runs that another computer wrote into it (a copied data folder; `meta.machine`) are left out, so that nothing counts twice.
+A computer counts the runs of its own log. Runs that another computer wrote into it (a copied data folder; `meta.machine`) are left out.
+
+Unlink a computer and link it again, and it sends everything once more under a new name. The website then deletes the old copy: only when all of it is among the new one's numbers, to the last token.
 
 ## The parts
 
@@ -57,17 +59,35 @@ Records are AES-256-GCM. Each is bound to its computer and its place, so the ser
 The same exchange as with a phone (`src/phone/seal.rs`, `desktop/phone/seal.ts`), the browser in the phone's part. The first four letters of the code find the computer at the server, all eight prove that you saw its screen, and
 the number shows that nobody sits in between: the browser commits to its keys before it sees the computer's. Over that K goes to the computer. Only a signed-in browser that just used its passkey can add a computer.
 
-The number is also what protects you from a link somebody sends you: their code opens the same page, but your tazuna shows no number.
+**The number is what counts, on both sides.** The code only brings the two together: it is short, and a server that turned bad could work it out from what the browser says. What it cannot do is make both show one number, and neither side
+goes on before somebody said there that it is the same. The browser gives K to nobody before that; the computer takes no K before that, so nobody can hand it a key of their own and read what it sends. A code answers six first words
+at most and one whole one, then there is a new one, six in all: whoever sits in between has a few dozen guesses at one in a million.
+
+It also protects you from a link somebody sends you: their code opens the same page, but your tazuna shows no number.
 
 ## Who is trusted with what
 
 | | sees | could, if it turned against you |
 | --- | --- | --- |
-| The server | that an account has so many computers and passkeys, when each sends, how much, and the addresses they come from | hold numbers back, show older ones, or delete them. It cannot read, change or invent any |
+| The server | that an account has so many computers and passkeys, of which make each passkey is and when it was used last, when each computer sends, how much and for how many days, and the addresses they come from | hold numbers back, show older ones, or delete them; put a computer without numbers in your list. It cannot read, change or invent any |
 | The website's files | | **send your browser a changed page, and that page could read what you can read there** |
-| A computer you unlinked | nothing new: the server refuses it, and tazuna on it deletes K and the others' numbers | keep what it had, if it was changed not to delete it |
+| A computer you unlinked | nothing new: the server refuses it, and tazuna on it deletes K and the others' numbers | keep what it had, if it was changed not to delete it. K stays the same for the account's life: to be rid of it, delete the account and make a new one |
 
 The server and the website are the same place, as with any web app. If you would rather not trust ours, run your own.
+
+## What strangers can do
+
+The server runs on a free plan, so it has to be hard to use up:
+
+- An account takes a passkey and, until it is open to everyone (`OPEN`), an invitation: the word in the secret `INVITE`, brought as `/you/#invite/WORD`. There are at most `ACCOUNTS` of them, ten new ones a day from one address, and one
+  that never linked a computer is deleted after a week.
+- An account holds 20,000 records and 32 MB, writes 6,000 records a day, and gets four megabytes in one answer. A record is 32,000 letters at most: a day too large for that is sent with its sums and without its hours.
+- Whoever asks is counted by address, a computer by its name too, and what is too long is not read to its end.
+
+What is left is somebody with many addresses. When the plan's day is used up, only the accounts pause until midnight UTC: the website's own files do not count, and tazuna sends what waited the next day. Cloudflare can stop such a flood
+before it reaches the server: in the dashboard under Security, a rate limiting rule for `/api/*`.
+
+The computer does not trust the server either: an answer over 8 MB or of more than 10,000 parts is not read, no more than 40 computers are taken from one, and its texts are shown without control characters.
 
 ## A server of your own
 
@@ -79,7 +99,8 @@ npx wrangler login
 npm run deploy      # builds the website too
 ```
 
-`wrangler.jsonc` says at which address (`RP`, `ORIGINS`), and how many accounts there may be (`ACCOUNTS`). Then start tazuna once with `TAZUNA_SYNC=https://your.address` and link: it stays with the server it was linked at.
+`wrangler.jsonc` says at which address (`RP`, `ORIGINS`), and how many accounts there may be (`ACCOUNTS`). Choose a long random word and give it as `npx wrangler secret put INVITE`, then make your account at
+`https://your.address/you/#invite/WORD`. After that start tazuna once with `TAZUNA_SYNC=https://your.address` and link: it stays with the server it was linked at.
 
 **Another address later.** Passkeys belong to the address they were made at. The old one can vouch for the new one (`ORIGINS`, given out at `/.well-known/webauthn`), which Chrome and Safari follow; `RP` stays the old one. The recovery key
 opens the account at any address.
@@ -90,7 +111,7 @@ opens the account at any address.
 
 | | |
 | --- | --- |
-| `ask` | a challenge, good once and for five minutes; with `new`, the account's future name too |
+| `ask` | a challenge, good once and for five minutes; with `new` (and `invite`), the account's future name too |
 | `make`, `open`, `words` | an account made with a passkey; signed in with one; signed in with the recovery key |
 | `all` | the records since a number, the computers, the passkeys |
 | `sure` | the passkey once more. The next five minutes these are allowed: `computer`, `passkey`, `unpasskey`, `recovery`, `erase` |
@@ -105,6 +126,6 @@ All of them run here and cost nothing:
 | | |
 | --- | --- |
 | `cargo test sync::` | the sums against the usage page's, the seal, what a refused or unlinked computer does |
-| `node bench/sync_units.mjs` | what the server lets strangers do, on a stand-in runtime |
+| `node bench/sync_units.mjs` | what the server lets strangers do and how much, on a stand-in runtime; when the page deletes an old copy |
 | `node desktop/review/sync.mjs` | two computers (one as the desktop app runs tazuna, one in a terminal), the real worker, and browsers with passkeys of their own, end to end; then how the pages look, in Chromium and WebKit |
 | `ONLY=sync,synced node desktop/review/settings.cjs URL` | Settings > Sync and the usage page in the desktop app |

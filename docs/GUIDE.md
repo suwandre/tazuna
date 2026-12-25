@@ -108,7 +108,7 @@ A phone can't choose Full access, trust a folder or change settings. [How it wor
 See what tazuna used on all your computers, added up. Type `/sync` in the terminal, or open **Settings → Sync** in the desktop app, once on each computer:
 
 1. tazuna opens the website. A passkey signs you in: your fingerprint, face or PIN, no email and no password. The first time, it makes your account.
-2. Both show a number. If it is the same, say so on the website.
+2. Both show a number. If it is the same, say so on both: `y` in the terminal, **It is the same** in the desktop app and on the website.
 
 From then on `/sync`, **Usage** in the desktop app and the website show all of them, or one. New runs arrive within five minutes, and when you close tazuna.
 

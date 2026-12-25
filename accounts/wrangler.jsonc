@@ -16,7 +16,10 @@
     "ORIGINS": "https://tazuna.fyi",
     // where they are kept: in the European Union. For good: an account made elsewhere is not found here
     "WHERE": "eu",
-    // how many accounts there may be
+    // who may make one: "yes" is everybody. Before that whoever opens /you/#invite/WORD, the word being the secret INVITE
+    // (`npx wrangler secret put INVITE`); without it nobody
+    "OPEN": "",
+    // and how many there may be
     "ACCOUNTS": "1"
   },
   // the website (`npm run site:build` in desktop/): its files are served without the worker, and cost nothing

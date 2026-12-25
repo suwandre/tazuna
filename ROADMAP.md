@@ -347,6 +347,8 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   first. Two buttons at the door, not one, so that nobody makes a second account by accident. Linking takes the phone's exchange as it is, the browser in the phone's part: no new cryptography.
   One record per computer and UTC day, sent again when it changed: a send is one request, a busy computer makes about a hundred a day, and the free plan carries a hundred thousand. Accounts are kept in the EU, which has to be
   chosen before there is one. `ACCOUNTS` is 1 at first: only the user, until it was tried between the two computers.
+  A security review of its own found what the first build missed, all of it fixed the same day. The heaviest: the computer took the account's key from whoever knew the code, and a server that turned bad can work a code out. So the
+  number is confirmed on both sides now, one more key press for the user, and a code answers six first words at most. Sign-up needs an invitation until it is open, and what one account or address can use up of the free plan is bounded.
 - 2026-12-24, the website, a preview (`desktop/site/`, `npm run site`; nothing online). Two parts in one build: a public page that needs no script to be read, and what is behind the sign-in. It is made for everyone, but the
   sign-in is switched on only for the user at first (the user's yes). Signing in is a passkey: no email and no password means nothing to leak and nobody to write to; a computer is linked with `/sync` and a number both sides show, as
   with the phone. What a computer sends is one row per hour, model and way of paying, sealed before it leaves; API keys never leave, chats and automations are off until switched on. Costs a plan covered and costs paid are two

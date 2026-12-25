@@ -8,7 +8,8 @@
 //!
 //! `T` is a hash of both identities and both fresh keys; each side signs it, so neither can be talked into another
 //! conversation. In pairing the phone first sends `c`, a hash of what it will reveal: whoever sits in between has to choose
-//! its own keys before it sees the other side's, and has one guess at the number both screens show (one in a million).
+//! its own keys before it sees the other side's, and has one guess at the number both screens show (one in a million) for each
+//! first word that this side answers. So whoever calls `meet` says how many it answers before the code is used up.
 
 use crate::{mcpc::b64url, oauth::unb64url};
 use anyhow::{Context, Result, bail, ensure};

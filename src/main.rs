@@ -3182,8 +3182,12 @@ fn app_server(a: &Args) -> Result<()> {
                         }
                         // Settings > Sync: how it stands comes back as a `sync` line, and each step of linking
                         Some("sync") => {
-                            drop(linking.take());
-                            sync_op(cmd["do"].as_str().unwrap_or_default(), &mut linking, say_line);
+                            let what = cmd["do"].as_str().unwrap_or_default();
+                            // (a word on the number is for the code that is shown; anything else ends it)
+                            if !matches!(what, "yes" | "no") {
+                                linking = None;
+                            }
+                            sync_op(what, &mut linking, say_line);
                         }
                         Some("tazuna_phone") => {
                             let mut o = out.lock();
@@ -5180,12 +5184,15 @@ fn say_line(v: serde_json::Value) {
     let _ = o.flush();
 }
 
-/// What Settings > Sync and `/sync` ask: `look`, `link` (a code, until `linking` ends), `stop`, `send`, `unlink`. `say` hears how it
-/// stands, off the thread that asked: the server may take its time.
+/// What Settings > Sync and `/sync` ask: `look`, `link` (a code, until `linking` ends), `yes` and `no` (whether the number is the
+/// same), `stop`, `send`, `unlink`. `say` hears how it stands, off the thread that asked: the server may take its time.
 fn sync_op(what: &str, linking: &mut Option<sync::link::Linking>, say: impl Fn(serde_json::Value) + Send + 'static) {
     let Ok(base) = labels::dir() else { return };
     match what {
         "link" if !sync::linked(&base) => *linking = Some(sync::link::start(base, say)),
+        "yes" | "no" => if let Some(l) = linking {
+            l.answer(what == "yes");
+        },
         _ => {
             let what = what.to_string();
             std::thread::spawn(move || {

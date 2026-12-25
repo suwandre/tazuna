@@ -42,20 +42,20 @@ async function opened(k: CryptoKey, at: string, sealed: string): Promise<unknown
 
 // ---- what this browser keeps: the key it reads with, and the sealed records it has, so that a visit asks only for new ones
 
-type Kept = { a: string; /** opens records, and cannot be taken out of the browser */ reads: CryptoKey | null; /** the key itself, only where no passkey gives it back */ raw: Bytes | null; n: number; records: Map<string, [computer: string, box: string]> };
+type Kept = { a: string; /** opens records, and cannot be taken out of the browser */ reads: CryptoKey | null; /** the key itself, only where no passkey gives it back */ raw: Bytes | null; n: number; /** by computer and name */ records: Map<string, [computer: string, name: string, box: string]> };
 const db = () => new Promise<IDBDatabase>((yes, no) => { const r = indexedDB.open("tazuna", 1); r.onupgradeneeded = () => r.result.createObjectStore("kept"); r.onsuccess = () => yes(r.result); r.onerror = () => no(r.error); });
 async function store<T>(mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T | null> {
   // (a private window may have none: then it is asked again next time)
   try { const d = await db(); try { return await new Promise<T>((yes, no) => { const t = d.transaction("kept", mode), r = f(t.objectStore("kept")); t.oncomplete = () => yes(r.result); t.onerror = t.onabort = () => no(t.error); }); } finally { d.close(); } } catch { return null; }
 }
 let kept: Kept | null = null;
-const keep = () => store("readwrite", (s) => s.put(kept, "account"));
+const keep = () => store("readwrite", (s) => s.put(kept, "all"));
 /** The key itself, for as long as the server lets this page do what needs it. */
 let near: { k: Bytes; until: number } | null = null;
 const SURE = 4.5 * 60_000, holds = (k: Bytes) => { near = { k, until: Date.now() + SURE }; };
 
 async function came(a: string, k: Bytes | null, raw: boolean) {
-  const was = kept?.a === a ? kept : await store<Kept>("readonly", (s) => s.get("account")), same = was?.a === a ? was : null;
+  const was = kept?.a === a ? kept : await store<Kept>("readonly", (s) => s.get("all")), same = was?.a === a ? was : null;
   kept = { a, reads: k ? await base(k) : same?.reads ?? null, raw: k && raw ? k : same?.raw ?? null, n: same?.n ?? 0, records: same?.records ?? new Map() };
   if (k) holds(k); else if (kept.raw) holds(kept.raw);
   await keep();
@@ -96,10 +96,10 @@ async function make(rp: string, a: string, challenge: string, k: Bytes, not: str
   return { id: c.id, client: b64(new Uint8Array(r.clientDataJSON)), auth: b64(new Uint8Array(r.getAuthenticatorData())), key: b64(new Uint8Array(key)), alg: r.getPublicKeyAlgorithm(), lock: secret && (await lock(secret, "passkey", a, k)) };
 }
 
-/** An account of one's own, with its first passkey. */
-export async function signUp() {
-  const { rp, a, challenge } = await api<{ rp: string; a: string; challenge: string }>("ask", { new: true }), k = crypto.getRandomValues(new Uint8Array(32)), v = await make(rp, a, challenge, k);
-  await api("make", { a, ...v });
+/** An account of one's own, with its first passkey. `invite`: the word that lets somebody in before it is open to everyone. */
+export async function signUp(invite: string | null) {
+  const { rp, a, challenge } = await api<{ rp: string; a: string; challenge: string }>("ask", { new: true, invite }), k = crypto.getRandomValues(new Uint8Array(32)), v = await make(rp, a, challenge, k);
+  await api("make", { a, invite, ...v });
   await came(a, k, !v.lock);
 }
 export async function signIn() {
@@ -171,23 +171,23 @@ const KEEPERS: Record<string, string> = {
 /** Everything of the account that this browser can open. Null where nobody is signed in; "sealed" where its key is not here. */
 export async function load(): Promise<All | "sealed" | null> {
   type Got = { now: number; a: string; made: number; n: number; more: boolean; records: [string, string, string][]; computers: { id: string; about: string | null; made: number; seen: number | null; gone: number | null }[]; passkeys: { id: string; aaguid: string; made: number; used: number; opens: number }[]; by: string; words: number | null };
-  kept ??= await store<Kept>("readonly", (s) => s.get("account"));
+  kept ??= await store<Kept>("readonly", (s) => s.get("all"));
   let g: Got, news = false;
   for (;;) {
     try { g = await api<Got>("all", { since: kept?.n ?? 0 }); } catch (e) { if ((e as Refused).status === 401) { await forget(); return null; } throw e; }
     if (!kept || kept.a !== g.a) { const again = !!kept?.n; kept = { a: g.a, reads: null, raw: null, n: 0, records: new Map() }; if (again) continue; }
-    for (const [id, computer, box] of g.records) { kept.records.delete(id); kept.records.set(id, [computer, box]); news = true; }
+    for (const [id, computer, box] of g.records) { const at = `${computer} ${id}`; kept.records.delete(at); kept.records.set(at, [computer, id, box]); news = true; }
     kept.n = g.n;
     if (!g.more) break;
   }
   const there = new Set(g.computers.map((c) => c.id));
-  for (const [id, [c]] of kept.records) if (!there.has(c)) { kept.records.delete(id); news = true; }
+  for (const [at, [c]] of kept.records) if (!there.has(c)) { kept.records.delete(at); news = true; }
   if (news) await keep();
   if (!kept.reads) return "sealed";
   const k = await aes(kept.reads, "records"), hours = new Map<string, Hour[]>(g.computers.map((c) => [c.id, []]));
   let newest: All["newest"] = null;
   // (one that does not open is none of this account's making: left out)
-  const open = await Promise.all([...kept.records].map(async ([id, [computer, box]]) => ({ computer, box, v: (await opened(k, `record\n${computer}\n${id}`, box).catch(() => null)) as { day: number; rows: Hour[] } | null })));
+  const open = await Promise.all([...kept.records.values()].map(async ([computer, id, box]) => ({ computer, box, v: (await opened(k, `record\n${computer}\n${id}`, box).catch(() => null)) as { day: number; rows: Hour[] } | null })));
   for (const { computer, box, v } of open) if (v) { hours.get(computer)?.push(...v.rows); newest = { computer, day: v.day, rows: v.rows, box }; }
   const computers = await Promise.all(g.computers.map(async (c) => {
     const say = (c.about && ((await opened(k, `about\n${c.id}`, c.about).catch(() => null)) as Partial<Computer> | null)) || {}, text = (x: unknown, or: string) => (typeof x === "string" && x ? x.slice(0, 40) : or);
@@ -217,7 +217,7 @@ export async function erase(ids: string[]) {
 export const readCode = (t: string) => { const c = t.toUpperCase().replace(/[^A-Z0-9]/g, ""); return /^[A-HJ-NP-Z2-9]{8}$/.test(c) ? c : null; };
 const browser = () => { const u = navigator.userAgent, name = /Edg\//.test(u) ? "Edge" : /Firefox\//.test(u) ? "Firefox" : /Chrome\//.test(u) ? "Chrome" : /Safari\//.test(u) ? "Safari" : "A browser", on = /iPhone/.test(u) ? "iPhone" : /iPad/.test(u) ? "iPad" : /Android/.test(u) ? "Android" : /Mac OS/.test(u) ? "macOS" : /Windows/.test(u) ? "Windows" : /Linux/.test(u) ? "Linux" : ""; return on ? `${name} on ${on}` : name; };
 
-export type Linking = { number: string; /** the number is the same on both: the account's key goes to that computer */ yes: () => Promise<string>; close: () => void };
+export type Linking = { number: string; /** it is the same here: the account's key goes to that computer, which waits for a yes of its own */ yes: () => Promise<string>; /** whether that computer still waits */ there: () => boolean; close: () => void };
 /** Meets the computer that shows `code`. `gone`: it went away before it was linked. */
 export async function meet(code: string, ids: () => string[], gone: (why: string) => void): Promise<Linking> {
   const ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/link?p=${code.slice(0, 4)}&as=page`);
@@ -228,17 +228,17 @@ export async function meet(code: string, ids: () => string[], gone: (why: string
   const slow = setTimeout(() => end("That computer does not answer. Is tazuna still open there, with the code?"), 12_000);
   ws.onmessage = (e) => { const f = take; take = stop = null; f?.(e.data); };
   // (the browser does not tell why it was not let in: no computer shows that code, most of the time)
-  ws.onclose = () => end(opened_ ? "The computer went away. Send /sync there again." : "No computer shows this code. Look at it once more, or send /sync there again.");
+  ws.onclose = () => end(opened_ ? "Nothing was linked: that computer went away, or somebody there said that the number is another one." : "No computer shows this code. Look at it once more, or send /sync there again.");
   await new Promise<void>((yes, no) => { stop = no; ws.onopen = () => { opened_ = true; stop = null; yes(); }; });
   const ask = async (v: object): Promise<Said> => { const m = JSON.parse((await next(JSON.stringify(v))) as string); if (m.t) throw new Refused("That was not the whole code. The computer shows a new one now."); return m; };
   try {
     const { sealed, host, number } = await pair(await makeMe(), browser(), te.encode(code) as Bytes, true, ask);
     clearTimeout(slow);
-    return { number, close: () => { over = true; ws.close(); }, yes: async () => {
+    return { number, there: () => !over, close: () => { over = true; ws.close(); }, yes: async () => {
       const k = await key(ids()), { id } = await api<{ id: string }>("computer", { key: b64(host) });
       try { const got = (await sealed.open((await next(await sealed.seal({ k: b64(k), a: kept!.a, c: id }))) as ArrayBuffer)) as { ok?: boolean }; if (!got.ok) throw new Refused("That computer could not be linked."); }
       // it never heard: it is not left standing in the list
-      catch (e) { await api("unlink", { id }).then(() => api("forget", { id })).catch(() => {}); throw e; }
+      catch (e) { over = true; ws.close(); await api("unlink", { id }).then(() => api("forget", { id })).catch(() => {}); throw e; }
       over = true; ws.close();
       return id;
     } };

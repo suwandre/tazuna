@@ -4,7 +4,7 @@ import { render } from "preact";
 import { useEffect, useMemo, useRef, useState, type FunctionComponent } from "react";
 import { addPasskey, drop, erase, keepWords, leave, load, meet, needsWords, openWords, readCode, removePasskey, signIn, signUp, unlink, type All } from "./account.ts";
 import { Computers, First } from "./computers.tsx";
-import { real, type Me } from "./data.ts";
+import { real, twice, type Me } from "./data.ts";
 import { Door } from "./door.tsx";
 import { Look, Mark, type Acts } from "./parts.tsx";
 import { Account, Privacy, Words } from "./privacy.tsx";
@@ -26,18 +26,28 @@ export function Inside({ me, acts, code }: { me: Me; acts: Acts; code: string | 
 /** Whether somebody signed in here before: a stranger's visit asks the server nothing. */
 const known = { get: () => { try { return localStorage.getItem("in") === "1"; } catch { return true; } }, set: (on: boolean) => { try { if (on) localStorage.setItem("in", "1"); else localStorage.removeItem("in"); } catch { /* asked each time then */ } } };
 const codeIn = () => { const [what, c] = location.hash.slice(1).split("/"); return what === "link" ? readCode(c ?? "") : null; };
+/** The word that lets somebody make an account before that is open to everyone: `#invite/WORD`. */
+const inviteIn = () => { const [what, w] = location.hash.slice(1).split("/"); if (what !== "invite" || !w) return null; history.replaceState(null, "", location.pathname); return w; };
+/** Everything there is, without what would count twice. */
+async function fresh() {
+  const a = await load();
+  if (!a || a === "sealed") return a;
+  const old = twice(a);
+  for (const id of old) await drop(id);
+  return old.length ? load() : a;
+}
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 function Real() {
   const [all, setAll] = useState<All | null>(null), [state, set] = useState<"wait" | "away" | "out" | "sealed" | "words" | "in">(known.get() ? "wait" : "out"), [note, say] = useState(""), [why, setWhy] = useState("");
   // (a code is used once: it goes out of the address as soon as it is read)
-  const [code, setCode] = useState(codeIn), [visit, setVisit] = useState(0), now = useRef<All | null>(null);
+  const [code, setCode] = useState(codeIn), [invite, setInvite] = useState(inviteIn), [visit, setVisit] = useState(0), now = useRef<All | null>(null);
   const out = (words: string) => { known.set(false); now.current = null; setAll(null); say(words); set("out"); startOver(); history.replaceState(null, "", location.pathname); scrollTo(0, 0); };
   const got = (a: All) => { now.current = a; known.set(true); setAll(a); set((was) => (needsWords(a) ? "words" : was === "words" || was !== "in" ? "in" : was)); };
-  const look = async () => { const a = await load(); if (a === null) out(""); else if (a === "sealed") { known.set(true); set("sealed"); } else got(a); };
+  const look = async () => { const a = await fresh(); if (a === null) out(""); else if (a === "sealed") { known.set(true); set("sealed"); } else got(a); };
   const first = () => { set("wait"); look().catch((e) => { setWhy((e as Error).message); set("away"); }); };
   useEffect(() => {
-    const read = () => { const c = codeIn(); if (location.hash.startsWith("#link/")) { history.replaceState(null, "", "#computers"); if (c) { setCode(c); setVisit((n) => n + 1); } dispatchEvent(new HashChangeEvent("hashchange")); } };
+    const read = () => { const w = inviteIn(); if (w) setInvite(w); const c = codeIn(); if (location.hash.startsWith("#link/")) { history.replaceState(null, "", "#computers"); if (c) { setCode(c); setVisit((n) => n + 1); } dispatchEvent(new HashChangeEvent("hashchange")); } };
     read(); addEventListener("hashchange", read); if (known.get()) first();
     return () => removeEventListener("hashchange", read);
   }, []);
@@ -47,7 +57,7 @@ function Real() {
   const acts: Acts = {
     meet: (c, gone) => { setCode(null); return meet(c, ids, gone); },
     async linked(id) {
-      for (const end = Date.now() + 90_000; Date.now() < end; await wait(1200)) { const a = await load(); if (a && a !== "sealed" && a.computers.some((c) => c.id === id && c.seen)) return got(a); }
+      for (const end = Date.now() + 90_000; Date.now() < end; await wait(1200)) { const a = await fresh(); if (a && a !== "sealed" && a.computers.some((c) => c.id === id && c.seen)) return got(a); }
       throw new Error("It is linked, but nothing came from it yet. Is it online?");
     },
     async unlink(c) { await unlink(c.id!); await look(); }, async forget(c) { await drop(c.id!); await look(); },
@@ -60,7 +70,7 @@ function Real() {
   const alone = <header class="bar"><a class="name" href="../index.html"><Mark /><span>tazuna</span></a><nav aria-hidden="true" /><Look /></header>;
   if (state === "away") return <>{alone}<main class="page"><h1 class="said mid">Your numbers did not come.</h1><p class="note">{why}</p><p class="btns"><button class="btn main" type="button" onClick={first}>Try again</button></p></main></>;
   const enter = (f: () => Promise<void>) => async () => { await f(); say(""); await look(); };
-  if (state === "out" || state === "sealed") return <Door key={state} sealed={state === "sealed"} note={note || (code && state === "out" ? "To link your computer, sign in or make an account." : "")} ways={{ signIn: enter(signIn), signUp: enter(signUp), words: (t) => enter(() => openWords(t))(), leave: acts.leave }} />;
+  if (state === "out" || state === "sealed") return <Door key={state} sealed={state === "sealed"} note={note || (state !== "out" ? "" : code ? "To link your computer, sign in or make an account." : invite ? "You are invited: make an account." : "")} ways={{ signIn: enter(signIn), signUp: enter(() => signUp(invite)), words: (t) => enter(() => openWords(t))(), leave: acts.leave }} />;
   if (state === "words") return <>{alone}<main class="page"><h1 class="said mid">First, write down your recovery key.</h1><p class="note">Your numbers are sealed, and the passkey of this browser cannot open them. These six words can: every new browser asks for them once.</p><section class="wide"><Words acts={acts} done={() => {}} /></section></main></>;
   return <Inside key={visit} me={me!} acts={acts} code={code} />;
 }

@@ -54,6 +54,20 @@ export function real(all: All): Me {
     newest: all.newest && all.newest.rows.length ? { computer: computers.find((c) => c.id === all.newest!.computer)?.name ?? "", box: all.newest.box, rows: all.newest.rows.map(row) } : null };
 }
 
+/** Unlinked computers that are linked again under a new name: whatever they sent is among another one's, to the last token, but for
+ *  the hour that was still going on. They would count twice. */
+export function twice(all: All): string[] {
+  const rows = (id: string) => new Map((all.hours.get(id) ?? []).map((r) => [r.slice(0, 4).join("\n"), r])), on = all.computers.filter((c) => !c.gone).map((c) => rows(c.id));
+  return all.computers.filter((c) => {
+    if (!c.gone) return false;
+    const old = [...rows(c.id)], last = Math.max(...old.map(([, r]) => r[0]));
+    return on.some((now) => {
+      let equal = 0;
+      return old.every(([k, r]) => { const n = now.get(k), as = (f: (a: number, b: number) => boolean) => !!n && r.slice(4).every((x, i) => f(n[i + 4] as number, x as number)); if (as((a, b) => a === b)) return ++equal > 0; return r[0] === last && as((a, b) => a >= b); }) && equal > 0;
+    });
+  }).map((c) => c.id);
+}
+
 /** Numbers of this computer's own, only while the preview runs here (`node site/you/local.mjs` writes the file, git ignores it). */
 export async function mine(): Promise<Data | null> {
   if (!import.meta.env.DEV) return null;

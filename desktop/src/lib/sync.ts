@@ -6,7 +6,7 @@ export type SyncComputer = { id: string; name: string; system: string; version: 
 export type SyncState = {
   on: boolean; /** "tazuna.fyi" */ site: string;
   /** while it is being linked: what the website has to hear, and once a browser came, the number both show */
-  code?: { code: string; link: string } | null; asks?: { number: string; name: string } | null;
+  code?: { code: string; link: string } | null; asks?: { number: string; name: string; /** said here already */ same?: boolean } | null;
   /** why it is linked no more; what went wrong just now */
   ended?: string; error?: string;
   page?: string; computers?: SyncComputer[]; /** when it was sent last (seconds; 0: never) */ sent?: number; trouble?: string | null;

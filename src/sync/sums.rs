@@ -82,6 +82,17 @@ pub fn days(log: &str, machine: Option<&str>, off: impl Fn(i64) -> i64) -> BTree
     days
 }
 
+/// A day's rows without its hours: one for each model, provider and way of paying, at the day's first hour.
+pub fn folded(rows: &[Row]) -> Vec<Row> {
+    let mut all: BTreeMap<(&str, Option<&str>, bool), Row> = BTreeMap::new();
+    let first = rows.iter().map(|r| r.0).min().unwrap_or_default();
+    for r in rows {
+        let to = all.entry((&r.1, r.2.as_deref(), r.3)).or_insert_with(|| Row(first, r.1.clone(), r.2.clone(), r.3, 0.0, 0, 0, 0, 0, 0));
+        *to = Row(first, to.1.clone(), to.2.clone(), to.3, ((to.4 + r.4) * 1e9).round() / 1e9, to.5 + r.5, to.6 + r.6, to.7 + r.7, to.8 + r.8, to.9 + r.9);
+    }
+    all.into_values().collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
