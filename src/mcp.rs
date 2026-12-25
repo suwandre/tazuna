@@ -134,6 +134,8 @@ pub(crate) struct Server {
     left: Vec<(u32, String)>,
     /// This server's file for `left` (one engine can run several servers).
     left_at: PathBuf,
+    /// `--run`: what a command started with `nohup` stays when the task ends (`KEPT`), as the task may be to start a server.
+    keep: bool,
     /// Earlier conversations were read in a turn a chat handed over: no `fetch` after that.
     recalled: bool,
     /// Asked every 20 ms while a command runs: true stops it, with everything it started (the user's stop: esc, ctrl-c).
@@ -167,6 +169,31 @@ fn kill_matching(left: &[(u32, String)]) {
             crate::platform::kill(pid);
         }
     }
+}
+
+/// Said to the model in `--run`, after bash's description (engine.rs `tool_list`, `serve`): most of the servers models start
+/// have a plain `&` (166 of 212 background commands in the user's own-loop sessions, 2026-12-24).
+pub(crate) const KEEP_RULE: &str = " A server that must still run after you finish: start it with `nohup CMD > LOG 2>&1 &`.";
+
+/// What `--run` leaves running, by (pid, start time), from every server of this process (a subagent's ends before the run).
+static KEPT: std::sync::Mutex<Vec<(u32, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// A command that says its background processes are to outlive it. (`setsid` puts them in a group of their own, which is
+/// never looked at.)
+fn detaches(command: &str) -> bool {
+    command.split(|c: char| !(c.is_alphanumeric() || c == '_' || c == '-' || c == '.')).any(|w| w == "nohup" || w == "disown")
+}
+
+/// The kept processes that still run, for the end of `--run`: (pid, command line).
+pub(crate) fn still_running() -> Vec<(u32, String)> {
+    let kept = KEPT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if kept.is_empty() {
+        return vec![];
+    }
+    processes().into_iter().filter(|(pid, _, start)| kept.iter().any(|(p, s)| p == pid && s == start)).map(|(pid, ..)| {
+        let args = Command::new("ps").args(["-o", "args=", "-p", &pid.to_string()]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+        (pid, args.unwrap_or_default())
+    }).collect()
 }
 
 /// Owner-only, under the user's own data directory: never a shared /tmp, where another user could plant a list or a
@@ -222,7 +249,8 @@ impl Server {
     }
 
     pub(crate) fn new(cwd: PathBuf) -> Self {
-        Server { root: cwd.clone(), cwd, max: max_output(), cap: bash_cap(), saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None }
+        let keep = std::env::var_os("TAZUNA_HEADLESS").is_some();
+        Server { root: cwd.clone(), cwd, max: max_output(), cap: bash_cap(), saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep, recalled: false, stop: None }
     }
 
     /// One JSON-RPC message in, at most one reply out (notifications get none).
@@ -244,6 +272,9 @@ impl Server {
             "tools/list" => {
                 // a turn a chat handed to the agent (live.rs hand_off) may need the web: fetch too
                 let mut t = if earlier_only() { json!([]) } else { tools() };
+                if self.keep && let Some(d) = t[0]["description"].as_str().map(|d| format!("{d}{KEEP_RULE}")) {
+                    t[0]["description"] = json!(d);
+                }
                 if std::env::var_os("LEAN_FETCH").is_some() && let Some(list) = t.as_array_mut() {
                     list.push(fetch_tool());
                 }
@@ -287,6 +318,7 @@ impl Server {
             .map(|p| format!("\n[{p} is from the project root ({}), not from bash's directory ({})]", self.root.display(), self.cwd.display()))
             .unwrap_or_default();
         let s = |k: &str| a[k].as_str().unwrap_or_default();
+        let mut picture = None;
         let out: Result<String, String> = match name {
             "earlier" => match (crate::recall::offered(), earlier()) {
                 (crate::recall::Offer::Off, None) => return Err((-32000, format!("unknown tool {name}"))),
@@ -306,14 +338,23 @@ impl Server {
                 let default = if builds_or_tests(s("command")) { BUILD_TIMEOUT } else { BASH_TIMEOUT };
                 Ok(self.bash(s("command"), t.map_or(default, |t| Duration::from_secs(t.clamp(1, MAX_TIMEOUT)))))
             }
-            "read" => read_range(&a["offset"], &a["limit"]).and_then(|(o, l)| self.read(path.unwrap_or_default(), o, l)),
+            "read" => {
+                let path = path.unwrap_or_default();
+                match image_ext(&path) {
+                    Some(ext) => self.picture(path, ext).map(|(text, image)| {
+                        picture = image;
+                        text
+                    }),
+                    None => read_range(&a["offset"], &a["limit"]).and_then(|(o, l)| self.read(path, o, l)),
+                }
+            }
             "write" => write(&path.unwrap_or_default(), s("content")),
             "edit" => edit(&path.unwrap_or_default(), s("old"), s("new")),
             "fetch" => fetch(s("url")),
             _ => return Err((-32000, format!("unknown tool {name}"))),
         };
         Ok(match out {
-            Ok(text) => json!({"content": [{"type": "text", "text": again + &text + &moved}]}),
+            Ok(text) => json!({"content": std::iter::once(json!({"type": "text", "text": again + &text + &moved})).chain(picture).collect::<Vec<_>>()}),
             Err(e) => json!({"content": [{"type": "text", "text": again + &e + &moved}], "isError": true}),
         })
     }
@@ -356,12 +397,57 @@ impl Server {
         Ok(if self.seen.is_some() { format!("[read #{}]\n{text}", self.reads) } else { text })
     }
 
+    /// A picture for the model to look at: a line about it and the image as MCP carries it, or the line alone where the same
+    /// picture was read before. Read as text it was up to 30,000 characters of noise, and the model then took the picture
+    /// apart pixel by pixel in bash (Terminal-Bench's code-from-image: 44 turns, pi with the picture 4; 2026-12-24).
+    fn picture(&mut self, path: PathBuf, ext: &str) -> Result<(String, Option<Value>), String> {
+        let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let size = std::fs::metadata(&path).map_err(|e| io_err(&path, e))?.len();
+        let (media, data) = crate::live::image_to_send(&path, ext, size)
+            .map_err(|why| format!("{name} is a picture that can't be shown to you: {why}. Make a copy that fits in bash, or work on it there with an image library or OCR"))?;
+        self.reads += 1;
+        if let Some(seen) = self.seen.as_mut() {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            data.hash(&mut h);
+            match seen.insert((path.clone(), 0, 0), (h.finish(), self.reads)) {
+                Some((hash, n)) if hash == h.finish() => {
+                    seen.insert((path, 0, 0), (hash, n));
+                    return Ok((format!("[unchanged since read #{n} above: the same picture]"), None));
+                }
+                _ => {}
+            }
+        }
+        let pixels = crate::live::png_size(&path).map_or(String::new(), |(w, h)| format!(", {w}x{h} pixels"));
+        let number = if self.seen.is_some() { format!("read #{}: ", self.reads) } else { String::new() };
+        Ok((format!("[{number}the picture {name}{pixels}, shown to you with this result]"), Some(json!({"type": "image", "data": base64(&data), "mimeType": media}))))
+    }
+
     fn resolve(&self, p: &str) -> PathBuf {
         let p = Path::new(p);
         if p.is_absolute() { p.to_path_buf() } else { self.root.join(p) }
     }
 
+    /// Bash's directory is gone (a command removed the folder it stood in): every later command failed to start, with "No such
+    /// file or directory" and no word on why (79 calls in 4 of 148 Terminal-Bench runs, 56 in one, 2026-12-24). It goes
+    /// back to the project root. A command that begins with a `cd` to an absolute path runs there as asked; any other was
+    /// meant for the folder that is gone (`rm -rf *`), so it is not run in another one.
+    fn back_from_gone(&mut self, command: &str) -> Option<String> {
+        if self.cwd.is_dir() || !self.root.is_dir() {
+            return None;
+        }
+        let gone = std::mem::replace(&mut self.cwd, self.root.clone());
+        let to = command.trim_start().strip_prefix("cd ").map(|c| c.trim_start().trim_start_matches(['"', '\'']));
+        if to.is_some_and(|c| c.starts_with('/') || c.starts_with('~') || c.as_bytes().get(1) == Some(&b':')) {
+            return None;
+        }
+        Some(format!("[not run: bash's directory {} no longer exists. Bash is now in {}; send the command again if it is meant for there]", gone.display(), self.cwd.display()))
+    }
+
     fn bash(&mut self, command: &str, timeout: Duration) -> String {
+        if let Some(note) = self.back_from_gone(command) {
+            return note;
+        }
         // Git Bash's $PWD is /c/...; `pwd -W` gives the C:/... path Windows programs read
         let pwd = if cfg!(windows) { "$(pwd -W)" } else { "$PWD" };
         // model providers' keys are out of the command's environment, and unset after the login shell's profile too (it
@@ -408,7 +494,12 @@ impl Server {
             // the command finished; anything still in its process group was started in the background
             let group = child.id();
             let before = self.left.len();
-            self.left.extend(processes().into_iter().filter(|p| p.1 == group).map(|p| (p.0, p.2)));
+            let running = processes().into_iter().filter(|p| p.1 == group).map(|p| (p.0, p.2));
+            if self.keep && detaches(command) {
+                KEPT.lock().unwrap_or_else(|e| e.into_inner()).extend(running);
+            } else {
+                self.left.extend(running);
+            }
             if self.left.len() > before {
                 let lines: String = self.left.iter().map(|(p, s)| format!("{p} {s}\n")).collect();
                 let _ = std::fs::write(&self.left_at, lines);
@@ -519,7 +610,7 @@ pub(crate) fn tools() -> Value {
     json!([
         {"name": "bash", "description": "Run shell command. Working directory persists between calls. It stops after 120 s (test and build commands: 600 s) unless you give a timeout in seconds (up to 1800): give one for longer runs rather than running them in the background.",
          "inputSchema": {"type": "object", "properties": {"command": s, "timeout": i}, "required": ["command"]}},
-        {"name": "read", "description": "Read file: the whole file (up to 2000 lines) unless you give a 1-based offset or a limit. Use it rather than cat, head or sed. Relative paths start at the project root.",
+        {"name": "read", "description": "Read file: the whole file (up to 2000 lines) unless you give a 1-based offset or a limit. Use it rather than cat, head or sed. A PNG, JPEG, GIF or WebP file is shown to you as a picture. Relative paths start at the project root.",
          "inputSchema": {"type": "object", "properties": {"path": s, "offset": i, "limit": i}, "required": ["path"]}},
         {"name": "write", "description": "Write file, creating dirs. Relative paths start at the project root.",
          "inputSchema": {"type": "object", "properties": {"path": s, "content": s}, "required": ["path", "content"]}},
@@ -815,6 +906,25 @@ fn read_range(offset: &Value, limit: &Value) -> Result<(u64, Option<u64>), Strin
     }
 }
 
+/// The kind of picture a file is, by its first bytes (a name can lie, and a text file stays text), None: not one. A format
+/// no provider takes goes by its name: it is made to fit where that can be done, or said to be a picture.
+fn image_ext(path: &Path) -> Option<&'static str> {
+    let mut head = [0u8; 12];
+    let n = std::fs::File::open(path).ok()?.read(&mut head).ok()?;
+    let h = &head[..n];
+    let named = path.extension().unwrap_or_default().to_string_lossy().to_ascii_lowercase();
+    match h {
+        _ if h.starts_with(b"\x89PNG\r\n\x1a\n") => Some("png"),
+        _ if h.starts_with(b"\xff\xd8\xff") => Some("jpg"),
+        _ if h.starts_with(b"GIF87a") || h.starts_with(b"GIF89a") => Some("gif"),
+        _ if h.starts_with(b"RIFF") && h.ends_with(b"WEBP") => Some("webp"),
+        _ if h.starts_with(b"BM") && named == "bmp" => Some("bmp"),
+        _ if (h.starts_with(b"II*\0") || h.starts_with(b"MM\0*")) && matches!(named.as_str(), "tif" | "tiff") => Some("tiff"),
+        _ if n == 12 && &h[4..8] == b"ftyp" && matches!(named.as_str(), "heic" | "heif") => Some("heic"),
+        _ => None,
+    }
+}
+
 fn read(path: &Path, offset: u64, limit: Option<u64>, max: usize) -> Result<String, String> {
     let bytes = std::fs::read(path).map_err(|e| io_err(path, e))?;
     let text = String::from_utf8_lossy(&bytes);
@@ -913,6 +1023,56 @@ fn cap(s: &str, max: usize) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_picture_is_read_as_one_and_a_text_file_as_text() {
+        let dir = std::env::temp_dir().join(format!("tz-pic-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\x04\xb0\0\0\x03\x24\x08\x06\0\0\0";
+        for (name, bytes) in [("chart.png", &png[..]), ("photo", b"\xff\xd8\xff\xe0\0\x10JFIF\0\x01"), ("notes.png", b"just text\n"), ("tiny.png", b"")] {
+            std::fs::write(dir.join(name), bytes).unwrap();
+        }
+        let mut s = super::Server::new(dir.clone()).with_read_dedupe();
+        let mut read = |p: &str| s.call(&json!({"name": "read", "arguments": {"path": p}})).unwrap();
+        let r = read("chart.png");
+        assert_eq!(r["content"][0]["text"], "[read #1: the picture chart.png, 1200x804 pixels, shown to you with this result]");
+        assert_eq!(r["content"][1], json!({"type": "image", "data": super::base64(png), "mimeType": "image/png"}));
+        let r = read("chart.png");
+        assert!(r["content"].as_array().unwrap().len() == 1 && r["content"][0]["text"] == "[unchanged since read #1 above: the same picture]", "{r}");
+        assert_eq!(read("photo")["content"][1]["mimeType"], "image/jpeg", "by its bytes, not its name");
+        assert_eq!(read("notes.png")["content"], json!([{"type": "text", "text": "[read #4]\njust text"}]));
+        assert!(read("tiny.png")["content"].as_array().unwrap().len() == 1 && read("gone.png")["isError"] == true);
+        // too large for any provider: said, never its bytes
+        #[cfg(not(target_os = "macos"))]
+        {
+            std::fs::write(dir.join("big.png"), [&png[..], &vec![0; 5 << 20]].concat()).unwrap();
+            let r = read("big.png");
+            assert!(r["isError"] == true && r["content"][0]["text"].as_str().unwrap().contains("the most a provider takes"), "{r}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn bash_goes_on_after_its_directory_is_removed() {
+        let root = std::env::temp_dir().join(format!("tz-gone-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("work")).unwrap();
+        std::fs::write(root.join("keep.txt"), "k").unwrap();
+        let mut s = super::Server::new(root.clone());
+        let mut run = |c: &str| s.bash(c, std::time::Duration::from_secs(20));
+        let leave = |run: &mut dyn FnMut(&str) -> String| {
+            std::fs::create_dir_all(root.join("work")).unwrap();
+            run("cd work");
+            std::fs::remove_dir_all(root.join("work")).unwrap();
+        };
+        leave(&mut run);
+        let r = run("rm -rf *");
+        assert!(r.starts_with("[not run: bash's directory") && root.join("keep.txt").exists(), "meant for the folder that is gone: {r}");
+        assert!(run("ls").contains("keep.txt"), "in the project root from then on");
+        leave(&mut run);
+        let r = run(&format!("cd \"{}\" && ls", root.display().to_string().replace('\\', "/")));
+        assert!(r.contains("keep.txt") && !r.contains("not run"), "a cd to an absolute path needs no second try: {r}");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// A write is whole or not at all, and the file stays what it was: its rights, a link to it, its other names.
     #[cfg(unix)]
     #[test]
@@ -963,6 +1123,44 @@ mod tests {
         s.recalled = false;
         let r = s.call(&json!({"name": "fetch", "arguments": {"url": "http://127.0.0.1:9/x"}})).unwrap();
         assert!(r["content"][0]["text"] != NO_FETCH, "tried: {r}");
+    }
+
+    #[test]
+    fn nohup_and_disown_ask_to_outlive_the_command() {
+        for c in ["nohup python3 -m http.server > /tmp/log 2>&1 &", "cd app && nohup ./run.sh &", "(nohup x &)", "/usr/bin/nohup x &", "npm start & disown"] {
+            assert!(detaches(c), "{c}");
+        }
+        for c in ["python3 server.py &", "cat nohup.out", "tail -f app-nohup.log &", "grep -r no-hup ."] {
+            assert!(!detaches(c), "{c}");
+        }
+    }
+
+    /// A server the task was to start was ended by the next tazuna to start (own loop: `--run` kills its engine, which leaves
+    /// the list for `reap_left`; 6 of 6 runs, 2026-12-24) or with claude (its lean tool server ends by itself). Without
+    /// `nohup`, and in a live session, what is left still ends that way.
+    #[test]
+    #[cfg(unix)]
+    fn a_run_leaves_what_it_started_with_nohup() {
+        let runs = |pid: u32| processes().iter().any(|p| p.0 == pid);
+        let pid_of = |out: &str| out.lines().find_map(|l| l.strip_prefix("pid ")).and_then(|p| p.trim().parse::<u32>().ok()).unwrap();
+        for (keep, command, stays) in [(true, "nohup sleep 300 > /dev/null 2>&1 & echo pid $!", true), (true, "sleep 300 > /dev/null 2>&1 & echo pid $!", false),
+            (false, "nohup sleep 300 > /dev/null 2>&1 & echo pid $!", false)] {
+            let mut s = Server::new(std::env::temp_dir());
+            s.keep = keep;
+            let pid = pid_of(&s.bash(command, BASH_TIMEOUT));
+            assert!(runs(pid), "started: {command}");
+            let file = s.left_at.clone();
+            assert_eq!(file.exists(), !stays, "a later tazuna ends what the file names, so a kept one is not in it");
+            drop(s);
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(runs(pid), stays, "keep {keep}: {command}");
+            assert_eq!(still_running().iter().any(|(p, cmd)| *p == pid && cmd == "sleep 300"), stays, "named at the end of the run");
+            if stays {
+                crate::platform::kill(pid);
+                std::thread::sleep(Duration::from_millis(300));
+                assert!(!still_running().iter().any(|(p, _)| *p == pid), "one that ended since is not");
+            }
+        }
     }
 
     #[test]
@@ -1052,7 +1250,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tazuna-mcp-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("f.txt"), "line1\nline2\nline3\n").unwrap();
-        let mut s = Server { root: dir.canonicalize().unwrap(), cwd: dir.canonicalize().unwrap(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None };
+        let mut s = Server { root: dir.canonicalize().unwrap(), cwd: dir.canonicalize().unwrap(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         let ask = |s: &mut Server, req: &str| s.handle(req);
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#).unwrap(),
@@ -1061,7 +1259,7 @@ mod tests {
         assert_eq!(ask(&mut s, r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#), None);
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":2,"method":"tools/list"}"#).unwrap(),
-            r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"bash","description":"Run shell command. Working directory persists between calls. It stops after 120 s (test and build commands: 600 s) unless you give a timeout in seconds (up to 1800): give one for longer runs rather than running them in the background.","inputSchema":{"type":"object","properties":{"command":{"type":"string"},"timeout":{"type":"integer"}},"required":["command"]}},{"name":"read","description":"Read file: the whole file (up to 2000 lines) unless you give a 1-based offset or a limit. Use it rather than cat, head or sed. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"}},"required":["path"]}},{"name":"write","description":"Write file, creating dirs. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}},{"name":"edit","description":"Replace exact unique text in file. Use it for every change to an existing file, rather than sed or scripts. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"}},"required":["path","old","new"]}}]}}"#
+            r#"{"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"bash","description":"Run shell command. Working directory persists between calls. It stops after 120 s (test and build commands: 600 s) unless you give a timeout in seconds (up to 1800): give one for longer runs rather than running them in the background.","inputSchema":{"type":"object","properties":{"command":{"type":"string"},"timeout":{"type":"integer"}},"required":["command"]}},{"name":"read","description":"Read file: the whole file (up to 2000 lines) unless you give a 1-based offset or a limit. Use it rather than cat, head or sed. A PNG, JPEG, GIF or WebP file is shown to you as a picture. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"offset":{"type":"integer"},"limit":{"type":"integer"}},"required":["path"]}},{"name":"write","description":"Write file, creating dirs. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}},{"name":"edit","description":"Replace exact unique text in file. Use it for every change to an existing file, rather than sed or scripts. Relative paths start at the project root.","inputSchema":{"type":"object","properties":{"path":{"type":"string"},"old":{"type":"string"},"new":{"type":"string"}},"required":["path","old","new"]}}]}}"#
         );
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read","arguments":{"path":"f.txt","offset":2,"limit":1}}}"#).unwrap(),
@@ -1113,7 +1311,7 @@ mod tests {
 
     #[test]
     fn shrinks_long_output_and_saves_it() {
-        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 2000, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None };
+        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 2000, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         let out = s.bash("for i in $(seq 1 400); do echo \"=== RUN   TestN$i\"; echo \"--- PASS: TestN$i\"; done; echo '--- FAIL: TestBroken'; echo '    x_test.go:3: boom'; seq 1 500; exit 1", Duration::from_secs(30));
         assert!(out.chars().count() < 2600, "shrunk to about the cap: {}", out.chars().count());
         assert!(out.contains("--- FAIL: TestBroken") || out.contains("800 lines of passing-test output removed"), "{out}");
@@ -1128,14 +1326,14 @@ mod tests {
             assert_eq!(std::fs::metadata(dir).unwrap().permissions().mode() & 0o777, 0o700, "owner-only directory");
         }
         assert!(saved.contains("=== RUN   TestN1\n") && saved.contains("TestBroken"), "the full output is kept");
-        let mut off = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 0, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None };
+        let mut off = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 0, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         assert_eq!(off.bash("seq 1 3000 | wc -l", Duration::from_secs(60)).trim(), "3000");
         assert!(off.bash("seq 1 3000", Duration::from_secs(60)).chars().count() > 13000, "cap 0 leaves output alone");
     }
 
     #[test]
     fn timeout_kills_the_whole_command() {
-        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), recalled: false, stop: None };
+        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         let t0 = Instant::now();
         // the background sleep would outlive a plain kill of bash
         // the timeout covers the shell's start too: a login shell under a full parallel test run took over 500 ms to print

@@ -592,23 +592,55 @@ pub fn screen_size() -> Option<(u16, u16)> {
     None
 }
 
-/// A started command with everything it starts, to stop them together (`spawn_tree`). Unix: a process group of its own.
+/// Stops a command that shares tazuna's process group and everything it started, found by their parents.
+#[cfg(unix)]
+fn kill_with_children(pid: u32) {
+    let out = Command::new("ps").args(["-A", "-o", "pid=,ppid="]).stderr(std::process::Stdio::null()).output().map(|o| o.stdout).unwrap_or_default();
+    let rows: Vec<(u32, u32)> = String::from_utf8_lossy(&out).lines().filter_map(|l| {
+        let mut n = l.split_whitespace().filter_map(|n| n.parse().ok());
+        Some((n.next()?, n.next()?))
+    }).collect();
+    let (mut all, mut i) = (vec![pid], 0);
+    while i < all.len() {
+        let at = all[i];
+        all.extend(rows.iter().filter(|r| r.1 == at && r.0 != at).map(|r| r.0));
+        i += 1;
+    }
+    let _ = Command::new("kill").arg("-KILL").args(all.iter().map(u32::to_string)).stderr(std::process::Stdio::null()).status();
+}
+
+/// A started command with everything it starts, to stop them together. Unix: a process group of its own (`spawn_tree`), or
+/// found by their parents where ctrl-c must reach them with tazuna (`spawn_tree_here`: they stay in its group).
 /// Windows: a job, which every process started inside belongs to. `taskkill /T` follows parent ids, and a program that Git
 /// Bash starts names a parent that is already gone: Esc ended bash, and what it had started ran on (2026-12-23).
 #[derive(Clone)]
 pub struct Tree {
     pub pid: u32,
+    #[cfg(unix)]
+    own_group: bool,
     #[cfg(windows)]
     job: Option<std::sync::Arc<std::os::windows::io::OwnedHandle>>,
 }
 
 pub fn spawn_tree(cmd: &mut Command) -> std::io::Result<(std::process::Child, Tree)> {
+    start_tree(cmd, true)
+}
+
+/// `spawn_tree` in tazuna's own process group: ctrl-c ends it with a headless run.
+pub fn spawn_tree_here(cmd: &mut Command) -> std::io::Result<(std::process::Child, Tree)> {
+    start_tree(cmd, false)
+}
+
+fn start_tree(cmd: &mut Command, own_group: bool) -> std::io::Result<(std::process::Child, Tree)> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        let child = cmd.process_group(0).spawn()?;
+        if own_group {
+            cmd.process_group(0);
+        }
+        let child = cmd.spawn()?;
         let pid = child.id();
-        Ok((child, Tree { pid }))
+        Ok((child, Tree { pid, own_group }))
     }
     #[cfg(windows)]
     {
@@ -620,7 +652,7 @@ pub fn spawn_tree(cmd: &mut Command) -> std::io::Result<(std::process::Child, Tr
         let made = unsafe { job::CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
         let made = (!made.is_null()).then(|| unsafe { OwnedHandle::from_raw_handle(made) });
         // held until it is in the job: nothing it starts can come before that
-        let mut child = cmd.creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_SUSPENDED).spawn()?;
+        let mut child = cmd.creation_flags(if own_group { CREATE_NEW_PROCESS_GROUP } else { 0 } | CREATE_SUSPENDED).spawn()?;
         // SAFETY: both handles are open here
         let job = made.filter(|j| unsafe { job::AssignProcessToJobObject(j.as_raw_handle(), child.as_raw_handle()) } != 0);
         // SAFETY: as above; the process has the one thread it was created with
@@ -638,7 +670,11 @@ impl Tree {
     /// Stops the command and everything it started.
     pub fn kill(&self) {
         #[cfg(unix)]
-        let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", self.pid)]).stderr(std::process::Stdio::null()).status(); // (it said "No such process" over the screen)
+        if self.own_group {
+            let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", self.pid)]).stderr(std::process::Stdio::null()).status(); // (it said "No such process" over the screen)
+        } else {
+            kill_with_children(self.pid);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::io::AsRawHandle;
@@ -1336,15 +1372,17 @@ mod tests {
     fn a_tree_stops_with_all_the_command_started() {
         use std::io::BufRead;
         // a sleep in the background, one started by a shell of its own, and one in the foreground
-        let mut c = shell("sleep 30 & echo $!; sh -c 'sleep 30 & echo $!; wait' & sleep 30", &[]);
-        let (mut child, tree) = spawn_tree(c.stdout(std::process::Stdio::piped())).unwrap();
-        let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
-        let pids = [lines.next().unwrap().unwrap(), lines.next().unwrap().unwrap()];
-        assert!(pids.iter().all(|p| pid_lives(p)), "both run: {pids:?}");
-        let t0 = std::time::Instant::now();
-        tree.kill();
-        child.wait().unwrap();
-        assert!(t0.elapsed() < std::time::Duration::from_secs(5));
-        assert_eq!(pids.map(|p| pid_goes(&p)), [true, true], "gone with the command");
+        for spawn in [spawn_tree, spawn_tree_here] {
+            let mut c = shell("sleep 30 & echo $!; sh -c 'sleep 30 & echo $!; wait' & sleep 30", &[]);
+            let (mut child, tree) = spawn(c.stdout(std::process::Stdio::piped())).unwrap();
+            let mut lines = std::io::BufReader::new(child.stdout.take().unwrap()).lines();
+            let pids = [lines.next().unwrap().unwrap(), lines.next().unwrap().unwrap()];
+            assert!(pids.iter().all(|p| pid_lives(p)), "both run: {pids:?}");
+            let t0 = std::time::Instant::now();
+            tree.kill();
+            child.wait().unwrap();
+            assert!(t0.elapsed() < std::time::Duration::from_secs(5));
+            assert_eq!(pids.map(|p| pid_goes(&p)), [true, true], "gone with the command");
+        }
     }
 }

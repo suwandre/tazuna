@@ -1848,7 +1848,7 @@ export default function App() {
           onUndo={inTauri ? (turn) => core.undo(turn) : undefined} onRedo={inTauri ? (turn) => { core.redo(turn).catch(() => {}); } : undefined}
           onStop={inTauri ? stop : undefined} onChangeModel={inTauri ? () => { stop(); chooseModel(); } : undefined} onChooseModel={inTauri ? chooseModel : undefined}
           onProviders={inTauri ? (p) => { setKeyFocus(p ?? null); settingsAt("Providers"); } : undefined}
-          waiting={busy ? view?.waiting : null} provider={choice?.provider} /></SubOpen.Provider></MarkdownPeekCtx.Provider>}
+          waiting={busy ? view?.waiting : null} quietSince={busy ? view?.quiet_since : null} provider={choice?.provider} /></SubOpen.Provider></MarkdownPeekCtx.Provider>}
         </div>
         {diff && <DiffView diff={diff} onClose={() => setDiff(null)} />}
         {reviewing && <ReviewView draftKey={view?.session_id ?? active} start={reviewing} turns={(view?.changes ?? []).filter((c) => !c.undone).map((c) => c.turn)}

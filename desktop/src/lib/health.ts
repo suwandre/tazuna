@@ -22,9 +22,12 @@ export type Item = { key: string; provider: string; name: string; note?: string;
 
 const MONTHS = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-/** claude's /usage reset ("Nov 21 at 2:59am (Europe/Berlin)", "5:29pm (Europe/Berlin)": your own time zone) as a time. */
+/** claude's /usage reset as a time. The date and the time are separated by a comma ("Dec 26, 3am (Europe/Berlin)") or, in
+ * an older CLI, by "at" ("Nov 21 at 2:59am"); a time alone ("5:29pm (Europe/Berlin)") is in your own time zone. Without the
+ * comma the date was dropped and the weekly window counted down to the next day's clock time, a day early (the user, Windows
+ * with a newer claude, 2026-12-24); the 5-hour window hid it, its reset always being less than a day off. */
 export function parseReset(text: string, now = Date.now()): number | undefined {
-  const m = text.match(/(?:([A-Za-z]{3})\w*\s+(\d{1,2})\s+at\s+)?(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i);
+  const m = text.match(/(?:([A-Za-z]{3})\w*\s+(\d{1,2})(?:\s+at\s+|,\s*))?(\d{1,2})(?::(\d{2}))?\s*(am|pm)/i);
   if (!m) return undefined;
   const d = new Date(now);
   let h = Number(m[3]) % 12;
