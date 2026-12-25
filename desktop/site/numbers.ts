@@ -11,8 +11,13 @@ export const idle: Record<System, { first: number; list: [string, number][] }> =
   Linux: { first: 14, list: [["tazuna", 1.3], ["Dirge", 12.1], ["Claude Code", 27.1], ["Codex", 28.7], ["Maki", 29.0], ["Freehand", 33.7], ["pi", 74.8], ["OMP", 201.9], ["OpenCode", 248.7]] },
 };
 
-/** The eight work-shape tasks against Claude Code, same model and effort (CHANGELOG, 0.4.24): cost in dollars, tazuna's then Claude Code's, and Astra's scores in the same order. */
-export const pairs: [string, number, number, number, number][] = [["Opus, high", 16.51, 21.25, 9.0, 9.04], ["Opus, medium", 10.34, 13.62, 8.56, 8.42], ["Opus, low", 5.37, 7.39, 8.46, 8.21], ["Sonnet, high", 5.95, 7.23, 8.71, 8.77]];
+/** The eight work-shape tasks against Claude Code, same model and effort (CHANGELOG, 0.4.24): what each task cost in dollars, its three runs
+ *  together, tazuna's then Claude Code's (round-0424/results-shapes.jsonl), and Astra's scores in the same order. */
+export const pairs: [string, number[], number[], number, number][] = [
+  ["Opus, low", [0.3068, 0.232, 0.2664, 0.9497, 0.8815, 0.9148, 1.1604, 0.6566], [0.5319, 0.4687, 0.5264, 1.2278, 1.2355, 1.15, 1.3815, 0.8668], 8.46, 8.21],
+  ["Opus, medium", [0.3771, 0.4324, 0.4019, 1.6069, 1.6025, 1.8255, 2.8367, 1.2579], [0.6697, 0.7611, 0.7476, 2.018, 2.2074, 2.1646, 3.2709, 1.778], 8.56, 8.42],
+  ["Opus, high", [0.4627, 0.6131, 0.5457, 2.171, 2.689, 2.958, 3.8285, 3.2447], [0.7889, 0.851, 0.8677, 2.6385, 3.5096, 3.1355, 6.2719, 3.1826], 9.0, 9.04],
+  ["Sonnet, high", [0.1595, 0.2281, 0.2011, 0.6972, 0.991, 1.2247, 1.4436, 1.0028], [0.2818, 0.3668, 0.2943, 1.0417, 1.3841, 1.1925, 1.6905, 0.9778], 8.71, 8.77]];
 
 /** Five own loops on DeepSeek V4.1 Flash, the same eight tasks (bench/realwork/round-0424/results-shapes.jsonl): each task's hidden tests, and
  *  every run that missed some, as [low effort, task, run, how many]. */
@@ -20,13 +25,27 @@ export type Miss = [number, number, number, number];
 export const tasks: [string, number][] = [["sequencing", 12], ["climate stations", 12], ["accounts", 11], ["household tax", 14], ["booking service", 17], ["link shortener", 24], ["site generator", 23], ["scheduler", 23]];
 export const loops: [string, Miss[]][] = [["tazuna", []], ["OpenCode", [[1, 3, 1, 6], [1, 5, 1, 1], [1, 5, 2, 1]]], ["pi", [[0, 0, 0, 1], [0, 3, 0, 8], [1, 6, 0, 1]]], ["Freehand", [[0, 3, 1, 6], [1, 0, 0, 1], [1, 3, 0, 6], [1, 6, 0, 1]]], ["OMP", [[1, 1, 2, 2], [1, 2, 0, 3], [1, 2, 2, 6], [1, 3, 1, 7]]]];
 
-/** The newest round, 2026-12-24 (bench/LOOPS.md, "The own loop against OMP and pi"): DeepSeek V4.1 Flash at high, twenty tasks, two runs each.
- *  Dollars a run, minutes a run, runs that passed every hidden test of 40. */
-export const newest: [string, number, number, number][] = [["tazuna", 0.0152, 8.7, 36], ["pi", 0.0181, 9.9, 35], ["OMP", 0.0237, 14.4, 36]];
+/** What each task cost, in the order of the round's list. */
+export type Round = { tasks: string[]; bills: [who: string, each: number[]][] };
+/** The newest round, 2026-12-24 (bench/LOOPS.md, "The own loop against OMP and pi"; round-0150/results-own3.jsonl): twenty tasks at high effort, each
+ *  the mean of its two runs, at one list price. All three solved 35 or 36 of 40 (OMP's one timeout counts in that, and has no cost). */
+export const newest: Round = {
+  tasks: ["Caddy", "Hugo", "Hugo", "k6", "Prometheus", "Terraform", "Caddy", "Caddy", "Prometheus", "rclone", "Telegraf", "Caddy", "just", "bat", "Black", "NetworkX", "Django", "tRPC", "Astro", "Astro"],
+  bills: [["tazuna", [0.0044, 0.0155, 0.0233, 0.0154, 0.0149, 0.0096, 0.0084, 0.009, 0.039, 0.0181, 0.0048, 0.0138, 0.0078, 0.0078, 0.0209, 0.0356, 0.0074, 0.0162, 0.0112, 0.0213]],
+    ["pi", [0.0043, 0.0124, 0.0459, 0.0136, 0.02, 0.0058, 0.0077, 0.0069, 0.0606, 0.02, 0.0085, 0.0055, 0.0104, 0.009, 0.0141, 0.0658, 0.0092, 0.0186, 0.0112, 0.0115]],
+    ["OMP", [0.0051, 0.0193, 0.0263, 0.0435, 0.0248, 0.0072, 0.0165, 0.0124, 0.0765, 0.0166, 0.0094, 0.0157, 0.0167, 0.0201, 0.0176, 0.0564, 0.011, 0.0176, 0.0341, 0.0282]]],
+};
 
-/** The round before it, 2026-12-18: fourteen tasks at high and at low effort, three runs each = 84 runs an agent, the same DeepSeek V4.1 Flash. Dollars
- *  for all of them at one list price ($0.30 in, $0.006 from the cache, $1.20 out a million), from the tokens in round-0424's rows. */
-export const before: [string, number][] = [["tazuna", 3.82], ["pi", 3.94], ["OpenCode", 4.01], ["Freehand", 4.12], ["OMP", 4.74]];
+/** The round before it, 2026-12-18: fourteen tasks, three runs at high and three at low effort together = 84 runs an agent, the same DeepSeek V4.1
+ *  Flash at one list price ($0.30 in, $0.006 from the cache, $1.20 out a million), from the tokens in round-0424's rows. */
+export const before: Round = {
+  tasks: ["sequencing", "accounts", "climate stations", "household tax", "booking service", "site generator", "link shortener", "scheduler", "Caddy", "Hugo", "Prometheus", "k6", "Hugo", "Terraform"],
+  bills: [["tazuna", [0.0362, 0.0594, 0.072, 0.3394, 0.1269, 0.3645, 0.2838, 0.209, 0.1572, 0.4257, 0.4097, 0.3994, 0.7079, 0.2247]],
+    ["pi", [0.0274, 0.0588, 0.0576, 0.4286, 0.112, 0.3339, 0.2705, 0.1901, 0.1705, 0.4717, 0.4023, 0.5652, 0.6031, 0.2519]],
+    ["OpenCode", [0.0381, 0.0566, 0.0484, 0.3738, 0.1422, 0.3449, 0.2635, 0.1577, 0.158, 0.4114, 0.4648, 0.6676, 0.6597, 0.2196]],
+    ["Freehand", [0.034, 0.0863, 0.0714, 0.3734, 0.1379, 0.4188, 0.3219, 0.1727, 0.1518, 0.4682, 0.4934, 0.4987, 0.6973, 0.189]],
+    ["OMP", [0.0388, 0.0597, 0.0727, 0.4145, 0.2053, 0.4124, 0.3501, 0.2186, 0.1774, 0.4599, 0.6212, 0.5683, 0.9093, 0.2358]]],
+};
 
 /** One line of a comparison: [what, tazuna's, theirs, unit, how it is said]. `less` and `faster`: lower is better, said as times from twice on and as
  *  percent below that; `share`: lower is better, always in percent; `count` and `score`: higher is better. Who is ahead comes from the numbers. */
@@ -56,4 +75,4 @@ export const pc: Record<System, Record<string, Five>> = {
 export const beside: Record<System, number> = { macOS: 54.4, Windows: 55.9, Linux: 38.3 };
 
 /** The desktop app's newest release: its files carry the number in their names (set it when one comes out, before the site is built). */
-export const app = "0.16.5";
+export const app = "0.16.6";

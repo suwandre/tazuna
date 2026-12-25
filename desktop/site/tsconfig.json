@@ -1,6 +1,6 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": { "noEmit": true, "allowImportingTsExtensions": true, "jsxImportSource": "preact", "paths": { "react": ["../node_modules/preact/compat"], "react-dom": ["../node_modules/preact/compat"] } },
-  "exclude": ["vite.config.ts"],
+  "exclude": ["vite.config.ts", "window"],
   "include": [".", "../node_modules/vite/client.d.ts"]
 }

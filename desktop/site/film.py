@@ -1,7 +1,7 @@
 """The recordings, small enough for the page (each line of the screen kept once, each screen as the lines that changed):
-`python3 desktop/site/film.py OUT` writes film.json from film.mjs's and terminal.html, the screen as it asks, for a page without script;
+`python3 desktop/site/film.py OUT` writes film.json from film.mjs's and terminal.html, the screen as it asks, for a page without script, with their colours in film.css;
 `python3 desktop/site/film.py OUT views` writes views.json from views.mjs's two cockpit.html, its last screen, and place.html,
-the screen after the first message."""
+the screen after the first message, with twin.css."""
 import html, json, re, sys
 from pathlib import Path
 
@@ -11,9 +11,43 @@ HOME = re.compile(r"/[^\s\"]*/work/(?=api-gateway)")  # (the folder it was recor
 load = lambda n: [json.loads(HOME.sub("~/work/", l.replace(f'"{GROUND}"', '"default"'))) for l in open(out / f"{n}.jsonl")]
 lines, seen = [], {}
 
+# Recorded in the dark, shown in both looks: tazuna's two palettes (src/ui/mod.rs, DARK and LIGHT) and what it mixes from them, each dark colour with its
+# light one. In between are the frames of a fade or a flash: they are found on the line between two of these, and lie at the same place between the light two.
+INK = {"ece8df": "23221e", "d2cdc2": "3f3c35", "afaa9e": "5b574f", "a29d95": "625e56", "7fb0d0": "1d5f86", "e0b46a": "8c5811", "e08b7f": "aa4236", "7cc08f": "347045", "3a3731": "d8d2c5", "ffffff": "0f0e0c"}
+BACK = {GROUND: "fffefb", "211f1b": "f3f0e8", "2a2823": "ebe7de", "273127": "dde8dd", "3d5742": "b3cfb9", "372924": "f3dfda", "63423c": "e2b9b2", "2a2824": "2a2824", "7fb0d0": "1d5f86"}
+rgb, code = lambda c: [int(c[i:i + 2], 16) for i in (0, 2, 4)], lambda v: "".join(f"{round(x):02x}" for x in v)
+used = {"a": {}, "b": {}}  # (inks and grounds, each with the number its class carries)
+
+
+def light(c, table):
+    if c.endswith("!"):  # (on the badge, which is dark in both looks)
+        return c[:-1]
+    if c in table:
+        return table[c]
+    if table is BACK:
+        raise SystemExit(f"a new ground: {c}")
+    best = None
+    for a, x in [*BACK.items(), *INK.items()]:
+        for b, y in INK.items():
+            p, q, v = rgb(a), rgb(b), rgb(c)
+            d = [n - m for m, n in zip(p, q)]
+            if not (long := sum(n * n for n in d)):
+                continue
+            t = min(1, max(0, sum((o - m) * n for o, m, n in zip(v, p, d)) / long))
+            off = sum((o - m - n * t) ** 2 for o, m, n in zip(v, p, d))
+            if best is None or off < best[0] - .5:
+                best = off, code([m + (n - m) * t for m, n in zip(rgb(x), rgb(y))])
+    if best[0] > 30:
+        raise SystemExit(f"a new colour: {c}, off by {best[0]:.0f}")
+    return best[1]
+
+
+def name(kind, c):
+    return f"{kind}{used[kind].setdefault(c, len(used[kind]))}"
+
 
 def look(fg, bg, bold):
-    return ";".join(x for x in (fg != "default" and f"color:#{fg}", bg != "default" and f"background:#{bg}", bold and "font-weight:500") if x)
+    return " ".join(x for x in (fg != "default" and name("a", fg + "!" * (bg == "2a2824")), bg != "default" and name("b", bg), bold and "k") if x)
 
 
 def signs(t):
@@ -27,7 +61,7 @@ def line(runs):
         runs.pop()
     if runs and runs[-1][2] == "default":
         runs[-1][0] = runs[-1][0].rstrip()
-    text = "".join(f'<i style="{s}">{signs(t)}</i>' if (s := look(f, b, w)) and t.strip() or b != "default" else signs(t) for t, f, b, w in runs)
+    text = "".join(f'<i class="{s}">{signs(t)}</i>' if (s := look(f, b, w)) and t.strip() or b != "default" else signs(t) for t, f, b, w in runs)
     if text not in seen:
         seen[text] = len(lines)
         lines.append(text)
@@ -47,8 +81,10 @@ def pack(frames, before, longest=900):
     return reel, before
 
 
-def told(film):
-    print({k: (len(v), sum(f[0] for f in v) if k != "lines" else "") for k, v in film.items()}, "characters:", "".join(sorted({c for l in lines for c in html.unescape(l) if ord(c) > 126})))
+def told(film, kind):
+    """What was written, and its colours with both looks' values (each part of the page has a sheet of its own: the views' comes with them)."""
+    (here / f"{kind}.css").write_text("".join(f".{kind} .{k}{n}{{{'color' if k == 'a' else 'background'}:light-dark(#{light(c, INK if k == 'a' else BACK)},#{c.rstrip('!')})}}\n" for k, all in used.items() for c, n in all.items()))
+    print({k: (len(v), sum(f[0] for f in v) if k != "lines" else "") for k, v in film.items()}, {k: len(v) for k, v in used.items()}, "characters:", "".join(sorted({c for l in lines for c in html.unescape(l) if ord(c) > 126})))
 
 
 if sys.argv[2:] == ["views"]:
@@ -60,7 +96,7 @@ if sys.argv[2:] == ["views"]:
     page("cockpit", stop)
     page("place", pack(load("place"), None)[1])
     (here / "views.json").write_text(json.dumps(film, ensure_ascii=False, separators=(",", ":")) + "\n")
-    told(film)
+    told(film, "twin")
     sys.exit()
 
 yes, no = load("yes"), load("no")
@@ -70,4 +106,4 @@ ask, stop = pack(part(yes, "yes", False), None)
 film = {"ask": ask, "yes": pack(part(yes, "yes", True), stop)[0], "no": pack(part(no, "no", True), stop)[0], "lines": lines}
 (here / "film.json").write_text(json.dumps(film, ensure_ascii=False, separators=(",", ":")) + "\n")
 (here / "terminal.html").write_text("".join(f"<div>{lines[n]}</div>" for n in stop) + "\n")
-told(film)
+told(film, "film")

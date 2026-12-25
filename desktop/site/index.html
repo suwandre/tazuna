@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>tazuna, a coding agent you hold the reins of</title>
-<meta name="description" content="The coding agent that gets more out of your model and takes less out of your wallet: the same work as in Claude Code for up to 27% less. In your terminal, on your desktop and on your phone.">
+<meta name="description" content="The coding agent that gets more out of your model and takes less out of your wallet: the same work for up to 36% less than other agents, and up to 27% less than Claude Code. In your terminal, on your desktop and on your phone.">
 <meta name="theme-color" content="#171613">
 <link rel="icon" href="../phone/public/icon.svg" type="image/svg+xml">
 <link rel="preload" href="./fonts/sans.woff2" as="font" type="font/woff2" crossorigin>
 <script>document.documentElement.classList.add("js"); try { if (localStorage.getItem("look") === "light") document.documentElement.dataset.look = "light"; } catch {}</script>
-<link rel="stylesheet" href="./base.css"><link rel="stylesheet" href="./site.css">
+<link rel="stylesheet" href="./base.css"><link rel="stylesheet" href="./site.css"><link rel="stylesheet" href="./film.css"><link rel="stylesheet" href="./twin.css">
 </head>
 <body>
 <a class="skip" href="#main">Skip to the page</a>
@@ -38,13 +38,13 @@
         <p class="hint">Or in your terminal, a 4.8 MB download.</p>
       </div>
       <ul class="why">
-        <li><a href="#cost"><b>Up to 27%</b><i class="mini cents"></i><span>cheaper than Claude Code, for the same work with the same model</span></a></li>
+        <li><a href="#cost"><b>Up to 36%</b><i class="mini cents"></i><span>cheaper than other agents, and up to 27% cheaper than Claude Code</span></a></li>
         <li><a href="#tests"><b>816 of 816</b><i class="mini gone"></i><span>hidden tests passed. Four others missed 8 to 18</span></a></li>
         <li><a href="#memory"><b>Up to 21x</b><i class="mini tens"></i><span>lighter than Claude Code at rest: 1.3 MiB on Linux, not 27.1</span></a></li>
       </ul>
     </div>
     <div class="device">
-      <div class="glass"><p class="title"><i></i><i></i><i></i><span>api-gateway</span></p><pre role="img" aria-label="tazuna in a terminal. Asked to fix a failing test and push it, it found the cause, changed the test and ran it. The push was turned down, and now it wants to force it: Allow this command? git push --force rewrites the remote's history."><!--terminal--></pre></div>
+      <div class="glass"><p class="title"><i></i><i></i><i></i><span>api-gateway</span></p><pre class="film" role="img" aria-label="tazuna in a terminal. Asked to fix a failing test and push it, it found the cause, changed the test and ran it. The push was turned down, and now it wants to force it: Allow this command? git push --force rewrites the remote's history."><!--terminal--></pre></div>
       <div class="ask" role="group" aria-label="Your answer"><p aria-live="polite"></p><span></span></div>
     </div>
   </div>
@@ -52,46 +52,43 @@
 
 <section class="views" id="terminal">
   <div class="top"><h2>Lean, or guns blazing. <span>Your call.</span></h2><div><p>One terminal, two views of the same work. <kbd>Ctrl</kbd><kbd>T</kbd> takes you from one to the other, even in the middle of a run.</p></div></div>
+  <div class="ways" role="group" aria-label="The view">
+    <div class="row"><button type="button">Zen</button><button type="button">Cockpit</button></div>
+    <div class="about"><p>Your words, its answer, what changed. Every step folds away until you want it.</p><p>Cost, context, cache, tokens a second, every tool and every file, live while it works.</p></div>
+  </div>
   <div class="both">
     <p class="title"><i></i><i></i><i></i><span>api-gateway</span></p>
-    <div class="screen" role="img" aria-label="The same work in tazuna's two terminal views. Zen shows the message, the answer and what changed. Cockpit adds every step, and beside it the cost, the context, the tokens, the tools and the files."><pre class="zen"></pre><pre class="pit"><!--cockpit--></pre></div>
+    <div class="screen" role="img" aria-label="The same work in tazuna's two terminal views. Zen shows the message, the answer and what changed. Cockpit adds every step, and beside it the cost, the context, the tokens, the tools and the files."><pre class="zen twin"></pre><pre class="pit twin"><!--cockpit--></pre></div>
     <button class="seam" type="button" role="slider" aria-label="How much of the screen is Zen" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><i></i></button>
-  </div>
-  <div class="ways" role="group" aria-label="The view">
-    <button type="button"><b>Zen</b><span>Your words, its answer, what changed. Every step folds away until you want it.</span></button>
-    <button type="button"><b>Cockpit</b><span>Cost, context, cache, tokens a second, every tool and every file, live while it works.</span></button>
   </div>
 </section>
 
 <section class="app-part" id="desktop">
-  <div class="top"><h2>A desktop app <span>you'll want to keep open.</span></h2><div><p>The same tazuna in a window of its own, for macOS, Windows and Linux.</p><div class="get small"><a class="btn full app" href="https://github.com/suwandre/tazuna/releases"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span>Download the app</span></a></div></div></div>
+  <div class="top"><h2>A desktop app <span>you'll want to keep open.</span></h2><div><p>The same tazuna in a window of its own, for macOS, Windows and Linux.<span class="try"> This one is live: click around.</span></p><div class="get small"><a class="btn full app" href="https://github.com/suwandre/tazuna/releases"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg><span>Download the app</span></a></div></div></div>
+  <div class="ways" role="group" aria-label="What the window shows">
+    <div class="row"><button type="button">Conversation</button><button type="button">Side chat</button><button type="button">Review</button><button type="button">Automations</button><button type="button">Models</button><button type="button">Usage</button></div>
+    <div class="about"><p>Every step it took, folded away until you ask.</p><p>A quick question beside the work, while the work goes on.</p><p>Write on a line, and it goes back as your next message.</p><p>Work that starts by itself, and what came of it.</p><p>Everything you can reach, with its price beside it.</p><p>What you spent, by day and by model.</p></div>
+  </div>
   <div class="tilt"><div class="window">
     <figure class="on"><img class="l" loading="lazy" src="./img/talk-light.avif" width="2240" height="1400" alt=""><img class="d" loading="lazy" src="./img/talk-dark.avif" width="2240" height="1400" alt="A conversation in tazuna's window: the message, every step it took with the lines it changed, and the answer."></figure>
+    <figure><img class="l" loading="lazy" src="./img/side-light.avif" width="2240" height="1400" alt=""><img class="d" loading="lazy" src="./img/side-dark.avif" width="2240" height="1400" alt="The side chat: a question answered beside the conversation it is about."></figure>
     <figure><img class="l" loading="lazy" src="./img/review-light.avif" width="2240" height="1400" alt=""><img class="d" loading="lazy" src="./img/review-dark.avif" width="2240" height="1400" alt="The review: the changed file, line by line."></figure>
     <figure><img class="l" loading="lazy" src="./img/automations-light.avif" width="2240" height="1400" alt=""><img class="d" loading="lazy" src="./img/automations-dark.avif" width="2240" height="1400" alt="Automations: a review of what waits, nightly tests and a morning brief, each with its last result."></figure>
     <figure><img class="l" loading="lazy" src="./img/models-light.avif" width="2240" height="1400" alt=""><img class="d" loading="lazy" src="./img/models-dark.avif" width="2240" height="1400" alt="The choice of a model, over a conversation: Claude's models on your plan, a free one on this computer, and the providers."></figure>
     <figure><img class="l" loading="lazy" src="./img/usage-light.avif" width="2240" height="1400" alt=""><img class="d" loading="lazy" src="./img/usage-dark.avif" width="2240" height="1400" alt="Usage: what thirty days cost, by day and by model, and how much of it came from the cache."></figure>
   </div></div>
-  <div class="ways" role="group" aria-label="What the window shows">
-    <button type="button"><b>Conversation</b><span>Every step it took, folded away until you ask.</span></button>
-    <button type="button"><b>Review</b><span>Write on a line, and it goes back as your next message.</span></button>
-    <button type="button"><b>Automations</b><span>Work that starts by itself, and what came of it.</span></button>
-    <button type="button"><b>Models</b><span>Everything you can reach, with its price beside it.</span></button>
-    <button type="button"><b>Usage</b><span>What you spent, by day and by model.</span></button>
-  </div>
 </section>
 
 <section class="trio" id="places">
   <h2>One conversation. <span>Three places.</span></h2>
+  <div class="ways" role="group" aria-label="The place">
+    <div class="row"><button type="button"><time>09:12</time>Ask in the terminal</button><button type="button"><time>09:14</time>Look on the desktop</button><button type="button"><time>12:07</time>Answer from the train</button></div>
+    <div class="about"><p>It finds why the test fails, mends it and runs it again.</p><p>The conversation is already there, with its change open for review.</p><p>It wants to merge, so it asks your phone. What passes between them is sealed: the relay can't read it.</p></div>
+  </div>
   <div class="set" data-at="0">
-    <figure class="t" role="img" aria-label="The conversation in the terminal."><p class="title"><i></i><i></i><i></i></p><pre aria-hidden="true"><!--place--></pre></figure>
+    <figure class="t" role="img" aria-label="The conversation in the terminal."><p class="title"><i></i><i></i><i></i></p><pre class="twin" aria-hidden="true"><!--place--></pre></figure>
     <figure class="w"><img class="l" loading="lazy" src="./img/review-light.avif" width="2240" height="1400" alt=""><img class="d" loading="lazy" src="./img/review-dark.avif" width="2240" height="1400" alt="The same conversation on the desktop, with its change open for review."></figure>
     <figure class="h"><div><span class="clock" aria-hidden="true">12:07</span><img class="l" loading="lazy" src="./img/phone-light.avif" width="786" height="1624" alt=""><img class="d" loading="lazy" src="./img/phone-dark.avif" width="786" height="1624" alt="The same conversation on a phone. It asks whether it may merge the branch: Decline or Allow."></div></figure>
-  </div>
-  <div class="ways" role="group" aria-label="The place">
-    <button type="button"><b><time>09:12</time>Ask in the terminal</b><span>It finds why the test fails, mends it and runs it again.</span></button>
-    <button type="button"><b><time>09:14</time>Look on the desktop</b><span>The conversation is already there, with its change open for review.</span></button>
-    <button type="button"><b><time>12:07</time>Answer from the train</b><span>It wants to merge, so it asks your phone. What passes between them is sealed: the relay can't read it.</span></button>
   </div>
 </section>
 
@@ -107,13 +104,13 @@
 </section>
 
 <section class="cost" id="cost">
-  <div class="top"><h2>Same model, same work. <span>Up to 27% less.</span></h2><div><p>Eight tasks against Claude Code, with the same Claude model at the same effort. A judge who didn't know whose work it read scored the two level. The saving is in what tazuna sends: 30 to 45% less for the model to read.</p></div></div>
-  <div class="pairs"></div>
-  <div class="own">
-    <div><h3>Any other model? <span>Up to 36% less.</span></h3><p>With a Claude model, tazuna works through Claude Code's own agent. For every other model it brings its own. Here it is beside the others, all on DeepSeek V4.1 Flash.</p></div>
-    <figure class="bars"><figcaption><b>Twenty tasks from real projects</b><span>December 24, cost of a run</span></figcaption><ol></ol><p></p></figure>
-    <figure class="bars"><figcaption><b>Fourteen tasks, five agents</b><span>December 18, cost of 84 runs</span></figcaption><ol></ol><p></p></figure>
+  <div class="top"><h2>Same model, same work. <span>A smaller bill.</span></h2><div><p>Each thread is a bill, growing with every task. They all start from nothing. The lower one ends, the less you paid.</p></div></div>
+  <div class="bill">
+    <div class="sum"><div class="tabs seg" role="tablist" aria-label="The round"><button role="tab">20 tasks</button><button role="tab">14 tasks</button></div><p class="off"><span>36</span><small>%</small></p><h3>less than OMP, <span>for the same twenty tasks</span></h3><p class="how">Real issues from real projects, twice each, all on DeepSeek V4.1 Flash. All three solved 35 or 36 of 40. Against pi it is 16% less in total, and 7% more when every task counts the same.</p></div>
+    <div class="spun"><canvas role="img"></canvas><svg aria-hidden="true"></svg><div class="ends"></div><p class="span"><span></span><span></span></p></div>
   </div>
+  <div class="top too"><h3>Next to Claude Code? <span>Up to 27% less.</span></h3><div><p>Eight tasks with the same Claude model at the same effort. A judge who didn't know whose work it read scored the two level. The saving is in what tazuna sends: 30 to 45% less for the model to read.</p></div></div>
+  <div class="pairs"></div>
   <p class="fine">At API prices for the tokens used, not the price of a subscription. On six harder tasks in Go the gap to Claude Code was 9 to 16% with Opus. <a href="https://github.com/suwandre/tazuna/blob/main/CHANGELOG.md#tazuna-0424-against-claude-code-on-the-claude-plan-and-five-own-loops-on-deepseek-v41-flash-2026-12-18-to-12-19-bench-only">All setups and raw runs</a></p>
 </section>
 
@@ -152,7 +149,7 @@
     </div>
 </section>
 </main>
-<footer><nav aria-label="More"><a href="https://github.com/suwandre/tazuna/blob/main/docs/GUIDE.md">Guide</a><a href="https://github.com/suwandre/tazuna/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/suwandre/tazuna/blob/main/SECURITY_MODEL.md">Security model</a><a href="https://github.com/suwandre/tazuna">GitHub</a></nav><p>This page is <!--weight--> KB, sets no cookies and asks nobody else for anything.</p></footer>
+<footer><nav aria-label="More"><a href="https://github.com/suwandre/tazuna/blob/main/docs/GUIDE.md">Guide</a><a href="https://github.com/suwandre/tazuna/blob/main/CHANGELOG.md">Changelog</a><a href="https://github.com/suwandre/tazuna/blob/main/SECURITY_MODEL.md">Security model</a><a href="https://github.com/suwandre/tazuna">GitHub</a></nav><p>This page is <span class="with"><!--with--></span><span class="without"><!--without--></span> KB<span class="with">, the live window included</span>. It sets no cookies and asks nobody else for anything.</p></footer>
 <script type="module" src="./site.ts"></script>
 </body>
 </html>

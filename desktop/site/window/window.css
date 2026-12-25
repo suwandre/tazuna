@@ -1,0 +1,5 @@
+/* the app's own styles; its files are looked through for their classes from here too */
+@import "../../src/styles.css";
+@source "../../src";
+/* inside a page: at the end of a list the page goes on scrolling */
+* { overscroll-behavior: auto !important; }

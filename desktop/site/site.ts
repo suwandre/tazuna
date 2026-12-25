@@ -1,6 +1,7 @@
 import { RIBBON, silk, type View } from "./silk.ts";
 import film from "./film.json";
 import { app, before, beside, from, idle, loops, NEEDS, newest, pairs, pc, tasks, type Line, type System } from "./numbers.ts";
+import { threads, type End } from "./threads.ts";
 import { dots, plan, tiles } from "./tiles.ts";
 
 const $ = <T extends Element = HTMLElement>(s: string, e: ParentNode = document) => e.querySelector<T>(s)!, $$ = <T extends Element = HTMLElement>(s: string, e: ParentNode = document) => [...e.querySelectorAll<T>(s)];
@@ -72,8 +73,6 @@ $(".five").append(...loops.map(([who, missed], i) => {
   c.addEventListener("pointermove", (e) => { const at = d.at(e.offsetX, e.offsetY); if (at < 0) return void tag.remove(); const r = seenBy.of(at), out = Array.from({ length: r.tests }, (_, k) => gone.has(r.from + k)).filter(Boolean).length; tag.replaceChildren(make("b", "", `${r.task}, ${r.low ? "low" : "high"} effort`), `run ${r.run + 1}: ${r.tests - out} of ${r.tests} passed`); a.append(tag); tag.style.cssText = `left:${Math.min(Math.max(e.offsetX, 70), c.clientWidth - 70)}px;top:${c.offsetTop + e.offsetY}px`; }); c.addEventListener("pointerleave", () => tag.remove());
   return a;
 }));
-const bars = (at: Element, rows: [string, number][], show: (n: number) => string, words: string) => { const top = Math.max(...rows.map(([, n]) => n)); $("ol", at).innerHTML = rows.map(([who, n], i) => `<li style="--i:${i}">${who}<span>${show(n)}</span><i style="width:${((n / top) * 100).toFixed(1)}%"></i></li>`).join(""); $("p", at).textContent = words; };
-bars($$(".bars")[0], newest.map(([who, n]) => [who, n]), (n) => `$${n.toFixed(4)}`, `${Math.round((1 - newest[0][1] / newest[2][1]) * 100)}% below OMP. All three solved 35 or 36 of 40. Counting every task the same, pi is level.`); bars($$(".bars")[1], before, (n) => `$${n.toFixed(2)}`, `The lowest bill of the five, ${Math.round((1 - before[0][1] / before[4][1]) * 100)}% below OMP.`);
 
 // coming from another tool: the same measurements, for the one you use
 const show = (n: number, unit: string, how?: string) => (how === "score" && !unit ? n.toFixed(2) : unit === "$" ? `$${n < 1 ? n.toFixed(4) : n.toFixed(2)}` : `${n >= 1000 ? n.toLocaleString("en") : n}${unit && `<small>${unit}</small>`}`);
@@ -102,24 +101,34 @@ const view = (): View => {
 const free = (e: PointerEvent) => e.button === 0 && e.pointerType === "mouse" && !(e.target as Element).closest?.("a, button, code, p, .get, .glass, header") && !!(e.target as Element).closest?.(".ride, .last");
 const reins = silk($("canvas"), view, (e) => { if (!free(e)) return false; root.classList.add("pulled"); return true; }); if (!reins.ok) root.classList.add("plain");
 
-// the headline's last word: the mark opens to it by itself, once; a click closes it and it opens again, with what the name means beside it
-const h1 = $("h1"), word = $(".word"), means = $(".means"); let hush = 0, soon2 = 0; new ResizeObserver(([e]) => word.style.setProperty("--wide", `${e.contentRect.width}px`)).observe($("b", word));
-const tell = () => { means.classList.add("on"); clearTimeout(hush); hush = window.setTimeout(() => means.classList.remove("on"), 5600); };
-const unroll = () => { h1.classList.add("out"); reins.send(1); clearTimeout(soon2); soon2 = window.setTimeout(tell, 820); };
-if (calm.matches) h1.classList.add("out"); else soon2 = window.setTimeout(unroll, 2100);
-word.addEventListener("click", () => { if (calm.matches) return tell(); if (!h1.classList.contains("out")) return unroll(); h1.classList.remove("out"); means.classList.remove("on"); clearTimeout(soon2); soon2 = window.setTimeout(unroll, 1500); });
+// the headline's last word: the mark runs open into it and closes again, over and over, while it is seen. A click turns it, a finger or the mouse pulls it
+// either way; then it stays like that for a while, and it rests once nobody has moved anything for a minute and a half. What the name means shows the first time, and whenever it is opened by hand
+const h1 = $("h1"), word = $(".word"), means = $(".means"), OPEN = 3900, SHUT = 2200, LEFT = 9000; let hush = 0, due = performance.now() + 2100, told = false, ticks = 0, over = false, drawn = false, awake = 0; for (const e of ["pointermove", "scroll", "keydown"]) addEventListener(e, () => { awake = performance.now(); }, { passive: true }); new ResizeObserver(([e]) => word.style.setProperty("--wide", `${e.contentRect.width}px`)).observe($("b", word));
+const isOpen = () => h1.classList.contains("out"), tell = () => { told = true; means.classList.add("on"); clearTimeout(hush); hush = window.setTimeout(() => means.classList.remove("on"), 5600); };
+const swing = (open: boolean, stay = open ? OPEN : SHUT) => { h1.classList.toggle("out", open); due = performance.now() + stay; if (open) reins.send(1); else means.classList.remove("on"); }, byHand = (open: boolean) => { swing(open, LEFT); if (open) window.setTimeout(tell, 700); };
+if (calm.matches) h1.classList.add("out"); else new IntersectionObserver(([e]) => { clearInterval(ticks); if (e.isIntersecting) ticks = window.setInterval(() => { if (document.hidden || over || performance.now() < due || performance.now() - awake > 90_000) return; const open = !isOpen(), first = open && !told; swing(open, first ? 7000 : undefined); if (first) window.setTimeout(tell, 820); }, 120); }, { threshold: 0.5 }).observe(word);
+word.addEventListener("pointerenter", (e) => { over = e.pointerType === "mouse"; }); word.addEventListener("pointerleave", () => { over = false; due = Math.max(due, performance.now() + 900); });
+word.addEventListener("click", () => { if (drawn) return void (drawn = false); if (calm.matches) return tell(); byHand(!isOpen()); });
+word.addEventListener("pointerdown", (e) => {
+  drawn = false; if (calm.matches || e.button) return; const from = e.clientX, start = isOpen() ? 1 : 0, way = word.offsetWidth * 0.66; let go = start; word.setPointerCapture(e.pointerId);
+  const move = (x: PointerEvent) => { if (!drawn && Math.abs(x.clientX - from) < 6) return; drawn = true; due = Infinity; go = fit(start + (x.clientX - from) / way); word.style.transition = "none"; word.style.setProperty("--go", String(go)); };
+  const up = (x: PointerEvent) => { word.removeEventListener("pointermove", move); word.removeEventListener("pointerup", up); word.removeEventListener("pointercancel", up); if (!drawn) return; word.style.transition = ""; word.style.removeProperty("--go"); byHand(go > (start ? 0.75 : 0.25)); if (x.type === "pointercancel") drawn = false; };
+  word.addEventListener("pointermove", move); word.addEventListener("pointerup", up); word.addEventListener("pointercancel", up);
+});
 
 // what the three numbers mean, in small squares, and the numbers count along
 const cell = (name: string, i = 0) => { const s = make("s", name); s.style.setProperty("--i", String(i)); return s; }, some = (n: number, name: string) => Array.from({ length: n }, (_, i) => cell(name, i)), group = (...c: HTMLElement[]) => { const e = make("em"); e.append(...c); return e; };
-$(".cents").append(...some(73, ""), ...some(27, "v")); $(".gone").append(group(...some(5, "o")), ...loops.slice(1).map(([, m]) => group(...some(m.reduce((n, x) => n + x[3], 0), "x")))); $(".tens").append(group(cell("v")), group(...some(21, "n")));
+$(".cents").append(...some(64, ""), ...some(36, "v")); $(".gone").append(group(...some(5, "o")), ...loops.slice(1).map(([, m]) => group(...some(m.reduce((n, x) => n + x[3], 0), "x")))); $(".tens").append(group(cell("v")), group(...some(21, "n")));
 $$(".why b").forEach((b) => rise(b, 950, 1150));
 
-/** What stands under a picture: one after the other by itself, each as long as its line takes, until the visitor picks one. It rests while nobody
- *  sees it, and while the pointer is on it. */
+/** What stands above a picture: one after the other by itself, each as long as its ground takes to fill, until the visitor picks one. It rests while
+ *  nobody sees it, and while the pointer is on it. */
 function ways(part: Element, over: Element, ms: number, pick: (i: number, picked: boolean) => void) {
-  const list = $(".ways", part), all = $$<HTMLButtonElement>("button", list); let at = 0, near = false, held = false; list.style.setProperty("--ms", `${ms}ms`);
-  const mark = () => all.forEach((b, k) => { b.classList.toggle("now", k === at); b.ariaPressed = String(k === at); }), go = (i: number, picked = false) => { at = i; mark(); if (picked) list.classList.add("mine"); pick(i, picked); }, rest = () => list.classList.toggle("still", !near || held);
-  all.forEach((b, i) => { $("span", b).dataset.name = $("b", b).textContent!; b.addEventListener("click", () => go(i, true)); }); list.addEventListener("animationend", (e) => { if (e.animationName === "pass") go((at + 1) % all.length); });
+  const list = $(".ways", part), row = $(".row", list), all = $$<HTMLButtonElement>("button", row), about = $$(".about p", list), on = make("span", "on"); let at = 0, near = false, held = false; list.style.setProperty("--ms", `${ms}ms`); row.prepend(on);
+  const lay = () => { const b = all[at]; on.style.cssText = `width:${b.offsetWidth}px;transform:translateX(${b.offsetLeft}px)`; };
+  const mark = () => { all.forEach((b, k) => { b.classList.toggle("now", k === at); b.ariaPressed = String(k === at); }); about.forEach((p, k) => p.classList.toggle("now", k === at)); lay(); if (row.scrollWidth > row.clientWidth) row.scrollTo({ left: all[at].offsetLeft - (row.clientWidth - all[at].offsetWidth) / 2, behavior: calm.matches ? "auto" : "smooth" }); };
+  const go = (i: number, picked = false) => { at = i; mark(); if (picked) list.classList.add("mine"); pick(i, picked); }, rest = () => list.classList.toggle("still", !near || held);
+  all.forEach((b, i) => b.addEventListener("click", () => go(i, true))); list.addEventListener("animationend", (e) => { if (e.animationName === "pass") go((at + 1) % all.length); }); new ResizeObserver(lay).observe(row);
   new IntersectionObserver(([e]) => { near = e.isIntersecting; rest(); }, { threshold: 0.4 }).observe(over); for (const e of [list, over]) { e.addEventListener("pointerenter", (x) => { held = (x as PointerEvent).pointerType === "mouse"; rest(); }); e.addEventListener("pointerleave", () => { held = false; rest(); }); }
   rest(); go(0); return { go, next: () => go((at + 1) % all.length, true), /** It was moved by other means: this one is it now. */ is(i: number) { at = i; list.classList.add("mine"); mark(); } };
 }
@@ -149,13 +158,57 @@ seam.addEventListener("pointerdown", (e) => { const r = both.getBoundingClientRe
 seam.addEventListener("keydown", (e) => { const d = { ArrowLeft: -10, ArrowRight: 10 }[e.key]; if (d) { e.preventDefault(); pulled(Math.min(100, Math.max(0, Number(seam.ariaValueNow) + d))); } else if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sight.next(); } });
 addEventListener("keydown", (e) => { if (e.ctrlKey && e.key === "t" && inSight(both)) { e.preventDefault(); sight.next(); } });
 
-// the window and the three places
-const pics = $$(".window figure"), shows = ways($(".app-part"), $(".window"), 5600, (i) => pics.forEach((p, k) => p.classList.toggle("on", k === i))); $(".window").addEventListener("click", () => shows.next());
+// the desktop app. Where there is room it is the app itself, in a frame of its own, with a stand-in for what it talks to (window/core.ts): it comes once the
+// page gets near, and lies over the first picture when it is ready. On a phone the pictures stay
+type Live = Window & { tazuna?: { go(way: string): Promise<unknown>; look(look: string): void; moved: ((way: string) => void) | null; ready: Promise<unknown> } };
+const WAY = ["talk", "side", "review", "automations", "models", "usage"], pane = $(".window"), pics = $$("figure", pane), roomy = matchMedia("(min-width: 761px)").matches && !(navigator as { connection?: { saveData?: boolean } }).connection?.saveData; let inner: Live["tazuna"], shown = 0; root.classList.toggle("live", roomy);
+const shows = ways($(".app-part"), pane, 7200, (i) => { shown = i; if (roomy) void inner?.go(WAY[i]); else pics.forEach((p, k) => p.classList.toggle("on", k === i)); }); if (!roomy) pane.addEventListener("click", () => shows.next());
+const mount = () => {
+  const f = document.createElement("iframe"), WIDE = 1440; f.src = `./window/index.html?look=${root.dataset.look ?? "dark"}`; f.title = "tazuna's desktop app, live, with made-up work in it"; f.tabIndex = -1; pane.append(f); new ResizeObserver(() => { f.style.transform = `scale(${pane.clientWidth / WIDE})`; }).observe(pane);
+  // scrolling the page past the window must not get caught in it: it takes the mouse once that moves by itself, and the wheel once something was clicked
+  let last = 0, used = false; const open = (on: boolean) => { pane.classList.toggle("open", on); if (!on) used = false; };
+  addEventListener("scroll", () => { last = performance.now(); open(false); }, { passive: true }); pane.addEventListener("pointermove", (e) => { if (e.pointerType === "mouse" && performance.now() - last > 250) open(true); }); pane.addEventListener("pointerleave", () => open(false));
+  f.addEventListener("load", async () => {
+    const w = f.contentWindow as Live | null; if (!w?.tazuna) return void f.remove(); const t = w.tazuna, d = w.document;
+    d.addEventListener("wheel", (e) => { if (used || e.ctrlKey) return; e.preventDefault(); scrollBy({ top: e.deltaMode ? e.deltaY * 18 : e.deltaY, behavior: "instant" }); }, { passive: false, capture: true });
+    d.addEventListener("pointerdown", (e) => { if (e.isTrusted) { used = true; shows.is(shown); } }, true);
+    // (a tap, or a click right after scrolling, while the window still lets everything through)
+    pane.addEventListener("click", (e) => { if (e.target === f || !inner) return; const r = pane.getBoundingClientRect(), k = r.width / WIDE, at = d.elementFromPoint((e.clientX - r.left) / k, (e.clientY - r.top) / k) as HTMLElement | null; open(true); used = true; shows.is(shown); at?.closest<HTMLElement>("textarea, input")?.focus({ preventScroll: true }); at?.click(); });
+    await t.ready; if (shown) await t.go(WAY[shown]); t.look(root.dataset.look ?? "dark"); inner = t; t.moved = (way) => { const i = WAY.indexOf(way); if (i >= 0 && i !== shown) shows.is(shown = i); }; pane.classList.add("ready");
+    new MutationObserver(() => t.look(root.dataset.look ?? "dark")).observe(root, { attributeFilter: ["data-look"] });
+  }, { once: true });
+};
+if (roomy) new IntersectionObserver((es, o) => { if (!es.some((e) => e.isIntersecting)) return; o.disconnect(); "requestIdleCallback" in window ? requestIdleCallback(mount, { timeout: 900 }) : setTimeout(mount, 200); }, { rootMargin: "700px" }).observe(pane);
+
+// the three places
 ways($(".trio"), set, 5200, (i) => { if (set.dataset.at === String(i)) return; set.dataset.at = String(i); if (inSight(set)) reins.send(1); });
-const tilt = $(".tilt"), pane = $(".window"), follow = () => { bar.classList.toggle("on", scrollY > innerHeight * 0.3); if (calm.matches) return; const top = tilt.getBoundingClientRect().top; if (top < innerHeight * 1.2 && top > -innerHeight) pane.style.setProperty("--lean", (1 - soft((innerHeight - top) / (innerHeight * 0.72))).toFixed(3)); };
+const tilt = $(".tilt"), follow = () => { bar.classList.toggle("on", scrollY > innerHeight * 0.3); if (calm.matches) return; const top = tilt.getBoundingClientRect().top; if (top < innerHeight * 1.2 && top > -innerHeight) pane.style.setProperty("--lean", (1 - soft((innerHeight - top) / (innerHeight * 0.72))).toFixed(3)); };
 addEventListener("scroll", follow, { passive: true }); follow();
 
-$(".pairs").innerHTML = pairs.map(([what, us, cc, a, b]) => `<article class="pair"><h3>${what}</h3><p class="off"><span>${Math.round((1 - us / cc) * 100)}</span><small>%</small></p><dl><div><dt>tazuna</dt><dd>$${us.toFixed(2)}</dd><i class="bar" style="width:${((us / cc) * 100).toFixed(1)}%"></i></div><div><dt>Claude Code</dt><dd>$${cc.toFixed(2)}</dd><i class="bar"></i></div></dl><p class="q">Judged <b>${a.toFixed(2)}</b> and ${b.toFixed(2)} of 10</p></article>`).join("");
+// the bills: each one a thread that climbs task by task. The first drawing is tazuna's own agent beside others, on one model; the small ones are Claude Code
+const all = (each: number[]) => each.reduce((n, v) => n + v, 0), off = (us: number, they: number) => Math.round((1 - us / they) * 100), dollars = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
+const ROUNDS = [
+  { ...newest, tail: "for the same twenty tasks", words: "Real issues from real projects, twice each, all on DeepSeek V4.1 Flash. All three solved 35 or 36 of 40. Against pi it is 16% less in total, and 7% more when every task counts the same." },
+  { ...before, tail: "for the same fourteen tasks", words: "The round before it: five agents, six runs of each task, all on DeepSeek V4.1 Flash. tazuna's bill was the lowest of the five. The next one, pi's, was 3% higher." },
+];
+const spun = $(".spun"), cloth = $<HTMLCanvasElement>("canvas", spun), ends = $(".ends", spun), leads = $("svg", spun); let round = ROUNDS[0], labels = new Map<string, HTMLElement>(), paths = new Map<string, SVGPathElement>();
+/** The words at the ends of the threads: each as near to its own as the others leave room for, with a line across. */
+const LEAD = innerWidth <= 760 ? 16 : 30, place = (at: End[]) => { const GAP = 27, list = [...at].sort((a, b) => a.y - b.y), ys = list.map((e) => e.y); for (let n = 0; n < 40; n++) for (let i = 1; i < ys.length; i++) { const by = GAP - (ys[i] - ys[i - 1]); if (by > 0.1) { ys[i - 1] -= by / 2; ys[i] += by / 2; } } list.forEach((e, i) => { const l = labels.get(e.who), p = paths.get(e.who); if (!l || !p) return; l.style.transform = `translateY(${ys[i].toFixed(1)}px)`; l.firstElementChild!.textContent = dollars(e.sum); p.setAttribute("d", `M0 ${e.y.toFixed(1)}C${(LEAD * 0.53).toFixed(1)} ${e.y.toFixed(1)} ${(LEAD * 0.47).toFixed(1)} ${ys[i].toFixed(1)} ${LEAD} ${ys[i].toFixed(1)}`); }); };
+const weave = threads(cloth, false, place), number = $(".sum .off span");
+tabs($(".sum .tabs"), (b) => {
+  round = ROUNDS[b.textContent!.startsWith("20") ? 0 : 1]; const [[, us]] = round.bills, [most, they] = round.bills.reduce((a, b) => (all(b[1]) > all(a[1]) ? b : a)), n = round.tasks.length;
+  labels = new Map(round.bills.map(([who]) => { const e = make("p"); e.append(make("b"), make("span", "", who)); return [who, e]; })); ends.replaceChildren(...labels.values()); paths = new Map(round.bills.map(([who]) => [who, document.createElementNS("http://www.w3.org/2000/svg", "path")])); leads.replaceChildren(...paths.values());
+  weave.set(round.bills); say(number, String(off(all(us), all(they)))); $(".sum h3").replaceChildren(`less than ${most}, `, make("span", "", round.tail)); $(".sum .how").textContent = round.words; const [a, z] = $$(".span span", spun); a.textContent = "First task"; z.textContent = `All ${n}`; cloth.ariaLabel = `The bills of ${n} tasks: ${round.bills.map(([who, each]) => `${who} ${dollars(all(each))}`).join(", ")}.`;
+}, (b) => b.textContent!.startsWith("20"));
+let lastY = -1; cloth.addEventListener("pointermove", (e) => {
+  if (e.pointerType === "mouse" && lastY >= 0) weave.brush(e.offsetX, lastY, e.offsetY); lastY = e.offsetY; const n = round.tasks.length, i = Math.min(n - 1, Math.max(0, Math.ceil((e.offsetX / cloth.clientWidth) * n) - 1)), sums = weave.sums((i + 1) / n).sort((a, b) => b.sum - a.sum);
+  tag.replaceChildren(make("b", "", `After task ${i + 1} of ${n}, ${round.tasks[i]}`), ...sums.map((s) => { const p = make("span", s.who === "tazuna" ? "us" : ""); p.append(make("span", "", s.who), make("span", "", dollars(s.sum))); return p; })); tag.classList.add("sums"); spun.append(tag); const x = ((i + 1) / n) * cloth.clientWidth, half = tag.offsetWidth / 2; spun.style.setProperty("--at", `${x}px`); spun.classList.add("read"); tag.style.cssText = `left:${Math.min(Math.max(x, half), cloth.clientWidth - half)}px;top:${Math.min(...sums.map((s) => s.y)) + 2}px`;
+}); cloth.addEventListener("pointerleave", () => { lastY = -1; tag.remove(); tag.classList.remove("sums"); spun.classList.remove("read"); });
+const small = pairs.map(([what, us, cc, a, b], i) => {
+  const p = make("article", "pair"), c = document.createElement("canvas"); p.innerHTML = `<h3>${what}</h3><p class="off"><span>${off(all(us), all(cc))}</span><small>%</small></p><dl><div><dt>Claude Code</dt><dd>$${all(cc).toFixed(2)}</dd></div><div><dt>tazuna</dt><dd>$${all(us).toFixed(2)}</dd></div></dl><p class="q">Judged <b>${a.toFixed(2)}</b> and ${b.toFixed(2)} of 10</p>`; c.ariaHidden = "true"; $(".off", p).after(c); $(".pairs").append(p);
+  const t = threads(c, true, () => {}); t.set([["tazuna", us], ["Claude Code", cc]]); return () => setTimeout(t.play, i * 130);
+});
+plays.set(cloth, () => { weave.play(); rise(number, 200, 2600); }); plays.set($(".pairs"), () => { small.forEach((go) => go()); $$(".pair .off span").forEach((x, i) => rise(x, i * 130, 1700)); }); for (const e of [cloth, $(".pairs")]) once.observe(e);
 
 // what happens in the cards, once each time they come into view
 const WAYS = [["Claude plan", "Claude"], ["ChatGPT plan", "GPT"], ["OpenRouter", "Kimi"], ["DeepSeek", "DeepSeek"], ["Google", "Gemini"], ["Z.ai", "GLM"], ["xAI", "Grok"], ["Your computer", "Qwen"]], wheels = $$(".wheel ul"), N = WAYS.length;
@@ -174,6 +227,6 @@ const MODE: Record<string, [string, string][]> = { plan: [["no", "Not yet, only 
 tabs($(".modes .tabs"), (b) => $$(".modes p b").forEach((e, i) => { [e.dataset.is, e.textContent] = MODE[b.dataset.mode!][i]; }), (b) => b.dataset.mode === "auto");
 $(".grid").addEventListener("pointermove", (e) => $$(".card").forEach((c) => { const r = c.getBoundingClientRect(); c.style.setProperty("--x", `${(e as PointerEvent).clientX - r.left}px`); c.style.setProperty("--y", `${(e as PointerEvent).clientY - r.top}px`); }), { passive: true });
 
-const seen = new IntersectionObserver((es) => es.forEach((e) => { if (!e.isIntersecting) return; const t = e.target; t.classList.add(t.classList.contains("come") ? "came" : "seen"); seen.unobserve(t); if (t.matches(".pairs")) $$(".off span", t).forEach((x, i) => rise(x, i * 90)); }), { threshold: 0.15 });
-$$(".top > *, .both, .views .ways, .app-part .ways, .trio > *, .pair, .card, .cost .fine, .tests .fine, .own > div, .from h2, .notes, .last .lead, .last .get").forEach((e, i) => { if (e.getBoundingClientRect().top < innerHeight) return; e.classList.add("come"); if (e.matches(".pair, .card")) e.style.transitionDelay = `${(i % 4) * 60}ms`; seen.observe(e); }); for (const e of $$(".pairs, .bars")) seen.observe(e);
+const seen = new IntersectionObserver((es) => es.forEach((e) => { if (!e.isIntersecting) return; const t = e.target; t.classList.add(t.classList.contains("come") ? "came" : "seen"); seen.unobserve(t); }), { threshold: 0.15 });
+$$(".top > *, .both, .views .ways, .app-part .ways, .trio > *, .sum, .too > *, .pair, .card, .cost .fine, .tests .fine, .from h2, .notes, .last .lead, .last .get").forEach((e, i) => { if (e.getBoundingClientRect().top < innerHeight) return; e.classList.add("come"); if (e.matches(".pair, .card")) e.style.transitionDelay = `${(i % 4) * 60}ms`; seen.observe(e); });
 void begin();

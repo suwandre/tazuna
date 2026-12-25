@@ -13,7 +13,7 @@ PLAY.wait = 700; MODEL.model = "your-model";
   const s = await stage(EXE, "desktop/dist-phone", {}, "api-gateway");
   try {
     branch(s);
-    const t = s.openTerminal(["--mode", "auto", "--model", MODEL.model], ROWS, COLS); await until("the terminal", () => t.text.trim()); await sleep(2500);
+    const t = s.openTerminal(["--mode", "auto", "--theme", process.env.LOOK ?? "dark", "--model", MODEL.model], ROWS, COLS); await until("the terminal", () => t.text.trim()); await sleep(2500);
     t.p.stdin.write(`${JSON.stringify({ film: path.join(OUT, `${answer}.jsonl`) })}\n`); await sleep(400);
     for (const c of ASK) { t.key(c); await sleep(16); } await until("typed", () => t.has(ASK)); await sleep(300); t.key("\r");
     await until("it asks", () => /force-with-lease/.test(t.text) && /allow|deny|decline/i.test(t.text), 40000); await sleep(900); console.log(`${t.text}\n${"=".repeat(COLS)}`); fs.writeFileSync(path.join(OUT, `${answer}.asked`), String(Date.now() / 1000));
