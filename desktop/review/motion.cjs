@@ -143,7 +143,7 @@ const tests = {
     await t.done();
     for (const ok of [true, false]) {
       t = await open(b); f = await t.film({ row: ['[data-msg="3"]', ''], alert: ['main [role=alert]', ''] }, 500, () => t.core(([w, ok]) => __core.end(w, { ok }), [RETRY, ok]));
-      const h = f.map((x) => x.row[0].h), tail = h.slice(-20); check(`${ok ? 'done' : 'failed'}: no snap at the end`, tail.every((x, i) => !i || Math.abs(x - tail[i - 1]) < 3.1), h.join(' '));
+      /* (by time, not by frames: WebKit draws 30 a second in Low Power Mode) */ const h = f.map((x) => x.row[0].h), tail = h.slice(-Math.ceil((h.length * 2) / 3)); check(`${ok ? 'done' : 'failed'}: no snap at the end`, tail.every((x, i) => !i || Math.abs(x - tail[i - 1]) < 3.1), h.join(' '));
       if (!ok) check('the error comes in', f.some((x) => x.alert[0]?.o > 0 && x.alert[0]?.o < 0.95) && f.at(-1).alert[0]?.o === 1, f.map((x) => x.alert[0]?.o));
       await t.done();
     }
