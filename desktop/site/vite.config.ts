@@ -1,6 +1,6 @@
 // The website (`npm run site`): the public page is HTML and a few kilobytes of script, what is behind the sign-in is Preact.
 import { createHash } from "node:crypto";
-import { cpSync, existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { gzipSync } from "node:zlib";
 import { defineConfig, type Plugin } from "vite";
@@ -8,6 +8,8 @@ import { defineConfig, type Plugin } from "vite";
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url)), out = here("../dist-site"), app = here("../dist-window");
 /** While it is worked on, the weights shown are the last build's. */
 const last = (html: string) => { let was: string[] = []; try { was = readFileSync(`${out}/index.html`, "utf8").match(/class="with(?:out)?">\d+/g)!.map((m) => m.split(">")[1]); } catch { /* never built */ } return html.replace("<!--with-->", was[0] ?? "?").replace("<!--without-->", was[1] ?? "?"); };
+/** `npm run site:closed`: only what is behind the sign-in, and one page for everybody else, while it is tried and nobody is told of it. */
+const closed = !!process.env.VITE_CLOSED;
 /** The mark, square by square in the order it is drawn, for the headline. */
 const cells = [[5.5, 5], [6.5, 5], [7.5, 5], [8.5, 4], [9.5, 4], [10.5, 4], [5.5, 7], [6.5, 7], [7.5, 7], [4.5, 9], [5.5, 9], [6.5, 9], [7.5, 9], [9.5, 6], [9.5, 7], [9.5, 8], [9.5, 9], [9.5, 10], [9.5, 11], [8.5, 11], [7.5, 11], [6.5, 11]].map(([x, y], i) => `<rect x="${x}" y="${y}" width="1.02" height="1.02" style="--i:${i}"/>`).join("");
 /** Who runs this copy of the website, for the Impressum: `owner.json` ({ "name", "address": [lines], "email" }), which stays out of the repo. What goes online needs it. */
@@ -24,6 +26,7 @@ const live: Plugin = { name: "live", configureServer: (s) => void s.middlewares.
 /** The page says what it weighs, measured from what was built: its HTML, style and script packed, its fonts and one look's pictures; on a large screen
  *  with the window and without the pictures that stand in for it, on a phone the other way round. */
 const weight: Plugin = { name: "weight", apply: "build", closeBundle() {
+  if (closed) return renameSync(`${out}/closed.html`, `${out}/index.html`);
   if (!existsSync(app)) throw new Error("the desktop window comes first: npm run site:window"); cpSync(app, `${out}/window`, { recursive: true });
   const page = readFileSync(`${out}/index.html`, "utf8"), used = [...page.matchAll(/(?:src|href)="(?:\.\/|\/)(assets\/[^"]+)"/g)].map((m) => m[1]);
   const css = used.filter((f) => f.endsWith(".css")).map((f) => readFileSync(`${out}/${f}`, "utf8")).join(""), fonts = [...css.matchAll(/url\((?:\.\/|\/assets\/)?([^)]+\.woff2)\)/g)].map((m) => `assets/${m[1].split("/").at(-1)}`);
@@ -41,9 +44,9 @@ const order: Plugin = { name: "order", apply: "build", transformIndexHtml: { ord
 /** What the browser may do on these pages, as `_headers` (Cloudflare reads it): our own files and nothing else, no script in the page but the one that
  *  sets the look (by its hash). Behind the sign-in it is stricter still: nothing may be written into the page as HTML, and no other page may hold it. */
 const rules: Plugin = { name: "rules", apply: "build", closeBundle() {
-  const hashes = ["index.html", "you/index.html", "legal/index.html"].flatMap((f) => [...readFileSync(`${out}/${f}`, "utf8").matchAll(/<script>([^]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`));
+  const hashes = ["index.html", "you/index.html", "legal/index.html"].filter((f) => existsSync(`${out}/${f}`)).flatMap((f) => [...readFileSync(`${out}/${f}`, "utf8").matchAll(/<script>([^]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`));
   const own = (more: string) => `default-src 'none'; script-src 'self' ${[...new Set(hashes)].join(" ")}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; ${more}`;
-  writeFileSync(`${out}/_headers`, `/*\n  Content-Security-Policy: ${own("frame-src 'self'; frame-ancestors 'self'")}\n  X-Content-Type-Options: nosniff\n  Referrer-Policy: no-referrer\n  Strict-Transport-Security: max-age=31536000\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\n  Cross-Origin-Opener-Policy: same-origin\n`
+  writeFileSync(`${out}/_headers`, `/*\n  Content-Security-Policy: ${own("frame-src 'self'; frame-ancestors 'self'")}\n  X-Content-Type-Options: nosniff\n${closed ? "  X-Robots-Tag: noindex\n" : ""}  Referrer-Policy: no-referrer\n  Strict-Transport-Security: max-age=31536000\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\n  Cross-Origin-Opener-Policy: same-origin\n`
     + `/you/*\n  Content-Security-Policy: ${own("frame-ancestors 'none'; require-trusted-types-for 'script'")}\n/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/window/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n`);
 } };
 
@@ -54,5 +57,5 @@ export default defineConfig({
   esbuild: { jsx: "automatic", jsxImportSource: "preact" },
   // (the accounts: `npm run dev` in accounts/)
   server: { port: 1422, strictPort: true, fs: { allow: ["../.."] }, proxy: { "/api": { target: "http://localhost:8788", ws: true }, "/.well-known": "http://localhost:8788" } },
-  build: { target: "es2022", outDir: out, emptyOutDir: true, assetsInlineLimit: 0, modulePreload: { polyfill: false }, rollupOptions: { input: { index: here("index.html"), you: here("you/index.html"), legal: here("legal/index.html") } } },
+  build: { target: "es2022", outDir: out, emptyOutDir: true, assetsInlineLimit: 0, modulePreload: { polyfill: false }, rollupOptions: { input: closed ? { closed: here("closed.html"), you: here("you/index.html") } : { index: here("index.html"), you: here("you/index.html"), legal: here("legal/index.html") } } },
 });

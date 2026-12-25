@@ -6,7 +6,7 @@ import { addPasskey, drop, erase, keepWords, leave, load, meet, needsWords, open
 import { Computers, First } from "./computers.tsx";
 import { real, twice, type Me } from "./data.ts";
 import { Door } from "./door.tsx";
-import { Look, Mark, type Acts } from "./parts.tsx";
+import { Foot, Look, Mark, type Acts } from "./parts.tsx";
 import { Account, Privacy, Words } from "./privacy.tsx";
 import { Usage, startOver } from "./usage.tsx";
 
@@ -14,7 +14,6 @@ const TABS = { usage: "Usage", computers: "Computers", privacy: "Privacy", accou
 type Tab = keyof typeof TABS;
 const tabOf = (): Tab => { const t = location.hash.slice(1).split("/")[0]; return t in TABS ? (t as Tab) : "usage"; };
 
-const Foot = () => <footer class="foot"><a href="../legal/index.html">Impressum and privacy</a></footer>;
 /** The pages, for one account. `code`: tazuna opened this page to be linked. */
 export function Inside({ me, acts, code }: { me: Me; acts: Acts; code: string | null }) {
   const [tab, setTab] = useState(tabOf);

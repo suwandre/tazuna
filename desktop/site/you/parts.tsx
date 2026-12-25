@@ -11,6 +11,8 @@ export type Acts = {
   words: (words: string) => Promise<void>; /** all of it, to take along */ save: () => object; leave: () => Promise<void>; erase: () => Promise<void>;
 };
 
+/** (the closed site has no public pages: site/closed.html) */
+export const Foot = () => (import.meta.env.VITE_CLOSED ? null : <footer class="foot"><a href="../legal/index.html">Impressum and privacy</a></footer>);
 export const Mark = () => <svg class="mark" viewBox="0 0 16 16" aria-hidden="true"><path d="M5.5 5h3V4h3v1h-3v1h-3zM5.5 7h3v1h-3zM4.5 9h4v1h-4zM9.5 6h1v6h-4v-1h3z" /></svg>;
 export const Key = () => <svg class="glyph" viewBox="0 0 20 20" aria-hidden="true"><circle cx="7.6" cy="6" r="3" /><path d="M2.2 16.4c.2-3 2.4-5 5.4-5 1.1 0 2 .2 2.9.7" /><circle cx="14.8" cy="9.6" r="2.5" /><path d="M14.8 12.1v5.7l1.7-1.5-1.2-1.2 1.2-1.3" /></svg>;
 export const Look = () => <button class="look" type="button" aria-label="Switch between dark and light" onClick={() => { const r = document.documentElement; if (r.dataset.look) delete r.dataset.look; else r.dataset.look = "light"; try { localStorage.setItem("look", r.dataset.look ?? "dark"); } catch { /* not kept then */ } }}><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="6.25" /><path d="M10 3.75a6.25 6.25 0 0 1 0 12.5z" /></svg></button>;

@@ -1,7 +1,7 @@
 // The way in: a passkey, a new account, or the six words.
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { RIBBON, silk, type View } from "../silk.ts";
-import { Key, Look, Mark, useDoing } from "./parts.tsx";
+import { Foot, Key, Look, Mark, useDoing } from "./parts.tsx";
 
 /** What the door asks for: who you are, or (somebody signed in whose passkey cannot open the numbers) the words alone. */
 export type Ways = { signIn: () => Promise<void>; signUp: () => Promise<void>; words: (t: string) => Promise<void>; leave?: () => Promise<void> };
@@ -18,5 +18,5 @@ export function Door({ ways, note, sealed = false }: { ways: Ways; note: string;
       <div class="ways"><button class="btn thread" type="button" ref={at} aria-busy={busy} onClick={() => go(words ? "words" : "in")}>{!words && <Key />}{busy && which !== "up" ? "Opening" : words ? "Open my account" : "Continue with a passkey"}</button>
         {!words && <button class="btn line new" type="button" aria-busy={busy} onClick={() => go("up")}>{busy && which === "up" ? "Making it" : "New here? Make an account"}</button>}</div>
       <p class="first" id="wrong" role={wrong ? "alert" : undefined}>{wrong || (words && !sealed ? "Then add a new passkey, and make a new key." : "")}</p>
-      {sealed ? <button class="as" type="button" onClick={() => void run(ways.leave!)}>Sign out</button> : <button class="as" type="button" onClick={() => turn(!words)}>{words ? "Back to the passkey" : "No passkey at hand? Use your recovery key"}</button>}</div><footer class="foot"><a href="../legal/index.html">Impressum and privacy</a></footer></div>;
+      {sealed ? <button class="as" type="button" onClick={() => void run(ways.leave!)}>Sign out</button> : <button class="as" type="button" onClick={() => turn(!words)}>{words ? "Back to the passkey" : "No passkey at hand? Use your recovery key"}</button>}</div><Foot /></div>;
 }

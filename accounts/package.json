@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "wrangler dev --port 8788 --ip 127.0.0.1 --local-upstream localhost:8788 --upstream-protocol http --var RP:localhost --var ORIGINS:http://localhost:8788,http://localhost:1422 --var ACCOUNTS:1000 --var WHERE: --var OPEN:yes --var LOUD:1",
+    "deploy:closed": "npm --prefix ../desktop run site:closed && wrangler deploy",
     "deploy": "ONLINE=1 npm --prefix ../desktop run site:build && wrangler deploy"
   },
   "devDependencies": {

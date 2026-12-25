@@ -1,0 +1,3 @@
+/* Everybody's page while the site is closed (closed.html). */
+main { min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; justify-content: center; padding: 0 var(--side) 8vh; } main svg { width: 64px; height: 64px; margin-left: -16px; fill: var(--ink); }
+h1 { margin: 12px 0 28px -.05em; font: 500 clamp(52px, 11vw, 190px)/.9 var(--sans); letter-spacing: -.07em; } a { color: var(--muted); font-size: 16px; text-underline-offset: 4px; } @media (hover: hover) { a:hover { color: var(--ink); } }

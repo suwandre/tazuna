@@ -100,7 +100,7 @@ npm run deploy      # builds the website too
 ```
 
 `wrangler.jsonc` says at which address (`RP`, `ORIGINS`), and how many accounts there may be (`ACCOUNTS`). Choose a long random word and give it as `npx wrangler secret put INVITE`, then make your account at
-`https://your.address/you/#invite/WORD`. After that start tazuna once with `TAZUNA_SYNC=https://your.address` and link: it stays with the server it was linked at.
+`https://your.address/you/#invite/WORD`. `npm run deploy:closed` leaves the public pages out: whoever comes sees "Not open yet" and the way to sign in. After that start tazuna once with `TAZUNA_SYNC=https://your.address` and link: it stays with the server it was linked at.
 
 **Another address later.** Passkeys belong to the address they were made at. The old one can vouch for the new one (`ORIGINS`, given out at `/.well-known/webauthn`), which Chrome and Safari follow; `RP` stays the old one. The recovery key
 opens the account at any address.
