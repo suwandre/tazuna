@@ -9,7 +9,7 @@ name: windows
 on:
   push:
     branches: [main]
-    paths: ["src/**", "desktop/phone/**", "relay/**", "bench/phone_*", "bench/relay_*", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
+    paths: ["src/**", "desktop/phone/**", "relay/**", "accounts/**", "bench/phone_*", "bench/relay_*", "bench/sync_*", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
   workflow_dispatch:
 jobs:
   build:
@@ -45,7 +45,7 @@ jobs:
       - run: node bench/phone_check.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
       # (one that fails keeps no other from running)
       - if: ${{ !cancelled() }}
-        run: node bench/relay_units.mjs
+        run: node bench/relay_units.mjs && node --no-warnings bench/sync_units.mjs
       - if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           # (a folder of its own: the check gives tazuna, and so python, another home)

@@ -14,6 +14,8 @@
     // whose passkeys these are: the address they were made at, for good (docs/SYNC.md, "Another address later")
     "RP": "tazuna.fyi",
     "ORIGINS": "https://tazuna.fyi",
+    // where they are kept: in the European Union. For good: an account made elsewhere is not found here
+    "WHERE": "eu",
     // how many accounts there may be
     "ACCOUNTS": "1"
   },

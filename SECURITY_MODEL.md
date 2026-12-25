@@ -13,6 +13,8 @@ Trust boundaries:
 5. **Network → updates/installs**: releases from GitHub replace the binary (`tazuna upgrade`, `install.sh`, `install.ps1`, desktop updater).
 6. **Phone ↔ computer** (off until a phone is set up): a paired phone can read the conversations and write in them, so it can make the agent act within the permission mode. What is between the two (the relay, any network) is untrusted; the site
    that serves the phone's page is trusted with the page ([docs/PHONE.md](docs/PHONE.md#who-is-trusted-with-what)).
+7. **Linked computers ↔ the accounts' server** (off until a computer is linked with `/sync`): the server and any network are untrusted with the numbers, which are sealed for the account's own computers and browsers; the website is trusted
+   with the page it serves ([docs/SYNC.md](docs/SYNC.md#who-is-trusted-with-what)).
 
 ## Components
 | Component | Code |
@@ -24,6 +26,7 @@ Trust boundaries:
 | Credentials & sign-in | `src/oauth.rs`, `src/models.rs` (keys.json), `src/accounts.rs`, MCP OAuth in `src/mcpc.rs`, `src/platform.rs` private files |
 | Desktop | `desktop/src-tauri/` (Tauri commands, URI schemes, CSP, updater), `desktop/src/` (React UI, `lib/plugins.ts`, `lib/widgets.ts`) |
 | Phone | `src/phone.rs`, `src/phone/` (host, pairing and sealing, relay client, Tailscale, notifications), `src/ui/phone.rs`, `desktop/phone/` (the page and its service worker), `relay/` (the Cloudflare Worker) |
+| Sync | `src/sync.rs`, `src/sync/` (sums, sealing, linking), `src/ui/sync.rs`, `desktop/site/you/` (the signed-in pages), `accounts/` (the Cloudflare Worker) |
 | Release & update | `src/versions.rs` (`upgrade_cli`), `install.sh`, `install.ps1`, `release.sh`, `.github/workflows/` |
 | Bench tooling | `bench/` (benchmark harness scripts run by the owner with provider keys) |
 
@@ -36,6 +39,7 @@ Trust boundaries:
 - `app-server` stdin protocol (local parent process only).
 - The phone host, only once a phone is set up: a port on 127.0.0.1 for the running tazunas (any local process can open it; both sides prove they can read a private file first), a connection out to the relay, and with Tailscale a port on 127.0.0.1 that `tailscale serve` hands on to the user's devices.
 - The relay: anybody on the internet can open a phone's connection to a room whose name they know, or ask for the room of a typed code's first four characters.
+- The accounts' server: anybody on the internet can ask for a challenge, try a passkey or a recovery key, and open the page's side of a typed code only when signed in.
 - GitHub releases / `latest.json` (updates), `install.sh` piped from raw.githubusercontent.com.
 
 ## Assets (owner: all equally important)
@@ -43,6 +47,7 @@ Trust boundaries:
 - The user's machine outside the project (files, credential stores, other repos).
 - Release signing: updater key `TAURI_SIGNING_PRIVATE_KEY`, macOS certificate secrets, GitHub token in CI.
 - The phones' and the computer's pairing keys: `phone/phone.json` in the data folder (0600); the phone's in its browser, not exportable.
+- The account's key and the computer's signing key: `sync/sync.json` in the data folder (0600); in the browser not exportable, but for one whose passkey cannot give it back. The other computers' numbers: `sync/others.json`.
 - The user's project code and git history (no unapproved destructive git ops, no exfiltration).
 
 ## Attacker profiles (owner's answers)

@@ -103,6 +103,24 @@ The phone tells you when tazuna needs an answer, when what you asked for is done
 
 A phone can't choose Full access, trust a folder or change settings. [How it works, and who is trusted with what](PHONE.md).
 
+### All your computers together
+
+See what tazuna used on all your computers, added up. Type `/sync` in the terminal, or open **Settings → Sync** in the desktop app, once on each computer:
+
+1. tazuna opens the website. A passkey signs you in: your fingerprint, face or PIN, no email and no password. The first time, it makes your account.
+2. Both show a number. If it is the same, say so on the website.
+
+From then on `/sync`, **Usage** in the desktop app and the website show all of them, or one. New runs arrive within five minutes, and when you close tazuna.
+
+| | |
+| --- | --- |
+| Sent | Cost, tokens, model, provider and hour, and the computer's name. Sealed first: the server cannot read any of it |
+| Never sent | What you asked, answers, files, folder names, API keys, settings |
+| Unlink | `u` in `/sync`, or in Settings. A lost computer: on the website, under **Computers** |
+| Recovery key | Six words, under **Account**. Make one: without it, a lost passkey is a lost page (your computers keep their numbers) |
+
+[How it works, and how to run your own server](SYNC.md).
+
 ### Tests and automation
 
 By default, tazuna looks at changed files to pick tests. For example, a change to a Go file can trigger tests for

@@ -84,7 +84,7 @@ Two paths, chosen by where the code may go (`--data trusted|any`):
 
 **The user's next features** (2026-12-24, order and reasons in the decision log): finding earlier conversations
 (0.13.0); automations, prompts on a schedule (0.14.0); the phone, with a way to this computer from any network (built as 0.17.0, docs/PHONE.md, its relay is up; waits for the user's own test and word); the website, with
-sign-in and synced stats and settings. Each is designed first, and measured where it touches tokens or quality.
+sign-in and synced usage (both built, not online; docs/SYNC.md), settings later. Each is designed first, and measured where it touches tokens or quality.
 
 1. **Daily-driver gaps** (the user's bar for real use: "not comfortable yet"). Done in 0.0.18: permission modes and plan
    mode, input editing and history, resume, subagents under their call. Done after 0.0.18: slash commands (claude runs
@@ -340,6 +340,13 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-25, sign-in and usage from all computers, built (`accounts/`, `src/sync/`, `desktop/site/you/`; [docs/SYNC.md](docs/SYNC.md); not online). The user wants the Mac's and the PC's numbers together, so "Sign in" stays in
+  the website's first release, on tazuna.fyi. First version: usage alone. Settings, automations and chats would each need rules for two computers that change the same thing; they come when wanted, and are not shown before.
+  The server holds what it cannot read: the account's key is made in the browser and locked by the passkey itself (WebAuthn's PRF) and by six words. Not taken: email or a code by mail (a mail service, and something to leak); a
+  password (to be guessed, and it would have to open the numbers too); signing in with GitHub (who you are, for numbers that need no name). Where a passkey has no such secret (Windows 10, some password managers), the six words come
+  first. Two buttons at the door, not one, so that nobody makes a second account by accident. Linking takes the phone's exchange as it is, the browser in the phone's part: no new cryptography.
+  One record per computer and UTC day, sent again when it changed: a send is one request, a busy computer makes about a hundred a day, and the free plan carries a hundred thousand. Accounts are kept in the EU, which has to be
+  chosen before there is one. `ACCOUNTS` is 1 at first: only the user, until it was tried between the two computers.
 - 2026-12-24, the website, a preview (`desktop/site/`, `npm run site`; nothing online). Two parts in one build: a public page that needs no script to be read, and what is behind the sign-in. It is made for everyone, but the
   sign-in is switched on only for the user at first (the user's yes). Signing in is a passkey: no email and no password means nothing to leak and nobody to write to; a computer is linked with `/sync` and a number both sides show, as
   with the phone. What a computer sends is one row per hour, model and way of paying, sealed before it leaves; API keys never leave, chats and automations are off until switched on. Costs a plan covered and costs paid are two

@@ -34,8 +34,8 @@ const state = () => {
     setWebSocketAutoResponse() {}, acceptWebSocket: (w, tags) => socks.push([w, tags]), getWebSockets: (tag) => socks.filter(([w, t]) => w.readyState !== 3 && (!tag || t.includes(tag))).map(([w]) => w) };
 };
 const limits = new Map(), limit = (most) => ({ limit: async ({ key }) => { const k = `${most} ${key} ${Math.floor(now / MINUTE)}`, n = (limits.get(k) ?? 0) + 1; limits.set(k, n); return { success: n <= most }; } });
-const all = {}, env = { RP: "tazuna.example", ORIGINS: "https://tazuna.example, https://other.example", ACCOUNTS: "3", ASKS: limit(120), TRIES: limit(5), LINKS: limit(20), SENDS: limit(30), SITE: { fetch: async () => new Plain("a page") } };
-for (const [name, Kind] of [["GATE", W.Gate], ["ACCOUNT", W.Account], ["WORDS", W.Words], ["LINK", W.Link]]) { const m = (all[name] = new Map()); env[name] = { idFromName: (n) => n, get: (n) => { if (!m.has(n)) m.set(n, new Kind(state(), env)); return m.get(n); } }; }
+const all = {}, env = { RP: "tazuna.example", ORIGINS: "https://tazuna.example, https://other.example", ACCOUNTS: "3", WHERE: "eu", ASKS: limit(120), TRIES: limit(5), LINKS: limit(20), SENDS: limit(30), SITE: { fetch: async () => new Plain("a page") } };
+for (const [name, Kind] of [["GATE", W.Gate], ["ACCOUNT", W.Account], ["WORDS", W.Words], ["LINK", W.Link]]) { const m = (all[name] = new Map()); const eu = { idFromName: (n) => n, get: (n) => { if (!m.has(n)) m.set(n, new Kind(state(), env)); return m.get(n); } }; env[name] = { jurisdiction: (j) => { if (j !== "eu") throw new Error(j); return eu; } }; }
 
 // ---- who asks
 const b64 = (b) => Buffer.from(b).toString("base64url"), rnd = (n) => webcrypto.getRandomValues(new Uint8Array(n)), sha = async (x) => new Uint8Array(await webcrypto.subtle.digest("SHA-256", typeof x === "string" ? Buffer.from(x) : x));

@@ -48,7 +48,9 @@ function session(req, url) {
 // ---- challenges: signed here and not kept, until they are used
 
 let secret = null;
-const gate = (env) => env.GATE.get(env.GATE.idFromName("gate"));
+/** One of its kind by name, kept where `WHERE` says ("eu"): decided before there is any, an object stays where it was made. */
+const its = (env, kind, name) => { const all = env.WHERE ? env[kind].jurisdiction(env.WHERE) : env[kind]; return all.get(all.idFromName(name)); };
+const gate = (env) => its(env, "GATE", "gate");
 async function signer(env) {
   secret ??= S.importKey("raw", unb64(await gate(env).secret()), { name: "HMAC", hash: "SHA-256" }, false, ["sign", "verify"]);
   try { return await secret; } catch (e) { secret = null; throw e; }
@@ -106,8 +108,8 @@ async function made(env, v, for_) {
 
 /** The name of the account that a sign-in is for: the passkey carries it. */
 const handle = (v) => { try { const a = new TextDecoder().decode(unb64(v.user)); return ID.test(a) ? a : null; } catch { return null; } };
-const account = (env, a) => env.ACCOUNT.get(env.ACCOUNT.idFromName(a));
-const door = (env, find) => env.WORDS.get(env.WORDS.idFromName(find));
+const account = (env, a) => its(env, "ACCOUNT", a);
+const door = (env, find) => its(env, "WORDS", find);
 const enters = (url, a, r) => (r.no ? answer(r) : said({ ...r, token: undefined }, 200, keeps(url, `${a}.${r.token}`, SESSION / 1000)));
 
 /** What a page asks that is not signed in. */
@@ -200,7 +202,7 @@ async function link(req, env, url, from) {
     const s = origins(env).includes(req.headers.get("Origin")) && session(req, url);
     if (!s || (await account(env, s.a).asks("here", s.token, {})).no) return answer(OUT);
   }
-  return env.LINK.get(env.LINK.idFromName(start)).fetch(req);
+  return its(env, "LINK", start).fetch(req);
 }
 
 /** How many accounts there are, and the secret that signs challenges. One for all. */

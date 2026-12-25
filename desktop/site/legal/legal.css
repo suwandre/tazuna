@@ -1,0 +1,9 @@
+/* Impressum and privacy: text, set to be read. */
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px 28px; flex-wrap: wrap; padding: 14px var(--side); border-bottom: 1px solid var(--line); }
+header nav { display: flex; gap: 22px; } header nav a { padding: 6px 0; font-size: 15px; color: var(--muted); text-decoration: none; }
+main { max-width: 760px; margin: 0 auto; padding: 24px var(--side) 120px; } section { padding-top: 48px; scroll-margin-top: 0; }
+main :is(h1, h2) { font-size: clamp(32px, 5vw, 44px); line-height: 1.1; letter-spacing: -.035em; } main h3 { margin-top: 32px; font-size: 18px; }
+main :is(p, ul, address) { margin-top: 12px; color: var(--muted); font-size: 16.5px; line-height: 1.65; } main h3 + p { margin-top: 6px; } b { color: var(--ink); font-weight: 500; } main .sub { margin-top: 10px; font-size: 15px; }
+address { font-style: normal; color: var(--ink); } address a { color: inherit; text-underline-offset: 3px; } address .open { color: var(--paid); }
+main ul { padding-left: 20px; list-style: disc; } main li { margin-top: 6px; padding-left: 4px; } li::marker { color: var(--dot); }
+@media (hover: hover) { header nav a:hover { color: var(--ink); } }

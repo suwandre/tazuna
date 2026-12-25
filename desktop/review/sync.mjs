@@ -19,7 +19,7 @@ const until = async (what, f, ms = 12_000) => (await comes(what, f, ms)) || (() 
 
 // ---- the server
 const pc = await stage(EXE, null, { TAZUNA_SYNC: SITE, TAZUNA_NO_UPDATE_CHECK: "1" }), kept = path.join(pc.tmp, "server"), accounts = path.join(root, "accounts");
-const server = spawn(process.execPath, [path.join(accounts, "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", kept, "--local-upstream", `localhost:${PORT}`, "--upstream-protocol", "http", "--var", "RP:localhost", "--var", `ORIGINS:${SITE}`, "--var", "ACCOUNTS:1000", "--var", "LOUD:1"],
+const server = spawn(process.execPath, [path.join(accounts, "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", kept, "--local-upstream", `localhost:${PORT}`, "--upstream-protocol", "http", "--var", "RP:localhost", "--var", `ORIGINS:${SITE}`, "--var", "ACCOUNTS:1000", "--var", "WHERE:", "--var", "LOUD:1"],
   { cwd: accounts, detached: !windows, stdio: ["ignore", process.env.LOG ? "inherit" : "ignore", process.env.LOG ? "inherit" : "ignore"], env: { ...process.env, WRANGLER_SEND_METRICS: "false", CI: "1" } });
 const halt = () => { try { if (windows) server.kill(); else process.kill(-server.pid); } catch { /* gone */ } };
 process.on("exit", halt);
@@ -139,17 +139,21 @@ async function plain() {
   await c.p.fill("textarea", words); await c.p.keyboard.press("Enter"); await c.is("Nothing here yet"); await c.p.reload(); await c.is("Nothing here yet");
 }
 
-/** Every page of the first account in both engines, narrow and wide, dark and light. */
+/** Every page of the first account, and the legal one, narrow and wide, dark and light, in WebKit (the rest above ran in Chromium). */
 async function looks(words, s) {
   const w = await safari, cx = await w.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }), b = { cx, p: await cx.newPage(), asked: [], name: "webkit" }; watch(b);
   await b.p.goto(`${SITE}/you/`); await b.is("Sign in"); await b.shot("door"); await b.press("No passkey at hand? Use your recovery key"); await b.p.fill("textarea", words); await b.press("Open my account"); await b.is(says(s));
+  const seen = async (at, name) => {
+    const a = await b.p.evaluate(audit), low = Object.entries(a.contrast).filter(([k]) => !/^rgba\(0, 0, 0, 0\)/.test(k));
+    ok(`${at}: read easily, nothing cut, nothing wider than the window`, !low.length && !a.clipped.length && !a.unreadable.length && !a.overflowX, { low, clipped: a.clipped, unreadable: a.unreadable, wide: a.overflowX }); if (shots) await b.p.screenshot({ path: path.join(shots, `look-${name}.png`), fullPage: true });
+  };
   for (const light of [false, true]) {
     if (light) await b.press("Switch between dark and light");
     for (const [width, height] of [[390, 844], [1280, 900]]) for (const t of ["usage", "computers", "privacy", "account"]) {
       await b.p.setViewportSize({ width, height }); await b.go(t); await sleep(500);
-      const at = `${t}, ${width} wide, ${light ? "light" : "dark"}`, a = await b.p.evaluate(audit), low = Object.entries(a.contrast).filter(([k]) => !/^rgba\(0, 0, 0, 0\)/.test(k));
-      ok(`${at}: read easily, nothing cut, nothing wider than the window`, !low.length && !a.clipped.length && !a.unreadable.length && !a.overflowX, { low, clipped: a.clipped, unreadable: a.unreadable, wide: a.overflowX }); if (shots) await b.p.screenshot({ path: path.join(shots, `look-${t}-${width}-${light ? "light" : "dark"}.png`), fullPage: true });
+      await seen(`${t}, ${width} wide, ${light ? "light" : "dark"}`, `${t}-${width}-${light ? "light" : "dark"}`);
     }
+    await b.p.goto(`${SITE}/legal/`); await seen(`legal, ${light ? "light" : "dark"}`, `legal-${light ? "light" : "dark"}`); await b.p.goBack(); await b.is("No email");
   }
 }
 

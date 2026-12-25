@@ -14,12 +14,13 @@ const TABS = { usage: "Usage", computers: "Computers", privacy: "Privacy", accou
 type Tab = keyof typeof TABS;
 const tabOf = (): Tab => { const t = location.hash.slice(1).split("/")[0]; return t in TABS ? (t as Tab) : "usage"; };
 
+const Foot = () => <footer class="foot"><a href="../legal/index.html">Impressum and privacy</a></footer>;
 /** The pages, for one account. `code`: tazuna opened this page to be linked. */
 export function Inside({ me, acts, code }: { me: Me; acts: Acts; code: string | null }) {
   const [tab, setTab] = useState(tabOf);
   useEffect(() => { const f = () => { const t = tabOf(); setTab((was) => { if (was !== t) scrollTo(0, 0); return t; }); }; f(); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
   return <><header class="bar"><a class="name" href="../index.html" aria-label="tazuna"><Mark /><span>tazuna</span></a><nav aria-label="Your tazuna">{(Object.keys(TABS) as Tab[]).map((t) => <a key={t} href={`#${t}`} aria-current={t === tab ? "page" : undefined}>{TABS[t]}</a>)}</nav><Look /></header>
-    <main key={tab} class="page">{!me.d.computers.length && (tab === "usage" || tab === "computers") ? <First code={code} acts={acts} /> : tab === "usage" ? <Usage d={me.d} words={!!me.words} /> : tab === "computers" ? <Computers d={me.d} code={code} acts={acts} /> : tab === "privacy" ? <Privacy me={me} /> : <Account me={me} acts={acts} />}</main></>;
+    <main key={tab} class="page">{!me.d.computers.length && (tab === "usage" || tab === "computers") ? <First code={code} acts={acts} /> : tab === "usage" ? <Usage d={me.d} words={!!me.words} /> : tab === "computers" ? <Computers d={me.d} code={code} acts={acts} /> : tab === "privacy" ? <Privacy me={me} /> : <Account me={me} acts={acts} />}</main><Foot /></>;
 }
 
 /** Whether somebody signed in here before: a stranger's visit asks the server nothing. */

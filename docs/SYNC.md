@@ -106,4 +106,5 @@ All of them run here and cost nothing:
 | --- | --- |
 | `cargo test sync::` | the sums against the usage page's, the seal, what a refused or unlinked computer does |
 | `node bench/sync_units.mjs` | what the server lets strangers do, on a stand-in runtime |
-| `node bench/sync_check.mjs` | two computers, the real worker, and a browser with a passkey of its own, end to end |
+| `node desktop/review/sync.mjs` | two computers (one as the desktop app runs tazuna, one in a terminal), the real worker, and browsers with passkeys of their own, end to end; then how the pages look, in Chromium and WebKit |
+| `ONLY=sync,synced node desktop/review/settings.cjs URL` | Settings > Sync and the usage page in the desktop app |
