@@ -188,7 +188,7 @@ addEventListener("scroll", follow, { passive: true }); follow();
 // the bills: each one a thread that climbs task by task. The first drawing is tazuna's own agent beside others, on one model; the small ones are Claude Code
 const all = (each: number[]) => each.reduce((n, v) => n + v, 0), off = (us: number, they: number) => Math.round((1 - us / they) * 100), dollars = (n: number) => `$${n.toFixed(n < 1 ? 3 : 2)}`;
 const ROUNDS = [
-  { ...newest, tail: "for the same twenty tasks", words: "Real issues from real projects, twice each, all on DeepSeek V4.1 Flash. All three solved 35 or 36 of 40. Against pi it is 16% less in total, and 7% more when every task counts the same." },
+  { ...newest, tail: "for the same twenty tasks", words: "Real issues from real projects, twice each, all on DeepSeek V4.1 Flash. All three solved 35 or 36 of 40. Next to pi, the whole bill is 16% less." },
   { ...before, tail: "for the same fourteen tasks", words: "The round before it: five agents, six runs of each task, all on DeepSeek V4.1 Flash. tazuna's bill was the lowest of the five. The next one, pi's, was 3% higher." },
 ];
 const spun = $(".spun"), cloth = $<HTMLCanvasElement>("canvas", spun), ends = $(".ends", spun), leads = $("svg", spun); let round = ROUNDS[0], labels = new Map<string, HTMLElement>(), paths = new Map<string, SVGPathElement>();
