@@ -233,6 +233,9 @@ const PLAY: Record<string, (c: HTMLElement, on: () => boolean) => Promise<void>>
   models: async (_, on) => { let i = N; while (on()) { await wait(1700); if (!on()) break; turn(++i, 560); if (i === 2 * N) { await wait(900); turn((i = N), 0); } } },
   checks: async (c) => { const p = $$(".show p", c); p.forEach((x) => x.classList.add("off-yet")); for (const [i, x] of p.entries()) { await wait(i === 1 || i === 3 ? 900 : 420); x.classList.remove("off-yet"); } },
   recall: async (c) => { const p = $$(".show p", c); p.forEach((x) => x.classList.add("off-yet")); for (const x of p) { await wait(500); x.classList.remove("off-yet"); await wait(500); } },
+  // (a line takes as long as what stands on it: the stops light up as it passes them)
+  goes: async (c) => { const l = $$(".goes li", c); l.forEach((x) => x.classList.add("yet")); for (const x of l) { const s = $$("s", x), ms = 420 + s.length * 380; await wait(260); x.style.setProperty("--ms", `${ms}ms`);
+    s.forEach((e, i) => { e.style.transitionDelay = `${(ms * (i + 1)) / (s.length + 1)}ms`; }); ($("span", x) as HTMLElement).style.transitionDelay = `${ms - 80}ms`; x.classList.remove("yet"); await wait(ms); } },
   clock: async (c) => { const l = $$("li", c); l.forEach((x) => x.classList.remove("did")); for (const x of l.slice(0, 5)) { await wait(330); x.classList.add("did"); } },
 };
 const live = new Set<Element>(), stage = new IntersectionObserver((es) => es.forEach((e) => { const c = e.target as HTMLElement; if (!e.isIntersecting) return void live.delete(c); if (live.has(c)) return; live.add(c); void PLAY[c.dataset.play!](c, () => live.has(c)); }), { threshold: 0.5 });
