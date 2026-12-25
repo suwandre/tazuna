@@ -25,6 +25,15 @@ What changes for you in the desktop app:
 - **Review can finish the job.** `c` or "Commit…" opens a box: write what changed, or have a model write it, and one sentence says what the button does ("Commit all 6 files to
   fix/retry-backoff, and push it to GitHub."). Its words are the choices: what goes in, the branch, and whether it is pushed or becomes a pull request. Undo takes the commit back. If a step
   fails it says why and what helps.
+- **You can scroll up while a reply is written.** On a Mac the page went straight back to its end: one turn of the wheel was lost two times out of three, Page Up and Home nearly
+  always. The find bar's match was lost the same way, on Windows too.
+- **Long sessions stay light on a Mac.** The Mac's web engine kept a picture of every long thing it had drawn, for good. Eight long answers with code took the window to 580 MB, and 540 of
+  it stayed when you went to another conversation; now it is 190 and 115. A window open for a day had held 1.6 GB. A reply in a very long conversation takes 22% of a processor core, not 71%.
+- **A tick means it worked.** A build or a test run that failed behind `| tail` got a green tick: 195 of 17,922 commands in recorded conversations. Its own last lines decide now, and where
+  nothing tells, the tick is grey. What you stopped or refused is no failure. Test counts add up every run, leave out what was skipped, and a reply's last line has them only where nothing
+  changed after them. In the terminal too.
+- **A conversation keeps its permission mode.** One left in Plan or Ask was back in Auto when you opened it again. Full access comes back only while the window still shows it.
+- **What you send while a conversation opens, or after its process has ended, goes in order, once.** It could be lost, overtake the one before it, or stand there twice after "Send now".
 - **Edit and Fork stay on your messages** when you open another conversation and come back, and after a restart.
 - **A first message is never lost.** One that could not be sent vanished from the box in most fresh starts on a Mac. It is back in the box with the reason.
 - **The dark theme is darker**, ink in place of olive brown, in the terminal too. Your messages have no stripe any more, and the box no blue ring while you type.
@@ -43,6 +52,8 @@ What changes for you in the desktop app:
   now until it has them.
 - **One broken part no longer takes the window with it.** It turned black with nothing to press. Now that part alone stops and says so, and if all of it does, there is a page that
   loads the window again.
+- **An update waits for a commit or a push too**, and asks before it ends a command in a terminal. "Look again" opens the conversation whose folder is back; it started an empty one. In a
+  narrow window the menus of the sidebar's rows can be pressed.
 - Gone: "How the runs went" on the usage page, the Context chip and half the title in the header, one of an automation's two switches, "Loopback" in the model list.
 
 In the terminal:
@@ -52,11 +63,21 @@ In the terminal:
 - **Changed lines are counted as git counts them.** A line an edit left alone between two it changed stood as removed and added again.
 - **Formulas keep their value.** 2 to the power of (n − 1) was written `2^n-1`, another number. Powers are raised or in brackets, fractions, sums and sets as well.
 - **The `/` menu starts with the everyday commands**, and a name typed whole comes first. A command a notice asks you to run is set off from its sentence.
+- **Closing the terminal's window ends tazuna without a crash.** Each time it ended as one, and macOS wrote a report. Nothing was lost by it.
 
-Measured against 0.16.8 on the Mac, on battery, by turns: binary 9,819,664 to 10,001,584 bytes (+1.9%); start 7.5 and 7.6 ms to 7.3 and 7.7 ms, memory in the terminal 9.2 and 9.4 MB to 9.3
-and 9.5 MB, tool server 2.7 MB both, processor while a reply is drawn 1.14 and 1.18% to 1.16 and 1.24%. The window's main script 930.7 to 1,012.3 kB (303 to 332 kB compressed), its page ready
-in 77 ms, now 82 and 83 ms, its memory 5.98 to 6.14 MB (Chromium, medians of 14, twice). Hidden, the window uses no processor time at all, as before.
-What a model is sent is the same: 9 requests of two `--run`s over a local stand-in are alike byte for byte, but for how long the project's own tests took; so no paid quality run. The
+| The window on a Mac, in its own web view (1440 by 900, Retina) | 0.16.9 | Now |
+|---|--:|--:|
+| Start page | 104 MB | 65 MB |
+| A conversation of about 4,000 parts open | 158 to 193 MB | 125 to 139 MB |
+| Eight answers of 208 lines of code written in it | 574 to 580 MB | 185 to 197 MB |
+| After going to another conversation | 534 to 540 MB | 113 to 120 MB |
+| Its processor time while a reply is written there | 71% of a core | 22% |
+
+Measured against 0.16.9 on the Mac, by turns: binary 9,836,192 to 10,100,768 bytes (+2.7%); start 6.6 to 7.3 ms and now 6.7 to 7.4 ms, memory in the terminal 9.3 to 9.5 MB and now 9.4 to
+9.5 MB, tool server 2.7 MB both, processor while a reply is drawn 1.4 to 2.4% and now 1.2 to 2.0%; a conversation of 238 MB opens in 1.16 to 1.18 s (1.12 to 1.14), with the same memory. The
+window's main script 930.7 to 1,020.5 kB (302 to 333 kB compressed), its page ready in 79 and 74 ms, now 81 and 79 ms, its memory for scripts 5.98 to 6.16 MB (Chromium, medians of 14, twice).
+Hidden, the window uses no processor time at all, as before.
+What a model is sent is the same: 13 requests of three `--run`s over a local stand-in are alike byte for byte, but for how long the project's own tests took; so no paid quality run. The
 window's checks and what is left to try by hand are in [the review's results](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25).
 
 ## 0.16.9 (2026-12-25): the model sees the pictures it reads

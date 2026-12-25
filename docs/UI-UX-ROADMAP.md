@@ -864,17 +864,36 @@ two dark bands. The quick-chat shortcut had to be typed as text; now it is press
 opened the menu again instead of sending. One part of the window that failed took all of it along and left it black; now it stops alone, and there is always a way back. And one of our own
 from this review, seen on a picture for it: a command that ended in the terminal while that was put away moved the whole window 42 px up, for good. The window's frames cannot scroll any more.
 The terminal counted a line an edit had left alone, between two it changed, as removed and added: "+4 −4" over a reply that said "+3 −3". It compares line by line now, as git does (400 made-up
-edits counted by both, all alike). Two presses close together could let the text being read slip by a few pixels.
+edits counted by both, all alike), and marks in a changed line only what changed, not the word beside it. Two presses close together could let the text being read slip by a few pixels. The start
+page's sentence said "on Studio" a fifth of a second after its first frame; it keeps the room now, for a seller too.
 
-**Checks on this build.** 835 Rust tests, the desktop's 42, and the 42 self-checks in the window's sources. In the terminal: receipts 68, working 144, transcript 94, welcome 96, cockpit 99,
-pickers 266, writing 129, continuity 40, recovery 46, states 73. In the window, in Chromium and WebKit: around 149 (new: this review's own), automations 92, composer 226, earlier 35,
-journeys 66, looks 1,650, models 88, motion 104, navigation 81, reading 76, review 98, rich 108, settings 123, work 155, workflows 80, and the console without a word.
-The design sweep in its 18 parts, both engines: nothing fails. It had been left behind since 0.4.1 with up to 150 steps failing; it is up to date, and now also looks at every step for a
-frame that has moved.
-By hand in the app's own shell on a Mac, over the real program and a scripted model: a start, its place and size kept, and the system's quit with nothing running.
+**Found by three fresh readers of the finished work, and by its checks.** Some thirty faults, in what this review built and in what was there before, all fixed.
+- *Committing.* A Stop, or the window closed while a hook ran, could lose edits that were not staged (pre-commit puts them aside meanwhile). A push went to the branch the folder was on by
+  then, not to the one in the sentence. Undo could take back somebody else's commit, and an update could end a push.
+- *Conversations.* Plan or Ask was Auto again after a look at another conversation. A message sent while one opened, or after its process had ended, could be lost or overtake the one before
+  it. One opened earlier changed its model by itself where Claude was not there. Retry and Edit could mean an earlier message with the same words ("go on").
+- *How steps are told.* 195 of 17,922 recorded commands had failed behind a pipe and showed a green tick; a test loop counted its tests as many times as it ran; a stopped command was red.
+  A cost nobody knows read "$0". It is decided in one place now, for both faces (`src/session/ran.rs`), and read against those commands: no false alarm in the 104 that can be checked.
+- *Memory on a Mac.* Pictures the engine held on to made up 1.2 of the 1.6 GB of a window open for a day. Three habits in the styles end that ([which](DESKTOP.md#architecture)), and `tiles.cjs` watches them.
+- *Scrolling up while a reply is written.* A turn of the wheel was taken back in 27 of 39 tries in WebKit, Page Up in 9 of 10, a match of the find bar in 8 of 9 (Chromium 6 of 9). A check that
+  failed now and then for "load" was this fault. None of 52 now, and one turn moves the page once.
+- *The terminal's window closed.* tazuna ended by a crash after all was saved, each time. The check had sent the signal and left the terminal open; it closes it now.
+
+**Checks on this build.** 864 Rust tests, the desktop's 42, and the 44 self-checks in the window's sources. In the terminal: receipts 68, working 144, transcript 94, welcome 96, cockpit 99,
+pickers 266, writing 129, continuity 40, recovery 53, states 73. In the window, in Chromium and WebKit: around 200 (new: this review's own), turns 47 (new: conversations in unusual orders),
+automations 92, composer 226, earlier 35, journeys 66, looks 1,652, models 88, motion 104, navigation 81, reading 94, review 98, rich 108, settings 123, work 155, workflows 80, and the
+console without a word. With the machine busy one check in some thousands can fail for its timing; each that did passed when it was run again.
+The design sweep in its 18 parts, 1,156 steps in each engine: nothing fails. It had been left behind since 0.4.1 with up to 150 steps failing; it is up to date, and now also looks at every
+step for a frame that has moved. (`AT_ONCE=1` runs its main part's four blocks one after another, for a small machine.)
+The real program over a scripted model: the mode kept, Retry and Edit after a conversation was opened again, and a commit stopped in the real pre-commit.
+In the app's own shell on a Mac, over the real program and a scripted model, its window in sight and hidden: a quit with nothing running takes 0.2 s. While a reply runs the red button and the
+Dock's Quit ask; "Keep it open" keeps it, "Close when it is done" closes two seconds after the reply, with the conversation saved whole and nothing left running. A page that no longer answers
+closes five seconds after the quit, and what was written until then is saved. The quick-chat shortcut takes a rare chord, refuses a letter alone, and goes off again. A window nobody sees sleeps,
+and what hangs on an event still happens ([how](DESKTOP.md#architecture)).
 
 **Left for a person:** what review 48 lists, and
-- The Windows and Linux builds: their picture on the clipboard, their shortcut and their clock setting are written, not compiled here.
+- The Windows and Linux builds: their picture on the clipboard, their shortcut and their clock setting are written, not compiled here. On Windows a Stop ends a commit's hook at once.
+- The packaged app with its menu bar, and VoiceOver.
 - A conversation with Claude on a subscription: this review ran on scripted and free models.
 - The pages in [benchmarks](benchmarks) keep the old dark: they are of the versions they measured.
 
@@ -909,5 +928,7 @@ editor; [rich](../desktop/review/rich.cjs) checks their pictures, diagrams, tabl
 [settings](../desktop/review/settings.cjs) checks Settings and the usage dates. Record build metrics in the
 [changelog](../CHANGELOG.md) and keep live provider testing separate.
 [around](../desktop/review/around.cjs) checks review 55's additions: closing, committing, keys, sidebar, terminal, a receipt's picture;
+[turns](../desktop/review/turns.cjs) what becomes of a conversation and its messages when its process is slow, gone or started again;
 [sweep](../desktop/review/sweep.cjs) goes through every screen in 18 parts for text cut off, contrast, small targets and frames that moved.
 It is up to date since review 55 and passes in both engines.
+[tiles](../desktop/review/tiles.cjs) is in all of them but motion: it fails a run in which a list leaves pictures behind on a Mac ([why](DESKTOP.md#architecture)).

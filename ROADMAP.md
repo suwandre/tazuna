@@ -359,6 +359,9 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   - **A free model that keeps being refused offers another free one**, from its second try on: one tried 13 times in 75 seconds and never offered any. One press, never by itself, never a paid
     one, since a provider is never changed for the user (review 27's rule).
   - **"How the runs went" is off the usage page.** It was there to tune tazuna, and its user can do nothing with it. `bench/realuse.py` prints the same numbers.
+  - **A conversation keeps its permission mode**, as it keeps its model: one left in Plan was in Auto, which writes files, after a look at another one. Full access does not come back by
+    itself on another day, only while the window still shows it: that right is given where it is used.
+  - **A tick is a claim.** It stands only where the exit code or the program's own last words say so. Where a pipe hides both, the tick is grey: "unknown" is said, not guessed.
 - 2026-12-25, the final check of the own loop reaches further in Go again, narrower than what was ruled out on 2026-11-30 (up to eight packages: +73% time, no gain). Reason: in 6 of 83 saved own-loop
   runs a test was broken in a package the check had not run, and it had said "verified"; runs on Claude: 0 of 99, so theirs stays as it was. Now the two packages that use the most changed ones, two
   minutes for everything, a failure only if it repeats and is new. It is a net, not a gain in quality on every task: numbers and limits in CHANGELOG 0.16.7. Not built: the same for Rust, Python and

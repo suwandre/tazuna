@@ -181,6 +181,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - The page follows an answer at its end and otherwise holds what is being read where it stands on screen, whatever is
   added, folded or dropped around it (`lib/follow.ts`). Any scroll up stops the following; the end, the arrow or sending
   a message starts it. A control you click stays under the pointer. While words are selected, nothing moves them.
+  The way up begins with the turn of the wheel, the key or the find bar's match, not with the scroll's own event (`rise`):
+  WebKit tells of a scroll a frame or more later, and the next words of a reply had the page back at its end by then
+  (design review 55). What scrolls to a place in the page sends `GOES` from it first.
 - A copy from an answer is what the page shows (`lib/copy.ts`): numbers, bullets, `[x]`, TeX, cells with tabs between
   them; as HTML in plain tags without the window's look. The window's own words (a code block's header, a table's buttons)
   are never in it, nor found by the find bar. A diagram copies as its source, a chart as its table, a picture as its words.
@@ -223,9 +226,12 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   me" has a model write the words from the changes; they are yours to change, and yours alone are sent. A turn's review,
   where a change card leads, has the same way: it goes to the folder's changes with the box open, at the same file.
 - What the box shows is what goes in. A commit names the changes it was asked for; where they moved since, nothing is
-  written and the box says so. A hook that refuses, or a Stop, leaves the index and the branch as they were. A key in the
-  changes is named with its file and line, with Show it, Ask tazuna to take it out and Commit it anyway. Undo takes the
-  last commit back while nothing came after it.
+  written and the box says so. It goes to the branch the sentence names, whatever the folder is on by then, and a pull
+  request from a fork to that fork, by its name. A hook that refuses, a Stop, or the window closing leaves the files, the
+  index and the branch as they were: a hook that put unstaged edits aside gets the time to bring them back, and where it
+  does not, the core does. A key in the changes is named with its file and line, with Show it, Ask tazuna to take it out
+  and Commit it anyway (Push it anyway for one in a commit that would go along). Undo takes back its own commit, while
+  nothing came after it, and leaves what was staged since.
 - A step that does not go through says why in one sentence, and offers the one thing that helps there: Try again (no
   network), Sign in, Ask tazuna to fix it (a hook), to bring them in (the remote has more), to settle it (a merge). What git
   printed is under it, in mono, only where it tells more. A long step can be left: its end is told where you are.
@@ -414,7 +420,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   router chooses only while nothing was picked (design review 12: new chats went back to Opus 5.5; until 2026-12-22 a Claude
   pick was not kept, so they still did). An effort picked alone goes with whatever model the router starts on. An earlier
   conversation opens on the model and effort it last ran on, and a switch between Claude's models keeps the effort
-  (lib/startPick.ts, core `resume_choice` and `picker_effort`).
+  (lib/startPick.ts, core `resume_choice` and `picker_effort`). It opens in the permission mode it was left in too (core
+  `take_mode`, design review 55: Plan was Auto again); full, and auto outside git, only while the window still shows them,
+  since they are chosen where they are used and not found on another day.
 - Narrow windows: below 1280 px the work panel starts closed; below 1000 px the sidebar opens over the conversation from
   the header's button. The composer's pills never wrap.
 - One live status per reply: its fold says "Working 12 s" (counted from when the reply began, less the time a question
@@ -655,7 +663,11 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   then a change card (a row for each file with its +/−, the row itself opening its diff; the checks; Review and Undo; once
   undone it says "Undone", with Redo, and its rows open nothing) and its metadata line (cost, tokens, cached, time). A step says what came
   of it without being opened (design review 55): the lines an edit changed, how many tests passed, its time from one second
-  up. A command and what it printed are one box, in the colours it printed (`Printed.tsx`, `lib/ansi.ts`). A short
+  up. How it went is decided once, in the core (`Tool::failed`, `unclear`, session/ran.rs), and the terminal shows the same:
+  the red sign where it failed, also behind a pipe that hides the exit code, by the build's own last lines; a grey tick ("⌁"
+  in the terminal) where nothing tells, its title saying why; "refused", "declined" and "stopped" are no failures. Tests are
+  counted over every run of a command, without the skipped ones, and stand at a reply's end only while nothing changed after them.
+  A command and what it printed are one box, in the colours it printed (`Printed.tsx`, `lib/ansi.ts`). A short
   word the model wrote before a later step ("I'll look at the folder first.": one paragraph of about 280 characters or
   less, no code block, table or list) is a quiet line in the fold, in its place; longer prose stays in the answer (and in
   Copy), so an answer followed by a to-do step is not folded away. A declined step says its plain verb ("Edit main.rs | declined"). A change of
@@ -884,9 +896,9 @@ Design review 29 went through every screen in grayscale, every control's states 
   does. ⌘W closes what is on top: the terminal's session that has the keyboard, a menu or a dialog, a review or the automations
   over the conversation, what stands beside it, the conversation (one at work goes on), and from the start page the window.
 - Closing the window, ⌘Q and the Dock's Quit ask first while something would stop with it (`Leave.tsx`, design review 55): each
-  reply, question and running command by name, with "Close when they are done", which closes the window as the last reply
-  ends, "Close now" and, chosen, "Keep it open".
-  With nothing running they close at once.
+  reply, question, commit or push and running command by name, with "Close when they are done", which closes the window as the
+  last of them ends, "Close now" and, chosen, "Keep it open". With nothing running they close at once. An update asks the same
+  way before it ends a command; for the rest it waits by itself.
 - One row at the window's top (design review 12, A2 of `mockups/v9.html`; it was three heights, ~40 px): on macOS the
   overlay title bar's traffic lights sit on it (tauri.conf.json `trafficLightPosition` {x: 20, y: 30}: centred on y 28,
   x 20 to 80 on macOS 26), then the brand (the sidebar's top row, 48 px: 8 px over the 40 px row) 12 px after them; the
