@@ -20,10 +20,10 @@ export type Said = {
 let open: Said | null = null, back: HTMLElement | null = null;
 const listeners = new Set<() => void>();
 /** Opens the picture of `said`; null shuts it, and the keyboard goes back to what opened its slip, where that slip is shut
- * by now (the conversation's, over the message box). */
+ * by now (the conversation's, over the message box): before the dialog's own turn, which knows only the message box. */
 export function share(said: Said | null) {
   if (said) back = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-opens-slip]")?.querySelector("button") ?? null;
-  else { const to = back; setTimeout(() => { if (to?.isConnected && (!document.activeElement || document.activeElement === document.body)) to.focus({ preventScroll: true }); }, 30); }
+  else { const to = back; setTimeout(() => { if (to?.isConnected && (!document.activeElement || document.activeElement === document.body)) to.focus({ preventScroll: true }); }); }
   open = said;
   listeners.forEach((l) => l());
 }

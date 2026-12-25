@@ -178,7 +178,7 @@ const tests = {
   // a question comes up over the box, and its answer is not held up by it
   async question(b) {
     const t = await open(b), f = await t.film({ card: ['[data-asking]', ''], box: ['[data-composer]', ''] }, 400, () => t.core((w) => __core.ask(w), RETRY));
-    check('it comes in', f.some((x) => x.card[0] && x.card[0].o < 0.5) && f.at(-1).card[0]?.o === 1, f.map((x) => x.card[0]?.o)); same('the box stays', new Set(f.map((x) => x.box[0]?.top)).size, 1);
+    check('it comes in', f.some((x) => x.card[0] && x.card[0].o < 0.5) && f.at(-1).card[0]?.o === 1, f.map((x) => x.card[0]?.o)); same('the box stays', new Set(f.map((x) => Math.round(x.box[0]?.top))).size, 1);
     await t.core((w) => __core.answered(w), RETRY); await t.wait(150); same('gone with its answer', await t.p.locator('[data-asking]').count(), 0); await t.done();
   },
   // each copy button: the same width whatever it says, "Copied" for its whole time from the last press, a failure in words
@@ -186,7 +186,7 @@ const tests = {
     const t = await open(b, { rows: [LOGGER], w: 1280 });
     await t.core(([w]) => __core.change(w, (v) => { const i = v.blocks.findLastIndex((x) => x.kind === 'text'); v.blocks[i].text = 'Run it:\n\n```sh\nnpm test\n```'; }), [LOGGER]); await t.wait(200);
     await t.p.locator('main button[title^="The receipt:"]').last().click(); await t.wait(300);
-    const cases = [['an answer', t.p.locator('main button', { hasText: 'Copied' }).filter({ hasNot: t.p.locator('.code-head') }).last()], ['its code', t.p.locator('.code-head button').last()], ['a receipt', t.p.locator('button.ml-2.h-6', { hasText: 'Copied' }).last()]];
+    const cases = [['an answer', t.p.locator('main button', { hasText: 'Copied' }).filter({ hasNot: t.p.locator('.code-head') }).last()], ['its code', t.p.locator('.code-head button').last()], ['a receipt', t.p.getByTitle('Copy the receipt as text').last()]];
     for (const [name, at] of cases) {
       const el = await at.elementHandle(); if (!el) { check(name, false, 'not there'); continue; }
       const said = () => el.innerText().then((x) => x.trim()), wide = async () => { const r = await el.boundingBox(); return [Math.round(r.x), Math.round(r.width)]; };

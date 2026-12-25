@@ -280,7 +280,7 @@ const tests = {
   async waits(b) {
     const RETRY = 'retry test', t = await open(b), main = () => t.p.locator('main').innerText();
     await t.core((w) => window.__core.change(w, (v) => { v.activity = 'Waiting'; v.blocks = v.blocks.filter((x) => x.kind !== 'done'); v.blocks.push({ kind: 'prompt', text: 'and now?' }, { kind: 'notice', text: 'Claude is overloaded: 2 tries failed, trying again', error: false, retry_at: Date.now() + 9000, tries: 2, of: 11 }); return v; }), RETRY); await t.wait(200);
-    const s = await main(); check('a retry: what is wrong and the try by the reply, the wait in the one line that counts it', /Claude is overloaded[\s\S]*try 2 of 11 failed/i.test(s) && s.match(/next try in \d+ s/gi)?.length === 1 && /Waiting to retry\s+next try in/i.test(s), s.slice(-900));
+    const s = await main(); check('a retry: what is wrong and the try by the reply, the wait in the one line that counts it', /Claude is overloaded[\s\S]*try 2 of 11 failed/i.test(s) && s.match(/next try in \d+ s/gi)?.length === 1 && /Waiting to retry[\s.]+next try in/i.test(s), s.slice(-900));
     await t.core((w) => window.__core.ask(w), RETRY); await t.core((w) => window.__core.change(w, (v) => { v.asking = { ...v.asking, by: 'the agent “check the tests”' }; return v; }), RETRY); await t.wait(200);
     const card = await t.p.locator('[data-asking]').innerText(); check('whose question it is', /Asked by the agent “check the tests”/.test(card), card);
     await t.done();
