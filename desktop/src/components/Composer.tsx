@@ -1,13 +1,14 @@
 import { ArrowUp, Check, ChevronDown, Clock, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, Store, X, Zap } from "lucide-react";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DRAFT, attachSaved, attachTo, boxFor, draftFiles, draftFrom, joined, keep, moveDraft, saveDraftFiles, saveDraftFrom, typed, useSaving } from "../lib/drafts";
 import { undoHistory, type Snap } from "../lib/undo";
 import { composed, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SendDraft, type View } from "../lib/tazuna";
 import { timeSaid, type When } from "../lib/automations";
 import { short } from "../lib/fromView";
+import { boxGlide } from "../lib/glide";
 import { useCold } from "../lib/live";
 import { IMAGE_FILE, capital, generated, keysOf, modelLabel, onMac, type Session } from "../lib/types";
-import { Guard, Slot } from "../lib/slots";
+import { Guard, Slot, slots, useSlots } from "../lib/slots";
 import { toast } from "../lib/toast";
 import { EffortMenu, Menu, ModelPicker, PickerFailed, usePlace } from "./ModelPicker";
 import { Parts, Sep } from "./Sep";
@@ -16,10 +17,12 @@ import { Viewer } from "./Pictures";
 
 /** What the controls under the message box get (the `composer.pills` spot's props): the session, the catalog and the
  * calls they make, and `attach` to put file paths into the box. */
-/** Where a new conversation runs, before its first message: a chat or a project's folder (the box's first pill). */
+/** Where a new conversation runs, before its first message: a chat or a project's folder (the first word of its sentence). */
 export type Where = { label: string; folder: boolean; choices: { label: string; hint: string; path: string | null }[];
   /** the folder it runs in (null: a chat): which choice is it, by path (two projects can have one name) */
   path?: string | null;
+  /** the branch the folder is on, where it is a repository */
+  branch?: string | null;
   pick: (path: string | null) => void; pickFolder: () => void;
   /** a new conversation in a worktree of the project chosen (the palette's action, under the project: design review 14) */
   worktree?: () => void };
@@ -29,6 +32,8 @@ export type ComposerBag = {
   where?: Where;
   /** a plain chat (no project): the model alone; its permission pill shows too (its hand-offs ask) */
   chat?: boolean;
+  /** no model can run here yet: the sentence says so, not the one that would be next */
+  noModel?: boolean;
   session: Session; busy?: boolean; sendBlocked?: boolean; models?: Models | null; onModels?: () => void; onPickModel?: (c: ModelChoice) => void;
   onRefreshModelList?: (provider?: string) => void; onModelServers?: () => void;
   /** a model whose provider has no key: Settings on that provider */
@@ -62,6 +67,7 @@ type Props = {
   where?: Where;
   /** a plain chat (no project) */
   chat?: boolean;
+  noModel?: boolean;
   /** the model catalog (null until asked for); onModels asks for it when the picker opens */
   models?: Models | null; onModels?: () => void; onPickModel?: (c: ModelChoice) => void; onPickEffort?: (e: string) => void;
   onRefreshModelList?: (provider?: string) => void; onModelServers?: () => void;
@@ -147,15 +153,15 @@ export function completions(text: string, caret: number, c: Completions | null |
 }
 
 // the permission modes in tazuna's words, in the order shift-tab steps through them (as in the terminal); full last, a
-// choice made on purpose. Six words at most each (design review 14)
-export const MODES: [string, string][] = [
-  ["auto", "asks before risky commands"],
+// choice made on purpose. Six words at most each (design review 14); then as the start page's sentence says it: "It …"
+export const MODES: [string, string, string][] = [
+  ["auto", "asks before risky commands", "asks before risky commands"],
   // what the core asks about in ask (engine.rs `asks`): reads run (review 17: "every step" promised more)
-  ["ask", "asks before commands, edits, web"],
-  ["edits", "edits freely, asks for commands"],
-  ["review", "a second model approves commands"],
-  ["plan", "reads only, no edits"],
-  ["full", "never asks"],
+  ["ask", "asks before commands, edits, web", "asks before commands, edits and the web"],
+  ["edits", "edits freely, asks for commands", "edits freely, and asks before commands"],
+  ["review", "a second model approves commands", "lets a second model approve commands"],
+  ["plan", "reads only, no edits", "only reads, and edits nothing"],
+  ["full", "never asks", "never asks"],
 ];
 
 /** A copied file as one a message can name. An image the models take is saved from its contents; one they do not (HEIC, TIFF)
@@ -183,9 +189,11 @@ async function png(f: File): Promise<File> {
 
 // one line always (a narrow window wrapped "Opus 5.5" onto two), and readable while a reply runs (faded, they read as broken).
 // No fill: a hairline on hover and focus (`tz-pill`, styles.css; design review 14, S2 of mockups/v12.html)
+// The same controls are the words of the start page's sentence (`word`), as the Automations page has one: ink over a dashed line
+const word = "tz-word cursor-pointer whitespace-nowrap", wordAt = "relative inline-block max-w-full font-prose", cutWord = "inline-block max-w-[26ch] truncate align-bottom";
 const pill = "tz-pill inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2 py-[3px] text-[12px] text-ink-2 enabled:hover:bg-transparent enabled:hover:text-ink disabled:cursor-default disabled:text-faint";
 
-export function Composer({ session, where, chat, busy, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onCopiedFiles, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, onLater, resetAt, earlier, commands = {}, readOnly = false, asking = false }: Props) {
+export function Composer({ session, where, chat, noModel, busy, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onCopiedFiles, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, onLater, resetAt, earlier, commands = {}, readOnly = false, asking = false }: Props) {
   const [text, setText] = useState(() => (draftKey && localStorage.getItem(DRAFT + draftKey)) || "");
   // attachments are chips over the text, with a thumbnail for an image (until desktop 0.1.87 their paths were typed into
   // the message, and a screenshot was a line of path)
@@ -370,7 +378,7 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [readOnly, onMode, asking, nextMode]);
-  const bag: ComposerBag = { readOnly, where, chat, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attachTo(kept, p); box.current?.focus(); }, picker, onBestOf,
+  const bag: ComposerBag = { readOnly, where, chat, noModel, session, busy, sendBlocked, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, attach: (p) => { attachTo(kept, p); box.current?.focus(); }, picker, onBestOf,
     later: onLater && { ready: !pasting && !from && (!!text.trim() || files.length > 0), resetAt, send: (when) => { onLater(composed({ text, files }), when); setText(""); setFiles([]); put(0); } } };
   // a message sent during a reply waits behind it (the core queues it, as the terminal does)
   // attachments go in the message as paths after its text (quoted when they hold a space): the core sends images as images
@@ -384,9 +392,33 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
     steps.clear();
     histIdx.current = null;
     (now && onSendNow && !from ? onSendNow : onSend)?.(t, { text, files, ...(from ? { earlier: from } : {}) }); setText(""); setFiles([]); setFrom(null); put(0);
+    // (at once, not as this box is drawn empty: one sent before the core's first view takes the box to the conversation's
+    // foot in the same step, and its words came back in the next new chat)
+    if (draftKey) { keep(DRAFT + draftKey, ""); saveDraftFiles(draftKey, []); saveDraftFrom(draftKey, null); }
   };
   const ready = !readOnly && !pasting && !sendBlocked && (!!text.trim() || files.length > 0) && !(from && busy);
   const cold = useCold(cache);
+  // from the start page's middle to the conversation's foot, and back up for a new one
+  useLayoutEffect(() => boxGlide(card.current!, !!where), []);
+  // on the start page tazuna's own pills are said in a sentence; one a plugin put in the place of its own stands in the row
+  useSlots();
+  const said = where ? SAID.filter((id) => slots.entries("composer.pills").some((e) => e.id === id && e.source === "tazuna")) : [];
+  // the row's controls after the sentence, or all of them
+  const row = (
+    <>
+          <Slot name="composer.pills" props={{ composer: bag }} less={said} />
+          {!said.length && <span className="flex-1" />}
+          {/* Stop stays while a draft waits to go after the reply (review 17: typing hid it, Esc alone was left), and the
+              focus stays in the box once it is gone (review 18: it fell to the page) */}
+          {busy && <button onClick={() => { onStop?.(); box.current?.focus(); }} aria-label={stopping ? "Stopping" : "Stop"} title={stopping ? "Stopping… (click again to stop it at once)" : "Stop (Esc)"}
+            className="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas hover:bg-ink-2">
+            {stopping ? <LoaderCircle size={14} strokeWidth={2} className="animate-spin" /> : <Square size={12} strokeWidth={2} fill="currentColor" />}</button>}
+          {busy && !ready ? null
+            // solid only when there is something to send (a faded accent read as broken)
+            : <button onClick={() => send()} aria-label="Send" title={readOnly ? "Read-only demo — no agent connected" : busy ? `Send after this reply (Enter; ${keysOf("⌘↵")} sends now)` : "Send (Enter)"} disabled={!ready}
+                className={`grid size-[30px] flex-none place-items-center rounded-full ${ready ? "bg-accent text-on-accent" : "border border-line bg-field text-faint"}`}><ArrowUp size={16} strokeWidth={1.75} /></button>}
+    </>
+  );
   return (
     <footer className="px-7 pb-[22px] pt-2.5">
       <div className="mx-auto max-w-[700px]"><Slot name="composer.dock" props={{}} /></div>
@@ -494,19 +526,11 @@ export function Composer({ session, where, chat, busy, stopping, sendBlocked, on
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(busy && (e.metaKey || e.ctrlKey)); } }}
           placeholder={readOnly ? "Try writing here. Nothing will be sent." : busy ? `Type your next message: it goes after this reply. ${keysOf("⌘↵")} sends it now`
             : cold && cache?.rebuild ? `Cache cold: the next message re-reads ${short(cache.rebuild)} tokens` : earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files"} className="max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
-        {/* a container: the mode pill says more where the row has room (design review 13, D4) */}
-        <div className="tz-pills @container flex items-center gap-1.5">
-          <Slot name="composer.pills" props={{ composer: bag }} />
-          <span className="flex-1" />
-          {/* Stop stays while a draft waits to go after the reply (review 17: typing hid it, Esc alone was left), and the
-              focus stays in the box once it is gone (review 18: it fell to the page) */}
-          {busy && <button onClick={() => { onStop?.(); box.current?.focus(); }} aria-label={stopping ? "Stopping" : "Stop"} title={stopping ? "Stopping… (click again to stop it at once)" : "Stop (Esc)"}
-            className="grid size-[30px] flex-none place-items-center rounded-full bg-ink text-canvas hover:bg-ink-2">
-            {stopping ? <LoaderCircle size={14} strokeWidth={2} className="animate-spin" /> : <Square size={12} strokeWidth={2} fill="currentColor" />}</button>}
-          {busy && !ready ? null
-            // solid only when there is something to send (a faded accent read as broken)
-            : <button onClick={() => send()} aria-label="Send" title={readOnly ? "Read-only demo — no agent connected" : busy ? `Send after this reply (Enter; ${keysOf("⌘↵")} sends now)` : "Send (Enter)"} disabled={!ready}
-                className={`grid size-[30px] flex-none place-items-center rounded-full ${ready ? "bg-accent text-on-accent" : "border border-line bg-field text-faint"}`}><ArrowUp size={16} strokeWidth={1.75} /></button>}
+        {/* a container: the mode pill says more where the row has room (design review 13, D4). A narrow box has the sentence in
+            its whole width, its buttons under it */}
+        <div className={`tz-pills @container flex gap-1.5 ${said.length ? "flex-wrap items-end justify-end" : "items-center"}`}>
+          {said.length > 0 && <StartSentence composer={bag} ids={said} />}
+          {said.length ? <span className="flex min-h-[30px] items-center gap-1.5">{row}</span> : row}
         </div>
         {!numbersTop && numbers}
       </div>
@@ -602,17 +626,64 @@ function Chip({ path, onImage, onRemove }: { path: string; onImage?: (path: stri
 
 // tazuna's own controls under the message box, registered in the composer.pills spot (src/builtins.tsx)
 
+/** What the pills say on the start page, in the sentence's order. */
+const SAID = ["composer.where", "composer.model", "composer.seller", "composer.mode"], LAST_SAID = "tazuna.start-said";
+const lastSaid = (): Record<string, [string, string]> => { try { return JSON.parse(localStorage.getItem(LAST_SAID) ?? "") ?? {}; } catch { return {}; } };
+/** What is about to happen, and with which rights, before the first message goes (review 55, B): "In api-gateway on main, with
+ * Opus 5.6, high. It asks before risky commands." Its words are the pills' own controls. A model or a right the core has not
+ * named yet is a bar as wide as the words that stood there last time: the lines break where they will, and nothing is said
+ * that may be another. */
+function StartSentence({ composer: c, ids }: { composer: ComposerBag; ids: string[] }) {
+  const w = c.where!, has = (id: string) => ids.includes(`composer.${id}`), kind = w.folder ? "project" : "chat";
+  const model = c.sendBlocked ? "" : modelSaid(c), server = serverOf(c), mode = MODES.find(([m]) => m === c.session.mode)?.[2] ?? "", [last] = useState(() => lastSaid()[kind] ?? ["Opus 5.6, high", MODES[0][2]]);
+  useEffect(() => { if (model && mode) localStorage.setItem(LAST_SAID, JSON.stringify({ ...lastSaid(), [kind]: [model, mode] })); }, [model, mode, kind]);
+  const bar = (words: string) => <span aria-hidden="true" className="tz-soon">{words}</span>;
+  // (each word with what follows it on one line: a full stop never starts the next one)
+  return (
+    <p className="min-w-0 flex-[1_1_340px] font-prose text-[15.5px] leading-[1.9] text-muted">
+      {has("where") && <>{w.folder ? "In " : "A "}<span className="whitespace-nowrap"><WherePill composer={c} word />{w.folder && !w.branch && has("model") && ","}</span></>}
+      {has("where") && w.folder && w.branch && <> on <span className="whitespace-nowrap"><BranchWord composer={c} />{has("model") && ","}</span></>}
+      {has("model") && <>{has("where") ? " with " : "With "}<span className="whitespace-nowrap">{model || c.sendBlocked ? <ModelPill composer={c} word /> : bar(last[0])}{!server && !(has("seller") && sellersOf(c)) && "."}</span></>}
+      {has("model") && server && <> on <span title={server}>{bareName(server)}</span>.</>}
+      {has("model") && has("seller") && sellersOf(c) && <> from <span className="whitespace-nowrap"><SellerPill composer={c} word />.</span></>}
+      {has("where") && !has("model") && "."}
+      {has("mode") && <> It <span className="whitespace-nowrap">{mode ? <ModePill composer={c} word /> : bar(last[1])}.</span></>}
+    </p>
+  );
+}
+
+/** The branch a new conversation works on: the folder's own, or one made for it, in a worktree beside the folder. */
+function BranchWord({ composer: c }: { composer: ComposerBag }) {
+  const [open, setOpen] = useState(false), w = c.where!;
+  const row = (on: boolean, label: ReactNode, about: string, go?: () => void) => (
+    <button role="menuitemradio" aria-checked={on} onClick={() => { setOpen(false); go?.(); }} className={`${menuRow} items-start py-[6px]`}>
+      <span className="mt-0.5 w-3.5 flex-none text-accent">{on && <Check size={14} strokeWidth={1.75} />}</span>
+      <span className="min-w-0 flex-1"><span className="block truncate text-ink">{label}</span><span className="block text-[11.5px] text-faint">{about}</span></span>
+    </button>
+  );
+  return (
+    <span className={wordAt}>
+      <button tabIndex={0} disabled={!w.worktree} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="The branch it works on: this folder's, or one of its own" className={word}><span className={cutWord} title={w.branch ?? undefined}>{w.branch}</span></button>
+      {open && <Menu onClose={() => setOpen(false)} width={320}>
+        {row(true, <>This folder, on {w.branch}</>, "Your files as they are now")}
+        {row(false, "A branch of its own", "In a worktree, a folder beside this one: nothing here changes", w.worktree)}
+      </Menu>}
+    </span>
+  );
+}
+
 /** A new conversation's place: a chat, or one of the projects (its own conversation there), or a folder to open. */
-export function WherePill({ composer: c }: { composer: ComposerBag }) {
+export function WherePill({ composer: c, word: said }: { composer: ComposerBag; word?: boolean }) {
   const [open, setOpen] = useState(false);
   const w = c.where;
   if (!w) return null;
   const here = (ch: Where["choices"][number]) => (w.path !== undefined ? ch.path === w.path : ch.label === w.label);
   return (
-    <span className="relative">
-      <button onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Where it runs: a chat, or a project's folder"
-        className={pill}>
-        {w.folder ? <FolderOpen size={14} strokeWidth={1.5} /> : <MessageCircle size={14} strokeWidth={1.5} />}<span className="truncate" title={w.label}>{w.label}</span><ChevronDown size={13} strokeWidth={1.5} className="text-faint" />
+    <span className={said ? wordAt : "relative"}>
+      <button tabIndex={0} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Where it runs: a chat, or a project's folder"
+        className={said ? word : pill}>
+        {said ? <span className={cutWord} title={w.label}>{w.folder ? w.label : w.label.toLowerCase()}</span>
+          : <>{w.folder ? <FolderOpen size={14} strokeWidth={1.5} /> : <MessageCircle size={14} strokeWidth={1.5} />}<span className="truncate" title={w.label}>{w.label}</span><ChevronDown size={13} strokeWidth={1.5} className="text-faint" /></>}
       </button>
       {open && (
         // downward: on the start screen the box sits under the heading, which an upward menu covered
@@ -623,8 +694,8 @@ export function WherePill({ composer: c }: { composer: ComposerBag }) {
               <span className="w-3.5 flex-none text-accent">{here(ch) && <Check size={14} strokeWidth={1.75} />}</span>
               <span className="min-w-0 flex-1"><span className="block truncate text-ink">{ch.label}</span><span className="block truncate text-[11.5px] text-faint">{ch.hint}</span></span>
             </button>
-            {/* under the project it runs in: the same project, on a branch and folder of its own */}
-            {w.folder && w.worktree && here(ch) && ch.path && (
+            {/* under the project it runs in: the same project, on a branch and folder of its own (the sentence's branch has it) */}
+            {w.folder && w.worktree && !(said && w.branch) && here(ch) && ch.path && (
               <button role="menuitem" onClick={() => { setOpen(false); w.worktree!(); }} title="A branch and folder of its own" className={`${menuItem} pl-[29px]! text-[12.5px]`}>
                 <GitBranch size={13} strokeWidth={1.5} className="flex-none text-muted" />New conversation in a worktree</button>
             )}
@@ -639,19 +710,20 @@ export function WherePill({ composer: c }: { composer: ComposerBag }) {
   );
 }
 
-export function ModePill({ composer: c }: { composer: ComposerBag }) {
+export function ModePill({ composer: c, word: said }: { composer: ComposerBag; word?: boolean }) {
   const [open, setOpen] = useState(false), full = c.session.mode === "full";
   // in a plain chat too: a question it hands to the agent asks for each command (in every mode but full), and a chat in
   // the home folder, not a repo, starts in ask; hidden there, 17 questions came with no way to see or change the mode
   // (the user, 2026-11-24)
   return (
-    <span className="relative">
+    <span className={said ? wordAt : "relative"}>
       {/* full never asks: warn-tinted, its shield filled and its words saying so where the row has room, so it is never on
           unnoticed; plan, which only reads, in the live ai-iro (design review 13, D4 of mockups/v10.html; styles.css) */}
-      <button disabled={!c.onMode || !c.session.mode} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title={c.readOnly ? "Permission mode — available in the desktop app" : `Permission mode (${keysOf("⌘⇧M")})`}
-        className={`${pill} ${full ? "tz-mode-full" : c.session.mode === "plan" ? "tz-mode-plan" : ""}`}>
+      <button tabIndex={0} disabled={!c.onMode || !c.session.mode} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title={c.readOnly ? "Permission mode — available in the desktop app" : `Permission mode (${keysOf("⌘⇧M")})`}
+        className={said ? `${word} ${full ? "text-warn!" : c.session.mode === "plan" ? "text-live-ink!" : ""}` : `${pill} ${full ? "tz-mode-full" : c.session.mode === "plan" ? "tz-mode-plan" : ""}`}>
+        {said ? MODES.find(([m]) => m === c.session.mode)?.[2] ?? c.session.mode : <>
         <Shield size={14} strokeWidth={1.5} fill={full ? "currentColor" : "none"} />
-        <span>{capital(c.session.mode)}{full && <span className="hidden @min-[520px]:inline">, never asks</span>}</span><ChevronDown size={13} strokeWidth={1.5} className={full ? undefined : "text-faint"} />
+        <span>{capital(c.session.mode)}{full && <span className="hidden @min-[520px]:inline">, never asks</span>}</span><ChevronDown size={13} strokeWidth={1.5} className={full ? undefined : "text-faint"} /></>}
       </button>
       {open && (
         <Menu onClose={() => setOpen(false)} width={320}>
@@ -667,22 +739,32 @@ export function ModePill({ composer: c }: { composer: ComposerBag }) {
   );
 }
 
-/** The model and its effort in one pill ("Opus 5.5 · high"), both chosen in its picker: the effort levels at the top. */
-export function ModelPill({ composer: c }: { composer: ComposerBag }) {
+const currentOf = (c: ComposerBag) => c.models?.choices.find((m) => m.current);
+const effortOf = (c: ComposerBag) => { const now = currentOf(c); return now?.model_server && !now.efforts?.includes(c.session.effort ?? "") ? now.effort ?? "" : c.session.effort; };
+const sellersOf = (c: ComposerBag) => !c.sendBlocked && !!currentOf(c)?.sellers?.length;
+const bareName = (server: string) => server.replace(/ \([^)]*\)$/, "");
+/** The model as the sentence says it: "Opus 5.6, high" (nothing while it is not known). */
+const modelSaid = (c: ComposerBag) => { const name = modelLabel(currentOf(c)?.model ?? c.session.model), effort = effortOf(c); return name && effort && effort !== "default" ? `${name}, ${effort}` : name; };
+/** A model server's name, as you gave it: the pill and the sentence say which computer it is (until review 55 a line under
+ * the box did, which came in after the list of models and pushed the box up). */
+const serverOf = (c: ComposerBag) => { const now = currentOf(c); return !c.sendBlocked && now?.model_server ? now.provider : ""; };
+
+/** The model and its effort in one pill, both chosen in its picker: the effort levels at the top. */
+export function ModelPill({ composer: c, word: said }: { composer: ComposerBag; word?: boolean }) {
   const [open, setOpen] = useState(false);
-  const current = c.models?.choices.find((m) => m.current);
-  const effort = current?.model_server && !current.efforts?.includes(c.session.effort ?? "")
-    ? current.effort ?? "" : c.session.effort;
+  const current = currentOf(c), effort = effortOf(c), server = serverOf(c);
   const toggle = () => { c.onModels?.(); setOpen(!open); };
   // each ask once, when no reply runs: Change model stops the reply first, and the picker opens as it ends
   const answered = useRef(0);
   useEffect(() => { if (c.picker && c.picker !== answered.current && !c.busy && c.onPickModel) { answered.current = c.picker; c.onModels?.(); setOpen(true); } }, [c.picker, c.busy]);
   return (
-    <span className="relative">
-      <button disabled={c.busy || !c.onPickModel} onClick={toggle} aria-haspopup="dialog" aria-expanded={open} title={c.readOnly ? "Model and effort — available in the desktop app" : "Model and effort"} className={pill}>
+    <span className={said ? wordAt : "relative"}>
+      <button tabIndex={0} disabled={c.busy || !c.onPickModel} onClick={toggle} aria-haspopup="dialog" aria-expanded={open} title={c.readOnly ? "Model and effort — available in the desktop app" : "Model and effort"} className={said ? word : pill}>
+        {said ? <span className="inline-block max-w-[34ch] truncate align-bottom" title={current?.model ?? c.session.model}>{c.sendBlocked ? "a model to choose" : c.noModel ? "no model yet" : modelSaid(c)}</span> : <>
         <Zap size={14} strokeWidth={1.5} /><span className="min-w-0 truncate" title={current?.model ?? c.session.model}>{c.sendBlocked ? "Choose model" : modelLabel(current?.model ?? c.session.model)}</span>
-        {!c.sendBlocked && effort && <span className="flex items-center text-faint"><Sep />{effort}</span>}
-        <ChevronDown size={13} strokeWidth={1.5} className="text-faint" />
+        {server && <span className="min-w-0 truncate text-faint" title={server}>on {bareName(server)}</span>}
+        {!c.sendBlocked && effort && effort !== "default" && <span className="flex items-center text-faint"><Sep />{effort}</span>}
+        <ChevronDown size={13} strokeWidth={1.5} className="text-faint" /></>}
       </button>
       {/* guarded here too: the slot's own guard took this button away with it */}
       {open && <Guard id="composer.model" source="tazuna" fallback={(again) => <PickerFailed onAgain={again} onClose={() => setOpen(false)} />}><ModelPicker models={c.models ?? null} current={c.session.model} onClose={() => setOpen(false)} onPick={(m) => { setOpen(false); c.onPickModel?.(m);
@@ -707,16 +789,17 @@ const sellerSaid = (s: Seller) => [
 
 /** An Antseed model's seller: any (its gateway picks one a call, at that seller's price) or one pinned, as Antseed
  * Desktop's "Pin a seller". Shown only on an Antseed model; picking switches the model to the seller's id. */
-export function SellerPill({ composer: c }: { composer: ComposerBag }) {
+export function SellerPill({ composer: c, word: said }: { composer: ComposerBag; word?: boolean }) {
   const [open, setOpen] = useState(false);
-  const current = c.models?.choices.find((m) => m.current);
+  const current = currentOf(c);
   if (!current?.sellers?.length || c.sendBlocked) return null;
   const pick = (model: string) => { setOpen(false); c.onPickModel?.({ ...current, model }); };
   const radio = `${menuRow} items-start py-[6px]`;
   return (
-    <span className="relative">
-      <button disabled={c.busy || !c.onPickModel} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Antseed seller" className={pill}>
-        <Store size={14} strokeWidth={1.5} /><span className="max-w-[12rem] truncate">{current.seller ?? "Any seller"}</span><ChevronDown size={13} strokeWidth={1.5} className="text-faint" />
+    <span className={said ? wordAt : "relative"}>
+      <button tabIndex={0} disabled={c.busy || !c.onPickModel} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} title="Antseed seller" className={said ? word : pill}>
+        {said ? <span className={cutWord}>{current.seller ?? "any seller"}</span> : <>
+        <Store size={14} strokeWidth={1.5} /><span className="max-w-[12rem] truncate">{current.seller ?? "Any seller"}</span><ChevronDown size={13} strokeWidth={1.5} className="text-faint" /></>}
       </button>
       {open && (
         <Menu onClose={() => setOpen(false)} width={380}>

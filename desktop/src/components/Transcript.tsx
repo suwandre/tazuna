@@ -19,6 +19,7 @@ import { Tokens } from "./Stats";
 import type { Live } from "../lib/live";
 import type { ModelChoice } from "../lib/tazuna";
 import { useFollow } from "../lib/follow";
+import { leaves } from "../lib/glide";
 
 function inlineCode(text: string) {
   return text.split(/(`[^`]+`)/).map((part, i) => part.startsWith("`") ? <code key={i}>{part.slice(1, -1)}</code> : part);
@@ -172,13 +173,19 @@ function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }:
 export const TranscriptCtx = createContext<Omit<Props, "messages" | "activity">>({});
 export const useTranscript = () => useContext(TranscriptCtx);
 
-/** An earlier conversation on its way for the first time: the shape of one, once it takes longer than a moment. */
-export const Coming = () => (
-  <div role="status" aria-label="Opening the conversation" className="tz-late tz-col min-h-0 flex-1 overflow-hidden pt-7">
-    <div className="mx-auto max-w-[756px] px-7">
-      <div className="mb-8 h-10 w-2/5 rounded-xl bg-field" />
-      {["w-[94%]", "w-[88%]", "w-[91%]", "w-[46%]"].map((w) => <div key={w} className={`mb-3.5 h-3 rounded bg-field ${w}`} />)}
+/** An earlier conversation on its way for the first time: the shape of one, once it takes longer than a moment. What you
+ * sent meanwhile (`sent`) stands at its foot at once: it goes once the conversation is there, and was out of sight till then. */
+export const Coming = ({ sent = [] }: { sent?: string[] }) => (
+  <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+    <div role="status" aria-label="Opening the conversation" className="tz-late tz-col min-h-0 flex-1 overflow-hidden pt-7">
+      <div className="mx-auto max-w-[756px] px-7">
+        <div className="mb-8 h-10 w-2/5 rounded-xl bg-field" />
+        {["w-[94%]", "w-[88%]", "w-[91%]", "w-[46%]"].map((w) => <div key={w} className={`mb-3.5 h-3 rounded bg-field ${w}`} />)}
+      </div>
     </div>
+    {sent.length > 0 && <div className="tz-col max-h-[60%] flex-none overflow-hidden"><div className="mx-auto max-w-[756px] px-7">
+      {sent.map((text, i) => <div key={i} className="pb-6"><UserMessage message={{ role: "user", text }} /></div>)}
+    </div></div>}
   </div>
 );
 
@@ -224,6 +231,8 @@ export function Transcript({ messages, activity, jumps = true, onTop, ...props }
     if (m == null || messages.length <= m) return;
     if (hidden > m) setLimit(messages.length - m); else page.back();
   });
+  // another conversation comes: what is read here stays a moment under it
+  useLayoutEffect(() => () => leaves(page.box.current, "[data-msg]"), []);
   // (measured before the first paint, after the page went to its end: the title over it never flashes)
   const first = hidden === 0 && messages.length > 0;
   useLayoutEffect(() => {

@@ -29,7 +29,8 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width
       if (boundary.scrollLeft) boundary.scrollLeft = 0;
       const a = anchor.getBoundingClientRect(), button = anchor.querySelector(":scope > button")?.getBoundingClientRect() ?? a, b = card.getBoundingClientRect(), v = boundary.getBoundingClientRect();
       const above = b.top - v.top - 12, below = v.bottom - b.bottom - 12, need = Math.min(want, el.scrollHeight);
-      let down = above < need && below > above, lift = down ? b.bottom - a.bottom : a.top - b.top, room = down ? below : above;
+      // (on the start page downwards where it fits: the sentence is at the box's lower edge, the greeting over it)
+      let down = card !== anchor && card.closest(".tz-scroller") ? below >= need || below > above : above < need && below > above, lift = down ? b.bottom - a.bottom : a.top - b.top, room = down ? below : above;
       // no room on either side of the box (a long draft makes it tall): from its button, over the box's own text, rather than
       // a strip that showed no row (2026-12-01: the picker was a search field and its column heads)
       // (three rows of a completion are enough beside the box: over it, it hides what is being written)

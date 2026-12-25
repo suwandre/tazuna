@@ -225,7 +225,7 @@ function Word({ label, about, children }: { label: ReactNode; about: string; chi
   const [open, setOpen] = useState(false);
   return (
     <span className="relative inline-block font-prose">
-      <button type="button" aria-haspopup="menu" aria-expanded={open} title={about} onClick={() => setOpen(!open)} className={word}>{label}</button>
+      <button type="button" tabIndex={0} aria-haspopup="menu" aria-expanded={open} title={about} onClick={() => setOpen(!open)} className={word}>{label}</button>
       {/* right beside its button, which it is placed by (usePlace); in the window's type: .tz-word ~ .tz-pop */}
       {open && children(() => setOpen(false))}
     </span>
@@ -298,7 +298,7 @@ const stamp = (date: string, time: string) => Math.floor(new Date(`${date}T${tim
 function ModelWord({ d, models, choice, onModels, set }: { d: Draft; models: Models | null; choice?: ModelChoice; onModels: () => void; set: (p: Partial<Draft>) => void }) {
   const [open, setOpen] = useState(false);
   const here = models && { ...models, choices: models.choices.map((c) => ({ ...c, current: c === choice })) };
-  return <span className="relative inline-block font-prose"><button type="button" aria-haspopup="dialog" aria-expanded={open} title="Model and effort" onClick={() => { onModels(); setOpen(!open); }} className={word}>{modelLabel(d.model)}{d.effort && `, ${d.effort}`}</button>
+  return <span className="relative inline-block font-prose"><button type="button" tabIndex={0} aria-haspopup="dialog" aria-expanded={open} title="Model and effort" onClick={() => { onModels(); setOpen(!open); }} className={word}>{modelLabel(d.model)}{d.effort && `, ${d.effort}`}</button>
     {open && <ModelPicker models={here} current={d.model} onClose={() => setOpen(false)} onPick={(c) => { setOpen(false); set({ model: c.model, url: c.url ?? null, key_env: c.key_env ?? null, effort: c.efforts?.includes(d.effort) ? d.effort : c.effort ?? "" }); }}
       efforts={choice?.efforts ?? []} effort={d.effort} onEffort={(effort) => set({ effort })} />}
   </span>;

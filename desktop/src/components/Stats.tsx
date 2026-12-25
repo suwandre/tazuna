@@ -343,7 +343,8 @@ export function ConvNumbers({ view: core, choice, busy, turns, top, onCompact }:
   const shape = parts.map((p) => `${p[0]}${p[3].length}`).join();
   useLayoutEffect(() => { fit(row.current); }, [shape]);
   useEffect(() => { const el = row.current; if (!el) return; const r = new ResizeObserver(() => fit(el)); r.observe(el); return () => r.disconnect(); }, [!parts.length]);
-  if (!parts.length) return null;
+  // (the first reply's numbers come half a second into it: their place is there from its start, so the box does not grow)
+  if (!parts.length) return busy ? <NumbersSoon top={top} /> : null;
   // tabIndex: WebKit's Tab skips buttons; data-panel: a press here is not "outside" a work panel open over the conversation
   const part = "flex h-6 items-center gap-1.5 rounded-md px-[7px] hover:bg-hover hover:text-ink-2";
   return (

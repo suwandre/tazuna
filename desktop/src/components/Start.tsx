@@ -1,7 +1,8 @@
 import { ArrowUpRight, CircleAlert, FolderOpen, FolderX, History, MessageSquare, Plus, RotateCcw } from "lucide-react";
-import type { ReactNode } from "react";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { age } from "./Sidebar";
 import { Sep } from "./Sep";
+import { leaves } from "../lib/glide";
 import { keysOf, pctText, tilde, usd } from "../lib/types";
 import { Mark } from "./Mark";
 import { accentButton, quietButton } from "./Controls";
@@ -73,8 +74,8 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
   onSuggest?: (text: string) => void;
   /** the home folder: the projects' paths from ~ */
   home?: string | null;
-  /** today's runs on this machine from the run log (lib/usage.ts `today`): the ledger line; null or absent, no line */
-  today?: { runs: number; paid: number; cachePct: number | null } | null; onUsage?: () => void;
+  /** today's runs on this machine from the run log (lib/usage.ts `today`): the ledger line; null, none; "soon", not read yet */
+  today?: { runs: number; paid: number; cachePct: number | null } | "soon" | null; onUsage?: () => void;
   /** the project's name, or null in a chat */
   place: string | null;
   composer: ReactNode; recent: StartItem[]; projects: StartProject[];
@@ -82,21 +83,26 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
 }) {
   const row = "group flex w-full items-center gap-2.5 rounded-lg px-2 py-2.5 text-left hover:bg-hover focus-visible:outline-offset-[-2px]";
   const head = "mx-2 mb-1 flex items-center gap-2 border-b border-line pb-2 text-[13px] font-medium text-ink-2";
+  // its box glides to where the next thing has it, or came from there (lib/glide.ts): what is around it comes in and goes
+  // out by itself
+  const page = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => () => leaves(page.current, "[data-around]", 8), []);
   return (
     // the block in the middle of the page, a little above it (it sat 12% from the top, and a tall window was empty in its
     // lower half, desktop 0.1.75); my-auto, not justify-center, so a short window still scrolls to its top. A short window
     // takes less room around it, and what does not fit scrolls under a fade, as the transcript does: at 960×600 the cards
     // ended cut at the trust bar, as if under it (design review 12). The padding is as tall as the fades.
     <div className="tz-doc-edges relative flex min-h-0 flex-1 flex-col">
-    <div className="tz-col tz-scroller flex min-h-0 flex-1 flex-col items-center overflow-auto px-7 py-10 [--tz-pad:28px] [@media(max-height:720px)]:pb-9 [@media(max-height:720px)]:pt-7">
+    <div ref={page} className="tz-col tz-scroller flex min-h-0 flex-1 flex-col items-center overflow-auto px-7 py-10 [--tz-pad:28px] [@media(max-height:720px)]:pb-9 [@media(max-height:720px)]:pt-7">
       <div className="my-auto flex w-full flex-col items-center pb-[6vh] [@media(max-height:720px)]:pb-0">
       {/* the mark over the question, and under it the day's ledger from your own numbers (design review 11, variant A of
           mockups/v8.html: the page read like every other harness's start). Without a run today, the line that says what
           the box is for, as before: no zeros. */}
+      <div data-around className="tz-enter flex w-full flex-col items-center">
       <div className="mb-5 [@media(max-height:720px)]:mb-2"><Mark size={40} /></div>
       <h2 className="mb-2 max-w-[700px] text-balance text-center font-prose text-[clamp(28px,3vw,36px)] font-normal leading-tight tracking-[-0.025em] text-ink [overflow-wrap:anywhere]">
         {place ? <>What are we working on in {place}?</> : "What are we working on?"}</h2>
-      {today ? (
+      {today === "soon" ? <div aria-hidden="true" className="mb-3 py-0.5 text-[13px]">&nbsp;</div> : today ? (
         <button onClick={onUsage} title="Today on this machine, from the run log. Opens the usage page" className="mb-3 flex items-center rounded-md px-2 py-0.5 text-[13px] tabular-nums text-muted hover:bg-hover">
           <span className="mr-2.5 text-faint">Today</span>
           <b className="mr-1 font-medium text-ink">{today.runs}</b>{today.runs === 1 ? "run" : "runs"}
@@ -104,7 +110,9 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
           {today.cachePct != null && <><Sep /><b className="mr-1 font-medium text-ink">{pctText(today.cachePct)}%</b>from the cache</>}
         </button>
       ) : <div className="mb-3 py-0.5 text-center text-[12.5px] text-muted">{place ? "A change in this project, or a question about it." : "A question for a chat, or a change in one of your projects."}</div>}
+      </div>
       <div className="w-full max-w-[756px]">{composer}</div>
+      <div data-around className="tz-enter flex w-full flex-col items-center">
       {place && onSuggest && (
         <div className="-mt-2.5 mb-2 flex w-full max-w-[756px] flex-wrap gap-2 px-7" aria-label="Start with">
           {STARTERS.map(([label, text]) => (
@@ -122,7 +130,8 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
                 // the tooltip says the whole first message, only where the row does not show all of it (a cut title's
                 // tooltip was the cut title, "…and add…", design review 12)
                 <button key={s.id} onClick={() => onResume(s)} title={s.full || s.title} data-tip-clip={(s.full || s.title).toLowerCase() === s.title.toLowerCase() ? "" : undefined} className={row}>
-                  <span className="min-w-0 flex-1"><span data-tip-text className="block truncate text-ink">{s.title}</span><span className="block truncate text-[11.5px] text-faint">{s.place}</span></span>
+                  <span className="min-w-0 flex-1"><span data-tip-text className="block truncate text-ink">{s.title}</span>{/* (on a project's page all of them are that project's) */}
+                    {s.place !== place && <span className="block truncate text-[11.5px] text-faint">{s.place}</span>}</span>
                   <span className="relative flex-none text-[11.5px] tabular-nums text-faint"><span className="group-hover:invisible group-focus-visible:invisible">{s.unsent ? <span className="text-live-ink" title="A message of yours here was not sent: it waits in the box">Unsent</span> : age(s.at)}</span>
                     <ArrowUpRight aria-hidden="true" size={15} className="absolute right-0 top-0 hidden text-accent-ink group-hover:block group-focus-visible:block" /></span>
                 </button>
@@ -152,6 +161,7 @@ export function Start({ place, composer, recent, projects, onResume, onProject, 
         {([["Mode", "⌘⇧M"], ["Shortcuts", "⌘/"]] as const).map(([what, keys]) => (
           <span key={what}>{what} <kbd className="ml-1 rounded-[5px] border border-line px-[5px] font-mono text-[11px]">{keysOf(keys)}</kbd></span>
         ))}
+      </div>
       </div>
       </div>
     </div>

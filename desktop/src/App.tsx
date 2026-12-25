@@ -97,6 +97,19 @@ let claudeSignedOut = false;  // the last setup reading said claude is signed ou
 /** Set once a message went on a model picked because Claude could not run: the "…, so this starts on X" line is said then. */
 const STARTED_SEEN = "tazuna.started-on.seen";
 const savedPick = (kind: string): StartPick | null => { try { return JSON.parse(localStorage.getItem(START_MODEL + kind) ?? "null"); } catch { return null; } };
+/** The start page's recent conversations as they were last there, for its first moment: one list for each folder it stood in. */
+const RECENTS = "tazuna.start-recent";
+const allRecents = (): Record<string, StartItem[]> => { try { return JSON.parse(localStorage.getItem(RECENTS) ?? "") ?? {}; } catch { return {}; } };
+const lastRecents = (folder: string | null) => { const all = allRecents()[folder ?? ""]; return Array.isArray(all) ? all : []; };
+const keepRecents = (folder: string | null, now: StartItem[]) => {
+  const all = allRecents(), key = folder ?? "";
+  if (JSON.stringify(all[key] ?? []) === JSON.stringify(now)) return;
+  const { [key]: _, ...rest } = all;
+  try { localStorage.setItem(RECENTS, JSON.stringify(Object.fromEntries([[key, now], ...Object.entries(rest).slice(0, 7)]))); } catch { /* the page reads them again */ }
+};
+/** One removed from the list is out of them at once: it stood there for a moment at the next start. */
+const dropRecent = (id: string) => { for (const [dir, rows] of Object.entries(allRecents())) if (Array.isArray(rows) && rows.some((r) => r.id === id)) keepRecents(dir || null, rows.filter((r) => r.id !== id)); };
+
 const startModel = (folder: string | null) => startPick(savedPick(folder ? "project" : "chat"), savedPick(folder ? "chat" : "project"), claudeSignedOut);
 
 /** The work panel's checks, newest first; a check of a turn whose change was undone says so (review 16: "Passed" stood
@@ -117,6 +130,8 @@ export type Thread = { tid: string; folder: string | null; view: View | null; er
   coming?: boolean;
   /** a new one's saved model and effort, until its core took them in: shown for its own start's meanwhile */
   starts?: StartPick | null;
+  /** something goes to it by itself as it starts (a lane's task, a fork's messages): no start page meanwhile */
+  busyStart?: boolean;
   /** a side chat: the thread it sits beside (not listed, closed with it) */
   side?: string;
   /** creator mode: this conversation builds ("new") or changes ("edit") a panel in its folder */
@@ -395,7 +410,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   };
   /** A new conversation in a folder (null: a chat), or `resume` an earlier one: on screen at once, in a thread of its
    * own; an earlier conversation already open is shown, not opened twice. */
-  const open = (path: string | null, resume?: string, opts: { creator?: "new" | "edit"; keepActive?: boolean; then?: (tid: string) => void } = {}) => {
+  const open = (path: string | null, resume?: string, opts: { creator?: "new" | "edit"; keepActive?: boolean; then?: (tid: string) => void; busyStart?: boolean } = {}) => {
     if (path && !opts.creator) keepFolders((p) => [path, ...p.filter((x) => x !== path)].slice(0, FOLDERS));
     const already = !opts.creator && !opts.keepActive && Object.values(live.current).find((t) => resume ? idsOf(t).includes(resume)
       : t.folder === path && !t.creator && !t.resume && !asked(t.view, refusedIn(t.tid, t.view)).length && !t.error && !unsentIn(t.tid));
@@ -408,7 +423,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const page = resume ? leftAs.current.find((x) => x.ids.includes(resume)) : undefined;
     if (page?.models) modelsBy.current[tid] = page.models;
     const starts = resume ? null : startModel(path);
-    setThreads((t) => ({ ...t, [tid]: { tid, folder: path, view: page?.view ?? null, error: null, used: Date.now(), creator: opts.creator, resume, coming: !!resume, starts } }));
+    setThreads((t) => ({ ...t, [tid]: { tid, folder: path, view: page?.view ?? null, error: null, used: Date.now(), creator: opts.creator, resume, coming: !!resume, starts, busyStart: opts.busyStart } }));
     // the one on screen goes when it is idle (unless `keepActive` protects a sibling lane/fork booting in parallel; review 25, D5)
     const was = live.current[activeRef.current];
     if (!opts.keepActive && was && !was.creator && !was.side && !was.error && !unsaved(was.view, refusedIn(was.tid, was.view)) && !unsentIn(was.tid) && (!was.view || (!keepsWorking(was.view) && !was.view.asking))) close(was.tid);
@@ -521,7 +536,6 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   // (of the core that has it: one still on its way has its page, and nothing to answer with yet)
   const up = !!view && !cur?.coming;
   const model = up ? `${active}|${view.model}|${view.effort}|${!!view.model_restore}` : "";
-  useEffect(() => { if (inTauri && model) core.models().catch(() => {}); }, [model]);
   // the lists again whenever a conversation's reply ends (the run log has it then, after tazuna's checks) and on another
   // folder. Until design review 12 by the view's `turns`, its model calls: the last refresh came during the reply's last
   // call, before the run log had the turn, and a new conversation left the sidebar when its first reply ended
@@ -534,6 +548,8 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   // launch) skipped the fetch, and the sidebar and start page stayed empty until another switch (desktop 0.1.76); and once
   // a core that was gone is back (its last reply ended with nobody to ask)
   useEffect(() => { if (up) refreshSessions(); }, [turns, folder, home, projects.length, active, up, full.length, !error]);
+  // (after the lists: they are read in 20 ms, and waited for this one, half a megabyte, with the sidebar empty: review 55)
+  useEffect(() => { if (inTauri && model) core.models().catch(() => {}); }, [model]);
   // the removed ones: once there is a core to ask, for another folder, and after a removal or a put back (not after every
   // reply, as the lists: nothing else changes them)
   const refreshRemoved = () => {
@@ -625,7 +641,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const p = t.side ? threads[t.side] : t, name = p?.view ? called(p.tid, p.view) : "A conversation";
     return [{ key: t.tid, name: t.side ? `Side chat: ${name}` : name, state: v?.asking ? "asking" as const : "working" as const, since: sinceOf(t.tid), behind }];
   });
-  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), hold, unhold, removeHeld, sendHeldNow, swapIn, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
+  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), flying: (flights.current[active] ?? []).map((f) => f.text), busyStart: !!cur?.busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -701,7 +717,7 @@ export default function App() {
   }, [editing]);
   type ReviewTarget = { scope: string; turn?: number; path?: string };
   const [reviewTarget, setReviewTarget] = useState<{ tid: string; target: ReviewTarget } | null>(null);
-  const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, hold, unhold, removeHeld, sendHeldNow, swapIn, listedId, refusedIn, nameOf, sinceOf, going: goingIn, news, up, comingRow } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
+  const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, flying, busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, listedId, refusedIn, nameOf, sinceOf, going: goingIn, news, up, comingRow } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
   // Never show the previous thread's diff (or its Send button) in a different conversation.
   const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
   const setReviewing = (target: ReviewTarget | null) => { if (target) setAuto(null); setReviewTarget(target && { tid: active, target }); };
@@ -754,7 +770,7 @@ export default function App() {
     const id = view?.session_id;
     if (!id || !view) return;
     const route = models?.choices.find((c) => c.current);
-    open(folder, undefined, { keepActive: true, then: (tid) => {
+    open(folder, undefined, { keepActive: true, busyStart: true, then: (tid) => {
       core.opIn(tid, { op: "fork_branch", id, cp: e.cp, model: view.model, effort: view.effort, mode: view.mode, url: route?.url ?? null, key_env: route?.key_env ?? null })
         .then(() => toast("Forked into a new conversation (original untouched)", { kind: "ok", key: "fork" }))
         .catch((err) => toast(`Could not fork: ${err}`, { kind: "error", key: "fork" }));
@@ -852,7 +868,7 @@ export default function App() {
   }, [threads]);
   /** A new panel or plugin: its folder, a conversation in it (writes inside allowed), the request with the specification. */
   const createPanel = (ask: string) => {
-    widgets.create(widgetId(ask)).then((path) => open(path, undefined, { creator: "new",
+    widgets.create(widgetId(ask)).then((path) => open(path, undefined, { creator: "new", busyStart: true,
       then: (tid) => { core.allowRootIn(tid, path).then(() => core.sendIn(tid, creatorMessage(ask, false))).catch(() => {}); } })).catch(() => {});
   };
   /** A panel changed with tazuna: a conversation in its folder; the first message carries the specification. */
@@ -945,7 +961,7 @@ export default function App() {
   // above it, the status bar, or nowhere; each number once (design review 14, M-A of mockups/v13.html)
   const numbersAt = useLook(NUMBERS) ?? "under";
   // the conversation runs on Claude (its CLI: no url) and setup says it is signed out
-  const claudeOut = (claude?.claude === null || claude?.claude_login === false) && !!view && (choice ? !choice.url : /^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model));
+  const claudeOut = (claude?.claude === null || claude?.claude_login === false) && !!view && !!models && (choice ? !choice.url : /^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model));
   // the first message to a paid model asks once (per model; the cap in Settings holds after that)
   // the question before the first message to a paid model, in the conversation it was written in (another one opened
   // meanwhile, and Send sent it there); its words are kept as one on its way, and go back into its box when you leave it
@@ -993,11 +1009,12 @@ export default function App() {
   useEffect(() => { if (inTauri) core.openIn().then((a) => setOpenApps(a ?? [])).catch(() => {}); }, []);
   // the folder's branch for the header (git_branch reads .git/HEAD): again on another folder, after each reply, when the
   // window comes back (a checkout in another terminal), and after a command is entered or seen to end in this terminal.
-  const [branch, setBranch] = useState<string | null>(null);
+  // (kept with its folder: another project's stood in the header until the new one was read)
+  const [branchOf, setBranch] = useState<{ dir: string; name: string | null } | null>(null), branch = branchOf?.dir === folder ? branchOf?.name ?? null : null;
   const termBack = useTerms(keyOf(folder)).back;
   useEffect(() => {
-    if (!inTauri || !folder) { setBranch(null); return; }
-    const read = () => { core.gitBranch(folder).then(setBranch).catch(() => setBranch(null)); };
+    if (!inTauri || !folder) return;
+    const read = () => { const set = (name: string | null) => setBranch({ dir: folder, name }); core.gitBranch(folder).then(set).catch(() => set(null)); };
     read();
     window.addEventListener("focus", read);
     return () => window.removeEventListener("focus", read);
@@ -1216,7 +1233,7 @@ export default function App() {
         const model = laneQueue.current.shift(), ls = lanesRef.current;
         if (model && ls) {
           // a lane: keepActive prevents open(lane2) from closing lane1 while its core is still booting (review 25, D5)
-          open(w.path, undefined, { keepActive: true, then: (tid) => {
+          open(w.path, undefined, { keepActive: true, busyStart: true, then: (tid) => {
             core.opIn(tid, { op: "model", model: model.model, url: model.url, key_env: model.key_env, ...(model.effort ? { effort: model.effort } : {}) }).catch(() => {});
             core.modeIn(tid, "auto").catch(() => {});
             core.sendIn(tid, ls.task).catch(() => {});
@@ -1336,7 +1353,7 @@ export default function App() {
   const [complete, setComplete] = useState<Record<string, Completions>>({});
   useEffect(() => { if (!inTauri) return; const off = core.onComplete((c, tid) => setComplete((m) => ({ ...m, [tid]: c }))); return () => { off.then((f) => f()); }; }, []);
   /** A command, skill or tool: a new conversation in this folder makes it (src/create.rs), checked by the core. */
-  const createBehaviour = (ask: string) => open(folder, undefined, { then: (tid) => { core.createIn(tid, ask).catch(() => {}); } });
+  const createBehaviour = (ask: string) => open(folder, undefined, { busyStart: true, then: (tid) => { core.createIn(tid, ask).catch(() => {}); } });
   const creation = creations[active];
   /** A message on its way: /create, a creator conversation's first, an edit from an earlier message, or a plain one. */
   const sendNow = (text: string, draft: SendDraft) => {
@@ -1352,7 +1369,8 @@ export default function App() {
   const refused = refusedIn(active, view);
   // why the queue does not go on by itself
   const onHold = error ? "tazuna stopped" : !busyView(view) && failedLast(view) ? "the last reply failed" : undefined;
-  const messages: Message[] = [...(view ? viewMessages(view, refused) : inTauri ? [] : demo.messages), ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
+  // (one sent before the core's first view stands in it from the start: its box was empty, and nothing said it went)
+  const messages: Message[] = [...(view ? viewMessages(view, refused) : inTauri ? flying.map((text) => ({ role: "user" as const, text })) : demo.messages), ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
   // a conversation the agent looked up (components/Earlier.tsx), opened at the message it was about. It is named as the tool
   // names it; one older than the list goes back to is asked for with all of its folder's, and found once they are here. Also one
   // found by ⌘K's search inside messages
@@ -1486,7 +1504,7 @@ export default function App() {
   const liveOut = busy ? replyOut(view) : 0;
   const session = view
     ? { model: mine?.choice?.model ?? (starts ? starts.model ?? "" : view.model || "default"), effort: mine?.effort ?? mine?.choice?.effort ?? (starts ? starts.model ? starts.effort ?? "" : "" : view.effort || ""), mode: view.mode, branch: "", changed: 0, lastCost: lastCost(view) }
-    : inTauri ? { model: comingRow?.model ?? starts?.model ?? "", effort: (starts?.model && starts.effort) || "", mode: resuming ? "" : "auto", branch: "", changed: 0, lastCost: 0 } : demo.session;
+    : inTauri ? { model: comingRow?.model ?? starts?.model ?? "", effort: (starts?.model && starts.effort) || "", mode: "", branch: "", changed: 0, lastCost: 0 } : demo.session;
   // (the folder on screen too: it can be off the list)
   const folderNamed = useMemo(() => folderNames(projects), [projects]), placeName = (dir: string) => folderNamed.get(dir)?.place ?? base(dir);
   const place = inTauri ? (folder ? placeName(folder) : "Chat") : "api-gateway";
@@ -1549,7 +1567,10 @@ export default function App() {
   // Not while a saved conversation's messages are on their way: the start screen showed for a moment before them, each
   // time one was opened (the user, 2026-11-20: "quickly flashes the main new chat page")
   // (a message the core refused, gone from the conversation, does not count)
-  const fresh = inTauri && !!view && !busy && !view.asking && !editing && !resuming && !messages.some((m) => m.role === "user");
+  // It is there from the window's first frame, before its core's first view (half a second to two with an empty middle and
+  // the box at the foot, then the start page: review 55)
+  const soon = inTauri && !view && !resuming && !failed && !busyStart;
+  const fresh = (soon || (inTauri && !!view && !busy && !view.asking && !resuming)) && !editing && !messages.some((m) => m.role === "user");
   // Claude unable to run here (not installed, or signed out) and a new conversation on it with nothing sent: it starts on
   // the best free model that runs instead, said under the box (review 16: a fresh install with a free key started on Opus
   // 5.5, and its first message failed). Not kept as the kind's start model: once Claude runs, new conversations go back to
@@ -1599,7 +1620,7 @@ export default function App() {
     onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} onTranscript={(s) => setAgent({ tid: active, call: s.calls[0] })} plan={planned} cwd={view?.cwd} focus={subOpen.focus} /></Suspense> };
   // the first message on screen, in the conversation it was seen in: its words are there, so the header needs no title
   const [topSeen, setTopSeen] = useState<string | null>(null), titled = !fresh && topSeen !== active;
-  const freshError = fresh ? [...view.blocks].reverse().find((b) => b.kind === "notice" && b.error) : undefined;
+  const freshError = fresh && view ? [...view.blocks].reverse().find((b) => b.kind === "notice" && b.error) : undefined;
   // a send that started nothing (a message claude could not take): its error beside the box, the message back in it (the
   // core's send_rejected), on the start page and in a conversation alike (design review 13); the start page shows any
   // other error there too, as before
@@ -1617,13 +1638,17 @@ export default function App() {
   // the start page's ledger reads the run log again when the page shows and when the day turns: yesterday's numbers stood
   // there overnight as "Today", and runs made in the terminal never came (design review 11)
   const [day, setDay] = useState(0);
-  useEffect(() => { if (fresh) core.usage().catch(() => {}); }, [fresh, active, day]);
+  useEffect(() => { if (fresh && view) core.usage().catch(() => {}); }, [fresh, active, day, !!view]);
   useEffect(() => { const t = setTimeout(() => setDay((n) => n + 1), new Date().setHours(24, 0, 1, 0) - Date.now()); return () => clearTimeout(t); }, [day]);
   // in a project, its own conversations; in a chat, everything by when it last ran
   const startRecent: StartItem[] = Object.entries(sessions).filter(([dir]) => !folder || dir === folder).flatMap(([dir, rows]) => rows.map((r) => ({ id: r.id, title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first),
     place: dir === home ? "chat" : placeName(dir), dir: dir === home ? null : dir, at: r.last_at, unsent: waiting.includes(r.id) }))).sort((a, b) => b.at - a.at).slice(0, 3);
-  const where = { label: folder ? placeName(folder) : "Chat", folder: !!folder, path: folder, pickFolder: pick,
-    choices: [{ label: "Chat", hint: "no folder: a general question", path: null as string | null }, ...projects.slice(0, 6).map((p) => ({ label: placeName(p), hint: p, path: p as string | null }))],
+  // (until the lists are read, as they were the last time: they came in a moment after the page, and moved all of it up)
+  const listsRead = !!Object.keys(sessions).length && (!folder || !!sessions[folder]);
+  const recents = listsRead ? startRecent : lastRecents(folder);
+  useEffect(() => { if (fresh && listsRead) keepRecents(folder, startRecent); });
+  const where = { label: folder ? placeName(folder) : "Chat", folder: !!folder, path: folder, branch, pickFolder: pick,
+    choices: [{ label: "Chat", hint: "No folder: a general question", path: null as string | null }, ...projects.slice(0, 6).map((p) => ({ label: placeName(p), hint: tilde(p, home), path: p as string | null }))],
     pick: (path: string | null) => { if (path !== folder) open(path); }, worktree: inTauri && view && folder ? worktreeNew : undefined };
   // the terminal's panels and switches, typed in the box (or taken from its `/` menu), open the window's own. Before, the
   // menu held only /create and /agent here, and a typed `/mcp` went on to the agent (the user, 2026-11-20).
@@ -1780,8 +1805,10 @@ export default function App() {
     for (const [ev, f, c] of offs) window.addEventListener(ev, f, c);
     return () => { off?.then((f) => f()); for (const [ev, f, c] of offs) window.removeEventListener(ev, f, c); quiet(); };
   }, []);
+  const page = fresh ? "start" : `view:${active}${resuming && !view ? ":soon" : ""}`, pageIn = useRef({ page: "", how: "" });
+  if (pageIn.current.page !== page) pageIn.current = { page, how: fresh ? "" : pageIn.current.page === "start" ? "tz-come" : "tz-swap" };
   const composer = (
-        <Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
+        <Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} noModel={noneRuns && claudeOut} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
             onSendNow={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft, now: true }); return; }
               hold(active, text); sendHeldHere(text);
@@ -1801,10 +1828,10 @@ export default function App() {
             ) : claudeOut && refusal ? null : claudeOut ? (
               // a conversation on Claude while it is signed out: every message would fail (design review 12)
               // (with no other model either, a first start: all of the ways to one)
-              <div className="flex items-center text-[11.5px] text-faint">{noneRuns ? "No model can run yet: " : ""}{claude?.claude === null ? "Claude Code isn't installed" : "Claude isn't signed in"}<Sep />
+              <div className="flex items-center text-[11.5px] text-faint">{/* (the start page's sentence says that there is none) */noneRuns && !fresh ? "No model can run yet: " : ""}{claude?.claude === null ? "Claude Code isn't installed" : "Claude isn't signed in"}<Sep />
                 {noneRuns ? <button onClick={() => setOverlay("setup")} className="font-medium text-accent-ink">Set up a model</button>
                   : <button onClick={() => { setKeyFocus("Claude"); settingsAt("Providers"); }} className="font-medium text-accent-ink">Settings → Providers</button>}</div>
-            ) : line && (choice?.model_server || line.low || (ROUTE_LINE && (line.paid || line.plan))) && (
+            ) : line && (line.low || (ROUTE_LINE && (line.paid || line.plan))) && (
               <div className={`flex items-center gap-2 text-[11.5px] ${line.low ? "text-warn" : "text-faint"}`}>
                 <span className="truncate" title="Where your next message goes and what it costs">→ {line.text}</span>
                 {line.offer && <button onClick={() => pickModel(line.offer!)} className="font-medium text-accent-ink">Switch to {line.offer.label}</button>}
@@ -1955,7 +1982,7 @@ export default function App() {
       const shown = threads.find((x) => listedId(x) === t.id);
       const was = !!shown && shown.tid === active;
       if (shown) { close(shown.tid); if (was) open(shown.folder ?? null); }
-      refreshSessions(); refreshRemoved();
+      refreshSessions(); refreshRemoved(); dropRecent(t.id);
       // a way back (review 18: Remove had no Undo): listed again, and on screen again if it was; later, from Removed
       toast(`Removed “${t.title}”`, { key: "removed", action: { label: "Undo", run: () => {
         core.unhide(t.id).then(() => { refreshSessions(); refreshRemoved(); if (was) open(t.project ?? null, t.id); }).catch(() => {});
@@ -2025,15 +2052,17 @@ export default function App() {
           <div className="min-w-0 flex-1"><span className="font-medium text-ink-2">Read-only demo</span><span className="block">Example conversation, no agent connected. Nothing is sent.</span></div>
           <button onClick={flipTheme} title="Switch light and dark theme" className="flex-none rounded-md border border-line px-2 py-1 text-ink-2 hover:bg-hover">Light / dark</button>
         </div>}
-        <div key={`view:${active}${resuming && !view ? ":soon" : ""}`} className="tz-enter flex min-h-0 flex-1 flex-col">
+        {/* the start page's parts come in by themselves, around its box (Start.tsx); a first message comes up under it; from
+            one conversation to another a short fade, over the copy of what was there (lib/glide.ts) */}
+        <div key={page} className={`${pageIn.current.how} flex min-h-0 flex-1 flex-col`}>
         {failed ? <CoreFailed error={error!} folder={folder} onRetry={restart} onChat={() => open(null)} onPick={pick} />
-        : fresh ? <Start home={home} place={folder ? placeName(folder) : null} composer={composer} recent={startRecent}
+        : fresh ? <Start home={home} place={folder ? placeName(folder) : null} composer={composer} recent={recents}
             onSuggest={(text) => { setDraft({ text, append: true, n: Date.now() }); requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus()); }} onResume={(r) => open(r.dir, r.id)} onFolder={pick}
             // the day's ledger is the whole machine's: on a project's page it read as that project's (review 18), which the run
             // log's rows cannot tell apart; the project's page says what it is for instead
-            today={folder ? null : todayOf(rows)} onUsage={() => setOverlay("usage")}
+            today={folder ? null : rows ? todayOf(rows) : "soon"} onUsage={() => setOverlay("usage")}
             projects={projects.filter((p) => p !== folder).slice(0, 3).map((p) => ({ path: p, name: placeName(p), count: Object.values(totals[p] ?? {}).reduce((a, b) => a + b, 0) || (sessions[p]?.length ?? 0) }))} onProject={(p) => open(p)} />
-        : resuming && !view ? <Coming />
+        : resuming && !view ? <Coming sent={held} />
         // keyed by the conversation, not its session: a change of model goes on in a new session with the same messages (core
         // C5), and the transcript stays where it was
         : <MarkdownPeekCtx.Provider value={inTauri && !!folder}><SubOpen.Provider value={side ? undefined : openSubs}><Transcript key={active} place={side ? undefined : draftKey} onTop={(on) => setTopSeen(on ? active : null)} messages={messages} editFrom={editing?.cp} onSendNow={inTauri ? sendHeldHere : undefined}

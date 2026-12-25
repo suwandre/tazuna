@@ -173,6 +173,13 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 /* another conversation on screen comes in (fades up), so a switch is seen, not a jump cut (2026-11-18) */
 @keyframes tz-enter { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .tz-enter { animation: tz-enter .2s ease-out; }
+/* one conversation gives way to the next, and the start page to its first message, whose box glides to the foot meanwhile
+   (lib/glide.ts: what stood there fades as a copy over it, so no blank frame is between them; review 55) */
+.tz-swap { animation: tz-fade .14s ease-out; }
+@keyframes tz-come { from { opacity: 0; transform: translateY(8px); } }
+.tz-come { animation: tz-come .26s cubic-bezier(.2, 0, 0, 1) .06s both; }
+.tz-leaves { position: absolute; overflow: hidden; pointer-events: none; }
+.tz-leaves * { animation: none !important; transition: none !important; }
 /* a dimmed backdrop comes in (a modal snackbar) */
 @keyframes tz-fade { from { opacity: 0; } }
 /* what went wrong shows itself the same way, wherever it stands (it was there from one frame to the next, and moved what is
@@ -280,14 +287,16 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 /* The composer is the single raised writing surface. Leave a second line on the start page,
    without taking transcript space once a conversation begins. */
 [data-composer] { transition: border-color .12s ease-out, box-shadow .16s ease-out; }
-@media (min-height: 700px) { .tz-scroller [data-composer] textarea[aria-label=Message] { min-height: 68px; } }
+@media (min-height: 700px) { .tz-scroller [data-composer] textarea[aria-label=Message] { min-height: 68px; }
+  /* room for the sentence's two lines, so the page stands still as a word of it changes */
+  .tz-scroller .tz-pills { min-height: 59px; } }
 [data-composer] textarea[aria-label=Message] { font-size: 14px; line-height: 1.55; }
 [data-composer] textarea[aria-hidden=true] { font-size: 14px; line-height: 1.55; }
 .tz-pills > span { min-width: 0; }
 .tz-pills .tz-pill { max-width: 100%; }
 .tz-pills .tz-pill > svg { flex: none; }
 .tz-pills .tz-pill:focus-visible { border-color: var(--accent); }
-.tz-pills > button[aria-label=Send]:enabled { animation: tz-ready .14s cubic-bezier(.2,0,0,1); }
+.tz-pills button[aria-label=Send]:enabled { animation: tz-ready .14s cubic-bezier(.2,0,0,1); }
 @keyframes tz-ready { from { transform: scale(.92); } }
 [data-msg] button[aria-expanded] { min-height: 24px; }
 [data-msg] .tz-slip-wrap { max-width: 100%; }
@@ -553,10 +562,14 @@ button.tz-pill:not(.tz-mode-full, .tz-mode-plan):not(:disabled):hover, button.tz
    contrast against itself and greys it to 4.5:1 (`minimumContrastRatio`, Terminal.tsx) */
 .xterm .xterm-rows span.xterm-bg-257:not([class*="xterm-fg-"]) { color: var(--term) !important; }
 
-/* Automations (components/Automations.tsx): one sentence says when, where and how one runs, and its words are the controls */
+/* Automations (components/Automations.tsx) and the start page (Composer.tsx, StartSentence): one sentence says when, where and
+   how one runs, and its words are the controls */
 .tz-word { font: inherit; line-height: 1.32; letter-spacing: inherit; color: var(--ink); padding: 0 1px; border-bottom: 1px dashed var(--control); border-radius: 3px 3px 0 0; transition: background-color .12s; }
 /* what a word opens is in the window's type, not the sentence's */
-.tz-word ~ .tz-pop { font: 13px/1.5 var(--font-ui); letter-spacing: normal; }
+.tz-word ~ .tz-pop { font: 13px/1.5 var(--font-ui); letter-spacing: normal; white-space: normal; }
+.tz-word:disabled { cursor: default; background: none; border-bottom: 1px dashed var(--control); }
+/* a word still on its way: a bar as wide as what stood there last time */
+.tz-soon { color: transparent; user-select: none; background: linear-gradient(var(--field), var(--field)) 0 58% / 100% .82em no-repeat; border-radius: 4px; }
 .tz-word:hover, .tz-word[aria-expanded=true] { background: var(--hover); border-bottom: 1px solid var(--accent); }
 input.tz-word { display: inline-block; appearance: none; background: transparent; height: calc(1.32em + 1px); vertical-align: baseline; font-variant-numeric: tabular-nums; }
 input.tz-word:focus { outline: none; background: var(--hover); border-bottom: 1px solid var(--accent); }
