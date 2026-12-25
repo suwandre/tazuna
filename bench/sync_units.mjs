@@ -211,5 +211,10 @@ const name = () => b64(rnd(16)), is = (r, s) => r.status === s;
 }
 ok("who asks: an address", W.who(new Request(HOME, { headers: { "CF-Connecting-IP": "1.2.3.4" } })) === "1.2.3.4"); ok("or a home's network", W.who(new Request(HOME, { headers: { "CF-Connecting-IP": "2001:db8:0:1::9" } })) === "2001:db8:0:1");
 ok("whose passkeys work here is said", JSON.stringify(await (await W.default.fetch(new Request(`${HOME}/.well-known/webauthn`), env)).json()) === JSON.stringify({ origins: ["https://tazuna.example", "https://other.example"] }));
+{
+  const at = async (u) => W.default.fetch(new Request(u, { redirect: "manual" }), env), old = await at("https://old.example/you/index.html"), own = await at(`${HOME}/you/`);
+  ok("the address of the first day leads on, and leaves nothing in the browser", old.status === 302 && old.headers.get("Location") === `${HOME}/` && old.headers.get("Clear-Site-Data") === '"storage"' && /^__Host-tazuna=; .*Max-Age=0/.test(old.headers.get("Set-Cookie")), [...old.headers]);
+  ok("at the app's own address nothing is cleared", own.status === 302 && !own.headers.get("Clear-Site-Data") && !own.headers.get("Set-Cookie"), [...own.headers]);
+}
 console.log(wrong ? `${wrong} wrong, ${right} right` : `all ${right} right`);
 process.exit(wrong ? 1 : 0);

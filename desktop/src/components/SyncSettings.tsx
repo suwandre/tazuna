@@ -7,13 +7,13 @@ import { accentButton, quietButton } from "./Controls";
 import { CopyMark, useCopy } from "./Copied";
 import { Row, Section } from "./SettingsView";
 
-// Settings > Sync: what all of the user's computers used, together. The website opens in the browser, both show a number,
+// Settings > Sync: what all of the user's computers used, together. The web app opens in the browser, both show a number,
 // done. Nothing is sent before that.
 const THIS = onMac ? "this Mac" : "this PC";
 
 export function SyncSettings() {
   const [st, setSt] = useState<SyncState | null>(null), [error, setError] = useState(""), [asked, setAsked] = useState(false), [sure, setSure] = useState(false);
-  // the website opens once by itself, for the click on Link
+  // the web app opens once by itself, for the click on Link
   const opens = useRef(false);
   const say = (what: string) => { setError(""); void core.sync({ do: what }).catch((e) => { setError(String(e)); setAsked(false); }); };
   useEffect(() => {
@@ -64,7 +64,7 @@ export function SyncSettings() {
   </>);
 }
 
-/** The website is open in the browser; or its code, for a browser that is signed in elsewhere. */
+/** The web app is open in the browser; or its code, for a browser that is signed in elsewhere. */
 function Code({ code, site, stop }: { code: NonNullable<SyncState["code"]>; site: string; stop: () => void }) {
   const [copied, copy] = useCopy("The link could not be copied.");
   return (

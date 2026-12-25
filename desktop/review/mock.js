@@ -61,7 +61,7 @@ window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, cur
       this.msg(args.tid, { type: "models", rebuild: null, choices: [c({ model: "claude-opus-5-5", label: "Opus 5.5", place: "Claude · subscription", provider: "Claude", price: "plan", current: true })] }); return null; }
     if (op === "usage") { this.msg(args.tid, { type: "usage", rows: [] }); return null; }
     // Sync (core src/sync.rs): not linked, unless a page says how it stands (__SYNC__); the usage page's other computers are __SYNCED__
-    if (op === "sync") { if (args.msg.do !== "stop") this.msg(args.tid, { type: "sync", on: false, site: "tazuna.fyi", ended: "", ...(window.__SYNC__ ?? {}) }); return null; }
+    if (op === "sync") { if (args.msg.do !== "stop") this.msg(args.tid, { type: "sync", on: false, site: "app.tazuna.fyi", ended: "", ...(window.__SYNC__ ?? {}) }); return null; }
     return null;
   },
 };

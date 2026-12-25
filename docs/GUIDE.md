@@ -107,16 +107,16 @@ A phone can't choose Full access, trust a folder or change settings. [How it wor
 
 See what tazuna used on all your computers, added up. Type `/sync` in the terminal, or open **Settings → Sync** in the desktop app, once on each computer:
 
-1. tazuna opens the website. A passkey signs you in: your fingerprint, face or PIN, no email and no password. The first time, it makes your account.
-2. Both show a number. If it is the same, say so on both: `y` in the terminal, **It is the same** in the desktop app and on the website.
+1. tazuna opens the web app, app.tazuna.fyi. A passkey signs you in: your fingerprint, face or PIN, no email and no password. The first time, it makes your account.
+2. Both show a number. If it is the same, say so on both: `y` in the terminal, **It is the same** in the desktop app and in the browser.
 
-From then on `/sync`, **Usage** in the desktop app and the website show all of them, or one. New runs arrive within five minutes, and when you close tazuna.
+From then on `/sync`, **Usage** in the desktop app and app.tazuna.fyi show all of them, or one. New runs arrive within five minutes, and when you close tazuna.
 
 | | |
 | --- | --- |
 | Sent | Cost, tokens, model, provider and hour, and the computer's name. Sealed first: the server cannot read any of it |
 | Never sent | What you asked, answers, files, folder names, API keys, settings |
-| Unlink | `u` in `/sync`, or in Settings. A lost computer: on the website, under **Computers** |
+| Unlink | `u` in `/sync`, or in Settings. A lost computer: at app.tazuna.fyi, under **Computers** |
 | Recovery key | Six words, under **Account**. Make one: without it, a lost passkey is a lost page (your computers keep their numbers) |
 
 [How it works, and how to run your own server](SYNC.md).

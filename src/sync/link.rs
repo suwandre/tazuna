@@ -1,4 +1,4 @@
-//! Linking this computer (docs/SYNC.md): it shows a code, the website is opened with it, and both show one number. The same
+//! Linking this computer (docs/SYNC.md): it shows a code, the web app is opened with it, and both show one number. The same
 //! exchange as with a phone (phone/seal.rs), the browser in the phone's part; what the browser then hands over is the account's
 //! key. The two meet at the server, which passes on what they say and may be the one that lies: it can work a code out, so what
 //! counts is that somebody compared the number, here as well as there. Nothing is taken or sent before that.
@@ -214,7 +214,7 @@ fn with(base: &Path, site: &str, line: &Line, say: &dyn Fn(Value)) -> Result<boo
     }
     r.patient()?;
     *line.to.lock().unwrap_or_else(PoisonError::into_inner) = Some(w);
-    let mut shows = json!({"type": "sync", "on": false, "site": here, "code": {"code": code, "link": format!("{site}/you/#link/{code}")}});
+    let mut shows = json!({"type": "sync", "on": false, "site": here, "code": {"code": code, "link": format!("{site}/#link/{code}")}});
     say(shows.clone());
     let (tx, rx) = channel();
     let mut r = ws::Reader::new(r, LONGEST);

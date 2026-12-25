@@ -1,4 +1,5 @@
-// The website and its accounts on Cloudflare (docs/SYNC.md): `npm install && npm run dev` here, `npm run deploy` to your own account.
+// The web app and its accounts on Cloudflare (docs/SYNC.md): `npm install && npm run dev` here, `npm run deploy` to your own account.
+// (The website for everybody is beside it, files alone: page.jsonc.)
 {
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "tazuna-site",
@@ -7,23 +8,30 @@
   "send_metrics": false,
   "workers_dev": false,
   "preview_urls": false,
-  "routes": [{ "pattern": "tazuna.fyi", "custom_domain": true }],
+  // (the last two: the first computers were linked at the website's address, before the app had its own. They go once those moved)
+  "routes": [
+    { "pattern": "app.tazuna.fyi", "custom_domain": true },
+    { "pattern": "tazuna.fyi/.well-known/webauthn", "zone_name": "tazuna.fyi" },
+    { "pattern": "tazuna.fyi/you/*", "zone_name": "tazuna.fyi" },
+    { "pattern": "tazuna.fyi/api/*", "zone_name": "tazuna.fyi" }
+  ],
   // nothing of what passes is logged
   "observability": { "enabled": false },
   "vars": {
-    // whose passkeys these are: the address they were made at, for good (docs/SYNC.md, "Another address later")
+    // whose passkeys these are, for good (docs/SYNC.md, "Another address later"): the app's address, or the one it is under
     "RP": "tazuna.fyi",
-    "ORIGINS": "https://tazuna.fyi",
+    // the app's address, and any other that may ask. Not the website's: a fault there opens nothing here
+    "ORIGINS": "https://app.tazuna.fyi",
     // where they are kept: in the European Union. For good: an account made elsewhere is not found here
     "WHERE": "eu",
-    // who may make one: "yes" is everybody. Before that whoever opens /you/#invite/WORD, the word being the secret INVITE
+    // who may make one: "yes" is everybody. Before that whoever opens /#invite/WORD, the word being the secret INVITE
     // (`npx wrangler secret put INVITE`); without it nobody
     "OPEN": "",
     // and how many there may be
     "ACCOUNTS": "1"
   },
-  // the website (`npm run site:build` in desktop/): its files are served without the worker, and cost nothing
-  "assets": { "directory": "../desktop/dist-site", "binding": "SITE", "run_worker_first": ["/api/*", "/.well-known/webauthn"] },
+  // the app's pages (`npm run site:app` in desktop/): files are served without the worker, and cost nothing
+  "assets": { "directory": "../desktop/dist-app", "binding": "SITE", "run_worker_first": ["/api/*", "/.well-known/webauthn"] },
   "durable_objects": { "bindings": [{ "name": "ACCOUNT", "class_name": "Account" }, { "name": "WORDS", "class_name": "Words" }, { "name": "GATE", "class_name": "Gate" }, { "name": "LINK", "class_name": "Link" }] },
   "exports": { "Account": { "type": "durable-object", "storage": "sqlite" }, "Words": { "type": "durable-object", "storage": "sqlite" }, "Gate": { "type": "durable-object", "storage": "sqlite" }, "Link": { "type": "durable-object", "storage": "sqlite" } },
   // in a minute: what a page asks and recovery keys tried (of one address), codes shown or opened (the same), a computer's sends

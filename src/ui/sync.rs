@@ -1,4 +1,4 @@
-//! `/sync`: what all of the user's computers used, together (src/sync.rs). First a code, and the website opened with it; after
+//! `/sync`: what all of the user's computers used, together (src/sync.rs). First a code, and the web app opened with it; after
 //! that what each computer used. What the window has in Settings > Sync, with the same words.
 
 use super::*;
@@ -90,7 +90,7 @@ pub(super) fn draw(f: &mut Frame, p: &SyncPanel, th: &Theme, band: Rect, now: u6
     let width = band.width.saturating_sub(4) as usize;
     let (bold, note, plain) = (st(th.text).add_modifier(Modifier::BOLD), st(th.dim), st(th.text));
     let text = |t: &str, style: Style| wrap_words(t, width).into_iter().map(|l| Line::from(Span::styled(l, style))).collect::<Vec<_>>();
-    let site = p.st["site"].as_str().unwrap_or("the website");
+    let site = p.st["site"].as_str().unwrap_or("the web app");
     let big = |t: &str| Line::from(Span::styled(t.to_string(), st(th.accent).add_modifier(Modifier::BOLD)));
     let mut lines: Vec<Line> = vec![];
     let mut keys: &[&str] = &["esc closes"];
@@ -184,7 +184,7 @@ mod tests {
     }
 
     fn linked() -> Value {
-        json!({"type": "sync", "on": true, "site": "tazuna.fyi", "page": "https://tazuna.fyi/you/", "sent": 99_880, "trouble": null, "computers": [
+        json!({"type": "sync", "on": true, "site": "app.tazuna.fyi", "page": "https://app.tazuna.fyi/", "sent": 99_880, "trouble": null, "computers": [
             {"id": "a", "name": "MacBook Pro", "here": true, "seen": 99_880_000, "gone": null, "plan": 1204.4, "paid": 12.1, "runs": 40},
             {"id": "b", "name": "Workshop PC with a rather long name", "here": false, "seen": 96_000_000, "gone": null, "plan": 310.2, "paid": 0.0, "runs": 9}]})
     }
@@ -198,26 +198,26 @@ mod tests {
     fn with_nothing_linked_the_code_comes_at_once_and_only_once() {
         let mut p = SyncPanel::default();
         assert!(screen(&p, 80, 24).contains("One moment"));
-        let off = json!({"type": "sync", "on": false, "site": "tazuna.fyi", "ended": ""});
+        let off = json!({"type": "sync", "on": false, "site": "app.tazuna.fyi", "ended": ""});
         assert_eq!((p.hear(&off), p.hear(&off)), (Act::Say("link"), Act::Stay));
-        let link = "https://tazuna.fyi/you/#link/K7QF2M9X";
-        p.hear(&json!({"type": "sync", "on": false, "site": "tazuna.fyi", "code": {"code": "K7QF2M9X", "link": link}}));
+        let link = "https://app.tazuna.fyi/#link/K7QF2M9X";
+        p.hear(&json!({"type": "sync", "on": false, "site": "app.tazuna.fyi", "code": {"code": "K7QF2M9X", "link": link}}));
         for (w, h) in [(80, 24), (40, 24)] {
             let s = screen(&p, w, h);
             assert!(s.contains("K7QF 2M9X") && s.contains("Press enter") && s.contains("esc closes"), "{s}");
         }
         assert_eq!((p.key(Enter), p.key(Char('c')), p.key(Char('u'))), (Act::Open(link.into()), Act::Copy(link.into()), Act::Stay));
         // its number: only a y says yes to it
-        p.hear(&json!({"type": "sync", "on": false, "site": "tazuna.fyi", "code": {"code": "K7QF2M9X", "link": link}, "asks": {"number": "471 920", "name": "Safari on macOS"}}));
+        p.hear(&json!({"type": "sync", "on": false, "site": "app.tazuna.fyi", "code": {"code": "K7QF2M9X", "link": link}, "asks": {"number": "471 920", "name": "Safari on macOS"}}));
         let s = screen(&p, 80, 24);
         assert!(s.contains("Safari on macOS wants to link") && s.contains("471 920"), "{s}");
         assert!(s.contains("y it is the same"), "{s}");
         assert_eq!([Enter, Char(' '), Char('y'), Char('n'), Esc].map(|k| p.key(k)), [Act::Stay, Act::Stay, Act::Say("yes"), Act::Say("no"), Act::Close]);
-        p.hear(&json!({"type": "sync", "on": false, "site": "tazuna.fyi", "code": {"code": "K7QF2M9X", "link": link}, "asks": {"number": "471 920", "name": "Safari on macOS", "same": true}}));
+        p.hear(&json!({"type": "sync", "on": false, "site": "app.tazuna.fyi", "code": {"code": "K7QF2M9X", "link": link}, "asks": {"number": "471 920", "name": "Safari on macOS", "same": true}}));
         assert!(screen(&p, 40, 24).contains("Now say so in the browser too"));
         assert_eq!((p.key(Char('y')), p.key(Char('n'))), (Act::Stay, Act::Say("no")));
         // it ended: enter shows a new code
-        p.hear(&json!({"type": "sync", "on": false, "site": "tazuna.fyi", "error": "The code is ten minutes old, and no longer good."}));
+        p.hear(&json!({"type": "sync", "on": false, "site": "app.tazuna.fyi", "error": "The code is ten minutes old, and no longer good."}));
         let s = screen(&p, 80, 24);
         assert!(s.contains("ten minutes old") && !s.contains("K7QF") && s.contains("enter tries again"), "{s}");
         assert_eq!(p.key(Enter), Act::Say("link"));
@@ -229,14 +229,14 @@ mod tests {
         assert_eq!(p.hear(&linked()), Act::Stay);
         let s = screen(&p, 80, 24);
         assert!(s.contains("your plans covered $1,515 and you paid $12.10"), "{s}");
-        assert!(s.contains("MacBook Pro") && s.contains("$1,204  $12.10") && s.contains("1h ago") && s.contains("Sent 2m ago to tazuna.fyi"), "{s}");
+        assert!(s.contains("MacBook Pro") && s.contains("$1,204  $12.10") && s.contains("1h ago") && s.contains("Sent 2m ago to app.tazuna.fyi"), "{s}");
         let small = screen(&p, 40, 24);
         assert!(small.contains("$1,204  $12.10") && small.contains("Workshop") && small.contains("esc closes"), "{small}");
         assert_eq!((p.key(Char('u')), p.key(Esc), p.key(Char('u')), p.key(Char('u'))), (Act::Stay, Act::Stay, Act::Stay, Act::Say("unlink")));
-        assert_eq!((p.key(Enter), p.key(Esc)), (Act::Open("https://tazuna.fyi/you/".into()), Act::Close));
+        assert_eq!((p.key(Enter), p.key(Esc)), (Act::Open("https://app.tazuna.fyi/".into()), Act::Close));
         // it did not work: how it stands stays there, with why
         let mut v = linked();
-        v["error"] = json!("It is still linked: tazuna.fyi cannot be reached");
+        v["error"] = json!("It is still linked: app.tazuna.fyi cannot be reached");
         p.hear(&v);
         assert!(screen(&p, 80, 24).contains("still linked"));
     }
@@ -244,7 +244,7 @@ mod tests {
     #[test]
     fn an_unlinked_one_says_so() {
         let mut p = SyncPanel::default();
-        p.hear(&json!({"type": "sync", "on": false, "site": "tazuna.fyi", "ended": "This computer was unlinked at tazuna.fyi."}));
-        assert!(screen(&p, 80, 24).contains("was unlinked at tazuna.fyi"));
+        p.hear(&json!({"type": "sync", "on": false, "site": "app.tazuna.fyi", "ended": "This computer was unlinked at app.tazuna.fyi."}));
+        assert!(screen(&p, 80, 24).contains("was unlinked at app.tazuna.fyi"));
     }
 }

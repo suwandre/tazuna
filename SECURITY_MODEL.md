@@ -13,7 +13,7 @@ Trust boundaries:
 5. **Network → updates/installs**: releases from GitHub replace the binary (`tazuna upgrade`, `install.sh`, `install.ps1`, desktop updater).
 6. **Phone ↔ computer** (off until a phone is set up): a paired phone can read the conversations and write in them, so it can make the agent act within the permission mode. What is between the two (the relay, any network) is untrusted; the site
    that serves the phone's page is trusted with the page ([docs/PHONE.md](docs/PHONE.md#who-is-trusted-with-what)).
-7. **Linked computers ↔ the accounts' server** (off until a computer is linked with `/sync`): the server and any network are untrusted with the numbers, which are sealed for the account's own computers and browsers; the website is trusted
+7. **Linked computers ↔ the accounts' server** (off until a computer is linked with `/sync`): the server and any network are untrusted with the numbers, which are sealed for the account's own computers and browsers; the web app's pages are trusted
    with the page it serves ([docs/SYNC.md](docs/SYNC.md#who-is-trusted-with-what)).
 
 ## Components

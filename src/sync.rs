@@ -1,5 +1,5 @@
 //! Your computers together (docs/SYNC.md): what each one used, added up by the hour (sums.rs), sealed here, and kept for the
-//! others at the website's server. A computer is linked once, with a number that both sides show (link.rs).
+//! others at the web app's server. A computer is linked once, with a number that both sides show (link.rs).
 //!
 //! Nothing of it runs before that: `sync/sync.json` says that this computer is linked, and holds its keys.
 
@@ -18,7 +18,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 /// Where a computer is linked. (Another one, of your own or while it is worked on: TAZUNA_SYNC. It stays with the one it was
 /// linked at.)
-const SITE: &str = "https://tazuna.fyi";
+const SITE: &str = "https://app.tazuna.fyi";
+/// Where it was for a day (accounts/wrangler.jsonc): who linked there goes on at the new one.
+const WAS: &str = "https://tazuna.fyi";
 /// Runs end often: what they used goes out together, so many seconds after the last time.
 const EVERY: u64 = 300;
 /// A run's last cost may come a moment after it.
@@ -46,7 +48,7 @@ pub fn site() -> String {
     std::env::var("TAZUNA_SYNC").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| SITE.into()).trim_end_matches('/').to_string()
 }
 
-/// A server's address as people say it: "tazuna.fyi".
+/// A server's address as people say it: "app.tazuna.fyi".
 fn named(server: &str) -> &str {
     server.split_once("://").map_or(server, |s| s.1)
 }
@@ -101,6 +103,12 @@ struct Others {
 
 fn read<T: for<'a> Deserialize<'a>>(base: &Path, file: &str) -> Option<T> {
     serde_json::from_slice(&std::fs::read(dir(base).join(file)).ok()?).ok()
+}
+
+fn load(base: &Path) -> Option<Kept> {
+    let mut k: Kept = read(base, KEPT)?;
+    if k.server == WAS { k.server = SITE.into(); }
+    Some(k)
 }
 
 fn write(base: &Path, file: &str, v: &impl Serialize) -> Result<()> {
@@ -242,7 +250,7 @@ pub fn send(base: &Path) -> Result<()> {
         return Ok(());
     }
     let _one = only_one(base)?;
-    let Some(mut kept) = read::<Kept>(base, KEPT) else { bail!("{} cannot be read", dir(base).join(KEPT).display()) };
+    let Some(mut kept) = load(base) else { bail!("{} cannot be read", dir(base).join(KEPT).display()) };
     let done = exchange(base, &mut kept);
     match done {
         Err(No::Gone) => {
@@ -318,7 +326,7 @@ fn take(others: &mut Others, keys: &Keys, v: &Value) {
     }
     others.since = v["n"].as_u64().unwrap_or(others.since);
     if let Some(all) = v["computers"].as_array() {
-        // (two of one name are told apart, the older one keeps it: as on the website)
+        // (two of one name are told apart, the older one keeps it: as in the web app)
         let mut names: BTreeMap<String, u32> = BTreeMap::new();
         others.computers = all.iter().filter(|c| c["id"].as_str().is_some_and(|id| id.len() == 22)).take(COMPUTERS).map(|c| {
             let id = said(&c["id"]);
@@ -348,10 +356,10 @@ fn forget(base: &Path, why: &str) -> Result<()> {
     Ok(std::fs::write(dir(base).join(ENDED), why)?)
 }
 
-/// This computer sends no more. What it sent stays until it is deleted on the website.
+/// This computer sends no more. What it sent stays until it is deleted in the web app.
 pub fn unlink(base: &Path) -> Result<()> {
     let _one = only_one(base)?;
-    let Some(mut kept) = read::<Kept>(base, KEPT) else { return Ok(()) };
+    let Some(mut kept) = load(base) else { return Ok(()) };
     match post(&mut kept, &json!({"leave": true})) {
         Ok(_) | Err(No::Gone) => {}
         Err(No::Why(e)) => return Err(e.context("It is still linked")),
@@ -371,7 +379,7 @@ pub fn ran(base: &Path) {
     }
     let base = base.to_path_buf();
     std::thread::spawn(move || {
-        let since = || (now_ms() as u64 / 1000).saturating_sub(read::<Kept>(&base, KEPT).map_or(0, |k| k.at));
+        let since = || (now_ms() as u64 / 1000).saturating_sub(load(&base).map_or(0, |k| k.at));
         std::thread::sleep(Duration::from_secs(SETTLES.max(EVERY.saturating_sub(since()))));
         // (another process may have sent meanwhile, but not this run)
         WAITS.store(false, Ordering::SeqCst);
@@ -405,7 +413,7 @@ pub fn main(args: &[String]) -> Result<()> {
 
 /// The other computers' rows, for the usage page: [{id, name, gone, rows}], and this one's name. Null where nothing is linked.
 pub fn others(base: &Path) -> Value {
-    let (Some(kept), Some(o)) = (read::<Kept>(base, KEPT), read::<Others>(base, OTHERS)) else { return Value::Null };
+    let (Some(kept), Some(o)) = (load(base), read::<Others>(base, OTHERS)) else { return Value::Null };
     let name = |id: &str| o.computers.iter().find(|c| c["id"] == id).cloned().unwrap_or_default();
     let list: Vec<Value> = o.computers.iter().filter(|c| c["id"] != kept.computer.as_str()).map(|c| {
         let rows: Vec<&Value> = o.records.values().filter(|r| c["id"] == r.0.as_str()).filter_map(|r| r.1.as_array()).flatten().collect();
@@ -416,7 +424,7 @@ pub fn others(base: &Path) -> Value {
 
 /// Whether what is kept of the others is a while old.
 pub fn stale(base: &Path) -> bool {
-    read::<Kept>(base, KEPT).is_some_and(|k| k.at + FRESH < now_ms() as u64 / 1000)
+    load(base).is_some_and(|k| k.at + FRESH < now_ms() as u64 / 1000)
 }
 
 /// Where "the last 30 days" begin: at a midnight here, today and the 29 days before it, as on the usage pages.
@@ -428,7 +436,7 @@ fn thirty_days() -> i64 {
 
 /// How it stands, for Settings and `/sync`, with what each computer used in the last 30 days.
 pub fn state(base: &Path) -> Value {
-    let Some(kept) = read::<Kept>(base, KEPT) else {
+    let Some(kept) = load(base) else {
         let ended = std::fs::read_to_string(dir(base).join(ENDED)).unwrap_or_default();
         return json!({"type": "sync", "on": false, "site": named(&site()), "ended": ended});
     };
@@ -454,7 +462,7 @@ pub fn state(base: &Path) -> Value {
         c["here"] = json!(c["id"] == kept.computer.as_str());
         c
     }).collect();
-    json!({"type": "sync", "on": true, "site": named(&kept.server), "page": format!("{}/you/", kept.server), "computers": computers, "sent": kept.at, "trouble": kept.trouble})
+    json!({"type": "sync", "on": true, "site": named(&kept.server), "page": format!("{}/", kept.server), "computers": computers, "sent": kept.at, "trouble": kept.trouble})
 }
 
 #[cfg(test)]
@@ -529,6 +537,15 @@ mod tests {
         let times: Vec<&str> = said.iter().map(|s| s.0.split('.').nth(2).unwrap()).collect();
         assert!(times[0] < times[1] && times[1] < times[2], "{times:?}");
         std::fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn who_linked_at_the_first_address_goes_on_at_the_new_one() {
+        let base = folder("moved");
+        link(&base, WAS);
+        assert_eq!((load(&base).unwrap().server, state(&base)["page"].as_str()), (SITE.into(), Some("https://app.tazuna.fyi/")));
+        link(&base, "https://my.own");
+        assert_eq!(load(&base).unwrap().server, "https://my.own");
     }
 
     /// A server that turned bad: its clock, its words and its numbers are taken for what they can be.
@@ -625,15 +642,15 @@ mod tests {
 
     #[test]
     fn unlinked_it_keeps_no_key_and_no_number_of_the_others() {
-        for by_the_website in [true, false] {
-            let base = folder(if by_the_website { "gone" } else { "leave" });
-            let (at, said) = server(vec![if by_the_website { (410, json!({"why": "gone"})) } else { (200, json!({})) }]);
+        for by_the_web_app in [true, false] {
+            let base = folder(if by_the_web_app { "gone" } else { "leave" });
+            let (at, said) = server(vec![if by_the_web_app { (410, json!({"why": "gone"})) } else { (200, json!({})) }]);
             link(&base, &at);
             write(&base, OTHERS, &Others::default()).unwrap();
-            if by_the_website { send(&base).unwrap() } else { unlink(&base).unwrap() }
-            assert_eq!(said.lock().unwrap()[0].1["leave"] == true, !by_the_website);
+            if by_the_web_app { send(&base).unwrap() } else { unlink(&base).unwrap() }
+            assert_eq!(said.lock().unwrap()[0].1["leave"] == true, !by_the_web_app);
             assert!(!linked(&base) && !dir(&base).join(OTHERS).exists() && !dir(&base).join(KEPT).exists());
-            assert_eq!(state(&base)["ended"].as_str().unwrap().contains("unlinked at 127.0.0.1"), by_the_website);
+            assert_eq!(state(&base)["ended"].as_str().unwrap().contains("unlinked at 127.0.0.1"), by_the_web_app);
             std::fs::remove_dir_all(&base).unwrap();
         }
         // one that cannot be reached: still linked, and it says so

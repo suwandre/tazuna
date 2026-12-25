@@ -1,13 +1,13 @@
 # Your computers together
 
-What tazuna used, on every computer you link, added up: in tazuna itself (Usage, and `/sync` in the terminal) and on the website. This page is how it works, what is sent, who is trusted
+What tazuna used, on every computer you link, added up: in tazuna itself (Usage, and `/sync` in the terminal) and in the web app, app.tazuna.fyi. This page is how it works, what is sent, who is trusted
 with what, and how to run a server of your own. Not online yet.
 
 ## Linking a computer
 
-1. Send `/sync` (or Settings > Sync in the desktop app). It shows a code, and opens the website with it when you say so.
-2. The website asks for your passkey, or makes an account with one. On a computer without your passkey, type the code on one that is signed in already, a phone included.
-3. Both show a number of six digits. If it is the same, say so on both: `y` in the terminal, "It is the same" in the desktop app and on the website.
+1. Send `/sync` (or Settings > Sync in the desktop app). It shows a code, and opens the web app with it when you say so.
+2. The web app asks for your passkey, or makes an account with one. On a computer without your passkey, type the code on one that is signed in already, a phone included.
+3. Both show a number of six digits. If it is the same, say so on both: `y` in the terminal, "It is the same" in the desktop app and in the browser.
 
 The computer then sends what its run log holds so far, and from then on what is new: five minutes after a run at the latest while tazuna is open, and when it closes.
 
@@ -20,12 +20,12 @@ Never sent: what you asked, answers, folders, file names, API keys. Settings, au
 
 A computer counts the runs of its own log. Runs that another computer wrote into it (a copied data folder; `meta.machine`) are left out.
 
-Unlink a computer and link it again, and it sends everything once more under a new name. The website then deletes the old copy: only when all of it is among the new one's numbers, to the last token.
+Unlink a computer and link it again, and it sends everything once more under a new name. The web app then deletes the old copy: only when all of it is among the new one's numbers, to the last token.
 
 ## The parts
 
 ```
- tazuna on your Mac ──┐                                       ┌── the website in your browser
+ tazuna on your Mac ──┐                                       ┌── the web app in your browser
                       ├── server (accounts/worker.js) ────────┤
  tazuna on your PC ───┘   sealed records, passkeys' public keys
 ```
@@ -33,7 +33,8 @@ Unlink a computer and link it again, and it sends everything once more under a n
 - **tazuna** (`src/sync.rs`, `src/sync/`): adds the run log up, seals, sends, and keeps what the other computers sent in `sync/` in its private folder. Nothing of it runs while no computer is linked: one look at whether a file is there
   after each run. No tokens are spent on any of it.
 - **The server** (`accounts/worker.js`, a Cloudflare Worker): one small database for each account. It has no email address, no name and no key that opens anything.
-- **The website** (`desktop/site/you/`): opens the records in your browser.
+- **The web app** (`desktop/site/you/`, at `app.tazuna.fyi`): opens the records in your browser. The website for everybody, `tazuna.fyi`, is files alone at an address of its own (`accounts/page.jsonc`): a browser keeps the two apart, so
+  a fault there cannot reach the key and the numbers kept here, and the server takes nothing from it.
 
 ## The keys
 
@@ -70,21 +71,21 @@ It also protects you from a link somebody sends you: their code opens the same p
 | | sees | could, if it turned against you |
 | --- | --- | --- |
 | The server | that an account has so many computers and passkeys, of which make each passkey is and when it was used last, when each computer sends, how much and for how many days, and the addresses they come from | hold numbers back, show older ones, or delete them; put a computer without numbers in your list. It cannot read, change or invent any |
-| The website's files | | **send your browser a changed page, and that page could read what you can read there** |
+| The web app's files | | **send your browser a changed page, and that page could read what you can read there** |
 | A computer you unlinked | nothing new: the server refuses it, and tazuna on it deletes K and the others' numbers | keep what it had, if it was changed not to delete it. K stays the same for the account's life: to be rid of it, delete the account and make a new one |
 
-The server and the website are the same place, as with any web app. If you would rather not trust ours, run your own.
+The server and the web app's pages come from the same place, as with any web app. If you would rather not trust ours, run your own.
 
 ## What strangers can do
 
 The server runs on a free plan, so it has to be hard to use up:
 
-- An account takes a passkey and, until it is open to everyone (`OPEN`), an invitation: the word in the secret `INVITE`, brought as `/you/#invite/WORD`. There are at most `ACCOUNTS` of them, ten new ones a day from one address, and one
+- An account takes a passkey and, until it is open to everyone (`OPEN`), an invitation: the word in the secret `INVITE`, brought as `/#invite/WORD`. There are at most `ACCOUNTS` of them, ten new ones a day from one address, and one
   that never linked a computer is deleted after a week.
 - An account holds 20,000 records and 32 MB, writes 6,000 records a day, and gets four megabytes in one answer. A record is 32,000 letters at most: a day too large for that is sent with its sums and without its hours.
 - Whoever asks is counted by address, a computer by its name too, and what is too long is not read to its end.
 
-What is left is somebody with many addresses. When the plan's day is used up, only the accounts pause until midnight UTC: the website's own files do not count, and tazuna sends what waited the next day. Cloudflare can stop such a flood
+What is left is somebody with many addresses. When the plan's day is used up, only the accounts pause until midnight UTC: the pages themselves do not count, and tazuna sends what waited the next day. Cloudflare can stop such a flood
 before it reaches the server: in the dashboard under Security, a rate limiting rule for `/api/*`.
 
 The computer does not trust the server either: an answer over 8 MB or of more than 10,000 parts is not read, no more than 40 computers are taken from one, and its texts are shown without control characters.
@@ -96,13 +97,13 @@ It runs on Cloudflare's free plan (100,000 requests a day; a computer in use all
 ```sh
 cd accounts && npm install
 npx wrangler login
-npm run deploy      # builds the website too
+npm run deploy      # builds the app's pages too
 ```
 
-`wrangler.jsonc` says at which address (`RP`, `ORIGINS`), and how many accounts there may be (`ACCOUNTS`). Choose a long random word and give it as `npx wrangler secret put INVITE`, then make your account at
-`https://your.address/you/#invite/WORD`. `npm run deploy:closed` leaves the public pages out: whoever comes sees "Not open yet" and the way to sign in. After that start tazuna once with `TAZUNA_SYNC=https://your.address` and link: it stays with the server it was linked at.
+`wrangler.jsonc` says at which address (`routes`, `RP`, `ORIGINS`; the three routes at `tazuna.fyi` are ours alone), and how many accounts there may be (`ACCOUNTS`). Choose a long random word and give it as `npx wrangler secret put INVITE`, then make your account at
+`https://your.address/#invite/WORD`. After that start tazuna once with `TAZUNA_SYNC=https://your.address` and link: it stays with the server it was linked at.
 
-**Another address later.** Passkeys belong to the address they were made at. The old one can vouch for the new one (`ORIGINS`, given out at `/.well-known/webauthn`), which Chrome and Safari follow; `RP` stays the old one. The recovery key
+**Another address later.** Passkeys belong to `RP` and to every address under it: made for `tazuna.fyi`, they work at `app.tazuna.fyi`. Anywhere else the old one can vouch for the new one (`ORIGINS`, given out at `/.well-known/webauthn`), which Chrome and Safari follow; `RP` stays the old one. The recovery key
 opens the account at any address.
 
 ## Between them

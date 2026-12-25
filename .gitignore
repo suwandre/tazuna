@@ -27,6 +27,7 @@ __pycache__/
 docs/STUDIO.md
 /desktop/dist-phone/
 /desktop/dist-phone.page
+/desktop/dist-app/
 /desktop/dist-site/
 /desktop/dist-window/
 /desktop/site/you/local.json

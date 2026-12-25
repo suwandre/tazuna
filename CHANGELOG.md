@@ -20,8 +20,8 @@ counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
 What changes for you:
 
-- **Your Mac and your PC add up.** Send `/sync` once on each, or open Settings → Sync in the desktop app: a passkey in the browser, a number to compare, a yes on both sides, done. From then on `/sync`, Usage in the desktop app and the website
-  show all your computers, or one.
+- **Your Mac and your PC add up.** Send `/sync` once on each, or open Settings → Sync in the desktop app: a passkey in the browser, a number to compare, a yes on both sides, done. From then on `/sync`, Usage in the desktop app and the web app
+  (app.tazuna.fyi) show all your computers, or one.
 - **Sealed before it leaves.** The server keeps what it cannot read. Sent are cost, tokens, model, provider and hour, and the computer's name; never what you asked, answers, files, folders or keys.
   [Who is trusted with what](docs/SYNC.md#who-is-trusted-with-what)
 - **No email, no password.** A passkey is the account, and six words are the way back in without it.

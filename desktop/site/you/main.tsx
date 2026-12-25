@@ -6,7 +6,7 @@ import { addPasskey, drop, erase, keepWords, leave, load, meet, needsWords, open
 import { Computers, First } from "./computers.tsx";
 import { real, twice, type Me } from "./data.ts";
 import { Door } from "./door.tsx";
-import { Foot, Look, Mark, type Acts } from "./parts.tsx";
+import { Foot, HOME, Look, Mark, type Acts } from "./parts.tsx";
 import { Account, Privacy, Words } from "./privacy.tsx";
 import { Usage, startOver } from "./usage.tsx";
 
@@ -18,7 +18,7 @@ const tabOf = (): Tab => { const t = location.hash.slice(1).split("/")[0]; retur
 export function Inside({ me, acts, code }: { me: Me; acts: Acts; code: string | null }) {
   const [tab, setTab] = useState(tabOf);
   useEffect(() => { const f = () => { const t = tabOf(); setTab((was) => { if (was !== t) scrollTo(0, 0); return t; }); }; f(); addEventListener("hashchange", f); return () => removeEventListener("hashchange", f); }, []);
-  return <><header class="bar"><a class="name" href="../index.html" aria-label="tazuna"><Mark /><span>tazuna</span></a><nav aria-label="Your tazuna">{(Object.keys(TABS) as Tab[]).map((t) => <a key={t} href={`#${t}`} aria-current={t === tab ? "page" : undefined}>{TABS[t]}</a>)}</nav><Look /></header>
+  return <><header class="bar"><a class="name" href="#usage" aria-label="tazuna, to your usage"><Mark /><span>tazuna</span></a><nav aria-label="Your tazuna">{(Object.keys(TABS) as Tab[]).map((t) => <a key={t} href={`#${t}`} aria-current={t === tab ? "page" : undefined}>{TABS[t]}</a>)}</nav><Look /></header>
     <main key={tab} class="page">{!me.d.computers.length && (tab === "usage" || tab === "computers") ? <First code={code} acts={acts} /> : tab === "usage" ? <Usage d={me.d} words={!!me.words} /> : tab === "computers" ? <Computers d={me.d} code={code} acts={acts} /> : tab === "privacy" ? <Privacy me={me} /> : <Account me={me} acts={acts} />}</main><Foot /></>;
 }
 
@@ -67,7 +67,7 @@ function Real() {
     async leave() { await leave(); out("You are signed out."); }, async erase() { await erase(ids()); out("Everything is deleted. Nothing of yours is left here."); },
   };
   if (state === "wait") return null;
-  const alone = <header class="bar"><a class="name" href="../index.html"><Mark /><span>tazuna</span></a><nav aria-hidden="true" /><Look /></header>;
+  const alone = <header class="bar"><a class="name" href={HOME}><Mark /><span>tazuna</span></a><nav aria-hidden="true" /><Look /></header>;
   if (state === "away") return <>{alone}<main class="page"><h1 class="said mid">Your numbers did not come.</h1><p class="note">{why}</p><p class="btns"><button class="btn main" type="button" onClick={first}>Try again</button></p></main></>;
   const enter = (f: () => Promise<void>) => async () => { await f(); say(""); await look(); };
   if (state === "out" || state === "sealed") return <Door key={state} sealed={state === "sealed"} note={note || (state !== "out" ? "" : code ? "To link your computer, sign in or make an account." : invite ? "You are invited: make an account." : "")} ways={{ signIn: enter(signIn), signUp: enter(async () => { await signUp(invite); invited.set(null); }), words: (t) => enter(() => openWords(t))(), leave: acts.leave }} />;

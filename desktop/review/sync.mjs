@@ -1,12 +1,13 @@
-// Accounts and usage from two computers, end to end and for nothing: the website as it is built, its server as `wrangler dev`
+// Accounts and usage from two computers, end to end and for nothing: the web app as it is built, its server as `wrangler dev`
 // runs it here, two real tazunas with home folders of their own (one as the desktop app runs it, one in a terminal), and a
 // browser with a passkey device of its own. A second account has a passkey that opens nothing (no PRF), so its six words do.
 // Then how the pages look: contrast, what is cut, narrow and wide, dark and light, Chromium and WebKit. About a minute.
-//   npm ci --prefix ../accounts && npm run site:build && (cd .. && cargo build) && PW=playwright node review/sync.mjs [SHOTS]
+//   npm ci --prefix ../accounts && npm run site:app && npm run site:build && (cd .. && cargo build) && PW=playwright node review/sync.mjs [SHOTS]
 import { spawn } from "node:child_process";
 import { createRequire } from "node:module";
 import { createInterface } from "node:readline";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { MODEL, ok, sleep, stage, until as comes, wrong } from "../../bench/phone_stage.mjs";
@@ -65,13 +66,18 @@ function watch(b) {
 const sixOf = async (b) => { const n = b.p.locator(".words li"); await until("six words", async () => (await n.count()) === 6); return (await n.allTextContents()).join(" "); };
 const linkUp = async (b) => { const n = b.p.locator(".code"); await until("the number", () => n.count()); return n.getAttribute("aria-label"); };
 
+/** The website for everybody, as files at an address of its own. */
+const files = path.join(root, "desktop/dist-site"), KIND = { html: "text/html", js: "text/javascript", css: "text/css", woff2: "font/woff2", svg: "image/svg+xml" };
+const page = http.createServer((q, a) => { let f = path.join(files, path.normalize(new URL(q.url, "http://x").pathname)); if (f.endsWith(path.sep)) f = path.join(f, "index.html"); if (!f.startsWith(files) || !fs.existsSync(f)) return a.writeHead(404).end(); a.writeHead(200, { "Content-Type": KIND[f.split(".").at(-1)] ?? "application/octet-stream" }).end(fs.readFileSync(f)); });
+await new Promise((yes) => page.listen(0, "127.0.0.1", yes)); page.unref(); const PAGE = `http://localhost:${page.address().port}`;
+
 /** The first account: a Mac, a PC, and all that can be done. */
 async function main() {
   const b = await browser("page"), { p } = b;
-  await p.goto(`${SITE}/you/`); await b.is("Sign in");
+  await p.goto(`${SITE}/`); await b.is("Sign in");
   ok("a stranger's visit asks the server nothing", b.asked.length === 0, b.asked);
   await b.shot("door"); await b.press("Continue with a passkey"); await b.has("If you have none for tazuna yet, make an account.");
-  await b.press("New here? Make an account"); await b.has("New accounts are not open yet."); await p.goto(`${SITE}/you/#invite/${INVITE}`); await b.has("You are invited"); ok("the invitation is out of the address", !p.url().includes(INVITE), p.url());
+  await b.press("New here? Make an account"); await b.has("New accounts are not open yet."); await p.goto(`${SITE}/#invite/${INVITE}`); await b.has("You are invited"); ok("the invitation is out of the address", !p.url().includes(INVITE), p.url());
   await b.refuse(); await b.press("New here? Make an account"); await b.has("No passkey was used.");
   await b.press("New here? Make an account"); await b.is("Nothing here yet"); await b.shot("first");
 
@@ -101,7 +107,7 @@ async function main() {
   const t = pc.openTerminal(["--provider", MODEL.url, "--key-env", MODEL.key_env, "--model", MODEL.model, "--data", "any", "--price", "0,0,0"], 40, 100);
   await until("the terminal is up", () => t.has("Stand In"), 25_000); await sleep(300); await t.say("/sync");
   const link = await until("a code in the terminal", () => /\b([A-HJ-NP-Z2-9]{4}) ([A-HJ-NP-Z2-9]{4})\b/.exec(t.flat())); if (shots) await t.page(path.join(shots, "terminal-code.html"));
-  t.key("c"); const url = await until("c copies the link", () => fs.existsSync(path.join(pc.tmp, "clip")) && fs.readFileSync(path.join(pc.tmp, "clip"), "utf8")); ok("the link is this code's", url === `${SITE}/you/#link/${link[1]}${link[2]}`, url);
+  t.key("c"); const url = await until("c copies the link", () => fs.existsSync(path.join(pc.tmp, "clip")) && fs.readFileSync(path.join(pc.tmp, "clip"), "utf8")); ok("the link is this code's", url === `${SITE}/#link/${link[1]}${link[2]}`, url);
   await p.goto(url); number = await linkUp(b); ok("the code is out of the address", !p.url().includes("link/"), p.url()); await until("the terminal shows the number", () => t.has(number)); if (shots) await t.page(path.join(shots, "terminal-number.html"));
   await b.press("It is the same"); await b.has("Now say so in tazuna too"); t.key("\r"); await sleep(400); ok("an enter says no yes in the terminal either", t.has(number) && !fs.existsSync(path.join(share(pc.home), "sync/sync.json"))); t.key("y"); await b.is("Two computers send their numbers here.", 20_000);
   const both = sum(logs.mac, logs.pc); await b.go("usage"); await b.is(says(both)); await until("the terminal has both", () => t.has(`covered ${usd(both.plan)} and you paid ${usd(both.paid)}`)); if (shots) await t.page(path.join(shots, "terminal-both.html"));
@@ -117,7 +123,7 @@ async function main() {
 
   // the recovery key, a second browser, a second passkey
   await b.go("account"); await b.press("Make one"); const words = await sixOf(b); await b.shot("words"); await b.press("I have written them down"); await b.has("Made today.");
-  const c = await browser("second"), typed = words.split(" ").map((w) => w.slice(0, 4)).join(" "); await c.p.goto(`${SITE}/you/`); await c.press("No passkey at hand? Use your recovery key");
+  const c = await browser("second"), typed = words.split(" ").map((w) => w.slice(0, 4)).join(" "); await c.p.goto(`${SITE}/`); await c.press("No passkey at hand? Use your recovery key");
   await c.p.fill("textarea", "apple tazuna"); await c.press("Open my account"); await c.has("\"tazuna\" is not one of the words."); await c.p.fill("textarea", `  ${typed.toUpperCase()}\n`); await c.press("Open my account"); await c.is(says(three));
   await c.go("account"); await c.press("Add a passkey"); await until("two passkeys", async () => (await c.p.getByRole("button", { name: "Remove", exact: true }).count()) === 2); await c.shot("account");
   await c.press("Sign out"); await c.is("Sign in"); await c.press("Continue with a passkey"); await c.is(says(three));
@@ -143,16 +149,16 @@ async function main() {
 
 /** Whose passkey has no secret of its own: its six words come first, and open it in a new browser. */
 async function plain() {
-  const b = await browser("plain", false); await b.p.goto(`${SITE}/you/#invite/${INVITE}`); await b.has("You are invited"); /* (tazuna opens a page of its own) */ await b.p.goto("about:blank"); await b.p.goto(`${SITE}/you/#link/ABCDEFGH`); await b.has("To link your computer, sign in or make an account."); await b.press("New here? Make an account"); await b.is("write down your recovery key"); await b.shot("must");
+  const b = await browser("plain", false); await b.p.goto(`${SITE}/#invite/${INVITE}`); await b.has("You are invited"); /* (tazuna opens a page of its own) */ await b.p.goto("about:blank"); await b.p.goto(`${SITE}/you/#link/ABCDEFGH`); /* (its address of the first day leads on, with what is behind the #) */ await b.has("To link your computer, sign in or make an account."); await b.press("New here? Make an account"); await b.is("write down your recovery key"); await b.shot("must");
   const words = await sixOf(b); await b.press("I have written them down"); await b.is("Link your first computer."); await b.p.reload(); await b.is("Nothing here yet");
-  const c = await browser("sealed", false); await c.bring(await b.keys()); await c.p.goto(`${SITE}/you/`); await c.press("Continue with a passkey"); await c.is("Almost in"); await c.shot("almost"); await c.p.reload(); await c.is("Almost in");
+  const c = await browser("sealed", false); await c.bring(await b.keys()); await c.p.goto(`${SITE}/`); await c.press("Continue with a passkey"); await c.is("Almost in"); await c.shot("almost"); await c.p.reload(); await c.is("Almost in");
   await c.p.fill("textarea", words); await c.p.keyboard.press("Enter"); await c.is("Nothing here yet"); await c.p.reload(); await c.is("Nothing here yet");
 }
 
 /** Every page of the first account, and the legal one, narrow and wide, dark and light, in WebKit (the rest above ran in Chromium). */
 async function looks(words, s) {
   const w = await safari, cx = await w.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }), b = { cx, p: await cx.newPage(), asked: [], name: "webkit" }; watch(b);
-  await b.p.goto(`${SITE}/you/`); await b.is("Sign in"); await b.shot("door"); await b.press("No passkey at hand? Use your recovery key"); await b.p.fill("textarea", words); await b.press("Open my account"); await b.is(says(s));
+  await b.p.goto(`${SITE}/`); await b.is("Sign in"); await b.shot("door"); await b.press("No passkey at hand? Use your recovery key"); await b.p.fill("textarea", words); await b.press("Open my account"); await b.is(says(s));
   const seen = async (at, name) => {
     const a = await b.p.evaluate(audit), low = Object.entries(a.contrast).filter(([k]) => !/^rgba\(0, 0, 0, 0\)/.test(k));
     ok(`${at}: read easily, nothing cut, nothing wider than the window`, !low.length && !a.clipped.length && !a.unreadable.length && !a.overflowX, { low, clipped: a.clipped, unreadable: a.unreadable, wide: a.overflowX }); if (shots) await b.p.screenshot({ path: path.join(shots, `look-${name}.png`), fullPage: true });
@@ -163,7 +169,7 @@ async function looks(words, s) {
       await b.p.setViewportSize({ width, height }); await b.go(t); await sleep(500);
       await seen(`${t}, ${width} wide, ${light ? "light" : "dark"}`, `${t}-${width}-${light ? "light" : "dark"}`);
     }
-    await b.p.goto(`${SITE}/legal/`); await seen(`legal, ${light ? "light" : "dark"}`, `legal-${light ? "light" : "dark"}`); await b.p.goBack(); await b.is("No email");
+    await b.p.goto(`${PAGE}/legal/`); if (light) await b.p.evaluate(() => { document.documentElement.dataset.look = "light"; }); await seen(`legal, ${light ? "light" : "dark"}`, `legal-${light ? "light" : "dark"}`); await b.p.goBack(); await b.is("No email");
   }
 }
 

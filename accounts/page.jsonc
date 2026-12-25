@@ -1,0 +1,12 @@
+// The website for everybody (tazuna.fyi): files alone, no worker. However many come, they cost nothing and take nothing from the
+// accounts' free plan (wrangler.jsonc). `npm run deploy:page:closed`: one line in its place, until it goes online.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "tazuna-page",
+  "compatibility_date": "2026-12-01",
+  "send_metrics": false,
+  "workers_dev": false,
+  "preview_urls": false,
+  "routes": [{ "pattern": "tazuna.fyi", "custom_domain": true }],
+  "assets": { "directory": "../desktop/dist-site" }
+}

@@ -1,4 +1,4 @@
-// The website's server on Cloudflare (docs/SYNC.md): its static files, and accounts that hold what linked computers sent. All
+// The web app's server on Cloudflare (docs/SYNC.md): its static files, and accounts that hold what linked computers sent. All
 // of that is sealed before it comes (src/sync/, desktop/site/you/account.ts): nothing here opens it, and there is no email
 // address, no name and no password. Keeps no log.
 import { DurableObject } from "cloudflare:workers";
@@ -174,13 +174,15 @@ export default {
   async fetch(req, env) {
     const url = new URL(req.url);
     if (url.pathname === "/.well-known/webauthn") return said({ origins: origins(env) });
+    // (the app was at the website's own address for a day: what a browser kept there goes, its links and computers find the way)
+    if (/^\/you(\/|$)/.test(url.pathname)) { const to = origins(env)[0]; return new Response(null, { status: 302, headers: { Location: `${to}/`, "Cache-Control": "no-store", ...(url.origin === to ? {} : { "Clear-Site-Data": '"storage"', ...keeps(url, "", 0) }) } }); }
     if (!url.pathname.startsWith("/api/")) return env.SITE.fetch(req);
     const name = url.pathname.slice(5), from = who(req);
     try {
       if (name === "link") return await link(req, env, url, from);
       if (req.method !== "POST") return answer(no(405, "Nothing is here."));
       if (name === "sync") return await sync(req, env, url, from);
-      if (!origins(env).includes(req.headers.get("Origin")) || !req.headers.get("Content-Type")?.startsWith("application/json")) return answer(no(403, "Only this website may ask that."));
+      if (!origins(env).includes(req.headers.get("Origin")) || !req.headers.get("Content-Type")?.startsWith("application/json")) return answer(no(403, "Only the web app may ask that."));
       if (!(await env.ASKS.limit({ key: from })).success || (name === "words" && !(await env.TRIES.limit({ key: from })).success)) return answer(no(429, "Too many tries. Wait a minute."));
       const t = await read(req, SMALL);
       let v = null;

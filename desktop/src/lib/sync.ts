@@ -4,8 +4,8 @@ import type { Run } from "./usage";
 export type SyncComputer = { id: string; name: string; system: string; version: string; /** when it was linked, sent last and was unlinked (milliseconds) */ made: number; seen: number | null; gone: number | null;
   /** this one */ here: boolean; /** the last 30 days: covered by plans, paid, replies */ plan: number; paid: number; runs: number };
 export type SyncState = {
-  on: boolean; /** "tazuna.fyi" */ site: string;
-  /** while it is being linked: what the website has to hear, and once a browser came, the number both show */
+  on: boolean; /** "app.tazuna.fyi" */ site: string;
+  /** while it is being linked: what the web app has to hear, and once a browser came, the number both show */
   code?: { code: string; link: string } | null; asks?: { number: string; name: string; /** said here already */ same?: boolean } | null;
   /** why it is linked no more; what went wrong just now */
   ended?: string; error?: string;
