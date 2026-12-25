@@ -60,12 +60,15 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   const [loadError, setLoadError] = useState(false);
   const saved = notes.filter((n) => n.text), now = useRef({ writing, saved: 0 });
   now.current = { writing, saved: saved.length };
-  // the box at the foot: a commit of the uncommitted changes, a pull request of the branch (a turn's are part of either). None
-  // where there is no repository (its review names no place in one), nor on a core that does not say what a commit would take
-  const desk = useDesk(git?.id ?? ""), canBox = !!git && scope.scope !== "turn" && !(review && (review.prefix == null || (scope.scope === "uncommitted" && !review.marks))), boxOn = canBox && desk.open;
+  // the box at the foot: a commit of the uncommitted changes, a pull request of the branch. A turn's changes are part of the
+  // folder's: its way to a commit leads there (the change card's Review opens a turn, and it had none). None where there is
+  // no repository (its review names no place in one), nor on a core that does not say what a commit would take
+  const onTurn = scope.scope === "turn", desk = useDesk(git?.id ?? ""), canBox = !!git && !(review && (review.prefix == null || (scope.scope === "uncommitted" && !review.marks))), boxOn = canBox && !onTurn && desk.open;
   const openBox = (on: boolean) => { if (!git) return; setDesk(git.id, { open: on }); if (!on) pane.current?.focus({ preventScroll: true }); };
   const toBox = () => {
     if (!canBox) return;
+    // (at the file you were looking at)
+    if (onTurn) { setScope({ scope: "uncommitted", turn: undefined }); setSel(current ?? null); setWanted(current); }
     // (what was just done stands there: on to the next)
     if (boxOn && desk.done && !desk.run) setDesk(git!.id, { done: null, bad: null });
     openBox(true);
@@ -340,7 +343,8 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     if (r) goTo(path, r.k, r.i); else goTo(path);
   };
   useEffect(() => {
-    if (!wanted || !files.length) return;
+    // (the files of the scope before are still there for a moment as it changes)
+    if (!wanted || !files.length || review?.scope !== scope.scope) return;
     const f = files.find((f) => f.path === wanted) ?? files.find((f) => f.from === wanted);
     if (f) { cards.current.get(f.path)?.scrollIntoView({ block: "start" }); chosen.current = f.path; setSel(f.path); }
     setWanted(undefined);

@@ -237,8 +237,10 @@ function CommitBox({ id, kind, folder, review, busy, pr, onSay, onReload, onShow
 
 /** The box's place at the review's foot: the diff makes room as it comes, and takes it back as it goes. */
 export function CommitPlace({ open, ...box }: { open: boolean } & Parameters<typeof CommitBox>[0]) {
-  const [held, setHeld] = useState(open), place = useRef<HTMLDivElement>(null), first = useRef(true);
+  const [held, setHeld] = useState(open), place = useRef<HTMLDivElement>(null), first = useRef(true), shows = useRef(box);
   if (open && !held) setHeld(true);
+  // (what it showed stands in it while it goes: a turn's review has none of it)
+  if (open) shows.current = box;
   useLayoutEffect(() => {
     // (one left open is there with the review)
     const el = place.current, there = open && first.current;
@@ -251,7 +253,7 @@ export function CommitPlace({ open, ...box }: { open: boolean } & Parameters<typ
     a.onfinish = () => { el.style.overflow = ""; if (!open) setHeld(false); };
     return () => { a.onfinish = null; a.cancel(); el.style.overflow = ""; };
   }, [open, held]);
-  return held ? <div ref={place} inert={!open} className="flex-none"><CommitBox {...box} /></div> : null;
+  return held ? <div ref={place} inert={!open} className="flex-none"><CommitBox {...shows.current} /></div> : null;
 }
 
 /** A word of the sentence and its menu. */

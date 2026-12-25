@@ -220,7 +220,8 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   to GitHub." Its words are the choices (`tz-word`), each with a menu that says what a choice means: what goes in (all, or
   what is staged), the branch (this one, or a new one named after your words), what follows (kept here, pushed, a pull
   request, a draft). Nothing is chosen twice: the last choice of what follows is the next one's, per folder. "Write it for
-  me" has a model write the words from the changes; they are yours to change, and yours alone are sent.
+  me" has a model write the words from the changes; they are yours to change, and yours alone are sent. A turn's review,
+  where a change card leads, has the same way: it goes to the folder's changes with the box open, at the same file.
 - What the box shows is what goes in. A commit names the changes it was asked for; where they moved since, nothing is
   written and the box says so. A hook that refuses, or a Stop, leaves the index and the branch as they were. A key in the
   changes is named with its file and line, with Show it, Ask tazuna to take it out and Commit it anyway. Undo takes the
