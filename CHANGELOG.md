@@ -29,26 +29,27 @@ What changes for you:
 - **A chat that doesn't know looks it up.** A question that needs the web or your files goes from a chat to the agent by itself. A few answers slipped through with "that came out after my training data, so I don't know": now those go to the
   agent too. On 3,155 recorded chat answers the rule caught two, both rightly, and none of 1,123 ordinary benchmark answers.
 - **Claude's questions can be answered in the terminal too,** with the arrows or a number. Until now it offered only yes or no there, not the choices.
+- **A waiting message says when it is read.** Since 0.17.1 every model reads your message at its next step, but outside Claude the line under it still said "goes after this reply".
 - **`/keys` and longer notes wrap** in a narrow terminal, such as one on a phone over SSH.
 - **A reply still running is no longer shown as cut off in a second window.** Another window on the conversation, or a phone, said "It ended before its answer was done." Where Claude had gone on by
   itself after a background command, it also let you send a message beside the reply. Now it says that the conversation is at work, holds your message back, and shows the reply when it is there.
 - **A license.** tazuna is free to use, at work too, and its code is here to read, but it isn't open source: [LICENSE](LICENSE). The downloads now also carry the [licenses of the libraries inside](THIRD-PARTY-LICENSES.txt).
 
-Nothing of the phone runs until you set one up, and it spends no tokens. Mac builds against 0.17.0:
+Nothing of the phone runs until you set one up, and it spends no tokens. Mac builds against 0.17.2:
 
-| | 0.17.0 | 0.18.0 |
+| | 0.17.2 | 0.18.0 |
 |---|---:|---:|
-| binary | 10,100,784 bytes | 11,142,336 bytes |
-| start (`--version`, 200 runs each) | 2.8 ms | 2.8 ms |
-| first frame of a recording (two runs each) | 6.9 ms | 6.6 to 7.5 ms |
-| CPU while animating (two runs each) | 2.5% | 2.1 to 2.5% |
-| memory while animating | 9.6 MB | 9.6 MB |
-| memory of a window, no phone set up (three runs each) | 25 to 28 MB | 26 to 29 MB |
-| CPU of that window, nothing running | 1.0 to 1.5 ms a second | 1.0 to 1.5 ms a second |
-| the same with a phone looking on | | 28 MB, 1.25 ms a second |
-| the phone's own process | | 2.6 MB, under 0.3 ms of CPU a second |
+| binary | 10,183,520 bytes | 11,208,560 bytes |
+| start (`--version`, 200 runs each) | 2.83 ms | 2.85 ms |
+| first frame of a recording (two runs each) | 6.7 to 7.1 ms | 7.1 to 7.2 ms |
+| CPU while animating (two runs each) | 2.0 to 2.1% | 2.1% |
+| memory while animating | 9.6 to 9.7 MB | 9.5 to 9.6 MB |
+| tool server | 2.7 MB | 2.8 MB |
 
-The binary grows by 10%: 0.77 MB of code and 0.27 MB for the phone's page and its fonts.
+A window of the desktop app, measured against 0.17.0: 25 to 28 MB and 1.0 to 1.5 ms of CPU a second with nothing running became 26 to 29 MB and the same CPU, and 28 MB and 1.25 ms while a phone looks on. The phone's own process takes
+2.6 MB and under 0.3 ms of CPU a second.
+
+The binary grows by 10%: 0.76 MB of code and 0.27 MB for the phone's page and its fonts.
 
 ## 0.17.2 (2026-12-26): the final check also looks at committed work, and blames a change for less
 
