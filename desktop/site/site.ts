@@ -72,9 +72,9 @@ const pile = (system: System) => {
 };
 tabs($(".memory .tabs"), (b) => pile(b.textContent as System), (b) => b.textContent === mine);
 piles.addEventListener("pointermove", (e) => { const r = piles.getBoundingClientRect(); if (e.pointerType === "mouse") heap.mouse(e.clientX - r.left, e.clientY - r.top); }); piles.addEventListener("pointerleave", () => heap.mouse(-999, -999));
-// the mark stands whole for a moment; then, once the piles have their room on the screen, it comes apart into them
-let soon = 0; const build = () => { clearTimeout(soon); soon = 0; piles.classList.add("up"); heap.build(); };
-if (calm.matches) piles.classList.add("up"); else new IntersectionObserver(([e]) => { const part = e.intersectionRect.height / Math.min(e.boundingClientRect.height, innerHeight - 64); if (part > 0.1) heap.show(true); if (part > 0.94 || (part > 0.1 && e.boundingClientRect.top < 0)) soon ||= window.setTimeout(build, 240); else if (part > 0.5) soon ||= window.setTimeout(build, 1500); if (!e.isIntersecting && e.boundingClientRect.top > 0) { clearTimeout(soon); soon = 0; piles.classList.remove("up"); heap.show(false); } }, { threshold: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1] }).observe(piles);
+// the mark is there whole as it comes into sight; as soon as the piles have their room on the screen it comes apart into them. Half in sight it waits a little for the rest
+let soon = 0, when = Infinity; const stay = () => { clearTimeout(soon); when = Infinity; }, build = () => { stay(); piles.classList.add("up"); heap.build(); }, within = (ms: number) => { const at = performance.now() + ms; if (at >= when || piles.classList.contains("up")) return; stay(); when = at; soon = window.setTimeout(build, ms); };
+if (calm.matches) piles.classList.add("up"); else new IntersectionObserver(([e]) => { const part = e.intersectionRect.height / Math.min(e.boundingClientRect.height, innerHeight - 64); if (part > 0.1) heap.show(true); if (part > 0.8 || (part > 0.1 && e.boundingClientRect.top < 0)) within(260); else if (part > 0.5) within(900); if (!e.isIntersecting && e.boundingClientRect.top > 0) { stay(); piles.classList.remove("up"); heap.show(false); } }, { threshold: [0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 1] }).observe(piles);
 
 // the tests: a dot for each, and which run it was under the pointer
 const seenBy = plan(tasks), once = new IntersectionObserver((es) => es.forEach((e) => { if (e.isIntersecting) { once.unobserve(e.target); plays.get(e.target)?.(); } }), { threshold: 0.35 }), plays = new Map<Element, () => void>(), tag = make("div", "tag");
@@ -109,23 +109,28 @@ const view = (): View => {
   const at = glass.getBoundingClientRect(), out = ride.getBoundingClientRect().bottom;
   return { ...base, wide: small ? [h * 0.2, h * 0.09, h * 0.05] : [h * 0.46, h * 0.13, h * 0.07], alpha: soft(out / (h * 0.6)), guide: [...g(small ? [-0.4, 0.05, 0.35, -0.22, 2.2, 0.06] : [-0.14, 0.02, 0.36, -0.3, 0.82, -0.08], -scrollY * 0.4), at.left + at.width * (small ? 0.9 : 0.54), at.top + 40] };
 };
-const free = (e: PointerEvent) => e.button === 0 && e.pointerType === "mouse" && !(e.target as Element).closest?.("a, button, code, p, .get, .device, header") && !!(e.target as Element).closest?.(".ride, .last");
+const free = (e: PointerEvent) => e.button === 0 && e.pointerType === "mouse" && !(e.target as Element).closest?.("a, button, .word, code, p, .get, .device, header") && !!(e.target as Element).closest?.(".ride, .last");
 const reins = silk($("canvas"), view, (e) => { if (!free(e)) return false; root.classList.add("pulled"); return true; }); if (!reins.ok) root.classList.add("plain");
 
-// the headline's last word: the mark runs open into it and closes again, over and over, while it is seen. A click turns it, a finger or the mouse pulls it
-// either way; then it stays like that for a while, and it rests once nobody has moved anything for a minute and a half. What the name means shows when the pointer rests on it or it is opened by hand
-const h1 = $("h1"), word = $(".word"), means = $(".means"), OPEN = 3900, SHUT = 2200, LEFT = 9000; let hush = 0, due = performance.now() + 2100, ticks = 0, asked = 0, over = false, drawn = false, awake = 0; for (const e of ["pointermove", "scroll", "keydown"]) addEventListener(e, () => { awake = performance.now(); }, { passive: true }); new ResizeObserver(([e]) => word.style.setProperty("--wide", `${e.contentRect.width}px`)).observe($("b", word));
-const isOpen = () => h1.classList.contains("out"), tell = () => { means.classList.add("on"); clearTimeout(hush); hush = window.setTimeout(() => means.classList.remove("on"), 5600); };
-const swing = (open: boolean, stay = open ? OPEN : SHUT) => { h1.classList.toggle("out", open); due = performance.now() + stay; if (open) reins.send(1); else means.classList.remove("on"); }, byHand = (open: boolean) => { swing(open, LEFT); if (open) window.setTimeout(tell, 700); };
-if (calm.matches) h1.classList.add("out"); else new IntersectionObserver(([e]) => { clearInterval(ticks); if (e.isIntersecting) ticks = window.setInterval(() => { if (document.hidden || over || performance.now() < due || performance.now() - awake > 90_000) return; swing(!isOpen()); }, 120); }, { threshold: 0.5 }).observe(word);
-word.addEventListener("pointerenter", (e) => { over = e.pointerType === "mouse"; if (over) asked = window.setTimeout(() => { if (!isOpen()) swing(true); tell(); }, 260); }); word.addEventListener("pointerleave", () => { over = false; clearTimeout(asked); means.classList.remove("on"); due = Math.max(due, performance.now() + 900); });
-word.addEventListener("click", () => { if (drawn) return void (drawn = false); if (calm.matches) return tell(); byHand(!isOpen()); });
-word.addEventListener("pointerdown", (e) => {
-  drawn = false; if (calm.matches || e.button) return; const from = e.clientX, start = isOpen() ? 1 : 0, way = word.offsetWidth * 0.66; let go = start; word.setPointerCapture(e.pointerId);
-  const move = (x: PointerEvent) => { if (!drawn && Math.abs(x.clientX - from) < 6) return; drawn = true; due = Infinity; go = fit(start + (x.clientX - from) / way); word.style.transition = "none"; word.style.setProperty("--go", String(go)); };
-  const up = (x: PointerEvent) => { word.removeEventListener("pointermove", move); word.removeEventListener("pointerup", up); word.removeEventListener("pointercancel", up); if (!drawn) return; word.style.transition = ""; word.style.removeProperty("--go"); byHand(go > (start ? 0.75 : 0.25)); if (x.type === "pointercancel") drawn = false; };
-  word.addEventListener("pointermove", move); word.addEventListener("pointerup", up); word.addEventListener("pointercancel", up);
-});
+// the last word of the first and of the last headline: the mark runs open into it and closes again, over and over, while it is seen. A click turns it, a finger or the
+// mouse pulls it either way; then it stays like that for a while, and it rests once nobody has moved anything for a minute and a half. In the first one, what the name
+// means shows when the pointer rests on it or it is opened by hand; under the last one it is written out
+let awake = 0; for (const e of ["pointermove", "scroll", "keydown"]) addEventListener(e, () => { awake = performance.now(); }, { passive: true });
+const turning = (line: HTMLElement, OPEN: number, means?: Element) => {
+  const word = $(".word", line), SHUT = 2200, LEFT = 9000; let hush = 0, due = 0, ticks = 0, asked = 0, over = false, drawn = false; new ResizeObserver(([e]) => word.style.setProperty("--wide", `${e.contentRect.width}px`)).observe($("b", word));
+  const isOpen = () => line.classList.contains("out"), still = () => means?.classList.remove("on"), tell = () => { means?.classList.add("on"); clearTimeout(hush); hush = window.setTimeout(still, 5600); };
+  const swing = (open: boolean, stay = open ? OPEN : SHUT) => { line.classList.toggle("out", open); due = performance.now() + stay; if (open) reins.send(1); else still(); }, byHand = (open: boolean) => { swing(open, LEFT); if (open) window.setTimeout(tell, 700); };
+  if (calm.matches) line.classList.add("out", "seen"); else new IntersectionObserver(([e]) => { clearInterval(ticks); if (!e.isIntersecting) return; if (!due) { due = performance.now() + 2100; line.classList.add("seen"); } ticks = window.setInterval(() => { if (document.hidden || over || performance.now() < due || performance.now() - awake > 90_000) return; swing(!isOpen()); }, 120); }, { threshold: 0.5 }).observe(word);
+  word.addEventListener("pointerenter", (e) => { over = e.pointerType === "mouse"; if (over) asked = window.setTimeout(() => { if (!isOpen()) swing(true); tell(); }, 260); }); word.addEventListener("pointerleave", () => { over = false; clearTimeout(asked); still(); due = Math.max(due, performance.now() + 900); });
+  word.addEventListener("click", () => { if (drawn) return void (drawn = false); if (calm.matches) return tell(); byHand(!isOpen()); });
+  word.addEventListener("pointerdown", (e) => {
+    drawn = false; if (calm.matches || e.button) return; const from = e.clientX, start = isOpen() ? 1 : 0, way = word.offsetWidth * 0.66; let go = start; word.setPointerCapture(e.pointerId);
+    const move = (x: PointerEvent) => { if (!drawn && Math.abs(x.clientX - from) < 6) return; drawn = true; due = Infinity; go = fit(start + (x.clientX - from) / way); word.style.transition = "none"; word.style.setProperty("--go", String(go)); };
+    const up = (x: PointerEvent) => { word.removeEventListener("pointermove", move); word.removeEventListener("pointerup", up); word.removeEventListener("pointercancel", up); if (!drawn) return; word.style.transition = ""; word.style.removeProperty("--go"); byHand(go > (start ? 0.75 : 0.25)); if (x.type === "pointercancel") drawn = false; };
+    word.addEventListener("pointermove", move); word.addEventListener("pointerup", up); word.addEventListener("pointercancel", up);
+  });
+};
+turning($("h1"), 3900, $(".means")); turning($(".last h2"), 6500);
 
 // what the three numbers mean, each in a small drawing of what stands further down (the balance is in the page itself), and the numbers count along
 const cell = (name: string, i = 0) => { const s = make("s", name); s.style.setProperty("--i", String(i)); return s; }, some = (n: number, name: string) => Array.from({ length: n }, (_, i) => cell(name, i)), group = (...c: HTMLElement[]) => { const e = make("em"); e.append(...c); return e; };

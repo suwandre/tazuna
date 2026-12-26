@@ -11,7 +11,7 @@ const here = (p: string) => fileURLToPath(new URL(p, import.meta.url)), app = he
 const part = process.env.PART ?? "public", out = here(part === "app" ? "../dist-app" : "../dist-site"), APP = "https://app.tazuna.fyi/";
 /** While it is worked on, the weights shown are the last build's. */
 const last = (html: string) => { let was: string[] = []; try { was = readFileSync(`${out}/index.html`, "utf8").match(/class="with(?:out)?">\d+/g)!.map((m) => m.split(">")[1]); } catch { /* never built */ } return html.replace("<!--with-->", was[0] ?? "?").replace("<!--without-->", was[1] ?? "?"); };
-/** The mark, square by square in the order it is drawn, for the headline. */
+/** The mark, square by square in the order it is drawn, for the first and the last headline. */
 const cells = [[5.5, 5], [6.5, 5], [7.5, 5], [8.5, 4], [9.5, 4], [10.5, 4], [5.5, 7], [6.5, 7], [7.5, 7], [4.5, 9], [5.5, 9], [6.5, 9], [7.5, 9], [9.5, 6], [9.5, 7], [9.5, 8], [9.5, 9], [9.5, 10], [9.5, 11], [8.5, 11], [7.5, 11], [6.5, 11]].map(([x, y], i) => `<rect x="${x}" y="${y}" width="1.02" height="1.02" style="--i:${i}"/>`).join("");
 /** Who runs this copy of the website, for the Impressum: `owner.json` ({ "name", "address": [lines], "email" }), which stays out of the repo. What goes online needs it. */
 const owner = () => {
@@ -20,7 +20,7 @@ const owner = () => {
   const text = (t: string) => t.replace(/[&<>"]/g, (c) => `&#${c.charCodeAt(0)};`);
   return o ? `${[o.name, ...o.address].map(text).join("<br>")}<br><br><a href="mailto:${text(o.email)}">${text(o.email)}</a>` : '<span class="open">Not filled in yet: name, address and email of whoever runs this website (desktop/site/owner.json).</span>';
 };
-const parts: Plugin = { name: "parts", transformIndexHtml: { order: "pre", handler: (html, c) => { const h = html.replace("<!--terminal-->", () => readFileSync(here("terminal.html"), "utf8").trimEnd()).replace(/<!--(cockpit|place)-->/g, (_, n) => readFileSync(here(`${n}.html`), "utf8").trimEnd()).replace("<!--cells-->", cells).replace("<!--owner-->", owner); return c.server ? last(h) : h.replaceAll('href="./you/index.html"', `href="${APP}"`); } } };
+const parts: Plugin = { name: "parts", transformIndexHtml: { order: "pre", handler: (html, c) => { const h = html.replace("<!--terminal-->", () => readFileSync(here("terminal.html"), "utf8").trimEnd()).replace(/<!--(cockpit|place)-->/g, (_, n) => readFileSync(here(`${n}.html`), "utf8").trimEnd()).replaceAll("<!--cells-->", cells).replace("<!--owner-->", owner); return c.server ? last(h) : h.replaceAll('href="./you/index.html"', `href="${APP}"`); } } };
 /** The desktop app's window (`npm run site:window` builds it) stands under /window/, here and in what is put online. */
 const KIND: Record<string, string> = { html: "text/html", js: "text/javascript", css: "text/css", woff2: "font/woff2", svg: "image/svg+xml" };
 const live: Plugin = { name: "live", configureServer: (s) => void s.middlewares.use("/window", (q, a, next) => { const f = `${app}${q.url!.split("?")[0]}`; if (f.includes("..") || !existsSync(f) || !statSync(f).isFile()) return next(); a.setHeader("content-type", KIND[f.split(".").at(-1)!] ?? "application/octet-stream"); a.end(readFileSync(f)); }) };
