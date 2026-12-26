@@ -494,6 +494,8 @@ pub fn serve(args: &[String]) -> Result<()> {
     // `compact`: tazuna's own /compact (`compact_command`), listed as claude lists its commands
     let plan = plan && crate::models::signed_listed(&key_env, &model) != Some((0.0, 0.0, 0.0));
     emit(&json!({"type": "system", "subtype": "init", "session_id": session, "model": model, "cwd": cwd, "tools": names, "slash_commands": ["compact"], "price_floor": floor,
+                 // as claude says it: a stop can take back what the user sent and the run has not taken in yet (`cancel_waiting`)
+                 "capabilities": ["interrupt_cancel_queued_v1"],
                  "price_per_m": (!PRICE_VARIES.load(Ordering::Relaxed)).then(|| [price.0 * 1e6, price.1 * 1e6, price.2 * 1e6]),
                  "provider": crate::models::paid_to(&url, &key_env), "served_by": crate::models::said_name(&url, &key_env), "plan": plan, "mcp_servers": mcp_status(hub.as_ref()), "context_window": usable,
                  "context_window_full": window.map(|w| w.0)}));
@@ -565,7 +567,7 @@ pub fn serve(args: &[String]) -> Result<()> {
             loop_.save();
         }
         if is_stop(&msg) {
-            STOPS_TAKEN.fetch_add(1, Ordering::SeqCst);
+            loop_.take_stop(&msg);
         }
         loop_.set_mode(&msg); // a mode switch while idle; an interrupt while idle has nothing to stop
     }
@@ -789,6 +791,8 @@ struct Compaction {
     before: Option<String>,
     /// Reads the window from the user's own server, whose list did not answer at the start (`read_window`).
     unread: Option<OwnWindow>,
+    /// What the user sent while the run works and it took in (`take_in`), word for word, for a summary written inside the run.
+    added: Vec<String>,
 }
 
 /// The context size the user's own server lists for the session's model, read as it is called (`own_window`).
@@ -846,6 +850,9 @@ const SUMMARY_SYSTEM: &str = "You summarise a coding agent's conversation with i
 
 /// The compacted history's first turn: this, then the summary.
 const SUMMARY_HEAD: &str = "[A summary of the earlier conversation: the context was compacted, and this replaces the turns before it.]";
+
+/// In the summary's turn, over what the user sent while the run works (`Compaction::added`).
+const ADDED_HEAD: &str = "[The user sent this while you worked on the request below. It counts as much as the request, and more where the two differ:]";
 
 /// After the summary when the compaction came inside a run.
 const SUMMARY_GO_ON: &str = "[The task is still running: continue it from the next step above. Read a file again before you change it.]";
@@ -1450,6 +1457,8 @@ struct AsText {
     cache: Option<(std::path::PathBuf, String)>,
     /// The provider wants the reasoning back as its field, which reaches the model (`field_wanted`): no text form, no probe.
     field: bool,
+    /// The route takes no user turn right after a tool's result (`refused_order`): a short assistant turn goes between.
+    between: bool,
 }
 
 /// A reply's reasoning worth a probe, in bytes: a shorter one tells too little against the estimate's error.
@@ -1608,7 +1617,8 @@ impl Loop {
 
     /// The history for Chat Completions (`chat_history`).
     fn chat_messages(&self) -> Value {
-        chat_history(&self.msgs, self.send_reasoning, self.mistral, self.as_text.on)
+        let msgs = chat_history(&self.msgs, self.send_reasoning, self.mistral, self.as_text.on);
+        if self.as_text.between { with_turns_between(msgs) } else { msgs }
     }
 
     /// Before a Chat call on auto (`AsText`): the last reply's reasoning goes back once in `reasoning_content`, when all else
@@ -1998,6 +2008,11 @@ impl Loop {
         let summary = summary.ok_or("the model wrote no summary that can stand (a tool call, or cut off)")?;
         let old = self.msgs.split_off(skip);
         let mut turn = format!("{SUMMARY_HEAD}\n\n{}", summary.trim());
+        // what the user added while the run works stands as it was typed, like the run's own message: a correction is short,
+        // and a summary that drops it brings the old way back
+        if go_on && !self.comp.added.is_empty() {
+            turn = format!("{turn}\n\n{ADDED_HEAD}\n\n{}", self.comp.added.join("\n\n"));
+        }
         let mut tail = kept.map(|k| old[k - skip].clone());
         // the line to go on once, however often the run compacts (twice and it no longer read as the run's message: the
         // third compaction dropped it, the free-model check of 2026-11-27)
@@ -2079,6 +2094,7 @@ impl Loop {
         let manual = if followup { None } else { compact_command(&typed) };
         if !followup {
             self.task = (std::time::Instant::now(), self.cost);
+            self.comp.added.clear();
         }
         let ((began, start), mut turns, mut usage) = (self.task, 0, [0u64; 3]);
         crate::meter::begin(followup);
@@ -2113,7 +2129,7 @@ impl Loop {
                 let until = std::time::Instant::now() + Duration::from_secs(2);
                 while let Ok(m) = rx.recv_timeout(until.saturating_duration_since(std::time::Instant::now())) {
                     if is_stop(&m) {
-                        STOPS_TAKEN.fetch_add(1, Ordering::SeqCst);
+                        s.take_stop(&m);
                         break;
                     }
                     if m["type"] == "user" { s.queued.push_back(m) } else { s.set_mode(&m) }
@@ -2158,6 +2174,15 @@ impl Loop {
                 r["left_running"] = kept.iter().map(|(pid, cmd)| json!({"pid": pid, "command": cmd})).collect();
             }
             (s.out)(&r);
+            // the provider failed it: what waits would meet the same, one message after another. Back to the box, as after a stop
+            if subtype == "error_during_execution" && r["result"] != "[interrupted]" {
+                while let Ok(m) = rx.try_recv() {
+                    if is_stop(&m) { s.take_stop(&m) } else if m["type"] == "user" { s.queued.push_back(m) } else { s.set_mode(&m) }
+                }
+                if s.queued.iter().any(typed_by_user) {
+                    s.cancel_waiting(&json!({"request_id": "interrupt-failed", "request": {"cancel_queued": true}}));
+                }
+            }
             if let Some(id) = settling {
                 crate::meter::settle(move |add, from| emit(&json!({"type": "system", "subtype": "cost_settled", "of": id, "add": add, "tazuna_basis": from})));
             }
@@ -2244,13 +2269,20 @@ impl Loop {
             loop {
                 match rx.try_recv() {
                     Ok(m) if is_stop(&m) => {
-                        STOPS_TAKEN.fetch_add(1, Ordering::SeqCst);
+                        self.take_stop(&m);
                         return end(self, "error_during_execution", "[interrupted]".into(), turns, usage);
                     }
                     Ok(m) if m["type"] == "user" => self.queued.push_back(m),
                     Ok(m) => self.set_mode(&m),
                     Err(TryRecvError::Empty | TryRecvError::Disconnected) => break,
                 }
+            }
+            // what the user sent while the run works goes in after the step's results, as claude and pi do it. It waited for the
+            // run's end: 97 and 140 s and 5 and 11 steps before the model saw a correction, against 1 and 8 s; tokens -29% and
+            // -42% with each task the same, every correction kept either way (DeepSeek 1214, Muse Ember 1.1, 4 tasks x 2,
+            // 2026-12-26, bench/LOOPS.md "Stops, corrections and coming back")
+            if turns > 0 && !in_subagent() {
+                self.take_in();
             }
             let max_turns = if in_subagent() { SUBAGENT_TURNS } else { MAX_TURNS };
             if turns >= max_turns {
@@ -2372,6 +2404,12 @@ impl Loop {
                         }
                         Err(e) => return end(self, "error_during_execution", format!("[provider error: {e:#}]"), turns, usage),
                     }
+                }
+                // no user turn right after a tool's result (`refused_order`): a short turn between them, here and from here on
+                Err(e) if self.api == Api::Chat && !self.as_text.between && refused_order(&format!("{e:#}")) => {
+                    // (a probe finds its reply by its place in the history, which moves)
+                    (self.as_text.between, self.as_text.tries, self.as_text.base, self.as_text.probe) = (true, 0, None, None);
+                    continue;
                 }
                 // either way round: a provider that demands the reasoning back gets it, one that refuses the field gets
                 // the history without it (once each per route)
@@ -3243,7 +3281,8 @@ impl Loop {
             }
             while let Ok(m) = rx.try_recv() {
                 if is_stop(&m) {
-                    stops += 1;
+                    stops += 1; // (counted as taken at the end: until then it stops the subagents)
+                    self.cancel_waiting(&m);
                 } else if m["type"] == "control_response" {
                     let rid = m["response"]["request_id"].as_str().unwrap_or_default().to_string();
                     let to = (0..calls.len()).find_map(|i| Some((i, rid.strip_prefix(&format!("{}/{i}/", calls[i].0))?.to_string())));
@@ -3465,6 +3504,40 @@ impl Loop {
         }
     }
 
+    /// The user's messages waiting in the queue, in order, into the running turn (up to a `/compact`, which is a run of its
+    /// own, or a message of tazuna's). Each is said back as claude says one it takes (`isReplay`): the live side joins its run
+    /// to the one going, and one result ends both.
+    fn take_in(&mut self) {
+        while let Some(m) = self.queued.pop_front_if(|m| typed_by_user(m) && compact_command(&text_of(&m["message"]["content"])).is_none()) {
+            if let Some(u) = m["uuid"].as_str() {
+                let at = self.msgs.len() - self.skip();
+                self.marks.push((u.to_string(), at));
+            }
+            let content = shaped_user_content(&m["message"]["content"], self.api, self.drop_images);
+            self.comp.added.push(text_of(&m["message"]["content"]));
+            self.msgs.push(json!({"role": "user", "content": content}));
+            (self.out)(&json!({"type": "user", "isReplay": true, "uuid": m["uuid"], "message": m["message"]}));
+        }
+    }
+
+    /// A stop out of the queue: counted as taken, and the messages waiting behind the run with it.
+    fn take_stop(&mut self, stop: &Value) {
+        STOPS_TAKEN.fetch_add(1, Ordering::SeqCst);
+        self.cancel_waiting(stop);
+    }
+
+    /// The user's messages no run has taken in are cancelled and named, where the stop asks for it (`cancel_queued`), as
+    /// claude does: the live side gives each back to the box. Tazuna's own message stays.
+    fn cancel_waiting(&mut self, stop: &Value) {
+        if stop["request"]["cancel_queued"] != true {
+            return;
+        }
+        let (gone, stay): (Vec<Value>, Vec<Value>) = std::mem::take(&mut self.queued).into_iter().partition(typed_by_user);
+        self.queued = stay.into();
+        let gone: Vec<&Value> = gone.iter().map(|m| &m["uuid"]).filter(|u| u.is_string()).collect();
+        (self.out)(&json!({"type": "control_response", "response": {"subtype": "success", "request_id": stop["request_id"], "response": {"still_queued": [], "cancelled": gone}}}));
+    }
+
     /// Asks the user before a command or an edit when the mode says so, in claude's protocol (a `can_use_tool` control
     /// request, answered by a `control_response`), so tazuna's existing question UI and "always" answers work unchanged.
     /// `from_text`: a call recovered from the reply's text (`text_tool_calls`): it always asks, whatever the mode, and under
@@ -3524,7 +3597,7 @@ impl Loop {
             }
             match (m["type"].as_str(), m["request"]["subtype"].as_str()) {
                 (Some("control_request"), Some("interrupt")) => {
-                    STOPS_TAKEN.fetch_add(1, Ordering::SeqCst);
+                    self.take_stop(&m);
                     return Permit::Stop;
                 }
                 (Some("user"), _) => self.queued.push_back(m),
@@ -3685,6 +3758,31 @@ fn stop_pending() -> bool {
 thread_local! {
     /// A stop in one test alone (the counters above are the process's, and tests run side by side).
     static TEST_STOP: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// A message the user typed, not one of tazuna's (a check's failures, a chat's hand-off).
+fn typed_by_user(m: &Value) -> bool {
+    m["type"] == "user" && m["tazuna_followup"] != true && m["tazuna_agent"] != true
+}
+
+/// A provider that takes no user turn right after a tool's result: Mistral's API ("Unexpected role 'user' after role
+/// 'tool'") and the templates of its and Gemma's models on a server of one's own ("roles must alternate").
+fn refused_order(e: &str) -> bool {
+    let e = e.to_lowercase();
+    e.contains("must alternate") || e.contains("unexpected role") && e.contains("after role")
+}
+
+/// A short assistant turn between a tool's result and the user's words after it (`refused_order`).
+fn with_turns_between(msgs: Value) -> Value {
+    let Value::Array(msgs) = msgs else { return msgs };
+    let mut out: Vec<Value> = Vec::with_capacity(msgs.len() + 2);
+    for m in msgs {
+        if m["role"] == "user" && out.last().is_some_and(|l| l["role"] == "tool") {
+            out.push(json!({"role": "assistant", "content": SUMMARY_ACK}));
+        }
+        out.push(m);
+    }
+    Value::Array(out)
 }
 
 fn is_stop(m: &Value) -> bool {
@@ -8064,6 +8162,130 @@ session: "s".into(),
         l.run(&json!("find x"), false, &rx);
         let result = ev.borrow().iter().find(|e| e["type"] == "user").cloned().unwrap();
         assert_eq!(result["message"]["content"][0]["content"], "unknown tool search");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The user's message sent while the run works, whole: in the request after the step's result, said back, one result for
+    /// both, on every API.
+    #[test]
+    fn a_run_takes_in_what_the_user_sends_while_it_works() {
+        for api in [Api::Chat, Api::Responses, Api::Messages] {
+            let dir = std::env::temp_dir().join(format!("tazuna-steer-{api:?}-{}", std::process::id()));
+            let (mut l, sent, events) = compact_loop(api, vec![Ok(read_reply(api, 100)), Ok(say_reply(api, "done", 200))], &dir);
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(json!({"type": "user", "uuid": "u2", "message": {"role": "user", "content": "in capitals"}})).unwrap();
+            l.run(&json!("what is in a.txt?"), false, &rx);
+            let (sent, events) = (sent.borrow(), events.borrow());
+            assert!(!json!(sent[0]).to_string().contains("in capitals"), "{api:?}: the run's own message first, alone");
+            let turns = history(&sent[1]);
+            assert_eq!(turns.last().unwrap(), &json!({"role": "user", "content": "in capitals"}), "{api:?}");
+            let before = turns[turns.len() - 2].to_string();
+            assert!(before.contains("hello") || before.contains("c1"), "{api:?}: after the step's result: {before}");
+            assert_eq!(events.iter().filter(|e| e["type"] == "result").count(), 1, "{api:?}");
+            assert_eq!(events.iter().filter(|e| e["isReplay"] == true).map(|e| e["uuid"].clone()).collect::<Vec<_>>(), [json!("u2")], "{api:?}");
+            assert!(l.queued.is_empty());
+            std::fs::remove_dir_all(&dir).ok();
+        }
+    }
+
+    /// A stop with `cancel_queued` and a reply the provider failed both name the messages no run took in; a stop without it
+    /// leaves them, and a message of tazuna's own is never named.
+    #[test]
+    fn a_stop_and_a_failed_reply_name_what_still_waits() {
+        let say = |t: &str, u: &str| json!({"type": "user", "uuid": u, "message": {"role": "user", "content": t}});
+        let stop = |cancel: bool| json!({"type": "control_request", "request_id": "interrupt-1", "request": {"subtype": "interrupt", "cancel_queued": cancel}});
+        let answers = |ev: &[Value]| ev.iter().filter(|e| e["type"] == "control_response").map(|e| (e["response"]["request_id"].as_str().unwrap().to_string(), e["response"]["response"]["cancelled"].clone())).collect::<Vec<_>>();
+        for cancel in [true, false] {
+            let dir = std::env::temp_dir().join(format!("tazuna-steer-stop-{cancel}-{}", std::process::id()));
+            let (mut l, _, events) = compact_loop(Api::Chat, vec![], &dir);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let own = json!({"type": "user", "tazuna_followup": true, "uuid": "t1", "message": {"role": "user", "content": "the tests fail"}});
+            for m in [say("two", "u2"), own, say("three", "u3"), stop(cancel)] {
+                tx.send(m).unwrap();
+            }
+            l.run(&json!("one"), false, &rx);
+            let events = events.borrow();
+            assert_eq!(answers(&events), if cancel { vec![("interrupt-1".to_string(), json!(["u2", "u3"]))] } else { vec![] });
+            assert_eq!(l.queued.len(), if cancel { 1 } else { 3 });
+            assert_eq!(events.last().unwrap()["result"], "[interrupted]");
+            std::fs::remove_dir_all(&dir).ok();
+        }
+        let dir = std::env::temp_dir().join(format!("tazuna-steer-failed-{}", std::process::id()));
+        let (mut l, _, events) = compact_loop(Api::Chat, vec![Err("HTTP 500: down".to_string())], &dir);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(say("two", "u2")).unwrap();
+        l.run(&json!("one"), false, &rx);
+        let events = events.borrow();
+        assert_eq!(answers(&events), [("interrupt-failed".to_string(), json!(["u2"]))]);
+        let at = |t: &str| events.iter().position(|e| e["type"] == t).unwrap();
+        assert!(at("result") < at("control_response") && l.queued.is_empty(), "the failure first, then what comes back");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A summary written inside the run keeps what the user added word for word, under its own line; the next message starts
+    /// without it.
+    #[test]
+    fn a_summary_inside_the_run_keeps_what_was_added() {
+        let dir = std::env::temp_dir().join(format!("tazuna-steer-summary-{}", std::process::id()));
+        let replies = vec![Ok(read_reply(Api::Chat, 100)), Ok(read_reply(Api::Chat, 1000)), Ok(say_reply(Api::Chat, "Requests: read a.txt", 1100)), Ok(say_reply(Api::Chat, "done", 300))];
+        let (mut l, sent, events) = compact_loop(Api::Chat, replies, &dir);
+        l.comp.at = Some(500);
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(json!({"type": "user", "uuid": "u2", "message": {"role": "user", "content": "in capitals, not lower case"}})).unwrap();
+        l.run(&json!("what is in a.txt?"), false, &rx);
+        assert_eq!((sent.borrow().len(), boundaries(&events.borrow()).len()), (4, 1));
+        let turns: Vec<Value> = history(&sent.borrow()[3]).into_iter().filter(|m| m["role"] != "system").collect();
+        assert_eq!(turns, vec![json!({"role": "user", "content": format!("{SUMMARY_HEAD}\n\nRequests: read a.txt\n\n{ADDED_HEAD}\n\nin capitals, not lower case")}),
+            json!({"role": "assistant", "content": SUMMARY_ACK}), json!({"role": "user", "content": format!("what is in a.txt?\n\n{SUMMARY_GO_ON}")})]);
+        assert_eq!(l.comp.added, ["in capitals, not lower case"]);
+        l.call = Box::new(|_: &Value| Ok(say_reply(Api::Chat, "hi", 300)));
+        l.run(&json!("thanks"), false, &rx);
+        assert!(l.comp.added.is_empty(), "the next message is a request of its own");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A provider that takes no user turn after a tool's result gets a short turn between, from the refused call on; the
+    /// saved history stays as it was.
+    #[test]
+    fn a_provider_strict_about_turns_gets_one_between() {
+        for refusal in ["HTTP 400: Unexpected role 'user' after role 'tool'", "HTTP 400: conversation roles must alternate user/assistant/user/assistant/..."] {
+            let dir = std::env::temp_dir().join(format!("tazuna-steer-order-{}-{}", refusal.len(), std::process::id()));
+            let (mut l, sent, events) = compact_loop(Api::Chat, vec![Ok(read_reply(Api::Chat, 100)), Err(refusal.to_string()), Ok(say_reply(Api::Chat, "done", 200))], &dir);
+            let (tx, rx) = std::sync::mpsc::channel();
+            tx.send(json!({"type": "user", "uuid": "u2", "message": {"role": "user", "content": "in capitals"}})).unwrap();
+            l.run(&json!("what is in a.txt?"), false, &rx);
+            let roles = |b: &Value| history(b).iter().map(|m| m["role"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+            assert_eq!(roles(&sent.borrow()[1]), ["system", "user", "assistant", "tool", "user"]);
+            assert_eq!(roles(&sent.borrow()[2]), ["system", "user", "assistant", "tool", "assistant", "user"]);
+            assert_eq!(l.msgs.iter().map(|m| m["role"].as_str().unwrap()).collect::<Vec<_>>(), ["system", "user", "assistant", "tool", "user", "assistant"], "the history itself");
+            assert_eq!(events.borrow().last().unwrap()["result"], "done");
+            std::fs::remove_dir_all(&dir).ok();
+        }
+        assert!(!super::refused_order("HTTP 400: unknown role"), "another complaint about a role");
+    }
+
+    /// `take_in`: what the user sent while the run works goes in after the step's results, in order, each said back once; a
+    /// `/compact` and what stands behind it wait for their own turn, and so does a message of tazuna's.
+    #[test]
+    fn a_message_sent_while_it_works_goes_in_after_the_step() {
+        let dir = std::env::temp_dir().join(format!("tazuna-take-in-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let ev = Rc::new(RefCell::new(vec![]));
+        let mut l = asking_loop("bypassPermissions", &dir, ev.clone(), None);
+        l.msgs = vec![json!({"role": "user", "content": "build it"}), json!({"role": "assistant", "content": null, "tool_calls": [{"id": "c1"}]}), json!({"role": "tool", "tool_call_id": "c1", "content": "ok"})];
+        let say = |t: &str, u: &str| json!({"type": "user", "uuid": u, "message": {"role": "user", "content": t}});
+        l.queued = VecDeque::from([say("not the tests", "u1"), say("and in Go", "u2"), say("/compact", "u3"), say("then this", "u4")]);
+        l.take_in();
+        let said: Vec<_> = l.msgs[3..].iter().map(|m| (m["role"].as_str().unwrap(), m["content"].as_str().unwrap())).collect();
+        assert_eq!(said, [("user", "not the tests"), ("user", "and in Go")]);
+        assert_eq!(l.queued.len(), 2, "the /compact and the message behind it wait");
+        let echoed: Vec<_> = ev.borrow().iter().filter(|e| e["isReplay"] == true).map(|e| e["uuid"].as_str().unwrap().to_string()).collect();
+        assert_eq!(echoed, ["u1", "u2"]);
+        assert_eq!(l.marks.iter().map(|m| m.0.as_str()).collect::<Vec<_>>(), ["u1", "u2"], "each a point to go back to");
+        assert_eq!(l.comp.added, ["not the tests", "and in Go"]);
+        l.queued = VecDeque::from([json!({"type": "user", "tazuna_followup": true, "message": {"role": "user", "content": "the tests fail"}})]);
+        l.take_in();
+        assert_eq!((l.msgs.len(), l.queued.len()), (5, 1), "tazuna's own message is a turn of its own");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

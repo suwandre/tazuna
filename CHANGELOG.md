@@ -50,6 +50,52 @@ Nothing of the phone runs until you set one up, and it spends no tokens. Mac bui
 
 The binary grows by 10%: 0.77 MB of code and 0.27 MB for the phone's page and its fonts.
 
+## 0.17.2 (2026-12-26): the final check also looks at committed work, and blames a change for less
+
+What changes for you:
+
+- **Work the agent commits is checked too.** A run that committed left a clean tree, so tazuna took it for a run that changed nothing: no final tests, no type check, no reviewer, no search for leftovers. That was so in 48 of 49
+  coding runs of the Harness Leaderboard. A change is now read against the commit it stands on, and what the agent repairs afterwards is committed as well. Committing your own changes ("commit this") does not count as the agent's change.
+- **Fewer false alarms** (models outside Claude, whose final check is tazuna's own). What failed before the change is left alone in five more cases: pytest projects whose summary leaves the failures out, tests that fail only when
+  the whole suite runs, new test files that need a package that is not installed, Go packages that did not build before either, and `npm test`, which was never compared. Where `npm test` stays unclear the agent gets both outputs, once.
+
+**Measured, 2026-12-26**, 46 finished DeepSWE runs on 22 projects (mortera-cloud, low), taken again to the end of the work and then checked, without a model: the first check failed in 14 before the fixes (after a review turn) and in 7
+with them (without one). Of the 7, one is a real fault of the change (fastapi, an old test it broke), two come from a test database that stops on that machine, three get both outputs of `npm test`, and one is the missing package,
+fixed since and covered by a test only. Looking for commits costs nothing in a normal run (27.6 against 27.7 ms) and about 30 ms once after a commit.
+
+Against 0.17.1 on the Mac: binary 10,117,296 to 10,183,520 bytes; start 6.6 and 6.6 ms to 6.6 and 6.9 ms; window memory 9.3 and 9.5 MB to 9.8 and 9.8 MB, tool server 2.7 MB. The prompts of a normal run are the same.
+
+Tried with it and dropped: a review turn against the request. 44 pairs of runs: 32 passed without, 33 with it (6 only with, 5 only without), 50 to 71 calls and 22 to 34 minutes a task. The review itself is 11 calls and 6.5 minutes of
+that. Graded before and after it, 42 of 46 runs came out the same; it saved one, broke one, and in two what helped was a failed old test and a missing commit.
+
+## 0.17.1 (2026-12-26): in the terminal, other models read your message while they work
+
+What changes for you in the terminal, with every model that runs on tazuna's own loop (DeepSeek, Muse, GPT and others). Claude already worked this way:
+
+- **"No, not like that" arrives at once.** A message sent while the model works used to wait until the whole task was done. Now the model reads it at its next step, and the work goes on with it. Nothing is stopped.
+- **Esc brings it back.** A message the model has not read yet returns to your box when you stop, and when the provider fails. It never runs on its own after that.
+- **It survives a long task.** When the conversation gets summarized in the middle of the work, your message stays in it word for word.
+- **Strict servers take it too.** Mistral's API and some local models refuse a user message right after a tool's result. tazuna notices and puts a short turn between.
+
+The desktop app is unchanged: there a message waits in the queue under the reply, with Send now.
+
+**Measured, 2026-12-26**, four small programs from a written spec, twice each, one correction sent while the model works: waiting for the end (0.17.0) against reading it at the next step. Tokens, minutes and cost
+with each task counted the same (95% by resampling the tasks), on Mortera, high effort, 8 chats a cell:
+
+| | DeepSeek V4.1 Flash 1214 | Muse Ember 1.1 |
+|---|---:|---:|
+| The model sees the message after | 97 s to 1 s | 140 s to 8 s |
+| Tokens | -29% (-65% to +7%) | -42% (-69% to -14%) |
+| Minutes | -18% (-42% to +7%) | -25% (-41% to -15%) |
+| Cost | -5% (-36% to +40%) | -26% (-32% to -17%) |
+| Corrections kept | 8 of 8 both ways | 8 of 8 both ways |
+| Judge, Opus 5.6 xhigh, blind | 7.00 to 7.25 | 7.25 to 7.06 |
+
+On DeepSeek the saving differs from task to task and its range reaches zero; on Muse it does not. The judge sees no difference over both (+0.03, -0.88 to +1.06). Checked with real models too: Esc by its key in the
+terminal, three chats with a stop, a correction and a reopening (15 of 15 things kept), three with a summary forced after the message had gone in. Small programs only, no long work in a large repository.
+
+Against 0.17.0 on the Mac: binary 10,100,784 to 10,117,296 bytes; start 7.4 and 7.3 ms to 7.8 and 7.3 ms; window memory 9.5 and 9.4 MB to 9.6 MB, tool server 2.7 MB, within noise.
+
 ## 0.17.0 (2026-12-26): commit from Review, a darker dark, and a Mac app that stays light
 
 What changes for you in the desktop app:
