@@ -54,6 +54,8 @@ const rules: Plugin = { name: "rules", apply: "build", closeBundle() {
 
 export default defineConfig({
   root: here(part === "app" ? "you" : "."), base: "./",
+  // (what a shared link shows: only the page for everybody has it)
+  publicDir: part === "public" ? "public" : false,
   plugins: [parts, live, order, weight, rules],
   resolve: { alias: [{ find: /^react-dom\/client$/, replacement: "preact/compat/client" }, { find: /^react(-dom)?$/, replacement: "preact/compat" }, { find: /^react\/jsx-(dev-)?runtime$/, replacement: "preact/jsx-runtime" }] },
   esbuild: { jsx: "automatic", jsxImportSource: "preact" },
