@@ -13,6 +13,8 @@ git rev-parse -q --verify "refs/tags/v$v" >/dev/null && { echo "v$v is tagged al
 git ls-remote --exit-code --tags origin "refs/tags/v$v" >/dev/null && { echo "v$v is tagged on GitHub already: bump the version"; exit 1; }
 # the release notes: without a section CI would publish just "tazuna X"
 grep -q "^## $v " CHANGELOG.md || { echo "CHANGELOG.md has no \"## $v \" section (the release notes)"; exit 1; }
+# the credits name what is in the build (needs desktop/node_modules: npm ci)
+[ ! -d desktop/node_modules ] || node desktop/scripts/credits.mjs --check
 cargo build --release -q
 [ "$(target/release/tazuna --version | tr -d '\r')" = "tazuna $v" ] || { echo "the build does not say $v"; exit 1; }
 git tag "v$v" && git push -q origin "v$v"

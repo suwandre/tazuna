@@ -32,8 +32,9 @@ What changes for you:
 - **`/keys` and longer notes wrap** in a narrow terminal, such as one on a phone over SSH.
 - **A reply still running is no longer shown as cut off in a second window.** Another window on the conversation, or a phone, said "It ended before its answer was done." Where Claude had gone on by
   itself after a background command, it also let you send a message beside the reply. Now it says that the conversation is at work, holds your message back, and shows the reply when it is there.
+- **A license.** tazuna is free to use, at work too, and its code is here to read, but it isn't open source: [LICENSE](LICENSE). The downloads now also carry the [licenses of the libraries inside](THIRD-PARTY-LICENSES.txt).
 
-Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds against 0.17.0:
+Nothing of the phone runs until you set one up, and it spends no tokens. Mac builds against 0.17.0:
 
 | | 0.17.0 | 0.18.0 |
 |---|---:|---:|

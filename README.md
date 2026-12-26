@@ -137,6 +137,11 @@ Only trust project hooks and skills you've reviewed. For a checkout you don't kn
 
 Build with `cargo build --release` and test with `cargo test`. The [roadmap](ROADMAP.md) says what is next and what was tried.
 
+## License
+
+tazuna is free to use, at work too, and its code is here to read. It isn't open source: [what you may do with it](LICENSE).
+The libraries inside keep [their own licenses](THIRD-PARTY-LICENSES.txt).
+
 <br>
 
 <p align="center"><i>tazuna</i> (手綱) is Japanese for reins. The model does the pulling. The hand is yours.</p>

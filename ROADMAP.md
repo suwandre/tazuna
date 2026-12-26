@@ -341,6 +341,9 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-26, a license of tazuna's own: free to use, at work too, the code there to read, all other rights kept (the user: not open source yet). Until now there was none, so nobody had a clear right even to use it, and the
+  desktop app's `Cargo.toml` said MIT by mistake. MIT, Apache 2.0 or the FSL can still follow; none of them can be taken back for a version that is out. The downloads carry LICENSE and THIRD-PARTY-LICENSES.txt, which
+  `desktop/scripts/credits.mjs` writes from what is built (`release.sh` checks it). Open: OpenAI's guide describes the ChatGPT sign-in as one for "open-source and locally hosted apps"; its terms don't ask for a license.
 - 2026-12-25, a chat's reply that opens with "past my training, so I don't know" is a hand-off as well (the user: other harnesses "wouldve searched about it directly", people "might think tazuna is dumber because of this chat mode"). By its wording,
   since the prompt's line already asks for it and a longer one made ordinary answers shorter (0.1.194). Free to check: 2 of 3,155 recorded answers caught, both rightly, 0 of 1,123 ordinary ones. Tools in the chat itself stay out: measured no better, and dearer (0.1.123).
 - 2026-12-25, 0.18.0 comes without a relay: phones go through the user's own Tailscale, and `phone.tazuna.fyi` serves the author's computers alone (the user's yes). Reason: a relay open to everybody is a public service, and in Germany

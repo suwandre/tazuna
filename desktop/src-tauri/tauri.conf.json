@@ -37,6 +37,11 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ],
+    "copyright": "Copyright (c) 2026 Suwandre. All rights reserved.",
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../THIRD-PARTY-LICENSES.txt": "THIRD-PARTY-LICENSES.txt"
+    },
     "externalBin": [
       "binaries/tazuna"
     ],

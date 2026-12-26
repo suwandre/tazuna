@@ -3,7 +3,8 @@ name = "tazuna-desktop"
 version = "0.18.0"
 edition = "2021"
 description = "tazuna desktop (docs/DESKTOP.md)"
-license = "MIT"
+license-file = "../../LICENSE"
+publish = false
 
 # its own build, apart from the CLI's crate in the repository root
 [workspace]

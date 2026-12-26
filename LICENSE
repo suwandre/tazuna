@@ -1,0 +1,33 @@
+tazuna
+Copyright (c) 2026 Suwandre (https://github.com/suwandre). All rights reserved.
+
+tazuna is free to use, and its source code is here for everyone to read. It is not open source.
+
+You may, free of charge:
+
+- install and use tazuna, for yourself and at work, on as many computers as you like
+- read its source code, and build it for your own use
+- keep copies of it for yourself, such as a backup
+- write about it and show it, with pictures and with your own measurements
+
+What you make with tazuna is yours. This license claims no part of it.
+
+Without written permission you may not:
+
+- change tazuna, or make something else out of it
+- pass it on, sell it, rent it out or offer it to others as a service
+- use its code in other software
+- remove or change this notice
+
+GitHub's terms let its users view and fork this repository on GitHub. This license takes nothing away from that and adds
+nothing to it. Rights that the law gives you in any case stay yours.
+
+tazuna contains the work of others under licenses of their own, listed in THIRD-PARTY-LICENSES.txt. For those parts their
+licenses apply, not this one.
+
+The permission above ends if you break these terms.
+
+tazuna comes as it is, without any warranty. It edits files and runs commands on your computer: you decide what it may do,
+and you check what it did. As far as the law allows, the author is not liable for damage that comes from using it.
+
+To ask for more than this allows: https://github.com/suwandre/tazuna/issues
