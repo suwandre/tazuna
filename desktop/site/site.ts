@@ -31,12 +31,13 @@ function tabs(list: HTMLElement, pick: (b: HTMLButtonElement) => void, first: (b
 
 // getting it: one system, found out from the browser and changed in one place, for the app's file and the terminal's command alike
 const RAW = "https://raw.githubusercontent.com/suwandre/tazuna/main/", APP = `https://github.com/suwandre/tazuna/releases/download/desktop-v${app}/tazuna_${app}_`, GUIDE = "https://github.com/suwandre/tazuna/blob/main/docs/GUIDE.md";
-const OS: Record<string, { cmd: string; file: string; hint: string }> = {
-  macOS: { cmd: `curl -fsSL ${RAW}install.sh | sh`, file: "aarch64.dmg", hint: `For Macs with Apple silicon. Apple has not signed it yet: <a href="${GUIDE}#desktop">how to open it</a>` },
-  Windows: { cmd: `irm ${RAW}install.ps1 | iex`, file: "x64-setup.exe", hint: "The command is for PowerShell and needs Git for Windows." },
-  Linux: { cmd: `curl -fsSL ${RAW}install.sh | sh`, file: "amd64.AppImage", hint: 'As an AppImage. <a href="https://github.com/suwandre/tazuna/releases">Packages for Debian and Fedora</a>' },
+/** For each system the line, the file, and what to know about the file and about the line. */
+const OS: Record<string, { cmd: string; file: string; app?: string; line?: string }> = {
+  macOS: { cmd: `curl -fsSL ${RAW}install.sh | sh`, file: "aarch64.dmg", app: `For Macs with Apple silicon. Apple has not signed it yet: <a href="${GUIDE}#desktop">how to open it</a>` },
+  Windows: { cmd: `irm ${RAW}install.ps1 | iex`, file: "x64-setup.exe", line: "The command is for PowerShell and needs Git for Windows." },
+  Linux: { cmd: `curl -fsSL ${RAW}install.sh | sh`, file: "amd64.AppImage", app: 'As an AppImage. <a href="https://github.com/suwandre/tazuna/releases">Packages for Debian and Fedora</a>' },
 }, gets = $$(".get:not(.small)"), apps = $$<HTMLAnchorElement>(".get .app"), agent = navigator.userAgent;
-const system = (os: string) => { apps.forEach((a) => { a.href = APP + OS[os].file; if (a.closest(".small")) say($("span", a), `Download for ${os}`); }); gets.forEach((g) => { const o = OS[os]; say($(".os span", g), os); say($("code", g), o.cmd); const h = g.querySelector(".hint"); if (h) h.innerHTML = o.hint; $$(".pick li", g).forEach((l) => (l.ariaSelected = String(l.textContent === os))); }); };
+const system = (os: string) => { apps.forEach((a) => { a.href = APP + OS[os].file; if (a.closest(".small")) say($("span", a), `Download for ${os}`); }); gets.forEach((g) => { const o = OS[os], brief = g.matches(".brief"); say($(brief ? ".app span" : ".os span", g), brief ? `Desktop app for ${os}` : os); say($("code", g), o.cmd); if (!brief) $(".hint", g).innerHTML = (o.app ?? o.line)!; $$(".pick li", g).forEach((l) => (l.ariaSelected = String(l.textContent === os))); }); };
 for (const g of gets) {
   const open = $<HTMLButtonElement>(".os", g), list = $(".pick", g), copy = $<HTMLButtonElement>(".copy", g); list.append(...Object.keys(OS).map((os) => Object.assign(document.createElement("li"), { role: "option", tabIndex: -1, textContent: os })));
   const show = (on: boolean, back = true) => { list.hidden = !on; open.ariaExpanded = String(on); if (on) ($("[aria-selected=true]", list) as HTMLElement).focus({ preventScroll: true }); else if (back) open.focus({ preventScroll: true }); };
@@ -47,6 +48,12 @@ for (const g of gets) {
   let t = 0; const word = (w: string) => copy.replaceChildren(Object.assign(document.createElement("span"), { textContent: w }));
   copy.addEventListener("click", async () => { clearTimeout(t); const code = $("code", g); try { await navigator.clipboard.writeText(code.textContent!); word("Copied"); } catch { getSelection()?.selectAllChildren(code); word("Selected"); } t = window.setTimeout(() => word("Copy"), 1800); });
 }
+// (in the opening the line stays away until it is asked for; then it is copied already. What to know about the file comes with the file)
+const slip = $(".slip"), way = $(".line-way"), tellIt = (of: "app" | "line" | "") => {
+  const o = OS[$(".brief .pick [aria-selected=true]").textContent!], text = of === "app" ? o.app : (o.line ?? "Paste it into your terminal. It is a 4.8 MB download."); slip.hidden = !of || !text; way.ariaExpanded = String(of === "line"); if (slip.hidden) return; slip.dataset.of = of; $(".hint", slip).innerHTML = text!; if (of === "line") $(".copy", slip).click();
+};
+slip.hidden = true; way.addEventListener("click", () => tellIt(way.ariaExpanded === "true" ? "" : "line")); $(".brief a.app").addEventListener("click", () => { if (!root.classList.contains("pocket")) tellIt("app"); });
+addEventListener("keydown", (e) => { if (e.key === "Escape" && !slip.hidden) { const inside = slip.contains(document.activeElement); tellIt(""); if (inside) way.focus({ preventScroll: true }); } }); addEventListener("pointerdown", (e) => { const t = e.target as Element; if (!slip.hidden && !t.closest(".slip, .line-way")) tellIt(""); });
 const mine: System = /Windows/.test(agent) ? "Windows" : /Linux/.test(agent) && !/Android/.test(agent) ? "Linux" : "macOS"; system(mine);
 // (nobody installs it on a phone: there the page is sent to the computer instead)
 const pocket = /iPhone|Android.*Mobile/.test(agent) && !!navigator.share; root.classList.toggle("pocket", pocket);
@@ -99,18 +106,18 @@ const view = (): View => {
   const end = last.getBoundingClientRect().top; if (end < h) return { ...base, alpha: soft((h * (small ? 0.6 : 0.8) - end) / (h * 0.55)), guide: g(small ? [1.4, 0.0, 0.5, 0.05, 0.6, 0.5, -0.4, 0.3] : [1.12, -0.1, 0.62, -0.1, 0.58, 0.72, -0.12, 0.34], end * 0.9) };
   const three = set.getBoundingClientRect(); if (three.top < h && three.bottom > 0) { const y = three.top, H = three.height; return { ...base, wide: small ? [H * 0.16, H * 0.14, H * 0.2] : [H * 0.3, H * 0.19, H * 0.34], alpha: 0.85 * soft((h - three.top) / (h * 0.5)) * soft(three.bottom / (h * 0.35)), guide: small ? [-0.7 * w, y + H * 0.5, w * 0.4, y + H * 1.1, w * 0.5, y - H * 0.3, w * 1.8, y + H * 0.3] : [-0.08 * w, y + H * 0.6, w * 0.3, y + H * 1.16, w * 0.5, y - H * 0.42, w * 1.1, y + H * 0.2] }; }
   const at = glass.getBoundingClientRect(), out = ride.getBoundingClientRect().bottom;
-  return { ...base, wide: small ? [h * 0.2, h * 0.09, h * 0.05] : [h * 0.46, h * 0.13, h * 0.07], alpha: soft(out / (h * 0.6)), guide: [...g(small ? [-0.4, 0.05, 0.35, -0.22, 2.2, 0.06] : [-0.14, 0.02, 0.36, -0.3, 0.94, -0.08], -scrollY * 0.4), at.left + at.width * (small ? 0.9 : 0.6), at.top + 40] };
+  return { ...base, wide: small ? [h * 0.2, h * 0.09, h * 0.05] : [h * 0.46, h * 0.13, h * 0.07], alpha: soft(out / (h * 0.6)), guide: [...g(small ? [-0.4, 0.05, 0.35, -0.22, 2.2, 0.06] : [-0.14, 0.02, 0.36, -0.3, 0.82, -0.08], -scrollY * 0.4), at.left + at.width * (small ? 0.9 : 0.54), at.top + 40] };
 };
 const free = (e: PointerEvent) => e.button === 0 && e.pointerType === "mouse" && !(e.target as Element).closest?.("a, button, code, p, .get, .device, header") && !!(e.target as Element).closest?.(".ride, .last");
 const reins = silk($("canvas"), view, (e) => { if (!free(e)) return false; root.classList.add("pulled"); return true; }); if (!reins.ok) root.classList.add("plain");
 
 // the headline's last word: the mark runs open into it and closes again, over and over, while it is seen. A click turns it, a finger or the mouse pulls it
-// either way; then it stays like that for a while, and it rests once nobody has moved anything for a minute and a half. What the name means shows the first time, and whenever it is opened by hand
-const h1 = $("h1"), word = $(".word"), means = $(".means"), OPEN = 3900, SHUT = 2200, LEFT = 9000; let hush = 0, due = performance.now() + 2100, told = false, ticks = 0, over = false, drawn = false, awake = 0; for (const e of ["pointermove", "scroll", "keydown"]) addEventListener(e, () => { awake = performance.now(); }, { passive: true }); new ResizeObserver(([e]) => word.style.setProperty("--wide", `${e.contentRect.width}px`)).observe($("b", word));
-const isOpen = () => h1.classList.contains("out"), tell = () => { told = true; means.classList.add("on"); clearTimeout(hush); hush = window.setTimeout(() => means.classList.remove("on"), 5600); };
+// either way; then it stays like that for a while, and it rests once nobody has moved anything for a minute and a half. What the name means shows when the pointer rests on it or it is opened by hand
+const h1 = $("h1"), word = $(".word"), means = $(".means"), OPEN = 3900, SHUT = 2200, LEFT = 9000; let hush = 0, due = performance.now() + 2100, ticks = 0, asked = 0, over = false, drawn = false, awake = 0; for (const e of ["pointermove", "scroll", "keydown"]) addEventListener(e, () => { awake = performance.now(); }, { passive: true }); new ResizeObserver(([e]) => word.style.setProperty("--wide", `${e.contentRect.width}px`)).observe($("b", word));
+const isOpen = () => h1.classList.contains("out"), tell = () => { means.classList.add("on"); clearTimeout(hush); hush = window.setTimeout(() => means.classList.remove("on"), 5600); };
 const swing = (open: boolean, stay = open ? OPEN : SHUT) => { h1.classList.toggle("out", open); due = performance.now() + stay; if (open) reins.send(1); else means.classList.remove("on"); }, byHand = (open: boolean) => { swing(open, LEFT); if (open) window.setTimeout(tell, 700); };
-if (calm.matches) h1.classList.add("out"); else new IntersectionObserver(([e]) => { clearInterval(ticks); if (e.isIntersecting) ticks = window.setInterval(() => { if (document.hidden || over || performance.now() < due || performance.now() - awake > 90_000) return; const open = !isOpen(), first = open && !told; swing(open, first ? 7000 : undefined); if (first) window.setTimeout(tell, 820); }, 120); }, { threshold: 0.5 }).observe(word);
-word.addEventListener("pointerenter", (e) => { over = e.pointerType === "mouse"; }); word.addEventListener("pointerleave", () => { over = false; due = Math.max(due, performance.now() + 900); });
+if (calm.matches) h1.classList.add("out"); else new IntersectionObserver(([e]) => { clearInterval(ticks); if (e.isIntersecting) ticks = window.setInterval(() => { if (document.hidden || over || performance.now() < due || performance.now() - awake > 90_000) return; swing(!isOpen()); }, 120); }, { threshold: 0.5 }).observe(word);
+word.addEventListener("pointerenter", (e) => { over = e.pointerType === "mouse"; if (over) asked = window.setTimeout(() => { if (!isOpen()) swing(true); tell(); }, 260); }); word.addEventListener("pointerleave", () => { over = false; clearTimeout(asked); means.classList.remove("on"); due = Math.max(due, performance.now() + 900); });
 word.addEventListener("click", () => { if (drawn) return void (drawn = false); if (calm.matches) return tell(); byHand(!isOpen()); });
 word.addEventListener("pointerdown", (e) => {
   drawn = false; if (calm.matches || e.button) return; const from = e.clientX, start = isOpen() ? 1 : 0, way = word.offsetWidth * 0.66; let go = start; word.setPointerCapture(e.pointerId);
@@ -122,8 +129,8 @@ word.addEventListener("pointerdown", (e) => {
 // what the three numbers mean, each in a small drawing of what stands further down (the balance is in the page itself), and the numbers count along
 const cell = (name: string, i = 0) => { const s = make("s", name); s.style.setProperty("--i", String(i)); return s; }, some = (n: number, name: string) => Array.from({ length: n }, (_, i) => cell(name, i)), group = (...c: HTMLElement[]) => { const e = make("em"); e.append(...c); return e; };
 $(".gone").innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 10.5 4.8 4.8L17 5.2"/></svg>'; $(".gone").append(...loops.slice(1).map(([, m]) => group(...some(m.reduce((n, x) => n + x[3], 0), ""))));
-const purse = threads($<HTMLCanvasElement>(".cents canvas"), true, () => {}); purse.set([newest.bills[0], newest.bills[2]]); setTimeout(purse.play, 950);
-$$(".why b").forEach((b) => rise(b, 950, 1150));
+const purse = threads($<HTMLCanvasElement>(".cents canvas"), true, () => {}); purse.set([newest.bills[0], newest.bills[2]]);
+new IntersectionObserver((es, o) => es.forEach((e) => { if (!e.isIntersecting) return; o.disconnect(); e.target.classList.add("seen"); setTimeout(purse.play, 250); $$(".why b").forEach((b) => rise(b, 150, 1150)); }), { threshold: 0.2 }).observe($(".why"));
 
 /** What stands above a picture: one after the other by itself, each as long as its ground takes to fill. A picked one starts from nothing and gets more
  *  time; then it goes on. It rests while nobody sees it, while the pointer is on the picture or the keyboard is in it, and for good (until another is
@@ -151,13 +158,13 @@ const begin = async () => { waits = false; ask.classList.remove("on"); if (!calm
 addEventListener("keydown", (e) => { if (waits && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "y" || e.key === "n") && seenNow() && !(e.target as Element).closest?.("[role=listbox]")) void answer(e.key === "y"); });
 
 // beside it the desktop app, for a quick look (the live one has its own part further down): three pictures, and a pointer that clicks its way through them.
-// The two windows lie on each other like cards; the one behind comes forward by its tab, by a click on it, or when the terminal has waited long enough
-const STILLS = { dark: [talkDark, reviewDark, usageDark], light: [talkLight, reviewLight, usageLight] }, device = $(".device"), peek = $(".peek"), still = $(".glance"), hand = $(".hand"), STEPS = [[1, 82.4, 23.8], [2, 6.3, 98.4], [0, 74.6, 7]]; let looks: HTMLImageElement[] = [], peeks = 0;
+// It takes the terminal's place when its name is pressed
+const STILLS = { dark: [talkDark, reviewDark, usageDark], light: [talkLight, reviewLight, usageLight] }, device = $(".device"), still = $(".glance"), hand = $(".hand"), STEPS = [[1, 82.4, 23.8], [2, 6.3, 98.4], [0, 74.6, 7]]; let looks: HTMLImageElement[] = [], peeks = 0;
 const load = () => { const set = STILLS[root.dataset.look === "light" ? "light" : "dark"]; if (!looks.length) { looks = set.map(() => Object.assign(document.createElement("img"), { alt: "", width: 2240, height: 1400 })); still.prepend(...looks); looks[0].className = "on"; } looks.forEach((im, i) => { if (im.src !== new URL(set[i], location.href).href) im.src = set[i]; }); };
 const stand = (i: number) => looks.forEach((im, k) => im.classList.toggle("on", k === i)), reach = (x: number, y: number) => { hand.style.transform = `translate(${((x / 100) * still.clientWidth).toFixed(1)}px,${((y / 100) * still.clientHeight).toFixed(1)}px)`; };
 const tour = async () => { const me = ++peeks, here2 = () => me === peeks; load(); stand(0); hand.classList.remove("on"); reach(56, 62); if (calm.matches) return; await wait(700); while (here2()) for (const [to, x, y] of STEPS) { while (here2() && !inSight(glass)) await wait(300); if (!here2()) return; hand.classList.add("on"); reach(x, y); await wait(950); if (!here2()) return; hand.classList.remove("tap"); void hand.offsetWidth; hand.classList.add("tap"); await wait(170); if (!here2()) return; stand(to); await wait(2150); } };
-const two = ways(device, $(".stack"), [11000, 10600], (i) => { if (device.dataset.at !== String(i)) { device.dataset.at = String(i); if (inSight(glass)) reins.send(1); } if (i) void tour(); else peeks++; });
-$(".stack").addEventListener("click", (e) => { const back = device.dataset.at === "0" ? peek : $(".glass"); if (back.contains(e.target as Node)) two.go(back === peek ? 1 : 0, true); }); new MutationObserver(() => { if (looks.length) load(); }).observe(root, { attributeFilter: ["data-look"] }); window.setTimeout(load, 4200);
+const two = ways(device, $(".stack"), 0, (i) => { if (device.dataset.at !== String(i)) { device.dataset.at = String(i); if (inSight(glass)) reins.send(1); } if (i) void tour(); else peeks++; });
+new MutationObserver(() => { if (looks.length) load(); }).observe(root, { attributeFilter: ["data-look"] }); window.setTimeout(load, 4200);
 
 // its two views: both recordings run side by side, one lying on the other, and the seam between them shows more of the one or the other
 const both = $(".both"), zen = $(".zen"), pit = $(".pit"), seam = $(".seam"), split = (n: number) => { both.style.setProperty("--seam", String(n)); seam.ariaValueNow = String(Math.round(n)); }, pulled = (n: number) => { split(n); sight.is(n < 50 ? 1 : 0); }; let run = 0, done = true, twin: { zen: Reel; cockpit: Reel; lines: string[] } | undefined;
@@ -245,5 +252,5 @@ tabs($(".modes .tabs"), (b) => $$(".modes p b").forEach((e, i) => { [e.dataset.i
 $(".grid").addEventListener("pointermove", (e) => $$(".card").forEach((c) => { const r = c.getBoundingClientRect(); c.style.setProperty("--x", `${(e as PointerEvent).clientX - r.left}px`); c.style.setProperty("--y", `${(e as PointerEvent).clientY - r.top}px`); }), { passive: true });
 
 const seen = new IntersectionObserver((es) => es.forEach((e) => { if (!e.isIntersecting) return; const t = e.target; t.classList.add(t.classList.contains("come") ? "came" : "seen"); seen.unobserve(t); }), { threshold: 0.15 });
-$$(".top > *, .both, .views .ways, .app-part .ways, .trio > *, .sum, .too > *, .pair, .card, .cost .fine, .tests .fine, .from h2, .notes, .last .lead, .last .get").forEach((e, i) => { if (e.getBoundingClientRect().top < innerHeight) return; e.classList.add("come"); if (e.matches(".pair, .card")) e.style.transitionDelay = `${(i % 4) * 60}ms`; seen.observe(e); });
+$$(".why li, .top > *, .both, .views .ways, .app-part .ways, .trio > *, .sum, .too > *, .pair, .card, .cost .fine, .tests .fine, .from h2, .notes, .last .lead, .last .get").forEach((e, i) => { if (e.getBoundingClientRect().top < innerHeight) return; e.classList.add("come"); if (e.matches(".pair, .card")) e.style.transitionDelay = `${(i % 4) * 60}ms`; seen.observe(e); });
 void begin();
