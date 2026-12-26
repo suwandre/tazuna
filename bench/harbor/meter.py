@@ -12,7 +12,7 @@ requests by the address: for Mortera hand it http://172.17.0.1:8790/mortera.clou
 (see lost(); Mortera did it to about 1 in 25 of GLM-5.3 Flash's on 2026-12-24). The agent sees one answer, the log every call. Without
 it an agent takes what is left for the end of its task: 24 of pi's first 111 trials and 11 of tazuna's 136 ended that way, all failed.
 Replaying answers the first call of a trial with one bash call that runs script.sh, and the next with a closing line."""
-import argparse, http.client, json, re, threading, time, urllib.error, urllib.request
+import argparse, collections, http.client, json, re, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -24,6 +24,7 @@ ap.add_argument("--upstream", default="https://openrouter.ai/api/v1")
 ap.add_argument("--key-file", help="the real key; several, comma-separated: the next one is for a call the first refused twice (a backup seller)")
 ap.add_argument("--max-tokens", type=int, help="the longest answer asked for on every call: a seller has its own cap where a request names none (16,384 and 32,768 seen)")
 ap.add_argument("--patience", type=float, default=0, help="seconds a refused call (429, 5xx, no connection) is asked again before the agent hears of it")
+ap.add_argument("--per-minute", type=int, help="the most calls sent upstream in any 60 seconds; the others wait their turn")
 ap.add_argument("--quiet", type=float, default=900, help="seconds upstream may send nothing before the call counts as broken")
 ap.add_argument("--only", help="upstream provider(s), comma-separated")
 ap.add_argument("--effort")
@@ -39,6 +40,7 @@ KEYS = [Path(f).expanduser().read_text().strip() for f in A.key_file.split(",")]
 SCRIPT = Path(A.replay).read_text() if A.replay else None
 assert SCRIPT is not None or KEYS and all(KEYS), "--key-file or --replay"
 LOCK, SPENT, SWITCH = threading.Lock(), [0.0], [0, 0.0]
+TURN, SENT = threading.Lock(), collections.deque(maxlen=A.per_minute or 1)
 ZERO = "\u200b"  # an invisible character two of SubRouter's sellers put before every answer's text (2026-12-24): taken off
 
 
@@ -69,6 +71,15 @@ def lost(said, thought, tools, fin, usage):
     return "cut" if cut else None
 
 
+def turn():
+    """Waits until the call may go out (--per-minute), in the order they came."""
+    if A.per_minute:
+        with TURN:
+            if len(SENT) == A.per_minute:
+                time.sleep(max(0, SENT[0] + 60 - time.time()))
+            SENT.append(time.time())
+
+
 def ask(data, trial):
     """The upstream's answer to one call, and which key got it. A refusal waits and goes again for --patience seconds, from the
     third try on with the next key, where the calls of the next ten minutes start too: the board runs a trial again when its
@@ -78,6 +89,7 @@ def ask(data, trial):
     while True:
         k = (first + n // 2) % len(KEYS)
         req = urllib.request.Request(A.upstream + "/chat/completions", data, {"content-type": "application/json", "authorization": "Bearer " + KEYS[k], "user-agent": "tazuna-bench"})
+        turn()
         s = time.time()
         try:
             r = urllib.request.urlopen(req, timeout=A.quiet)
@@ -88,7 +100,7 @@ def ask(data, trial):
             code, body = e.code, e.read()
         except OSError as e:
             code, body = 502, json.dumps({"error": {"message": "upstream unreachable: " + str(e)[:200]}}).encode()
-        if code == 402 and full and b"in flight" in body:  # Antseed's gateway holds money for each request in flight
+        if code == 402 and full and re.search(rb"in flight|spend_limit_reached", body):  # Antseed's gateway holds money for each request in flight
             full -= 1
             time.sleep(15)
             continue

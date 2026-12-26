@@ -46,6 +46,7 @@ const TIMEOUT: Duration = Duration::from_secs(600);
 const MAX_LINES: usize = 120;
 const MAX_CHARS: usize = 8000;
 const CARGO: &str = "cargo test --quiet";
+const NPM: &str = "npm test --silent";
 /// Where a project keeps its Python, and what tazuna adds to it.
 const VENVS: [&str; 4] = [".venv/bin/python", "venv/bin/python", ".venv/Scripts/python.exe", "venv/Scripts/python.exe"];
 const PYTEST_FIRST: &str = " -m pytest -q -x";
@@ -99,7 +100,7 @@ fn detect(cwd: &Path, changed: &[String]) -> Option<String> {
             return None;
         }
         if npm_script(cwd, "test").is_some_and(|s| !s.contains("no test specified")) {
-            return Some("npm test --silent".into());
+            return Some(NPM.into());
         }
         // no root test script (a monorepo whose packages test themselves): the nearest package of each changed file
         let mut pkgs: Vec<String> = changed
@@ -214,7 +215,7 @@ fn users_of(cwd: &Path, pkgs: &str, o: Outcome, limit: Duration, checks: &Checks
     // a package that does not build: the change's, unless it did not build before either (a C library missing here)
     let unbuilt = go_unbuilt(&raw);
     if !unbuilt.is_empty() {
-        let before = on_last_commit(cwd, |at| go_unbuilt(&run_limited(at, &format!("go test -run '^$' {users}"), TIMEOUT, checks).1)).unwrap_or_default();
+        let before = without_change(cwd, checks, |at| go_unbuilt(&run_limited(at, &format!("go test -run '^$' {users}"), TIMEOUT, checks).1)).unwrap_or_default();
         if unbuilt.iter().any(|p| !before.contains(p)) {
             failed.push("(build)".into());
         }
@@ -303,6 +304,8 @@ pub struct Checks {
     /// When all of them together must have ended (`within`), and where Go builds meanwhile.
     until: Option<Instant>,
     go_tmp: Option<std::path::PathBuf>,
+    /// What stood before the run's own commits (runlog.rs `Run::base`), where it made some.
+    base: Option<String>,
 }
 
 #[derive(Default)]
@@ -329,7 +332,17 @@ impl Checks {
     /// The same checks with one time limit for all that is started from here on; past it they count as stopped. Go builds in
     /// `go_tmp`: a `go test` that is ended leaves its build there, up to 3.6 GB of Telegraf's (2026-12-25).
     fn within(&self, limit: Duration, go_tmp: &Path) -> Self {
-        Self { work: self.work.clone(), until: Some(Instant::now() + limit), go_tmp: Some(go_tmp.into()) }
+        Self { until: Some(Instant::now() + limit), go_tmp: Some(go_tmp.into()), ..self.clone() }
+    }
+
+    /// The same checks for a run that committed on top of `base`: what failed before its change is asked there.
+    pub fn since(&self, base: Option<String>) -> Self {
+        Self { base, ..self.clone() }
+    }
+
+    /// The commit without the run's change, for git and in words.
+    fn before(&self) -> (&str, &'static str) {
+        self.base.as_deref().map_or(("HEAD", "the last commit"), |b| (b, "the commit you started from"))
     }
 
     fn out_of_time(&self) -> bool {
@@ -396,9 +409,14 @@ pub fn check(cwd: &Path, tests: Option<String>, types: Option<(String, String)>,
     let mut o = tests.map(|c| {
         let run = |cmd: &str| {
             let (o, raw) = run_whole(cwd, cmd, TIMEOUT, checks);
-            (preexisting(o, &raw, |o| failing_before(cwd, &o.cmd, &o.failed, &raw, checks)), raw)
+            let o = preexisting(o, &raw, checks.before().1, |o| failing_before(cwd, &o.cmd, &o.failed, &raw, checks));
+            (npm_before(o, &raw, cwd, checks), raw)
         };
-        let (mut o, _) = run(&c);
+        let (mut o, raw) = run(&c);
+        if o.ok && o.preexisting.iter().any(|t| t == "(build)") && !raw.lines().any(|l| l.starts_with("ok  ")) {
+            // nothing built, before the change as little as now: nothing was verified
+            (o.ok, o.cannot_run) = (false, true);
+        }
         // cargo stops at the first test program with a failure, `pytest -x` at the first failure: behind one that was there
         // before, the rest has not run yet
         if let Some(all) = whole(&c).filter(|_| o.ok && !o.preexisting.is_empty()) {
@@ -527,8 +545,8 @@ fn own_program_missing(cmd: &str, output: &str) -> bool {
     })
 }
 
-/// The Go tests a `go test` output reports failing, by top-level name (a subtest counts as its test), once each; a
-/// package that did not build or set up counts as "(build)", which no earlier run explains away.
+/// The Go tests a `go test` output reports failing, by top-level name (a subtest counts as its test), once each; packages
+/// that did not build or set up count as one "(build)".
 fn go_failures(out: &str) -> Vec<String> {
     let mut v: Vec<String> = vec![];
     for l in out.lines() {
@@ -607,36 +625,47 @@ fn any_passed(out: &str) -> bool {
 
 /// What a failed verification failed on, so a fix round that changed nothing is told from one that moved on: the failing
 /// tests by name, sorted; else (a package that did not build, type errors, another runner) the output without its
-/// timings ("0.12s", "(3ms)"), which differ on every run.
+/// timings (`timing`), which differ on every run.
 pub fn failure_key(o: &Outcome) -> String {
+    if o.output.starts_with(FAILED_BEFORE) {
+        // told once which failures are its own to find: asked again, it has the same answer, and a test that fails now and then
+        // would make every round look new
+        return FAILED_BEFORE.into();
+    }
     if !o.failed.is_empty() && !o.failed.iter().any(|t| t == "(build)") {
         let mut names = o.failed.clone();
         names.sort();
         return names.join(" ");
     }
-    let timing = |w: &str| w.trim_matches(|c| "()[],;".contains(c)).strip_suffix('s').map(|n| n.strip_suffix('m').unwrap_or(n)).is_some_and(|n| n.parse::<f64>().is_ok());
     o.output.split_whitespace().filter(|w| !timing(w)).collect::<Vec<_>>().join(" ")
+}
+
+/// "0.12s", "(3ms)" or a time of day ("02:24:06").
+fn timing(word: &str) -> bool {
+    let w = word.trim_matches(|c| "()[],;".contains(c));
+    w.strip_suffix('s').map(|n| n.strip_suffix('m').unwrap_or(n)).is_some_and(|n| n.parse::<f64>().is_ok())
+        || w.split(':').count() == 3 && w.split(':').all(|n| n.len() == 2 && n.parse::<u8>().is_ok())
 }
 
 /// A failed verify whose failing tests also fail on the last commit is not the change's doing: those go back to the
 /// agent as "not yours", and when all of them do, the run counts as verified. k6's TestStdLogOutputIsSet times out
 /// behind the bench's proxy on untouched code too; tazuna sent it back twice in every run, the agent proved twice by hand
 /// that it failed without its change, and one run cleared the proxy variables in the test to make it pass (2026-11-10).
-fn preexisting(mut o: Outcome, raw: &str, before: impl FnOnce(&Outcome) -> Option<Vec<String>>) -> Outcome {
+fn preexisting(mut o: Outcome, raw: &str, commit: &str, before: impl FnOnce(&Outcome) -> Option<Vec<String>>) -> Outcome {
     if o.ok || o.timed_out || o.cannot_run || o.failed.is_empty() {
         return o;
     }
-    let old = if o.failed.iter().any(|t| t == "(build)") { vec![] } else { before(&o).unwrap_or_default() };
+    let old = before(&o).unwrap_or_default();
     let new: Vec<&str> = o.failed.iter().filter(|t| !old.contains(t)).map(String::as_str).collect();
     if new.is_empty() {
         o.ok = true;
-        o.output = format!("{} fail on the last commit too, without this change: left alone", listed(&old));
+        o.output = format!("{} fail on {commit} too, without this change: left alone", listed(&old));
     } else {
         if let Some(own) = own_lines(raw, &new, &o.output) {
             o.output = own;
         }
         if !old.is_empty() {
-            o.output = format!("{} also fail on the last commit, without your change: not yours to fix. Fix {}.\n\n{}", listed(&old), listed(&new), o.output);
+            o.output = format!("{} also fail on {commit}, without your change: not yours to fix. Fix {}.\n\n{}", listed(&old), listed(&new), o.output);
         }
     }
     o.preexisting = old;
@@ -646,7 +675,8 @@ fn preexisting(mut o: Outcome, raw: &str, before: impl FnOnce(&Outcome) -> Optio
 pub fn listed(names: &[impl AsRef<str>]) -> String {
     const MAX: usize = 30;
     let more = names.len().saturating_sub(MAX);
-    format!("{}{}", names[..names.len() - more].iter().map(AsRef::as_ref).collect::<Vec<_>>().join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
+    let word = |n| if n == "(build)" { "packages that do not build" } else { n };
+    format!("{}{}", names[..names.len() - more].iter().map(|n| word(n.as_ref())).collect::<Vec<_>>().join(", "), if more > 0 { format!(" and {more} more") } else { String::new() })
 }
 
 /// The failures by name with their own lines, where `shown` (the output, cut) lost any of them. The head and tail of a long
@@ -710,13 +740,19 @@ fn failure_lines<'a>(raw: &'a str, name: &str) -> Vec<&'a str> {
     v
 }
 
+/// What a test said, without its tree's folder and without digits, to compare two trees.
+fn plain(said: &str, root: &Path) -> String {
+    let real = root.canonicalize().unwrap_or_else(|_| root.into());
+    said.replace(&*real.to_string_lossy(), "").replace(&*root.to_string_lossy(), "").chars().filter(|c| !c.is_ascii_digit()).collect()
+}
+
 /// How one of tazuna's own test commands runs on another tree.
 enum Runner<'a> {
     /// The packages.
     Go(&'a str),
     Cargo,
-    /// The command up to pytest's options.
-    Pytest(String),
+    /// The command up to pytest's options, and those.
+    Pytest(String, &'static str),
 }
 
 impl Runner<'_> {
@@ -727,43 +763,50 @@ impl Runner<'_> {
         if cmd == CARGO || whole(CARGO).is_some_and(|c| c == cmd) {
             return Some(Runner::Cargo);
         }
-        let program = cmd.strip_suffix(" -q -x").or_else(|| cmd.strip_suffix(" -q --continue-on-collection-errors"))?;
+        let (program, args) = [" -q -x", " -q --continue-on-collection-errors"].into_iter().find_map(|a| Some((cmd.strip_suffix(a)?, a)))?;
         let here = |p: &Path| quoted(&p.to_string_lossy());
         Some(Runner::Pytest(match program {
             "python3 -m pytest" => program.into(),
             // uv finds the project by the folder it runs in: this one, with its environment as it is
             "uv run -q pytest" => format!("uv run -q --no-sync --project {} pytest", here(cwd)),
             _ => format!("{} -m pytest", here(&cwd.join(VENVS.iter().find(|v| program == format!("{v} -m pytest"))?))),
-        }))
+        }, args))
     }
 
     /// Whether a failing test's name can be asked about there.
     fn asks(&self, test: &str) -> bool {
         let plain = |more: &[u8]| !test.is_empty() && test.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || more.contains(&b));
         match self {
-            Runner::Go(_) => plain(b""),
+            Runner::Go(_) => test == "(build)" || plain(b""),
             Runner::Cargo => plain(b":"), // not a doc test ("src/lib.rs - parse (line 12)"): its line moves with the change
-            Runner::Pytest(_) => true,
+            Runner::Pytest(..) => true,
         }
     }
 
     /// What made `test` fail, for the comparison of two trees: a test that fails on the last commit because a file git ignores
     /// is missing there (a compiled module, a generated version file) says nothing about why it fails here. The line of the
-    /// panic (or the error a test returned) or of pytest's first error, without digits (line numbers, addresses, times). Go: not
-    /// compared.
+    /// panic (or the error a test returned) or of pytest's first error, without digits (line numbers, addresses, times). Go: all
+    /// that was said about packages that do not build; a test's is not compared.
     fn reason(&self, out: &str, test: &str, root: &Path) -> Option<String> {
         let lines = failure_lines(out, test);
         let said = match self {
-            Runner::Go(_) => return (test != "(build)").then(String::new),
+            Runner::Go(_) if test != "(build)" => return Some(String::new()),
+            Runner::Go(_) => {
+                let mut said = lines;
+                said.sort_unstable();
+                said.join("\n")
+            }
             Runner::Cargo => match lines.iter().position(|l| l.contains("panicked at ")) {
                 Some(i) => format!("{} {}", lines[i].split_once("panicked at ")?.1, lines.get(i + 1).unwrap_or(&"")),
                 None => lines.iter().find(|l| l.starts_with("Error: "))?.to_string(),
             },
-            Runner::Pytest(_) => lines.iter().find_map(|l| l.strip_prefix("E  "))?.trim().to_string(),
+            Runner::Pytest(..) => match lines.iter().find_map(|l| l.strip_prefix("E  ")) {
+                Some(e) => e.trim().to_string(),
+                // a test library that writes its errors itself (bandit's testtools): a traceback, and its last line says what it was
+                None => lines.iter().skip(1).take_while(|l| !l.starts_with("---")).filter(|l| !l.trim().is_empty()).last()?.to_string(),
+            },
         };
-        let real = root.canonicalize().unwrap_or_else(|_| root.into());
-        let said: String = said.replace(&*real.to_string_lossy(), "").replace(&*root.to_string_lossy(), "").chars().filter(|c| !c.is_ascii_digit()).collect();
-        (!said.trim().is_empty()).then_some(said)
+        Some(plain(&said, root)).filter(|s| !s.trim().is_empty())
     }
 
     /// The tests of `ask` that fail in `at`, a worktree of the last commit (its folder for `cwd`), each with its reason.
@@ -782,7 +825,7 @@ impl Runner<'_> {
             Runner::Go(pkgs) => {
                 let (mut left, mut bad): (Vec<&String>, Vec<(String, String)>) = (ask.iter().collect(), vec![]);
                 for _ in 0..5 {
-                    let pattern = left.iter().map(|t| t.as_str()).collect::<Vec<_>>().join("|");
+                    let pattern = left.iter().map(|t| t.as_str()).filter(|t| *t != "(build)").collect::<Vec<_>>().join("|");
                     let (_, out, _) = run_limited(at, &format!("go test -count=1 -run '^({pattern})$' {pkgs}"), TIMEOUT, checks);
                     let fails = found(&out);
                     left.retain(|t| !fails.iter().any(|(f, _)| f == *t));
@@ -822,24 +865,43 @@ impl Runner<'_> {
             // the whole files (a test that is not there yet would end the run), with this tree's code before the environment's:
             // that one often points to the changed folder ("editable"). If a module came from there all the same, the run says
             // nothing about the last commit, unless git ignores the file (black's generated version, which a fresh tree lacks).
-            Runner::Pytest(program) => {
-                let mut files: Vec<String> = ask.iter().filter_map(|t| t.split("::").next()).filter(|f| at.join(f).exists()).map(quoted).collect();
+            Runner::Pytest(program, args) => {
+                let there: Vec<&String> = ask.iter().filter(|t| t.split("::").next().is_some_and(|f| at.join(f).exists())).collect();
+                let mut files: Vec<String> = there.iter().filter_map(|t| t.split("::").next()).map(quoted).collect();
                 files.sort();
                 files.dedup();
-                let guard = at.with_file_name(format!("{}-guard", at.file_name().unwrap_or_default().to_string_lossy()));
-                let seen = guard.join("seen");
-                if files.is_empty() || std::fs::create_dir_all(&guard).is_err() || std::fs::write(guard.join("tazuna_guard.py"), PYTEST_GUARD).is_err() {
+                if files.is_empty() {
                     return vec![];
                 }
-                let own = std::env::var_os("PYTHONPATH").unwrap_or_default();
-                let paths = [guard.clone(), at.join("src"), at.to_path_buf()].into_iter().chain(std::env::split_paths(&own).filter(|p| !p.as_os_str().is_empty()));
-                let env = [("PYTHONPATH", std::env::join_paths(paths).unwrap_or_default()), ("TAZUNA_CHANGED", cwd.into()), ("TAZUNA_SEEN", seen.clone().into())];
-                let (_, out, _) = run_env(at, &format!("{program} -q -p tazuna_guard --continue-on-collection-errors {}", files.join(" ")), &env, TIMEOUT, checks);
-                let loaded = std::fs::read_to_string(&seen);
-                let _ = std::fs::remove_dir_all(&guard);
-                let ignored = |files: &str| files.is_empty() || Command::new("git").args(["check-ignore", "--"]).args(files.lines()).current_dir(cwd).stderr(Stdio::null()).output()
-                    .is_ok_and(|o| o.stdout.iter().filter(|b| **b == b'\n').count() == files.lines().count());
-                if loaded.is_ok_and(|files| ignored(&files)) { found(&out) } else { vec![] }
+                let run = |args: &str| -> Option<Vec<(String, String)>> {
+                    let guard = at.with_file_name(format!("{}-guard", at.file_name().unwrap_or_default().to_string_lossy()));
+                    let seen = guard.join("seen");
+                    std::fs::create_dir_all(&guard).and_then(|_| std::fs::write(guard.join("tazuna_guard.py"), PYTEST_GUARD)).ok()?;
+                    let own = std::env::var_os("PYTHONPATH").unwrap_or_default();
+                    let paths = [guard.clone(), at.join("src"), at.to_path_buf()].into_iter().chain(std::env::split_paths(&own).filter(|p| !p.as_os_str().is_empty()));
+                    let plugins = std::env::var("PYTEST_PLUGINS").ok().filter(|p| !p.is_empty()).map_or("tazuna_guard".into(), |p| format!("{p},tazuna_guard"));
+                    let env = [("PYTHONPATH", std::env::join_paths(paths).unwrap_or_default()), ("PYTEST_PLUGINS", plugins.into()), ("TAZUNA_CHANGED", cwd.into()), ("TAZUNA_SEEN", seen.clone().into())];
+                    let (_, out, _) = run_env(at, &format!("{program}{args}"), &env, TIMEOUT, checks);
+                    let loaded = std::fs::read_to_string(&seen);
+                    let _ = std::fs::remove_dir_all(&guard);
+                    let ignored = |files: &str| files.is_empty() || Command::new("git").args(["check-ignore", "--"]).args(files.lines()).current_dir(cwd).stderr(Stdio::null()).output()
+                        .is_ok_and(|o| o.stdout.iter().filter(|b| **b == b'\n').count() == files.lines().count());
+                    loaded.is_ok_and(|files| ignored(&files)).then(|| found(&out))
+                };
+                let alone = format!(" -q --continue-on-collection-errors {}", files.join(" "));
+                let Some(mut bad) = run(&alone) else { return vec![] };
+                // the others pass there by themselves. One that does so here too fails by the way the whole suite runs: it reads
+                // pytest's own arguments (4 of bandit's), or another test left something behind. Whose doing that is, only the
+                // same run there tells. Bandit's came back as the change's, and the agent changed the program for them (2026-12-26)
+                let fine: Vec<&String> = there.into_iter().filter(|t| !bad.iter().any(|(b, _)| b == *t)).collect();
+                if !fine.is_empty() {
+                    let here = failures(&run_limited(cwd, &format!("{program}{alone}"), TIMEOUT, checks).1);
+                    let whole_only: Vec<&String> = fine.into_iter().filter(|t| !here.contains(t)).collect();
+                    if !whole_only.is_empty() {
+                        bad.extend(run(args).unwrap_or_default().into_iter().filter(|(t, _)| whole_only.contains(&t)));
+                    }
+                }
+                bad
             }
         }
     }
@@ -860,20 +922,20 @@ fn quoted(s: &(impl AsRef<str> + ?Sized)) -> String {
     format!("'{}'", s.as_ref().replace('\'', "'\\''"))
 }
 
-/// `run` in a git worktree of the last commit, in its folder for `cwd`. None without git or a commit.
-fn on_last_commit<T>(cwd: &Path, run: impl FnOnce(&Path) -> T) -> Option<T> {
+/// `run` in a git worktree of the commit without the run's change, in its folder for `cwd`. None without git or a commit.
+fn without_change<T>(cwd: &Path, checks: &Checks, run: impl FnOnce(&Path) -> T) -> Option<T> {
     let git = |args: &[&str]| Command::new("git").args(args).current_dir(cwd).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success());
     let folder = String::from_utf8(git(&["rev-parse", "--show-prefix"])?.stdout).ok()?;
     let folder = folder.trim_end_matches('\n').trim_end_matches('/');
     let dir = std::env::temp_dir().join(format!("tazuna-base-{}-{}", std::process::id(), crate::platform::random::<4>().iter().map(|b| format!("{b:02x}")).collect::<String>()));
-    git(&["worktree", "add", "--detach", "-q", &dir.to_string_lossy(), "HEAD"])?;
+    git(&["worktree", "add", "--detach", "-q", &dir.to_string_lossy(), checks.before().0])?;
     let r = run(&if folder.is_empty() { dir.clone() } else { dir.join(folder) });
     git(&["worktree", "remove", "--force", &dir.to_string_lossy()]);
     Some(r)
 }
 
-/// Of `tests` (failing now, with the output `raw`), those that fail on the last commit as well, for the same reason: run in a
-/// git worktree of HEAD. Only for tazuna's own commands (`Runner`); None where it cannot tell (no git, no worktree). What a
+/// Of `tests` (failing now, with the output `raw`), those that fail without the run's change as well, for the same reason: run
+/// in a git worktree of HEAD, or of the commit its own ones stand on (`Checks::since`). Only for tazuna's own commands (`Runner`); None where it cannot tell (no git, no worktree). What a
 /// commit says about a test is remembered for the session: the next fix round does not ask again.
 // ponytail: HEAD, not the tree as the session found it; changes the user had not committed count as the agent's
 fn failing_before(cwd: &Path, cmd: &str, tests: &[String], raw: &str, checks: &Checks) -> Option<Vec<String>> {
@@ -882,15 +944,16 @@ fn failing_before(cwd: &Path, cmd: &str, tests: &[String], raw: &str, checks: &C
     let runner = Runner::of(cwd, cmd)?;
     let git = |args: &[&str]| Command::new("git").args(args).current_dir(cwd).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success());
     // the folder in the repository ("" at its top), and the commit
-    let at = String::from_utf8(git(&["rev-parse", "--show-prefix", "HEAD"])?.stdout).ok()?;
+    let at = String::from_utf8(git(&["rev-parse", "--show-prefix", checks.before().0])?.stdout).ok()?;
     let (_, head) = at.trim_end_matches('\n').split_once('\n')?;
-    let key = |t: &str| (cwd.to_path_buf(), head.to_string(), t.to_string());
+    // (what does not build depends on the packages asked for)
+    let key = |t: &str| (cwd.to_path_buf(), head.to_string(), if t == "(build)" { format!("{t} {cmd}") } else { t.to_string() });
     let ask: Vec<String> = {
         let known = KNOWN.lock().ok()?;
         tests.iter().filter(|t| runner.asks(t) && !known.iter().any(|(k, _)| *k == key(t))).cloned().collect()
     };
     if !ask.is_empty() {
-        let bad = on_last_commit(cwd, |at| runner.failing(cwd, at, &ask, raw, checks))?;
+        let bad = without_change(cwd, checks, |at| runner.failing(cwd, at, &ask, raw, checks))?;
         if checks.stopped() {
             return None; // cut off: no answer to remember
         }
@@ -899,7 +962,152 @@ fn failing_before(cwd: &Path, cmd: &str, tests: &[String], raw: &str, checks: &C
     }
     let known = KNOWN.lock().ok()?;
     let there = |t: &str| known.iter().find(|(k, _)| *k == key(t)).and_then(|(_, why)| why.clone());
-    Some(tests.iter().filter(|t| there(t).is_some_and(|why| runner.reason(raw, t, cwd) == Some(why))).cloned().collect())
+    let mut old: Vec<String> = tests.iter().filter(|t| there(t).is_some_and(|why| runner.reason(raw, t, cwd) == Some(why))).cloned().collect();
+    // a test file of the change's own that cannot be loaded here for what keeps old ones from loading too (a package that is not
+    // installed): nothing of the change's. Seen on fastapi, where 435 others said the same (2026-12-26)
+    if let Runner::Pytest(..) = runner {
+        let file = |t: &str| !t.contains("::");
+        let reasons: Vec<String> = old.iter().filter(|t| file(t)).filter_map(|t| there(t)).collect();
+        let new = |t: &str| git(&["cat-file", "-e", &format!("{}:./{t}", checks.before().0)]).is_none();
+        let same: Vec<String> = tests.iter().filter(|t| file(t) && !old.contains(t) && runner.reason(raw, t, cwd).is_some_and(|w| reasons.contains(&w)) && new(t)).cloned().collect();
+        old.extend(same);
+    }
+    Some(old)
+}
+
+/// How the feedback begins where a failing `npm test` failed without the change too, and what each failure is remains open.
+const FAILED_BEFORE: &str = "This command fails without your change too";
+
+/// A failing `npm test` of tazuna's own, and how it does without the run's change. The programs behind it share no format, so
+/// what the two outputs say about failures is compared line by line: nothing new, and the failures are not the change's. Where
+/// that stays open the agent gets both. Without it every old failure was the change's: in 6 of 6 failed checks on three
+/// projects the agent repaired tests nobody had asked about (one needs the internet) or looked for a fault of its own that was
+/// not there (2026-12-26).
+// ponytail: the whole suite again, once for a commit and a command; a runner that names one test would need its own words
+fn npm_before(mut o: Outcome, raw: &str, cwd: &Path, checks: &Checks) -> Outcome {
+    type Known = ((std::path::PathBuf, String, String), (Option<i32>, Vec<String>, String)); // (folder, commit, command): exit code, its failure lines, its end
+    static KNOWN: std::sync::Mutex<Vec<Known>> = std::sync::Mutex::new(Vec::new());
+    let known = || KNOWN.lock().unwrap_or_else(|e| e.into_inner());
+    if o.ok || o.no_tests || o.timed_out || o.cannot_run || checks.stopped() {
+        return o;
+    }
+    let Some(packages) = npm_packages(&o.cmd) else { return o };
+    let (commit, words) = checks.before();
+    let Some(head) = Command::new("git").args(["rev-parse", "--verify", "-q", commit]).current_dir(cwd).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()
+        .filter(|o| o.status.success()).and_then(|o| String::from_utf8(o.stdout).ok()) else { return o };
+    let key = (cwd.to_path_buf(), head, o.cmd.clone());
+    let seen = known().iter().find(|(k, _)| *k == key).map(|(_, v)| v.clone());
+    let Some((code, before, end)) = seen.or_else(|| {
+        let then = without_change(cwd, checks, |at| {
+            let links = link_modules(cwd, at, &packages)?;
+            let (code, out, _) = run_limited(at, &o.cmd, TIMEOUT, checks);
+            // before git removes the tree: what they point to stays
+            links.iter().for_each(|l| { let _ = std::fs::remove_file(l); });
+            Some((code, failure_notes(&out, at).into_iter().map(|(n, _)| n).collect::<Vec<_>>(), {
+                let out = trim(&out);
+                crate::outcap::head_tail(&out, 2500, 0, |n| format!("[... {n} lines trimmed ...]")).unwrap_or(out)
+            }))
+        })??;
+        if checks.stopped() {
+            return None;
+        }
+        known().push((key, then.clone()));
+        Some(then)
+    }) else { return o };
+    if code == Some(0) {
+        o.output = format!("It passes on {words}, without your change.\n\n{}", o.output);
+        return o;
+    }
+    if code.is_none() {
+        return o; // ran out of time there
+    }
+    let now = failure_notes(raw, cwd);
+    let mut left = before;
+    let new = now.iter().any(|(n, _)| left.iter().position(|l| l == n).map(|i| left.swap_remove(i)).is_none());
+    if !now.is_empty() && !new {
+        let mut names: Vec<String> = now.into_iter().filter_map(|(_, name)| name).collect();
+        names.dedup();
+        o.ok = true;
+        o.output = format!("{} fail on {words} too, without this change: left alone", listed(&names));
+        o.preexisting = names;
+    } else {
+        o.output = format!("{FAILED_BEFORE}, on {words}, where its output ends:\n\n{end}\n\nWith your change:\n\n{}", o.output);
+    }
+    o
+}
+
+/// The packages tazuna's own `npm test` commands (`detect`) run in, "" for the folder itself; None for any other command.
+fn npm_packages(cmd: &str) -> Option<Vec<&str>> {
+    if cmd == NPM {
+        return Some(vec![""]);
+    }
+    cmd.split(" && ").map(|c| c.strip_prefix("npm --prefix ")?.strip_suffix(" test --silent").filter(|d| safe_path(d))).collect()
+}
+
+/// Gives `at`, another tree of the project in `cwd`, the packages installed here: links to each `node_modules`, up to the
+/// repository's top. None where they would bring the changed code along (a package of the repository, linked into it), and on
+/// Windows, whose links to folders git may follow as it removes the tree.
+fn link_modules(cwd: &Path, at: &Path, packages: &[&str]) -> Option<Vec<std::path::PathBuf>> {
+    let mut dirs: Vec<(std::path::PathBuf, std::path::PathBuf)> = packages.iter().filter(|p| !p.is_empty()).map(|p| (cwd.join(p), at.join(p))).collect();
+    for (from, to) in cwd.ancestors().zip(at.ancestors()) {
+        dirs.push((from.into(), to.into()));
+        if to.join(".git").exists() {
+            break;
+        }
+    }
+    let top = dirs.last()?.0.canonicalize().ok()?;
+    let mut links = vec![];
+    for (from, to) in dirs {
+        let (from, to) = (from.join("node_modules"), to.join("node_modules"));
+        if !from.is_dir() || std::fs::symlink_metadata(&to).is_ok() || !to.parent().is_some_and(Path::is_dir) {
+            continue;
+        }
+        let entries = |d: &Path| std::fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).collect::<Vec<_>>();
+        let own = |p: &Path| p.is_symlink() && p.canonicalize().is_ok_and(|t| t.strip_prefix(&top).is_ok_and(|t| !t.components().any(|c| c.as_os_str() == "node_modules")));
+        let scoped = |p: &Path| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('@'));
+        if entries(&from).iter().any(|p| own(p) || scoped(p) && entries(p).iter().any(|p| own(p))) || !link(&from, &to) {
+            links.iter().for_each(|l| { let _ = std::fs::remove_file(l); });
+            return None;
+        }
+        links.push(to);
+    }
+    Some(links)
+}
+
+#[cfg(unix)]
+fn link(from: &Path, to: &Path) -> bool {
+    std::os::unix::fs::symlink(from, to).is_ok()
+}
+
+#[cfg(not(unix))]
+fn link(_: &Path, _: &Path) -> bool {
+    false
+}
+
+/// What a JavaScript test output says about failures, whichever program wrote it: the lines that mark a failed test and those
+/// that speak of an error, each to compare (no colours, times, digits or folder) and, where it names a test, to show.
+fn failure_notes(out: &str, root: &Path) -> Vec<(String, Option<String>)> {
+    const MARKS: [&str; 8] = ["FAIL ", "● ", "✕ ", "✖ ", "✗ ", "× ", "✘ ", "not ok "];
+    let mut v: Vec<(String, Option<String>)> = out.lines().filter_map(|l| {
+        let l = crate::strip_ansi(l);
+        let l = l.trim();
+        // mocha's "1) the test"
+        let numbered = l.split_once(") ").filter(|(n, _)| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit())).map(|(_, t)| t);
+        let name = numbered.or_else(|| MARKS.iter().find_map(|m| l.strip_prefix(m)));
+        let low = l.to_lowercase();
+        // (a line of a stack trace names functions and files, from here or from the other tree)
+        let frame = ["at ", "❯ "].iter().any(|f| l.starts_with(f));
+        (name.is_some() || !frame && ["error", "expected", "received"].iter().any(|w| low.contains(w))).then(|| {
+            let kept: Vec<&str> = l.split_whitespace().filter(|w| !timing(w)).collect();
+            (plain(&kept.join(" "), root), name.map(|n| n.trim().to_string()))
+        })
+    }).collect();
+    v.sort();
+    // vitest and jest name a failure again under "FAIL", with its file
+    if v.iter().any(|(n, _)| n.starts_with("FAIL ")) {
+        v.iter_mut().filter(|(n, _)| !n.starts_with("FAIL ")).for_each(|(_, name)| *name = None);
+    }
+    v
 }
 
 /// Experiment (TAZUNA_BASELINE): the module's tests on the last commit, in a worktree of HEAD, started with the task. The
@@ -955,6 +1163,12 @@ fn run_env(cwd: &Path, cmd: &str, env: &[(&str, std::ffi::OsString)], limit: Dur
         return (None, String::new(), 0.0);
     }
     let mut command = crate::platform::shell(&format!("{cmd} 2>&1"), &[]);
+    if cmd.contains("pytest") {
+        // the summary names the failures (`pytest_failures`), whatever the project asks of it: httpx's `-rxXs` left them out,
+        // so what failed before was the change's. In the environment: a test may read pytest's own arguments
+        let own = std::env::var("PYTEST_ADDOPTS").unwrap_or_default();
+        command.env("PYTEST_ADDOPTS", format!("{own} -rfE").trim_start());
+    }
     command.current_dir(cwd).envs(checks.go_tmp.iter().map(|d| ("GOTMPDIR", d))).envs(env.iter().map(|(k, v)| (k, v))).stdin(Stdio::null()).stdout(Stdio::piped());
     let child = match &checks.work {
         None => crate::platform::spawn_tree_here(&mut command),
@@ -1028,8 +1242,13 @@ fn trim(out: &str) -> String {
 /// The message that sends a failure back to claude: what failed and what to do. No round count: "round 2 of 2" pushed a
 /// DeepSeek run at thinking off to give up mid-debug and leave its `DBG` prints in the diff (hugo, judged 1.5-2, 2026-11-28).
 pub fn feedback(o: &Outcome) -> String {
+    let ask = if o.output.starts_with(FAILED_BEFORE) {
+        "Fix what fails because of your change, and nothing else: a failure that was there before stays as it is. If your change broke nothing, change nothing. Finish with a short summary."
+    } else {
+        "Fix the cause of these failures, run the tests again, and finish with a short summary."
+    };
     format!(
-        "Verification failed: `{}` exited with {}.\n\n```\n{}\n```\n\nFix the cause of these failures, run the tests again, and finish with a short summary.{}",
+        "Verification failed: `{}` exited with {}.\n\n```\n{}\n```\n\n{ask}{}",
         o.cmd,
         o.code.map_or("a timeout".into(), |c| format!("code {c}")),
         o.output,
@@ -1057,7 +1276,8 @@ pub fn scratch_test(path: &str) -> bool {
 /// scratch test files (`scratch_test`). DeepSeek runs left both in their diffs
 /// (`fmt.Fprintf(os.Stderr, "DBG ...")`, zz_dbg_test.go; 2026-11-28).
 // ponytail: line patterns, not a parser; a pre-existing uncommitted print in a file the run changed counts as added
-pub fn leftovers(cwd: &Path, changed: &[String]) -> Vec<String> {
+/// `base`: what the run's own commits stand on, where it made some.
+pub fn leftovers(cwd: &Path, changed: &[String], base: Option<&str>) -> Vec<String> {
     let git = |args: &[&str]| {
         Command::new("git").arg("-C").arg(cwd).args(args).stdin(Stdio::null()).stderr(Stdio::null()).output().ok()
             .filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
@@ -1074,7 +1294,11 @@ pub fn leftovers(cwd: &Path, changed: &[String]) -> Vec<String> {
     let git = |args: &[&str]| git(&[args, &["--"], &only.iter().map(String::as_str).collect::<Vec<_>>()[..]].concat());
     let (mut out, mut files) = (vec![], std::collections::BTreeMap::<String, (Vec<String>, Vec<String>)>::new());
     // new files (untracked, or added to the index); an untracked one is not in `git diff HEAD`: every line of it is added
-    for l in git(&["status", "--porcelain", "-uall"]).lines().filter(|l| l.starts_with("??") || l.starts_with('A')) {
+    // (and those in its commits)
+    let committed = base.map(|b| git(&["diff", b, "--name-only", "--no-relative", "--diff-filter=A"])).unwrap_or_default();
+    let status = git(&["status", "--porcelain", "-uall"]);
+    let status = status.lines().filter(|l| l.starts_with("??") || l.starts_with('A') && base.is_none());
+    for l in status.map(String::from).chain(committed.lines().map(|p| format!("A  {p}"))) {
         let p = l.get(3..).unwrap_or_default().trim_matches('"');
         if !mine(p) || !code(p) {
             continue;
@@ -1090,7 +1314,7 @@ pub fn leftovers(cwd: &Path, changed: &[String]) -> Vec<String> {
         }
     }
     let (mut at, mut header) = (None, false);
-    for l in git(&["diff", "HEAD", "--no-color", "--no-ext-diff", "-U0"]).lines() {
+    for l in git(&["diff", base.unwrap_or("HEAD"), "--no-color", "--no-ext-diff", "-U0"]).lines() {
         if l.starts_with("diff --git") {
             (at, header) = (None, true);
         } else if header {
@@ -1239,7 +1463,7 @@ mod tests {
         w("web/x.ts", "export const x = 1;\nconsole.log(x);\n");
         w("untouched.go", "package a\n\nfunc U() { println(\"not this run's\") }\n");
         let changed: Vec<String> = ["a.go", "b.go", "a_test.go", "c.go", "zz_dbg_test.go", "tmp_ret_test.go", "real_test.go", "web/x.ts"].map(String::from).to_vec();
-        let mut found = leftovers(&dir, &changed);
+        let mut found = leftovers(&dir, &changed, None);
         found.sort();
         assert_eq!(found, [
             "a.go: fmt.Fprintf(os.Stderr, \"DBG x=%v\\n\", 1)",
@@ -1250,13 +1474,49 @@ mod tests {
             "zz_dbg_test.go: a scratch test file",
         ]);
         let others: Vec<String> = changed.iter().filter(|p| !p.starts_with('a') && !p.starts_with('b')).cloned().collect();
-        assert!(leftovers(&dir, &others).iter().all(|f| !f.starts_with("a.go") && !f.starts_with("b.go")), "asked about its own files only");
-        assert!(leftovers(&dir, &["README.md".to_string()]).is_empty(), "no code changed: nothing to look at");
+        assert!(leftovers(&dir, &others, None).iter().all(|f| !f.starts_with("a.go") && !f.starts_with("b.go")), "asked about its own files only");
+        assert!(leftovers(&dir, &["README.md".to_string()], None).is_empty(), "no code changed: nothing to look at");
         let note = leftovers_note(&found);
         assert!(note.contains("- b.go: println(\"here\")") && note.contains("Remove each one the task does not need"), "{note}");
         // cleaned up: nothing left
         sh("git checkout -q -- a.go b.go && rm c.go zz_dbg_test.go tmp_ret_test.go web/x.ts");
-        assert!(leftovers(&dir, &changed).is_empty());
+        assert!(leftovers(&dir, &changed, None).is_empty());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The run committed its change: HEAD holds it, so the checks look at what its commits stand on.
+    #[test]
+    fn a_committed_change_is_compared_with_what_it_stands_on() {
+        if no_go() {
+            return;
+        }
+        let test = |a: &str| format!("package x\n\nimport \"testing\"\n\nfunc TestOld(t *testing.T) {{ t.Fatal(\"no git-lfs\") }}\n\nfunc TestA(t *testing.T) {{ {a} }}\n");
+        let dir = project("committed", &[("go.mod", "module x\n\ngo 1.21\n"), ("a.go", "package x\n"), ("a_test.go", &test(""))]);
+        let sh = |c: &str| {
+            let o = crate::platform::shell(c, &[]).current_dir(&dir).stderr(Stdio::null()).output().unwrap();
+            assert!(o.status.success(), "{c}");
+            String::from_utf8(o.stdout).unwrap().trim().to_string()
+        };
+        let base = sh("git rev-parse HEAD");
+        std::fs::write(dir.join("a.go"), "package x\n\nfunc A() { println(\"DBG\") }\n").unwrap();
+        std::fs::write(dir.join("a_test.go"), test("t.Fatal(\"broken\")")).unwrap();
+        std::fs::write(dir.join("zz_dbg_test.go"), "package x\n").unwrap();
+        let changed: Vec<String> = ["a.go", "a_test.go", "zz_dbg_test.go"].map(String::from).to_vec();
+        let found = leftovers(&dir, &changed, None);
+        assert_eq!(found.len(), 2, "{found:?}");
+        sh("git add -A && git -c user.name=t -c user.email=t@t commit -qm work");
+        assert!(leftovers(&dir, &changed, None).is_empty(), "nothing differs from HEAD");
+        assert_eq!(leftovers(&dir, &changed, Some(&base)), found);
+        let run = |checks: &Checks| check(&dir, Some("go test ./".into()), None, checks);
+        let o = run(&Checks::default());
+        assert!(o.ok && o.preexisting.len() == 2, "HEAD has the broken test too: {:?} {}", o.preexisting, o.output);
+        let o = run(&Checks::default().since(Some(base.clone())));
+        assert!(!o.ok && o.preexisting == ["TestOld"] && o.output.contains("TestOld also fail on the commit you started from, without your change") && o.output.contains("Fix TestA."), "{:?} {}", o.preexisting, o.output);
+        // git's empty tree (a repository's first commit is the run's) has no commit to go back to: every failure counts
+        let empty = sh("git hash-object -t tree --stdin < /dev/null");
+        let o = run(&Checks::default().since(Some(empty)));
+        assert!(!o.ok && o.preexisting.is_empty(), "{:?} {}", o.preexisting, o.output);
+        assert_eq!(sh("git worktree list").lines().count(), 1, "no work tree left behind");
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -1502,6 +1762,128 @@ mod tests {
     }
 
     #[test]
+    fn a_python_failure_is_compared_however_the_project_runs_its_tests() {
+        if !Command::new("python3").args(["-c", "import pytest"]).stderr(Stdio::null()).status().is_ok_and(|s| s.success()) {
+            return;
+        }
+        // httpx: a summary without the failures. Bandit: a test that reads pytest's own arguments, so it fails only when the
+        // whole suite runs. The third depends on the change in the same way
+        let dir = project("pytest-ways", &[("pytest.ini", "[pytest]\naddopts = -rxXs\n"), ("mod.py", "def f(): return 1\n"), (".gitignore", "__pycache__\n.pytest_cache\n"),
+            ("tests/test_a.py", "def test_net():\n    raise OSError('no network')\n"),
+            ("tests/test_b.py", "import sys\n\ndef test_args():\n    assert any('test_b.py' in a for a in sys.argv), 'no target'\n"),
+            ("tests/test_c.py", "import sys\nfrom mod import f\n\ndef test_both():\n    assert f() == 1 or any('test_c.py' in a for a in sys.argv)\n")]);
+        let check = |f: &str| {
+            std::fs::write(dir.join("mod.py"), format!("def f(): return {f}\n")).unwrap();
+            super::check(&dir, command(&Mode::Auto, &dir, &["mod.py".into()]), None, &Checks::default())
+        };
+        let o = check("2 - 1");
+        assert!(o.ok || o.cannot_run, "{:?} {}", o.failed, o.output);
+        assert_eq!(o.preexisting, ["tests/test_a.py::test_net", "tests/test_b.py::test_args"]);
+        let o = check("22");
+        assert!(!o.ok && o.preexisting.len() == 2 && o.output.contains("Fix tests/test_c.py::test_both."), "{:?} {}", o.preexisting, o.output);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_new_test_file_that_fails_to_load_like_the_old_ones_is_not_the_changes() {
+        if !Command::new("python3").args(["-c", "import pytest"]).stderr(Stdio::null()).status().is_ok_and(|s| s.success()) {
+            return;
+        }
+        // fastapi: a package of the tests is not installed, so none of the files that need it loads
+        let needs = "import not_installed_here\n\ndef test_x(): pass\n";
+        let dir = project("pytest-new-file", &[("mod.py", "def f(): return 1\n"), (".gitignore", "__pycache__\n.pytest_cache\n"),
+            ("tests/test_a.py", "from mod import f\n\ndef test_f(): assert f() == 1\n"), ("tests/test_b.py", needs), ("tests/test_c.py", "def test_c(): pass\n")]);
+        let check = || super::check(&dir, command(&Mode::Auto, &dir, &["mod.py".into()]), None, &Checks::default());
+        std::fs::write(dir.join("tests/test_new.py"), needs).unwrap();
+        let o = check();
+        assert!(o.ok && o.preexisting == ["tests/test_b.py", "tests/test_new.py"], "{:?} {}", o.preexisting, o.output);
+        // one that cannot be loaded for a reason of its own
+        std::fs::write(dir.join("tests/test_new.py"), "from mod import nope\n\ndef test_x(): pass\n").unwrap();
+        let o = check();
+        assert!(!o.ok && o.preexisting == ["tests/test_b.py"] && o.output.contains("Fix tests/test_new.py."), "{:?} {}", o.preexisting, o.output);
+        // an old file that did load, and no longer does
+        std::fs::write(dir.join("tests/test_new.py"), needs).unwrap();
+        std::fs::write(dir.join("tests/test_c.py"), needs).unwrap();
+        let o = check();
+        assert!(!o.ok && o.preexisting == ["tests/test_b.py", "tests/test_new.py"] && o.output.contains("Fix tests/test_c.py."), "{:?} {}", o.preexisting, o.output);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_package_that_did_not_build_before_is_not_the_changes() {
+        if no_go() {
+            return;
+        }
+        // arcane: a frontend that is built into the program, and is not there in a fresh checkout
+        let dir = project("go-unbuilt", &[("go.mod", "module x\n\ngo 1.21\n"), ("web/web.go", "package web\n\nimport \"embed\"\n\n//go:embed all:dist\nvar FS embed.FS\n"),
+            ("a/a.go", "package a\n\nimport \"x/web\"\n\nvar FS = web.FS\n"), ("a/a_test.go", "package a\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) {}\n"),
+            ("b/b.go", "package b\n\nfunc F() int { return 1 }\n"), ("b/b_test.go", "package b\n\nimport \"testing\"\n\nfunc TestB(t *testing.T) { if F() != 1 { t.Fatal(F()) } }\n")]);
+        let check = |cmd: &str| super::check(&dir, Some(cmd.into()), None, &Checks::default());
+        let o = check("go test ./a/ ./b/");
+        assert!(o.ok && o.preexisting == ["(build)"] && o.output.starts_with("packages that do not build fail on the last commit too"), "{:?} {}", o.preexisting, o.output);
+        let o = check("go test ./a/");
+        assert!(!o.ok && o.cannot_run, "nothing was tested: {}", o.output);
+        std::fs::write(dir.join("b/b.go"), "package b\n\nfunc F() int { return 2 }\n").unwrap();
+        let o = check("go test ./a/ ./b/");
+        assert!(!o.ok && o.preexisting == ["(build)"] && o.output.contains("Fix TestB."), "{:?} {}", o.preexisting, o.output);
+        // another reason
+        std::fs::write(dir.join("b/b.go"), "package b\n\nfunc F() int { return nope }\n").unwrap();
+        let o = check("go test ./a/ ./b/");
+        assert!(!o.ok && o.preexisting.is_empty() && o.output.contains("undefined: nope"), "{:?} {}", o.preexisting, o.output);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn npm_tests_are_compared_with_how_they_did_before() {
+        if !Command::new("npm").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_ok_and(|s| s.success()) {
+            return;
+        }
+        // the runner is an installed package, and knows the project by its folder
+        let runner = "cat out.txt; echo \"   Start at  $(date +%H:%M:%S)\"; ! grep -q FAIL out.txt\n";
+        let old = " \u{1b}[31m×\u{1b}[39m default options 12ms\n FAIL  test/a.test.ts > default options\nFetchError: no internet\n ❯ failureErrorWithLog here/main.js:3\n";
+        let make = |name: &str, out: &str| project(name, &[("package.json", "{\"scripts\": {\"test\": \"sh node_modules/run/run.sh\"}}"), (".gitignore", "node_modules\n"), ("out.txt", out)]);
+        let install = |dir: &Path| {
+            std::fs::create_dir_all(dir.join("node_modules/run")).unwrap();
+            std::fs::write(dir.join("node_modules/run/run.sh"), runner).unwrap();
+        };
+        let check = |dir: &Path, out: &str| {
+            std::fs::write(dir.join("out.txt"), out).unwrap();
+            super::check(dir, Some(NPM.into()), None, &Checks::default())
+        };
+        let dir = make("npm-old", old);
+        install(&dir);
+        let o = check(&dir, &old.replace("12ms", "340ms").replace("here/", "../there/"));
+        assert!(o.ok && o.preexisting == ["test/a.test.ts > default options"] && o.output.contains("fail on the last commit too"), "{:?} {}", o.preexisting, o.output);
+        assert!(dir.join("node_modules/run/run.sh").exists(), "what is installed stays");
+        let o = check(&dir, &format!("{old} FAIL  test/b.test.ts > new\nAssertionError: expected 1 to be 2\n"));
+        assert!(!o.ok && o.preexisting.is_empty() && o.output.starts_with("This command fails without your change too, on the last commit, where its output ends:") && o.output.contains("test/b.test.ts > new"), "{}", o.output);
+        let said = feedback(&o);
+        assert!(said.contains("a failure that was there before stays as it is") && !said.contains("Fix the cause of these failures"), "{said}");
+        assert_eq!(failure_key(&o), failure_key(&check(&dir, &format!("{old} FAIL  test/c.test.ts > other\nError: x\n"))), "one round for it");
+        // the same test for another reason
+        let o = check(&dir, &old.replace("no internet", "no such option"));
+        assert!(!o.ok && o.output.starts_with("This command fails without your change too"), "{}", o.output);
+        std::fs::remove_dir_all(&dir).ok();
+
+        // the repository's own package, linked into node_modules: the changed code would run there too, so nothing is compared
+        let dir = make("npm-own", old);
+        install(&dir);
+        std::fs::create_dir_all(dir.join("lib")).unwrap();
+        std::fs::create_dir_all(dir.join("node_modules/@own")).unwrap();
+        std::os::unix::fs::symlink(dir.join("lib"), dir.join("node_modules/@own/lib")).unwrap();
+        let o = check(&dir, old);
+        assert!(!o.ok && o.preexisting.is_empty() && o.output.contains("no internet") && !o.output.contains("last commit"), "{}", o.output);
+        std::fs::remove_dir_all(&dir).ok();
+
+        let dir = make("npm-new", "fine\n");
+        install(&dir);
+        let o = check(&dir, old);
+        assert!(!o.ok && o.output.starts_with("It passes on the last commit, without your change.") && feedback(&o).contains("Fix the cause of these failures"), "{}", o.output);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn failures_and_their_reasons_are_read_as_cargo_and_pytest_write_them() {
         let cargo = "\nrunning 3 tests\n.F.\nfailures:\n\n---- signals::dir stdout ----\n\nthread 'signals::dir' (77) panicked at tests/signals.rs:12:5:\ncannot open /tmp/x/run/1000\nnote: run with `RUST_BACKTRACE=1`\n\n\
             ---- other stdout ----\nfailures:\nError: Os { code: 2 }\n\n\nfailures:\n    other\n    signals::dir\n\ntest result: FAILED. 1 passed; 2 failed; 0 ignored\n\nerror: test failed, to rerun pass `-p just --test integration`\n";
@@ -1513,9 +1895,12 @@ mod tests {
             ___ ERROR collecting tests/test_b.py ___\nImportError while importing\nE   ModuleNotFoundError: No module named 'aiohttp'\n=== short test summary info ===\nFAILED tests/test_a.py::TestC::test_x[a - 1] - assert 2 == 1\nERROR tests/test_b.py\n\
             !!!! Interrupted: 1 error during collection !!!!\n=== 1 failed, 2 passed, 1 error in 0.10s ===\n";
         assert_eq!(failures(pytest), ["tests/test_a.py::TestC::test_x[a - 1]", "tests/test_b.py"]);
-        let why = |t: &str| Runner::Pytest(String::new()).reason(pytest, t, root);
+        let why = |t: &str| Runner::Pytest(String::new(), "").reason(pytest, t, root);
         assert_eq!([why("tests/test_a.py::TestC::test_x[a - 1]").as_deref(), why("tests/test_b.py").as_deref(), why("tests/test_c.py::test_y").as_deref()],
             [Some("assert  == "), Some("ModuleNotFoundError: No module named 'aiohttp'"), None]);
+        // testtools writes its errors itself
+        let own = "=== FAILURES ===\n___ Tool.test_no_repo ___\nNOTE: Incompatible Exception Representation, displaying natively:\n\ntesttools.testresult.real._StringException: Traceback (most recent call last):\n  File \"/tmp/x/tests/test_t.py\", line 205, in test_no_repo\n    self.error(str(err))\nSystemExit: 2\n\n--- Captured stderr call ---\nusage: bandit\n=== short test summary info ===\nFAILED tests/test_t.py::Tool::test_no_repo\n";
+        assert_eq!(Runner::Pytest(String::new(), "").reason(own, "tests/test_t.py::Tool::test_no_repo", root).as_deref(), Some("SystemExit: "));
         assert!(any_passed(pytest) && any_passed(cargo) && !any_passed("test result: FAILED. 0 passed; 2 failed") && !any_passed("=== 3 errors in 0.2s ==="));
     }
 
@@ -1546,13 +1931,13 @@ mod tests {
         let failed = |names: &[&str]| Outcome { cmd: "go test ./a/".into(), ok: false, no_tests: false, timed_out: false, cannot_run: false, code: Some(1), secs: 1.0,
             output: "the failure".into(), failed: names.iter().map(|s| s.to_string()).collect(), preexisting: vec![] };
         let old = |names: &[&str]| { let v: Vec<String> = names.iter().map(|s| s.to_string()).collect(); move |_: &Outcome| Some(v) };
-        let o = preexisting(failed(&["TestA"]), "", old(&["TestA"]));
+        let o = preexisting(failed(&["TestA"]), "", "the last commit", old(&["TestA"]));
         assert!(o.ok && o.preexisting == ["TestA"] && o.output.contains("left alone"), "{}", o.output);
-        let o = preexisting(failed(&["TestA", "TestB"]), "", old(&["TestA"]));
+        let o = preexisting(failed(&["TestA", "TestB"]), "", "the last commit", old(&["TestA"]));
         assert!(!o.ok && o.output.starts_with("TestA also fail on the last commit") && o.output.contains("Fix TestB.") && o.output.ends_with("the failure"), "{}", o.output);
-        let o = preexisting(failed(&["TestB"]), "", old(&[]));
+        let o = preexisting(failed(&["TestB"]), "", "the last commit", old(&[]));
         assert!(!o.ok && o.preexisting.is_empty() && o.output == "the failure", "new failures stay as they were");
-        let o = preexisting(failed(&["(build)", "TestA"]), "", |_| panic!("a build failure is never the last commit's"));
+        let o = preexisting(failed(&["(build)", "TestA"]), "", "the last commit", |_| None);
         assert!(!o.ok);
     }
 
@@ -1563,23 +1948,23 @@ mod tests {
             Outcome { cmd: "go test ./a/".into(), ok: false, no_tests: false, timed_out: false, cannot_run: false, code: Some(1), secs: 1.0, output, failed, preexisting: vec![] } };
         let out = format!("{noise}--- FAIL: TestOld (0.10s)\n    old_test.go:3: git lfs is not here\n--- FAIL: TestNew (0.20s)\n    new_test.go:9:\n        \tError:  not equal\n    --- FAIL: TestNew/sub (0.10s)\n        new_test.go:12: want 1\n{noise}FAIL\nFAIL\tx/tests\t462.4s\n");
         assert!(!trim(&out).contains("TestNew"), "the cut loses it");
-        let o = preexisting(run(&out), &out, |_| Some(vec!["TestOld".into()]));
+        let o = preexisting(run(&out), &out, "the last commit", |_| Some(vec!["TestOld".into()]));
         assert!(!o.ok && o.output.contains("Fix TestNew.") && o.output.contains("Failing: TestNew") && o.output.contains("\tError:  not equal") && o.output.contains("new_test.go:12: want 1"), "{}", o.output);
         assert!(!o.output.contains("git lfs is not here") && !o.output.contains("TestOther") && o.output.len() < 700, "nothing else: {}", o.output);
         // a crash with its trace, and a package that did not build
         let out = format!("{noise}--- FAIL: TestCrash (0.00s)\npanic: boom [recovered]\n\ngoroutine 7 [running]:\nx.F()\n\t/x/f.go:3 +0x1\nFAIL\tx/a\t0.1s\n{noise}");
-        let o = preexisting(run(&out), &out, |_| None);
+        let o = preexisting(run(&out), &out, "the last commit", |_| None);
         assert!(o.output.contains("Failing: TestCrash") && o.output.contains("panic: boom") && o.output.contains("/x/f.go:3"), "{}", o.output);
         let out = format!("{noise}# x/a\na/a.go:3:1: undefined: Foo\nFAIL\tx/a [build failed]\n{noise}");
-        let o = preexisting(run(&out), &out, |_| panic!("a build failure is never the last commit's"));
+        let o = preexisting(run(&out), &out, "the last commit", |_| None);
         assert!(o.output.contains("a/a.go:3:1: undefined: Foo") && o.output.contains("[build failed]") && !o.output.contains("TestOther"), "{}", o.output);
         // many failures: every name, and no more text than before
         let many: String = (0..40).map(|i| format!("--- FAIL: TestM{i} (0.00s)\n{}", "    m_test.go:1: a long line of a log\n".repeat(100))).collect();
-        let o = preexisting(run(&many), &many, |_| None);
+        let o = preexisting(run(&many), &many, "the last commit", |_| None);
         assert!(o.output.contains("TestM29 and 10 more") && o.output.len() < MAX_CHARS + 1500, "{}", o.output.len());
         // a short output stays as it is
         let out = "--- FAIL: TestB (0.00s)\n    b_test.go:9: want 1\nFAIL\nFAIL\tx/b\t0.1s\n";
-        assert_eq!(preexisting(run(out), out, |_| None).output, trim(out));
+        assert_eq!(preexisting(run(out), out, "the last commit", |_| None).output, trim(out));
     }
 
     #[test]

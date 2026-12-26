@@ -83,7 +83,7 @@ Two paths, chosen by where the code may go (`--data trusted|any`):
 ## Next
 
 **The user's next features** (2026-12-24, order and reasons in the decision log): finding earlier conversations
-(0.13.0); automations, prompts on a schedule (0.14.0); the phone, with a way to this computer from any network (built as 0.18.0, docs/PHONE.md, through Tailscale; the relay serves the user's own computers; waits for the user's own test and word); the website, with
+(0.13.0); automations, prompts on a schedule (0.14.0); the phone, with a way to this computer from any network (0.18.0, docs/PHONE.md, through Tailscale; the relay serves the user's own computers); the website, with
 sign-in and synced usage (both built, the sign-in online for the user alone; docs/SYNC.md), settings later. Each is designed first, and measured where it touches tokens or quality.
 
 1. **Daily-driver gaps** (the user's bar for real use: "not comfortable yet"). Done in 0.0.18: permission modes and plan
@@ -331,6 +331,7 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 | Thorough lane on the own loop: plan, implement, verify as three messages (`…ph` arms, TAZUNA_NO_NUDGE; rounds sp, sw) | Caffeine: 6.96 vs 6.25 (5 of 6 tasks better), +37% cost, +32% time; SWE-2.1: 6.70 vs 6.77 (7 better, 4 worse), +52% time | helps on one model, flat on another: no slider; a third model first if it comes back |
 | Own loop without the pass note (`TAZUNA_NO_GREEN`, round ng: DeepSeek V4.1 Flash 1017 high on Qwen Cloud, tazuna 0.1.239, 12 tasks x 3, six of them judged, 2026-11-30) | Sol judge 6.79 vs 6.79, turns +41% (82 vs 58 a run on the judged tasks), all hidden tests 11 vs 12 of 18 | the note costs no quality and saves the checking it cuts short: it stays at high and max (thinking off sends none since 0.1.236) |
 | Own-loop self-review (`--self-review` on the own loop, round qs, 12 tasks x 3, 2026-11-30) | no gain on the 10 of 12 tasks no arm read reference material on (CHANGELOG, bench leak 2026-11-30); no fuller numbers recorded | stays off |
+| Own-loop review against the request, sentence by sentence, with the whole suite once (DeepSWE, 22 tasks, mortera-cloud low, 44 pairs, 2026-12-26) | 32 vs 33 passed, +42% calls, +55% time; graded before and after the review 42 of 46 runs the same, one saved, one broken | the second no for this idea (first 2026-11-30): out again; not a third time without a model that profits from it |
 | Own loop: the final check also tests the packages that import a changed one (`TAZUNA_VERIFY_IMPORTERS`, round oa, 12 tasks x 3, 2026-11-30) | judge 6.91 vs 7.03, +73% time (CHANGELOG 0.1.238); no gain on the 4 of 12 tasks clean after the bench leak | more test time for nothing: stays off; two packages with a time limit came back in 0.16.7 (decision log 2026-12-25) |
 | t3code as a rival (0.1.7, 2026-11-08, one-line fix, Opus 5.5 medium) | first call 34.7k tokens vs 17.6k for stock `claude -p`, ~725 MB RAM vs 250 MB (its server alone 418 MB idle) | on Claude it runs the `claude` CLI through the Agent SDK with Claude Code's full prompt plus its own Artifact tool (33.7k chars); nothing leaner to borrow. Its idle compaction before the cache expires is parked |
 | Context Mode (mksglu/context-mode 2.2.20: big tool outputs kept in a local store, the agent searches it; Haiku 5.5 low, 2026-12-14) | Go PRs: +28% calls for tazuna and Claude Code alike, tazuna +52% cost, Claude Code +1%, hidden tests 41 vs 46 and 49 vs 52; analyses: +57% calls, +23% cost, quality level | big outputs are 4-11% of what tazuna's Claude runs re-read; it cut reads as small as a 4 KB README and the model searched for the rest (as rtk and the bash cap: less output, more calls) |
@@ -341,6 +342,9 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-26, a license of tazuna's own: free to use, at work too, the code there to read, all other rights kept (the user: not open source yet). Until now there was none, so nobody had a clear right even to use it, and the
+  desktop app's `Cargo.toml` said MIT by mistake. MIT, Apache 2.0 or the FSL can still follow; none of them can be taken back for a version that is out. The downloads carry LICENSE and THIRD-PARTY-LICENSES.txt, which
+  `desktop/scripts/credits.mjs` writes from what is built (`release.sh` checks it). Open: OpenAI's guide describes the ChatGPT sign-in as one for "open-source and locally hosted apps"; its terms don't ask for a license.
 - 2026-12-25, a chat's reply that opens with "past my training, so I don't know" is a hand-off as well (the user: other harnesses "wouldve searched about it directly", people "might think tazuna is dumber because of this chat mode"). By its wording,
   since the prompt's line already asks for it and a longer one made ordinary answers shorter (0.1.194). Free to check: 2 of 3,155 recorded answers caught, both rightly, 0 of 1,123 ordinary ones. Tools in the chat itself stay out: measured no better, and dearer (0.1.123).
 - 2026-12-25, 0.18.0 comes without a relay: phones go through the user's own Tailscale, and `phone.tazuna.fyi` serves the author's computers alone (the user's yes). Reason: a relay open to everybody is a public service, and in Germany
@@ -349,6 +353,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 - 2026-12-25, each part of tazuna online has an address of its own: `tazuna.fyi` the public page, `app.tazuna.fyi` what one signs in to, `phone.tazuna.fyi` the phone's page and relay (the user's idea for the app:
   clearer, and it can grow into a whole web app). A browser keeps addresses apart, so a fault in the public page cannot reach the key and the numbers the app keeps there. The phone moves before its first release:
   a phone belongs to the address it was connected at. Chats in the web app would come through the same relay and be connected on their own, since signing in shows numbers and a chat steers a computer.
+- 2026-12-26: a run that commits its work is checked like any other, and the final check leaves more of what failed before alone. A review turn against the request was tried for a better place on the Harness
+  Leaderboard and dropped (table above). One of the eleven tasks lost there, eicrud, cannot be passed on our machines: its MongoDB stops with "too many open files" in every run, old and new build alike.
+- 2026-12-26: the own loop takes a message in at its next step instead of after the whole run, as Claude Code and pi do (0.17.1: tokens
+  -29% on DeepSeek 1214 and -42% on Muse Ember 1.1, quality level). It reaches the terminal; the window keeps its queue with Send now
+  (the user's choice, 0.1.115).
 - 2026-12-25, design review 55 (0.16.1 in the terminal and the window beside opencode, T3 Code, Claude Code, Codex, pi, omp and kilo): the user took the whole list, 8 bugs, 4 ideas,
   6 things to add and 7 to remove ([what came of each](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25)). Where it changes a direction:
   - **Review commits, pushes and opens the pull request.** Until now it stopped at staging (review 34: "makes no commits"), so one checked every piece here and then went to a terminal to

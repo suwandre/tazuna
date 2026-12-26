@@ -918,7 +918,7 @@ agent, never the router, and is not held behind a reply. Seen on the real core i
 
 0.2.1: **Add model server…** in the model picker saves an OpenAI-compatible server on this device or a reachable
 machine. Saving doesn't switch models; select a saved model to use it. Models can advertise effort levels individually;
-**Default** leaves the effort to the server and **Off** is explicit where supported. See [Models beyond Claude](../README.md#models-beyond-claude)
+**Default** leaves the effort to the server and **Off** is explicit where supported. See [Providers](GUIDE.md#providers)
 for discovery, refresh and manual setup.
 
 0.1.173: installing an update no longer stops a running reply: the update downloads, says "Update ready: tazuna

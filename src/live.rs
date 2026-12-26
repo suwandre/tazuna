@@ -424,14 +424,22 @@ fn subagents(explorer: Option<&str>, tester: Option<&str>, implementer: Option<&
     serde_json::Value::Object(agents).to_string()
 }
 
-/// `--self-review`: sent once when claude first says it is done and the run changed files.
+/// `--self-review`: sent once when claude first says it is done and the run changed files. `{diff}`: `diff_of`.
 const REVIEW: &str = "Before you finish, review your own change:
-1. Run `git diff` and read all of it.
+1. Run `{diff}` and read all of it.
 2. Go through every requirement and acceptance criterion in the task. For each, name the code that meets it, or fix the gap.
 3. Revert changes the task did not ask for.
 4. Check names and assumptions you have not read in the code (columns, functions, fields, APIs): read them now.
 5. If you changed anything, run the relevant tests again.
 Then finish with a short summary of what changed.";
+
+/// For what goes back to a run that committed its work: the fix belongs in a commit too.
+const COMMIT_TOO: &str = "\n\nYou committed your work: commit what you change now as well.";
+
+/// The command that shows a run's change: after its own commits, against what they stand on (runlog.rs `Run::base`).
+fn diff_of(base: Option<&str>) -> String {
+    base.map_or("git diff".into(), |b| format!("git diff {}", &b[..b.len().min(12)]))
+}
 
 /// The most an image may hold: a provider takes 5 MB, counted as sent, in base64, which is a third more than the file. (The
 /// file's own size was held against it: one of 4 to 5 MB was refused, and ended the run.)
@@ -1677,14 +1685,12 @@ impl Live {
         // held while the tests run, and while a turn a chat handed over runs: it goes to the session's own conversation after
         // that turn (`hand_back`), not into the one thrown away; and behind anything held before it
         // behind a hand-off that waits only for background commands, it starts now (send_held lets it pass)
-        let behind = self.held.iter().any(|h| h.2.is_none()) || (!self.held.is_empty() && !self.runs.is_empty())
-            // the own loop takes a message only when the run before it has ended (it folds none into a running turn as
-            // claude does): it waits here meanwhile, so the user's stop can give it back (`stop`, design review 13)
-            || (self.provider.is_some() && !self.runs.is_empty());
+        let behind = self.held.iter().any(|h| h.2.is_none()) || (!self.held.is_empty() && !self.runs.is_empty());
         let held = self.verifying || self.handoff.is_some() || behind;
-        // claude takes it itself, into the running turn at its next step or once that ends: until it does it waits on screen
-        // as the own loop's do (`taken`). It stood as sent at once, its answer pages below it (review 43)
-        let waits = !held && self.provider.is_none() && !self.runs.is_empty();
+        // the agent takes it itself, into the running turn at its next step or once that ends (claude; the own loop since
+        // 2026-12-26, engine.rs `take_in`): until it does it waits on screen (`taken`). It stood as sent at once, its answer
+        // pages below it (review 43)
+        let waits = !held && !self.runs.is_empty();
         if held {
             self.held.push_back((text.to_string(), attach, None));
             self.checks.give_way();
@@ -1781,7 +1787,7 @@ impl Live {
         run.types_before = verify::typecheck_command(&self.verify, &self.cwd).map(|cmd| {
             let (cwd, tree, last, checks) = (self.cwd.clone(), run.git_before.clone(), self.types_last.clone(), self.checks());
             std::sync::Arc::new(std::sync::Mutex::new(crate::runlog::Baseline::Pending(std::thread::spawn(move || {
-                let same = last.as_ref().is_some_and(|(was, _)| tree.with(|t| t.is_some() && was.with(|w| w == t)));
+                let same = last.as_ref().is_some_and(|(was, _)| tree.with(|t| was.with(|w| w.zip(t).is_some_and(|(w, t)| w.same(t)))));
                 if let Some((_, b)) = last.filter(|_| same) && let Some(out) = b.lock().unwrap_or_else(|e| e.into_inner()).get() {
                     return Some(out);
                 }
@@ -2638,12 +2644,13 @@ impl Live {
 
     /// The user's stop (esc, ctrl-c in the terminal): `interrupt`, and the messages typed behind the run that the agent has
     /// not taken yet come back (`harness_unqueued`, into the box) instead of each starting a turn once the stop ends the
-    /// run, as the window's Stop gives back its queue (design review 13). The own loop's wait here (`send_message`); claude's
-    /// are in its queue, cancelled with the stop (`cancel_queued`) and given back by its answer (`poll`). One claude has
-    /// folded into the running turn already (`isReplay`) is no longer queued: it stays with that turn.
+    /// run, as the window's Stop gives back its queue (design review 13). They are in the agent's queue (claude's and the own
+    /// loop's), cancelled with the stop (`cancel_queued`) and given back by its answer (`poll`); what waits here meanwhile (a
+    /// check runs, a hand-off is under way) at once. One the agent has folded into the running turn already (`isReplay`) is no
+    /// longer queued: it stays with that turn.
     pub fn stop(&mut self) -> Option<(f64, Value)> {
-        // the own loop's waiting messages, and the hand-offs the user typed (/agent); one a chat asked for stays
-        // (the own loop's were drawn as queued: `queued`, so the screen takes them from there and from nowhere else)
+        // the messages waiting here, and the hand-offs the user typed (/agent); one a chat asked for stays
+        // (the messages were drawn as queued: `queued`, so the screen takes them from there and from nowhere else)
         self.give_back_held();
         // a second stop kills the process (`interrupt`), and claude's queue goes with it
         if self.interrupting.is_some() {
@@ -2652,7 +2659,7 @@ impl Live {
             }
         }
         // claude without cancel_queued runs its queue after the stop, as before (nothing is said to come back)
-        let cancel = self.cancel_queued && self.provider.is_none();
+        let cancel = self.cancel_queued;
         if cancel && self.interrupting.is_none() {
             self.stop_wait = self.runs.front().map(|r| r.prompt.clone());
         }
@@ -3384,7 +3391,9 @@ impl Live {
         if self.self_review && !run.reviewed && !changed.is_empty() {
             // review before verification: its fixes get tested too
             run.reviewed = true;
-            return match self.write_user(REVIEW) {
+            let base = run.base(&self.cwd);
+            let text = REVIEW.replace("{diff}", &diff_of(base.as_deref()));
+            return match self.write_user(&(text + base.map_or("", |_| COMMIT_TOO))) {
                 Ok(()) => vec![self.record(json!({"type": "harness_review"}))],
                 Err(e) => {
                     let mut out = vec![self.record(json!({"type": "harness_notice", "text": format!("could not send the self-review: {e:#}"), "error": true}))];
@@ -3399,7 +3408,7 @@ impl Live {
             // the reviewer gets the task and the diff in a fresh context; verification waits for its verdict
             self.task_reviewed = true;
             self.verifying = true;
-            let (tx, g, cwd) = (self.tx.clone(), self.generation, self.cwd.clone());
+            let (tx, g, cwd, base) = (self.tx.clone(), self.generation, self.cwd.clone(), self.runs.front().and_then(|r| r.base(&self.cwd)));
             // with --lessons the reviewer checks against the repo's list too
             let task = match self.lessons.then(|| crate::lessons::load(&self.cwd)).flatten() {
                 Some(l) => format!("{}\n\n{l}", self.task),
@@ -3407,17 +3416,18 @@ impl Live {
             };
             let (m, e, k) = (model.clone(), effort.clone(), self.review_key.clone());
             std::thread::spawn(move || {
-                let _ = tx.send((g, Msg::Reviewed(review::run(&cwd, &task, &m, &e, k.as_deref()))));
+                let _ = tx.send((g, Msg::Reviewed(review::run(&cwd, &task, &m, &e, k.as_deref(), base.as_deref()))));
             });
             return vec![self.record(json!({"type": "harness_review_start", "model": model, "effort": effort}))];
         }
         let Some(run) = self.runs.front_mut() else { return vec![] };
+        let base = run.base(&self.cwd);
         // debugging leftovers go back once each before the tests run, so a fix round's prints are caught before the last one
-        let found = if matches!(self.verify, verify::Mode::Off) { vec![] } else { verify::leftovers(&self.cwd, &changed) };
+        let found = if matches!(self.verify, verify::Mode::Off) { vec![] } else { verify::leftovers(&self.cwd, &changed, base.as_deref()) };
         if found.iter().any(|f| !run.leftovers.contains(f)) {
             let text = format!("debugging leftovers sent back: {}", found.len());
             run.leftovers.extend(found.iter().cloned());
-            return match self.write_user(&verify::leftovers_note(&found)) {
+            return match self.write_user(&(verify::leftovers_note(&found) + base.map_or("", |_| COMMIT_TOO))) {
                 Ok(()) => vec![self.record(json!({"type": "harness_info", "text": text}))],
                 Err(e) => {
                     let mut out = vec![self.record(json!({"type": "harness_notice", "text": format!("could not send the leftovers: {e:#}"), "error": true}))];
@@ -3438,8 +3448,8 @@ impl Live {
         if !self.held.is_empty() {
             self.checks.give_way();
         }
-        let checks = if self.mode == "headless" { verify::Checks::default() } else { self.checks.clone() };
         let round = run.failed_rounds() + 1;
+        let checks = self.checks().since(base);
         let cmd = [tests.clone(), types.as_ref().map(|t| t.0.clone())].into_iter().flatten().collect::<Vec<_>>().join(" + ");
         let (tx, g, cwd) = (self.tx.clone(), self.generation, self.cwd.clone());
         let users = verify::checks_users(&self.verify, self.provider.is_some());
@@ -3461,12 +3471,13 @@ impl Live {
         run.add_cost(r.cost);
         run.review = Some(json!({"ok": r.ok, "issues": r.issues.len(), "cost_usd": (r.cost * 1e6).round() / 1e6, "secs": (r.secs * 10.0).round() / 10.0, "error": r.error}));
         let interrupted = run.is_interrupted();
+        let commit = run.base(&self.cwd).map_or("", |_| COMMIT_TOO);
         let mut out = vec![self.record(json!({"type": "harness_review_done", "ok": r.ok, "issues": r.issues, "cost": r.cost, "secs": r.secs, "error": r.error}))];
         if r.ok || interrupted {
             out.extend(self.after_result());
             return out;
         }
-        match self.write_user(&review::feedback(&r)) {
+        match self.write_user(&(review::feedback(&r) + commit)) {
             Ok(()) => {}
             Err(e) => {
                 out.push(self.record(json!({"type": "harness_notice", "text": format!("could not send the review: {e:#}"), "error": true})));
@@ -3517,7 +3528,7 @@ impl Live {
             "type": "harness_verify_done", "cmd": o.cmd, "ok": o.ok, "code": o.code, "secs": o.secs, "output": o.output, "final": !retry,
         }))];
         if !o.preexisting.is_empty() {
-            let text = format!("tests: {} fail on the last commit too, without this change: not counted against it", verify::listed(&o.preexisting));
+            let text = format!("tests: {} fail without this change too: not counted against it", verify::listed(&o.preexisting));
             out.push(self.record(json!({"type": "harness_info", "text": text})));
         }
         if more && repeated {
@@ -3540,7 +3551,8 @@ impl Live {
             if cross {
                 self.session_id = None;
             }
-            let feedback = verify::feedback(&o);
+            let committed = self.runs.front().and_then(|r| r.base(&self.cwd));
+            let feedback = verify::feedback(&o) + committed.map_or("", |_| COMMIT_TOO);
             let msg = if cross {
                 format!("{}\n\n---\nA cheaper model already worked on this task; its changes are in the working tree (`git diff` shows them). Its result does not pass yet. Continue from there: fix what is wrong, or redo it.\n\n{feedback}", self.task)
             } else {
@@ -5293,19 +5305,26 @@ mod tests {
         assert!(live.runs.is_empty() && live.idle(), "nothing starts after the stop");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
-        // the own loop: a message typed while a run works waits here, and the stop gives it back
+        // the own loop, the same: a message typed while a run works goes to it at once, waits on screen until it is taken in,
+        // and the stop's answer gives it back; the hand-offs wait here and come back with the stop itself
         let (mut live, dir) = stub::live("stop-queue-own");
+        live.send_typed("slow one").unwrap();
+        stub::started(&dir);
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "own-1", "capabilities": ["interrupt_cancel_queued_v1"]}));
+        live.poll();
         live.provider = Some(("https://api.example".into(), "KEY".into()));
-        live.runs.push_back(Run::new("slow one", 0.0, &live.cwd));
-        live.send_typed("a follow up").unwrap();
-        assert_eq!((live.runs.len(), live.held.len()), (1, 1), "held, not sent to the loop");
+        assert_eq!(live.send_typed("a follow up").unwrap().1["queued"], true);
+        assert!((live.runs.len(), live.held.len()) == (2, 0) && live.runs[1].waiting && stub::sent(&dir, "a follow up"), "sent to the loop, waiting on screen");
         live.hand_off("weather?", "weather?", HANDOFF_SENT).unwrap();
         live.hand_off("prices?", "prices?", HANDOFF_NEEDS).unwrap();
         live.stop();
+        assert!(stub::sent(&dir, "cancel_queued"), "the own loop cancels its queue with the stop");
+        let u = live.checkpoints.iter().find(|c| c.text == "a follow up").unwrap().uuid.clone();
+        stub::feed(&live, json!({"type": "control_response", "response": {"subtype": "success", "request_id": "interrupt-1", "response": {"still_queued": [], "cancelled": [u]}}}));
         let given: Vec<(String, Option<String>)> = live.poll().into_iter().filter(|(_, e)| e["type"] == "harness_unqueued")
             .map(|(_, e)| (e["text"].as_str().unwrap().to_string(), e["draft"].as_str().map(String::from))).collect();
-        assert_eq!(given, [("a follow up".to_string(), None), ("weather?".to_string(), Some("/agent weather?".to_string()))], "the user's /agent comes back as typed");
-        assert_eq!(live.held.len(), 1, "the chat's own hand-off stays");
+        assert_eq!(given, [("weather?".to_string(), Some("/agent weather?".to_string())), ("a follow up".to_string(), None)], "the user's /agent comes back as typed");
+        assert_eq!((live.runs.len(), live.held.len()), (1, 1), "the stopped run until its result; the chat's own hand-off stays");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -5447,16 +5466,20 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// The own loop's queue does not go on into a provider that has just failed: it comes back to the box, in order.
+    /// The own loop's queue does not go on into a provider that has just failed: the loop names what waited (engine.rs, "interrupt-failed"),
+    /// and it comes back to the box, in order.
     #[cfg(unix)]
     #[test]
     fn a_failed_reply_gives_its_queue_back() {
         let (mut live, dir) = stub::live("queue-failed");
+        live.send_typed("one").unwrap();
+        stub::started(&dir);
         live.provider = Some(("https://api.example".into(), "KEY".into()));
-        live.runs.push_back(Run::new("one", 0.0, &live.cwd));
         live.send_typed("two").unwrap();
         live.send_typed("three").unwrap();
+        let ids: Vec<String> = ["two", "three"].iter().map(|t| live.checkpoints.iter().find(|c| c.text == *t).unwrap().uuid.clone()).collect();
         stub::feed(&live, json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "HTTP 400"}));
+        stub::feed(&live, json!({"type": "control_response", "response": {"subtype": "success", "request_id": "interrupt-failed", "response": {"still_queued": [], "cancelled": ids}}}));
         let given: Vec<String> = (0..2).flat_map(|_| live.poll()).filter(|(_, e)| e["type"] == "harness_unqueued").map(|(_, e)| e["text"].as_str().unwrap().to_string()).collect();
         assert_eq!(given, ["two", "three"]);
         assert!(live.held.is_empty() && live.runs.is_empty(), "nothing goes on into it");
@@ -6354,6 +6377,68 @@ mod tests {
         std::fs::write(dir.join("old.txt"), "c\n").unwrap();
         stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "done", "total_cost_usd": 0.0}));
         assert!(until(&mut live, "harness_verify_done").iter().any(|e| e["type"] == "harness_verify_done" && e["ok"] == true));
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A task that asks for a commit: the review and the checks come after it as after any change, and what goes back asks
+    /// for a commit too. "Commit this" afterwards changes nothing: no review.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_that_commits_its_work_is_checked_too() {
+        let (mut live, dir) = stub::live("commit-checks");
+        let git = |a: &[&str]| {
+            let o = std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(a).current_dir(&dir).output().unwrap();
+            assert!(o.status.success(), "{a:?}");
+            String::from_utf8(o.stdout).unwrap().trim().to_string()
+        };
+        std::fs::write(dir.join(".gitignore"), "*\n!*.txt\n").unwrap();
+        std::fs::write(dir.join("old.txt"), "a\n").unwrap();
+        git(&["init", "-q"]);
+        git(&["add", "-f", ".gitignore", "old.txt"]);
+        git(&["commit", "-qm", "base"]);
+        let base = git(&["rev-parse", "--short=12", "HEAD"]);
+        (live.verify, live.self_review) = (verify::Mode::Command("grep -q good old.txt || { echo the check says no; exit 1; }".into()), true);
+        let until = |live: &mut Live, kind: &str| {
+            let mut said: Vec<Value> = vec![];
+            for _ in 0..400 {
+                said.extend(live.poll().into_iter().map(|(_, e)| e));
+                if said.iter().any(|e| e["type"] == kind) {
+                    return said;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("no {kind} in {said:?}")
+        };
+        let done = json!({"type": "result", "subtype": "success", "is_error": false, "result": "done", "total_cost_usd": 0.0});
+        live.send("change it and commit").unwrap();
+        stub::started(&dir);
+        live.runs.front().unwrap().git_before.with(|t| assert!(t.is_some()));
+        std::fs::write(dir.join("old.txt"), "bad\n").unwrap();
+        git(&["commit", "-qam", "work"]);
+        stub::feed(&live, done.clone());
+        until(&mut live, "harness_review");
+        assert!(stub::sent(&dir, &format!("1. Run `git diff {base}` and read all of it.")) && stub::sent(&dir, COMMIT_TOO));
+        stub::feed(&live, done.clone());
+        let e = until(&mut live, "harness_verify_feedback");
+        assert!(e.iter().any(|e| e["type"] == "harness_verify_done" && e["ok"] == false), "{e:?}");
+        assert!(stub::sent(&dir, &format!("finish with a short summary.{COMMIT_TOO}")));
+        std::fs::write(dir.join("old.txt"), "good\n").unwrap();
+        git(&["commit", "-qam", "fixed"]);
+        stub::feed(&live, done.clone());
+        let e = until(&mut live, "harness_verify_done");
+        assert!(e.iter().any(|e| e["type"] == "harness_verify_done" && e["ok"] == true), "{e:?}");
+        assert!(live.idle());
+        // the user's own edit, committed as asked
+        std::fs::write(dir.join("old.txt"), "bad again\n").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        live.verify = verify::Mode::Off; // a command of the user's own runs whatever changed
+        live.send("commit this").unwrap();
+        live.runs.front().unwrap().git_before.with(|t| assert!(t.is_some()));
+        git(&["commit", "-qam", "theirs"]);
+        stub::feed(&live, done);
+        let e = until(&mut live, "result");
+        assert!(live.idle() && !e.iter().any(|e| e["type"] == "harness_review" || e["type"] == "harness_files"), "{e:?}");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }

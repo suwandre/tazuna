@@ -2,6 +2,8 @@
 name = "tazuna"
 version = "0.18.0"
 edition = "2024"
+license-file = "LICENSE"
+publish = false
 
 [features]
 # the phone's page in the binary, for the way through Tailscale (phone/serve.rs): `npm run phone` in desktop/ first
