@@ -4,11 +4,12 @@
 export type System = "macOS" | "Windows" | "Linux";
 
 /** Memory at rest in MiB, medians of ten 30-second windows: tazuna 0.4.24's round on a Mac and on Linux (docs/PC-0424.md, Idle), 0.9.0's on
- *  Windows (bench/PC.md; Freehand was not in it). `first`: in how many of the 17 things measured tazuna had the lowest median. */
+ *  Windows (bench/PC.md; Freehand was not in it). `first`: in how many of the 17 things measured tazuna had the lowest median.
+ *  (tazuna's own with two places: everything else is counted in it, and 1.3 for 1.318 would make each of them look heavier than it is.) */
 export const idle: Record<System, { first: number; list: [string, number][] }> = {
-  macOS: { first: 15, list: [["tazuna", 4.4], ["Dirge", 16.8], ["Maki", 37.5], ["Codex", 38.9], ["Freehand", 42.1], ["Claude Code", 42.8], ["pi", 98.3], ["OMP", 164.3], ["OpenCode", 281.8]] },
-  Windows: { first: 13, list: [["tazuna", 2.2], ["Dirge", 11.2], ["Maki", 38.7], ["Claude Code", 39.2], ["Codex", 40.2], ["pi", 48.5], ["OpenCode", 297.8], ["OMP", 313.8]] },
-  Linux: { first: 14, list: [["tazuna", 1.3], ["Dirge", 12.1], ["Claude Code", 27.1], ["Codex", 28.7], ["Maki", 29.0], ["Freehand", 33.7], ["pi", 74.8], ["OMP", 201.9], ["OpenCode", 248.7]] },
+  macOS: { first: 15, list: [["tazuna", 4.42], ["Dirge", 16.8], ["Maki", 37.5], ["Codex", 38.9], ["Freehand", 42.1], ["Claude Code", 42.8], ["pi", 98.3], ["OMP", 164.3], ["OpenCode", 281.8]] },
+  Windows: { first: 13, list: [["tazuna", 2.16], ["Dirge", 11.2], ["Maki", 38.7], ["Claude Code", 39.2], ["Codex", 40.2], ["pi", 48.5], ["OpenCode", 297.8], ["OMP", 313.8]] },
+  Linux: { first: 14, list: [["tazuna", 1.32], ["Dirge", 12.1], ["Claude Code", 27.1], ["Codex", 28.7], ["Maki", 29.0], ["Freehand", 33.7], ["pi", 74.8], ["OMP", 201.9], ["OpenCode", 248.7]] },
 };
 
 /** The eight work-shape tasks against Claude Code, same model and effort (CHANGELOG, 0.4.24): what each task cost in dollars, its three runs
@@ -67,9 +68,9 @@ export const from: Record<string, { work: Line[]; note: string }> = {
 export const NEEDS: [string, string, Line[4]][] = [["From launch until you can type", "ms", "faster"], ["Memory while it waits", "MiB", "less"], ["Memory after 100 turns", "MiB", "less"], ["Processor time for a reply", "ms", "less"], ["Processor time in 30 seconds of waiting", "ms", "less"]];
 type Five = [number | null, number, number | null, number | null, number];
 export const pc: Record<System, Record<string, Five>> = {
-  macOS: { tazuna: [10.3, 4.4, 13.5, 38.7, 28.7], "Claude Code": [76.4, 42.8, 53.6, 143.5, 102.8], Codex: [null, 38.9, 61.9, 125.4, 114.8], OpenCode: [null, 281.8, null, null, 665.4], OMP: [null, 164.3, null, 939.4, 520.5], pi: [180.4, 98.3, 101.6, 324.3, 1.1], Freehand: [null, 42.1, 61.7, 141.8, 836.1] },
-  Windows: { tazuna: [209, 2.2, 9.6, 538.8, 51.7], "Claude Code": [748, 39.2, 62.6, 662.3, 102.2], Codex: [728, 40.2, 71.5, 1569.6, 123.7], OpenCode: [1059, 297.8, null, null, 686.6], OMP: [943, 313.8, null, 1376.3, 524.2], pi: [450, 48.5, 95.5, 422.6, 75.5] },
-  Linux: { tazuna: [14.2, 1.3, 6.9, 50.2, 31.9], "Claude Code": [188.4, 27.1, 46.8, 260.3, 136.3], Codex: [null, 28.7, 57.0, 349.2, 179.0], OpenCode: [null, 248.7, null, null, 703.4], OMP: [null, 201.9, null, 2389.6, 573.1], pi: [411.0, 74.8, 153.7, 709.3, 1.2], Freehand: [null, 33.7, 55.1, 286.9, 955.0] },
+  macOS: { tazuna: [10.3, 4.42, 13.5, 38.7, 28.7], "Claude Code": [76.4, 42.8, 53.6, 143.5, 102.8], Codex: [null, 38.9, 61.9, 125.4, 114.8], OpenCode: [null, 281.8, null, null, 665.4], OMP: [null, 164.3, null, 939.4, 520.5], pi: [180.4, 98.3, 101.6, 324.3, 1.1], Freehand: [null, 42.1, 61.7, 141.8, 836.1] },
+  Windows: { tazuna: [209, 2.16, 9.6, 538.8, 51.7], "Claude Code": [748, 39.2, 62.6, 662.3, 102.2], Codex: [728, 40.2, 71.5, 1569.6, 123.7], OpenCode: [1059, 297.8, null, null, 686.6], OMP: [943, 313.8, null, 1376.3, 524.2], pi: [450, 48.5, 95.5, 422.6, 75.5] },
+  Linux: { tazuna: [14.2, 1.32, 6.9, 50.2, 31.9], "Claude Code": [188.4, 27.1, 46.8, 260.3, 136.3], Codex: [null, 28.7, 57.0, 349.2, 179.0], OpenCode: [null, 248.7, null, null, 703.4], OMP: [null, 201.9, null, 2389.6, 573.1], pi: [411.0, 74.8, 153.7, 709.3, 1.2], Freehand: [null, 33.7, 55.1, 286.9, 955.0] },
 };
 /** tazuna's memory after a hundred turns with a Claude model, when Claude's own CLI runs beside it. */
 export const beside: Record<System, number> = { macOS: 54.4, Windows: 55.9, Linux: 38.3 };

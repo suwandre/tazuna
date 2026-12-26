@@ -15,7 +15,8 @@ const make = (tag: string, name = "", text = "") => Object.assign(document.creat
 /** New words in the place of old ones; they roll in, unless they are the same. */
 const say = (e: Element, text: string) => { if (e.textContent === text) return; e.textContent = text; e.classList.remove("roll"); void (e as HTMLElement).offsetWidth; e.classList.add("roll"); };
 
-const wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), times = (n: number) => (n >= 9.95 ? String(Math.round(n)) : n.toFixed(1).replace(".0", ""));
+const wait = (ms: number) => new Promise((r) => setTimeout(r, ms)), /** How many times as much; from ten on the whole times only, never rounded up. */
+  times = (n: number) => (n >= 9.95 ? String(Math.max(10, Math.floor(n))) : n.toFixed(1).replace(".0", ""));
 /** The first number in some words counts up to what it is. */
 const rise = (e: Element, after = 0, ms = 1100) => { const [, a, n, b] = e.textContent!.match(/^(\D*)(\d+)(.*)$/)!; if (calm.matches) return; const from = performance.now() + after, step = (now: number) => { const t = fit((now - from) / ms); e.textContent = a + Math.round(+n * (1 - (1 - t) ** 3)) + b; if (t < 1) requestAnimationFrame(step); }; step(0); };
 
@@ -130,6 +131,7 @@ word.addEventListener("pointerdown", (e) => {
 const cell = (name: string, i = 0) => { const s = make("s", name); s.style.setProperty("--i", String(i)); return s; }, some = (n: number, name: string) => Array.from({ length: n }, (_, i) => cell(name, i)), group = (...c: HTMLElement[]) => { const e = make("em"); e.append(...c); return e; };
 $(".gone").innerHTML = '<svg viewBox="0 0 20 20" aria-hidden="true"><path d="m3 10.5 4.8 4.8L17 5.2"/></svg>'; $(".gone").append(...loops.slice(1).map(([, m]) => group(...some(m.reduce((n, x) => n + x[3], 0), ""))));
 const purse = threads($<HTMLCanvasElement>(".cents canvas"), true, () => {}); purse.set([newest.bills[0], newest.bills[2]]);
+$('.why [href="#memory"]').addEventListener("click", () => $$(".memory .tabs button").find((b) => b.textContent === "Linux")!.click()); // (its number is Linux')
 new IntersectionObserver((es, o) => es.forEach((e) => { if (!e.isIntersecting) return; o.disconnect(); e.target.classList.add("seen"); setTimeout(purse.play, 250); $$(".why b").forEach((b) => rise(b, 150, 1150)); }), { threshold: 0.2 }).observe($(".why"));
 
 /** What stands above a picture: one after the other by itself, each as long as its ground takes to fill. A picked one starts from nothing and gets more
