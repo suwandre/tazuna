@@ -16,6 +16,22 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Unreleased: the final check also looks at committed work, and blames a change for less
+
+What changes for you:
+
+- **Work the agent commits is checked too.** A run that committed left a clean tree, so tazuna took it for a run that changed nothing: no final tests, no type check, no reviewer, no search for leftovers. That was so in 48 of 49
+  coding runs of the Harness Leaderboard. A change is now read against the commit it stands on, and what the agent repairs afterwards is committed as well. Committing your own changes ("commit this") does not count as the agent's change.
+- **Fewer false alarms** (models outside Claude, whose final check is tazuna's own). What failed before the change is left alone in five more cases: pytest projects whose summary leaves the failures out, tests that fail only when
+  the whole suite runs, new test files that need a package that is not installed, Go packages that did not build before either, and `npm test`, which was never compared. Where `npm test` stays unclear the agent gets both outputs, once.
+
+**Measured, 2026-12-26**, 46 finished DeepSWE runs on 22 projects (mortera-cloud, low), taken again to the end of the work and then checked, without a model: the first check failed in 14 before the fixes (after a review turn) and in 7
+with them (without one). Of the 7, one is a real fault of the change (fastapi, an old test it broke), two come from a test database that stops on that machine, three get both outputs of `npm test`, and one is the missing package,
+fixed since and covered by a test only. Looking for commits costs nothing in a normal run (27.6 against 27.7 ms) and about 30 ms once after a commit.
+
+Tried with it and dropped: a review turn against the request. 44 pairs of runs: 32 passed without, 33 with it (6 only with, 5 only without), 50 to 71 calls and 22 to 34 minutes a task. The review itself is 11 calls and 6.5 minutes of
+that. Graded before and after it, 42 of 46 runs came out the same; it saved one, broke one, and in two what helped was a failed old test and a missing commit.
+
 ## 0.17.1 (2026-12-26): in the terminal, other models read your message while they work
 
 What changes for you in the terminal, with every model that runs on tazuna's own loop (DeepSeek, Muse, GPT and others). Claude already worked this way:
