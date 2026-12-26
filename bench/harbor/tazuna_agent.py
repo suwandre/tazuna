@@ -54,6 +54,11 @@ class Tazuna(BaseInstalledAgent):
                 f"{self.BIN} {shlex.join(flags)} > /logs/agent/tazuna.json 2> /logs/agent/tazuna.stderr"))
         finally:
             await environment.exec(command='cp -r "$HOME/.local/share/tazuna/sessions" /logs/agent/ 2>/dev/null || true')
+            # each commit of the last two days with its time, and what was left uncommitted: what the review and the checks
+            # after the first commit changed can be graded apart
+            await environment.exec(command='cd /app 2>/dev/null && git -c safe.directory=/app log -p --binary --reverse --since="2 days ago" '
+                                           '--format="COMMIT %H %P %ct %s" > /logs/agent/commits.patch 2>/dev/null; '
+                                           'cd /app 2>/dev/null && git -c safe.directory=/app diff --binary HEAD > /logs/agent/left.patch 2>/dev/null; true')
 
     @override
     def populate_context_post_run(self, context: AgentContext) -> None:
