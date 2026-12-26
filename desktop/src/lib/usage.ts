@@ -135,15 +135,16 @@ export const perUnit = (unit: Unit) => (/^\d/.test(unit) ? `per ${unit}` : unit 
 
 /** What the page says about its range: the button ("Last hour", "Nov 20, 2pm – Nov 26, 1pm"), the line under the heading
  * (what it is, and for All since when: the button beside it says the range already, which this line repeated until review
- * 55) and an empty one's words ("in the last hour"). */
-const COST_NOTE = "What your runs cost, from tazuna's own log on this computer.";
-export function rangeWords(c: Choice, sp: Span, now = Date.now() / 1000) {
+ * 55) and an empty one's words ("in the last hour"). `on`: whose runs, where not this computer's alone ("all your
+ * computers", "Workshop PC"); those come by the hour, not from the log here. */
+const costNote = (on: string | null, since = "") => `What your runs cost${on ? ` on ${on}` : ", from tazuna's own log on this computer"}${since}.`;
+export function rangeWords(c: Choice, sp: Span, now = Date.now() / 1000, on: string | null = null) {
   // both ends with their dates: "Nov 20, 2pm – 1pm" read as one day
   const at = (t: number) => `${dateName(t, now)}, ${clock(new Date(t * 1000))}`;
-  if (c.key === "custom") { const a = at(c.from), b = at(c.to); return { button: `${a} – ${b}`, note: COST_NOTE, within: `from ${a} to ${b}` }; }
-  if (c.key === "all") return { button: "All time", note: `${COST_NOTE.slice(0, -1)}, since your first run on ${dateName(sp.from, now)}.`, within: `since ${dateName(sp.from, now)}` };
+  if (c.key === "custom") { const a = at(c.from), b = at(c.to); return { button: `${a} – ${b}`, note: costNote(on), within: `from ${a} to ${b}` }; }
+  if (c.key === "all") return { button: "All time", note: costNote(on, `, since your first run on ${dateName(sp.from, now)}`), within: `since ${dateName(sp.from, now)}` };
   const label = RANGES.find(([k]) => k === c.key)![2];
-  return { button: label, note: COST_NOTE, within: `in the ${label.toLowerCase()}` };
+  return { button: label, note: costNote(on), within: `in the ${label.toLowerCase()}` };
 }
 
 /** A datetime-local field's value for a second, and back (this machine's clock; NaN for a cleared field and a year before
@@ -268,7 +269,7 @@ function ranges(now: number) {
   if (lastDays([row(now - 91 * 86_400), row(now - 89 * 86_400)], now).length !== 1) fail("the start page's 90 days", null);
   // the words
   const words = rangeWords({ key: "1h" }, spanOf({ key: "1h" }, now), now);
-  if (words.button !== "Last hour" || words.note !== COST_NOTE || !rangeWords({ key: "all" }, spanOf({ key: "all" }, now, now - 86_400), now).note.endsWith(`your first run on ${dateName(now - 86_400, now)}.`) || words.within !== "in the last hour" || perUnit("5 minutes") !== "per 5 minutes" || perUnit("hour") !== "an hour" || perUnit("week") !== "a week" || perUnit("year") !== "a year"
+  if (words.button !== "Last hour" || words.note !== "What your runs cost, from tazuna's own log on this computer." || rangeWords({ key: "all" }, spanOf({ key: "all" }, now, now - 86_400), now, "Workshop PC").note !== `What your runs cost on Workshop PC, since your first run on ${dateName(now - 86_400, now)}.` || !rangeWords({ key: "all" }, spanOf({ key: "all" }, now, now - 86_400), now).note.endsWith(`your first run on ${dateName(now - 86_400, now)}.`) || words.within !== "in the last hour" || perUnit("5 minutes") !== "per 5 minutes" || perUnit("hour") !== "an hour" || perUnit("week") !== "a week" || perUnit("year") !== "a year"
     || rangeWords({ key: "all" }, spanOf({ key: "all" }, now, now - 86_400), now).within !== `since ${dateName(now - 86_400, now)}` || rangeWords(late, spanOf(late, now), now).button !== `${dateName(ten, now)}, 10pm – ${dateName(late.to, now)}, 1:59am` || fromField(fieldOf(ten)) !== ten || !Number.isNaN(fromField("")))
     fail("words", words);
 }

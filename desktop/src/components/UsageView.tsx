@@ -148,13 +148,14 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
     const theirs = (one ? [one] : others).flatMap((o) => hoursOf(o.rows));
     return one ? theirs.sort((a, b) => a.ts - b.ts) : [...mineRuns, ...theirs].sort((a, b) => a.ts - b.ts);
   }, [mineRuns, synced, who]);
+  const on = who === "here" ? null : one ? one.name : "all your computers";
   const ready = !!got && got.since <= need;
   const page = useMemo(() => {
     if (!runs || !ready) return null;
     const now = Date.now() / 1000, sp = spanOf(choice, now, runs[0]?.ts);
-    return { sp, s: summarize(runs, sp), words: rangeWords(choice, sp, now) };
-  }, [runs, ready, choice, tick]);
-  const s = page?.s, words = page?.words ?? rangeWords(choice, spanOf(choice, Date.now() / 1000));
+    return { sp, s: summarize(runs, sp), words: rangeWords(choice, sp, now, on) };
+  }, [runs, ready, choice, tick, on]);
+  const s = page?.s, words = page?.words ?? rangeWords(choice, spanOf(choice, Date.now() / 1000), undefined, on);
   // a range picked by hand is the last one picked (kept as it was), else the one shown to this minute; the focus goes to
   // its start
   const custom = () => {
@@ -200,7 +201,7 @@ export function UsageView({ onClose, limits, balance, choices = [], claude, sour
               {choice.key === "custom" && <span className="mb-1.5 mt-1 flex items-center gap-2">From
                 <input ref={start} type="datetime-local" aria-label="From" min="1970-01-01T00:00" value={ends!.from} aria-invalid={wrong || undefined} onChange={(e) => setEnd("from", e.target.value)} onBlur={() => endLeft("from")} className={`${field} aria-invalid:border-bad`} />to
                 <input type="datetime-local" aria-label="To" min="1970-01-01T00:00" value={ends!.to} aria-invalid={wrong || undefined} onChange={(e) => setEnd("to", e.target.value)} onBlur={() => endLeft("to")} className={`${field} aria-invalid:border-bad`} /></span>}
-              {wrong ? <span role="status" className="text-bad">The start is after the end. Below is still {words.button}.</span> : !page ? "What your runs cost, from tazuna's own log on this computer." : who === "here" ? words.note : `${words.note.replace(/ (?:in|from) the run log/, one ? ` on ${one.name}` : " on all your computers")} ${one ? "It sends" : "The others send"} by the hour.`}</>}>
+              {wrong ? <span role="status" className="text-bad">The start is after the end. Below is still {words.button}.</span> : !page ? "What your runs cost, from tazuna's own log on this computer." : on ? `${words.note} ${one ? "It sends" : "The others send"} by the hour.` : words.note}</>}>
             {!s || !page ? <div className="px-3.5 py-2.5 text-[12.5px] text-faint">Reading the run log…</div>
               // nothing in the range: one quiet line, no empty figures or chart frame
               : !s.runs ? <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 text-[12.5px] text-muted">
