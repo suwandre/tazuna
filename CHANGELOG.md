@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Unreleased: the final check also looks at committed work, and blames a change for less
+## 0.17.2 (2026-12-26): the final check also looks at committed work, and blames a change for less
 
 What changes for you:
 
@@ -28,6 +28,8 @@ What changes for you:
 **Measured, 2026-12-26**, 46 finished DeepSWE runs on 22 projects (mortera-cloud, low), taken again to the end of the work and then checked, without a model: the first check failed in 14 before the fixes (after a review turn) and in 7
 with them (without one). Of the 7, one is a real fault of the change (fastapi, an old test it broke), two come from a test database that stops on that machine, three get both outputs of `npm test`, and one is the missing package,
 fixed since and covered by a test only. Looking for commits costs nothing in a normal run (27.6 against 27.7 ms) and about 30 ms once after a commit.
+
+Against 0.17.1 on the Mac: binary 10,117,296 to 10,183,520 bytes; start 6.6 and 6.6 ms to 6.6 and 6.9 ms; window memory 9.3 and 9.5 MB to 9.8 and 9.8 MB, tool server 2.7 MB. The prompts of a normal run are the same.
 
 Tried with it and dropped: a review turn against the request. 44 pairs of runs: 32 passed without, 33 with it (6 only with, 5 only without), 50 to 71 calls and 22 to 34 minutes a task. The review itself is 11 calls and 6.5 minutes of
 that. Graded before and after it, 42 of 46 runs came out the same; it saved one, broke one, and in two what helped was a failed old test and a missing commit.
