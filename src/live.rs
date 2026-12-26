@@ -1642,14 +1642,12 @@ impl Live {
         // held while the tests run, and while a turn a chat handed over runs: it goes to the session's own conversation after
         // that turn (`hand_back`), not into the one thrown away; and behind anything held before it
         // behind a hand-off that waits only for background commands, it starts now (send_held lets it pass)
-        let behind = self.held.iter().any(|h| h.2.is_none()) || (!self.held.is_empty() && !self.runs.is_empty())
-            // the own loop takes a message only when the run before it has ended (it folds none into a running turn as
-            // claude does): it waits here meanwhile, so the user's stop can give it back (`stop`, design review 13)
-            || (self.provider.is_some() && !self.runs.is_empty());
+        let behind = self.held.iter().any(|h| h.2.is_none()) || (!self.held.is_empty() && !self.runs.is_empty());
         let held = self.verifying || self.handoff.is_some() || behind;
-        // claude takes it itself, into the running turn at its next step or once that ends: until it does it waits on screen
-        // as the own loop's do (`taken`). It stood as sent at once, its answer pages below it (review 43)
-        let waits = !held && self.provider.is_none() && !self.runs.is_empty();
+        // the agent takes it itself, into the running turn at its next step or once that ends (claude; the own loop since
+        // 2026-12-26, engine.rs `take_in`): until it does it waits on screen (`taken`). It stood as sent at once, its answer
+        // pages below it (review 43)
+        let waits = !held && !self.runs.is_empty();
         if held {
             self.held.push_back((text.to_string(), attach, None));
             self.checks.give_way();
@@ -2593,12 +2591,13 @@ impl Live {
 
     /// The user's stop (esc, ctrl-c in the terminal): `interrupt`, and the messages typed behind the run that the agent has
     /// not taken yet come back (`harness_unqueued`, into the box) instead of each starting a turn once the stop ends the
-    /// run, as the window's Stop gives back its queue (design review 13). The own loop's wait here (`send_message`); claude's
-    /// are in its queue, cancelled with the stop (`cancel_queued`) and given back by its answer (`poll`). One claude has
-    /// folded into the running turn already (`isReplay`) is no longer queued: it stays with that turn.
+    /// run, as the window's Stop gives back its queue (design review 13). They are in the agent's queue (claude's and the own
+    /// loop's), cancelled with the stop (`cancel_queued`) and given back by its answer (`poll`); what waits here meanwhile (a
+    /// check runs, a hand-off is under way) at once. One the agent has folded into the running turn already (`isReplay`) is no
+    /// longer queued: it stays with that turn.
     pub fn stop(&mut self) -> Option<(f64, Value)> {
-        // the own loop's waiting messages, and the hand-offs the user typed (/agent); one a chat asked for stays
-        // (the own loop's were drawn as queued: `queued`, so the screen takes them from there and from nowhere else)
+        // the messages waiting here, and the hand-offs the user typed (/agent); one a chat asked for stays
+        // (the messages were drawn as queued: `queued`, so the screen takes them from there and from nowhere else)
         self.give_back_held();
         // a second stop kills the process (`interrupt`), and claude's queue goes with it
         if self.interrupting.is_some() {
@@ -2607,7 +2606,7 @@ impl Live {
             }
         }
         // claude without cancel_queued runs its queue after the stop, as before (nothing is said to come back)
-        let cancel = self.cancel_queued && self.provider.is_none();
+        let cancel = self.cancel_queued;
         if cancel && self.interrupting.is_none() {
             self.stop_wait = self.runs.front().map(|r| r.prompt.clone());
         }
@@ -5216,19 +5215,26 @@ mod tests {
         assert!(live.runs.is_empty() && live.idle(), "nothing starts after the stop");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
-        // the own loop: a message typed while a run works waits here, and the stop gives it back
+        // the own loop, the same: a message typed while a run works goes to it at once, waits on screen until it is taken in,
+        // and the stop's answer gives it back; the hand-offs wait here and come back with the stop itself
         let (mut live, dir) = stub::live("stop-queue-own");
+        live.send_typed("slow one").unwrap();
+        stub::started(&dir);
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "own-1", "capabilities": ["interrupt_cancel_queued_v1"]}));
+        live.poll();
         live.provider = Some(("https://api.example".into(), "KEY".into()));
-        live.runs.push_back(Run::new("slow one", 0.0, &live.cwd));
-        live.send_typed("a follow up").unwrap();
-        assert_eq!((live.runs.len(), live.held.len()), (1, 1), "held, not sent to the loop");
+        assert_eq!(live.send_typed("a follow up").unwrap().1["queued"], true);
+        assert!((live.runs.len(), live.held.len()) == (2, 0) && live.runs[1].waiting && stub::sent(&dir, "a follow up"), "sent to the loop, waiting on screen");
         live.hand_off("weather?", "weather?", HANDOFF_SENT).unwrap();
         live.hand_off("prices?", "prices?", HANDOFF_NEEDS).unwrap();
         live.stop();
+        assert!(stub::sent(&dir, "cancel_queued"), "the own loop cancels its queue with the stop");
+        let u = live.checkpoints.iter().find(|c| c.text == "a follow up").unwrap().uuid.clone();
+        stub::feed(&live, json!({"type": "control_response", "response": {"subtype": "success", "request_id": "interrupt-1", "response": {"still_queued": [], "cancelled": [u]}}}));
         let given: Vec<(String, Option<String>)> = live.poll().into_iter().filter(|(_, e)| e["type"] == "harness_unqueued")
             .map(|(_, e)| (e["text"].as_str().unwrap().to_string(), e["draft"].as_str().map(String::from))).collect();
-        assert_eq!(given, [("a follow up".to_string(), None), ("weather?".to_string(), Some("/agent weather?".to_string()))], "the user's /agent comes back as typed");
-        assert_eq!(live.held.len(), 1, "the chat's own hand-off stays");
+        assert_eq!(given, [("weather?".to_string(), Some("/agent weather?".to_string())), ("a follow up".to_string(), None)], "the user's /agent comes back as typed");
+        assert_eq!((live.runs.len(), live.held.len()), (1, 1), "the stopped run until its result; the chat's own hand-off stays");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -5370,16 +5376,20 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// The own loop's queue does not go on into a provider that has just failed: it comes back to the box, in order.
+    /// The own loop's queue does not go on into a provider that has just failed: the loop names what waited (engine.rs, "interrupt-failed"),
+    /// and it comes back to the box, in order.
     #[cfg(unix)]
     #[test]
     fn a_failed_reply_gives_its_queue_back() {
         let (mut live, dir) = stub::live("queue-failed");
+        live.send_typed("one").unwrap();
+        stub::started(&dir);
         live.provider = Some(("https://api.example".into(), "KEY".into()));
-        live.runs.push_back(Run::new("one", 0.0, &live.cwd));
         live.send_typed("two").unwrap();
         live.send_typed("three").unwrap();
+        let ids: Vec<String> = ["two", "three"].iter().map(|t| live.checkpoints.iter().find(|c| c.text == *t).unwrap().uuid.clone()).collect();
         stub::feed(&live, json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "HTTP 400"}));
+        stub::feed(&live, json!({"type": "control_response", "response": {"subtype": "success", "request_id": "interrupt-failed", "response": {"still_queued": [], "cancelled": ids}}}));
         let given: Vec<String> = (0..2).flat_map(|_| live.poll()).filter(|(_, e)| e["type"] == "harness_unqueued").map(|(_, e)| e["text"].as_str().unwrap().to_string()).collect();
         assert_eq!(given, ["two", "three"]);
         assert!(live.held.is_empty() && live.runs.is_empty(), "nothing goes on into it");
