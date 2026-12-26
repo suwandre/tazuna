@@ -341,6 +341,9 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-26: the own loop takes a message in at its next step instead of after the whole run, as Claude Code and pi do (0.17.1: tokens
+  -29% on DeepSeek 1214 and -42% on Muse Ember 1.1, quality level). It reaches the terminal; the window keeps its queue with Send now
+  (the user's choice, 0.1.115).
 - 2026-12-25, design review 55 (0.16.1 in the terminal and the window beside opencode, T3 Code, Claude Code, Codex, pi, omp and kilo): the user took the whole list, 8 bugs, 4 ideas,
   6 things to add and 7 to remove ([what came of each](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25)). Where it changes a direction:
   - **Review commits, pushes and opens the pull request.** Until now it stopped at staging (review 34: "makes no commits"), so one checked every piece here and then went to a terminal to

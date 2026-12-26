@@ -16,6 +16,34 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.17.1 (2026-12-26): in the terminal, other models read your message while they work
+
+What changes for you in the terminal, with every model that runs on tazuna's own loop (DeepSeek, Muse, GPT and others). Claude already worked this way:
+
+- **"No, not like that" arrives at once.** A message sent while the model works used to wait until the whole task was done. Now the model reads it at its next step, and the work goes on with it. Nothing is stopped.
+- **Esc brings it back.** A message the model has not read yet returns to your box when you stop, and when the provider fails. It never runs on its own after that.
+- **It survives a long task.** When the conversation gets summarized in the middle of the work, your message stays in it word for word.
+- **Strict servers take it too.** Mistral's API and some local models refuse a user message right after a tool's result. tazuna notices and puts a short turn between.
+
+The desktop app is unchanged: there a message waits in the queue under the reply, with Send now.
+
+**Measured, 2026-12-26**, four small programs from a written spec, twice each, one correction sent while the model works: waiting for the end (0.17.0) against reading it at the next step. Tokens, minutes and cost
+with each task counted the same (95% by resampling the tasks), on Mortera, high effort, 8 chats a cell:
+
+| | DeepSeek V4.1 Flash 1214 | Muse Ember 1.1 |
+|---|---:|---:|
+| The model sees the message after | 97 s to 1 s | 140 s to 8 s |
+| Tokens | -29% (-65% to +7%) | -42% (-69% to -14%) |
+| Minutes | -18% (-42% to +7%) | -25% (-41% to -15%) |
+| Cost | -5% (-36% to +40%) | -26% (-32% to -17%) |
+| Corrections kept | 8 of 8 both ways | 8 of 8 both ways |
+| Judge, Opus 5.6 xhigh, blind | 7.00 to 7.25 | 7.25 to 7.06 |
+
+On DeepSeek the saving differs from task to task and its range reaches zero; on Muse it does not. The judge sees no difference over both (+0.03, -0.88 to +1.06). Checked with real models too: Esc by its key in the
+terminal, three chats with a stop, a correction and a reopening (15 of 15 things kept), three with a summary forced after the message had gone in. Small programs only, no long work in a large repository.
+
+Against 0.17.0 on the Mac: binary 10,100,784 to 10,117,296 bytes; start 7.4 and 7.3 ms to 7.8 and 7.3 ms; window memory 9.5 and 9.4 MB to 9.6 MB, tool server 2.7 MB, within noise.
+
 ## 0.17.0 (2026-12-26): commit from Review, a darker dark, and a Mac app that stays light
 
 What changes for you in the desktop app:
