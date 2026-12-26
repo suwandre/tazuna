@@ -962,7 +962,17 @@ fn failing_before(cwd: &Path, cmd: &str, tests: &[String], raw: &str, checks: &C
     }
     let known = KNOWN.lock().ok()?;
     let there = |t: &str| known.iter().find(|(k, _)| *k == key(t)).and_then(|(_, why)| why.clone());
-    Some(tests.iter().filter(|t| there(t).is_some_and(|why| runner.reason(raw, t, cwd) == Some(why))).cloned().collect())
+    let mut old: Vec<String> = tests.iter().filter(|t| there(t).is_some_and(|why| runner.reason(raw, t, cwd) == Some(why))).cloned().collect();
+    // a test file of the change's own that cannot be loaded here for what keeps old ones from loading too (a package that is not
+    // installed): nothing of the change's. Seen on fastapi, where 435 others said the same (2026-12-26)
+    if let Runner::Pytest(..) = runner {
+        let file = |t: &str| !t.contains("::");
+        let reasons: Vec<String> = old.iter().filter(|t| file(t)).filter_map(|t| there(t)).collect();
+        let new = |t: &str| git(&["cat-file", "-e", &format!("{}:./{t}", checks.before().0)]).is_none();
+        let same: Vec<String> = tests.iter().filter(|t| file(t) && !old.contains(t) && runner.reason(raw, t, cwd).is_some_and(|w| reasons.contains(&w)) && new(t)).cloned().collect();
+        old.extend(same);
+    }
+    Some(old)
 }
 
 /// How the feedback begins where a failing `npm test` failed without the change too, and what each failure is remains open.
@@ -1771,6 +1781,31 @@ mod tests {
         assert_eq!(o.preexisting, ["tests/test_a.py::test_net", "tests/test_b.py::test_args"]);
         let o = check("22");
         assert!(!o.ok && o.preexisting.len() == 2 && o.output.contains("Fix tests/test_c.py::test_both."), "{:?} {}", o.preexisting, o.output);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn a_new_test_file_that_fails_to_load_like_the_old_ones_is_not_the_changes() {
+        if !Command::new("python3").args(["-c", "import pytest"]).stderr(Stdio::null()).status().is_ok_and(|s| s.success()) {
+            return;
+        }
+        // fastapi: a package of the tests is not installed, so none of the files that need it loads
+        let needs = "import not_installed_here\n\ndef test_x(): pass\n";
+        let dir = project("pytest-new-file", &[("mod.py", "def f(): return 1\n"), (".gitignore", "__pycache__\n.pytest_cache\n"),
+            ("tests/test_a.py", "from mod import f\n\ndef test_f(): assert f() == 1\n"), ("tests/test_b.py", needs), ("tests/test_c.py", "def test_c(): pass\n")]);
+        let check = || super::check(&dir, command(&Mode::Auto, &dir, &["mod.py".into()]), None, &Checks::default());
+        std::fs::write(dir.join("tests/test_new.py"), needs).unwrap();
+        let o = check();
+        assert!(o.ok && o.preexisting == ["tests/test_b.py", "tests/test_new.py"], "{:?} {}", o.preexisting, o.output);
+        // one that cannot be loaded for a reason of its own
+        std::fs::write(dir.join("tests/test_new.py"), "from mod import nope\n\ndef test_x(): pass\n").unwrap();
+        let o = check();
+        assert!(!o.ok && o.preexisting == ["tests/test_b.py"] && o.output.contains("Fix tests/test_new.py."), "{:?} {}", o.preexisting, o.output);
+        // an old file that did load, and no longer does
+        std::fs::write(dir.join("tests/test_new.py"), needs).unwrap();
+        std::fs::write(dir.join("tests/test_c.py"), needs).unwrap();
+        let o = check();
+        assert!(!o.ok && o.preexisting == ["tests/test_b.py", "tests/test_new.py"] && o.output.contains("Fix tests/test_c.py."), "{:?} {}", o.preexisting, o.output);
         std::fs::remove_dir_all(&dir).ok();
     }
 
