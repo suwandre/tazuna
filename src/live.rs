@@ -413,22 +413,6 @@ const REVIEW: &str = "Before you finish, review your own change:
 5. If you changed anything, run the relevant tests again.
 Then finish with a short summary of what changed.";
 
-/// The same for the own loop. The request stands in it once more, as it is far back by then (88k tokens in the middle run
-/// of the Harness Leaderboard's coding tasks): 11 of 50 failed there, all with time left, most on one or two cases that
-/// the request names and the agent had not tried (2026-12-25).
-const REQUEST_REVIEW: &str = "Before you finish, check your work against the request, as someone who did not write it. The request again:
-
-<request>
-{request}
-</request>
-
-1. Run `{diff}` and read all of it.
-2. Go through the request sentence by sentence and list every single thing it asks for: each behaviour, name, signature, default, limit and error case, and each place it has to work in. For each, name the code that does it and how you know that it works: a test that passed, or one you run now. Look hardest at those no test has shown yet. Where a sentence can be read in more than one way, follow its plain wording.
-3. Fix what is missing or differs from the wording, and test it.
-4. Revert changes the request did not ask for.
-5. Run the project's whole test suite once (if it takes too long, the tests of what you changed and of what uses it) and fix what your change broke.
-Then finish with a short summary of what changed.";
-
 /// For what goes back to a run that committed its work: the fix belongs in a commit too.
 const COMMIT_TOO: &str = "\n\nYou committed your work: commit what you change now as well.";
 
@@ -3349,7 +3333,7 @@ impl Live {
             // review before verification: its fixes get tested too
             run.reviewed = true;
             let base = run.base(&self.cwd);
-            let text = if self.provider.is_some() { REQUEST_REVIEW } else { REVIEW }.replace("{diff}", &diff_of(base.as_deref())).replace("{request}", run.prompt.trim());
+            let text = REVIEW.replace("{diff}", &diff_of(base.as_deref()));
             return match self.write_user(&(text + base.map_or("", |_| COMMIT_TOO))) {
                 Ok(()) => vec![self.record(json!({"type": "harness_review"}))],
                 Err(e) => {
