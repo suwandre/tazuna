@@ -116,7 +116,7 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
       {t && t.base > 0 && <p className="cap mid">{off ? "Older messages are on your computer" : "Older messages"}</p>}
       <Stay>{[...all.map((m, k) => {
         const key = `m${k - s.by}`;
-        return <In key={key} way="rise">{m.role === "user" ? <Me text={m.text} queued={m.queued} note={m.queued ? "Goes when this reply is done" : undefined} />
+        return <In key={key} way="rise">{m.role === "user" ? <Me text={m.text} queued={m.queued} note={!m.queued ? undefined : v?.activity === "Verifying" ? "Goes when this reply is done" : `${/^claude-/.test(v?.model ?? "") ? "Claude" : "The model"} reads it after this step`} />
           : m.role === "notice" ? <p className="div"><span>{m.text}</span></p>
             : <Reply m={m} live={busy && k === last && agentLast} off={off} c={c} at={at} now={k === last && agentLast ? now : null} />}</In>;
       }), ...waits.map((w) => <In key={`w${w.id}`} way="rise"><Me text={w.text} own={w.files} queued={!w.gone} note={w.gone ? undefined : off ? "Goes when your computer is back" : a.there[w.id] != null ? `Sending ${w.files!.length > 1 ? `${w.files!.length} files` : w.files![0].name}, ${Math.round(a.there[w.id] * 100)}%` : undefined} onBack={off && !w.gone ? () => a.unsend(w) : undefined} /></In>)]}</Stay>

@@ -4015,12 +4015,13 @@ pub fn transcript_rows(s: &Session, v: &View, th: &Theme, o: &Opts, width: usize
         let more = if q.trim_end().contains('\n') { " …" } else { "" };
         let first = ellipsis(q.lines().next().unwrap_or_default(), width.saturating_sub(4 + more.len()));
         let mut rows = vec![Line::from(vec![Span::styled(BAR, st(th.faint)), Span::styled(format!("{first}{more}"), st(th.dim))])];
-        // claude takes what waits at its next step, where it can still change what it does; the own loop after the reply, and
-        // tazuna after the tests
-        let (claude, n) = (s.on_claude() && s.activity != Activity::Verifying, s.queued.len());
-        let when = match (claude, n) {
-            (true, 1) => "queued, Claude reads it after this step".to_string(),
-            (true, _) => format!("{n} queued, Claude reads them after this step"),
+        // the agent takes what waits at its next step, where it can still change what it does (claude; the own loop since
+        // 0.17.1), and tazuna after the tests
+        let n = s.queued.len();
+        let who = if s.on_claude() { "Claude" } else { "the model" };
+        let when = match (s.activity != Activity::Verifying, n) {
+            (true, 1) => format!("queued, {who} reads it after this step"),
+            (true, _) => format!("{n} queued, {who} reads them after this step"),
             (_, 1) => "queued, goes after this reply".to_string(),
             _ => format!("{n} queued, they go after this reply"),
         };
@@ -8748,6 +8749,12 @@ mod tests {
         let screen = render(&s, &v);
         assert!(screen.contains("✓ ran      ls") && screen.contains("running  make all") && screen.contains("running  make docs") && !screen.contains("thinking"), "one of three ended: {screen}");
         assert!(screen.matches("2 queued, Claude reads them after this step").count() == 1 && screen.contains("and the changelog"), "{screen}");
+        // another model does so too (engine.rs `take_in`); what comes while the tests run waits for them
+        let was = (std::mem::replace(&mut s.model, "deepseek-v4.1-flash".into()), s.activity);
+        assert!(render(&s, &v).contains("2 queued, the model reads them after this step"), "{}", render(&s, &v));
+        s.activity = Activity::Verifying;
+        assert!(render(&s, &v).contains("2 queued, they go after this reply"), "{}", render(&s, &v));
+        (s.model, s.activity) = was;
         assert_eq!(activity(&s, &v, v.design.theme()).1, "running bash");
         done(&mut s, "a", "half\n\n[stopped by the user; the command and everything it started were killed]", 6000.0);
         on(&mut s, serde_json::json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": ""}), 6100.0);
