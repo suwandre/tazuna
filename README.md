@@ -1,12 +1,45 @@
-# tazuna (手綱)
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/img/banner-dark.webp">
+    <img alt="tazuna. Hold the reins." src="docs/img/banner-light.webp">
+  </picture>
+</p>
 
-A coding agent for your terminal and desktop. Trace a bug in the terminal, then open the same conversation
-on the desktop to review the diff, commit it and open the pull request. Switch models with `/model` without starting over.
+<p align="center">
+  <b>The coding agent that gets more out of your model, and takes less out of your wallet.</b><br>
+  In your terminal, on your desktop and on your phone.
+</p>
 
-After an edit, tazuna runs the tests it can identify for the changed files. If a test fails, it sends the
-output back to the model for up to two more attempts.
+<p align="center">
+  <a href="https://tazuna.fyi">Website</a>&ensp;|&ensp;<a href="#install">Install</a>&ensp;|&ensp;<a href="docs/GUIDE.md">Guide</a>&ensp;|&ensp;<a href="docs/BENCHMARKS.md">Benchmarks</a>&ensp;|&ensp;<a href="CHANGELOG.md">Changelog</a>
+</p>
 
-[Install](#install) · [First task](#start) · [Benchmarks](#results) · [User guide](docs/GUIDE.md)
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/terminal-dark.webp">
+  <img alt="tazuna at work in the terminal. Asked to fix a failing test and push it, it finds the cause, changes the test and runs it. The push is turned down, so it asks before it forces it: Allow this command? After the answer it pushes and sums up what was wrong." src="docs/img/terminal-light.webp">
+</picture>
+
+<table>
+  <tr>
+    <td width="33%" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/cents-dark.webp"><img alt="" src="docs/img/cents-light.webp" width="230"></picture>
+      <h3>Up to 36% cheaper</h3>
+      than other agents, and up to 27% cheaper than Claude Code
+    </td>
+    <td width="33%" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/gone-dark.webp"><img alt="" src="docs/img/gone-light.webp" width="230"></picture>
+      <h3>816 of 816</h3>
+      hidden tests passed. The four other agents we tested all missed some
+    </td>
+    <td width="33%" valign="top">
+      <picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/tens-dark.webp"><img alt="" src="docs/img/tens-light.webp" width="230"></picture>
+      <h3>Up to 188x lighter</h3>
+      on idle memory than other agents, and up to 20x lighter than Claude Code
+    </td>
+  </tr>
+</table>
+
+Same model, same tasks, measured in December 2026. [How, and against whom](docs/BENCHMARKS.md).
 
 ## Install
 
@@ -16,101 +49,94 @@ output back to the model for up to two more attempts.
 curl -fsSL https://raw.githubusercontent.com/suwandre/tazuna/main/install.sh | sh
 ```
 
-**Windows** · PowerShell with [Git for Windows](https://git-scm.com/download/win) installed
+**Windows**, in PowerShell with [Git for Windows](https://git-scm.com/download/win) installed
 
 ```powershell
 irm https://raw.githubusercontent.com/suwandre/tazuna/main/install.ps1 | iex
 ```
 
-**Prefer a desktop app?** Pick a `desktop-v` build on the [releases page](https://github.com/suwandre/tazuna/releases). On a Mac it needs macOS 13.3 or later.
-[Desktop setup](docs/GUIDE.md#desktop) · [Manual install and updates](docs/GUIDE.md#terminal)
+**Prefer a desktop app?** Get it for macOS, Windows or Linux on the [releases page](https://github.com/suwandre/tazuna/releases): the builds that start with
+`desktop-v`. On a Mac it needs macOS 13.3 or later. [First start on each system](docs/GUIDE.md#desktop)
 
 ## Start
 
-If you use Claude, install [Claude Code](https://code.claude.com/docs/en/setup) and run `claude auth login`
-once. Skip this step if you're already signed in or want to use a different model.
+Open a Git repository you trust and run `tazuna`. Then connect a model, once:
 
-Open a Git repository you trust and run:
-
-```sh
-tazuna --mode ask
-```
-
-`ask` lets you review proposed edits and commands. Without that flag, tazuna defaults to `auto` in a Git
-repository and can edit files and run commands without asking first.
-
-**Using another model?** Type `/login` to connect your provider, then `/model` to pick a model.
-You can also [connect a local model server](docs/GUIDE.md#local-models).
-
-Try this in a project with tests:
-
-> Pick one test. Show me the code it covers and one edge case it misses. Don't edit anything yet.
-
-Then follow up in the same conversation:
-
-> Add a test for that case and run it. Leave the implementation alone.
-
-Type `/diff` to review the change. To pick up where you left off, run `tazuna -c --mode ask` in the same repository.
-
-| In a session | What it does |
+| You have | Do this |
 | --- | --- |
-| `@` | Pick a file to include in your message |
-| `Shift+Tab` | Change the permission mode |
-| `Esc` | Stop the current task |
-| `/usage` | Check plan usage and provider balances |
-| `/automations` | Messages that send themselves, [on a schedule](docs/GUIDE.md#automations) |
-| `/phone` | Go on [on your phone](docs/GUIDE.md#on-your-phone), from any network |
-| `/keys` | List commands and shortcuts |
+| A Claude plan | Install [Claude Code](https://code.claude.com/docs/en/setup) and run `claude auth login`. Already signed in? Then you're done |
+| A ChatGPT plan, or a key from one of 80+ providers | Type `/login`, then pick a model with `/model` |
+| A model on your own computer | [Add your model server](docs/GUIDE.md#local-models) |
 
-## Results
+Something to try first:
 
-These measurements are from **tazuna 0.4.24**, December 18–19, 2026, and on Windows from **0.9.0**, December 23.
-Indigo marks tazuna, regardless of rank.
+> Pick one test. Show me the code it covers and one edge case it misses. Then add a test for that case and run it.
 
-[Interactive report](docs/benchmarks/tazuna-0424.html) (download the HTML and open it locally) · [macOS chart](docs/img/pc0424-mac.png) · [Linux chart](docs/img/pc0424-linux.png) · [Windows chart](docs/img/pc090-windows.png)
+In a Git repository tazuna edits files and runs commands by itself, and stops before risky ones such as a forced push.
+To approve every step, start it with `tazuna --mode ask` or press `Shift+Tab`.
 
-### Claude: score and cost
+## What you get
 
-On eight build and analysis tasks, tazuna's estimated cost was **18–27% lower** than Claude Code's with
-the same model and effort. The blind judge's average scores differed by at most 0.25 points out of 10.
-Costs use API prices for the tokens consumed, not the price of a subscription.
+- **Any model, any time.** Your plan, your key or your own computer. `/model` switches in the middle of a conversation.
+- **It checks its own work.** After an edit it runs the tests it finds for the changed files. If it broke one, it goes back to fix it.
+- **A memory that keeps every word.** Ask "do you remember yesterday, when we fixed the upload?" and it finds the exact message,
+  command and output in that project, whichever model did the work.
+- **You say how far.** Plan, Ask, Auto and Full: four modes, one key.
+- **Lean, or guns blazing.** `Ctrl+T` goes from a quiet view to one with cost, context, cache and every tool, live.
+- **Automations.** A brief in the morning, the tests at night, a fix on a branch of its own. [Set one up](docs/GUIDE.md#automations)
+- **Your phone.** Follow the work and answer its questions from any network. [Pair it with `/phone`](docs/GUIDE.md#on-your-phone)
+
+### The same conversation, in a window of its own
+
+Start in the terminal and go on in the desktop app. Read the change, write on a line and it goes back as your next message,
+then commit and open the pull request.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/img/app-dark.webp">
+  <img alt="The desktop app. On the left the conversations, one of them waiting for an answer. In the middle a finished task with the file it changed, what it cost and how much came from the cache." src="docs/img/app-light.webp">
+</picture>
+
+## Next to other agents
+
+### Score and cost, next to Claude Code
+
+With the same Claude model and effort, tazuna was 18 to 27% cheaper over eight build and analysis tasks, and 4 to 16% cheaper on
+Go pull requests. A judge who didn't know whose work it read scored the two level.
 
 ![Judge scores and total cost by model and effort. At medium effort on Opus, tazuna scored 8.56 at $10.34 versus Claude Code's 8.42 at $13.62 across 24 runs each.](docs/img/claude-0424-score-cost.png)
 
-### DeepSeek: five coding agents
+### Hidden tests, next to four others
 
-Only tazuna passed **408/408 checks at both effort levels** on the eight tasks. On six Go pull requests,
-OMP passed the most checks. The five agents' average Go scores were within the benchmark's 0.75-point noise threshold.
+With the same DeepSeek model, only tazuna passed all 816 hidden tests over the eight tasks, 408 at each effort. On the Go pull requests OMP
+passed the most, and the five scored level.
 
 ![Five agents running DeepSeek V4.1 Flash. At high and low effort, tazuna scored 8.46 and 8.58 on build and analysis, and passed 58 and 55 of 72 checks on the Go pull requests.](docs/img/own-loop-0424-field.png)
 
+In a later round over twenty real issues, tazuna was 36% cheaper than OMP. Both passed every hidden test in 36 of 40 runs.
+
 ### Memory and startup
 
-With its own agent loop, tazuna used **4.4 MiB at idle on macOS and 1.3 MiB on Linux**. The same local simulator
-supplied the replies, so these tests measure the tools rather than the models. The lineup varies by test.
+The replies came from a simulator, the same for every agent, so this measures the agents and not the models.
 
 ![Ten CLIs on macOS and Linux. tazuna had the lowest median in 15 of 17 metrics on macOS and 14 on Linux. pi used the least idle CPU. After 100 turns tazuna held 13.5 MiB on macOS and 6.9 on Linux.](docs/img/pc0424-field.png)
 
-On Windows, tazuna 0.9.0 used **2.2 MiB at idle** and took its first input after **194 ms**, against 39.2 MiB and 672 ms for
-Claude Code. It was behind in steady work: ten minutes took 24.0 s of CPU time, against Claude Code's 8.6 s. A fix in 0.13.0
-[brought that level](bench/PC.md#ten-minutes-of-steady-work-on-windows-2026-12-24): 10.2 and 8.8 s in two later runs of
-tazuna's own loop with it, beside 10.0 s for Claude Code. The chart shows 0.9.0. Nearly every tool here is a newer version
-than in the chart above, so don't compare the two.
+Windows was measured later, with newer versions of nearly every agent, so don't compare the two charts.
 
 ![Nine CLIs on Windows. tazuna 0.9.0 had the lowest median in 13 of 17 metrics. pi used the least CPU for one reply: 422.6 ms, against tazuna's 538.8.](docs/img/pc090-windows-field.png)
 
-[PC measurements](docs/PC-0424.md) · [Windows measurements](bench/PC.md#090-round-windows-2026-12-23) · [Scores and methodology](CHANGELOG.md#tazuna-0424-against-claude-code-on-the-claude-plan-and-five-own-loops-on-deepseek-v41-flash-2026-12-18-to-12-19-bench-only) · [Raw runs](bench/realwork/round-0424/) · [Benchmark kit](bench/README.md)
-
-## Models beyond Claude
-
-DeepSeek, GPT, Kimi, Mistral and other models use tazuna's own agent loop. The provider you choose receives
-your prompts and relevant code. Read the [provider and sign-in notes](docs/GUIDE.md#providers) before connecting an account.
+[Every comparison, with its limits and raw runs](docs/BENCHMARKS.md)
 
 ## Safety
 
-Only trust project hooks and skills you've reviewed. For an unfamiliar checkout, use
-`tazuna --mode ask --no-project-instructions`. [Permissions and data](docs/GUIDE.md#permissions-and-data) · [Security model](SECURITY_MODEL.md)
+The provider you choose receives your prompts and the code they need: read the [provider notes](docs/GUIDE.md#providers) before you connect an account.
+Only trust project hooks and skills you've reviewed. For a checkout you don't know, use `tazuna --mode ask --no-project-instructions`.
+
+[Permissions and data](docs/GUIDE.md#permissions-and-data) | [Security model](SECURITY_MODEL.md)
 
 ## Development
 
-Build with `cargo build --release` and test with `cargo test`. [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+Build with `cargo build --release` and test with `cargo test`. The [roadmap](ROADMAP.md) says what is next and what was tried.
+
+<br>
+
+<p align="center"><i>tazuna</i> (手綱) is Japanese for reins. The model does the pulling. The hand is yours.</p>
