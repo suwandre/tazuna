@@ -63,7 +63,7 @@ function calls(v: View): (Call & { block: number })[] {
   const list = v.calls ?? [];
   return list.map((c, i) => {
     const end = list[i + 1]?.block ?? v.blocks.length, counts = new Map<string, number>();
-    for (const b of v.blocks.slice(c.block, end)) if (b.kind === "tool") { const w = verb(b.name, b.input); counts.set(w, (counts.get(w) ?? 0) + 1); }
+    for (const b of v.blocks.slice(c.block, end)) if (b.kind === "tool") { const w = verb(b.name, b.input).replace(/:$/, ""); counts.set(w, (counts.get(w) ?? 0) + 1); }
     const tools = [...counts].map(([w, n]) => (n > 1 ? `${w} ×${n}` : w)).join(", ");
     return { block: c.block, tools, fresh: c.fresh, cached: c.cached, out: c.out, cost: c.cost, firstMs: c.first_ms, tps: c.tps, totalMs: c.total_ms, model: c.model, role: c.role, estimate: c.estimate };
   });
@@ -340,7 +340,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       const t: ToolStep = { kind: "tool", id: b.id, name: b.name, verb: verb(b.name, b.input), target: b.input ? target(b.input, v.cwd) : "", secs: b.secs ?? 0, ok: !b.error && !b.tests?.[1],
         running: b.running, stopped: b.stopped, declined: b.declined, refused: b.refused, unclear: b.unclear, input: b.input, result: b.declined && !b.refused ? undefined : b.result ?? undefined,
         waiting: !!(b.running && v.asking), cwd: v.cwd, sub: byCall.get(b.id), tests: b.tests };
-      if (isBrowser(b.name)) { const { target: to, detail } = browsedSaid(b.input, b.result); t.target = to; t.detail = detail; }
+      if (isBrowser(b.name)) { const { verb: did, target: to, detail } = browsedSaid(b.input, b.result); t.verb = did; t.target = to; t.detail = detail; }
       // a look at earlier conversations: the words searched for and how many it found, one read by its title
       if (isEarlier(b.name)) {
         const { target: to, detail } = earlierSaid(b.input, found);

@@ -433,13 +433,9 @@ fn settle(app: &AppHandle, tid: &str, before: u64, more: bool) -> Result<(), Str
     Ok(())
 }
 
-/// A page just opened that says it is still loading (its frame is there, what it is for is not): until something comes, a
-/// few times over.
+/// A page just opened that says it is still loading (its frame is there, what it is for is not): until something comes.
 fn filled(app: &AppHandle, tid: &str) {
-    let from = Instant::now();
-    while from.elapsed() < Duration::from_secs(6) && ask(app, tid, "return T.waiting();", SOON).is_ok_and(|r| r == true) {
-        if ask(app, tid, "await T.change(2500); await T.settle(200, 1500); return true;", Duration::from_secs(6)).is_err() { return }
-    }
+    let _ = ask(app, tid, "const has = () => document.body.innerText.length, was = has(), from = performance.now(); while (T.waiting() && has() < was + 60 && performance.now() - from < 4000) { await T.change(1500); await T.settle(150, 900); } return true;", Duration::from_secs(8));
 }
 
 // ── the window's side ──
@@ -733,6 +729,8 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
             Ok(json!({"size": [w.round(), h.round()]}))
         }
         "back" => { with(app, tid, |w| os::step(w, "back"))?; std::thread::sleep(Duration::from_millis(60)); settle(app, tid, before, more)?; Ok(json!({})) }
+        // (until something comes, at the end of a list that loads as one scrolls)
+        "wait" if m["change"].is_u64() => { ask(app, tid, &format!("await T.change({}); await T.settle(70, 900); return true;", m["change"].as_u64().unwrap_or(700).min(5000)), Duration::from_secs(8))?; Ok(json!({})) }
         "wait" => {
             let most = Duration::from_millis(m["ms"].as_u64().unwrap_or(10_000).min(30_000));
             let from = Instant::now();

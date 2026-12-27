@@ -2,7 +2,7 @@
 // Chromium (Windows). PW: a folder with Playwright, PLAYWRIGHT_BROWSERS_PATH as usual. `node review/page.mjs`
 import { createRequire } from "node:module"; import { readFileSync } from "node:fs"; import { fileURLToPath } from "node:url";
 const pw = createRequire(import.meta.url)(process.env.PW ? `${process.env.PW}/index.js` : "playwright"), at = (f) => readFileSync(fileURLToPath(new URL(`../src-tauri/src/page/${f}`, import.meta.url)), "utf8"), HAND = at("hand.js"), READ = at("read.js");
-/** [what it shows, the page, the lines it gives] */
+/** [what it shows, the page, the lines it gives, the system's look] */
 const CASES = [
   ["cells apart, an empty one keeps its place", "<table><tr><th>No</th><th>Who</th><th>Sum</th></tr><tr><td>1</td><td></td><td>€5</td></tr></table>", ["No | Who | Sum", "1 | | €5"]],
   ["lines and words apart", "<p>one<br>two</p><p><b>a</b> <b>b</b></p><p><span style='display:inline-block'>3</span><span>new</span></p>", ["one", "two", "a b", "3 new"]],
@@ -16,6 +16,18 @@ const CASES = [
   ["in a frame and in a shadow", "<iframe srcdoc='<button>Inside</button>'></iframe><my-x></my-x><script>document.querySelector('my-x').attachShadow({mode:'open'}).innerHTML='<p>Deep</p><button>Down</button>'</script>", ['[1 button "Inside"]', "Deep", '[2 button "Down"]']],
   ["a dialog first", "<p>Under</p><div role=dialog style='position:fixed;top:0'><p>Sure?</p></div>", ["(over the page:)", "Sure?", "(under it:)", "Under", "Sure?"]],
   ["pictures by their words", "<img alt='A moth' width=9 height=9><canvas width=99 height=99></canvas>", ["(picture: A moth)", "(drawn by script: take a picture to see it)"]],
+  ["a page that follows the dark system, without a colour of its own", "<style>:root{color-scheme:light dark}</style><h1>Not found</h1><p>Code 404</p>", ["# Not found", "Code 404"], "dark"],
+  ["the same, and the trap in its dark", "<style>:root{color-scheme:light dark}</style><p>Seen</p><p style='color:Canvas'>x9</p>", ["Seen"], "dark"],
+  ["white words on see-through cards", "<div style='background:#111;color:#fff'><div style='background:rgba(255,255,255,.06)'><p>Glass</p></div><div style='background:rgba(255,255,255,.98)'><p>x6</p></div></div>", ["Glass"]],
+  ["colours of any notation", "<div style='background:oklch(0.15 0 0);color:oklch(0.98 0 0)'><p>Night</p><p style='color:oklch(0.16 0 0)'>x7</p></div><p style='color:lab(99 0 0)'>x8</p>", ["Night"]],
+  ["white words of a part in a dark page", "<div style='background:#000;color:#fff'><my-y></my-y></div><script>document.querySelector('my-y').attachShadow({mode:'open'}).innerHTML='<p>In the dark</p>'</script>", ["In the dark"]],
+  ["a headline over a picture beside it", "<div style='position:relative;height:200px'><canvas width=300 height=40 style='position:absolute;inset:0;width:100%;height:100%'></canvas><h1 style='position:relative;color:#fff'>Hero</h1></div><p style='color:#fff'>x0</p>", ["(drawn by script: take a picture to see it)", "# Hero"]],
+  ["words filled by their picture, and see-through ones", "<h2 style='background:linear-gradient(red,blue);-webkit-background-clip:text;background-clip:text;color:transparent'>Rainbow</h2><p style='color:transparent'>x10</p>", ["## Rainbow"]],
+  ["a card that is a link, in full", "<a href=/x><h3>A headline</h3><p>Then a longer text that says what it is about, in full. Then a longer text that says what it is about, in full. Then a longer text that says what it is about, in full. Then a longer text that says what it is about, in full.</p></a>", ['[1 link "A headline Then a longer text that says what it is about, in full. Then a longer text that says what it is about, in full. Then a longer text that says what it is about, in full. Then a longer text that says what it is about, in full."]']],
+  ["what stands on a link beside the name it was given", "<a href=/x aria-label='Open the order'><p>Moth lamp, two of them, €84</p></a><a href=/y aria-label='Read more about lamps'>Read more</a>", ['[1 link "Open the order"] Moth lamp, two of them, €84 [2 link "Read more about lamps"]']],
+  ["one with others in it", "<div role=treeitem>src<div role=group><div role=treeitem>main.rs</div><div role=treeitem>web.rs</div></div></div>", ["[1 treeitem] src", '[2 treeitem "main.rs"]', '[3 treeitem "web.rs"]']],
+  ["a tick with a link in its words", "<style>.t input{position:absolute;opacity:0;width:0;height:0}</style><label class=t><input type=checkbox> I accept the <a href=/t>terms</a></label>", ['[1 checkbox = "off"] I accept the [2 link "terms"]']],
+  ["what fades in once it is scrolled to, not what is see-through in sight", "<p style='opacity:0'>x11</p><div style='height:3000px'>Top</div><section style='opacity:0;transform:translateY(20px)'><h2>Further down</h2><button>Buy</button></section><div style='opacity:0;position:absolute;top:3200px'>x12</div>", ["Top", "## Further down", '[1 button "Buy"]']],
 ];
 /** [what it shows, the page, what is asked of it, the answer] */
 const ASKS = [
@@ -32,7 +44,8 @@ const ASKS = [
 let bad = 0;
 for (const name of ["webkit", "chromium"]) {
   const b = await pw[name].launch(), p = await b.newPage();
-  for (const [what, html, lines] of CASES) {
+  for (const [what, html, lines, look] of CASES) {
+    await p.emulateMedia({ colorScheme: look ?? "light" });
     await p.evaluate("delete globalThis.__tz"); await p.setContent(`<!doctype html><title>t</title><body>${html}`); await p.waitForTimeout(60);
     const got = (await p.evaluate(`(async () => { ${HAND}\n ${READ}\n })()`)).lines, ok = JSON.stringify(got) === JSON.stringify(lines);
     if (!ok) { bad++; console.log(`BAD ${name}: ${what}\n   got  ${JSON.stringify(got)}\n   want ${JSON.stringify(lines)}`); }

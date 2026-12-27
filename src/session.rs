@@ -1285,6 +1285,18 @@ impl Session {
         ran / 1000.0
     }
 
+    /// A page's question (browse.rs) comes in the middle of its step, which has done something before it: the wait for the
+    /// user is taken out of the step's time, not all that went before. Whether `tool` is that one.
+    fn page_waited(&mut self, tool: &str, at_ms: f64) -> bool {
+        if tool != crate::browse::TOOL {
+            return false;
+        }
+        if let (Some(since), Some(Block::Tool(t))) = (self.asking_since, self.blocks.newest_mut(|b| matches!(b, Block::Tool(x) if x.open() && own_name(&x.name) == own_name(tool)))) {
+            t.started_ms += (at_ms - since.max(t.started_ms)).max(0.0);
+        }
+        true
+    }
+
     /// The open questions are answered (or gone) at `at_ms`: their wait joins the run's time spent asking.
     fn answered(&mut self, at_ms: f64) {
         if let Some(t) = self.asking_since.take() {
@@ -2565,6 +2577,9 @@ impl Session {
                 let also: Vec<usize> = e["also"].as_array().into_iter().flatten().filter_map(|i| i.as_u64().map(|i| i as usize)).collect();
                 for i in also.iter().copied().rev().chain([0]) {
                     let Some((tool, input)) = self.asked.remove(i) else { continue };
+                    if self.page_waited(&tool, at_ms) {
+                        continue;
+                    }
                     if let Some(Block::Tool(t)) = self.blocks.newest_mut(|b| matches!(b, Block::Tool(x) if x.open() && x.name == tool && x.input == input)) {
                         t.started_ms = at_ms;
                     }
@@ -2591,8 +2606,8 @@ impl Session {
             }
             // claude took a question back (a hook answered it, the call it was about is gone): nobody's answer is needed
             (Some("harness_permission_gone"), _) => {
-                if let Some(i) = e["at"].as_u64() {
-                    self.asked.remove(i as usize);
+                if let Some((tool, _)) = e["at"].as_u64().and_then(|i| self.asked.remove(i as usize)) {
+                    self.page_waited(&tool, at_ms);
                 }
                 if self.asked.is_empty() {
                     self.answered(at_ms);
@@ -5140,6 +5155,17 @@ mod tests {
         s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "c1", "content": "ok"}]}}), 8700.0);
         let Block::Tool(t) = &s.blocks[0] else { panic!() };
         assert_eq!(t.secs(), Some(0.7), "the 7 s of waiting for Allow are not the step's");
+        // a page's question comes in the middle of its step: 1 s before it and 2 s after it, not the 60 s of the wait, given an
+        // answer or taken back (the user signed in)
+        for (at, done) in [(100_000.0, json!({"type": "harness_permission_done", "tool": crate::browse::TOOL, "allow": true, "mode": "default"})), (200_000.0, json!({"type": "harness_permission_gone", "at": 0}))] {
+            let mut s = Session::new("", "high");
+            s.apply(&json!({"type": "harness_user", "text": "sign in"}), at);
+            s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "b1", "name": "browser", "input": {"do": "login"}}]}}), at);
+            s.apply(&json!({"type": "harness_permission", "tool": crate::browse::TOOL, "input": {"url": "a.example"}}), at + 1000.0);
+            s.apply(&done, at + 61_000.0);
+            s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "b1", "content": "ok"}]}}), at + 63_000.0);
+            assert_eq!(s.blocks.iter().find_map(|b| if let Block::Tool(t) = b { t.secs() } else { None }), Some(3.0), "{done}");
+        }
         // a question from inside a subagent: its call is not on this screen, and the subagent's own step keeps its time
         s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "Task", "input": {"prompt": "look"}}]}}), 10_000.0);
         s.apply(&json!({"type": "harness_permission", "tool": "Bash", "input": {"command": "rm x"}}), 20_000.0);

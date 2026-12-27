@@ -479,7 +479,7 @@ impl Browse {
             let mut new = join(&mut all, &last);
             // at its end: what loads there gets its time, twice over
             if r["end"] == true {
-                w.page(json!({"do": "wait", "ms": 600, "doing": DOING}))?;
+                w.page(json!({"do": "wait", "change": 700, "doing": DOING}))?;
                 page = self.reading(w, DOING)?;
                 last = get(&page);
                 new += join(&mut all, &last);

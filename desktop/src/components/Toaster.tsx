@@ -53,19 +53,22 @@ export function Toaster() {
       const box = [...document.querySelectorAll<HTMLElement>("main [data-composer], [data-composer]")].find((e) => e.offsetParent);
       const r = box?.getBoundingClientRect();
       // the middle of what it stands over, whole inside the window
-      const under = page ?? review ?? (r?.width ? r : document.querySelector("main")?.getBoundingClientRect()), half = (stack.current?.offsetWidth ?? 0) / 2, room = Math.max(0, innerWidth / 2 - 8 - half);
-      setMid(under ? Math.round(Math.min(room, Math.max(-room, under.left + under.width / 2 - innerWidth / 2))) : 0);
+      const under = page ?? review ?? (r?.width ? r : document.querySelector("main")?.getBoundingClientRect()), half = (stack.current?.offsetWidth ?? 0) / 2;
+      // beside a page in the Browser tab, not on it: it is over all the window draws. The middle is that part's then
+      const web = page || review ? undefined : document.querySelector("[data-web]")?.getBoundingClientRect(), beside = web && web.left > 440 ? Math.round(innerWidth - web.left) : 0;
+      const centre = (innerWidth - beside) / 2, room = Math.max(0, centre - 8 - half);
+      setAside(beside);
+      setMid(under ? Math.round(Math.min(room, Math.max(-room, under.left + under.width / 2 - centre))) : 0);
       // the review covers the box: at its foot, off the lines being read (review 34), over its own box where that is open
       const commit = review && document.querySelector("[data-commit]")?.getBoundingClientRect();
       if (review) { setLift(commit ? Math.round(innerHeight - commit.top + 12) : 44); return; }
       // the start page has its box in the middle: at the window's foot, off the "Today" line over the box (review 36)
-      const up = !r || r.top <= 0 || r.top >= innerHeight ? 112 : r.bottom < innerHeight - 140 ? 44 : Math.max(16, Math.round(innerHeight - r.top + 12));
+      // and over an open question, whose buttons are right above the box (a snackbar lay on "Allow", 2026-12-27)
+      const card = [...document.querySelectorAll<HTMLElement>("[data-asking]")].find((e) => e.offsetParent)?.getBoundingClientRect(), top = r && card && card.bottom <= r.top + 1 ? Math.max(64, card.top) : r?.top;
+      const up = !r || r.top <= 0 || r.top >= innerHeight ? 112 : r.bottom < innerHeight - 140 ? 44 : Math.max(16, Math.round(innerHeight - top! + 12));
       // a page over it all that reaches down there: under its foot, or at the window's edge (one snackbar is some 42 px;
       // "Removed… Undo" sat on Settings' rows, review 36)
       const foot = page?.bottom ?? 0;
-      // beside a page in the Browser tab, not on it: it is over all the window draws
-      const web = document.querySelector("[data-web]")?.getBoundingClientRect();
-      setAside(web && web.left > 440 ? Math.round(innerWidth - web.left) : 0);
       setLift(foot > innerHeight - up - 42 ? Math.max(8, Math.round(innerHeight - foot - 54)) : up);
     };
     place();

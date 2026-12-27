@@ -42,6 +42,8 @@ export function saidOf(result: string | null | undefined, n: number): string[] {
   const lines = (result ?? "").split("\n");
   return doneAt(lines, n).map((at, i) => (at < 0 ? "" : n === 1 ? lines[at] : lines[at].slice(`${i + 1}. `.length)));
 }
+/** Why one was not done, as the page or tazuna said it ("click: something lies over it"); null: it was. */
+export const whyNot = (a: Action, said: string): string | null => (said.startsWith(`${a.do}: `) ? said.slice(a.do.length + 2) : null);
 const quoted = (s: string) => s.match(/“(.*?)”(?=$|[;,]| in | into | on | and )/)?.[1] ?? "", numberOnly = (on: Action["on"]) => on == null || /^\W?\d+\W?$/.test(String(on));
 /** What it was done to, by its name: said by the page once it is done. A number of the page's means nothing to anybody else. */
 export function targetOf(a: Action, said = ""): string {
@@ -62,12 +64,15 @@ export function targetOf(a: Action, said = ""): string {
 export const intoOf = (a: Action, said = ""): string => (a.do === "type" ? said.match(/ into “(.*?)”/)?.[1] ?? said.match(/ in “(.*?)”/)?.[1] ?? "" : "");
 
 const ONE: Record<Does, string> = { open: "Opened", read: "Read the page", click: "Clicked", type: "Typed", key: "Pressed", scroll: "Scrolled", look: "Looked at the page", size: "Resized the page to", back: "Went back", wait: "Waited for the page", login: "You signed in on", design: "Read the page’s design", save: "Saved" };
+/** What was tried and did not work. */
+export const NOT: Record<Does, string> = { open: "Could not open", read: "Could not read the page", click: "Could not click", type: "Could not type", key: "Could not press", scroll: "Could not scroll", look: "Could not look at the page", size: "Could not resize the page to", back: "Could not go back", wait: "Waited in vain", login: "Not signed in", design: "Could not read the page’s design", save: "Could not save" };
 /** A step on a page as its row says it. One thing done says itself; several say what they were for, and how many they were. */
 export function browsedSaid(input: Input, result?: string | null): { verb: string; target: string; detail?: string } {
   const all = actionsOf(input), one = all[0], what = typeof input?.for === "string" ? input.for : "", said = saidOf(result, all.length);
-  if (all.length > 1) return { verb: "On the page:", target: what || all.map((a, i) => targetOf(a, said[i])).filter(Boolean).slice(0, 4).join(", "), detail: `${all.length} actions` };
+  const off = said.findIndex((s, i) => !!s && whyNot(all[i], s) != null);
+  if (all.length > 1) return { verb: "On the page:", target: what || all.map((a, i) => (i === off ? "" : targetOf(a, said[i]))).filter(Boolean).slice(0, 4).join(", "), detail: off < 0 ? `${all.length} actions` : `${off} of ${all.length} actions` };
   if (!one) return { verb: "Used the browser", target: "" };
-  return { verb: ONE[one.do] ?? "Used the browser", target: targetOf(one, said[0]) || (one.do === "click" ? what : "") };
+  return { verb: (off < 0 ? ONE : NOT)[one.do] ?? "Used the browser", target: targetOf(one, said[0]) || (one.do === "click" ? what : "") };
 }
 export const BROWSED_NOW: Record<string, string> = { Opened: "Opening", "Read the page": "Reading the page", Clicked: "Clicking", Typed: "Typing", Pressed: "Pressing", Scrolled: "Scrolling", "Looked at the page": "Looking at the page", "Resized the page to": "Resizing the page to", "Went back": "Going back", "Waited for the page": "Waiting for the page", "You signed in on": "Waiting for you to sign in", "Read the page’s design": "Reading the page’s design", Saved: "Saving", "On the page:": "On the page:", "Used the browser": "Using the browser" };
 export const BROWSED_WAIT: Record<string, string> = { Opened: "Open", "Read the page": "Read the page", Clicked: "Click", Typed: "Type", Pressed: "Press", Scrolled: "Scroll", "Looked at the page": "Look at the page", "Resized the page to": "Resize the page to", "Went back": "Go back", "Waited for the page": "Wait for the page", "You signed in on": "Sign in on", "Read the page’s design": "Read the page’s design", Saved: "Save", "On the page:": "On the page:", "Used the browser": "Use the browser" };
@@ -76,7 +81,6 @@ export const BROWSED_WAIT: Record<string, string> = { Opened: "Open", "Read the 
  * works, told to the model with the first one, is nothing to read for anybody else. */
 export function browsedParts(result: string, n: number): { text: string; pictures: string[] } {
   const pictures: string[] = [], lines = result.replace(/\n\nHow this page works[.:] [\s\S]*$/, "").split("\n").filter((l) => { const p = l.match(/^picture: (.+)$/); if (p) pictures.push(p[1]); return !p; });
-  // (one thing that failed: its words are the result)
   const own = new Set(doneAt(lines, n)), rest = lines.map((l, i) => (own.has(i) ? null : l)).filter((l) => l == null || !l.startsWith("(not done after that: "));
   // (each reading by itself, an empty line between two)
   return { text: rest.reduce<string>((t, l, i) => (l == null ? t : `${t}${t && rest[i - 1] == null ? "\n" : ""}${l}\n`), "").trim(), pictures };
@@ -92,5 +96,6 @@ export function demo() {
   eq([saidOf(bad, 3), browsedParts(bad, 3).text], [["opened a.example", "click: that number is not on the page any more: read it again", ""], "A | a.example\n# A"], "one that failed, one not done");
   eq([saidOf(`opened a.example\nA | a.example\n# A${guide}`, 1), browsedParts(`opened a.example\nA | a.example\n# A${guide}`, 1).text, browsedParts("click: no", 1).text], [["opened a.example"], "A | a.example\n# A", ""], "a single one");
   eq([targetOf({ do: "read", on: "all", text: "#design" }), targetOf({ do: "read", on: "all" }), targetOf({ do: "read" }), targetOf({ do: "look", text: "Night one" }), targetOf({ do: "look", on: 3 }), targetOf({ do: "click", on: 3 }, "clicked “Save”")], ["to its end, for “#design”", "to its end", "", "of “Night one”", "", "Save"], "by its name");
+  eq([browsedSaid({ do: { do: "click", on: "Buy" } }, "click: something lies over it"), browsedSaid({ do: [{ do: "open", on: "a.example" }, { do: "click", on: 12 }, { do: "look" }] }, bad).detail, whyNot({ do: "click" }, "clicked “Buy”")], [{ verb: "Could not click", target: "Buy" }, "1 of 3 actions", null], "one that did not work");
   eq([browsedSaid({ do: [{ do: "open", on: "https://a.example/" }] }, "opened a.example"), browsedSaid({ for: "the order", do: [{ do: "click", on: 1 }, { do: "read" }] }, "1. clicked “Buy”\n2. read the page")], [{ verb: "Opened", target: "a.example" }, { verb: "On the page:", target: "the order", detail: "2 actions" }], "its row");
 }
