@@ -29,12 +29,13 @@ What changes for you:
 - **A reply on a Mac no longer hangs at its end.** Rarely, a process tazuna started kept a pipe open that was meant for `git`. tazuna then waited for that process to end, and the reply never finished. Each command on a Mac now
   starts 0.8 ms slower (1.1 to 1.9 ms).
 
-Nothing of it runs until a computer is linked, and it spends no tokens. Mac builds against 0.18.0; a send on a run log of 7,300 runs (11 MB):
+Nothing of it runs until a computer is linked, and it spends no tokens. Mac builds; a send on a run log of 7,300 runs (11 MB):
 
-| | 0.18.0 | with sync |
+| | 0.18.0 | 0.19.0 |
 |---|---:|---:|
-| binary | 10,778,560 bytes | 11,026,672 bytes |
-| start (`--version`, 200 runs each) | 3.2 ms | 3.2 to 3.4 ms |
+| binary | 11,208,544 bytes | 11,473,184 bytes |
+| start (`--version`, 200 runs each) | 2.97 ms | 2.96 ms |
+| the screen at work, medians of four | 2.2% of a core, 9.7 MB | 2.3% of a core, 9.9 MB |
 | a send with one new run | | 30 ms, 20 ms of CPU, 21 MB for that moment |
 | a send with nothing new | | 20 ms, under 10 ms of CPU, 5 MB |
 | three months for a new browser | | 131 KB |
