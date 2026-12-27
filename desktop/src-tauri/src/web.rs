@@ -80,7 +80,7 @@ fn page_code(body: &str) -> String {
 
 /// `body` run on the page, and what it returned. "gone": the page went to another while it ran (one that is kept for "back"
 /// never answers any more).
-fn ask(app: &AppHandle, tid: &str, body: &str, wait: Duration) -> Result<Value, String> {
+pub fn ask(app: &AppHandle, tid: &str, body: &str, wait: Duration) -> Result<Value, String> {
     let (tx, rx) = mpsc::channel();
     let code = page_code(body);
     let pages = || app.state::<Web>().tab(tid, |t| t.pages);
@@ -462,7 +462,7 @@ pub async fn browser(app: AppHandle, tid: String, msg: Value) -> Result<(), Stri
     tauri::async_runtime::spawn_blocking(move || from_window(&app, &tid, &msg)).await.map_err(|e| e.to_string())?
 }
 
-fn from_window(app: &AppHandle, tid: &str, m: &Value) -> Result<(), String> {
+pub fn from_window(app: &AppHandle, tid: &str, m: &Value) -> Result<(), String> {
     let web = app.state::<Web>();
     let text = |k: &str| m[k].as_str().unwrap_or_default().to_string();
     // a hand of the user's on a page the agent works on takes it over
@@ -598,7 +598,7 @@ fn turn(app: &AppHandle, tid: &str, run: u64) -> Result<bool, String> {
     }
 }
 
-fn act(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
+pub fn act(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
     let web = app.state::<Web>();
     let what = m["do"].as_str().unwrap_or_default();
     let run = web.tab(tid, |t| t.run);

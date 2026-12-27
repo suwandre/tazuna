@@ -9,6 +9,10 @@ publish = false
 # its own build, apart from the CLI's crate in the repository root
 [workspace]
 
+[features]
+# asked over stdin what it shows and does (probe.rs, bench/browser/window.mjs): for tests alone, in no build that goes out
+probe = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

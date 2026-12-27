@@ -15,6 +15,8 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 mod pty;
+#[cfg(feature = "probe")]
+mod probe;
 mod web;
 
 #[cfg(unix)]
@@ -2664,6 +2666,8 @@ fn main() {
                     let _ = app.emit("menu", e.id().0.clone());
                 });
             }
+            #[cfg(feature = "probe")]
+            probe::start(app);
             let _ = app;
             Ok(())
         })
