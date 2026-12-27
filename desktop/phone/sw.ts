@@ -29,7 +29,7 @@ const at = (sec: number) => { const d = new Date(sec * 1000), days = (d.getTime(
 /** `pc`: which computer says it, where this phone has several. */
 function words(m: Told, pc: string): [title: string, body: string] {
   if (m.k === "ask") {
-    const on = m.page && pageAsks(m.page, m.what ?? "");
+    const on = m.page && pageAsks(m.page, m.what ?? "", false, true);
     if (on) return [on.title, [m.page!.kind === "site" ? "" : on.note, `${m.t || "New conversation"}${pc && `, on ${pc}`}`].filter(Boolean).join("\n")];
     const what = m.q || m.plan ? "" : isShell(m.tool ?? "") ? line(m.what) : writes(m.tool ?? "") ? file(m.what ?? "") : line(m.what);
     return [asks(m.tool ?? "", m.q, m.plan), [what.slice(0, 200), `${m.t || "New conversation"}${pc && `, on ${pc}`}`].filter(Boolean).join("\n")];

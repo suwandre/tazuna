@@ -2,9 +2,10 @@
 // the window knows of the page itself, and what it asks of it: lib/browser.ts.)
 
 export type Asked = { kind: "site" | "press" | "save" | "login"; host: string; why?: string | null; shot?: string | null };
-/** A question about a page: its title, what stands under it, and what its buttons say. `inSight`: the page is on screen. */
-export function pageAsks(p: Asked, what: string, inSight = false): { title: string; note: string; yes: string; no: string; always?: string; alwaysNote?: string } {
-  if (p.kind === "login") return { title: `Please sign in on ${p.host}`, note: "Do it yourself, on the page. tazuna does not see what you type, and goes on by itself once you are in.", yes: "I'm in", no: "Go on without" };
+/** A question about a page: its title, what stands under it, and what its buttons say. `inSight`: the page is on screen;
+ * `far`: asked on the phone, the page is on the computer. */
+export function pageAsks(p: Asked, what: string, inSight = false, far = false): { title: string; note: string; yes: string; no: string; always?: string; alwaysNote?: string } {
+  if (p.kind === "login") return { title: `Please sign in on ${p.host}`, note: `Do it yourself, ${far ? "in the Browser tab on your computer" : "on the page"}. tazuna does not see what you type, and goes on by itself once you are in.`, yes: "I’m in", no: "Go on without" };
   if (p.kind === "site") return { title: `Let tazuna work on ${p.host}?`, note: "It reads, clicks and types there in the Browser tab, as you if you are signed in. Before it sends, buys or deletes something it asks again.", yes: "Allow", no: "Decline",
     always: "Always on this site", alwaysNote: "Not asked again for this site. Sites and sign-ins in the Browser tab takes it back" };
   if (p.kind === "save") return { title: "Save this into the project?", note: what.replace(/^./, (c) => c.toUpperCase()), yes: "Save", no: "Decline" };
