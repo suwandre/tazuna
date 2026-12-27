@@ -11,6 +11,7 @@ export function keyId(e: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlK
   if (digit) return digit;
   if (e.shiftKey && (e.code === "BracketRight" || k === "]" || k === "}")) return "next";
   if (e.shiftKey && (e.code === "BracketLeft" || k === "[" || k === "{")) return "previous";
+  if (e.shiftKey && k === "b") return "browser";
   if (menus) return null;
   if (e.shiftKey) return k === "g" ? "review" : null;
   return { w: "close", b: "sidebar", j: "terminal", "\\": "panel", pagedown: "next", pageup: "previous" }[k] ?? null;

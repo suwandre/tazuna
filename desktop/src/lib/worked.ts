@@ -1,4 +1,5 @@
 // What a reply's steps did, said in a few words (the transcript's fold, and the phone's).
+import { BROWSED_NOW } from "./browser";
 import { EARLIER_NOW } from "./earlier";
 import { mark, once } from "./once";
 import type { ToolStep } from "./types";
@@ -41,6 +42,9 @@ export function workSummary(tools: ToolStep[]): string {
   let back = 0;
   for (const v of Object.keys(EARLIER_NOW)) { back += n.get(v) ?? 0; n.delete(v); }
   if (back) parts.push("looked up earlier conversations");
+  let pages = 0;
+  for (const v of Object.keys(BROWSED_NOW)) { pages += n.get(v) ?? 0; n.delete(v); }
+  if (pages) parts.push("used the browser");
   const known = ["Asked a subagent", "Fetched", "Used skill", "Searched the web"];
   for (const [verb, count] of n) if (known.includes(verb)) parts.push(`${verb.toLowerCase()}${count > 1 ? ` ×${count}` : ""}`);
   const other = [...n].filter(([v]) => !known.includes(v)).reduce((a, [, c]) => a + c, 0);

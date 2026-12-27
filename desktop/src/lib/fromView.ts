@@ -1,4 +1,5 @@
 // The core's view (Session::view) turned into what the window draws.
+import { browsedSaid, isBrowser } from "./browser";
 import { earlierCount, earlierSaid, isEarlier } from "./earlier";
 import { once, start } from "./once";
 import { isFree } from "./route";
@@ -52,6 +53,7 @@ const VERBS: Record<string, string> = { Read: "Read", read: "Read", Bash: "Ran",
     Task: "Asked a subagent", Agent: "Asked a subagent", fetch: "Fetched", WebFetch: "Fetched", Skill: "Used skill", WebSearch: "Searched the web", search: "Searched the web" };
 function verb(name: string, input?: Record<string, unknown> | null): string {
   if (isEarlier(name)) return earlierSaid(input, []).verb;
+  if (isBrowser(name)) return browsedSaid(input).verb;
   const n = name.replace(/^mcp__\w+__/, "");
   return VERBS[n] ?? n;
 }
@@ -338,6 +340,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       const t: ToolStep = { kind: "tool", id: b.id, name: b.name, verb: verb(b.name, b.input), target: b.input ? target(b.input, v.cwd) : "", secs: b.secs ?? 0, ok: !b.error && !b.tests?.[1],
         running: b.running, stopped: b.stopped, declined: b.declined, refused: b.refused, unclear: b.unclear, input: b.input, result: b.declined && !b.refused ? undefined : b.result ?? undefined,
         waiting: !!(b.running && v.asking), cwd: v.cwd, sub: byCall.get(b.id), tests: b.tests };
+      if (isBrowser(b.name)) { const { target: to, detail } = browsedSaid(b.input); t.target = to; t.detail = detail; }
       // a look at earlier conversations: the words searched for and how many it found, one read by its title
       if (isEarlier(b.name)) {
         const { target: to, detail } = earlierSaid(b.input, found);

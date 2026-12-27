@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en" data-look="dark">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex">
+<title>tazuna's browser: preview</title>
+<style>
+:root { --bg:#050505; --bar:#0c0b0a; --line:#26241f; --ink:#f5f1e9; --muted:#aaa499; --faint:#8b857a; --key:#26241f; --field:#141310; --accent:#86b9db; --shadow:0 24px 70px #000a, 0 0 0 1px #2c2a25; color-scheme:dark }
+[data-look=light] { --bg:#dcd6ca; --bar:#f3efe7; --line:#cfc8ba; --ink:#23221e; --muted:#5b574f; --faint:#6b665c; --key:#fffefb; --field:#e6e0d4; --accent:#1d5f86; --shadow:0 24px 60px #4a412c40, 0 0 0 1px #c9c1b1; color-scheme:light }
+* { box-sizing:border-box } body { margin:0; height:100dvh; display:flex; flex-direction:column; background:var(--bg); color:var(--ink); font:13px/1.5 -apple-system, "Segoe UI", system-ui, sans-serif; transition:background .2s }
+header { flex:none; display:flex; flex-wrap:wrap; align-items:center; gap:10px 22px; padding:10px 18px; background:var(--bar); border-bottom:1px solid var(--line) }
+.seg { display:inline-flex; flex-wrap:wrap; padding:2px; border-radius:7px; background:var(--field) } .seg button { font:inherit; font-size:12.5px; color:var(--muted); background:none; border:0; border-radius:5px; padding:3px 11px; cursor:pointer; white-space:nowrap } .seg button:hover { color:var(--ink) }
+.seg button[aria-pressed=true] { background:var(--key); color:var(--ink); font-weight:500; box-shadow:0 0 0 1px var(--line) } button:focus-visible { outline:2px solid var(--accent); outline-offset:1px } .end { margin-left:auto }
+#steps { display:flex; flex-wrap:wrap; align-items:center; gap:2px } #steps button { display:flex; align-items:center; gap:7px; font:inherit; font-size:12.5px; color:var(--faint); background:none; border:0; border-radius:6px; padding:3px 9px; cursor:pointer } #steps button:hover { color:var(--ink) } #steps i { font-style:normal; font-size:11px; width:17px; height:17px; border-radius:50%; display:grid; place-items:center; box-shadow:inset 0 0 0 1px var(--line); font-variant-numeric:tabular-nums } #steps [aria-current] { color:var(--ink); font-weight:500 } #steps [aria-current] i { background:var(--accent); color:var(--bg); box-shadow:none } #steps .past { color:var(--muted) }
+main { flex:1; min-height:0; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:10px; padding:16px 18px 12px }
+.win { width:100%; max-width:1480px; flex:1; min-height:0; max-height:940px; border-radius:11px; overflow:hidden; box-shadow:var(--shadow) } iframe { display:block; width:100%; height:100%; border:0 }
+#hint { min-height:20px; color:var(--muted); font-size:12.5px; text-align:center } #hint b { color:var(--ink); font-weight:500 }
+</style>
+</head>
+<body>
+<header>
+  <div class="seg" id="which" role="group" aria-label="Which conversation"></div>
+  <div id="steps" role="group" aria-label="Jump to"></div>
+  <div class="seg end" id="look" role="group" aria-label="Light or dark"></div>
+</header>
+<main><div class="win"><iframe title="The desktop app" id="win"></iframe></div><div id="hint" role="status"></div></main>
+<script>
+const $ = (s) => document.querySelector(s), S = { which: "saved", scene: 0, look: "dark", ...JSON.parse(sessionStorage.getItem("s") ?? "{}") };
+const WHICH = [["saved", "Sort my saved posts"], ["cart", "Fix a shop page"], ["own", "Browse yourself"]], LOOK = [["dark", "Dark"], ["light", "Light"]];
+const HINT = {
+  saved: ["Each new site is asked about once. Press <b>Allow</b> in the window.", "Sign in on the page, any password does, and it goes on by itself.", "Watch it work. <b>Take over</b>, or click into the page, and it stops and waits for you.", "Before it deletes, it asks and marks the place it would press. Close the panel, and the question shows a picture of it.", "Open one of its steps in the conversation to see what it did, click by click."],
+  cart: ["A page on your own computer needs no question. It looks at it as a phone would show it.", "It changes the file, and the page follows.", "Now you: the button right of the address picks an element for your message."],
+  own: ["The empty tab. Open one of the pages, or press an example."],
+};
+const win = () => $("#win").contentWindow, keep = () => sessionStorage.setItem("s", JSON.stringify(S));
+const seg = (id, list, now, pick) => $(id).replaceChildren(...list.map(([v, label]) => { const b = document.createElement("button"); b.textContent = label; b.setAttribute("aria-pressed", String(v === now)); b.onclick = () => pick(v); return b; }));
+function paint() {
+  document.documentElement.dataset.look = S.look; keep(); seg("#which", WHICH, S.which, (v) => { S.which = v; S.scene = 0; paint(); win().tab.play(v, 0); }); seg("#look", LOOK, S.look, (v) => { S.look = v; paint(); win().tazuna?.look(v); });
+  const all = win()?.tab?.scenes[S.which] ?? [];
+  $("#steps").replaceChildren(...all.map((name, i) => { const b = document.createElement("button"); b.innerHTML = `<i>${i + 1}</i>${name}`; if (i === S.scene) b.setAttribute("aria-current", "step"); if (i < S.scene) b.className = "past"; b.onclick = () => { S.scene = i; paint(); win().tab.play(S.which, i); }; return b; }));
+  $("#hint").innerHTML = HINT[S.which][Math.max(0, S.scene)] ?? "";
+}
+$("#win").onload = async () => { if (!win().tab) return; await win().tazuna.ready; win().tab.hear((which, scene) => { if (which === S.which && scene >= 0 && scene < 9) { S.scene = scene; paint(); } }); paint(); win().tab.play(S.which, S.scene); };
+$("#win").src = `window/index.html?look=${S.look}`; paint();
+</script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+// The preview on localhost: node site/browser/serve.mjs DIR [port], DIR as built by vite.config.ts.
+import http from "node:http"; import fs from "node:fs"; import path from "node:path"; import { fileURLToPath } from "node:url";
+const HERE = path.dirname(fileURLToPath(import.meta.url)), DIR = path.resolve(process.argv[2]), PORT = Number(process.argv[3] ?? 1500), T = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css", ".png": "image/png", ".svg": "image/svg+xml", ".woff2": "font/woff2" };
+const at = (u) => { const f = path.normalize(u); return f === "/" ? path.join(HERE, "preview.html") : /^\/window\/(pages|shots)\//.test(f) ? path.join(HERE, f.slice(7)) : f.startsWith("/window/") ? path.join(DIR, f.slice(7)) : ""; };
+http.createServer((q, a) => { const f = at(decodeURIComponent(q.url.split("?")[0])); if (!f || !fs.existsSync(f) || !fs.statSync(f).isFile()) { a.writeHead(404); return a.end(); } a.setHeader("content-type", T[path.extname(f)] ?? "application/octet-stream"); a.setHeader("cache-control", "no-store"); a.end(fs.readFileSync(f)); }).listen(PORT, "127.0.0.1", () => console.log(`on ${PORT}`));

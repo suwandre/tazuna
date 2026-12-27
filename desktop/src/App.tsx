@@ -1,5 +1,5 @@
 import { Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import { Bot, ChevronDown, ChevronLeft, ChevronRight, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, X } from "lucide-react";
+import { Bot, ChevronDown, ChevronLeft, ChevronRight, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Globe, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, X } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
 import { Composer, MODES, PICK_MODEL, type Completions } from "./components/Composer";
@@ -28,6 +28,7 @@ import { routeLine } from "./lib/route";
 import { lastDays, today as todayOf, type Row } from "./lib/usage";
 import { PANEL, capital, filesApp, generated, tilde, unDot, usd, type ChangedFile, type Message, escFor, keysOf, panelState, sideSize, termSize } from "./lib/types";
 import { askTerminal, atWork, keyOf, useAllTerms, useTerms } from "./lib/terms";
+import { BROWSE, browser, pageInFront, usePage } from "./lib/browser";
 import { Sep } from "./components/Sep";
 import type { Turn } from "./components/Receipt";
 import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./components/Rail";
@@ -64,7 +65,7 @@ import { Parts } from "./components/Sep";
 const MENUS = ".tz-pop:not([data-panel]):not(.tz-out), [role=menu], [role=listbox], [role=dialog]:not(.tz-out), dialog[open]";
 
 // the work panel's width, dragged by its edge (lib/types.ts `panelState`)
-const PANEL_W = "tazuna.panel-width", PANEL_OPEN = "tazuna.panel-open";
+const PANEL_W = "tazuna.panel-width", PANEL_OPEN = "tazuna.panel-open", PAGE_W = "tazuna.browser-width";
 // the sidebar's width and whether it shows, where the terminal is ("bottom", under the conversation, or "side", in the work
 // panel) and its height there
 const SIDE_W = "tazuna.sidebar-width", SIDE_OPEN = "tazuna.sidebar-open", TERM_AT = "tazuna.terminal-at", TERM_H = "tazuna.terminal-height";
@@ -84,6 +85,8 @@ import { listen } from "@tauri-apps/api/event";
 import { CheckRow, MenuRule, PopMenu, Segmented, accentButton, menuItem, quietButton } from "./components/Controls";
 // the work panel's Terminal tab: xterm.js and its shells load the first time it shows (components/Terminal.tsx)
 const TerminalPane = lazy(() => import("./components/Terminal"));
+// its Browser tab, in the same way
+const BrowserPane = lazy(() => import("./components/Browser"));
 // (its first drawing waits for its faces, so it never shows in others)
 const ReceiptPicture = lazy(() => import("./components/ReceiptPicture").then(async (m) => { await m.faces(); return m; }));
 /** The receipt's picture that is open (lib/picture.ts), over all else: the slip it came from may have shut. */
@@ -1130,9 +1133,12 @@ export default function App() {
   // review 12; review 11 had it open by itself at the first change)
   // its width, dragged by its edge (PanelEdge): one for the window, kept like the theme; the window holds it (`col.w`)
   const [panelW, setPanelW] = useState(() => Number(localStorage.getItem(PANEL_W)) || PANEL.base);
-  const sizePanel = (w: number) => { setPanelW(w); localStorage.setItem(PANEL_W, String(w)); };
+  // the Browser tab has a width of its own, as wide as the conversation leaves at first: at the other tabs' 300 px a page is a
+  // phone's, and at a page's 600 their lists are mostly empty
+  const [pageW, setPageW] = useState(() => Number(localStorage.getItem(PAGE_W)) || 720);
+  const sizePanel = (w: number) => { if (panelTab === "web") { setPageW(w); localStorage.setItem(PAGE_W, String(w)); } else { setPanelW(w); localStorage.setItem(PANEL_W, String(w)); } };
   // where scrollbars always show the transcript's takes its width from the text (lib/chrome.ts measures it)
-  const col = panelState({ project: !!folder, width, side: sideOn ? bar.w : 0, choice: panelOn || undefined, panel: panelW, sbw: parseFloat(document.documentElement.style.getPropertyValue("--tz-sbw")) || 0 });
+  const col = panelState({ project: !!folder, width, side: sideOn ? bar.w : 0, choice: panelOn || undefined, panel: panelTab === "web" ? pageW : panelW, sbw: parseFloat(document.documentElement.style.getPropertyValue("--tz-sbw")) || 0 });
   useLayoutEffect(() => { document.documentElement.style.setProperty("--tz-panel", `${col.w}px`); }, [col.w]);
   const panelOpen = col.open && (!col.over || panelAsked);
   // the control pressed (the tab, the header's button), where focus goes back when the panel over the conversation shuts:
@@ -1161,6 +1167,12 @@ export default function App() {
     setAgent(null);
     if (panelOpen) setPanelTab("term"); else togglePanel(undefined, "term");
   };
+  /** The Browser tab: the panel opens on it where it is shut. */
+  const openBrowser = () => { setAgent(null); if (panelOpen) setPanelTab("web"); else togglePanel(undefined, "web"); };
+  const browse = useRef(openBrowser); browse.current = openBrowser;
+  useEffect(() => { const open = () => browse.current(); window.addEventListener(BROWSE, open); return () => window.removeEventListener(BROWSE, open); }, []);
+  const webPage = usePage(active);
+  useEffect(() => pageInFront(active), [active]);
   const hideTerminal = () => {
     const had = !!document.activeElement?.closest("[data-term], #tz-panel-term");
     if (termAt === "bottom") setTermOn(false); else setPanel(false);
@@ -1368,6 +1380,10 @@ export default function App() {
   // Esc (after any menu open over it: `escFor`), a click outside it, the tab, its button or ⌘\ shut it. Focus goes into it
   // and back to what had it. Both listeners in the capture phase: Tauri's drag regions stop a press at the document.
   const floating = panelOpen && col.over && !side && !agentHere && !reviewing && !auto;
+  // a question about the page while the panel floats over the conversation: the panel goes, or it covers the question (which
+  // shows a picture of the place then, and a way back to the page). To sign in the page is what is needed: it stays.
+  const pageAsk = view?.asking?.page && view.asking.page.kind !== "login" ? view.asking.id ?? view.asking.what : null;
+  useEffect(() => { if (pageAsk && floating && panelTab === "web") togglePanel(); }, [pageAsk]);
   // the pull request where it can be seen: its checks asked for again each half minute while some run, and when the window
   // comes back to the front ("3 running" stood there until the next reply; one opened on GitHub was not there). Not while it
   // is out of sight
@@ -1631,6 +1647,7 @@ export default function App() {
     a.push({ id: "sidebar", group: "Window", label: noSide ? "Show the sidebar" : "Hide the sidebar", keys: "⌘B", keywords: "conversations list left column", run: () => foldSide() },
       { id: "terminal", group: "Window", label: termOpen ? "Hide the terminal" : "Open the terminal", keys: "⌘J", keywords: "shell console command line", run: () => act("terminal") },
       { id: "terminal-at", group: "Window", label: termAt === "bottom" ? "Terminal in the work panel" : "Terminal under the conversation", keywords: "shell console move dock side bottom", run: () => { askTerminal(keyOf(folder)); moveTerminal(termAt === "bottom" ? "side" : "bottom"); } },
+      { id: "browser", group: "Window", label: "Open the browser", keys: "⌘⇧B", keywords: "web page site localhost internet url address", run: openBrowser },
       { id: "panel", group: "Window", label: panelOpen ? "Close the work panel" : "Open the work panel", keys: "⌘\\", keywords: "right column changes checks stats", run: () => act("panel") });
     a.push({ id: "update", group: "Window", label: "Check for updates", keywords: "upgrade version new", run: () => checkUpdate(true) });
     a.push({ id: "usage", group: "Window", label: "Usage: cost by day and model, cache, plan", keys: "⌘⇧U", keywords: "spend money tokens stats", run: () => setTimeout(() => setOverlay("usage")) });
@@ -1859,6 +1876,7 @@ export default function App() {
       case "close": closeTop(); break;
       case "sidebar": foldSide(); break;
       case "panel": if (!paneOwns.current) togglePanel(); break;
+      case "browser": if (panelOpen && panelTab === "web") togglePanel(); else openBrowser(); break;
       case "terminal": if (termOpen) hideTerminal(); else if (termAt === "bottom" || !side) openTerminal(); break;
       case "review":
         if (reviewing) setReviewing(null);
@@ -1900,7 +1918,7 @@ export default function App() {
   const page = fresh ? "start" : `view:${active}${resuming && !view ? ":soon" : ""}`, pageIn = useRef({ page: "", how: "" });
   if (pageIn.current.page !== page) pageIn.current = { page, how: fresh ? "" : pageIn.current.page === "start" ? "tz-come" : "tz-swap" };
   const composer = (
-        <Part key={active} name="The message box" note="What you wrote is kept."><Composer key={active} earlier={earlierHere} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} noModel={noneRuns && claudeOut} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
+        <Part key={active} name="The message box" note="What you wrote is kept."><Composer key={active} earlier={earlierHere} picks={webPage.picks} onUnpick={(id) => void browser.unpick(active, id)} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} noModel={noneRuns && claudeOut} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
             onSendNow={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft, now: true }); return; }
               hold(active, text); sendHeldHere(text);
@@ -2125,7 +2143,7 @@ export default function App() {
             {inTauri && folder ? <FolderPlace path={folder} name={placeName(folder)} branch={branch} apps={openApps} home={home} title={title} context={view ? { profile: view.profile, untrusted: view.untrusted, info: ctxBy[active] ?? null, onSettings: settingsAt } : undefined} onTerminal={side && termAt === "side" ? undefined : openTerminal}
               onOpenCli={() => toTerminal(folder)}
               dirs={view?.add_dirs ?? []} onAddDir={side ? undefined : addFolder} onRemoveDir={side ? undefined : removeFolder} />
-              : <span className="min-w-0 max-w-[30%] truncate text-muted">{place}</span>}
+              : <span className="flex-none text-muted">{place}</span>}
             {inTauri && folder && view?.worktree_isolated && <WorktreeOnly path={view.worktree_isolated.path} home={home} onLeave={side ? undefined : () => say(LEAVE_WORKTREE)} />}
             {/* the title once the message it is made of has scrolled away: until then it stood three times on one screen, here,
                 in the sidebar and in the message (review 55). Always there to a screen reader */}
@@ -2269,7 +2287,7 @@ export default function App() {
               until the next message goes */}
           {batch.length > 0 && !fresh && !failed && <Guard id="window: subagents" source="tazuna"><Suspense fallback={null}><SubPart part="SubPill" subs={batch} all={subs.length} onOpen={side ? undefined : openSubs} onAll={side ? undefined : () => openSubs(null)}
             onStop={(id) => { core.taskStopIn(active, id).catch(() => {}); }} /></Suspense></Guard>}
-          {view?.asking && !reviewing && <Part name="The question" note="tazuna waits for your answer."><Approval asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
+          {view?.asking && !reviewing && <Part name="The question" note="tazuna waits for your answer."><Approval tid={active} asking={view.asking} input={askedInput(view)} cwd={view.cwd} onAnswer={(allow, always) => core.answer(allow, always, view.asking?.id)} onChoices={(answers) => core.answerWith(answers, view.asking?.id)}
             onShow={() => { setOverlay(null); setKeyFocus(null); setShowPr(false); setManageServers(false); setBestOf(null); setShowLanes(false); setPeek(null); setNavOpen(false); }} /></Part>}
           {laterHere.length > 0 && <Later list={laterHere} onNow={(a) => { core.automationRemove(a.id).then(() => deliver(active, a.prompt, { draft: { text: a.prompt }, prompts: null })).catch(notSent); }}
             onChange={(a) => openAuto({ id: a.id })} onRemove={(a) => { core.automationRemove(a.id).then(() => setDraft({ text: a.prompt, append: true, n: Date.now() })).catch(couldNot("take it back")); }} />}
@@ -2291,7 +2309,7 @@ export default function App() {
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></Part></div>
         : side && !col.over ? <div data-fades="under" className="tz-frame flex min-h-0 min-w-0 justify-end"><Part name="The side chat"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
           onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always, id: side.view?.asking?.id })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers, id: side.view?.asking?.id })} /></Part></div>
-        : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="tz-frame flex min-h-0 min-w-0 flex-1 justify-end"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}>
+        : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="tz-frame flex min-h-0 min-w-0 flex-1 justify-end"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} tid={active} onAsk={(text) => setDraft({ text, n: Date.now() })} subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}>
             <WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} /></Part></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
           {!reviewing && !auto && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="-left-2 w-3 before:left-[3.5px]" />}</div>}
@@ -2303,8 +2321,8 @@ export default function App() {
           onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always, id: side.view?.asking?.id })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers, id: side.view?.asking?.id })} /></Part>}
       {/* the panel over the conversation, under its tab (design review 12, B2 of mockups/v9.html): where the sheet beside a
           300 px panel would be under 816 px; as wide as the panel beside (to 45% of the window); nothing under it moves */}
-      {floating && <div ref={popRef} data-panel tabIndex={-1} aria-label="The work panel" className={`tz-pop fixed right-5 top-[calc(48*var(--tz-pt)+47px)] z-30 flex max-h-[calc(100vh-48*var(--tz-pt)-88px)] w-[var(--tz-panel,300px)] flex-col overflow-hidden rounded-xl border border-line-strong outline-none ${panelTab === "term" ? "h-[calc(100vh-48*var(--tz-pt)-88px)]" : ""}`}>
-        <WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} over subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}><WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} over /></Part></WorkCtx.Provider></WorkPanel>
+      {floating && <div ref={popRef} data-panel tabIndex={-1} aria-label="The work panel" className={`tz-pop fixed right-5 top-[calc(48*var(--tz-pt)+47px)] z-30 flex max-h-[calc(100vh-48*var(--tz-pt)-88px)] w-[var(--tz-panel,300px)] flex-col overflow-hidden rounded-xl border border-line-strong outline-none ${panelTab === "term" || panelTab === "web" ? "h-[calc(100vh-48*var(--tz-pt)-88px)]" : ""}`}>
+        <WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} tid={active} onAsk={(text) => setDraft({ text, n: Date.now() })} over subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}><WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} over /></Part></WorkCtx.Provider></WorkPanel>
         <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="left-0 w-1.5 before:left-0" /></div>}
       <Slot name="overlay" props={{ data }} />
       {overlay === "palette" && <Part name="The search" onClose={() => setOverlay(null)}><Palette actions={actions()} query={paletteQ}
@@ -2544,29 +2562,32 @@ function WorktreeOnly({ path, home, onLeave }: { path: string; home: string | nu
   </>;
 }
 
-type PanelTab = "work" | "term" | "subs";
+type PanelTab = "work" | "term" | "web" | "subs";
 /** The work panel (design review 14, S2-a of mockups/v14.html): its tabs on the window's top row, Work (its sections),
  * Terminal (where it was moved here: `onMoveTerm` moves it back under the conversation) and Subagents (design review 15), a
  * dot on Terminal while a command runs there out of sight and on Subagents while one works out of sight; one width for every
  * tab (under 300 px the tabs drop their icons). A new tab is one more option and one more body here. */
-function WorkPanel({ tab: asked, onTab, folder, over, subs, narrow, onMoveTerm, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null; over?: boolean; narrow?: boolean; onMoveTerm?: (to: "side" | "bottom") => void;
+function WorkPanel({ tab: asked, onTab, folder, tid, onAsk, over, subs, narrow, onMoveTerm, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null;
+  /** the conversation whose page the Browser tab shows, and words for its message box */ tid: string; onAsk: (text: string) => void; over?: boolean; narrow?: boolean; onMoveTerm?: (to: "side" | "bottom") => void;
   /** the Subagents tab's body, and whether one works */
   subs: { body: ReactNode; busy: boolean }; children: ReactNode }) {
   const busy = useTerms(keyOf(folder)).list.some((s) => s.running), tab = asked === "term" && !onMoveTerm ? "work" : asked;
-  const pad = over ? "px-4" : "pl-2.5 pr-4";
+  const pad = over ? "px-4" : "pl-2.5 pr-4", { holder } = usePage(tid);
   const icon = (I: typeof Bot) => <I size={14} strokeWidth={1.5} className="flex-none [.tz-narrow_&]:hidden" />;
-  const dot = (title: string) => <span role="img" aria-label={title} title={title} className="size-1.5 flex-none rounded-full bg-live shadow-[0_0_0_3px_var(--live-soft)]" />;
+  const dot = (title: string, waits?: boolean) => <span role="img" aria-label={title} title={title} className={`size-1.5 flex-none rounded-full ${waits ? "bg-warn" : "bg-live shadow-[0_0_0_3px_var(--live-soft)]"}`} />;
   return (
     <div className={`flex min-h-0 flex-col ${narrow ? "tz-narrow" : ""} ${over ? "h-full w-full" : "w-[var(--tz-panel,300px)] flex-none"}`}>
       <div className={`flex h-7 flex-none items-center ${pad} ${over ? "mt-3.5" : "mt-[calc(28*var(--tz-pt)-14px)]"}`}>
         <Segmented value={tab} onChange={onTab} label="The work panel shows" tabs="tz-panel" options={[
           ["work", <span className="flex items-center gap-1.5">{icon(PanelRight)}Work</span>],
           ...(onMoveTerm ? [["term", <span className="flex items-center gap-1.5">{icon(SquareTerminal)}Terminal{busy && tab !== "term" && dot("A command is running")}</span>] as const] : []),
+          ["web", <span className="flex items-center gap-1.5">{icon(Globe)}Browser{tab !== "web" && (holder === "agent" ? dot("tazuna works on a page") : holder === "login" || holder === "taken" ? dot("The page waits for you", true) : null)}</span>],
           ["subs", <span className="flex items-center gap-1.5">{icon(Bot)}Subagents{subs.busy && tab !== "subs" && dot("A subagent is working")}</span>],
         ]} />
       </div>
-      <div role="tabpanel" id={`tz-panel-${tab}`} aria-labelledby={`tz-panel-tab-${tab}`} className={`flex min-h-0 flex-1 flex-col ${tab === "term" ? `pt-3.5 ${pad}` : ""}`}>
+      <div role="tabpanel" id={`tz-panel-${tab}`} aria-labelledby={`tz-panel-tab-${tab}`} className={`flex min-h-0 flex-1 flex-col ${tab === "term" || tab === "web" ? `${tab === "web" ? "pt-2.5" : "pt-3.5"} ${pad}` : ""}`}>
         {tab === "work" ? children : tab === "subs" ? <div className={`@container tz-tiles min-h-0 flex-1 overflow-y-auto pt-3.5 ${over ? "px-2.5 [--ring:var(--pop)]" : "pl-1 pr-2.5 [--ring:var(--desk)]"} [scrollbar-width:none]`}>{subs.body}</div>
+          : tab === "web" ? <Part name="The browser"><Suspense fallback={null}><BrowserPane tid={tid} onAsk={onAsk} /></Suspense></Part>
           : inTauri ? <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} onMove={onMoveTerm} /></Suspense></Part> : <p className="text-[12.5px] text-muted">The terminal runs in the desktop app.</p>}</div>
     </div>
   );

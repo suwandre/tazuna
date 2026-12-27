@@ -1,4 +1,5 @@
-import { ArrowUp, Check, ChevronDown, Clock, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, Store, X, Zap } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Clock, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, SquareMousePointer, Store, X, Zap } from "lucide-react";
+import type { Picked } from "../lib/browser";
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DRAFT, attachSaved, attachTo, boxFor, draftFiles, draftFrom, joined, keep, moveDraft, saveDraftFiles, saveDraftFrom, typed, useSaving } from "../lib/drafts";
 import { undoHistory, type Snap } from "../lib/undo";
@@ -103,6 +104,8 @@ type Props = {
   /** the project's earlier conversations, newest first, for `@`: one picked goes with the message as a summary (core
    * recap.rs); `ago` says when it was last used */
   earlier?: (Earlier & { ago: string })[];
+  /** elements picked on the page in the Browser tab: they go with the message */
+  picks?: Picked[]; onUnpick?: (id: string) => void;
 };
 
 /** The window event that opens the box's model picker (once no reply runs): `window.dispatchEvent(new Event(PICK_MODEL))`. */
@@ -192,7 +195,7 @@ async function png(f: File): Promise<File> {
 // The same controls are the words of the start page's sentence (`word`, Controls.tsx)
 const pill = "tz-pill inline-flex flex-none items-center gap-1.5 whitespace-nowrap rounded-full border border-transparent px-2 py-[3px] text-[12px] text-ink-2 enabled:hover:bg-transparent enabled:hover:text-ink disabled:cursor-default disabled:text-faint";
 
-export function Composer({ session, where, chat, noModel, busy, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onCopiedFiles, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, onLater, resetAt, earlier, commands = {}, readOnly = false, asking = false }: Props) {
+export function Composer({ session, where, chat, noModel, busy, stopping, sendBlocked, onSend, onSendNow, onStop, cache, models, onModels, onRefreshModelList, onModelServers, onPickModel, onPickEffort, onAddKey, onMode, onPickFiles, onPasteImage, onPasteClipboardImage, onCopiedFiles, onDrop, draft, above, below, numbers, numbersTop, draftKey, complete, onComplete, onImage, onBestOf, onLater, resetAt, earlier, picks, onUnpick, commands = {}, readOnly = false, asking = false }: Props) {
   const [text, setText] = useState(() => (draftKey && localStorage.getItem(DRAFT + draftKey)) || "");
   // attachments are chips over the text, with a thumbnail for an image (until desktop 0.1.87 their paths were typed into
   // the message, and a screenshot was a line of path)
@@ -447,6 +450,14 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
               {busy && <span className="flex flex-none items-center text-faint"><Sep />Send when this reply ends</span>}
               <button tabIndex={0} onClick={() => { setFrom(null); box.current?.focus(); }} aria-label={`Don't continue from “${from.title}”`} className="grid size-6 flex-none place-items-center rounded text-faint hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
             </span>
+          </div>
+        )}
+        {!!picks?.length && (
+          <div role="group" aria-label="Picked on the page" className="mb-2 flex flex-wrap gap-1.5">
+            {picks.map((p) => <span key={p.id} title={`${p.tag}, ${p.size[0]} × ${p.size[1]} px, on ${p.url}`} className="tz-fade inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-field py-1 pl-2 pr-1 text-[12px] text-ink-2">
+              <SquareMousePointer size={13} strokeWidth={1.5} className="flex-none text-muted" /><span className="truncate">{p.name}</span><span className="flex-none font-mono text-[11px] text-faint">{p.tag}</span>
+              <button tabIndex={0} onClick={() => { onUnpick?.(p.id); box.current?.focus(); }} aria-label={`Take off ${p.name}`} className="grid size-6 flex-none place-items-center rounded text-faint hover:text-ink"><X size={13} strokeWidth={1.5} /></button>
+            </span>)}
           </div>
         )}
         {files.length > 0 && (

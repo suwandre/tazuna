@@ -197,6 +197,9 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
    sweeps go in steps of 50 ms, 2 or 3 px each on a soft edge: every one paints its words again, and at each frame of the
    screen a running tool kept a third of a processor core busy in WebKit (review 37) */
 @keyframes tz-sweep { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+/* a page on its way in the Browser tab: a line along its top, as browsers draw it */
+.tz-loading { background: linear-gradient(90deg, transparent, var(--live), transparent) 0 0 / 40% 100% no-repeat; animation: tz-loading 1.1s var(--ease-calm) infinite; }
+@keyframes tz-loading { from { background-position: -70% 0; } to { background-position: 170% 0; } }
 .tz-live { background: linear-gradient(90deg, var(--muted) 35%, var(--ink) 50%, var(--muted) 65%) 0 0 / 200% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent; animation: tz-sweep 1.6s steps(32) infinite; }
 /* the reply's own live status, "Working" (design review 13, D1 of mockups/v10.html): slower, and to the live ai-iro's ink

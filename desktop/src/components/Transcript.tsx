@@ -1,4 +1,4 @@
-import { ArrowDown, Check, CircleAlert, ChevronRight, FileText, GitFork, Info, LoaderCircle, MessageCircle, Minus, Pencil, RotateCcw, Square, SquareTerminal, X } from "lucide-react";
+import { ArrowDown, Check, ChevronRight, CircleAlert, FileText, GitFork, Info, LoaderCircle, MessageCircle, Minus, Pencil, RotateCcw, Square, SquareMousePointer, SquareTerminal, X } from "lucide-react";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Slot } from "../lib/slots";
 import { CopyWords, useCopy } from "./Copied";
@@ -7,6 +7,7 @@ import { errorSaid, foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
 import { Printed } from "./Printed";
 import { answerPics, elsewhere, Viewer, type Pic } from "./Pictures";
+import { pickedOf } from "../lib/browser";
 import { attachments, besidePrice, generated, IMAGE_FILE, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep, WrapParts } from "./Sep";
@@ -540,7 +541,7 @@ export function UserMessage({ message: m }: { message: Message }) {
   const note = m.text.match(/^\[tazuna: ([^\]]*)\]\n\n/);
   const text = note ? m.text.slice(note[0].length) : m.text;
   // the files it carries show as tiles under it, not as their paths in its text (the user, 2026-11-24)
-  const { text: said, files } = attachments(text);
+  const onPage = pickedOf(text), { text: said, files } = attachments(onPage.text);
   const long = said.length > 600 || said.split("\n").length > 6;
   return (
     <>
@@ -560,6 +561,9 @@ export function UserMessage({ message: m }: { message: Message }) {
             {long && <button onClick={() => setAll(!all)} className="mt-1 inline-flex min-h-6 items-center rounded px-1.5 -ml-1.5 text-[12px] text-muted hover:bg-hover hover:text-ink">{all ? "Show less" : "Show all"}</button>}
           </div>}
           {files.length > 0 && <Attachments files={files} />}
+          {/* what was picked on the page for it: named here, whole on hover, as the model got it */}
+          {onPage.picks.length > 0 && <div className="mt-1.5 flex flex-wrap gap-1.5">{onPage.picks.map((p, i) => <span key={i} title={p.line} className="inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-field px-2 py-1 text-[12px] text-ink-2">
+            <SquareMousePointer size={13} strokeWidth={1.5} className="flex-none text-muted" aria-hidden="true" /><span className="truncate">{p.name}</span><span className="flex-none font-mono text-[11px] text-faint">{p.tag}</span></span>)}</div>}
           {m.earlier && <EarlierCard earlier={m.earlier} />}
         </div>
         {/* Reserve exact width of Edit + Fork buttons (50 px when both offered, 24 px when Edit alone) so long messages never reflow when busy ends (review 25, P1). */}

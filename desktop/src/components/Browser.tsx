@@ -1,0 +1,132 @@
+// The work panel's Browser tab: one page the user and the agent share. Its bar (back, forward, the address, pick an element,
+// more), the page in its frame, and a line under it that says whose the page is right now, with the one button that changes
+// it. The page itself is the system's web view, laid over the frame by the shell (lib/browser.ts `place`): this draws what is
+// around it. The frame's edge says the same as the line: the live colour while the agent works, amber while it waits for you.
+import { ArrowLeft, ArrowRight, Check, ChevronLeft, Copy, Ellipsis, ExternalLink, Globe, Hand, KeyRound, MessageSquare, Monitor, MoveHorizontal, RotateCw, Server, Smartphone, SquareMousePointer, Tablet, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { addressOf, addressSaid, browser, pageShown, SIZES, usePage, type Page, type PageSize } from "../lib/browser";
+import { toast } from "../lib/toast";
+import { accentButton, menuItem, MenuRule, PopMenu, quietButton } from "./Controls";
+
+const tool = "grid size-7 flex-none place-items-center rounded-md text-muted hover:bg-hover hover:text-ink disabled:bg-transparent disabled:text-faint disabled:opacity-40";
+const SIZE_ICON: Record<PageSize, typeof Tablet> = { fit: MoveHorizontal, phone: Smartphone, tablet: Tablet, desktop: Monitor };
+
+/** `onAsk`: words for the message box (the empty tab's examples). */
+export default function Browser({ tid, onAsk }: { tid: string; onAsk?: (text: string) => void }) {
+  const p = usePage(tid), [sites, setSites] = useState(false), [menu, setMenu] = useState<{ x: number; y: number } | null>(null), more = useRef<HTMLButtonElement>(null);
+  useEffect(() => { void browser.open(tid); setSites(false); }, [tid]);
+  useEffect(() => { if (p.holder !== "you") setSites(false); }, [p.holder]);
+  useEffect(() => { pageShown(tid); return () => pageShown(null); }, [tid]);
+  const open = !!p.url, waits = p.holder === "login" || p.holder === "asks", ring = !open || sites ? "border-line" : p.holder === "agent" ? "border-live shadow-[0_0_0_3px_color-mix(in_srgb,var(--live)_18%,transparent)]" : waits ? "border-warn shadow-[0_0_0_3px_color-mix(in_srgb,var(--warn)_16%,transparent)]" : "border-line-strong";
+  const copy = () => { void navigator.clipboard.writeText(p.url).then(() => toast("Address copied"), () => {}); };
+  return (
+    <div className="flex min-h-0 flex-1 flex-col gap-2 pb-1">
+      <div className="flex h-7 flex-none items-center gap-0.5" role="group" aria-label="The browser's bar">
+        <button className={tool} disabled={!p.back} onClick={() => void browser.back(tid)} aria-label="Back" title="Back"><ArrowLeft size={15} strokeWidth={1.6} /></button>
+        <button className={tool} disabled={!p.forward} onClick={() => void browser.forward(tid)} aria-label="Forward" title="Forward"><ArrowRight size={15} strokeWidth={1.6} /></button>
+        <Address p={p} onGo={(url) => { setSites(false); void browser.go(tid, url); }} onReload={() => void browser.reload(tid)} />
+        <button className={`${tool} ${p.picking ? "!bg-accent-soft !text-accent-ink" : ""}`} disabled={!open || p.holder === "agent"} aria-pressed={p.picking} onClick={() => void browser.pick(tid, !p.picking)} aria-label="Pick an element for your message" title="Pick an element for your message"><SquareMousePointer size={15} strokeWidth={1.6} /></button>
+        <button ref={more} className={tool} aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu(menu ? null : { x: r.right - 232, y: r.bottom + 6 }); }} aria-label="More" title="More"><Ellipsis size={15} strokeWidth={1.6} /></button>
+        {menu && <PopMenu at={menu} label="The browser" anchor={more.current} onClose={() => setMenu(null)}>
+          {(Object.keys(SIZES) as PageSize[]).map((s) => { const I = SIZE_ICON[s], on = p.size === s; return (
+            <button key={s} role="menuitem" disabled={!open} onClick={() => { setMenu(null); void browser.size(tid, s); }} className={`${menuItem} w-[222px]`}><I size={14} strokeWidth={1.5} className="flex-none text-muted" /><span className="min-w-0 flex-1">{SIZES[s].name}</span>
+              {on ? <Check size={14} strokeWidth={1.75} className="flex-none" aria-label="chosen" /> : SIZES[s].w && <span className="flex-none text-[11.5px] tabular-nums text-faint">{SIZES[s].w} px</span>}</button>); })}
+          <MenuRule />
+          <button role="menuitem" disabled={!open} onClick={() => { setMenu(null); copy(); }} className={menuItem}><Copy size={14} strokeWidth={1.5} className="flex-none text-muted" />Copy the address</button>
+          <button role="menuitem" disabled={!open} onClick={() => { setMenu(null); void browser.outside(tid); }} className={menuItem}><ExternalLink size={14} strokeWidth={1.5} className="flex-none text-muted" />Open in your own browser</button>
+          <MenuRule />
+          <button role="menuitem" onClick={() => { setMenu(null); setSites(true); }} className={menuItem}><KeyRound size={14} strokeWidth={1.5} className="flex-none text-muted" />Sites and sign-ins</button>
+        </PopMenu>}
+      </div>
+      <div className={`relative min-h-0 flex-1 overflow-hidden rounded-lg border bg-card transition-[border-color,box-shadow] duration-200 ${ring}`}>
+        {sites ? <Sites tid={tid} p={p} onBack={() => setSites(false)} /> : open ? <Frame tid={tid} p={p} /> : <Empty p={p} onGo={(url) => void browser.go(tid, url)} onAsk={onAsk} />}
+        {p.loading && <span aria-hidden="true" className="tz-loading absolute inset-x-0 top-0 z-[2] h-0.5" />}
+      </div>
+      <Whose tid={tid} p={p} />
+    </div>
+  );
+}
+
+/** The address: its host in ink, the rest in grey; a click takes it whole to type over. Reload is in it, at its end. */
+function Address({ p, onGo, onReload }: { p: Page; onGo: (url: string) => void; onReload: () => void }) {
+  const [typed, setTyped] = useState<string | null>(null), box = useRef<HTMLInputElement>(null), { host, rest } = addressSaid(p.url), local = /^(localhost|127\.|\[::1)/.test(host), Mark = local ? Server : Globe;
+  return (
+    <form onSubmit={(e) => { e.preventDefault(); const t = (typed ?? "").trim(); setTyped(null); box.current?.blur(); if (t) onGo(addressOf(t)); }}
+      className="relative mx-1 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[7px] border border-line bg-field pl-2 pr-0.5 text-[12.5px] focus-within:border-accent">
+      <Mark size={13} strokeWidth={1.5} className="flex-none text-faint" />
+      <input ref={box} data-address aria-label="Address" spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder="Search or type an address" value={typed ?? p.url}
+        onFocus={(e) => { const el = e.currentTarget; setTyped(p.url); requestAnimationFrame(() => el.select()); }} onBlur={() => setTyped(null)} onChange={(e) => setTyped(e.target.value)}
+        onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setTyped(null); e.currentTarget.blur(); } }}
+        className={`min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint ${typed === null && p.url ? "text-transparent" : ""}`} />
+      {typed === null && p.url && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[27px] right-7 flex items-center overflow-hidden whitespace-nowrap"><span className="text-ink">{host}</span><span className="min-w-0 truncate text-muted">{rest}</span></span>}
+      {p.url && <button type="button" onClick={onReload} aria-label={p.loading ? "Stop" : "Reload"} title={p.loading ? "Stop" : "Reload"} className="grid size-6 flex-none place-items-center rounded text-faint hover:text-ink">{p.loading ? <X size={13} strokeWidth={1.6} /> : <RotateCw size={13} strokeWidth={1.6} />}</button>}
+    </form>
+  );
+}
+
+/** Where the page lies. As wide as the panel, or at a device's width: laid out at that width, and drawn smaller where the
+ * panel has less. The shell is told the box whenever it moves (the panel slides, its edge is dragged). */
+function Frame({ tid, p }: { tid: string; p: Page }) {
+  const room = useRef<HTMLDivElement>(null), box = useRef<HTMLDivElement>(null), [at, setAt] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => { const el = room.current!, read = () => setAt({ w: el.clientWidth, h: el.clientHeight }), seen = new ResizeObserver(read); read(); seen.observe(el); return () => seen.disconnect(); }, []);
+  const { w, h } = SIZES[p.size], fit = !w, pad = fit ? 0 : 12, cap = fit ? 0 : 26, scale = fit ? 1 : Math.min(1, (at.w - 2 * pad) / w!), tall = at.h - cap - pad, high = fit ? at.h : Math.min(h! * scale, tall);
+  useLayoutEffect(() => {
+    let last = "", id = 0;
+    const look = () => { const r = box.current?.getBoundingClientRect(); if (r) { const now = { x: r.left, y: r.top, w: r.width, h: r.height, r: fit ? 9 : 8, zoom: scale }, key = JSON.stringify(now); if (key !== last) { last = key; void browser.place(tid, now); } } id = requestAnimationFrame(look); };
+    look(); return () => { cancelAnimationFrame(id); void browser.place(tid, null); };
+  }, [tid, fit, scale]);
+  return (
+    <div ref={room} className={`absolute inset-0 ${fit ? "" : "bg-desk"}`}>
+      {!fit && <div className="flex h-[26px] items-center justify-center gap-1.5 text-[11.5px] tabular-nums text-faint">{SIZES[p.size].name}, {w} px wide{scale < 0.995 && <span>at {Math.round(scale * 100)}%</span>}</div>}
+      <div ref={box} data-web className={`mx-auto bg-white ${fit ? "h-full w-full" : "rounded-lg shadow-[0_0_0_1px_var(--line-strong)]"}`} style={fit ? undefined : { width: w! * scale, height: high }} />
+    </div>
+  );
+}
+
+/** Whose the page is, in one line, and the button that changes it. Always there: nothing moves when the agent starts. */
+function Whose({ tid, p }: { tid: string; p: Page }) {
+  const small = "!py-[2px] !text-[12px] flex-none", dot = (c: string) => <span aria-hidden="true" className={`mx-[3px] size-1.5 flex-none rounded-full ${c}`} />;
+  const [icon, said, act]: [ReactNode, ReactNode, ReactNode?] = !p.url ? [null, "Signing in here does not touch your own browser."]
+    : p.holder === "agent" ? [dot("bg-live shadow-[0_0_0_3px_var(--live-soft)]"), <span className="tz-live">{p.doing || "tazuna works here"}</span>, <button onClick={() => void browser.take(tid)} title="tazuna stops where it is and waits. A click into the page does the same" className={`${quietButton} ${small}`}>Take over</button>]
+    : p.holder === "taken" ? [<Hand size={13} strokeWidth={1.6} className="flex-none text-accent-ink" />, <span className="text-ink-2">It is yours. tazuna waits.</span>, <button onClick={() => void browser.give(tid)} title="tazuna looks at the page again and goes on" className={`${accentButton} ${small}`}>Give it back</button>]
+    : p.holder === "login" ? [<KeyRound size={13} strokeWidth={1.6} className="flex-none text-warn" />, <span className="text-ink-2">Yours to sign in. tazuna goes on once you are in.</span>]
+    : p.holder === "asks" ? [dot("bg-warn"), <span className="text-ink-2">Waits for your answer to its question.</span>]
+    : p.picking ? [<SquareMousePointer size={13} strokeWidth={1.6} className="flex-none text-accent-ink" />, <span className="text-ink-2">Click what you mean. It goes into your message.</span>, <button onClick={() => void browser.pick(tid, false)} className={`${quietButton} ${small}`}>Cancel</button>]
+    : [null, "tazuna looks at this page only when you ask."];
+  return <div role="status" className="flex h-7 flex-none items-center gap-2 px-0.5 text-[12px] text-faint">{icon}<span className="min-w-0 flex-1 truncate">{said}</span>{act}</div>;
+}
+
+const head = "px-3 pb-1 pt-4 text-[11.5px] font-medium text-faint", line = "mx-1 flex w-[calc(100%-8px)] items-center gap-2.5 rounded-md px-2 py-[7px] text-left hover:bg-hover";
+const EXAMPLES = ["Open my saved posts, sort them into folders by topic and remove the ones that are gone", "Look at localhost:5173/cart on a phone's width and fix what is cut off"];
+
+/** Nothing open yet: what runs on this computer, what was open lately, and what could be asked. */
+function Empty({ p, onGo, onAsk }: { p: Page; onGo: (url: string) => void; onAsk?: (text: string) => void }) {
+  return (
+    <div className="absolute inset-0 overflow-y-auto pb-3 [scrollbar-width:thin]">
+      <div className="px-3 pt-4"><div className="text-[13.5px] font-medium text-ink">One page, for you and tazuna</div>
+        <p className="mt-0.5 text-[12.5px] leading-relaxed text-muted">Open something yourself, or ask for something to be done on a page. You see every step, and can take over at any moment.</p></div>
+      {onAsk && <><div className={head}>Ask, for example</div>{EXAMPLES.map((t) => <button key={t} onClick={() => onAsk(t)} title="Puts it into the message box" className={`${line} !items-start text-[12.5px] leading-snug text-ink`}><MessageSquare size={14} strokeWidth={1.5} className="mt-px flex-none text-muted" /><span className="min-w-0 flex-1">{t}</span></button>)}</>}
+      {p.servers.length > 0 && <><div className={head}>Running on this computer</div>{p.servers.map((s) => <button key={s.url} onClick={() => onGo(s.url)} className={line}><Server size={14} strokeWidth={1.5} className="flex-none text-muted" />
+        <span className="min-w-0 flex-1 truncate text-[12.5px] tabular-nums text-ink">{addressSaid(s.url).host}</span><span className="min-w-0 truncate text-[12px] text-faint">{s.what}</span></button>)}</>}
+      {p.lately.length > 0 && <><div className={head}>Lately</div>{p.lately.map((s) => <button key={s.url} onClick={() => onGo(s.url)} title={s.url} className={line}><Globe size={14} strokeWidth={1.5} className="flex-none text-muted" />
+        <span className="min-w-0 flex-1 truncate text-[12.5px] text-ink">{s.title}</span><span className="min-w-0 truncate text-[12px] text-faint">{addressSaid(s.url).host}</span></button>)}</>}
+    </div>
+  );
+}
+
+/** What each site may do here, and where the user is signed in: kept apart from their own browser, taken back with a click. */
+function Sites({ tid, p, onBack }: { tid: string; p: Page; onBack: () => void }) {
+  return (
+    <div className="tz-fade absolute inset-0 overflow-y-auto pb-3 [scrollbar-width:thin]">
+      <button onClick={onBack} className="mx-1 mt-1.5 flex items-center gap-1 rounded-md py-1 pl-1 pr-2 text-[13px] font-medium text-ink hover:bg-hover"><ChevronLeft size={15} strokeWidth={1.6} className="text-muted" />Sites and sign-ins</button>
+      <p className="px-3 pt-1 text-[12.5px] leading-relaxed text-muted">Where tazuna may work without asking first. Before it sends, buys or deletes something it asks on every site.</p>
+      <div className="mt-2 px-1">{p.sites.map((s) => (
+        <div key={s.host} className="group/site flex min-h-11 items-center gap-2.5 rounded-md px-2 hover:bg-hover">
+          {s.local ? <Server size={14} strokeWidth={1.5} className="flex-none text-muted" /> : <Globe size={14} strokeWidth={1.5} className="flex-none text-muted" />}
+          <span className="min-w-0 flex-1"><span className="block truncate text-[12.5px] text-ink">{s.host}</span><span className="block truncate text-[11.5px] text-faint">{s.local ? "This computer: never asked" : s.signedIn ? "You are signed in" : "Not signed in"}</span></span>
+          {!s.local && <><button onClick={() => void browser.site(tid, s.host, s.may === "always" ? "ask" : "always")} title="Click to change" className="flex-none rounded px-1.5 py-0.5 text-[12px] text-ink-2 hover:bg-press hover:text-ink">{s.may === "always" ? "Always allowed" : "Asks first"}</button>
+            <button onClick={() => void browser.site(tid, s.host, "forget")} aria-label={`Forget ${s.host}`} title="Forget it: signs you out here, and takes the permission back" className="grid size-6 flex-none place-items-center rounded text-faint hover:bg-press hover:text-ink"><X size={13} strokeWidth={1.6} /></button></>}
+        </div>))}</div>
+    </div>
+  );
+}
