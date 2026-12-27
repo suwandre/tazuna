@@ -1,10 +1,10 @@
 // The window, started with a home of its own and asked over its stdin (src-tauri/src/probe.rs).
 import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { delimiter } from "node:path";
+import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 
-export const os = process.platform, out = process.env.OUT, home = mkdtempSync(`${out}/home-`); mkdirSync(`${home}/.config/tazuna`, { recursive: true }); mkdirSync(`${home}/Downloads`);
+export const os = process.platform, out = process.env.OUT, home = mkdtempSync(join(out, "home-")); mkdirSync(`${home}/.config/tazuna`, { recursive: true }); mkdirSync(`${home}/Downloads`);
 // (a claude that is signed out, as on a computer where nobody set it up: no check may reach the user's; jobs.mjs names what a
 // real model needs from here, `PASS`)
 const bin = `${home}/bin`; mkdirSync(bin);
@@ -63,7 +63,8 @@ export const text = () => js(`return document.body.innerText`), press = (re, css
 export const inv = (cmd, o) => js(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(o)}); return 1`), menu = (id) => inv("plugin:event|emit", { event: "menu", payload: id }), tid = () => events.filter((e) => e.event === "view").at(-1)?.tid;
 export const BOX = `document.querySelector("[data-composer] textarea:not([aria-hidden])")`; const write = (into, kind, t) => `const b = ${into}; b.focus(); Object.getOwnPropertyDescriptor(${kind}.prototype, "value").set.call(b, ${JSON.stringify(t)}); b.dispatchEvent(new Event("input", { bubbles: true }));`;
 /** A message sent; an address opened. */
-export const say = async (t) => { await js(`${write(BOX, "HTMLTextAreaElement", t)} return 1`); await later(250); await js(`document.querySelector("[data-composer] button[aria-label=Send]")?.click(); return 1`); };
+// (not while the conversation's model is being set: the button is off until then)
+export const say = async (t) => { await js(`${write(BOX, "HTMLTextAreaElement", t)} return 1`); await later(250); if (!(await until(`const b = document.querySelector("[data-composer] button[aria-label=Send]"); if (!b || b.disabled) return false; b.click(); return true`, 15000))) ok(`"${t}" can be sent`, false, await text()); };
 export const go = (url) => js(`${write(`document.querySelector("[data-address]")`, "HTMLInputElement", url)} b.form.requestSubmit(); return 1`);
 /** The window with one project, started anew; the project opened in it. */
 export const project = async (dir) => {

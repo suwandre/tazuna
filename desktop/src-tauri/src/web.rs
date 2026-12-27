@@ -538,7 +538,8 @@ fn forget(app: &AppHandle, tid: &str, host: &str) -> Result<(), String> {
     // (the store is reached through a page: one is made for it if none is open)
     if !has_view(app, tid) { make(app, tid, "about:blank")?; }
     let (tx, rx) = mpsc::channel();
-    let h = host.split(':').next().unwrap_or(host).to_string();
+    // (Edge keeps a page's storage by its whole address, port and all; the others by its name)
+    let h = if cfg!(windows) { host } else { host.split(':').next().unwrap_or(host) }.to_string();
     with(app, tid, move |w| os::forget(w, &h, tx))?;
     let _ = rx.recv_timeout(Duration::from_secs(10));
     if host_of(&app.state::<Web>().tab(tid, |t| t.url.clone())) == host { let _ = with(app, tid, |w| w.reload().map_err(|e| e.to_string())); }

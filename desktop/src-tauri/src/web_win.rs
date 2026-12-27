@@ -293,12 +293,14 @@ pub fn picture(w: &wry::WebView, part: Option<[f64; 4]>, scale: f64, light: bool
 /// Everything a site left here is deleted: its cookies (the sign-in), its storage. `host`: with what is under it and over it
 /// ("x.com" for "www.x.com").
 pub fn forget(w: &wry::WebView, host: &str, done: Sender<Result<String, String>>) {
-    let (v, host) = (w.webview(), host.to_string());
-    let base = host.strip_prefix("www.").unwrap_or(&host).to_string();
-    for h in HashSet::from([host.clone(), base.clone(), format!("www.{base}")]) {
+    let v = w.webview();
+    let base = host.strip_prefix("www.").unwrap_or(host);
+    for h in [base, &format!("www.{base}")] {
         for s in ["https", "http"] { cdp(w, "Storage.clearDataForOrigin", json!({"origin": format!("{s}://{h}"), "storageTypes": "all"}), |_| {}); }
     }
-    let v2 = v.clone();
+    // (a cookie is its name's, whatever the port)
+    let name = |h: &str| h.split(':').next().unwrap_or(h).to_string();
+    let (v2, host, base) = (v.clone(), name(host), name(base));
     ask(&v, "Storage.getCookies", json!({}), move |all| {
         for c in all.unwrap_or_default()["cookies"].as_array().into_iter().flatten() {
             let of = c["domain"].as_str().unwrap_or_default().trim_start_matches('.');

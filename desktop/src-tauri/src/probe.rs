@@ -43,7 +43,7 @@ fn one(app: &tauri::AppHandle, m: &Value) {
         let w = main.clone();
         let _ = app.run_on_main_thread(move || {
             let page = web::has_keyboard();
-            let _ = main.with_webview(move |p| say(json!({"id": id, "ok": {"window": window_has(&w, &p, page), "page": page}})));
+            let _ = main.with_webview(move |p| say(json!({"id": id, "ok": {"window": window_has(&w, &p, page), "page": page, "at": at()}})));
         });
         return;
     }
@@ -78,8 +78,40 @@ fn window_has(_: &tauri::WebviewWindow, p: &tauri::webview::PlatformWebview, _: 
 }
 
 #[cfg(windows)]
-fn window_has(w: &tauri::WebviewWindow, _: &tauri::webview::PlatformWebview, page: bool) -> bool {
-    !page && w.is_focused().unwrap_or(false)
+fn window_has(_: &tauri::WebviewWindow, p: &tauri::webview::PlatformWebview, _: bool) -> bool {
+    use windows::Win32::{Foundation::HWND, UI::WindowsAndMessaging::IsChild};
+    let mut own = HWND::default();
+    // SAFETY: the window's own web view, on its thread
+    unsafe { p.controller().ParentWindow(&mut own).is_ok() && focused().is_some_and(|f| f == own || IsChild(own, f).as_bool()) }
+}
+
+/// The window with the keyboard, as Windows has it (of the program in front).
+#[cfg(windows)]
+fn focused() -> Option<windows::Win32::Foundation::HWND> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetGUIThreadInfo, GUITHREADINFO};
+    let mut i = GUITHREADINFO { cbSize: size_of::<GUITHREADINFO>() as u32, ..Default::default() };
+    // SAFETY: a whole struct with its size
+    unsafe { GetGUIThreadInfo(0, &mut i) }.ok().map(|()| i.hwndFocus).filter(|h| !h.is_invalid())
+}
+
+/// Where the keyboard is, in Windows' own words: the kinds of windows from the one that has it up to the outermost.
+#[cfg(windows)]
+fn at() -> String {
+    use windows::Win32::UI::WindowsAndMessaging::{GetAncestor, GetClassNameW, GA_PARENT};
+    let (mut all, mut w) = (Vec::new(), focused());
+    while let Some(h) = w.filter(|h| !h.is_invalid() && all.len() < 9) {
+        let mut name = [0u16; 64];
+        // SAFETY: a window's handle, which may be gone by now: both say so
+        let n = unsafe { GetClassNameW(h, &mut name) } as usize;
+        all.push(format!("{}:{:x}", String::from_utf16_lossy(&name[..n]), h.0 as usize));
+        w = Some(unsafe { GetAncestor(h, GA_PARENT) });
+    }
+    all.join(" < ")
+}
+
+#[cfg(not(windows))]
+fn at() -> &'static str {
+    ""
 }
 
 #[cfg(not(windows))]

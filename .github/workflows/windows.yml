@@ -116,6 +116,8 @@ jobs:
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - if: runner.os == 'Windows'
         run: OUT="$RUNNER_TEMP/window" node bench/browser/window.mjs
+      - if: ${{ !cancelled() }}
+        run: node bench/core_start.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
       - if: runner.os == 'Linux'
         run: |
           export OUT="$RUNNER_TEMP/window" LIBGL_ALWAYS_SOFTWARE=1
