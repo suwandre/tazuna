@@ -33,11 +33,14 @@ export const isBrowser = (name: string) => /^(mcp__\w+?__)?browser$/.test(name);
 /** (one action without its list, or its name alone, as some models write it: src/browse.rs takes both) */
 export const actionsOf = (input: Input): Action[] => { const d = input?.do; return Array.isArray(d) ? (d as Action[]) : d && typeof d === "object" ? [d as Action] : typeof d === "string" ? [input as unknown as Action] : []; };
 
-/** What the page said of each thing done: the first lines of a step's result ("2. clicked “Save”"), one for each. */
+/** The lines of a step's result that say what was done, one for each ("2. clicked “Save”"; src/browse.rs `said_lines`): where
+ * they stand, -1 for what was not done. Between them is what the page said. */
+const DONE = /^(\d+)\. (opened |read the page|read its design|clicked |typed |chose |pressed |scrolled|looked|it is |went back|waited|the user signed in|saved |(open|read|click|type|key|scroll|look|size|back|wait|login|design|save|\(no action\)): )/;
+const doneAt = (lines: string[], n: number): number[] => { let from = 0; return Array.from({ length: n }, (_, i) => { const at = n === 1 ? 0 : lines.findIndex((l, j) => j >= from && l.match(DONE)?.[1] === String(i + 1)); if (at >= 0) from = at + 1; return at; }); };
+/** What the page said of each thing done, "" for what was not. */
 export function saidOf(result: string | null | undefined, n: number): string[] {
   const lines = (result ?? "").split("\n");
-  if (n === 1) return [lines[0]];
-  return Array.from({ length: n }, (_, i) => lines.find((l) => l.startsWith(`${i + 1}. `))?.slice(`${i + 1}. `.length) ?? "");
+  return doneAt(lines, n).map((at, i) => (at < 0 ? "" : n === 1 ? lines[at] : lines[at].slice(`${i + 1}. `.length)));
 }
 const quoted = (s: string) => s.match(/“(.*?)”(?=$|[;,]| in | into | on | and )/)?.[1] ?? "", numberOnly = (on: Action["on"]) => on == null || /^\W?\d+\W?$/.test(String(on));
 /** What it was done to, by its name: said by the page once it is done. A number of the page's means nothing to anybody else. */
@@ -48,7 +51,8 @@ export function targetOf(a: Action, said = ""): string {
     case "type": return a.text ?? "";
     case "key": case "size": case "wait": return a.text ?? "";
     case "scroll": return a.text ? `to ${a.text}` : "";
-    case "read": return numberOnly(a.on) || a.on === "more" ? "" : `for “${a.on}”`;
+    case "read": return a.on === "all" ? (a.text ? `to its end, for “${a.text}”` : "to its end") : a.on === "more" ? "" : !numberOnly(a.on) ? `for “${a.on}”` : a.text ? `for “${a.text}”` : "";
+    case "look": case "design": return numberOnly(a.on) ? (a.text ? `of “${a.text}”` : "") : `of “${a.on}”`;
     case "login": return said.match(/on (\S+)$/)?.[1] ?? "";
     case "save": return said.replace(/^saved /, "") || (a.text ? `into ${a.text}` : "");
     default: return "";
@@ -71,8 +75,22 @@ export const BROWSED_WAIT: Record<string, string> = { Opened: "Open", "Read the 
 /** A step's result in its parts: what was done (`saidOf`), the page as the model read it, the pictures it took. How a page
  * works, told to the model with the first one, is nothing to read for anybody else. */
 export function browsedParts(result: string, n: number): { text: string; pictures: string[] } {
-  const pictures: string[] = [], lines = result.replace(/\n\nHow this page works\. [\s\S]*$/, "").split("\n").filter((l) => { const p = l.match(/^picture: (.+)$/); if (p) pictures.push(p[1]); return !p; });
-  const done = n > 1 ? lines.findIndex((l, i) => i >= 0 && !new RegExp(`^(${i + 1}\\. |\\(not done after that: )`).test(l)) : 1;
+  const pictures: string[] = [], lines = result.replace(/\n\nHow this page works[.:] [\s\S]*$/, "").split("\n").filter((l) => { const p = l.match(/^picture: (.+)$/); if (p) pictures.push(p[1]); return !p; });
   // (one thing that failed: its words are the result)
-  return { text: (n === 1 && lines.length === 1 ? "" : lines.slice(done < 0 ? lines.length : done).join("\n")).trim(), pictures };
+  const own = new Set(doneAt(lines, n)), rest = lines.map((l, i) => (own.has(i) ? null : l)).filter((l) => l == null || !l.startsWith("(not done after that: "));
+  // (each reading by itself, an empty line between two)
+  return { text: rest.reduce<string>((t, l, i) => (l == null ? t : `${t}${t && rest[i - 1] == null ? "\n" : ""}${l}\n`), "").trim(), pictures };
+}
+
+/** A check: `npx tsx -e 'import("./src/lib/onpage.ts").then(m => m.demo())'`. */
+export function demo() {
+  const eq = (got: unknown, want: unknown, what: string) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`onpage: ${what}: ${JSON.stringify(got)}`); };
+  const guide = "\n\nHow this page works: N is a number in [ ].", two = `1. clicked “Next”\n2. read the page\nB | localhost/b\nchanged:\n2. a list on the page\n3. clicked “Next”\n4. read the page\nB | localhost/b\nPage 2\npicture: /tmp/p.png${guide}`;
+  eq(saidOf(two, 4), ["clicked “Next”", "read the page", "clicked “Next”", "read the page"], "what was done, between what the page said");
+  eq(browsedParts(two, 4), { text: "B | localhost/b\nchanged:\n2. a list on the page\n\nB | localhost/b\nPage 2", pictures: ["/tmp/p.png"] }, "each reading by itself, no guide");
+  const bad = "1. opened a.example\n2. click: that number is not on the page any more: read it again\n(not done after that: look)\nA | a.example\n# A";
+  eq([saidOf(bad, 3), browsedParts(bad, 3).text], [["opened a.example", "click: that number is not on the page any more: read it again", ""], "A | a.example\n# A"], "one that failed, one not done");
+  eq([saidOf(`opened a.example\nA | a.example\n# A${guide}`, 1), browsedParts(`opened a.example\nA | a.example\n# A${guide}`, 1).text, browsedParts("click: no", 1).text], [["opened a.example"], "A | a.example\n# A", ""], "a single one");
+  eq([targetOf({ do: "read", on: "all", text: "#design" }), targetOf({ do: "read", on: "all" }), targetOf({ do: "read" }), targetOf({ do: "look", text: "Night one" }), targetOf({ do: "look", on: 3 }), targetOf({ do: "click", on: 3 }, "clicked “Save”")], ["to its end, for “#design”", "to its end", "", "of “Night one”", "", "Save"], "by its name");
+  eq([browsedSaid({ do: [{ do: "open", on: "https://a.example/" }] }, "opened a.example"), browsedSaid({ for: "the order", do: [{ do: "click", on: 1 }, { do: "read" }] }, "1. clicked “Buy”\n2. read the page")], [{ verb: "Opened", target: "a.example" }, { verb: "On the page:", target: "the order", detail: "2 actions" }], "its row");
 }

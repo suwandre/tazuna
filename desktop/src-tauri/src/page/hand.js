@@ -4,9 +4,9 @@
 // drawn without a stylesheet of the page's, so that no site's rules (its CSP) can refuse it.
 const T = globalThis.__tz ??= (() => {
   const T = { ids: new WeakMap(), els: new Map(), n: 0, mine: 0, tell: null }, wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const AT = "a[href],button,input,textarea,select,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=option],[contenteditable='']", calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const AT = "a[href],button,input,textarea,select,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=radio],[role=switch],[role=combobox],[role=option],[contenteditable='']", calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
   const words = (s, n = 120) => { const t = (s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
-  T.name = (e, n) => words(e.getAttribute("aria-label") || e.labels?.[0]?.innerText || e.placeholder || e.innerText || e.title || e.alt || (e.localName === "input" && /^(submit|button|reset)$/.test(e.type) && e.value) || e.querySelector?.("img[alt]")?.alt || e.querySelector?.("svg title")?.textContent, n);
+  T.name = (e, n) => words(e.getAttribute("aria-label") || (e.getAttribute("aria-labelledby") ?? "").split(/\s+/).map((i) => i && e.getRootNode().getElementById?.(i)?.innerText).filter(Boolean).join(" ") || e.labels?.[0]?.innerText || e.placeholder || e.innerText || e.title || e.alt || (e.localName === "input" && /^(submit|button|reset)$/.test(e.type) && e.value) || e.querySelector?.("img[alt]")?.alt || e.querySelector?.("svg title")?.textContent, n);
   T.el = (k) => { const e = T.els.get(+k)?.deref(); return e?.isConnected ? e : null; };
   /** Where it lies in the window, whatever frame of the same site it is in. */
   T.box = (e) => { let r = (e.getClientRects()[0] ?? e.getBoundingClientRect()), x = r.x, y = r.y; for (let f = e.ownerDocument.defaultView?.frameElement; f; f = f.ownerDocument.defaultView?.frameElement) { const q = f.getBoundingClientRect(); x += q.x + f.clientLeft; y += q.y + f.clientTop; } return { x, y, w: r.width, h: r.height }; };
@@ -15,7 +15,7 @@ const T = globalThis.__tz ??= (() => {
   T.find = (k) => {
     const e = T.el(k); if (!e) return { gone: true };
     const over = e.closest("dialog,[role=dialog],[role=alertdialog],[aria-modal=true],form"), t = e.localName, type = t === "input" ? e.type : "";
-    return { name: T.name(e), tag: t, type, role: e.getAttribute("role") ?? "", href: e.href?.baseVal ?? e.href ?? "", method: e.form?.method ?? "", submits: !!e.form && (type === "submit" || type === "image" || (t === "button" && e.type === "submit")), around: over ? words(over.innerText, 400) : "", off: !!e.disabled || e.getAttribute("aria-disabled") === "true" };
+    return { name: T.name(e), tag: t, type, role: e.getAttribute("role") ?? "", edits: e.isContentEditable, href: e.href?.baseVal ?? e.href ?? "", method: e.form?.method ?? "", submits: !!e.form && (type === "submit" || type === "image" || (t === "button" && e.type === "submit")), around: over ? words(over.innerText, 400) : "", off: !!e.disabled || e.getAttribute("aria-disabled") === "true" };
   };
   /** Brought into sight, and a point on it that a press would really reach (a bar over it, a label beside it). */
   T.at = async (k, slow) => {
@@ -34,7 +34,24 @@ const T = globalThis.__tz ??= (() => {
   T.value = (e) => (e.type === "password" ? "" : e.isContentEditable ? e.innerText : e.value ?? "");
   /** A choice's option by its words or its value; the list the system would open for it is never opened. */
   T.choose = (k, text) => { const e = T.el(k); if (e?.localName !== "select") return { gone: true }; const t = text.trim().toLowerCase(), all = [...e.options], o = all.find((x) => x.text.trim().toLowerCase() === t) ?? all.find((x) => x.value.toLowerCase() === t) ?? all.find((x) => x.text.toLowerCase().includes(t)); if (!o) return { none: all.slice(0, 40).map((x) => x.text.trim()) }; const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set; set.call(e, o.value); o.selected = true; for (const n of ["input", "change"]) e.dispatchEvent(new Event(n, { bubbles: true })); return { chose: o.text.trim() }; };
-  T.scroll = (to) => { const h = document.scrollingElement, y = innerHeight * 0.85; const by = { down: y, up: -y }[to]; const box = by && h.scrollHeight - innerHeight < 4 ? [...document.querySelectorAll("*")].filter((e) => e.scrollHeight - e.clientHeight > 40 && e.clientHeight > innerHeight / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY)).pop() ?? h : h; if (by) box.scrollBy({ top: by, behavior: "instant" }); else box.scrollTo({ top: to === "top" ? 0 : h.scrollHeight, behavior: "instant" }); return true; };
+  /** The page, or the box thing `k` scrolls in; where the page itself does not scroll, the largest box in it that does. */
+  T.scroll = (to, k) => {
+    const h = document.scrollingElement, can = (e) => e.scrollHeight - e.clientHeight > 40 && /auto|scroll/.test(getComputedStyle(e).overflowY); let box = null;
+    for (let p = k && T.el(k); p && p !== document.body && p !== h; p = p.parentElement ?? p.getRootNode().host) if (can(p)) { box = p; break; }
+    box ??= h.scrollHeight - innerHeight < 4 ? [...document.querySelectorAll("*")].filter((e) => e.clientHeight > innerHeight / 3 && can(e)).pop() ?? h : h;
+    const y = (box === h ? innerHeight : box.clientHeight) * 0.85, by = { down: y, up: -y }[to];
+    if (by) box.scrollBy({ top: by, behavior: "instant" }); else box.scrollTo({ top: to === "top" ? 0 : box.scrollHeight, behavior: "instant" });
+    return { end: box.scrollTop + (box === h ? innerHeight : box.clientHeight) >= box.scrollHeight - 3, high: box.scrollHeight, room: box.scrollHeight - box.clientHeight > 4 };
+  };
+  /** The part of the page some words are in: the nearest box around them with a look of its own (a card, a bar). */
+  T.around = (t) => { const w = t.toLowerCase(), i = document.createTreeWalker(document.body, 4); for (let n; (n = i.nextNode()); ) { const p = n.parentElement; if (!n.data.toLowerCase().includes(w) || !p?.checkVisibility()) continue; let e = p; for (; e.parentElement && e.parentElement !== document.body; e = e.parentElement) { const c = getComputedStyle(e); if (!/^(rgba\(0, 0, 0, 0\)|transparent)$/.test(c.backgroundColor) || c.backgroundImage !== "none" || c.boxShadow !== "none" || parseFloat(c.borderTopWidth) + parseFloat(c.borderLeftWidth) > 0) return T.number(e); } return T.number(p); } return null; };
+  T.number = (e) => { let k = T.ids.get(e); if (!k) { k = ++T.n; T.ids.set(e, k); } T.els.set(k, new WeakRef(e)); return k; };
+  /** An open list's entry by its words (a drop-down made of boxes); none: what it has instead. */
+  T.entry = (t) => { const w = t.trim().toLowerCase(), all = [...document.querySelectorAll("[role=option],[role=menuitemradio],[role=treeitem]")].filter((e) => e.checkVisibility({ opacityProperty: true, visibilityProperty: true }) && e.getBoundingClientRect().height > 1), said = (e) => T.name(e, 200).toLowerCase(), e = all.find((e) => said(e) === w) ?? all.find((e) => said(e).startsWith(w)) ?? all.find((e) => said(e).includes(w)); return e ? { on: T.number(e) } : { none: all.slice(0, 40).map((e) => T.name(e, 60)) }; };
+  /** Whether what is in sight says it is still loading. */
+  T.waiting = () => { const near = (e) => { const r = e.getBoundingClientRect(); return e.checkVisibility() && r.height > 0 && r.top < innerHeight && r.bottom > 0; }; return [...document.querySelectorAll("[aria-busy=true],[role=progressbar]:not([aria-valuenow])")].some(near) || (document.body.innerText.trim().length < 3 && !document.querySelector("canvas,img,video,svg,input,button,iframe")) || (document.body.innerText.length < 1500 && /(^|\n)\s*(loading|please wait|lädt|laden|wird geladen|chargement|cargando|caricamento|carregando)([^\n]{0,24}(…|\.\.\.))?[ \t]*(\n|$)/i.test(document.body.innerText)); };
+  /** The next change of the page, or `most` ms. */
+  T.change = (most) => new Promise((r) => { const end = () => { clearTimeout(z); o.disconnect(); r(true); }, o = new MutationObserver((l) => { if (!l.every((m) => m.target === T.host)) end(); }), z = setTimeout(end, most); o.observe(document, { subtree: true, childList: true, characterData: true }); });
   T.words = (t) => { const w = t.toLowerCase(), i = document.createTreeWalker(document.body, 4); for (let n; (n = i.nextNode()); ) if (n.data.toLowerCase().includes(w) && n.parentElement?.checkVisibility()) { n.parentElement.scrollIntoView({ block: "center", behavior: "instant" }); return true; } return false; };
 
   // ── its pointer, and the mark on a place it asks about ──

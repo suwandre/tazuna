@@ -433,6 +433,15 @@ fn settle(app: &AppHandle, tid: &str, before: u64, more: bool) -> Result<(), Str
     Ok(())
 }
 
+/// A page just opened that says it is still loading (its frame is there, what it is for is not): until something comes, a
+/// few times over.
+fn filled(app: &AppHandle, tid: &str) {
+    let from = Instant::now();
+    while from.elapsed() < Duration::from_secs(6) && ask(app, tid, "return T.waiting();", SOON).is_ok_and(|r| r == true) {
+        if ask(app, tid, "await T.change(2500); await T.settle(200, 1500); return true;", Duration::from_secs(6)).is_err() { return }
+    }
+}
+
 // ── the window's side ──
 
 /// What the window asks of a conversation's page (lib/browser.ts).
@@ -627,7 +636,7 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
     let seen = web.tab(tid, |t| t.place.is_some() && !t.still);
     let gone = || "that number is not on the page any more: read it again".to_string();
     match what {
-        "open" => { load(app, tid, m["url"].as_str().unwrap_or_default())?; let _ = settle(app, tid, before + 1, more); Ok(json!({})) }
+        "open" => { load(app, tid, m["url"].as_str().unwrap_or_default())?; let _ = settle(app, tid, before + 1, more); filled(app, tid); Ok(json!({})) }
         "read" => { let mut r = ask(app, tid, READ, Duration::from_secs(15)); if r.as_ref().is_err_and(|e| e == "gone") { settle(app, tid, before, false)?; r = ask(app, tid, READ, Duration::from_secs(15)); } r }
         "find" => ask(app, tid, &format!("return T.find({});", on().ok_or_else(gone)?), SOON),
         "click" | "type" => {
@@ -643,6 +652,21 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
                     if r["none"].is_array() { return Err(format!("it has no “{text}”, but: {}", r["none"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))) }
                     settle(app, tid, before, more)?;
                     return Ok(json!({"name": f["name"], "chose": r["chose"]}));
+                }
+                // a drop-down made of boxes: opened, and the entry with these words pressed
+                if what == "type" && matches!(f["role"].as_str(), Some("combobox" | "listbox")) && !matches!(f["tag"].as_str(), Some("input" | "textarea")) && f["edits"] != true {
+                    let entry = |t: &str| ask(app, tid, &format!("return T.entry({});", json!(t)), SOON);
+                    let mut e = entry(text)?;
+                    if e["on"].is_null() {
+                        act(app, tid, &json!({"do": "click", "on": k, "more": true}))?;
+                        ask(app, tid, "await T.settle(80, 700); return true;", SOON)?;
+                        e = entry(text)?;
+                    }
+                    let Some(o) = e["on"].as_u64() else {
+                        return Err(format!("it has no “{text}”, but: {}", e["none"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", ")))
+                    };
+                    let r = act(app, tid, &json!({"do": "click", "on": o, "more": more}))?;
+                    return Ok(json!({"name": f["name"], "chose": r["name"]}));
                 }
                 let at = ask(app, tid, &format!("T.mine = 1; const r = await T.at({k}, {}); if (r.px != null && !r.covered && {seen}) await T.go(r); return r;", seen && !more), SOON)?;
                 if at["gone"] == true { return Err(gone()) }
@@ -685,14 +709,18 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
         }
         "scroll" => {
             let js = match (on(), text) {
+                (k, "down" | "up" | "top" | "bottom") => format!("return T.scroll({}, {});", json!(text), json!(k)),
                 (Some(k), _) => format!("const r = await T.at({k}, {seen}); return !r.gone;"),
-                (_, "down" | "up" | "top" | "bottom") => format!("return T.scroll({});", json!(text)),
                 _ => format!("return T.words({});", json!(text)),
             };
-            if ask(app, tid, &js, SOON)? != true { return Err(on().map_or_else(|| format!("“{text}” is not on the page"), |_| gone())) }
+            let r = ask(app, tid, &js, SOON)?;
+            if r == false { return Err(on().map_or_else(|| format!("“{text}” is not on the page"), |_| gone())) }
+            // (a list that loads more at its end is given the time to)
+            if r["end"] == true && !more { let _ = ask(app, tid, "return T.settle(420, 2500);", Duration::from_secs(4)); }
             settle(app, tid, before, more)?;
-            Ok(json!({}))
+            Ok(json!({"end": r["end"] == true, "high": r["high"], "room": r["room"]}))
         }
+        "around" => ask(app, tid, &format!("return {{ on: T.around({}) }};", json!(text)), SOON),
         "look" => look(app, tid, on(), m),
         "size" => {
             if !SIZES.iter().any(|s| s.0 == text) { return Err("a size is phone, tablet, desktop or fit".into()) }
@@ -766,7 +794,8 @@ fn look(app: &AppHandle, tid: &str, on: Option<u64>, m: &Value) -> Result<Value,
         }
     }
     let _ = ask(app, tid, "return T.show(true);", SOON);
-    Ok(json!({"pictures": all, "page": [w.round(), h.round()]}))
+    let whole = ask(app, tid, "const h = document.documentElement; return [h.scrollWidth, h.scrollHeight];", SOON).unwrap_or_default();
+    Ok(json!({"pictures": all, "page": [w.round(), h.round()], "whole": whole}))
 }
 
 /// The user signs in: over when the place for a password is gone and the page has moved on from its sign-in, or the core asks

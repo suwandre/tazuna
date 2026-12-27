@@ -60,10 +60,10 @@ fn slim(b: &Value) -> Value {
         Some("tool") => {
             let mut v = keep(&["kind", "id", "name", "error", "declined", "refused", "unclear", "tests", "secs", "running", "stopped"]);
             v["input"] = slim_input(&b["input"]);
-            // (on a page, what was pressed there is named by its first lines alone: browse.rs)
+            // (on a page, what was pressed there is named by its own lines alone: browse.rs)
             if crate::session::own_name(b["name"].as_str().unwrap_or_default()) == "browser" && let Some(r) = b["result"].as_str() {
                 let n = b["input"]["do"].as_array().map_or(1, Vec::len).min(20);
-                v["result"] = json!(r.lines().take(n).map(|l| crate::session::shown(l, 200)).collect::<Vec<_>>().join("\n"));
+                v["result"] = json!(crate::browse::said_lines(r, n).into_iter().map(|l| crate::session::shown(l, 200)).collect::<Vec<_>>().join("\n"));
             }
             v
         }
@@ -209,8 +209,8 @@ mod tests {
         assert!(n.to_string().len() < 40_000, "{}", n.to_string().len());
         assert_eq!((n["from"].as_u64(), n["blocks"][1].get("result"), &n["blocks"][1]["input"]["file_path"]), (Some(base as u64), None, &json!("a.rs")));
         // a step on a page: the names of what was pressed there, nothing of what the page said
-        let on = slim(&json!({"kind": "tool", "id": "b", "name": "mcp__tazuna_window__browser", "input": {"do": [{"do": "click", "on": 3}, {"do": "read"}]}, "result": "1. clicked “Save”\n2. read the page\nA page | a.example\nits text"}));
-        assert_eq!(on["result"], "1. clicked “Save”\n2. read the page");
+        let on = slim(&json!({"kind": "tool", "id": "b", "name": "mcp__tazuna_window__browser", "input": {"do": [{"do": "click", "on": 3}, {"do": "read"}, {"do": "click", "on": 4}]}, "result": "1. clicked “Save”\n2. read the page\nA page | a.example\n3. of its own list\n3. click: “Next” is covered: div"}));
+        assert_eq!(on["result"], "1. clicked “Save”\n2. read the page\n3. click: “Next” is covered: div");
         // the older ones: up to where it began, and a short one whole
         assert_eq!((w.start(base), w.start(3), Whole::default().start(0)), (920, 0, 0));
     }
