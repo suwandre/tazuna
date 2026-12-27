@@ -30,6 +30,8 @@ pub fn build(b: WebViewBuilder<'_>, main: &tauri::WebviewWindow, url: &str) -> R
     if let Some(all) = w.webview().user_content_manager() {
         all.add_script(&UserScript::for_world("", UserContentInjectedFrames::TopFrame, UserScriptInjectionTime::Start, WORLD, &[], &[]));
     }
+    // (the pages one has left are not kept in memory, tens of MB each: "back" loads one again)
+    if let Some(s) = webkit2gtk::WebViewExt::settings(&w.webview()) { s.set_enable_page_cache(false); }
     questions(&w);
     failures(&w);
     shortcuts(&w);

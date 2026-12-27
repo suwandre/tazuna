@@ -35,6 +35,7 @@ pub fn build(b: WebViewBuilder<'_>, main: &tauri::WebviewWindow, url: &str) -> R
     let w = b.with_url(url).build_as_child(main).map_err(|e| e.to_string())?;
     questions(&w);
     no_keyboard_by_itself(&w);
+    no_pages_behind(&w);
     Ok(w)
 }
 
@@ -364,6 +365,17 @@ fn no_keyboard_by_itself(w: &wry::WebView) {
     unsafe {
         let has: bool = msg_send![&*v, respondsToSelector: sel!(_setShouldSuppressFirstResponderChanges:)];
         if has { let _: () = msg_send![&*v, _setShouldSuppressFirstResponderChanges: true]; }
+    }
+}
+
+/// WebKit keeps the last two pages one has left whole in memory, for a quicker way back: a process and 70 to 150 MB each.
+/// Here "back" loads the page again.
+fn no_pages_behind(w: &wry::WebView) {
+    // SAFETY: a setter of a BOOL, called only where the preferences answer it
+    unsafe {
+        let p = view(w).configuration().preferences();
+        let has: bool = msg_send![&*p, respondsToSelector: sel!(_setUsesPageCache:)];
+        if has { let _: () = msg_send![&*p, _setUsesPageCache: false]; }
     }
 }
 

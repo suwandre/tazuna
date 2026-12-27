@@ -1935,7 +1935,7 @@ export default function App() {
               if (asksPaid()) { setPaidAsk({ text, draft, now: true }); return; }
               const whole = taking(text); hold(active, whole); sendHeldHere(whole);
             } : undefined}
-            onLater={inTauri ? sendLater : undefined} resetAt={(planView?.limits_reset ?? 0) * 1000 > Date.now() ? planView!.limits_reset! : undefined}
+            onLater={inTauri ? (text, when) => sendLater(taking(text), when) : undefined} resetAt={(planView?.limits_reset ?? 0) * 1000 > Date.now() ? planView!.limits_reset! : undefined}
             onSend={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft }); return; }
               sendNow(text, draft);

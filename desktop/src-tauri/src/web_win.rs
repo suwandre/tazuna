@@ -21,8 +21,8 @@ pub fn builder() -> WebViewBuilder<'static> {
     // SAFETY: made once, never freed, and borrowed by one builder at a time (each is used up before the next is made)
     WebViewBuilder::new_with_web_context(KEPT.with(|k| unsafe { &mut **k }))
         // (wry's own two; Edge's check of addresses stays on, these are pages of the web; and a page the agent works on goes on
-        // while another window covers this one)
-        .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion --disable-backgrounding-occluded-windows")
+        // while another window covers this one; the pages one has left are not kept in memory)
+        .with_additional_browser_args("--disable-features=msWebOOUI,msPdfOOUI,CalculateNativeWinOcclusion,BackForwardCache --disable-backgrounding-occluded-windows")
 }
 
 thread_local! {

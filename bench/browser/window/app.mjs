@@ -13,7 +13,7 @@ const env = { ...(os === "win32" ? process.env : { TMPDIR, USER, DISPLAY, DBUS_S
 for (const k of Object.keys(env)) if (env[k] === undefined || (os === "win32" && k === "Path")) delete env[k];
 
 const p = spawn(process.env.APP, [], { env, stdio: ["pipe", "pipe", "pipe"] }), wait = new Map(); let err = "", n = 0, done = false, bad = 0;
-export const events = [], later = (ms) => new Promise((r) => setTimeout(r, ms)), stderr = () => err;
+export const events = [], later = (ms) => new Promise((r) => setTimeout(r, ms)), stderr = () => err, pid = p.pid;
 p.stderr.on("data", (d) => (err += d)); p.on("error", (e) => (err += e));
 p.on("exit", (code, signal) => { if (!done) { console.log("BAD the app ended by itself:", code, signal, err.slice(-1500)); process.exit(1); } });
 createInterface({ input: p.stdout }).on("line", (l) => { let m; try { m = JSON.parse(l); } catch { return; } if (m.id) { wait.get(m.id)?.(m); wait.delete(m.id); } else events.push(m); });

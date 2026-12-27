@@ -692,7 +692,7 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
                     let r = act(app, tid, &json!({"do": "click", "on": o, "more": more}))?;
                     return Ok(json!({"name": f["name"], "chose": r["name"]}));
                 }
-                let at = ask(app, tid, &format!("T.mine = 1; const r = await T.at({k}, {}, {to}); if (r.px != null && !r.covered && {seen}) await T.go(r); return r;", seen && !more), SOON)?;
+                let at = ask(app, tid, &format!("T.mine = 1; const r = await T.at({k}, {}, {to}); if (r.px != null && !r.covered && {seen}) await T.go(r, {more}); return r;", seen && !more), SOON)?;
                 if at["gone"] == true { return Err(gone()) }
                 if f["off"] == true { return Err(format!("“{}” is switched off on the page right now", f["name"].as_str().unwrap_or_default())) }
                 if at["covered"].is_string() && what == "click" { return Err(format!("“{}” is covered: {}", f["name"].as_str().unwrap_or_default(), at["covered"].as_str().unwrap_or_default())) }
