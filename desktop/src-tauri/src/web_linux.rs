@@ -3,7 +3,7 @@
 use gtk::{cairo, gdk, gio, glib, glib::translate::{from_glib_none, IntoGlib, ToGlibPtr}, prelude::*};
 use std::{cell::{Cell, RefCell}, sync::mpsc::Sender};
 use javascriptcore::ValueExt;
-use webkit2gtk::{JavascriptError, NetworkError, PolicyError, ScriptDialogType, SettingsExt, SnapshotOptions, SnapshotRegion, UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebView, WebViewExt,
+use webkit2gtk::{JavascriptError, NetworkError, PolicyDecisionExt, PolicyError, ScriptDialogType, SettingsExt, SnapshotOptions, SnapshotRegion, UserContentInjectedFrames, UserContentManagerExt, UserScript, UserScriptInjectionTime, WebView, WebViewExt,
     WebsiteDataManagerExt, WebsiteDataManagerExtManual, WebsiteDataTypes};
 use wry::{WebContext, WebViewBuilder, WebViewBuilderExtUnix, WebViewExtUnix};
 
@@ -294,6 +294,59 @@ fn questions(w: &wry::WebView) {
         }
         true
     });
+}
+
+/// A page's question to the user, in a window of the system's: Enter says yes, Escape no, as in any browser.
+pub fn question(view: usize, from: &str, text: &str, two: bool, done: impl FnOnce(bool) + 'static) {
+    let main = LAYER.with(|l| l.borrow().clone()).filter(|_| view != 0).and_then(|l| l.toplevel()).and_then(|t| t.downcast::<gtk::Window>().ok());
+    let d = gtk::MessageDialog::new(main.as_ref(), gtk::DialogFlags::MODAL | gtk::DialogFlags::DESTROY_WITH_PARENT, gtk::MessageType::Question, if two { gtk::ButtonsType::OkCancel } else { gtk::ButtonsType::Ok }, from);
+    d.set_title(from);
+    d.set_secondary_text(Some(text));
+    d.set_default_response(gtk::ResponseType::Ok);
+    let done = Cell::new(Some(done));
+    d.connect_response(move |d, r| if let Some(done) = done.take() {
+        done(r == gtk::ResponseType::Ok);
+        // SAFETY: made here, and closed once, with its answer
+        unsafe { d.destroy() };
+    });
+    d.show_all();
+}
+
+/// The view for a window a page opens. One the page gives a size (a sign-in's) becomes a window of its own that can answer
+/// the page; any other, a link for a new tab, loads nothing and is `here` instead. Which of the two, WebKit tells just before
+/// the view would load.
+pub fn small(from: &WebView, here: impl FnOnce() + 'static) -> WebView {
+    let v = WebView::with_related_view(from);
+    if let Some(s) = webkit2gtk::WebViewExt::settings(from) { v.set_settings(&s); }
+    let (here, shown) = (Cell::new(Some(here)), std::rc::Rc::new(Cell::new(false)));
+    // (held until it is a window's or gone: nobody else does)
+    let own = std::rc::Rc::new(RefCell::new(Some(v.clone())));
+    v.connect_decide_policy({ let shown = shown.clone(); move |_, d, _| { if !shown.get() { d.ignore(); } !shown.get() } });
+    v.connect_ready_to_show({ let from = from.clone(); move |v| {
+        // (one without a size is told as 100 by 100, the least a page can ask for)
+        let size = v.window_properties().map(|p| p.property::<gdk::Rectangle>("geometry")).filter(|g| g.width() > 100 || g.height() > 100);
+        let kept = own.borrow_mut().take();
+        let Some(size) = size else {
+            if let Some(here) = here.take() { here(); }
+            // (not while it is telling)
+            glib::idle_add_local_once(move || drop(kept));
+            return;
+        };
+        shown.set(true);
+        let window = gtk::Window::new(gtk::WindowType::Toplevel);
+        let or = |n: i32, usual: i32| if n > 100 { n.min(2000) } else { usual };
+        window.set_default_size(or(size.width(), 500), or(size.height(), 640));
+        if let Some(main) = from.toplevel().and_then(|t| t.downcast::<gtk::Window>().ok()) { window.set_transient_for(Some(&main)); }
+        // (it has no address line: its title says whose page it is)
+        let named = { let window = window.clone(); move |v: &WebView| window.set_title(&super::host_of(v.uri().as_deref().unwrap_or_default())) };
+        named(v);
+        v.connect_uri_notify(named);
+        window.add(v);
+        // SAFETY: the page closes itself: its window goes with it
+        v.connect_close({ let window = window.clone(); move |_| unsafe { window.destroy() } });
+        window.show_all();
+    } });
+    v
 }
 
 /// A load that came to nothing: WebKit would show a page of its own that says so, and tazuna says it itself (`lost`).

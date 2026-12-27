@@ -227,6 +227,8 @@ fn make(app: &AppHandle, tid: &str, url: &str) -> Result<(), String> {
     let id = on_main(app, move || -> Result<usize, String> {
         let window = a.get_webview_window("main").ok_or("the window is closing")?;
         let own = || (a.clone(), t.clone());
+        // (where each file goes, by its address: the Mac does not tell it again once the file is there)
+        let files = Rc::new(RefCell::new(HashMap::<String, PathBuf>::new()));
         let b = os::builder().with_focused(false).with_accept_first_mouse(true).with_back_forward_navigation_gestures(true)
             .with_background_throttling(wry::BackgroundThrottlingPolicy::Throttle)
             .with_bounds(Rect { position: LogicalPosition::new(-20_000., 200.).into(), size: LogicalSize::new(SIZES[0].1, SIZES[0].2).into() })
@@ -234,11 +236,16 @@ fn make(app: &AppHandle, tid: &str, url: &str) -> Result<(), String> {
             .with_navigation_handler(|u| matches!(u.split(':').next(), Some("http" | "https" | "about" | "blob" | "data")) && !matches!(web_url(&u).as_ref().and_then(|u| u.host_str()), Some("tauri.localhost" | "ipc.localhost" | "tzwidget.localhost" | "tzplugin.localhost")))
             // the camera, the microphone, the place: the user has a browser of their own for these
             .with_permission_handler(|_| wry::PermissionResponse::Deny)
-            .with_new_window_req_handler({ let (a, t) = own(); move |url, f| new_window(&a, &t, url, f.size.is_some()) })
+            .with_new_window_req_handler({ let (a, t) = own(); move |url, f| new_window(&a, &t, url, f) })
             .with_document_title_changed_handler({ let (a, t) = own(); move |_| soon(&a, &t) })
             .with_on_page_load_handler({ let (a, t) = own(); move |e, u| loaded(&a, &t, matches!(e, PageLoadEvent::Finished), &u) })
-            .with_download_started_handler({ let (a, t) = own(); move |url, to| { *to = free_name(&downloads(), &file_name(&url, to)); a.state::<Web>().tab(&t, |t| t.saved = Some(to.to_string_lossy().into_owned())); true } })
-            .with_download_completed_handler({ let (a, t) = own(); move |_, to, ok| { let _ = a.emit_to("main", "tazuna-browser-saved", json!({"tid": t, "path": to, "ok": ok})); } });
+            .with_download_started_handler({ let ((a, t), files) = (own(), files.clone()); move |url, to| {
+                *to = free_name(&downloads(&a), &file_name(&url, to));
+                a.state::<Web>().tab(&t, |t| t.saved = Some(to.to_string_lossy().into_owned()));
+                files.borrow_mut().insert(url, to.clone());
+                true
+            } })
+            .with_download_completed_handler({ let (a, t) = own(); move |url, to, ok| { let kept = files.borrow_mut().remove(&url); let to = to.or(kept); let _ = a.emit_to("main", "tazuna-browser-saved", json!({"tid": t, "path": to, "ok": ok})); } });
         let w = os::build(b, &window, &url)?;
         let id = os::id(&w);
         VIEWS.with(|v| v.borrow_mut().insert(t.clone(), Rc::new(w)));
@@ -325,13 +332,21 @@ fn watch(app: &AppHandle, tid: &str) {
 
 /// A window the page opens: a small one (a sign-in's) is one, as the page needs it to be; a link that asks for a new tab
 /// opens in this page.
-fn new_window(app: &AppHandle, tid: &str, url: String, small: bool) -> wry::NewWindowResponse {
-    if small && (url == "about:blank" || web_url(&url).is_some()) { return wry::NewWindowResponse::Allow; }
-    if web_url(&url).is_some() {
-        let (a, t) = (app.clone(), tid.to_string());
+fn new_window(app: &AppHandle, tid: &str, url: String, how: wry::NewWindowFeatures) -> wry::NewWindowResponse {
+    let web = web_url(&url).is_some();
+    if !web && url != "about:blank" { return wry::NewWindowResponse::Deny; }
+    let here = { let (a, t) = (app.clone(), tid.to_string()); move || if web {
         std::thread::spawn(move || { let _ = with(&a, &t, move |w| w.load_url(&url).map_err(|e| e.to_string())); });
+    } };
+    // (Linux tells a window's size only once there is a view for it)
+    #[cfg(target_os = "linux")]
+    return wry::NewWindowResponse::Create { webview: os::small(&how.opener.webview, here) };
+    #[cfg(not(target_os = "linux"))]
+    {
+        if how.size.is_some() { return wry::NewWindowResponse::Allow; }
+        here();
+        wry::NewWindowResponse::Deny
     }
-    wry::NewWindowResponse::Deny
 }
 
 /// A page's own question (`alert`, `confirm`, `prompt`). The user's page: a window of the system's. The agent's: answered at
@@ -345,13 +360,22 @@ fn asked(view: usize, kind: &'static str, text: String, first: String, done: Ans
         web.tab(&tid, |t| t.asked = Some(json!({"kind": kind, "text": text.chars().take(600).collect::<String>(), "yes": yes})));
         return done(yes.then_some(first));
     }
+    #[cfg(target_os = "linux")]
+    return os::question(view, &host_of(&url), &text, kind != "alert", move |ok| done(ok.then_some(first)));
+    #[cfg(not(target_os = "linux"))]
+    dialog(app, &host_of(&url), text, kind, first, done);
+}
+
+/// The question in a window of the system's.
+#[cfg(not(target_os = "linux"))]
+fn dialog(app: &AppHandle, from: &str, text: String, kind: &str, first: String, done: Answer) {
     use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
     /// The answer is given on the main thread, where it came from (`run_on_main_thread`), wherever the dialog ends.
     struct Main(Answer);
     // SAFETY: only moved between the threads, called on the main one
     unsafe impl Send for Main {}
     let (done, app) = (Main(done), app.clone());
-    app.dialog().message(text).title(host_of(&url)).buttons(if kind == "alert" { MessageDialogButtons::Ok } else { MessageDialogButtons::OkCancel })
+    app.dialog().message(text).title(from).buttons(if kind == "alert" { MessageDialogButtons::Ok } else { MessageDialogButtons::OkCancel })
         .show({ let app = app.clone(); move |ok| { let _ = app.run_on_main_thread(move || { let done = done; (done.0)(ok.then_some(first)); }); } });
 }
 
@@ -934,9 +958,10 @@ fn free_name(dir: &std::path::Path, name: &str) -> PathBuf {
     (1..).map(|n| dir.join(if n == 1 { name.to_string() } else { format!("{stem}-{n}{end}") })).find(|p| !p.exists()).unwrap_or_else(|| dir.join(name))
 }
 
-fn downloads() -> PathBuf {
-    let d = super::home_dir().join("Downloads");
-    if d.is_dir() { d } else { super::home_dir() }
+/// The user's folder for downloads (the system's own answer first: it can have another name, or lie elsewhere).
+fn downloads(app: &AppHandle) -> PathBuf {
+    let all = [app.path().download_dir().ok(), Some(super::home_dir().join("Downloads"))];
+    all.into_iter().flatten().find(|d| d.is_dir()).unwrap_or_else(super::home_dir)
 }
 
 // ── what runs on this computer (the empty tab's list) ──

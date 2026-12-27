@@ -103,7 +103,7 @@ fn hand(w: &tauri::WebviewWindow, m: &Value) -> Result<Value, String> {
         std::thread::sleep(Duration::from_millis(120));
         send(&[mouse(MOUSEEVENTF_LEFTDOWN), mouse(MOUSEEVENTF_LEFTUP)])
     } else if let Some(keys) = m["keys"].as_array() {
-        let all: Vec<u16> = keys.iter().filter_map(Value::as_str).map(|k| match k { "ctrl" => 0x11, "shift" => 0x10, "escape" => 0x1B, one => one.to_ascii_uppercase().bytes().next().unwrap_or(0).into() }).collect();
+        let all: Vec<u16> = keys.iter().filter_map(Value::as_str).map(|k| match k { "ctrl" => 0x11, "shift" => 0x10, "escape" => 0x1B, "enter" => 0x0D, one => one.to_ascii_uppercase().bytes().next().unwrap_or(0).into() }).collect();
         send(&all.iter().map(|&k| key(k, 0, false)).chain(all.iter().rev().map(|&k| key(k, 0, true))).collect::<Vec<_>>())
     } else if let Some(text) = m["text"].as_str() {
         send(&text.encode_utf16().flat_map(|u| [key(0, u, false), key(0, u, true)]).collect::<Vec<_>>())

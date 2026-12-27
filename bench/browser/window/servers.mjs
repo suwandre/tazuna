@@ -32,6 +32,13 @@ const model = (log) => createServer(async (q, r) => {
 const shop = () => createServer((q, r) => {
   const p = new URL(q.url, "http://x").pathname, name = p === "/" || p.startsWith("/route/") ? "index.html" : p.slice(1);
   if (name === "a.mp3") { r.writeHead(200, { "content-type": "audio/mpeg" }); return r.end("ID3 not"); }
+  // (what stays: a cookie and a line in the page's storage; a file to load down; a small window that answers its page)
+  const html = (t, h = {}) => { r.writeHead(200, { "content-type": "text/html", ...h }); r.end(`<!doctype html><title>${name}</title><p id=log>${t}`); }, who = q.headers.cookie?.match(/who=(\w+)/)?.[1] ?? "nobody";
+  if (name === "in") return html(`<script>localStorage.setItem("k", "kept")</script>signed in`, { "set-cookie": "who=ada; Path=/; Max-Age=86400" });
+  if (name === "who") return html(`<script>document.write("${who} " + (localStorage.getItem("k") ?? "empty"))</script>`);
+  if (name === "pack.zip") { r.writeHead(200, { "content-type": "application/zip", "content-disposition": "attachment; filename=pack.zip" }); return r.end("PK not"); }
+  if (name === "desk.html") return html(`nothing yet</p><button onclick="open('/small.html','s','width=320,height=240')">Sign in with a small window</button> <a href="/pack.zip">Get the pack</a><script>addEventListener("message", (e) => (log.textContent = e.data))</script>`);
+  if (name === "small.html") return html(`<script>setTimeout(() => { opener?.postMessage("the small one said " + !!opener, "*"); close(); }, 400)</script>`);
   if (!["index.html", "frame.html", "login.html", "second.html", "wall.html", "consent.html"].includes(name)) { r.writeHead(404, { "content-type": "text/html" }); return r.end("<!doctype html><title>Not found</title><h1>Not found</h1>"); }
   r.writeHead(200, { "content-type": "text/html" }); r.end(readFileSync(new URL(`pages/${name}`, import.meta.url)));
 });

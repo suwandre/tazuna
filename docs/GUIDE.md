@@ -41,6 +41,7 @@ opens it for you alone, and what is only read online still goes the cheaper way,
   browser that is not one of the big ones. Mind a site's own rules: some do not allow automation.
 - **Copying a design.** "Build this card with the same colours and movement" gets the page's own values, timings and curves included. It can save a page's pictures and sounds; whether you may use them is between you and their owner.
 - **Pick an element** (the arrow in the tab's bar) and it goes along with your next message.
+- **Files and small windows.** A file a page offers lands in your downloads folder. A sign-in's small window opens as one, and closes itself when it is done.
 - **Sizes.** More → Phone, Tablet or Desktop shows a page as wide as there.
 
 ### Commit and open a pull request
