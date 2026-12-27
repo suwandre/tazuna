@@ -348,6 +348,14 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   steps (avatar, title, live step or result, time, Watch or Open); one in the background is "Started … in the background"
   there and a row in a hairline card under the answer, which outlives the fold; when ended ones bring claude back by
   itself, a quiet divider says so ("2 subagents ended"). Ended subagents never disappear.
+- The Browser tab (preview of 2026-12-27, ⌘⇧B, `components/Browser.tsx`): one page for a conversation, the user's and the agent's. A bar of 28 px (back, forward, the address with its host in ink and the rest grey, pick, More), the
+  page in a frame of 8 px corners, and under it always one line that says whose the page is: nothing moves when the agent starts. The frame's edge says it too: `live` with a soft ring while tazuna works, `warn` while it
+  asks or the user signs in, else a hairline. Take over is a quiet button, Give it back the accent one; a click into the page takes over as well. On the page tazuna has a pointer of its own (`live`, white edge) that glides to what it
+  presses in 90 to 280 ms (still under reduced motion), with a ring round it; a place it asks about is ringed in `warn`. The page is the system's own view and lies above the window: under a menu, a dialog or a question that
+  reaches over it a picture of it takes its place, so nothing of the window is ever covered. Phone, Tablet and Desktop lay it out that wide on the desk's ground, drawn smaller where there is less room, its width and
+  scale in a line over it. Empty, it offers what to ask, the servers running on this computer and the pages of late; a page that does not open says why in words, with Try again. In the transcript a step says what was done to what
+  by its name ("Clicked Add to cart"), several what they were for ("On the page: put it in the cart, 3 actions"), one that did not work "Could not click" and why; opened, the pictures it took. Its questions are the
+  message box's cards (`pageAsks`, lib/onpage.ts, the same on the phone): the title is the press ("Press “Delete” on …?"), the note why it is asked, a picture of the place only where the page is not in sight.
 - The work panel is as wide as the user drags it (the user, 2026-11-26: the Checks command and long paths were cut): its
   inner edge is a 12 px handle over the desk between it and the sheet (a near miss there moved the window), the resize
   cursor, a hairline in `line-strong` on hover, `faint` while dragged, the focus ring's `accent` (2 px) from the keyboard;

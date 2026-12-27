@@ -342,6 +342,13 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-28, how the browser is built. The page is made through wry itself, not as a child view of Tauri's: those are "unstable", take the window's shortcuts from every page and give a page a way to the app's commands. No browser-use and no
+  Playwright (each brings a browser or a server of its own, and tens of tools): one tool, `browser`, several actions in a call, the page as numbered text, later only what changed. Claude gets it over the `claude` CLI's own channel for tools of
+  the program that started it, so no server and no port. Against both, ten jobs, one run each, Opus 5.6 low: $0.65, $1.30, $1.52, all ten done by each; the browser part alone about 40% cheaper than Playwright and 10% than browser-use, the rest is
+  the smaller prompt. Driving the installed Chrome, the way back had ours been clearly worse, is not needed.
+- 2026-12-28, frames of other sites and what is drawn by script are pressed at a point of a picture, not read: reading such a frame wants a way of its own on each of the three engines, and helps with no drawing. On a site
+  each such press is asked about (tazuna cannot say what the button does), with one yes for all in that frame. Opus 5.6 low did a consent wall and a map at the first try, 9 s and $0.06 to $0.08 each.
+- 2026-12-28, pages one has left are not kept in memory for a quicker way back (WebKit's default, the last two whole, 200 MB after three pages): footprint is the first goal, and "back" loads the page again in under a second.
 - 2026-12-27, the order from here (the user's yes): usage sync goes out as 0.19.0, then a browser in the work panel, then the chats of other computers. The browser is the tab picked on 2026-11-29 (v14, S3 a), with one thing turned
   round: the agent drives it too (the user: "the agent should also be able to control it"), in the one tab the user sees and can take over. It keeps sign-ins of its own, asks once for each new site and before anything is sent,
   bought or deleted, and reads a page as short text, a picture only where it needs one; its tokens are measured against browser-use. First a test whether the system's own web view can be driven well enough, and where signing in

@@ -16,6 +16,39 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.20.0 (not out yet): a browser in the desktop app, yours and the agent's
+
+What changes for you:
+
+- **Ask for something on a page, and watch it happen.** "Find the design posts in my bookmarks and put them into a file", "why does this button do nothing?" on your local server: the Browser tab opens beside the conversation and tazuna clicks,
+  types and reads there. `⌘⇧B` (`Ctrl+Shift+B`) opens it for you alone. One click into the page and it is yours; "Give it back" and tazuna goes on.
+- **You stay the one who decides.** A new site is asked about once. Before anything is sent, bought or deleted the place is marked on the page and you say yes or no, also on your phone, with a picture. You sign in yourself; tazuna never
+  sees or types a password.
+- **It takes a page's design as it is.** Colours, type, spacing, animations with their timings and curves, in the page's own values; pictures and sounds a page uses go into your project, after a yes.
+- **Point at what you mean.** Pick an element on the page and it goes along with your message.
+- **What cannot be read is still used.** A consent wall of another site, a map drawn by script: tazuna looks at a picture of it and presses there.
+- **Its sign-ins are its own**, apart from your browser's. "Sites and sign-ins" in the tab forgets one.
+
+Nothing to install: the page is the system's own web engine (WebKit, WebKitGTK, Edge's), driven by tazuna itself. Without a page open it costs nothing but its description: about 14 tokens on Claude, which looks a tool up when it needs it,
+and about 295 on other models, mostly from the cache. A first page adds a guide of 298 tokens, a page's text 700 to 4,000, then only what changed.
+
+Ten jobs (`bench/browser/tasks.mjs`), Claude Opus 5.6 low, one run each, 2026-12-27. All three did all ten. A direction, not a verdict. The browser part alone is about 40% cheaper than Playwright's and
+10% cheaper than browser-use's; the rest is the smaller prompt tazuna starts with.
+
+| | tazuna | Claude Code with browser-use | Claude Code with Playwright MCP |
+|---|---:|---:|---:|
+| cost of the ten | $0.65 | $1.30 | $1.52 |
+| time of the nine all were timed on | 145 s | 107 s | 129 s |
+
+Its pointer glides so that you can follow it, and a page is given time to settle: that was before a round of speeding up, and is not measured again side by side yet. On a Mac:
+
+| | 0.19.0 | 0.20.0 |
+|---|---:|---:|
+| binary | 11,473,184 bytes | 11,721,104 bytes |
+| start (`--version`, 200 runs each) | 2.8 ms | 2.8 ms |
+| memory, a page open (a small one, Wikipedia, GitHub, tazuna.fyi) | | +23, +103, +197, +183 MB |
+| at rest, a page open | | under 1% of a core more, or what the page itself does |
+
 ## 0.19.0 (2026-12-27): what all your computers used, together
 
 What changes for you:

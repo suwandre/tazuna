@@ -30,6 +30,19 @@ It can stay open in both. What you send in one shows in the other; while one wor
 On the start page, the sentence under the message box says what goes with your first message: the project and branch, the model, and what it may do without asking.
 Click a word in it to change it.
 
+### The browser
+
+Ask for something on a page ("order the blue mug on …", "why does the button on my local page do nothing?") and the **Browser** tab opens in the work panel: tazuna reads, clicks and types there while you watch. `⌘⇧B` (`Ctrl+Shift+B`)
+opens it for you alone, and what is only read online still goes the cheaper way, without a page.
+
+- **Yours at any time.** Click into the page, or on **Take over**, and tazuna stops and waits. **Give it back** and it looks again and goes on.
+- **What is asked.** Each new site once, for the conversation or for good. Before something is sent, bought or deleted the place is marked and you decide; files are saved into the project after a yes. Your phone can answer too.
+- **Signing in** is yours: tazuna waits until you are in, and never sees or types a password. These sign-ins are apart from your own browser's; **More → Sites and sign-ins** forgets one. Some sites, Google's sign-in among them, may refuse a
+  browser that is not one of the big ones. Mind a site's own rules: some do not allow automation.
+- **Copying a design.** "Build this card with the same colours and movement" gets the page's own values, timings and curves included. It can save a page's pictures and sounds; whether you may use them is between you and their owner.
+- **Pick an element** (the arrow in the tab's bar) and it goes along with your next message.
+- **Sizes.** More → Phone, Tablet or Desktop shows a page as wide as there.
+
 ### Commit and open a pull request
 
 Open **Review** and press `c`, or choose **Commit…** in the work panel. Write what changed and why. The sentence beside the button says what it does, for example
@@ -54,6 +67,7 @@ your computer and sent nowhere. What you asked is left out unless you switch it 
 | The first nine conversations | `⌘1` to `⌘9` | `Ctrl+1` to `Ctrl+9` |
 | Review the changes | `⌃⇧G` | `Ctrl+Shift+G` |
 | The terminal | `⌘J` | `Ctrl+J` |
+| The browser | `⌘⇧B` | `Ctrl+Shift+B` |
 | The sidebar, the work panel | `⌘B`, `⌘\` | `Ctrl+B`, `Ctrl+\` |
 | Close what is on top, then the conversation, then the window | `⌘W` | `Ctrl+W` |
 | A new chat, from any app | `⌥Space` | `Ctrl+Alt+Space` |
