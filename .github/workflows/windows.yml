@@ -40,7 +40,9 @@ jobs:
       - run: npm ci && npm run build
         working-directory: desktop
       # (Tauri wants the program the app carries to be there; the tests do not start it)
-      - run: mkdir -p binaries && touch "binaries/tazuna-$(rustc -vV | sed -n 's/^host: //p').exe" && cargo test
+      - run: |
+          mkdir -p binaries && touch "binaries/tazuna-$(rustc -vV | sed -n 's/^host: //p').exe"
+          cargo test
         working-directory: desktop/src-tauri
   phone:
     strategy:
