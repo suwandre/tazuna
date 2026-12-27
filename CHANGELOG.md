@@ -22,7 +22,7 @@ What changes for you:
 
 - **Ask for something on a page, and watch it happen.** "Find the design posts in my bookmarks and put them into a file", "why does this button do nothing?" on your local server: the Browser tab opens beside the conversation and tazuna clicks,
   types and reads there. `⌘⇧B` (`Ctrl+Shift+B`) opens it for you alone. One click into the page and it is yours; "Give it back" and tazuna goes on.
-- **You stay the one who decides.** A new site is asked about once. Before anything is sent, bought or deleted the place is marked on the page and you say yes or no, also on your phone, with a picture. You sign in yourself; tazuna never
+- **You stay the one who decides.** A new site is asked about once. Before anything is sent, bought or deleted the place is marked on the page and you say yes or no, also on your phone, with a picture (not with full access). You sign in yourself; tazuna never
   sees or types a password.
 - **It takes a page's design as it is.** Colours, type, spacing, animations with their timings and curves, in the page's own values; pictures and sounds a page uses go into your project, after a yes.
 - **Point at what you mean.** Pick an element on the page and it goes along with your message.

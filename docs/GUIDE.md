@@ -36,7 +36,7 @@ Ask for something on a page ("order the blue mug on …", "why does the button o
 opens it for you alone, and what is only read online still goes the cheaper way, without a page.
 
 - **Yours at any time.** Click into the page, or on **Take over**, and tazuna stops and waits. **Give it back** and it looks again and goes on.
-- **What is asked.** Each new site once, for the conversation or for good. Before something is sent, bought or deleted the place is marked and you decide; files are saved into the project after a yes. Your phone can answer too.
+- **What is asked.** Each new site once, for the conversation or for good. Before something is sent, bought or deleted the place is marked and you decide; files are saved into the project after a yes. Your phone can answer too. With full access only signing in is left to you.
 - **Signing in** is yours: tazuna waits until you are in, and never sees or types a password. These sign-ins are apart from your own browser's; **More → Sites and sign-ins** forgets one. Some sites, Google's sign-in among them, may refuse a
   browser that is not one of the big ones. Mind a site's own rules: some do not allow automation.
 - **Copying a design.** "Build this card with the same colours and movement" gets the page's own values, timings and curves included. It can save a page's pictures and sounds; whether you may use them is between you and their owner.
