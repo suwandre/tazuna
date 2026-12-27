@@ -52,7 +52,10 @@ const rules: Plugin = { name: "rules", apply: "build", closeBundle() {
     + `/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/window/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n`);
 } };
 
+/** Whether everybody may make an account, as the server has it (`OPEN` in accounts/wrangler.jsonc): the door says so at once, and asks nobody. */
+const open = process.env.OPEN === "yes" || !process.argv.includes("build") || /^\s*"OPEN": "yes"/m.test(readFileSync(here("../../accounts/wrangler.jsonc"), "utf8"));
 export default defineConfig({
+  define: { __OPEN__: open },
   root: here(part === "app" ? "you" : "."), base: "./",
   // (what a shared link shows: only the page for everybody has it)
   publicDir: part === "public" ? "public" : false,

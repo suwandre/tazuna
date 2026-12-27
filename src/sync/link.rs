@@ -246,7 +246,15 @@ fn with(base: &Path, site: &str, line: &Line, say: &dyn Fn(Value)) -> Result<boo
                 Do::Nothing
             }
             // (an answer to our own "ping" is no JSON, and nothing to hear)
-            Ev::Got(Got::Text(t)) => talk.hear(&serde_json::from_str(&t).unwrap_or_default())?,
+            Ev::Got(Got::Text(t)) => {
+                let m: Value = serde_json::from_str(&t).unwrap_or_default();
+                // (the server takes no new accounts yet)
+                if m["t"] == "closed" {
+                    shows["closed"] = json!(true);
+                    say(shows.clone());
+                }
+                talk.hear(&m)?
+            }
             Ev::Got(Got::Bytes(b)) => talk.take(b, &key)?,
             Ev::Got(_) => Do::Nothing,
         };

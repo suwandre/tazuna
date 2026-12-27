@@ -148,6 +148,9 @@ pub(super) fn draw(f: &mut Frame, p: &SyncPanel, th: &Theme, band: Rect, now: u6
         lines.extend(text(&format!("Cost, tokens, model and hour, sealed on {THIS} before they leave. Never what you asked, nor in which folder."), note));
         lines.push(Line::from(""));
         if let Some(c) = p.st["code"]["code"].as_str() {
+            if p.st["closed"] == true {
+                lines.extend(text("New accounts are not open to everyone yet. You need one, or an invitation.", st(th.warn)));
+            }
             lines.extend(text(&format!("Press enter: {site} opens here, and asks for your passkey."), plain));
             lines.push(Line::from(""));
             lines.extend(text(&format!("Signed in on another computer or phone already? Choose Link a computer there, and type"), note));
@@ -207,6 +210,13 @@ mod tests {
             assert!(s.contains("K7QF 2M9X") && s.contains("Press enter") && s.contains("esc closes"), "{s}");
         }
         assert_eq!((p.key(Enter), p.key(Char('c')), p.key(Char('u'))), (Act::Open(link.into()), Act::Copy(link.into()), Act::Stay));
+        // nobody is sent to a door that is shut without a word
+        assert!(!screen(&p, 80, 24).contains("not open"));
+        p.hear(&json!({"type": "sync", "on": false, "site": "app.tazuna.fyi", "closed": true, "code": {"code": "K7QF2M9X", "link": link}}));
+        for (w, h) in [(80, 24), (40, 24)] {
+            let s = screen(&p, w, h);
+            assert!(s.contains("New accounts are not open") && s.contains("K7QF 2M9X") && s.contains("esc closes"), "{s}");
+        }
         // its number: only a y says yes to it
         p.hear(&json!({"type": "sync", "on": false, "site": "app.tazuna.fyi", "code": {"code": "K7QF2M9X", "link": link}, "asks": {"number": "471 920", "name": "Safari on macOS"}}));
         let s = screen(&p, 80, 24);

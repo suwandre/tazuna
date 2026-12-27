@@ -342,6 +342,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-27, the order from here (the user's yes): usage sync goes out as 0.19.0, then a browser in the work panel, then the chats of other computers. The browser is the tab picked on 2026-11-29 (v14, S3 a), with one thing turned
+  round: the agent drives it too (the user: "the agent should also be able to control it"), in the one tab the user sees and can take over. It keeps sign-ins of its own, asks once for each new site and before anything is sent,
+  bought or deleted, and reads a page as short text, a picture only where it needs one; its tokens are measured against browser-use. First a test whether the system's own web view can be driven well enough, and where signing in
+  is refused; then a preview to click through. X's developer rules answer browser automation with a suspended account, so nothing of ours suggests it there.
+- 2026-12-27, 0.19.0 goes out with new accounts closed: everybody gets `/sync`, so the server tells a computer that links (`closed`) and the sign-in page has it from its build (`OPEN`). Opening them later needs no new tazuna.
 - 2026-12-26, a license of tazuna's own: free to use, at work too, the code there to read, all other rights kept (the user: not open source yet). Until now there was none, so nobody had a clear right even to use it, and the
   desktop app's `Cargo.toml` said MIT by mistake. MIT, Apache 2.0 or the FSL can still follow; none of them can be taken back for a version that is out. The downloads carry LICENSE and THIRD-PARTY-LICENSES.txt, which
   `desktop/scripts/credits.mjs` writes from what is built (`release.sh` checks it). Open: OpenAI's guide describes the ChatGPT sign-in as one for "open-source and locally hosted apps"; its terms don't ask for a license.

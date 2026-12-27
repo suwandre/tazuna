@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Next (not released): what all your computers used, together
+## 0.19.0 (2026-12-27): what all your computers used, together
 
 What changes for you:
 
@@ -25,6 +25,9 @@ What changes for you:
 - **Sealed before it leaves.** The server keeps what it cannot read. Sent are cost, tokens, model, provider and hour, and the computer's name; never what you asked, answers, files, folders or keys.
   [Who is trusted with what](docs/SYNC.md#who-is-trusted-with-what)
 - **No email, no password.** A passkey is the account, and six words are the way back in without it.
+- **By invitation for now.** New accounts are not open to everyone yet. `/sync`, Settings and the sign-in page say so. [A server of your own](docs/SYNC.md) works today.
+- **A reply on a Mac no longer hangs at its end.** Rarely, a process tazuna started kept a pipe open that was meant for `git`. tazuna then waited for that process to end, and the reply never finished. Each command on a Mac now
+  starts 0.8 ms slower (1.1 to 1.9 ms).
 
 Nothing of it runs until a computer is linked, and it spends no tokens. Mac builds against 0.18.0; a send on a run log of 7,300 runs (11 MB):
 

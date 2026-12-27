@@ -481,6 +481,8 @@ export class Link extends DurableObject {
     const [theirs, ours] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(ours, [as]);
     ours.serializeAttachment({ as, at: Date.now(), said: 0 });
+    // (its user hears it before a browser opens: who has no account cannot make one yet)
+    if (as === "computer" && this.env.OPEN !== "yes") tell(ours, '{"t":"closed"}');
     if (as === "computer") await this.ctx.storage.setAlarm(Date.now() + GOOD + MINUTE);
     return new Response(null, { status: 101, webSocket: theirs });
   }

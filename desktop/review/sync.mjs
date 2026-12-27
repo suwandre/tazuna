@@ -76,13 +76,13 @@ async function main() {
   const b = await browser("page"), { p } = b;
   await p.goto(`${SITE}/`); await b.is("Sign in");
   ok("a stranger's visit asks the server nothing", b.asked.length === 0, b.asked);
-  await b.shot("door"); await b.press("Continue with a passkey"); await b.has("If you have none for tazuna yet, make an account.");
-  await b.press("New here? Make an account"); await b.has("New accounts are not open yet."); await p.goto(`${SITE}/#invite/${INVITE}`); await b.has("You are invited"); ok("the invitation is out of the address", !p.url().includes(INVITE), p.url());
+  await b.shot("door"); await b.press("Continue with a passkey"); await b.has("No passkey was used.");
+  await p.reload(); await b.has("New accounts are not open to everyone yet."); ok("nobody is asked to make one before that", (await p.getByText("New here? Make an account").count()) === 0); await p.goto(`${SITE}/#invite/${INVITE}`); await b.has("You are invited"); ok("the invitation is out of the address", !p.url().includes(INVITE), p.url());
   await b.refuse(); await b.press("New here? Make an account"); await b.has("No passkey was used.");
   await b.press("New here? Make an account"); await b.is("Nothing here yet"); await b.shot("first");
 
   // the Mac, by its code
-  mac.say({ op: "sync", do: "link" }); const code = (await until("a code", () => mac.sync?.code?.code));
+  mac.say({ op: "sync", do: "link" }); const code = (await until("a code", () => mac.sync?.code?.code)); await until("the computer hears that new accounts are not open", () => mac.sync?.closed === true);
   ok("nothing runs on a computer before it is linked", !fs.existsSync(path.join(share(macHome), "sync/sync.json")));
   await p.fill(".link input", "0O1I"); await p.fill(".link input", "ABCD000O"); await b.has("That is not a code of tazuna's.");
   await p.fill(".link input", "ZZZZ9999"); await b.has("No computer shows this code.");
@@ -130,8 +130,8 @@ async function main() {
   await p.reload(); await b.is("No email"); await b.shot("account"); const file = p.waitForEvent("download"); await b.press("Download"); const all = JSON.parse(fs.readFileSync(await (await file).path(), "utf8")); ok("all of it to take along", all.computers.length === 2 && near(all.computers.flatMap((x) => x.hours).reduce((n, h) => n + h.cost, 0), [...logs.mac, ...logs.pc].reduce((n, r) => n + r.cost_usd, 0)), all.computers.map((x) => x.name));
   await b.go("privacy"); await b.shot("privacy"); await looks(words, three);
 
-  // what the server keeps, all of it
-  const stored = fs.readdirSync(kept, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => fs.readFileSync(path.join(f.parentPath, f.name))), whole = Buffer.concat(stored), secrets = [SECRET, FOLDER, "opus", "qwen", "macOS", os.hostname().split(".")[0], mac.sync.computers[0].name, words.split(" ").slice(0, 2).join(" "), JSON.parse(fs.readFileSync(path.join(share(macHome), "sync/sync.json"))).k];
+  // what the server keeps, all of it (not what `wrangler dev` notes for itself: each request with the browser's name, "Macintosh". A Wi-Fi may call this computer "Mac")
+  const stored = fs.readdirSync(kept, { recursive: true, withFileTypes: true }).filter((f) => f.isFile() && !f.parentPath.includes("observability")).map((f) => fs.readFileSync(path.join(f.parentPath, f.name))), whole = Buffer.concat(stored), secrets = [SECRET, FOLDER, "opus", "qwen", "macOS", ...[os.hostname().split(".")[0]].filter((n) => n.length > 4), mac.sync.computers[0].name, words.split(" ").slice(0, 2).join(" "), JSON.parse(fs.readFileSync(path.join(share(macHome), "sync/sync.json"))).k];
   ok("the server has nothing that can be read", whole.length > 100_000 && !secrets.some((s) => whole.includes(s)), [whole.length, secrets.filter((s) => whole.includes(s)).length]);
 
   // unlinking from the page, from the terminal, and all of it gone

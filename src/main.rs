@@ -482,6 +482,7 @@ fn main() -> Result<()> {
         return engine::explore_serve(&std::env::args().skip(2).collect::<Vec<_>>());
     }
     if std::env::args().nth(1).as_deref() == Some("app-server") {
+        platform::drop_strays();
         return app_server(&parse(std::env::args().skip(2).collect())?);
     }
     if std::env::args().nth(1).as_deref() == Some("route-check") {

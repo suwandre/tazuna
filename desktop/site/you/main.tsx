@@ -25,6 +25,7 @@ export function Inside({ me, acts, code }: { me: Me; acts: Acts; code: string | 
 /** Whether somebody signed in here before: a stranger's visit asks the server nothing. */
 const known = { get: () => { try { return localStorage.getItem("in") === "1"; } catch { return true; } }, set: (on: boolean) => { try { if (on) localStorage.setItem("in", "1"); else localStorage.removeItem("in"); } catch { /* asked each time then */ } } };
 const codeIn = () => { const [what, c] = location.hash.slice(1).split("/"); return what === "link" ? readCode(c ?? "") : null; };
+declare const __OPEN__: boolean;
 /** The word that lets somebody make an account before that is open to everyone: `#invite/WORD`. Kept until there is one: tazuna opens a page of its own to be linked. */
 const invited = { get: () => { try { return localStorage.getItem("invite"); } catch { return null; } }, set: (w: string | null) => { try { if (w) localStorage.setItem("invite", w); else localStorage.removeItem("invite"); } catch { /* good in this page */ } } };
 const inviteIn = () => { const [what, w] = location.hash.slice(1).split("/"); if (what !== "invite" || !w) return null; history.replaceState(null, "", location.pathname); invited.set(w); return w; };
@@ -70,7 +71,7 @@ function Real() {
   const alone = <header class="bar"><a class="name" href={HOME}><Mark /><span>tazuna</span></a><nav aria-hidden="true" /><Look /></header>;
   if (state === "away") return <>{alone}<main class="page"><h1 class="said mid">Your numbers did not come.</h1><p class="note">{why}</p><p class="btns"><button class="btn main" type="button" onClick={first}>Try again</button></p></main></>;
   const enter = (f: () => Promise<void>) => async () => { await f(); say(""); await look(); };
-  if (state === "out" || state === "sealed") return <Door key={state} sealed={state === "sealed"} note={note || (state !== "out" ? "" : code ? "To link your computer, sign in or make an account." : invite ? "You are invited: make an account." : "")} ways={{ signIn: enter(signIn), signUp: enter(async () => { await signUp(invite); invited.set(null); }), words: (t) => enter(() => openWords(t))(), leave: acts.leave }} />;
+  if (state === "out" || state === "sealed") return <Door key={state} sealed={state === "sealed"} shut={!__OPEN__ && !invite} note={note || (state !== "out" ? "" : code ? `To link your computer, sign in${__OPEN__ || invite ? " or make an account" : ""}.` : invite ? "You are invited: make an account." : "")} ways={{ signIn: enter(signIn), signUp: enter(async () => { await signUp(invite); invited.set(null); }), words: (t) => enter(() => openWords(t))(), leave: acts.leave }} />;
   if (state === "words") return <>{alone}<main class="page"><h1 class="said mid">First, write down your recovery key.</h1><p class="note">Your numbers are sealed, and the passkey of this browser cannot open them. These six words can: every new browser asks for them once.</p><section class="wide"><Words acts={acts} done={() => {}} /></section></main></>;
   return <Inside key={visit} me={me!} acts={acts} code={code} />;
 }

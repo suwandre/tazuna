@@ -340,6 +340,43 @@ pub fn detach(cmd: &mut Command) -> &mut Command {
             cmd.pre_exec(|| if setsid() == -1 { Err(std::io::Error::last_os_error()) } else { Ok(()) });
         }
     }
+    own_files(cmd)
+}
+
+/// The same from the other side (`own_files`), first thing in a core: pipes the desktop app was just making for something else.
+pub fn drop_strays() {
+    #[cfg(target_os = "macos")]
+    for fd in 3..1024 {
+        // SAFETY: nothing is open here yet but what came with the start, and only a pipe is closed; a number that is not open is refused
+        unsafe {
+            let mut st: libc::stat = std::mem::zeroed();
+            if libc::fstat(fd, &mut st) == 0 && st.st_mode & libc::S_IFMT == libc::S_IFIFO {
+                libc::close(fd);
+            }
+        }
+    }
+}
+
+/// For a process that stays: none of tazuna's open files but its own three. macOS cannot make a pipe that is closed at exec from
+/// the start (no pipe2): for a moment after `pipe()` a process that another thread starts takes it along. An agent that took the
+/// end `git` writes to kept it open, so whoever read git's answer waited until the agent ended: the reply never did
+/// (2026-12-27, seen in the tests). Elsewhere nothing to do.
+fn own_files(cmd: &mut Command) -> &mut Command {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: fcntl is async-signal-safe and changes the new process's own table; a number that is not open is refused.
+        // Marked, not closed: std tells through one of them that the program could not be started. The lowest free number is
+        // given first, so what is open is far below the end
+        unsafe {
+            cmd.pre_exec(|| {
+                for fd in 3..1024 {
+                    libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC);
+                }
+                Ok(())
+            });
+        }
+    }
     cmd
 }
 
@@ -638,7 +675,7 @@ fn start_tree(cmd: &mut Command, own_group: bool) -> std::io::Result<(std::proce
         if own_group {
             cmd.process_group(0);
         }
-        let child = cmd.spawn()?;
+        let child = own_files(cmd).spawn()?;
         let pid = child.id();
         Ok((child, Tree { pid, own_group }))
     }
@@ -1295,6 +1332,37 @@ mod tests {
         // this machine's: the same git
         let said = |mut c: std::process::Command| c.arg("--version").output().map(|o| (o.status.success(), o.stdout)).unwrap();
         assert_eq!(said(super::git()), said(std::process::Command::new("git")));
+    }
+
+    /// A process that stays takes along no pipe that was just made for another one: its reader would wait for it to end.
+    #[cfg(unix)]
+    #[test]
+    fn a_process_that_stays_keeps_nobody_elses_pipe_open() {
+        use std::io::Read;
+        use std::os::fd::FromRawFd;
+        for tree in [false, true] {
+            let mut ends = [0; 2];
+            // SAFETY: both ends are open and owned here alone. Made as std makes them on macOS, seen before they are marked
+            let (mut read, write) = unsafe {
+                assert_eq!(libc::pipe(ends.as_mut_ptr()), 0);
+                if cfg!(not(target_os = "macos")) {
+                    libc::fcntl(ends[1], libc::F_SETFD, libc::FD_CLOEXEC);
+                }
+                (std::fs::File::from_raw_fd(ends[0]), std::fs::File::from_raw_fd(ends[1]))
+            };
+            let mut cmd = std::process::Command::new("sleep");
+            cmd.arg("20");
+            let mut child = if tree { super::spawn_tree(&mut cmd).unwrap().0 } else { super::detach(&mut cmd).spawn().unwrap() };
+            drop(write);
+            let began = std::time::Instant::now();
+            assert_eq!(read.read_to_end(&mut vec![]).unwrap(), 0);
+            let took = began.elapsed();
+            let _ = child.kill();
+            let _ = child.wait();
+            assert!(took < std::time::Duration::from_secs(10), "the reader waited for a process of somebody else: {took:?}");
+        }
+        // and one that cannot be started still says so
+        assert_eq!(super::detach(&mut std::process::Command::new("tazuna-no-such-program")).spawn().unwrap_err().kind(), std::io::ErrorKind::NotFound);
     }
 
     #[cfg(unix)]

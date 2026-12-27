@@ -826,7 +826,11 @@ impl Runner<'_> {
                 let (mut left, mut bad): (Vec<&String>, Vec<(String, String)>) = (ask.iter().collect(), vec![]);
                 for _ in 0..5 {
                     let pattern = left.iter().map(|t| t.as_str()).filter(|t| *t != "(build)").collect::<Vec<_>>().join("|");
-                    let (_, out, _) = run_limited(at, &format!("go test -count=1 -run '^({pattern})$' {pkgs}"), TIMEOUT, checks);
+                    let (code, out, secs) = run_limited(at, &format!("go test -count=1 -run '^({pattern})$' {pkgs}"), TIMEOUT, checks);
+                    // (shown where a test of this fails: Windows' runners said nothing about TestA twice, 2026-12-26)
+                    if cfg!(test) {
+                        eprintln!("go in {}: {code:?} after {secs} s\n{out}", at.display());
+                    }
                     let fails = found(&out);
                     left.retain(|t| !fails.iter().any(|(f, _)| f == *t));
                     let crashed = out.lines().any(|l| l.starts_with("panic: ") || l.starts_with("fatal error: "));

@@ -149,6 +149,8 @@ See what tazuna used on all your computers, added up. Type `/sync` in the termin
 1. tazuna opens the web app, app.tazuna.fyi. A passkey signs you in: your fingerprint, face or PIN, no email and no password. The first time, it makes your account.
 2. Both show a number. If it is the same, say so on both: `y` in the terminal, **It is the same** in the desktop app and in the browser.
 
+New accounts are not open to everyone yet: for now you need one, or an invitation.
+
 From then on `/sync`, **Usage** in the desktop app and app.tazuna.fyi show all of them, or one. New runs arrive within five minutes, and when you close tazuna.
 
 | | |
