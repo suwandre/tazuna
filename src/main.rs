@@ -60,6 +60,7 @@ mod accounts;
 mod automations;
 mod wake;
 mod behave;
+mod browse;
 mod changes;
 mod create;
 mod continuity;
@@ -2031,6 +2032,7 @@ fn app_server(a: &Args) -> Result<()> {
     live.project_instructions = a.project_instructions;
     live.data_any = a.data_any;
     live.window = std::env::var("TAZUNA_WINDOW_RULE").as_deref() != Ok("0"); // (0: the other arm of bench/drawings)
+    live.page = browse::offered();
     set_explorer(&mut live, a);
     let mut s = Session::new("", &live.effort);
     s.cwd = std::env::current_dir()?.to_string_lossy().into_owned();
@@ -2090,6 +2092,11 @@ fn app_server(a: &Args) -> Result<()> {
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
+            // the page in the window's work panel has done what the agent asked of it: a thread waits for it (browse.rs)
+            if v["op"] == "browsed" {
+                browse::browsed(&v);
+                continue;
+            }
             if v.get("type").is_some() || !v["op"].as_str().is_some_and(|o| OPS.contains(&o) || automations::OPS.contains(&o)) {
                 continue;
             }
@@ -4301,6 +4308,12 @@ fn asking_view(req: &serde_json::Value) -> serde_json::Value {
         let shown = |v: &serde_json::Value| session::shown(v.as_str().unwrap_or_default(), 2000);
         a["questions"] = req["request"]["input"]["questions"].as_array().into_iter().flatten().map(|q| json!({"question": shown(&q["question"]), "header": shown(&q["header"]), "multi": q["multiSelect"] == true,
             "options": q["options"].as_array().into_iter().flatten().map(|o| json!({"label": shown(&o["label"]), "description": shown(&o["description"])})).collect::<Vec<_>>()})).collect();
+    }
+    // about the page in the work panel (browse.rs): the site, or the press with why it is asked and a picture of the place
+    let p = &req["request"]["page"];
+    if let Some(kind) = p["kind"].as_str() {
+        let text = |k: &str| p[k].as_str().map(|t| session::shown(t, 300));
+        a["page"] = json!({"kind": kind, "host": text("host"), "why": text("why"), "shot": p["shot"].as_str().filter(|s| s.starts_with("data:image/"))});
     }
     // the plan itself, to be read before it is approved
     if tool_is(req, "ExitPlanMode") && let Some(plan) = req["request"]["input"]["plan"].as_str() {
@@ -12669,6 +12682,10 @@ not json"#;
         // claude's own question comes with its choices, a plan with its words
         let q = super::asking_view(&json!({"request": {"tool_name": "AskUserQuestion", "input": {"questions": [{"question": "Which\u{202E}?", "header": "Pick", "multiSelect": true, "options": [{"label": "A", "description": "one"}]}]}}}));
         assert_eq!(q["questions"], json!([{"question": "Which\u{FFFD}?", "header": "Pick", "multi": true, "options": [{"label": "A", "description": "one"}]}]));
+        // a page's question: what about it, where, and the place's picture, which is one of ours
+        let q = super::asking_view(&json!({"request": {"tool_name": crate::browse::TOOL, "input": {"url": "Delete"}, "page": {"kind": "press", "host": "a.example", "what": "Delete", "why": "It deletes something on the site.", "shot": "data:image/png;base64,aGk="}}}));
+        assert_eq!((q["tool"].as_str(), q["what"].as_str(), q["page"]["kind"].as_str(), q["page"]["host"].as_str(), q["page"]["shot"].as_str()), (Some("browser"), Some("Delete"), Some("press"), Some("a.example"), Some("data:image/png;base64,aGk=")));
+        assert!(super::asking_view(&json!({"request": {"tool_name": "x", "input": {}, "page": {"kind": "press", "shot": "https://a.example/x.png"}}}))["page"]["shot"].is_null());
         assert_eq!(super::asking_view(&json!({"request": {"tool_name": "ExitPlanMode", "input": {"plan": "## Plan\n\n1. a"}}}))["plan"], "## Plan\n\n1. a");
         // auto runs claude as acceptEdits: claude's report of that leaves the mode's name as it is
         let mut s = Session::new("", "high");

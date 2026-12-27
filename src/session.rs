@@ -344,7 +344,7 @@ pub const HISTORY: &str = "tazuna_history";
 
 /// One of tazuna's own tools by its own name ("bash", not "mcp__lean__bash"); any other as it is.
 pub fn own_name(name: &str) -> &str {
-    ["lean", HISTORY].iter().find_map(|s| name.strip_prefix("mcp__")?.strip_prefix(s)?.strip_prefix("__")).unwrap_or(name)
+    ["lean", HISTORY, crate::browse::SERVER].iter().find_map(|s| name.strip_prefix("mcp__")?.strip_prefix(s)?.strip_prefix("__")).unwrap_or(name)
 }
 
 /// What claude gives a call that the user's stop cut off: tazuna answers its questions itself, so nothing else says it.
@@ -3706,7 +3706,7 @@ mod tests {
 
     #[test]
     fn only_tazunas_own_tools_lose_their_prefix() {
-        for (name, own) in [("mcp__lean__bash", "bash"), ("mcp__tazuna_history__earlier", "earlier"), ("mcp__github__search", "mcp__github__search"), ("mcp__leaner__bash", "mcp__leaner__bash"), ("Bash", "Bash"), ("mcp__lean", "mcp__lean")] {
+        for (name, own) in [("mcp__lean__bash", "bash"), ("mcp__tazuna_history__earlier", "earlier"), ("mcp__tazuna_window__browser", "browser"), ("mcp__github__search", "mcp__github__search"), ("mcp__leaner__bash", "mcp__leaner__bash"), ("Bash", "Bash"), ("mcp__lean", "mcp__lean")] {
             assert_eq!(own_name(name), own);
         }
     }

@@ -310,6 +310,11 @@ fn tool_list(mode: &str, web: bool) -> Vec<Value> {
     if let Some(t) = crate::mcp::earlier_tool() {
         fns.push(json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}));
     }
+    // the page in the window's work panel (browse.rs), where live.rs says that there is one
+    if std::env::var_os("TAZUNA_PAGE").is_some() {
+        let t = crate::browse::tool();
+        fns.push(json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}));
+    }
     fns
 }
 
@@ -2703,19 +2708,16 @@ impl Loop {
                             Some(h) => h.call(&input),
                             None => ("MCP is off: the user turns it on with /mcp on".to_string(), true),
                         },
-                        Permit::Allow(input) => match self.server.call(&json!({"name": name, "arguments": input})) {
-                            Ok(r) => {
-                                let image = r["content"].as_array().into_iter().flatten().find(|c| c["type"] == "image");
-                                let text = r["content"][0]["text"].as_str().unwrap_or_default();
-                                match image {
-                                    Some(_) if self.drop_images => (format!("{text}\n{BLIND}"), false),
-                                    Some(i) => {
-                                        pictures.push((results.len(), json!({"type": "image", "source": {"type": "base64", "media_type": i["mimeType"], "data": i["data"]}})));
-                                        (text.to_string(), false)
-                                    }
-                                    None => (text.to_string(), r["isError"] == true),
-                                }
+                        Permit::Allow(input) if name == "browser" && self.tools.iter().any(|t| t["function"]["name"] == "browser") => match self.browse(&input, rx) {
+                            Some(r) => told_with(&r, results.len(), self.drop_images, &mut pictures),
+                            None => {
+                                self.not_run(&parsed[k..], results);
+                                worked.set(true);
+                                return end(self, "error_during_execution", "[interrupted]".into(), turns, usage);
                             }
+                        },
+                        Permit::Allow(input) => match self.server.call(&json!({"name": name, "arguments": input})) {
+                            Ok(r) => told_with(&r, results.len(), self.drop_images, &mut pictures),
                             Err((_, e)) => (e, true),
                         },
                         Permit::Deny(why) => (why, true),
@@ -2745,7 +2747,10 @@ impl Loop {
             let mut sent = results.clone();
             if self.api == Api::Messages {
                 for (at, image) in pictures {
-                    sent[at]["content"] = json!([{"type": "text", "text": sent[at]["content"]}, image]);
+                    match &mut sent[at]["content"] {
+                        Value::Array(parts) => parts.push(image),
+                        text => *text = json!([{"type": "text", "text": text.take()}, image]),
+                    }
                 }
             } else if !pictures.is_empty() {
                 let blocks: Vec<Value> = std::iter::once(json!({"type": "text", "text": PICTURES})).chain(pictures.into_iter().map(|p| p.1)).collect();
@@ -3361,7 +3366,7 @@ impl Loop {
         let (system, tools, mode) = if read_only(input) {
             (EXPLORE_PROMPT.to_string(), read_only_tools(), "explore".to_string())
         } else {
-            let tools = self.tools.iter().filter(|t| !matches!(t["function"]["name"].as_str(), Some("agent" | "mcp"))).cloned().collect();
+            let tools = self.tools.iter().filter(|t| !matches!(t["function"]["name"].as_str(), Some("agent" | "mcp" | "browser"))).cloned().collect();
             (format!("{}{SUBAGENT_RULE}", self.system), tools, self.mode.clone())
         };
         let (api, model, effort, price, max_out, session) = (self.api, self.model.clone(), self.effort.clone(), self.price, self.max_out, format!("{}-{id}", self.session));
@@ -3583,22 +3588,35 @@ impl Loop {
         let shown = if tool == "mcp" { self.hub.as_ref().map_or("mcp".into(), |h| h.label(input)) } else { tool.to_string() };
         let shown = if from_text { format!("{shown} (written as text by the model)") } else { shown };
         let shown = if outside { format!("{shown} (outside the project)") } else { shown };
-        (self.out)(&json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": shown, "input": input, "from_text": from_text, "outside": outside,
-            "dir": alone.then(|| self.server.cwd())}}));
+        let request = json!({"subtype": "can_use_tool", "tool_name": shown, "input": input, "from_text": from_text, "outside": outside, "dir": alone.then(|| self.server.cwd())});
+        match self.answer_to(&id, request, rx) {
+            None => Permit::Stop,
+            Some(r) if r["behavior"] == "allow" => Permit::Allow(if r["updatedInput"].is_object() { r["updatedInput"].clone() } else { input.clone() }),
+            Some(r) => Permit::Deny(r["message"].as_str().unwrap_or("The user declined this.").to_string()),
+        }
+    }
+
+    /// A call to the page in the window (browse.rs), sent as claude sends it: its result, or None when the user stops.
+    fn browse(&mut self, input: &Value, rx: &Receiver<Value>) -> Option<Value> {
+        self.asked += 1;
+        let id = format!("page-{}", self.asked);
+        let call = json!({"jsonrpc": "2.0", "id": self.asked, "method": "tools/call", "params": {"name": "browser", "arguments": input}});
+        let r = self.answer_to(&id, json!({"subtype": "mcp_message", "server_name": crate::browse::SERVER, "message": call}), rx)?;
+        Some(r["mcp_response"]["result"].clone())
+    }
+
+    /// Asks tazuna's process something and waits for its answer: None when the user stops, or when it is gone.
+    fn answer_to(&mut self, id: &str, request: Value, rx: &Receiver<Value>) -> Option<Value> {
+        (self.out)(&json!({"type": "control_request", "request_id": id, "request": request}));
         loop {
-            let Ok(m) = rx.recv() else { return Permit::Stop }; // tazuna is gone: nobody can answer
-            if m["type"] == "control_response" && m["response"]["request_id"] == id.as_str() {
-                let r = &m["response"]["response"];
-                return if r["behavior"] == "allow" {
-                    Permit::Allow(if r["updatedInput"].is_object() { r["updatedInput"].clone() } else { input.clone() })
-                } else {
-                    Permit::Deny(r["message"].as_str().unwrap_or("The user declined this.").to_string())
-                };
+            let m = rx.recv().ok()?;
+            if m["type"] == "control_response" && m["response"]["request_id"] == id {
+                return Some(m["response"]["response"].clone());
             }
             match (m["type"].as_str(), m["request"]["subtype"].as_str()) {
                 (Some("control_request"), Some("interrupt")) => {
                     self.take_stop(&m);
-                    return Permit::Stop;
+                    return None;
                 }
                 (Some("user"), _) => self.queued.push_back(m),
                 _ => self.set_mode(&m),
@@ -3611,13 +3629,13 @@ impl Loop {
 /// text could make it send data out (security review, 2026-11-05), so it asks wherever bash asks, but in `handoff`: a
 /// chat's message handed to the agent (live.rs hand_off), alone in a fresh conversation. There everything else asks, a
 /// read and an MCP call too: a page could have the agent read a key and fetch a URL with it (review, 2026-11-21). `search`
-/// (there only: `tool_list`) sends a query alone, like fetch a URL. `earlier` reads this project's conversations here, and
+/// (there only: `tool_list`) sends a query alone, like fetch a URL. `browser` asks about its sites and presses itself (browse.rs). `earlier` reads this project's conversations here, and
 /// ends fetch for that turn (mcp.rs `recalled`).
 fn asks(mode: &str, tool: &str) -> bool {
     match mode {
         "default" | "plan" => matches!(tool, "bash" | "write" | "edit" | "fetch"),
         "acceptEdits" => matches!(tool, "bash" | "fetch"),
-        "handoff" => !matches!(tool, "fetch" | "search" | "earlier"),
+        "handoff" => !matches!(tool, "fetch" | "search" | "earlier" | "browser"),
         _ => false,
     }
 }
@@ -3672,6 +3690,19 @@ fn refused_images(e: &str) -> bool {
     let e = e.to_lowercase();
     (e.contains("image") || e.contains("multimodal") || e.contains("vision"))
         && ["not support", "unsupported", "does not support", "cannot", "can't", "invalid", "must not", "not allowed", "unknown type"].iter().any(|w| e.contains(w))
+}
+
+/// A tool's result as the loop keeps it: its text, and its pictures apart (`at`: the result they belong to), which every API
+/// takes in a way of its own. For a model that takes none, words in their place.
+fn told_with(r: &Value, at: usize, blind: bool, pictures: &mut Vec<(usize, Value)>) -> (String, bool) {
+    let text = r["content"][0]["text"].as_str().unwrap_or_default();
+    let mut images = r["content"].as_array().into_iter().flatten().filter(|c| c["type"] == "image").peekable();
+    let failed = r["isError"] == true;
+    if images.peek().is_some() && blind {
+        return (format!("{text}\n{BLIND}"), failed);
+    }
+    pictures.extend(images.map(|i| (at, json!({"type": "image", "source": {"type": "base64", "media_type": i["mimeType"], "data": i["data"]}}))));
+    (text.to_string(), failed)
 }
 
 /// Before the pictures the last tool calls returned, which go as a user turn of their own.
@@ -8016,6 +8047,30 @@ session: "s".into(),
         let (tx, rx) = std::sync::mpsc::channel();
         let mut up = asking_loop("auto", project.parent().unwrap(), Rc::new(RefCell::new(vec![])), Some((tx, deny)));
         assert!(matches!(up.permit("bash", &json!({"command": "rm -rf sibling"}), &rx, false), Permit::Deny(_)), "bash sits outside the project");
+    }
+
+    /// The page in the window (browse.rs): a call goes to tazuna's process and waits there; its pictures come back apart from
+    /// its words, a stop ends it, and it is not one of the questions "ask" mode asks itself.
+    #[test]
+    fn a_call_to_the_windows_page_goes_over_the_channel() {
+        let ev = Rc::new(RefCell::new(vec![]));
+        let result = json!({"content": [{"type": "text", "text": "looked"}, {"type": "image", "data": "aQ==", "mimeType": "image/png"}, {"type": "image", "data": "ag==", "mimeType": "image/png"}], "isError": false});
+        let answer = json!({"type": "control_response", "response": {"subtype": "success", "request_id": "page-1", "response": {"mcp_response": {"jsonrpc": "2.0", "id": 1, "result": result}}}});
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut l = asking_loop("default", &std::env::temp_dir(), ev.clone(), Some((tx, answer)));
+        let input = json!({"do": [{"do": "look"}]});
+        assert!(matches!(l.permit("browser", &input, &rx, false), Permit::Allow(_)) && !asks("plan", "browser") && !asks("handoff", "browser"));
+        let r = l.browse(&input, &rx).unwrap();
+        let sent = ev.borrow().iter().find(|e| e["type"] == "control_request").cloned().unwrap();
+        assert!(sent["request"]["subtype"] == "mcp_message" && sent["request"]["message"]["params"]["arguments"] == input && sent["request"]["server_name"] == crate::browse::SERVER, "{sent}");
+        let mut pictures = vec![];
+        assert_eq!(told_with(&r, 3, false, &mut pictures), ("looked".into(), false));
+        assert!(pictures.len() == 2 && pictures[1].0 == 3 && pictures[1].1["source"]["data"] == "ag==");
+        assert_eq!(told_with(&r, 3, true, &mut vec![]).0, format!("looked\n{BLIND}"));
+        assert_eq!(told_with(&json!({"content": [{"type": "text", "text": "no"}], "isError": true}), 0, false, &mut vec![]), ("no".into(), true));
+        let (tx, rx) = std::sync::mpsc::channel();
+        tx.send(json!({"type": "control_request", "request_id": "interrupt-1", "request": {"subtype": "interrupt"}})).unwrap();
+        assert!(asking_loop("auto", &std::env::temp_dir(), Rc::new(RefCell::new(vec![])), None).browse(&input, &rx).is_none(), "a stop ends it");
     }
 
     #[test]

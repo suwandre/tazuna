@@ -163,7 +163,7 @@ fn named(t: &Tool, s: &Session) -> String {
         "WebSearch" | "search" if !tool_arg(t, "query").is_empty() => quoted("query"),
         "Skill" => format!("the {} skill", tool_summary(t, s)),
         "agent" => tool_arg(t, "description").to_string(),
-        "bash" | "fetch" | "WebFetch" | "earlier" | "Agent" | "Task" => tool_summary(t, s),
+        "bash" | "fetch" | "WebFetch" | "earlier" | "browser" | "Agent" | "Task" => tool_summary(t, s),
         // an MCP server's tool: the server's name and its own
         n => n.strip_prefix("mcp__").unwrap_or(n).replacen("__", " ", 1),
     }

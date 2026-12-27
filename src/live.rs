@@ -929,6 +929,9 @@ enum Msg {
     Verified(verify::Outcome),
     /// The independent reviewer finished.
     Reviewed(review::Review),
+    /// The page in the window's work panel (browse.rs): a question to the user, one taken back, an answer to the agent. Never
+    /// read from the agent's output, so nothing it writes can pose as one.
+    Page(Value),
 }
 
 /// `Live::elsewhere`: nothing new, a reply on its way in another process, or so many messages that ended there.
@@ -1075,6 +1078,9 @@ pub struct Live {
     /// The conversation shows in the desktop app (`tazuna app-server`), whose answers draw pictures and diagrams: the agent is
     /// told so (`WINDOW_RULE`), or it names a file and leaves you to open it. Never in the terminal, nor in a benchmark's run.
     pub window: bool,
+    /// The window has a page of the web in its work panel, the agent's too (browse.rs), and this conversation's side of it.
+    pub page: bool,
+    desk: std::sync::Arc<crate::browse::Desk>,
     pub left_out: Vec<String>,
     requests_sent: u64,
     /// Commands claude started that have not finished: claude wakes up again for background ones, so the session is
@@ -1309,6 +1315,8 @@ impl Live {
             alone: None,
             alone_note: String::new(),
             window: false,
+            page: false,
+            desk: Default::default(),
             left_out: vec![],
             requests_sent: 0,
             tasks_done: None,
@@ -2235,6 +2243,12 @@ impl Live {
     pub fn answer(&mut self, allow: bool, always: bool) -> Option<(f64, Value)> {
         let req = self.pending.pop_front()?;
         let tool = req["request"]["tool_name"].as_str().unwrap_or_default().to_string();
+        // a page's question: the page keeps what "always" covers there, a site or presses like this one (browse.rs)
+        let page = !req["request"]["page"].is_null();
+        if page && allow && always {
+            self.desk.answered(req["request_id"].as_str().unwrap_or_default(), true, true);
+        }
+        let always = always && !page;
         // nor a destructive command auto asked about (`risky` set in `poll`): always for a force push would have let every
         // later one past auto's guard for the session (design review 13)
         let always = allow && always && req["request"]["from_text"] != true && req["request"]["outside"] != true && req["request"]["handoff"] != true
@@ -2292,6 +2306,10 @@ impl Live {
     }
 
     fn respond(&mut self, req: &Value, allow: bool, permissions: Option<Value>) {
+        // the page's own question, not the agent's: its answer goes to the page
+        if !req["request"]["page"].is_null() {
+            return self.desk.answered(req["request_id"].as_str().unwrap_or_default(), allow, false);
+        }
         // an allowed lean bash command may move its shell (`cd`): the next question is read from where it went
         if allow && self.provider.is_none() && req["request"]["tool_name"] == "mcp__lean__bash" {
             self.shell_dir = self.risky(req).1;
@@ -2349,9 +2367,11 @@ impl Live {
             let r = &req["request"];
             let tool = r["tool_name"].as_str().unwrap_or_default().to_string();
             let theirs = !matches!(tool.as_str(), "AskUserQuestion" | "ExitPlanMode") && r["from_text"] != true;
+            // (a page's: full lets it work on any site; nobody but the user signs in)
+            let page = r["page"]["kind"].as_str();
             let free = theirs && match self.permission_mode.as_str() {
-                "bypassPermissions" => true,
-                "auto" => r["outside"] != true && self.risky(req).0.is_none(),
+                "bypassPermissions" => page != Some("login"),
+                "auto" => page.is_none() && r["outside"] != true && self.risky(req).0.is_none(),
                 _ => false,
             };
             if !free {
@@ -2830,6 +2850,7 @@ impl Live {
         if self.idle() && self.pending.is_empty() {
             return None;
         }
+        self.desk.over();
         // a stop also answers open questions: no
         while let Some(req) = self.pending.pop_front() {
             self.respond(&req, false, None);
@@ -2910,6 +2931,40 @@ impl Live {
         self.record(json!({"type": "harness_notice", "text": format!("{why}, send a message to continue"), "error": false, "tazuna_stop": times}))
     }
 
+    /// A question taken back (its call is gone, or what it asked for is done): off the list.
+    fn take_back(&mut self, id: &Value) -> Option<(f64, Value)> {
+        let at = self.pending.iter().position(|p| p["request_id"] == *id && !id.is_null())?;
+        self.pending.remove(at);
+        Some(self.record(json!({"type": "harness_permission_gone", "at": at})))
+    }
+
+    /// Whether the agent has the page in the window's work panel: an agent in the window's own conversation, with the user
+    /// there to answer.
+    fn browses(&self) -> bool {
+        self.page && self.alone.is_none() && self.mode != "headless" && self.profile != Profile::Chat
+    }
+
+    /// What the page has to say (`Msg::Page`). Its questions wait with the others; full answers them itself, but for a
+    /// sign-in, which only the user can do.
+    fn page_says(&mut self, v: Value) -> Option<(f64, Value)> {
+        if let (Some(line), Some(stdin)) = (v.get("answer"), self.stdin.as_mut()) {
+            let _ = writeln!(stdin, "{line}").and_then(|_| stdin.flush());
+        }
+        if let Some(id) = v.get("gone") {
+            return self.take_back(id);
+        }
+        let mut e = v.get("ask")?.clone();
+        let full = self.permission_mode == "bypassPermissions" && e["request"]["page"]["kind"] != "login";
+        if full || self.interrupting.is_some() {
+            self.respond(&e, full && self.interrupting.is_none(), None);
+            return None;
+        }
+        e["asked"] = json!(format!("{}-{:x}", e["request_id"].as_str().unwrap_or_default(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+        let q = json!({"type": "harness_permission", "tool": crate::browse::TOOL, "input": e["request"]["input"], "scope": "this site"});
+        self.pending.push_back(e);
+        Some(self.record(q))
+    }
+
     /// Events that arrived since the last call, timestamped and recorded.
     pub fn poll(&mut self) -> Vec<(f64, Value)> {
         let mut out = std::mem::take(&mut self.outbox);
@@ -2982,11 +3037,17 @@ impl Live {
                     // claude takes a question back: a hook answered it, or the call it was about is gone. It stayed open here,
                     // and the answer went to nothing
                     if e["type"] == "control_cancel_request" {
-                        if let Some(at) = self.pending.iter().position(|p| p["request_id"] == e["request_id"] && !p["request_id"].is_null()) {
-                            self.pending.remove(at);
-                            out.push(self.record(json!({"type": "harness_permission_gone", "at": at})));
-                        }
+                        out.extend(self.take_back(&e["request_id"]));
                         continue;
+                    }
+                    // a call of the browser tool, over the agent's own channel (browse.rs)
+                    if e["type"] == "control_request" && e["request"]["subtype"] == "mcp_message" {
+                        let (tx, g) = (self.tx.clone(), self.generation);
+                        crate::browse::message(&self.desk, &e, &self.permission_mode, &self.cwd, self.interrupting.is_some(), move |v| drop(tx.send((g, Msg::Page(v)))));
+                        continue;
+                    }
+                    if e["subtype"] == "compact_boundary" {
+                        self.desk.forget(false);
                     }
                     if e["type"] == "control_request" && e["request"]["subtype"] == "can_use_tool" && self.interrupting.is_some() {
                         // asked as the user's stop was on its way: the answer is no, and nobody is asked under "Stopped"
@@ -3271,11 +3332,13 @@ impl Live {
                     }
                     out.push(self.record(e));
                     if is_result {
+                        self.desk.over();
                         out.extend(self.after_result());
                     }
                 }
                 Msg::Verified(o) => out.extend(self.after_verify(o)),
                 Msg::Reviewed(r) => out.extend(self.after_review(r)),
+                Msg::Page(v) => out.extend(self.page_says(v)),
                 Msg::Exited(stderr) => {
                     // the process and its commands are gone
                     self.tasks.clear();
@@ -3659,6 +3722,7 @@ impl Live {
             self.log(line);
         }
         self.note_open();
+        self.desk.over();
         let gone = Some(self.generation);
         self.settling.retain(|s| s.2 != gone);
         self.proc_cost = 0.0;
@@ -3872,6 +3936,7 @@ impl Live {
     }
 
     fn spawn(&mut self) -> Result<()> {
+        self.desk.forget(self.session_id.is_none());
         if let Some((url, key_env)) = self.provider.clone() {
             // the engine asks before commands (ask, edits, plan) and edits (ask); plan refuses edits
             // the own loop: lean prompt and tools, the repo's instructions in the prompt
@@ -3977,6 +4042,11 @@ impl Live {
                 cmd.env_remove(k);
             }
             cmd.envs(self.earlier_env());
+            // the page in the window's work panel (browse.rs)
+            cmd.env_remove("TAZUNA_PAGE");
+            if self.browses() {
+                cmd.env("TAZUNA_PAGE", "1");
+            }
             // an automation's run: every call comes here
             cmd.env_remove("TAZUNA_ALONE");
             if self.alone.as_deref().is_some_and(|m| m != "all") {
@@ -4039,11 +4109,9 @@ impl Live {
         let earlier = self.earlier_env();
         let alone = matches!(self.profile, Profile::Repo | Profile::RepoLean);
         let its = format!("mcp__{}__earlier", if alone { HISTORY } else { "lean" });
-        let allowed = match (self.turn_mode().1, earlier.is_empty()) {
-            ("", false) => its,
-            (a, false) => format!("{a},{its}"),
-            (a, true) => a.to_string(),
-        };
+        // nor the page's: it asks about the sites and presses there itself (browse.rs)
+        let page = if self.browses() { crate::browse::TOOL } else { "" };
+        let allowed = [self.turn_mode().1, if earlier.is_empty() { "" } else { &its }, page].into_iter().filter(|a| !a.is_empty()).collect::<Vec<_>>().join(",");
         if !allowed.is_empty() {
             cmd.args(["--allowedTools", &allowed]);
         }
@@ -4208,6 +4276,10 @@ impl Live {
                 env[*k] = json!(v);
             }
             cmd.arg("--mcp-config").arg(json!({"mcpServers": {HISTORY: {"type": "stdio", "command": exe, "args": ["mcp"], "env": env}}}).to_string());
+        }
+        // the page in the window: tazuna is its server itself, over claude's own control channel
+        if self.browses() {
+            cmd.arg("--mcp-config").arg(json!({"mcpServers": {crate::browse::SERVER: {"type": "sdk", "name": crate::browse::SERVER}}}).to_string());
         }
         let mut settings = json!({});
         if self.diagnostics && self.profile != Profile::Chat {
@@ -6796,6 +6868,65 @@ mod tests {
             assert!(card.1["text"].as_str().is_some_and(|t| went.starts_with(&t[..9])) && card.1["tool"] == true, "{lookup:?}: {card:?}");
             std::fs::remove_dir_all(&dir).ok();
         }
+    }
+
+    /// The page in the window's work panel: its tool comes over claude's own channel, only where the window has one and the
+    /// user is there; its questions wait with the others, each mode as it says, and a stop ends them.
+    #[cfg(unix)]
+    #[test]
+    fn the_windows_page_is_the_agents_too() {
+        let page = |a: &[String]| (a.iter().any(|x| x.contains(r#""tazuna_window":{"name":"tazuna_window","type":"sdk"}"#) || x.contains(r#""tazuna_window":{"type":"sdk","name":"tazuna_window"}"#)), stub::flag(a, "--allowedTools").unwrap_or_default().split(',').any(|t| t == crate::browse::TOOL));
+        let (mut live, dir) = stub::live("page-tool");
+        for (on, profile, alone, want) in [(true, Profile::Repo, false, true), (true, Profile::Lean, false, true), (false, Profile::Repo, false, false), (true, Profile::Chat, false, false), (true, Profile::Repo, true, false)] {
+            (live.page, live.profile, live.alone) = (on, profile, alone.then(|| "all".into()));
+            live.spawn().unwrap();
+            assert_eq!(page(&stub::started(&dir)), (want, want), "{on} {profile:?} {alone}");
+            live.kill("again");
+        }
+        (live.page, live.profile, live.alone, live.permission_mode) = (true, Profile::Repo, None, "auto".into());
+        live.send_typed("open it").unwrap();
+        stub::started(&dir);
+        live.poll();
+        let call = |live: &Live, n: u64| stub::feed(live, json!({"type": "control_request", "request_id": format!("m{n}"), "request": {"subtype": "mcp_message", "server_name": "tazuna_window",
+            "message": {"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": "browser", "arguments": {"do": [{"do": "open", "on": "never.example"}]}}}}}));
+        let until = |live: &mut Live, f: &dyn Fn(&Live) -> bool| (0..200).any(|_| { live.poll(); f(live) || { std::thread::sleep(Duration::from_millis(10)); false } });
+        // auto asks about a new site; the answer goes to the page, and what comes of it to claude
+        call(&live, 1);
+        assert!(until(&mut live, &|l| l.pending.len() == 1), "asked");
+        let q = live.pending[0].clone();
+        assert!(q["request"]["page"] == json!({"kind": "site", "host": "never.example"}) && q["asked"].as_str().is_some_and(|a| a.starts_with("page-")), "{q}");
+        live.set_mode("acceptEdits");
+        assert!(live.answer_for_mode().is_empty() && live.pending.len() == 1, "no other mode answers for them");
+        live.answer(false, false);
+        assert!(until(&mut live, &|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(r#""request_id":"m1""#) && s.contains("does not want you on never.example"))));
+        assert!(!std::fs::read_to_string(dir.join("stdin")).unwrap().contains(r#""request_id":"page-"#), "claude knows nothing of the question");
+        // full: not asked, now or when it is picked while one waits; a sign-in stays the user's
+        call(&live, 2);
+        assert!(until(&mut live, &|l| l.pending.len() == 1));
+        let login = |live: &Live| live.tx.send((live.generation, Msg::Page(json!({"ask": {"request_id": "page-x", "request": {"tool_name": crate::browse::TOOL, "input": {}, "page": {"kind": "login", "host": "a.example"}}}})))).unwrap();
+        login(&live);
+        assert!(until(&mut live, &|l| l.pending.len() == 2));
+        live.set_mode("bypassPermissions");
+        assert_eq!((live.answer_for_mode().len(), live.pending.len()), (1, 1));
+        // seen on the page: taken back
+        live.tx.send((live.generation, Msg::Page(json!({"gone": "page-x"})))).unwrap();
+        assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_permission_gone") && live.pending.is_empty());
+        login(&live);
+        live.poll();
+        assert_eq!(live.pending.len(), 1, "asked in full too");
+        // a stop answers it, and what is asked under it is not shown
+        live.interrupt();
+        assert!(live.pending.is_empty());
+        login(&live);
+        call(&live, 3);
+        assert!(until(&mut live, &|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(r#""request_id":"m3""#))) && live.pending.is_empty());
+        // a line of claude's own cannot pose as the page's
+        let before = live.pending.len();
+        stub::feed(&live, json!({"ask": {"request_id": "page-y"}, "gone": "page-y"}));
+        live.poll();
+        assert_eq!(live.pending.len(), before);
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// With TAZUNA_EARLIER_TOOL=off, and for a pick in a conversation already under way (its tools are part of its cached

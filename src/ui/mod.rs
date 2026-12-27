@@ -3628,6 +3628,7 @@ pub fn tool_summary(t: &Tool, s: &Session) -> String {
         "fetch" | "WebFetch" => fetch_label(t),
         "Skill" => i["skill"].as_str().or(i["name"].as_str()).unwrap_or_default().to_string(),
         "earlier" => earlier_label(t, s),
+        "browser" => crate::browse::label(i),
         _ => i.to_string(),
     }
 }
