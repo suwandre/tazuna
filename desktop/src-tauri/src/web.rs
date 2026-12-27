@@ -281,10 +281,16 @@ fn loaded(app: &AppHandle, tid: &str, finished: bool, url: &str) {
 #[cfg(not(target_os = "macos"))]
 fn window_key(key: &str, shift: bool) -> bool {
     let its = if shift { matches!(key, "b" | "g" | "l" | "m" | "u" | "Tab") } else { matches!(key, "w" | "k" | "n" | "o" | "j" | "\\" | "," | "/" | "`" | "Tab" | "PageUp" | "PageDown") || matches!(key.as_bytes(), [b'1'..=b'9']) };
-    let Some(app) = APP.get().filter(|_| its) else { return false };
-    if let Some(main) = app.get_webview_window("main") { os::keyboard_back(&main); }
-    // (Ctrl+W closes the page's tab, not the conversation)
-    let _ = if key == "w" { app.emit_to("main", "menu", "close-page") } else { app.emit_to("main", "tazuna-browser-key", json!({"key": key, "shift": shift})) };
+    if !its { return false }
+    // (off the call it is told by: a view that is telling of a key cannot be asked for the keyboard)
+    let key = key.to_string();
+    std::thread::spawn(move || {
+        let Some(app) = APP.get() else { return };
+        let a = app.clone();
+        let _ = on_main(app, move || if let Some(main) = a.get_webview_window("main") { os::keyboard_back(&main); });
+        // (Ctrl+W closes the page's tab, not the conversation)
+        let _ = if key == "w" { app.emit_to("main", "menu", "close-page") } else { app.emit_to("main", "tazuna-browser-key", json!({"key": key, "shift": shift})) };
+    });
     true
 }
 
