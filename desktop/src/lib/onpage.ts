@@ -8,6 +8,9 @@ export function pageAsks(p: Asked, what: string, inSight = false): { title: stri
   if (p.kind === "site") return { title: `Let tazuna work on ${p.host}?`, note: "It reads, clicks and types there in the Browser tab, as you if you are signed in. Before it sends, buys or deletes something it asks again.", yes: "Allow", no: "Decline",
     always: "Always on this site", alwaysNote: "Not asked again for this site. Sites and sign-ins in the Browser tab takes it back" };
   if (p.kind === "save") return { title: "Save this into the project?", note: what.replace(/^./, (c) => c.toUpperCase()), yes: "Save", no: "Decline" };
+  // (a point of a frame or a drawing: src/browse.rs, `blind`)
+  if (/^the (frame|drawing)\b/.test(what)) return { title: `Press here, in ${what}?`, note: [p.why, inSight && "The place is marked on the page."].filter(Boolean).join(" "), yes: "Allow", no: "Decline",
+    always: "All in there, for now", alwaysNote: `Every press in ${what} on ${p.host}, until this reply is done` };
   return { title: /^Enter in /.test(what) ? `Press ${what.replace(/^Enter in (.*)$/, "Enter in “$1”")} on ${p.host}?` : `Press “${what}” on ${p.host}?`, note: [p.why, inSight && "The place is marked on the page."].filter(Boolean).join(" "), yes: "Allow", no: "Decline",
     always: "All like this, for now", alwaysNote: `Every “${what}” like this one on ${p.host}, until this reply is done` };
 }
@@ -44,7 +47,7 @@ export function saidOf(result: string | null | undefined, n: number): string[] {
 }
 /** Why one was not done, as the page or tazuna said it ("click: something lies over it"); null: it was. */
 export const whyNot = (a: Action, said: string): string | null => (said.startsWith(`${a.do}: `) ? said.slice(a.do.length + 2) : null);
-const quoted = (s: string) => s.match(/“(.*?)”(?=$|[;,]| in | into | on | and )/)?.[1] ?? "", numberOnly = (on: Action["on"]) => on == null || /^\W?\d+\W?$/.test(String(on));
+const quoted = (s: string) => s.match(/“(.*?)”(?=$|[;,]| in | into | on | at | and )/)?.[1] ?? "", numberOnly = (on: Action["on"]) => on == null || /^\W?\d+\W?$/.test(String(on));
 /** What it was done to, by its name: said by the page once it is done. A number of the page's means nothing to anybody else. */
 export function targetOf(a: Action, said = ""): string {
   switch (a.do) {

@@ -1,6 +1,6 @@
 // The page alone, by what the agent does on it: reading, pressing, typing, questions, pictures, and what it is told when a
 // step cannot be done.
-import { act, page, events, later, ok, end } from "./app.mjs";
+import { act, page, raw, events, later, ok, end } from "./app.mjs";
 const U = "http://localhost:4871/", num = (r, w) => +(r.ok.lines.join("\n").match(new RegExp(`\\[(\\d+) [a-z ]+ "${w}`))?.[1] ?? 0), log = async () => { const r = await act("read"); return r.ok?.lines?.find((_, i, a) => a[i - 1] === "# Shelf"); };
 let r = await act("open", { url: "http://localhost:4999/" }); ok("nothing there: said in words", /Nothing answers at localhost:4999/.test(r.err), r); ok("and the window is told", /Nothing answers/.test(page()?.failed), page());
 r = await act("open", { url: U }); ok("opens", r.ok?.title === "Test shop", r); console.log("   open", r.ms, "ms"); ok("asks the window to show it", events.some((e) => e.event === "tazuna-browser-open"));
@@ -25,4 +25,10 @@ r = await act("size", { text: "phone" }); ok("as a phone", r.ok?.size?.[0] === 3
 await act("open", { url: U }); r = await act("key", { text: "ArrowDown" }); ok("a key", /key ArrowDown ArrowDown/.test(await log()), [r, await log()]); r = await act("key", { text: "shift+w" }); ok("a key with another held", /KeyW shift/.test(await log()), [r, await log()]); r = await act("key", { text: "nokey" }); ok("no such key", /no key/.test(r.err), r);
 r = await act("scroll", { text: "bottom" }); r = await act("read"); ok("scrolls", /100%/.test(r.ok?.at), r.ok?.at); r = await act("scroll", { text: "nowhere to be found" }); ok("words that are not there", /not on the page/.test(r.err), r);
 r = await act("open", { url: "file:///etc/hosts" }); ok("no file of this computer", /http/.test(r.err), r);
+// a frame of another site and a drawing: looked at, and pressed at a point of that picture
+await act("open", { url: `${U}wall.html` }); r = await act("read"); const wall = r.ok.lines.join("\n").match(/\[(\d+) frame "127\.0\.0\.1:4871"\]/)?.[1], map = r.ok.lines.join("\n").match(/\[(\d+) drawing\]/)?.[1]; ok("a frame of another site and a drawing have a number", wall && map && !/812/.test(r.ok.lines.join()), r.ok.lines);
+const first = async () => (await act("read")).ok.lines[1], hit = async (on, x, y) => { const l = (await act("look", { on })).ok, s = l.pictures[0].size, box = (await raw(`const r = T.box(T.el(${on})); return [r.w, r.h]`)).ok, k = s[0] / (Math.min(box[0] + 24, l.page[0]) ), u = await act("under", { on, at: [(x + 12) * k, (y + 12) * k] }); return act("click", { on: u.ok?.on, to: u.ok?.to }); };
+r = await act("under", { on: +wall, at: [9, 9] }); ok("a point of no picture is refused", /look at it first/.test(r.err), r); r = await hit(+wall, 60, 95); r = await act("type", { text: "ada@a.example" }); ok("typed into a frame of another site", (await first()) === "mail ada@a.example" && r.ok?.blind === true, [r, await first()]);
+r = await hit(+map, 220, 170); const at = (await raw("return document.getElementById('map').dataset.at")).ok; ok("a drawing is pressed where it was meant", Math.abs(at?.split(",")[0] - 220) <= 1 && Math.abs(at?.split(",")[1] - 170) <= 1, [r, at]);
+r = await hit(+wall, 320, 170); ok("a wall of another site is pressed away", (await first()) === "accepted", [r, await first()]); r = await act("read"); ok("and gone", !/ frame /.test(r.ok.lines.join()), r.ok.lines);
 await end();

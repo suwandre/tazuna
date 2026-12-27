@@ -32,7 +32,7 @@ const model = (log) => createServer(async (q, r) => {
 const shop = () => createServer((q, r) => {
   const p = new URL(q.url, "http://x").pathname, name = p === "/" || p.startsWith("/route/") ? "index.html" : p.slice(1);
   if (name === "a.mp3") { r.writeHead(200, { "content-type": "audio/mpeg" }); return r.end("ID3 not"); }
-  if (!["index.html", "frame.html", "login.html", "second.html"].includes(name)) { r.writeHead(404, { "content-type": "text/html" }); return r.end("<!doctype html><title>Not found</title><h1>Not found</h1>"); }
+  if (!["index.html", "frame.html", "login.html", "second.html", "wall.html", "consent.html"].includes(name)) { r.writeHead(404, { "content-type": "text/html" }); return r.end("<!doctype html><title>Not found</title><h1>Not found</h1>"); }
   r.writeHead(200, { "content-type": "text/html" }); r.end(readFileSync(new URL(`pages/${name}`, import.meta.url)));
 });
 

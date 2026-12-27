@@ -653,9 +653,19 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
         "open" => { load(app, tid, m["url"].as_str().unwrap_or_default())?; let _ = settle(app, tid, before + 1, more); filled(app, tid); Ok(json!({})) }
         "read" => { let mut r = ask(app, tid, READ, Duration::from_secs(15)); if r.as_ref().is_err_and(|e| e == "gone") { settle(app, tid, before, false)?; r = ask(app, tid, READ, Duration::from_secs(15)); } r }
         "find" => ask(app, tid, &format!("return T.find({});", on().ok_or_else(gone)?), SOON),
+        "under" => {
+            let n = |i: usize| m["at"][i].as_f64().unwrap_or(-1.);
+            let r = ask(app, tid, &format!("return await T.under({}, {}, {});", on().unwrap_or(0), n(0), n(1)), SOON)?;
+            if r["gone"] == true { return Err(gone()) }
+            if r["none"] == true { return Err("\"at\" is a point of a picture: look at it first".into()) }
+            if r["out"] == true { return Err("nothing is at that point of the page".into()) }
+            Ok(r)
+        }
         "click" | "type" => {
             if what == "click" || on().is_some() {
                 let k = on().ok_or_else(gone)?;
+                // (one point of it, from its own corner on: `under`)
+                let to = m["to"].as_array().map_or("null".to_string(), |t| json!(t).to_string());
                 let f = ask(app, tid, &format!("const f = T.find({k}); const e = T.el({k}); if (e?.localName === \"select\") f.options = [...e.options].slice(0, 60).map((o) => o.text.trim()); return f;"), SOON)?;
                 if f["gone"] == true { return Err(gone()) }
                 if f["type"] == "password" && what == "type" { return Err("a password is the user's to type: use login".into()) }
@@ -682,13 +692,13 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
                     let r = act(app, tid, &json!({"do": "click", "on": o, "more": more}))?;
                     return Ok(json!({"name": f["name"], "chose": r["name"]}));
                 }
-                let at = ask(app, tid, &format!("T.mine = 1; const r = await T.at({k}, {}); if (r.px != null && !r.covered && {seen}) await T.go(r); return r;", seen && !more), SOON)?;
+                let at = ask(app, tid, &format!("T.mine = 1; const r = await T.at({k}, {}, {to}); if (r.px != null && !r.covered && {seen}) await T.go(r); return r;", seen && !more), SOON)?;
                 if at["gone"] == true { return Err(gone()) }
                 if f["off"] == true { return Err(format!("“{}” is switched off on the page right now", f["name"].as_str().unwrap_or_default())) }
                 if at["covered"].is_string() && what == "click" { return Err(format!("“{}” is covered: {}", f["name"].as_str().unwrap_or_default(), at["covered"].as_str().unwrap_or_default())) }
                 turn(app, tid, run)?;
                 // (measured again: the page may have moved under the pointer)
-                let at = ask(app, tid, &format!("const r = await T.at({k}, false); if ({seen}) T.press(); return r;"), SOON)?;
+                let at = ask(app, tid, &format!("const r = await T.at({k}, false, {to}); if ({seen}) T.press(); return r;"), SOON)?;
                 if at["gone"] == true { return Err(gone()) }
                 let (x, y) = (at["px"].as_f64().unwrap_or(0.), at["py"].as_f64().unwrap_or(0.));
                 if what == "click" {
@@ -705,10 +715,10 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
             with(app, tid, move |w| os::insert(w, &t))?;
             let k = on().map_or("null".into(), |k| k.to_string());
             // where the keyboard's way did not reach it, the page's own way (a field that takes no typing at all says so)
-            let said = ask(app, tid, &format!("await T.settle(40, 400); const own = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement, e = (own && own !== document.body ? own : T.el({k})); if (!e) return {{ value: \"\" }}; const want = {}; if (\"value\" in e && T.value(e) !== want && !T.value(e).includes(want)) {{ Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), \"value\")?.set?.call(e, want); e.dispatchEvent(new InputEvent(\"input\", {{ bubbles: true, data: want, inputType: \"insertText\" }})); }} return {{ value: T.value(e).slice(0, 400), name: T.name(e, 60) }};", json!(text)), SOON)?;
+            let said = ask(app, tid, &format!("await T.settle(40, 400); const own = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement, e = (own && own !== document.body ? own : T.el({k})); if (!e || T.blind(e)) return {{ blind: true }}; const want = {}; if (\"value\" in e && T.value(e) !== want && !T.value(e).includes(want)) {{ Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), \"value\")?.set?.call(e, want); e.dispatchEvent(new InputEvent(\"input\", {{ bubbles: true, data: want, inputType: \"insertText\" }})); }} return {{ value: T.value(e).slice(0, 400), name: T.name(e, 60) }};", json!(text)), SOON)?;
             if m["enter"] == true { with(app, tid, |w| os::key(w, "Enter", &[]))??; }
             settle(app, tid, before, more)?;
-            Ok(json!({"name": said["name"], "value": said["value"]}))
+            Ok(json!({"name": said["name"], "value": said["value"], "blind": said["blind"]}))
         }
         "key" => {
             let (mods, key) = text.rsplit_once('+').filter(|(_, k)| !k.is_empty()).map_or((vec![], text), |(m, k)| (m.split('+').map(|m| m.trim().to_ascii_lowercase()).collect(), k));
@@ -766,7 +776,7 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
         "mark" => {
             let Some(k) = on() else { let _ = ask(app, tid, "return T.mark(null);", SOON); hold(app, tid, "agent", ""); return Ok(json!({})) };
             hold(app, tid, "asks", "");
-            let at = ask(app, tid, &format!("return await T.mark({k});"), SOON)?;
+            let at = ask(app, tid, &format!("return await T.mark({k}, {});", m["to"]), SOON)?;
             if at == false { return Err(gone()) }
             let (w, h) = with(app, tid, |w| os::now(w).size)?;
             let (n, wide, high) = (|k: &str| at[k].as_f64().unwrap_or(0.), 460f64.min(w), 260f64.min(h));
@@ -797,7 +807,8 @@ fn look(app: &AppHandle, tid: &str, on: Option<u64>, m: &Value) -> Result<Value,
     let times = m["times"].as_u64().unwrap_or(1).clamp(1, 9);
     let every = Duration::from_millis(m["over"].as_u64().unwrap_or(900).min(20_000)) / times.saturating_sub(1).max(1) as u32;
     let (pw, ph) = part.map_or((w, h), |p| (p[2], p[3]));
-    let scale = (PIXELS / times as f64 / (pw * ph)).sqrt().min(2.);
+    // (no longer than a model takes a picture without making it smaller: a point of it is one of the page's, `under`)
+    let scale = (PIXELS / times as f64 / (pw * ph)).sqrt().min(2.).min(1568. / pw.max(ph));
     // (its own pointer is not part of the page)
     let _ = ask(app, tid, "return T.show(false);", SOON);
     let (mut all, from) = (vec![], Instant::now());
@@ -810,7 +821,9 @@ fn look(app: &AppHandle, tid: &str, on: Option<u64>, m: &Value) -> Result<Value,
         }
     }
     let _ = ask(app, tid, "return T.show(true);", SOON);
-    let whole = ask(app, tid, "const h = document.documentElement; return [h.scrollWidth, h.scrollHeight];", SOON).unwrap_or_default();
+    // (as large as it came out: some engines draw no more than the screen has)
+    let drawn = all.last().and_then(|p| p["size"][0].as_f64()).unwrap_or(pw * scale);
+    let whole = ask(app, tid, &format!("T.looked({}, {}, {}, {}); const h = document.documentElement; return [h.scrollWidth, h.scrollHeight];", on.unwrap_or(0), part.map_or(0., |p| p[0]), part.map_or(0., |p| p[1]), drawn / pw), SOON).unwrap_or_default();
     Ok(json!({"pictures": all, "page": [w.round(), h.round()], "whole": whole}))
 }
 

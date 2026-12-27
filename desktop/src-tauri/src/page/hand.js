@@ -11,20 +11,35 @@ const T = globalThis.__tz ??= (() => {
   /** Where it lies in the window, whatever frame of the same site it is in. */
   T.box = (e) => { let r = (e.getClientRects()[0] ?? e.getBoundingClientRect()), x = r.x, y = r.y; for (let f = e.ownerDocument.defaultView?.frameElement; f; f = f.ownerDocument.defaultView?.frameElement) { const q = f.getBoundingClientRect(); x += q.x + f.clientLeft; y += q.y + f.clientTop; } return { x, y, w: r.width, h: r.height }; };
   T.said = (e) => `${e.localName}${e.id ? `#${e.id}` : ""}${[...e.classList].slice(0, 3).map((c) => `.${c}`).join("")}`;
+  /** What can only be seen, not read: "frame" (another site's), "drawing" (by script); "" for all else. And what it is called. */
+  T.blind = (e) => { if (e.localName === "canvas") return "drawing"; if (e.localName !== "iframe") return ""; try { if (e.contentDocument) return ""; } catch {} return "frame"; };
+  T.title = (e) => { if (e.localName !== "iframe") return T.name(e, 60); try { return new URL(e.src || "about:blank", location).host; } catch { return ""; } };
   /** What a number names, before anything is done to it: its words, what it is, where it leads, what stands around it. */
   T.find = (k) => {
     const e = T.el(k); if (!e) return { gone: true };
     const over = e.closest("dialog,[role=dialog],[role=alertdialog],[aria-modal=true],form"), t = e.localName, type = t === "input" ? e.type : "";
-    return { name: T.name(e), tag: t, type, role: e.getAttribute("role") ?? "", edits: e.isContentEditable, href: e.href?.baseVal ?? e.href ?? "", method: e.form?.method ?? "", submits: !!e.form && (type === "submit" || type === "image" || (t === "button" && e.type === "submit")), around: over ? words(over.innerText, 400) : "", off: !!e.disabled || e.getAttribute("aria-disabled") === "true" };
+    return { name: T.blind(e) ? T.title(e) : T.name(e), blind: T.blind(e), tag: t, type, role: e.getAttribute("role") ?? "", edits: e.isContentEditable, href: e.href?.baseVal ?? e.href ?? "", method: e.form?.method ?? "", submits: !!e.form && (type === "submit" || type === "image" || (t === "button" && e.type === "submit")), around: over ? words(over.innerText, 400) : "", off: !!e.disabled || e.getAttribute("aria-disabled") === "true" };
   };
-  /** Brought into sight, and a point on it that a press would really reach (a bar over it, a label beside it). */
-  T.at = async (k, slow) => {
+  /** What a press at a point of the window reaches, in frames of the same site and in shadow roots too. */
+  const hits = (x, y) => { let h = document.elementFromPoint(x, y); for (let f; h?.localName === "iframe" && !T.blind(h) && (f = h.contentDocument); ) { const q = h.getBoundingClientRect(); x -= q.x; y -= q.y; h = f.elementFromPoint(x, y); } while (h?.shadowRoot) { const i = h.shadowRoot.elementFromPoint(x, y); if (!i || i === h) break; h = i; } return h; };
+  /** A picture was taken of thing `k` (0: of the page) from this point of the window on, so many of its pixels for one here. */
+  const looks = new Map(); T.looked = (k, x, y, s) => { const r = k && T.el(k) ? T.box(T.el(k)) : { x: -scrollX, y: -scrollY }; looks.set(k, { x: x - r.x, y: y - r.y, s }); return true; };
+  /** What is at a point of that picture: its number, and the point from its own corner on. */
+  T.under = async (k, px, py) => {
+    const l = looks.get(k); if (!l) return { none: true }; if (k && !T.el(k)) return { gone: true };
+    if (k) await T.at(k, false); const at = () => { const r = k ? T.box(T.el(k)) : { x: -scrollX, y: -scrollY }; return [r.x + l.x + px / l.s, r.y + l.y + py / l.s]; }; let [x, y] = at();
+    if (y < 0 || y >= innerHeight) { scrollBy({ top: y - innerHeight / 2, behavior: "instant" }); await wait(32); [x, y] = at(); }
+    const h = hits(x, y), e = h && (h.closest(AT) ?? h); if (!e || e === T.host) return { out: true }; const r = T.box(e); return { on: T.number(e), to: [x - r.x, y - r.y] };
+  };
+  /** Brought into sight, and a point on it that a press would really reach (a bar over it, a label beside it); `to`: this one,
+   * from its corner on. */
+  T.at = async (k, slow, to) => {
     const e = T.el(k); if (!e) return { gone: true };
     let r = T.box(e); const H = innerHeight, W = innerWidth, out = () => r.y < 64 || r.y + Math.min(r.h, H - 140) > H - 64 || r.x < 0 || r.x + Math.min(r.w, W) > W + 1;
     if (out()) { e.scrollIntoView({ block: "center", inline: "nearest", behavior: slow && !calm ? "smooth" : "instant" }); for (let last = NaN, n = 0; n < 24; n++) { await wait(slow ? 40 : 16); r = T.box(e); if (r.y === last) break; last = r.y; } }
     if (!r.w || !r.h) return { ...r, name: T.name(e), covered: "it has no size on the page right now" };
-    const hits = (x, y) => { let h = document.elementFromPoint(x, y); for (let f; h?.localName === "iframe" && (f = h.contentDocument); ) { const q = h.getBoundingClientRect(); x -= q.x; y -= q.y; h = f.elementFromPoint(x, y); } while (h?.shadowRoot) { const i = h.shadowRoot.elementFromPoint(x, y); if (!i || i === h) break; h = i; } return h; };
     const mine = (h) => { for (let p = h; p; p = p.parentNode ?? p.host) if (p === e || (e.labels && [...e.labels].includes(p))) return true; return h ? e.contains(h) : false; };
+    if (to) { for (let n = 0; n < 2 && (r.y + to[1] < 0 || r.y + to[1] > H); n++) { scrollBy({ top: r.y + to[1] - H / 2, behavior: "instant" }); await wait(32); r = T.box(e); } const x = r.x + to[0], y = r.y + to[1], h = hits(x, y); return { ...r, w: 0, h: 0, px: x, py: y, name: T.name(e), ...(mine(h) ? {} : { covered: h ? T.said(h) : "it is out of sight" }) }; }
     let over = null; for (const [a, b] of [[0.5, 0.5], [0.2, 0.5], [0.8, 0.5], [0.5, 0.2], [0.5, 0.8]]) { const x = r.x + r.w * a, y = r.y + r.h * b; if (x < 0 || y < 0 || x > W || y > H) continue; const h = hits(x, y); if (mine(h)) return { ...r, px: x, py: y, name: T.name(e) }; over ??= h; }
     return { ...r, px: r.x + r.w / 2, py: r.y + r.h / 2, name: T.name(e), covered: over ? `${T.said(over)}${T.name(over, 60) && ` “${T.name(over, 60)}”`}` : "" };
   };
@@ -68,9 +83,10 @@ const T = globalThis.__tz ??= (() => {
   /** The pointer glides to a point, its target ringed; ends when it is there. */
   T.go = async (r) => { T.hand(); css(T.tip, { opacity: "1" }); const ms = calm ? 0 : Math.min(420, 140 + Math.hypot(r.px - T.x, r.py - T.y) * 0.5), a = T.tip.animate([{ transform: `translate(${T.x}px,${T.y}px)` }, { transform: `translate(${r.px}px,${r.py}px)` }], { duration: ms, easing: "cubic-bezier(.3,.1,.1,1)" }); T.x = r.px; T.y = r.py; css(T.tip, { transform: `translate(${T.x}px,${T.y}px)` }); if (r.w) T.round(r, LIVE); await wait(ms + 40); a.cancel(); };
   T.press = () => { T.wave?.animate([{ transform: "scale(.25)", opacity: 0.5 }, { transform: "scale(1.25)", opacity: 0 }], { duration: 420, easing: "ease-out" }); if (T.ring) setTimeout(() => { if (!T.on) css(T.ring, { opacity: "0" }); }, 160); };
-  const again = () => { const e = T.on?.deref(); if (e?.isConnected) { const r = T.box(e); T.round(r, WARN); css(T.tip, { transform: `translate(${(T.x = r.x + r.w / 2)}px,${(T.y = r.y + r.h / 2)}px)` }); } };
-  /** The place a question is about: marked in amber, wherever the page is scrolled or however wide it is, until `mark(null)`. */
-  T.mark = async (k) => { removeEventListener("scroll", again, true); removeEventListener("resize", again); T.on = null; if (k == null) { if (T.ring) css(T.ring, { opacity: "0" }); return true; } const r = await T.at(k, true); if (r.gone) return false; T.hand(); css(T.tip, { opacity: "1" }); T.on = new WeakRef(T.el(k)); again(); addEventListener("scroll", again, { capture: true, passive: true }); addEventListener("resize", again); return { ...r }; };
+  const spot = (r) => (T.to ? { x: r.x + T.to[0] - 14, y: r.y + T.to[1] - 14, w: 28, h: 28 } : r);
+  const again = () => { const e = T.on?.deref(); if (e?.isConnected) { const r = spot(T.box(e)); T.round(r, WARN); css(T.tip, { transform: `translate(${(T.x = r.x + r.w / 2)}px,${(T.y = r.y + r.h / 2)}px)` }); } };
+  /** The place a question is about: marked in amber, wherever the page is scrolled or however wide it is, until `mark(null)`; `to`: one point of it. */
+  T.mark = async (k, to) => { removeEventListener("scroll", again, true); removeEventListener("resize", again); T.on = T.to = null; if (k == null) { if (T.ring) css(T.ring, { opacity: "0" }); return true; } T.to = to ?? null; const r = await T.at(k, true, to); if (r.gone) return false; T.hand(); css(T.tip, { opacity: "1" }); T.on = new WeakRef(T.el(k)); again(); addEventListener("scroll", again, { capture: true, passive: true }); addEventListener("resize", again); return { ...r, ...spot(T.box(T.el(k))) }; };
   T.show = (on) => { if (T.host) css(T.host, { visibility: on ? "visible" : "hidden" }); return true; };
   /** What moves is held where it is right now while a picture is taken, and goes on after it: WebKit draws a running animation
    * at its beginning in a picture, so that what fades in was not there at all. */
