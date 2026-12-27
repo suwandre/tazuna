@@ -26,6 +26,8 @@ What changes for you:
   [Who is trusted with what](docs/SYNC.md#who-is-trusted-with-what)
 - **No email, no password.** A passkey is the account, and six words are the way back in without it.
 - **By invitation for now.** New accounts are not open to everyone yet. `/sync`, Settings and the sign-in page say so. [A server of your own](docs/SYNC.md) works today.
+- **Settings > Phone works in the desktop app.** In 0.18.0 it showed only `not a command the window sends: {"do":"look","op":"phone"}`, on every system: the window's own program did not pass the phone's commands on. `/phone` in the terminal
+  was not touched by it. The desktop's own tests say so and ran nowhere by themselves; they do now, with every push to main and before a release.
 - **A reply on a Mac no longer hangs at its end.** Rarely, a process tazuna started kept a pipe open that was meant for `git`. tazuna then waited for that process to end, and the reply never finished. Each command on a Mac now
   starts 0.8 ms slower (1.1 to 1.9 ms).
 

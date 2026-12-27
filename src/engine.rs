@@ -7056,20 +7056,22 @@ session: "s".into(),
     #[test]
     fn a_rate_limit_runs_its_ladder_then_the_hourly_loop_and_ends() {
         use std::io::Write;
-        // 429 on every request, with or without Retry-After; counted until none has come for half a second
+        // 429 on every request, with or without Retry-After; counted until the call is over (until half a second without one,
+        // before: a busy Windows machine took longer between two, and the rest found nobody there)
         fn calls(header: &'static str) -> usize {
             let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
             let url = format!("http://{}", server.local_addr().unwrap());
+            let over = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)); let ended = over.clone();
             let count = std::thread::spawn(move || {
                 server.set_nonblocking(true).unwrap();
-                let (mut n, mut last) = (0, std::time::Instant::now());
-                while last.elapsed() < Duration::from_millis(500) {
+                let mut n = 0;
+                while !ended.load(std::sync::atomic::Ordering::Relaxed) {
                     match server.accept() {
                         Ok((mut c, _)) => {
                             c.set_nonblocking(false).unwrap();
                             read_request(&mut c);
                             let _ = c.write_all(format!("HTTP/1.1 429 Too Many Requests\r\n{header}Content-Type: application/json\r\nConnection: close\r\n\r\n{{\"error\":{{\"message\":\"Rate limit exceeded\"}}}}").as_bytes());
-                            (n, last) = (n + 1, std::time::Instant::now());
+                            n += 1;
                         }
                         Err(_) => std::thread::sleep(Duration::from_millis(5)),
                     }
@@ -7077,7 +7079,8 @@ session: "s".into(),
                 n
             });
             let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
-            let e = format!("{:#}", chat(&http, &url, "k", Api::Chat, &json!({"model": "m", "messages": []})).unwrap_err());
+            let e = chat(&http, &url, "k", Api::Chat, &json!({"model": "m", "messages": []})).map_or_else(|e| format!("{e:#}"), |_| "an answer".into());
+            over.store(true, std::sync::atomic::Ordering::Relaxed);
             assert!(e.starts_with("HTTP 429: Rate limit exceeded"), "{e}");
             count.join().unwrap()
         }

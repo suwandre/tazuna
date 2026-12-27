@@ -1520,13 +1520,15 @@ async fn pick_folder(app: AppHandle) -> Option<String> {
 #[tauri::command]
 fn op(core: State<Core>, tid: String, msg: serde_json::Value) -> Result<(), String> {
     if !is_window_op(&msg) {
-        return Err(format!("not a command the window sends: {msg}"));
+        // (in words: "not a command the window sends: {"do":"look","op":"phone"}" stood on Settings > Phone in 0.18.0)
+        return Err(format!("This part of tazuna's window and the program behind it do not fit together (“{}”). Please update tazuna.", msg["op"].as_str().unwrap_or("?")));
     }
     write(&core, &tid, msg)
 }
 
 fn is_window_op(msg: &serde_json::Value) -> bool {
     msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "git" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text" | "recall" | "move" | "project" | "pin"
+        | "phone" | "sync"
         | "automations" | "automation_save" | "automation_on" | "automation_run" | "automation_stop" | "automation_remove" | "automation_read" | "automations_closed"))
 }
 
