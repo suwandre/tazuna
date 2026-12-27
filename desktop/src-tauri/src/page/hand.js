@@ -1,0 +1,82 @@
+// What tazuna does on a page, beside reading it (read.js) and its design (design.js): it finds a thing by its number, shows its
+// pointer there, marks a place it asks about, lets the user pick something, and tells what the user does. The presses and the
+// typing themselves are the system's own events (web.rs). In a world of its own (`tazuna`), put in again after each page load;
+// drawn without a stylesheet of the page's, so that no site's rules (its CSP) can refuse it.
+const T = globalThis.__tz ??= (() => {
+  const T = { ids: new WeakMap(), els: new Map(), n: 0, mine: 0, tell: null }, wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const AT = "a[href],button,input,textarea,select,summary,label,[role=button],[role=link],[role=tab],[role=menuitem],[role=checkbox],[role=option],[contenteditable='']", calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const words = (s, n = 120) => { const t = (s ?? "").replace(/\s+/g, " ").trim(); return t.length > n ? `${t.slice(0, n - 1)}…` : t; };
+  T.name = (e, n) => words(e.getAttribute("aria-label") || e.labels?.[0]?.innerText || e.placeholder || e.innerText || e.title || e.alt || (e.localName === "input" && /^(submit|button|reset)$/.test(e.type) && e.value) || e.querySelector?.("img[alt]")?.alt || e.querySelector?.("svg title")?.textContent, n);
+  T.el = (k) => { const e = T.els.get(+k)?.deref(); return e?.isConnected ? e : null; };
+  /** Where it lies in the window, whatever frame of the same site it is in. */
+  T.box = (e) => { let r = (e.getClientRects()[0] ?? e.getBoundingClientRect()), x = r.x, y = r.y; for (let f = e.ownerDocument.defaultView?.frameElement; f; f = f.ownerDocument.defaultView?.frameElement) { const q = f.getBoundingClientRect(); x += q.x + f.clientLeft; y += q.y + f.clientTop; } return { x, y, w: r.width, h: r.height }; };
+  T.said = (e) => `${e.localName}${e.id ? `#${e.id}` : ""}${[...e.classList].slice(0, 3).map((c) => `.${c}`).join("")}`;
+  /** What a number names, before anything is done to it: its words, what it is, where it leads, what stands around it. */
+  T.find = (k) => {
+    const e = T.el(k); if (!e) return { gone: true };
+    const over = e.closest("dialog,[role=dialog],[role=alertdialog],[aria-modal=true],form"), t = e.localName, type = t === "input" ? e.type : "";
+    return { name: T.name(e), tag: t, type, role: e.getAttribute("role") ?? "", href: e.href?.baseVal ?? e.href ?? "", method: e.form?.method ?? "", submits: !!e.form && (type === "submit" || type === "image" || (t === "button" && e.type === "submit")), around: over ? words(over.innerText, 400) : "", off: !!e.disabled || e.getAttribute("aria-disabled") === "true" };
+  };
+  /** Brought into sight, and a point on it that a press would really reach (a bar over it, a label beside it). */
+  T.at = async (k, slow) => {
+    const e = T.el(k); if (!e) return { gone: true };
+    let r = T.box(e); const H = innerHeight, W = innerWidth, out = () => r.y < 64 || r.y + Math.min(r.h, H - 140) > H - 64 || r.x < 0 || r.x + Math.min(r.w, W) > W + 1;
+    if (out()) { e.scrollIntoView({ block: "center", inline: "nearest", behavior: slow && !calm ? "smooth" : "instant" }); for (let last = NaN, n = 0; n < 24; n++) { await wait(slow ? 40 : 16); r = T.box(e); if (r.y === last) break; last = r.y; } }
+    if (!r.w || !r.h) return { ...r, name: T.name(e), covered: "it has no size on the page right now" };
+    const hits = (x, y) => { let h = document.elementFromPoint(x, y); for (let f; h?.localName === "iframe" && (f = h.contentDocument); ) { const q = h.getBoundingClientRect(); x -= q.x; y -= q.y; h = f.elementFromPoint(x, y); } while (h?.shadowRoot) { const i = h.shadowRoot.elementFromPoint(x, y); if (!i || i === h) break; h = i; } return h; };
+    const mine = (h) => { for (let p = h; p; p = p.parentNode ?? p.host) if (p === e || (e.labels && [...e.labels].includes(p))) return true; return h ? e.contains(h) : false; };
+    let over = null; for (const [a, b] of [[0.5, 0.5], [0.2, 0.5], [0.8, 0.5], [0.5, 0.2], [0.5, 0.8]]) { const x = r.x + r.w * a, y = r.y + r.h * b; if (x < 0 || y < 0 || x > W || y > H) continue; const h = hits(x, y); if (mine(h)) return { ...r, px: x, py: y, name: T.name(e) }; over ??= h; }
+    return { ...r, px: r.x + r.w / 2, py: r.y + r.h / 2, name: T.name(e), covered: over ? `${T.said(over)}${T.name(over, 60) && ` “${T.name(over, 60)}”`}` : "" };
+  };
+  /** The page has come to rest: nothing changed for `quiet` ms, or `most` ms are over (a page that never rests). */
+  T.settle = (quiet = 200, most = 2500) => new Promise((r) => { let t = 0; const from = performance.now(), end = () => { clearTimeout(t); clearTimeout(z); o.disconnect(); r({ ms: Math.round(performance.now() - from), loaded: document.readyState }); }, o = new MutationObserver((l) => { if (l.every((m) => m.target === T.host)) return; clearTimeout(t); t = setTimeout(end, quiet); }), z = setTimeout(end, most); t = setTimeout(end, quiet); o.observe(document, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ["hidden", "open", "disabled", "aria-hidden", "aria-busy", "aria-expanded", "src"] }); });
+  T.ready = (e) => { e.focus({ preventScroll: true }); if (e.select && !/^(checkbox|radio|file|range|color)$/.test(e.type)) { try { e.select(); } catch {} } else if (e.isContentEditable) { const s = e.ownerDocument.getSelection(); s.selectAllChildren(e); } return true; };
+  T.value = (e) => (e.type === "password" ? "" : e.isContentEditable ? e.innerText : e.value ?? "");
+  /** A choice's option by its words or its value; the list the system would open for it is never opened. */
+  T.choose = (k, text) => { const e = T.el(k); if (e?.localName !== "select") return { gone: true }; const t = text.trim().toLowerCase(), all = [...e.options], o = all.find((x) => x.text.trim().toLowerCase() === t) ?? all.find((x) => x.value.toLowerCase() === t) ?? all.find((x) => x.text.toLowerCase().includes(t)); if (!o) return { none: all.slice(0, 40).map((x) => x.text.trim()) }; const set = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set; set.call(e, o.value); o.selected = true; for (const n of ["input", "change"]) e.dispatchEvent(new Event(n, { bubbles: true })); return { chose: o.text.trim() }; };
+  T.scroll = (to) => { const h = document.scrollingElement, y = innerHeight * 0.85; const by = { down: y, up: -y }[to]; const box = by && h.scrollHeight - innerHeight < 4 ? [...document.querySelectorAll("*")].filter((e) => e.scrollHeight - e.clientHeight > 40 && e.clientHeight > innerHeight / 3 && /auto|scroll/.test(getComputedStyle(e).overflowY)).pop() ?? h : h; if (by) box.scrollBy({ top: by, behavior: "instant" }); else box.scrollTo({ top: to === "top" ? 0 : h.scrollHeight, behavior: "instant" }); return true; };
+  T.words = (t) => { const w = t.toLowerCase(), i = document.createTreeWalker(document.body, 4); for (let n; (n = i.nextNode()); ) if (n.data.toLowerCase().includes(w) && n.parentElement?.checkVisibility()) { n.parentElement.scrollIntoView({ block: "center", behavior: "instant" }); return true; } return false; };
+
+  // ── its pointer, and the mark on a place it asks about ──
+  const css = (e, s) => { for (const k in s) e.style.setProperty(k, s[k], "important"); return e; }, div = (s) => css(document.createElement("div"), { position: "absolute", left: "0", top: "0", display: "block", "box-sizing": "border-box", ...s });
+  const LIVE = "47,127,180", WARN = "201,138,27", rgb = (c, a = 1) => `rgba(${c},${a})`;
+  T.hand = () => {
+    if (T.host?.isConnected) return T.host; T.host = div({ position: "fixed", inset: "0", width: "auto", height: "auto", "z-index": "2147483647", "pointer-events": "none", margin: "0", padding: "0", border: "0", background: "none", transform: "none", opacity: "1", visibility: "visible", filter: "none" }); T.host.setAttribute("aria-hidden", "true");
+    const s = T.host.attachShadow({ mode: "closed" }), N = "http://www.w3.org/2000/svg", g = document.createElementNS(N, "svg"), p = document.createElementNS(N, "path");
+    T.ring = div({ "border-radius": "9px", opacity: "0", transition: "opacity .16s" }); T.tip = div({ width: "24px", height: "26px", filter: "drop-shadow(0 2px 4px rgba(0,0,0,.33))", opacity: "0" }); T.wave = div({ left: "-13px", top: "-13px", width: "30px", height: "30px", "border-radius": "50%", background: rgb(LIVE), opacity: "0" });
+    for (const [k, v] of [["width", 24], ["height", 26], ["viewBox", "0 0 24 26"]]) g.setAttribute(k, v); css(g, { position: "relative", display: "block" }); for (const [k, v] of [["d", "M3 2.2 20.2 11.4 12.6 13.7 8.9 21z"], ["fill", rgb(LIVE)], ["stroke", "#fff"], ["stroke-width", 2], ["stroke-linejoin", "round"]]) p.setAttribute(k, v);
+    g.append(p); T.tip.append(T.wave, g); s.append(T.ring, T.tip); document.documentElement.append(T.host); T.x ??= innerWidth / 2; T.y ??= innerHeight * 0.4; css(T.tip, { transform: `translate(${T.x}px,${T.y}px)` }); return T.host;
+  };
+  T.round = (r, c) => css(T.ring, { transform: `translate(${r.x - 5}px,${r.y - 5}px)`, width: `${r.w + 10}px`, height: `${r.h + 10}px`, border: `2px solid ${rgb(c)}`, background: rgb(c, 0.11), "box-shadow": c === WARN ? `0 0 0 4px ${rgb(WARN, 0.22)}` : "none", opacity: "1" });
+  /** The pointer glides to a point, its target ringed; ends when it is there. */
+  T.go = async (r) => { T.hand(); css(T.tip, { opacity: "1" }); const ms = calm ? 0 : Math.min(420, 140 + Math.hypot(r.px - T.x, r.py - T.y) * 0.5), a = T.tip.animate([{ transform: `translate(${T.x}px,${T.y}px)` }, { transform: `translate(${r.px}px,${r.py}px)` }], { duration: ms, easing: "cubic-bezier(.3,.1,.1,1)" }); T.x = r.px; T.y = r.py; css(T.tip, { transform: `translate(${T.x}px,${T.y}px)` }); if (r.w) T.round(r, LIVE); await wait(ms + 40); a.cancel(); };
+  T.press = () => { T.wave?.animate([{ transform: "scale(.25)", opacity: 0.5 }, { transform: "scale(1.25)", opacity: 0 }], { duration: 420, easing: "ease-out" }); if (T.ring) setTimeout(() => { if (!T.on) css(T.ring, { opacity: "0" }); }, 160); };
+  const again = () => { const e = T.on?.deref(); if (e?.isConnected) { const r = T.box(e); T.round(r, WARN); css(T.tip, { transform: `translate(${(T.x = r.x + r.w / 2)}px,${(T.y = r.y + r.h / 2)}px)` }); } };
+  /** The place a question is about: marked in amber, wherever the page is scrolled or however wide it is, until `mark(null)`. */
+  T.mark = async (k) => { removeEventListener("scroll", again, true); removeEventListener("resize", again); T.on = null; if (k == null) { if (T.ring) css(T.ring, { opacity: "0" }); return true; } const r = await T.at(k, true); if (r.gone) return false; T.hand(); css(T.tip, { opacity: "1" }); T.on = new WeakRef(T.el(k)); again(); addEventListener("scroll", again, { capture: true, passive: true }); addEventListener("resize", again); return { ...r }; };
+  T.show = (on) => { if (T.host) css(T.host, { visibility: on ? "visible" : "hidden" }); return true; };
+  /** What moves is held where it is right now while a picture is taken, and goes on after it: WebKit draws a running animation
+   * at its beginning in a picture, so that what fades in was not there at all. */
+  let held = []; T.hold = (on) => { if (!on) { for (const a of held) try { a.play(); } catch {} held = []; return true; } for (const a of document.getAnimations()) if (a.playState === "running" && a.effect?.target?.getRootNode() !== T.tip?.getRootNode()) try { const t = a.currentTime; a.pause(); a.currentTime = t; held.push(a); } catch {} return held.length; };
+  T.leave = () => { void T.mark(null); T.host?.remove(); T.host = T.ring = T.tip = T.wave = null; T.x = T.y = undefined; return true; };
+
+  // ── the user picks something for a message ──
+  T.pick = (on) => {
+    T.unpick?.(); T.unpick = null; if (!on) return true;
+    const o = div({ position: "fixed", "z-index": "2147483647", "pointer-events": "none", border: `2px solid ${rgb(LIVE)}`, background: rgb(LIVE, 0.12), "border-radius": "6px", display: "none" }), l = div({ left: "-2px", padding: "2px 7px", "border-radius": "5px", background: rgb(LIVE), color: "#fff", font: "11.5px/1.5 ui-monospace,Menlo,Consolas,monospace", "white-space": "nowrap" }), was = document.documentElement.style.cursor; o.setAttribute("aria-hidden", "true"); o.attachShadow({ mode: "closed" }).append(l); document.documentElement.append(o); document.documentElement.style.setProperty("cursor", "crosshair", "important");
+    const at = (x) => { const e = x.composedPath()[0]; return e instanceof Element ? e.closest(AT) ?? e : null; }, skip = (e) => !e || e === document.documentElement || e === document.body;
+    const move = (x) => { const e = at(x); if (skip(e)) return css(o, { display: "none" }); const r = T.box(e); css(o, { display: "block", left: `${r.x - 2}px`, top: `${r.y - 2}px`, width: `${r.w + 4}px`, height: `${r.h + 4}px` }); l.textContent = `${T.said(e)}  ${Math.round(r.w)} × ${Math.round(r.h)}`; css(l, { top: r.y + r.h + 34 > innerHeight ? "-28px" : "calc(100% + 6px)" }); };
+    const stop = (x) => { x.preventDefault(); x.stopImmediatePropagation(); }, take = (x) => { stop(x); const e = at(x); if (skip(e)) return; const r = T.box(e), head = e.querySelector?.("h1,h2,h3,strong,b"); T.pick(false); T.say({ pick: { name: words(head?.textContent || T.name(e), 34) || e.localName, tag: T.said(e), size: [Math.round(r.w), Math.round(r.h)], url: location.href } }); }, key = (x) => { if (x.key === "Escape") { stop(x); T.pick(false); T.say({ pick: null }); } };
+    const all = [["pointermove", move], ["click", take], ["pointerdown", stop], ["pointerup", stop], ["mousedown", stop], ["mouseup", stop], ["keydown", key]]; for (const [n, f] of all) addEventListener(n, f, true);
+    T.unpick = () => { for (const [n, f] of all) removeEventListener(n, f, true); o.remove(); document.documentElement.style.cursor = was; }; return true;
+  };
+
+  // ── what the user does here: the shell waits for the next of it (`watch`), nothing asks in turns ──
+  const queue = []; T.say = (m) => { if (T.tell) { const f = T.tell; T.tell = null; f(m); } else if (queue.length < 20) queue.push(m); };
+  T.watch = () => { T.tell?.(null); return queue.length ? Promise.resolve(queue.shift()) : new Promise((r) => { T.tell = r; }); };
+  let last = location.href; const moved = () => { if (location.href !== last) { last = location.href; T.say({ at: last }); } };
+  const hands = (x) => { if (!x.isTrusted) return; setTimeout(moved, 350); if (!T.mine && !T.unpick) T.say({ touch: x.type }); };
+  addEventListener("pointerdown", hands, { capture: true, passive: true }); addEventListener("keydown", hands, { capture: true, passive: true });
+  for (const n of ["popstate", "hashchange"]) addEventListener(n, () => setTimeout(moved, 0)); globalThis.navigation?.addEventListener("currententrychange", moved);
+  return T;
+})();

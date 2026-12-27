@@ -1,0 +1,964 @@
+//! The browser of the work panel: one page for each conversation, the user's and the agent's together. The page is the
+//! system's own web view, laid over the panel's frame (`place`), with sign-ins of its own, apart from the user's browser. It
+//! is made through wry itself, not as a child of Tauri's: a page has no way at all to tazuna's commands, and the main
+//! window's own view stays as it is (Tauri's child views take ⌘ and a key from the page of every view in the window).
+//!
+//! The window asks by `browser` and hears `tazuna-browser`. The core asks one thing at a time (`from_core`, a `browse` line
+//! on its stdout) and gets a `browsed` op back; what may be done without asking the user first is the core's to decide.
+//! Views live on the main thread (`VIEWS`); every request runs in a thread of its own and hands its work over there.
+use serde_json::{json, Value};
+use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::{mpsc, Mutex, OnceLock}, time::{Duration, Instant}};
+use tauri::{AppHandle, Emitter, Manager};
+use wry::{dpi::{LogicalPosition, LogicalSize}, PageLoadEvent, Rect, WebView, WebViewBuilder};
+
+#[cfg(target_os = "macos")]
+#[path = "web_mac.rs"]
+mod os;
+
+const HAND: &str = include_str!("page/hand.js");
+const READ: &str = include_str!("page/read.js");
+const DESIGN: &str = include_str!("page/design.js");
+/// How wide and high a page is laid out: `fit` is the panel's own size (this one while nobody sees it).
+const SIZES: [(&str, f64, f64); 4] = [("fit", 1100., 800.), ("phone", 390., 760.), ("tablet", 820., 1100.), ("desktop", 1280., 860.)];
+/// A page nobody looked at or worked on for this long lets go of its memory; its address stays, and it loads again when seen.
+const REST: Duration = Duration::from_secs(30 * 60);
+
+/// What a page is doing right now (os::now).
+pub struct Now { loading: bool, url: String, title: String, back: bool, forward: bool, size: (f64, f64) }
+/// A picture of a page: a PNG, and its size in pixels.
+pub struct Shot { bytes: Vec<u8>, size: (u32, u32) }
+type Answer = Box<dyn FnOnce(Option<String>)>;
+
+thread_local! { static VIEWS: RefCell<HashMap<String, Rc<WebView>>> = RefCell::default(); }
+static APP: OnceLock<AppHandle> = OnceLock::new();
+
+/// Where the window shows a page: its frame's box, its corners, how much smaller than laid out it is drawn, and whether
+/// something of the window lies over it (a menu, a question): the page is above all of that, so a picture takes its place.
+#[derive(Clone, Copy, PartialEq)]
+struct Place { x: f64, y: f64, w: f64, h: f64, r: f64, zoom: f64, covered: bool }
+
+#[derive(Default)]
+struct Tab {
+    url: String, title: String, loading: bool, back: bool, forward: bool, failed: String,
+    /** "" (you), agent, taken, login, asks (lib/browser.ts, Holder) */ holder: &'static str, doing: String,
+    size: String, picking: bool, picks: Vec<Value>, place: Option<Place>, still: bool,
+    /** pages begun, so that a load that never began one is told as failed */ pages: u64, /** the agent's turns on it */ run: u64,
+    used: Option<Instant>, view: usize, /** the page's own question answered during a press, and whether to say yes */ asked: Option<Value>, yes: bool, saved: Option<String>, servers: Vec<Value>,
+}
+
+#[derive(Default)]
+pub struct Web { tabs: Mutex<HashMap<String, Tab>> }
+
+impl Web {
+    fn tab<R>(&self, tid: &str, f: impl FnOnce(&mut Tab) -> R) -> R {
+        f(self.tabs.lock().unwrap().entry(tid.to_string()).or_default())
+    }
+}
+
+fn on_main<R: Send + 'static>(app: &AppHandle, f: impl FnOnce() -> R + Send + 'static) -> Result<R, String> {
+    let (tx, rx) = mpsc::channel();
+    app.run_on_main_thread(move || { let _ = tx.send(f()); }).map_err(|e| e.to_string())?;
+    rx.recv().map_err(|_| "the window is closing".to_string())
+}
+
+fn view_of(tid: &str) -> Option<Rc<WebView>> {
+    VIEWS.with(|v| v.borrow().get(tid).cloned())
+}
+
+/// Something done with a conversation's view, on the main thread.
+fn with<R: Send + 'static>(app: &AppHandle, tid: &str, f: impl FnOnce(&WebView) -> R + Send + 'static) -> Result<R, String> {
+    let t = tid.to_string();
+    on_main(app, move || view_of(&t).map(|w| f(&w)))?.ok_or_else(|| "no page is open".into())
+}
+
+/// `body` in tazuna's own world on the page, beside hand.js (`T`).
+fn page_code(body: &str) -> String {
+    format!("{HAND}\nconst said = await (async () => {{ {body}\n}})(); return JSON.stringify(said === undefined ? null : said);")
+}
+
+/// `body` run on the page, and what it returned. "gone": the page went to another while it ran (one that is kept for "back"
+/// never answers any more).
+fn ask(app: &AppHandle, tid: &str, body: &str, wait: Duration) -> Result<Value, String> {
+    let (tx, rx) = mpsc::channel();
+    let code = page_code(body);
+    let pages = || app.state::<Web>().tab(tid, |t| t.pages);
+    let (before, from) = (pages(), Instant::now());
+    with(app, tid, move |w| os::run(w, &code, move |r| { let _ = tx.send(r); }))?;
+    let said = loop {
+        match rx.recv_timeout(Duration::from_millis(60)) {
+            Ok(r) => break r?,
+            Err(_) if pages() != before => return Err("gone".into()),
+            Err(_) if from.elapsed() > wait => return Err("the page did not answer".into()),
+            Err(_) => {}
+        }
+    };
+    serde_json::from_str(&said).map_err(|e| e.to_string())
+}
+
+const NO_PAGE: &str = "tazuna's browser opens web pages: an address with http or https";
+
+fn web_url(url: &str) -> Option<tauri::Url> {
+    tauri::Url::parse(url).ok().filter(|u| matches!(u.scheme(), "http" | "https") && u.host_str().is_some())
+}
+
+pub fn host_of(url: &str) -> String {
+    let Some(u) = web_url(url) else { return String::new() };
+    let h = u.host_str().unwrap_or_default();
+    u.port().map_or_else(|| h.to_string(), |p| format!("{h}:{p}"))
+}
+
+/// This computer's own pages: never asked about, never in the lists of sites.
+fn is_local(host: &str) -> bool {
+    let h = host.rsplit_once(':').filter(|(_, p)| p.parse::<u16>().is_ok()).map_or(host, |(h, _)| h);
+    matches!(h, "localhost" | "127.0.0.1" | "[::1]" | "0.0.0.0") || h.ends_with(".localhost")
+}
+
+// ── what is kept: the sites that need no asking, where the user signed in, the last pages (browser.json) ──
+
+fn kept_file() -> PathBuf {
+    super::share_dir().join("browser.json")
+}
+
+fn kept() -> Value {
+    super::read_json(&kept_file()).filter(Value::is_object).unwrap_or_else(|| json!({}))
+}
+
+fn keep(change: impl FnOnce(&mut Value)) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap();
+    let mut v = kept();
+    change(&mut v);
+    let _ = super::write_atomic(&kept_file(), &v);
+}
+
+fn visited(url: &str, title: &str) {
+    let host = host_of(url);
+    if host.is_empty() || title.is_empty() { return }
+    keep(|v| {
+        // (an address can carry a sign-in's code: the page alone)
+        let plain = web_url(url).map(|mut u| { u.set_query(None); u.set_fragment(None); u.to_string() }).unwrap_or_default();
+        let mut all: Vec<Value> = v["lately"].as_array().cloned().unwrap_or_default();
+        all.retain(|p| p["url"] != plain.as_str());
+        all.insert(0, json!({"url": plain, "title": title.chars().take(120).collect::<String>()}));
+        all.truncate(8);
+        v["lately"] = json!(all);
+        if !is_local(&host) && v["sites"][&host].is_null() {
+            v["sites"][&host] = json!({"may": "ask"});
+        }
+    });
+}
+
+/// Every site known, the last allowed first, for "Sites and sign-ins"; this computer in one line.
+fn sites(v: &Value) -> Vec<Value> {
+    let mut all: Vec<Value> = v["sites"].as_object().into_iter().flatten()
+        .map(|(h, s)| json!({"host": h, "may": if s["may"] == "always" { "always" } else { "ask" }, "signedIn": s["in"] == true})).collect();
+    all.sort_by_key(|s| (s["may"] != "always", s["signedIn"] != true, s["host"].as_str().unwrap_or_default().to_string()));
+    all.push(json!({"host": "localhost", "may": "always", "signedIn": false, "local": true}));
+    all
+}
+
+// ── what the window sees ──
+
+fn told(t: &Tab, kept: &Value) -> Value {
+    json!({"url": t.url, "title": t.title, "loading": t.loading, "back": t.back, "forward": t.forward, "failed": t.failed,
+        "holder": if t.holder.is_empty() { "you" } else { t.holder }, "doing": t.doing, "size": if t.size.is_empty() { "fit" } else { &t.size },
+        "picking": t.picking, "picks": t.picks, "servers": t.servers, "lately": kept["lately"].as_array().cloned().unwrap_or_default(), "sites": sites(kept)})
+}
+
+fn tell(app: &AppHandle, tid: &str) {
+    let page = app.state::<Web>().tab(tid, |t| told(t, &kept()));
+    let _ = app.emit_to("main", "tazuna-browser", json!({"tid": tid, "page": page}));
+}
+
+/// Whose the page is from now on, and what is done on it.
+fn hold(app: &AppHandle, tid: &str, holder: &'static str, doing: &str) {
+    let new = app.state::<Web>().tab(tid, |t| {
+        let new = t.holder != holder || t.doing != doing;
+        (t.holder, t.used) = (holder, Some(Instant::now()));
+        t.doing = doing.to_string();
+        new
+    });
+    if new {
+        tell(app, tid);
+    }
+}
+
+// ── the view itself ──
+
+/// The view where it belongs: over its frame, drawn as large as the window says; in a room of its own, awake, while the agent
+/// works on it and the window does not show it (another conversation in front, the window minimized); asleep otherwise, or
+/// under a picture of itself.
+fn lay(app: &AppHandle, tid: &str) {
+    let (place, still, busy, size) = app.state::<Web>().tab(tid, |t| (t.place, t.still, matches!(t.holder, "agent" | "asks" | "login"), t.size.clone()));
+    let a = app.clone();
+    let _ = with(app, tid, move |w| {
+        let Some(main) = a.get_webview_window("main") else { return };
+        let away = busy && (main.is_minimized().unwrap_or(false) || !main.is_visible().unwrap_or(true));
+        let (at, wide, high, zoom) = match place {
+            Some(p) => (Some((p.x, p.y)), p.w, p.h, p.zoom),
+            None => { let s = SIZES.iter().find(|s| s.0 == size).unwrap_or(&SIZES[0]); (None, s.1, s.2, 1.) }
+        };
+        os::put(w, os::window(&main), at.filter(|_| !away && !(still && busy)), (wide, high));
+        let _ = w.zoom(zoom);
+        os::round(w, place.map_or(0., |p| p.r));
+        os::awake(w, busy);
+        let _ = w.set_visible(busy || place.is_some() && !still);
+    });
+}
+
+/// The page's title, address and the ways back and forward, read from the view after something changed them.
+fn look_again(app: &AppHandle, tid: &str) {
+    let Ok(now) = with(app, tid, os::now) else { return };
+    app.state::<Web>().tab(tid, |t| {
+        if !now.url.is_empty() && now.url != "about:blank" { t.url = now.url; }
+        (t.title, t.back, t.forward, t.loading) = (now.title, now.back, now.forward, now.loading);
+    });
+    tell(app, tid);
+}
+
+/// Safari's own words before tazuna's: sites choose what they send by them, and this is Safari's engine.
+#[cfg(target_os = "macos")]
+fn agent() -> String {
+    format!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{} Safari/605.1.15 tazuna/{}", super::mac_version().unwrap_or("17.0"), env!("CARGO_PKG_VERSION"))
+}
+
+fn make(app: &AppHandle, tid: &str, url: &str) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    super::own_stores().map_err(|_| "The browser needs macOS 14 or later.".to_string())?;
+    let _ = APP.set(app.clone());
+    let (a, t, url) = (app.clone(), tid.to_string(), url.to_string());
+    let id = on_main(app, move || -> Result<usize, String> {
+        let window = a.get_webview_window("main").ok_or("the window is closing")?;
+        let own = || (a.clone(), t.clone());
+        let b = WebViewBuilder::new().with_url(&url).with_focused(false).with_accept_first_mouse(true).with_back_forward_navigation_gestures(true)
+            .with_background_throttling(wry::BackgroundThrottlingPolicy::Throttle)
+            .with_bounds(Rect { position: LogicalPosition::new(-20_000., 200.).into(), size: LogicalSize::new(SIZES[0].1, SIZES[0].2).into() })
+            // the web alone: no file of this computer, no page of tazuna's own
+            .with_navigation_handler(|u| matches!(u.split(':').next(), Some("http" | "https" | "about" | "blob" | "data")) && !matches!(web_url(&u).as_ref().and_then(|u| u.host_str()), Some("tauri.localhost" | "ipc.localhost" | "tzwidget.localhost" | "tzplugin.localhost")))
+            // the camera, the microphone, the place: the user has a browser of their own for these
+            .with_permission_handler(|_| wry::PermissionResponse::Deny)
+            .with_new_window_req_handler({ let (a, t) = own(); move |url, f| new_window(&a, &t, url, f.size.is_some()) })
+            .with_document_title_changed_handler({ let (a, t) = own(); move |_| soon(&a, &t) })
+            .with_on_page_load_handler({ let (a, t) = own(); move |e, u| loaded(&a, &t, matches!(e, PageLoadEvent::Finished), &u) })
+            .with_download_started_handler({ let (a, t) = own(); move |url, to| { *to = free_name(&downloads(), &file_name(&url, to)); a.state::<Web>().tab(&t, |t| t.saved = Some(to.to_string_lossy().into_owned())); true } })
+            .with_download_completed_handler({ let (a, t) = own(); move |_, to, ok| { let _ = a.emit_to("main", "tazuna-browser-saved", json!({"tid": t, "path": to, "ok": ok})); } });
+        #[cfg(target_os = "macos")]
+        let b = { use wry::WebViewBuilderExtDarwin; b.with_data_store_identifier(super::store_id("the browser")).with_user_agent(agent()) };
+        let w = b.build_as_child(&window).map_err(|e| e.to_string())?;
+        os::questions(&w);
+        let id = os::id(&w);
+        VIEWS.with(|v| v.borrow_mut().insert(t.clone(), Rc::new(w)));
+        Ok(id)
+    })??;
+    app.state::<Web>().tab(tid, |t| t.view = id);
+    rest(app);
+    lay(app, tid);
+    Ok(())
+}
+
+/// `look_again`, off the call it is told by (a view cannot be asked while it is telling).
+fn soon(app: &AppHandle, tid: &str) {
+    let (a, t) = (app.clone(), tid.to_string());
+    std::thread::spawn(move || look_again(&a, &t));
+}
+
+fn loaded(app: &AppHandle, tid: &str, finished: bool, url: &str) {
+    if url == "about:blank" { return }
+    app.state::<Web>().tab(tid, |t| {
+        t.loading = !finished;
+        if !finished { t.pages += 1; t.failed.clear(); t.picking = false; }
+        t.url = url.to_string();
+    });
+    let (a, t) = (app.clone(), tid.to_string());
+    std::thread::spawn(move || {
+        look_again(&a, &t);
+        if finished {
+            let (url, title) = a.state::<Web>().tab(&t, |t| (t.url.clone(), t.title.clone()));
+            visited(&url, &title);
+            let t2 = t.clone();
+            let a2 = a.clone();
+            let _ = on_main(&a, move || watch(&a2, &t2));
+        }
+    });
+}
+
+/// What the user does on the page, told by the page itself as it happens (hand.js, `T.watch`): one question that stays open
+/// until there is something to say, and is asked again then. A page that goes ends it.
+fn watch(app: &AppHandle, tid: &str) {
+    let Some(w) = view_of(tid) else { return };
+    let (a, t) = (app.clone(), tid.to_string());
+    os::run(&w, &page_code("return await T.watch();"), move |r| {
+        let Some(v) = r.ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_object) else { return };
+        if v.get("touch").is_some() {
+            if a.state::<Web>().tab(&t, |t| t.holder == "agent") { hold(&a, &t, "taken", ""); }
+        } else if let Some(p) = v.get("pick") {
+            a.state::<Web>().tab(&t, |t| {
+                t.picking = false;
+                if p.is_object() { let mut p = p.clone(); p["id"] = json!(format!("{}-{}", t.run, super::now_ms())); t.picks.push(p); }
+            });
+            tell(&a, &t);
+        } else {
+            soon(&a, &t);
+        }
+        watch(&a, &t);
+    });
+}
+
+/// A window the page opens: a small one (a sign-in's) is one, as the page needs it to be; a link that asks for a new tab
+/// opens in this page.
+fn new_window(app: &AppHandle, tid: &str, url: String, small: bool) -> wry::NewWindowResponse {
+    if small && (url == "about:blank" || web_url(&url).is_some()) { return wry::NewWindowResponse::Allow; }
+    if web_url(&url).is_some() {
+        let (a, t) = (app.clone(), tid.to_string());
+        std::thread::spawn(move || { let _ = with(&a, &t, move |w| w.load_url(&url).map_err(|e| e.to_string())); });
+    }
+    wry::NewWindowResponse::Deny
+}
+
+/// A page's own question (`alert`, `confirm`, `prompt`). The user's page: a window of the system's. The agent's: answered at
+/// once, "no" unless the user has said yes to this press, and told to the agent with its words.
+fn asked(view: usize, kind: &'static str, text: String, first: String, done: Answer) {
+    let Some(app) = APP.get() else { return done(None) };
+    let web = app.state::<Web>();
+    let Some(tid) = web.tabs.lock().unwrap().iter().find(|(_, t)| t.view == view).map(|(k, _)| k.clone()) else { return done(None) };
+    let (mine, yes, url) = web.tab(&tid, |t| (t.holder == "agent", t.yes, t.url.clone()));
+    if mine {
+        web.tab(&tid, |t| t.asked = Some(json!({"kind": kind, "text": text.chars().take(600).collect::<String>(), "yes": yes})));
+        return done(yes.then_some(first));
+    }
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
+    /// The answer is given on the main thread, where it came from (`run_on_main_thread`), wherever the dialog ends.
+    struct Main(Answer);
+    // SAFETY: only moved between the threads, called on the main one
+    unsafe impl Send for Main {}
+    let (done, app) = (Main(done), app.clone());
+    app.dialog().message(text).title(host_of(&url)).buttons(if kind == "alert" { MessageDialogButtons::Ok } else { MessageDialogButtons::OkCancel })
+        .show({ let app = app.clone(); move |ok| { let _ = app.run_on_main_thread(move || { let done = done; (done.0)(ok.then_some(first)); }); } });
+}
+
+fn close(app: &AppHandle, tid: &str) {
+    let t = tid.to_string();
+    let _ = on_main(app, move || VIEWS.with(|v| v.borrow_mut().remove(&t)).is_some());
+}
+
+/// The conversation is closed: its page with it.
+pub fn gone(app: &AppHandle, tid: &str) {
+    if app.state::<Web>().tabs.lock().unwrap().remove(tid).is_some() { close(app, tid); }
+}
+
+/// The window's page loads again, or the window goes.
+pub fn all_gone(app: &AppHandle) {
+    app.state::<Web>().tabs.lock().unwrap().clear();
+    let _ = app.run_on_main_thread(|| VIEWS.with(|v| v.borrow_mut().clear()));
+}
+
+/// Pages nobody used for a while let go of their memory (REST); looked at every few minutes, only while there are any.
+fn rest(app: &AppHandle) {
+    static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::SeqCst;
+    if ON.swap(true, SeqCst) { return }
+    let app = app.clone();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(REST / 6);
+        let old: Vec<String> = app.state::<Web>().tabs.lock().unwrap().iter_mut()
+            .filter(|(_, t)| t.view != 0 && t.place.is_none() && t.holder.is_empty() && t.used.is_none_or(|u| u.elapsed() > REST))
+            .map(|(k, t)| { t.view = 0; k.clone() }).collect();
+        for tid in old { close(&app, &tid); }
+        if app.state::<Web>().tabs.lock().unwrap().values().all(|t| t.view == 0) { ON.store(false, SeqCst); return }
+    });
+}
+
+// ── opening a page ──
+
+fn has_view(app: &AppHandle, tid: &str) -> bool {
+    app.state::<Web>().tab(tid, |t| t.view != 0)
+}
+
+/// Opens an address and waits until it is there to be read: loaded, or drawn and still fetching this or that. Err: in words.
+fn load(app: &AppHandle, tid: &str, url: &str) -> Result<(), String> {
+    let asked = web_url(url).ok_or(NO_PAGE)?;
+    let before = app.state::<Web>().tab(tid, |t| { t.url = asked.to_string(); t.title.clear(); t.failed.clear(); t.loading = true; t.used = Some(Instant::now()); t.pages });
+    tell(app, tid);
+    if has_view(app, tid) {
+        let u = asked.to_string();
+        with(app, tid, move |w| w.load_url(&u).map_err(|e| e.to_string()))??;
+    } else {
+        make(app, tid, asked.as_str()).inspect_err(|e| { app.state::<Web>().tab(tid, |t| { t.loading = false; t.failed = e.clone(); }); tell(app, tid); })?;
+    }
+    arrived(app, tid, before, asked.as_str())
+}
+
+/// Until the page begun after `before` is there.
+fn arrived(app: &AppHandle, tid: &str, before: u64, url: &str) -> Result<(), String> {
+    let from = Instant::now();
+    loop {
+        std::thread::sleep(Duration::from_millis(50));
+        let now = with(app, tid, os::now)?;
+        let pages = app.state::<Web>().tab(tid, |t| t.pages);
+        if !now.loading && from.elapsed() > Duration::from_millis(150) {
+            // (the same page at another place of it begins none)
+            if pages > before || now.url.split('#').next() == url.split('#').next() && pages > 0 { break }
+            let host = host_of(url);
+            let why = if is_local(&host) { format!("Nothing answers at {host}. Is its server running?") } else { format!("{host} could not be reached.") };
+            app.state::<Web>().tab(tid, |t| { t.loading = false; t.failed = why.clone(); t.url = url.to_string(); });
+            tell(app, tid);
+            return Err(why);
+        }
+        // a page that never ends loading (a stream, a slow advertisement) is there once it is drawn
+        if pages > before && from.elapsed() > Duration::from_secs(6) && ask(app, tid, "return document.readyState !== \"loading\";", Duration::from_secs(2)).is_ok_and(|r| r == true) { break }
+        if from.elapsed() > Duration::from_secs(25) { return Err(format!("{} takes too long to answer.", host_of(url))) }
+    }
+    look_again(app, tid);
+    Ok(())
+}
+
+/// The page has come to rest after something was done on it, on whatever page it is now. `more`: something else follows.
+fn settle(app: &AppHandle, tid: &str, before: u64, more: bool) -> Result<(), String> {
+    let (quiet, most) = if more { (70, 900) } else { (220, 2500) };
+    for _ in 0..3 {
+        let r = ask(app, tid, &format!("const r = await T.settle({quiet}, {most}); T.mine = 0; return r;"), Duration::from_secs(8));
+        let now = with(app, tid, os::now)?;
+        if now.loading || r.is_err() {
+            let url = now.url;
+            // (a load that leads nowhere, a download for one, leaves the page as it was)
+            let _ = arrived(app, tid, if now.loading { app.state::<Web>().tab(tid, |t| t.pages) } else { before }, &url);
+            continue;
+        }
+        break;
+    }
+    look_again(app, tid);
+    Ok(())
+}
+
+// ── the window's side ──
+
+/// What the window asks of a conversation's page (lib/browser.ts).
+#[tauri::command]
+pub async fn browser(app: AppHandle, tid: String, msg: Value) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || from_window(&app, &tid, &msg)).await.map_err(|e| e.to_string())?
+}
+
+fn from_window(app: &AppHandle, tid: &str, m: &Value) -> Result<(), String> {
+    let web = app.state::<Web>();
+    let text = |k: &str| m[k].as_str().unwrap_or_default().to_string();
+    // a hand of the user's on a page the agent works on takes it over
+    let mine = || if web.tab(tid, |t| t.holder == "agent") { hold(app, tid, "taken", "") };
+    match m["do"].as_str().unwrap_or_default() {
+        "state" => {
+            tell(app, tid);
+            if web.tab(tid, |t| t.url.is_empty()) {
+                let found = servers();
+                web.tab(tid, |t| t.servers = found);
+                tell(app, tid);
+            }
+        }
+        "place" => return place(app, tid, &m["box"]),
+        "go" => { web_url(&text("url")).ok_or(NO_PAGE)?; mine(); let _ = load(app, tid, &text("url")); }
+        "reload" => {
+            mine();
+            let (url, loading, failed) = web.tab(tid, |t| (t.url.clone(), t.loading, !t.failed.is_empty()));
+            if loading { with(app, tid, |w| os::step(w, "stop"))?; look_again(app, tid); }
+            else if failed || !has_view(app, tid) { let _ = load(app, tid, &url); }
+            else { with(app, tid, |w| w.reload().map_err(|e| e.to_string()))??; }
+        }
+        w @ ("back" | "forward") => { mine(); let w = w.to_string(); with(app, tid, move |v| os::step(v, &w))?; }
+        "size" => { web.tab(tid, |t| t.size = text("size")); tell(app, tid); if web.tab(tid, |t| t.place.is_none()) { lay(app, tid); } }
+        "pick" => {
+            let on = m["on"] == true;
+            ask(app, tid, &format!("return T.pick({on});"), Duration::from_secs(3))?;
+            web.tab(tid, |t| t.picking = on);
+            tell(app, tid);
+        }
+        "unpick" => { let id = text("id"); web.tab(tid, |t| if id.is_empty() { t.picks.clear() } else { t.picks.retain(|p| p["id"] != id.as_str()) }); tell(app, tid); }
+        "take" => mine(),
+        "give" => if web.tab(tid, |t| t.holder == "taken") { hold(app, tid, "agent", "Looking at the page again") },
+        "outside" => return super::open_link(web.tab(tid, |t| t.url.clone())),
+        "site" => {
+            let (host, may) = (text("host"), text("may"));
+            if may == "forget" { return forget(app, tid, &host) }
+            keep(|v| v["sites"][&host]["may"] = json!(if may == "always" { "always" } else { "ask" }));
+            tell(app, tid);
+        }
+        other => return Err(format!("the browser has no “{other}”")),
+    }
+    Ok(())
+}
+
+fn forget(app: &AppHandle, tid: &str, host: &str) -> Result<(), String> {
+    keep(|v| { if let Some(s) = v["sites"].as_object_mut() { s.remove(host); } if let Some(l) = v["lately"].as_array_mut() { l.retain(|p| host_of(p["url"].as_str().unwrap_or_default()) != host); } });
+    // (the store is reached through a page: one is made for it if none is open)
+    if !has_view(app, tid) { make(app, tid, "about:blank")?; }
+    let (tx, rx) = mpsc::channel();
+    let h = host.split(':').next().unwrap_or(host).to_string();
+    with(app, tid, move |w| os::forget(w, &h, tx))?;
+    let _ = rx.recv_timeout(Duration::from_secs(10));
+    if host_of(&app.state::<Web>().tab(tid, |t| t.url.clone())) == host { let _ = with(app, tid, |w| w.reload().map_err(|e| e.to_string())); }
+    tell(app, tid);
+    Ok(())
+}
+
+/// Where the window shows the page now, or that it does not. Under something of the window's (`covered`) a picture of the
+/// page is shown in the frame first (`tazuna-browser-still`) and the view goes then; the other way round when it is free again.
+fn place(app: &AppHandle, tid: &str, b: &Value) -> Result<(), String> {
+    let n = |k: &str| b[k].as_f64().unwrap_or(0.);
+    let new = b.is_object().then(|| Place { x: n("x"), y: n("y"), w: n("w").max(1.), h: n("h").max(1.), r: n("r"), zoom: if n("zoom") > 0. { n("zoom") } else { 1. }, covered: b["covered"] == true });
+    let web = app.state::<Web>();
+    let (was, still, url) = web.tab(tid, |t| { t.used = Some(Instant::now()); (std::mem::replace(&mut t.place, new), t.still, t.url.clone()) });
+    if new.is_some() && !url.is_empty() && !has_view(app, tid) && web.tab(tid, |t| t.failed.is_empty() && !t.loading) {
+        web.tab(tid, |t| t.loading = true);
+        return load(app, tid, &url);
+    }
+    if !has_view(app, tid) { return Ok(()) }
+    match new {
+        Some(p) if p.covered && !still => {
+            // (as it lies now: the picture is of the page in its frame)
+            if was.is_none_or(|w| (w.w, w.h) != (p.w, p.h)) { lay(app, tid); }
+            let shot = picture(app, tid, None, 2.)?;
+            if web.tab(tid, |t| t.place.is_some_and(|p| p.covered)) {
+                let _ = app.emit_to("main", "tazuna-browser-still", json!({"tid": tid, "src": format!("data:image/png;base64,{}", super::base64(&shot.bytes))}));
+                std::thread::sleep(Duration::from_millis(50));
+                web.tab(tid, |t| t.still = t.place.is_some_and(|p| p.covered));
+            }
+        }
+        Some(p) if p.covered => {}
+        _ if still => {
+            web.tab(tid, |t| t.still = false);
+            lay(app, tid);
+            std::thread::sleep(Duration::from_millis(60));
+            let _ = app.emit_to("main", "tazuna-browser-still", json!({"tid": tid, "src": null}));
+        }
+        _ => {}
+    }
+    lay(app, tid);
+    Ok(())
+}
+
+fn picture(app: &AppHandle, tid: &str, part: Option<[f64; 4]>, scale: f64) -> Result<Shot, String> {
+    let (tx, rx) = mpsc::channel();
+    let held = ask(app, tid, "return T.hold(true);", Duration::from_secs(2)).is_ok_and(|n| n != 0);
+    with(app, tid, move |w| os::picture(w, part, scale, tx))?;
+    let shot = rx.recv_timeout(Duration::from_secs(10));
+    if held { let _ = ask(app, tid, "return T.hold(false);", Duration::from_secs(2)); }
+    shot.map_err(|_| "the page could not be drawn".to_string())?
+}
+
+/// Whether the keyboard is in a conversation's page: ⌘W closes the page's tab then, not the conversation.
+pub fn has_keyboard() -> bool {
+    VIEWS.with(|v| v.borrow().values().any(|w| os::has_keyboard(w)))
+}
+
+// ── the agent's side ──
+
+/// A `browse` line of the core's ({"type":"browse","id":n,"do":{…}}): done in a thread of its own, answered with `browsed`.
+pub fn from_core(app: &AppHandle, tid: &str, m: &Value) {
+    let (app, tid, id, m) = (app.clone(), tid.to_string(), m["id"].clone(), m["do"].clone());
+    std::thread::spawn(move || {
+        let answer = act(&app, &tid, &m).unwrap_or_else(|e| json!({"error": e}));
+        let _ = super::write(&app.state::<super::Core>(), &tid, json!({"op": "browsed", "id": id, "answer": answer}));
+    });
+}
+
+/// While the user has the page the agent waits; true: it was given back meanwhile. Err: the turn is over.
+fn turn(app: &AppHandle, tid: &str, run: u64) -> Result<bool, String> {
+    let web = app.state::<Web>();
+    let mut waited = false;
+    loop {
+        let (holder, now) = web.tab(tid, |t| (t.holder, t.run));
+        if now != run { return Err("stopped".into()) }
+        if holder != "taken" { return Ok(waited) }
+        waited = true;
+        std::thread::sleep(Duration::from_millis(80));
+    }
+}
+
+fn act(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
+    let web = app.state::<Web>();
+    let what = m["do"].as_str().unwrap_or_default();
+    let run = web.tab(tid, |t| t.run);
+    match what {
+        // the reply is over (or stopped): the page is the user's again, and whatever still waits ends
+        "end" => {
+            web.tab(tid, |t| t.run += 1);
+            hold(app, tid, "", "");
+            if has_view(app, tid) { let _ = ask(app, tid, "return T.leave();", Duration::from_secs(2)); lay(app, tid); }
+            return Ok(json!({}));
+        }
+        "allow" => { let h = m["host"].as_str().unwrap_or_default().to_string(); keep(|v| v["sites"][&h]["may"] = json!("always")); tell(app, tid); return Ok(json!({})); }
+        "where" => return Ok(web.tab(tid, |t| json!({"url": t.url, "title": t.title, "open": t.view != 0, "size": t.size}))),
+        _ => {}
+    }
+    let given = turn(app, tid, run)?;
+    let doing = m["doing"].as_str().unwrap_or_default();
+    if what == "open" && web.tab(tid, |t| t.view == 0) { let _ = app.emit_to("main", "tazuna-browser-open", tid); }
+    if !matches!(what, "find" | "mark" | "login") { hold(app, tid, "agent", doing); }
+    if what != "open" && !has_view(app, tid) {
+        // (closed after a long rest: the same page again)
+        let url = web.tab(tid, |t| t.url.clone());
+        if url.is_empty() { return Err("no page is open: open one first".into()) }
+        load(app, tid, &url)?;
+    }
+    lay(app, tid);
+    let mut said = done(app, tid, what, m, run)?;
+    if said.is_object() {
+        web.tab(tid, |t| {
+            t.used = Some(Instant::now());
+            said["url"] = json!(t.url);
+            said["title"] = json!(t.title);
+            if let Some(q) = t.asked.take() { said["asked"] = q; }
+            if let Some(f) = t.saved.take() { said["saved"] = json!(f); }
+        });
+        if given || web.tab(tid, |t| t.holder == "taken") { said["given"] = json!(true); }
+    }
+    Ok(said)
+}
+
+const SOON: Duration = Duration::from_secs(5);
+
+fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<Value, String> {
+    let web = app.state::<Web>();
+    let on = || m["on"].as_u64().or_else(|| m["on"].as_str().and_then(|s| s.trim().parse().ok()));
+    let text = m["text"].as_str().unwrap_or_default();
+    let more = m["more"] == true;
+    let before = web.tab(tid, |t| { t.asked = None; t.yes = m["yes"] == true; t.pages });
+    let seen = web.tab(tid, |t| t.place.is_some() && !t.still);
+    let gone = || "that number is not on the page any more: read it again".to_string();
+    match what {
+        "open" => { load(app, tid, m["url"].as_str().unwrap_or_default())?; let _ = settle(app, tid, before + 1, more); Ok(json!({})) }
+        "read" => { let mut r = ask(app, tid, READ, Duration::from_secs(15)); if r.as_ref().is_err_and(|e| e == "gone") { settle(app, tid, before, false)?; r = ask(app, tid, READ, Duration::from_secs(15)); } r }
+        "find" => ask(app, tid, &format!("return T.find({});", on().ok_or_else(gone)?), SOON),
+        "click" | "type" => {
+            if what == "click" || on().is_some() {
+                let k = on().ok_or_else(gone)?;
+                let f = ask(app, tid, &format!("const f = T.find({k}); const e = T.el({k}); if (e?.localName === \"select\") f.options = [...e.options].slice(0, 60).map((o) => o.text.trim()); return f;"), SOON)?;
+                if f["gone"] == true { return Err(gone()) }
+                if f["type"] == "password" && what == "type" { return Err("a password is the user's to type: use login".into()) }
+                if f["type"] == "file" { return Err("a file is chosen here: the user has to do that".into()) }
+                if f["tag"] == "select" {
+                    if what == "click" { return Ok(json!({"name": f["name"], "options": f["options"]})) }
+                    let r = ask(app, tid, &format!("T.mine = 1; return T.choose({k}, {});", json!(text)), SOON)?;
+                    if r["none"].is_array() { return Err(format!("it has no “{text}”, but: {}", r["none"].as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))) }
+                    settle(app, tid, before, more)?;
+                    return Ok(json!({"name": f["name"], "chose": r["chose"]}));
+                }
+                let at = ask(app, tid, &format!("T.mine = 1; const r = await T.at({k}, {}); if (r.px != null && !r.covered && {seen}) await T.go(r); return r;", seen && !more), SOON)?;
+                if at["gone"] == true { return Err(gone()) }
+                if f["off"] == true { return Err(format!("“{}” is switched off on the page right now", f["name"].as_str().unwrap_or_default())) }
+                if at["covered"].is_string() && what == "click" { return Err(format!("“{}” is covered: {}", f["name"].as_str().unwrap_or_default(), at["covered"].as_str().unwrap_or_default())) }
+                turn(app, tid, run)?;
+                // (measured again: the page may have moved under the pointer)
+                let at = ask(app, tid, &format!("const r = await T.at({k}, false); if ({seen}) T.press(); return r;"), SOON)?;
+                if at["gone"] == true { return Err(gone()) }
+                let (x, y) = (at["px"].as_f64().unwrap_or(0.), at["py"].as_f64().unwrap_or(0.));
+                if what == "click" {
+                    let times = if m["twice"] == true { 2 } else { 1 };
+                    with(app, tid, move |w| os::press(w, x, y, times))?;
+                    settle(app, tid, before, more)?;
+                    return Ok(json!({"name": f["name"]}));
+                }
+                with(app, tid, move |w| os::press(w, x, y, 1))?;
+                ask(app, tid, "await T.settle(40, 300); return true;", SOON)?;
+                ask(app, tid, &format!("const e = T.el({k}); if (!e) return false; const own = document.activeElement; return T.ready(e.contains(own) && own !== document.body && !e.isContentEditable ? own : e);"), SOON)?;
+            }
+            let t = text.to_string();
+            with(app, tid, move |w| os::insert(w, &t))?;
+            let k = on().map_or("null".into(), |k| k.to_string());
+            // where the keyboard's way did not reach it, the page's own way (a field that takes no typing at all says so)
+            let said = ask(app, tid, &format!("await T.settle(40, 400); const own = document.activeElement?.shadowRoot?.activeElement ?? document.activeElement, e = (own && own !== document.body ? own : T.el({k})); if (!e) return {{ value: \"\" }}; const want = {}; if (\"value\" in e && T.value(e) !== want && !T.value(e).includes(want)) {{ Object.getOwnPropertyDescriptor(Object.getPrototypeOf(e), \"value\")?.set?.call(e, want); e.dispatchEvent(new InputEvent(\"input\", {{ bubbles: true, data: want, inputType: \"insertText\" }})); }} return {{ value: T.value(e).slice(0, 400), name: T.name(e, 60) }};", json!(text)), SOON)?;
+            if m["enter"] == true { with(app, tid, |w| os::key(w, "Enter", &[]))??; }
+            settle(app, tid, before, more)?;
+            Ok(json!({"name": said["name"], "value": said["value"]}))
+        }
+        "key" => {
+            let (mods, key) = text.rsplit_once('+').filter(|(_, k)| !k.is_empty()).map_or((vec![], text), |(m, k)| (m.split('+').map(|m| m.trim().to_ascii_lowercase()).collect(), k));
+            let (mods, key): (Vec<String>, String) = (mods, key.to_string());
+            ask(app, tid, "T.mine = 1; return true;", SOON)?;
+            for _ in 0..m["times"].as_u64().unwrap_or(1).clamp(1, 50) {
+                let (mods, key) = (mods.clone(), key.clone());
+                with(app, tid, move |w| os::key(w, &key, &mods.iter().map(String::as_str).collect::<Vec<_>>()))??;
+            }
+            settle(app, tid, before, more)?;
+            Ok(json!({}))
+        }
+        "scroll" => {
+            let js = match (on(), text) {
+                (Some(k), _) => format!("const r = await T.at({k}, {seen}); return !r.gone;"),
+                (_, "down" | "up" | "top" | "bottom") => format!("return T.scroll({});", json!(text)),
+                _ => format!("return T.words({});", json!(text)),
+            };
+            if ask(app, tid, &js, SOON)? != true { return Err(on().map_or_else(|| format!("“{text}” is not on the page"), |_| gone())) }
+            settle(app, tid, before, more)?;
+            Ok(json!({}))
+        }
+        "look" => look(app, tid, on(), m),
+        "size" => {
+            if !SIZES.iter().any(|s| s.0 == text) { return Err("a size is phone, tablet, desktop or fit".into()) }
+            web.tab(tid, |t| t.size = text.to_string());
+            tell(app, tid);
+            if web.tab(tid, |t| t.place.is_none()) { lay(app, tid); }
+            std::thread::sleep(Duration::from_millis(if seen { 260 } else { 30 }));
+            settle(app, tid, before, more)?;
+            let (w, h) = with(app, tid, |w| os::now(w).size)?;
+            Ok(json!({"size": [w.round(), h.round()]}))
+        }
+        "back" => { with(app, tid, |w| os::step(w, "back"))?; std::thread::sleep(Duration::from_millis(60)); settle(app, tid, before, more)?; Ok(json!({})) }
+        "wait" => {
+            let most = Duration::from_millis(m["ms"].as_u64().unwrap_or(10_000).min(30_000));
+            let from = Instant::now();
+            while from.elapsed() < most {
+                turn(app, tid, run)?;
+                if !text.is_empty() && ask(app, tid, &format!("return document.body.innerText.toLowerCase().includes({}.toLowerCase());", json!(text)), SOON).is_ok_and(|r| r == true) { return Ok(json!({})) }
+                std::thread::sleep(Duration::from_millis(200).min(most.saturating_sub(from.elapsed())));
+            }
+            if text.is_empty() { Ok(json!({})) } else { Err(format!("“{text}” did not appear")) }
+        }
+        "design" => { let el = on().map_or("null".to_string(), |k| format!("T.el({k})")); ask(app, tid, &DESIGN.replacen("$el", &el, 1), Duration::from_secs(20)).map(|t| json!({"design": t})) }
+        "files" => files(app, tid, m),
+        // a question about a place on the page: it is marked there, and a picture of it goes along where nobody sees the page
+        "mark" => {
+            let Some(k) = on() else { let _ = ask(app, tid, "return T.mark(null);", SOON); hold(app, tid, "agent", ""); return Ok(json!({})) };
+            hold(app, tid, "asks", "");
+            let at = ask(app, tid, &format!("return await T.mark({k});"), SOON)?;
+            if at == false { return Err(gone()) }
+            if seen { return Ok(json!({"seen": true})) }
+            let (w, h) = with(app, tid, |w| os::now(w).size)?;
+            let (n, wide, high) = (|k: &str| at[k].as_f64().unwrap_or(0.), 460f64.min(w), 260f64.min(h));
+            let part = [(n("x") + n("w") / 2. - wide / 2.).clamp(0., w - wide), (n("y") + n("h") / 2. - high / 2.).clamp(0., h - high), wide, high];
+            Ok(json!({"shot": format!("data:image/png;base64,{}", super::base64(&picture(app, tid, Some(part), 1.6)?.bytes))}))
+        }
+        "login" => login(app, tid, run),
+        other => Err(format!("the browser has no “{other}”")),
+    }
+}
+
+/// About what a page as a whole may cost a model that sees: a megapixel, some 1,300 tokens on Claude, however large it is.
+const PIXELS: f64 = 1.0e6;
+
+/// The page as a picture, or one thing on it; several over a time (`times`, `over` ms) share the same room.
+fn look(app: &AppHandle, tid: &str, on: Option<u64>, m: &Value) -> Result<Value, String> {
+    let (w, h) = with(app, tid, |w| os::now(w).size)?;
+    let part = match on {
+        None => None,
+        Some(k) => {
+            let r = ask(app, tid, &format!("return await T.at({k}, false);"), SOON)?;
+            if r["gone"] == true { return Err("that number is not on the page any more: read it again".into()) }
+            let n = |k: &str| r[k].as_f64().unwrap_or(0.);
+            let (x, y) = ((n("x") - 12.).max(0.), (n("y") - 12.).max(0.));
+            Some([x, y, (n("x") + n("w") + 12.).min(w) - x, (n("y") + n("h") + 12.).min(h) - y]).filter(|p| p[2] > 4. && p[3] > 4.)
+        }
+    };
+    let times = m["times"].as_u64().unwrap_or(1).clamp(1, 9);
+    let every = Duration::from_millis(m["over"].as_u64().unwrap_or(900).min(20_000)) / times.saturating_sub(1).max(1) as u32;
+    let (pw, ph) = part.map_or((w, h), |p| (p[2], p[3]));
+    let scale = (PIXELS / times as f64 / (pw * ph)).sqrt().min(2.);
+    // (its own pointer is not part of the page)
+    let _ = ask(app, tid, "return T.show(false);", SOON);
+    let (mut all, from) = (vec![], Instant::now());
+    for n in 0..times as u32 {
+        std::thread::sleep((every * n).saturating_sub(from.elapsed()));
+        let at = from.elapsed().as_millis() as u64;
+        match picture(app, tid, part, scale) {
+            Ok(s) => all.push(json!({"at": at, "png": super::base64(&s.bytes), "size": s.size})),
+            Err(e) => { let _ = ask(app, tid, "return T.show(true);", SOON); return Err(e) }
+        }
+    }
+    let _ = ask(app, tid, "return T.show(true);", SOON);
+    Ok(json!({"pictures": all, "page": [w.round(), h.round()]}))
+}
+
+/// The user signs in: over when the place for a password is gone and the page has moved on from its sign-in, or the core asks
+/// for something else (the user said so).
+fn login(app: &AppHandle, tid: &str, run: u64) -> Result<Value, String> {
+    hold(app, tid, "login", "");
+    let web = app.state::<Web>();
+    let mut quiet: Option<Instant> = None;
+    loop {
+        std::thread::sleep(Duration::from_millis(400));
+        let (holder, now, url) = web.tab(tid, |t| (t.holder, t.run, t.url.clone()));
+        if now != run { return Err("stopped".into()) }
+        if holder != "login" { return Ok(json!({"in": "said"})) }
+        let inside = ask(app, tid, "const s = [...document.querySelectorAll(\"input[type=password], input[autocomplete=one-time-code]\")].some((e) => e.checkVisibility()); return { form: s, ready: document.readyState !== \"loading\" };", SOON)
+            .is_ok_and(|r| r["form"] == false && r["ready"] == true) && !signing(&url) && !web.tab(tid, |t| t.loading);
+        if !inside { quiet = None; continue }
+        if quiet.get_or_insert_with(Instant::now).elapsed() > Duration::from_millis(1100) {
+            let host = host_of(&url);
+            if !is_local(&host) { keep(|v| v["sites"][&host]["in"] = json!(true)); }
+            tell(app, tid);
+            return Ok(json!({"in": "seen"}));
+        }
+    }
+}
+
+/// An address that is a step of signing in.
+fn signing(url: &str) -> bool {
+    let u = url.to_ascii_lowercase();
+    let after = u.split_once("://").map_or(u.as_str(), |(_, r)| r);
+    let (host, path) = after.split_once('/').unwrap_or((after, ""));
+    let path = path.split(['?', '#']).next().unwrap_or_default();
+    ["accounts.", "login.", "auth.", "signin.", "sso.", "id."].iter().any(|p| host.starts_with(p))
+        || path.split(['/', '.', '-', '_']).any(|p| matches!(p, "login" | "signin" | "logon" | "auth" | "oauth" | "oauth2" | "sso" | "2fa" | "mfa" | "otp" | "challenge" | "checkpoint" | "verify"))
+        || ["sign-in", "sign_in", "log-in", "log_in", "two-factor", "two_factor"].iter().any(|w| path.contains(w))
+}
+
+// ── files a page loaded, for the project ──
+
+const FILE_MAX: usize = 64 << 20;
+
+/// Each address fetched into `dir` (the core's, outside the project; it puts them where they belong): by tazuna itself first,
+/// without the user's cookies; what the site gives only to its page, through the page.
+fn files(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
+    let dir = PathBuf::from(m["dir"].as_str().unwrap_or_default());
+    if !dir.is_absolute() || !dir.is_dir() { return Err("no folder to put them in".into()) }
+    let page = app.state::<Web>().tab(tid, |t| t.url.clone());
+    let base = web_url(&page).ok_or("no page is open")?;
+    let mut out = vec![];
+    for u in m["urls"].as_array().into_iter().flatten().filter_map(Value::as_str).take(60) {
+        let full = if u.starts_with("data:") || u.starts_with("blob:") { u.to_string() } else { base.join(u).map(|u| u.to_string()).unwrap_or_default() };
+        let got = if full.starts_with("http") { tauri::async_runtime::block_on(fetch(&full, &page)) } else { Err(String::new()) };
+        let got = got.or_else(|why| {
+            let r = ask(app, tid, &format!("const r = await fetch({}); if (!r.ok) throw new Error(\"the site answered with an error (\" + r.status + \")\"); const b = new Uint8Array(await r.arrayBuffer()); if (b.length > {FILE_MAX}) throw new Error(\"larger than 64 MB\"); let s = \"\"; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return {{ type: r.headers.get(\"content-type\") ?? \"\", b64: btoa(s) }};", json!(full)), Duration::from_secs(60));
+            r.map(|r| (unbase64(r["b64"].as_str().unwrap_or_default()), r["type"].as_str().unwrap_or_default().to_string())).map_err(|e| if why.is_empty() { e } else { why })
+        });
+        out.push(match got {
+            Err(e) => json!({"url": u, "error": e}),
+            Ok((bytes, kind)) => {
+                let to = free_name(&dir, &with_ending(&file_name(&full, &PathBuf::new()), &kind));
+                match std::fs::write(&to, &bytes) { Ok(()) => json!({"url": u, "path": to, "bytes": bytes.len()}), Err(e) => json!({"url": u, "error": e.to_string()}) }
+            }
+        });
+    }
+    Ok(json!({"files": out}))
+}
+
+async fn fetch(url: &str, page: &str) -> Result<(Vec<u8>, String), String> {
+    if rustls::crypto::CryptoProvider::get_default().is_none() { let _ = rustls::crypto::ring::default_provider().install_default(); }
+    let said = |e: reqwest::Error| if e.is_timeout() { "the site did not answer in time" } else { "the site could not be reached" }.to_string();
+    let client = reqwest::Client::builder().user_agent(concat!("tazuna/", env!("CARGO_PKG_VERSION"))).redirect(reqwest::redirect::Policy::limited(5)).timeout(Duration::from_secs(60)).build().map_err(said)?;
+    let mut r = client.get(url).header("referer", page).send().await.map_err(said)?;
+    if !r.status().is_success() { return Err(format!("the site answered with an error ({})", r.status().as_u16())) }
+    let kind = r.headers().get("content-type").and_then(|t| t.to_str().ok()).unwrap_or_default().to_string();
+    let mut bytes = vec![];
+    while let Some(part) = r.chunk().await.map_err(said)? {
+        if bytes.len() + part.len() > FILE_MAX { return Err("larger than 64 MB".into()) }
+        bytes.extend_from_slice(&part);
+    }
+    Ok((bytes, kind))
+}
+
+fn unbase64(s: &str) -> Vec<u8> {
+    let six = |b: u8| match b { b'A'..=b'Z' => b - b'A', b'a'..=b'z' => b - b'a' + 26, b'0'..=b'9' => b - b'0' + 52, b'+' => 62, _ => 63 } as u32;
+    let b: Vec<u8> = s.bytes().filter(|b| *b != b'=').collect();
+    b.chunks(4).flat_map(|c| { let n = c.iter().fold(0, |n, b| n << 6 | six(*b)) << (6 * (4 - c.len())); (0..c.len().saturating_sub(1)).map(move |i| (n >> (16 - 8 * i)) as u8).collect::<Vec<_>>() }).collect()
+}
+
+/// A file's name from its address, in letters every system takes; never a path.
+fn file_name(url: &str, given: &std::path::Path) -> String {
+    let own = given.file_name().map(|n| n.to_string_lossy().into_owned());
+    let last = own.or_else(|| web_url(url).and_then(|u| u.path_segments().and_then(|mut s| s.next_back().map(str::to_string)))).unwrap_or_default();
+    let name: String = last.chars().map(|c| if c.is_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') { c } else { '-' }).collect();
+    let name = name.trim_matches(|c| matches!(c, '.' | ' ')).chars().rev().take(90).collect::<Vec<_>>().into_iter().rev().collect::<String>();
+    if name.is_empty() { "file".into() } else { name }
+}
+
+/// A name without an ending gets its kind's.
+fn with_ending(name: &str, kind: &str) -> String {
+    if name.rsplit_once('.').is_some_and(|(n, e)| !n.is_empty() && (1..=5).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric())) { return name.into() }
+    const ENDS: [(&str, &str); 20] = [("audio/mpeg", "mp3"), ("audio/ogg", "ogg"), ("audio/wav", "wav"), ("audio/x-wav", "wav"), ("audio/mp4", "m4a"), ("audio/webm", "weba"), ("video/mp4", "mp4"), ("video/webm", "webm"), ("image/png", "png"), ("image/jpeg", "jpg"), ("image/webp", "webp"), ("image/gif", "gif"), ("image/svg+xml", "svg"), ("image/avif", "avif"), ("font/woff2", "woff2"), ("font/woff", "woff"), ("model/gltf-binary", "glb"), ("application/json", "json"), ("text/css", "css"), ("text/javascript", "js")];
+    let kind = kind.split(';').next().unwrap_or_default().trim();
+    ENDS.iter().find(|(k, _)| *k == kind).map_or_else(|| name.to_string(), |(_, e)| format!("{name}.{e}"))
+}
+
+fn free_name(dir: &std::path::Path, name: &str) -> PathBuf {
+    let (stem, end) = name.rsplit_once('.').filter(|(s, _)| !s.is_empty()).map_or((name.to_string(), String::new()), |(s, e)| (s.to_string(), format!(".{e}")));
+    (1..).map(|n| dir.join(if n == 1 { name.to_string() } else { format!("{stem}-{n}{end}") })).find(|p| !p.exists()).unwrap_or_else(|| dir.join(name))
+}
+
+fn downloads() -> PathBuf {
+    let d = super::home_dir().join("Downloads");
+    if d.is_dir() { d } else { super::home_dir() }
+}
+
+// ── what runs on this computer (the empty tab's list) ──
+
+/// Servers a page can be opened from: what listens on this computer and is somebody's project (its program's folder names
+/// it), the lowest ports first.
+fn servers() -> Vec<Value> {
+    #[cfg(unix)]
+    {
+        let run = |args: &[&str]| std::process::Command::new("lsof").args(args).stderr(std::process::Stdio::null()).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+        let found = listening(&run(&["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]));
+        let home = super::home_dir();
+        found.into_iter().filter_map(|(pid, program, port)| {
+            let dir = run(&["-a", "-p", &pid.to_string(), "-d", "cwd", "-Fn"]);
+            let dir = PathBuf::from(dir.lines().find_map(|l| l.strip_prefix('n'))?);
+            // (a program of the system's or an app's runs in "/" or in the home folder)
+            (dir.starts_with(&home) && dir != home && !dir.starts_with(home.join("Library"))).then(|| json!({"url": format!("http://localhost:{port}/"), "what": format!("{}, {program}", dir.file_name().unwrap_or_default().to_string_lossy())}))
+        }).take(6).collect()
+    }
+    #[cfg(not(unix))]
+    Vec::new()
+}
+
+/// `lsof -Fpcn`: each process by its number and name, then what it listens on.
+#[cfg_attr(not(unix), allow(dead_code))]
+fn listening(said: &str) -> Vec<(u32, String, u16)> {
+    let (mut pid, mut program, mut out) = (0, String::new(), Vec::<(u32, String, u16)>::new());
+    for l in said.lines() {
+        match l.split_at_checked(1) {
+            Some(("p", n)) => pid = n.parse().unwrap_or(0),
+            Some(("c", n)) => program = n.to_string(),
+            Some(("n", at)) => if let Some(port) = at.rsplit(':').next().and_then(|p| p.parse().ok()) {
+                if pid != 0 && port >= 1024 && !out.iter().any(|(_, _, p)| *p == port) { out.push((pid, program.clone(), port)); }
+            },
+            _ => {}
+        }
+    }
+    out.sort_by_key(|(_, _, p)| *p);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn addresses_are_told_apart() {
+        for l in ["localhost", "localhost:5173", "127.0.0.1:80", "[::1]:3000", "shop.localhost:8080"] { assert!(is_local(l), "{l}"); }
+        for l in ["localhost.example", "example.com", "127.0.0.1.example.com", "10.0.0.2", ""] { assert!(!is_local(l), "{l}"); }
+        assert_eq!(host_of("https://x.example:8443/a?b"), "x.example:8443");
+        assert_eq!(host_of("https://x.example:443/a"), "x.example");
+        for no in ["file:///etc/hosts", "javascript:alert(1)", "tauri://localhost", "x", ""] { assert!(web_url(no).is_none() && host_of(no).is_empty(), "{no}"); }
+        for s in ["https://accounts.example.com/v3/x", "https://a.example/login", "https://a.example/u/sign-in?next=/", "https://a.example/oauth/authorize"] { assert!(signing(s), "{s}"); }
+        for s in ["https://a.example/", "https://a.example/catalogue", "https://a.example/home?from=login", "https://ideas.example/authors"] { assert!(!signing(s), "{s}"); }
+    }
+
+    #[test]
+    fn files_get_plain_names() {
+        let n = |u: &str| file_name(u, std::path::Path::new(""));
+        assert_eq!((n("https://a.example/s/theme.mp3?v=2").as_str(), n("https://a.example/").as_str(), n("https://a.example/a%2F..%2Fb").as_str()), ("theme.mp3", "file", "a-2F..-2Fb"));
+        assert_eq!(file_name("https://a.example/x", std::path::Path::new("/tmp/../report.pdf")), "report.pdf");
+        assert_eq!((with_ending("theme", "audio/mpeg; x=1"), with_ending("a.png", "audio/mpeg"), with_ending("a", "x/y")), ("theme.mp3".into(), "a.png".into(), "a".into()));
+        let dir = std::env::temp_dir().join(format!("tz-web-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("a.png"), b"x").unwrap();
+        assert_eq!(free_name(&dir, "a.png"), dir.join("a-2.png"));
+        assert_eq!(free_name(&dir, "b"), dir.join("b"));
+        std::fs::remove_dir_all(&dir).unwrap();
+        for b in [&b""[..], b"f", b"fo", b"foo", b"\x00\xff\x10\x80"] { assert_eq!(unbase64(&crate::base64(b)), b); }
+    }
+
+    #[test]
+    fn what_listens_is_found_once() {
+        let said = "p10\ncnode\nf20\nn*:5173\nf21\nn[::1]:5173\np11\ncpostgres\nf3\nn127.0.0.1:5432\np12\ncrapportd\nn*:80\n";
+        assert_eq!(listening(said), vec![(10, "node".into(), 5173), (11, "postgres".into(), 5432)]);
+        assert!(listening("").is_empty() && listening("garbage\n\n").is_empty());
+    }
+
+    #[test]
+    fn sites_come_with_their_permission() {
+        let v = json!({"sites": {"b.example": {"may": "ask"}, "a.example": {"may": "ask", "in": true}, "c.example": {"may": "always"}, "d.example": {}}});
+        let all = sites(&v);
+        assert_eq!(all.iter().map(|s| s["host"].as_str().unwrap()).collect::<Vec<_>>(), ["c.example", "a.example", "b.example", "d.example", "localhost"]);
+        assert!(all[3]["may"] == "ask" && all[1]["signedIn"] == true && all[4]["local"] == true);
+        assert_eq!(sites(&json!({})).len(), 1);
+    }
+}

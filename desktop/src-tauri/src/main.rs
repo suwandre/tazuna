@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 mod pty;
+mod web;
 
 #[cfg(unix)]
 static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -93,6 +94,8 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
     if let Some(p) = PATH.get_or_init(login_path) {
         cmd.env("PATH", p);
     }
+    // the agent gets the browser tool only where there is a window to show its page in (web.rs)
+    cmd.env("TAZUNA_BROWSER", "1");
     if let Some(p) = profile {
         cmd.args(["--profile", &p]);
     }
@@ -113,7 +116,12 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
-                let _ = app.emit("tazuna-view", serde_json::json!({"tid": t, "msg": v}));
+                // (the core asks the shell for something on a page: not the window's)
+                if v["type"] == "browse" {
+                    web::from_core(&app, &t, &v);
+                } else {
+                    let _ = app.emit("tazuna-view", serde_json::json!({"tid": t, "msg": v}));
+                }
             }
         }
         let mine = app.state::<Core>().threads.lock().unwrap().get(&t).is_some_and(|(r, ..)| *r == run);
@@ -136,8 +144,9 @@ fn saved_pick(m: &serde_json::Value) -> Option<serde_json::Value> {
 
 /// Ends thread `tid`'s core (its conversation stays in the lists, resumable).
 #[tauri::command]
-async fn stop(core: State<'_, Core>, tid: String) -> Result<(), String> {
+async fn stop(app: AppHandle, core: State<'_, Core>, tid: String) -> Result<(), String> {
     stop_thread(&core, &tid);
+    web::gone(&app, &tid);
     Ok(())
 }
 
@@ -2093,11 +2102,17 @@ fn console_store(app: &AppHandle, c: &Console) -> Result<std::path::PathBuf, Str
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("console").join(slug(c.name)))
 }
 
+/// This Mac's system version ("26.6"), asked once.
+#[cfg(target_os = "macos")]
+fn mac_version() -> Option<&'static str> {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| Command::new("/usr/bin/sw_vers").arg("-productVersion").output().ok().and_then(|o| String::from_utf8(o.stdout).ok()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())).as_deref()
+}
+
 /// macOS 14 or later: before it WebKit has no store of a window's own, and a console window would share the main window's.
 #[cfg(target_os = "macos")]
 fn own_stores() -> Result<(), String> {
-    let v = Command::new("/usr/bin/sw_vers").arg("-productVersion").output().ok().and_then(|o| String::from_utf8(o.stdout).ok()).unwrap_or_default();
-    if v.split('.').next().and_then(|m| m.trim().parse::<u32>().ok()).unwrap_or(0) < 14 {
+    if mac_version().and_then(|v| v.split('.').next()?.parse::<u32>().ok()).unwrap_or(0) < 14 {
         return Err("Reading a provider's console needs macOS 14 or later.".into());
     }
     Ok(())
@@ -2492,6 +2507,7 @@ fn window_gone(w: &tauri::Window) {
     if w.label() == "main" {
         stop_all(&w.state::<Core>());
         w.state::<std::sync::Arc<pty::Ptys>>().kill_all();
+        web::all_gone(w.app_handle());
         for (label, cw) in w.app_handle().webview_windows() {
             if label.starts_with("console-") || label.starts_with("popup-") {
                 let _ = cw.destroy();
@@ -2583,7 +2599,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--phone-host") {
         std::process::exit(unseen(&["phone", "host", "--stay"]));
     }
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill, web::browser];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
@@ -2639,7 +2655,8 @@ fn main() {
                     if e.id().0 == "close" {
                         match app.webview_windows().into_values().find(|w| w.is_focused().unwrap_or(false)) {
                             Some(w) if w.label() != "main" => { let _ = w.close(); }
-                            Some(_) => { let _ = app.emit_to("main", "menu", "close"); }
+                            // (with the keyboard in the browser's page it is that tab's)
+                            Some(_) => { let _ = app.emit_to("main", "menu", if web::has_keyboard() { "close-page" } else { "close" }); }
                             None => {}
                         }
                         return;
@@ -2654,6 +2671,7 @@ fn main() {
         .manage(Downloaded::default())
         .manage(Consoles::default())
         .manage(Leaving::default())
+        .manage(web::Web::default())
         .manage(std::sync::Arc::new(pty::Ptys::default()))
         // the page loading again (Settings' safe mode, WebKit bringing back a crashed page, a development reload) can reach
         // none of the old page's terminals and conversations: they end. A conversation's process went on without a window,
@@ -2661,6 +2679,7 @@ fn main() {
         .on_page_load(|w, p| {
             if w.label() == "main" && p.event() == tauri::webview::PageLoadEvent::Started {
                 w.state::<std::sync::Arc<pty::Ptys>>().kill_all();
+                web::all_gone(w.app_handle());
                 // taken now, before the new page starts its own; waited for off this thread, which draws the window
                 let old = take_all(&w.state::<Core>());
                 std::thread::spawn(move || quit_all(old));
