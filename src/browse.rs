@@ -116,9 +116,11 @@ impl Browse {
             }
         }
         let mut out = lines.iter().enumerate().map(|(i, l)| if lines.len() > 1 && !l.starts_with('(') { format!("{}. {l}", i + 1) } else { l.clone() }).collect::<Vec<_>>().join("\n");
+        let mut got = false;
         if read.is_some() || moved {
             match self.reading(w) {
                 Ok(page) => {
+                    got = true;
                     let said = self.tell(page, read.as_deref());
                     // (it asked to see it: the text comes along only where it is short)
                     if read.is_none() && shown && said.len() > 1500 {
@@ -141,7 +143,7 @@ impl Browse {
             out.push_str(&extra);
         }
         // (told with the first page it gets, and again where it did not know what to do)
-        if !self.url.is_empty() && !std::mem::replace(&mut self.guided, true) || failed && out.contains(NO_ACTION) {
+        if got && !std::mem::replace(&mut self.guided, true) || failed && out.contains(NO_ACTION) {
             out.push_str("\n\n");
             out.push_str(GUIDE);
         }
@@ -269,12 +271,12 @@ impl Browse {
                     }
                 }
                 let size = &r["page"];
-                Ok(format!("looked{}{}", if all.len() > 1 { format!(" {} times, at {}", all.len(), at.join(", ")) } else { String::new() }, if one.is_none() { format!(", the page is {} × {} px", size[0], size[1]) } else { String::new() }))
+                Ok(format!("looked{}{}", if all.len() > 1 { format!(" {} times, at {}", all.len(), at.join(", ")) } else { String::new() }, if one.is_none() { format!(", the page is {} px", wide(size)) } else { String::new() }))
             }
             "size" => {
                 let to = if said.is_empty() { words(&a["on"]).unwrap_or_default() } else { said };
                 let r = w.page(json!({"do": "size", "text": to, "more": more, "doing": if to == "fit" { "Trying it as wide as the panel".to_string() } else { format!("Trying it as wide as a {to}") }}))?;
-                Ok(format!("it is {} × {} px now", r["size"][0], r["size"][1]))
+                Ok(format!("it is {} px now", wide(&r["size"])))
             }
             "back" => {
                 let r = self.did(w.page(json!({"do": "back", "more": more, "doing": "Going back"}))?);
@@ -562,6 +564,12 @@ fn cut(s: &str, n: usize) -> String {
 
 fn whole(s: &str) -> String {
     if s.len() <= MOST { s.to_string() } else { let mut n = MOST; while !s.is_char_boundary(n) { n -= 1; } format!("{}\n(cut here: read on=\"a word\" for a part of it)", &s[..n]) }
+}
+
+/// A size as it is said, "390 × 760".
+fn wide(size: &Value) -> String {
+    let n = |i: usize| size[i].as_f64().unwrap_or(0.).round();
+    format!("{} × {}", n(0), n(1))
 }
 
 /// An address as it is shown: without https://.
@@ -907,7 +915,7 @@ mod tests {
                 "read" => json!({"lines": *self.lines.borrow(), "title": "T"}),
                 "find" => { let l = self.lines.borrow(); let l: Vec<String> = l.iter().map(|l| l.to_string()).collect(); let (_, n) = usable(&l).into_iter().find(|(k, _)| json!(k) == v["on"]).ok_or("x")?; json!({"name": n, "tag": "button", "type": if n == "Password" { "password" } else { "" }}) }
                 "type" => json!({"value": v["text"]}),
-                "look" => json!({"pictures": [{"png": "aGk=", "at": 0}], "page": [500, 400]}),
+                "look" => json!({"pictures": [{"png": "aGk=", "at": 0}], "page": [500.0, 400.4]}),
                 "size" => json!({"size": [390, 760]}),
                 "design" => json!({"design": "fills: #fff"}),
                 _ => json!({}),
@@ -942,6 +950,7 @@ mod tests {
         assert!(t.contains("# Shelf\n[1 button") && !t.contains("[6 button"), "{t}");
         assert!(run(&mut b, &f, json!([{"do": "read", "on": "zebra"}]), "auto").0.contains("“zebra” is not on the page"));
         // a picture or a size alone brings no text along
+        assert!(run(&mut b, &f, json!([{"do": "look"}]), "auto").0.starts_with("looked, the page is 500 × 400 px\npicture: "));
         assert_eq!(run(&mut b, &f, json!([{"do": "size", "text": "phone"}]), "auto").0, "it is 390 × 760 px now");
     }
 
@@ -972,6 +981,7 @@ mod tests {
         let (mut b, f) = (Browse::default(), Fake { no: true, ..page(&SHOP) });
         let (t, bad) = run(&mut b, &f, json!([{"do": "open", "on": "murmur.example"}, {"do": "read"}]), "auto");
         assert!(bad && t.contains("does not want you on murmur.example") && t.contains("(not done after that: read)") && f.done.borrow().is_empty(), "{t}");
+        assert!(!t.contains(GUIDE), "nothing to use it on");
         // for good: the window keeps it
         let (mut b, f) = (Browse::default(), Fake { always: true, ..page(&SHOP) });
         run(&mut b, &f, json!([{"do": "open", "on": "murmur.example"}]), "auto");

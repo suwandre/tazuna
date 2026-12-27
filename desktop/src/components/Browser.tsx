@@ -55,7 +55,7 @@ function Address({ p, onGo, onReload }: { p: Page; onGo: (url: string) => void; 
       className="relative mx-1 flex h-7 min-w-0 flex-1 items-center gap-1.5 rounded-[7px] border border-line bg-field pl-2 pr-0.5 text-[12.5px] focus-within:border-accent">
       <Mark size={13} strokeWidth={1.5} className="flex-none text-faint" />
       <input ref={box} data-address aria-label="Address" spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder="Search or type an address" value={typed ?? p.url}
-        onFocus={(e) => { const el = e.currentTarget; setTyped(p.url); requestAnimationFrame(() => el.select()); }} onBlur={() => setTyped(null)} onChange={(e) => setTyped(e.target.value)}
+        onFocus={(e) => { const el = e.currentTarget; setTyped(p.url); requestAnimationFrame(() => { if (document.activeElement === el) el.select(); }); }} onBlur={() => setTyped(null)} onChange={(e) => setTyped(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setTyped(null); e.currentTarget.blur(); } }}
         className={`min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint ${typed === null && p.url ? "text-transparent" : ""}`} />
       {typed === null && p.url && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[27px] right-7 flex items-center overflow-hidden whitespace-nowrap"><span className="text-ink">{host}</span><span className="min-w-0 truncate text-muted">{rest}</span></span>}

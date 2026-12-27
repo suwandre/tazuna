@@ -50,7 +50,9 @@ const ask = (tid: string, msg: Record<string, unknown>) => invoke("browser", { t
 /** What the user asked for and did not get is said (an address that is none, a page that is gone). */
 const said = (tid: string, msg: Record<string, unknown>) => invoke("browser", { tid, msg }).then(() => {}, (e) => { toast(String(e), { kind: "error", key: "browser" }); });
 export const browser = {
-  open: (tid: string) => ask(tid, { do: "state" }), go: (tid: string, url: string) => said(tid, { do: "go", url }), back: (tid: string) => said(tid, { do: "back" }), forward: (tid: string) => said(tid, { do: "forward" }),
+  open: (tid: string) => ask(tid, { do: "state" }),
+  /** then the keyboard is the page's, as in any browser, unless something of the window's has it by then */
+  go: (tid: string, url: string) => said(tid, { do: "go", url }).then(() => { if (document.hasFocus() && (document.activeElement ?? document.body) === document.body && pages.get(tid)?.url) ask(tid, { do: "keys" }); }), back: (tid: string) => said(tid, { do: "back" }), forward: (tid: string) => said(tid, { do: "forward" }),
   reload: (tid: string) => said(tid, { do: "reload" }), size: (tid: string, size: PageSize) => ask(tid, { do: "size", size }), pick: (tid: string, on: boolean) => said(tid, { do: "pick", on }), unpick: (tid: string, id: string) => ask(tid, { do: "unpick", id }),
   /** the page taken from the agent, and given back to it */
   take: (tid: string) => ask(tid, { do: "take" }), give: (tid: string) => ask(tid, { do: "give" }),

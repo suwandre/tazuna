@@ -198,6 +198,8 @@ fn lay(app: &AppHandle, tid: &str) {
             Some(p) => (Some((p.x, p.y)), p.w, p.h, p.zoom),
             None => { let s = SIZES.iter().find(|s| s.0 == size).unwrap_or(&SIZES[0]); (None, s.1, s.2, 1.) }
         };
+        // (a page that goes out of sight with the keyboard in it left the window without one)
+        if (place.is_none() || still) && os::has_keyboard(w) { os::keyboard_back(&main); }
         os::put(w, os::window(&main), at.filter(|_| !away && !(still && busy)), (wide, high));
         let _ = w.zoom(zoom);
         os::round(w, place.map_or(0., |p| p.r));
@@ -246,6 +248,7 @@ fn make(app: &AppHandle, tid: &str, url: &str) -> Result<(), String> {
         let b = { use wry::WebViewBuilderExtDarwin; b.with_data_store_identifier(super::store_id("the browser")).with_user_agent(agent()) };
         let w = b.build_as_child(&window).map_err(|e| e.to_string())?;
         os::questions(&w);
+        os::no_keyboard_by_itself(&w);
         let id = os::id(&w);
         VIEWS.with(|v| v.borrow_mut().insert(t.clone(), Rc::new(w)));
         Ok(id)
@@ -472,6 +475,7 @@ fn from_window(app: &AppHandle, tid: &str, m: &Value) -> Result<(), String> {
         "unpick" => { let id = text("id"); web.tab(tid, |t| if id.is_empty() { t.picks.clear() } else { t.picks.retain(|p| p["id"] != id.as_str()) }); tell(app, tid); }
         "take" => mine(),
         "give" => if web.tab(tid, |t| t.holder == "taken") { hold(app, tid, "agent", "Looking at the page again") },
+        "keys" => { let a = app.clone(); with(app, tid, move |w| if let Some(main) = a.get_webview_window("main") { os::keyboard(w, os::window(&main)) })?; }
         "outside" => return super::open_link(web.tab(tid, |t| t.url.clone())),
         "site" => {
             let (host, may) = (text("host"), text("may"));

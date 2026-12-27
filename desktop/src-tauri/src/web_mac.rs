@@ -335,6 +335,33 @@ pub fn has_keyboard(w: &wry::WebView) -> bool {
     v.window().and_then(|w| w.firstResponder()).is_some_and(|r| std::ptr::addr_eq(Retained::as_ptr(&r), Retained::as_ptr(&v)))
 }
 
+/// The keyboard is the user's: a page that puts its cursor somewhere by itself, or because the agent types there, does not
+/// take it from what they are writing (WebKit gives a page the whole window's keyboard for a `focus()`). A click on the page
+/// still does. WebKit's own switch, not in its public headers, so it is asked for first.
+pub fn no_keyboard_by_itself(w: &wry::WebView) {
+    let v = view(w);
+    // SAFETY: a setter of a BOOL, called only where the view answers it
+    unsafe {
+        let has: bool = msg_send![&*v, respondsToSelector: sel!(_setShouldSuppressFirstResponderChanges:)];
+        if has { let _: () = msg_send![&*v, _setShouldSuppressFirstResponderChanges: true]; }
+    }
+}
+
+/// The keyboard into this page, where it is in the window: the user went to it.
+pub fn keyboard(w: &wry::WebView, window: usize) {
+    let v = view(w);
+    if let Some(home) = v.window().filter(|h| Retained::as_ptr(h) as usize == window) { home.makeFirstResponder(Some(&v)); }
+}
+
+/// The keyboard back to the window's own page.
+pub fn keyboard_back(main: &tauri::WebviewWindow) {
+    let _ = main.with_webview(|p| {
+        // SAFETY: the window's own web view, alive during this call on the main thread
+        let Some(v) = (unsafe { (p.inner() as *const WKWebView).as_ref() }) else { return };
+        if let Some(home) = v.window() { home.makeFirstResponder(Some(v)); }
+    });
+}
+
 /// The main window as `put` takes it.
 pub fn window(w: &tauri::WebviewWindow) -> usize {
     w.ns_window().map_or(0, |p| p as usize)
