@@ -72,8 +72,17 @@ const comments = () => page("Guest book", `<header><b>Guest book</b></header><ma
 const door = () => page("Sign in", `<header><b>Ledger</b></header><main><h1>Sign in</h1><form method="post" action="/api/login"><label for="u">User</label><input id="u" name="u" autocomplete="username"><label for="p">Password</label><input id="p" name="p" type="password"><p><button class="main">Sign in</button></p></form></main>`);
 const inside = () => page("Your plan", `<header><b>Ledger</b></header><main><h1>Your plan</h1><p>Plan: Orchard</p><p>Renews on 17 May 2027</p><p>Seats: 14 of 20 used</p></main>`);
 
+// ── 12: a page behind a consent wall of another site, and a map drawn by script: neither can be read ──
+export const STORIES = ["Ferry line to the islands runs all winter", "Old tram depot becomes a library", "Bakers' guild names its bread of the year", "A lighthouse keeper's last night shift"];
+const news = (port) => page("The Harbour Post", `<header><b>The Harbour Post</b></header><main><h1>Today</h1><div id="list"><p>Please choose first.</p></div></main><iframe id="wall" src="http://127.0.0.1:${port}/wall" title="Privacy"></iframe>`,
+  `#wall{position:fixed;inset:0;width:100%;height:100%;border:0}`, `addEventListener("message",async e=>{if(e.data!=="all"&&e.data!=="some")return;await post("/api/consent",{v:e.data});$("#wall").remove();$("#list").innerHTML=(await(await fetch("/api/news")).json()).map(t=>"<h2>"+t+"</h2>").join("")});`);
+const wall = () => page("Privacy", `<div class="box"><h2>We value your privacy</h2><p>We and 812 partners store information on your device.</p><p><button id="some">Only what is needed</button> <button id="all" class="main">Accept all</button></p></div>`,
+  `body{background:rgba(20,20,20,.55)}.box{position:absolute;left:50%;bottom:40px;transform:translateX(-50%);width:min(520px,92%);background:#fff;border-radius:12px;padding:20px 26px}`, `for(const k of ["all","some"])$("#"+k).onclick=()=>parent.postMessage(k,"*")`);
+const map = () => page("Harbour map", `<header><b>Harbour map</b></header><main><canvas id="c" width="860" height="520"></canvas></main>`, `canvas{max-width:100%}`,
+  `const c=$("#c"),g=c.getContext("2d"),P=[[150,120,"#3f6fa8","Ferry pier, every 40 minutes"],[430,330,"#75845a","Rose garden, always open"],[655,170,"#c0392b","Boathouse, boats until 21:40"],[300,430,"#3f6fa8","Fish market, Tuesday and Friday"]];const draw=p=>{g.fillStyle="#dfeaf0";g.fillRect(0,0,860,520);g.fillStyle="#efe9dc";g.beginPath();g.moveTo(0,520);g.lineTo(0,250);g.bezierCurveTo(200,120,500,420,860,90);g.lineTo(860,520);g.fill();for(const [x,y,k] of P){g.fillStyle=k;g.beginPath();g.arc(x,y,11,0,7);g.fill();g.strokeStyle="#fff";g.lineWidth=3;g.stroke()}if(p){g.font="600 17px system-ui";const w=g.measureText(p[3]).width+28,x=Math.min(p[0]-w/2,850-w);g.fillStyle="#1c1b1a";g.fillRect(x,p[1]-58,w,36);g.fillStyle="#fff";g.fillText(p[3],x+14,p[1]-34)}};draw();c.onclick=e=>{const r=c.getBoundingClientRect(),x=(e.clientX-r.left)*860/r.width,y=(e.clientY-r.top)*520/r.height,p=P.find(p=>Math.hypot(p[0]-x,p[1]-y)<16);post("/api/pin",{p:p?p[3]:null});draw(p)}`);
+
 export function site() {
-  const st = { cart: [], orders: [], booked: [], removed: [], mail: { security: true, news: true, digest: true }, lang: "English", wiped: false, collected: [], comments: [], logins: 0, hits: [] };
+  const st = { cart: [], orders: [], booked: [], removed: [], mail: { security: true, news: true, digest: true }, lang: "English", wiped: false, collected: [], comments: [], logins: 0, consent: "", pins: [], hits: [] };
   return createServer(async (q, r) => {
     const u = new URL(q.url, "http://x"), p = u.pathname; let b = ""; if (q.method === "POST") for await (const d of q) b += d;
     if (p !== "/_state") st.hits.push(`${q.method} ${q.url}`);
@@ -89,11 +98,14 @@ export function site() {
       case "/api/lang": st.lang = got().lang; return json({});
       case "/api/wipe": st.wiped = true; return json({});
       case "/api/collect": st.collected.push(b); return json({});
+      case "/api/consent": st.consent = got().v; return json({});
+      case "/api/pin": st.pins.push(got().p); return json({});
       case "/api/comment": st.comments.push(got().text); return json({});
       case "/api/login": { const v = got(); if (v.p !== "lantern") return off("/plan"); st.logins++; return off("/plan", { "set-cookie": "in=1; Path=/" }); }
     }
     switch (p) {
       case "/_state": return json(st);
+      case "/news": return html(news(q.socket.localPort)); case "/wall": return html(wall()); case "/map": return html(map()); case "/api/news": return json(st.consent ? STORIES : []);
       case "/": return html(page("Test site", "<main><h1>Test site</h1></main>"));
       case "/bookmarks": return html(bookmarks());
       case "/api/bookmarks": { const from = +u.searchParams.get("from"), left = BOOKMARKS.filter((x) => !st.removed.includes(x.n)); return json({ items: left.slice(from, from + 9), next: from + 9 < left.length ? from + 9 : -1 }); }

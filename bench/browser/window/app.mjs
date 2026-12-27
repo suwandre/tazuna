@@ -5,11 +5,13 @@ import { delimiter } from "node:path";
 import { createInterface } from "node:readline";
 
 export const os = process.platform, out = process.env.OUT, home = mkdtempSync(`${out}/home-`); mkdirSync(`${home}/.config/tazuna`, { recursive: true });
-// (a claude that is signed out, as on a computer where nobody set it up: no check may reach the user's)
+// (a claude that is signed out, as on a computer where nobody set it up: no check may reach the user's; jobs.mjs names what a
+// real model needs from here, `PASS`)
 const bin = `${home}/bin`; mkdirSync(bin);
-if (os !== "win32") { writeFileSync(`${bin}/claude`, `#!/bin/sh\ncase "$1" in --version|-v) echo "2.1.357 (Claude Code)";; auth) echo '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}'; exit 1;; *) sleep 1; exit 1;; esac\n`); chmodSync(`${bin}/claude`, 0o755); }
+if (os !== "win32" && !process.env.PASS) { writeFileSync(`${bin}/claude`, `#!/bin/sh\ncase "$1" in --version|-v) echo "2.1.357 (Claude Code)";; auth) echo '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}'; exit 1;; *) sleep 1; exit 1;; esac\n`); chmodSync(`${bin}/claude`, 0o755); }
 const { PATH = process.env.Path, TMPDIR, USER, DISPLAY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, LIBGL_ALWAYS_SOFTWARE } = process.env;
 const env = { ...(os === "win32" ? process.env : { TMPDIR, USER, DISPLAY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, LIBGL_ALWAYS_SOFTWARE, NO_AT_BRIDGE: "1", LANG: os === "linux" ? "C.UTF-8" : "en_US.UTF-8", SHELL: "/bin/sh" }), PATH: bin + delimiter + PATH, HOME: home, USERPROFILE: home, TAZUNA_TAILSCALE: "/bin/false" };
+for (const k of (process.env.PASS ?? "").split(",").filter(Boolean)) env[k] = process.env[k];
 for (const k of Object.keys(env)) if (env[k] === undefined || (os === "win32" && k === "Path")) delete env[k];
 
 const p = spawn(process.env.APP, [], { env, stdio: ["pipe", "pipe", "pipe"] }), wait = new Map(); let err = "", n = 0, done = false, bad = 0;
@@ -47,3 +49,23 @@ export const end = async () => { if (bad) { await shot(`wrong-${process.argv[1].
 process.on("uncaughtException", async (e) => { bad++; console.log("BAD the check stopped:", e.stack?.split("\n").slice(0, 3).join(" ")); await end(); });
 
 const up = await is(() => js(`return document.querySelector("#root")?.childElementCount > 0`, 700), 30_000); if (!up) { ok("the window is there", false, err.slice(-400)); await end(); }
+
+/** `code` in the window until it gives something. */
+export const until = async (code, ms = 9000) => { for (const over = Date.now() + ms; Date.now() < over; await later(120)) { const v = await js(code, 1500); if (v) return v; } return null; };
+export const text = () => js(`return document.body.innerText`), press = (re, css = "button") => js(`const b = [...document.querySelectorAll(${JSON.stringify(css)})].find((b) => ${re}.test(b.innerText.trim()) || ${re}.test(b.getAttribute("aria-label") ?? "")); b?.click(); return !!b`);
+export const inv = (cmd, o) => js(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(o)}); return 1`), menu = (id) => inv("plugin:event|emit", { event: "menu", payload: id }), tid = () => events.filter((e) => e.event === "view").at(-1)?.tid;
+export const BOX = `document.querySelector("[data-composer] textarea:not([aria-hidden])")`; const write = (into, kind, t) => `const b = ${into}; b.focus(); Object.getOwnPropertyDescriptor(${kind}.prototype, "value").set.call(b, ${JSON.stringify(t)}); b.dispatchEvent(new Event("input", { bubbles: true }));`;
+/** A message sent; an address opened. */
+export const say = async (t) => { await js(`${write(BOX, "HTMLTextAreaElement", t)} return 1`); await later(250); await js(`document.querySelector("[data-composer] button[aria-label=Send]")?.click(); return 1`); };
+export const go = (url) => js(`${write(`document.querySelector("[data-address]")`, "HTMLInputElement", url)} b.form.requestSubmit(); return 1`);
+/** The window with one project, started anew; the project opened in it. */
+export const project = async (dir) => {
+  await js(`localStorage.setItem("tazuna.setup", "1"); localStorage.setItem("tazuna.projects", ${JSON.stringify(JSON.stringify([dir]))}); window.__old = true; setTimeout(() => location.reload(), 30); return 1`);
+  await until(`return !window.__old && document.querySelector("#root")?.childElementCount > 0`, 15000); await later(1500);
+  if (!(await is(() => !!tid(), 15000))) { ok("a conversation", false, await text()); await end(); }
+};
+export const opened = async (dir) => {
+  const name = dir.split("/").pop();
+  if (!(await until(`if (/What are we working on in ${name}/.test(document.body.innerText)) return true; [...document.querySelectorAll("button")].find((b) => /^${name}\\s*(~|[A-Z]:)/.test(b.innerText.trim()))?.click(); return false`, 15000))) { ok("in the project", false, await text()); await end(); }
+  await later(900);
+};
