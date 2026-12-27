@@ -2576,7 +2576,7 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
         &Submenu::with_items(app, "View", true, &[
             &item("palette", "Command Palette", "CmdOrCtrl+K")?, &sep()?,
             &item("sidebar", "Sidebar", "CmdOrCtrl+B")?, &item("panel", "Work Panel", "CmdOrCtrl+Backslash")?,
-            &item("terminal", "Terminal", "CmdOrCtrl+J")?, &item("review", "Review", "Ctrl+Shift+G")?, &item("usage", "Usage", "CmdOrCtrl+Shift+U")?, &sep()?,
+            &item("terminal", "Terminal", "CmdOrCtrl+J")?, &item("browser", "Browser", "CmdOrCtrl+Shift+B")?, &item("review", "Review", "Ctrl+Shift+G")?, &item("usage", "Usage", "CmdOrCtrl+Shift+U")?, &sep()?,
             // (their keys are the page's: a keyboard's + is on another key in each country)
             &item("larger", "Larger Text", "")?, &item("smaller", "Smaller Text", "")?, &item("actual", "Actual Size", "")?, &sep()?,
             &item("theme", "Light or Dark", "CmdOrCtrl+Shift+L")?, &P::fullscreen(app, None)?,

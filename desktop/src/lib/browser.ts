@@ -1,25 +1,25 @@
 // The browser of the work panel (its Browser tab, components/Browser.tsx): one page for each conversation, the user's and the
 // agent's together. The page itself is the system's own web view, laid over the tab's frame by the shell; here is what the
-// window knows of it (`tazuna-browser` events) and what it asks for (`browser` calls), and how a step on a page is said.
+// window knows of it (`tazuna-browser` events) and what it asks for (`browser` calls). How it is said: lib/onpage.ts.
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useSyncExternalStore } from "react";
+import type { Picked } from "./onpage";
+import { toast } from "./toast";
 
 export type PageSize = "fit" | "phone" | "tablet" | "desktop";
 export const SIZES: Record<PageSize, { name: string; w?: number; h?: number }> = { fit: { name: "As wide as the panel" }, phone: { name: "Phone", w: 390, h: 760 }, tablet: { name: "Tablet", w: 820, h: 1100 }, desktop: { name: "Desktop", w: 1280, h: 860 } };
-/** An element picked on the page for the next message: what it is called, its tag, its size, and where it is. */
-export type Picked = { id: string; name: string; tag: string; size: [number, number]; url: string };
 /** Whose the page is now: yours, the agent's at work, yours after you took it over, yours to sign in, or nobody's until you
  * answered a question. */
 export type Holder = "you" | "agent" | "taken" | "login" | "asks";
 export type Site = { host: string; may: "ask" | "always"; signedIn: boolean; local?: boolean };
 export type Page = {
-  /** empty: nothing open */ url: string; title: string; loading: boolean; back: boolean; forward: boolean; holder: Holder;
+  /** empty: nothing open */ url: string; title: string; loading: boolean; /** why it did not open, in words ("" where it did) */ failed: string; back: boolean; forward: boolean; holder: Holder;
   /** what the agent does on it right now ("Reading the page") */ doing: string;
   size: PageSize; picking: boolean; picks: Picked[];
   servers: { url: string; what: string }[]; lately: { url: string; title: string }[]; sites: Site[];
 };
-export const BLANK: Page = { url: "", title: "", loading: false, back: false, forward: false, holder: "you", doing: "", size: "fit", picking: false, picks: [], servers: [], lately: [], sites: [] };
+export const BLANK: Page = { url: "", title: "", loading: false, failed: "", back: false, forward: false, holder: "you", doing: "", size: "fit", picking: false, picks: [], servers: [], lately: [], sites: [] };
 
 const pages = new Map<string, Page>(), ears = new Set<() => void>(); let shown: string | null = null;
 const tell = () => ears.forEach((f) => f());
@@ -28,6 +28,13 @@ const subscribe = (f: () => void) => { ears.add(f); return () => { ears.delete(f
 /** Whether this conversation's page is in sight: a question about a place on it then marks it there, and else shows a picture. */
 export const usePageShown = (tid?: string): boolean => useSyncExternalStore(subscribe, () => !!tid && shown === tid);
 export const pageShown = (tid: string | null) => { if (shown !== tid) { shown = tid; tell(); } };
+/** A picture of the page in its frame, while something of the window's lies over it: the page itself is over all the window
+ * draws, so it goes for as long. */
+const stills = new Map<string, string>();
+listen<{ tid: string; src: string | null }>("tazuna-browser-still", ({ payload: { tid, src } }) => { if (src) stills.set(tid, src); else stills.delete(tid); tell(); }).catch(() => {});
+export const useStill = (tid: string): string | undefined => useSyncExternalStore(subscribe, () => stills.get(tid));
+/** A file a page sent, kept in the downloads folder. */
+listen<{ path: string | null; ok: boolean }>("tazuna-browser-saved", ({ payload: { path, ok } }) => { const name = path?.split(/[\\/]/).pop(); toast(ok && name ? `${name} is in your downloads` : "The page's file could not be saved", { kind: ok ? "ok" : "error" }); }).catch(() => {});
 export const usePage = (tid: string): Page => useSyncExternalStore(subscribe, () => pages.get(tid) ?? BLANK);
 
 /** Whose the page of the conversation in front is: its running step says so when you took the page over. */
@@ -35,27 +42,51 @@ let front: string | null = null;
 export const pageInFront = (tid: string) => { if (front !== tid) { front = tid; tell(); } };
 export const useTaken = (): string | null => useSyncExternalStore(subscribe, () => (front && pages.get(front)?.holder === "taken" ? front : null));
 
-/** An element picked on the page, as the message carries it to the model: a line of its own after the text. */
-export const pickedLine = (p: Picked): string => `[picked on the page: ${p.tag} “${p.name}”, ${p.size[0]} × ${p.size[1]} px, on ${p.url.replace(/^https?:\/\//, "")}]`;
-/** A message's text without those lines, and what they name. */
-export function pickedOf(text: string): { text: string; picks: { tag: string; name: string; line: string }[] } {
-  const picks: { tag: string; name: string; line: string }[] = []; let rest = text;
-  for (let m; (m = rest.match(/(?:^|\n+)\[picked on the page: (\S+) “([^\n]*)”, [^\n\]]*\]\s*$/)); rest = rest.slice(0, m.index)) picks.unshift({ tag: m[1], name: m[2], line: m[0].trim().slice(1, -1) });
-  return { text: rest, picks };
-}
-
-/** The event that opens the Browser tab (a step's Watch, the agent's first page): `window.dispatchEvent(new Event(BROWSE))`. */
+/** The agent opened the first page of a conversation: its Browser tab opens by itself, now or once it comes in front. */
+export const onFirstPage = (f: (tid: string) => void) => { const off = listen<string>("tazuna-browser-open", (e) => f(e.payload)); return () => { off.then((g) => g()).catch(() => {}); }; };
+/** The event that opens the Browser tab (a step's Watch): `window.dispatchEvent(new Event(BROWSE))`. */
 export const BROWSE = "tazuna-browse";
 const ask = (tid: string, msg: Record<string, unknown>) => invoke("browser", { tid, msg }).catch(() => {});
+/** What the user asked for and did not get is said (an address that is none, a page that is gone). */
+const said = (tid: string, msg: Record<string, unknown>) => invoke("browser", { tid, msg }).then(() => {}, (e) => { toast(String(e), { kind: "error", key: "browser" }); });
 export const browser = {
-  open: (tid: string) => ask(tid, { do: "state" }), go: (tid: string, url: string) => ask(tid, { do: "go", url }), back: (tid: string) => ask(tid, { do: "back" }), forward: (tid: string) => ask(tid, { do: "forward" }),
-  reload: (tid: string) => ask(tid, { do: "reload" }), size: (tid: string, size: PageSize) => ask(tid, { do: "size", size }), pick: (tid: string, on: boolean) => ask(tid, { do: "pick", on }), unpick: (tid: string, id: string) => ask(tid, { do: "unpick", id }),
+  open: (tid: string) => ask(tid, { do: "state" }), go: (tid: string, url: string) => said(tid, { do: "go", url }), back: (tid: string) => said(tid, { do: "back" }), forward: (tid: string) => said(tid, { do: "forward" }),
+  reload: (tid: string) => said(tid, { do: "reload" }), size: (tid: string, size: PageSize) => ask(tid, { do: "size", size }), pick: (tid: string, on: boolean) => said(tid, { do: "pick", on }), unpick: (tid: string, id: string) => ask(tid, { do: "unpick", id }),
   /** the page taken from the agent, and given back to it */
   take: (tid: string) => ask(tid, { do: "take" }), give: (tid: string) => ask(tid, { do: "give" }),
-  site: (tid: string, host: string, may: Site["may"] | "forget") => ask(tid, { do: "site", host, may }), outside: (tid: string) => ask(tid, { do: "outside" }),
-  /** where the page lies: the frame's box in the window, null while the tab is not shown */
-  place: (tid: string, box: { x: number; y: number; w: number; h: number; r: number; zoom: number } | null) => ask(tid, { do: "place", box }),
+  site: (tid: string, host: string, may: Site["may"] | "forget") => said(tid, { do: "site", host, may }), outside: (tid: string) => said(tid, { do: "outside" }),
+  /** where the page lies: the frame's box in the window, null while the tab is not shown */ place: (tid: string, box: Box | null) => ask(tid, { do: "place", box }),
 };
+
+/** `covered`: something of the window's lies over it. */
+type Box = { x: number; y: number; w: number; h: number; r: number; zoom: number; covered: boolean };
+/** Small things that may lie between the points looked at. (Snackbars keep beside the page where there is room: Toaster.) */
+const FLOATS = "[role=menu], [role=listbox], [role=dialog], [role=alertdialog], [data-over-page]";
+export function covered(box: HTMLElement, r: DOMRect): boolean {
+  const at = [0.02, 0.26, 0.5, 0.74, 0.98], over = (e: Element) => e !== box && !box.contains(e) && !e.contains(box);
+  if (at.some((x) => at.some((y) => { const e = document.elementFromPoint(r.left + x * r.width, r.top + y * r.height); return !!e && over(e); }))) return true;
+  return [...document.querySelectorAll(FLOATS)].some((e) => { if (!over(e)) return false; const o = e.getBoundingClientRect(); return o.width > 0 && o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top; });
+}
+/** Keeps the page on its frame, told only when something changes: the frame's size, the window's, a slide or a drag (looked at
+ * on every frame for as long as one runs), or something that comes to lie over it. At rest it does nothing. */
+export function follow(tid: string, box: HTMLElement, how: () => { r: number; zoom: number }): () => void {
+  let last = "", frame = 0, until = 0, wait = 0, looked = 0;
+  const look = () => {
+    frame = 0; looked = performance.now();
+    // (the window's own text size: its points are the system's, times that)
+    const z = Number(getComputedStyle(document.documentElement).getPropertyValue("--tz-z")) || 1, b = box.getBoundingClientRect(), { r, zoom } = how();
+    if (b.width > 0) { const now: Box = { x: b.left * z, y: b.top * z, w: b.width * z, h: b.height * z, r: r * z, zoom: zoom * z, covered: covered(box, b) }, key = JSON.stringify(now); if (key !== last) { last = key; void browser.place(tid, now); } }
+    if (looked < until) frame = requestAnimationFrame(look);
+  };
+  const soon = () => { frame ||= requestAnimationFrame(look); }, moving = () => { until = performance.now() + 450; soon(); };
+  // (a reply streaming in changes the page's tree at every word: looked at 20 times a second at most)
+  const changed = () => { const left = 50 - (performance.now() - looked); if (left <= 0) soon(); else wait ||= window.setTimeout(() => { wait = 0; soon(); }, left); };
+  const size = new ResizeObserver(soon), tree = new MutationObserver(changed), on: [string, () => void][] = [["transitionrun", moving], ["animationstart", moving], ["resize", soon], ["scroll", soon]];
+  size.observe(box); tree.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "open"] });
+  for (const [e, f] of on) window.addEventListener(e, f, true);
+  look();
+  return () => { size.disconnect(); tree.disconnect(); cancelAnimationFrame(frame); clearTimeout(wait); for (const [e, f] of on) window.removeEventListener(e, f, true); void browser.place(tid, null); };
+}
 
 /** An address in two parts as the field shows it at rest: its host in ink, what follows in grey; no "https://". */
 export function addressSaid(url: string): { host: string; rest: string } {
@@ -70,19 +101,3 @@ export function addressOf(typed: string): string {
   if (!/\s/.test(t) && /^[^/]+\.[a-z]{2,}(:\d+)?(\/|$)/i.test(t)) return `https://${t}`;
   return `https://duckduckgo.com/?q=${encodeURIComponent(t)}`;
 }
-
-/** What an agent did on a page in one call, each in the order done. */
-export type Action = { do: "open" | "read" | "click" | "type" | "scroll" | "look" | "size" | "back" | "login"; on?: string; text?: string };
-export const isBrowser = (name: string) => /^(mcp__\w+?__)?browser$/.test(name);
-const actions = (input?: Record<string, unknown> | null): Action[] => (Array.isArray(input?.do) ? (input.do as Action[]) : []);
-export const actionsOf = actions;
-const ONE: Record<Action["do"], string> = { open: "Opened", read: "Read the page", click: "Clicked", type: "Typed", scroll: "Scrolled", look: "Looked at the page", size: "Resized the page", back: "Went back", login: "You signed in on" };
-/** A step on a page as its row says it. One thing done says itself; several say what they were for, and how many they were. */
-export function browsedSaid(input?: Record<string, unknown> | null): { verb: string; target: string; detail?: string } {
-  const all = actions(input), one = all[0], what = typeof input?.for === "string" ? input.for : "";
-  if (all.length > 1) return { verb: "On the page:", target: what || all.map((a) => a.on).filter(Boolean).join(", "), detail: `${all.length} actions` };
-  if (!one) return { verb: "Used the browser", target: "" };
-  return { verb: ONE[one.do] ?? "Used the browser", target: (one.do === "type" ? one.text : one.on) ?? "" };
-}
-export const BROWSED_NOW: Record<string, string> = { Opened: "Opening", "Read the page": "Reading the page", Clicked: "Clicking", Typed: "Typing", Scrolled: "Scrolling", "Looked at the page": "Looking at the page", "Resized the page": "Resizing the page", "Went back": "Going back", "You signed in on": "Waiting for you to sign in on", "On the page:": "On the page:", "Used the browser": "Using the browser" };
-export const BROWSED_WAIT: Record<string, string> = { Opened: "Open", "Read the page": "Read the page", Clicked: "Click", Typed: "Type", Scrolled: "Scroll", "Looked at the page": "Look at the page", "Resized the page": "Resize the page", "Went back": "Go back", "You signed in on": "Sign in on", "On the page:": "On the page:", "Used the browser": "Use the browser" };

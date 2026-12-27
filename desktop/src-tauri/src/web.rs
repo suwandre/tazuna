@@ -513,9 +513,9 @@ fn place(app: &AppHandle, tid: &str, b: &Value) -> Result<(), String> {
         Some(p) if p.covered && !still => {
             // (as it lies now: the picture is of the page in its frame)
             if was.is_none_or(|w| (w.w, w.h) != (p.w, p.h)) { lay(app, tid); }
-            let shot = picture(app, tid, None, 2.)?;
+            let shot = picture(app, tid, None, 2., true)?;
             if web.tab(tid, |t| t.place.is_some_and(|p| p.covered)) {
-                let _ = app.emit_to("main", "tazuna-browser-still", json!({"tid": tid, "src": format!("data:image/png;base64,{}", super::base64(&shot.bytes))}));
+                let _ = app.emit_to("main", "tazuna-browser-still", json!({"tid": tid, "src": format!("data:image/jpeg;base64,{}", super::base64(&shot.bytes))}));
                 std::thread::sleep(Duration::from_millis(50));
                 web.tab(tid, |t| t.still = t.place.is_some_and(|p| p.covered));
             }
@@ -533,10 +533,10 @@ fn place(app: &AppHandle, tid: &str, b: &Value) -> Result<(), String> {
     Ok(())
 }
 
-fn picture(app: &AppHandle, tid: &str, part: Option<[f64; 4]>, scale: f64) -> Result<Shot, String> {
+fn picture(app: &AppHandle, tid: &str, part: Option<[f64; 4]>, scale: f64, light: bool) -> Result<Shot, String> {
     let (tx, rx) = mpsc::channel();
     let held = ask(app, tid, "return T.hold(true);", Duration::from_secs(2)).is_ok_and(|n| n != 0);
-    with(app, tid, move |w| os::picture(w, part, scale, tx))?;
+    with(app, tid, move |w| os::picture(w, part, scale, light, tx))?;
     let shot = rx.recv_timeout(Duration::from_secs(10));
     if held { let _ = ask(app, tid, "return T.hold(false);", Duration::from_secs(2)); }
     shot.map_err(|_| "the page could not be drawn".to_string())?
@@ -713,17 +713,17 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
         }
         "design" => { let el = on().map_or("null".to_string(), |k| format!("T.el({k})")); ask(app, tid, &DESIGN.replacen("$el", &el, 1), Duration::from_secs(20)).map(|t| json!({"design": t})) }
         "files" => files(app, tid, m),
-        // a question about a place on the page: it is marked there, and a picture of it goes along where nobody sees the page
+        // a question about a place on the page: it is marked there, and a picture of it goes along: for a window that does not
+        // show the page, and for a phone
         "mark" => {
             let Some(k) = on() else { let _ = ask(app, tid, "return T.mark(null);", SOON); hold(app, tid, "agent", ""); return Ok(json!({})) };
             hold(app, tid, "asks", "");
             let at = ask(app, tid, &format!("return await T.mark({k});"), SOON)?;
             if at == false { return Err(gone()) }
-            if seen { return Ok(json!({"seen": true})) }
             let (w, h) = with(app, tid, |w| os::now(w).size)?;
             let (n, wide, high) = (|k: &str| at[k].as_f64().unwrap_or(0.), 460f64.min(w), 260f64.min(h));
             let part = [(n("x") + n("w") / 2. - wide / 2.).clamp(0., w - wide), (n("y") + n("h") / 2. - high / 2.).clamp(0., h - high), wide, high];
-            Ok(json!({"shot": format!("data:image/png;base64,{}", super::base64(&picture(app, tid, Some(part), 1.6)?.bytes))}))
+            Ok(json!({"shot": format!("data:image/jpeg;base64,{}", super::base64(&picture(app, tid, Some(part), 1.6, true)?.bytes))}))
         }
         "login" => login(app, tid, run),
         other => Err(format!("the browser has no “{other}”")),
@@ -756,7 +756,7 @@ fn look(app: &AppHandle, tid: &str, on: Option<u64>, m: &Value) -> Result<Value,
     for n in 0..times as u32 {
         std::thread::sleep((every * n).saturating_sub(from.elapsed()));
         let at = from.elapsed().as_millis() as u64;
-        match picture(app, tid, part, scale) {
+        match picture(app, tid, part, scale, false) {
             Ok(s) => all.push(json!({"at": at, "png": super::base64(&s.bytes), "size": s.size})),
             Err(e) => { let _ = ask(app, tid, "return T.show(true);", SOON); return Err(e) }
         }

@@ -1,0 +1,78 @@
+// What is said about a page of the web, in the window and on the phone: a step's row, what is asked, what was picked. (What
+// the window knows of the page itself, and what it asks of it: lib/browser.ts.)
+
+export type Asked = { kind: "site" | "press" | "save" | "login"; host: string; why?: string | null; shot?: string | null };
+/** A question about a page: its title, what stands under it, and what its buttons say. `inSight`: the page is on screen. */
+export function pageAsks(p: Asked, what: string, inSight = false): { title: string; note: string; yes: string; no: string; always?: string; alwaysNote?: string } {
+  if (p.kind === "login") return { title: `Please sign in on ${p.host}`, note: "Do it yourself, on the page. tazuna does not see what you type, and goes on by itself once you are in.", yes: "I'm in", no: "Go on without" };
+  if (p.kind === "site") return { title: `Let tazuna work on ${p.host}?`, note: "It reads, clicks and types there in the Browser tab, as you if you are signed in. Before it sends, buys or deletes something it asks again.", yes: "Allow", no: "Decline",
+    always: "Always on this site", alwaysNote: "Not asked again for this site. Sites and sign-ins in the Browser tab takes it back" };
+  if (p.kind === "save") return { title: "Save this into the project?", note: what.replace(/^./, (c) => c.toUpperCase()), yes: "Save", no: "Decline" };
+  return { title: /^Enter in /.test(what) ? `Press ${what.replace(/^Enter in (.*)$/, "Enter in “$1”")} on ${p.host}?` : `Press “${what}” on ${p.host}?`, note: [p.why, inSight && "The place is marked on the page."].filter(Boolean).join(" "), yes: "Allow", no: "Decline",
+    always: "All like this, for now", alwaysNote: `Every “${what}” like this one on ${p.host}, until this reply is done` };
+}
+
+/** An element picked on the page for the next message: what it is called, its tag, its size, and where it is. */
+export type Picked = { id: string; name: string; tag: string; size: [number, number]; url: string };
+/** As the message carries it to the model: a line of its own after the text. */
+export const pickedLine = (p: Picked): string => `[picked on the page: ${p.tag} “${p.name.replace(/\s+/g, " ")}”, ${p.size[0]} × ${p.size[1]} px, on ${p.url.replace(/^https?:\/\//, "")}]`;
+/** A message with what was picked for it. */
+export const withPicks = (text: string, picks: Picked[]): string => (picks.length ? [text.trimEnd(), picks.map(pickedLine).join("\n")].filter(Boolean).join("\n\n") : text);
+/** A message's text without those lines, and what they name. */
+export function pickedOf(text: string): { text: string; picks: { tag: string; name: string; line: string }[] } {
+  const picks: { tag: string; name: string; line: string }[] = []; let rest = text;
+  for (let m; (m = rest.match(/(?:^|\n+)\[picked on the page: (\S+) “([^\n]*)”, [^\n\]]*\]\s*$/)); rest = rest.slice(0, m.index)) picks.unshift({ tag: m[1], name: m[2], line: m[0].trim().slice(1, -1) });
+  return { text: rest, picks };
+}
+
+/** What an agent did on a page in one call, each in the order done. */
+export type Does = "open" | "read" | "click" | "type" | "key" | "scroll" | "look" | "size" | "back" | "wait" | "login" | "design" | "save";
+export type Action = { do: Does; on?: string | number; text?: string; enter?: boolean };
+type Input = Record<string, unknown> | null | undefined;
+export const isBrowser = (name: string) => /^(mcp__\w+?__)?browser$/.test(name);
+/** (one action without its list, or its name alone, as some models write it: src/browse.rs takes both) */
+export const actionsOf = (input: Input): Action[] => { const d = input?.do; return Array.isArray(d) ? (d as Action[]) : d && typeof d === "object" ? [d as Action] : typeof d === "string" ? [input as unknown as Action] : []; };
+
+/** What the page said of each thing done: the first lines of a step's result ("2. clicked “Save”"), one for each. */
+export function saidOf(result: string | null | undefined, n: number): string[] {
+  const lines = (result ?? "").split("\n");
+  if (n === 1) return [lines[0]];
+  return Array.from({ length: n }, (_, i) => lines.find((l) => l.startsWith(`${i + 1}. `))?.slice(`${i + 1}. `.length) ?? "");
+}
+const quoted = (s: string) => s.match(/“(.*?)”(?=$|[;,]| in | into | on | and )/)?.[1] ?? "", numberOnly = (on: Action["on"]) => on == null || /^\W?\d+\W?$/.test(String(on));
+/** What it was done to, by its name: said by the page once it is done. A number of the page's means nothing to anybody else. */
+export function targetOf(a: Action, said = ""): string {
+  switch (a.do) {
+    case "open": return String(a.on ?? a.text ?? "").replace(/^https?:\/\//, "").replace(/\/$/, "");
+    case "click": return quoted(said) || (numberOnly(a.on) ? "" : String(a.on));
+    case "type": return a.text ?? "";
+    case "key": case "size": case "wait": return a.text ?? "";
+    case "scroll": return a.text ? `to ${a.text}` : "";
+    case "read": return numberOnly(a.on) || a.on === "more" ? "" : `for “${a.on}”`;
+    case "login": return said.match(/on (\S+)$/)?.[1] ?? "";
+    case "save": return said.replace(/^saved /, "") || (a.text ? `into ${a.text}` : "");
+    default: return "";
+  }
+}
+/** Where words were typed. */
+export const intoOf = (a: Action, said = ""): string => (a.do === "type" ? said.match(/ into “(.*?)”/)?.[1] ?? said.match(/ in “(.*?)”/)?.[1] ?? "" : "");
+
+const ONE: Record<Does, string> = { open: "Opened", read: "Read the page", click: "Clicked", type: "Typed", key: "Pressed", scroll: "Scrolled", look: "Looked at the page", size: "Resized the page to", back: "Went back", wait: "Waited for the page", login: "You signed in on", design: "Read the page’s design", save: "Saved" };
+/** A step on a page as its row says it. One thing done says itself; several say what they were for, and how many they were. */
+export function browsedSaid(input: Input, result?: string | null): { verb: string; target: string; detail?: string } {
+  const all = actionsOf(input), one = all[0], what = typeof input?.for === "string" ? input.for : "", said = saidOf(result, all.length);
+  if (all.length > 1) return { verb: "On the page:", target: what || all.map((a, i) => targetOf(a, said[i])).filter(Boolean).slice(0, 4).join(", "), detail: `${all.length} actions` };
+  if (!one) return { verb: "Used the browser", target: "" };
+  return { verb: ONE[one.do] ?? "Used the browser", target: targetOf(one, said[0]) || (one.do === "click" ? what : "") };
+}
+export const BROWSED_NOW: Record<string, string> = { Opened: "Opening", "Read the page": "Reading the page", Clicked: "Clicking", Typed: "Typing", Pressed: "Pressing", Scrolled: "Scrolling", "Looked at the page": "Looking at the page", "Resized the page to": "Resizing the page to", "Went back": "Going back", "Waited for the page": "Waiting for the page", "You signed in on": "Waiting for you to sign in", "Read the page’s design": "Reading the page’s design", Saved: "Saving", "On the page:": "On the page:", "Used the browser": "Using the browser" };
+export const BROWSED_WAIT: Record<string, string> = { Opened: "Open", "Read the page": "Read the page", Clicked: "Click", Typed: "Type", Pressed: "Press", Scrolled: "Scroll", "Looked at the page": "Look at the page", "Resized the page to": "Resize the page to", "Went back": "Go back", "Waited for the page": "Wait for the page", "You signed in on": "Sign in on", "Read the page’s design": "Read the page’s design", Saved: "Save", "On the page:": "On the page:", "Used the browser": "Use the browser" };
+
+/** A step's result in its parts: what was done (`saidOf`), the page as the model read it, the pictures it took. How a page
+ * works, told to the model with the first one, is nothing to read for anybody else. */
+export function browsedParts(result: string, n: number): { text: string; pictures: string[] } {
+  const pictures: string[] = [], lines = result.replace(/\n\nHow this page works\. [\s\S]*$/, "").split("\n").filter((l) => { const p = l.match(/^picture: (.+)$/); if (p) pictures.push(p[1]); return !p; });
+  const done = n > 1 ? lines.findIndex((l, i) => i >= 0 && !new RegExp(`^(${i + 1}\\. |\\(not done after that: )`).test(l)) : 1;
+  // (one thing that failed: its words are the result)
+  return { text: (n === 1 && lines.length === 1 ? "" : lines.slice(done < 0 ? lines.length : done).join("\n")).trim(), pictures };
+}

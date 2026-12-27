@@ -1,5 +1,6 @@
 import { Brain, Check, ChevronRight, LoaderCircle, Square, X } from "lucide-react";
-import { BROWSE, browser, BROWSED_NOW, BROWSED_WAIT, isBrowser, useTaken } from "../lib/browser";
+import { BROWSE, browser, useTaken } from "../lib/browser";
+import { BROWSED_NOW, BROWSED_WAIT, isBrowser } from "../lib/onpage";
 import { EARLIER_NOW, EARLIER_WAIT, isEarlier } from "../lib/earlier";
 import { langOf, Markdown } from "../lib/markdown";
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";

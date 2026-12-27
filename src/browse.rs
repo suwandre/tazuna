@@ -851,7 +851,10 @@ impl<F: Fn(Value)> Ways for Window<F> {
         let (id, rx) = self.put(json!({"kind": "login", "host": bare(host)}));
         let seen = self.send(json!({"do": "login"}));
         while !self.over() {
-            if let Ok((yes, _)) = rx.recv_timeout(Duration::from_millis(100)) { return Ok(yes) }
+            if let Ok((yes, _)) = rx.recv_timeout(Duration::from_millis(100)) {
+                self.page(json!({"do": "mark"}))?; // (it no longer waits there)
+                return Ok(yes);
+            }
             // they are in: the question goes by itself
             if let Ok(v) = seen.try_recv() {
                 (self.say)(json!({"gone": id}));

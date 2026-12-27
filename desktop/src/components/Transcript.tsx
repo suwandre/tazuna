@@ -7,7 +7,7 @@ import { errorSaid, foldWorks, readableError, short } from "../lib/fromView";
 import { FindBar } from "./FindBar";
 import { Printed } from "./Printed";
 import { answerPics, elsewhere, Viewer, type Pic } from "./Pictures";
-import { pickedOf } from "../lib/browser";
+import { pickedOf } from "../lib/onpage";
 import { attachments, besidePrice, generated, IMAGE_FILE, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep, WrapParts } from "./Sep";

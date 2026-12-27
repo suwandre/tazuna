@@ -1,7 +1,7 @@
 //! The Mac's part of the browser (web.rs): what a page is asked and done to through WebKit itself. All of it on the main
 //! thread, with the page's own WKWebView; what answers later does so through a `Sender`.
 use objc2::{ffi, msg_send, rc::Retained, runtime::{AnyObject, Bool, Imp, Sel}, sel, AnyThread, MainThreadMarker};
-use objc2_app_kit::{NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSWindow, NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask};
+use objc2_app_kit::{NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSImageCompressionFactor, NSWindow, NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask};
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSPoint, NSRange, NSRect, NSSet, NSSize, NSString};
 use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration, WKWebView, WKWebsiteDataRecord, WKWebsiteDataStore};
 use std::sync::mpsc::Sender;
@@ -233,7 +233,8 @@ pub fn round(w: &wry::WebView, radius: f64) {
 }
 
 /// A picture of the page (`part`: x, y, width, height of it alone), `scale` pixels for each of the page's.
-pub fn picture(w: &wry::WebView, part: Option<[f64; 4]>, scale: f64, done: Sender<Result<super::Shot, String>>) {
+/// `light`: for the eye alone, a tenth of the size (JPEG); else every pixel as it is (PNG).
+pub fn picture(w: &wry::WebView, part: Option<[f64; 4]>, scale: f64, light: bool, done: Sender<Result<super::Shot, String>>) {
     let v = view(w);
     // SAFETY: on the main thread; the block is copied by WebKit and gets a picture or nothing
     unsafe {
@@ -246,19 +247,23 @@ pub fn picture(w: &wry::WebView, part: Option<[f64; 4]>, scale: f64, done: Sende
         let dense = v.window().map_or(1.0, |w| w.backingScaleFactor());
         config.setSnapshotWidth(Some(&NSNumber::new_f64((wide / zoom * scale / dense).round().max(1.0))));
         let block = block2::RcBlock::new(move |i: *mut NSImage, _: *mut NSError| {
-            let _ = done.send(i.as_ref().and_then(|i| shot(i)).ok_or_else(|| "the page could not be drawn".into()));
+            let _ = done.send(i.as_ref().and_then(|i| shot(i, light)).ok_or_else(|| "the page could not be drawn".into()));
         });
         v.takeSnapshotWithConfiguration_completionHandler(Some(&config), &block);
     }
 }
 
-unsafe fn shot(i: &NSImage) -> Option<super::Shot> {
+unsafe fn shot(i: &NSImage, light: bool) -> Option<super::Shot> {
     let mut whole = NSRect::new(NSPoint::new(0., 0.), i.size());
     let drawn = i.CGImageForProposedRect_context_hints(&mut whole, None, None)?;
     let rep = NSBitmapImageRep::initWithCGImage(NSBitmapImageRep::alloc(), &drawn);
-    let none = NSDictionary::new();
-    let png = rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &none)?;
-    Some(super::Shot { bytes: png.to_vec(), size: (rep.pixelsWide() as u32, rep.pixelsHigh() as u32) })
+    let bytes = if light {
+        let how = NSDictionary::from_retained_objects(&[NSImageCompressionFactor], &[Retained::cast_unchecked::<AnyObject>(NSNumber::new_f64(0.82))]);
+        rep.representationUsingType_properties(NSBitmapImageFileType::JPEG, &how)?
+    } else {
+        rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new())?
+    };
+    Some(super::Shot { bytes: bytes.to_vec(), size: (rep.pixelsWide() as u32, rep.pixelsHigh() as u32) })
 }
 
 /// Everything a site left here is deleted: its cookies (the sign-in), its storage. `host`: with what is under it, as the

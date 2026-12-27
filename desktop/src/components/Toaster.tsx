@@ -42,7 +42,7 @@ export function Toaster() {
   const shown = bar.length > 0 || !!update.installing;
   // above the message box, not on it (review 20: "Undone… Redo" and "Removed… Undo" sat on the box's words and pickers):
   // 12 px over the visible box's top, or 112 px up where there is none
-  const [lift, setLift] = useState(112);
+  const [lift, setLift] = useState(112), [aside, setAside] = useState(0);
   // (over the narrow window's sidebar too, "Removed… Undo" is about a row in it)
   const [on, setOn] = useState<HTMLElement>(document.body);
   useLayoutEffect(() => {
@@ -63,6 +63,9 @@ export function Toaster() {
       // a page over it all that reaches down there: under its foot, or at the window's edge (one snackbar is some 42 px;
       // "Removed… Undo" sat on Settings' rows, review 36)
       const foot = page?.bottom ?? 0;
+      // beside a page in the Browser tab, not on it: it is over all the window draws
+      const web = document.querySelector("[data-web]")?.getBoundingClientRect();
+      setAside(web && web.left > 440 ? Math.round(innerWidth - web.left) : 0);
       setLift(foot > innerHeight - up - 42 ? Math.max(8, Math.round(innerHeight - foot - 54)) : up);
     };
     place();
@@ -109,8 +112,8 @@ export function Toaster() {
   const grab = `touch-none ${dragging ? "cursor-grabbing select-none" : "cursor-grab"}`;
   return <>
     {/* on the body (`floatsOn`): under a page it lies on the status bar, which is over everything in the window's own part */}
-    {shown && createPortal(<div data-fades className="pointer-events-none fixed inset-x-0 z-50 flex justify-center" style={{ bottom: lift }}>
-     <div ref={stack} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)} className="flex flex-col items-center gap-2" style={{ transform: `translate(${off[0]}px, ${off[1]}px)` }}>
+    {shown && createPortal(<div data-fades className="pointer-events-none fixed inset-x-0 z-50 flex justify-center" style={{ bottom: lift, right: aside }}>
+     <div ref={stack} data-over-page={aside ? undefined : ""} onPointerEnter={() => setOver(true)} onPointerLeave={() => setOver(false)} className="flex flex-col items-center gap-2" style={{ transform: `translate(${off[0]}px, ${off[1]}px)` }}>
       {/* an update on its way: its progress until the restart (no close: it cannot be stopped halfway) */}
       {update.installing && (
         <div role="status" onPointerDown={drag} className={`tz-enter pointer-events-auto w-[360px] rounded-lg border border-line-strong bg-card px-3 py-2.5 text-[13px] text-ink tz-float ${grab}`}>

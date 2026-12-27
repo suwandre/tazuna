@@ -28,7 +28,8 @@ import { routeLine } from "./lib/route";
 import { lastDays, today as todayOf, type Row } from "./lib/usage";
 import { PANEL, capital, filesApp, generated, tilde, unDot, usd, type ChangedFile, type Message, escFor, keysOf, panelState, sideSize, termSize } from "./lib/types";
 import { askTerminal, atWork, keyOf, useAllTerms, useTerms } from "./lib/terms";
-import { BROWSE, browser, pageInFront, usePage } from "./lib/browser";
+import { BROWSE, browser, onFirstPage, pageInFront, usePage } from "./lib/browser";
+import { withPicks } from "./lib/onpage";
 import { Sep } from "./components/Sep";
 import type { Turn } from "./components/Receipt";
 import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./components/Rail";
@@ -1170,6 +1171,12 @@ export default function App() {
   /** The Browser tab: the panel opens on it where it is shut. */
   const openBrowser = () => { setAgent(null); if (panelOpen) setPanelTab("web"); else togglePanel(undefined, "web"); };
   const browse = useRef(openBrowser); browse.current = openBrowser;
+  // the agent's first page in a conversation opens the tab by itself, once that conversation is in front. Where the panel would
+  // float over the conversation it stays shut: the step says "Watch"
+  const firstPage = useRef(new Set<string>()), showFirst = useRef((_: string) => {});
+  showFirst.current = (tid) => { if (tid !== active) firstPage.current.add(tid); else if (!col.over && !(panelOpen && panelTab === "term")) openBrowser(); };
+  useEffect(() => onFirstPage((tid) => showFirst.current(tid)), []);
+  useEffect(() => { if (firstPage.current.delete(active)) showFirst.current(active); }, [active]);
   useEffect(() => { const open = () => browse.current(); window.addEventListener(BROWSE, open); return () => window.removeEventListener(BROWSE, open); }, []);
   const webPage = usePage(active);
   useEffect(() => pageInFront(active), [active]);
@@ -1437,8 +1444,11 @@ export default function App() {
   /** A command, skill or tool: a new conversation in this folder makes it (src/create.rs), checked by the core. */
   const createBehaviour = (ask: string) => open(folder, undefined, { busyStart: true, then: (tid) => { core.createIn(tid, ask).catch(() => {}); } });
   const creation = creations[active];
+  /** A message with what was picked on the page for it, which is taken off the box then. */
+  const taking = (text: string) => { if (!webPage.picks.length || text.startsWith("/")) return text; void browser.unpick(active, ""); return withPicks(text, webPage.picks); };
   /** A message on its way: /create, a creator conversation's first, an edit from an earlier message, or a plain one. */
-  const sendNow = (text: string, draft: SendDraft) => {
+  const sendNow = (typed: string, draft: SendDraft) => {
+    const text = taking(typed);
     // /create: part of the window (a panel or plugin) or something tazuna does (a command, skill or tool): asked first
     if (text.startsWith("/create ")) { setCreateAsk(text.slice(8).trim()); return; }
     if (!busy && creator === "edit" && !view?.blocks.some(went)) { post(creatorMessage(text, true), true, draft); return; }
@@ -1877,6 +1887,7 @@ export default function App() {
       case "sidebar": foldSide(); break;
       case "panel": if (!paneOwns.current) togglePanel(); break;
       case "browser": if (panelOpen && panelTab === "web") togglePanel(); else openBrowser(); break;
+      case "close-page": if (panelOpen) togglePanel(); break;
       case "terminal": if (termOpen) hideTerminal(); else if (termAt === "bottom" || !side) openTerminal(); break;
       case "review":
         if (reviewing) setReviewing(null);
@@ -1921,7 +1932,7 @@ export default function App() {
         <Part key={active} name="The message box" note="What you wrote is kept."><Composer key={active} earlier={earlierHere} picks={webPage.picks} onUnpick={(id) => void browser.unpick(active, id)} readOnly={!inTauri} asking={!!view?.asking} sendBlocked={!!modelRestore} commands={windowCommands} where={fresh ? where : undefined} chat={inTauri && !folder} noModel={noneRuns && claudeOut} draftKey={draftKey} session={session} threadCost={usage.threadCost} busy={busy} stopping={stopping}
             onSendNow={inTauri ? (text, draft) => {
               if (asksPaid()) { setPaidAsk({ text, draft, now: true }); return; }
-              hold(active, text); sendHeldHere(text);
+              const whole = taking(text); hold(active, whole); sendHeldHere(whole);
             } : undefined}
             onLater={inTauri ? sendLater : undefined} resetAt={(planView?.limits_reset ?? 0) * 1000 > Date.now() ? planView!.limits_reset! : undefined}
             onSend={inTauri ? (text, draft) => {

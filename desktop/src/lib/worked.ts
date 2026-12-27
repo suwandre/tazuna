@@ -1,5 +1,5 @@
 // What a reply's steps did, said in a few words (the transcript's fold, and the phone's).
-import { BROWSED_NOW } from "./browser";
+import { BROWSED_NOW } from "./onpage";
 import { EARLIER_NOW } from "./earlier";
 import { mark, once } from "./once";
 import type { ToolStep } from "./types";

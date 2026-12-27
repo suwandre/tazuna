@@ -11,9 +11,8 @@ export function keyId(e: Pick<KeyboardEvent, "key" | "code" | "metaKey" | "ctrlK
   if (digit) return digit;
   if (e.shiftKey && (e.code === "BracketRight" || k === "]" || k === "}")) return "next";
   if (e.shiftKey && (e.code === "BracketLeft" || k === "[" || k === "{")) return "previous";
-  if (e.shiftKey && k === "b") return "browser";
   if (menus) return null;
-  if (e.shiftKey) return k === "g" ? "review" : null;
+  if (e.shiftKey) return { g: "review", b: "browser" }[k] ?? null;
   return { w: "close", b: "sidebar", j: "terminal", "\\": "panel", pagedown: "next", pageup: "previous" }[k] ?? null;
 }
 
@@ -45,10 +44,10 @@ export function demo() {
     return String(keyId({ key, code: { "1": "Digit1", "&": "Digit1", "`": "Backquote", "]": "BracketRight" }[key] ?? "", metaKey: p.includes("cmd"), ctrlKey: p.includes("ctrl"), shiftKey: p.includes("shift"), altKey: p.includes("alt") }, menus, inTerm));
   };
   const cases: [string, string, string][] = [
-    ["a Mac: what its menu bar has is not the page's", [at("cmd+b", true), at("cmd+w", true), at("ctrl+shift+G", true)].join(" "), "null null null"],
+    ["a Mac: what its menu bar has is not the page's", [at("cmd+b", true), at("cmd+w", true), at("ctrl+shift+G", true), at("cmd+shift+B", true)].join(" "), "null null null null"],
     ["a Mac: the nth, the next, the terminal", [at("cmd+1", true), at("cmd+shift+]", true), at("ctrl+Tab", true), at("ctrl+shift+Tab", true), at("ctrl+`", true)].join(" "), "1 next next previous terminal"],
     ["a Mac's terminal: ⌘ is the window's there too", [at("cmd+1", true, true), at("ctrl+`", true, true), at("ctrl+w", true, true)].join(" "), "1 terminal null"],
-    ["Windows and Linux", ["ctrl+1", "ctrl+w", "ctrl+b", "ctrl+j", "ctrl+\\", "ctrl+shift+G", "ctrl+Tab", "ctrl+PageDown", "ctrl+PageUp"].map((k) => at(k, false)).join(" "), "1 close sidebar terminal panel review next next previous"],
+    ["Windows and Linux", ["ctrl+1", "ctrl+w", "ctrl+b", "ctrl+j", "ctrl+\\", "ctrl+shift+G", "ctrl+shift+B", "ctrl+Tab", "ctrl+PageDown", "ctrl+PageUp"].map((k) => at(k, false)).join(" "), "1 close sidebar terminal panel review browser next next previous"],
     ["their terminal: the shell's, but for two", ["ctrl+w", "ctrl+b", "ctrl+j", "ctrl+1", "ctrl+Tab", "ctrl+`"].map((k) => at(k, false, true)).join(" "), "null null null null next terminal"],
     ["a French keyboard's first digit", at("cmd+&", true), "1"],
     ["with Alt, or none: nothing", [at("ctrl+alt+1", false), at("b", false), at("1", true)].join(" "), "null null null"],

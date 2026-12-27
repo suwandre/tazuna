@@ -1,5 +1,5 @@
 // The core's view (Session::view) turned into what the window draws.
-import { browsedSaid, isBrowser } from "./browser";
+import { browsedSaid, isBrowser } from "./onpage";
 import { earlierCount, earlierSaid, isEarlier } from "./earlier";
 import { once, start } from "./once";
 import { isFree } from "./route";
@@ -340,7 +340,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       const t: ToolStep = { kind: "tool", id: b.id, name: b.name, verb: verb(b.name, b.input), target: b.input ? target(b.input, v.cwd) : "", secs: b.secs ?? 0, ok: !b.error && !b.tests?.[1],
         running: b.running, stopped: b.stopped, declined: b.declined, refused: b.refused, unclear: b.unclear, input: b.input, result: b.declined && !b.refused ? undefined : b.result ?? undefined,
         waiting: !!(b.running && v.asking), cwd: v.cwd, sub: byCall.get(b.id), tests: b.tests };
-      if (isBrowser(b.name)) { const { target: to, detail } = browsedSaid(b.input); t.target = to; t.detail = detail; }
+      if (isBrowser(b.name)) { const { target: to, detail } = browsedSaid(b.input, b.result); t.target = to; t.detail = detail; }
       // a look at earlier conversations: the words searched for and how many it found, one read by its title
       if (isEarlier(b.name)) {
         const { target: to, detail } = earlierSaid(b.input, found);

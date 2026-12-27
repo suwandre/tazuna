@@ -1,6 +1,7 @@
 // The bridge to tazuna's core (src-tauri/src/main.rs runs one `tazuna app-server` per open conversation, a "thread").
 // Commands go to the thread on screen (`use`); views come from every thread, tagged. Outside the Tauri window (a plain
 // browser preview) there is no core: the app shows its demo data instead.
+import type { Asked } from "./onpage";
 import type { Automations, Draft } from "./automations";
 import { savedPick, type StartPick } from "./startPick";
 import type { Question } from "./asking";
@@ -133,7 +134,7 @@ export type View = {
   asking?: { id?: string; tool: string; what: string; note: string; once: boolean; queued: number; reviewing?: boolean; risky?: boolean; risky_why?: string; /** the agent that asks: "the agent “check the tests”" */ by?: string;
     /** Claude's own questions, answered with a choice for each (`answerWith`), and a plan to be read before it is approved */ questions?: Question[]; plan?: string;
     /** in the browser: whether the agent may use a site at all, or press something there that sends, buys or deletes (`shot`: a
-     * picture of that place on the page) */ page?: { kind: "site" | "press" | "login"; host: string; shot?: string } } | null;
+     * picture of that place on the page) */ page?: Asked } | null;
   /** the turns that changed files: where their card goes (`at_block`, a done block) and what they changed */
   changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string }[] }[];
   /** the messages "edit from here" can go back to: checkpoint and the message's block */

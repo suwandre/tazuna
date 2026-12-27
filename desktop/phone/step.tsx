@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { code } from "../src/lib/markdown";
 import { editPiece, numbered, wordMarks, type Piece } from "../src/lib/unidiff";
 import { editStart, resultCode, saysDone, stripCd } from "../src/lib/steps";
+import { actionsOf, browsedParts, browsedSaid, isBrowser, saidOf } from "../src/lib/onpage";
 import { app } from "./app";
 import { nameOf, Path } from "./bits";
 
@@ -32,11 +33,18 @@ export function Given({ name, input, result }: { name: string; input: Input; res
 }
 const cutTo = (p: Piece): Piece => (p.lines.length > LINES ? { ...p, lines: p.lines.slice(0, LINES) } : p);
 
+/** A step on a page: what was done there, and what the page said. */
+function OnPage({ s }: { s: Whole }) {
+  const all = actionsOf(s.input), { verb, target } = browsedSaid(s.input, s.result), { text } = browsedParts(s.result!, all.length), said = saidOf(s.result, all.length).filter(Boolean);
+  return <div className="step-of"><h3>{all.length > 1 ? target || "On the page" : `${verb} ${target}`.trim()}</h3><pre className={`out ${s.error ? "bad" : ""}`}>{said.join("\n")}</pre>{text && <><h4>The page</h4><pre className="out">{text}</pre></>}</div>;
+}
+
 export type Whole = { name: string; input: Input; result?: string; error?: boolean; declined?: boolean; refused?: boolean; unclear?: boolean; running?: boolean; secs?: number };
 export function StepSheet({ c, i }: { c: string; i: number }) {
   const [s, set] = useState<Whole | null>(null), [failed, setFailed] = useState("");
   useEffect(() => { app.ask<Whole>({ op: "step", c, i }).then(set, (e) => setFailed((e as Error).message)); }, [c, i]);
   if (!s) return <><h3>Step</h3><p className="us sub">{failed || "Reading it from your computer"}</p></>;
+  if (isBrowser(s.name) && !s.running && s.result != null && !s.declined) return <OnPage s={s} />;
   const n = own(s.name), cwd = app.talks.get(c)?.top.cwd, cmd = str(s.input, "command"), file = str(s.input, "file_path") ?? str(s.input, "path"), edit = /^(multi_?edit|edit|write)$/i.test(n);
   const result = s.declined && !s.refused ? "You declined it." : edit && !s.error && saysDone(s.result) ? undefined : s.result?.trimEnd(), rows = result && !s.error ? resultCode(s.name, s.input, result) : null, lines = result?.split("\n") ?? [];
   return (
