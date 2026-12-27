@@ -9,8 +9,8 @@ export const os = process.platform, out = process.env.OUT, home = mkdtempSync(`$
 // real model needs from here, `PASS`)
 const bin = `${home}/bin`; mkdirSync(bin);
 if (os !== "win32" && !process.env.PASS) { writeFileSync(`${bin}/claude`, `#!/bin/sh\ncase "$1" in --version|-v) echo "2.1.357 (Claude Code)";; auth) echo '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}'; exit 1;; *) sleep 1; exit 1;; esac\n`); chmodSync(`${bin}/claude`, 0o755); }
-const { PATH = process.env.Path, TMPDIR, USER, DISPLAY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, LIBGL_ALWAYS_SOFTWARE } = process.env;
-const env = { ...(os === "win32" ? process.env : { TMPDIR, USER, DISPLAY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, LIBGL_ALWAYS_SOFTWARE, NO_AT_BRIDGE: "1", LANG: os === "linux" ? "C.UTF-8" : "en_US.UTF-8", SHELL: "/bin/sh" }), PATH: bin + delimiter + PATH, HOME: home, USERPROFILE: home, TAZUNA_TAILSCALE: "/bin/false" };
+const { PATH = process.env.Path, TMPDIR, USER, DISPLAY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, LIBGL_ALWAYS_SOFTWARE, XAUTHORITY } = process.env;
+const env = { ...(os === "win32" ? process.env : { TMPDIR, USER, DISPLAY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, LIBGL_ALWAYS_SOFTWARE, XAUTHORITY, NO_AT_BRIDGE: "1", LANG: os === "linux" ? "C.UTF-8" : "en_US.UTF-8", SHELL: "/bin/sh" }), PATH: bin + delimiter + PATH, HOME: home, USERPROFILE: home, TAZUNA_TAILSCALE: "/bin/false" };
 for (const k of (process.env.PASS ?? "").split(",").filter(Boolean)) env[k] = process.env[k];
 for (const k of Object.keys(env)) if (env[k] === undefined || (os === "win32" && k === "Path")) delete env[k];
 

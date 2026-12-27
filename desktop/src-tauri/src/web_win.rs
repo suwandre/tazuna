@@ -3,7 +3,7 @@
 //! answers later does so through a `Sender`.
 use serde_json::{json, Value};
 use std::{cell::{Cell, RefCell}, collections::HashSet, sync::mpsc::Sender};
-use webview2_com::{take_pwstr, AcceleratorKeyPressedEventHandler, CallDevToolsProtocolMethodCompletedHandler, FocusChangedEventHandler, Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler,
+use webview2_com::{take_pwstr, AcceleratorKeyPressedEventHandler, ContentLoadingEventHandler, CallDevToolsProtocolMethodCompletedHandler, FocusChangedEventHandler, Microsoft::Web::WebView2::Win32::*, NavigationCompletedEventHandler,
     NavigationStartingEventHandler, ScriptDialogOpeningEventHandler};
 use windows::{core::{Interface, HSTRING, PWSTR}, Win32::{Foundation::HWND, Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn}, UI::{HiDpi::GetDpiForWindow, Input::KeyboardAndMouse::{GetKeyState, VK_CONTROL, VK_MENU, VK_SHIFT}}}};
 use wry::{dpi::{LogicalPosition, LogicalSize}, Rect, WebContext, WebViewBuilder, WebViewBuilderExtWindows, WebViewExtWindows};
@@ -57,6 +57,13 @@ fn told(w: &wry::WebView) -> windows::core::Result<()> {
         }
         v.add_ScriptDialogOpening(&ScriptDialogOpeningEventHandler::create(Box::new(move |_, a| a.map_or(Ok(()), |a| question(id, a)))), &mut t)?;
         v.add_NavigationStarting(&NavigationStartingEventHandler::create(Box::new(move |_, _| { LOADING.with(|l| l.borrow_mut().insert(id)); Ok(()) })), &mut t)?;
+        // (Edge shows a page of its own that says so: it is told as one that came to nothing, whenever it comes)
+        v.add_ContentLoading(&ContentLoadingEventHandler::create(Box::new(move |_, a| {
+            let (Some(a), mut its) = (a, windows::core::BOOL(0)) else { return Ok(()) };
+            a.IsErrorPage(&mut its)?;
+            if its.as_bool() { super::lost(id); }
+            Ok(())
+        })), &mut t)?;
         v.add_NavigationCompleted(&NavigationCompletedEventHandler::create(Box::new(move |_, a| {
             LOADING.with(|l| l.borrow_mut().remove(&id));
             let (Some(a), mut fine, mut why) = (a, windows::core::BOOL(1), COREWEBVIEW2_WEB_ERROR_STATUS::default()) else { return Ok(()) };
@@ -65,6 +72,7 @@ fn told(w: &wry::WebView) -> windows::core::Result<()> {
             // (an answer that says "not found" is a page too; stopped, a download, or another address meanwhile: nothing went
             // wrong)
             let mine = [COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED, COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED, COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN];
+            if !fine.as_bool() { eprintln!("tazuna desktop: a page did not load ({})", why.0); }
             if !fine.as_bool() && !mine.contains(&why) { super::lost(id); }
             Ok(())
         })), &mut t)?;

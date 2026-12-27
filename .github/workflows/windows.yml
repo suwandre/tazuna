@@ -11,8 +11,13 @@ on:
     branches: [main]
     paths: ["src/**", "desktop/phone/**", "desktop/src/lib/**", "desktop/src-tauri/**", "relay/**", "accounts/**", "bench/phone_*", "bench/relay_*", "bench/sync_*", "bench/browser/**", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
   workflow_dispatch:
+    inputs:
+      only:
+        description: "one job alone (build, window, phone, browser)"
+        default: ""
 jobs:
   build:
+    if: ${{ !inputs.only || inputs.only == 'build' }}
     runs-on: windows-latest
     steps:
       # the whole repo: also checks that every path in it is valid on Windows
@@ -28,6 +33,7 @@ jobs:
   # by themselves until 0.19.0, and Settings > Phone went out in 0.18.0 with every command of it refused, though a test here
   # says so.
   window:
+    if: ${{ !inputs.only || inputs.only == 'window' }}
     runs-on: windows-latest
     defaults:
       run:
@@ -45,6 +51,7 @@ jobs:
           cargo test
         working-directory: desktop/src-tauri
   phone:
+    if: ${{ !inputs.only || inputs.only == 'phone' }}
     strategy:
       fail-fast: false
       matrix:
@@ -78,6 +85,7 @@ jobs:
   # The browser in the real window with the system's own page engine, asked what it shows and pressed as a user would, with a
   # stand-in for the model (bench/browser/window.mjs). The Mac's runs by hand on a Mac.
   browser:
+    if: ${{ !inputs.only || inputs.only == 'browser' }}
     strategy:
       fail-fast: false
       matrix:
