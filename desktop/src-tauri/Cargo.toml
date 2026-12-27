@@ -32,6 +32,9 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+# (web_linux.rs; the version wry links. 2.40: a page's scripts in a world of their own that wait for an answer)
+webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
+javascriptcore-rs = "=1.1.2"
 
 # the files copied in Finder or Explorer (copied_files), a picture to paste elsewhere (copy_picture); the versions tauri itself links
 [target.'cfg(target_os = "macos")'.dependencies]

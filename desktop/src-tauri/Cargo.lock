@@ -4360,6 +4360,7 @@ version = "0.19.0"
 dependencies = [
  "block2",
  "gtk",
+ "javascriptcore-rs",
  "libc",
  "objc2",
  "objc2-app-kit",
@@ -4375,6 +4376,7 @@ dependencies = [
  "tauri-plugin-global-shortcut",
  "tauri-plugin-notification",
  "tauri-plugin-updater",
+ "webkit2gtk",
  "windows",
  "wry",
 ]

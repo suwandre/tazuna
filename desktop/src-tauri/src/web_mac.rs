@@ -5,7 +5,7 @@ use objc2_app_kit::{NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep,
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSPoint, NSRange, NSRect, NSSet, NSSize, NSString};
 use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration, WKWebView, WKWebsiteDataRecord, WKWebsiteDataStore};
 use std::sync::mpsc::Sender;
-use wry::WebViewExtMacOS;
+use wry::{WebViewBuilder, WebViewBuilderExtDarwin, WebViewExtMacOS};
 
 type View = Retained<WKWebView>;
 
@@ -16,6 +16,26 @@ fn view(w: &wry::WebView) -> View {
 
 fn main_thread() -> MainThreadMarker {
     MainThreadMarker::new().expect("the browser's page is asked on the main thread")
+}
+
+pub fn ready() -> Result<(), String> {
+    super::super::own_stores().map_err(|_| "The browser needs macOS 14 or later.".into())
+}
+
+/// A builder of pages whose sign-ins and storage are the browser's own.
+pub fn builder() -> WebViewBuilder<'static> {
+    // (Safari's own words before tazuna's: sites choose what they send by them, and this is Safari's engine)
+    let own = super::super::mac_version().unwrap_or("17.0");
+    WebViewBuilder::new().with_data_store_identifier(super::super::store_id("the browser"))
+        .with_user_agent(format!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{own} Safari/605.1.15 tazuna/{}", env!("CARGO_PKG_VERSION")))
+}
+
+/// The page, in the window, on its way to `url`.
+pub fn build(b: WebViewBuilder<'_>, main: &tauri::WebviewWindow, url: &str) -> Result<wry::WebView, String> {
+    let w = b.with_url(url).build_as_child(main).map_err(|e| e.to_string())?;
+    questions(&w);
+    no_keyboard_by_itself(&w);
+    Ok(w)
 }
 
 thread_local! {
@@ -285,7 +305,7 @@ pub fn forget(w: &wry::WebView, host: &str, done: Sender<Result<String, String>>
 
 /// A page's own questions (`alert`, `confirm`, `prompt`): without these WebKit answers "no" to each of them, unseen, and a
 /// site's Delete does nothing at all. Added to the class of wry's delegate, which has none of the three.
-pub fn questions(w: &wry::WebView) {
+fn questions(w: &wry::WebView) {
     type Done = *mut AnyObject;
     fn text(s: *mut NSString) -> String {
         // SAFETY: WebKit's own string, alive for the call
@@ -338,7 +358,7 @@ pub fn has_keyboard(w: &wry::WebView) -> bool {
 /// The keyboard is the user's: a page that puts its cursor somewhere by itself, or because the agent types there, does not
 /// take it from what they are writing (WebKit gives a page the whole window's keyboard for a `focus()`). A click on the page
 /// still does. WebKit's own switch, not in its public headers, so it is asked for first.
-pub fn no_keyboard_by_itself(w: &wry::WebView) {
+fn no_keyboard_by_itself(w: &wry::WebView) {
     let v = view(w);
     // SAFETY: a setter of a BOOL, called only where the view answers it
     unsafe {

@@ -35,6 +35,8 @@ listen<{ tid: string; src: string | null }>("tazuna-browser-still", ({ payload: 
 export const useStill = (tid: string): string | undefined => useSyncExternalStore(subscribe, () => stills.get(tid));
 /** A file a page sent, kept in the downloads folder. */
 listen<{ path: string | null; ok: boolean }>("tazuna-browser-saved", ({ payload: { path, ok } }) => { const name = path?.split(/[\\/]/).pop(); toast(ok && name ? `${name} is in your downloads` : "The page's file could not be saved", { kind: ok ? "ok" : "error" }); }).catch(() => {});
+/** One of the window's shortcuts, pressed while the keyboard was in the page (Windows, Linux): as if pressed here. */
+listen<{ key: string; shift: boolean }>("tazuna-browser-key", ({ payload: { key, shift } }) => document.body.dispatchEvent(new KeyboardEvent("keydown", { key, ctrlKey: true, shiftKey: shift, bubbles: true, cancelable: true }))).catch(() => {});
 export const usePage = (tid: string): Page => useSyncExternalStore(subscribe, () => pages.get(tid) ?? BLANK);
 
 /** Whose the page of the conversation in front is: its running step says so when you took the page over. */

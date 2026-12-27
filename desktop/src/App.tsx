@@ -1905,7 +1905,8 @@ export default function App() {
   actNow.current = act;
   useEffect(() => {
     if (!inTauri) return;
-    const off = menuKeys ? core.onMenu((id) => actNow.current(id)) : undefined;
+    // (without a menu bar it is a shortcut pressed in the browser's page: main's `window_key`)
+    const off = core.onMenu((id) => actNow.current(id));
     // the keys the Mac's menu bar does not take before the page, and elsewhere all of them. In the terminal every one with
     // Ctrl but two is the shell's (Terminal.tsx `appKey`)
     const key = (e: KeyboardEvent) => {

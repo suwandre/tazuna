@@ -9,10 +9,12 @@
 use serde_json::{json, Value};
 use std::{cell::RefCell, collections::HashMap, path::PathBuf, rc::Rc, sync::{mpsc, Mutex, OnceLock}, time::{Duration, Instant}};
 use tauri::{AppHandle, Emitter, Manager};
-use wry::{dpi::{LogicalPosition, LogicalSize}, PageLoadEvent, Rect, WebView, WebViewBuilder};
+use wry::{dpi::{LogicalPosition, LogicalSize}, PageLoadEvent, Rect, WebView};
 
-#[cfg(target_os = "macos")]
-#[path = "web_mac.rs"]
+// what each system's own web view is asked and done to
+#[cfg_attr(target_os = "macos", path = "web_mac.rs")]
+#[cfg_attr(target_os = "linux", path = "web_linux.rs")]
+#[cfg_attr(windows, path = "web_win.rs")]
 mod os;
 
 const HAND: &str = include_str!("page/hand.js");
@@ -42,7 +44,7 @@ struct Tab {
     url: String, title: String, loading: bool, back: bool, forward: bool, failed: String,
     /** "" (you), agent, taken, login, asks (lib/browser.ts, Holder) */ holder: &'static str, doing: String,
     size: String, picking: bool, picks: Vec<Value>, place: Option<Place>, still: bool,
-    /** pages begun, so that a load that never began one is told as failed */ pages: u64, /** the agent's turns on it */ run: u64,
+    /** pages begun, so that a load that never began one is told as failed */ pages: u64, /** the one of them that came to nothing (`lost`) */ lost: u64, /** the agent's turns on it */ run: u64,
     used: Option<Instant>, view: usize, /** the page's own question answered during a press, and whether to say yes */ asked: Option<Value>, yes: bool, saved: Option<String>, servers: Vec<Value>,
 }
 
@@ -218,21 +220,14 @@ fn look_again(app: &AppHandle, tid: &str) {
     tell(app, tid);
 }
 
-/// Safari's own words before tazuna's: sites choose what they send by them, and this is Safari's engine.
-#[cfg(target_os = "macos")]
-fn agent() -> String {
-    format!("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/{} Safari/605.1.15 tazuna/{}", super::mac_version().unwrap_or("17.0"), env!("CARGO_PKG_VERSION"))
-}
-
 fn make(app: &AppHandle, tid: &str, url: &str) -> Result<(), String> {
-    #[cfg(target_os = "macos")]
-    super::own_stores().map_err(|_| "The browser needs macOS 14 or later.".to_string())?;
+    os::ready()?;
     let _ = APP.set(app.clone());
     let (a, t, url) = (app.clone(), tid.to_string(), url.to_string());
     let id = on_main(app, move || -> Result<usize, String> {
         let window = a.get_webview_window("main").ok_or("the window is closing")?;
         let own = || (a.clone(), t.clone());
-        let b = WebViewBuilder::new().with_url(&url).with_focused(false).with_accept_first_mouse(true).with_back_forward_navigation_gestures(true)
+        let b = os::builder().with_focused(false).with_accept_first_mouse(true).with_back_forward_navigation_gestures(true)
             .with_background_throttling(wry::BackgroundThrottlingPolicy::Throttle)
             .with_bounds(Rect { position: LogicalPosition::new(-20_000., 200.).into(), size: LogicalSize::new(SIZES[0].1, SIZES[0].2).into() })
             // the web alone: no file of this computer, no page of tazuna's own
@@ -244,11 +239,7 @@ fn make(app: &AppHandle, tid: &str, url: &str) -> Result<(), String> {
             .with_on_page_load_handler({ let (a, t) = own(); move |e, u| loaded(&a, &t, matches!(e, PageLoadEvent::Finished), &u) })
             .with_download_started_handler({ let (a, t) = own(); move |url, to| { *to = free_name(&downloads(), &file_name(&url, to)); a.state::<Web>().tab(&t, |t| t.saved = Some(to.to_string_lossy().into_owned())); true } })
             .with_download_completed_handler({ let (a, t) = own(); move |_, to, ok| { let _ = a.emit_to("main", "tazuna-browser-saved", json!({"tid": t, "path": to, "ok": ok})); } });
-        #[cfg(target_os = "macos")]
-        let b = { use wry::WebViewBuilderExtDarwin; b.with_data_store_identifier(super::store_id("the browser")).with_user_agent(agent()) };
-        let w = b.build_as_child(&window).map_err(|e| e.to_string())?;
-        os::questions(&w);
-        os::no_keyboard_by_itself(&w);
+        let w = os::build(b, &window, &url)?;
         let id = os::id(&w);
         VIEWS.with(|v| v.borrow_mut().insert(t.clone(), Rc::new(w)));
         Ok(id)
@@ -283,6 +274,25 @@ fn loaded(app: &AppHandle, tid: &str, finished: bool, url: &str) {
             let _ = on_main(&a, move || watch(&a2, &t2));
         }
     });
+}
+
+/// A key pressed with Ctrl in a page: the window's own ones (lib/keys.ts, the palette, the settings) are the window's there
+/// too, with the keyboard back in it. On a Mac its menu bar sees to that. False: the page's.
+#[cfg(not(target_os = "macos"))]
+fn window_key(key: &str, shift: bool) -> bool {
+    let its = if shift { matches!(key, "b" | "g" | "l" | "m" | "u" | "Tab") } else { matches!(key, "w" | "k" | "n" | "o" | "j" | "\\" | "," | "/" | "`" | "Tab" | "PageUp" | "PageDown") || matches!(key.as_bytes(), [b'1'..=b'9']) };
+    let Some(app) = APP.get().filter(|_| its) else { return false };
+    if let Some(main) = app.get_webview_window("main") { os::keyboard_back(&main); }
+    // (Ctrl+W closes the page's tab, not the conversation)
+    let _ = if key == "w" { app.emit_to("main", "menu", "close-page") } else { app.emit_to("main", "tazuna-browser-key", json!({"key": key, "shift": shift})) };
+    true
+}
+
+/// The page a view has just begun came to nothing: some engines begin one before anything has answered.
+#[cfg_attr(target_os = "macos", allow(dead_code))]
+fn lost(view: usize) {
+    let Some(app) = APP.get() else { return };
+    if let Some(t) = app.state::<Web>().tabs.lock().unwrap().values_mut().find(|t| t.view == view) { t.lost = t.pages; }
 }
 
 /// What the user does on the page, told by the page itself as it happens (hand.js, `T.watch`): one question that stays open
@@ -397,10 +407,10 @@ fn arrived(app: &AppHandle, tid: &str, before: u64, url: &str) -> Result<(), Str
     loop {
         std::thread::sleep(Duration::from_millis(50));
         let now = with(app, tid, os::now)?;
-        let pages = app.state::<Web>().tab(tid, |t| t.pages);
+        let (pages, lost) = app.state::<Web>().tab(tid, |t| (t.pages, t.lost > before && t.lost == t.pages));
         if !now.loading && from.elapsed() > Duration::from_millis(150) {
             // (the same page at another place of it begins none)
-            if pages > before || now.url.split('#').next() == url.split('#').next() && pages > 0 { break }
+            if !lost && (pages > before || now.url.split('#').next() == url.split('#').next() && pages > 0) { break }
             let host = host_of(url);
             let why = if is_local(&host) { format!("Nothing answers at {host}. Is its server running?") } else { format!("{host} could not be reached.") };
             app.state::<Web>().tab(tid, |t| { t.loading = false; t.failed = why.clone(); t.url = url.to_string(); });
@@ -551,7 +561,9 @@ fn picture(app: &AppHandle, tid: &str, part: Option<[f64; 4]>, scale: f64, light
     shot.map_err(|_| "the page could not be drawn".to_string())?
 }
 
-/// Whether the keyboard is in a conversation's page: ⌘W closes the page's tab then, not the conversation.
+/// Whether the keyboard is in a conversation's page: ⌘W closes the page's tab then, not the conversation (`window_key`
+/// elsewhere).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn has_keyboard() -> bool {
     VIEWS.with(|v| v.borrow().values().any(|w| os::has_keyboard(w)))
 }
