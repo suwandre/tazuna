@@ -3305,7 +3305,8 @@ mod tests {
             std::fs::write(&tool, "").unwrap();
             let apps = [dir.join("none"), dir.clone()];
             let (program, args) = super::file_command(id, file, Some(12), &apps).unwrap();
-            assert_eq!((program.as_str(), args), (tool.to_str().unwrap(), at.iter().map(|a| a.to_string()).collect()), "{id}");
+            // (as paths: on Windows the one has its / as \\)
+            assert_eq!((std::path::Path::new(&program), args), (tool.as_path(), at.iter().map(|a| a.to_string()).collect()), "{id}");
             assert_eq!(super::file_command(id, file, None, &apps).unwrap().1, ["/work/src/a b.ts"], "{id}: no line");
             assert_eq!(super::file_command(id, file, Some(0), &apps).unwrap().1, ["/work/src/a b.ts"], "{id}: line 0 is none");
         }
