@@ -4551,7 +4551,7 @@ pub fn checked_dir(path: &str, cwd: &Path) -> Result<PathBuf> {
     let s = p.to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/").to_lowercase();
     let under = |d: &str| s == d || s.starts_with(&format!("{d}/"));
     let home = crate::platform::home().and_then(|h| h.canonicalize().ok());
-    let keys = home.as_ref().is_some_and(|h| crate::sandbox::CREDENTIALS.iter().chain(&["Library"]).any(|c| p.starts_with(h.join(c))));
+    let keys = home.as_ref().is_some_and(|h| crate::sandbox::CREDENTIALS.iter().chain(&["Library"]).any(|c| p.starts_with(h.join(c))) && !p.starts_with(h.join(crate::sandbox::WORKTREES)));
     if p.parent().is_none() || home.as_ref().is_some_and(|h| h.starts_with(&p)) || SYSTEM_DIRS.iter().any(|d| under(d)) || WIDE_DIRS.contains(&s.as_str()) || keys {
         bail!("can't add {}: the home folder, /, system folders and key stores stay out of the agent's reach", p.display());
     }
