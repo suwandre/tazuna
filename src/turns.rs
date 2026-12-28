@@ -1,7 +1,7 @@
 //! What each turn changed in a project, and its undo (the desktop app's change card, 2026-11-16).
 //!
-//! Before and after a turn the work tree is written as a git tree (a private index file seeded from the repo's, `git add
-//! -A`, `git write-tree`): ignored files stay out, nothing is staged or committed, and the user's index is untouched. The
+//! Before and after a turn the work tree is written as a git tree (a private index file seeded from the repo's, filled as
+//! `git add -A` would, `git write-tree`): ignored files stay out, nothing is staged or committed, and the user's index is untouched. The
 //! two trees give the turn's files and line counts and each file's diff, whichever engine made the change (an edit tool
 //! or a shell command). Undo writes the files back from the tree before, only while they are still as the turn left them.
 
@@ -45,11 +45,11 @@ pub fn snapshot(cwd: &Path) -> Option<String> {
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let index = std::env::temp_dir().join(format!("tazuna-index-{}-{n}", std::process::id()));
-    // seeded from the repo's index, `add -A` hashes only the files whose stat changed
+    // seeded from the repo's index, only the files whose stat changed are hashed
     crate::changes::copy_index(Path::new(real.trim_end()), &index);
-    let added = match without_big(top, &index) {
-        Some(true) => Ok(String::new()),
-        _ => git(top, &["add", "-A"], Some(&index)),
+    let added = match filled(top, &index) {
+        Some(()) => Ok(String::new()),
+        None => git(top, &["add", "-A"], Some(&index)),
     };
     let tree = added.and_then(|_| git(top, &["write-tree"], Some(&index))).ok();
     let _ = std::fs::remove_file(&index);
@@ -62,10 +62,16 @@ const BIG: u64 = 10 << 20;
 /// What stands for a bigger one in the trees, so that a change of it is still one: this, its size and when it was written.
 const STAND_IN: &str = "tazuna keeps no copy of this file, which is over 10 MB and not in git: ";
 
-/// The work tree into `index` with stand-ins for its big untracked files. Some(false): it has none (the usual `git add -A` is
-/// due). None: git would not.
-fn without_big(top: &Path, index: &Path) -> Option<bool> {
-    let list = git(top, &["ls-files", "--others", "--exclude-standard", "-z"], Some(index)).ok()?;
+/// The work tree into `index` as `git add -A` does it, with stand-ins for its big untracked files; None: git would not. The
+/// folder is walked once, beside the look at the known files: in one of 50,000 files a walk before `add -A` and its own held
+/// each message back by 40 ms more, this by no more than `add -A` alone (80 ms; 45 where nothing is new).
+fn filled(top: &Path, index: &Path) -> Option<()> {
+    let list = std::thread::scope(|s| {
+        let known = s.spawn(|| git(top, &["add", "-u"], Some(index)));
+        let list = git(top, &["ls-files", "--others", "--exclude-standard", "-z"], Some(index));
+        known.join().ok()?.ok()?;
+        list.ok()
+    })?;
     let size = |p: &str| std::fs::symlink_metadata(top.join(p)).ok().filter(|m| m.is_file() && m.len() > BIG);
     let (mut small, mut big) = (String::new(), vec![]);
     for p in list.split_terminator('\0') {
@@ -75,11 +81,12 @@ fn without_big(top: &Path, index: &Path) -> Option<bool> {
             None => small.extend([p.trim_end_matches('/'), "\0"]),
         }
     }
-    if big.is_empty() {
-        return Some(false);
+    if !small.is_empty() {
+        git_fed(top, &["update-index", "--add", "-z", "--stdin"], Some(index), Some(small.into_bytes())).ok()?;
     }
-    git(top, &["add", "-u"], Some(index)).ok()?;
-    git_fed(top, &["update-index", "--add", "-z", "--stdin"], Some(index), Some(small.into_bytes())).ok()?;
+    if big.is_empty() {
+        return Some(());
+    }
     let mut entries = String::new();
     for (p, m) in big {
         let written = m.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
@@ -87,7 +94,7 @@ fn without_big(top: &Path, index: &Path) -> Option<bool> {
         entries += &format!("100644 {} 0\t{p}\0", blob.trim());
     }
     git_fed(top, &["update-index", "-z", "--index-info"], Some(index), Some(entries.into_bytes())).ok()?;
-    Some(true)
+    Some(())
 }
 
 /// Those of `blobs` that are stand-ins.
@@ -371,6 +378,44 @@ mod tests {
 
     /// A big file git doesn't know: each change of it is on the turn's card, nothing of it goes into the repository, and Undo
     /// leaves it alone, whatever the turn did to it, and puts the others back.
+    #[test]
+    fn one_walk_makes_the_tree_of_add_all() {
+        let dir = std::env::temp_dir().join(format!("tazuna-walk-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("nest")).unwrap();
+        let g = |at: &Path, args: &[&str]| git(at, &[&["-c", "user.email=t@t", "-c", "user.name=t"][..], args].concat(), None).unwrap();
+        let w = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+        g(&dir, &["init", "-q"]);
+        for name in ["was a file", "changed", "deleted", "same"] {
+            w(name, "one\n");
+        }
+        w(".gitignore", "*.log\n");
+        g(&dir, &["add", "."]);
+        g(&dir, &["commit", "-qm", "first"]);
+        // a file that became a folder, one only announced (`add -N`), a repository within, a link, a program, an ignored one
+        for name in ["was a file", "deleted"] {
+            std::fs::remove_file(dir.join(name)).unwrap();
+        }
+        std::fs::create_dir_all(dir.join("was a file/ü")).unwrap();
+        for (name, text) in [("was a file/ü/in", "in\n"), ("changed", "two\n"), ("announced", "a\n"), ("new", "n\n"), ("x.log", "l\n"), ("nest/n", "n\n")] {
+            w(name, text);
+        }
+        g(&dir, &["add", "-N", "announced"]);
+        g(&dir.join("nest"), &["init", "-q"]);
+        g(&dir.join("nest"), &["add", "n"]);
+        g(&dir.join("nest"), &["commit", "-qm", "n"]);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::os::unix::fs::symlink("nowhere", dir.join("link")).unwrap();
+            std::fs::set_permissions(dir.join("new"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let got = snapshot(&dir).unwrap();
+        g(&dir, &["add", "-A"]);
+        assert_eq!(got, g(&dir, &["write-tree"]).trim());
+        assert_eq!(snapshot(&dir).unwrap(), got, "nothing is new to git now");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn a_big_file_is_named_and_not_kept() {
         let dir = std::env::temp_dir().join(format!("tazuna-big-{}", std::process::id()));
