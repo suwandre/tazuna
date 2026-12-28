@@ -16,6 +16,20 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.23.0 (not released): the browser hears
+
+What changes for you (desktop):
+
+- **Ask for how a page sounds, not only how it looks.** "Build this game's menu with the same sounds": tazuna opens the page, presses, and is told what played: each sound's file, or how the page's script makes it (tone, length, volume, filter,
+  in the page's own values), when, and which press set it off.
+- **It keeps them as they are.** A sound goes into your project byte for byte, after a yes. What a script makes has no file: that is saved as a recording. The model cannot hear; it works from the description and the values.
+- **A sound in your project opens in a player** with its wave, when you click its name in an answer.
+- **A speaker in the address bar** while a page plays: one click and it is quiet. The Browser tab shows it too when another tab is in front. A page that tazuna works on out of sight makes no sound.
+
+Not possible: what a site protects against copying (Netflix, Spotify). Calls and the microphone are never recorded, and nothing listens unless it was asked to. Whether you may use a sound is between you and its owner.
+
+NUMBERS
+
 ## 0.22.0 (not released): the chats of your other computers
 
 What changes for you:

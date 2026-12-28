@@ -14,6 +14,10 @@ const SAYS = {
   slow: [["Waiting there.", { for: "wait for a word", do: [{ do: "open", on: "localhost:4871/second.html" }, { do: "wait", text: "never there", ms: 25000 }] }], ["Not there.", null]],
   site: [[null, { do: [{ do: "open", on: "example.com" }] }], ["Read it.", null]],
   login: [[null, { for: "sign in", do: [{ do: "open", on: "localhost:4871/login.html" }, { do: "login" }] }], ["You are in.", null]],
+  hear: [
+    [null, { for: "hear what the page plays", do: [{ do: "open", on: "localhost:4871/sound.html" }, { do: "listen" }, { do: "click", on: "Click" }, { do: "click", on: "Tone" }] }],
+    [null, { for: "keep the sounds", do: [{ do: "save", files: ["s1", "heard"], text: "assets" }] }],
+    ["The click is in `assets/click.wav`, all of it in `assets/heard.wav`.", null]],
   save: [[null, { for: "save the sound", do: [{ do: "open", on: "localhost:4871" }, { do: "design" }, { do: "save", files: ["/a.mp3"], text: "assets" }] }], ["Saved it.", null]],
 };
 const flat = (c) => (typeof c === "string" ? c : (c ?? []).map((p) => p.text ?? (/image/.test(p.type ?? "") ? "[picture]" : "")).join(" ")), first = (m) => flat(m.content).trim().split(/\s/)[0].toLowerCase();

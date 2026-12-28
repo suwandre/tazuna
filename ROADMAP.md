@@ -342,6 +342,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-28, sound in the browser (the user: "does the browser agent use also include audio? if not, can we please have this?"). Until now it only found and saved the sound files a page names. Now `listen`, one more action of the same tool. Claude takes
+  no sound in, nor do most models agents run on, and a recording to a second model would cost money and lose the values. So the page itself tells: a script of ours goes in before the page's own, follows what is played (files, what scripts make, players, frames of
+  other sites) and says it in the page's own numbers. That is exact and costs a few hundred tokens. The files are the page's, byte for byte; only what a script makes is recorded. Left out: what a site protects against copying, calls and the microphone.
+  Nothing is followed unless the agent asked to listen. For the user a speaker in the address bar and a player for sounds, since a browser that plays needs an off switch.
 - 2026-12-28, the chats of other computers are shown, not synced (0.22.0, [docs/COMPUTERS.md](docs/COMPUTERS.md)). A chat works on files, keys and models of one computer; a copy on another would be a second truth with none of them, and would need
   rules for two that go on differently. So it stays where it is and the other computer draws it, on the phone's way and seal. Its yes is one of its own, given on the computer whose chats they are after comparing a number: being linked for usage
   shows nothing. The other computer may do what a phone may, and undo, edit, rename; not what changes the computer itself. In the terminal a chat from there takes the screen, and the terminal's own goes on behind it (the user was not sure how it

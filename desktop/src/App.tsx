@@ -1,6 +1,6 @@
 import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { Bot, ChevronDown, ChevronLeft, ChevronRight, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Globe, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, X } from "lucide-react";
+import { Bot, ChevronDown, ChevronLeft, ChevronRight, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Globe, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, Volume2, X } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
 import { Composer, MODES, PICK_MODEL, type Completions } from "./components/Composer";
@@ -2670,7 +2670,7 @@ function WorkPanel({ tab: asked, onTab, folder, tid, onAsk, over, subs, narrow, 
   /** the Subagents tab's body, and whether one works */
   subs: { body: ReactNode; busy: boolean }; children: ReactNode }) {
   const busy = useTerms(keyOf(folder)).list.some((s) => s.running), far = !!farOf(folder), tab = asked === "term" && !onMoveTerm || far && (asked === "term" || asked === "web") ? "work" : asked;
-  const pad = over ? "px-4" : "pl-2.5 pr-4", { holder } = usePage(tid);
+  const pad = over ? "px-4" : "pl-2.5 pr-4", { holder, sound } = usePage(tid);
   const icon = (I: typeof Bot) => <I size={14} strokeWidth={1.5} className="flex-none [.tz-narrow_&]:hidden" />;
   const dot = (title: string, waits?: boolean) => <span role="img" aria-label={title} title={title} className={`size-1.5 flex-none rounded-full ${waits ? "bg-warn" : "bg-live shadow-[0_0_0_3px_var(--live-soft)]"}`} />;
   return (
@@ -2679,7 +2679,7 @@ function WorkPanel({ tab: asked, onTab, folder, tid, onAsk, over, subs, narrow, 
         <Segmented value={tab} onChange={onTab} label="The work panel shows" tabs="tz-panel" options={[
           ["work", <span className="flex items-center gap-1.5">{icon(PanelRight)}Work</span>],
           ...(onMoveTerm && !far ? [["term", <span className="flex items-center gap-1.5">{icon(SquareTerminal)}Terminal{busy && tab !== "term" && dot("A command is running")}</span>] as const] : []),
-          ...(far ? [] : [["web", <span className="flex items-center gap-1.5">{icon(Globe)}Browser{tab !== "web" && (holder === "agent" ? dot("tazuna works on a page") : holder === "login" || holder === "taken" ? dot("The page waits for you", true) : null)}</span>] as const]),
+          ...(far ? [] : [["web", <span className="flex items-center gap-1.5">{icon(Globe)}Browser{tab !== "web" && (holder === "agent" ? dot("tazuna works on a page") : holder === "login" || holder === "taken" ? dot("The page waits for you", true) : sound === "on" ? <span role="img" aria-label="The page plays a sound" title="The page plays a sound" className="flex-none text-muted"><Volume2 size={13} strokeWidth={1.6} /></span> : null)}</span>] as const]),
           ["subs", <span className="flex items-center gap-1.5">{icon(Bot)}Subagents{subs.busy && tab !== "subs" && dot("A subagent is working")}</span>],
         ]} />
       </div>

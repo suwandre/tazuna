@@ -40,6 +40,9 @@ opens it for you alone, and what is only read online still goes the cheaper way,
 - **Signing in** is yours: tazuna waits until you are in, and never sees or types a password. These sign-ins are apart from your own browser's; **More → Sites and sign-ins** forgets one. Some sites, Google's sign-in among them, may refuse a
   browser that is not one of the big ones. Mind a site's own rules: some do not allow automation.
 - **Copying a design.** "Build this card with the same colours and movement" gets the page's own values, timings and curves included. It can save a page's pictures and sounds; whether you may use them is between you and their owner.
+- **Sound.** "Give my button the click of this page" works too. tazuna listens while it uses the page: which sound plays when, its file, or how the page's script makes it (tone, length, volume). It can save each file as it is, and a recording of
+  what the scripts played. The model reads this as text, it does not hear it. Videos and music that are protected against copying, as on Netflix or Spotify, cannot be saved. While tazuna works on a page you do not see, the page is quiet.
+- **Too loud?** While a page plays, a speaker stands in its address bar: click it and the page is quiet, click again and it plays. A sound in your project opens in a small player when you click its name in an answer.
 - **Pick an element** (the arrow in the tab's bar) and it goes along with your next message.
 - **Files and small windows.** A file a page offers lands in your downloads folder. A sign-in's small window opens as one, and closes itself when it is done.
 - **Sizes.** More → Phone, Tablet or Desktop shows a page as wide as there.
