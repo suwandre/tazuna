@@ -31,21 +31,21 @@ What changes for you:
 
 It needs 0.22.0 on both computers. No token is spent on it and the prompts are the same.
 
-On a Mac, two computers played by two home folders, 25 s in each state (`bench/computers_footprint.mjs`):
+On a Mac, two computers played by two home folders, 10 s in each state (`bench/computers_footprint.mjs`):
 
-| | 0.20.2 | 0.22.0 |
+| | 0.21.0 | 0.22.0 |
 |---|---:|---:|
-| binary | 11,770,672 bytes | 11,062,640 bytes |
-| start (`--version`, 200 runs each) | 3.4 ms | 3.5 ms |
-| CPU while drawing, two runs | 1.7%, 1.7% | 1.8%, 1.6% |
-| memory of a terminal, no other computer | 49.7 to 49.9 MB | 49.0 to 50.5 MB |
-| the process that answers the others, once two are linked | | 5 to 6 MB, under 0.05% of a core |
-| the same, a chat from there open | | 6.4 MB, under 0.05% of a core |
+| binary | 11,820,288 bytes | 11,112,240 bytes |
+| start (`--version`, 200 runs each) | 2.9 ms | 2.9 ms |
+| CPU while drawing, medians of six runs side by side | 2.2% | 2.4% |
+| memory of a terminal, no other computer | 49.1 to 50.6 MB | 48.8 to 50.3 MB |
+| the process that answers the others, once two are linked | | 5.1 MB, under 0.1% of a core |
+| the same, its chats listed or one of them open | | 5.8 to 6.5 MB, under 0.1% of a core |
 
 With no other computer linked that process does not run (unless you use the phone, which has it already).
 
-The binary is smaller although it does more: tazuna's own code is now built for size, what it stands on still for speed. Built as before it would be 12,547,632 bytes. Drawing, start and memory are the same; opening a conversation of 210 to 250 MB
-takes 7 to 10% longer (0.52, 0.99 and 1.38 s to 0.57, 1.06 and 1.49 s).
+The binary is smaller although it does more: tazuna's own code is now built for size, what it stands on still for speed. Built as before it would be 1.5 MB larger. Start and memory are the same. Drawing takes about a tenth more of very little,
+and opening a conversation of 210 to 250 MB 7 to 9% longer (0.52, 0.98 and 1.36 s to 0.57, 1.05 and 1.47 s).
 
 ## 0.21.0 (2026-12-28): Antseed seller estimates and context windows
 
