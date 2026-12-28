@@ -144,10 +144,11 @@ function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }:
             <FileText size={14} strokeWidth={1.5} className="flex-none" /><span className="truncate">{f.path}</span>
             {f.status !== "M" && <span className="flex-none font-sans text-[11px] text-faint">{STATUS[f.status] ?? f.status}</span>}
           </span>
-          {f.shared && <span className="flex-none text-[11px] text-faint" title="Another conversation was at work in this folder and may have written it. Undo leaves it alone.">by this or another conversation</span>}
+          {f.big ? <span className="flex-none text-[11px] text-faint" title="It is over 10 MB and not in git, so tazuna keeps no copy of it. Undo leaves it alone.">big file, no undo</span>
+            : f.shared && <span className="flex-none text-[11px] text-faint" title="Another conversation was at work in this folder and may have written it. Undo leaves it alone.">by this or another conversation</span>}
           {/* undone, the counts are struck through and lose their colours: faded at 60% a green "+38" still read as applied
               (review 18) */}
-          {f.added == null ? <span className="text-[12px] text-faint">binary</span> : <>
+          {f.big ? null : f.added == null ? <span className="text-[12px] text-faint">binary</span> : <>
             {f.added > 0 && <span className={`text-[12px] font-medium tabular-nums ${gone ? "text-faint line-through" : "text-ok"}`}>+{f.added}</span>}
             {(f.removed ?? 0) > 0 && <span className={`text-[12px] font-medium tabular-nums ${gone ? "text-faint line-through" : "text-bad"}`}>−{f.removed}</span>}
           </>}

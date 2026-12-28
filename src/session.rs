@@ -449,6 +449,9 @@ impl Change {
         if f.shared {
             v["shared"] = json!(true);
         }
+        if f.big {
+            v["big"] = json!(true);
+        }
         v
     }
 
@@ -2475,7 +2478,7 @@ impl Session {
             // a turn's changes (main.rs), its card under the turn's answer
             (Some("harness_turn"), _) => {
                 let files = e["files"].as_array().into_iter().flatten().map(|f| crate::turns::File { path: s(&f["path"]), added: f["added"].as_u64(),
-                    removed: f["removed"].as_u64(), status: f["status"].as_str().and_then(|x| x.chars().next()).unwrap_or('M'), shared: f["shared"] == true }).collect();
+                    removed: f["removed"].as_u64(), status: f["status"].as_str().and_then(|x| x.chars().next()).unwrap_or('M'), shared: f["shared"] == true, big: f["big"] == true }).collect();
                 let at_block = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_))).unwrap_or(0);
                 self.changes.push(Change { before: s(&e["before"]), after: s(&e["after"]), files, at_block, undone: false });
             }
@@ -3175,7 +3178,7 @@ impl Session {
             Some("content_block_delta") => {
                 let d = &ev["delta"];
                 self.first_token.get_or_insert(self.now_ms);
-                self.call_deltas += 1;
+                self.call_deltas += d["tazuna_pieces"].as_u64().unwrap_or(1) as u32; // (replay.rs `joined`)
                 self.waiting_note = None;
                 // reasoning that streams (DeepSeek's thinking) is output as well: without it, a call whose reasoning was
                 // shown read as reasoning kept back, and its speed counted the wait before the first token (0.1.137-0.1.147:
@@ -5127,7 +5130,7 @@ mod tests {
     #[test]
     fn a_turns_changes_and_their_undo_come_back_with_the_recording() {
         let events = [json!({"type": "harness_user", "text": "change it"}), json!({"type": "result", "subtype": "success", "result": "done", "total_cost_usd": 0}),
-            Change::event("t0", "t1", &[crate::turns::File { path: "NOTES.md".into(), added: Some(3), removed: Some(0), status: 'A', shared: false }]),
+            Change::event("t0", "t1", &[crate::turns::File { path: "NOTES.md".into(), added: Some(3), removed: Some(0), status: 'A', ..Default::default() }]),
             json!({"type": "harness_undone", "after": "t1"})];
         let mut s = Session::new("", "high");
         for e in &events {

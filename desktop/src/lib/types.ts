@@ -56,7 +56,8 @@ export type ToolStep = {
   why?: string;
 };
 export type ChangedFile = { path: string; added: number | null; removed: number | null; status: string;
-  /** another conversation at work in the folder may have written it: on the card, and Undo leaves it alone */ shared?: boolean };
+  /** another conversation at work in the folder may have written it: on the card, and Undo leaves it alone */ shared?: boolean;
+  /** over 10 MB and not in git: there is no copy of it, and Undo leaves it alone (`shared` is said too) */ big?: boolean };
 /** What one turn changed (the core's git snapshots before and after it). */
 export type Change = { turn: number; files: ChangedFile[]; undone: boolean; canUndo: boolean;
   /** undone, and Redo takes it back now (the newest undo, nothing sent since; newer cores) */

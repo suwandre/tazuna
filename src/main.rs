@@ -830,7 +830,7 @@ fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::pa
     let last = match whole.filter(|e| !e.recordings.is_empty()) {
         Some(e) => replay_earlier(s, live, e),
         None => {
-            let Some((p, r)) = earlier.and_then(|p| Replay::load(&p, true).ok().map(|r| (p, r))) else { return };
+            let Some((p, r)) = earlier.and_then(|p| Replay::whole(&p).ok().map(|r| (p, r))) else { return };
             s.replaying = true;
             read_back(s, live, &r, &p, r.events());
             s.replaying = false;
@@ -2889,7 +2889,7 @@ fn app_server(a: &Args) -> Result<()> {
                                         let paths: std::collections::HashMap<&str, &str> = later.iter().flat_map(|t| t.files.iter().filter(|f| !f.shared).map(|f| (f.path.as_str(), t.after.as_str()))).collect();
                                         match turns::snapshot(&cwd) {
                                             Some(now) => {
-                                                let (fs, others): (Vec<turns::File>, Vec<_>) = turns::files(&cwd, &first.before, &now).into_iter().filter(|f| paths.contains_key(f.path.as_str()))
+                                                let (fs, others): (Vec<turns::File>, Vec<_>) = turns::files(&cwd, &first.before, &now).into_iter().filter(|f| !f.big && paths.contains_key(f.path.as_str()))
                                                     .partition(|f| turns::as_left(&cwd, paths[f.path.as_str()], &f.path));
                                                 stay = others.into_iter().map(|f| f.path).collect();
                                                 turns::undo(&cwd, &first.before, &now, &fs).map(|()| fs.len())
@@ -2994,12 +2994,16 @@ fn app_server(a: &Args) -> Result<()> {
                             let last = session::last_undoable(&s.changes);
                             match s.changes.get(i) {
                                 _ if !live.idle() || turn.is_some() => info(&mut s, "wait until the run has finished (or stop it), then undo".into()),
+                                Some(t) if !t.undone && t.own().is_empty() && t.files.iter().all(|f| f.big) => info(&mut s, "tazuna keeps no copy of files over 10 MB that are not in git, so undo can't bring them back".into()),
                                 Some(t) if !t.undone && t.own().is_empty() => info(&mut s, "another conversation was at work in this folder: these files may be its own, so undo leaves them alone".into()),
                                 Some(t) if Some(i) == last => match turns::undo(&cwd, &t.before, &t.after, &t.own()) {
                                     Ok(()) => {
                                         let paths: Vec<String> = t.own().into_iter().map(|f| f.path).collect();
-                                        let left: Vec<&str> = t.files.iter().filter(|f| f.shared).map(|f| f.path.as_str()).collect();
-                                        let left = if left.is_empty() { String::new() } else { format!("; not touched, since another conversation may have written it: {}", left.join(", ")) };
+                                        let left = |big: bool, why: &str| {
+                                            let those: Vec<&str> = t.files.iter().filter(|f| f.shared && f.big == big).map(|f| f.path.as_str()).collect();
+                                            if those.is_empty() { String::new() } else { format!("; not touched, since {why}: {}", those.join(", ")) }
+                                        };
+                                        let left = left(false, "another conversation may have written it") + &left(true, "it is over 10 MB and not in git, and there is no copy of it");
                                         // recorded, and kept with the conversation: the card stays undone when it is opened again
                                         if let (Ok(b), Some(id)) = (labels::dir(), live.session_id()) {
                                             let _ = undone_kept(&b, id, &t.after);
@@ -4879,7 +4883,7 @@ fn replayed(e: &Earlier) -> Session {
     let mut s = Session::new("", "");
     s.replaying = true;
     for p in &e.recordings {
-        if let Ok(r) = Replay::load(p, true) {
+        if let Ok(r) = Replay::whole(p) {
             for part in conversation(r.events(), &e.ids) {
                 for (t, ev) in &part {
                     s.apply(ev, *t);
@@ -5611,7 +5615,7 @@ fn replay_earlier(s: &mut Session, live: &mut live::Live, e: &Earlier) -> Option
     let mut damaged = 0;
     s.replaying = true;
     for p in &e.recordings {
-        if let Ok(r) = Replay::load(p, true) {
+        if let Ok(r) = Replay::whole(p) {
             damaged += r.damaged;
             last = [last, last_call_in(&r, p, Some(&e.ids))].into_iter().flatten().reduce(f64::max);
             for part in conversation(r.events(), &e.ids) {

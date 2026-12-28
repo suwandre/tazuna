@@ -12,12 +12,23 @@ use std::process::Command;
 use std::time::SystemTime;
 
 fn git(cwd: &Path, args: &[&str], index: Option<&Path>) -> Result<String> {
+    git_fed(cwd, args, index, None)
+}
+
+fn git_fed(cwd: &Path, args: &[&str], index: Option<&Path>, input: Option<Vec<u8>>) -> Result<String> {
+    use std::process::Stdio;
     let mut c = crate::changes::git(cwd);
     c.args(args);
     if let Some(i) = index {
         c.env("GIT_INDEX_FILE", i);
     }
-    let o = c.output().context("running git")?;
+    c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = c.spawn().context("running git")?;
+    if let (Some(text), Some(mut to)) = (input, child.stdin.take()) {
+        // (off this thread: git may answer before it has read all; one that stops early says why itself)
+        std::thread::spawn(move || std::io::Write::write_all(&mut to, &text));
+    }
+    let o = child.wait_with_output().context("running git")?;
     if !o.status.success() {
         bail!("git {}: {}", args.join(" "), String::from_utf8_lossy(&o.stderr).trim());
     }
@@ -27,16 +38,77 @@ fn git(cwd: &Path, args: &[&str], index: Option<&Path>) -> Result<String> {
 /// The work tree as a git tree id; None outside a git repo. Writes blob and tree objects to the repo (unreferenced: git's
 /// gc drops them in time) and nothing else.
 pub fn snapshot(cwd: &Path) -> Option<String> {
-    let real = git(cwd, &["rev-parse", "--path-format=absolute", "--git-path", "index"], None).ok()?;
+    let at = git(cwd, &["rev-parse", "--path-format=absolute", "--git-path", "index", "--show-toplevel"], None).ok()?;
+    let (real, top) = at.trim_end().split_once('\n')?;
+    let top = Path::new(top.trim_end());
     // one index file per call: two snapshots at once in one process (tests run in threads) shared it and broke each other
     static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let index = std::env::temp_dir().join(format!("tazuna-index-{}-{n}", std::process::id()));
     // seeded from the repo's index, `add -A` hashes only the files whose stat changed
     crate::changes::copy_index(Path::new(real.trim_end()), &index);
-    let tree = git(cwd, &["add", "-A"], Some(&index)).and_then(|_| git(cwd, &["write-tree"], Some(&index))).ok();
+    let added = match without_big(top, &index) {
+        Some(true) => Ok(String::new()),
+        _ => git(top, &["add", "-A"], Some(&index)),
+    };
+    let tree = added.and_then(|_| git(top, &["write-tree"], Some(&index))).ok();
     let _ = std::fs::remove_file(&index);
     tree.map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+/// A file git doesn't know is kept in the repository's objects up to this size. A 60 MB data file that changed held each
+/// message back by 2.6 s and left another 60 MB in `.git`, turn by turn (2026-12-28).
+const BIG: u64 = 10 << 20;
+/// What stands for a bigger one in the trees, so that a change of it is still one: this, its size and when it was written.
+const STAND_IN: &str = "tazuna keeps no copy of this file, which is over 10 MB and not in git: ";
+
+/// The work tree into `index` with stand-ins for its big untracked files. Some(false): it has none (the usual `git add -A` is
+/// due). None: git would not.
+fn without_big(top: &Path, index: &Path) -> Option<bool> {
+    let list = git(top, &["ls-files", "--others", "--exclude-standard", "-z"], Some(index)).ok()?;
+    let size = |p: &str| std::fs::symlink_metadata(top.join(p)).ok().filter(|m| m.is_file() && m.len() > BIG);
+    let (mut small, mut big) = (String::new(), vec![]);
+    for p in list.split_terminator('\0') {
+        match size(p) {
+            Some(m) => big.push((p, m)),
+            // (a repository of its own is named with a slash)
+            None => small.extend([p.trim_end_matches('/'), "\0"]),
+        }
+    }
+    if big.is_empty() {
+        return Some(false);
+    }
+    git(top, &["add", "-u"], Some(index)).ok()?;
+    git_fed(top, &["update-index", "--add", "-z", "--stdin"], Some(index), Some(small.into_bytes())).ok()?;
+    let mut entries = String::new();
+    for (p, m) in big {
+        let written = m.modified().ok().and_then(|t| t.duration_since(SystemTime::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+        let blob = git_fed(top, &["hash-object", "-w", "--stdin"], None, Some(format!("{STAND_IN}{} bytes, written {written}\n", m.len()).into_bytes())).ok()?;
+        entries += &format!("100644 {} 0\t{p}\0", blob.trim());
+    }
+    git_fed(top, &["update-index", "-z", "--index-info"], Some(index), Some(entries.into_bytes())).ok()?;
+    Some(true)
+}
+
+/// Those of `blobs` that are stand-ins.
+fn stand_ins(cwd: &Path, blobs: &[&str]) -> std::collections::HashSet<String> {
+    let ask = |how: &str, blobs: &[&str]| match blobs {
+        [] => String::new(),
+        _ => git_fed(cwd, &["cat-file", how], None, Some((blobs.join("\n") + "\n").into_bytes())).unwrap_or_default(),
+    };
+    // by their size first: most are whole source files with one line changed
+    let sizes = ask("--batch-check=%(objectname) %(objectsize)", blobs);
+    let (least, most) = (STAND_IN.len(), STAND_IN.len() + 80);
+    let near: Vec<&str> = sizes.lines().filter_map(|l| l.split_once(' ')).filter(|(_, n)| n.parse().is_ok_and(|n| (least..most).contains(&n))).map(|(b, _)| b).collect();
+    let text = ask("--batch=%(objectname)", &near);
+    let (mut out, mut before) = (std::collections::HashSet::new(), "");
+    for l in text.lines() {
+        if l.starts_with(STAND_IN) {
+            out.insert(before.to_string());
+        }
+        before = l;
+    }
+    out
 }
 
 /// The repository's root: the files' paths are from there, whatever folder of it the project is (Undo in a subfolder looked
@@ -46,14 +118,16 @@ pub fn top(cwd: &Path) -> std::path::PathBuf {
 }
 
 /// One file a turn changed: its path, lines added and removed (None for a binary file), and A, M or D. `shared`: another
-/// conversation at work in the folder may have written it (beside.rs), so Undo leaves it alone.
-#[derive(Clone, Debug, PartialEq)]
+/// conversation at work in the folder may have written it (beside.rs), so Undo leaves it alone. `big`: too big to keep a copy
+/// of (`BIG`), so Undo leaves it alone as well: it is `shared` too, which is all an older tazuna knows of.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct File {
     pub path: String,
     pub added: Option<u64>,
     pub removed: Option<u64>,
     pub status: char,
     pub shared: bool,
+    pub big: bool,
 }
 
 /// The files that differ between two trees.
@@ -63,20 +137,29 @@ pub fn files(cwd: &Path, before: &str, after: &str) -> Vec<File> {
     }
     let (Ok(num), Ok(names)) = (
         git(cwd, &["diff", "--no-renames", "--numstat", "-z", before, after], None),
-        git(cwd, &["diff", "--no-renames", "--name-status", "-z", before, after], None),
+        git(cwd, &["diff", "--no-renames", "--raw", "--no-abbrev", "-z", before, after], None),
     ) else {
         return vec![];
     };
+    // (:100644 100644 <blob before> <blob after> M, then its path)
     let mut status = std::collections::HashMap::new();
     let mut parts = names.split('\0');
     while let (Some(s), Some(p)) = (parts.next(), parts.next()) {
-        status.insert(p.to_string(), s.chars().next().unwrap_or('M'));
+        let w: Vec<&str> = s.split(' ').collect();
+        status.insert(p, (w.last().and_then(|s| s.chars().next()).unwrap_or('M'), [w.get(2), w.get(3)].map(|b| b.copied().unwrap_or_default())));
     }
     let mut out: Vec<File> = num.split('\0').filter(|l| !l.is_empty()).filter_map(|l| {
         let mut f = l.splitn(3, '\t');
         let (a, r, p) = (f.next()?, f.next()?, f.next()?);
-        Some(File { path: p.to_string(), added: a.parse().ok(), removed: r.parse().ok(), status: *status.get(p).unwrap_or(&'M'), shared: false })
+        Some(File { path: p.to_string(), added: a.parse().ok(), removed: r.parse().ok(), status: status.get(p).map_or('M', |s| s.0), ..File::default() })
     }).collect();
+    // a stand-in is one line; an ordinary file may be one too
+    let one = |f: &File| f.added.is_some_and(|n| n < 2) && f.removed.is_some_and(|n| n < 2);
+    let blobs: Vec<&str> = out.iter().filter(|f| one(f)).filter_map(|f| status.get(f.path.as_str())).flat_map(|s| s.1).filter(|b| b.trim_start_matches('0') != "").collect();
+    let big = stand_ins(cwd, &blobs);
+    for f in out.iter_mut().filter(|f| status.get(f.path.as_str()).is_some_and(|s| s.1.iter().any(|b| big.contains(*b)))) {
+        (f.added, f.removed, f.shared, f.big) = (None, None, true, true);
+    }
     // a file the turn did not delete but newly ignored (it wrote a .gitignore over it): still on disk, out of the tree
     // after since `add -A` skips ignored files, and no change of the turn (review 16: three .pyc files read "deleted")
     let top = if out.iter().any(|f| f.status == 'D') { top(cwd) } else { cwd.into() };
@@ -111,7 +194,7 @@ pub fn by_agent(cwd: &Path, files: Vec<File>, runs: &ToolRuns, theirs: impl FnOn
             None => mine.iter().any(|w| matches!(w.wrote, Wrote::Any(_))),
         };
         let whose = beside::whose(&top, &f.path, at, &mine, &theirs);
-        f.shared = whose == Whose::Either;
+        f.shared = f.big || whose == Whose::Either;
         (whose != Whose::Theirs && (timed || f.shared)).then_some(f)
     }).collect()
 }
@@ -275,7 +358,7 @@ mod tests {
     use std::time::Duration;
 
     fn file(p: &str, status: char) -> File {
-        File { path: p.into(), added: Some(1), removed: Some(0), status, shared: false }
+        File { path: p.into(), added: Some(1), removed: Some(0), status, ..File::default() }
     }
     /// A tool call `from` seconds ago that ended `to` seconds ago (None: it runs).
     fn run_of(tool: &str, input: serde_json::Value, from: u64, to: Option<u64>) -> ToolRun {
@@ -284,6 +367,56 @@ mod tests {
     }
     fn alone(_: &Path, _: SystemTime) -> Vec<beside::Work> {
         vec![]
+    }
+
+    /// A big file git doesn't know: each change of it is on the turn's card, nothing of it goes into the repository, and Undo
+    /// leaves it alone, whatever the turn did to it, and puts the others back.
+    #[test]
+    fn a_big_file_is_named_and_not_kept() {
+        let dir = std::env::temp_dir().join(format!("tazuna-big-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("data")).unwrap();
+        let g = |args: &[&str]| git(&dir, &[&["-c", "user.email=t@t", "-c", "user.name=t"][..], args].concat(), None).unwrap();
+        g(&["init", "-q"]);
+        let big = |name: &str, more: u64| std::fs::File::create(dir.join(name)).unwrap().set_len(BIG + more).unwrap();
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        big("tracked.bin", 1);
+        g(&["add", "."]);
+        g(&["commit", "-qm", "first"]);
+        std::fs::write(dir.join("new one.txt"), "x\n").unwrap();
+        std::fs::write(dir.join("gone.txt"), "x\n").unwrap();
+        for (name, more) in [("data/ä b.db", 1), ("grows.db", 1), ("goes.db", 1), ("just under.db", 0)] {
+            big(name, more);
+        }
+        // a repository within, which `git add` takes as one entry
+        std::fs::create_dir_all(dir.join("inner")).unwrap();
+        for args in [&["init", "-q"][..], &["-c", "user.email=t@t", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "x"]] {
+            git(&dir.join("inner"), args, None).unwrap();
+        }
+        let before = snapshot(&dir.join("data")).unwrap();
+        assert_eq!(snapshot(&dir).unwrap(), before, "nothing changed, from any folder of it");
+        let kept = |tree: &str, path: &str| git(&dir, &["cat-file", "blob", &format!("{tree}:{path}")], None).unwrap().len();
+        assert_eq!((kept(&before, "just under.db"), kept(&before, "tracked.bin")), (BIG as usize, BIG as usize + 1), "what git knows is kept, and what is not too big");
+        assert!(kept(&before, "data/ä b.db") < 200 && kept(&before, "new one.txt") == 2);
+        assert!(git(&dir, &["ls-tree", &before, "inner"], None).unwrap().starts_with("160000"));
+
+        big("grows.db", 9);
+        big("made.db", 1);
+        std::fs::remove_file(dir.join("goes.db")).unwrap();
+        std::fs::remove_file(dir.join("gone.txt")).unwrap();
+        std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+        let after = snapshot(&dir).unwrap();
+        let changed = files(&dir, &before, &after);
+        let said: Vec<_> = changed.iter().map(|f| (f.path.as_str(), f.status, f.big, f.shared, f.added)).collect();
+        assert_eq!(said, [("a.txt", 'M', false, false, Some(1)), ("goes.db", 'D', true, true, None), ("gone.txt", 'D', false, false, Some(0)), ("grows.db", 'M', true, true, None), ("made.db", 'A', true, true, None)]);
+        assert!(diff(&dir, &before, &after, "grows.db", 9999).contains("tazuna keeps no copy of this file"));
+        let own = crate::session::Change { before: before.clone(), after: after.clone(), files: changed, at_block: 0, undone: false }.own();
+        undo(&dir, &before, &after, &own).unwrap();
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+        assert!(dir.join("gone.txt").exists() && !dir.join("goes.db").exists(), "never the stand-in in its place");
+        assert_eq!(["grows.db", "made.db"].map(|f| std::fs::metadata(dir.join(f)).unwrap().len()), [BIG + 9, BIG + 1]);
+        // the work tree alone was read: the user's own index has nothing of it
+        assert_eq!(git(&dir, &["diff", "--cached", "--name-only"], None).unwrap(), "");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// A file another program wrote while the agent waited on its model is not the turn's; one written while a tool ran is,
