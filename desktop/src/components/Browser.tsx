@@ -2,7 +2,7 @@
 // more), the page in its frame, and a line under it that says whose the page is right now, with the one button that changes
 // it. The page itself is the system's web view, laid over the frame by the shell (lib/browser.ts `place`): this draws what is
 // around it. The frame's edge says the same as the line: the live colour while the agent works, amber while it waits for you.
-import { ArrowLeft, ArrowRight, Check, ChevronLeft, Copy, Ellipsis, ExternalLink, Globe, Hand, KeyRound, Unplug, MessageSquare, Monitor, MoveHorizontal, RotateCw, Server, Smartphone, SquareMousePointer, Tablet, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronLeft, Copy, Ellipsis, ExternalLink, Globe, Hand, KeyRound, Unplug, MessageSquare, Monitor, MoveHorizontal, RotateCw, Server, Smartphone, SquareMousePointer, Tablet, Volume2, VolumeX, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { addressOf, addressSaid, browser, follow, pageShown, SIZES, usePage, useStill, type Page, type PageSize } from "../lib/browser";
 import { toast } from "../lib/toast";
@@ -24,7 +24,7 @@ export default function Browser({ tid, onAsk }: { tid: string; onAsk?: (text: st
       <div className="flex h-7 flex-none items-center gap-0.5" role="group" aria-label="The browser's bar">
         <button className={tool} disabled={!p.back} onClick={() => void browser.back(tid)} aria-label="Back" title="Back"><ArrowLeft size={15} strokeWidth={1.6} /></button>
         <button className={tool} disabled={!p.forward} onClick={() => void browser.forward(tid)} aria-label="Forward" title="Forward"><ArrowRight size={15} strokeWidth={1.6} /></button>
-        <Address p={p} onGo={(url) => { setSites(false); void browser.go(tid, url); }} onReload={() => void browser.reload(tid)} />
+        <Address p={p} onGo={(url) => { setSites(false); void browser.go(tid, url); }} onReload={() => void browser.reload(tid)} onMute={(on) => void browser.mute(tid, on)} />
         <button className={`${tool} ${p.picking ? "!bg-accent-soft !text-accent-ink" : ""}`} disabled={!open || !!p.failed || p.holder === "agent"} aria-pressed={p.picking} onClick={() => void browser.pick(tid, !p.picking)} aria-label="Pick an element for your message" title="Pick an element for your message"><SquareMousePointer size={15} strokeWidth={1.6} /></button>
         <button ref={more} className={tool} aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu(menu ? null : { x: r.right - 232, y: r.bottom + 6 }); }} aria-label="More" title="More"><Ellipsis size={15} strokeWidth={1.6} /></button>
         {menu && <PopMenu at={menu} label="The browser" anchor={more.current} onClose={() => setMenu(null)}>
@@ -47,8 +47,9 @@ export default function Browser({ tid, onAsk }: { tid: string; onAsk?: (text: st
   );
 }
 
-/** The address: its host in ink, the rest in grey; a click takes it whole to type over. Reload is in it, at its end. */
-function Address({ p, onGo, onReload }: { p: Page; onGo: (url: string) => void; onReload: () => void }) {
+/** The address: its host in ink, the rest in grey; a click takes it whole to type over. Reload is in it, at its end, and before
+ * it, as long as the page plays something or is not to, its speaker. */
+function Address({ p, onGo, onReload, onMute }: { p: Page; onGo: (url: string) => void; onReload: () => void; onMute: (on: boolean) => void }) {
   const [typed, setTyped] = useState<string | null>(null), box = useRef<HTMLInputElement>(null), { host, rest } = addressSaid(p.url), local = /^(localhost|127\.|\[::1)/.test(host), Mark = local ? Server : Globe;
   return (
     <form onSubmit={(e) => { e.preventDefault(); const t = (typed ?? "").trim(); setTyped(null); box.current?.blur(); if (t) onGo(addressOf(t)); }}
@@ -58,7 +59,8 @@ function Address({ p, onGo, onReload }: { p: Page; onGo: (url: string) => void; 
         onFocus={(e) => { const el = e.currentTarget; setTyped(p.url); requestAnimationFrame(() => { if (document.activeElement === el) el.select(); }); }} onBlur={() => setTyped(null)} onChange={(e) => setTyped(e.target.value)}
         onKeyDown={(e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setTyped(null); e.currentTarget.blur(); } }}
         className={`min-w-0 flex-1 bg-transparent text-ink outline-none placeholder:text-faint ${typed === null && p.url ? "text-transparent" : ""}`} />
-      {typed === null && p.url && <span aria-hidden="true" className="pointer-events-none absolute inset-y-0 left-[27px] right-7 flex items-center overflow-hidden whitespace-nowrap"><span className="text-ink">{host}</span><span className="min-w-0 truncate text-muted">{rest}</span></span>}
+      {typed === null && p.url && <span aria-hidden="true" className={`pointer-events-none absolute inset-y-0 left-[27px] ${p.sound ? "right-[52px]" : "right-7"} flex items-center overflow-hidden whitespace-nowrap`}><span className="text-ink">{host}</span><span className="min-w-0 truncate text-muted">{rest}</span></span>}
+      {p.url && p.sound && <button type="button" onClick={() => onMute(p.sound === "on")} aria-pressed={p.sound === "off"} aria-label="Sound off" title={p.sound === "on" ? "Turn this page’s sound off" : "Turn this page’s sound on"} className="tz-fade grid size-6 flex-none place-items-center rounded text-muted hover:text-ink">{p.sound === "on" ? <Volume2 size={13.5} strokeWidth={1.6} /> : <VolumeX size={13.5} strokeWidth={1.6} />}</button>}
       {p.url && <button type="button" onClick={onReload} aria-label={p.loading ? "Stop" : "Reload"} title={p.loading ? "Stop" : "Reload"} className="grid size-6 flex-none place-items-center rounded text-faint hover:text-ink">{p.loading ? <X size={13} strokeWidth={1.6} /> : <RotateCw size={13} strokeWidth={1.6} />}</button>}
     </form>
   );

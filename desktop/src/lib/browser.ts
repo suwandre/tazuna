@@ -16,7 +16,7 @@ export type Site = { host: string; may: "ask" | "always"; signedIn: boolean; loc
 export type Page = {
   /** empty: nothing open */ url: string; title: string; loading: boolean; /** why it did not open, in words ("" where it did) */ failed: string; back: boolean; forward: boolean; holder: Holder;
   /** what the agent does on it right now ("Reading the page") */ doing: string;
-  size: PageSize; picking: boolean; picks: Picked[];
+  size: PageSize; /** whether it plays something that is heard, or the user wants no sound of it */ sound?: "" | "on" | "off"; picking: boolean; picks: Picked[];
   servers: { url: string; what: string }[]; lately: { url: string; title: string }[]; sites: Site[];
 };
 export const BLANK: Page = { url: "", title: "", loading: false, failed: "", back: false, forward: false, holder: "you", doing: "", size: "fit", picking: false, picks: [], servers: [], lately: [], sites: [] };
@@ -56,6 +56,8 @@ export const browser = {
   /** then the keyboard is the page's, as in any browser, unless something of the window's has it by then */
   go: (tid: string, url: string) => said(tid, { do: "go", url }).then(() => { if (document.hasFocus() && (document.activeElement ?? document.body) === document.body && pages.get(tid)?.url) ask(tid, { do: "keys" }); }), back: (tid: string) => said(tid, { do: "back" }), forward: (tid: string) => said(tid, { do: "forward" }),
   reload: (tid: string) => said(tid, { do: "reload" }), size: (tid: string, size: PageSize) => ask(tid, { do: "size", size }), pick: (tid: string, on: boolean) => said(tid, { do: "pick", on }), unpick: (tid: string, id: string) => ask(tid, { do: "unpick", id }),
+  /** its sound off, or on again */
+  mute: (tid: string, on: boolean) => ask(tid, { do: "mute", on }),
   /** the page taken from the agent, and given back to it */
   take: (tid: string) => ask(tid, { do: "take" }), give: (tid: string) => ask(tid, { do: "give" }),
   site: (tid: string, host: string, may: Site["may"] | "forget") => said(tid, { do: "site", host, may }), outside: (tid: string) => said(tid, { do: "outside" }),

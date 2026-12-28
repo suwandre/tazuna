@@ -20,6 +20,7 @@ mod os;
 const HAND: &str = include_str!("page/hand.js");
 const READ: &str = include_str!("page/read.js");
 const DESIGN: &str = include_str!("page/design.js");
+const SOUND: &str = include_str!("page/sound.js");
 /// How wide and high a page is laid out: `fit` is the panel's own size (this one while nobody sees it).
 const SIZES: [(&str, f64, f64); 4] = [("fit", 1100., 800.), ("phone", 390., 760.), ("tablet", 820., 1100.), ("desktop", 1280., 860.)];
 /// A page nobody looked at or worked on for this long lets go of its memory; its address stays, and it loads again when seen.
@@ -46,6 +47,9 @@ struct Tab {
     size: String, picking: bool, picks: Vec<Value>, place: Option<Place>, still: bool,
     /** pages begun, so that a load that never began one is told as failed */ pages: u64, /** the one of them that came to nothing (`lost`) */ lost: u64, /** the agent's turns on it */ run: u64,
     used: Option<Instant>, view: usize, /** the page's own question answered during a press, and whether to say yes */ asked: Option<Value>, yes: bool, saved: Option<String>, servers: Vec<Value>,
+    /** what page/sound.js is called on its pages ("": never listened to), whether each new page has it from its start, and what was heard last: a name for the agent, whose it is, its name there, its address */
+    ears: String, follows: bool, heard: Vec<[String; 4]>, listens: Option<Instant>,
+    /** a page that plays something, and one the user wants no sound of */ loud: bool, muted: bool,
 }
 
 #[derive(Default)]
@@ -81,11 +85,15 @@ fn page_code(body: &str) -> String {
 /// `body` run on the page, and what it returned. "gone": the page went to another while it ran (one that is kept for "back"
 /// never answers any more).
 pub fn ask(app: &AppHandle, tid: &str, body: &str, wait: Duration) -> Result<Value, String> {
+    said(app, tid, page_code(body), false, wait)
+}
+
+/// What `code` returned: in tazuna's own world on the page, or (`among`) among the page's own scripts.
+fn said(app: &AppHandle, tid: &str, code: String, among: bool, wait: Duration) -> Result<Value, String> {
     let (tx, rx) = mpsc::channel();
-    let code = page_code(body);
     let pages = || app.state::<Web>().tab(tid, |t| t.pages);
     let (before, from) = (pages(), Instant::now());
-    with(app, tid, move |w| os::run(w, &code, move |r| { let _ = tx.send(r); }))?;
+    with(app, tid, move |w| os::run(w, &code, among, move |r| { let _ = tx.send(r); }))?;
     let said = loop {
         match rx.recv_timeout(Duration::from_millis(60)) {
             Ok(r) => break r?,
@@ -164,7 +172,7 @@ fn sites(v: &Value) -> Vec<Value> {
 fn told(t: &Tab, kept: &Value) -> Value {
     json!({"url": t.url, "title": t.title, "loading": t.loading, "back": t.back, "forward": t.forward, "failed": t.failed,
         "holder": if t.holder.is_empty() { "you" } else { t.holder }, "doing": t.doing, "size": if t.size.is_empty() { "fit" } else { &t.size },
-        "picking": t.picking, "picks": t.picks, "servers": t.servers, "lately": kept["lately"].as_array().cloned().unwrap_or_default(), "sites": sites(kept)})
+        "sound": if t.muted { "off" } else if t.loud { "on" } else { "" }, "picking": t.picking, "picks": t.picks, "servers": t.servers, "lately": kept["lately"].as_array().cloned().unwrap_or_default(), "sites": sites(kept)})
 }
 
 fn tell(app: &AppHandle, tid: &str) {
@@ -194,7 +202,7 @@ fn hold(app: &AppHandle, tid: &str, holder: &'static str, doing: &str) {
 /// works on it and the window does not show it (another conversation in front, the window minimized); asleep otherwise, or
 /// under a picture of itself.
 fn lay(app: &AppHandle, tid: &str) {
-    let (place, still, busy, size) = app.state::<Web>().tab(tid, |t| (t.place, t.still, matches!(t.holder, "agent" | "asks" | "login"), t.size.clone()));
+    let (place, still, busy, size, muted) = app.state::<Web>().tab(tid, |t| (t.place, t.still, matches!(t.holder, "agent" | "asks" | "login"), t.size.clone(), t.muted));
     let a = app.clone();
     let _ = with(app, tid, move |w| {
         let Some(main) = a.get_webview_window("main") else { return };
@@ -209,6 +217,8 @@ fn lay(app: &AppHandle, tid: &str) {
         let _ = w.zoom(zoom);
         os::round(w, place.map_or(0., |p| p.r));
         os::awake(w, busy);
+        // (a page the agent works on out of sight is not heard either: it hears the page itself, page/sound.js)
+        os::quiet(w, muted || busy && (away || place.is_none()));
         let _ = w.set_visible(busy || place.is_some() && !still);
     });
 }
@@ -227,6 +237,7 @@ fn make(app: &AppHandle, tid: &str, url: &str) -> Result<(), String> {
     os::ready()?;
     let _ = APP.set(app.clone());
     let (a, t, url) = (app.clone(), tid.to_string(), url.to_string());
+    let from = app.state::<Web>().tab(tid, |t| t.follows.then(|| sound_code(&t.ears, true)));
     let id = on_main(app, move || -> Result<usize, String> {
         let window = a.get_webview_window("main").ok_or("the window is closing")?;
         let own = || (a.clone(), t.clone());
@@ -249,8 +260,9 @@ fn make(app: &AppHandle, tid: &str, url: &str) -> Result<(), String> {
                 true
             } })
             .with_download_completed_handler({ let (a, t) = own(); move |url, to, ok| { let kept = files.borrow_mut().remove(&url); let to = to.or(kept); let _ = a.emit_to("main", "tazuna-browser-saved", json!({"tid": t, "path": to, "ok": ok})); } });
-        let w = os::build(b, &window, &url)?;
+        let w = os::build(b, &window, &url, from.as_deref())?;
         let id = os::id(&w);
+        os::hears(&w, { let (a, t) = own(); move |loud| sounds(&a, &t, loud) });
         VIEWS.with(|v| v.borrow_mut().insert(t.clone(), Rc::new(w)));
         Ok(id)
     })??;
@@ -258,6 +270,13 @@ fn make(app: &AppHandle, tid: &str, url: &str) -> Result<(), String> {
     rest(app);
     lay(app, tid);
     Ok(())
+}
+
+/// The page began to be heard, or stopped: kept in the order it is told in, and passed on off the call it is told by.
+fn sounds(app: &AppHandle, tid: &str, loud: bool) {
+    if app.state::<Web>().tab(tid, |t| std::mem::replace(&mut t.loud, loud) == loud) { return }
+    let (a, t) = (app.clone(), tid.to_string());
+    std::thread::spawn(move || tell(&a, &t));
 }
 
 /// `look_again`, off the call it is told by (a view cannot be asked while it is telling).
@@ -316,7 +335,7 @@ fn lost(view: usize) {
 fn watch(app: &AppHandle, tid: &str) {
     let Some(w) = view_of(tid) else { return };
     let (a, t) = (app.clone(), tid.to_string());
-    os::run(&w, &page_code("return await T.watch();"), move |r| {
+    os::run(&w, &page_code("return await T.watch();"), false, move |r| {
         let Some(v) = r.ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()).filter(Value::is_object) else { return };
         if v.get("touch").is_some() {
             if a.state::<Web>().tab(&t, |t| t.holder == "agent") { hold(&a, &t, "taken", ""); }
@@ -398,7 +417,7 @@ pub fn all_gone(app: &AppHandle) {
     let _ = app.run_on_main_thread(|| VIEWS.with(|v| v.borrow_mut().clear()));
 }
 
-/// Pages nobody used for a while let go of their memory (REST); looked at every few minutes, only while there are any.
+/// Pages nobody used for a while (and that play nothing) let go of their memory (REST); looked at every few minutes, only while there are any.
 fn rest(app: &AppHandle) {
     static ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     use std::sync::atomic::Ordering::SeqCst;
@@ -407,7 +426,7 @@ fn rest(app: &AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(REST / 6);
         let old: Vec<String> = app.state::<Web>().tabs.lock().unwrap().iter_mut()
-            .filter(|(_, t)| t.view != 0 && t.place.is_none() && t.holder.is_empty() && t.used.is_none_or(|u| u.elapsed() > REST))
+            .filter(|(_, t)| t.view != 0 && t.place.is_none() && t.holder.is_empty() && !t.loud && t.used.is_none_or(|u| u.elapsed() > REST))
             .map(|(k, t)| { t.view = 0; k.clone() }).collect();
         for tid in old { close(&app, &tid); }
         if app.state::<Web>().tabs.lock().unwrap().values().all(|t| t.view == 0) { ON.store(false, SeqCst); return }
@@ -522,6 +541,7 @@ pub fn from_window(app: &AppHandle, tid: &str, m: &Value) -> Result<(), String> 
         }
         "unpick" => { let id = text("id"); web.tab(tid, |t| if id.is_empty() { t.picks.clear() } else { t.picks.retain(|p| p["id"] != id.as_str()) }); tell(app, tid); }
         "take" => mine(),
+        "mute" => { let on = m["on"] == true; web.tab(tid, |t| t.muted = on); lay(app, tid); tell(app, tid); }
         "give" => if web.tab(tid, |t| t.holder == "taken") { hold(app, tid, "agent", "Looking at the page again") },
         "keys" => { let a = app.clone(); with(app, tid, move |w| if let Some(main) = a.get_webview_window("main") { os::keyboard(w, os::window(&main)) })?; }
         "outside" => return super::open_link(web.tab(tid, |t| t.url.clone())),
@@ -636,12 +656,18 @@ pub fn act(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
     match what {
         // the reply is over (or stopped): the page is the user's again, and whatever still waits ends
         "end" => {
-            web.tab(tid, |t| t.run += 1);
+            let followed = web.tab(tid, |t| { t.run += 1; t.listens = None; std::mem::take(&mut t.follows) });
             hold(app, tid, "", "");
+            if followed && has_view(app, tid) {
+                let _ = with(app, tid, |w| os::follow(w, None, || ()));
+                let _ = ears(app, tid, "S.on = false;", Duration::from_secs(2));
+            }
             if has_view(app, tid) { let _ = ask(app, tid, "return T.leave();", Duration::from_secs(2)); lay(app, tid); }
             return Ok(json!({}));
         }
         "allow" => { let h = m["host"].as_str().unwrap_or_default().to_string(); keep(|v| v["sites"][&h]["may"] = json!("always")); tell(app, tid); return Ok(json!({})); }
+        // (before a page is opened: it is to have it from its start)
+        "listen" if m["ahead"] == true => return follow(app, tid).map(|_| json!({})),
         "where" => return Ok(web.tab(tid, |t| json!({"url": t.url, "title": t.title, "open": t.view != 0, "size": t.size}))),
         _ => {}
     }
@@ -801,6 +827,8 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
             if text.is_empty() { Ok(json!({})) } else { Err(format!("“{text}” did not appear")) }
         }
         "design" => { let el = on().map_or("null".to_string(), |k| format!("T.el({k})")); ask(app, tid, &DESIGN.replacen("$el", &el, 1), Duration::from_secs(20)).map(|t| json!({"design": t})) }
+        "listen" => listen(app, tid),
+        "heard" => heard(app, tid, m, run),
         "files" => files(app, tid, m),
         // a question about a place on the page: it is marked there, and a picture of it goes along: for a window that does not
         // show the page, and for a phone
@@ -892,6 +920,109 @@ fn signing(url: &str) -> bool {
         || ["sign-in", "sign_in", "log-in", "log_in", "two-factor", "two_factor"].iter().any(|w| path.contains(w))
 }
 
+// ── what a page plays (page/sound.js), for the agent ──
+
+fn sound_code(key: &str, begin: bool) -> String {
+    SOUND.replace("$key", key).replace("$begin", if begin { "true" } else { "false" })
+}
+
+/// From now on each page that is opened is followed from its first moment, until the reply is over. What its script is called there.
+fn follow(app: &AppHandle, tid: &str) -> Result<String, String> {
+    let (key, new) = app.state::<Web>().tab(tid, |t| {
+        if t.ears.is_empty() { t.ears = format!("tz{:x}{:x}", super::now_ms(), t.view); }
+        (t.ears.clone(), !std::mem::replace(&mut t.follows, true))
+    });
+    if new && has_view(app, tid) {
+        // (some systems take it in a moment later: the next page is opened once it is there)
+        let (code, (tx, rx)) = (sound_code(&key, true), mpsc::channel());
+        with(app, tid, move |w| os::follow(w, Some(&code), move || { let _ = tx.send(()); }))?;
+        let _ = rx.recv_timeout(Duration::from_secs(3));
+    }
+    Ok(key)
+}
+
+/// `body` among the page's own scripts, beside sound.js (`S`). Null: nothing listens there (another page by now).
+fn ears(app: &AppHandle, tid: &str, body: &str, wait: Duration) -> Result<Value, String> {
+    let key = app.state::<Web>().tab(tid, |t| t.ears.clone());
+    said(app, tid, format!("const S = window[\"{key}\"]; if (!S) return \"null\"; const said = await (async () => {{ {body}\n}})(); return JSON.stringify(said === undefined ? null : said);"), true, wait)
+}
+
+/// The page is listened to from here on; one opened for it already is.
+fn listen(app: &AppHandle, tid: &str) -> Result<Value, String> {
+    let key = follow(app, tid)?;
+    said(app, tid, format!("{}\nreturn \"null\";", sound_code(&key, false)), true, SOON)?;
+    if ears(app, tid, "if (!S.on) await S.ask(\"begin\"); return true;", SOON)? != true { return Err("this page does not let itself be listened to".into()) }
+    app.state::<Web>().tab(tid, |t| t.listens = Some(Instant::now()));
+    Ok(json!({}))
+}
+
+/// What was played since: once it is quiet, or after `most` seconds (`given`: exactly so long). The frames of the page tell
+/// what they heard each for itself; here it becomes one list, by one clock.
+fn heard(app: &AppHandle, tid: &str, m: &Value, run: u64) -> Result<Value, String> {
+    let web = app.state::<Web>();
+    let most = Duration::from_secs_f64(m["most"].as_f64().unwrap_or(8.).clamp(0.5, 60.));
+    let from = Instant::now();
+    let since = web.tab(tid, |t| t.listens.unwrap_or(from));
+    while from.elapsed() < most {
+        turn(app, tid, run)?;
+        if m["given"] != true {
+            // (each frame: how long it has been quiet, null: nothing was played; and how much was)
+            let q = ears(app, tid, "return await S.ask(\"quiet\");", SOON).unwrap_or_default();
+            let quiet = q.as_array().into_iter().flatten().filter_map(|f| f["for"].as_f64()).fold(None, |a: Option<f64>, b| Some(a.map_or(b, |a| a.min(b))));
+            if quiet.map_or(from.elapsed() > Duration::from_secs(4), |q| q > 1200.) { break }
+        }
+        std::thread::sleep(Duration::from_millis(200).min(most.saturating_sub(from.elapsed())));
+    }
+    let secs = since.elapsed().as_secs_f64();
+    let frames = ears(app, tid, "return await S.ask(\"heard\");", Duration::from_secs(40))?;
+    let Some(frames) = frames.as_array().filter(|f| !f.is_empty()) else { return Err("the page has moved on, and what it played is gone with it: listen again".into()) };
+    let zero = |f: &Value| f["zero"].as_f64().unwrap_or(0.);
+    let first = frames.iter().map(zero).fold(f64::MAX, f64::min);
+    let (mut names, mut sounds, mut all, mut presses, mut mix) = (vec![], vec![], vec![], vec![], vec![]);
+    for f in frames {
+        let (who, late) = (f["who"].as_str().unwrap_or_default(), zero(f) - first);
+        let list = |k: &str| f[k].as_array().cloned().unwrap_or_default();
+        let own = names.len();
+        for mut s in list("sounds") {
+            let (id, url) = (format!("s{}", sounds.len() + 1), s["url"].as_str().unwrap_or_default().to_string());
+            names.push([id.clone(), who.to_string(), s["id"].as_str().unwrap_or_default().to_string(), url]);
+            s["id"] = json!(id);
+            sounds.push(s);
+        }
+        for mut e in list("all") {
+            if let Some(n) = names[own..].iter().find(|n| e["id"] == n[2].as_str()) { e["id"] = json!(n[0]); }
+            e["t"] = json!(e["t"].as_f64().unwrap_or(0.) + late);
+            all.push(e);
+        }
+        presses.extend(list("presses").into_iter().map(|p| json!([p[0].as_f64().unwrap_or(0.) + late, p[1]])));
+        for mut x in list("mix") {
+            let id = if mix.is_empty() { "heard".to_string() } else { format!("heard-{}", mix.len() + 1) };
+            names.push([id.clone(), who.to_string(), "mix".into(), String::new()]);
+            x["id"] = json!(id);
+            mix.push(x);
+        }
+    }
+    let at = |v: &Value, k: &str| if k.is_empty() { v[0].as_f64() } else { v[k].as_f64() }.unwrap_or(0.);
+    all.sort_by(|a, b| at(a, "t").total_cmp(&at(b, "t")));
+    presses.sort_by(|a, b| at(a, "").total_cmp(&at(b, "")));
+    let late = frames[0]["late"] == true;
+    web.tab(tid, |t| { t.heard = names; t.listens = None; });
+    Ok(json!({"secs": secs, "sounds": sounds, "all": all, "presses": presses, "mix": mix, "late": late}))
+}
+
+/// A sound that was heard, by the name it was told with: its bytes and a name for its file. Err: in words; or its address.
+fn sound(app: &AppHandle, tid: &str, id: &str) -> Option<Result<(Vec<u8>, String), Result<String, String>>> {
+    let [_, who, name, url] = app.state::<Web>().tab(tid, |t| t.heard.iter().find(|h| h[0] == id).cloned())?;
+    let r = ears(app, tid, &format!("return await S.ask(\"bytes\", [{}, {}]);", json!(who), json!(name)), Duration::from_secs(60));
+    Some(match r {
+        Ok(r) if r["b64"].is_string() => Ok((unbase64(r["b64"].as_str().unwrap_or_default()), r["name"].as_str().unwrap_or("sound").to_string())),
+        Ok(r) if r["url"].as_str().is_some_and(|u| u.starts_with("http")) => Err(Ok(r["url"].as_str().unwrap_or_default().to_string())),
+        _ if !url.is_empty() => Err(Ok(url)),
+        Ok(r) if r["url"].is_string() => Err(Err("the page streams it and does not hand it over as a file".into())),
+        _ => Err(Err("it is gone with its page: listen again, and save it in the same call".into())),
+    })
+}
+
 // ── files a page loaded, for the project ──
 
 const FILE_MAX: usize = 64 << 20;
@@ -905,6 +1036,18 @@ fn files(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
     let base = web_url(&page).ok_or("no page is open")?;
     let mut out = vec![];
     for u in m["urls"].as_array().into_iter().flatten().filter_map(Value::as_str).take(60) {
+        // (what was heard has names of its own: s1, heard)
+        let (u, asked) = match sound(app, tid, u) {
+            None => (u.to_string(), u),
+            Some(Err(Ok(url))) => (url, u),
+            Some(Err(Err(e))) => { out.push(json!({"url": u, "error": e})); continue }
+            Some(Ok((bytes, name))) => {
+                let to = free_name(&dir, &file_name("", std::path::Path::new(&name)));
+                out.push(match std::fs::write(&to, &bytes) { Ok(()) => json!({"url": u, "path": to, "bytes": bytes.len()}), Err(e) => json!({"url": u, "error": e.to_string()}) });
+                continue
+            }
+        };
+        let u = u.as_str();
         let full = if u.starts_with("data:") || u.starts_with("blob:") { u.to_string() } else { base.join(u).map(|u| u.to_string()).unwrap_or_default() };
         let got = if full.starts_with("http") { tauri::async_runtime::block_on(fetch(&full, &page)) } else { Err(String::new()) };
         let got = got.or_else(|why| {
@@ -912,7 +1055,7 @@ fn files(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
             r.map(|r| (unbase64(r["b64"].as_str().unwrap_or_default()), r["type"].as_str().unwrap_or_default().to_string())).map_err(|e| if why.is_empty() { e } else { why })
         });
         out.push(match got {
-            Err(e) => json!({"url": u, "error": e}),
+            Err(e) => json!({"url": asked, "error": e}),
             Ok((bytes, kind)) => {
                 let to = free_name(&dir, &with_ending(&file_name(&full, &PathBuf::new()), &kind));
                 match std::fs::write(&to, &bytes) { Ok(()) => json!({"url": u, "path": to, "bytes": bytes.len()}), Err(e) => json!({"url": u, "error": e.to_string()}) }

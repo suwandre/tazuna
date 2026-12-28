@@ -29,8 +29,19 @@ const model = (log) => createServer(async (q, r) => {
   r.writeHead(200, { "content-type": "text/event-stream" }); for (const e of [{ id: "x", choices: [{ index: 0, delta, finish_reason: null }] }, { id: "x", choices: [{ index: 0, delta: {}, finish_reason }], usage }]) r.write(`data: ${JSON.stringify(e)}\n\n`); r.end("data: [DONE]\n\n");
 });
 
+/** A sound of its own, as a file: `hz` for `secs`, each `every` of them a new stroke that fades. */
+const wav = (hz, secs, every = secs) => {
+  const rate = 44100, n = Math.round(rate * secs), b = Buffer.alloc(44 + n * 2); b.write("RIFF"); b.writeUInt32LE(36 + n * 2, 4); b.write("WAVEfmt ", 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(rate, 24); b.writeUInt32LE(rate * 2, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write("data", 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin((2 * Math.PI * hz * i) / rate) * Math.exp(-((i / rate) % every) * 20) * 16000), 44 + i * 2); return b;
+};
+export const SOUNDS = { "click.wav": wav(880, 0.25), "theme.wav": wav(220, 8, 0.5) };
+
 const shop = () => createServer((q, r) => {
   const p = new URL(q.url, "http://x").pathname, name = p === "/" || p.startsWith("/route/") ? "index.html" : p.slice(1);
+  if (SOUNDS[name]) { // (in parts, where they are asked for: WebKit plays nothing else)
+    const all = SOUNDS[name], g = /bytes=(\d+)-(\d*)/.exec(q.headers.range ?? ""), h = { "content-type": "audio/wav", "accept-ranges": "bytes" }; if (!g) { r.writeHead(200, h); return r.end(all); }
+    const z = g[2] ? Math.min(+g[2], all.length - 1) : all.length - 1; r.writeHead(206, { ...h, "content-range": `bytes ${g[1]}-${z}/${all.length}` }); return r.end(all.subarray(+g[1], z + 1));
+  }
   if (name === "a.mp3") { r.writeHead(200, { "content-type": "audio/mpeg" }); return r.end("ID3 not"); }
   // (what stays: a cookie and a line in the page's storage; a file to load down; a small window that answers its page)
   const html = (t, h = {}) => { r.writeHead(200, { "content-type": "text/html", ...h }); r.end(`<!doctype html><title>${name}</title><p id=log>${t}`); }, who = q.headers.cookie?.match(/who=(\w+)/)?.[1] ?? "nobody";
@@ -39,7 +50,7 @@ const shop = () => createServer((q, r) => {
   if (name === "pack.zip") { r.writeHead(200, { "content-type": "application/zip", "content-disposition": "attachment; filename=pack.zip" }); return r.end("PK not"); }
   if (name === "desk.html") return html(`nothing yet</p><button onclick="open('/small.html','s','width=320,height=240')">Sign in with a small window</button> <a href="/pack.zip">Get the pack</a><script>addEventListener("message", (e) => (log.textContent = e.data))</script>`);
   if (name === "small.html") return html(`<script>setTimeout(() => { opener?.postMessage("the small one said " + !!opener, "*"); close(); }, 400)</script>`);
-  if (!["index.html", "frame.html", "login.html", "second.html", "wall.html", "consent.html"].includes(name)) { r.writeHead(404, { "content-type": "text/html" }); return r.end("<!doctype html><title>Not found</title><h1>Not found</h1>"); }
+  if (!["index.html", "frame.html", "login.html", "second.html", "wall.html", "consent.html", "sound.html", "tone.html"].includes(name)) { r.writeHead(404, { "content-type": "text/html" }); return r.end("<!doctype html><title>Not found</title><h1>Not found</h1>"); }
   r.writeHead(200, { "content-type": "text/html" }); r.end(readFileSync(new URL(`pages/${name}`, import.meta.url)));
 });
 

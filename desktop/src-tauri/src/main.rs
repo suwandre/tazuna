@@ -1057,6 +1057,19 @@ async fn read_file(path: String, cwd: Option<String>, extra_dirs: Option<Vec<Str
     Ok(serde_json::json!({ "path": rel, "abs": plain_path(&real), "text": text, "lines": lines }))
 }
 
+/// A sound file of the project, its bytes, for the preview to play (components/Sound.tsx): inside the project as `read_file`,
+/// by its extension, up to 64 MB (what the browser saves at most).
+#[tauri::command]
+async fn sound_data(path: String, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<tauri::ipc::Response, String> {
+    let (_, real) = resolve_project_file(&path, cwd, extra_dirs)?;
+    let kind = real.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase);
+    if !matches!(kind.as_deref(), Some("mp3" | "wav" | "ogg" | "oga" | "opus" | "m4a" | "aac" | "flac" | "weba" | "aif" | "aiff")) { return Err("not a sound".into()); }
+    let meta = std::fs::metadata(&real).map_err(|e| e.to_string())?;
+    if !meta.is_file() { return Err("not a regular file".into()); }
+    if meta.len() > 64 << 20 { return Err("larger than 64 MB".into()); }
+    std::fs::read(&real).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+}
+
 /// A path as an editor (and a person) reads it: Windows' real paths start with `\\\\?\\`, which editors take for a file of that name.
 fn plain_path(p: &std::path::Path) -> String {
     let s = p.to_string_lossy();
@@ -2606,7 +2619,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--phone-host") {
         std::process::exit(unseen(&["phone", "host", "--stay"]));
     }
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill, web::browser];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, sound_data, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill, web::browser];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing

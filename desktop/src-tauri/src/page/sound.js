@@ -38,7 +38,8 @@
       const two = [0, 1].map((i) => new Float32Array(e.inputBuffer.getChannelData(i))); m.parts.push(two); m.n += e.inputBuffer.length;
       if (two.some((d) => d.some((v) => v > 1e-4 || v < -1e-4))) { S.loud = now(); m.loud = true; }
     };
-    Reflect.apply(real, p, [c.destination]); S.mix.set(c, m); return m;
+    // (it has to lead somewhere to run. Not to the loudspeaker: WebKit takes a page for one that plays as long as this is there)
+    m.end = c.createAnalyser(); Reflect.apply(real, p, [m.end]); S.mix.set(c, m); return m;
   };
   const ends = (n) => n instanceof AudioDestinationNode && n.context instanceof AudioContext;
   beside(AudioNode.prototype, "connect", null, (n, [to]) => { if (!ways.has(n)) ways.set(n, new Set()); ways.get(n).add(to); if (ends(to)) Reflect.apply(real, n, [tap(n.context).p]); });
@@ -52,7 +53,8 @@
   /** One value along the time: "0.4 → 0.001 in 0.2 s (curve)". */
   const said = (p, at, unit = "") => {
     const l = plans.get(p); if (!l?.length) return `${round(p.value)}${unit}`;
-    let t = at, out = ""; for (const [how, v, when, more] of l.slice(0, 8)) { const d = Math.max(0, when - t); out += !out ? `${round(v)}${unit}` : how === "set" ? `, ${round(v)}${unit} at ${secs(Math.max(0, when - at))}` : how === "near" ? ` → towards ${round(v)}${unit} (${secs(more ?? 0)})` : ` → ${round(v)}${unit} in ${secs(d)}${how === "curve" ? " (curve)" : ""}`; t = Math.max(t, when); }
+    // (from the moment the page set it from: its clock has moved on a little by the time the sound starts)
+    let t = l[0][0] === "set" && at - l[0][2] < 0.1 ? Math.min(at, l[0][2]) : at, out = ""; for (const [how, v, when, more] of l.slice(0, 8)) { const d = Math.max(0, when - t); out += !out ? `${round(v)}${unit}` : how === "set" ? `, ${round(v)}${unit} at ${secs(Math.max(0, when - at))}` : how === "near" ? ` → towards ${round(v)}${unit} (${secs(more ?? 0)})` : ` → ${round(v)}${unit} in ${secs(d)}${how === "curve" ? " (curve)" : ""}`; t = Math.max(t, when); }
     return out + (l.length > 8 ? ", …" : "");
   };
   const way = (n, at) => {

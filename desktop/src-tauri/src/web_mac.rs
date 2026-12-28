@@ -1,9 +1,9 @@
 //! The Mac's part of the browser (web.rs): what a page is asked and done to through WebKit itself. All of it on the main
 //! thread, with the page's own WKWebView; what answers later does so through a `Sender`.
-use objc2::{ffi, msg_send, rc::Retained, runtime::{AnyObject, Bool, Imp, Sel}, sel, AnyThread, MainThreadMarker};
+use objc2::{ffi, msg_send, rc::Retained, runtime::{AnyObject, Bool, Imp, NSObject, Sel}, sel, AnyThread, DefinedClass, MainThreadMarker};
 use objc2_app_kit::{NSBackingStoreType, NSBitmapImageFileType, NSBitmapImageRep, NSEvent, NSEventModifierFlags, NSEventType, NSImage, NSImageCompressionFactor, NSWindow, NSWindowCollectionBehavior, NSWindowSharingType, NSWindowStyleMask};
 use objc2_foundation::{NSArray, NSDictionary, NSError, NSNumber, NSPoint, NSRange, NSRect, NSSet, NSSize, NSString};
-use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration, WKWebView, WKWebsiteDataRecord, WKWebsiteDataStore};
+use objc2_web_kit::{WKContentWorld, WKSnapshotConfiguration, WKUserScript, WKUserScriptInjectionTime, WKWebView, WKWebsiteDataRecord, WKWebsiteDataStore};
 use std::sync::mpsc::Sender;
 use wry::{WebViewBuilder, WebViewBuilderExtDarwin, WebViewExtMacOS};
 
@@ -31,8 +31,12 @@ pub fn builder() -> WebViewBuilder<'static> {
 }
 
 /// The page, in the window, on its way to `url`.
-pub fn build(b: WebViewBuilder<'_>, main: &tauri::WebviewWindow, url: &str) -> Result<wry::WebView, String> {
-    let w = b.with_url(url).build_as_child(main).map_err(|e| e.to_string())?;
+pub fn build(b: WebViewBuilder<'_>, main: &tauri::WebviewWindow, url: &str, from: Option<&str>) -> Result<wry::WebView, String> {
+    let w = if from.is_some() { b } else { b.with_url(url) }.build_as_child(main).map_err(|e| e.to_string())?;
+    if from.is_some() {
+        follow(&w, from, || ());
+        w.load_url(url).map_err(|e| e.to_string())?;
+    }
     questions(&w);
     no_keyboard_by_itself(&w);
     no_pages_behind(&w);
@@ -45,8 +49,9 @@ thread_local! {
     static WORLD: Retained<WKContentWorld> = unsafe { WKContentWorld::worldWithName(&NSString::from_str("tazuna"), main_thread()) };
 }
 
-/// `code`, the body of an async function in tazuna's own world on the page: what it returns, as text, once it does.
-pub fn run(w: &wry::WebView, code: &str, done: impl FnOnce(Result<String, String>) + 'static) {
+/// `code`, the body of an async function in tazuna's own world on the page, or among the page's own scripts: what it returns,
+/// as text, once it does.
+pub fn run(w: &wry::WebView, code: &str, among: bool, done: impl FnOnce(Result<String, String>) + 'static) {
     let done = std::cell::Cell::new(Some(done));
     let block = block2::RcBlock::new(move |r: *mut AnyObject, e: *mut NSError| {
         let Some(done) = done.take() else { return };
@@ -66,7 +71,8 @@ pub fn run(w: &wry::WebView, code: &str, done: impl FnOnce(Result<String, String
     });
     // SAFETY: on the main thread, the view alive; the block is copied by WebKit
     unsafe {
-        WORLD.with(|world| view(w).callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(&NSString::from_str(code), None, None, world, Some(&block)));
+        let go = |world: &WKContentWorld| view(w).callAsyncJavaScript_arguments_inFrame_inContentWorld_completionHandler(&NSString::from_str(code), None, None, world, Some(&block));
+        if among { go(&WKContentWorld::pageWorld(main_thread())) } else { WORLD.with(|world| go(world)) }
     }
 }
 
@@ -236,6 +242,64 @@ pub fn awake(w: &wry::WebView, on: bool) {
     unsafe {
         let has: bool = msg_send![&*v, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)];
         if has { let _: () = msg_send![&*v, _setWindowOcclusionDetectionEnabled: !on]; }
+    }
+}
+
+/// `code` (page/sound.js) at the start of every page and frame from now on, among its own scripts; None: no more.
+pub fn follow(w: &wry::WebView, code: Option<&str>, done: impl FnOnce() + 'static) {
+    // SAFETY: on the main thread, plain calls of the view's own list of scripts
+    unsafe {
+        let all = view(w).configuration().userContentController();
+        // (one alone cannot be taken out)
+        let own = |s: &WKUserScript| s.source().to_string().starts_with(&super::SOUND[..60]);
+        let kept: Vec<Retained<WKUserScript>> = all.userScripts().iter().filter(|s| !own(s)).collect();
+        all.removeAllUserScripts();
+        for s in kept { all.addUserScript(&s) }
+        if let Some(code) = code {
+            all.addUserScript(&WKUserScript::initWithSource_injectionTime_forMainFrameOnly(main_thread().alloc(), &NSString::from_str(code), WKUserScriptInjectionTime::AtDocumentStart, false));
+        }
+    }
+    done();
+}
+
+/// The page is not heard, whatever it plays. (WebKit's own switch, as Safari's speaker in a tab uses it; asked for first.)
+pub fn quiet(w: &wry::WebView, on: bool) {
+    let v = view(w);
+    // SAFETY: a setter of an option set (1: its sound), called only where the view answers it
+    unsafe {
+        let has: bool = msg_send![&*v, respondsToSelector: sel!(_setPageMuted:)];
+        if has { let _: () = msg_send![&*v, _setPageMuted: isize::from(on)]; }
+    }
+}
+
+objc2::define_class!(
+    // SAFETY: NSObject asks nothing of what is made from it
+    #[unsafe(super(NSObject))]
+    #[ivars = Box<dyn Fn(bool)>]
+    struct Ears;
+
+    impl Ears {
+        #[unsafe(method(observeValueForKeyPath:ofObject:change:context:))]
+        fn changed(&self, _: *mut AnyObject, v: Option<&AnyObject>, _: *mut AnyObject, _: *mut std::ffi::c_void) {
+            // SAFETY: the view that said so, asked before whether it knows this
+            if let Some(v) = v { self.ivars()(unsafe { msg_send![v, _isPlayingAudio] }) }
+        }
+    }
+);
+
+/// `said`: whenever the page begins to play something, or stops. (Told by WebKit as Safari's tabs hear it; asked for first.)
+pub fn hears(w: &wry::WebView, said: impl Fn(bool) + 'static) {
+    let v = view(w);
+    let ears = Ears::alloc().set_ivars(Box::new(said));
+    // SAFETY: on the main thread. The view holds on to who is told (an associated object), and lets go of them itself: a view that
+    // ends takes its own observers off
+    unsafe {
+        let ears: Retained<Ears> = msg_send![super(ears), init];
+        let has: bool = msg_send![&*v, respondsToSelector: sel!(_isPlayingAudio)];
+        if !has { return }
+        let path = NSString::from_str("_isPlayingAudio");
+        let _: () = msg_send![&*v, addObserver: &*ears, forKeyPath: &*path, options: 0usize, context: std::ptr::null_mut::<std::ffi::c_void>()];
+        ffi::objc_setAssociatedObject(Retained::as_ptr(&v).cast_mut().cast(), sel!(_isPlayingAudio).name().as_ptr().cast(), Retained::as_ptr(&ears).cast_mut().cast(), ffi::OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 }
 

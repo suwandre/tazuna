@@ -546,6 +546,7 @@ export const core = {
   /** a conversation the terminal's /desktop handed over just now (once): its id (null: a new one on that model), its folder */
   handed: () => invoke<Handed | null>("handed"),
   /** read-only UTF-8 text file preview inside `cwd` or `extraDirs` (`Add folder…`) for Quick File Peek (review 24 S1 + review 25 D3) */
+  soundData: (path: string, cwd?: string, extraDirs?: string[]) => invoke<ArrayBuffer>("sound_data", { path, cwd, extraDirs }),
   readFile: (path: string, cwd?: string, extraDirs?: string[]) => invoke<{ path: string; abs: string; text: string; lines: number }>("read_file", { path, cwd, extraDirs }),
   /** open a project file directly at `line` in an installed editor (review 25, D3) */
   openFile: (path: string, line: number | undefined, app: string, cwd?: string, extraDirs?: string[]) => invoke("open_file", { path, line, app, cwd, extraDirs }),
