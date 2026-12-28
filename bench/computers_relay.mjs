@@ -45,7 +45,14 @@ try {
   await relay.up();
   await until("and back with it", () => other(m).on === true, 60000);
   f.say({ op: "send", text: "Say hello again" });
-  await until("the conversation goes on", () => texts(f).length === 3 && texts(f)[2] === "Hello from the stand-in.");
+  await until("the conversation goes on", () => texts(f).length === 3 && texts(f)[2] === "Hello from the stand-in.", 30000);
+  // cut off right after a message left: it arrives all the same, once, and soon
+  for (const [i, ms] of [0, 40, 200].entries()) {
+    const text = `Say hello, cut off ${i}`, at = Date.now();
+    f.back = null; f.say({ op: "send", text }); await sleep(ms); await relay.down(); await relay.up();
+    await until(`one sent ${ms} ms before the relay went is answered`, () => texts(f).length === 4 + i && f.blocks.at(-1).kind === "done", 30000);
+    ok(`once, and not back in the box (${Date.now() - at} ms)`, f.blocks.filter((b) => b.kind === "prompt" && b.text === text).length === 1 && !f.back);
+  }
 } catch (e) {
   ok("the check runs through", false, e.stack);
 } finally {

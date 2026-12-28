@@ -82,17 +82,26 @@ impl Drop for Line {
     }
 }
 
+/// How often in a row it did not work, for the wait before the next try: from the start again where the connection held for a
+/// while, and soon where there was one at all (a relay that starts anew may let go of everybody once more).
+pub(super) fn tries(before: u32, held: Duration, was_on: bool) -> u32 {
+    if held > EACH { 0 } else { (before + 1).min(if was_on { 2 } else { 6 }) }
+}
+
 /// Calls, and goes on until the line is dropped or the other computer says no. `say` hears what becomes of it (false: nobody
 /// listens any more).
 pub fn open(mut call: Call, say: impl Fn(Said) -> bool + Send + 'static) -> Line {
     let (to, rx) = channel();
     let line = Line { to: to.clone(), at: call.at.clone() };
     std::thread::spawn(move || {
-        let (mut tries, mut turn) = (0u32, 0);
+        let (mut failed, mut turn) = (0u32, 0);
         loop {
             turn += 1;
-            let began = Instant::now();
-            let end = Connection::run(&mut call, turn, &rx, &to, &say);
+            let (began, on) = (Instant::now(), std::cell::Cell::new(false));
+            let end = Connection::run(&mut call, turn, &rx, &to, &|s| {
+                on.set(on.get() || matches!(s, Said::On));
+                say(s)
+            });
             let (wait, off) = match end {
                 Ok(End::Over) => return,
                 Ok(End::Again) => (Duration::ZERO, None),
@@ -101,9 +110,9 @@ pub fn open(mut call: Call, say: impl Fn(Said) -> bool + Send + 'static) -> Line
                     return;
                 }
                 Err(e) => {
-                    tries = if began.elapsed() > EACH { 0 } else { (tries + 1).min(6) };
+                    failed = tries(failed, began.elapsed(), on.get());
                     // (1, 2, 4 … 60 seconds, and not all computers at once)
-                    (Duration::from_millis((500u64 << tries).min(60_000) * (80 + u64::from(seal::random::<1>()[0]) % 40) / 100), Some(format!("{e:#}")))
+                    (Duration::from_millis((500u64 << failed).min(60_000) * (80 + u64::from(seal::random::<1>()[0]) % 40) / 100), Some(format!("{e:#}")))
                 }
             };
             if off.is_some_and(|why| !say(Said::Off(why))) {
@@ -114,7 +123,7 @@ pub fn open(mut call: Call, say: impl Fn(Said) -> bool + Send + 'static) -> Line
                 match rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
                     Ok(In::End) | Err(RecvTimeoutError::Disconnected) => return,
                     Ok(In::Again) => {
-                        tries = 0;
+                        failed = 0;
                         break;
                     }
                     Ok(_) => {}
@@ -314,5 +323,19 @@ impl Connection<'_> {
             At::Away => At::Away,
         };
         Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn after_a_connection_the_next_try_comes_soon_and_a_computer_that_is_off_is_asked_less_and_less() {
+        let short = Duration::from_secs(1);
+        let off = (0..9).scan(0, |n, _| { *n = tries(*n, short, false); Some(*n) }).collect::<Vec<_>>();
+        assert_eq!(off, [1, 2, 3, 4, 5, 6, 6, 6, 6]);
+        assert_eq!((tries(6, short, true), tries(0, short, true), tries(2, short, true)), (2, 1, 2), "seconds, however often it was tried before");
+        assert_eq!((tries(6, EACH * 2, true), tries(6, EACH * 2, false)), (0, 0));
     }
 }

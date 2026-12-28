@@ -34,7 +34,8 @@ A picture comes over when an answer shows it, or a message has it beside it. No 
 - **The host** (`src/phone/host.rs`, `src/phone/host/pcs.rs`) is the same small process that serves a phone. With two linked computers of this version it runs while tazuna does. It answers the other computers, and calls them while
   something here shows them: one line each (`src/phone/line.rs`), however many windows look at their chats. A minute after nobody looks it ends the line.
 - **A chat from there** has a tazuna of its own here, as every chat (`src/far.rs`). It works on nothing: what you do goes to the tazuna over there, and the view comes back, only what changed (`src/phone/view.rs`). A message stands there at
-  once, and goes again under the same mark if the line breaks, so it is never lost and never sent twice.
+  once, and goes again under the same mark if the line breaks, so it is not lost and not done twice. Where the other computer stays away it is back in the box after 25 seconds, and tazuna says whether it may have arrived. The same message
+  sent again keeps its mark.
 - **In the terminal** the view is turned back into the conversation (`src/session/back.rs`) and drawn as every other (`src/far/term.rs`); the terminal's own stays open behind it. Until `/resume` is opened, a terminal only hears whether another
   computer asks: nothing is called for it.
 - **How they find each other**: usage sync carries each computer's public key and where it is reached, sealed like the rest of it; the server cannot read either. They meet through your Tailscale network or a relay, as a phone does. A
