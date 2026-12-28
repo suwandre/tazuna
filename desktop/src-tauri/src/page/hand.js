@@ -14,11 +14,33 @@ const T = globalThis.__tz ??= (() => {
   /** What can only be seen, not read: "frame" (another site's), "drawing" (by script); "" for all else. And what it is called. */
   T.blind = (e) => { if (e.localName === "canvas") return "drawing"; if (e.localName !== "iframe") return ""; try { if (e.contentDocument) return ""; } catch {} return "frame"; };
   T.title = (e) => { if (e.localName !== "iframe") return T.name(e, 60); try { return new URL(e.src || "about:blank", location).host; } catch { return ""; } };
+  /** Whether it lies in a layer over the page: a dialog, by its role or by how it is laid. */
+  const layer = (e) => { for (let p = e; p; p = p.parentElement ?? p.getRootNode().host) if (p.matches("dialog,[role=dialog],[role=alertdialog],[aria-modal=true],[popover]") || getComputedStyle(p).position === "fixed") return true; return false; };
+  /** Whether a link leads to no other page: a button drawn as one ("#" and a script), or one that sends (data-method). */
+  const stays = (e) => {
+    if (!/^(a|area)$/.test(e.localName)) return false; if (e.matches("[data-method],[data-turbo-method],[hx-post],[hx-put],[hx-patch],[hx-delete]")) return true;
+    const h = (e.getAttribute("href") ?? "").trim(); if (/^(#!?)?$|^javascript:/i.test(h)) return true; let to, id; try { to = new URL(e.href, e.ownerDocument.baseURI); id = decodeURIComponent(to.hash.slice(1)); } catch { return false; }
+    // (a place on this page, or a view of an app that keeps its address behind the #, is somewhere to go)
+    return to.href.split("#")[0] === e.ownerDocument.location.href.split("#")[0] && !!to.hash && !/^!?\//.test(id) && !e.ownerDocument.getElementById(id) && !e.ownerDocument.getElementsByName(id).length;
+  };
+  /** What has the keyboard, in frames of the same site and in shadow roots too. */
+  T.own = () => { let e = document.activeElement; for (let i; e; e = i) { i = e.shadowRoot?.activeElement ?? (e.localName === "iframe" && !T.blind(e) ? e.contentDocument.activeElement : null); if (!i) break; } return e && e !== e.ownerDocument.body && e !== e.ownerDocument.documentElement ? e : null; };
+  /** The same of it as `find` says, with its number, and the button Enter presses for it (`sends`). */
+  T.focus = () => {
+    const e = T.own(); if (!e) return { none: true }; const f = e.form, b = f && [...e.getRootNode().querySelectorAll("button,input")].find((x) => x.form === f && /^(submit|image)$/.test(x.type));
+    return { ...T.what(e), on: T.number(e), sends: b && !b.disabled ? { ...T.what(b), on: T.number(b) } : null };
+  };
+  /** Which of these addresses the page has loaded by itself. */
+  T.loaded = (all) => {
+    const has = new Set(performance.getEntriesByType("resource").map((r) => r.name)), add = (u) => { try { has.add(new URL(u, document.baseURI).href); } catch {} };
+    for (const e of document.querySelectorAll("[src],[poster],link[href]")) { if (e.src) add(e.src); if (e.currentSrc) add(e.currentSrc); if (e.poster) add(e.poster); if (e.localName === "link") add(e.href); }
+    return all.map((u) => has.has(u));
+  };
   /** What a number names, before anything is done to it: its words, what it is, where it leads, what stands around it. */
-  T.find = (k) => {
-    const e = T.el(k); if (!e) return { gone: true };
+  T.find = (k) => { const e = T.el(k); return e ? T.what(e) : { gone: true }; };
+  T.what = (e) => {
     const over = e.closest("dialog,[role=dialog],[role=alertdialog],[aria-modal=true],form"), t = e.localName, type = t === "input" ? e.type : "";
-    return { name: T.blind(e) ? T.title(e) : T.name(e), blind: T.blind(e), tag: t, type, role: e.getAttribute("role") ?? "", edits: e.isContentEditable, href: e.href?.baseVal ?? e.href ?? "", method: e.form?.method ?? "", submits: !!e.form && (type === "submit" || type === "image" || (t === "button" && e.type === "submit")), around: over ? words(over.innerText, 400) : "", off: !!e.disabled || e.getAttribute("aria-disabled") === "true" };
+    return { dialog: layer(e), stays: stays(e), name: T.blind(e) ? T.title(e) : T.name(e), blind: T.blind(e), tag: t, type, role: e.getAttribute("role") ?? "", edits: e.isContentEditable, href: e.href?.baseVal ?? e.href ?? "", method: e.form?.method ?? "", submits: !!e.form && (type === "submit" || type === "image" || (t === "button" && e.type === "submit")), around: over ? words(over.innerText, 400) : "", off: !!e.disabled || e.getAttribute("aria-disabled") === "true" };
   };
   /** What a press at a point of the window reaches, in frames of the same site and in shadow roots too. */
   const hits = (x, y) => { let h = document.elementFromPoint(x, y); for (let f; h?.localName === "iframe" && !T.blind(h) && (f = h.contentDocument); ) { const q = h.getBoundingClientRect(); x -= q.x; y -= q.y; h = f.elementFromPoint(x, y); } while (h?.shadowRoot) { const i = h.shadowRoot.elementFromPoint(x, y); if (!i || i === h) break; h = i; } return h; };
