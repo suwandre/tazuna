@@ -31,6 +31,9 @@ What changes for you:
 Two real conversations in one folder, five cases on a scripted model: 0.20.0 took back the other one's file in four of four with Undo, this version in none. The notes are files in tazuna's own data folder for you alone, with each command
 as hashed words, never the command itself; they go after a day. The prompts are the same.
 
+Terminal, Mac build, 0.20.0 to 0.20.1, two runs each in turn: binary 11,721,104 to 11,770,688 bytes; start 13.4 and 7.4 ms to 7.7 and 7.4 ms (the first run right after the builds); CPU while drawing 1.8% and 2.3% to 1.5% and 1.9%;
+memory 10.5 and 9.9 MB to 10.1 and 9.9 MB, tool server 2.8 MB both. 969 Rust tests pass, 8 are ignored. No paid model calls.
+
 ## 0.20.0 (2026-12-28): a browser in the desktop app, yours and the agent's
 
 What changes for you:
