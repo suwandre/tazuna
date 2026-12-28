@@ -3,6 +3,7 @@
 
 pub mod cockpit;
 pub mod ask;
+pub mod pcs;
 pub mod phone;
 mod steps;
 pub mod sync;
@@ -1032,6 +1033,8 @@ pub struct View {
     pub phone: Option<phone::PhonePanel>,
     /// `/sync`
     pub sync: Option<sync::SyncPanel>,
+    /// another of the user's computers asks to see the conversations here
+    pub asks_here: Option<pcs::AsksHere>,
     /// Claude's own questions, where `asking` is about them
     pub questions: Option<ask::Questions>,
     /// The model call under the mouse in the tokens chart.
@@ -1228,8 +1231,11 @@ pub struct SessionsPanel {
     pub computer: usize,
     pub about: String,
     pub shut: Vec<bool>,
-    /// it was asked for its chats, and shows the number this one shows
+    /// it shows them here; else it was asked for them, and shows the number this one shows
+    pub open: bool,
     pub asked: bool,
+    /// they can be answered, renamed and removed from here, and new ones started
+    pub writes: bool,
 }
 
 /// One of the computers over `/resume`'s list.
@@ -1245,6 +1251,8 @@ pub struct RewindPanel {
     /// The messages sent so far, oldest first.
     pub items: Vec<String>,
     pub selected: usize,
+    /// a conversation of another computer's: the files alone are put back there
+    pub far: bool,
 }
 
 pub struct ModelsPanel {
@@ -1294,6 +1302,7 @@ pub struct TasksPanel {
     pub selected: usize,
 }
 
+#[derive(Clone)]
 pub struct TaskRow {
     pub kind: String,
     pub description: String,
@@ -1469,7 +1478,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
     }
     // a modal over the screen: what is behind it fades to the border colour, so the modal reads on its own (a user
     // found the list mixed into the transcript and panels, 2026-11-05; a terminal cannot blur)
-    let over = v.tasks.is_some() || v.rewind.is_some() || v.sessions.is_some() || v.diff.is_some() || v.models.is_some() || v.list.is_some() || v.login.is_some() || v.phone.is_some() || v.sync.is_some();
+    let over = v.tasks.is_some() || v.rewind.is_some() || v.sessions.is_some() || v.diff.is_some() || v.models.is_some() || v.list.is_some() || v.login.is_some() || v.phone.is_some() || v.sync.is_some() || v.asks_here.is_some();
     if over {
         let area = f.area();
         // (a message held for want of a model stays readable: the list opened because of it, review 38)
@@ -1513,7 +1522,7 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
         picker = Some(draw_sessions(f, p, th, band));
     }
     if let Some(p) = &v.diff {
-        let (hits, max_scroll) = draw_diff(f, &v.changed, p, th, v.mouse, band);
+        let (hits, max_scroll) = draw_diff(f, &v.changed, p, th, v.mouse, band, s.on.is_some());
         areas.diff_files = hits;
         areas.diff_max_scroll = Some(max_scroll);
     }
@@ -1528,6 +1537,9 @@ pub fn draw(f: &mut Frame, s: &Session, v: &View) -> Areas {
     }
     if let Some(p) = &v.sync {
         picker = Some(sync::draw(f, p, th, band, crate::phone::now()));
+    }
+    if let Some(p) = &v.asks_here {
+        picker = Some(pcs::draw(f, p, th, band));
     }
     if let Some(Opened { frame, hits }) = picker {
         // the row under the mouse, lifted a little: a click selects it
@@ -2117,7 +2129,8 @@ fn draw_tasks(f: &mut Frame, p: &TasksPanel, th: &Theme, band: Rect) -> Vec<(Rec
 /// The files this conversation changed beside the selected one's diff (line numbers, syntax tinting, word-level marks,
 /// wrapping, and scroll counter). Filters generated caches/build output by default (`g` toggles), keeps split mode
 /// stable even on binary files, omits `+0`/`−0`, and fits height to content instead of leaving 20 blank rows (review 24, C2).
-fn draw_diff(f: &mut Frame, files: &[Changed], p: &DiffPanel, th: &Theme, mouse: Option<(u16, u16)>, band: Rect) -> (Vec<(Rect, usize)>, usize) {
+/// `far`: the files are on another computer, so what is there of them here says nothing.
+fn draw_diff(f: &mut Frame, files: &[Changed], p: &DiffPanel, th: &Theme, mouse: Option<(u16, u16)>, band: Rect, far: bool) -> (Vec<(Rect, usize)>, usize) {
     let real_idx: Vec<usize> = files.iter().enumerate().filter(|(_, c)| !is_generated(&c.path)).map(|(i, _)| i).collect();
     let gen_n = files.len() - real_idx.len();
     let vis_idx: Vec<usize> = if p.show_gen || real_idx.is_empty() { (0..files.len()).collect() } else { real_idx };
@@ -2177,7 +2190,7 @@ fn draw_diff(f: &mut Frame, files: &[Changed], p: &DiffPanel, th: &Theme, mouse:
         let hover = mouse.is_some_and(|(x, my)| r.contains(ratatui::layout::Position::new(x, my)));
         // alone, a renamed file has both its names; beside the diff that says the old one
         let path = plain(&c.from.as_ref().filter(|_| !split).map_or(c.path.clone(), |was| format!("{was} → {}", c.path)));
-        let gone = c.diff.is_some() && !changed_at(&c.path).exists();
+        let gone = !far && c.diff.is_some() && !changed_at(&c.path).exists();
         let name = if path.width() > room { format!("…{}", path.chars().rev().take(room.saturating_sub(1)).collect::<Vec<_>>().into_iter().rev().collect::<String>()) } else { path };
         let (a, d) = fmt_counts(c);
         let (ba, bd) = ((c.added as f64 / most as f64 * 12.0).ceil() as usize, (c.removed as f64 / most as f64 * 12.0).ceil() as usize);
@@ -2351,9 +2364,12 @@ pub fn files_n(n: usize) -> String {
 }
 
 /// The computers over the list, the one whose rows these are filled: a question waiting there, work going on, out of reach.
-fn computers_line(p: &SessionsPanel, th: &Theme) -> Line<'static> {
+fn computers_line(p: &SessionsPanel, th: &Theme) -> (Line<'static>, Vec<(usize, usize)>) {
     let mut out = vec![Span::raw(" ")];
+    let mut at = vec![];
     for (i, c) in p.computers.iter().enumerate() {
+        let from: usize = out.iter().map(Span::width).sum();
+        at.push((from, c.name.width() + 2));
         let on = i == p.computer;
         let base = if on { Style::new().fg(th.text).bg(th.field).add_modifier(Modifier::BOLD) } else { st(if c.off { th.faint } else { th.dim }) };
         out.push(Span::styled(format!(" {} ", c.name), base));
@@ -2363,7 +2379,7 @@ fn computers_line(p: &SessionsPanel, th: &Theme) -> Line<'static> {
         }
         out.push(Span::raw(" "));
     }
-    Line::from(out)
+    (Line::from(out), at)
 }
 
 fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Opened {
@@ -2371,6 +2387,7 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
     // main.rs by_project)
     let filed = p.groups.iter().any(|g| !g.is_empty());
     let far = p.computer > 0;
+    let next = if p.computers.is_empty() { "" } else { "tab the next computer   " };
     let group = |i: usize| (filed || p.pins > 0).then(|| (i < p.pins, if i < p.pins { "" } else { p.groups.get(i).map_or("", String::as_str) }));
     let lines_all = with_heads(p.rows.len(), &group);
     let keys = match (&p.rename, &p.filter, p.rows.is_empty(), p.gone > 0) {
@@ -2379,16 +2396,17 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
         (None, Some(_), true, _) => "esc clears search".into(),
         (None, Some(_), ..) => "type to filter   ↑↓ move   enter opens   esc clears search".into(),
         (None, None, true, true) => "u puts it back   esc closes".into(),
-        (None, None, true, false) if far => format!("{}tab the next computer   esc closes", if p.asked { "c takes it back   " } else { "enter asks   " }),
-        (None, None, true, false) => "esc closes".into(),
-        (None, None, false, _) if !p.computers.is_empty() => "↑↓ move   enter opens   tab the next computer   / find   esc closes".into(),
-        (None, None, false, gone) => format!("↑↓ move   enter opens{}   / find   p {}   r renames   m moves   d removes   esc closes",
-            if gone { "   u puts it back" } else { "" }, if p.selected < p.pins { "unpins" } else { "pins" }),
+        (None, None, true, false) if far => format!("{}{next}esc closes", match () { _ if p.asked => "c takes it back   ", _ if !p.open => "enter asks   ", _ if p.writes => "n new   ", _ => "" }),
+        (None, None, true, false) => format!("{next}esc closes"),
+        (None, None, false, gone) if far => format!("↑↓ move   enter opens   {next}{}/ find   {}esc closes", if gone { "u puts it back   " } else { "" }, if p.writes { "n new   r renames   d removes   " } else { "" }),
+        (None, None, false, gone) => format!("↑↓ move   enter opens   {next}{}/ find   p {}   r renames   m moves   d removes   esc closes",
+            if gone { "u puts it back   " } else { "" }, if p.selected < p.pins { "unpins" } else { "pins" }),
     };
     // the keys that found no room in the frame are said here (d, which removes one, was said at no width until 0.11)
     let narrow = keys.width() > (band.width as usize).saturating_sub(4) || band.width < 80;
     let about = match () {
         // (nothing to use them on; one taken out can still come back)
+        _ if far && narrow && p.writes && !p.rows.is_empty() && p.filter.is_none() => wrap_words(&format!("{} n starts a new one, r renames, d removes.", p.about), (band.width as usize).saturating_sub(3).max(10)),
         _ if !p.about.is_empty() => wrap_words(&p.about, (band.width as usize).saturating_sub(3).max(10)),
         _ if band.height < 10 || (p.rows.is_empty() && p.filter.is_none()) => vec![],
         _ if narrow && band.height < 16 => wrap_words("c fresh with a summary, / find, p pin, r rename, m move, d remove", (band.width as usize).saturating_sub(3).max(10)),
@@ -2404,8 +2422,11 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
     let room = (inner.height as usize).saturating_sub(about.len() + gap + search_h).max(1);
     let iw = (inner.width as usize).saturating_sub(2);
     let mut lines: Vec<Line<'static>> = vec![];
+    let mut hits = vec![];
     if !p.computers.is_empty() {
-        lines.extend([computers_line(p, th), Line::from("")]);
+        let (line, at) = computers_line(p, th);
+        hits.extend(at.into_iter().enumerate().filter(|(_, (x, _))| *x < inner.width as usize).map(|(i, (x, w))| (Rect::new(inner.x + x as u16, inner.y, (w as u16).min(inner.width - x as u16), 1), Hit::Group(i))));
+        lines.extend([line, Line::from("")]);
     }
     lines.extend(about.into_iter().map(|l| Line::from(Span::styled(format!(" {l}"), st(if p.about.is_empty() { th.faint } else { th.dim })))));
     if let Some(q) = &p.filter {
@@ -2415,10 +2436,9 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
     if gap > 0 {
         lines.push(Line::from(""));
     }
-    if p.rows.is_empty() && !far {
+    if p.rows.is_empty() && (!far || p.filter.is_some()) {
         lines.push(Line::from(Span::styled(if p.filter.is_some() { " no conversation matches" } else { " Nothing here yet: your conversations in this folder will be listed here." }, st(th.faint))));
     }
-    let mut hits = vec![];
     for (i, head) in heads_in_view(2, &lines_all, &group, p.selected, room) {
         if head {
             let (text, color) = match p.groups.get(i).map_or("", String::as_str) {
@@ -2666,10 +2686,10 @@ fn draw_login(f: &mut Frame, p: &LoginPanel, th: &Theme, band: Rect) -> Opened {
 }
 
 fn draw_rewind(f: &mut Frame, p: &RewindPanel, th: &Theme, band: Rect) -> Opened {
-    let keys = "↑↓ move   enter files + conversation   f files   c conversation   esc closes";
+    let keys = if p.far { "↑↓ move   enter files + conversation   c conversation   esc closes" } else { "↑↓ move   enter files + conversation   f files   c conversation   esc closes" };
     // where the frame has no room for the keys, what each undoes is said over the list
     let about = if keys.width() <= (band.width as usize).saturating_sub(4) { "Undo the chosen message and everything after it." }
-        else { "Undo from the chosen message on: enter files + conversation, f files, c conversation." };
+        else if p.far { "Undo from the chosen message on: enter files + conversation, c conversation." } else { "Undo from the chosen message on: enter files + conversation, f files, c conversation." };
     let mut lines: Vec<Line<'static>> = wrap_words(about, (band.width as usize).saturating_sub(3).max(10)).into_iter().map(|l| Line::from(Span::styled(format!(" {l}"), st(th.faint)))).collect();
     if band.height >= 14 {
         lines.push(Line::from(""));
@@ -3620,7 +3640,7 @@ pub fn files_touched(s: &Session) -> Vec<String> {
 }
 
 fn rel(s: &Session, p: &str) -> String {
-    p.strip_prefix(&s.cwd).map(|r| r.trim_start_matches('/')).unwrap_or(p).to_string()
+    rel_to(&s.cwd, p)
 }
 
 /// A file a tool named (absolute, or under `cwd`) as git names it: from the repository's root, with `/`, so one file is
@@ -3628,6 +3648,11 @@ fn rel(s: &Session, p: &str) -> String {
 /// Outside a repository, as `rel`: from `cwd`.
 pub fn repo_path(cwd: &str, path: &str) -> String {
     let slashes = |p: String| if cfg!(windows) { p.replace('\\', "/") } else { p };
+    // (a folder of another computer's, as its own system writes it: far/term.rs)
+    if !cwd.is_empty() && !std::path::Path::new(cwd).is_dir() {
+        let same = |p: &str| if cwd.contains('\\') { p.replace('\\', "/") } else { p.to_string() };
+        return rel_to(&same(cwd), &same(path));
+    }
     let joined = std::path::Path::new(cwd).join(path);
     let full = slashes(std::fs::canonicalize(&joined).unwrap_or_else(|_| joined.clone()).to_string_lossy().into_owned());
     match repo_root(cwd) {
@@ -3637,7 +3662,8 @@ pub fn repo_path(cwd: &str, path: &str) -> String {
 }
 
 fn rel_to(cwd: &str, p: &str) -> String {
-    p.strip_prefix(cwd).filter(|_| !cwd.is_empty()).map(|r| r.trim_start_matches(['/', '\\'])).unwrap_or(p).to_string()
+    // (at a folder's end only: "/a/b" is no part of "/a/bc/d")
+    p.strip_prefix(cwd).filter(|r| !cwd.is_empty() && (r.is_empty() || r.starts_with(['/', '\\']) || cwd.ends_with(['/', '\\']))).map(|r| r.trim_start_matches(['/', '\\'])).unwrap_or(p).to_string()
 }
 
 /// Where a changed file is on disk: its path starts at the repository's root, not at the folder tazuna was started in.
@@ -4440,12 +4466,17 @@ pub fn mark(_th: &Theme) -> Vec<Span<'static>> {
 /// under it the ways to one (`ways_to_a_model`).
 fn welcome(s: &Session, v: &View, th: &Theme, width: usize) -> Vec<Line<'static>> {
     let dir = std::env::current_dir().unwrap_or_default();
-    let cwd = tilde(&dir, crate::platform::home().as_deref());
+    // (one on another computer works there: its folder as that writes it, or none, for a plain chat)
+    let cwd = match &s.on {
+        Some(_) if s.cwd.is_empty() || s.profile == "chat" => "a new chat".into(),
+        Some(_) => s.cwd.clone(),
+        None => tilde(&dir, crate::platform::home().as_deref()),
+    };
     let height = SCREEN_HEIGHT.get() as usize;
     let wide = width >= 36 && height >= 22;
     let room = width.saturating_sub(if wide { 14 } else { 1 });
     // Keep the repository name and a short branch even inside deeply nested worktrees.
-    let branch = branch_of(&dir).filter(|b| b.width() + 18 <= room);
+    let branch = if let Some(on) = &s.on { Some(on.name.clone()) } else { branch_of(&dir) }.filter(|b| b.width() + 18 <= room);
     let cwd = cockpit::fit_path(&cwd, room.saturating_sub(branch.as_ref().map_or(0, |b| b.width() + 6)));
     let mut place = vec![Span::styled(cwd, st(th.ink2))];
     if let Some(b) = branch {
@@ -4455,6 +4486,7 @@ fn welcome(s: &Session, v: &View, th: &Theme, width: usize) -> Vec<Line<'static>
     let (says, keys) = match &v.cant_run {
         Some(CantRun::NoModel { .. }) => (Span::styled(fits(&["One model is all it takes to start.", "One model is all it takes.", "No model yet."], room), st(th.text)), ["/login   /model   /keys", "/login   /model", "/login"]),
         Some(CantRun::Choose(ready)) => (Span::styled(ready_line(ready, room), st(th.text)), ["/model   /login   /keys", "/model   /login", "/model"]),
+        _ if s.on.is_some() => (Span::styled(fits(&["It runs there, and you see it here live.", "It runs there."], room), st(th.faint)), ["/model   /resume   /back", "/model   /back", "/back"]),
         _ => (Span::styled(start_facts(s, room), st(th.faint)), ["/model   /resume   /login", "/model   /resume", "/model"]),
     };
     let keys = Span::styled(fits(&keys, room), st(th.accent));
@@ -6973,6 +7005,7 @@ const PLACEHOLDER: &str = "/ for commands, @ for files";
 /// What an empty message box says: its keys, or why nothing can be sent.
 fn placeholder(s: &Session) -> String {
     match &s.on {
+        Some(crate::session::On { name, shut: true, .. }) => format!("{name} does not show its chats here any more: /resume asks it"),
         Some(crate::session::On { name, off: Some(ago), .. }) => format!("{name} is offline: this is the chat as it was {ago}"),
         Some(crate::session::On { name, reads: true, .. }) => format!("only for reading: to answer too, allow it on {name}"),
         _ => PLACEHOLDER.into(),
@@ -6981,9 +7014,9 @@ fn placeholder(s: &Session) -> String {
 
 /// The other computer an open chat runs on, beside the mark: " PC 1 ", and that it can't be reached.
 fn on_computer(s: &Session, th: &Theme) -> Vec<Span<'static>> {
-    let Some(crate::session::On { name, off, .. }) = &s.on else { return vec![] };
+    let Some(crate::session::On { name, off, shut, .. }) = &s.on else { return vec![] };
     let mut out = vec![Span::raw("  "), Span::styled(format!(" {name} "), Style::new().fg(if off.is_some() { th.faint } else { th.text }).bg(th.field))];
-    if off.is_some() {
+    if off.is_some() && !shut {
         out.push(Span::styled(" offline", st(th.warn)));
     }
     out
@@ -7056,7 +7089,7 @@ pub fn split_row(f: &mut Frame, area: Rect, left: Line<'static>, right: Line<'st
 mod tests {
     /// A live cockpit view with nothing open.
     fn live_view() -> View {
-        View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }
+        View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }
     }
 
     /// Finished blocks' rows come from the cache only while they are made of the same things: an edited reply, a fold, a
@@ -7225,7 +7258,7 @@ mod tests {
     #[test]
     fn the_narrow_header_puts_the_cost_after_the_status() {
         let s = Session::new("", "medium");
-        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(80, 24)).unwrap();
         term.draw(|f| { draw(f, &s, &v); }).unwrap();
         let top = (0..80).map(|x| term.backend().buffer()[(x, 0)].symbol().to_string()).collect::<String>();
@@ -7237,7 +7270,7 @@ mod tests {
     fn replay_strip_keeps_state_and_real_keys_without_a_live_composer() {
         let mut s = Session::new("Why does the retry test fail?", "medium");
         for design in [Design::Cockpit, Design::Zen] {
-            let mut v = View { design, expand_all: false, scroll: 0, clock_ms: 18_000.0, speed: 0.25, paused: false, live: false, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+            let mut v = View { design, expand_all: false, scroll: 0, clock_ms: 18_000.0, speed: 0.25, paused: false, live: false, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
             for (width, height) in [(40, 12), (80, 24), (120, 34), (160, 40)] {
                 for paused in [false, true] { for expanded in [false, true] { for initialized in [false, true] {
                     (v.paused, v.expand_all) = (paused, expanded);
@@ -7642,7 +7675,7 @@ mod tests {
 
     #[test]
     fn the_command_menu_lists_commands_over_the_box() {
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: "/re".into(), cursor: 3, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: "/re".into(), cursor: 3, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let cmds: Vec<String> = ["new", "resume", "review", "rewind", "security-review"].map(String::from).to_vec();
         v.menu = crate::editor::command_menu("re", &cmds, &[]);
         v.menu_sel = 1;
@@ -7759,7 +7792,7 @@ mod tests {
         s.limits = Some((12.0, 14.0));
         s.balance = Some(8.816);
         for d in [Design::Cockpit, Design::Zen] {
-            let v = View { design: d, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+            let v = View { design: d, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 40)).unwrap();
             term.draw(|f| { draw(f, &s, &v); }).unwrap();
             let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
@@ -7770,7 +7803,7 @@ mod tests {
         // on SubRouter, both Cockpit and Zen show SubRouter's balance whole
         (s.provider, s.price_m, s.credits) = (Some("SubRouter".into()), Some((0.1, 0.01, 0.4)), vec![("SubRouter".into(), Some("$8.82 left".into()), false)]);
         for d in [Design::Cockpit, Design::Zen] {
-            let v = View { design: d, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+            let v = View { design: d, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(160, 40)).unwrap();
             term.draw(|f| { draw(f, &s, &v); }).unwrap();
             let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
@@ -7787,7 +7820,7 @@ mod tests {
             result: Some("It runs sequentially.".into()), error: false, started_ms: 0.0, done_ms: Some(6700.0), sub: None, at: None, tests: None, word: None, lines: None }));
         s.blocks.push(Block::Tool(Tool { id: "b".into(), name: "Bash".into(), input: serde_json::json!({"command": format!("gh run view 1 --jq '{}'", "x".repeat(400))}),
             result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(4300.0), sub: None, at: None, tests: None, word: None, lines: None }));
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let text = |v: &View| { let (l, _, owners) = transcript(&s, v, Design::Cockpit.theme(), &cockpit::OPTS, 100); (l.iter().map(|l| l.spans.iter().map(|x| x.content.to_string()).collect::<String>()).collect::<Vec<_>>(), owners) };
         let (closed, owners) = text(&v);
         // closed: the subagent as who and what for (its 25-row prompt hidden), the long command cut, both marked ▸
@@ -8348,7 +8381,7 @@ mod tests {
         assert!(links("[x](javascript:alert(1)) [y](https://a.b/\u{1b}]8;;)").iter().all(|(_, u)| u.is_none()), "only plain http(s) addresses");
         let mut s = Session::new("", "medium");
         s.blocks.push(Block::Text { text: "Sources: [GitHub changelog](https://github.blog/c)".into(), live: false });
-        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).unwrap();
         let mut areas = None;
         term.draw(|f| areas = Some(draw(f, &s, &v))).unwrap();
@@ -8372,7 +8405,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         s.apply(&serde_json::json!({"type": "harness_user", "text": "what changed since?"}), 0.0);
         s.apply(&serde_json::json!({"type": "harness_earlier", "id": "s-1", "title": "fix the login", "text": "x".repeat(4000)}), 1.0);
-        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
         term.draw(|f| { draw(f, &s, &v); }).unwrap();
         let b = term.backend().buffer();
@@ -8384,7 +8417,7 @@ mod tests {
     #[test]
     fn the_session_picker_lists_and_marks_the_selected_one() {
         let s = Session::new("", "medium");
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         v.sessions = Some(SessionsPanel { rows: vec!["8m ago   2 messages   review PR 1370  (4cb8a388)".into(), "2h ago   5 messages   fix the login  (aa11bb22)".into()], selected: 1, ..Default::default() });
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 20)).unwrap();
         let screen = |term: &mut ratatui::Terminal<ratatui::backend::TestBackend>, v: &View| -> String {
@@ -8420,7 +8453,7 @@ mod tests {
     #[test]
     fn background_tasks_show_live_under_the_transcript() {
         let s = Session::new("", "medium");
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 400.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 400.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let row = |agent: &str, kind: &str, secs, tokens, tools, doing: &str| TaskRow { kind: kind.into(), description: "Tick workflows loss window check".into(), status: "running".into(), secs, output: String::new(), agent: agent.into(), tokens, tools, doing: doing.into() };
         assert!(transcript(&s, &v, Design::Cockpit.theme(), &cockpit::OPTS, 100).0.is_empty(), "nothing while none run");
         v.running = vec![row("explorer", "local_agent", 72, 21_129, 3, "Running Show Ledger tick workflow"), row("", "local_bash", 12, 0, 0, "")];
@@ -8459,7 +8492,7 @@ mod tests {
     #[test]
     fn files_panel_totals_and_the_diff_view() {
         let s = Session::new("", "medium");
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         v.changed = (0..12).map(|i| Changed { path: format!("shared/src/testing/file{i}.ts"), added: 10 + i, removed: i, from: None, diff: None }).collect();
         let text = |v: &View| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(140, 40)).unwrap();
@@ -8481,7 +8514,7 @@ mod tests {
     fn key_hints_fit_whole_and_point_to_the_rest() {
         assert_eq!(fitted_keys("a   bb   cc", 100), "a   bb   cc");
         assert_eq!(fitted_keys("a   bb   cc", 16), "a   /keys all", "never a hint cut in half");
-        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let line: String = composer_line(&v, Design::Cockpit.theme(), "›", PLACEHOLDER, 90).spans.iter().map(|s| s.content.to_string()).collect();
         assert!(line.width() <= 90 && line.ends_with("/keys all"), "{line}");
         let mut v = v;
@@ -8510,7 +8543,7 @@ mod tests {
 
     #[test]
     fn composer_grows_with_lines_and_keeps_the_latest() {
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let th = Design::Cockpit.theme();
         assert_eq!(composer_height(&v, 40), 3, "empty: one row");
         v.input = "first\nsecond".into();
@@ -8538,7 +8571,7 @@ mod tests {
     fn up_and_down_walk_the_rows_a_long_line_wraps_into() {
         // the user's case: a long last line wrapping past the box's rows, the cursor at a row's end
         let th = Design::Cockpit.theme();
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let line = "abcdefghij".repeat(20); // 200 chars: 6 rows of 34 at width 38 (room 34)
         v.input = format!("one\ntwo\n{line}");
         v.cursor = 8 + 34; // the end of the long line's first row
@@ -8570,7 +8603,7 @@ mod tests {
 
     #[test]
     fn a_click_lands_where_the_text_is_drawn() {
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: "hello world\nsecond".into(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: "hello world\nsecond".into(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         // cursor at 0 is drawn as a cell before "h": columns 3 (cursor), 4 (h) ...
         assert_eq!(composer_index(&v, 38, 3, 0), Some(0));
         assert_eq!(composer_index(&v, 38, 4 + 6, 0), Some(6), "the w of world");
@@ -8604,7 +8637,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         s.blocks.push(Block::Text { text: "Read [the guide](https://example.com/guide).\n\n```rust\nlet answer = 42;\n```".into(), live: false });
         s.turn_usage.push(crate::session::Usage { input: 900, output: 30, ..Default::default() });
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         for width in [80, 109, 110, 120, 130, 131, 132, 140, 148, 175] {
             for live in [true, false] {
                 v.live = live;
@@ -8640,7 +8673,7 @@ mod tests {
         s.turn_usage = (0..40).map(|i| crate::session::Usage { input: 10, cache_write: 100, cache_read: 50_000, output: 200 + 300 * (i % 7) }).collect();
         s.usage.cache_write = 4_000;
         s.calls.push(crate::session::CallTime { ttft_ms: Some(1500.0), gen_ms: 10_000.0, out: 12_000, total_ms: 11_500.0 });
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let render = |s: &Session, v: &View, width: u16, height: u16| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(width, height)).unwrap();
             let mut areas = Areas::default();
@@ -8703,7 +8736,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         let on = |s: &mut Session, e: serde_json::Value, at: f64| s.apply(&e, at);
         on(&mut s, serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "edit", "input": {"path": "main.rs", "old": "a", "new": "b"}}]}}), 1.0);
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let render = |s: &Session, v: &View| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 30)).unwrap();
             term.draw(|f| { draw(f, s, v); }).unwrap();
@@ -8743,7 +8776,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         let on = |s: &mut Session, e: serde_json::Value, at: f64| s.apply(&e, at);
         on(&mut s, serde_json::json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "c1", "name": "edit", "input": {"path": "main.rs", "old": "old line", "new": "new line"}}]}}), 1.0);
-        let mut v = View { design: Design::Zen, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: Some("edit: main.rs".into()), mode: "ask".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let mut v = View { design: Design::Zen, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: Some("edit: main.rs".into()), mode: "ask".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let render = |s: &Session, v: &View| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
             term.draw(|f| { draw(f, s, v); }).unwrap();
@@ -8871,7 +8904,7 @@ mod tests {
     #[test]
     fn a_question_marks_its_own_call_and_small_screens_keep_what_matters() {
         let on = |s: &mut Session, e: serde_json::Value, at: f64| s.apply(&e, at);
-        let view = |d: Design| View { design: d, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "ask".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let view = |d: Design| View { design: d, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "ask".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let render = |s: &Session, v: &View, w: u16, h: u16| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap();
             term.draw(|f| { draw(f, s, v); }).unwrap();
@@ -9066,7 +9099,7 @@ mod tests {
         let p = DiffPanel { selected: 0, diff: vec!["+//! a line of code".into()], scroll: 0, show_gen: false, wrap: true };
         let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 20)).unwrap();
         let mut hits = vec![];
-        term.draw(|f| { hits = draw_diff(f, &files, &p, Design::Cockpit.theme(), None, f.area()).0; }).unwrap();
+        term.draw(|f| { hits = draw_diff(f, &files, &p, Design::Cockpit.theme(), None, f.area(), false).0; }).unwrap();
         let text: String = term.backend().buffer().content().iter().map(|c| c.symbol()).collect();
         assert!(text.contains("tazuna/examples/studio.rs") && text.contains("+868") && text.contains("a line of code"), "split inline diff preview at 120 cols");
         assert_eq!(hits.len(), 2);
@@ -9076,7 +9109,7 @@ mod tests {
         let whole = transcript(&s, &live_view(), Design::Zen.theme(), &zen::OPTS, 80).0.iter().map(|l| l.to_string()).collect::<String>();
         assert!(!whole.contains("click to show") && whole.matches('x').count() == 300, "{whole}");
         s.blocks[0] = Block::Notice { text: "x".repeat(500), error: true, ended: false };
-        let lines = |open: bool| block_lines(&s.blocks[0], 0, &s, &View { design: Design::Cockpit, expand_all: open, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }, Design::Cockpit.theme(), &cockpit::OPTS, open, 400, &Whole::default()).iter().map(|(l, _)| l.to_string()).collect::<String>();
+        let lines = |open: bool| block_lines(&s.blocks[0], 0, &s, &View { design: Design::Cockpit, expand_all: open, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }, Design::Cockpit.theme(), &cockpit::OPTS, open, 400, &Whole::default()).iter().map(|(l, _)| l.to_string()).collect::<String>();
         assert!(lines(false).contains("click to show") && !lines(true).contains("click to show"));
     }
 
@@ -9182,7 +9215,7 @@ mod tests {
     #[test]
     fn a_modal_fades_what_is_behind_it() {
         let s = Session::new("", "medium");
-        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
+        let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let th = Design::Cockpit.theme();
         let cell = |v: &View| {
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(120, 40)).unwrap();
@@ -10594,7 +10627,7 @@ mod tests {
     fn the_row_under_the_mouse_is_lifted_and_only_that() {
         let th = Design::Cockpit.theme();
         let at = |over: Option<(u16, u16)>| {
-            let v = View { rewind: Some(RewindPanel { items: (0..5).map(|i| format!("message {i}")).collect(), selected: 1 }), over, ..live_view() };
+            let v = View { rewind: Some(RewindPanel { items: (0..5).map(|i| format!("message {i}")).collect(), selected: 1, far: false }), over, ..live_view() };
             let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 30)).unwrap();
             let mut areas = Areas::default();
             term.draw(|f| areas = draw(f, &Session::new("", ""), &v)).unwrap();

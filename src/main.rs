@@ -2564,14 +2564,11 @@ fn app_server(a: &Args) -> Result<()> {
                                 None => info(&mut s, format!("no session {id} in this folder")),
                             }
                         }
-                        // Core-reported active session context (review 25, S1): scans real loaded instruction files
-                        // (including ~/.claude/CLAUDE.md and untracked/gitignored repo instructions) + estimated tokens.
-                        Some("context_info") => {
-                            let info_v = collect_context_info(&cwd, &live);
+                        Some("context_info" | "complete" | "sub" | "review" | "diff") => if let Some(v) = read_op(&cmd, &live, &mut s, &cwd) {
                             let mut o = out.lock();
-                            let _ = writeln!(o, "{}", info_v);
+                            let _ = writeln!(o, "{v}");
                             let _ = o.flush();
-                        }
+                        },
                         // a side chat (the window's): conversation `id` continued in a fork on its model and effort, so its
                         // cache is the original's; the original is never written to. Its earlier messages are not shown.
                         Some("fork") => {
@@ -2760,78 +2757,14 @@ fn app_server(a: &Args) -> Result<()> {
                         // what each does, as the terminal's menu (claude's and the user's own; of tazuna's own only /agent
                         // and /create, the rest are the terminal's panels and switches), and the repo's files (tracked, and new ones
                         // git does not ignore: a file the agent just made is one you ask about)
-                        Some("complete") => {
-                            let cmds: Vec<String> = live.commands(&s.commands).into_iter().filter(|c| !session::OWN_COMMANDS.contains(&c.as_str()) || matches!(c.as_str(), "agent" | "create")).collect();
-                            let files: Vec<String> = std::process::Command::new("git").args(["ls-files", "-co", "--exclude-standard"]).current_dir(&cwd).output()
-                                .map(|o| String::from_utf8_lossy(&o.stdout).lines().take(20_000).map(String::from).collect()).unwrap_or_default();
-                            let mut o = out.lock();
-                            let _ = writeln!(o, "{}", json!({"type": "complete", "commands": editor::command_menu("", &cmds, &live.my_commands()), "files": files}));
-                            let _ = o.flush();
-                        }
                         // a background agent's own conversation (the terminal's ctrl-b, enter): what it was asked, its
                         // reasoning, steps and answers so far, as a view the window draws like any other; asked again
                         // while it is open and the agent runs
-                        Some("agent") => {
-                            // by the call that started it (the step in the transcript): its task where claude made one, else
-                            // the call's own messages (a subagent that ran inside the reply has no task)
-                            let call = cmd["call"].as_str().unwrap_or_default();
-                            // answered at once, before the subagent has said anything (its task, what it was asked): the
-                            // panel waited on "Reading what it has done so far…" until its first event
-                            let task = live.bg.iter().find(|t| t.calls.iter().any(|c| c.0 == call)).cloned().or_else(|| s.blocks.iter().find_map(|b| match b {
-                                session::Block::Tool(t) if t.id == call && matches!(t.name.as_str(), "Agent" | "Task") => Some(live::BgTask {
-                                    id: String::new(), kind: "local_agent".into(), description: t.input["description"].as_str().unwrap_or_default().into(),
-                                    status: if t.stopped() { "stopped" } else if t.failed() || t.declined() { "failed" } else if t.done_ms.is_some() { "completed" } else { "running" }.into(), started: Instant::now(),
-                                    ended: t.done_ms.map(|_| Instant::now()), output: String::new(), agent: t.input["subagent_type"].as_str().unwrap_or_default().into(),
-                                    tokens: 0, tools: 0, doing: String::new(), calls: vec![(call.to_string(), t.input["prompt"].as_str().unwrap_or_default().to_string())] }),
-                                _ => None,
-                            }));
-                            // (each who looks has one open: this window, and another computer's)
-                            let whose = |c: &str| c.split_once('\n').map_or(String::new(), |(w, _)| w.to_string());
-                            let key = if cmd["pc"].is_u64() { format!("{}\n{call}", cmd["pc"]) } else { call.to_string() };
-                            feeds.retain(|c, _| *c == key || whose(c) != whose(&key));
-                            match task.as_ref().map(|t| (t, sub_file(&s, t))) {
-                                Some((_, Some(path))) => {
-                                    let f = feeds.entry(key).or_insert_with(|| AgentFeed::new(path));
-                                    if !f.reading {
-                                        f.reading = true;
-                                        let (tx, path, offset, call, pc) = (tx.clone(), f.path.clone(), f.offset, call.to_string(), cmd["pc"].clone());
-                                        std::thread::spawn(move || {
-                                            let (to, lines) = agent_lines(&path, offset);
-                                            let _ = tx.send(json!({"type": "tazuna_agent_lines", "call": call, "pc": pc, "to": to, "lines": lines}));
-                                        });
-                                    }
-                                }
-                                // no transcript (a skill's run, another machine's): what claude passed on of it, small
-                                Some((t, None)) => {
-                                    let mut o = out.lock();
-                                    let _ = writeln!(o, "{}", json!({"type": "agent", "call": call, "view": agent_session(&s, t, false).view()}));
-                                    let _ = o.flush();
-                                }
-                                None => {}
-                            }
-                        }
-                        Some("tazuna_agent_lines") => {
-                            let call = cmd["call"].as_str().unwrap_or_default();
-                            let key = if cmd["pc"].is_u64() { format!("{}\n{call}", cmd["pc"]) } else { call.to_string() };
-                            if let Some(f) = feeds.get_mut(&key) {
-                                let ended = s.subs.iter().find(|x| x.calls.iter().any(|c| c == call)).map(|x| x.status).filter(|st| *st != "running");
-                                if let Some(v) = f.take(&cmd, ended) {
-                                    let mut o = out.lock();
-                                    let _ = writeln!(o, "{}", json!({"type": "agent", "call": call, "view": v["view"], "from": v["from"]}));
-                                    let _ = o.flush();
-                                }
-                            }
-                        }
-                        // a subagent the window shows in its tab: its transcript read on (a reopened conversation read none) and
-                        // its detail, its steps from those the window has
-                        Some("sub") => {
-                            let id = cmd["id"].as_str().unwrap_or_default();
-                            if let Some(d) = s.read_sub(id, cmd["from"].as_u64().unwrap_or(0) as usize) {
-                                let mut o = out.lock();
-                                let _ = writeln!(o, "{}", json!({"type": "sub", "id": id, "sub": d}));
-                                let _ = o.flush();
-                            }
-                        }
+                        Some("agent" | "tazuna_agent_lines") => if let Some(v) = agent_op(&cmd, &mut feeds, &live, &s, &tx) {
+                            let mut o = out.lock();
+                            let _ = writeln!(o, "{v}");
+                            let _ = o.flush();
+                        },
                         Some("task_stop") => {
                             if let Some((t, e)) = cmd["task"].as_str().and_then(|id| live.stop_task(id)) {
                                 s.apply(&e, t);
@@ -2968,22 +2901,6 @@ fn app_server(a: &Args) -> Result<()> {
                                 }
                             }
                         }
-                        // the review: a diff to go through piece by piece, answered as a `review` line. "uncommitted": the
-                        // work tree against HEAD; "branch": against where it left the default branch; "turn": one turn's
-                        // changes (its git trees), with `path` that file alone (a step's line numbers) and the project's
-                        // folder in the repository (`prefix`). What there is to say of each file is beside it (changes.rs)
-                        Some("review") => {
-                            let t = s.changes.get(cmd["turn"].as_u64().unwrap_or(u64::MAX) as usize);
-                            let v = if let Some(path) = cmd["path"].as_str() {
-                                let (text, prefix) = turn_review(&cwd, t, Some(path), 2_000_000);
-                                json!({"type": "review", "scope": "turn", "turn": cmd["turn"], "path": path, "prefix": prefix, "text": text})
-                            } else {
-                                changes::review(&cwd, &cmd, t)
-                            };
-                            let mut o = out.lock();
-                            let _ = writeln!(o, "{v}");
-                            let _ = o.flush();
-                        }
                         // one piece of the review, or a file, staged, unstaged, reverted or put back (answered as a `piece`
                         // line); a window before desktop 0.11 sends the patch itself and reads the notes
                         Some("piece") if cmd["do"].is_string() => {
@@ -3025,19 +2942,6 @@ fn app_server(a: &Args) -> Result<()> {
                                 };
                                 say(&v);
                             });
-                        }
-                        // one file's diff in a turn, answered as a `diff` line
-                        Some("diff") => {
-                            let (i, path) = (cmd["turn"].as_u64().unwrap_or(u64::MAX) as usize, cmd["path"].as_str().unwrap_or_default());
-                            if let Some(t) = s.changes.get(i).filter(|t| t.files.iter().any(|f| f.path == path)) {
-                                let text = turns::diff(&cwd, &t.before, &t.after, path, 400_000);
-                                if text.is_empty() && turns::gone(&cwd, &t.before, &t.after) {
-                                    info(&mut s, turns::GONE.into());
-                                }
-                                let mut o = out.lock();
-                                let _ = writeln!(o, "{}", json!({"type": "diff", "turn": i, "path": path, "text": text}));
-                                let _ = o.flush();
-                            }
                         }
                         // the last turn's files back as they were before it; the next message tells the model
                         Some("undo") => {
@@ -3693,7 +3597,7 @@ impl Fx {
 }
 
 fn view(design: Design, live: bool, speed: f64) -> View {
-    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }
+    View { design, expand_all: false, scroll: 0, clock_ms: 0.0, speed, paused: false, live, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, asks_here: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None }
 }
 
 fn snapshot(mut replay: Replay, n: usize, (w, h): (u16, u16), design: Design) -> Result<()> {
@@ -3713,6 +3617,89 @@ fn snapshot(mut replay: Replay, n: usize, (w, h): (u16, u16), design: Design) ->
         println!("{}", row.trim_end());
     }
     Ok(())
+}
+
+/// What a window asks to show of a conversation, answered with one line: this one's own (`app_server`), or another
+/// computer's, of a conversation in the window or in the terminal here.
+/// `context_info`: the instruction files it loads (~/.claude/CLAUDE.md and untracked ones too) with their tokens (review 25).
+/// `complete`: its commands, and the files `@` finds. `sub`: a subagent the window shows in its tab: its transcript read on
+/// (a reopened conversation read none) and its detail, its steps from those the window has.
+/// `review`: a diff to go through piece by piece. "uncommitted": the work tree against HEAD; "branch": against where it left
+/// the default branch; "turn": one turn's changes (its git trees), with `path` that file alone (a step's line numbers) and
+/// the project's folder in the repository (`prefix`). What there is to say of each file is beside it (changes.rs).
+/// `diff`: one file's in a turn.
+fn read_op(cmd: &serde_json::Value, live: &live::Live, s: &mut Session, cwd: &std::path::Path) -> Option<serde_json::Value> {
+    match cmd["op"].as_str()? {
+        "context_info" => Some(collect_context_info(cwd, live)),
+        "complete" => {
+            let cmds: Vec<String> = live.commands(&s.commands).into_iter().filter(|c| !session::OWN_COMMANDS.contains(&c.as_str()) || matches!(c.as_str(), "agent" | "create")).collect();
+            let files: Vec<String> = std::process::Command::new("git").args(["ls-files", "-co", "--exclude-standard"]).current_dir(cwd).output()
+                .map(|o| String::from_utf8_lossy(&o.stdout).lines().take(20_000).map(String::from).collect()).unwrap_or_default();
+            Some(json!({"type": "complete", "commands": editor::command_menu("", &cmds, &live.my_commands()), "files": files}))
+        }
+        "sub" => {
+            let id = cmd["id"].as_str().unwrap_or_default();
+            s.read_sub(id, cmd["from"].as_u64().unwrap_or(0) as usize).map(|d| json!({"type": "sub", "id": id, "sub": d}))
+        }
+        "review" => {
+            let t = s.changes.get(cmd["turn"].as_u64().unwrap_or(u64::MAX) as usize);
+            Some(if let Some(path) = cmd["path"].as_str() {
+                let (text, prefix) = turn_review(cwd, t, Some(path), 2_000_000);
+                json!({"type": "review", "scope": "turn", "turn": cmd["turn"], "path": path, "prefix": prefix, "text": text})
+            } else {
+                changes::review(cwd, cmd, t)
+            })
+        }
+        "diff" => {
+            let (i, path) = (cmd["turn"].as_u64().unwrap_or(u64::MAX) as usize, cmd["path"].as_str().unwrap_or_default());
+            let t = s.changes.get(i).filter(|t| t.files.iter().any(|f| f.path == path))?;
+            let text = turns::diff(cwd, &t.before, &t.after, path, 400_000);
+            if text.is_empty() && turns::gone(cwd, &t.before, &t.after) {
+                s.apply(&note(turns::GONE, true), live.elapsed_ms());
+            }
+            Some(json!({"type": "diff", "turn": i, "path": path, "text": text}))
+        }
+        _ => None,
+    }
+}
+
+/// A background agent's own conversation (the terminal's ctrl-b, enter): what it was asked, its reasoning, steps and answers
+/// so far, as a view that is drawn like any other; asked again while it is open and the agent runs. `tazuna_agent_lines`:
+/// what was read of its transcript meanwhile.
+fn agent_op(cmd: &serde_json::Value, feeds: &mut HashMap<String, AgentFeed>, live: &live::Live, s: &Session, tx: &std::sync::mpsc::Sender<serde_json::Value>) -> Option<serde_json::Value> {
+    let call = cmd["call"].as_str().unwrap_or_default();
+    let key = if cmd["pc"].is_u64() { format!("{}\n{call}", cmd["pc"]) } else { call.to_string() };
+    if cmd["type"] == "tazuna_agent_lines" {
+        let ended = s.subs.iter().find(|x| x.calls.iter().any(|c| c == call)).map(|x| x.status).filter(|st| *st != "running");
+        return feeds.get_mut(&key).and_then(|f| f.take(cmd, ended)).map(|v| json!({"type": "agent", "call": call, "view": v["view"], "from": v["from"]}));
+    }
+    // by the call that started it (the step in the transcript): its task where claude made one, else the call's own messages
+    // (a subagent that ran inside the reply has no task); answered at once, before the subagent has said anything (its task,
+    // what it was asked): the panel waited on "Reading what it has done so far…" until its first event
+    let task = live.bg.iter().find(|t| t.calls.iter().any(|c| c.0 == call)).cloned().or_else(|| s.blocks.iter().find_map(|b| match b {
+        session::Block::Tool(t) if t.id == call && matches!(t.name.as_str(), "Agent" | "Task") => Some(live::BgTask {
+            id: String::new(), kind: "local_agent".into(), description: t.input["description"].as_str().unwrap_or_default().into(),
+            status: if t.stopped() { "stopped" } else if t.failed() || t.declined() { "failed" } else if t.done_ms.is_some() { "completed" } else { "running" }.into(), started: Instant::now(),
+            ended: t.done_ms.map(|_| Instant::now()), output: String::new(), agent: t.input["subagent_type"].as_str().unwrap_or_default().into(),
+            tokens: 0, tools: 0, doing: String::new(), calls: vec![(call.to_string(), t.input["prompt"].as_str().unwrap_or_default().to_string())] }),
+        _ => None,
+    }))?;
+    // (each who looks has one open: this window, and another computer's)
+    let whose = |c: &str| c.split_once('\n').map_or(String::new(), |(w, _)| w.to_string());
+    feeds.retain(|c, _| *c == key || whose(c) != whose(&key));
+    let Some(path) = sub_file(s, &task) else {
+        // no transcript (a skill's run, another machine's): what claude passed on of it, small
+        return Some(json!({"type": "agent", "call": call, "view": agent_session(s, &task, false).view()}));
+    };
+    let f = feeds.entry(key).or_insert_with(|| AgentFeed::new(path));
+    if !std::mem::replace(&mut f.reading, true) {
+        let (tx, path, offset, call, pc) = (tx.clone(), f.path.clone(), f.offset, call.to_string(), cmd["pc"].clone());
+        std::thread::spawn(move || {
+            let (to, lines) = agent_lines(&path, offset);
+            let _ = tx.send(json!({"type": "tazuna_agent_lines", "call": call, "pc": pc, "to": to, "lines": lines}));
+        });
+    }
+    None
 }
 
 /// A background agent's conversation as a session of its own (ctrl-b, enter): the prompt it was given, then its messages,
@@ -6128,9 +6115,20 @@ fn run_live(
                 .unwrap_or_default()
         })
     };
+    // the user's other computers beside this one in /resume (far/list.rs), and a conversation of theirs on screen in place of
+    // this one, which goes on behind it (far/term.rs); what the host was asked about them last; that the way back was said;
+    // and the agents another computer looks at in this one
+    let mut others = far::list::Others::default();
+    let mut away: Option<far::term::Away> = None;
+    let (mut looks, mut way_back_said) = (None::<bool>, false);
+    let mut feeds: HashMap<String, AgentFeed> = HashMap::new();
     // drawing on the terminal or reading it failed: it is gone
     let mut lost: Option<std::io::Error> = None;
     loop {
+        // (from here to the paint, `s`, the box and the view's place are this terminal's own conversation)
+        if let Some(a) = &mut away {
+            a.show(false, &mut s, &mut ed, &mut v);
+        }
         if lost.is_some() || platform::told_to_leave() {
             // the terminal closed, or something ended tazuna: the box's words are in the history (↑) wherever tazuna opens
             // next, and in the box again with this conversation
@@ -6218,6 +6216,7 @@ fn run_live(
         if v.asking != asked {
             if let Some(q) = &v.asking {
                 alert_question(q, focused);
+                away.iter_mut().for_each(far::term::Away::needed);
             }
             asked = v.asking.clone();
         }
@@ -6261,21 +6260,26 @@ fn run_live(
         }
         v.tasks = (tasks_open && viewing.is_none()).then(|| ui::TasksPanel { selected: task_sel, rows: live.bg.iter().map(row).collect() });
         v.vim = if !vim { "" } else if normal { "NORMAL" } else { "INSERT" };
+        let needed = away.is_some() && v.asking.is_some();
         v.sessions = resume_pick.as_ref().map(|(l, i)| {
             let q = resume_filter.as_deref().unwrap_or_default().to_ascii_lowercase();
             let shown: Vec<&Earlier> = l.iter().filter(|e| e.matches(&q)).collect();
-            ui::SessionsPanel { rows: shown.iter().map(|e| e.row()).collect(), groups: shown.iter().map(|e| e.project.clone().unwrap_or_default()).collect(),
+            let own = ui::SessionsPanel { rows: shown.iter().map(|e| e.row()).collect(), groups: shown.iter().map(|e| e.project.clone().unwrap_or_default()).collect(),
                 pins: shown.iter().filter(|e| e.pinned > 0).count(), selected: *i,
-                rename: resume_name.clone(), filing: resume_file.clone(), gone: resume_gone.len(), filter: resume_filter.clone(), total: l.len(), ..Default::default() }
+                rename: resume_name.clone(), filing: resume_file.clone(), gone: resume_gone.len(), filter: resume_filter.clone(), total: l.len(), ..Default::default() };
+            others.panel(own, needed)
         });
-        v.rewind = rewind_sel.map(|i| ui::RewindPanel { items: live.checkpoints.iter().map(|c| c.text.clone()).collect(), selected: i });
+        v.rewind = rewind_sel.map(|i| ui::RewindPanel { items: live.checkpoints.iter().map(|c| c.text.clone()).collect(), selected: i, far: false });
         let login_now = login.as_ref().map(LoginPick::stamp);
         if login_now != login_drawn {
             login_drawn = login_now;
             v.login = login.as_ref().map(|lp| login_panel(lp));
         }
         // switching Claude's model or effort in a long conversation rebuilds its cache: the price, before the switch
-        let switch_note = pick.as_ref().and_then(|pk| pk.effort_at.and_then(|i| (pk.cs[i].route.is_none() && live.provider.is_none()).then(|| rebuild_text(&s)).flatten())
+        let switch_note = pick.as_ref().and_then(|pk| pk.effort_at.filter(|&i| pk.cs[i].route.is_none()).and_then(|_| match &pk.there {
+                Some(t) => t.rebuild.clone(),
+                None => live.provider.is_none().then(|| rebuild_text(&s)).flatten(),
+            })
             .map(|t| if pk.confirm { format!("Enter again to switch: {t}.") } else { format!("Switching rebuilds Claude's cache once: {t}.") }))
             .unwrap_or_default();
         let models_now = pick.as_ref().map(|pk| picker_stamp(pk, live, &switch_note));
@@ -6351,7 +6355,7 @@ fn run_live(
             }
         }
         // messages that ended in another window on this conversation: here at once, unless the reader is in the middle of something
-        let reading = v.scroll > 0 || sel.is_some() || tasks_open || viewing.is_some() || v.list.is_some() || v.diff.is_some() || pick.is_some()
+        let reading = away.is_some() || v.scroll > 0 || sel.is_some() || tasks_open || viewing.is_some() || v.list.is_some() || v.diff.is_some() || pick.is_some()
             || login.is_some() || resume_pick.is_some() || rewind_sel.is_some() || v.phone.is_some() || v.sync.is_some() || creating.is_some() || looping.is_some();
         match elsewhere.look(live, &mut s, !reading) {
             continuity::Came::Nothing => {}
@@ -6415,6 +6419,18 @@ fn run_live(
                         }
                         Err(why) => s.apply(&note(format!("{why:#}"), true), live.elapsed_ms()),
                     },
+                    // another computer that shows it asks more than a phone: what its window needs, for it alone
+                    _ if phone::link::answered(&e) => if let (Some(v), Some(d)) = (answer_there(&e, &mut feeds, live, &mut s, &status_tx), &door) {
+                        d.answer(&e["pc"], &v);
+                    },
+                    Some("task_stop") => if let Some((t, e)) = e["task"].as_str().and_then(|id| live.stop_task(id)) {
+                        s.apply(&e, t);
+                    },
+                    Some("rewind") => match live.rewind(e["cp"].as_u64().unwrap_or(u64::MAX) as usize, e["files"] == true, true) {
+                        Ok((t, e)) => s.apply(&e, t),
+                        Err(why) => s.apply(&note(format!("{why:#}"), true), live.elapsed_ms()),
+                    },
+                    Some("undo" | "redo") => s.apply(&note("undo is in tazuna's window: here, /rewind goes back to before a message", true), live.elapsed_ms()),
                     // (quit and resume are for a tazuna that the phone's host started itself)
                     _ => {}
                 }
@@ -6425,6 +6441,16 @@ fn run_live(
                 continue;
             }
             match e["type"].as_str() {
+                // the host's, of the user's other computers and of a conversation of theirs
+                Some("tazuna_phone") if e["v"]["type"] == "computers" => if let Ok(b) = labels::dir() {
+                    others.hear(&b, &e["v"]);
+                },
+                Some("tazuna_far") => if let Some(a) = &mut away {
+                    a.hear(&e["v"]);
+                },
+                Some("tazuna_agent_lines") => if let (Some(v), Some(d)) = (agent_op(&e, &mut feeds, live, &s, &status_tx), &door) {
+                    d.answer(&e["pc"], &v);
+                },
                 // the phone host's, for /phone
                 Some("tazuna_phone") => if let Some(act) = v.phone.as_mut().map(|p| p.hear(&e["v"])) {
                     phone_act(act, &mut v, &mut door, live, &status_tx);
@@ -6478,7 +6504,7 @@ fn run_live(
                         s.apply(&e, t);
                     }
                     // an Enter asked, its message kept in the box: sent now if it can run, else the list that gets it there
-                    if e["asked"].as_str() == Some(ed.text.trim()) && login.is_none() && pick.is_none() && v.list.is_none() && live.idle() {
+                    if away.is_none() && e["asked"].as_str() == Some(ed.text.trim()) && login.is_none() && pick.is_none() && v.list.is_none() && live.idle() {
                         match stuck(live, none_runs && live.provider.is_none()) {
                             None => ahead = Some(ratatui::crossterm::event::KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE)),
                             Some(_) => {
@@ -6543,6 +6569,8 @@ fn run_live(
                     }
                     v.toast = e["error"].as_str().map(|e| (format!("nothing to paste: {e}"), Instant::now()));
                     if let Some(put) = e["put"].as_str().filter(|p| !p.is_empty()) {
+                        // (into the box on screen)
+                        let ed = away.as_mut().map_or(&mut ed, |a| a.box_shown());
                         // apart from the word before it
                         let glued = editor::pictures(put).first().is_some_and(|p| p.0.start == 0) && ed.text[..ed.cursor].chars().next_back().is_some_and(|c| !c.is_whitespace());
                         ed.insert(&format!("{}{put}", if glued { " " } else { "" }));
@@ -6565,7 +6593,7 @@ fn run_live(
                 },
                 // a provider's list arrived after its key was saved (login_save): its rows join an open picker
                 Some("tazuna_lists") => {
-                    if let Some(pk) = pick.as_mut() {
+                    if let Some(pk) = pick.as_mut().filter(|pk| pk.there.is_none()) {
                         reload_picker(pk, live, &key_models);
                     }
                     // a sign-in finished: the welcome names it
@@ -6610,9 +6638,42 @@ fn run_live(
         if let Some(d) = &mut door {
             d.look(&status_tx);
             d.tell(news || redraw, &s, live, reviewing.as_deref(), &v.changed);
+            // the user's other computers are called only while they are shown; else this one only hears who asks for it
+            let shows = resume_pick.is_some() || away.is_some();
+            looks = looks.filter(|_| d.met());
+            if d.met() && looks != Some(shows) {
+                d.pcs(json!({"op": "computers", "do": if shows { "look" } else { "hear" }}), &status_tx);
+                looks = Some(shows);
+            }
         }
-        let drawn = viewing.as_ref().map_or(&s, |w| &w.2);
         let now_ms = live.elapsed_ms();
+        // another computer's conversation: what came of it, and from here on it is `s`, with its own box and place
+        if let Some(a) = &mut away {
+            let (came, asks, opens) = a.pass(&mut door, &status_tx, others.of(&a.pc).and_then(|c| c["seen"].as_u64()), now_ms);
+            news |= came;
+            if let Some(q) = asks {
+                alert_question(&q, focused);
+            }
+            if let Some(p) = opens.filter(|_| pick.is_none() && resume_pick.is_none() && v.list.is_none()) {
+                (pick, v.toast, news) = (Some(p), None, true);
+            }
+            a.show(true, &mut s, &mut ed, &mut v);
+            if normal {
+                ed.vim_on_letter();
+            }
+            a.dress(&s, &mut v, &ed);
+        }
+        // another computer asks to see the conversations here: not over a question of this one's
+        let (asked_here, here) = (v.asks_here.is_some(), others.asks_here(v.asks_here.take()).filter(|_| v.asking.is_none()));
+        if let Some(h) = here.as_ref().filter(|_| !asked_here) {
+            alert_question(&format!("{} asks to see the chats here", h.name), focused);
+        }
+        news |= asked_here != here.is_some();
+        v.asks_here = here;
+        let drawn = match &away {
+            Some(a) => a.drawn(&s),
+            None => viewing.as_ref().map_or(&s, |w| &w.2),
+        };
         owed |= news;
         let paint = paints(redraw, &fx, owed || live_frame_due(drawn, &v, &fx, painted_ms, now_ms), painted_ms, now_ms);
         // (after a paint, only this pass's news is still owed)
@@ -6673,6 +6734,9 @@ fn run_live(
 
         if let Some(t) = quit_at {
             if t.elapsed().as_millis() > QUIT_MS {
+                if let Some(a) = &mut away {
+                    a.show(false, &mut s, &mut ed, &mut v);
+                }
                 live.leave("");
                 live.unanswered = live.unanswered.take().filter(|_| s.no_answer_yet().is_some());
                 // git's files since the conversation began; the recap adds what its runs' tools wrote outside git
@@ -6741,6 +6805,10 @@ fn run_live(
                     }
                     continue;
                 }
+                if resume_pick.is_some() && others.is_other() {
+                    others.paste(&clean.replace('\n', " "));
+                    continue;
+                }
                 if resume_pick.is_some() {
                     // (into the project being typed too: it went into the search, which opened over it)
                     if let Some(name) = resume_name.as_mut().or(resume_file.as_mut()) {
@@ -6752,7 +6820,7 @@ fn run_live(
                     }
                     continue;
                 }
-                if rewind_sel.is_some() || tasks_open || v.diff.is_some() || v.list.is_some() || v.phone.is_some() || v.sync.is_some() {
+                if rewind_sel.is_some() || tasks_open || v.diff.is_some() || v.list.is_some() || v.phone.is_some() || v.sync.is_some() || v.asks_here.is_some() || away.as_ref().is_some_and(|a| a.rewinds() || a.has_list()) {
                     continue;
                 }
                 if paste_own_copy(&mut ed, &mut own_copy, &text, |t| { let _ = platform::copy_text(t); }) {
@@ -6770,7 +6838,8 @@ fn run_live(
             }
             Event::Mouse(m) => {
                 // gate mouse events while a modal overlay is open so clicks/scrolls/hovers never bleed into dimmed panels behind it
-                let modal_open = pick.is_some() || login.is_some() || resume_pick.is_some() || rewind_sel.is_some() || v.phone.is_some() || v.sync.is_some();
+                let modal_open = pick.is_some() || login.is_some() || resume_pick.is_some() || rewind_sel.is_some() || v.phone.is_some() || v.sync.is_some()
+                    || v.asks_here.is_some() || away.as_ref().is_some_and(far::term::Away::rewinds);
                 if modal_open {
                     (v.hover, v.hover_call, v.mouse, v.over) = (None, None, None, Some((m.column, m.row)));
                     let at = ratatui::layout::Position::new(m.column, m.row);
@@ -6790,9 +6859,16 @@ fn run_live(
                             },
                             Some(hit) => {
                                 let again = if let Some(pk) = pick.as_mut() {
-                                    pk.click(hit, &live.model)
+                                    let model = pk.model_in_use(live);
+                                    pk.click(hit, &model)
                                 } else if let Some(lp) = login.as_mut() {
                                     lp.click(hit)
+                                } else if let (true, ui::Hit::Group(k), Ok(b)) = (resume_pick.is_some(), hit, labels::dir()) {
+                                    // (whose conversations are listed)
+                                    others.pick(&b, k);
+                                    false
+                                } else if let (true, ui::Hit::Row(k)) = (resume_pick.is_some() && others.is_other(), hit) {
+                                    others.click(k)
                                 } else if let (Some((_, i)), ui::Hit::Row(k)) = (resume_pick.as_mut(), hit) {
                                     // (not away from a name being typed: it would land on another conversation)
                                     resume_name.is_none() && resume_file.is_none() && std::mem::replace(i, k) == k
@@ -6801,6 +6877,9 @@ fn run_live(
                                 } else {
                                     if let (Some(i), ui::Hit::Row(k)) = (rewind_sel.as_mut(), hit) {
                                         *i = k;
+                                    }
+                                    if let (Some(a), ui::Hit::Row(k)) = (away.as_mut(), hit) {
+                                        a.click_rewind(k);
                                     }
                                     false
                                 };
@@ -6818,6 +6897,7 @@ fn run_live(
                                     resume_gone.clear();
                                 }
                                 (pick, rewind_sel) = (None, None);
+                                away.iter_mut().for_each(far::term::Away::shut_rewind);
                                 if v.sync.is_some() {
                                     sync_act(ui::sync::Act::Close, &mut v, &mut linking, &status_tx);
                                 }
@@ -6834,17 +6914,22 @@ fn run_live(
                                 pk.confirm = false;
                                 let inside = picker_area.is_some_and(|r| r.contains(at));
                                 let left = hits.iter().any(|(r, h)| matches!(h, ui::Hit::Group(_)) && (r.x..r.right()).contains(&m.column));
-                                pk.wheel(if inside { left } else { !pk.in_models }, &live.model, step);
+                                let model = pk.model_in_use(live);
+                                pk.wheel(if inside { left } else { !pk.in_models }, &model, step);
                             } else if let Some(lp) = login.as_mut().filter(|lp| lp.form.is_none() && lp.removing.is_none()) {
                                 let rows = lp.rows();
                                 let to = step(rows.iter().position(|&x| x == lp.sel).unwrap_or(0), rows.len());
                                 lp.sel = rows.get(to).copied().unwrap_or(lp.sel);
                                 lp.said = None;
+                            } else if resume_pick.is_some() && others.is_other() {
+                                others.sel = step(others.sel, others.rows().len());
                             } else if let Some((list, i)) = resume_pick.as_mut().filter(|_| resume_name.is_none() && resume_file.is_none()) {
                                 let q = resume_filter.as_deref().unwrap_or_default().to_ascii_lowercase();
                                 *i = step(*i, list.iter().filter(|e| e.matches(&q)).count());
                             } else if let Some(i) = rewind_sel.as_mut() {
                                 *i = step(*i, live.checkpoints.len());
+                            } else if let Some(a) = &mut away {
+                                a.wheel_rewind(&s, step);
                             }
                         }
                         _ => {}
@@ -6912,7 +6997,10 @@ fn run_live(
                             sel = None;
                             let pos = ratatui::layout::Position::new(m.column, m.row);
                             let task = task_rows.iter().find(|(r, _)| tasks_open && viewing.is_none() && r.contains(pos)).map(|&(_, i)| i);
-                            if let Some(i) = task {
+                            let theirs = away.as_ref().filter(|a| a.has_list()).and_then(|_| task_rows.iter().find(|(r, _)| r.contains(pos))).map(|r| r.1);
+                            if let (Some(a), Some(i)) = (&mut away, theirs) {
+                                a.click_task(i, &s, &mut v);
+                            } else if let Some(i) = task {
                                 task_sel = i;
                                 if let Some(t) = live.bg.get(task_sel).filter(|t| !t.calls.is_empty()) {
                                     viewing = Some((t.id.clone(), usize::MAX, Session::new("", "")));
@@ -6939,7 +7027,7 @@ fn run_live(
                             } else if let Some(&(_, i)) = diff_files.iter().find(|(r, _)| v.diff.is_some() && r.contains(pos)) {
                                 // a file in the diff view: select it and open it where its first change is
                                 let d = diff_of(&v.changed[i]);
-                                v.toast = Some((open_file(&v.changed[i].path, ui::first_change(&d)), Instant::now()));
+                                v.toast = Some((away.as_ref().map_or_else(|| open_file(&v.changed[i].path, ui::first_change(&d)), |a| format!("that file is on {}", a.name())), Instant::now()));
                                 let (show_gen, wrap) = v.diff.as_ref().map_or((false, true), |p| (p.show_gen, p.wrap));
                                 v.diff = Some(ui::DiffPanel { selected: i, diff: d, scroll: 0, show_gen, wrap });
                             } else if files_area.is_some_and(|r| r.contains(pos)) && !v.changed.is_empty() {
@@ -6957,7 +7045,9 @@ fn run_live(
                             } else if let Some(i) = block_at(transcript, &rows, m.column, m.row).and_then(|b| b.checked_sub(ui::TASK_ROW)) {
                                 // a running task under the transcript: it opens, as a click on it does in Claude Code (an
                                 // agent's conversation; a command's output in the ctrl-b list)
-                                if let Some(k) = live.bg.iter().enumerate().filter(|(_, t)| t.ended.is_none()).nth(i).map(|(k, _)| k) {
+                                if let Some(a) = &mut away {
+                                    a.click_running(i, &s, &mut v);
+                                } else if let Some(k) = live.bg.iter().enumerate().filter(|(_, t)| t.ended.is_none()).nth(i).map(|(k, _)| k) {
                                     (tasks_open, task_sel) = (true, k);
                                     if let Some(t) = live.bg.get(task_sel).filter(|t| !t.calls.is_empty()) {
                                         viewing = Some((t.id.clone(), usize::MAX, Session::new("", "")));
@@ -6965,7 +7055,7 @@ fn run_live(
                                     }
                                 }
                             } else if let Some(b) = block_at(transcript, &rows, m.column, m.row) {
-                                ui::toggle(viewing.as_ref().map_or(&s, |w| &w.2), &mut v, b);
+                                ui::toggle(match &away { Some(a) => a.drawn(&s), None => viewing.as_ref().map_or(&s, |w| &w.2) }, &mut v, b);
                             }
                         }
                     },
@@ -7018,7 +7108,8 @@ fn run_live(
             Event::Key(k) if k.kind == KeyEventKind::Press && !late.swallows(&k) => k,
             _ => continue,
         };
-        let in_box = pick.is_none() && login.is_none() && resume_pick.is_none() && rewind_sel.is_none() && v.phone.is_none() && v.sync.is_none() && v.diff.is_none() && v.list.is_none() && !tasks_open && viewing.is_none() && live.pending.is_empty();
+        let in_box = pick.is_none() && login.is_none() && resume_pick.is_none() && rewind_sel.is_none() && v.phone.is_none() && v.sync.is_none() && v.diff.is_none() && v.list.is_none() && !tasks_open && viewing.is_none() && v.asks_here.is_none()
+            && (if away.is_some() { v.asking.is_none() && v.tasks.is_none() && v.rewind.is_none() } else { live.pending.is_empty() });
         let key = match key.code {
             // vim: esc and the key right after it can arrive as one, alt with that key
             KeyCode::Char(c) if vim && in_box && key.modifiers - KeyModifiers::SHIFT == KeyModifiers::ALT && c.is_ascii_graphic() => {
@@ -7065,6 +7156,15 @@ fn run_live(
         // approve by accident: answer_key_counts)
         // ctrl-c and ctrl-d still stop or quit: stopping answers every open question with no
         let stop_key = ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('d'));
+        // another computer asks to see the conversations here: a key that is typing answers nothing
+        if let (Some((ask, name, since)), false) = (v.asks_here.as_ref().map(|p| (p.ask.clone(), p.name.clone(), p.since)), stop_key) {
+            if answer_key_counts(since.elapsed(), since_key) && let Some(said) = others.answer(&ask, key.code) {
+                v.toast = Some((if said["yes"] != true { format!("{name} does not see the chats here") } else { format!("{name} sees the chats here now") }, Instant::now()));
+                v.asks_here = None;
+                door.iter_mut().for_each(|d| d.pcs(said.clone(), &status_tx));
+            }
+            continue;
+        }
         // /login owns the keyboard while open: the providers, then a provider's page with its key being typed
         if let (Some(lp), false) = (login.as_mut(), stop_key) {
             // the question before a key goes: enter takes it out, any other key leaves it
@@ -7205,11 +7305,15 @@ fn run_live(
             let mut chosen = None;
             // enter on a model whose provider has no key: that provider's /login page (its row in LOGINS)
             let mut page = None;
+            // (another computer's models: they run there, and are switched there)
+            let (there, only_effort, model) = (pk.there.is_some(), pk.effort_only, pk.model_in_use(live));
             if let Some(i) = pk.effort_at {
                 let n = pk.cs[i].efforts.len();
                 // a Claude switch in a long conversation asks once more, with its price shown (Session::rebuild)
-                let costly = pk.cs[i].route.is_none() && live.provider.is_none() && s.rebuild().is_some()
-                    && (pk.cs[i].model != live.model || pk.cs[i].efforts.get(pk.eff[i]).is_some_and(|e| *e != live.effort));
+                let costly = pk.cs[i].route.is_none() && match &pk.there {
+                    Some(t) => t.rebuild.is_some() && (t.at != Some(i) || pk.cs[i].efforts.get(pk.eff[i]).is_some_and(|e| *e != s.effort)),
+                    None => live.provider.is_none() && s.rebuild().is_some() && (pk.cs[i].model != live.model || pk.cs[i].efforts.get(pk.eff[i]).is_some_and(|e| *e != live.effort)),
+                };
                 if key.code != KeyCode::Enter {
                     pk.confirm = false;
                 }
@@ -7242,7 +7346,7 @@ fn run_live(
                             KeyCode::PageDown => (pk.psel + 12).min(n),
                             KeyCode::Home => 0,
                             _ => n,
-                        }, &live.model);
+                        }, &model);
                     }
                     KeyCode::Enter | KeyCode::Right | KeyCode::Tab => pk.in_models = true,
                     // typing from the providers searches every model (All models), as OMP's search box does
@@ -7288,7 +7392,7 @@ fn run_live(
                         *sel = 0;
                     }
                     // one that cannot run yet: its provider's page, or why (it asked for an effort first until review 38)
-                    KeyCode::Enter if let Some(i) = at.filter(|&i| !can_pick(&models::pinned(&cs[i], prov[i]), live)) => {
+                    KeyCode::Enter if let Some(i) = at.filter(|&i| !there && !can_pick(&models::pinned(&cs[i], prov[i]), live)) => {
                         let c = models::pinned(&cs[i], prov[i]);
                         page = login_row(&c);
                         chosen = page.is_none().then_some((c, None));
@@ -7309,6 +7413,10 @@ fn run_live(
             }
             if let Some(sel) = page {
                 login = Some(LoginPick { form: Some(String::new()), shown: Some(Instant::now()), back: pick.take().map(Box::new), ..LoginPick::at(sel) });
+                continue;
+            }
+            if let (true, Some((c, effort))) = (there, &chosen) {
+                away.iter_mut().for_each(|a| a.choose(c, effort.clone(), only_effort));
                 continue;
             }
             if let Some((c, effort)) = chosen {
@@ -7387,13 +7495,39 @@ fn run_live(
                 KeyCode::End => p.scroll = dmax,
                 KeyCode::Enter | KeyCode::Char('o') => {
                     if let Some(c) = v.changed.get(p.selected) {
-                        v.toast = Some((open_file(&c.path, ui::first_change(&p.diff)), Instant::now()));
+                        v.toast = Some((away.as_ref().map_or_else(|| open_file(&c.path, ui::first_change(&p.diff)), |a| format!("that file is on {}", a.name())), Instant::now()));
                     }
                 }
                 KeyCode::Esc | KeyCode::Char('q') => v.diff = None,
                 _ => {}
             }
             continue;
+        }
+        // the user's other computers over /resume's list, and their conversations in it (far/list.rs)
+        if resume_pick.is_some() && !stop_key && let Ok(base) = labels::dir() {
+            use far::list::Act;
+            let act = others.key(&base, key.code, ctrl, resume_name.is_some() || resume_file.is_some() || resume_filter.is_some());
+            let mine = act == Act::Mine;
+            match act {
+                Act::Mine | Act::Stay => {}
+                Act::Close => (resume_pick, resume_filter) = (None, None),
+                Act::Say(t) => v.toast = Some((t, Instant::now())),
+                Act::Host(ask, said) => {
+                    door.iter_mut().for_each(|d| d.pcs(ask.clone(), &status_tx));
+                    v.toast = Some((said, Instant::now())).filter(|t| !t.0.is_empty());
+                }
+                Act::Open(_) | Act::New(_) => {
+                    let (dir, id) = match act { Act::Open(r) => (r.dir, Some(r.id)), Act::New(d) => (d, None), _ => continue };
+                    (resume_pick, resume_filter) = (None, None);
+                    // (the one on screen already: only the list closes)
+                    if id.is_none() || away.as_ref().is_none_or(|a| !a.shows(&dir, id.as_deref())) {
+                        go_there(&mut away, (&mut s, &mut ed, &mut v), &mut door, &status_tx, &dir, id.as_deref(), live.elapsed_ms(), &mut way_back_said);
+                    }
+                }
+            }
+            if !mine {
+                continue;
+            }
         }
         // the /resume picker owns the keyboard while open (supports `/` type-to-filter, PgUp/PgDn, Home/End)
         if let (Some((list, i)), false) = (resume_pick.as_mut(), stop_key) {
@@ -7475,6 +7609,9 @@ fn run_live(
                         resume_filter = None;
                         resume_gone.clear();
                         if let Some(e) = real_at.and_then(|k| list.get(k)) {
+                            if come_home(&mut away, &mut s, &mut ed, &mut v, &mut door, &status_tx) && here_ids(live).iter().any(|i| e.ids.iter().any(|x| x == i)) {
+                                continue;
+                            }
                             new_conversation(live, &mut s, &mut v, Some(e));
                             (git_start, changes, changes_again) = (snapshot_later(), None, false);
                             ctx_hint = 0;
@@ -7499,6 +7636,10 @@ fn run_live(
                     resume_filter = None;
                     resume_gone.clear();
                     if let Some(e) = list.get(i) {
+                        // (this terminal's own, behind the one of another computer: it only comes back)
+                        if come_home(&mut away, &mut s, &mut ed, &mut v, &mut door, &status_tx) && here_ids(live).iter().any(|i| e.ids.iter().any(|x| x == i)) {
+                            continue;
+                        }
                         new_conversation(live, &mut s, &mut v, Some(e));
                         (git_start, changes, changes_again) = (snapshot_later(), None, false);
                         ctx_hint = 0;
@@ -7509,6 +7650,7 @@ fn run_live(
                     resume_filter = None;
                     resume_gone.clear();
                     let e = &list[i];
+                    come_home(&mut away, &mut s, &mut ed, &mut v, &mut door, &status_tx);
                     match labels::dir().and_then(|b| recap_for(&b, &here_ids(live), &std::env::current_dir().unwrap_or_default(), &e.id, live.profile == route::Profile::Chat)) {
                         Ok(r) => {
                             new_conversation(live, &mut s, &mut v, None);
@@ -7574,6 +7716,14 @@ fn run_live(
                 _ => {}
             }
             continue;
+        }
+        // another computer's conversation: what is asked, sent, stopped or opened in it is done there
+        if let Some(a) = &mut away {
+            let k = far::term::Key { code: key.code, ctrl, other: alt || key.modifiers.contains(KeyModifiers::SUPER), since_key: if after_answer { None } else { since_key }, page: page(transcript), inserts: vim && !normal, clip: clip.is_some() };
+            if a.key(&k, &mut s, &mut ed, &mut v) != far::term::Did::Not {
+                answered = k.answers();
+                continue;
+            }
         }
         if let (Some(i), false) = (rewind_sel, stop_key) {
             let last = live.checkpoints.len().saturating_sub(1);
@@ -7668,9 +7818,9 @@ fn run_live(
         }
         // (cleared only for a letter that answers now: paused after, not in a typing burst, so "and" typed fast stays text)
         let counts = |at: &mut Option<Instant>| { let shown_for = at.get_or_insert_with(Instant::now).elapsed(); answer_key_counts(shown_for, if after_answer { Some(shown_for) } else { since_key }) };
-        let stray = early && answer_letter && !ed.text.is_empty() && ed.text.chars().count() <= 3 && !live.pending.is_empty() && counts(&mut asked_at);
+        let stray = away.is_none() && early && answer_letter && !ed.text.is_empty() && ed.text.chars().count() <= 3 && !live.pending.is_empty() && counts(&mut asked_at);
         // Claude's own questions: by number, or by what is typed (ui/ask.rs)
-        if let Some(q) = v.questions.as_mut().filter(|_| !stop_key && plain) {
+        if let Some(q) = v.questions.as_mut().filter(|_| !stop_key && plain && away.is_none()) {
             use ui::ask::Press;
             let press = if ed.text.is_empty() {
                 q.emptied();
@@ -7693,7 +7843,7 @@ fn run_live(
                 }
                 continue;
             }
-        } else if !live.pending.is_empty() && !stop_key && plain && (ed.text.is_empty() || stray) {
+        } else if !live.pending.is_empty() && !stop_key && plain && (ed.text.is_empty() || stray) && away.is_none() {
             if stray {
                 ed.clear();
                 early = false;
@@ -7885,6 +8035,33 @@ fn run_live(
             KeyCode::Enter => {
                 if ed.text.trim().is_empty() {
                     continue;
+                }
+                // another computer's conversation: the message goes there, and so does what a command asks of it
+                if let Some(a) = &mut away {
+                    use far::term::Did;
+                    let did = a.enter(&mut s, &mut ed, &mut v);
+                    if did != Did::Not {
+                        (clip, normal) = (None, false);
+                    }
+                    match did {
+                        Did::Not => {}
+                        Did::Yes => continue,
+                        Did::Back => {
+                            come_home(&mut away, &mut s, &mut ed, &mut v, &mut door, &status_tx);
+                            continue;
+                        }
+                        Did::New => {
+                            let dir = a.folder();
+                            go_there(&mut away, (&mut s, &mut ed, &mut v), &mut door, &status_tx, &dir, None, live.elapsed_ms(), &mut way_back_said);
+                            continue;
+                        }
+                        Did::Resume(_) => {
+                            let base = labels::dir()?;
+                            others.open(&base, Some(&a.pc));
+                            (resume_pick, resume_name, resume_file, resume_filter, resume_gone) = (Some((resume_list(&base), 0)), None, None, None, vec![]);
+                            continue;
+                        }
+                    }
                 }
                 // a mode just picked goes first: the message runs in it
                 settle_mode(live, &mut s, &mut pending_mode, true);
@@ -8472,12 +8649,11 @@ fn run_live(
                     continue;
                 }
                 if text == "/resume" || text.starts_with("/resume ") {
-                    let (base, runs) = (labels::dir()?, automations::sessions(&labels::dir()?));
-                    let list: Vec<_> = sessions_of(&base, &std::env::current_dir()?).into_iter().filter(|e| !automations::only_run(&runs, e)).collect();
+                    let base = labels::dir()?;
+                    let list = resume_list(&base);
                     match text["/resume".len()..].trim() {
                         "" => {
-                            let mut list = list;
-                            by_project(&mut list, &labels::dir().map(|b| folder_projects(&b, &std::env::current_dir().unwrap_or_default())).unwrap_or_default());
+                            others.open(&base, None);
                             (resume_pick, resume_name, resume_file, resume_filter, resume_gone) = (Some((list, 0)), None, None, None, vec![]);
                         }
                         id => match list.iter().find(|e| e.id.starts_with(id)) {
@@ -8670,6 +8846,50 @@ fn run_live(
             KeyCode::Char(c) if !ctrl => ed.type_char(c),
             _ => {}
         }
+    }
+}
+
+/// `/resume`'s list: this folder's conversations but those that only an automation's run made, the pinned ones first, then by
+/// project.
+fn resume_list(base: &Path) -> Vec<Earlier> {
+    let (here, runs) = (std::env::current_dir().unwrap_or_default(), automations::sessions(base));
+    let mut list: Vec<_> = sessions_of(base, &here).into_iter().filter(|e| !automations::only_run(&runs, e)).collect();
+    by_project(&mut list, &folder_projects(base, &here));
+    list
+}
+
+/// Another computer's conversation on screen (`dir`: `@ID|PATH`; without `id` a new one), in place of what is there.
+#[expect(clippy::too_many_arguments)]
+fn go_there(away: &mut Option<far::term::Away>, (s, ed, v): (&mut Session, &mut editor::Editor, &mut View), door: &mut Option<phone::door::Door>, tx: &std::sync::mpsc::Sender<serde_json::Value>, dir: &str, id: Option<&str>, now_ms: f64, said: &mut bool) {
+    come_home(away, s, ed, v, door, tx);
+    let Ok(base) = labels::dir() else { return };
+    *away = far::term::Away::open(&base, dir, id, editor::Editor::with_history(base.join("history.jsonl")), now_ms);
+    if let Some(a) = away.as_mut().filter(|_| !std::mem::replace(said, true)) {
+        a.say(&format!("This chat runs on {}. /back returns to the one on {}.", a.name(), if cfg!(target_os = "macos") { "this Mac" } else { "this computer" }));
+    }
+}
+
+/// Back to the terminal's own conversation. False: it is on screen.
+fn come_home(away: &mut Option<far::term::Away>, s: &mut Session, ed: &mut editor::Editor, v: &mut View, door: &mut Option<phone::door::Door>, tx: &std::sync::mpsc::Sender<serde_json::Value>) -> bool {
+    let Some(mut a) = away.take() else { return false };
+    a.show(false, s, ed, v);
+    a.close(door, tx);
+    true
+}
+
+/// What another computer that shows the terminal's conversation asks of it (`phone::link::answered`), answered with one line.
+fn answer_there(cmd: &serde_json::Value, feeds: &mut HashMap<String, AgentFeed>, live: &live::Live, s: &mut Session, tx: &std::sync::mpsc::Sender<serde_json::Value>) -> Option<serde_json::Value> {
+    match cmd["op"].as_str()? {
+        "agent" => agent_op(cmd, feeds, live, s, tx),
+        // (as they are now: nothing is fetched for them)
+        "models" => {
+            let dir = labels::dir().ok()?;
+            let cs = app_catalog().ok()?;
+            let (rows, cautions) = models::reading_once(|| app_models(&cs, live, true));
+            let catalogs = ModelLists::default().said(&models::configured_lists(Some(&dir), |var: &str| models::key(var).is_some()));
+            Some(json!({"type": "models", "choices": rows, "rebuild": rebuild_text(s).filter(|_| live.provider.is_none()), "cautions": cautions, "catalogs": catalogs, "servers": model_servers::summaries(&dir)}))
+        }
+        _ => read_op(cmd, live, s, &std::env::current_dir().ok()?),
     }
 }
 
@@ -8994,6 +9214,16 @@ struct Picker {
     confirm: bool,
     /// The provider to open on once its list is there (a key just saved; its models come from its list), until a key moves.
     want: Option<&'static str>,
+    /// The models are another computer's, for its conversation on screen (far/term.rs).
+    there: Option<Choosing>,
+}
+
+/// What `/model` goes by where another computer's conversation is on screen: the model in use there and its row, and what a
+/// switch costs that has Claude read it all again.
+struct Choosing {
+    model: String,
+    at: Option<usize>,
+    rebuild: Option<String>,
 }
 
 const FREE_GROUP: &str = "Free (runs now)";
@@ -9020,6 +9250,11 @@ impl Picker {
     fn shown_rows(&self) -> Vec<usize> {
         let g = self.group();
         self.index.shown(self.psel, &self.filter, g.as_deref())
+    }
+
+    /// The model in use: this conversation's, or another computer's on screen.
+    fn model_in_use(&self, live: &live::Live) -> String {
+        self.there.as_ref().map_or_else(|| live.model.clone(), |t| t.model.clone())
     }
 
     /// The left pane on its row `i`, its models beside it from the one in use.
@@ -9830,7 +10065,7 @@ fn open_picker(live: &live::Live, keys: &models::KeyModels) -> Result<Picker> {
     let mut index = PickerIndex::build(&cs);
     index.current = cs.iter().position(|c| in_use(c, live));
     let psel = opens_on(&cs, &index, live);
-    let mut p = Picker { cs, index, sel: 0, eff, prov, filter: String::new(), psel, in_models: false, effort_at: None, effort_only: false, confirm: false, want: None };
+    let mut p = Picker { cs, index, sel: 0, eff, prov, filter: String::new(), psel, in_models: false, effort_at: None, effort_only: false, confirm: false, want: None, there: None };
     p.sel = p.shown_rows().iter().position(|&i| p.cs[i].model == models::unpinned(&live.model)).unwrap_or(0);
     Ok(p)
 }
@@ -10124,7 +10359,7 @@ fn models_panel(pk: &Picker, live: &live::Live, note: String) -> ui::ModelsPanel
             let on = at == *sel;
             ui::ModelRow { label, provider, same, more, levels: if on { models::levels_text(&c.efforts) } else { String::new() }, pins: on && !cs[i].pins.is_empty(), place: c.place.clone(), price, note: c.note.clone(), bench: c.bench.clone(), aa: c.aa.clone(),
                 state: match c.state { models::State::Ready => 0, models::State::NoKey => 1, models::State::Untrusted => 2, models::State::Unchecked => 3, models::State::NotOnKey => 4 },
-                why: models::why_not(c).unwrap_or_default(), stale: c.stale, current: in_use(c, live) }
+                why: models::why_not(c).unwrap_or_default(), stale: c.stale, current: pk.there.as_ref().map_or_else(|| in_use(c, live), |t| t.at == Some(i)) }
         }).collect(),
         selected: *sel,
         filter: filter.clone(),
@@ -11101,7 +11336,7 @@ mod tests {
         index.current = cs.iter().position(|c| super::in_use(c, &live));
         assert_eq!(index.current, Some(6));
         let n = cs.len();
-        let mut pk = super::Picker { index, eff: vec![0; n], prov: vec![0; n], cs, sel: 0, filter: "glm".into(), psel: 0, in_models: true, effort_at: None, effort_only: false, confirm: false, want: None };
+        let mut pk = super::Picker { index, eff: vec![0; n], prov: vec![0; n], cs, sel: 0, filter: "glm".into(), psel: 0, in_models: true, effort_at: None, effort_only: false, confirm: false, want: None, there: None };
         let p = super::models_panel(&pk, &live, String::new());
         let said: Vec<(&str, bool, &str)> = p.rows.iter().map(|r| (r.provider.as_str(), r.same.is_some(), r.more.as_str())).collect();
         assert_eq!(said, [("Together", true, ""), ("Z.ai", true, ""), ("Novita", true, "Fast"), ("OpenRouter", true, ""), ("DeepInfra", true, ""), ("OpenRouter", false, "")], "in use, runs, to allow, needs a key, not on it; a suffix is another model");
@@ -11152,7 +11387,7 @@ mod tests {
         let c = |model: &str, efforts: usize| models::Choice { model: model.into(), label: model.into(), route: None, place: String::new(), efforts: (0..efforts).map(|i| i.to_string()).collect(), price: "plan".into(), note: String::new(), stale: false,
             state: models::State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
         let cs = vec![c("one", 3), c("two", 3), c("three", 0), c("four", 0), c("five", 0)];
-        let mut pk = super::Picker { index: super::PickerIndex::build(&cs), eff: vec![0; 5], prov: vec![0; 5], cs, sel: 0, filter: String::new(), psel: 1, in_models: false, effort_at: None, effort_only: false, confirm: false, want: Some("DeepSeek") };
+        let mut pk = super::Picker { index: super::PickerIndex::build(&cs), eff: vec![0; 5], prov: vec![0; 5], cs, sel: 0, filter: String::new(), psel: 1, in_models: false, effort_at: None, effort_only: false, confirm: false, want: Some("DeepSeek"), there: None };
         assert!(!pk.click(Row(0), "two") && pk.in_models && pk.want.is_none(), "the row was marked, but the keys were in the providers");
         assert!(pk.click(Row(0), "two"));
         assert!(!pk.click(Row(1), "two") && pk.sel == 1);
@@ -11234,7 +11469,7 @@ mod tests {
         let pk = |state| {
             let cs = vec![models::Choice { model: "claude-opus-5-5".into(), label: "Opus 5.5".into(), route: None, place: String::new(), efforts: vec![], price: "plan".into(), note: String::new(), stale: false, state: NoKey, bench: String::new(), aa: String::new(), pins: vec![] },
                 models::Choice { model: "deepseek-v4".into(), label: "DeepSeek V4".into(), route: Some((l.url.into(), l.vars[0].into(), String::new())), place: String::new(), efforts: vec![], price: "1 / 0.1 / 2".into(), note: String::new(), stale: false, state, bench: String::new(), aa: String::new(), pins: vec![] }];
-            super::Picker { index: super::PickerIndex::build(&cs), eff: vec![0; 2], prov: vec![0; 2], cs, sel: 0, filter: String::new(), psel: 1, in_models: false, effort_at: None, effort_only: false, confirm: false, want: Some("DeepSeek") }
+            super::Picker { index: super::PickerIndex::build(&cs), eff: vec![0; 2], prov: vec![0; 2], cs, sel: 0, filter: String::new(), psel: 1, in_models: false, effort_at: None, effort_only: false, confirm: false, want: Some("DeepSeek"), there: None }
         };
         let mut waiting = pk(NoKey);
         waiting.go_to_wanted();

@@ -996,6 +996,8 @@ pub struct On {
     pub off: Option<String>,
     /// it lets this one read, not write
     pub reads: bool,
+    /// it does not show its conversations here any more
+    pub shut: bool,
 }
 
 pub fn unix_now() -> u64 {

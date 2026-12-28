@@ -34,6 +34,9 @@ pub(super) struct Pcs {
     there: BTreeMap<String, There>,
     /// the tazunas here that show them
     looks: HashSet<u64>,
+    /// the ones that only want to know when another computer asks (a terminal without `/resume` open): nobody is called for
+    /// them
+    hears: HashSet<u64>,
     /// the conversations of others that are open here: in which tazuna, of whom, which, and where it works
     open: Vec<(u64, String, String, String)>,
     waits: BTreeMap<u64, Wait>,
@@ -504,6 +507,7 @@ impl Host {
     /// A tazuna here ended.
     pub(super) fn core_left(&mut self, core: u64) {
         self.pcs.looks.remove(&core);
+        self.pcs.hears.remove(&core);
         self.pcs.waits.retain(|_, w| w.core != core);
         let its: Vec<(String, String)> = self.pcs.open.iter().filter(|o| o.0 == core).map(|o| (o.1.clone(), o.2.clone())).collect();
         for (pc, c) in its {
@@ -632,6 +636,12 @@ impl Host {
                 self.hold();
                 return self.tell_others(Some(core));
             }
+            Some("hear") => {
+                self.pcs.looks.remove(&core);
+                self.pcs.hears.insert(core);
+                self.hold();
+                return self.tell_others(Some(core));
+            }
             Some("ask") => self.ask_there(&id),
             Some("leave") => {
                 self.leave_there(&id);
@@ -717,7 +727,7 @@ impl Host {
     pub(super) fn tell_others(&mut self, one: Option<u64>) {
         let v = self.others_view();
         let changed = v != self.pcs.told;
-        for id in self.pcs.looks.iter().filter(|id| changed || Some(**id) == one) {
+        for id in self.pcs.looks.union(&self.pcs.hears).filter(|id| changed || Some(**id) == one) {
             if let Some(c) = self.cores.get(id) {
                 let _ = c.out.try_send(v.to_string());
             }

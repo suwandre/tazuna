@@ -10,6 +10,9 @@ use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
+pub mod list;
+pub mod term;
+
 /// Says that a tazuna shows another computer's conversation, and where that works: `@COMPUTER|FOLDER`, or `@COMPUTER|~` for
 /// its plain chats.
 pub const FAR: &str = "TAZUNA_FAR";
@@ -448,11 +451,24 @@ impl Far {
         if !std::mem::take(&mut self.changed) {
             return None;
         }
-        // (a message is there at once, not only once it was there and back)
+        let more: Vec<Value> = self.sent().into_iter().chain(here.as_array().into_iter().flatten().filter(|b| b["kind"] == "notice" && b["error"] == true).chain(&self.notes).cloned()).collect();
+        Some(self.told.line(&self.whole, &more))
+    }
+
+    /// The same for the terminal, which keeps apart what is said here: the view, and what goes behind it.
+    fn said(&mut self) -> Option<(Value, Vec<Value>)> {
+        if !std::mem::take(&mut self.changed) {
+            return None;
+        }
+        let more = self.sent().into_iter().chain(self.notes.iter().cloned()).collect();
+        Some((self.told.line(&self.whole, &[]), more))
+    }
+
+    /// The messages on their way: each is there at once, not only once it was there and back.
+    fn sent(&self) -> Vec<Value> {
         let sent = self.sending.iter().filter(|m| !m.text.is_empty()).map(|m| &m.text).map(|t| json!({"kind": "prompt", "text": t}));
         let held = self.held.iter().filter(|c| c["op"] == "send").map(|c| json!({"kind": "prompt", "text": c["text"]}));
-        let more: Vec<Value> = sent.chain(held).chain(here.as_array().into_iter().flatten().filter(|b| b["kind"] == "notice" && b["error"] == true).chain(&self.notes).cloned()).collect();
-        Some(self.told.line(&self.whole, &more))
+        sent.chain(held).collect()
     }
 
     pub fn touch(&mut self) {

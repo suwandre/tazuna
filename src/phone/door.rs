@@ -53,6 +53,21 @@ impl Door {
         }
     }
 
+    /// Whether the host is there, proven.
+    pub fn met(&self) -> bool {
+        self.link.is_met()
+    }
+
+    /// Something about the user's other computers, or a conversation of theirs (far/term.rs).
+    pub fn pcs(&mut self, v: Value, tx: &Sender<Value>) {
+        self.link.ask(v, tx);
+    }
+
+    /// What another computer asked of this conversation, to that one alone.
+    pub fn answer(&self, to: &Value, v: &Value) {
+        self.link.answer(to, &v.to_string());
+    }
+
     /// What `/phone` asks of the host (ui/phone.rs); its answer comes in at `tx`.
     pub fn ask(&mut self, mut v: Value, tx: &Sender<Value>) {
         v["op"] = json!("phone");
