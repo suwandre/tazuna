@@ -1,7 +1,7 @@
 // The window with a project and the stand-in model, and what a user does in it.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename } from "node:path";
-import { js, until, text, is, ok, BOX, inv, tid, project, opened, home, out, os } from "./app.mjs";
+import { js, until, text, ok, BOX, inv, tid, project, opened, home, out, os } from "./app.mjs";
 export * from "./app.mjs";
 
 // (off the Mac only a real click moves the keyboard between two pages of a window)
@@ -11,6 +11,8 @@ export const log = () => readFileSync(`${out}/model.log`, "utf8").trim().split("
 
 export const dir = `${home}/shop`; mkdirSync(`${dir}/.git`, { recursive: true }); writeFileSync(`${dir}/README.md`, "shop\n");
 await project(dir);
-await inv("op", { tid: tid(), msg: { op: "model_server", req: 1, name: "Stand-in", url: "http://127.0.0.1:4872/v1", model: "stand-in" } }); if (!(await until(`return /Stand In/.test(document.querySelector("[data-composer]")?.innerText ?? "")`, 15000))) ok("the stand-in model is there", false, await text());
-// (a conversation of its own, once its core is there)
-const before = tid(); await opened(dir); if (!(await is(() => tid() !== before, 15000))) ok("the project's conversation", false, await text());
+await inv("op", { tid: tid(), msg: { op: "model_server", req: 1, name: "Stand-in", url: "http://127.0.0.1:4872/v1", model: "stand-in" } });
+const there = async () => { if (!(await until(`return /Stand In/.test(document.querySelector("[data-composer]")?.innerText ?? "")`, 15000))) ok("the stand-in model is there", false, await text()); };
+await there();
+// (a conversation of its own, on Claude until its core has found that nobody is signed in there)
+await opened(dir); await there();

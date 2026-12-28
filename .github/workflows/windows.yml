@@ -116,12 +116,12 @@ jobs:
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - if: runner.os == 'Windows'
         run: OUT="$RUNNER_TEMP/window" node bench/browser/window.mjs
-      - if: ${{ !cancelled() }}
-        run: node bench/core_start.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
       - if: runner.os == 'Linux'
         run: |
           export OUT="$RUNNER_TEMP/window" LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- sh -c 'openbox & sleep 1; exec node bench/browser/window.mjs'
+      - if: ${{ !cancelled() }}
+        run: node bench/core_start.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
       - if: ${{ !cancelled() }}
         uses: actions/upload-artifact@v7
         with:

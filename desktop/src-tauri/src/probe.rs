@@ -19,7 +19,7 @@ pub fn start(app: &tauri::App) {
         app.listen_any(n, move |e| {
             let is: Value = serde_json::from_str(e.payload()).unwrap_or_default();
             if n != "tazuna-view" { return say(json!({"event": n, "is": is})); }
-            if is["msg"]["type"] == "view" { say(json!({"event": "view", "tid": is["tid"], "asking": is["msg"]["asking"], "activity": is["msg"]["activity"]})); }
+            if is["msg"]["type"] == "view" { say(json!({"event": "view", "tid": is["tid"], "cwd": is["msg"]["cwd"], "asking": is["msg"]["asking"], "activity": is["msg"]["activity"]})); }
         });
     }
     let app = app.handle().clone();

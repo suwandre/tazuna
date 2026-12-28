@@ -60,7 +60,8 @@ export const again = async () => { done = true; const gone = new Promise((r) => 
 /** `code` in the window until it gives something. */
 export const until = async (code, ms = 9000) => { for (const over = Date.now() + ms; Date.now() < over; await later(120)) { const v = await js(code, 1500); if (v) return v; } return null; };
 export const text = () => js(`return document.body.innerText`), press = (re, css = "button") => js(`const b = [...document.querySelectorAll(${JSON.stringify(css)})].find((b) => ${re}.test(b.innerText.trim()) || ${re}.test(b.getAttribute("aria-label") ?? "")); b?.click(); return !!b`);
-export const inv = (cmd, o) => js(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(o)}); return 1`), menu = (id) => inv("plugin:event|emit", { event: "menu", payload: id }), tid = () => events.filter((e) => e.event === "view").at(-1)?.tid;
+// (`tid`: the project's conversation once it is there; the one before it may still have something to say)
+export const inv = (cmd, o) => js(`window.__TAURI_INTERNALS__.invoke(${JSON.stringify(cmd)}, ${JSON.stringify(o)}); return 1`), menu = (id) => inv("plugin:event|emit", { event: "menu", payload: id }), tid = (views = events.filter((e) => e.event === "view")) => (views.findLast((e) => /[\\/]shop$/.test(e.cwd)) ?? views.at(-1))?.tid;
 export const BOX = `document.querySelector("[data-composer] textarea:not([aria-hidden])")`; const write = (into, kind, t) => `const b = ${into}; b.focus(); Object.getOwnPropertyDescriptor(${kind}.prototype, "value").set.call(b, ${JSON.stringify(t)}); b.dispatchEvent(new Event("input", { bubbles: true }));`;
 /** A message sent; an address opened. */
 // (not while the conversation's model is being set: the button is off until then)
