@@ -4,6 +4,7 @@ import { app, before, beside, from, idle, loops, NEEDS, newest, pairs, pc, tasks
 import { threads, type End } from "./threads.ts";
 import talkDark from "./img/talk-dark.avif"; import talkLight from "./img/talk-light.avif"; import reviewDark from "./img/review-dark.avif"; import reviewLight from "./img/review-light.avif"; import usageDark from "./img/usage-dark.avif"; import usageLight from "./img/usage-light.avif";
 import { dots, plan, tiles } from "./tiles.ts";
+import { tools } from "./tools.ts";
 
 const $ = <T extends Element = HTMLElement>(s: string, e: ParentNode = document) => e.querySelector<T>(s)!, $$ = <T extends Element = HTMLElement>(s: string, e: ParentNode = document) => [...e.querySelectorAll<T>(s)];
 const calm = matchMedia("(prefers-reduced-motion: reduce)"), root = document.documentElement, fit = (v: number) => Math.min(1, Math.max(0, v)), soft = (v: number) => { const t = fit(v); return t * t * (3 - 2 * t); };
@@ -56,6 +57,7 @@ const slip = $(".slip"), way = $(".line-way"), tellIt = (of: "app" | "line" | ""
 slip.hidden = true; way.addEventListener("click", () => tellIt(way.ariaExpanded === "true" ? "" : "line")); $(".brief a.app").addEventListener("click", () => { if (!root.classList.contains("pocket")) tellIt("app"); });
 addEventListener("keydown", (e) => { if (e.key === "Escape" && !slip.hidden) { const inside = slip.contains(document.activeElement); tellIt(""); if (inside) way.focus({ preventScroll: true }); } }); addEventListener("pointerdown", (e) => { const t = e.target as Element; if (!slip.hidden && !t.closest(".slip, .line-way")) tellIt(""); });
 const mine: System = /Windows/.test(agent) ? "Windows" : /Linux/.test(agent) && !/Android/.test(agent) ? "Linux" : "macOS"; system(mine);
+tools(Object.keys(OS), mine, (os) => ({ terminal: OS[os].cmd, desktop: APP + OS[os].file, note: OS[os].line, guide: GUIDE }));
 // (nobody installs it on a phone: there the page is sent to the computer instead)
 const pocket = /iPhone|Android.*Mobile/.test(agent) && !!navigator.share; root.classList.toggle("pocket", pocket);
 if (pocket) apps.forEach((a) => { say($("span", a), "Send it to your computer"); $("path", a).setAttribute("d", "M8 10V2M4.5 5.5 8 2l3.5 3.5M3 8.5v5h10v-5"); a.href = "#top"; a.addEventListener("click", (e) => { e.preventDefault(); navigator.share({ title: "tazuna", url: location.origin + location.pathname }).catch(() => {}); }); });

@@ -67,6 +67,18 @@ const map: Plugin = { name: "map", apply: "build", closeBundle() {
   writeFileSync(`${out}/sitemap.xml`, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...new Set(pages)].map((at) => `  <url><loc>${at}</loc></url>\n`).join("")}</urlset>\n`);
 } };
 
+/** What another agent can learn here (public/.well-known/agent-skills/NAME/SKILL.md), listed in `index.json` with each file's hash, as the build finds
+ *  them (github.com/cloudflare/agent-skills-discovery-rfc). An agent drops a file whose hash is wrong, so nobody writes one by hand. */
+const skills: Plugin = { name: "skills", apply: "build", closeBundle() {
+  if (part !== "public") return;
+  const at = "/.well-known/agent-skills", all = readdirSync(`${out}${at}`).filter((dir) => existsSync(`${out}${at}/${dir}/SKILL.md`)).sort().map((dir) => {
+    const file = readFileSync(`${out}${at}/${dir}/SKILL.md`), head = /^---\n([^]*?)\n---\n/.exec(file.toString())?.[1] ?? "", says = (k: string) => new RegExp(`^${k}: (.+)$`, "m").exec(head)?.[1] ?? "", description = says("description");
+    if (says("name") !== dir || !/^[a-z0-9]+(-[a-z0-9]+)*$/.test(dir) || dir.length > 64 || !description || description.length > 1024) throw new Error(`${dir}/SKILL.md begins with its folder's name (small letters, digits, single hyphens) and a description of at most 1024 letters`);
+    return { name: dir, type: "skill-md", description, url: `${at}/${dir}/SKILL.md`, digest: `sha256:${createHash("sha256").update(file).digest("hex")}` };
+  });
+  writeFileSync(`${out}${at}/index.json`, `${JSON.stringify({ $schema: "https://schemas.agentskills.io/discovery/0.2.0/schema.json", skills: all }, null, 2)}\n`);
+} };
+
 /** Whether everybody may make an account, as the server has it (`OPEN` in accounts/wrangler.jsonc): the door says so at once, and asks nobody. */
 const open = process.env.OPEN === "yes" || !process.argv.includes("build") || /^\s*"OPEN": "yes"/m.test(readFileSync(here("../../accounts/wrangler.jsonc"), "utf8"));
 export default defineConfig({
@@ -74,7 +86,7 @@ export default defineConfig({
   root: here(part === "app" ? "you" : "."), base: "./",
   // (what a shared link shows and what crawlers read: only the page for everybody has it)
   publicDir: part === "public" ? "public" : false,
-  plugins: [parts, live, order, weight, rules, map],
+  plugins: [parts, live, order, weight, rules, map, skills],
   resolve: { alias: [{ find: /^react-dom\/client$/, replacement: "preact/compat/client" }, { find: /^react(-dom)?$/, replacement: "preact/compat" }, { find: /^react\/jsx-(dev-)?runtime$/, replacement: "preact/jsx-runtime" }] },
   esbuild: { jsx: "automatic", jsxImportSource: "preact" },
   // (the accounts: `npm run dev` in accounts/)
