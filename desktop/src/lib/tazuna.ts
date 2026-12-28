@@ -352,6 +352,11 @@ const turnDiffs = new Map<string, Promise<TurnFile | null> & { done?: TurnFile |
 /** A thread's turns are not what they were (closed, undone, rewound, run again, another conversation in it): asked anew. */
 const forgetDiffs = (tid: string) => { for (const k of [...turnDiffs.keys()]) if (k.startsWith(`${tid}\n`)) turnDiffs.delete(k); };
 
+// what each thread's core has sent, whole (onView). A closed one's goes: 40 conversations opened after each other held 60 MB,
+// and one opened again counted twice (2026-12-28)
+const held = { blocks: new Map<string, ViewBlock[]>(), calls: new Map<string, NonNullable<View["calls"]>>(), subs: new Map<string, Sub[]>() };
+const forgetView = (tid: string) => { held.blocks.delete(tid); held.calls.delete(tid); held.subs.delete(tid); };
+
 export const core = {
   /** Commands from now on go to thread `tid`. */
   use: (tid: string) => { current = tid; },
@@ -361,7 +366,7 @@ export const core = {
   start: (tid: string, cwd?: string, profile?: string, savedModel?: StartPick | null) =>
     (forgetSeqs(tid), invoke<string>("start", { tid, cwd, profile, savedModel })),
   /** Ends thread `tid`'s core. */
-  stop: (tid: string) => (forgetDiffs(tid), forgetSeqs(tid), invoke("stop", { tid })),
+  stop: (tid: string) => (forgetView(tid), forgetDiffs(tid), forgetSeqs(tid), invoke("stop", { tid })),
   /** Resumes a conversation in thread `tid` (right after its start, before it is the current one). */
   /** `mode`: the permission mode its page here says ("" with none of it on screen): the core goes on in the one it was left
    * in, in full only where that page still said so (continuity.rs `mode_left`) */
@@ -715,7 +720,7 @@ export const core = {
   /** Each thread's session as its core sends it: a view carries the blocks from `from` on (the ones that changed), merged
    * here with that thread's blocks from before. */
   onView: (cb: (v: View, tid: string) => void) => {
-    const blocks = new Map<string, ViewBlock[]>(), calls = new Map<string, NonNullable<View["calls"]>>(), subs = new Map<string, Sub[]>();
+    const { blocks, calls, subs } = held;
     return on<View & { from?: number; calls_from?: number; subagents_from?: number }>("view", (p, tid) => {
       const old = blocks.get(tid) ?? [], from = p.from ?? 0, oldCalls = calls.get(tid) ?? [], callsFrom = p.calls_from ?? 0;
       const mergedSubs = mergeList(subs.get(tid) ?? [], p.subagents ?? [], p.subagents_from ?? 0);

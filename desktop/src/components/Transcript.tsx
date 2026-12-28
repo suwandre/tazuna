@@ -1,5 +1,5 @@
 import { ArrowDown, Check, ChevronRight, CircleAlert, FileText, GitFork, Info, LoaderCircle, MessageCircle, Minus, Pencil, RotateCcw, Square, SquareMousePointer, SquareTerminal, X } from "lucide-react";
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { Slot } from "../lib/slots";
 import { CopyWords, useCopy } from "./Copied";
 import { sameRun, workSummary } from "../lib/worked";
@@ -13,6 +13,7 @@ import { attachments, besidePrice, generated, IMAGE_FILE, pctText, tenths, unDot
 import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep, WrapParts } from "./Sep";
 import { exactly } from "../lib/health";
+import { hours24 } from "../lib/clock";
 import { timeName } from "../lib/usage";
 import { listed } from "../lib/steps";
 import { plainButton, quietButton } from "./Controls";
@@ -202,6 +203,24 @@ export const Coming = ({ sent = [] }: { sent?: string[] }) => (
 /** No first token for this long: the live status says the provider is silent, with Stop and Change model (review 20). */
 const SILENT_MS = 30_000;
 
+/** What the messages' parts draw by, the same object until a value of it changes: its functions call the newest of theirs, and
+ * `less`, which moves with every piece of a reply, is only for the row that is being written. */
+function useSteady<T extends object>(now: T, less: (keyof T)[]): T {
+  const last = useRef(now), fns = useRef<Record<string, unknown>>({}), had = useRef<Record<string, unknown> | null>(null);
+  last.current = now;
+  const next: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(now)) if (!less.includes(k as keyof T)) next[k] = typeof v !== "function" ? v
+    : fns.current[k] ??= (...a: unknown[]) => (last.current as Record<string, (...a: unknown[]) => unknown>)[k]?.(...a);
+  const a = had.current, keys = Object.keys(next);
+  if (!a || Object.keys(a).length !== keys.length || keys.some((k) => !(k in a) || a[k] !== next[k])) had.current = next;
+  return had.current as T;
+}
+/** One message's row, drawn again only when the message, its place (`by`) or what its parts draw by (`ctx`) is another. `draw`
+ * is not compared: whatever else it reads has to be in one of these. `always`: the row a reply is written into, and the last
+ * one, whose buttons ask for more than that (another model to try). */
+const Row = memo(({ draw }: { m: Message; by: string; ctx: object; always: boolean; draw: () => ReactNode }) => <>{draw()}</>,
+  (a, b) => a.m === b.m && a.by === b.by && a.ctx === b.ctx && !a.always && !b.always);
+
 export function Transcript({ messages, activity, jumps = true, onTop, ...props }: Props) {
   const { busy, editFrom } = props;
   // Retry runs the last failed turn again: only the last reply's error card offers it
@@ -285,8 +304,14 @@ export function Transcript({ messages, activity, jumps = true, onTop, ...props }
   }, [jumps]);
   const shown = messages.slice(hidden), cut = Math.max(0, queuedFrom - hidden);
   // relative: an older chat answer's receipt shows in the gap under it, taking no room (design review 14)
-  const row = (m: Message, i: number) => (
-        <div key={hidden + i} data-msg={hidden + i} tabIndex={-1} className={`group relative mx-auto mb-[22px] max-w-[756px] scroll-mt-7 px-7 transition-opacity ${editFrom != null && shown.slice(0, i + 1).some((x) => x.role === "user" && x.edit?.cp === editFrom) ? "opacity-35" : ""}`}>
+  const ctx = useSteady(rest, ["live", "out", "since", "quietSince", "waiting"]);
+  const faded = editFrom == null ? -1 : shown.findIndex((x) => x.role === "user" && x.edit?.cp === editFrom);
+  // (a reply's line says when it was: by the day it is now and by this computer's 12 or 24 hours)
+  const times = `${new Date().toDateString()} ${hours24()}`;
+  const row = (m: Message, i: number) => <Row key={hidden + i} m={m} by={`${hidden + i} ${faded >= 0 && i >= faded} ${times}`} ctx={ctx} draw={() => drawRow(m, i)}
+    always={hidden + i >= (rest.lastReply ?? 0) || (m.role === "agent" && !!busy && !m.meta && !m.cut)} />;
+  const drawRow = (m: Message, i: number) => (
+        <div data-msg={hidden + i} tabIndex={-1} className={`group relative mx-auto mb-[22px] max-w-[756px] scroll-mt-7 px-7 transition-opacity ${faded >= 0 && i >= faded ? "opacity-35" : ""}`}>
           {m.role === "user" ? <Slot name="message.user" props={{ message: m, index: hidden + i }} only /> : m.role === "notice" ? (
             // a model switch that went on in a new session: a quiet divider, the conversation above it is still the one
             <div className="flex items-center gap-3 text-[12px] text-faint"><span aria-hidden="true" className="h-px flex-1 bg-line" />{m.text}<span aria-hidden="true" className="h-px flex-1 bg-line" /></div>
@@ -316,7 +341,7 @@ export function Transcript({ messages, activity, jumps = true, onTop, ...props }
         </div>
   );
   return (
-    <TranscriptCtx.Provider value={rest}>
+    <TranscriptCtx.Provider value={ctx}>
     <div className={`tz-doc-edges relative flex min-h-0 flex-1 flex-col ${page.away ? "away" : ""}`}>
     {/* find in the conversation on screen (not a side chat's) */}
     {jumps && <FindBar />}
@@ -477,12 +502,20 @@ function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, comp
       {shown && (
         <div ref={body} className="ml-[5px] mt-1 flex flex-col gap-0.5 border-l border-line pl-3.5">
           {/* a short thought is no step of its own (rows of "Thought ~14 tokens" between the commands): `listed` */}
-          {listed(tools).map(([k, t], _, shown) => <Slot key={k} name="tool.view" props={{ step: t, solo: thoughtOnly && !leaving && shown.length === 1 }} only />)}
+          {listed(tools).map(([k, t], _, shown) => <Step key={k} step={t} solo={thoughtOnly && !leaving && shown.length === 1} />)}
         </div>
       )}
     </div>
   );
 }
+
+/** A step's row. `listed` makes a new object of each step for every piece of the reply, so what is in it is compared: in a reply
+ * of 500 steps they were most of the work (2026-12-28). */
+const Step = memo(({ step, solo }: { step: ToolStep; solo: boolean }) => <Slot name="tool.view" props={{ step, solo }} only />, (a, b) => {
+  const x = a.step as unknown as Record<string, unknown>, y = b.step as unknown as Record<string, unknown>, keys = Object.keys(x);
+  return a.solo === b.solo && keys.length === Object.keys(y).length
+    && keys.every((k) => k in y && (x[k] === y[k] || (typeof x[k] === "object" && typeof y[k] === "object" && JSON.stringify(x[k]) === JSON.stringify(y[k]))));
+});
 
 /** The working mark's tile on a 12.5 px line (18.75 px high): 16 px, a CSS pixel for each cell of its 16-cell grid (at 10 px
  * it read as a grey smudge, design review 14; a 20 px tile would not fit the line). */
