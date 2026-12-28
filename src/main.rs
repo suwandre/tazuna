@@ -10462,7 +10462,7 @@ mod tests {
     #[test]
     fn every_tool_is_listed_with_its_failures_and_times() {
         let mut s = Session::new("", "");
-        let tool = |name: &str, error: bool, done: Option<f64>| session::Block::Tool(session::Tool { id: String::new(), name: name.into(), input: json!({}), result: done.map(|_| "x".into()), error, started_ms: 0.0, done_ms: done, sub: None, at: None, tests: None, word: None });
+        let tool = |name: &str, error: bool, done: Option<f64>| session::Block::Tool(session::Tool { id: String::new(), name: name.into(), input: json!({}), result: done.map(|_| "x".into()), error, started_ms: 0.0, done_ms: done, sub: None, at: None, tests: None, word: None, lines: None });
         s.blocks = vec![tool("Read", false, Some(500.0)), tool("Bash", true, Some(4_000.0)), tool("Bash", false, Some(2_000.0)), tool("Bash", false, None), tool("mcp__issues__search", false, None)].into();
         let l = every_tool(&s);
         assert_eq!(l.title, "tools   3, 5 calls");

@@ -3104,7 +3104,7 @@ const SPINNER: [&str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "�
 
 /// A step's or a reply's spinner; a chat whose computer can't be reached stands still.
 fn spin_of(s: &Session, v: &View) -> &'static str {
-    if matches!(s.on, Some((_, Some(_)))) { "○" } else { spinner(v.clock_ms) }
+    if s.on.as_ref().is_some_and(|o| o.off.is_some()) { "○" } else { spinner(v.clock_ms) }
 }
 
 pub fn spinner(clock_ms: f64) -> &'static str {
@@ -3125,7 +3125,7 @@ pub fn activity(s: &Session, v: &View, th: &Theme) -> (&'static str, String, Col
     if v.asking.is_some() {
         return ("", "needs you".into(), th.warn);
     }
-    if matches!(s.on, Some((_, Some(_)))) {
+    if s.on.as_ref().is_some_and(|o| o.off.is_some()) {
         return ("", "only to read".into(), th.faint);
     }
     if let Some(secs) = s.retry_in(v.clock_ms) {
@@ -4118,7 +4118,7 @@ fn asked_elsewhere(s: &Session, v: &View) -> Option<Tool> {
     let (name, input) = s.asked.front().filter(|_| v.asking.is_some())?;
     let here = s.asked_call().is_some_and(|i| matches!(&s.blocks[i], Block::Tool(x) if x.name == *name && x.input == *input));
     (!here && !matches!(name.as_str(), "ExitPlanMode" | "AskUserQuestion")).then(|| Tool {
-        id: String::new(), name: name.clone(), input: input.clone(), result: None, error: false, started_ms: v.clock_ms, done_ms: None, sub: None, at: None, tests: None, word: None,
+        id: String::new(), name: name.clone(), input: input.clone(), result: None, error: false, started_ms: v.clock_ms, done_ms: None, sub: None, at: None, tests: None, word: None, lines: None,
     })
 }
 
@@ -4197,7 +4197,7 @@ fn kept_rows(i: usize, (flags, words): (u8, &str), th: &Theme, width: usize, blo
 /// shows, and zen's status says it in short. Through a provider's keep-alives too: the row and its clock went away after
 /// 30 s of them, just when the time began to matter (review 43).
 pub fn working(s: &Session, v: &View) -> bool {
-    v.live && v.asking.is_none() && !matches!(s.on, Some((_, Some(_)))) && s.retry_in(v.clock_ms).is_none()
+    v.live && v.asking.is_none() && !s.on.as_ref().is_some_and(|o| o.off.is_some()) && s.retry_in(v.clock_ms).is_none()
         && matches!(s.activity, Activity::Starting | Activity::Waiting | Activity::Thinking | Activity::Writing | Activity::Tool | Activity::Verifying)
 }
 
@@ -5177,7 +5177,7 @@ fn tool_rows(under: bool, t: &Tool, s: &Session, v: &View, th: &Theme, o: &Opts,
             format!("+{added} −{removed}")
         }
         (Some(_), "write") => lines_n(arg("content").lines().count()),
-        (Some(r), _) => lines_n(r.lines().count()),
+        (Some(r), _) => lines_n(t.lines.unwrap_or_else(|| r.lines().count())),
         (None, _) if t.done_ms.is_some() => "stopped".to_string(),
         (None, _) if waits || asked(t, s, v) => "waits for your answer".to_string(),
         (None, _) => String::new(),
@@ -6973,14 +6973,15 @@ const PLACEHOLDER: &str = "/ for commands, @ for files";
 /// What an empty message box says: its keys, or why nothing can be sent.
 fn placeholder(s: &Session) -> String {
     match &s.on {
-        Some((name, Some(ago))) => format!("{name} is offline: this is the chat as it was {ago}"),
+        Some(crate::session::On { name, off: Some(ago), .. }) => format!("{name} is offline: this is the chat as it was {ago}"),
+        Some(crate::session::On { name, reads: true, .. }) => format!("only for reading: to answer too, allow it on {name}"),
         _ => PLACEHOLDER.into(),
     }
 }
 
 /// The other computer an open chat runs on, beside the mark: " PC 1 ", and that it can't be reached.
 fn on_computer(s: &Session, th: &Theme) -> Vec<Span<'static>> {
-    let Some((name, off)) = &s.on else { return vec![] };
+    let Some(crate::session::On { name, off, .. }) = &s.on else { return vec![] };
     let mut out = vec![Span::raw("  "), Span::styled(format!(" {name} "), Style::new().fg(if off.is_some() { th.faint } else { th.text }).bg(th.field))];
     if off.is_some() {
         out.push(Span::styled(" offline", st(th.warn)));
@@ -7108,7 +7109,7 @@ mod tests {
         t.blocks.push(Block::Text { text: "its own reply".into(), live: false });
         assert_eq!(text(&draw(&t, &v, 100)), text(&fresh(&t, &v, 100)), "another session at the same places");
         // the text after a run of steps was taken back and a step came in its place: the run goes on
-        let step = || Block::Tool(Tool { id: "t".into(), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None });
+        let step = || Block::Tool(Tool { id: "t".into(), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None, lines: None });
         let words = || Block::Text { text: "words".into(), live: false };
         t.blocks.extend([step(), words(), words()]);
         draw(&t, &v, 100);
@@ -7164,7 +7165,7 @@ mod tests {
     /// messages before stay as they are, and so do the finished steps of the message at work.
     #[test]
     fn a_frame_makes_the_rows_of_the_live_end_only() {
-        let tool = |k: usize| Block::Tool(Tool { id: format!("t{k}"), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None });
+        let tool = |k: usize| Block::Tool(Tool { id: format!("t{k}"), name: "Bash".into(), input: serde_json::json!({"command": "ls"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None, lines: None });
         let text = |t: &str, live: bool| Block::Text { text: t.into(), live };
         for (o, th) in [(&zen::OPTS, Design::Zen.theme()), (&cockpit::OPTS, Design::Cockpit.theme())] {
             let mut s = Session::new("", "medium");
@@ -7345,7 +7346,7 @@ mod tests {
 
     #[test]
     fn a_failed_command_run_again_and_passed_is_retried() {
-        let tool = |cmd: &str, error: bool| Tool { id: String::new(), name: "bash".into(), input: serde_json::json!({"command": cmd}), result: Some("x".into()), error, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None };
+        let tool = |cmd: &str, error: bool| Tool { id: String::new(), name: "bash".into(), input: serde_json::json!({"command": cmd}), result: Some("x".into()), error, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None, lines: None };
         let cwd = "/p";
         assert_eq!(run_key(&tool("python -m pytest -q", true), cwd), run_key(&tool("cd /p && python3 -m pytest -q 2>&1 | tail -15", false), cwd));
         assert_ne!(run_key(&tool("npm test", true), cwd), run_key(&tool("ls", false), cwd));
@@ -7389,7 +7390,7 @@ mod tests {
 
     #[test]
     fn claude_and_lean_edits_read_the_same() {
-        let tool = |name: &str, input: serde_json::Value| Tool { id: String::new(), name: name.into(), input, result: None, error: false, started_ms: 0.0, done_ms: None, sub: None, at: None, tests: None, word: None };
+        let tool = |name: &str, input: serde_json::Value| Tool { id: String::new(), name: name.into(), input, result: None, error: false, started_ms: 0.0, done_ms: None, sub: None, at: None, tests: None, word: None, lines: None };
         let lean = tool("mcp__lean__edit", serde_json::json!({"path": "/r/a.ts", "old": "x", "new": "y"}));
         let claude = tool("Edit", serde_json::json!({"file_path": "/r/a.ts", "old_string": "x", "new_string": "y", "replace_all": false}));
         for t in [&lean, &claude] {
@@ -7783,9 +7784,9 @@ mod tests {
         let prompt = "Repo: /x. Read scripts/load-secrets.sh from the PR branch.\n\nAnswer with line numbers:\n".to_string() + &"1. How is fetch_secret invoked? ".repeat(40);
         s.blocks.push(Block::Tool(Tool { id: "a".into(), name: "Agent".into(),
             input: serde_json::json!({"subagent_type": "explorer", "description": "Inspect load-secrets.sh retry impact", "prompt": prompt}),
-            result: Some("It runs sequentially.".into()), error: false, started_ms: 0.0, done_ms: Some(6700.0), sub: None, at: None, tests: None, word: None }));
+            result: Some("It runs sequentially.".into()), error: false, started_ms: 0.0, done_ms: Some(6700.0), sub: None, at: None, tests: None, word: None, lines: None }));
         s.blocks.push(Block::Tool(Tool { id: "b".into(), name: "Bash".into(), input: serde_json::json!({"command": format!("gh run view 1 --jq '{}'", "x".repeat(400))}),
-            result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(4300.0), sub: None, at: None, tests: None, word: None }));
+            result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(4300.0), sub: None, at: None, tests: None, word: None, lines: None }));
         let mut v = View { design: Design::Cockpit, expand_all: false, scroll: 0, clock_ms: 0.0, speed: 1.0, paused: false, live: true, input: String::new(), cursor: 0, select: None, asking: None, mode: "auto".into(), hints: Vec::new(), menu: Vec::new(), menu_sel: 0, bg_running: 0, running: vec![], tasks: None, rewind: None, models: None, vim: "", open: Default::default(), hover: None, since_ms: 0.0, sessions: None, toast: None, changed: vec![], diff: None, mouse: None, over: None, list: None, hover_call: None, login: None, phone: None, sync: None, questions: None, cold: 0, confirm: false, ask_risky: false, cant_run: None, ask_by: String::new(), ask_more: 0, last_here: None };
         let text = |v: &View| { let (l, _, owners) = transcript(&s, v, Design::Cockpit.theme(), &cockpit::OPTS, 100); (l.iter().map(|l| l.spans.iter().map(|x| x.content.to_string()).collect::<String>()).collect::<Vec<_>>(), owners) };
         let (closed, owners) = text(&v);
@@ -8634,7 +8635,7 @@ mod tests {
     fn cockpit_tools_show_the_average_and_tokens_an_axis() {
         let mut s = Session::new("", "medium");
         for i in 0..14 {
-            s.blocks.push(Block::Tool(Tool { id: format!("a{i}"), name: "Agent".into(), input: serde_json::json!({"description": "look"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(131_600.0), sub: None, at: None, tests: None, word: None }));
+            s.blocks.push(Block::Tool(Tool { id: format!("a{i}"), name: "Agent".into(), input: serde_json::json!({"description": "look"}), result: Some("ok".into()), error: false, started_ms: 0.0, done_ms: Some(131_600.0), sub: None, at: None, tests: None, word: None, lines: None }));
         }
         s.turn_usage = (0..40).map(|i| crate::session::Usage { input: 10, cache_write: 100, cache_read: 50_000, output: 200 + 300 * (i % 7) }).collect();
         s.usage.cache_write = 4_000;
@@ -9006,7 +9007,7 @@ mod tests {
     #[test]
     fn earlier_rows_say_what_was_looked_for() {
         let mut s = Session::new("claude-opus-5-5", "high");
-        let tool = |input: serde_json::Value, result: Option<&str>| Tool { id: "e".into(), name: "mcp__tazuna_history__earlier".into(), input, result: result.map(String::from), error: false, started_ms: 0.0, done_ms: result.map(|_| 1.0), sub: None, at: None, tests: None, word: None };
+        let tool = |input: serde_json::Value, result: Option<&str>| Tool { id: "e".into(), name: "mcp__tazuna_history__earlier".into(), input, result: result.map(String::from), error: false, started_ms: 0.0, done_ms: result.map(|_| 1.0), sub: None, at: None, tests: None, word: None, lines: None };
         let read = |c: serde_json::Value| tool(c, None);
         assert_eq!(tool_summary(&read(serde_json::json!({"query": " refund rounding "})), &s), "refund rounding");
         assert_eq!(tool_summary(&read(serde_json::json!({})), &s), "the latest");
@@ -9034,7 +9035,7 @@ mod tests {
 
     #[test]
     fn fetch_rows_show_a_title_link_and_scroll_sideways() {
-        let tool = |result: &str, url: &str| Tool { id: "f".into(), name: "fetch".into(), input: serde_json::json!({"url": url}), result: Some(result.into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None };
+        let tool = |result: &str, url: &str| Tool { id: "f".into(), name: "fetch".into(), input: serde_json::json!({"url": url}), result: Some(result.into()), error: false, started_ms: 0.0, done_ms: Some(1.0), sub: None, at: None, tests: None, word: None, lines: None };
         assert_eq!(fetch_label(&tool("[fetched https://x.com/a titled \"Crypto prices today\", HTTP 200: web content]\nbody", "https://x.com/a")), "Crypto prices today");
         assert_eq!(fetch_label(&tool("[fetched https://x.com/a · \"Crypto prices today\", HTTP 200: web content]\nbody", "https://x.com/a")), "Crypto prices today", "a recording from before 0.3.7");
         assert_eq!(fetch_label(&tool("[fetched https://api.coingecko.com/api/v3/global, HTTP 200: web content]\n{}", "https://api.coingecko.com/api/v3/global?x=1")), "api.coingecko.com/api/v3/global");
@@ -9224,7 +9225,7 @@ mod tests {
     fn files_git_misses_get_the_tools_own_diff() {
         let mut s = Session::new("", "medium");
         s.cwd = "/repo".into();
-        let tool = |id: &str, name: &str, input: serde_json::Value, error: bool| Block::Tool(Tool { id: id.into(), name: name.into(), input, result: Some("ok".into()), error, started_ms: 0.0, done_ms: Some(10.0), sub: None, at: None, tests: None, word: None });
+        let tool = |id: &str, name: &str, input: serde_json::Value, error: bool| Block::Tool(Tool { id: id.into(), name: name.into(), input, result: Some("ok".into()), error, started_ms: 0.0, done_ms: Some(10.0), sub: None, at: None, tests: None, word: None, lines: None });
         s.blocks.push(tool("a", "Edit", serde_json::json!({"file_path": "/repo/src/a.ts", "old_string": "let x = 1;", "new_string": "let x = 2;\nlet y = 3;"}), false));
         s.blocks.push(tool("b", "Write", serde_json::json!({"file_path": "/tmp/notes.md", "content": "one\ntwo"}), false));
         s.blocks.push(tool("c", "Edit", serde_json::json!({"file_path": "/repo/src/b.ts", "old_string": "x", "new_string": "y"}), true));
@@ -10296,7 +10297,7 @@ mod tests {
         s.limits_at = Some(crate::session::unix_now() - 23 * 3600);
         for (k, name) in ["Read", "Edit", "Bash", "mcp__github__create_issue_comment", "mcp__github__search", "mcp__linear__search", "Agent", "Grep", "Glob", "Write", "WebFetch", "TodoWrite"].into_iter().enumerate() {
             for i in 0..(k * 37 % 130 + 1) {
-                s.blocks.push(Block::Tool(Tool { id: format!("{k}-{i}"), name: name.into(), input: serde_json::json!({}), result: Some("ok".into()), error: name == "Bash" && i < 12, started_ms: 0.0, done_ms: Some(if name == "Agent" { 359_000.0 } else { 59_900.0 }), sub: None, at: None, tests: None, word: None }));
+                s.blocks.push(Block::Tool(Tool { id: format!("{k}-{i}"), name: name.into(), input: serde_json::json!({}), result: Some("ok".into()), error: name == "Bash" && i < 12, started_ms: 0.0, done_ms: Some(if name == "Agent" { 359_000.0 } else { 59_900.0 }), sub: None, at: None, tests: None, word: None, lines: None }));
             }
         }
         let v = View { clock_ms: 0.0, since_ms: -445_860_000.0, changed: (0..9).map(|i| Changed { path: format!("services/api-gateway/src/routes/{i}_handlers_of_the_edge.rs"), added: 1_200 + i, removed: 340, from: None, diff: None }).collect(), ..live_view() };
@@ -10645,7 +10646,7 @@ mod tests {
         };
         let end = |s: &mut Session, at: f64, cost: f64| s.apply(&json!({"type": "result", "subtype": "success", "result": "", "total_cost_usd": cost, "duration_ms": at, "num_turns": 2,
             "usage": {"input_tokens": 900, "cache_read_input_tokens": 16_000, "cache_creation_input_tokens": 0, "output_tokens": 300}}), at);
-        let start = |prompt: &str, on: bool, dir: &str| { let mut s = Session::new(prompt, "high"); (s.model, s.cwd) = ("claude-opus-5-6".into(), dir.into()); s.on = on.then(|| ("PC 1".to_string(), None)); s };
+        let start = |prompt: &str, on: bool, dir: &str| { let mut s = Session::new(prompt, "high"); (s.model, s.cwd) = ("claude-opus-5-6".into(), dir.into()); s.on = on.then(|| crate::session::On { name: "PC 1".into(), ..Default::default() }); s };
         // PC 1's chat at work: `n` of its steps
         let prices = |n: usize| {
             let mut s = start("Import the supplier's new price list. It is in Downloads. Tell me what went up by more than 10%.", true, "C:\\code\\price-watch");
@@ -10682,7 +10683,7 @@ mod tests {
             say(&mut s, "Most of it is spent before the first test starts:\n\n1. **Cache the npm store**, keyed on the lock file. It saves about a minute.\n2. **Run the type check beside the tests.** They share nothing.\n3. **Split the slowest test file**, `gateway.e2e.test.js`: 31 s on its own.\n\nTogether that is about 230 s down to 120.", 30_000.0);
             end(&mut s, 38_000.0, 0.31); s
         };
-        let off = |mut s: Session| { s.on = Some(("PC 1".into(), Some("just now".into()))); s };
+        let off = |mut s: Session| { s.on = Some(crate::session::On { name: "PC 1".into(), off: Some("just now".into()), ..Default::default() }); s };
         let here = [("needs you", "2m", 2, "Bump the TLS library to the latest minor", "DeepSeek V4.1"), ("newest first", "now", 3, "The retry test fails on CI but passes here", "DeepSeek V4.1"), ("newest first", "3h", 1, "Why is the CI build so slow?", "Opus 5.6"),
             ("newest first", "5h", 1, "Do you remember yesterday, when we fixed the refund rounding?", "Opus 5.6"), ("newest first", "1d", 4, "Refunds are off by a cent on some orders", "Opus 5.6")];
         let there = [("needs you", "3m", 1, "Tidy up the old stock tables", "DeepSeek V4.1"), ("working", "now", 1, "Import the supplier's new price list", "Opus 5.6"), ("newest first", "3h", 2, "Which parts are under their minimum?", "Opus 5.6"),
