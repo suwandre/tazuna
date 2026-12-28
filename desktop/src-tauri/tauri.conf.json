@@ -45,6 +45,11 @@
     "externalBin": [
       "binaries/tazuna"
     ],
+    "windows": {
+      "nsis": {
+        "installerHooks": "installer.nsh"
+      }
+    },
     "macOS": {
       "minimumSystemVersion": "13.3"
     }
