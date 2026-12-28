@@ -60,6 +60,22 @@ pub fn command(mode: &Mode, cwd: &Path, changed: &[String]) -> Option<String> {
     }
 }
 
+/// What `command` and `typecheck_command` would run of the project's own after this change, by name, without starting anything
+/// of it (`detect` asks the project's python for pytest). `changed` None: after any change.
+pub fn would(mode: &Mode, cwd: &Path, changed: Option<&[String]>) -> Option<String> {
+    if !matches!(mode, Mode::Auto) {
+        return None;
+    }
+    let has = |f: &str, ext: &str| changed.map_or_else(|| cwd.join(f).exists(), |c| c.iter().any(|c| c.ends_with(ext)));
+    let mut all = vec![];
+    if changed.is_none_or(touches_types) { all.extend(typecheck_command(mode, cwd).map(|c| c.replace(" --silent", ""))) }
+    if has("go.mod", ".go") || changed.is_none() && cwd.join("go.work").exists() { all.push("go test".into()) }
+    if has("Cargo.toml", ".rs") && cwd.join("Cargo.toml").exists() { all.push("cargo test".into()) }
+    if changed.is_none_or(|c| c.iter().any(|f| f.ends_with(".py"))) && has_python_tests(cwd) { all.push("pytest".into()) }
+    if changed.is_none_or(|c| c.iter().any(|f| JS.iter().any(|e| f.ends_with(e)))) && !js_workspace(cwd) && js_tests(cwd, 3) { all.push("npm test".into()) }
+    (!all.is_empty()).then(|| all.join(", "))
+}
+
 fn detect(cwd: &Path, changed: &[String]) -> Option<String> {
     let has = |ext: &str| changed.iter().any(|f| f.ends_with(ext));
     if has(".go") {
@@ -1375,6 +1391,22 @@ const FIX_CODE: &str = " A test that existed before your change and fails now pr
 mod tests {
     /// The user's stop ends a check with what it started, and one that runs out of time goes the same way; none starts after a
     /// stop until one may again. On Windows the test runner ran on (until 0.11.0).
+    #[test]
+    fn what_a_project_would_run_is_told_without_running_it() {
+        let dir = std::env::temp_dir().join(format!("tazuna-would-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        let c = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(would(&Mode::Auto, &dir, None).as_deref(), Some("pytest"));
+        std::fs::write(dir.join("package.json"), r#"{"scripts":{"type-check":"tsc","test":"vitest"}}"#).unwrap();
+        for f in ["go.mod", "Cargo.toml"] { std::fs::write(dir.join(f), "").unwrap(); }
+        assert_eq!(would(&Mode::Auto, &dir, None).as_deref(), Some("npm run type-check, go test, cargo test, pytest, npm test"));
+        for (changed, runs) in [(c(&["a.ts"]), Some("npm run type-check, npm test")), (c(&["a.go"]), Some("go test")), (c(&["src/a.rs"]), Some("cargo test")), (c(&["a.py"]), Some("pytest")), (c(&["README.md"]), None)] {
+            assert_eq!(would(&Mode::Auto, &dir, Some(&changed)).as_deref(), runs, "{changed:?}");
+        }
+        assert!(would(&Mode::Off, &dir, None).is_none() && would(&Mode::Command("x".into()), &dir, None).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_stopped_check_ends_with_all_it_started() {
         let dir = std::env::temp_dir().join(format!("tazuna-check-stop-{}", std::process::id()));

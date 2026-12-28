@@ -596,6 +596,19 @@ fn main() -> Result<()> {
         Some(Some(id)) if a.path.is_none() && a.run.is_none() && a.snapshot.is_none() => continuity::go_home(&base, id)?,
         _ => None,
     };
+    // what may run by itself in this folder, before the first git command and the first thread. A git folder whose settings
+    // start programs is asked about at once: every look at the repository would run them
+    let here = std::env::current_dir()?;
+    let live_here = a.path.is_none() && a.run.is_none() && a.snapshot.is_none();
+    let mut start = if live_here { trust::enter(&base, &here, a.trust) } else { trust::Start::Known };
+    if let trust::Start::Runs(what) = &start && std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        let config = route::RepoConfig::read(&here);
+        if trust::ask(&here, &if config.runs_code() { format!("{what}, and {}", config.summary()) } else { what.clone() }) {
+            trust::trust(&base, &here)?;
+            start = trust::Start::Known;
+        }
+    }
+    trust::hold(&start, &here);
     // (whatever the theme: the live screen gives the terminal its own ground, and must know what to give back, `ui::ground`)
     let asks = a.path.is_none() && a.run.is_none();
     let probe = if asks { ui::terminal_background() } else { ui::Probe::default() };
@@ -647,9 +660,9 @@ fn main() -> Result<()> {
             let no_git = !live::in_git_repo() && !a.allow_non_git;
             // label this repo's older runs from git while we are here (read-only git, appends to labels.jsonl): in the
             // background, since it took 3 s before the first screen with a long run log (2026-11-22)
-            let (lb, here) = (base.clone(), std::env::current_dir()?);
+            let (lb, at) = (base.clone(), here.clone());
             std::thread::spawn(move || {
-                let _ = labels::label_git(&lb, Some(&here));
+                let _ = labels::label_git(&lb, Some(&at));
                 rec::pack_later();
             });
             let mut live = live::Live::new("", "")?;
@@ -668,6 +681,9 @@ fn main() -> Result<()> {
             }
             let route = live.set_lane(lane);
             live.verify = a.verify.clone();
+            // (trusted at the question above it)
+            live.checks_ok = start == trust::Start::Known || trust::checks(&base, &here);
+            live.checks_held = checks_held(&live);
             live.bash_cap = a.bash_cap;
             live.diagnostics = a.diagnostics;
             live.self_review = a.self_review;
@@ -965,7 +981,7 @@ fn lane(a: &Args, interactive: bool) -> Result<(route::Lane, Option<String>)> {
     let config = route::RepoConfig::read(&cwd);
     if matches!(lane.profile, route::Profile::Repo | route::Profile::RepoLean) && config.runs_code() {
         let base = labels::dir()?;
-        let trusted = trust::is_trusted(&base, &cwd) || a.trust || (interactive && trust::ask(&cwd, &config.summary()));
+        let trusted = trust::is_trusted(&base, &cwd) || a.trust || (interactive && !trust::held() && trust::ask(&cwd, &config.summary()));
         if trusted {
             trust::trust(&base, &cwd)?;
         } else {
@@ -1979,6 +1995,12 @@ fn untrusted_switch(p: route::Profile, a: &Args) -> Result<Option<String>> {
     }))
 }
 
+/// What this project's own checks are, where they may not run by themselves yet.
+fn checks_held(live: &live::Live) -> Option<String> {
+    let held = !live.checks_ok && live.profile != route::Profile::Chat;
+    held.then(|| std::env::current_dir().ok().and_then(|d| verify::would(&live.verify, &d, None))).flatten()
+}
+
 fn send_rejected(draft: &serde_json::Value) -> Option<serde_json::Value> {
     if let Some(text) = draft.as_str() {
         return Some(json!({"type": "send_rejected", "text": text}));
@@ -2007,11 +2029,16 @@ fn app_server(a: &Args) -> Result<()> {
         // SAFETY: before this process starts any thread; the agent's commands inherit it
         unsafe { std::env::set_var("TAZUNA_PORT", worktree::port(&name.to_string_lossy()).to_string()) };
     }
+    // what may run by itself in this folder: before the first git command and the first thread
+    let here = std::env::current_dir()?;
+    let folder = labels::dir().map_or(trust::Start::New, |b| trust::enter(&b, &here, a.trust));
+    trust::hold(&folder, &here);
     if let Ok(base) = labels::dir() {
         runlog::recover_open(&base);
         sync::ran(&base);
     }
     let mut live = live::Live::new("", "")?;
+    live.checks_ok = folder == trust::Start::Known;
     live.user_settings = a.user_settings;
     live.connectors = a.connectors || labels::dir().is_ok_and(|d| d.join("connectors").exists());
     let (mut lane, _) = lane(a, false)?;
@@ -2049,6 +2076,10 @@ fn app_server(a: &Args) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let config = route::RepoConfig::read(&cwd);
     let mut untrusted = (config.runs_code() && !a.trust && !labels::dir().is_ok_and(|b| trust::is_trusted(&b, &cwd))).then(|| config.summary());
+    if let trust::Start::Runs(what) = &folder {
+        untrusted = Some(untrusted.map_or_else(|| what.clone(), |u| format!("{what}, {u}")));
+    }
+    live.checks_held = checks_held(&live);
     // /create (create.rs): the creation being made and the one made, as in the terminal
     let mut creating: Option<(PathBuf, u8, usize)> = None;
     let mut made: Option<PathBuf> = None;
@@ -2088,7 +2119,7 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 73] = ["phone", "sync", "alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+        const OPS: [&str; 74] = ["phone", "sync", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -2141,6 +2172,7 @@ fn app_server(a: &Args) -> Result<()> {
             v["restored"] = json!(true);
         }
         v["untrusted"] = json!(untrusted);
+        v["unchecked"] = json!(live.checks_held.as_ref().filter(|_| live.permission_mode != "bypassPermissions"));
         if let Some(l) = link.borrow_mut().as_mut().filter(|l| l.is_up()) {
             l.brief(phone::link::brief(s, live, &v));
             if l.watched() {
@@ -3285,6 +3317,11 @@ fn app_server(a: &Args) -> Result<()> {
                             Ok(()) => untrusted = None,
                             Err(e) => info(&mut s, format!("{e:#}")),
                         },
+                        // a smaller yes: the project's own checks may run by themselves here
+                        Some("allow_checks") => match labels::dir().and_then(|b| trust::allow_checks(&b, &cwd)) {
+                            Ok(()) => (live.checks_ok, live.checks_held) = (true, None),
+                            Err(e) => info(&mut s, format!("{e:#}")),
+                        },
                         // the window lost track of the blocks (a reload): the next view carries them all
                         Some("full") => *sent.borrow_mut() = Default::default(),
                         // Settings > Phone: the phone host's to answer (phone/host.rs), said back as a `phone` line
@@ -3434,6 +3471,7 @@ fn headless(prompt_file: &PathBuf, a: &Args) -> Result<()> {
     live.set_lane(lane);
     live.mode = "headless";
     live.verify = a.verify.clone();
+    live.checks_ok = true; // (a checkout the user trusts: docs, `--run`)
     live.bash_cap = a.bash_cap;
     live.diagnostics = a.diagnostics;
     live.self_review = a.self_review;
@@ -5794,6 +5832,11 @@ fn run_live(
     if live.permission_mode == "default" && !live::in_git_repo() && !a.allow_non_git {
         s.apply(&note("not a git repo: edits ask first, since git cannot show or undo them here (shift-tab changes the mode)", false), 0.0);
     }
+    if trust::held() {
+        s.apply(&note("git stays off here: this repository's own git settings start a program, and you did not trust the folder. Start tazuna here again to be asked again", false), 0.0);
+    } else if let Some(w) = &live.checks_held {
+        s.apply(&live::held_line(w, false), 0.0);
+    }
     // the plan's windows as last read (claude reports them only now and then); SubRouter's balance, on a thread
     let last_read = labels::dir().ok().and_then(|d| session::last_limits(&d.join("sessions")));
     if let Some((h5, d7, at, reset)) = last_read {
@@ -8023,9 +8066,14 @@ fn run_live(
                             live.explorer = Some(m.to_string());
                             Ok(format!("explorer on: broad searches go to a {m} subagent (repo profile on claude)"))
                         }
-                        ("/verify", "") => Err(format!("verify: {}, /verify on or off", if matches!(live.verify, verify::Mode::Off) { "off" } else { "on" })),
+                        ("/verify", "") => Err(match &live.checks_held {
+                            Some(w) if !matches!(live.verify, verify::Mode::Off) => format!("verify: waits for your yes in this folder ({w}), /verify on or off"),
+                            _ => format!("verify: {}, /verify on or off", if matches!(live.verify, verify::Mode::Off) { "off" } else { "on" }),
+                        }),
                         ("/verify", "off") => { live.verify = verify::Mode::Off; Ok("verify off: tazuna no longer runs the tests after a change".to_string()) }
-                        ("/verify", "on") => { live.verify = verify::Mode::Auto; Ok("verify on: tazuna runs the changed packages' tests after a change and sends back failures".to_string()) }
+                        // (in a folder tazuna is new in, this is the yes to it, for later sessions too)
+                        ("/verify", "on") if !live.checks_ok && let Err(e) = labels::dir().and_then(|b| trust::allow_checks(&b, &std::env::current_dir()?)) => Err(format!("verify: {e:#}")),
+                        ("/verify", "on") => { (live.verify, live.checks_ok, live.checks_held) = (verify::Mode::Auto, true, None); Ok("verify on: tazuna runs the changed packages' tests after a change and sends back failures".to_string()) }
                         ("/review", "") => Err(format!("review: self-review {}, reviewer {}; /review on, off, or a reviewer model",
                             if live.self_review { "on" } else { "off" }, live.review_model.as_ref().map_or("none", |r| r.0.as_str()))),
                         ("/review", "off") => { live.self_review = false; live.review_model = None; Ok("review off: no self-review turn, no reviewer".to_string()) }

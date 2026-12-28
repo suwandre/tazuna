@@ -1289,6 +1289,8 @@ export default function App() {
   // worktrees (src/worktree.rs): a new conversation in a worktree of this project; its setup script runs on the user's word
   const [wt, setWt] = useState<{ ask?: boolean; script?: string; id?: string; error?: string; remove?: { path: string; dirty?: string } } | null>(null);
   const [wtNotes, setWtNotes] = useState<Record<string, string>>({});
+  /** the folders whose checks are left alone for now ("Not now"): asked again the next time tazuna starts */
+  const [uncheckedLater, setUncheckedLater] = useState<string[]>([]);
   const inWorktree = !!folder && isWorktree(folder);
   // best-of-N (components/BestOf.tsx): the lanes of one task, and the models still waiting for their worktree (made one
   // after another by the conversation they were started from)
@@ -2263,6 +2265,13 @@ export default function App() {
               <span className="flex-1">This folder's settings run code ({view.untrusted}). tazuna works here without them until you trust it.</span>
               {/* (its core starts again with the folder's settings: not under a reply or a commit, and what was said is read again) */}
               <button disabled={busy || resuming || commits.some((c) => c.key === active)} title={busy ? "Once the reply has ended: tazuna starts again here with the folder's settings" : undefined} onClick={() => { core.trust().then(() => (fresh ? restart() : reopen(active))).catch(couldNot("trust it")); }} className={`${quietButton} font-medium`}>Trust folder</button>
+            </div>
+          )}
+          {view?.unchecked && !view.untrusted && !uncheckedLater.includes(view.cwd) && (
+            <div className="mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] text-ink-2">
+              <span className="flex-1">tazuna is new in this folder. May it check its changes with the project's own commands ({view.unchecked})?</span>
+              <button onClick={() => { core.allowChecks().catch(couldNot("allow them")); }} title="They run after a change, and what they find goes back to the agent. Only for code you trust: a project's checks can do anything on this computer" className={`${quietButton} font-medium`}>Allow checks</button>
+              <button onClick={() => setUncheckedLater((l) => [...l, view.cwd])} className={quietButton}>Not now</button>
             </div>
           )}
           {error && !failed && <div role="alert" className={`mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] ${error === REOPENING ? "text-muted" : "text-bad"}`}><span className="flex-1">{error}</span>

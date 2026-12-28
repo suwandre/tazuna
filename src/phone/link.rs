@@ -348,7 +348,7 @@ mod tests {
     fn a_phone_may_only_do_a_few_things() {
         let yes = [json!({"op": "send", "text": "x"}), json!({"op": "mode", "mode": "ask"}), json!({"op": "answer", "id": "r1", "allow": true}), json!({"op": "interrupt"})];
         assert!(yes.iter().all(may));
-        let no = [json!({"op": "mode", "mode": "full"}), json!({"op": "answer", "allow": true}), json!({"op": "trust"}), json!({"op": "login"}), json!({"op": "settings"}),
+        let no = [json!({"op": "mode", "mode": "full"}), json!({"op": "answer", "allow": true}), json!({"op": "trust"}), json!({"op": "allow_checks"}), json!({"op": "login"}), json!({"op": "settings"}),
             json!({"op": "allow_root", "path": "/"}), json!({"op": "mcp_add"}), json!({"op": "add_dir"}), json!({"op": "hook"}), json!({"type": "tazuna_phone"}), json!({"op": 1})];
         for v in no {
             assert!(!may(&v), "{v}");

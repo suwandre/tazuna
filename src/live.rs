@@ -1030,6 +1030,10 @@ pub struct Live {
     /// `--advisor MODEL`: Claude Code's advisor tool; the main model can ask MODEL for advice when it is stuck.
     pub advisor: Option<String>,
     pub verify: verify::Mode,
+    /// Whether the project's own checks may run by themselves (trust.rs `checks`). False until the caller knows.
+    pub checks_ok: bool,
+    /// They may not, and these would have run or will (verify.rs `would`): shown with the way to allow them.
+    pub checks_held: Option<String>,
     /// Passed to the tool server: shrink bash output above this many chars (0: off).
     pub bash_cap: usize,
     /// Type/compile errors after each edit (on by default, `--no-diagnostics`): the hook's state directory once started.
@@ -1281,6 +1285,8 @@ impl Live {
             boss_escalate: false,
             advisor: None,
             verify: verify::Mode::Auto,
+            checks_ok: false,
+            checks_held: None,
             bash_cap: crate::mcp::DEFAULT_BASH_CAP,
             diagnostics: false,
             self_review: false,
@@ -1795,7 +1801,7 @@ impl Live {
         // workspace repo 12 s and ~38 CPU-seconds each (2026-11-11). ponytail: the key is git's view of the tree, so an
         // `npm install` in between keeps the old baseline
         // the trees are compared on the check's thread: the one at this start is still being read
-        run.types_before = verify::typecheck_command(&self.verify, &self.cwd).map(|cmd| {
+        run.types_before = verify::typecheck_command(&self.own_checks(), &self.cwd).map(|cmd| {
             let (cwd, tree, last, checks) = (self.cwd.clone(), run.git_before.clone(), self.types_last.clone(), self.checks());
             std::sync::Arc::new(std::sync::Mutex::new(crate::runlog::Baseline::Pending(std::thread::spawn(move || {
                 let same = last.as_ref().is_some_and(|(was, _)| tree.with(|t| was.with(|w| w.zip(t).is_some_and(|(w, t)| w.same(t)))));
@@ -3504,12 +3510,18 @@ impl Live {
                 }
             };
         }
-        let tests = verify::command(&self.verify, &self.cwd, &changed);
+        let mode = self.own_checks();
+        let Some(run) = self.runs.front_mut() else { return vec![] };
+        let tests = verify::command(&mode, &self.cwd, &changed);
         // the baseline stays with the run, so fix rounds compare against the state before the run too. Waited for on
         // verification's thread: here it froze the screen until the type check ended, after every reply (2026-11-11)
-        let types = verify::typecheck_command(&self.verify, &self.cwd).filter(|_| verify::touches_types(&changed)).zip(run.types_before.clone());
+        let types = verify::typecheck_command(&mode, &self.cwd).filter(|_| verify::touches_types(&changed)).zip(run.types_before.clone());
         if tests.is_none() && types.is_none() {
-            return self.finish_front();
+            // (what was not there at the start: said once)
+            let held = if self.checks_held.is_none() && !matches!(self.verify, verify::Mode::Off) && matches!(mode, verify::Mode::Off) { verify::would(&self.verify, &self.cwd, Some(&changed)) } else { None };
+            let mut out: Vec<(f64, Value)> = held.map(|w| { let e = held_line(&w, self.window); self.checks_held = Some(w); self.record(e) }).into_iter().collect();
+            out.extend(self.finish_front());
+            return out;
         }
         self.verifying = true;
         self.checks.may_run();
@@ -3553,6 +3565,12 @@ impl Live {
             }
         }
         out
+    }
+
+    /// The checks as they may run here: not the project's own by themselves in a folder nobody has allowed that in. In full
+    /// access every command runs unasked, and a command the user gave is theirs.
+    fn own_checks(&self) -> verify::Mode {
+        if matches!(self.verify, verify::Mode::Auto) && !self.checks_ok && self.permission_mode != "bypassPermissions" { verify::Mode::Off } else { self.verify.clone() }
     }
 
     /// Where a check that starts now is noted: a headless run's are not for anyone to stop.
@@ -3739,7 +3757,7 @@ impl Live {
     fn meta(&self) -> Value {
         json!({
             "model": self.model, "effort": self.effort, "profile": "cc-mid", "version": env!("CARGO_PKG_VERSION"), "mode": self.mode,
-            "verify": match &self.verify { verify::Mode::Auto => "auto", verify::Mode::Command(_) => "command", verify::Mode::Off => "off" },
+            "verify": match &self.verify { verify::Mode::Auto if self.checks_held.is_some() => "held", verify::Mode::Auto => "auto", verify::Mode::Command(_) => "command", verify::Mode::Off => "off" },
             "bash_cap": self.bash_cap, "diagnostics": self.diagnostics, "repo_map": self.repo_map, "explorer": self.explorer, "tester": self.tester, "cache_ttl": self.ttl(), "self_review": self.self_review, "repo_tools": if self.repo_tools_core { "core" } else { "all" }, "rtk": self.rtk, "batch_calls": self.batch_calls, "test_scope": self.test_scope, "lessons": self.lessons, "history": self.history, "boss_effort": self.boss_effort, "boss_pick": self.boss_pick, "boss_escalate": self.boss_escalate, "review_model": self.review_model.as_ref().map(|(m, e)| format!("{m} {e}")),
             "profile": self.profile.name(), "setting_sources": self.setting_sources(),
             "project_instructions": {"bytes": self.instructions_used.0, "files": self.instructions_used.1},
@@ -4001,7 +4019,7 @@ impl Live {
             // experiment (TAZUNA_OWN_TEST_SCOPE): the Claude path's test rule. DeepSeek spent about half of each k6 and hugo
             // run in `go test`, whole packages and `./...` included (650 s once), tests tazuna's verify runs anyway after
             // "run the wider suite once at the end"-style habits (2026-11-10)
-            if std::env::var_os("TAZUNA_OWN_TEST_SCOPE").is_some() && self.test_scope && verify::covers(&self.verify, &self.cwd) {
+            if std::env::var_os("TAZUNA_OWN_TEST_SCOPE").is_some() && self.test_scope && verify::covers(&self.own_checks(), &self.cwd) {
                 prompt.push_str("\n- ");
                 prompt.push_str(TEST_SCOPE_RULE);
             }
@@ -4178,7 +4196,7 @@ impl Live {
                 let explore_rule = self.explorer_provider.as_ref().map(|_| EXPLORE_TOOL_RULE)
                     .or(self.explorer.as_ref().map(|_| if strict { EXPLORER_STRICT_RULE } else { EXPLORER_RULE }));
                 // only where verify can test the repo: the rule tells claude that tazuna runs the tests at the end
-                let scoped = self.test_scope && verify::covers(&self.verify, &self.cwd);
+                let scoped = self.test_scope && verify::covers(&self.own_checks(), &self.cwd);
                 let pick = if boss && self.boss_pick {
                     Some(boss_pick_rule(self.boss.as_deref().unwrap_or("haiku"), BOSS_STRONG))
                 } else {
@@ -4302,7 +4320,7 @@ impl Live {
             cmd.arg("--mcp-config").arg(json!({"mcpServers": {crate::browse::SERVER: {"type": "sdk", "name": crate::browse::SERVER}}}).to_string());
         }
         let mut settings = json!({});
-        if self.diagnostics && self.profile != Profile::Chat {
+        if self.diagnostics && self.profile != Profile::Chat && !matches!(self.own_checks(), verify::Mode::Off) {
             if self.diag_dir.is_none() {
                 self.diag_dir = Some(diag::prepare(&self.cwd)?);
             }
@@ -4634,6 +4652,12 @@ pub fn in_git_repo() -> bool {
     std::env::current_dir().is_ok_and(|d| crate::platform::repo(&d).is_some())
 }
 
+/// The project's own checks were not run: why, and how to allow them (the window has a button for it).
+pub fn held_line(what: &str, window: bool) -> Value {
+    let how = if window { "Allow them below the conversation" } else { "/verify on allows it here" };
+    json!({"type": "harness_info", "text": format!("tazuna is new in this folder, so it does not run the project's own checks ({what}) by itself. {how}, if you trust this code")})
+}
+
 /// The own loop's first line: the model by name. A repo's CLAUDE.md ("This file provides guidance to Claude Code") made
 /// DeepSeek answer "I'm Claude, made by Anthropic" (2026-11-05): with no name given, a model takes the one the prompt
 /// suggests. TAZUNA_NO_IDENTITY leaves it out (the A/B).
@@ -4644,7 +4668,32 @@ fn identity(model: &str, url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::words;
+    use super::{held_line, words};
+
+    /// A project's own checks run by themselves where the user has allowed it, and what they would be is said once elsewhere.
+    #[test]
+    fn a_new_folders_checks_wait_for_a_yes() {
+        use crate::verify::Mode;
+        let (mut live, dir) = stub::live("held-checks");
+        let kind = |l: &Live| match l.own_checks() { Mode::Off => "off", Mode::Auto => "auto", Mode::Command(_) => "command" };
+        (live.verify, live.checks_ok) = (Mode::Auto, false);
+        for (mode, runs) in [("default", "off"), ("plan", "off"), ("acceptEdits", "off"), ("auto", "off"), ("bypassPermissions", "auto")] {
+            live.set_mode(mode);
+            assert_eq!(kind(&live), runs, "{mode}");
+        }
+        live.set_mode("auto");
+        live.verify = Mode::Command("make check".into());
+        assert_eq!(kind(&live), "command", "the user's own");
+        // a change with a test to it: not run, said, and said once
+        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        live.verify = Mode::Auto;
+        live.checks_held = verify::would(&live.verify, &dir, None);
+        assert_eq!(live.checks_held.as_deref(), Some("cargo test"));
+        assert!(held_line("cargo test", false)["text"].as_str().unwrap().contains("(cargo test) by itself. /verify on allows it here"));
+        live.checks_ok = true;
+        assert_eq!(kind(&live), "auto");
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn a_recording_that_cannot_be_written_is_said_once_and_goes_on_later() {
@@ -7244,7 +7293,7 @@ pub(crate) mod stub {
     /// Another session in `dir` (a later tazuna there), recording to `rec` in it.
     pub fn in_dir(dir: &Path, rec: &str) -> Live {
         let mut live = Live::new("claude-opus-5-5", "high").unwrap();
-        (live.cwd, live.runs_log, live.verify) = (dir.to_path_buf(), dir.join("runs.jsonl"), verify::Mode::Off);
+        (live.cwd, live.runs_log, live.verify, live.checks_ok) = (dir.to_path_buf(), dir.join("runs.jsonl"), verify::Mode::Off, true);
         // the recording: in the folder too, not in the user's sessions
         let _ = std::fs::remove_file(&live.rec_path);
         live.rec_path = dir.join(rec);

@@ -123,6 +123,8 @@ export type View = {
   context_window_full?: number | null; tasks?: Task[]; subagents?: Sub[]; limits?: [number, number]; limits_at?: number | null; limits_reset?: number | null; balance?: number | null;
   /** what an untrusted folder's config would run (it runs lean until trusted) */
   untrusted?: string | null;
+  /** the project's own checks that wait for the user's yes in a folder tazuna is new in (core 0.22.0 on) */
+  unchecked?: string | null;
   /** the conversation's session: claude's id, or the own loop's ("own-...") (null before the first reply, and right after a
    * change of model or a first message's Retry until the new session has its id: never a new conversation then) */
   session_id?: string | null;
@@ -617,6 +619,8 @@ export const core = {
    * 0.17.0 on). */
   onResumed: (cb: (tid: string) => void) => on<{ id: string }>("resumed", (_, tid) => cb(tid)),
   trust: () => to("trust"),
+  /** a smaller yes than `trust`: tazuna may run this project's own checks by itself */
+  allowChecks: () => to("op", { msg: { op: "allow_checks" } }),
   /** the automations (lib/automations.ts): the list, answered as `automations` and sent again whenever one changes or runs;
    * saved (with no id a new one: the answer has its id), switched, run now, a run stopped, one taken off and put back, a
    * run's result read, and whether they run with tazuna closed */
