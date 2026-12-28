@@ -43,8 +43,8 @@ export const SOUNDS = { "click.wav": wav(880, 0.25), "theme.wav": wav(220, 8, 0.
 const shop = () => createServer((q, r) => {
   const p = new URL(q.url, "http://x").pathname, name = p === "/" || p.startsWith("/route/") ? "index.html" : p.slice(1);
   if (SOUNDS[name]) { // (in parts, where they are asked for: WebKit plays nothing else)
-    const all = SOUNDS[name], g = /bytes=(\d+)-(\d*)/.exec(q.headers.range ?? ""), h = { "content-type": "audio/wav", "accept-ranges": "bytes" }; if (!g) { r.writeHead(200, h); return r.end(all); }
-    const z = g[2] ? Math.min(+g[2], all.length - 1) : all.length - 1; r.writeHead(206, { ...h, "content-range": `bytes ${g[1]}-${z}/${all.length}` }); return r.end(all.subarray(+g[1], z + 1));
+    const all = SOUNDS[name], g = /bytes=(\d+)-(\d*)/.exec(q.headers.range ?? ""), h = { "content-type": "audio/wav", "accept-ranges": "bytes" }; if (!g) { r.writeHead(200, { ...h, "content-length": all.length }); return r.end(all); }
+    const z = g[2] ? Math.min(+g[2], all.length - 1) : all.length - 1; r.writeHead(206, { ...h, "content-length": z + 1 - g[1], "content-range": `bytes ${g[1]}-${z}/${all.length}` }); return r.end(all.subarray(+g[1], z + 1));
   }
   if (name === "a.mp3") { r.writeHead(200, { "content-type": "audio/mpeg" }); return r.end("ID3 not"); }
   // (what stays: a cookie and a line in the page's storage; a file to load down; a small window that answers its page)
