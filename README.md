@@ -84,6 +84,7 @@ To approve every step, start it with `tazuna --mode ask` or press `Shift+Tab`.
 - **You say how far.** Plan, Ask, Auto and Full: four modes, one key.
 - **Lean, or guns blazing.** `Ctrl+T` goes from a quiet view to one with cost, context, cache and every tool, live.
 - **Automations.** A brief in the morning, the tests at night, a fix on a branch of its own. [Set one up](docs/GUIDE.md#automations)
+- **A browser it uses too.** In the desktop app, ask for something on a page and watch it click, type and read. It asks before it sends, buys or deletes, and you take over with a click. [The browser](docs/GUIDE.md#the-browser)
 - **Your phone.** Follow the work and answer its questions from any network. [Pair it with `/phone`](docs/GUIDE.md#on-your-phone)
 
 ### The same conversation, in a window of its own
