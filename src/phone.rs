@@ -132,6 +132,8 @@ pub fn beside(base: &Path, any: bool) {
         let _ = platform::private_dir(&dir(base), true).and_then(|()| Ok(std::fs::write(at, "")?));
     } else if !any {
         let _ = std::fs::remove_file(at);
+        // (what was kept of them to read; the host may not run)
+        let _ = std::fs::remove_dir_all(base.join("far"));
     }
 }
 

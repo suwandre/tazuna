@@ -32,7 +32,7 @@ fn what_was_seen_is_there_at_once_and_stays_while_its_computer_is_away() {
     let v = f.view(&json!([])).unwrap();
     assert_eq!((&v["blocks"][1]["text"], &v["session_id"], f.view(&json!([]))), (&json!("Hel"), &json!("s1"), None));
     f.kept_at = Instant::now() - EACH * 2;
-    assert_eq!(f.pass().host, [json!({"op": "far", "do": "kept", "pc": PC, "c": "s1"})]);
+    assert_eq!(f.pass(true).host, [json!({"op": "far", "do": "kept", "pc": PC, "c": "s1"})]);
     // out of reach: as it was, and nothing runs any more as far as one can see
     f.hear(&state(false, "write"));
     assert_eq!(f.view(&json!([])).unwrap()["blocks"][0]["live"], false);
@@ -41,11 +41,11 @@ fn what_was_seen_is_there_at_once_and_stays_while_its_computer_is_away() {
     let mut g = Far::of(&f.base.clone(), &format!("@{PC}|/work")).unwrap();
     let o = g.op(&json!({"op": "resume", "id": "s2"})).unwrap();
     assert_eq!((o.window, &g.view(&json!([])).unwrap()["blocks"][1]["text"]), (vec![json!({"type": "resumed", "id": "s2"})], &json!("Hel")));
-    assert_eq!(o.host, [json!({"op": "far", "do": "open", "pc": PC, "c": "s2", "dir": "/work"})]);
+    assert_eq!((o.host.len(), g.begin()), (0, vec![json!({"op": "far", "do": "open", "pc": PC, "c": "s2", "dir": "/work"})]), "asked for once the host is there");
     // it lets this one see nothing any more: nothing of it is left, nor written again
     g.hear(&state(true, "off"));
     g.kept_at = Instant::now() - EACH * 2;
-    assert!(g.pass().host.is_empty() && !far_dir(&g.base, PC).exists());
+    assert!(g.pass(true).host.is_empty() && !far_dir(&g.base, PC).exists());
 }
 
 #[test]
@@ -63,11 +63,23 @@ fn a_message_goes_there_and_comes_back_where_it_cannot() {
     f.hear(&state(true, "write"));
     let o = f.op(&send).unwrap();
     assert_eq!(done(&o), [json!({"op": "send", "text": "Go on", "draft": {"earlier": null}})]);
-    assert!(f.view(&json!([])).unwrap()["blocks"].as_array().unwrap().is_empty(), "what was said before is gone");
+    let once = o.host[0]["v"]["once"].as_str().unwrap().to_string();
+    assert_eq!(f.view(&json!([])).unwrap()["blocks"], json!([{"kind": "prompt", "text": "Go on"}]), "there at once, and what was said before is gone");
     // refused there: once back in the box
     let req = o.host[0]["req"].clone();
     let no = json!({"t": "re", "req": req, "error": "PC 1 is still opening this conversation."});
     assert_eq!((f.hear(&no).window.len(), f.hear(&no).window.len()), (1, 0));
+    assert_eq!(f.view(&json!([])).unwrap()["blocks"][0]["kind"], "notice");
+    // the host here ended before it said what became of one: told again, and done once
+    let o = f.op(&send).unwrap();
+    let mine = &o.host[0]["v"]["once"];
+    assert!(*mine != json!(once) && f.begin().iter().filter(|v| v["v"]["once"] == *mine).count() == 1);
+    f.hear(&json!({"t": "re", "req": o.host[0]["req"], "v": true}));
+    assert_eq!(f.begin().len(), 1, "only the conversation");
+    // it is in the conversation there: shown once
+    f.hear(&view(1, json!([{"kind": "prompt", "text": "Go on"}])));
+    f.pass(true);
+    assert_eq!(f.view(&json!([])).unwrap()["blocks"], json!([{"kind": "prompt", "text": "Go on"}]));
     assert_eq!(f.hear(&json!({"t": "back", "text": "Go on"})).window, [json!({"type": "send_rejected", "text": "Go on"})]);
 }
 
@@ -99,27 +111,43 @@ fn its_files_go_first_and_are_named_as_they_lie_there() {
 #[test]
 fn a_new_conversation_starts_there_and_takes_what_was_written_meanwhile() {
     let mut f = far("new", "~");
-    assert_eq!((f.view(&json!([])).unwrap()["profile"].clone(), f.pass().host), (json!("chat"), vec![]), "its page is there, and it may be an earlier one yet");
+    assert_eq!((f.view(&json!([])).unwrap()["profile"].clone(), f.pass(true).host), (json!("chat"), vec![]), "its page is there, and it may be an earlier one yet");
     f.began = Instant::now() - NEW * 2;
-    let ask = f.pass().host;
-    assert_eq!((&ask[0]["v"], f.pass().host.len()), (&json!({"op": "new", "dir": "~"}), 0));
+    let ask = f.pass(true).host;
+    assert_eq!((&ask[0]["v"]["op"], &ask[0]["v"]["dir"], f.pass(true).host.len()), (&json!("new"), &json!("~"), 0));
+    // the model picked and the message sent before it is even known how that computer stands, in this order
+    assert!(f.op(&json!({"op": "model", "model": "m"})).unwrap().host.is_empty());
+    f.hear(&json!({"t": "state", "pc": PC, "name": "PC 1", "on": null, "may": "write"}));
     f.hear(&state(true, "write"));
     assert_eq!(done(&f.op(&json!({"op": "send", "text": "First"})).unwrap()), Vec::<Value>::new());
-    let o = f.hear(&json!({"t": "re", "req": {"new": true}, "v": {"c": "new-1-1"}}));
-    assert_eq!((done(&o).len(), &o.host[0]["v"]["c"]), (1, &json!("new-1-1")));
+    assert_eq!((f.view(&json!([])).unwrap()["blocks"].clone(), f.pass(true).host.len()), (json!([{"kind": "prompt", "text": "First"}]), 0));
+    f.hear(&json!({"t": "re", "req": {"new": true}, "v": {"c": "new-1-1"}}));
+    let o = f.pass(true);
+    assert_eq!((done(&o)[0]["op"].clone(), done(&o)[1]["text"].clone(), &o.host[1]["v"]["c"]), (json!("model"), json!("First"), &json!("new-1-1")));
     // kept once it has a name of its own
     let mut v = view(1, json!([{"kind": "prompt", "text": "First"}]));
     (v["c"], v["top"]["session_id"]) = (json!("new-1-1"), Value::Null);
     f.hear(&v);
     f.kept_at = Instant::now() - EACH * 2;
-    assert!(f.pass().host.is_empty());
-    // the other computer cannot start one: said, and tried again later
+    assert!(f.pass(true).host.is_empty());
+    // the other computer cannot start one: said, the message is back in the box, and the next one tries it again
     let mut g = far("new2", "/gone");
     g.began = Instant::now() - NEW * 2;
-    g.pass();
+    g.pass(true);
     g.hear(&state(true, "write"));
-    g.hear(&json!({"t": "re", "req": {"new": true}, "error": "that folder is gone"}));
-    assert_eq!((&g.view(&json!([])).unwrap()["blocks"][0]["text"], g.pass().host.len()), (&json!("that folder is gone"), 0));
+    let send = json!({"op": "send", "text": "Hello"});
+    g.op(&send);
+    let o = g.hear(&json!({"t": "re", "req": {"new": true}, "error": "that folder is gone"}));
+    assert_eq!((&o.window[0]["text"], &g.view(&json!([])).unwrap()["blocks"], g.pass(true).host.len()), (&json!("Hello"), &json!([{"kind": "notice", "error": true, "text": "that folder is gone"}]), 0));
+    g.op(&send);
+    g.began = Instant::now() - NEW * 2;
+    assert_eq!(g.pass(true).host[0]["v"]["op"], "new");
+    // nobody says how it stands: it is not waited for without an end
+    let mut h = far("new3", "/work");
+    h.op(&send);
+    assert!(h.pass(false).window.is_empty());
+    h.since = Instant::now() - PATIENT * 2;
+    assert_eq!((&h.pass(false).window[0]["text"], &h.view(&json!([])).unwrap()["blocks"][0]["text"]), (&json!("Hello"), &json!("That computer cannot be reached now.")));
 }
 
 #[test]
@@ -172,7 +200,7 @@ fn news_that_got_lost_are_asked_for_again() {
     assert!(f.view(&json!([])).is_none(), "another conversation's");
     // all of it again, to the window too; and what this computer said stands behind it
     f.hear(&view(1, json!([{"kind": "prompt", "text": "hi"}, {"kind": "done"}])));
-    let v = f.view(&json!([{"kind": "notice", "text": "here"}])).unwrap();
+    let v = f.view(&json!([{"kind": "notice", "text": "mode: ask", "error": false}, {"kind": "notice", "text": "here", "error": true}])).unwrap();
     assert_eq!((&v["from"], v["blocks"].as_array().unwrap().len(), &v["blocks"][2]["text"]), (&json!(0), 3, &json!("here")));
 }
 

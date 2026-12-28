@@ -274,6 +274,11 @@ impl Link {
         self.up.is_some()
     }
 
+    /// Whether the host is there, proven, and hears this one.
+    pub fn is_met(&self) -> bool {
+        self.up.as_ref().is_some_and(|(_, f)| f.met.load(Ordering::Relaxed) && !f.gone.load(Ordering::Relaxed))
+    }
+
     /// Whether the host has not heard how this conversation stands: the connection is new.
     pub fn unsaid(&self) -> bool {
         self.said.is_null()

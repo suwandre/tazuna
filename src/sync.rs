@@ -264,10 +264,14 @@ pub fn stamp(base: &Path) -> Option<SystemTime> {
     std::fs::metadata(dir(base).join(OTHERS)).and_then(|m| m.modified()).ok().filter(|_| linked(base))
 }
 
+/// Whether the tazuna on computer `c` can show its conversations to others.
+pub fn shows(c: &Value) -> bool {
+    c["gone"].is_null() && c["version"].as_str().is_some_and(|v| !v.is_empty() && !crate::phone::link::later(CHATS_SINCE, v))
+}
+
 /// Another computer whose tazuna can show its conversations is linked, or none (any more): the phone host is there for them.
 fn tell_host(base: &Path) {
-    let old = |v: &str| crate::phone::link::later(CHATS_SINCE, v);
-    let any = computers(base).is_some_and(|c| c.all.iter().any(|o| o["id"] != c.here.as_str() && o["gone"].is_null() && o["version"].as_str().is_some_and(|v| !v.is_empty() && !old(v))));
+    let any = computers(base).is_some_and(|c| c.all.iter().any(|o| o["id"] != c.here.as_str() && shows(o)));
     crate::phone::beside(base, any);
 }
 

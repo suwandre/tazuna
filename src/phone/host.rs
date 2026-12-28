@@ -596,6 +596,10 @@ impl Host {
             self.woke();
         }
         let pcs = self.beside_pcs();
+        if !pcs {
+            // (the last of the user's other computers was unlinked: nothing of it is let in, or left here)
+            self.know();
+        }
         if !pcs && !dir(&self.base).join(ON).exists() {
             return false;
         }

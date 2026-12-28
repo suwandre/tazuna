@@ -3412,6 +3412,10 @@ fn app_server(a: &Args) -> Result<()> {
                         // the user's other computers (phone/host/pcs.rs), said back as a `computers` line, now and as they change
                         Some("computers") => {
                             computers |= cmd["do"] == "look";
+                            // (who there is may be a while old, or not known here yet: linked before they could show each other this)
+                            if cmd["do"] == "look" && let Some(b) = labels::dir().ok().filter(|b| sync::stale(b)) {
+                                std::thread::spawn(move || sync::send(&b));
+                            }
                             if let Some(l) = link.borrow_mut().as_mut() {
                                 l.ask(cmd.clone(), &tx);
                             }
@@ -3460,13 +3464,14 @@ fn app_server(a: &Args) -> Result<()> {
             } else if computers && !std::mem::replace(&mut computers_asked, true) {
                 l.ask(json!({"op": "computers", "do": "look"}), &tx);
             }
-            if let Some(f) = far.as_ref().filter(|_| l.is_up() && l.unsaid()) {
+            if let Some(f) = far.as_mut().filter(|_| l.is_met() && l.unsaid()) {
                 l.brief(json!({"type": "far"}));
                 f.begin().into_iter().for_each(|v| l.ask(v, &tx));
             }
         }
         if let Some(f) = &mut far {
-            far_out(f.pass());
+            let up = link.borrow().as_ref().is_some_and(phone::link::Link::is_met);
+            far_out(f.pass(up));
         }
         for (t, e) in live.poll() {
             if e["type"] == "result" && let Some(r) = e["result"].as_str() {

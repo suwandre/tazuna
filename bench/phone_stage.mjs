@@ -1,6 +1,7 @@
 // What the phone's checks stand on (phone_check.mjs, phone_terminal.mjs, ../desktop/review/phone.mjs), for nothing: a home folder of its
 // own, a model server that answers from a script, windows (the desktop's app-server) and the phone host, all the real binary.
 import { spawn, execFileSync } from "node:child_process";
+import { generateKeyPairSync, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { createInterface } from "node:readline";
 import fs from "node:fs";
@@ -11,6 +12,7 @@ import { Line } from "../desktop/phone/net.ts";
 import { unb64 } from "../desktop/phone/seal.ts";
 import { apply } from "../desktop/phone/state.ts";
 
+const b64u = (b) => Buffer.from(b).toString("base64url");
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 export const wrong = [];
 export const ok = (what, right, more = "") => { console.log(`${right ? "ok    " : "WRONG "}${what}${right ? "" : `   ${typeof more === "string" ? more : JSON.stringify(more)}`}`); if (!right) wrong.push(what); };
@@ -47,7 +49,7 @@ const model = createServer((req, res) => {
   req.on("data", (d) => (b += d));
   req.on("end", async () => {
     const m = JSON.parse(b).messages, text = (x) => (typeof x.content === "string" ? x.content : (x.content ?? []).map((p) => p.text ?? "").join(" "));
-    asked.push(m);
+    asked.push(Object.assign(m, { key: req.headers.authorization })); // (whose it is: VLLM_API_KEY)
     const last = m.findLastIndex((x) => x.role === "user"), want = text(m[last]), done = m.slice(last).filter((x) => x.role === "tool").length, word = Object.keys(PLAY).find((k) => k !== "wait" && k !== "counts" && want.includes(k));
     if (word === "BREAK") { res.writeHead(400, { "content-type": "application/json" }); return res.end(JSON.stringify({ error: { message: "the model is not here", type: "invalid_request_error" } })); }
     const [steps, say] = PLAY[word] ?? [[], "Hello from the stand-in."];
@@ -113,9 +115,39 @@ export const secretOf = (shown) => unb64(/#c=([\w-]+)/.exec(shown.link)[1]);
 export const prompts = (f) => f.talk.blocks.filter((b) => b.kind === "prompt").map((b) => b.text);
 export const MODEL = { model: "stand-in", url: "http://127.0.0.1:8000/v1", key_env: "VLLM_API_KEY", effort: "low" };
 
+/** The account's server as far as computers together need it (accounts/worker.js; its own checks are sync_units.mjs): who there is,
+ * and what each said of itself, sealed. `link` makes a stage's computer one of the account's. */
+export async function accountServer() {
+  const a = { all: [], down: false, asked: 0 }, k = b64u(randomBytes(32)), account = b64u(randomBytes(16));
+  const server = createServer((req, res) => {
+    let b = "";
+    req.on("data", (d) => (b += d));
+    req.on("end", () => {
+      const id = String(req.headers["x-tazuna"]).split(".")[1], me = a.all.find((c) => c.id === id), v = JSON.parse(b), say = (status, o) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
+      a.asked += 1;
+      if (a.down) return say(503, { why: "down" });
+      if (!me || me.gone) return say(410, { why: "gone" });
+      if (v.leave) me.gone = Date.now();
+      Object.assign(me, { seen: Date.now(), about: v.about ?? me.about });
+      say(200, { n: 0, got: [], now: Date.now(), computers: a.all });
+    });
+  });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  a.url = `http://127.0.0.1:${server.address().port}`;
+  a.link = (s) => {
+    const id = b64u(randomBytes(16)), d = path.join(s.home, ".local/share/tazuna/sync");
+    fs.mkdirSync(d, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(path.join(d, "sync.json"), JSON.stringify({ server: a.url, account, computer: id, key: b64u(generateKeyPairSync("ec", { namedCurve: "prime256v1" }).privateKey.export({ type: "pkcs8", format: "der" })), k }), { mode: 0o600 });
+    a.all.push({ id, about: null, made: Date.now(), seen: Date.now(), gone: null });
+    return id;
+  };
+  a.stop = () => server.close();
+  return a;
+}
+
 /** `web`: the folder of the phone's page, served by the host. `more`: into the environment. `project`: its folder's name. */
 export async function stage(exe, web, more = {}, project = "proj") {
-  await new Promise((r) => model.listen(8000, "127.0.0.1", r));
+  if (!model.listening) await new Promise((r) => model.listen(8000, "127.0.0.1", r));
   const EXE = path.resolve(exe), PORT = 20000 + Math.floor(Math.random() * 20000), cache = path.join(os.homedir(), ".cache");
   fs.mkdirSync(cache, { recursive: true });
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(cache, "tazuna-phone-"))), home = path.join(tmp, "home"), repo = path.join(tmp, "work", project), kept = path.join(home, ".local/share/tazuna/phone");
@@ -128,11 +160,12 @@ export async function stage(exe, web, more = {}, project = "proj") {
   fs.writeFileSync(path.join(repo, "retry.ts"), "import { sleep } from './sleep'\n\nexport async function retry<T>(\n  run: () => Promise<T>,\n  { tries = 3, wait = 200 } = {}\n): Promise<T> {\n  for (let n = 1; ; n++) {\n    try { return await run() }\n    catch (e) { if (n === tries) throw e }\n    await sleep(wait * 2 ** n)\n  }\n}\n");
   git("add", "-A"); git("commit", "-qm", "first");
   const windows = [], terminals = [];
-  /** A window's core, as the desktop runs it. */
-  const openWindow = () => {
-    const p = spawn(EXE, ["app-server", "--allow-non-git"], { cwd: repo, env, stdio: ["pipe", "pipe", "inherit"] }), w = { p, view: null, blocks: [], phone: null, back: null };
+  /** A window's core, as the desktop runs it. (`heard`: the last line of each kind) */
+  const openWindow = (more = {}, cwd = repo) => {
+    const p = spawn(EXE, ["app-server", "--allow-non-git"], { cwd, env: { ...env, ...more }, stdio: ["pipe", "pipe", "inherit"] }), w = { p, view: null, blocks: [], phone: null, back: null, heard: {} };
     createInterface({ input: p.stdout }).on("line", (l) => {
       const v = JSON.parse(l);
+      if (v.type) w.heard[v.type] = v;
       if (v.type === "phone") w.phone = v;
       if (v.type === "send_rejected") w.back = v;
       if (v.blocks) { w.blocks = w.blocks.slice(0, v.from ?? 0).concat(v.blocks); w.view = { ...v, blocks: w.blocks }; }
@@ -167,5 +200,6 @@ export async function stage(exe, web, more = {}, project = "proj") {
     await sleep(300);
     if (wrong.length) console.log("kept:", tmp); else fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // (Windows: a process that just ended still holds its folder)
   };
-  return { PORT, tmp, home, repo, kept, env, git, openWindow, openTerminal, stop };
+  const host = () => { try { return JSON.parse(fs.readFileSync(path.join(kept, "host.json"))).pid; } catch { return null; } };
+  return { PORT, tmp, home, repo, kept, env, git, host, openWindow, openTerminal, stop };
 }

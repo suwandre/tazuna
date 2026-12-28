@@ -17,6 +17,10 @@ pub const FAR: &str = "TAZUNA_FAR";
 const KEPT: usize = 50;
 /// While it runs it is kept this often.
 const EACH: Duration = Duration::from_secs(5);
+/// What is done before it is known how the other computer stands waits this long; then that one cannot be reached.
+const PATIENT: Duration = Duration::from_secs(12);
+/// A message is shown here at once, and this long after it arrived there at the most: its conversation shows it by then.
+const SEEN: Duration = Duration::from_millis(500);
 /// After a start, the window's word which conversation it is comes at once; without one it is a new one.
 const NEW: Duration = Duration::from_millis(250);
 
@@ -46,6 +50,9 @@ struct Sending {
     cmd: Value,
     /// each file as the text names it, and where it lies there once it does
     files: Vec<(String, Option<String>)>,
+    /// the messages of the conversation when it was sent; when it arrived there
+    after: usize,
+    there: Option<Instant>,
 }
 
 pub struct Far {
@@ -56,13 +63,23 @@ pub struct Far {
     c: Option<String>,
     began: Instant,
     asked_new: bool,
+    /// it could not be started
+    failed: bool,
     whole: Whole,
     told: All,
     /// what is said here beside it
     notes: Vec<Value>,
-    on: bool,
+    /// this host was asked for the conversation
+    begun: bool,
+    /// None: not heard yet since the host is there
+    on: Option<bool>,
+    since: Instant,
     may: String,
     name: String,
+    /// what was done before that, or before a new conversation was up there; what no answer came to so far (a host that ends
+    /// meanwhile is told again: `once` keeps it from being done twice)
+    held: Vec<Value>,
+    open: Vec<Value>,
     /// the window was told that the conversation it wants is there
     resumed: bool,
     sending: Vec<Sending>,
@@ -84,8 +101,9 @@ impl Far {
 
     fn of(base: &Path, at: &str) -> Option<Self> {
         let (pc, dir) = split(at)?;
-        let mut f = Self { base: base.into(), pc: pc.into(), dir: dir.into(), c: None, began: Instant::now(), asked_new: false, whole: Whole::default(), told: All::default(), notes: vec![], on: false,
-            may: "write".into(), name: "that computer".into(), resumed: false, sending: vec![], dirty: false, kept_at: Instant::now(), changed: true };
+        let name = crate::sync::computers(base).and_then(|k| k.all.iter().find(|c| c["id"] == pc).map(|c| text(c, "name"))).unwrap_or_else(|| "That computer".into());
+        let mut f = Self { base: base.into(), pc: pc.into(), dir: dir.into(), c: None, began: Instant::now(), asked_new: false, failed: false, whole: Whole::default(), told: All::default(), notes: vec![], begun: false, on: None, since: Instant::now(),
+            may: "write".into(), name, held: vec![], open: vec![], resumed: false, sending: vec![], dirty: false, kept_at: Instant::now(), changed: true };
         // (an empty one until it says something: its page is there at once)
         let mut v = Session::new("", "").view();
         (v["cwd"], v["profile"]) = (json!(if dir == "~" { "" } else { dir }), json!(if dir == "~" { "chat" } else { "repo" }));
@@ -93,9 +111,10 @@ impl Far {
         Some(f)
     }
 
-    /// The host is there, or again: the conversation is asked for (all of it).
-    pub fn begin(&self) -> Vec<Value> {
-        self.c.iter().map(|c| self.to("open", json!({"c": c, "dir": self.dir}))).collect()
+    /// The host is there, or again: the conversation is asked for (all of it), and what it had no answer to.
+    pub fn begin(&mut self) -> Vec<Value> {
+        self.begun = true;
+        self.c.iter().map(|c| self.to("open", json!({"c": c, "dir": self.dir}))).chain(self.open.iter().cloned()).collect()
     }
 
     fn to(&self, what: &str, mut v: Value) -> Value {
@@ -103,9 +122,17 @@ impl Far {
         v
     }
 
-    /// Something done in the conversation: its answer comes back as `re`, with `req`.
-    fn talk(&self, d: Value, req: Value) -> Value {
-        self.to("ask", json!({"req": req, "v": {"op": "talk", "c": self.c, "dir": self.dir, "do": d}}))
+    /// Asks there: the answer comes back as `re`, with `req`.
+    fn ask(&mut self, mut v: Value, req: Value) -> Value {
+        v["once"] = json!(crate::mcpc::b64url(&crate::phone::seal::random::<9>()));
+        let v = self.to("ask", json!({"req": req, "v": v}));
+        self.open.push(v.clone());
+        v
+    }
+
+    /// Something done in the conversation.
+    fn talk(&mut self, d: Value, req: Value) -> Value {
+        self.ask(json!({"op": "talk", "c": self.c, "dir": self.dir, "do": d}), req)
     }
 
     fn note(&mut self, t: String) {
@@ -113,19 +140,51 @@ impl Far {
         self.changed = true;
     }
 
-    /// Each pass of the loop: a new conversation is started there once it is clear that it is one, and what changed is kept.
-    pub fn pass(&mut self) -> Out {
+    /// Each pass of the loop (`up`: the host is there): a new conversation is started there once it is clear that it is one,
+    /// what waited goes, and what changed is kept.
+    pub fn pass(&mut self, up: bool) -> Out {
         let mut out = Out::default();
-        if self.c.is_none() && !self.asked_new && self.began.elapsed() > NEW {
-            self.asked_new = true;
-            out.host.push(self.to("ask", json!({"req": {"new": true}, "v": {"op": "new", "dir": self.dir}})));
+        if !up && std::mem::take(&mut self.begun) {
+            (self.on, self.since) = (None, Instant::now());
         }
-        let busy = self.whole.blocks.last().is_some_and(|b| b["kind"] != "done") && self.on;
+        if self.on.is_none() && self.since.elapsed() > PATIENT {
+            self.on = Some(false);
+            self.whole.still();
+            self.changed = true;
+        }
+        if up && self.c.is_none() && !self.asked_new && self.began.elapsed() > NEW {
+            self.asked_new = true;
+            out.host.push(self.ask(json!({"op": "new", "dir": self.dir}), json!({"new": true})));
+        }
+        if !self.held.is_empty() && !self.waits() {
+            for cmd in std::mem::take(&mut self.held) {
+                let o = self.op(&cmd).unwrap_or_default();
+                out.window.extend(o.window);
+                out.host.extend(o.host);
+            }
+        }
+        // (a message that arrived is in the conversation by now)
+        let seen = self.prompts();
+        for m in self.sending.iter_mut().filter(|m| m.there.is_some_and(|t| t.elapsed() > SEEN || seen > m.after)) {
+            m.text.clear();
+            m.there = None;
+            self.changed = true;
+        }
+        let busy = self.whole.blocks.last().is_some_and(|b| b["kind"] != "done") && self.on == Some(true);
         if self.dirty && self.kept_at.elapsed() > if busy { EACH } else { Duration::from_millis(500) } {
             (self.dirty, self.kept_at) = (false, Instant::now());
             out.host.extend(self.keep());
         }
         out
+    }
+
+    /// Whether it is too early to say what becomes of something that is done now.
+    fn waits(&self) -> bool {
+        self.on.is_none() || self.on == Some(true) && self.c.is_none() && self.may != "off"
+    }
+
+    fn prompts(&self) -> usize {
+        self.whole.blocks.iter().filter(|b| b["kind"] == "prompt").count()
     }
 
     /// It is read here while its computer is away.
@@ -156,6 +215,19 @@ impl Far {
     pub fn op(&mut self, cmd: &Value) -> Option<Out> {
         let op = cmd["op"].as_str()?;
         let mut out = Out::default();
+        if op == "send" && !self.notes.is_empty() {
+            self.notes.clear();
+            self.changed = true;
+        }
+        if self.waits() && (READS.contains(&op) || WRITES.contains(&op)) && cmd["restore"] != true && cmd["mode"] != "full" {
+            // (a new one that could not be started there is tried again with the next message)
+            if op == "send" && std::mem::take(&mut self.failed) {
+                (self.asked_new, self.began) = (false, Instant::now());
+            }
+            self.changed |= op == "send";
+            self.held.push(cmd.clone());
+            return Some(out);
+        }
         match op {
             "resume" => {
                 let id = text(cmd, "id");
@@ -170,12 +242,13 @@ impl Far {
                     self.resumed = true;
                     out.window.push(json!({"type": "resumed", "id": id}));
                 }
-                out.host.extend(self.begin());
+                // (else once the host is there: `begin`)
+                if self.begun {
+                    out.host.extend(self.begin());
+                }
             }
             "full" => (self.told, self.changed) = (All::default(), true),
             "send" => {
-                self.changed |= !self.notes.is_empty();
-                self.notes.clear();
                 let t = text(cmd, "text");
                 if let Some(why) = self.shut() {
                     self.note(why);
@@ -185,23 +258,26 @@ impl Far {
                 let files: Vec<(String, Option<String>)> = files_of(&t).into_iter().map(|p| (p, None)).collect();
                 let n = self.sending.len();
                 for (i, (p, _)) in files.iter().enumerate() {
-                    out.host.push(self.to("file", json!({"req": {"file": [n, i]}, "f": crate::mcpc::b64url(&crate::phone::seal::random::<12>()).replace(['-', '_'], "x"), "path": p})));
+                    let f = self.to("file", json!({"req": {"file": [n, i]}, "f": crate::mcpc::b64url(&crate::phone::seal::random::<12>()).replace(['-', '_'], "x"), "path": p}));
+                    self.open.push(f.clone());
+                    out.host.push(f);
                 }
-                self.sending.push(Sending { text: t, draft: cmd["draft"].clone(), cmd: cmd.clone(), files });
+                self.sending.push(Sending { text: t, draft: cmd["draft"].clone(), cmd: cmd.clone(), files, after: self.prompts(), there: None });
+                self.changed = true;
                 out.host.extend(self.go(n));
             }
             // (its own start chooses the model there)
             "model" if cmd["restore"] == true => {}
             "mode" if cmd["mode"] == "full" => self.note(format!("Full is chosen on {} itself.", self.name)),
             _ if READS.contains(&op) || WRITES.contains(&op) => {
-                if self.on && self.c.is_some() {
+                if self.on == Some(true) {
                     let d = if op == "refresh_model_list" { json!({"op": "models"}) } else { cmd.clone() };
                     out.host.push(self.talk(d, json!({"op": op})));
                 } else if op == "review" {
                     // (who waits for it is told)
                     out.window.push(json!({"type": "review", "scope": cmd["scope"], "turn": cmd["turn"], "path": cmd["path"], "file": cmd["file"], "text": "", "error": format!("{} cannot be reached now.", self.name)}));
                 } else if WRITES.contains(&op) {
-                    let why = self.shut().unwrap_or_else(|| format!("{} is still opening this conversation.", self.name));
+                    let why = self.shut().unwrap_or_default();
                     self.note(why);
                 }
             }
@@ -214,7 +290,7 @@ impl Far {
 
     /// Why nothing can be done in it now.
     fn shut(&self) -> Option<String> {
-        match (self.on, self.may.as_str()) {
+        match (self.on == Some(true), self.may.as_str()) {
             (_, "off") => Some(format!("{} does not show its chats here any more.", self.name)),
             (false, _) => Some(format!("{} cannot be reached now.", self.name)),
             (_, "read") => Some(format!("{} lets this computer only read.", self.name)),
@@ -224,7 +300,7 @@ impl Far {
 
     /// Message `n` goes, once its files are there and the conversation is.
     fn go(&mut self, n: usize) -> Option<Value> {
-        let s = self.sending.get(n).filter(|s| self.c.is_some() && !s.cmd.is_null() && s.files.iter().all(|f| f.1.is_some()))?;
+        let s = self.sending.get(n).filter(|s| !s.cmd.is_null() && s.files.iter().all(|f| f.1.is_some()))?;
         let mut t = s.text.clone();
         // (from the end: each is named there, a short name may be a part of a longer one)
         for (here, there) in s.files.iter().rev() {
@@ -254,16 +330,20 @@ impl Far {
         let mut out = Out::default();
         match v["t"].as_str() {
             Some("state") => {
-                let was = std::mem::replace(&mut self.on, v["on"] == true);
+                // (null: it is being called)
+                let was = self.on == Some(true);
+                self.on = v["on"].as_bool().or(self.on);
                 (self.may, self.name) = (text(v, "may"), text(v, "name"));
                 if self.may == "off" {
                     // nothing of it stays here
                     let _ = std::fs::remove_dir_all(far_dir(&self.base, &self.pc));
-                    (self.dirty, self.on) = (false, false);
+                    (self.dirty, self.on) = (false, Some(false));
                 }
-                if was && !self.on {
+                if was && self.on == Some(false) {
                     self.whole.still();
                     self.changed = true;
+                } else if !was && self.on == Some(true) && std::mem::take(&mut self.failed) {
+                    (self.asked_new, self.began) = (false, Instant::now());
                 }
             }
             Some("view") if v["c"].is_string() && v["c"].as_str() == self.c.as_deref() => {
@@ -280,26 +360,28 @@ impl Far {
                 (self.changed, self.dirty) = (true, true);
             }
             Some("said") => out.window.push(v["line"].clone()),
-            Some("back") => out.window.push(json!({"type": "send_rejected", "text": v["text"]})),
+            Some("back") => {
+                // (it is in the box again, not in the conversation)
+                self.sending.iter_mut().for_each(|m| if m.there.take().is_some() { m.text.clear() });
+                self.changed = true;
+                out.window.push(json!({"type": "send_rejected", "text": v["text"]}));
+            }
             Some("lost") => self.note(text(v, "why")),
             Some("re") => {
                 let (req, error) = (&v["req"], v["error"].as_str().map(String::from));
+                if let Some(i) = self.open.iter().position(|o| o["req"] == *req) {
+                    self.open.remove(i);
+                }
                 if req["new"] == true {
                     match (v["v"]["c"].as_str(), error) {
-                        (Some(c), _) => {
-                            self.c = Some(c.into());
-                            self.resumed = true;
-                            // (written while it started)
-                            let n = self.sending.len();
-                            out.host.extend((0..n).filter_map(|n| self.go(n)).collect::<Vec<_>>());
-                        }
+                        // (what was written while it started goes now: `pass`)
+                        (Some(c), _) => (self.c, self.resumed) = (Some(c.into()), true),
                         (None, why) => {
-                            // (tried again with the next message, or once the computer is back)
-                            self.asked_new = false;
-                            self.began = Instant::now() + Duration::from_secs(5);
-                            if let Some(why) = why.filter(|_| self.on) {
-                                self.note(why);
+                            self.failed = true;
+                            for cmd in std::mem::take(&mut self.held).into_iter().filter(|c| c["op"] == "send") {
+                                out.window.push(crate::send_rejected(&cmd["draft"]).unwrap_or_else(|| json!({"type": "send_rejected", "text": cmd["text"]})));
                             }
+                            self.note(why.unwrap_or_default());
                         }
                     }
                 } else if let Some(at) = req["file"].as_array() {
@@ -313,8 +395,13 @@ impl Far {
                         }
                         (None, why) => out.window.extend(self.back(n, format!("not sent, its file did not arrive: {}", why.unwrap_or_default()))),
                     }
-                } else if let (Some(n), Some(why)) = (req["send"].as_u64(), &error) {
-                    out.window.extend(self.back(n as usize, format!("not sent: {why}")));
+                } else if let Some(n) = req["send"].as_u64() {
+                    match error {
+                        Some(why) => out.window.extend(self.back(n as usize, format!("not sent: {why}"))),
+                        None => if let Some(m) = self.sending.get_mut(n as usize) {
+                            m.there = Some(Instant::now());
+                        },
+                    }
                 } else if let (Some(op), Some(why)) = (req["op"].as_str(), error) {
                     if op == "review" {
                         out.window.push(json!({"type": "review", "text": "", "error": why}));
@@ -328,12 +415,16 @@ impl Far {
         out
     }
 
-    /// The view for the window, where something changed. `here`: what this tazuna itself said (`Session::view`'s blocks).
+    /// The view for the window, where something changed. `here`: what this tazuna itself said (`Session::view`'s blocks): its
+    /// errors, not the model and mode it would run on.
     pub fn view(&mut self, here: &Value) -> Option<Value> {
         if !std::mem::take(&mut self.changed) {
             return None;
         }
-        let more: Vec<Value> = here.as_array().into_iter().flatten().filter(|b| b["kind"] == "notice").chain(&self.notes).cloned().collect();
+        // (a message is there at once, not only once it was there and back)
+        let sent = self.sending.iter().filter(|m| !m.text.is_empty()).map(|m| &m.text).map(|t| json!({"kind": "prompt", "text": t}));
+        let held = self.held.iter().filter(|c| c["op"] == "send").map(|c| json!({"kind": "prompt", "text": c["text"]}));
+        let more: Vec<Value> = sent.chain(held).chain(here.as_array().into_iter().flatten().filter(|b| b["kind"] == "notice" && b["error"] == true).chain(&self.notes).cloned()).collect();
         Some(self.told.line(&self.whole, &more))
     }
 

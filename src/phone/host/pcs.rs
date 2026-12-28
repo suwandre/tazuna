@@ -45,6 +45,8 @@ pub(super) struct Pcs {
     /// nobody shows them since
     idle: Option<Instant>,
     synced: Option<Instant>,
+    /// how often the account's server was asked for one that has not said yet how it is reached
+    waited: u32,
     /// first words of who asks here, answered in a while
     firsts: Option<(Instant, usize)>,
     /// another computer's relay, tried here
@@ -58,6 +60,8 @@ struct There {
     line: Option<Line>,
     turn: u64,
     on: bool,
+    /// it answered the line it has now, or did not
+    tried: bool,
     /// it is being asked, since then, with this number once both know it
     asks: Option<Instant>,
     number: Option<String>,
@@ -157,7 +161,7 @@ impl Host {
         }
     }
 
-    fn know(&mut self) {
+    pub(super) fn know(&mut self) {
         let at = sync::stamp(&self.base);
         if at == self.pcs.read {
             return;
@@ -279,7 +283,7 @@ impl Host {
 
     /// The lines that are wanted now, and no others.
     fn hold(&mut self) {
-        let wanted = !self.pcs.looks.is_empty() || !self.pcs.open.is_empty();
+        let wanted = !self.pcs.looks.is_empty() || !self.pcs.open.is_empty() || !self.pcs.waits.is_empty();
         self.pcs.idle = if wanted { None } else { self.pcs.idle.or_else(|| Some(Instant::now())) };
         let mine: Vec<(String, bool)> = self.conf["pcs"].as_array().into_iter().flatten().map(|p| (text(p, "id"), p["calls"] == true && p["gives"] != OFF)).collect();
         for (id, shown) in &mine {
@@ -302,6 +306,15 @@ impl Host {
         if away && self.pcs.synced.is_none_or(|s| s.elapsed() > LATER) {
             self.synced();
         }
+        // (one linked a moment ago has not said how it is reached: its host starts once it heard of this one. After 4 seconds,
+        // 8, 16, up to every half hour: it may be switched off)
+        let new = !self.pcs.looks.is_empty() && self.pcs.known.as_ref().is_some_and(|k| k.all.iter().any(|c| c["id"] != k.here.as_str() && sync::shows(c) && c["chats"]["key"].is_null()));
+        if !new {
+            self.pcs.waited = 0;
+        } else if self.pcs.synced.is_none_or(|s| s.elapsed() > Duration::from_secs(4 << self.pcs.waited.min(9))) {
+            self.pcs.waited += 1;
+            self.synced();
+        }
     }
 
     /// A line to `id`, if it is known where that is.
@@ -316,7 +329,7 @@ impl Host {
         let line = line::open(call, move |s| tx.send(Ev::Far(who.clone(), turn, s)).is_ok());
         let base = self.base.clone();
         let t = self.pcs.there.entry(id.into()).or_insert_with(|| There::load(&base, id));
-        (t.line, t.turn, t.on, t.rest) = (Some(line), turn, false, None);
+        (t.line, t.turn, t.on, t.rest, t.tried) = (Some(line), turn, false, None, false);
     }
 
     /// It is reached at `at` from now on.
@@ -354,7 +367,7 @@ impl Host {
         let Some(t) = self.pcs.there.get_mut(id).filter(|t| t.turn == turn) else { return };
         match s {
             Said::On => {
-                (t.on, t.asks, t.number, t.note) = (true, None, None, String::new());
+                (t.on, t.tried, t.asks, t.number, t.note) = (true, true, None, None, String::new());
                 let open: BTreeMap<String, String> = self.pcs.open.iter().filter(|o| o.1 == id).map(|o| (o.2.clone(), o.3.clone())).collect();
                 for (c, dir) in open {
                     self.pcs.there[id].send(&json!({"op": "open", "c": c, "dir": dir}));
@@ -371,13 +384,15 @@ impl Host {
                 self.tell_state(id);
             }
             Said::Off(why) => {
-                let was = std::mem::replace(&mut t.on, false);
+                let (was, first) = (std::mem::replace(&mut t.on, false), !std::mem::replace(&mut t.tried, true));
                 if t.asks.is_some() {
                     t.note = why;
                 }
                 (t.number, t.live) = (None, Value::Null);
                 if was {
                     self.keep_pc(id, |p| p["seen"] = json!(now()));
+                }
+                if was || first {
                     self.tell_state(id);
                 }
                 self.pcs.dirty = true;
@@ -475,7 +490,7 @@ impl Host {
 
     fn state(&self, id: &str) -> Value {
         let gives = conf_of(&self.conf, id).filter(|p| p["calls"] == true).map_or_else(|| json!(OFF), |p| p["gives"].clone());
-        json!({"t": "state", "pc": id, "name": self.name_of(id), "on": self.pcs.there.get(id).is_some_and(|t| t.on), "may": gives})
+        json!({"t": "state", "pc": id, "name": self.name_of(id), "on": if self.pcs.there.get(id).is_some_and(|t| t.line.is_some() && !t.on && !t.tried) { Value::Null } else { json!(self.pcs.there.get(id).is_some_and(|t| t.on)) }, "may": gives})
     }
 
     /// A tazuna here ended.
@@ -563,6 +578,7 @@ impl Host {
         if let Some(t) = self.pcs.there.get(pc) {
             t.send(&json!({"op": "open", "c": c, "dir": dir}));
         }
+        self.hold();
         self.to_core(core, &self.state(pc));
     }
 
@@ -590,6 +606,9 @@ impl Host {
             Some("ask") => {
                 self.want(core, &pc, v["req"].clone(), v["v"].clone(), None);
                 self.hold();
+                if v["v"]["op"] == "new" {
+                    self.to_core(core, &self.state(&pc));
+                }
             }
             _ => {}
         }
