@@ -32,7 +32,8 @@ try {
   ok("nothing listens before another computer is there", !pc.host() && !mac.host());
   for (const x of [w, m, w, m]) { x.say({ op: "sync", do: "send" }); await sleep(250); }
   w.say({ op: "computers", do: "look" }); m.say({ op: "computers", do: "look" });
-  await until("each knows the other, and that it can be asked", () => other(w)?.able && other(m)?.able);
+  // (one that looked a moment before the other had said who it is looks again by itself: after 8 seconds, then 16)
+  await until("each knows the other, and that it can be asked", () => other(w)?.able && other(m)?.able, 45000);
   ok("nothing is shown yet", other(m).may === "off" && other(w).may === "off" && other(m).ours === "off" && !other(m).folders.length && !fs.existsSync(far), other(m));
   m.say({ op: "computers", do: "ours", id: PC, may: "write" });
   await until("nor allowed unasked", () => /asks for them there first/.test(other(m).note));
