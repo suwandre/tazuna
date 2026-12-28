@@ -251,15 +251,16 @@ fn who_is_not_of_the_account_is_not_even_asked_about() {
     pc.h.on(Ev::Got(77, Got::Text(hello.0.to_string())));
     let Got::Text(t) = &out.try_recv().unwrap().what else { panic!() };
     assert!(t.contains(PARTED) && t.contains(r#""gone":true"#));
-    // few questions in a while
-    for n in 0..8 {
+    // few questions in a while (counted from here: how often the ones above were asked is the machine's speed)
+    pc.h.pcs.firsts = None;
+    for n in 0..ASKED + 2 {
         let (to, out) = channel::<Post>();
-        pc.h.on(Ev::Phone(80 + n, Out::new(to, 0)));
+        pc.h.on(Ev::Phone(80 + n as u64, Out::new(to, 0)));
         let mut first = seal::phone::ask(&seal::Key::from(&seal::Key::make().unwrap()).unwrap()).unwrap().0;
         first["pc"] = json!(mac.id);
-        pc.h.on(Ev::Got(80 + n, Got::Text(first.to_string())));
+        pc.h.on(Ev::Got(80 + n as u64, Got::Text(first.to_string())));
         let Got::Text(t) = &out.try_recv().unwrap().what else { panic!() };
-        assert_eq!(t.contains("Too many questions"), n > 3, "{n} {t}");
+        assert_eq!(t.contains("Too many questions"), n >= ASKED, "{n} {t}");
     }
 }
 

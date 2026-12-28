@@ -53,7 +53,9 @@ try {
   ok("the PC says so", other(w).ours === "write" && other(w).may === "off", other(w));
 
   // its list, and one of its conversations: all of it
-  const dir = `@${PC}|${pc.repo}`, l = await sessions(m, dir);
+  // (the window takes a folder's name from the computer's own list: on Windows with forward slashes)
+  const dir = other(m).folders[0], l = await sessions(m, dir);
+  ok("its folder is the one there", path.resolve(dir.slice(PC.length + 2)) === path.resolve(pc.repo), dir);
   ok("its conversations are listed as this one's", l.dir === dir && l.list.length === 1 && l.list[0].id === id && l.list[0].first.includes("before"), l);
   const f = farWindow(pc.repo);
   await until("its page is there at once", () => f.view, 3000);
