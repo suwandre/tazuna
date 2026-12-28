@@ -17,6 +17,13 @@ await act("open", { url: U + "login.html" }); const l = act("login"); await late
 r = await act("read"); r = await act("mark", { on: 1 }); ok("a place is marked", /^data:image.jpeg/.test(r.ok?.shot) && page().holder === "asks", r); await win("place", { box: null }); await later(100); r = await act("mark", { on: 1 }); ok("a picture of it where nobody sees the page", /^data:image/.test(r.ok?.shot), r); await act("mark"); await act("open", { url: U + "second.html" });
 const dir = mkdtempSync(`${out}/files-`); r = await act("files", { urls: ["/a.mp3", "none.png"], dir }); ok("a page's files", r.ok?.files?.[0]?.bytes === 7 && /error \(404\)/.test(r.ok.files[1].error), r); r = await act("files", { urls: ["/a.mp3"], dir: "relative" }); ok("only into a folder given whole", !!r.err, r);
 await win("place", box()); await win("site", { host: "x.example", may: "always" }); ok("a site is allowed", page().sites[0].host === "x.example" && page().sites[0].may === "always"); await win("site", { host: "x.example", may: "forget" }); ok("and forgotten", !page().sites.some((x) => x.host === "x.example"), page().sites);
+// the sites opened in this conversation, each once, in the order they came; one that did not open says why, and a page of its
+// own that opened later stands in its place
+const been = () => (page().been ?? []).map((b) => [new URL(b.url).host, !!b.failed]), had = been(); ok("the site opened before is on the list", JSON.stringify(had) === '[["localhost:4871",false]]', page().been);
+await act("open", { url: "http://127.0.0.1:4871/" }); await act("open", { url: "http://localhost:4999/" }); await act("open", { url: `${U}login.html` }); await later(300);
+ok("each site once, one that did not open too", JSON.stringify(been()) === '[["localhost:4871",false],["127.0.0.1:4871",false],["localhost:4999",true]]' && /Nothing answers/.test(page().been[2].failed), page().been);
+await win("go", { url: page().been[1].url }); await later(600); ok("one click back to it, and the list stays as it was", page().url === "http://127.0.0.1:4871/" && been().length === 3 && page().title === "Test shop", page()); await act("end"); await win("go", { url: U }); await later(500);
+await win("site", { host: "127.0.0.1:4871", may: "forget" }); await later(200); ok("a forgotten one is off it", !been().some(([h]) => h.startsWith("127.")), been());
 r = await win("nonsense"); ok("a wrong request is refused", !!r.err, r); r = await win("go", { url: "javascript:alert(1)" }); ok("no script as an address", !!r.err, r); await win("reload"); await later(200);
 await js(`setTimeout(() => location.reload(), 30); return 1`); await later(1500); r = await act("where"); ok("a window loaded again starts without pages", r.ok?.open === false, r);
 await end();

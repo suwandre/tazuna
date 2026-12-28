@@ -4290,6 +4290,10 @@ impl Live {
                 if self.handoff.is_some() {
                     env["LEAN_FETCH"] = json!("1");
                 }
+                // (its shell sends a browser nobody would see to the page in the window: mcp.rs `hidden_browser`)
+                if self.browses() {
+                    env["TAZUNA_PAGE"] = json!("1");
+                }
                 // earlier conversations: the tool that finds and reads them
                 for (k, v) in &earlier {
                     env[*k] = json!(v);
@@ -7061,7 +7065,10 @@ mod tests {
         for (on, profile, alone, want) in [(true, Profile::Repo, false, true), (true, Profile::Lean, false, true), (false, Profile::Repo, false, false), (true, Profile::Chat, false, false), (true, Profile::Repo, true, false)] {
             (live.page, live.profile, live.alone) = (on, profile, alone.then(|| "all".into()));
             live.spawn().unwrap();
-            assert_eq!(page(&stub::started(&dir)), (want, want), "{on} {profile:?} {alone}");
+            let a = stub::started(&dir);
+            assert_eq!(page(&a), (want, want), "{on} {profile:?} {alone}");
+            if matches!(profile, Profile::Lean) { assert!(stub::flag(&a, "--mcp-config").is_some_and(|c| c.contains("\"TAZUNA_PAGE\":\"1\"")), "its shell knows of the page: {a:?}") }
+            else if !want { assert!(!a.iter().any(|x| x.contains("TAZUNA_PAGE")), "{a:?}") }
             live.kill("again");
         }
         (live.page, live.profile, live.alone, live.permission_mode) = (true, Profile::Repo, None, "auto".into());

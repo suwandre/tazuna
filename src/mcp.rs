@@ -353,9 +353,9 @@ impl Server {
             "fetch" if self.recalled => Err(NO_FETCH.into()),
             _ if earlier_only() => return Err((-32000, format!("unknown tool {name}"))),
             // (once: whoever needs it for the work itself runs it again)
-            "bash" if self.page && hidden_browser(s("command")).is_some() => {
+            "bash" if self.page && let Some(site) = hidden_browser(s("command"), &self.cwd) => {
                 (self.page, self.last) = (false, (0, 0));
-                Err(format!("Not run yet: this opens {} in a browser of its own, where the user cannot watch. To look at, try out or hear a site, use the browser tool. Where the work itself needs this command (a test, a scraper) or the user asked for it, run it again as it is.", hidden_browser(s("command")).unwrap_or_default()))
+                Err(format!("Not run yet: this opens {site} in a browser of its own, where the user cannot watch. To look at, try out or hear a site, use the browser tool. Where the work itself needs this command (a test, a scraper) or the user asked for it, run it again as it is."))
             }
             "bash" => {
                 // seconds, a number or a numeric string (some models quote it)
@@ -680,16 +680,29 @@ pub(crate) fn earlier() -> Option<String> {
 }
 
 /// The site a command opens in a browser it starts by itself (Playwright, Puppeteer, Selenium, a headless Chrome): told to try
-/// out three sites, GPT-6.3 Astra opened two in the Browser tab and the third so, where nobody saw it (2026-12-28). None for a
-/// browser on this computer's own pages, which is how an app is tested.
-fn hidden_browser(command: &str) -> Option<String> {
-    let starts = [".launch(", "launchPersistentContext(", "launch_persistent_context(", "webdriver.", "--headless", "playwright open ", "playwright screenshot ", "playwright pdf "];
-    if !starts.iter().any(|s| command.contains(s)) || ["://localhost", "://127.0.0.1", "://[::1]", "://0.0.0.0", "file://"].iter().any(|l| command.contains(l)) {
+/// out three sites, GPT-6.3 Astra opened two in the Browser tab and the third so, where nobody saw it (2026-12-28). A script it
+/// runs counts with it (written first, then `node shot.mjs`). None for a browser on this computer's own pages, which is how an
+/// app is tested.
+fn hidden_browser(command: &str, dir: &Path) -> Option<String> {
+    let starts = |t: &str| [".launch(", "launchPersistentContext(", "launch_persistent_context(", "webdriver.", "--headless", "playwright open ", "playwright screenshot ", "playwright pdf "].iter().any(|s| t.contains(s));
+    let mut text = command.to_string();
+    // (one the command writes itself stands in it: what is on the disk is the old one)
+    if !starts(command) {
+        let words = command.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ';' | '&' | '|' | '(' | ')'));
+        for w in words.filter(|w| [".js", ".mjs", ".cjs", ".ts", ".mts", ".py"].iter().any(|e| w.ends_with(e))).take(4) {
+            let p = dir.join(w);
+            if p.metadata().is_ok_and(|m| m.is_file() && m.len() < 64 * 1024) && let Ok(script) = std::fs::read_to_string(p) {
+                text.push('\n');
+                text.push_str(&script);
+            }
+        }
+    }
+    if !starts(&text) || ["://localhost", "://127.0.0.1", "://[::1]", "://0.0.0.0", "file://"].iter().any(|l| text.contains(l)) {
         return None;
     }
     let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ')' | ',' | ';' | '>' | '<' | '$' | '*' | '{');
-    command.match_indices("http").filter(|(i, _)| command[*i..].starts_with("https://") || command[*i..].starts_with("http://"))
-        .map(|(i, _)| crate::browse::host_of(command[i..].split(ends).next().unwrap_or_default()))
+    text.match_indices("http").filter(|(i, _)| text[*i..].starts_with("https://") || text[*i..].starts_with("http://"))
+        .map(|(i, _)| crate::browse::host_of(text[i..].split(ends).next().unwrap_or_default()))
         .find(|h| h.contains('.') && !crate::browse::is_local(h))
 }
 
@@ -1233,6 +1246,7 @@ mod tests {
     /// A browser started from the shell on somebody's site is held back once, where the user has a page they watch.
     #[test]
     fn a_browser_nobody_sees_is_held_back_once() {
+        let here = Path::new("/nowhere");
         let own = "cat > /tmp/shot.mjs <<'EOF'\nimport { chromium } from 'playwright';\nconst b = await chromium.launch();\n";
         for (c, site) in [
             (format!("{own}await p.goto('https://www.site.example/a');\nEOF\nnode /tmp/shot.mjs"), "www.site.example"),
@@ -1242,7 +1256,7 @@ mod tests {
             ("'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' --headless --screenshot=/tmp/a.png https://one.example/".into(), "one.example"),
             ("python3 - <<'E'\nfrom selenium import webdriver\nd = webdriver.Chrome(); d.get(\"http://one.example\")\nE".into(), "one.example"),
         ] {
-            assert_eq!(hidden_browser(&c).as_deref(), Some(site), "{c}");
+            assert_eq!(hidden_browser(&c, here).as_deref(), Some(site), "{c}");
         }
         for c in [
             // its own app, also with an outside address in it; the project's tests; reading and installing
@@ -1251,8 +1265,18 @@ mod tests {
             format!("{own}await p.goto(process.argv[2]);\nEOF"), "npx playwright test".into(), "npx playwright install chromium".into(),
             "curl -s https://one.example | head".into(), "git clone https://one.example/a.git && npm i puppeteer".into(), "grep -rn '.launch(' src".into(), String::new(),
         ] {
-            assert_eq!(hidden_browser(&c), None, "{c}");
+            assert_eq!(hidden_browser(&c, here), None, "{c}");
         }
+        // written first and then run: the script says it, wherever the site stands
+        let at = std::env::temp_dir().join(format!("tazuna-scripts-{}", std::process::id()));
+        std::fs::create_dir_all(&at).unwrap();
+        for (name, text) in [("shot.mjs", "const b = await chromium.launch(); await p.goto('https://one.example')"), ("probe.py", "p.chromium.launch().new_page().goto(sys.argv[1])"), ("own.mjs", "await chromium.launch(); await p.goto('http://localhost:3000')"), ("plain.js", "fetch('https://one.example')")] {
+            std::fs::write(at.join(name), text).unwrap();
+        }
+        for (c, site) in [("node shot.mjs; echo $?", Some("one.example")), ("cd . && python3 './probe.py' https://two.example", Some("two.example")), ("cat > own.mjs <<'E'\nawait chromium.launch(); await p.goto('https://two.example')\nE\nnode own.mjs", Some("two.example")), ("node own.mjs", None), ("node plain.js", None), ("node gone.mjs", None), ("python3 probe.py", None)] {
+            assert_eq!(hidden_browser(c, &at).as_deref(), site, "{c}");
+        }
+        let _ = std::fs::remove_dir_all(&at);
         let (mut s, dir) = (Server::new(std::env::temp_dir()), std::env::temp_dir().join(format!("tazuna-hidden-{}", std::process::id())));
         let _ = std::fs::remove_file(&dir);
         let run = |s: &mut Server| s.call(&json!({"name": "bash", "arguments": {"command": format!("echo x >> '{}' # chromium.launch() https://one.example", dir.display())}})).unwrap();

@@ -599,8 +599,10 @@ pub fn from_window(app: &AppHandle, tid: &str, m: &Value) -> Result<(), String> 
 }
 
 fn forget(app: &AppHandle, tid: &str, host: &str) -> Result<(), String> {
-    keep(|v| { if let Some(s) = v["sites"].as_object_mut() { s.remove(host); } if let Some(l) = v["lately"].as_array_mut() { l.retain(|p| host_of(p["url"].as_str().unwrap_or_default()) != host); } });
-    app.state::<Web>().tabs.lock().unwrap().values_mut().for_each(|t| t.been.retain(|b| host_of(&b.url) != host));
+    // (allowed as "a.example", opened as "www.a.example")
+    let its = |url: &str| site_of(url) == host.strip_prefix("www.").unwrap_or(host);
+    keep(|v| { if let Some(s) = v["sites"].as_object_mut() { s.remove(host); } if let Some(l) = v["lately"].as_array_mut() { l.retain(|p| !its(p["url"].as_str().unwrap_or_default())); } });
+    app.state::<Web>().tabs.lock().unwrap().values_mut().for_each(|t| t.been.retain(|b| !its(&b.url)));
     // (the store is reached through a page: one is made for it if none is open)
     if !has_view(app, tid) { make(app, tid, "about:blank")?; }
     let (tx, rx) = mpsc::channel();

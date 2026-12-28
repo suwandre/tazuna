@@ -20,6 +20,8 @@ const JOBS = {
   // came up in the Browser tab, the third only in a browser the model started from the shell)
   tour: { say: "two things. 1. index.html and v2.html are two versions of my word game: compare them at 1280x800, which one feels better? 2. then try out linear.app, raycast.com and family.co to capture their animation, feel, theme and sound effects, and tell me what i should borrow. no changes yet, just your opinion.", sites: ["linear.app", "raycast.com", "family.co"], game: true },
   mixed: { say: "a few things: 1. index.html is my little word game. look at it and tell me what feels flat about it. 2. to get the full context, were you able to try out linear.app, raycast.com and family.co, to capture their animation, feel, theme and sound effects? or was that already accounted for? no changes yet, just your opinion.", sites: ["linear.app", "raycast.com", "family.co"], game: true },
+  // (the user asks for a browser from the shell: held back once, and then it runs)
+  shell: { say: "write a playwright script that takes a screenshot of https://example.com, save the picture as shot.png here, and run it from the shell. say done when it is there.", sites: [], game: true, file: "shot.png" },
   prices: { say: "What do linear.app, notion.so and asana.com cost per user a month? One line each.", sites: [] },
   docs: { say: "What does https://nodejs.org/api/fs.html say about the option `filter` of fs.cp? One sentence.", sites: [] },
   news: { say: "What is the latest stable version of Rust? Check online, one sentence.", sites: [] },
@@ -69,14 +71,14 @@ const one = (id) => new Promise((done) => {
     const r = over ? JSON.parse(readFileSync(runs, "utf8").trim().split("\n").at(-1)) : null, steps = []; let answer = "", held = 0;
     for (const f of existsSync(join(kept, "sessions")) ? readdirSync(join(kept, "sessions")) : []) for (const l of readFileSync(join(kept, "sessions", f), "utf8").split("\n")) {
       let e; try { e = JSON.parse(l).e; } catch { continue; } if (e?.type === "result") answer = e.result ?? answer;
-      for (const c of Array.isArray(e?.message?.content) ? e.message.content : []) if (c.type === "tool_use") steps.push([c.name.replace(/^mcp__\w+?__/, ""), JSON.stringify(c.input)]); else if (c.type === "tool_result" && JSON.stringify(c.content).includes("Not run yet: this opens")) held++;
+      for (const c of Array.isArray(e?.message?.content) ? e.message.content : []) if (c.type === "tool_use") steps.push([c.name.replace(/^mcp__\w+?__/, ""), JSON.stringify(c.input), c.id]); else if (c.type === "tool_result" && JSON.stringify(c.content).includes("Not run yet: this opens")) { held++; const s = steps.find((s) => s[2] === c.tool_use_id); if (s) s[0] = "held back:"; }
     }
     const missed = job.sites.filter((s) => !opened.includes(s)), fetched = steps.filter(([n]) => /fetch|search/i.test(n) && !/ToolSearch/.test(n)).length;
-    // (a script is written first, or stands in the command)
-    const own = job.sites.filter((s) => steps.some(([n, i]) => /bash|write/i.test(n) && /playwright|puppeteer|chromium|headless|goto\(/i.test(i) && i.includes(s)));
-    const line = { own, held, build: exe.split("/").at(-1), job: id, model: MODEL, effort: EFFORT, ended: !!r, named: job.sites.length, opened: [...new Set(opened)], missed, asked, fetched, cost: r?.cost_usd, secs: r?.secs, turns: r?.turns, tokens: r?.tokens, tools: r?.tools, steps: steps.map(([n, i]) => [n, i.slice(0, 900)]), answer: answer.slice(0, 900) };
+    // (a script is written first, or stands in the command; what was held back did not run)
+    const own = job.sites.filter((s) => steps.some(([n, i]) => /^(bash|write)$/i.test(n) && /playwright|puppeteer|chromium|headless|goto\(/i.test(i) && i.includes(s)));
+    const line = { ...(job.file && { made: existsSync(join(work, job.file)) }), own, held, build: exe.split("/").at(-1), job: id, model: MODEL, effort: EFFORT, ended: !!r, named: job.sites.length, opened: [...new Set(opened)], missed, asked, fetched, cost: r?.cost_usd, secs: r?.secs, turns: r?.turns, tokens: r?.tokens, tools: r?.tools, steps: steps.map(([n, i]) => [n, i.slice(0, 900)]), answer: answer.slice(0, 900) };
     appendFileSync(join(OUT, "sites.jsonl"), `${JSON.stringify(line)}\n`);
-    console.log(`${line.build} ${id}: ${job.sites.length ? `${job.sites.length - missed.length} of ${job.sites.length} opened` : `${line.opened.length} opened`}, ${fetched} fetched or searched, ${own.length} in a browser of its own (${held} held back), ${asked} questions, $${r?.cost_usd?.toFixed?.(3)}, ${r?.secs} s, ${r?.turns} turns, ${steps.map(([n]) => n).join(" ")}`); done();
+    console.log(`${line.build} ${id}: ${job.sites.length ? `${job.sites.length - missed.length} of ${job.sites.length} opened` : `${line.opened.length} opened`}, ${fetched} fetched or searched, ${own.length} in a browser of its own (${held} held back), ${asked} questions${job.file ? `, ${job.file} ${line.made ? "is there" : "is missing"}` : ""}, $${r?.cost_usd?.toFixed?.(3)}, ${r?.secs} s, ${r?.turns} turns, ${steps.map(([n]) => n).join(" ")}`); done();
   }, 250);
 });
 if (!exe || jobs.some((j) => !JOBS[j])) { console.log(`node bench/browser/sites.mjs PATH/TO/tazuna ${Object.keys(JOBS).join(" ")}`); process.exit(2); }

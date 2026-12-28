@@ -375,7 +375,7 @@ impl Browse {
                 Ok(format!("listened{}", self.did(r)))
             }
             "size" => {
-                let to = if said.is_empty() { words(&a["on"]).unwrap_or_default() } else { said };
+                let to = sized(if said.is_empty() { words(&a["on"]).unwrap_or_default() } else { said });
                 let r = w.page(json!({"do": "size", "text": to, "more": more, "doing": if to == "fit" { "Trying it as wide as the panel".to_string() } else { format!("Trying it as wide as a {to}") }}))?;
                 Ok(format!("it is {} px now", wide(&r["size"])))
             }
@@ -926,6 +926,16 @@ fn heard(r: &Value) -> (String, String) {
 }
 
 /// A size as it is said, "390 × 760".
+/// A size by its name; one given in pixels ("1280x800", "390") is the nearest of them, and the answer says how wide that is.
+fn sized(to: String) -> String {
+    match to.split(|c: char| !c.is_ascii_digit()).next().and_then(|n| n.parse::<u32>().ok()) {
+        Some(..=600) => "phone".into(),
+        Some(601..=1050) => "tablet".into(),
+        Some(_) => "desktop".into(),
+        None => to.trim().to_lowercase(),
+    }
+}
+
 fn wide(size: &Value) -> String {
     let n = |i: usize| size[i].as_f64().unwrap_or(0.).round();
     format!("{} × {}", n(0), n(1))
@@ -1610,6 +1620,16 @@ mod tests {
         let (mut b, f) = (Browse::default(), Fake { dead: "gone.example", stop: true, ..page(&SHOP) });
         assert_eq!(run(&mut b, &f, tour(&["gone.example", "a.example"]), "auto"), (STOPPED.to_string(), true));
         assert_eq!(opened(&f).len(), 1);
+    }
+
+    #[test]
+    fn a_size_in_pixels_is_the_nearest_one() {
+        for (said, is) in [("1280x800", "desktop"), ("1440 px", "desktop"), ("820", "tablet"), ("390×844", "phone"), ("Phone", "phone"), ("fit", "fit"), ("huge", "huge")] {
+            assert_eq!(sized(said.into()), is, "{said}");
+        }
+        let (mut b, f) = (Browse::default(), page(&SHOP));
+        let (t, bad) = run(&mut b, &f, json!([{"do": "open", "on": "localhost:1"}, {"do": "size", "text": "1280x800"}, {"do": "look"}]), "auto");
+        assert!(!bad && t.contains("2. it is 390 × 760 px now") && f.done.borrow().contains(&"size desktop".to_string()), "{t} {:?}", f.done.borrow());
     }
 
     #[test]

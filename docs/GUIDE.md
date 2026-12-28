@@ -36,7 +36,9 @@ Ask for something on a page ("order the blue mug on …", "why does the button o
 opens it for you alone, and what is only read online still goes the cheaper way, without a page.
 
 - **Yours at any time.** Click into the page, or on **Take over**, and tazuna stops and waits. **Give it back** and it looks again and goes on.
-- **What is asked.** Each new site once, for the conversation or for good. Before something is sent, bought, deleted or opened to others the place is marked and you decide; files are saved into the project after a yes. A yes is for that one press and for the site's own "are you sure?" after it. Your phone can answer too. With full access only signing in is left to you.
+- **Several sites.** "Look at these five and tell me which is the calmest": tazuna goes through them one after the other, in the one tab. From the second on they stand in a row under the address, and a click leads back to each. One that does
+  not open is marked there, and the others are still looked at. Some models would rather start a browser of their own from the shell, where you see nothing: on somebody's website that is held back once, and the model is sent to this tab.
+- **What is asked.** Each new site once, for the conversation or for good; several opened together are one question. Before something is sent, bought, deleted or opened to others the place is marked and you decide; files are saved into the project after a yes. A yes is for that one press and for the site's own "are you sure?" after it. Your phone can answer too. With full access only signing in is left to you.
 - **Signing in** is yours: tazuna waits until you are in, and never sees or types a password. These sign-ins are apart from your own browser's; **More → Sites and sign-ins** forgets one. Some sites, Google's sign-in among them, may refuse a
   browser that is not one of the big ones. Mind a site's own rules: some do not allow automation.
 - **Copying a design.** "Build this card with the same colours and movement" gets the page's own values, timings and curves included. It can save a page's pictures and sounds; whether you may use them is between you and their owner.

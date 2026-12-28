@@ -16,6 +16,31 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.25.0 (2026-12-28): several sites in the browser
+
+What changes for you (desktop):
+
+- **The sites tazuna opened stand in a row under the address**, from the second one on. A click leads back to each, to the page last seen there; what does not fit is behind "+N". One that did not open is marked, and a click tries again.
+- **One question for all of them.** Five new sites were five questions in a row. Opened together they are one: "Let tazuna work on these 5 sites?", with their names.
+- **One that does not open no longer ends the tour.** tazuna goes on to the next site and says which one was missing. Where something was typed or pressed it stays, as before, so nothing half done is left behind.
+- **You see what it looks at.** Told to try out three sites, a model could open two in the Browser tab and the third in a browser of its own that it started from the shell, where you saw nothing. On somebody's website that is now held back
+  once and the model is sent to the tab. If the work needs that command, or you asked for it, it runs the second time. A browser on this computer's own pages, as your tests start one, is not touched.
+- **Each site has its own sounds** where tazuna listens to several in one go; only the last one's were told.
+- A reply says how many sites it opened.
+
+Fixed: in a window narrower than about 1370 px a click in a menu of the work panel shut the panel and did nothing (the browser's **More** menu, for one). Forgetting a site takes "www." of it along.
+
+One page stays one page: no sites are kept open side by side, as each would hold memory of its own. No conversation pays for this in tokens: what a model reads about the browser is unchanged, and the hint (about 65 tokens) comes only with a
+command that is held back.
+
+| | 0.24.0 | 0.25.0 |
+|---|---:|---:|
+| binary | 11,393,488 bytes | 11,410,016 bytes |
+| questions for five new sites (Opus 5.6 low) | 5 | 1 |
+
+Measured with `bench/browser/sites.mjs`. Claude Opus 5.6 low opened every site it was told to look at before this change too (8 of 8 runs); its cost is the same within noise. A free model took to a browser of its own on the sites in 2 of 4 runs.
+With the hint it tried in 3 of 4, was held back each time and went on in the tab; one of the three ran its command again later on. Small numbers: they show that the hint works, not how often it is needed.
+
 ## 0.24.0 (2026-12-28): the browser hears
 
 What changes for you (desktop):
