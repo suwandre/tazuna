@@ -4,7 +4,7 @@ import { OnCtx } from "../lib/computers";
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DRAFT, attachSaved, attachTo, boxFor, draftFiles, draftFrom, joined, keep, moveDraft, saveDraftFiles, saveDraftFrom, typed, useSaving } from "../lib/drafts";
 import { undoHistory, type Snap } from "../lib/undo";
-import { composed, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SendDraft, type View } from "../lib/tazuna";
+import { composed, core, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SendDraft, type View } from "../lib/tazuna";
 import { timeSaid, type When } from "../lib/automations";
 import { short } from "../lib/fromView";
 import { boxGlide } from "../lib/glide";
@@ -809,13 +809,59 @@ const sellerSaid = (s: Seller) => [
   s.health && s.health !== "healthy" && s.health,
 ];
 
+/** A preview belongs to one model on one gateway. It can arrive after the menu closed or a different one opened. */
+function SellerList({ current, pick, radio }: { current: ModelChoice; pick: (model: string) => void; radio: string }) {
+  const [costs, setCosts] = useState<Record<string, number> | null>(), [byAnswer, sort] = useState(false);
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    let here = true;
+    core.sellerCosts(current.model, current.url ?? "").then((got) => { if (here) setCosts(got); });
+    return () => { here = false; };
+  }, [current.model, current.url]);
+  const sellers = current.sellers ?? [], cost = (s: Seller) => costs?.[s.model] ?? Infinity;
+  const available = sellers.some((s) => Number.isFinite(cost(s)));
+  // Sort the unrounded gateway scores; ties and sellers with no score keep the core's cache-weighted order.
+  const rows = byAnswer ? [...sellers].sort((a, b) => cost(a) - cost(b)) : sellers;
+  return <>
+    <div className="mt-1 border-y border-line-soft px-3 py-2 text-[11.5px] text-muted">
+      <div role="group" aria-label="Sort sellers" className="flex items-center gap-1">
+        <span className="mr-1">Sort by</span>
+        {([false, true] as const).map((answer) => <button key={String(answer)} role="menuitemradio" aria-checked={byAnswer === answer} disabled={answer && !available}
+          onClick={() => { sort(answer); list.current?.scrollTo(0, 0); }}
+          className={`rounded-md px-2 py-1 disabled:text-faint ${byAnswer === answer ? "bg-field font-medium text-ink" : "hover:bg-hover"}`}>{answer ? "$/answer" : "Cache-weighted"}</button>)}
+      </div>
+      <div aria-live="polite" className="mt-1 text-faint">{costs === undefined ? "Getting Antseed’s $/answer…" : available ? "$/answer includes wait time and failures. Not a bill." : "Antseed’s $/answer is unavailable. Showing token prices."}</div>
+    </div>
+    <div ref={list} className="max-h-[50vh] overflow-y-auto pt-[5px]">
+      {rows.map((s) => {
+        const checked = current.seller_model ? current.seller_model === s.model : s.name === current.seller;
+        const usd = cost(s);
+        return <button key={s.model} role="menuitemradio" aria-checked={checked} onClick={() => pick(s.model)} className={radio}>
+          <span className="mt-0.5 w-3.5 flex-none text-accent">{checked && <Check size={14} strokeWidth={1.75} />}</span>
+          <span className="min-w-0 flex-1">
+            <span className="flex gap-2"><span className="flex-1 truncate text-ink">{s.name}</span>
+              {available && <span className="flex-none tabular-nums text-ink">{!Number.isFinite(usd) ? "—" : usd > 0 && usd < 0.0001 ? "<$0.0001" : `$${usd.toFixed(4)}`}/answer</span>}</span>
+            <span className="block text-[11.5px] tabular-nums text-muted">{s.price}{s.price !== "free" && " $/M in / cached / out"}{s.context_window != null && <><Sep />{s.context_window.toLocaleString("en-US")} context</>}</span>
+            <Parts className="block text-[11.5px] text-faint" items={sellerSaid(s)} />
+          </span>
+        </button>;
+      })}
+    </div>
+  </>;
+}
+
 /** An Antseed model's seller: any (its gateway picks one a call, at that seller's price) or one pinned, as Antseed
  * Desktop's "Pin a seller". Shown only on an Antseed model; picking switches the model to the seller's id. */
 export function SellerPill({ composer: c, word: said }: { composer: ComposerBag; word?: boolean }) {
   const [open, setOpen] = useState(false);
   const current = currentOf(c);
   if (!current?.sellers?.length || c.sendBlocked) return null;
-  const pick = (model: string) => { setOpen(false); c.onPickModel?.({ ...current, model }); toBox(); };
+  const pick = (model: string) => {
+    setOpen(false);
+    const seller = current.sellers?.find((s) => s.model === model);
+    c.onPickModel?.({ ...current, model, price: seller?.price ?? current.price, seller: seller?.name, seller_model: seller?.model });
+    toBox();
+  };
   const radio = `${menuRow} items-start py-[6px]`;
   return (
     <span className={said ? wordAt : "relative"}>
@@ -824,22 +870,12 @@ export function SellerPill({ composer: c, word: said }: { composer: ComposerBag;
         <Store size={14} strokeWidth={1.5} /><span className="max-w-[12rem] truncate">{current.seller ?? "Any seller"}</span><ChevronDown size={13} strokeWidth={1.5} className="text-faint" /></>}
       </button>
       {open && (
-        <Menu onClose={() => setOpen(false)} width={380}>
+        <Menu onClose={() => setOpen(false)} width={416}>
           <button role="menuitemradio" aria-checked={!current.seller} onClick={() => pick(current.model)} className={radio}>
             <span className="mt-0.5 w-3.5 flex-none text-accent">{!current.seller && <Check size={14} strokeWidth={1.75} />}</span>
             <span><span className="block text-ink">Any seller</span><span className="block text-[11.5px] text-faint">The gateway picks one a call, billed at that seller's price</span></span>
           </button>
-          <div className="mt-[5px] max-h-[50vh] overflow-y-auto border-t border-line-soft pt-[5px]">
-            {current.sellers.map((s) => (
-              <button key={s.model} role="menuitemradio" aria-checked={s.name === current.seller} onClick={() => pick(s.model)} className={radio}>
-                <span className="mt-0.5 w-3.5 flex-none text-accent">{s.name === current.seller && <Check size={14} strokeWidth={1.75} />}</span>
-                <span className="min-w-0 flex-1">
-                  <span className="flex gap-2"><span className="flex-1 truncate text-ink">{s.name}</span><span className="flex-none tabular-nums text-muted">{s.price}</span></span>
-                  <Parts className="block text-[11.5px] text-faint" items={sellerSaid(s)} />
-                </span>
-              </button>
-            ))}
-          </div>
+          <SellerList key={`${current.url}|${current.model}`} current={current} pick={pick} radio={radio} />
         </Menu>
       )}
     </span>

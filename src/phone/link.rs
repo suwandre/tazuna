@@ -377,7 +377,7 @@ pub fn brief(s: &Session, live: &Live, view: &Value) -> Value {
     let done = s.blocks.iter().rev().find_map(|b| if let Block::Done(d) = b { Some(d) } else { None });
     let files: Vec<_> = s.changes.iter().filter(|c| !c.undone).flat_map(|c| &c.files).collect();
     let paths: std::collections::HashSet<_> = files.iter().map(|f| &f.path).collect();
-    json!({"type": "brief", "id": live.conversation_id(), "ids": ids, "dir": s.cwd, "model": s.model, "effort": s.effort, "mode": s.mode,
+    json!({"type": "brief", "id": live.conversation_id(), "ids": ids, "dir": platform::plain(Path::new(&s.cwd)), "model": s.model, "effort": s.effort, "mode": s.mode,
         "busy": !live.idle(), "stopping": view["stopping"], "asking": view["asking"], "last": short(&s.last_prompt, 200), "said": said, "doing": doing,
         "ended_at": done.and_then(|d| d.ended_at).map(|t| t.round() as u64), "ok": done.map(|d| d.ok), "secs": done.map(|d| d.secs.round()),
         "files": view["files"].as_array().map_or(paths.len(), |f| paths.len().max(f.len())), "limits": s.limits, "limits_at": s.limits_at, "limits_reset": s.limits_reset, "of": std::env::var("TAZUNA_PHONE").ok()})

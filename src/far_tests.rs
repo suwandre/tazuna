@@ -255,14 +255,18 @@ fn news_that_got_lost_are_asked_for_again() {
 #[test]
 fn the_lists_of_other_computers_stand_beside_the_ones_here() {
     let f = far("lists", "~");
-    keep_far(&f.base, PC, "list.json", &json!({"root": r"C:\Users\me", "rows": [{"id": "a", "ids": ["a"], "dir": r"C:\Users\me", "title": "A quiet fan", "at": 5, "n": 2, "model": "m"},
-        {"id": "b", "ids": ["b"], "dir": r"C:\code\shop", "title": "Old", "at": 1}, {"id": "c", "ids": ["c"], "dir": r"C:\code\shop", "title": "New", "at": 9}]})).unwrap();
-    let (home, shop) = (format!("@{PC}|~"), format!(r"@{PC}|C:\code\shop"));
+    keep_far(&f.base, PC, "list.json", &json!({"root": "C:/Users/me", "rows": [{"id": "a", "ids": ["a"], "dir": "C:/Users/me", "title": "A quiet fan", "at": 5, "n": 2, "model": "m"},
+        {"id": "b", "ids": ["b"], "dir": "C:/code/shop", "title": "Old", "at": 1}, {"id": "c", "ids": ["c"], "dir": "C:/code/shop", "title": "New", "at": 9}]})).unwrap();
+    let (home, shop) = (format!("@{PC}|~"), format!("@{PC}|C:/code/shop"));
     let l = lists(&f.base, &[&home, &shop, "/here", "@nobody|/x"]);
     assert_eq!((l.len(), &l[0]["dir"], &l[0]["list"][0]["first"], &l[2]["list"]), (3, &json!(home), &json!("A quiet fan"), &json!([])));
     assert_eq!((&l[1]["list"][0]["first"], &l[1]["counts"][""]), (&json!("New"), &json!(2)));
-    let hits = found(&f.base, PC, &json!([{"id": "a", "dir": r"C:\Users\me"}, {"id": "b", "dir": r"C:\code\shop"}]));
+    let hits = found(&f.base, PC, &json!([{"id": "a", "dir": "C:/Users/me"}, {"id": "b", "dir": "C:/code/shop"}]));
     assert_eq!((&hits[0]["dir"], &hits[1]["dir"]), (&json!(home), &json!(shop)));
+    // (Windows takes a folder with either stroke, its list has one)
+    let same = lists(&f.base, &[&format!(r"@{PC}|C:\code\shop")]);
+    assert_eq!((&same[0]["counts"], same[0]["dir"].as_str()), (&l[1]["counts"], Some(&*format!(r"@{PC}|C:\code\shop"))));
+    assert_eq!((listed(r"\\nas\code"), listed(r"/odd\name")), ("//nas/code".into(), r"/odd\name".to_string()));
     assert_eq!((split("/x|y"), split("@only"), split(&home)), (None, None, Some((PC, "~"))));
 }
 

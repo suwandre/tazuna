@@ -32,7 +32,8 @@ try {
   ok("nothing listens before another computer is there", !pc.host() && !mac.host());
   for (const x of [w, m, w, m]) { x.say({ op: "sync", do: "send" }); await sleep(250); }
   w.say({ op: "computers", do: "look" }); m.say({ op: "computers", do: "look" });
-  await until("each knows the other, and that it can be asked", () => other(w)?.able && other(m)?.able);
+  // (one that looked a moment before the other had said who it is looks again by itself: after 8 seconds, then 16)
+  await until("each knows the other, and that it can be asked", () => other(w)?.able && other(m)?.able, 45000);
   ok("nothing is shown yet", other(m).may === "off" && other(w).may === "off" && other(m).ours === "off" && !other(m).folders.length && !fs.existsSync(far), other(m));
   m.say({ op: "computers", do: "ours", id: PC, may: "write" });
   await until("nor allowed unasked", () => /asks for them there first/.test(other(m).note));
@@ -50,10 +51,12 @@ try {
   await until("asked again", () => other(m).number && w.heard.computers.asks);
   w.say({ op: "computers", do: "answer", ask: w.heard.computers.asks.ask, yes: true, may: "write" });
   await until("it is there", () => other(m).on && other(m).may === "write" && other(m).folders.length === 1);
-  ok("the PC says so", other(w).ours === "write" && other(w).may === "off", other(w));
+  await until("the PC says so", () => other(w).ours === "write" && other(w).may === "off");
 
   // its list, and one of its conversations: all of it
-  const dir = `@${PC}|${pc.repo}`, l = await sessions(m, dir);
+  // (the window takes a folder's name from the computer's own list: on Windows with forward slashes)
+  const dir = other(m).folders[0], l = await sessions(m, dir);
+  ok("its folder is the one there", path.resolve(dir.slice(PC.length + 2)) === path.resolve(pc.repo), dir);
   ok("its conversations are listed as this one's", l.dir === dir && l.list.length === 1 && l.list[0].id === id && l.list[0].first.includes("before"), l);
   const f = farWindow(pc.repo);
   await until("its page is there at once", () => f.view, 3000);

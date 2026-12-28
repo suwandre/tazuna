@@ -11,6 +11,8 @@ import { asked, LONG, MODEL, ok, phoneOf, prompts, pushService, secretOf, sleep,
 
 // (nobody at this computer for ten minutes, as far as the host can tell)
 const { PORT, repo, kept, openWindow, stop } = await stage(process.argv[2] ?? "target/debug/tazuna", null, { TAZUNA_PHONE_IDLE: "600" }), push = await pushService();
+// (a folder as tazuna tells it: on Windows with forward slashes, as Git's tools do)
+const plain = (p) => (process.platform === "win32" ? p.replaceAll("\\", "/") : p);
 
 const w = openWindow();
 try {
@@ -66,7 +68,7 @@ try {
   w.say({ op: "send", text: "Say hello" });
   await until("the window has its answer", () => w.blocks.some((b) => b.kind === "done"));
   const run = await until("the phone's list has it", () => f.home.running.find((r) => r.said && !r.busy && r.id));
-  ok("with its last words", run.said === "Hello from the stand-in." && run.title && run.dir === repo, run);
+  ok("with its last words", run.said === "Hello from the stand-in." && run.title && run.dir === plain(repo), run);
   f.open(run.id, run.dir);
   await until("the phone opens it", () => f.talk);
   ok("as the window has it", f.texts().join() === "Hello from the stand-in." && prompts(f).join() === "Say hello", f.talk?.blocks);
@@ -135,7 +137,7 @@ try {
   ok("a phone that looks is told nothing", push.got.length === 0, push.got);
   f.line.send({ op: "seen", on: false });
   const n1 = await until("put away, it hears of the question", () => push.got[0], 5000), h1 = push.heads[0];
-  ok("which one, and where", n1.k === "ask" && n1.tool === "bash" && n1.what.includes("echo new > made.txt") && n1.c === run.id && n1.d === repo && n1.p === pc.dev && n1.n === 1 && !!n1.t, n1);
+  ok("which one, and where", n1.k === "ask" && n1.tool === "bash" && n1.what.includes("echo new > made.txt") && n1.c === run.id && n1.d === plain(repo) && n1.p === pc.dev && n1.n === 1 && !!n1.t, n1);
   ok("signed and sealed as the services want it", h1.signed && h1["content-encoding"] === "aes128gcm" && h1.urgency === "high" && Number(h1.ttl) > 3600 && /^[\w-]{22}$/.test(h1.topic) && (h1.size - 86 - 16) % 512 === 0, h1);
   await sleep(1500);
   ok("once", push.got.length === 1, push.got.length);

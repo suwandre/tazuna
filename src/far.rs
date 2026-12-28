@@ -495,12 +495,17 @@ fn files_of(t: &str) -> Vec<String> {
     files
 }
 
+/// A folder as its computer's list writes it: on Windows with forward slashes (platform.rs `plain`), whoever asks.
+fn listed(at: &str) -> String {
+    if at.as_bytes().get(1) == Some(&b':') || at.starts_with(r"\\") { at.replace('\\', "/") } else { at.into() }
+}
+
 /// The window's lists of the folders of other computers, as those were heard last: as `sessions_reply` answers for the ones
 /// here.
 pub fn lists(base: &Path, dirs: &[&str]) -> Vec<Value> {
     dirs.iter().filter_map(|d| Some((d, split(d)?))).map(|(d, (pc, at))| {
         let v = list_of(base, pc);
-        let folder = if at == "~" { text(&v, "root") } else { at.into() };
+        let folder = if at == "~" { text(&v, "root") } else { listed(at) };
         let mut rows: Vec<&Value> = v["rows"].as_array().into_iter().flatten().filter(|r| r["dir"] == folder.as_str()).collect();
         rows.sort_by_key(|r| std::cmp::Reverse(r["at"].as_u64()));
         json!({"dir": d, "folder": d, "projects": [], "counts": {"": rows.len()}, "list": rows.iter().map(|r| json!({"id": r["id"], "first": r["title"], "last_at": r["at"], "messages": r["n"], "handle": null, "model": r["model"], "named": true, "project": null, "pinned": null})).collect::<Vec<_>>()})
