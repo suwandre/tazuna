@@ -145,6 +145,25 @@ export async function accountServer() {
   return a;
 }
 
+/** The relay as `wrangler dev` runs it here, on `port`. `kept`: a folder of its own. */
+export function relayHere(port) {
+  if (!fs.existsSync("desktop/dist-phone/index.html")) throw new Error("first: npm --prefix desktop run phone");
+  const windows = process.platform === "win32", cwd = path.resolve("relay"), kept = fs.mkdtempSync(path.join(windows ? os.tmpdir() : "/tmp", "tazuna-relay-")), url = `http://127.0.0.1:${port}`;
+  let worker = null;
+  // (wrangler's own processes are ended with it: a group of their own)
+  const up = async () => {
+    worker = spawn(process.execPath, [path.join(cwd, "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", String(port), "--ip", "127.0.0.1", "--persist-to", kept], { cwd, detached: !windows, stdio: "ignore", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
+    await until("the relay is up", () => fetch(`${url}/`).then((r) => r.ok, () => false), 40000);
+  };
+  const down = async () => {
+    const w = worker; worker = null; if (!w) return;
+    const end = new Promise((r) => w.once("exit", r));
+    if (windows) execFileSync("taskkill", ["/T", "/F", "/PID", String(w.pid)], { stdio: "ignore" }); else process.kill(-w.pid, "SIGTERM");
+    await Promise.race([end, sleep(5000)]);
+  };
+  return { url, kept, up, down, clean: () => fs.rmSync(kept, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }) };
+}
+
 /** `web`: the folder of the phone's page, served by the host. `more`: into the environment. `project`: its folder's name. */
 export async function stage(exe, web, more = {}, project = "proj") {
   if (!model.listening) await new Promise((r) => model.listen(8000, "127.0.0.1", r));
