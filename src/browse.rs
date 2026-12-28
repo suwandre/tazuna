@@ -130,6 +130,8 @@ impl Browse {
                     out.push(format!("{nth}{said}"));
                     moved |= matches!(what, "open" | "click" | "type" | "key" | "back" | "wait" | "login" | "scroll");
                     shown |= matches!(what, "look" | "design" | "save" | "size");
+                    // (what the page says is in these too: told with the guide, whose last words are about that)
+                    got |= matches!(what, "listen" | "design");
                     if !extra.is_empty() { out.push(extra) }
                 }
                 Err(e) if e == STOPPED => return (vec![text(e)], true),
@@ -672,7 +674,9 @@ impl Browse {
         let to = inside(project, &into)?;
         let shown = to.strip_prefix(project).unwrap_or(&to).display().to_string();
         let shown = if shown.is_empty() { "the project's folder".to_string() } else { shown };
-        if mode == "default" && !w.ask(json!({"kind": "save", "host": host_of(&self.url), "what": format!("{} from {} into {shown}", if files.len() == 1 { "a file".to_string() } else { format!("{} files", files.len()) }, host_of(&self.url))}))?.0 {
+        // (s1, heard: from listen)
+        let kind = if files.iter().all(|f| f.starts_with("heard") || f.strip_prefix('s').is_some_and(|n| n.parse::<u16>().is_ok())) { "sound" } else { "file" };
+        if mode == "default" && !w.ask(json!({"kind": "save", "host": host_of(&self.url), "what": format!("{} from {} into {shown}", if files.len() == 1 { format!("a {kind}") } else { format!("{} {kind}s", files.len()) }, host_of(&self.url))}))?.0 {
             return Err("the user said no to saving them".into());
         }
         let dir = std::env::temp_dir().join(format!("tazuna-page-{}-{}", std::process::id(), NEXT.fetch_add(1, SeqCst)));
@@ -741,7 +745,7 @@ fn seconds(a: &Value) -> Option<f64> {
 /// What was heard on a page (page/sound.js), for a reader that cannot hear: in a line, then each sound with what it is like,
 /// what was played when and by which press, and what is recorded.
 fn heard(r: &Value) -> (String, String) {
-    let list = |k: &str| r[k].as_array().cloned().unwrap_or_default();
+    let list = |k: &str| r[k].as_array().into_iter().flatten().take(2000).cloned().collect::<Vec<_>>();
     let t = |v: &Value| v.as_f64().unwrap_or(0.) / 1000.;
     let secs = |n: f64| format!("{}", (n * if n < 1. { 100. } else { 10. }).round() / if n < 1. { 100. } else { 10. });
     let some = |v: &Value, n: usize| v.as_str().filter(|s| !s.is_empty()).map(|s| cut(&s.split_whitespace().collect::<Vec<_>>().join(" "), n));
@@ -788,6 +792,8 @@ fn heard(r: &Value) -> (String, String) {
         out.push(format!("{}: {} s of what its scripts played{}, as a recording", m["id"].as_str().unwrap_or("heard"), secs(m["secs"].as_f64().unwrap_or(0.)), if gaps > 0 { format!(", with {gaps} gap{}", if gaps == 1 { "" } else { "s" }) } else { String::new() }));
     }
     if r["late"] == true && !all.is_empty() { out.push("(the page was open before: what it had set up by then is missing here. open it again in the same call as listen to hear it whole)".into()) }
+    let others: Vec<String> = list("others").iter().filter_map(|u| some(u, 300)).take(3).collect();
+    if !others.is_empty() { out.push(format!("(not listened to: a frame of another site, {}. open it by itself to hear it)", others.join(", "))) }
     (line, whole(&out.join("\n")))
 }
 
@@ -1267,6 +1273,13 @@ mod tests {
             s1 click.wav (0.25 s, 22 KB) https://a.example/click.wav: peak -6 dB, a tone of 880 Hz\ns2 a sound its script filled in\n\
             0.21 s, press on “Click”: s1 (volume 0.32) + square 440 Hz → 220 Hz in 0.1 s\n2× at 1.2, 1.9 s, key a: s2\n2 s: s2, not played: the page has to be pressed first\n2.5 s: a call or a microphone: never recorded\n\
             heard: 2.4 s of what its scripts played, with 1 gap, as a recording\n(the page was open before"), "{t}");
+        // the first thing it gets of a page: with the guide, and so with whose word this is not. A frame that is not listened to
+        let mut b2 = Browse::default();
+        run(&mut b2, &f, json!([{"do": "open", "on": "localhost:1"}, {"do": "nothing"}]), "auto");
+        b2.guided = false;
+        f.say.borrow_mut().insert("heard", json!({"secs": 4, "all": [], "sounds": 7, "presses": "x", "others": ["https://play.example/g", 5, "https://b.example/\nh"]}));
+        let t = run(&mut b2, &f, json!([{"do": "listen"}]), "auto").0;
+        assert!(t.starts_with("listened for 4 s, nothing was played\n(not listened to: a frame of another site, https://play.example/g, https://b.example/ h. open it by itself to hear it)\n\nHow this page works") && t.ends_with(&GUIDE[GUIDE.len() - 60..]), "{t}");
         // how long at most, where it says so; once something failed it is not waited for long
         assert_eq!([json!({"text": "20 s"}), json!({"on": 5}), json!({"text": 900}), json!({"text": "all"}), json!({})].map(|a| seconds(&a)), [Some(20.), Some(5.), Some(60.), None, None]);
         // nothing, no page, stopped

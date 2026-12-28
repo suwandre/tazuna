@@ -54,7 +54,7 @@ const shop = () => createServer((q, r) => {
   if (name === "pack.zip") { r.writeHead(200, { "content-type": "application/zip", "content-disposition": "attachment; filename=pack.zip" }); return r.end("PK not"); }
   if (name === "desk.html") return html(`nothing yet</p><button onclick="open('/small.html','s','width=320,height=240')">Sign in with a small window</button> <a href="/pack.zip">Get the pack</a><script>addEventListener("message", (e) => (log.textContent = e.data))</script>`);
   if (name === "small.html") return html(`<script>setTimeout(() => { opener?.postMessage("the small one said " + !!opener, "*"); close(); }, 400)</script>`);
-  if (!["index.html", "frame.html", "login.html", "second.html", "wall.html", "consent.html", "sound.html", "tone.html"].includes(name)) { r.writeHead(404, { "content-type": "text/html" }); return r.end("<!doctype html><title>Not found</title><h1>Not found</h1>"); }
+  if (!["index.html", "frame.html", "login.html", "second.html", "wall.html", "consent.html", "sound.html", "tone.html", "foe.html"].includes(name)) { r.writeHead(404, { "content-type": "text/html" }); return r.end("<!doctype html><title>Not found</title><h1>Not found</h1>"); }
   r.writeHead(200, { "content-type": "text/html" }); r.end(readFileSync(new URL(`pages/${name}`, import.meta.url)));
 });
 

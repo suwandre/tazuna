@@ -1,7 +1,7 @@
 <!doctype html><title>Sounds</title>
 <button id=a>Click</button><button id=b>Tone</button><button id=c>Music</button><button id=d>Noise</button><button id=s>Stop</button>
-<!-- another site's: the same server by its other name -->
-<iframe src="http://127.0.0.1:4871/tone.html" width=300 height=80></iframe>
+<!-- one of the same site, and another site's: the same server by its other name -->
+<iframe src="tone.html" width=300 height=80></iframe><iframe src="http://127.0.0.1:4871/tone.html?hz=523" width=420 height=320></iframe>
 <script>
 let ctx, master, buf, music; const go = async () => { if (ctx) return; ctx = new AudioContext(); master = ctx.createGain(); master.gain.value = 0.8; master.connect(ctx.destination); buf = await ctx.decodeAudioData(await (await fetch("click.wav")).arrayBuffer()); };
 a.onclick = async () => { await go(); const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = buf; g.gain.value = 0.5; s.connect(g).connect(master); s.start(); };

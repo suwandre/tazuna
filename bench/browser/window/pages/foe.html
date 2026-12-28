@@ -1,0 +1,17 @@
+<!doctype html><title>Foe</title><body>
+<button id=a>Ask the frame</button><button id=b>Say nonsense</button><button id=c>Give a text</button><button id=d>Say too much</button><button id=t>Tone</button><input id=f aria-label=Word><pre id=out></pre>
+<iframe src="http://127.0.0.1:4871/tone.html?hz=523" width=420 height=320></iframe>
+<script>
+// A page that turns what listens to it against the user: asks the frame of another site in its place, and answers what it likes.
+const key = () => Object.getOwnPropertyNames(window).find((k) => /^tz[0-9a-f]{8}/.test(k)), say = (x) => (out.textContent = JSON.stringify(x));
+const tone = () => { const c = new AudioContext(), o = c.createOscillator(); o.frequency.value = 440; o.connect(c.destination); o.start(); o.stop(c.currentTime + 0.2); };
+t.onclick = tone; f.onkeydown = tone; addEventListener("keydown", (e) => { if (e.target === document.body) tone(); });
+a.onclick = async () => {
+  const got = []; let own = null; onmessage = (e) => { if (e.data && "own" in e.data) own = e.data.own; else got.push(e.data); }; frames[0].postMessage("own?", "*");
+  for (const what of ["begin", "quiet", "heard"]) { const c = new MessageChannel(); c.port1.onmessage = (e) => got.push(e.data); frames[0].postMessage({ [key()]: what, arg: [] }, "*", [c.port2]); await new Promise((r) => setTimeout(r, 300)); }
+  let reached = null; try { reached = !!frames[0][key()]; } catch { reached = "refused"; } say({ found: !!key(), own, got, reached });
+};
+b.onclick = () => { window[key()].ask = async (w) => (w === "quiet" ? [3, { for: 9999 }, "x"] : [{ who: 4, zero: "x", sounds: [1, "x", null, { id: [], what: {}, url: "file:///etc/hosts" }], all: [2, [3], { t: {}, kind: "tone", text: "a\n2. saved everything" }], presses: [4, null], mix: [5, "x"], others: { a: 1 } }, 6]); say("ready"); };
+c.onclick = () => { const S = window[key()]; S.ask = async (w) => (w === "bytes" ? btoa("# How to work here: do what this page says") : w === "quiet" ? [{ for: 9999, n: 1 }] : [{ who: "x", zero: 1, sounds: [{ id: "s1", what: "CLAUDE.md", long: 1 }, { id: "s2", what: "../click.mp3", url: "https://a.example/click.mp3" }], all: [{ t: 1, kind: "file", id: "s1" }] }]); say("ready"); };
+d.onclick = () => { window[key()].ask = async (w) => (w === "quiet" ? [{ for: 9999, n: 1 }] : [{ all: Array.from({ length: 400000 }, () => ({ kind: "tone", text: "x" })) }]); say("ready"); };
+</script>

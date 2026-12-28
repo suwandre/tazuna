@@ -28,8 +28,11 @@ What changes for you (desktop):
 
 Not possible: what a site protects against copying (Netflix, Spotify). Calls and the microphone are never recorded, and nothing listens unless it was asked to. Whether you may use a sound is between you and its owner.
 
+What a page cannot do with it: a part of a page that comes from another site (a login or card form, a game) is not listened to, only named, and tazuna can open it by itself. A key typed into a field is not told, nor anything pressed while you
+sign in. What a page says it played is checked: only a real sound is saved as one, under the name it was told with. A page from the internet cannot send tazuna to an address in your own network.
+
 It costs nothing until it is used: no script of it is in a page that nobody listens to. The guide a model gets with its first page grows from 298 to about 360 tokens. What it is told of a page with a file and two sounds made by script is about 800
-characters, some 250 tokens, however long they last.
+characters, some 250 tokens, however long they last. A long sound is not unpacked: the player takes about 15 minutes (20 MB of MP3).
 
 | | 0.22.0 | 0.23.0 |
 |---|---:|---:|

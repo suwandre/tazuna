@@ -40,6 +40,11 @@ static APP: OnceLock<AppHandle> = OnceLock::new();
 #[derive(Clone, Copy, PartialEq)]
 struct Place { x: f64, y: f64, w: f64, h: f64, r: f64, zoom: f64, covered: bool }
 
+/// A sound that was heard, as the agent was told of it: its name there (s1, heard), whose it is and its name on the page, what
+/// it is called and where it is from.
+#[derive(Clone, Default)]
+struct Kept { id: String, who: String, own: String, what: String, url: String }
+
 #[derive(Default)]
 struct Tab {
     url: String, title: String, loading: bool, back: bool, forward: bool, failed: String,
@@ -47,8 +52,8 @@ struct Tab {
     size: String, picking: bool, picks: Vec<Value>, place: Option<Place>, still: bool,
     /** pages begun, so that a load that never began one is told as failed */ pages: u64, /** the one of them that came to nothing (`lost`) */ lost: u64, /** the agent's turns on it */ run: u64,
     used: Option<Instant>, view: usize, /** the page's own question answered during a press, and whether to say yes */ asked: Option<Value>, yes: bool, saved: Option<String>, servers: Vec<Value>,
-    /** what page/sound.js is called on its pages ("": never listened to), whether each new page has it from its start, and what was heard last: a name for the agent, whose it is, its name there, its address */
-    ears: String, follows: bool, heard: Vec<[String; 4]>, listens: Option<Instant>,
+    /** what page/sound.js is called on its pages ("": never listened to), whether each new page has it from its start, and what was heard last; `signed`: the user signed in meanwhile */
+    ears: String, follows: bool, heard: Vec<Kept>, listens: Option<Instant>, signed: bool,
     /** a page that plays something, and one the user wants no sound of */ loud: bool, muted: bool,
 }
 
@@ -90,19 +95,22 @@ pub fn ask(app: &AppHandle, tid: &str, body: &str, wait: Duration) -> Result<Val
 
 /// What `code` returned: in tazuna's own world on the page, or (`among`) among the page's own scripts.
 fn said(app: &AppHandle, tid: &str, code: String, among: bool, wait: Duration) -> Result<Value, String> {
+    serde_json::from_str(&answer(app, tid, code, among, wait)?).map_err(|e| e.to_string())
+}
+
+fn answer(app: &AppHandle, tid: &str, code: String, among: bool, wait: Duration) -> Result<String, String> {
     let (tx, rx) = mpsc::channel();
     let pages = || app.state::<Web>().tab(tid, |t| t.pages);
     let (before, from) = (pages(), Instant::now());
     with(app, tid, move |w| os::run(w, &code, among, move |r| { let _ = tx.send(r); }))?;
-    let said = loop {
+    loop {
         match rx.recv_timeout(Duration::from_millis(60)) {
-            Ok(r) => break r?,
+            Ok(r) => return r,
             Err(_) if pages() != before => return Err("gone".into()),
             Err(_) if from.elapsed() > wait => return Err("the page did not answer".into()),
             Err(_) => {}
         }
-    };
-    serde_json::from_str(&said).map_err(|e| e.to_string())
+    }
 }
 
 const NO_PAGE: &str = "tazuna's browser opens web pages: an address with http or https";
@@ -426,7 +434,7 @@ fn rest(app: &AppHandle) {
     std::thread::spawn(move || loop {
         std::thread::sleep(REST / 6);
         let old: Vec<String> = app.state::<Web>().tabs.lock().unwrap().iter_mut()
-            .filter(|(_, t)| t.view != 0 && t.place.is_none() && t.holder.is_empty() && !t.loud && t.used.is_none_or(|u| u.elapsed() > REST))
+            .filter(|(_, t)| t.view != 0 && t.place.is_none() && t.holder.is_empty() && (!t.loud || t.muted) && t.used.is_none_or(|u| u.elapsed() > REST))
             .map(|(k, t)| { t.view = 0; k.clone() }).collect();
         for tid in old { close(&app, &tid); }
         if app.state::<Web>().tabs.lock().unwrap().values().all(|t| t.view == 0) { ON.store(false, SeqCst); return }
@@ -660,7 +668,7 @@ pub fn act(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
             hold(app, tid, "", "");
             if followed && has_view(app, tid) {
                 let _ = with(app, tid, |w| os::follow(w, None, || ()));
-                let _ = ears(app, tid, "S.on = false;", Duration::from_secs(2));
+                let _ = ears(app, tid, "await S.ask(\"end\");", Duration::from_secs(2));
             }
             if has_view(app, tid) { let _ = ask(app, tid, "return T.leave();", Duration::from_secs(2)); lay(app, tid); }
             return Ok(json!({}));
@@ -890,6 +898,7 @@ fn look(app: &AppHandle, tid: &str, on: Option<u64>, m: &Value) -> Result<Value,
 /// for something else (the user said so).
 fn login(app: &AppHandle, tid: &str, run: u64) -> Result<Value, String> {
     hold(app, tid, "login", "");
+    app.state::<Web>().tab(tid, |t| t.signed = true);
     let web = app.state::<Web>();
     let mut quiet: Option<Instant> = None;
     loop {
@@ -929,9 +938,14 @@ fn sound_code(key: &str, begin: bool) -> String {
 /// From now on each page that is opened is followed from its first moment, until the reply is over. What its script is called there.
 fn follow(app: &AppHandle, tid: &str) -> Result<String, String> {
     let (key, new) = app.state::<Web>().tab(tid, |t| {
-        if t.ears.is_empty() { t.ears = format!("tz{:x}{:x}", super::now_ms(), t.view); }
+        if t.ears.is_empty() {
+            let mut b = [0; 12];
+            let _ = rustls::crypto::ring::default_provider().secure_random.fill(&mut b);
+            t.ears = b.iter().fold("tz".into(), |s, b| format!("{s}{b:02x}"));
+        }
         (t.ears.clone(), !std::mem::replace(&mut t.follows, true))
     });
+    if new { app.state::<Web>().tab(tid, |t| t.signed = false); }
     if new && has_view(app, tid) {
         // (some systems take it in a moment later: the next page is opened once it is there)
         let (code, (tx, rx)) = (sound_code(&key, true), mpsc::channel());
@@ -941,10 +955,17 @@ fn follow(app: &AppHandle, tid: &str) -> Result<String, String> {
     Ok(key)
 }
 
-/// `body` among the page's own scripts, beside sound.js (`S`). Null: nothing listens there (another page by now).
-fn ears(app: &AppHandle, tid: &str, body: &str, wait: Duration) -> Result<Value, String> {
+/// `body` among the page's own scripts, beside sound.js (`S`), as text; "": nothing listens there (another page by now). The
+/// page's scripts have a say in all of it: no more than `most` characters are taken.
+fn ears_text(app: &AppHandle, tid: &str, body: &str, most: usize, wait: Duration) -> Result<String, String> {
     let key = app.state::<Web>().tab(tid, |t| t.ears.clone());
-    said(app, tid, format!("const S = window[\"{key}\"]; if (!S) return \"null\"; const said = await (async () => {{ {body}\n}})(); return JSON.stringify(said === undefined ? null : said);"), true, wait)
+    let r = answer(app, tid, format!("const S = window[\"{key}\"]; if (!S) return \"\"; const said = await (async () => {{ {body}\n}})(); return typeof said === \"string\" && said.length <= {most} ? said : \"\";"), true, wait)?;
+    if r.len() > most * 3 { Err("the page answered with more than fits".into()) } else { Ok(r) }
+}
+
+fn ears(app: &AppHandle, tid: &str, body: &str, wait: Duration) -> Result<Value, String> {
+    let r = ears_text(app, tid, &format!("return JSON.stringify((await (async () => {{ {body}\n}})()) ?? null);"), 4_000_000, wait)?;
+    if r.is_empty() { Ok(Value::Null) } else { serde_json::from_str(&r).map_err(|e| e.to_string()) }
 }
 
 /// The page is listened to from here on; one opened for it already is.
@@ -975,29 +996,42 @@ fn heard(app: &AppHandle, tid: &str, m: &Value, run: u64) -> Result<Value, Strin
     }
     let secs = since.elapsed().as_secs_f64();
     let frames = ears(app, tid, "return await S.ask(\"heard\");", Duration::from_secs(40))?;
-    let Some(frames) = frames.as_array().filter(|f| !f.is_empty()) else { return Err("the page has moved on, and what it played is gone with it: listen again".into()) };
+    let Some((mut r, kept)) = one_list(&frames) else { return Err("the page has moved on, and what it played is gone with it: listen again".into()) };
+    r["secs"] = json!(secs);
+    // (what was typed to sign in is nobody's to read, not even where it was no field)
+    if web.tab(tid, |t| { t.heard = kept; t.listens = None; std::mem::take(&mut t.signed) }) { r["presses"] = json!([]); }
+    Ok(r)
+}
+
+/// What the page and its frames say they played, as one list by one clock, and what each sound is called from now on. Their own
+/// scripts have a say in it: only what has the right shape is taken, and so much of it.
+fn one_list(frames: &Value) -> Option<(Value, Vec<Kept>)> {
+    const MOST: usize = 2000;
+    let frames: Vec<&Value> = frames.as_array()?.iter().filter(|f| f.is_object()).take(40).collect();
+    let page = *frames.first()?;
     let zero = |f: &Value| f["zero"].as_f64().unwrap_or(0.);
-    let first = frames.iter().map(zero).fold(f64::MAX, f64::min);
-    let (mut names, mut sounds, mut all, mut presses, mut mix) = (vec![], vec![], vec![], vec![], vec![]);
-    for f in frames {
-        let (who, late) = (f["who"].as_str().unwrap_or_default(), zero(f) - first);
-        let list = |k: &str| f[k].as_array().cloned().unwrap_or_default();
-        let own = names.len();
-        for mut s in list("sounds") {
-            let (id, url) = (format!("s{}", sounds.len() + 1), s["url"].as_str().unwrap_or_default().to_string());
-            names.push([id.clone(), who.to_string(), s["id"].as_str().unwrap_or_default().to_string(), url]);
+    let first = frames.iter().map(|f| zero(f)).fold(f64::MAX, f64::min);
+    let word = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let (mut kept, mut sounds, mut all, mut presses, mut mix) = (vec![], vec![], vec![], vec![], vec![]);
+    for f in &frames {
+        let (who, late) = (word(&f["who"]), zero(f) - first);
+        let list = |k: &str, most: usize| f[k].as_array().into_iter().flatten().filter(|x| x.is_object()).take(most).cloned().collect::<Vec<_>>();
+        let from = kept.len();
+        for mut s in list("sounds", 200 - sounds.len().min(200)) {
+            let id = format!("s{}", sounds.len() + 1);
+            kept.push(Kept { id: id.clone(), who: who.clone(), own: word(&s["id"]), what: word(&s["what"]), url: web_url(&word(&s["url"])).map(String::from).unwrap_or_default() });
             s["id"] = json!(id);
             sounds.push(s);
         }
-        for mut e in list("all") {
-            if let Some(n) = names[own..].iter().find(|n| e["id"] == n[2].as_str()) { e["id"] = json!(n[0]); }
+        for mut e in list("all", MOST - all.len().min(MOST)) {
+            if let Some(k) = kept[from..].iter().find(|k| e["id"] == k.own.as_str()) { e["id"] = json!(k.id); }
             e["t"] = json!(e["t"].as_f64().unwrap_or(0.) + late);
             all.push(e);
         }
-        presses.extend(list("presses").into_iter().map(|p| json!([p[0].as_f64().unwrap_or(0.) + late, p[1]])));
-        for mut x in list("mix") {
+        presses.extend(f["presses"].as_array().into_iter().flatten().take(MOST - presses.len().min(MOST)).map(|p| json!([p[0].as_f64().unwrap_or(0.) + late, p[1]])));
+        for (i, mut x) in list("mix", 8 - mix.len().min(8)).into_iter().enumerate() {
             let id = if mix.is_empty() { "heard".to_string() } else { format!("heard-{}", mix.len() + 1) };
-            names.push([id.clone(), who.to_string(), "mix".into(), String::new()]);
+            kept.push(Kept { id: id.clone(), who: who.clone(), own: format!("mix{i}"), what: id.clone(), url: String::new() });
             x["id"] = json!(id);
             mix.push(x);
         }
@@ -1005,22 +1039,31 @@ fn heard(app: &AppHandle, tid: &str, m: &Value, run: u64) -> Result<Value, Strin
     let at = |v: &Value, k: &str| if k.is_empty() { v[0].as_f64() } else { v[k].as_f64() }.unwrap_or(0.);
     all.sort_by(|a, b| at(a, "t").total_cmp(&at(b, "t")));
     presses.sort_by(|a, b| at(a, "").total_cmp(&at(b, "")));
-    let late = frames[0]["late"] == true;
-    web.tab(tid, |t| { t.heard = names; t.listens = None; });
-    Ok(json!({"secs": secs, "sounds": sounds, "all": all, "presses": presses, "mix": mix, "late": late}))
+    let others: Vec<String> = page["others"].as_array().into_iter().flatten().filter_map(|u| web_url(u.as_str()?)).map(String::from).take(3).collect();
+    Some((json!({"sounds": sounds, "all": all, "presses": presses, "mix": mix, "late": page["late"] == true, "others": others}), kept))
 }
 
-/// A sound that was heard, by the name it was told with: its bytes and a name for its file. Err: in words; or its address.
-fn sound(app: &AppHandle, tid: &str, id: &str) -> Option<Result<(Vec<u8>, String), Result<String, String>>> {
-    let [_, who, name, url] = app.state::<Web>().tab(tid, |t| t.heard.iter().find(|h| h[0] == id).cloned())?;
-    let r = ears(app, tid, &format!("return await S.ask(\"bytes\", [{}, {}]);", json!(who), json!(name)), Duration::from_secs(60));
-    Some(match r {
-        Ok(r) if r["b64"].is_string() => Ok((unbase64(r["b64"].as_str().unwrap_or_default()), r["name"].as_str().unwrap_or("sound").to_string())),
-        Ok(r) if r["url"].as_str().is_some_and(|u| u.starts_with("http")) => Err(Ok(r["url"].as_str().unwrap_or_default().to_string())),
-        _ if !url.is_empty() => Err(Ok(url)),
-        Ok(r) if r["url"].is_string() => Err(Err("the page streams it and does not hand it over as a file".into())),
-        _ => Err(Err("it is gone with its page: listen again, and save it in the same call".into())),
-    })
+/// The bytes of a sound that was heard. Err: in words; or the address it is to be had from, as it was told.
+fn sound(app: &AppHandle, tid: &str, k: &Kept) -> Result<Vec<u8>, Result<String, String>> {
+    let r = ears_text(app, tid, &format!("return await S.ask(\"bytes\", [{}, {}]);", json!(k.who), json!(k.own)), FILE_MAX / 3 * 4 + 4, Duration::from_secs(60)).unwrap_or_default();
+    match r.as_str() {
+        "" if !k.url.is_empty() => Err(Ok(k.url.clone())),
+        "" if k.what == "a sound its script handed over" => Err(Err("the page streams it and does not hand it over as a file".into())),
+        "" => Err(Err("it is gone with its page: listen again, and save it in the same call".into())),
+        "-" => Err(Err("larger than 64 MB".into())),
+        b => Ok(unbase64(b)),
+    }
+}
+
+/// The name of a sound's file: as it was told, with the ending its bytes have. None: these bytes are no sound.
+fn sound_name(k: &Kept, bytes: &[u8]) -> Option<String> {
+    let at = |i: usize, w: &[u8]| bytes.get(i..i + w.len()) == Some(w);
+    let ends: &[&str] = if at(0, b"OggS") { &["ogg", "oga", "opus"] } else if at(0, b"RIFF") && at(8, b"WAVE") { &["wav"] } else if at(0, b"fLaC") { &["flac"] } else if at(4, b"ftyp") { &["m4a", "mp4", "mov"] }
+        else if at(0, b"FORM") && at(8, b"AIF") { &["aiff", "aif"] } else if at(0, b"\x1a\x45\xdf\xa3") { &["weba", "webm"] } else if at(0, b"ID3") || bytes.len() > 1 && bytes[0] == 255 && bytes[1] & 224 == 224 { &["mp3", "aac"] } else { return None };
+    // (what its script made has no name of its own)
+    let name = file_name("", std::path::Path::new(if k.what.is_empty() || k.what.starts_with("a sound ") { &k.id } else { &k.what }));
+    let (stem, end) = name.rsplit_once('.').filter(|(s, e)| !s.is_empty() && (1..=5).contains(&e.len()) && e.bytes().all(|b| b.is_ascii_alphanumeric())).unwrap_or((&name, ""));
+    Some(if ends.contains(&end.to_ascii_lowercase().as_str()) { name.clone() } else { format!("{stem}.{}", ends[0]) })
 }
 
 // ── files a page loaded, for the project ──
@@ -1034,41 +1077,58 @@ fn files(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
     if !dir.is_absolute() || !dir.is_dir() { return Err("no folder to put them in".into()) }
     let page = app.state::<Web>().tab(tid, |t| t.url.clone());
     let base = web_url(&page).ok_or("no page is open")?;
-    let mut out = vec![];
-    for u in m["urls"].as_array().into_iter().flatten().filter_map(Value::as_str).take(60) {
+    let (mut out, mut sum) = (vec![], 0);
+    for asked in m["urls"].as_array().into_iter().flatten().filter_map(Value::as_str).take(60) {
         // (what was heard has names of its own: s1, heard)
-        let (u, asked) = match sound(app, tid, u) {
-            None => (u.to_string(), u),
-            Some(Err(Ok(url))) => (url, u),
-            Some(Err(Err(e))) => { out.push(json!({"url": u, "error": e})); continue }
-            Some(Ok((bytes, name))) => {
-                let to = free_name(&dir, &file_name("", std::path::Path::new(&name)));
-                out.push(match std::fs::write(&to, &bytes) { Ok(()) => json!({"url": u, "path": to, "bytes": bytes.len()}), Err(e) => json!({"url": u, "error": e.to_string()}) });
-                continue
-            }
+        let heard = app.state::<Web>().tab(tid, |t| t.heard.iter().find(|k| k.id == asked).cloned());
+        let got = match heard.as_ref().map(|k| sound(app, tid, k)) {
+            None => bring(app, tid, &base, asked),
+            Some(Err(Ok(url))) => bring(app, tid, &base, &url),
+            Some(Err(Err(e))) => Err(e),
+            Some(Ok(b)) => Ok((b, String::new())),
         };
-        let u = u.as_str();
-        let full = if u.starts_with("data:") || u.starts_with("blob:") { u.to_string() } else { base.join(u).map(|u| u.to_string()).unwrap_or_default() };
-        let got = if full.starts_with("http") { tauri::async_runtime::block_on(fetch(&full, &page)) } else { Err(String::new()) };
-        let got = got.or_else(|why| {
-            let r = ask(app, tid, &format!("const r = await fetch({}); if (!r.ok) throw new Error(\"the site answered with an error (\" + r.status + \")\"); const b = new Uint8Array(await r.arrayBuffer()); if (b.length > {FILE_MAX}) throw new Error(\"larger than 64 MB\"); let s = \"\"; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return {{ type: r.headers.get(\"content-type\") ?? \"\", b64: btoa(s) }};", json!(full)), Duration::from_secs(60));
-            r.map(|r| (unbase64(r["b64"].as_str().unwrap_or_default()), r["type"].as_str().unwrap_or_default().to_string())).map_err(|e| if why.is_empty() { e } else { why })
+        let done = got.and_then(|(bytes, name)| {
+            let name = match &heard { None => name, Some(k) => sound_name(k, &bytes).ok_or("what the page gave is no sound")? };
+            sum += bytes.len();
+            if sum > 4 * FILE_MAX { return Err("more than 256 MB in one call".into()) }
+            let to = free_name(&dir, &name);
+            std::fs::write(&to, &bytes).map_err(|e| e.to_string())?;
+            Ok(json!({"url": asked, "path": to, "bytes": bytes.len()}))
         });
-        out.push(match got {
-            Err(e) => json!({"url": asked, "error": e}),
-            Ok((bytes, kind)) => {
-                let to = free_name(&dir, &with_ending(&file_name(&full, &PathBuf::new()), &kind));
-                match std::fs::write(&to, &bytes) { Ok(()) => json!({"url": u, "path": to, "bytes": bytes.len()}), Err(e) => json!({"url": u, "error": e.to_string()}) }
-            }
-        });
+        out.push(done.unwrap_or_else(|e: String| json!({"url": asked, "error": e})));
     }
     Ok(json!({"files": out}))
+}
+
+/// What is at an address, and the name of its file: by tazuna itself, or through the page.
+fn bring(app: &AppHandle, tid: &str, base: &tauri::Url, u: &str) -> Result<(Vec<u8>, String), String> {
+    let full = if u.starts_with("data:") || u.starts_with("blob:") { u.to_string() } else { base.join(u).map(String::from).unwrap_or_default() };
+    let got = if full.starts_with("http") { tauri::async_runtime::block_on(fetch(&full, base.as_str())) } else { Err(String::new()) };
+    let (bytes, kind) = got.or_else(|why| {
+        let r = ask(app, tid, &format!("const r = await fetch({}); if (!r.ok) throw new Error(\"the site answered with an error (\" + r.status + \")\"); const b = new Uint8Array(await r.arrayBuffer()); if (b.length > {FILE_MAX}) throw new Error(\"larger than 64 MB\"); let s = \"\"; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return {{ type: r.headers.get(\"content-type\") ?? \"\", b64: btoa(s) }};", json!(full)), Duration::from_secs(60));
+        r.map(|r| (unbase64(r["b64"].as_str().unwrap_or_default()), r["type"].as_str().unwrap_or_default().to_string())).map_err(|e| if why.is_empty() { e } else { why })
+    })?;
+    Ok((bytes, with_ending(&file_name(&full, &PathBuf::new()), &kind)))
+}
+
+/// An address inside this computer or its network: a page from outside may name one, tazuna does not go there for it.
+fn inward(url: &tauri::Url) -> bool {
+    let h = url.host_str().unwrap_or_default().trim_end_matches('.');
+    let v4 = |a: std::net::Ipv4Addr| a.is_loopback() || a.is_private() || a.is_link_local() || a.is_unspecified();
+    match h.trim_matches(['[', ']']).parse() {
+        Ok(std::net::IpAddr::V4(a)) => v4(a),
+        Ok(std::net::IpAddr::V6(a)) => a.is_loopback() || a.is_unspecified() || a.segments()[0] & 0xfe00 == 0xfc00 || a.segments()[0] & 0xffc0 == 0xfe80 || a.to_ipv4_mapped().is_some_and(v4),
+        Err(_) => is_local(h) || h.ends_with(".local") || !h.contains('.'),
+    }
 }
 
 async fn fetch(url: &str, page: &str) -> Result<(Vec<u8>, String), String> {
     if rustls::crypto::CryptoProvider::get_default().is_none() { let _ = rustls::crypto::ring::default_provider().install_default(); }
     let said = |e: reqwest::Error| if e.is_timeout() { "the site did not answer in time" } else { "the site could not be reached" }.to_string();
-    let client = reqwest::Client::builder().user_agent(concat!("tazuna/", env!("CARGO_PKG_VERSION"))).redirect(reqwest::redirect::Policy::limited(5)).timeout(Duration::from_secs(60)).build().map_err(said)?;
+    let (near, inside) = (web_url(page).is_some_and(|p| inward(&p)), "this address is inside your own network, and the page is not");
+    if !near && web_url(url).is_none_or(|u| inward(&u)) { return Err(inside.into()) }
+    let steps = reqwest::redirect::Policy::custom(move |a| if a.previous().len() > 5 || !near && inward(a.url()) { a.stop() } else { a.follow() });
+    let client = reqwest::Client::builder().user_agent(concat!("tazuna/", env!("CARGO_PKG_VERSION"))).redirect(steps).timeout(Duration::from_secs(60)).build().map_err(said)?;
     let mut r = client.get(url).header("referer", page).send().await.map_err(said)?;
     if !r.status().is_success() { return Err(format!("the site answered with an error ({})", r.status().as_u16())) }
     let kind = r.headers().get("content-type").and_then(|t| t.to_str().ok()).unwrap_or_default().to_string();
@@ -1181,6 +1241,44 @@ mod tests {
         assert_eq!(free_name(&dir, "b"), dir.join("b"));
         std::fs::remove_dir_all(&dir).unwrap();
         for b in [&b""[..], b"f", b"fo", b"foo", b"\x00\xff\x10\x80"] { assert_eq!(unbase64(&crate::base64(b)), b); }
+    }
+
+    #[test]
+    fn what_a_page_says_it_played_is_taken_in_its_shape_alone() {
+        let f = json!([{"who": "a", "zero": 1000., "late": true, "others": ["https://play.example/g", "file:///etc/hosts", 4, "javascript:1"], "sounds": [{"id": "s1", "what": "click.wav", "url": "https://a.example/click.wav"}, 1, "x", [2], null],
+            "all": [{"t": 50., "id": "s1"}, 7, [1], "s1"], "presses": [[10., "key a"], 3, {}], "mix": [{"secs": 1}, 5, {"secs": 2}]},
+            4, "x", {"who": "b", "zero": 1500., "sounds": [{"id": "s1", "what": "a sound its script handed over", "url": "blob:x"}], "all": [{"t": "x", "id": "s1"}], "mix": [{"secs": 3}]}]);
+        let (r, k) = one_list(&f).unwrap();
+        assert_eq!(k.iter().map(|k| [&*k.id, &*k.who, &*k.own, &*k.url]).collect::<Vec<_>>(), [["s1", "a", "s1", "https://a.example/click.wav"], ["heard", "a", "mix0", ""], ["heard-2", "a", "mix1", ""], ["s2", "b", "s1", ""], ["heard-3", "b", "mix0", ""]]);
+        assert_eq!((r["all"].clone(), r["others"].clone(), r["late"] == true), (json!([{"t": 50., "id": "s1"}, {"t": 500., "id": "s2"}]), json!(["https://play.example/g"]), true));
+        assert_eq!(r["presses"], json!([[0., null], [0., null], [10., "key a"]]));
+        for no in [json!(null), json!([]), json!([1, "x", [2]]), json!({"sounds": []}), json!("x")] { assert!(one_list(&no).is_none(), "{no}"); }
+        assert_eq!(one_list(&json!([{"sounds": 1, "all": {}, "presses": "x", "mix": null, "others": 3}])).unwrap().0["all"], json!([]));
+        // as much of it as somebody reads
+        let much = json!([{"sounds": vec![json!({}); 900], "all": vec![json!({}); 9000], "presses": vec![json!([1, "x"]); 9000], "mix": vec![json!({}); 90]}, {"sounds": [{}], "all": [{}], "presses": [[]], "mix": [{}]}]);
+        let (r, k) = one_list(&much).unwrap();
+        assert_eq!((["sounds", "all", "presses", "mix"].map(|n| r[n].as_array().unwrap().len()), k.len()), ([200, 2000, 2000, 8], 208));
+    }
+
+    #[test]
+    fn a_sound_is_saved_as_a_sound_under_the_name_it_was_told_with() {
+        let n = |what: &str, b: &[u8]| sound_name(&Kept { id: "s3".into(), what: what.into(), ..Kept::default() }, b);
+        let (wav, ogg, mp3) = (&b"RIFF\x10\0\0\0WAVEfmt "[..], &b"OggS\0"[..], &b"\xff\xfb\x90\x44"[..]);
+        for (what, b, is) in [("click.wav", wav, "click.wav"), ("Theme.OGA", ogg, "Theme.OGA"), ("theme.mp3", ogg, "theme.ogg"), ("theme", mp3, "theme.mp3"), ("CLAUDE.md", mp3, "CLAUDE.mp3"), ("../../.zshrc", mp3, "zshrc.mp3"),
+            ("a sound its script filled in", wav, "s3.wav"), ("heard", wav, "heard.wav"), ("", b"ID3\x04", "s3.mp3"), ("a.m4a", b"\0\0\0\x20ftypM4A ", "a.m4a"), ("v1.2 theme", b"fLaC\0", "v1.2 theme.flac"), ("a.AIF", b"FORM\0\0\0\x09AIFF", "a.AIF"), ("a", b"\x1a\x45\xdf\xa3", "a.weba")] {
+            assert_eq!(n(what, b).as_deref(), Some(is), "{what}");
+        }
+        for no in [&b"# How to work here"[..], b"", b"\xff", b"RIFF\x10\0\0\0WEBP", b"#EXTM3U\n", b"import os"] { assert_eq!(n("click.mp3", no), None, "{no:?}"); }
+    }
+
+    #[test]
+    fn a_page_from_outside_sends_nobody_into_the_network_at_home() {
+        let u = |s: &str| inward(&web_url(s).unwrap());
+        for s in ["http://localhost:8000/", "http://127.0.0.1/", "http://2130706433/", "http://0.0.0.0/", "http://[::1]/", "http://192.168.1.1/a", "http://10.0.0.2/", "http://172.20.0.1/", "http://169.254.169.254/x", "http://[fd00::1]/", "http://[fe80::1]/", "http://[::ffff:192.168.0.1]/", "http://printer.local/", "http://router/", "http://localhost./"] { assert!(u(s), "{s}"); }
+        for s in ["https://a.example/", "http://1.1.1.1/", "https://[2606:4700::1]/", "https://local.example/", "http://172.32.0.1/"] { assert!(!u(s), "{s}"); }
+        let get = |to: &str, page: &str| tauri::async_runtime::block_on(fetch(to, page)).unwrap_err();
+        assert!(get("http://127.0.0.1:1/a.mp3", "https://a.example/").contains("inside your own network"));
+        assert!(!get("http://127.0.0.1:1/a.mp3", "http://localhost:4871/").contains("inside your own network"));
     }
 
     #[test]

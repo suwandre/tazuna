@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { js, later, ok, end, until, text, press, say, log, shot, dir } from "./chat.mjs";
 import { SOUNDS } from "./servers.mjs";
 await say("hear please");
-ok("it asks before it saves", await until(`return /Save this into the project\\?[\\s\\S]*2 files from localhost:4871 into assets/.test(document.querySelector("[data-asking]")?.innerText ?? "")`, 30000), await text()); await later(1000); await press("/^Save$/", "[data-asking] button");
+ok("it asks before it saves", await until(`return /Save this into the project\\?[\\s\\S]*2 sounds from localhost:4871 into assets/.test(document.querySelector("[data-asking]")?.innerText ?? "")`, 30000), await text()); await later(1000); await press("/^Save$/", "[data-asking] button");
 ok("it is done", await until(`return /all of it in/.test(document.body.innerText)`, 30000), await text());
 const told = log().flatMap((l) => l.last).map((m) => (typeof m.content === "string" ? m.content : JSON.stringify(m.content ?? ""))).filter((t) => /listened for/.test(t)).at(-1) ?? "";
 ok("the model is told in words", /2\. listened for [\d.]+ s, 3 sounds were played/.test(told) && /s1 click\.wav \(0\.25 s, 22 KB\) http:\/\/localhost:4871\/click\.wav: peak -\d+ dB/.test(told) && /press on “Tone”: square 440 Hz → 220 Hz in 0\.1 s/.test(told) && /heard: [\d.]+ s of what its scripts played/.test(told), told.slice(0, 1800)); console.log(`   ${told.slice(0, told.indexOf("\n\nHow this page")).length} characters of it\n${told.slice(0, 1400).replace(/^/gm, "   | ")}`);

@@ -1,11 +1,16 @@
 // What a page plays, taken where it makes it: the files its sounds come from, byte for byte; what its scripts make themselves as
 // the recipe (tones, times, volumes, filters); and the mix of it. Unlike read.js and design.js this has to run among the page's
 // own scripts, so it is put there only once somebody listens. Nothing is changed in what the page hears of itself. `$key` is a
-// name of this view's own. A call or a microphone is never recorded.
+// name of this view's own. A call or a microphone is never recorded. The page can see all of this and call it: it holds what
+// the page has anyway, and nothing it says is taken as it is (web.rs, `heard`).
 (() => {
+  "use strict";
   const KEY = "$key"; if (Object.hasOwn(window, KEY)) return;
-  const own = Object.getOwnPropertyDescriptor, now = () => performance.now(), Ctx = window.BaseAudioContext ?? window.AudioContext, KEEP = 64e6, MIX = 60;
-  const S = { who: Math.random().toString(36).slice(2, 10), on: false, from: 0, last: 0, loud: 0, all: [], sounds: [], presses: [], held: [], with: new Set(), mix: new Map(), kept: 0, live: new WeakSet(), late: document.readyState !== "loading", };
+  // A frame of another site is let be: what is typed and played there is nothing for the page around it, and that page could ask
+  // for it as well as tazuna. It is told with its address (`others`), to be opened by itself.
+  for (let w = window; w !== w.parent; w = w.parent) if (!w.frameElement) return;
+  const own = Object.getOwnPropertyDescriptor, now = () => performance.now(), Ctx = window.BaseAudioContext ?? window.AudioContext, KEEP = 64e6, MIX = 60, BIG = "-";
+  const S = { who: Math.random().toString(36).slice(2, 10), on: false, from: 0, last: 0, loud: 0, all: [], sounds: [], presses: [], held: [], with: new Set(), mix: new Map(), kept: 0, copies: [], done: false, live: new WeakSet(), late: document.readyState !== "loading" };
   Object.defineProperty(window, KEY, { value: S });
   /** `o[k]` with something done beside it: never in its way, whatever happens there. */
   const beside = (o, k, before, after) => { const d = o && own(o, k), was = d?.value; if (typeof was !== "function") return; const f = { [k](...a) { let x; try { x = before?.(this, a); } catch { /* the page goes first */ } const r = Reflect.apply(was, this, a); try { after?.(this, a, r, x); } catch { /* the page goes first */ } return r; } }[k]; Object.defineProperty(f, "length", { value: was.length }); Object.defineProperty(o, k, { ...d, value: f }); };
@@ -21,7 +26,7 @@
   beside(Ctx?.prototype, "decodeAudioData", (c, a) => {
     const b = a[0]; if (!(b instanceof ArrayBuffer)) return null;
     // (taken now: decoding empties it)
-    const f = { url: from.get(b) ?? "", size: b.byteLength, bytes: S.kept + b.byteLength <= KEEP ? b.slice(0) : null }; if (f.bytes) S.kept += b.byteLength;
+    const f = { url: from.get(b) ?? "", size: b.byteLength, bytes: !S.done && S.kept + b.byteLength <= KEEP ? b.slice(0) : null }; if (f.bytes) { S.kept += b.byteLength; S.copies.push(f); }
     if (typeof a[1] === "function") { const say = a[1]; a[1] = function (x) { got(x, f); return say.apply(this, arguments); }; }
     return f;
   }, (_, __, p, f) => { if (f) p?.then?.((b) => got(b, f), () => {}); });
@@ -29,25 +34,27 @@
   // ── how it is played: the way from a source to the loudspeaker, and what is set along it ──
   // (`held`: WebKit lets go of a value's own object while its sound still plays, and its plan would go with it)
   const ways = new WeakMap(), plans = new WeakMap(), PARAMS = ["gain", "frequency", "detune", "Q", "playbackRate", "delayTime", "pan", "offset"];
+  const part = AudioNode.prototype.disconnect;
+  // (it has to lead somewhere to run. Not to the loudspeaker: WebKit takes a page for one that plays as long as this is there)
+  const run = (m, on) => { if (m.on === on) return; m.on = on; Reflect.apply(on ? real : part, m.p, [m.end]); };
   const tap = (c) => {
     if (S.mix.has(c)) return S.mix.get(c);
-    const p = c.createScriptProcessor(16384, 2, 2), m = { p, rate: c.sampleRate, parts: [], n: 0, begun: 0, next: 0, holes: 0, loud: false };
+    const p = c.createScriptProcessor(16384, 2, 2), m = { p, on: false, end: c.createAnalyser(), rate: c.sampleRate, parts: [], n: 0, begun: 0, next: 0, holes: 0, loud: false };
     p.onaudioprocess = (e) => {
       if (!S.on || S.live.has(c) || m.n > MIX * m.rate) return;
       const at = e.playbackTime; if (m.parts.length && at - m.next > 0.02) m.holes++; else if (!m.parts.length) m.begun = now() - S.from; m.next = at + e.inputBuffer.duration;
       const two = [0, 1].map((i) => new Float32Array(e.inputBuffer.getChannelData(i))); m.parts.push(two); m.n += e.inputBuffer.length;
       if (two.some((d) => d.some((v) => v > 1e-4 || v < -1e-4))) { S.loud = now(); m.loud = true; }
     };
-    // (it has to lead somewhere to run. Not to the loudspeaker: WebKit takes a page for one that plays as long as this is there)
-    m.end = c.createAnalyser(); Reflect.apply(real, p, [m.end]); S.mix.set(c, m); return m;
+    S.mix.set(c, m); if (!S.done) run(m, true); return m;
   };
   const ends = (n) => n instanceof AudioDestinationNode && n.context instanceof AudioContext;
-  beside(AudioNode.prototype, "connect", null, (n, [to]) => { if (!ways.has(n)) ways.set(n, new Set()); ways.get(n).add(to); if (ends(to)) Reflect.apply(real, n, [tap(n.context).p]); });
-  const part = AudioNode.prototype.disconnect;
+  // (somebody's voice, however it came in: from then on nothing of this sound is kept)
+  const voice = (n) => { const c = n.context; if (S.live.has(c) || !((window.MediaStreamAudioSourceNode && n instanceof MediaStreamAudioSourceNode) || (n instanceof MediaElementAudioSourceNode && n.mediaElement.srcObject))) return; S.live.add(c); const m = S.mix.get(c); if (m) { run(m, false); m.parts = []; S.mix.delete(c); } note({ kind: "live" }); };
+  beside(AudioNode.prototype, "connect", null, (n, [to]) => { voice(n); if (!ways.has(n)) ways.set(n, new Set()); ways.get(n).add(to); if (ends(to) && !S.live.has(n.context)) Reflect.apply(real, n, [tap(n.context).p]); });
   beside(AudioNode.prototype, "disconnect", null, (n, [to]) => { if (to === undefined || typeof to === "number") ways.delete(n); else { ways.get(n)?.delete(to); if (ends(to) && S.mix.has(n.context)) Reflect.apply(part, n, [S.mix.get(n.context).p]); } });
   for (const [k, how] of [["setValueAtTime", "set"], ["linearRampToValueAtTime", "line"], ["exponentialRampToValueAtTime", "curve"], ["setTargetAtTime", "near"], ["setValueCurveAtTime", "list"]])
     beside(AudioParam.prototype, k, null, (p, a) => { if (!S.on) return; const l = plans.get(p) ?? []; if (!l.length) { plans.set(p, l); if (S.held.length < 20000) S.held.push(p); } if (l.length < 24) l.push([how, how === "list" ? a[0][a[0].length - 1] : a[0], a[1], a[2]]); });
-  for (const k of ["createMediaStreamSource"]) beside(AudioContext.prototype, k, null, (c) => { S.live.add(c); S.mix.delete(c); note({ kind: "live" }); });
 
   // (what the page set is told as it is, but for the noise of its 32 bits; what was measured here, in two or three digits)
   const round = (v, n = 6) => (Number.isFinite(v) ? String(Number(v.toPrecision(n))) : "?"), set = (s) => (s >= 60 ? secs(s) : `${Number(s.toFixed(3))} s`), secs = (s) => (s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")} min` : `${round(s, s < 1 ? 2 : 3)} s`);
@@ -87,7 +94,6 @@
     if (b.duration >= 4) { const o = env.map((v, i) => Math.max(0, v - (env[i - 1] ?? 0))), per = r / hop, sum = (l) => { let s = 0; for (let i = l; i < o.length; i++) s += o[i] * o[i - l]; return s / (o.length - l); }, zero = sum(0); let best = [0, 0]; for (let bpm = 60; bpm <= 180; bpm++) { const v = sum(Math.round((60 / bpm) * per)); if (v > best[1]) best = [bpm, v]; } if (best[1] > zero * 0.15) out.push(`about ${best[0]} beats a minute`); const q = env.reduce((s, v) => s + v * v, 0) / env.length; out.push(`on average ${db(Math.sqrt(q))} dB`); }
     return out.join(", ");
   };
-  const kind = (b) => { const u = new Uint8Array(b, 0, Math.min(12, b.byteLength)), s = String.fromCharCode(...u); return s.startsWith("OggS") ? "ogg" : s.startsWith("RIFF") ? "wav" : s.startsWith("fLaC") ? "flac" : s.slice(4, 8) === "ftyp" ? "m4a" : s.startsWith("ID3") || (u[0] === 255 && (u[1] & 224) === 224) ? "mp3" : u[0] === 26 && u[1] === 69 ? "weba" : ""; };
   const wav = (parts, rate) => { // 24 bits: more than there is to hear, and every program reads it
     const ch = parts[0].length, n = parts.reduce((s, p) => s + p[0].length, 0), v = new DataView(new ArrayBuffer(44 + n * ch * 3)), t = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
     t(0, "RIFF"); v.setUint32(4, 36 + n * ch * 3, true); t(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, ch, true); v.setUint32(24, rate, true); v.setUint32(28, rate * ch * 3, true); v.setUint16(32, ch * 3, true); v.setUint16(34, 24, true); t(36, "data"); v.setUint32(40, n * ch * 3, true);
@@ -103,7 +109,7 @@
     note(e); setTimeout(() => {
       const w = way(n, at);
       if (n instanceof AudioBufferSourceNode) {
-        const b = n.buffer; if (!b) { e.kind = "nothing"; return; } const f = files.get(b), s = sound(b, () => ({ what: f ? name(f.url) || `a sound of the page's` : "a sound its script filled in", url: f?.url ?? "", size: f?.size, bytes: () => f?.bytes ?? wav([Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i))], b.sampleRate), ending: () => (f?.bytes ? kind(f.bytes) : "wav"), long: b.duration, about: about(b) }));
+        const b = n.buffer; if (!b) { e.kind = "nothing"; return; } const f = files.get(b), s = sound(b, () => ({ what: f ? name(f.url) || `a sound of the page's` : "a sound its script filled in", url: f?.url ?? "", size: f?.size, f, bytes: () => f?.bytes ?? (/^https?:/.test(f?.url) ? null : b.length * b.numberOfChannels * 3 > KEEP ? BIG : wav([Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i))], b.sampleRate)), long: b.duration, about: about(b) }));
         if (n.loop) w.unshift(n.loopEnd ? `loops ${round(n.loopStart)} to ${round(n.loopEnd)} s` : "loops"); const v = said(n.playbackRate, at); if (v !== "1") w.unshift(`speed ${v}`); if (n.detune?.value) w.unshift(`${round(n.detune.value)} cents`); Object.assign(e, { kind: "file", id: s?.id });
       } else { const osc = n instanceof OscillatorNode; Object.assign(e, { kind: "tone", text: osc ? `${n.type === "custom" ? "a wave of its own" : n.type} ${said(n.frequency, at, " Hz")}${n.detune.value ? `, ${round(n.detune.value)} cents` : ""}` : "a steady value" }); if (n.__end) w.push(`${set(n.__end - at)} long`); }
       e.way = w.join(", ");
@@ -114,31 +120,40 @@
   const plays = (m) => { if (!S.on) return null; if (m.srcObject) return note({ kind: "live" }); const u = m.currentSrc || m.src; if (!u) return null; const s = sound(u, () => ({ what: /^(blob|data):/.test(u) ? "a sound its script handed over" : name(u), url: u, el: m, long: m.duration })); if (S.all.some((e) => e.id === s?.id && e.el === m && S.last - S.from - e.t < 80 && now() - S.last < 80)) return null; return note({ kind: "file", id: s?.id, el: m, way: [m.muted ? "muted" : m.volume !== 1 ? `volume ${round(m.volume)}` : "", m.loop ? "loops" : "", m.playbackRate !== 1 ? `speed ${round(m.playbackRate)}` : "", m.localName === "video" ? "with a video" : ""].filter(Boolean).join(", ") }); };
   beside(HTMLMediaElement.prototype, "play", null, (m, _, p) => { const e = plays(m); if (e) p?.catch?.((x) => { if (x?.name !== "AbortError") e.not = x?.name === "NotAllowedError" ? "not played: the page has to be pressed first" : "could not be played"; }); }); addEventListener("play", (e) => { if (e.target instanceof HTMLMediaElement) plays(e.target); }, true);
   if (window.speechSynthesis) beside(SpeechSynthesis.prototype, "speak", null, (_, [u]) => note({ kind: "tone", text: `the system's voice: “${String(u.text).slice(0, 200)}”`, way: [u.voice?.name, u.rate !== 1 ? `speed ${round(u.rate)}` : "", u.pitch !== 1 ? `pitch ${round(u.pitch)}` : ""].filter(Boolean).join(", ") }));
-  for (const k of ["pointerdown", "keydown"]) addEventListener(k, (e) => { if (!S.on || !e.isTrusted || e.repeat) return; const x = k === "keydown" ? `key ${e.key}` : (e.target?.closest?.("button,a,[role=button],input") ?? e.target)?.innerText?.trim().slice(0, 40); S.presses.push([now() - S.from, x ? (k === "keydown" ? x : `press on “${x.replace(/\s+/g, " ")}”`) : "press"]); }, true);
+  // (which key is told of a game, never of a field; an element of the page's own making may be one)
+  const pressed = (e) => { const t = e.composedPath()[0] ?? e.target; return t?.isContentEditable || /^(?:input|textarea|select)$|-/.test(t?.localName ?? "") ? "a key" : `key ${e.key}`; };
+  for (const k of ["pointerdown", "keydown"]) addEventListener(k, (e) => { if (!S.on || !e.isTrusted || e.repeat) return; const x = k === "keydown" ? pressed(e) : (e.target?.closest?.("button,a,[role=button],input") ?? e.target)?.innerText?.trim().slice(0, 40); S.presses.push([now() - S.from, x ? (k === "keydown" ? x : `press on “${x.replace(/\s+/g, " ")}”`) : "press"]); }, true);
 
   // ── asked by tazuna ──
-  S.begin = () => { Object.assign(S, { on: true, from: now(), last: 0, loud: 0, all: [], presses: [], held: [], sounds: [] }); for (const m of S.mix.values()) Object.assign(m, { parts: [], n: 0, holes: 0, loud: false }); for (const m of document.querySelectorAll("audio, video")) if (!m.paused && !m.ended) plays(m); };
+  S.begin = () => { Object.assign(S, { on: true, done: false, from: now(), last: 0, loud: 0, all: [], presses: [], held: [], sounds: [] }); for (const m of S.mix.values()) { Object.assign(m, { parts: [], n: 0, holes: 0, loud: false }); run(m, true); } for (const m of document.querySelectorAll("audio, video")) if (!m.paused && !m.ended) plays(m); };
+  /** Over: nothing is followed, copied or recorded any more. What was told can still be saved. */
+  S.end = () => { const told = new Set(S.sounds.map((s) => s.f)); Object.assign(S, { on: false, done: true, held: [] }); S.copies = S.copies.filter((f) => { if (told.has(f)) return true; S.kept -= f.size; f.bytes = null; return false; }); for (const m of S.mix.values()) run(m, false); };
+  addEventListener("pagehide", () => S.end());
   /** How long nothing has been heard (0: something plays), and how much was begun. */
   S.quiet = () => ({ for: S.all.some((e) => e.el && !e.el.paused && !e.el.ended && !e.not) ? 0 : S.last ? now() - Math.max(S.last, S.loud) : null, n: S.all.length });
-  /** What the frames of the page answer, those that listen too (each says so to the page around it). */
-  const frames = async (what, arg) => (await Promise.all(Array.from({ length: Math.min(window.length, 40) }, (_, i) => new Promise((r) => { const c = new MessageChannel(), t = setTimeout(() => r(null), what === "quiet" ? 150 : what === "begin" ? 400 : 20000), stop = () => { clearTimeout(t); r(null); }; c.port1.onmessage = (e) => { clearTimeout(t); r(e.data); }; if (!S.with.has(window[i]) && what !== "begin") return stop(); try { window[i].postMessage({ [KEY]: what, arg }, "*", [c.port2]); } catch { stop(); } })))).filter((x) => x != null).flat();
-  addEventListener("message", (e) => { const d = e.data; if (!d || typeof d !== "object" || !Object.hasOwn(d, KEY)) return; e.stopImmediatePropagation(); if (d[KEY] === "here") { if (e.source) S.with.add(e.source); return; } if (e.ports[0] && e.source === parent) Promise.resolve(S.ask(d[KEY], d.arg)).then((r) => e.ports[0].postMessage(r)); }, true);
-  if (parent !== window) try { parent.postMessage({ [KEY]: "here" }, "*"); } catch { /* it is gone */ }
+  /** What the frames of the same site answer: each is entered in the page around it, and asked directly. */
+  const frames = async (what, arg) => { for (const w of S.with) if (w.closed) S.with.delete(w); return (await Promise.all([...S.with].slice(0, 40).map(async (w) => { try { return await Promise.race([w[KEY]?.ask(what, arg), new Promise((r) => setTimeout(r, 20000))]); } catch { S.with.delete(w); return null; } }))).filter((x) => x != null).flat(); };
+  if (parent !== window) parent[KEY]?.with.add(window);
+  /** Frames of other sites that are more than an advertisement. */
+  const others = () => [...document.querySelectorAll("iframe")].filter((f) => { const r = f.getBoundingClientRect(); return !f.contentDocument && /^https?:/.test(f.src) && r.width >= 400 && r.height >= 300; }).slice(0, 3).map((f) => f.src);
   const heard = async () => {
     S.on = false; await new Promise((r) => setTimeout(r, 80));
-    // (what an element plays is a file: read once more where the site lets its page, to say what it is like)
-    for (const s of S.sounds.filter((s) => s.el).slice(0, 12)) try { const b = await (await fetch(s.url, { signal: AbortSignal.timeout(4000) })).arrayBuffer(), f = b.slice(0), x = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(b); Object.assign(s, { about: about(x), long: x.duration, size: f.byteLength, bytes: () => f, ending: () => kind(f) }); } catch { s.long = Number.isFinite(s.el.duration) ? s.el.duration : s.long; }
-    const mix = [...S.mix.values()]; return { who: S.who, zero: performance.timeOrigin + S.from, sounds: S.sounds.map((s) => ({ id: s.id, what: s.what, url: /^https?:/.test(s.url ?? "") ? s.url : "", size: s.size, long: s.long, about: s.about })), all: S.all.filter((e) => e.kind).map(({ t, kind, id, text, way, not }) => ({ t, kind, id, text, way, not })), presses: S.presses, late: S.late, mix: mix.filter((m) => m.loud).map((m) => ({ secs: m.n / m.rate, holes: m.holes })) };
+    // (what an element plays is a file: read once more where the site lets its page, to say what it is like. Not an hour of it:
+    // unpacked it is ten times its size and more)
+    for (const s of S.sounds.filter((s) => s.el).slice(0, 12)) try { if (!(s.el.duration < 900)) throw 0; const b = await (await fetch(s.url, { signal: AbortSignal.timeout(4000) })).arrayBuffer(); if (b.byteLength > 32e6) throw 0; const f = b.slice(0), x = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(b); Object.assign(s, { about: about(x), long: x.duration, size: f.byteLength, bytes: () => f }); } catch { s.long = Number.isFinite(s.el.duration) ? s.el.duration : s.long; }
+    const mix = [...S.mix.values()]; return { who: S.who, zero: performance.timeOrigin + S.from, sounds: S.sounds.map((s) => ({ id: s.id, what: s.what, url: /^https?:/.test(s.url ?? "") ? s.url : "", size: s.size, long: s.long, about: s.about })), all: S.all.filter((e) => e.kind).map(({ t, kind, id, text, way, not }) => ({ t, kind, id, text, way, not })), presses: S.presses.slice(-2000), late: S.late, others: others(), mix: mix.filter((m) => m.loud).map((m) => ({ secs: m.n / m.rate, holes: m.holes })) };
   };
   const b64 = (b) => { const u = new Uint8Array(b); let s = ""; for (let i = 0; i < u.length; i += 32766) s += btoa(String.fromCharCode(...u.subarray(i, i + 32766))); return s; };
   S.ask = async (what, arg) => {
     if (what === "begin") { S.begin(); await frames(what); return true; }
-    if (what === "quiet") { return [S.quiet(), ...(await frames(what))]; }
-    if (what === "heard") return [await heard(), ...(await frames(what))];
-    if (what === "bytes") { // arg: [whose, "s1" or "mix"]
-      if (arg[0] !== S.who) return (await frames(what, arg))[0] ?? null;
-      if (arg[1] === "mix") { const m = [...S.mix.values()].filter((m) => m.loud).sort((a, b) => b.n - a.n)[0]; return m ? { b64: b64(wav(m.parts, m.rate)), type: "audio/wav", name: "heard.wav" } : null; }
-      const s = S.sounds.find((s) => s.id === arg[1]), b = s?.bytes?.(); if (!b) return s?.url ? { url: s.url } : null; const e = s.ending(), n = /\.[a-z0-9]{2,5}$/i.test(s.what) ? s.what : `${/^a sound/.test(s.what) ? s.id : s.what}.${e || "bin"}`; return { b64: b64(b), name: n }; }
+    if (what === "end") { S.end(); await frames(what); return true; }
+    if (what === "quiet") return [S.quiet(), ...(await frames(what))];
+    // (none: listened to once, and over)
+    if (what === "heard") return S.done ? [] : [await heard(), ...(await frames(what))];
+    if (what === "bytes") { // arg: [whose, "s1" or "mix0", the first of its recordings]; "": none, "-": more than is handed over
+      if (arg[0] !== S.who) return (await frames(what, arg)).find((x) => x) ?? "";
+      const k = /^mix(\d+)$/.exec(arg[1]), m = k && [...S.mix.values()].filter((m) => m.loud)[+k[1]], b = m ? wav(m.parts, m.rate) : S.sounds.find((s) => s.id === arg[1])?.bytes?.(); return !b ? "" : b === BIG || b.byteLength > KEEP ? BIG : b64(b);
+    }
   };
   if ($begin) S.begin();
 })();

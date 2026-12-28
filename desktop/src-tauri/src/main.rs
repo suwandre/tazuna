@@ -1058,7 +1058,8 @@ async fn read_file(path: String, cwd: Option<String>, extra_dirs: Option<Vec<Str
 }
 
 /// A sound file of the project, its bytes, for the preview to play (components/Sound.tsx): inside the project as `read_file`,
-/// by its extension, up to 64 MB (what the browser saves at most).
+/// by its extension, up to 64 MB (what the browser saves at most). It is unpacked whole there: a packed file of an hour would
+/// take a gigabyte, so one that is longer than about 15 minutes is for another program.
 #[tauri::command]
 async fn sound_data(path: String, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<tauri::ipc::Response, String> {
     let (_, real) = resolve_project_file(&path, cwd, extra_dirs)?;
@@ -1067,7 +1068,20 @@ async fn sound_data(path: String, cwd: Option<String>, extra_dirs: Option<Vec<St
     let meta = std::fs::metadata(&real).map_err(|e| e.to_string())?;
     if !meta.is_file() { return Err("not a regular file".into()); }
     if meta.len() > 64 << 20 { return Err("larger than 64 MB".into()); }
-    std::fs::read(&real).map(tauri::ipc::Response::new).map_err(|e| e.to_string())
+    let bytes = std::fs::read(&real).map_err(|e| e.to_string())?;
+    if long_sound(kind.as_deref().unwrap_or_default(), &bytes) { return Err("it is too long for this player".into()); }
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+/// By what a file says of itself (FLAC, which can pack hours of silence into nothing), else by its size.
+fn long_sound(kind: &str, b: &[u8]) -> bool {
+    if b.starts_with(b"fLaC") {
+        let Some(h) = b.get(18..26) else { return true };
+        let h = h.iter().fold(0u64, |n, b| n << 8 | u64::from(*b));
+        let (rate, all) = (h >> 44, h & ((1 << 36) - 1));
+        return all == 0 || rate == 0 || all / rate > 900;
+    }
+    b.len() > 20 << 20 && !matches!(kind, "wav" | "aif" | "aiff")
 }
 
 /// A path as an editor (and a person) reads it: Windows' real paths start with `\\\\?\\`, which editors take for a file of that name.
@@ -2729,6 +2743,19 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_sound_too_long_to_unpack_is_for_another_program() {
+        use super::long_sound;
+        // 44.1 kHz, two channels, 16 bits, and how many samples it says it has
+        let flac = |rate: u64, all: u64| { let mut b = b"fLaC\0\0\0\x22".to_vec(); b.extend([0; 10]); b.extend((rate << 44 | 1 << 41 | 15 << 36 | all).to_be_bytes()); b.extend([0; 16]); b };
+        for (b, is) in [(flac(44100, 44100 * 200), false), (flac(44100, 44100 * 901), true), (flac(44100, (1 << 36) - 1), true), (flac(44100, 0), true), (flac(0, 9), true), (b"fLaC\0".to_vec(), true)] { assert_eq!(long_sound("flac", &b), is, "{b:?}"); }
+        let much = vec![0; (20 << 20) + 1];
+        for (kind, is) in [("mp3", true), ("ogg", true), ("m4a", true), ("flac", true), ("wav", false), ("aiff", false)] { assert_eq!(long_sound(kind, &much), is, "{kind}"); }
+        assert!(!long_sound("mp3", &much[1..]) && !long_sound("mp3", b""));
+        // (its bytes say what it is, not its ending)
+        assert!(long_sound("wav", &flac(44100, 0)));
+    }
+
     /// A picture on the web: one by its bytes, whatever its name or type; a page, an error, a huge one and another scheme are
     /// refused in words; nothing but tazuna's name goes along.
     #[test]
