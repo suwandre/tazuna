@@ -5,11 +5,15 @@ each a folder in `~/.config/tazuna/desktop/plugins/<id>/` (the id: lowercase let
 `manifest.json`: `{"title": "...", "description": "one line: what it does", "api": 1}`.
 
 - A **panel** (`index.html`) is a card in the right column that shows the conversation's numbers. It is sandboxed: it
-  cannot reach tazuna, the network or files, and needs no permission. Use a panel when showing information is enough.
+  cannot reach tazuna or files, its requests to the network are blocked, and it needs no permission. Use a panel when
+  showing information is enough. The browser engine has no switch for direct connections (WebRTC), so a panel written to
+  do harm could still send out the numbers it is shown: take panels, too, only from people you trust.
 - A **plugin** (`plugin.js`) runs inside the window: it can add parts anywhere, replace or hide tazuna's own parts,
   restyle the window, add Cmd-K actions and act (send a message, switch the permission mode). The user enables it
-  (Settings, Panels and plugins); a change to its code outside creator mode needs enabling again. Use a plugin when the
-  change touches the window itself or must act.
+  (Settings, Panels and plugins); a change to its code outside creator mode needs enabling again. **A plugin can do
+  everything the window can**: read your conversations, send messages, run commands in the terminal, open files. `ctx`
+  is what is meant to be used and stays the same between versions, not a fence. Use a plugin when the change touches the
+  window itself or must act.
 
 tazuna's own parts are registered in the same spots, the same way, so a plugin that works well can move into the app.
 
@@ -47,7 +51,8 @@ export default function (ctx) {
 - `ctx.palette.add({ id, label, hint, run })`: a Cmd-K action.
 - `ctx.storage.get(key)` / `ctx.storage.set(key, value)`: small JSON settings kept for this plugin.
 
-No network: the window's policy allows no requests to other hosts, for plugins too. A part that throws renders nothing
+The window's policy blocks requests to other hosts, for plugins too, so a plugin cannot load anything from the web. It is
+no protection against a plugin that means harm: that one has the terminal, and with it every address. A part that throws renders nothing
 and its error shows in Settings.
 
 ### Spots
@@ -79,8 +84,8 @@ follow the same rules, so a panel can move into the app as it is.
 
 ### What a panel may do
 
-It runs sandboxed, apart from the window: no network (no fetch, no images or fonts from the web), no files, no access
-to tazuna, keys or the page around it. A panel only receives data and draws it. Images and fonts must be inline
+It runs sandboxed, apart from the window: no requests to the network (no fetch, no images or fonts from the web; for
+WebRTC see above), no files, no access to tazuna, keys or the page around it. A panel only receives data and draws it. Images and fonts must be inline
 (`data:` URLs) or SVG drawn in code.
 
 ### The data it receives
@@ -168,7 +173,7 @@ It carries only `manifest.json` and `index.html` or `plugin.js`, as text, 1 MB a
 file and nothing else (another file name, a folder, a binary: refused), under a free id. **Browse the gallery** lists
 `gallery/index.json` in tazuna's repository and adds an entry the same way; the core fetches only files from that folder.
 
-What comes in is treated like what the agent makes: a panel shows at once (it is sandboxed), a plugin stays off until
+What comes in is treated like what the agent makes: a panel shows at once (it is sandboxed, and sees only the numbers above), a plugin stays off until
 you **Read and enable** it: Settings shows what it would register (a dry run) and its code, and **Enable this code**
 turns on exactly the bytes you read.
 

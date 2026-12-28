@@ -466,13 +466,33 @@ fn widgets_dir() -> std::path::PathBuf {
     desktop_dir().join("plugins")
 }
 
-/// A plugin's code, fingerprinted: approval holds for this exact code (a change made outside creator mode asks again).
-/// Not a cryptographic hash: whoever can write the plugin can also write the approvals file.
+/// A plugin's code, fingerprinted (SHA-256): approval holds for this exact code (a change made outside creator mode asks
+/// again), and nobody can write another code with the same print.
 fn code_print(code: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(code).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The print before 0.23.0, a short one that was never meant to stand against someone who tries: `moved_over` alone reads it.
+fn old_print(code: &[u8]) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     code.hash(&mut h);
     format!("{:016x}", h.finish())
+}
+
+/// The approvals, those given before 0.23.0 for the code that is there now under today's print (nobody enables a plugin
+/// again for a new version of tazuna); whether any was moved over.
+fn moved_over(root: &std::path::Path, a: &mut serde_json::Map<String, serde_json::Value>) -> bool {
+    let mut any = false;
+    for (id, print) in a.iter_mut().filter(|(id, p)| widget_id_ok(id) && p.as_str().is_some_and(|p| p.len() == 16)) {
+        let Some(code) = std::fs::read(root.join(id).join("plugin.js")).ok().filter(|c| c.len() <= 1 << 20) else { continue };
+        if print.as_str() == Some(&old_print(&code)) {
+            *print = serde_json::json!(code_print(&code));
+            any = true;
+        }
+    }
+    any
 }
 
 /// plugins.json: {"<id>": "<fingerprint of the code the user enabled>"}.
@@ -496,7 +516,10 @@ fn widget_id_ok(id: &str) -> bool {
 #[tauri::command]
 fn widgets_list() -> Vec<serde_json::Value> {
     let Ok(rd) = std::fs::read_dir(widgets_dir()) else { return vec![] };
-    let ok = approvals();
+    let mut ok = approvals();
+    if moved_over(&widgets_dir(), &mut ok) {
+        let _ = save_approvals(&ok); // (not saved: moved over again at the next look)
+    }
     let mut out: Vec<serde_json::Value> = rd.flatten().filter_map(|e| {
         let id = e.file_name().into_string().ok().filter(|i| widget_id_ok(i))?;
         let manifest: serde_json::Value = std::fs::read_to_string(e.path().join("manifest.json")).ok()
@@ -2728,6 +2751,28 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    /// A plugin enabled before the longer print stays on, under the new one; a changed one, one that is gone and one with
+    /// today's print stay as they are.
+    #[test]
+    fn an_earlier_yes_moves_over() {
+        let root = std::env::temp_dir().join(format!("tazuna-prints-{}", std::process::id()));
+        for (id, code) in [("same", "a"), ("changed", "b"), ("today", "c")] {
+            std::fs::create_dir_all(root.join(id)).unwrap();
+            std::fs::write(root.join(id).join("plugin.js"), code).unwrap();
+        }
+        let before = serde_json::json!({"same": super::old_print(b"a"), "changed": super::old_print(b"was"), "today": super::code_print(b"c"),
+            "gone": super::old_print(b"a"), "../same": super::old_print(b"a")});
+        let mut a = before.as_object().unwrap().clone();
+        assert!(super::moved_over(&root, &mut a));
+        assert_eq!(super::code_print(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(a["same"], serde_json::json!(super::code_print(b"a")));
+        for id in ["changed", "today", "gone", "../same"] {
+            assert_eq!(a[id], before[id], "{id}");
+        }
+        assert!(!super::moved_over(&root, &mut a), "once");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// A picture on the web: one by its bytes, whatever its name or type; a page, an error, a huge one and another scheme are
     /// refused in words; nothing but tazuna's name goes along.
     #[test]

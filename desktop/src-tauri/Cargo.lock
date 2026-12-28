@@ -4370,6 +4370,7 @@ dependencies = [
  "reqwest",
  "rustls",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

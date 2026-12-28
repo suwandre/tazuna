@@ -696,8 +696,8 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
             </Section>
           </>}
             {/* these two are the window's own: there without the core too (safe mode is for a window that is in trouble) */}
-            <Section title="Tools & plugins" label="Panels and plugins" note={<>A panel only shows the conversation's numbers. A plugin can change any part of the window and send the agent
-              messages, so enable only plugins you made or trust. <code>/create</code> in a conversation makes either.</>}>
+            <Section title="Tools & plugins" label="Panels and plugins" note={<>A panel only shows the conversation's numbers. A plugin can do whatever the window can: read conversations, send
+              messages, run commands. Enable only plugins you made or trust. <code>/create</code> in a conversation makes either.</>}>
               {items.length === 0 && <div className="px-4 py-2.5 text-[12.5px] text-faint">No panels or plugins yet.</div>}
               {items.map((w) => (
                 <Row key={w.id} title={w.title} note={<Parts className="block truncate" items={[w.kind === "panel" ? "Panel, sandboxed" : w.state === "enabled" ? "Plugin, on"
@@ -716,7 +716,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
                   {reading.w.imported && <div className="text-[12.5px] font-medium text-warn">It came from someone else (a shared file or the gallery). Enable it only if you
                     have read the code and trust where it came from.</div>}
                   <div className="mb-1.5 text-[12px] text-muted">{reading.would} A plugin can act differently later: the code below is what counts. It runs inside the
-                    window with tazuna's reach (it can send messages to the agent, which can act on your files).</div>
+                    window and can do whatever the window can: read your conversations, send messages, run commands and open files.</div>
                   <pre tabIndex={0} className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-md bg-field px-2.5 py-2 font-mono text-[11.5px] text-ink select-text">{reading.code}</pre>
                   <div className="mt-2 flex justify-end gap-2">
                     <button onClick={() => setReading(null)} className={quietButton}>Cancel</button>
