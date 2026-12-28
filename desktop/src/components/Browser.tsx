@@ -4,7 +4,7 @@
 // around it. The frame's edge says the same as the line: the live colour while the agent works, amber while it waits for you.
 import { ArrowLeft, ArrowRight, Check, ChevronLeft, Copy, Ellipsis, ExternalLink, Globe, Hand, KeyRound, Unplug, MessageSquare, Monitor, MoveHorizontal, RotateCw, Server, Smartphone, SquareMousePointer, Tablet, Volume2, VolumeX, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { addressOf, addressSaid, browser, follow, pageShown, SIZES, usePage, useStill, type Page, type PageSize } from "../lib/browser";
+import { addressOf, addressSaid, browser, follow, pageShown, siteOf, SIZES, usePage, useStill, type Been, type Page, type PageSize } from "../lib/browser";
 import { toast } from "../lib/toast";
 import { accentButton, menuItem, MenuRule, PopMenu, quietButton } from "./Controls";
 
@@ -38,12 +38,43 @@ export default function Browser({ tid, onAsk }: { tid: string; onAsk?: (text: st
           <button role="menuitem" onClick={() => { setMenu(null); setSites(true); }} className={menuItem}><KeyRound size={14} strokeWidth={1.5} className="flex-none text-muted" />Sites and sign-ins</button>
         </PopMenu>}
       </div>
+      {p.been.length > 1 && <Opened p={p} onGo={(url) => { setSites(false); void browser.go(tid, url); }} />}
       <div className={`relative min-h-0 flex-1 overflow-hidden rounded-lg border bg-card transition-[border-color,box-shadow] duration-200 ${ring}`}>
         {sites ? <Sites tid={tid} p={p} onBack={() => setSites(false)} /> : p.failed && !p.loading ? <Failed p={p} onAgain={() => void browser.reload(tid)} /> : open ? <Frame tid={tid} p={p} /> : <Empty p={p} onGo={(url) => void browser.go(tid, url)} onAsk={onAsk} />}
         {p.loading && <span aria-hidden="true" className="tz-loading absolute inset-x-0 top-0 z-[2] h-0.5" />}
       </div>
       <Whose tid={tid} p={p} />
     </div>
+  );
+}
+
+const chip = "flex h-6 min-w-0 flex-none items-center gap-1 rounded-md px-2 text-[12px]", CHIP = 170, MORE = 44;
+const pen = typeof document === "undefined" ? null : document.createElement("canvas").getContext("2d");
+/** How wide a site's chip is, before it is drawn. */
+const wide = (b: Been, font: string): number => { if (!pen) return CHIP; pen.font = font; return Math.min(CHIP, Math.ceil(pen.measureText(siteOf(b.url)).width) + 17 + (b.failed ? 16 : 0)); };
+
+/** The sites opened in this conversation, from the second on: one page is open at a time, and each of them is a click away.
+ * As many as have room, the one that is open always among them; the rest behind a number. */
+function Opened({ p, onGo }: { p: Page; onGo: (url: string) => void }) {
+  const row = useRef<HTMLElement>(null), more = useRef<HTMLButtonElement>(null), [room, setRoom] = useState(0), [menu, setMenu] = useState<{ x: number; y: number } | null>(null), [font, setFont] = useState("12px sans-serif");
+  useLayoutEffect(() => { const el = row.current!, read = () => setRoom(el.clientWidth), seen = new ResizeObserver(read); read(); setFont(`12px ${getComputedStyle(el).fontFamily}`); seen.observe(el); return () => seen.disconnect(); }, []);
+  const now = siteOf(p.url), open = (b: Been) => siteOf(b.url) === now, widths = p.been.map((b) => wide(b, font) + 2), sum = (n: number) => widths.slice(0, n).reduce((a, w) => a + w, 0);
+  let fit = p.been.length; if (sum(fit) > room) while (fit > 1 && sum(fit) > room - MORE) fit--;
+  const at = p.been.findIndex(open), shown = p.been.slice(0, fit), rest = p.been.length - fit;
+  if (at >= fit) { let free = room - MORE - widths[at]; shown.length = 0; for (let i = 0; i < p.been.length && free >= widths[i] && shown.length < fit; i++) { if (i === at) break; shown.push(p.been[i]); free -= widths[i]; } shown.push(p.been[at]); }
+  const left = p.been.length - shown.length, go = (b: Been) => { setMenu(null); if (!open(b) || b.failed) onGo(b.url); };
+  const said = (b: Been) => (b.failed ? `${b.failed} Click to try again` : [b.title, b.url].filter(Boolean).join("\n"));
+  return (
+    <nav ref={row} aria-label="Sites opened here" className="tz-fade -my-0.5 flex h-6 flex-none items-center gap-0.5 overflow-hidden">
+      {room > 0 && shown.map((b) => (
+        <button key={siteOf(b.url)} onClick={() => go(b)} aria-current={open(b) ? "page" : undefined} title={said(b)} style={{ maxWidth: CHIP }} className={`tz-fade ${chip} ${open(b) ? "bg-hover text-ink" : "text-muted hover:bg-hover hover:text-ink"}`}>
+          {b.failed && <Unplug size={12} strokeWidth={1.5} className="flex-none text-faint" aria-label="Did not open:" />}<span className="truncate">{siteOf(b.url)}</span></button>))}
+      {rest > 0 && left > 0 && <button ref={more} aria-haspopup="menu" aria-expanded={!!menu} aria-label={`${left} more sites`} title="All sites opened here" onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu(menu ? null : { x: r.right - 300, y: r.bottom + 6 }); }} className={`${chip} tabular-nums text-muted hover:bg-hover hover:text-ink`}>+{left}</button>}
+      {menu && <PopMenu at={menu} label="Sites opened here" anchor={more.current} onClose={() => setMenu(null)}>
+        {p.been.map((b) => <button key={siteOf(b.url)} role="menuitem" onClick={() => go(b)} className={`${menuItem} w-[290px]`}>{b.failed ? <Unplug size={14} strokeWidth={1.5} className="flex-none text-faint" /> : <Globe size={14} strokeWidth={1.5} className="flex-none text-muted" />}
+          <span className="max-w-[55%] flex-none truncate">{siteOf(b.url)}</span><span className="min-w-0 flex-1 truncate text-[11.5px] text-faint">{b.failed ? "Did not open" : b.title}</span>{open(b) && <Check size={14} strokeWidth={1.75} className="flex-none" aria-label="open now" />}</button>)}
+      </PopMenu>}
+    </nav>
   );
 }
 

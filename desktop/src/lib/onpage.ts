@@ -48,6 +48,8 @@ export function saidOf(result: string | null | undefined, n: number): string[] {
 }
 /** Why one was not done, as the page or tazuna said it ("click: something lies over it"); null: it was. */
 export const whyNot = (a: Action, said: string): string | null => (said.startsWith(`${a.do}: `) ? said.slice(a.do.length + 2) : null);
+/** The sites a step opened, by name. */
+export const openedIn = (input: Input, result?: string | null): string[] => { const all = actionsOf(input); if (!all.some((a) => a.do === "open")) return []; const said = saidOf(result, all.length); return all.flatMap((a, i) => (a.do === "open" && said[i].match(/^opened (?:www\.)?([^\s/?#,;]+)/)?.[1]) || []); };
 const quoted = (s: string) => s.match(/“(.*?)”(?=$|[;,]| in | into | on | at | and )/)?.[1] ?? "", numberOnly = (on: Action["on"]) => on == null || /^\W?\d+\W?$/.test(String(on));
 /** What it was done to, by its name: said by the page once it is done. A number of the page's means nothing to anybody else. */
 export function targetOf(a: Action, said = ""): string {

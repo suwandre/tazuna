@@ -865,6 +865,9 @@ export async function demo() {
   // another seed is another run, a program's version is not; what tazuna refused for you is no "declined" of yours (review 55)
   const ran = (command: string, more: Partial<ToolStep> = {}): ToolStep => ({ kind: "tool", name: "Bash", verb: "Ran", target: command, secs: 0, ok: true, input: { command }, ...more });
   must(!sameRun(ran("SEED=1 npm test"), ran("SEED=2 npm test")) && !sameRun(ran("./day1"), ran("./day2")) && sameRun(ran("python -m pytest"), ran("cd /p && python3 -m pytest 2>&1 | tail -5")), "the same run");
+  const page = (on: string, o: Partial<ToolStep> = {}): ToolStep => ({ verb: "On the page:", target: on, secs: 1, ok: true, kind: "tool", name: "mcp__tazuna_window__browser", input: { do: [{ do: "open", on }, { do: "look" }] }, result: `1. opened ${on}\n2. looked`, ...o });
+  must(workSummary([page("a.example"), page("www.a.example/two"), page("b.example/x"), page("c.example", { result: "1. open: c.example could not be reached.\n(not done after that: look)", ok: false })]) === "opened 2 sites", "each site once, only those that opened");
+  must(workSummary([page("a.example")]) === "used the browser", "one is no number");
   must(workSummary([ran("ls"), ran("rm -rf a", { ok: false, declined: true, refused: true }), ran("rm b", { ok: false, declined: true })]) === "ran 1 command, declined 1, refused 1", "refused in the fold's words");
   console.log("transcript ok");
 }

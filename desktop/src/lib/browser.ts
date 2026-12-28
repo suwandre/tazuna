@@ -18,8 +18,10 @@ export type Page = {
   /** what the agent does on it right now ("Reading the page") */ doing: string;
   size: PageSize; /** whether it plays something that is heard, or the user wants no sound of it */ sound?: "" | "on" | "off"; picking: boolean; picks: Picked[];
   servers: { url: string; what: string }[]; lately: { url: string; title: string }[]; sites: Site[];
+  /** the sites opened in this conversation, in the order they came, each on the page it was left on (or why it did not open) */ been: Been[];
 };
-export const BLANK: Page = { url: "", title: "", loading: false, failed: "", back: false, forward: false, holder: "you", doing: "", size: "fit", picking: false, picks: [], servers: [], lately: [], sites: [] };
+export type Been = { url: string; title: string; failed: string };
+export const BLANK: Page = { url: "", title: "", loading: false, failed: "", back: false, forward: false, holder: "you", doing: "", size: "fit", picking: false, picks: [], servers: [], lately: [], sites: [], been: [] };
 
 const pages = new Map<string, Page>(), ears = new Set<() => void>(); let shown: string | null = null;
 const tell = () => ears.forEach((f) => f());
@@ -98,6 +100,8 @@ export function follow(tid: string, box: HTMLElement, how: () => { r: number; zo
 export function addressSaid(url: string): { host: string; rest: string } {
   try { const u = new URL(url); return { host: u.host, rest: `${u.pathname === "/" ? "" : u.pathname}${u.search}${u.hash}` }; } catch { return { host: url, rest: "" }; }
 }
+/** A site's name, as short as people say it. */
+export const siteOf = (url: string): string => addressSaid(url).host.replace(/^www\./, "");
 /** What was typed as an address: a port alone is this computer's, a word with a dot is a site, all else is looked up. */
 export function addressOf(typed: string): string {
   const t = typed.trim();
