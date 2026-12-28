@@ -332,11 +332,10 @@ pub fn op(base: &Path, c: &Value) -> Result<Vec<String>> {
 
 fn say(base: &Path, line: Value) -> Result<()> {
     platform::private_dir(base, true)?;
-    let mut f = File::options().create(true).append(true).open(base.join(RUNS))?;
+    // (made private before anything is in it)
+    File::options().create(true).append(true).open(base.join(RUNS))?;
     platform::make_private(&base.join(RUNS));
-    // one write: two processes' lines never mix
-    f.write_all(format!("{line}\n").as_bytes())?;
-    Ok(())
+    Ok(crate::runlog::append(&base.join(RUNS), &line.to_string())?)
 }
 
 /// Every run, oldest first, its lines put together. One whose process is gone without a word was cut off.

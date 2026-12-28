@@ -767,10 +767,8 @@ fn window_in(text: &str, model: &str) -> bool {
 
 /// Paid spend in the run log since `since` (seconds): the own loop's runs, whose log entry says claude_version null, but
 /// those on a plan's key (`plan`: their cost is a reference price, the plan pays; the user, 2026-11-25).
-pub fn paid_since(log: &str, since: u64) -> f64 {
-    log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|r| r["ts"].as_u64().is_some_and(|t| t >= since) && r["meta"].get("claude_version").is_some_and(Value::is_null) && r["meta"]["plan"] != true)
-        .filter_map(|r| Some(r["cost_usd"].as_f64()? - r["plan_cost_usd"].as_f64().unwrap_or(0.0))).sum()
+pub fn paid_since(log: &Path, since: u64) -> f64 {
+    runlog::rows_since(log, since).filter(|r| r.meta.own && !r.meta.plan).filter_map(|r| Some(r.cost_usd? - r.plan_cost_usd.unwrap_or(0.0))).sum()
 }
 
 /// A message the user sent, as a point /rewind can go back to.
@@ -1685,9 +1683,8 @@ impl Live {
     /// A paid model (the own loop) in a live session stops at the user's cap; benchmarks have the usage guard instead.
     fn within_cap(&self) -> Result<()> {
         if self.provider.is_some() && self.mode != "headless" && !self.free() && let Some(cap) = spend_cap() {
-            let log = std::fs::read_to_string(&self.runs_log).unwrap_or_default();
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let spent = paid_since(&log, now.saturating_sub(86_400));
+            let spent = paid_since(&self.runs_log, now.saturating_sub(86_400));
             if spent >= cap {
                 bail!("API spend in the last 24 hours is ${spent:.2}, at your cap of ${cap:.2}: not sent. Raise the cap in the desktop's \
                     Settings or ~/.config/tazuna/spend-cap (\"off\" for none), or switch to a Claude model on your plan (/model)");
@@ -3358,6 +3355,10 @@ impl Live {
                     }
                     let code = self.child.take().and_then(|mut c| c.wait().ok()).and_then(|st| st.code());
                     self.stdin = None;
+                    if code != Some(0) && self.provider.is_some() {
+                        // the own loop was killed, by the system for its memory or by hand: the command it was running goes on
+                        std::thread::spawn(crate::mcp::reap_left);
+                    }
                     if code != Some(0) {
                         self.give_back_held(); // the next one would meet what ended this process
                     }
@@ -3824,8 +3825,7 @@ impl Live {
         // one write per line: parallel tazuna runs append to the same log without interleaving. Room at the end of one whose
         // cost comes later (runlog.rs `amend`)
         let room = if self.settling.iter().any(|s| s.1.as_deref() == line["id"].as_str()) { runlog::ROOM } else { "" };
-        let appended = std::fs::OpenOptions::new().create(true).append(true).open(&self.runs_log).and_then(|mut f| f.write_all(format!("{line}{room}\n").as_bytes()));
-        if let Err(e) = appended {
+        if let Err(e) = runlog::append(&self.runs_log, &format!("{line}{room}")) {
             eprintln!("run log: {e}");
         } else if let Some(base) = self.runs_log.parent() {
             crate::sync::ran(base);

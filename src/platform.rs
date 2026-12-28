@@ -703,6 +703,12 @@ fn start_tree(cmd: &mut Command, own_group: bool) -> std::io::Result<(std::proce
     }
 }
 
+/// Stops the process group `pid` leads (Unix: `spawn_tree`'s commands).
+pub fn kill_group(pid: u32) {
+    // (kill said "No such process" over the screen)
+    let _ = Command::new("kill").args(["-KILL", "--", &format!("-{pid}")]).stderr(std::process::Stdio::null()).status();
+}
+
 impl Tree {
     /// Asks the command and everything it started to end, as Ctrl+C in a terminal does: git takes its lock files with it, and
     /// pre-commit puts back the edits it had set aside, which it does on no other signal. Windows has only the stop.
@@ -717,7 +723,7 @@ impl Tree {
     pub fn kill(&self) {
         #[cfg(unix)]
         if self.own_group {
-            let _ = Command::new("kill").args(["-KILL", "--", &format!("-{}", self.pid)]).stderr(std::process::Stdio::null()).status(); // (it said "No such process" over the screen)
+            kill_group(self.pid);
         } else {
             kill_with_children(self.pid);
         }

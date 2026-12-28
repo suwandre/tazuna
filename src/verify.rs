@@ -2,7 +2,6 @@
 //! claude as the next message (a few rounds at most); the run log records whether the work was verified.
 
 use std::{
-    io::Read,
     path::Path,
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -1205,11 +1204,11 @@ fn run_env(cwd: &Path, cmd: &str, env: &[(&str, std::ffi::OsString)], limit: Dur
         Ok(c) => c,
         Err(e) => return (None, format!("could not start: {e}"), 0.0),
     };
-    let mut stdout = child.stdout.take().expect("piped");
+    let stdout = child.stdout.take().expect("piped");
     let reader = std::thread::spawn(move || {
-        let mut s = String::new();
-        let _ = stdout.read_to_string(&mut s);
-        s
+        let kept = std::sync::Mutex::new(Some(crate::outcap::Kept::new(crate::outcap::HALF, 0, None)));
+        crate::outcap::Kept::read(stdout, &kept);
+        kept.into_inner().unwrap_or_else(|e| e.into_inner()).map(crate::outcap::Kept::text).unwrap_or_default()
     });
     let status = loop {
         if let Ok(Some(st)) = child.try_wait() {

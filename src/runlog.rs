@@ -429,6 +429,162 @@ impl Run {
     }
 }
 
+/// One more line, in one write: other processes append to the same file. A line another one left cut off (a full disk, a
+/// crash) ends first; the new one went under with it.
+pub fn append(file: &Path, line: &str) -> std::io::Result<()> {
+    use std::io::{Read, Seek, SeekFrom, Write};
+    let mut f = std::fs::OpenOptions::new().read(true).create(true).append(true).open(file)?;
+    let mut last = [b'\n'];
+    if f.seek(SeekFrom::End(0))? > 0 {
+        f.seek(SeekFrom::End(-1))?;
+        f.read_exact(&mut last)?;
+    }
+    let ends = if last == [b'\n'] { "" } else { "\n" };
+    f.write_all(format!("{ends}{line}\n").as_bytes())
+}
+
+/// What a run's line says that the lists, the cap and the start ask for; the rest of it (its tokens, its files) is passed
+/// over unread. Whatever a line has of another kind counts as not there.
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+pub struct Row {
+    #[serde(deserialize_with = "as_text")]
+    pub id: Option<String>,
+    #[serde(deserialize_with = "as_count")]
+    pub ts: Option<u64>,
+    #[serde(deserialize_with = "as_text")]
+    pub prompt: Option<String>,
+    #[serde(deserialize_with = "as_number")]
+    pub cost_usd: Option<f64>,
+    #[serde(deserialize_with = "as_number")]
+    pub plan_cost_usd: Option<f64>,
+    pub meta: Meta,
+}
+
+#[derive(serde::Deserialize, Default)]
+#[serde(default)]
+pub struct Meta {
+    #[serde(deserialize_with = "as_text")]
+    pub session_id: Option<String>,
+    #[serde(deserialize_with = "as_text")]
+    pub cwd: Option<String>,
+    #[serde(deserialize_with = "as_text")]
+    pub recording: Option<String>,
+    #[serde(deserialize_with = "as_text")]
+    pub continues: Option<String>,
+    #[serde(deserialize_with = "as_text")]
+    pub mode: Option<String>,
+    #[serde(deserialize_with = "as_text")]
+    pub model: Option<String>,
+    #[serde(deserialize_with = "as_text")]
+    pub provider: Option<String>,
+    #[serde(deserialize_with = "as_text")]
+    pub key_env: Option<String>,
+    #[serde(deserialize_with = "as_text")]
+    pub effort: Option<String>,
+    #[serde(deserialize_with = "as_text")]
+    pub permission: Option<String>,
+    /// On a plan (`"plan": true`).
+    #[serde(deserialize_with = "is_true")]
+    pub plan: bool,
+    /// The own loop's: it says `"claude_version": null`; a line without the word is from before there was one.
+    #[serde(rename = "claude_version", deserialize_with = "is_null")]
+    pub own: bool,
+}
+
+fn as_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    Ok(match serde::Deserialize::deserialize(d)? {
+        Value::String(s) => Some(s),
+        _ => None,
+    })
+}
+
+fn as_count<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    <Value as serde::Deserialize>::deserialize(d).map(|v| v.as_u64())
+}
+
+fn as_number<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    <Value as serde::Deserialize>::deserialize(d).map(|v| v.as_f64())
+}
+
+fn is_true<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    <Value as serde::Deserialize>::deserialize(d).map(|v| v == true)
+}
+
+fn is_null<'de, D: serde::Deserializer<'de>>(d: D) -> Result<bool, D::Error> {
+    <Value as serde::Deserialize>::deserialize(d).map(|v| v.is_null())
+}
+
+/// The lines of `log`, first to last, one in memory at a time: read whole, a log of 10,000 runs (23 MB) took the window's
+/// core from 14 to 269 MB as it started (2026-12-28). A line that is no `T` is passed over.
+pub fn rows<T: serde::de::DeserializeOwned>(log: &Path) -> impl Iterator<Item = T> + use<T> {
+    use std::io::BufRead;
+    let (mut from, mut line) = (std::fs::File::open(log).ok().map(std::io::BufReader::new), vec![]);
+    std::iter::from_fn(move || {
+        loop {
+            line.clear();
+            if from.as_mut()?.read_until(b'\n', &mut line).ok()? == 0 {
+                return None;
+            }
+            if let Ok(r) = serde_json::from_slice(&line) {
+                return Some(r);
+            }
+        }
+    })
+}
+
+/// The same from the last line back, in pieces: what asks for the latest reads no more than it needs.
+pub fn rows_back<T: serde::de::DeserializeOwned>(log: &Path) -> impl Iterator<Item = T> + use<T> {
+    back(log, 256 << 10)
+}
+
+fn back<T: serde::de::DeserializeOwned>(log: &Path, piece: u64) -> impl Iterator<Item = T> + use<T> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut from = std::fs::File::open(log).ok();
+    let mut at = from.as_ref().and_then(|f| f.metadata().ok()).map_or(0, |m| m.len());
+    let mut held: Vec<u8> = vec![]; // read, and not given yet; begins within a line until `at` is 0
+    std::iter::from_fn(move || {
+        loop {
+            let line = match held.iter().rposition(|b| *b == b'\n') {
+                Some(i) => held.split_off(i + 1),
+                None if at == 0 && held.is_empty() => return None,
+                None if at == 0 => std::mem::take(&mut held),
+                None => {
+                    let size = at.min(piece);
+                    at -= size;
+                    let mut more = vec![0; size as usize];
+                    let f = from.as_mut()?;
+                    f.seek(SeekFrom::Start(at)).and_then(|_| f.read_exact(&mut more)).ok()?;
+                    more.append(&mut held);
+                    held = more;
+                    continue;
+                }
+            };
+            held.pop(); // the break before it
+            if let Ok(r) = serde_json::from_slice(&line) {
+                return Some(r);
+            }
+        }
+    })
+}
+
+/// The runs that ended since `since` (seconds), latest first. A run is logged as it ends, but for one a crash left behind
+/// (`recover_open`): a hundred older ones in a row end the search, not one.
+pub fn rows_since(log: &Path, since: u64) -> impl Iterator<Item = Row> + use<> {
+    let mut old = 0;
+    let new = move |r: &Row| r.ts.is_some_and(|t| t >= since);
+    rows_back::<Row>(log).take_while(move |r| {
+        old = if new(r) { 0 } else { old + 1 };
+        old < 100
+    }).filter(new)
+}
+
+/// What `rows` gives, of a log at hand as text.
+#[cfg(test)]
+pub fn parse<T: serde::de::DeserializeOwned>(log: &str) -> impl Iterator<Item = T> {
+    log.lines().filter_map(|l| serde_json::from_str(l).ok())
+}
+
 /// Spaces after a line whose cost is still to come: the figure may take more digits (`amend`).
 pub const ROOM: &str = "                        ";
 
@@ -573,7 +729,7 @@ pub fn newer(log: &Path, from: u64, id: &str, mine: &Path) -> (usize, u64) {
 /// The runs of tazuna processes that are gone without logging them (a crash, a power cut), into the run log. A file another
 /// process holds locked is a run at work.
 pub fn recover_open(base: &Path) {
-    use std::io::{Read, Write};
+    use std::io::Read;
     for p in std::fs::read_dir(base.join("open")).into_iter().flatten().flatten().map(|e| e.path()) {
         let Ok(mut f) = std::fs::OpenOptions::new().read(true).write(true).open(&p) else { continue };
         if f.try_lock().is_err() {
@@ -586,7 +742,7 @@ pub fn recover_open(base: &Path) {
             continue;
         }
         if serde_json::from_str::<Value>(&text).is_ok_and(|v| v["meta"]["session_id"].is_string()) {
-            let _ = std::fs::OpenOptions::new().create(true).append(true).open(base.join("runs.jsonl")).and_then(|mut log| log.write_all(format!("{text}\n").as_bytes()));
+            let _ = append(&base.join("runs.jsonl"), &text);
         }
         let _ = f.set_len(0); // one that waited for the lock finds nothing
         drop(f);
@@ -870,6 +1026,52 @@ mod tests {
 
     /// A cost that comes after its line: the line changes in its place and at its length, the others not at all, and no
     /// other window takes it for a new turn.
+    #[test]
+    fn the_log_is_read_a_line_at_a_time_from_either_end() {
+        let log = std::env::temp_dir().join(format!("tazuna-rows-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&log);
+        assert_eq!((rows::<Row>(&log).count(), rows_back::<Row>(&log).count()), (0, 0), "no log yet");
+        // a line of another shape is passed over; a field of another kind is not there; ä in two pieces of the way back
+        let text = |i: u64| format!("{{\"id\":\"{i}\",\"ts\":{i},\"prompt\":\"ä{}\",\"meta\":{{\"cwd\":7,\"claude_version\":null}}}}", "ö".repeat(i as usize % 40));
+        let mut all: Vec<String> = (0..300).map(text).collect();
+        all.insert(7, "{\"cut\": ".into());
+        all.insert(20, String::new());
+        all.push("{\"id\": 5, \"ts\": \"x\", \"meta\": {\"plan\": true}}".into());
+        for end in ["", "\n"] {
+            std::fs::write(&log, all.join("\n") + end).unwrap();
+            let there: Vec<Option<String>> = rows::<Row>(&log).map(|r| r.id).collect();
+            assert_eq!((there.len(), &there[299], &there[300]), (301, &Some("299".to_string()), &None));
+            for piece in [1, 7, 64, 1 << 20] {
+                let mut back: Vec<Option<String>> = back::<Row>(&log, piece).map(|r| r.id).collect();
+                back.reverse();
+                assert_eq!(back, there, "in pieces of {piece}");
+            }
+        }
+        let (first, last) = (rows::<Row>(&log).next().unwrap(), rows_back::<Row>(&log).next().unwrap());
+        assert_eq!((first.prompt.as_deref(), first.meta.cwd, first.meta.own, first.meta.plan), (Some("ä"), None, true, false));
+        assert_eq!((last.ts, last.meta.own, last.meta.plan), (None, false, true));
+        // since: those a crash left behind are logged late, and what ran before them is still found
+        let ids = |since| rows_since(&log, since).map(|r| r.ts.unwrap()).collect::<Vec<_>>();
+        assert_eq!(ids(297), [299, 298, 297]);
+        std::fs::write(&log, [text(500), text(3), text(501), text(4)].join("\n")).unwrap();
+        assert_eq!(ids(400), [501, 500]);
+        std::fs::remove_file(&log).unwrap();
+    }
+
+    /// The run after a line that was cut off (the disk was full, the power went) is a line of its own.
+    #[test]
+    fn a_cut_line_takes_no_other_with_it() {
+        let log = std::env::temp_dir().join(format!("tazuna-cut-{}.jsonl", std::process::id()));
+        let _ = std::fs::remove_file(&log);
+        append(&log, "{\"id\":\"a\"}").unwrap();
+        append(&log, "{\"id\":\"b\"}").unwrap();
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "{\"id\":\"a\"}\n{\"id\":\"b\"}\n");
+        std::fs::OpenOptions::new().write(true).open(&log).unwrap().set_len(17).unwrap();
+        append(&log, "{\"id\":\"c\"}").unwrap();
+        assert_eq!(rows::<Row>(&log).map(|r| r.id.unwrap()).collect::<Vec<_>>(), ["a", "c"]);
+        std::fs::remove_file(&log).unwrap();
+    }
+
     #[test]
     fn two_runs_that_end_in_the_same_millisecond_have_their_own_ids() {
         let ids: std::collections::HashSet<String> = (0..100).map(|_| next_id(1_798_000_000_000)).collect();

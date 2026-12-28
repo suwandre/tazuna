@@ -3074,11 +3074,10 @@ fn app_server(a: &Args) -> Result<()> {
                                 "trusted": true, "note": "", "warn": false, "local": true,
                             })));
                             let mut o = out.lock();
-                            let log = std::fs::read_to_string(labels::dir()?.join("runs.jsonl")).unwrap_or_default();
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                             let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on(),
                                 "unsaved": unsaved.take(), "keys_error": models::keys_unreadable(), "model_blocked": untrusted_in_use(&live).is_some(),
-                                "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&log, now.saturating_sub(86_400)),
+                                "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&labels::dir()?.join("runs.jsonl"), now.saturating_sub(86_400)),
                                 "autocompact": live::autocompact(), "recall": recall::enabled(), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
                         }
@@ -4915,9 +4914,8 @@ fn sessions_by_folder<'a>(base: &Path, folders: &'a [PathBuf], removed: bool) ->
     }
     let mut paths = HashMap::new();
     let names = conversation_names(base);
-    for (n, r) in std::fs::read_to_string(base.join("runs.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).enumerate() {
-        let m = &r["meta"];
-        let (Some(sid), Some(cwd)) = (m["session_id"].as_str(), m["cwd"].as_str()) else { continue };
+    for (n, r) in runlog::rows::<runlog::Row>(&base.join("runs.jsonl")).enumerate() {
+        let (Some(sid), Some(cwd)) = (r.meta.session_id.as_deref(), r.meta.cwd.as_deref()) else { continue };
         // a conversation moved to another folder (the window's drag) is listed there, its earlier runs too
         let at = names[sid]["folder"].as_str().unwrap_or(cwd);
         let folder = paths.entry(at.to_string()).or_insert_with(|| session_folder(Path::new(at)));
@@ -4931,34 +4929,35 @@ fn sessions_by_folder<'a>(base: &Path, folders: &'a [PathBuf], removed: bool) ->
 #[derive(Default)]
 struct SessionList {
     out: Vec<Earlier>,
+    /// Where each session is in `out`.
+    at: HashMap<String, usize>,
     // the run log is in order: a session's last line says when it was last used
     last_line: Vec<usize>,
     continues: HashMap<String, String>,
 }
 
 impl SessionList {
-    fn push(&mut self, n: usize, sid: &str, r: &serde_json::Value) {
-        let Self { out, last_line, continues } = self;
-        let m = &r["meta"];
-        let (ts, rec) = (r["ts"].as_u64().unwrap_or(0), m["recording"].as_str().map(std::path::PathBuf::from));
-        if let Some(c) = m["continues"].as_str().filter(|c| *c != sid) {
-            continues.insert(sid.to_string(), c.to_string());
+    fn push(&mut self, n: usize, sid: &str, r: &runlog::Row) {
+        let Self { out, at, last_line, continues } = self;
+        let m = &r.meta;
+        let text = |t: &Option<String>| t.clone().unwrap_or_default();
+        let (ts, rec) = (r.ts.unwrap_or(0), m.recording.as_ref().map(std::path::PathBuf::from));
+        if let Some(c) = m.continues.as_ref().filter(|c| *c != sid) {
+            continues.insert(sid.to_string(), c.clone());
         }
-        let i = out.iter().position(|s| s.id == sid).unwrap_or_else(|| {
-            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: r["prompt"].as_str().unwrap_or_default().to_string(), last_at: ts, messages: 0, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() });
+        let i = at.get(sid).copied().unwrap_or_else(|| {
+            at.insert(sid.to_string(), out.len());
+            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: text(&r.prompt), last_at: ts, messages: 0, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() });
             last_line.push(0);
             out.len() - 1
         });
         last_line[i] = n;
         let e = &mut out[i];
         e.messages += 1;
-        e.model = m["model"].as_str().unwrap_or_default().to_string();
-        e.provider = m["provider"].as_str().unwrap_or_default().to_string();
-        e.key_env = m["key_env"].as_str().unwrap_or_default().to_string();
-        e.effort = m["effort"].as_str().unwrap_or_default().to_string();
+        (e.model, e.provider, e.key_env, e.effort) = (text(&m.model), text(&m.provider), text(&m.key_env), text(&m.effort));
         e.last_at = e.last_at.max(ts);
-        if let Some(p) = m["permission"].as_str() {
-            e.mode = (ts, p.to_string());
+        if let Some(p) = &m.permission {
+            e.mode = (ts, p.clone());
         }
         if let Some(p) = rec.filter(|p| !e.recordings.contains(p)) {
             e.recordings.push(p);
@@ -4966,13 +4965,13 @@ impl SessionList {
     }
 
     fn finish(self, names: &serde_json::Value, removed: bool) -> Vec<Earlier> {
-        let Self { mut out, last_line, continues } = self;
+        let Self { mut out, at, last_line, continues } = self;
         // a session that continues another takes it in: its title, its messages, its recordings first (in order of first use,
         // so a chain's first session is taken in before its next); the earlier one leaves the list. A model switch split one
         // conversation into two rows until review 12
         let mut gone = vec![false; out.len()];
         for i in 0..out.len() {
-            let Some(j) = continues.get(&out[i].id).and_then(|c| out.iter().position(|e| e.id == *c)).filter(|&j| j != i && !gone[j]) else { continue };
+            let Some(j) = continues.get(&out[i].id).and_then(|c| at.get(c).copied()).filter(|&j| j != i && !gone[j]) else { continue };
             gone[j] = true;
             let (first, ids, recordings, messages) = (out[j].first.clone(), out[j].ids.clone(), out[j].recordings.clone(), out[j].messages);
             let e = &mut out[i];
@@ -5339,9 +5338,10 @@ fn usage_since(cmd: &serde_json::Value, now: u64) -> u64 {
 fn usage_reply(since: u64) {
     std::thread::spawn(move || {
         let base = labels::dir().ok();
-        let log = base.as_ref().and_then(|b| std::fs::read_to_string(b.join("runs.jsonl")).ok()).unwrap_or_default();
+        let log = base.as_deref().unwrap_or(Path::new("")).join("runs.jsonl");
         let sync = base.as_deref().map(sync::others).unwrap_or_default();
-        say_line(json!({"type": "usage", "rows": usage_rows(&log, since), "since": since, "none": log.trim().is_empty(), "sync": sync}));
+        let none = std::fs::metadata(&log).map_or(0, |m| m.len()) < 2;
+        say_line(json!({"type": "usage", "rows": usage_rows(runlog::rows(&log), since), "since": since, "none": none, "sync": sync}));
         // the page is open: the other computers' newest, where these are a while old
         if let Some(b) = base.filter(|b| sync::stale(b)) && sync::send(&b).is_ok() {
             say_line(json!({"type": "usage_sync", "sync": sync::others(&b)}));
@@ -5387,9 +5387,8 @@ fn sync_op(what: &str, linking: &mut Option<sync::link::Linking>, say: impl Fn(s
 
 /// The run log's runs since `since` (seconds), each as [ts, model, version, on the claude CLI (the plan), cost, input,
 /// cache write, cache read, output, stop, verify, cache ttl, mode, provider]: the usage page's rows. Prompts stay out.
-fn usage_rows(log: &str, since: u64) -> Vec<serde_json::Value> {
-    log.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter(|r| r["meta"]["mode"] != "routed_chat" && r["ts"].as_u64().is_some_and(|t| t >= since)).map(|r| {
+fn usage_rows(runs: impl Iterator<Item = serde_json::Value>, since: u64) -> Vec<serde_json::Value> {
+    runs.filter(|r| r["meta"]["mode"] != "routed_chat" && r["ts"].as_u64().is_some_and(|t| t >= since)).map(|r| {
         let (m, t) = (&r["meta"], &r["tokens"]);
         // the run's own word since design review 12 (models::claude_payer: an API key's claude run is paid); before, the own loop
         // recorded claude_version as null, and runs before 0.0.3 have no such key and all ran on claude
@@ -5713,15 +5712,14 @@ fn restart_session_saying(live: &mut live::Live, s: &mut Session, earlier: Optio
 
 fn previous_session(base: &std::path::Path, cwd: &std::path::Path, id: Option<&str>) -> Option<(String, Option<std::path::PathBuf>)> {
     let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    let log = std::fs::read_to_string(base.join("runs.jsonl")).ok()?;
     // (the latest is none that was taken off the list; one asked for by its id is still found)
     let names = if id.is_none() { conversation_names(base) } else { json!({}) };
-    log.lines().rev().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).find_map(|r| {
-        let m = &r["meta"];
-        let sid = m["session_id"].as_str().filter(|id| names[*id]["hidden"] != true)?;
-        let same_repo = m["cwd"].as_str().map(std::path::PathBuf::from).is_some_and(|c| c.canonicalize().unwrap_or(c) == cwd);
-        let wanted = id.map_or(same_repo, |id| sid.starts_with(id));
-        wanted.then(|| (sid.to_string(), m["recording"].as_str().map(std::path::PathBuf::from)))
+    let mut known: HashMap<String, bool> = HashMap::new();
+    runlog::rows_back::<runlog::Row>(&base.join("runs.jsonl")).find_map(|runlog::Row { meta: m, .. }| {
+        let sid = m.session_id.filter(|id| names[id]["hidden"] != true)?;
+        let same_repo = || m.cwd.is_some_and(|c| *known.entry(c).or_insert_with_key(|c| session_folder(Path::new(c)) == cwd));
+        let wanted = id.map_or_else(same_repo, |id| sid.starts_with(id));
+        wanted.then(|| (sid, m.recording.map(std::path::PathBuf::from)))
     })
 }
 
@@ -9556,7 +9554,7 @@ fn may_pick_start(a: &Args) -> bool {
 fn start_choice(base: &Path, probe: bool) -> Option<(models::Choice, String)> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (cs, runs) = std::thread::scope(|t| {
-        let runs = t.spawn(|| live_runs(base));
+        let runs = t.spawn(|| live_runs(base, now));
         if probe {
             models::refresh_local();
         }
@@ -9578,26 +9576,26 @@ fn signed_out_start(live: &mut live::Live, s: &Session, a: &Args) -> Option<(f64
     apply_choice(live, &c, Some(effort)).ok().flatten()
 }
 
-/// The run log's live runs, the only ones `start_pick` counts: a line without "live" in it is never parsed.
-fn live_runs(base: &Path) -> Vec<serde_json::Value> {
-    std::fs::read_to_string(base.join("runs.jsonl")).unwrap_or_default().lines().filter(|l| l.contains("\"live\""))
-        .filter_map(|l| serde_json::from_str(l).ok()).collect()
+/// The live runs of the last 30 days, the only ones `start_pick` counts.
+fn live_runs(base: &Path, now: u64) -> Vec<runlog::Row> {
+    let mut runs: Vec<_> = runlog::rows_since(&base.join("runs.jsonl"), now.saturating_sub(30 * 86_400)).filter(|r| r.meta.mode.as_deref() == Some("live")).collect();
+    runs.reverse(); // as logged: of two models used as often, the one used first
+    runs
 }
 
 /// Of the rows that can be picked now (a sign-in's never: tazuna does not put a plan login forward on its own): the own-loop
 /// model used most in the user's live runs of the last 30 days, on the provider and key it ran on (Mistral Vibe's rows
 /// have Mistral's per-token ids, Z.ai's Coding Plan Z.ai's: by id alone a plan's user could start on the billed key), as
 /// `resume_in` matches them; else the first free one (a local server's first); never a paid one nobody chose.
-fn start_pick<'a>(cs: &'a [models::Choice], runs: &[serde_json::Value], now: u64) -> Option<&'a models::Choice> {
+fn start_pick<'a>(cs: &'a [models::Choice], runs: &[runlog::Row], now: u64) -> Option<&'a models::Choice> {
     // Saved server rows require a pick, not just an absent Claude login (a remote server may be asleep).
     let ok = |c: &&models::Choice| c.route.as_ref().is_some_and(|r| !model_servers::is_key(&r.1))
         && models::why_not(c).is_none() && models::login_of(c).is_none_or(|l| l.sign_in().is_empty());
     let mut used: Vec<((String, String, String), usize)> = vec![];
-    for r in runs.iter().filter(|r| r["meta"]["mode"] == "live" && r["ts"].as_u64().is_some_and(|t| t + 30 * 86_400 >= now)) {
-        let m = &r["meta"];
+    for runlog::Row { meta: m, .. } in runs.iter().filter(|r| r.meta.mode.as_deref() == Some("live") && r.ts.is_some_and(|t| t + 30 * 86_400 >= now)) {
         // the own loop names its provider; claude's runs name none, or who billed them (no key variable then)
-        let (Some(model), Some(provider)) = (m["model"].as_str(), m["provider"].as_str()) else { continue };
-        let var = m["key_env"].as_str().unwrap_or_default();
+        let (Some(model), Some(provider)) = (m.model.as_deref(), m.provider.as_deref()) else { continue };
+        let var = m.key_env.as_deref().unwrap_or_default();
         if var.is_empty() && model.starts_with("claude") {
             continue;
         }
@@ -11008,7 +11006,8 @@ mod tests {
         let now = 100 * 86_400;
         let run = |model: &str, provider: &str, var: &str, days_ago: u64, mode: &str| json!({"ts": now - days_ago * 86_400,
             "meta": {"model": model, "provider": if provider.is_empty() { json!(null) } else { json!(provider) }, "key_env": if var.is_empty() { json!(null) } else { json!(var) }, "mode": mode}});
-        let pick = |runs: &[serde_json::Value]| super::start_pick(&cs, runs, now).map(|c| c.route.as_ref().map(|r| format!("{} {}", c.model, r.1)).unwrap_or_default());
+        let read = |runs: &[serde_json::Value]| runs.iter().map(|r| serde_json::from_value(r.clone()).unwrap()).collect::<Vec<crate::runlog::Row>>();
+        let pick = |runs: &[serde_json::Value]| super::start_pick(&cs, &read(runs), now).map(|c| c.route.as_ref().map(|r| format!("{} {}", c.model, r.1)).unwrap_or_default());
         // nothing used before: the local server's free model, before a hosted free one and a paid one
         assert_eq!(pick(&[]).as_deref(), Some("mock-coder-7b LM_STUDIO_API_KEY"));
         // the own-loop model used most in the last 30 days, live runs only, when it can be picked now
@@ -11535,9 +11534,9 @@ mod tests {
     fn the_run_log_gives_a_conversation_its_last_effort() {
         let mut l = super::SessionList::default();
         for (n, (m, e)) in [("claude-opus-5-5", "medium"), ("claude-opus-5-6", "xhigh")].into_iter().enumerate() {
-            l.push(n, "a", &json!({"ts": n, "prompt": "hi", "meta": {"model": m, "effort": e}}));
+            l.push(n, "a", &serde_json::from_value(json!({"ts": n, "prompt": "hi", "meta": {"model": m, "effort": e}})).unwrap());
         }
-        l.push(2, "old", &json!({"ts": 2, "prompt": "hi", "meta": {"model": "claude-opus-5-5"}}));
+        l.push(2, "old", &serde_json::from_value(json!({"ts": 2, "prompt": "hi", "meta": {"model": "claude-opus-5-5"}})).unwrap());
         let out = l.finish(&json!({}), false);
         assert_eq!(out.iter().map(|e| (e.id.as_str(), e.model.as_str(), e.effort.as_str())).collect::<Vec<_>>(), [("old", "claude-opus-5-5", ""), ("a", "claude-opus-5-6", "xhigh")]);
     }
@@ -11780,8 +11779,12 @@ mod tests {
 {"ts": 200, "meta": {"claude_version": null, "plan": true, "provider": "Mistral Vibe"}, "cost_usd": 3.0}
 broken"#;
         // the own loop on a plan's key logs its cost at the reference price: the plan's, not spend (the user, 2026-11-25)
-        assert!((crate::live::paid_since(log, 150) - 0.5).abs() < 1e-9, "the plans' runs and older ones do not count");
-        assert!((crate::live::paid_since(log, 0) - 0.9).abs() < 1e-9);
+        let at = std::env::temp_dir().join(format!("tazuna-paid-{}.jsonl", std::process::id()));
+        std::fs::write(&at, log).unwrap();
+        assert!((crate::live::paid_since(&at, 150) - 0.5).abs() < 1e-9, "the plans' runs and older ones do not count");
+        assert!((crate::live::paid_since(&at, 0) - 0.9).abs() < 1e-9);
+        std::fs::remove_file(&at).unwrap();
+        assert_eq!(crate::live::paid_since(&at, 0), 0.0, "no log yet");
     }
 
     #[test]
@@ -11829,11 +11832,11 @@ broken"#;
         // the run log line live.rs writes for it (models::claude_payer), and an older claude line without the field
         let log = r#"{"ts": 100, "meta": {"model": "claude-opus-5-5", "claude_version": "2", "plan": false, "provider": "Anthropic API"}, "cost_usd": 0.42}
 {"ts": 101, "meta": {"model": "claude-opus-5-5", "claude_version": "2"}, "cost_usd": 0.3}"#;
-        let rows = super::usage_rows(log, 0);
+        let rows = super::usage_rows(crate::runlog::parse(log), 0);
         assert_eq!((&rows[0][3], &rows[0][13], &rows[1][3]), (&json!(false), &json!("Anthropic API"), &json!(true)));
         // a Mistral Vibe run that escalated to it: the plan's $0.30 at its reference price is not paid to Anthropic API
         let log = r#"{"ts": 100, "meta": {"model": "claude-opus-5-5", "claude_version": "2", "plan": false, "provider": "Anthropic API"}, "cost_usd": 0.8, "plan_cost_usd": 0.3}"#;
-        assert!((super::usage_rows(log, 0)[0][4].as_f64().unwrap() - 0.5).abs() < 1e-9);
+        assert!((super::usage_rows(crate::runlog::parse(log), 0)[0][4].as_f64().unwrap() - 0.5).abs() < 1e-9);
     }
 
     #[test]
@@ -11856,7 +11859,7 @@ broken"#;
 {"ts": 70, "meta": {"model": "deepseek", "claude_version": null}}
 {"ts": 80, "meta": {"model": "claude-haiku-4-5"}}
 not json"#;
-        let rows = super::usage_rows(log, 60);
+        let rows = super::usage_rows(crate::runlog::parse(log), 60);
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0][0], 100);
         assert_eq!((&rows[0][3], &rows[1][3], &rows[2][3]), (&json!(true), &json!(false), &json!(true)), "plan, own loop, before claude_version");

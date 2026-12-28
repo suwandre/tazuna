@@ -150,7 +150,7 @@ fn task_cap() -> f64 {
     }
     let Some(log) = std::env::var_os("TAZUNA_CAP_LOG") else { return MAX_USD };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    cap_left(crate::live::spend_cap(), &std::fs::read_to_string(log).unwrap_or_default(), now)
+    cap_left(crate::live::spend_cap(), std::path::Path::new(&log), now)
 }
 
 /// Why a run ended at its dollar cap. A live session's is the user's own per 24 hours, and says where it is set (it said
@@ -163,7 +163,7 @@ fn cap_said(cap: f64) -> String {
 }
 
 /// What is left of a cap per 24 hours after the paid runs in `log` (none: no cap).
-fn cap_left(cap: Option<f64>, log: &str, now: u64) -> f64 {
+fn cap_left(cap: Option<f64>, log: &std::path::Path, now: u64) -> f64 {
     cap.map_or(f64::INFINITY, |cap| (cap - crate::live::paid_since(log, now.saturating_sub(86_400))).max(0.0))
 }
 
@@ -372,6 +372,7 @@ fn spawner(url: &str, key_env: &str, key: Option<String>, model: &str, api: Api)
 
 pub fn serve(args: &[String]) -> Result<()> {
     crate::mcp::reap_left(); // background processes an earlier, killed engine left running
+    std::thread::spawn(crate::mcp::clear_outputs);
     let flag = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
     let url = flag("--url").context("--url")?.trim_end_matches('/').to_string();
     let key_env = flag("--key-env").context("--key-env")?;
@@ -9979,10 +9980,12 @@ session: "s".into(),
         let run = |ts: u64, usd: f64| format!("{{\"ts\":{ts},\"meta\":{{\"claude_version\":null}},\"cost_usd\":{usd}}}\n");
         let now = 200_000;
         // $3 today and $5 two days ago (outside the 24 hours): $7 of $10 left; none left past the cap; no cap, no limit
-        let log = run(now - 3_600, 3.0) + &run(now - 172_800, 5.0);
+        let log = std::env::temp_dir().join(format!("tazuna-cap-{}.jsonl", std::process::id()));
+        std::fs::write(&log, run(now - 172_800, 5.0) + &run(now - 3_600, 3.0)).unwrap();
         assert_eq!(cap_left(Some(10.0), &log, now), 7.0);
         assert_eq!(cap_left(Some(2.0), &log, now), 0.0);
         assert_eq!(cap_left(None, &log, now), f64::INFINITY);
+        std::fs::remove_file(&log).unwrap();
     }
 
     #[test]
