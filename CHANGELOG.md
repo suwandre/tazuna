@@ -28,6 +28,8 @@ What changes for you:
 - **Point at what you mean.** Pick an element on the page and it goes along with your message.
 - **What cannot be read is still used.** A consent wall of another site, a map drawn by script: tazuna looks at a picture of it and presses there.
 - **Its sign-ins are its own**, apart from your browser's. "Sites and sign-ins" in the tab forgets one.
+- **On Windows without Claude signed in, a conversation is there at once.** tazuna looked for the four model servers a computer may run (Ollama, LM Studio, llama.cpp, vLLM) one after the other, and Windows takes its time to say that nothing
+  is there: 6.4 s before each new conversation, now 0.5 s (test builds on GitHub's Windows machine, medians of 7; `bench/core_start.mjs`). Other systems, and Windows with Claude signed in, never waited.
 
 Nothing to install: the page is the system's own web engine (WebKit, WebKitGTK, Edge's), driven by tazuna itself. Without a page open it costs nothing but its description: about 14 tokens on Claude, which looks a tool up when it needs it,
 and about 295 on other models, mostly from the cache. A first page adds a guide of 298 tokens, a page's text 700 to 4,000, then only what changed.
@@ -48,6 +50,8 @@ Its pointer glides so that you can follow it, and a page is given time to settle
 | start (`--version`, 200 runs each) | 2.8 ms | 2.8 ms |
 | memory, a page open (a small one, Wikipedia, GitHub, tazuna.fyi) | | +23, +103, +197, +183 MB |
 | at rest, a page open | | under 1% of a core more, or what the page itself does |
+
+The same checks in the real window are right on Windows (137) and Linux (137), and on the Mac (123: without those that need the user's pointer).
 
 ## 0.19.0 (2026-12-27): what all your computers used, together
 
