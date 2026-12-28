@@ -54,11 +54,11 @@ fn unpacked(file: File) -> io::Result<impl BufRead> {
     Ok(BufReader::with_capacity(1 << 16, Inflate::new(from)))
 }
 
-/// A whole recording.
+/// A whole recording. A line cut off inside a letter (a full disk) costs that line alone.
 pub fn read(path: &Path) -> io::Result<String> {
-    let mut text = String::with_capacity(size(path) as usize);
-    open(path)?.read_to_string(&mut text)?;
-    Ok(text)
+    let mut bytes = Vec::with_capacity(size(path) as usize);
+    open(path)?.read_to_end(&mut bytes)?;
+    Ok(String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned()))
 }
 
 /// A recording's length as it was written, packed or not (0: there is none), and when it was last written to.

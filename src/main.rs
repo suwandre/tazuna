@@ -5571,9 +5571,11 @@ fn edited_away(s: &mut Session, first: Option<&serde_json::Value>) {
 fn replay_earlier(s: &mut Session, live: &mut live::Live, e: &Earlier) -> Option<f64> {
     // Restoring doesn't wait between events; keep their recorded times for the receipts and the last call.
     let (mut last, mut open): (Option<f64>, f64) = (None, 0.0);
+    let mut damaged = 0;
     s.replaying = true;
     for p in &e.recordings {
         if let Ok(r) = Replay::load(p, true) {
+            damaged += r.damaged;
             last = [last, last_call_in(&r, p, Some(&e.ids))].into_iter().flatten().reduce(f64::max);
             for part in conversation(r.events(), &e.ids) {
                 edited_away(s, part.first().map(|f| &f.1));
@@ -5584,6 +5586,10 @@ fn replay_earlier(s: &mut Session, live: &mut live::Live, e: &Earlier) -> Option
             }
             s.process_gone();
         }
+    }
+    if damaged > 0 {
+        let lines = if damaged == 1 { "1 line".to_string() } else { format!("{damaged} lines") };
+        s.apply(&json!({"type": "harness_notice", "text": format!("── {lines} of this conversation's file cannot be read (a full disk or a crash cuts them off): what stood there is missing above ──"), "error": false}), last.unwrap_or(0.0));
     }
     s.replaying = false;
     // its age goes on from before: "elapsed 00:01  working 2:54:27" stood over a conversation of an afternoon

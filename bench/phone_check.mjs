@@ -173,6 +173,7 @@ try {
   const row = await until("the closed one is in the list", () => f.home.running.length === 1 && f.home.list.find((r) => r.id === run.id));
   f.open(row.id, row.dir);
   await until("it opens", () => f.texts().includes("Made one file."), 30000);
+  ok("in the mode it was left in", f.talk.top.mode === "ask", f.talk.top.mode);
   await f.do({ op: "send", text: "Say hello again" });
   await until("and goes on", () => f.texts().at(-1) === "Hello from the stand-in." && f.talk.blocks.at(-1).kind === "done" && f.talk.blocks.some((b) => b.text === "Say hello again"), 30000);
   ok("with what was said before in the model's context", JSON.stringify(asked.at(-1)).includes("WRITE it"));

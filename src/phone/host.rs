@@ -705,7 +705,8 @@ impl Host {
         let Some(c) = self.cores.get_mut(&id) else { return };
         if let Some(m) = c.brief["of"].as_str().and_then(|k| self.mine.get_mut(k)) {
             if let Some(r) = m.resume.take() {
-                let _ = c.out.try_send(json!({"op": "resume", "id": r}).to_string());
+                // (in the mode it was left in, as the window opens it: without `mode` a conversation left in plan or ask went on in auto)
+                let _ = c.out.try_send(json!({"op": "resume", "id": r, "mode": ""}).to_string());
             }
             for v in m.first.drain(..) {
                 let _ = c.out.try_send(v.to_string());

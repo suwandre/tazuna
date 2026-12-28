@@ -992,6 +992,8 @@ pub struct Live {
     /// The message it waited on with nothing of an answer yet (`leave`).
     pub unanswered: Option<String>,
     rec: File,
+    /// Whether the last line did not reach the disk whole (`keep`); None: none ever failed.
+    rec_cut: Option<bool>,
     pub rec_path: PathBuf,
     t0: Instant,
     /// Runs in flight, oldest first (one per message; claude answers them in order).
@@ -1257,6 +1259,7 @@ impl Live {
             last_heard: None,
             reopening: Reopening::default(),
             rec,
+            rec_cut: None,
             rec_path,
             t0: Instant::now(),
             runs: VecDeque::new(),
@@ -3864,6 +3867,21 @@ impl Live {
         std::borrow::Cow::Owned(Value::Object(o.map(|(k, v)| (k.clone(), v.clone())).collect()))
     }
 
+    /// A line of the recording on the disk. One that could not be written whole (a full disk) is ended before the next one, or
+    /// that would be lost with it, and the user hears of the first.
+    fn keep(&mut self, line: &[u8], t: f64) {
+        let ended = if self.rec_cut == Some(true) { self.rec.write_all(b"\n") } else { Ok(()) };
+        match ended.and_then(|()| self.rec.write_all(line)) {
+            Ok(()) => self.rec_cut = self.rec_cut.map(|_| false),
+            Err(e) => {
+                if self.rec_cut.is_none() {
+                    self.outbox.push((t, json!({"type": "harness_notice", "text": format!("this conversation cannot be saved right now ({e}): what is said meanwhile will be missing when you open it again"), "error": true})));
+                }
+                self.rec_cut = Some(true);
+            }
+        }
+    }
+
     fn record(&mut self, e: Value) -> (f64, Value) {
         self.heard(&e);
         let t = self.elapsed_ms();
@@ -3882,7 +3900,7 @@ impl Live {
         bytes.extend(b",\"e\":");
         let _ = serde_json::to_writer(&mut bytes, &Self::recorded(&e));
         bytes.extend(b"}\n");
-        let _ = self.rec.write_all(&bytes);
+        self.keep(&bytes, t);
         (t, e)
     }
 
@@ -4627,6 +4645,27 @@ fn identity(model: &str, url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::words;
+
+    #[test]
+    fn a_recording_that_cannot_be_written_is_said_once_and_goes_on_later() {
+        let (mut live, dir) = stub::live("cut-rec");
+        live.record(json!({"type": "harness_info", "text": "one"}));
+        let file = live.rec_path.clone();
+        live.rec = File::open(&file).unwrap(); // (to read alone: each write fails)
+        live.record(json!({"type": "harness_info", "text": "two"}));
+        live.record(json!({"type": "harness_info", "text": "three"}));
+        let said: Vec<String> = live.poll().into_iter().filter(|e| e.1["error"] == true).map(|e| e.1["text"].to_string()).collect();
+        assert!(said.len() == 1 && said[0].contains("cannot be saved"), "{said:?}");
+        // half a line reached the disk, then there is room again
+        live.rec = std::fs::OpenOptions::new().append(true).open(&file).unwrap();
+        live.rec.write_all(b"{\"t\":5,\"e\":{\"ty").unwrap();
+        live.record(json!({"type": "harness_info", "text": "four"}));
+        live.record(json!({"type": "harness_info", "text": "five"}));
+        let r = crate::replay::Replay::load(&file, true).unwrap();
+        let texts: Vec<&str> = r.events().iter().filter_map(|e| e.1["text"].as_str()).collect();
+        assert_eq!((texts, r.damaged), (vec!["one", "four", "five"], 1));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn what_a_run_may_do_alone() {

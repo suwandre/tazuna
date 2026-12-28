@@ -13,6 +13,8 @@ pub struct Replay {
     pub walls: Vec<Option<f64>>,
     /// Those lines alone: the raw `t` of each, and the Unix ms its `t` counts from (later after each sleep).
     bases: Vec<(f64, f64)>,
+    /// Lines that are no JSON: cut off by a full disk or a crash. What they held is missing, the rest is here.
+    pub damaged: usize,
     next: usize,
     pub clock: f64,
     pub speed: f64,
@@ -26,9 +28,13 @@ impl Replay {
     pub fn load(path: &Path, raw_timing: bool) -> Result<Self> {
         let text = crate::rec::read(path).with_context(|| format!("reading {}", path.display()))?;
         let (mut events, mut walls, mut bases, mut last) = (Vec::new(), Vec::new(), Vec::new(), 0.0);
-        let (mut prompt, mut effort) = (String::new(), String::from("?"));
+        let (mut prompt, mut effort, mut damaged) = (String::new(), String::from("?"), 0);
         for line in text.lines().filter(|l| !l.trim().is_empty()) {
-            let r: Value = serde_json::from_str(line)?;
+            // (one such line once hid the whole conversation, without a word)
+            let r: Value = match serde_json::from_str(line) {
+                Ok(r) => r,
+                Err(_) => { damaged += 1; continue }
+            };
             if let Some(p) = r["prompt"].as_str() {
                 // header written by recordings/record.py: the prompt and effort are not part of the stream
                 prompt = p.to_string();
@@ -42,7 +48,8 @@ impl Replay {
             walls.push(w);
             bases.extend(w.map(|w| (t, w - t)));
         }
-        let mut r = Replay { prompt, effort, events, walls, bases, next: 0, clock: 0.0, speed: 1.0, paused: false };
+        anyhow::ensure!(damaged == 0 || !events.is_empty(), "{} is no recording", path.display());
+        let mut r = Replay { prompt, effort, events, walls, bases, damaged, next: 0, clock: 0.0, speed: 1.0, paused: false };
         if !raw_timing {
             r.squash();
         }
@@ -96,5 +103,25 @@ impl Replay {
         self.next = end;
         self.clock = self.events.get(end.saturating_sub(1)).map_or(0.0, |e| e.0);
         &self.events[start..end]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_line_cut_off_costs_itself_alone() {
+        let f = std::env::temp_dir().join(format!("tazuna-cut-{}.jsonl", std::process::id()));
+        let line = |n: u32| format!("{{\"t\":{n},\"e\":{{\"type\":\"x\",\"text\":\"grün {n}\"}}}}\n").into_bytes();
+        // the second one ends inside its ü
+        let cut = line(2)[..line(2).iter().position(|b| *b > 127).unwrap() + 1].to_vec();
+        std::fs::write(&f, [b"{\"t\":0,\"prompt\":\"\",\"effort\":\"low\"}\n".to_vec(), line(1), cut, b"\n\n".to_vec(), line(3), line(4)[..9].to_vec()].concat()).unwrap();
+        let r = Replay::load(&f, true).unwrap();
+        assert_eq!(r.events().iter().map(|e| e.0).collect::<Vec<_>>(), [1.0, 3.0]);
+        assert_eq!((r.damaged, r.effort.as_str(), r.events()[1].1["text"].as_str()), (2, "low", Some("grün 3")));
+        std::fs::write(&f, "no recording\n").unwrap();
+        assert!(Replay::load(&f, true).is_err());
+        std::fs::remove_file(&f).unwrap();
     }
 }
