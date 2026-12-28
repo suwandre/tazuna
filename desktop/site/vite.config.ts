@@ -50,8 +50,8 @@ const rules: Plugin = { name: "rules", apply: "build", closeBundle() {
   const own = (more: string) => `default-src 'none'; script-src 'self' ${[...new Set(hashes)].join(" ")}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; ${more}`;
   writeFileSync(`${out}/_headers`, `/*\n  Content-Security-Policy: ${own(part === "app" ? "frame-ancestors 'none'; require-trusted-types-for 'script'" : "frame-src 'self'; frame-ancestors 'self'")}\n  X-Content-Type-Options: nosniff\n${part === "public" ? "" : "  X-Robots-Tag: noindex\n"}  Referrer-Policy: no-referrer\n  Strict-Transport-Security: max-age=31536000\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\n  Cross-Origin-Opener-Policy: same-origin\n`
     + `/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/window/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n`
-    // (which APIs there are, for programs, public/.well-known/api-catalog: RFC 9727 wants this type, and the link in answer to HEAD)
-    + (part === "public" ? `/.well-known/api-catalog\n  Content-Type: application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"\n  Link: </.well-known/api-catalog>; rel="api-catalog"\n` : ""));
+    // (which APIs there are, for programs, public/.well-known/api-catalog: RFC 9727 wants this type, and the link in answer to HEAD; the first page names it too)
+    + (part === "public" ? `/\n  Link: </.well-known/api-catalog>; rel="api-catalog"\n/.well-known/api-catalog\n  Content-Type: application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"\n  Link: </.well-known/api-catalog>; rel="api-catalog"\n` : ""));
 } };
 
 /** `sitemap.xml`, for whoever searches (public/robots.txt names it): the address each built page gives as its own (`canonical`), so a page that comes or
