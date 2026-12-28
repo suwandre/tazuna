@@ -10,11 +10,14 @@ Indigo marks tazuna in the charts, regardless of rank.
 | | Compared with | Where it is from |
 | --- | --- | --- |
 | **Up to 36% cheaper** | OMP, over twenty real issues with DeepSeek V4.1 Flash at high effort: $0.0152 a run against $0.0237, at one list price. Both passed every hidden test in 36 of 40 runs | [tazuna 0.15.0 against OMP and pi](../bench/realwork/round-0150/README.md), December 24, 2026 |
-| **Up to 27% cheaper** | Claude Code, on eight tasks with the same Claude model and effort | [Claude: score and cost](#claude-score-and-cost) |
+| **Up to 27% cheaper** | Claude Code, on eight tasks with the same Claude model and effort, in projects without a `CLAUDE.md` or `AGENTS.md`. With one: up to 12% | [Claude: score and cost](#claude-score-and-cost) |
 | **816 of 816 hidden tests** | OpenCode, OMP, pi and Freehand, on eight tasks with DeepSeek V4.1 Flash: 408 at high and 408 at low effort | [DeepSeek: five coding agents](#deepseek-five-coding-agents) |
-| **Up to 188x and 20x lighter** | OpenCode and Claude Code, idle on Linux: 1.32 MiB against 248.7 and 27.1. Counted from unrounded medians and rounded down | [Memory and startup](#memory-and-startup) |
+| **Up to 188x and 20x lighter** | OpenCode and Claude Code, idle on Linux, tazuna with its own agent loop: 1.32 MiB against 248.7 and 27.1. Counted from unrounded medians and rounded down | [Memory and startup](#memory-and-startup) |
 
 "Up to" is the largest gap we measured. Others are smaller, and on some tasks and measurements another tool is ahead: the tables behind each link show all of them.
+
+**We had used all of these tasks while building tazuna**, so a result on them can flatter it. In the week before the round below we found and fixed a bug on the eight tasks. The Go
+tasks have been in use since October, and the other eight of the twenty real issues since November and December. A round on tasks tazuna has never met is still to come.
 
 ## Results
 
@@ -24,16 +27,31 @@ These measurements are from **tazuna 0.4.24**, December 18 and 19, 2026, and on 
 
 ### Claude: score and cost
 
-On eight build and analysis tasks, tazuna's estimated cost was **18–27% lower** than Claude Code's with
-the same model and effort. The blind judge's average scores differed by at most 0.25 points out of 10.
-Costs use API prices for the tokens consumed, not the price of a subscription.
+How much tazuna saves depends on whether the project has a `CLAUDE.md` or `AGENTS.md`. Without one it runs lean, with a short prompt and few tools. With one it
+keeps Claude Code's own prompt and tools, so that the project's rules, hooks and skills work as they do there.
+
+| Same model and effort | Tasks | Opus high | Opus medium | Opus low | Sonnet high |
+| --- | --- | ---: | ---: | ---: | ---: |
+| **Without** | Eight build and analysis tasks | **-22%** (-34 to -9) | **-24%** (-33 to -18) | **-27%** (-36 to -22) | **-18%** (-29 to -7) |
+| **Without** | One Go pull request (Terraform) | | -40% | -37% | |
+| **With** | Five Go pull requests | | **-5%** (-13 to +3) | **-12%** (-23 to -1) | **-4%** (-16 to +15) |
+
+tazuna's cost against Claude Code's, with the 95% range in brackets. Three runs a task on each side; Sonnet's Go figure rests on six runs a side. Where a range
+reaches past zero, the saving isn't certain. Costs use API prices for the tokens consumed, not the price of a subscription.
+
+**Quality: no worse on the eight tasks.** The blind judge's average scores differed by at most 0.25 points out of 10. The whole 95% range stays above -0.5 in every setup and
+with every judge, and we count 0.75 as a real difference. We don't call the two equal: at Opus low the range reaches past 0.75 with every judge, in tazuna's favour. On the five
+Go tasks the same holds for Opus. Sonnet had too few runs there to say.
+
+These ranges come from resampling five to eight tasks, so they are rough. [`ranges.py`](../bench/realwork/round-0424/ranges.py) works them out from the raw runs.
 
 ![Judge scores and total cost by model and effort. At medium effort on Opus, tazuna scored 8.56 at $10.34 versus Claude Code's 8.42 at $13.62 across 24 runs each.](img/claude-0424-score-cost.png)
 
 ### DeepSeek: five coding agents
 
 Only tazuna passed **408/408 checks at both effort levels** on the eight tasks. On six Go pull requests,
-OMP passed the most checks. The five agents' average Go scores were within the benchmark's 0.75-point noise threshold.
+OMP passed the most checks, and the five agents' average Go scores were less than 0.75 points apart. In an [earlier round](../CHANGELOG.md#the-claude-grid-the-own-loop-on-qwen-and-why-tazuna-lost-2026-12-12-to-14-bench-only)
+with an older DeepSeek V4.1 Flash, pi and OMP passed all 408 at high effort too.
 
 ![Five agents running DeepSeek V4.1 Flash. At high and low effort, tazuna scored 8.46 and 8.58 on build and analysis, and passed 58 and 55 of 72 checks on the Go pull requests.](img/own-loop-0424-field.png)
 
@@ -51,5 +69,19 @@ tazuna's own loop with it, beside 10.0 s for Claude Code. The chart shows 0.9.0.
 than in the chart above, so don't compare the two.
 
 ![Nine CLIs on Windows. tazuna 0.9.0 had the lowest median in 13 of 17 metrics. pi used the least CPU for one reply: 422.6 ms, against tazuna's 538.8.](img/pc090-windows-field.png)
+
+#### With a Claude model
+
+Claude models run through Claude Code's own CLI, so its weight comes on top of tazuna's. The small numbers above are for every other model.
+
+| | tazuna on the Claude CLI | Claude Code |
+| --- | ---: | ---: |
+| Memory after 100 turns, macOS | 54.4 MiB | 53.6 MiB |
+| Memory after 100 turns, Linux | 38.3 MiB | 46.8 MiB |
+| Memory after 100 turns, Windows | 55.9 MiB | 62.6 MiB |
+| CPU time over ten minutes of steady work, macOS | 17.9 s | 13.1 s |
+| CPU time over ten minutes of steady work, Linux | 21.9 s | 14.5 s |
+
+About the same memory, and 37 to 51% more CPU. On Windows, after the fix in 0.13.0, ten minutes took 14.0 s in the one run we made, against Claude Code's 10.0.
 
 [PC measurements](PC-0424.md) | [Windows measurements](../bench/PC.md#090-round-windows-2026-12-23) | [Scores and methodology](../CHANGELOG.md#tazuna-0424-against-claude-code-on-the-claude-plan-and-five-own-loops-on-deepseek-v41-flash-2026-12-18-to-12-19-bench-only) | [Raw runs](../bench/realwork/round-0424/) | [Benchmark kit](../bench/README.md)

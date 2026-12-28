@@ -357,7 +357,7 @@ def card_charts():
     yield cards.figure(
         "claude-grid-0424", "The Claude path against Claude Code",
         ["tazuna 0.4.24 and Claude Code on the same model and effort, three runs a task and side (2026-12-18/19):",
-         "eight work-shape tasks and six merged Go PRs. Same quality, lower cost; all 408 shape tests passed on both sides."],
+         "eight work-shape tasks and six merged Go PRs. Judge means within 0.75, lower cost; all 408 shape tests passed on both sides."],
         [judge(shapes, "Shape tasks: quality"), cost(shapes, "Shape tasks: cost", 25),
          judge(go, "Go PRs: quality"), cost(go, "Go PRs: cost", 20.5)],
         2, 250, legend=(("tazuna", "hi"), ("Claude Code", "lo")))
