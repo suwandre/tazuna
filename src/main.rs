@@ -2218,13 +2218,15 @@ fn app_server(a: &Args) -> Result<()> {
     let (mut changed, mut last) = (false, Instant::now());
     // a mode picked but not yet given to the agent (`choose_mode`)
     let mut pending_mode: Option<(String, Instant)> = None;
+    // the command that ended the wait at the end of a pass
+    let mut woke: Option<serde_json::Value> = None;
     loop {
         if platform::told_to_leave() {
             return Ok(());
         }
         changed |= settle_mode(&mut live, &mut s, &mut pending_mode, false);
         loop {
-            match rx.try_recv() {
+            match woke.take().map_or_else(|| rx.try_recv(), Ok) {
                 Ok(cmd) => {
                     let at = live.elapsed_ms();
                     let info = |s: &mut Session, text: String| s.apply(&note(text, true), at);
@@ -3457,7 +3459,14 @@ fn app_server(a: &Args) -> Result<()> {
             emit(&s, &untrusted, &live, model_restore.as_ref());
             (changed, last) = (false, Instant::now());
         }
-        std::thread::sleep(Duration::from_millis(15));
+        // a command is taken at once, however long the wait. At rest that is all there is to wait for: 50 looks a second at
+        // nothing kept each open conversation's process from sleeping (2026-12-28)
+        let rest = !changed && !busy(&s) && live.idle() && turn.is_none() && creating.is_none() && pending_mode.is_none() && model_restore.is_none() && live.pending.is_empty();
+        match rx.recv_timeout(Duration::from_millis(if rest { REST_POLL_MS } else { 15 })) {
+            Ok(cmd) => woke = Some(cmd),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+        }
     }
 }
 
