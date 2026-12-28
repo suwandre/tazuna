@@ -2,7 +2,7 @@
 // what set each off; a frame of its own site and one of another; a page that was open before; the speaker in the address bar;
 // and a page that turns the listening against the user.
 import { mkdtempSync, readFileSync } from "node:fs";
-import { act, win, page, raw, is, later, ok, end, out } from "./app.mjs";
+import { act, win, page, raw, is, later, ok, end, os, out } from "./app.mjs";
 import { SOUNDS } from "./servers.mjs";
 const U = "http://localhost:4871/", num = (r, w) => +(r.ok.lines.join("\n").match(new RegExp(`\\[(\\d+) [a-z ]+ "${w}`))?.[1] ?? 0), dir = mkdtempSync(`${out}/sounds-`);
 const press = async (r, ...names) => { for (const n of names) { const c = await act("click", { on: num(r, n), more: true }); if (c.err) ok(`press ${n}`, false, c); } }, by = (h, e) => h.presses.filter((p) => p[0] <= e.t).at(-1)?.[1] ?? "";
@@ -14,9 +14,9 @@ ok("it ends once it is quiet", !r.err && Date.now() - t < 9000, r.err ?? Date.no
 const file = h?.sounds.find((s) => s.what === "click.wav"), own = h?.sounds.find((s) => /filled in/.test(s.what)), e = (id) => h.all.find((x) => x.id === id), tone = h?.all.find((x) => /square/.test(x.text ?? "")), frame = h?.all.find((x) => /659/.test(x.text ?? ""));
 ok("a sound of a file, with its address and what it is like", file?.url === `${U}click.wav` && file.size === SOUNDS["click.wav"].length && /tone of 8[78]\d Hz/.test(file.about), file); ok("how loud, and by which press", e(file?.id)?.way === "volume 0.4" && /Click/.test(by(h, e(file.id))), [e(file?.id), h?.presses]);
 ok("a sound its script makes: the recipe", /^square 440 Hz → 220 Hz in 0\.1 s$/.test(tone?.text) && /lowpass at 800 Hz, volume 0\.3 → 0\.001 in 0\.2 s \(curve\)/.test(tone.way) && /Tone/.test(by(h, tone)), tone);
-ok("a sound its script filled in", own?.long === 0.1 && e(own.id)?.way === "speed 1.5", [own, e(own?.id)]); ok("and what a frame of its own site plays, in its own numbers", frame?.text === "sine 659.255 Hz" && frame.way === "0.275 s long", h?.all);
+ok("a sound its script filled in", own?.long === 0.1 && e(own.id)?.way === "speed 1.5", [own, e(own?.id)]); ok("and what a frame of its own site plays, in its own numbers", frame?.text === "sine 659.255 Hz" && frame.way === "0.275 s long" && /has to be pressed first/.test(frame.not) === (os === "win32"), h?.all); // (Edge plays nothing before a press)
 ok("a frame of another site is not heard, only named", !h?.all.some((x) => /523/.test(x.text ?? "")) && h?.others?.length === 1 && h.others[0] === "http://127.0.0.1:4871/tone.html?hz=523", [h?.others, h?.all]);
-const mix = h?.mix ?? []; ok("all of it is recorded", mix.length === 2 && mix.every((m) => m.secs > 0.3 && m.holes === 0), mix);
+const mix = h?.mix ?? []; ok("all of it is recorded", mix.length === (os === "win32" ? 1 : 2) && mix.every((m) => m.secs > 0.3 && m.holes === 0), mix);
 r = await act("files", { urls: ["s1", ...h.sounds.slice(1).map((s) => s.id), ...mix.map((m) => m.id), "s99"], dir }); const got = r.ok?.files ?? [], at = (u) => got.find((f) => f.url === u);
 ok("the file comes byte for byte", at(file?.id)?.path?.endsWith("click.wav") && readFileSync(at(file.id).path).equals(SOUNDS["click.wav"]), got); ok("the one made by script as a file of its own", /\.wav$/.test(at(own?.id)?.path) && readFileSync(at(own.id).path).toString("latin1", 0, 4) === "RIFF", at(own?.id));
 const wav = at("heard")?.path && readFileSync(at("heard").path), loud = wav && Array.from({ length: Math.floor((wav.length - 44) / 6) }, (_, i) => Math.abs(wav.readIntLE(44 + i * 6, 3) / 8388608)).reduce((a, b) => Math.max(a, b), 0); ok("the recording has it", loud > 0.05 && loud <= 1 && wav.readUInt16LE(34) === 24, [at("heard"), loud]); ok("a name nothing has is told", !!at("s99")?.error, at("s99"));

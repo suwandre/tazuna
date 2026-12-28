@@ -104,7 +104,8 @@
   const sound = (k, make) => { let s = S.sounds.find((x) => x.key === k); if (!s && S.sounds.length < 200) S.sounds.push((s = { id: `s${S.sounds.length + 1}`, key: k, ...make() })); return s; };
   const name = (u) => { try { return decodeURIComponent(new URL(u, location.href).pathname.split("/").pop()) || u; } catch { return u; } };
   const started = (n, a) => {
-    if (!S.on) return; const at = Math.max(a[0] ?? 0, n.context.currentTime), e = { kind: "", at: n.context };
+    // (a sound worked out ahead is told when it is played)
+    if (!S.on || !(n.context instanceof AudioContext)) return; const at = Math.max(a[0] ?? 0, n.context.currentTime), e = { kind: "", at: n.context };
     // (told a moment later: what belongs to it is often set right after)
     note(e); setTimeout(() => {
       const w = way(n, at);
@@ -138,9 +139,11 @@
   const others = () => [...document.querySelectorAll("iframe")].filter((f) => { const r = f.getBoundingClientRect(); return !f.contentDocument && /^https?:/.test(f.src) && r.width >= 400 && r.height >= 300; }).slice(0, 3).map((f) => f.src);
   const heard = async () => {
     S.on = false; await new Promise((r) => setTimeout(r, 80));
+    // (what a script starts before anybody pressed something waits in some engines, and nobody hears it)
+    for (const e of S.all) if (e.at?.state === "suspended" && !S.mix.get(e.at)?.n) e.not ??= "not played: the page has to be pressed first";
     // (what an element plays is a file: read once more where the site lets its page, to say what it is like. Not an hour of it:
     // unpacked it is ten times its size and more)
-    for (const s of S.sounds.filter((s) => s.el).slice(0, 12)) try { if (!(s.el.duration < 900)) throw 0; const b = await (await fetch(s.url, { signal: AbortSignal.timeout(4000) })).arrayBuffer(); if (b.byteLength > 32e6) throw 0; const f = b.slice(0), x = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(b); Object.assign(s, { about: about(x), long: x.duration, size: f.byteLength, bytes: () => f }); } catch { s.long = Number.isFinite(s.el.duration) ? s.el.duration : s.long; }
+    for (const s of S.sounds.filter((s) => s.el).slice(0, 12)) try { if (s.el.duration >= 900) throw 0; const b = await (await fetch(s.url, { signal: AbortSignal.timeout(4000) })).arrayBuffer(); if (b.byteLength > 32e6) throw 0; const f = b.slice(0), x = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(b); Object.assign(s, { about: about(x), long: x.duration, size: f.byteLength, bytes: () => f }); } catch { s.long = Number.isFinite(s.el.duration) ? s.el.duration : s.long; }
     const mix = [...S.mix.values()]; return { who: S.who, zero: performance.timeOrigin + S.from, sounds: S.sounds.map((s) => ({ id: s.id, what: s.what, url: /^https?:/.test(s.url ?? "") ? s.url : "", size: s.size, long: s.long, about: s.about })), all: S.all.filter((e) => e.kind).map(({ t, kind, id, text, way, not }) => ({ t, kind, id, text, way, not })), presses: S.presses.slice(-2000), late: S.late, others: others(), mix: mix.filter((m) => m.loud).map((m) => ({ secs: m.n / m.rate, holes: m.holes })) };
   };
   const b64 = (b) => { const u = new Uint8Array(b); let s = ""; for (let i = 0; i < u.length; i += 32766) s += btoa(String.fromCharCode(...u.subarray(i, i + 32766))); return s; };

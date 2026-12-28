@@ -9,8 +9,8 @@ export const os = process.platform, out = process.env.OUT, home = mkdtempSync(jo
 // real model needs from here, `PASS`)
 const bin = `${home}/bin`; mkdirSync(bin);
 if (os !== "win32" && !process.env.PASS) { writeFileSync(`${bin}/claude`, `#!/bin/sh\ncase "$1" in --version|-v) echo "2.1.357 (Claude Code)";; auth) echo '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}'; exit 1;; *) sleep 1; exit 1;; esac\n`); chmodSync(`${bin}/claude`, 0o755); }
-const { PATH = process.env.Path, TMPDIR, USER, DISPLAY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, LIBGL_ALWAYS_SOFTWARE, XAUTHORITY } = process.env;
-const env = { ...(os === "win32" ? process.env : { TMPDIR, USER, DISPLAY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, LIBGL_ALWAYS_SOFTWARE, XAUTHORITY, NO_AT_BRIDGE: "1", LANG: os === "linux" ? "C.UTF-8" : "en_US.UTF-8", SHELL: "/bin/sh" }), PATH: bin + delimiter + PATH, HOME: home, USERPROFILE: home, TAZUNA_TAILSCALE: "/bin/false" };
+const { PATH = process.env.Path, TMPDIR, USER, DISPLAY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, LIBGL_ALWAYS_SOFTWARE, XAUTHORITY, PULSE_SERVER } = process.env;
+const env = { ...(os === "win32" ? process.env : { TMPDIR, USER, DISPLAY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, LIBGL_ALWAYS_SOFTWARE, XAUTHORITY, PULSE_SERVER, NO_AT_BRIDGE: "1", LANG: os === "linux" ? "C.UTF-8" : "en_US.UTF-8", SHELL: "/bin/sh" }), PATH: bin + delimiter + PATH, HOME: home, USERPROFILE: home, TAZUNA_TAILSCALE: "/bin/false" };
 for (const k of (process.env.PASS ?? "").split(",").filter(Boolean)) env[k] = process.env[k];
 for (const k of Object.keys(env)) if (env[k] === undefined || (os === "win32" && k === "Path")) delete env[k];
 
@@ -52,7 +52,8 @@ export const ok = (what, yes, got) => { if (!yes) bad++; console.log(`${yes ? "o
 export const end = async () => { if (bad) { await shot(`wrong-${process.argv[1].split(/[\\/]/).pop().replace(".mjs", "")}`); console.log(err.slice(-600)); } done = true; p.stdin.end(); await later(300); p.kill("SIGKILL"); process.exit(bad ? 1 : 0); };
 process.on("uncaughtException", async (e) => { bad++; console.log("BAD the check stopped:", e.stack?.split("\n").slice(0, 3).join(" ")); await end(); });
 
-const up = async () => { if (!(await is(() => js(`return document.querySelector("#root")?.childElementCount > 0`, 700), 30_000))) { ok("the window is there", false, err.slice(-400)); await end(); } };
+// (the first window of a computer that just started: a runner's Windows took more than 30 s once)
+const up = async () => { const t = Date.now(), there = await is(() => js(`return document.querySelector("#root")?.childElementCount > 0`, 700), 60_000); if (Date.now() - t > 10_000) console.log(`   the window took ${Math.round((Date.now() - t) / 1000)} s`); if (!there) { ok("the window is there", false, err.slice(-400)); await end(); } };
 await up();
 /** Quit and started again, with the same home. */
 export const again = async () => { done = true; const gone = new Promise((r) => p.on("exit", r)); p.stdin.end(); await Promise.race([gone, later(5000)]); events.length = 0; start(); await up(); };
