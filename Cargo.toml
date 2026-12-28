@@ -13,6 +13,8 @@ page = []
 anyhow = "1.0.104"
 # gzip for models.dev's catalog: its built-in copy and the daily download (inflate only, ~17 KB of binary)
 miniz_oxide = { version = "0.8", default-features = false, features = ["with-alloc"] }
+# the signature of a release's archive before `tazuna upgrade` installs it (versions.rs); no dependencies of its own
+minisign-verify = "0.3.0"
 # the picture of a phone's pairing link (phone/host.rs); no dependencies of its own
 qrcodegen = "1.8.0"
 ratatui = { version = "0.30.2", features = ["unstable-backend-writer"] }

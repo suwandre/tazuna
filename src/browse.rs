@@ -1067,7 +1067,7 @@ fn keep_picture(b64: &str, mime: &str) -> Option<PathBuf> {
     Some(at)
 }
 
-fn unbase64(t: &str) -> Option<Vec<u8>> {
+pub(crate) fn unbase64(t: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(t.len() / 4 * 3);
     let (mut n, mut bits) = (0u32, 0);
     for b in t.trim_end_matches('=').bytes() {
