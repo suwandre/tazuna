@@ -175,6 +175,8 @@ pub struct Link {
     looked: Option<Instant>,
     /// a phone was set up when it looked last (another computer may keep the connection up without one)
     on: bool,
+    /// another computer was linked then
+    pcs: bool,
     up: Option<(SyncSender<String>, Arc<Flags>)>,
     /// the brief as last sent
     said: Value,
@@ -184,7 +186,7 @@ pub struct Link {
 
 impl Link {
     pub fn new(base: &Path) -> Self {
-        Self { base: base.to_path_buf(), looked: None, on: false, up: None, said: Value::Null, asked: vec![] }
+        Self { base: base.to_path_buf(), looked: None, on: false, pcs: false, up: None, said: Value::Null, asked: vec![] }
     }
 
     /// Once a second: connected while a phone is set up. What the host sends comes in at `tx` as the window's own commands
@@ -205,6 +207,10 @@ impl Link {
         // the last phone was taken away: the host ends with it, and its word that none is left may not come any more
         if std::mem::replace(&mut self.on, on) && !on {
             let _ = tx.send(json!({"type": "tazuna_phone", "v": super::none(&self.base, &Value::Null)}));
+        }
+        // the last other computer was taken off the account
+        if std::mem::replace(&mut self.pcs, pcs) && !pcs {
+            let _ = tx.send(json!({"type": "tazuna_phone", "v": no_computers()}));
         }
         match &self.up {
             // (not before the host is there: what waits for a connection that then fails would be lost with it)
@@ -239,7 +245,7 @@ impl Link {
                 self.asked.push((Instant::now(), v));
                 self.looked = None;
             } else {
-                let _ = tx.send(json!({"type": "tazuna_phone", "v": {"type": "computers", "list": [], "live": [], "asks": null}}));
+                let _ = tx.send(json!({"type": "tazuna_phone", "v": no_computers()}));
             }
             return;
         }
@@ -280,6 +286,13 @@ impl Link {
         }
     }
 
+    /// A line for another computer that asked: number `to` of the host's, and what a handler here said to it, as it stands.
+    pub fn answer(&self, to: &Value, line: &str) {
+        if let Some((out, f)) = &self.up && out.try_send(format!(r#"{{"type":"said","to":{to},"line":{line}}}"#)).is_err() {
+            f.gone.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// How the conversation stands, where that changed.
     pub fn brief(&mut self, b: Value) {
         if self.is_up() && self.said != b {
@@ -287,6 +300,11 @@ impl Link {
             self.said = b;
         }
     }
+}
+
+/// What a window hears of the user's other computers where none is linked.
+fn no_computers() -> Value {
+    json!({"type": "computers", "list": [], "live": [], "asks": null})
 }
 
 /// One connection to the host, until it ends.

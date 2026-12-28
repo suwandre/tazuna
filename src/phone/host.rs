@@ -1447,7 +1447,7 @@ fn is_path(p: &str) -> bool {
 }
 
 /// A file named at the end of `t`, a path in quotes or an image's, and what stands before it.
-fn last_file(t: &str) -> Option<(&str, &str)> {
+pub fn last_file(t: &str) -> Option<(&str, &str)> {
     if let Some(q) = t.strip_suffix('"') {
         let (rest, p) = q.rsplit_once('"')?;
         return (is_path(p) && !p.contains('\n')).then_some((rest, p));

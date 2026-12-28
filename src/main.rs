@@ -27,6 +27,7 @@ mod devin;
 mod diag;
 mod editor;
 mod engine;
+mod far;
 mod hooks;
 mod labels;
 mod lessons;
@@ -1985,6 +1986,56 @@ fn send_rejected(draft: &serde_json::Value) -> Option<serde_json::Value> {
     Some(json!({"type": "send_rejected", "text": draft["text"].as_str()?, "files": draft["files"]}))
 }
 
+/// Where a handler of `app_server` prints its answer: to this window, or, where another of the user's computers asked for a
+/// conversation here (phone/host/pcs.rs), to that one alone.
+#[derive(Default)]
+struct Answers {
+    /// what goes there so far
+    there: std::cell::RefCell<Vec<u8>>,
+    to: std::cell::Cell<Whom>,
+}
+
+#[derive(Default, Clone, Copy, PartialEq)]
+enum Whom {
+    #[default]
+    Here,
+    There,
+    Both,
+}
+
+struct Answer<'a>(Option<std::io::StdoutLock<'static>>, Option<std::cell::RefMut<'a, Vec<u8>>>);
+
+impl Answers {
+    fn lock(&self) -> Answer<'_> {
+        let to = self.to.get();
+        Answer((to != Whom::There).then(|| std::io::stdout().lock()), (to != Whom::Here).then(|| self.there.borrow_mut()))
+    }
+
+    /// The window's own, whoever asked.
+    fn here(&self) -> Answer<'_> {
+        Answer(Some(std::io::stdout().lock()), None)
+    }
+
+    /// The lines for the one who asked, and the window's from now on.
+    fn taken(&self) -> String {
+        self.to.set(Whom::Here);
+        String::from_utf8(std::mem::take(&mut *self.there.borrow_mut())).unwrap_or_default()
+    }
+}
+
+impl std::io::Write for Answer<'_> {
+    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+        if let Some(there) = &mut self.1 {
+            there.extend_from_slice(b);
+        }
+        self.0.as_mut().map_or(Ok(b.len()), |o| o.write_all(b).map(|()| b.len()))
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        self.0.as_mut().map_or(Ok(()), |o| o.flush())
+    }
+}
+
 /// `tazuna app-server [flags]` (2026-11-15): tazuna's core behind the desktop app (docs/DESKTOP.md). Commands come as JSON
 /// lines on stdin: {"op":"send","text":...}, {"op":"interrupt"}, {"op":"new"}, {"op":"profile","name":...}; the session
 /// goes out as JSON lines on stdout, a `view` (Session::view) after each change, at most every 50 ms. Run in the folder
@@ -2058,6 +2109,7 @@ fn app_server(a: &Args) -> Result<()> {
     // closing stdin arrives as a quit, since the router's sender keeps the channel open
     let (tx, rx) = std::sync::mpsc::channel::<serde_json::Value>();
     let stdin_tx = tx.clone();
+    let far_tx = tx.clone();
     let hook_tx = tx.clone();
     let review_tx = tx.clone();
     // review mode: the question the reviewer has (its request id); a cell, since the view reads it too
@@ -2087,7 +2139,7 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 72] = ["phone", "sync", "alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+        const OPS: [&str; 73] = ["phone", "sync", "computers", "alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -2106,7 +2158,13 @@ fn app_server(a: &Args) -> Result<()> {
         }
         let _ = stdin_tx.send(json!({"op": "quit"}));
     });
-    let out = std::io::stdout();
+    let out = Answers::default();
+    // the conversation this window shows runs on another of the user's computers (far.rs)
+    let mut far = labels::dir().ok().and_then(|b| far::Far::new(&b));
+    // the window shows the user's other computers: asked again of each new host; and whom the picker's rows also go to, as
+    // they come in
+    let (mut computers, mut computers_asked) = (false, false);
+    let mut rows_for: Option<(serde_json::Value, Instant)> = None;
     // the view as last sent (`shown_view`)
     let sent = std::cell::RefCell::new(SentView::default());
     // the subagent sheet open (the "agent" op, asked every 1.5 s while it runs) where its transcript is on disk: read on from
@@ -2127,7 +2185,7 @@ fn app_server(a: &Args) -> Result<()> {
         if draft["door"] == true {
             return link.borrow().iter().for_each(|l| l.tell(event));
         }
-        let mut o = out.lock();
+        let mut o = out.here();
         let _ = writeln!(o, "{event}");
         let _ = o.flush();
     };
@@ -2146,9 +2204,20 @@ fn app_server(a: &Args) -> Result<()> {
                 l.tell(&v);
             }
         }
-        let mut o = out.lock();
+        let mut o = out.here();
         let _ = writeln!(o, "{v}");
         let _ = o.flush();
+    };
+    // the same for a conversation of another computer's: its view as it was heard, and what belongs to it
+    let far_out = |o: far::Out| {
+        if let Some(l) = link.borrow_mut().as_mut() {
+            o.host.into_iter().for_each(|v| l.ask(v, &far_tx));
+        }
+        if !o.window.is_empty() {
+            let mut w = out.here();
+            o.window.iter().for_each(|v| drop(writeln!(w, "{v}")));
+            let _ = w.flush();
+        }
     };
     // each turn's changes (src/turns.rs): the tree before the turn on the agent, whether its result came, the finished
     // turns with their files, and the note the next message carries after an undo
@@ -2168,7 +2237,9 @@ fn app_server(a: &Args) -> Result<()> {
     let mut elsewhere = continuity::Elsewhere::default();
     // (not in a run's own core, which says so first: `alone`)
     let mut autos = labels::dir().ok().map(|b| automations::Watch::new(&b));
-    emit(&s, &untrusted, &live, model_restore.as_ref());
+    if far.is_none() {
+        emit(&s, &untrusted, &live, model_restore.as_ref());
+    }
     let mut last_reply = String::new();
     let mut chat_last: Option<ChatLast> = None;
     let mut chats = AppChats::default();
@@ -2195,6 +2266,24 @@ fn app_server(a: &Args) -> Result<()> {
                 Ok(cmd) => {
                     let at = live.elapsed_ms();
                     let info = |s: &mut Session, text: String| s.apply(&note(text, true), at);
+                    if let Some(f) = &mut far && let Some(o) = f.op(&cmd) {
+                        if cmd["op"] == "send" {
+                            s.truncate(0);
+                        }
+                        far_out(o);
+                        changed = true;
+                        continue;
+                    }
+                    // another computer asks: its answer goes there; the picker's later rows too, while it may still show them
+                    let asks = phone::link::answered(&cmd).then(|| cmd["pc"].clone());
+                    if cmd["op"] == "models" {
+                        rows_for = asks.clone().map(|to| (to, Instant::now()));
+                    }
+                    let later = rows_for.as_ref().filter(|(_, t)| matches!(cmd["type"].as_str(), Some("tazuna_lists" | "tazuna_list_finished" | "tazuna_fetch_list")) && t.elapsed() < Duration::from_secs(60)).map(|(to, _)| to.clone());
+                    let answers_to = asks.clone().or(later).or_else(|| Some(cmd["pc"].clone()).filter(|p| p.is_u64() && cmd["type"] == "tazuna_agent_lines"));
+                    if answers_to.is_some() {
+                        out.to.set(if asks.is_some() || cmd["type"] == "tazuna_agent_lines" { Whom::There } else { Whom::Both });
+                    }
                     // the window's commands carry "op"; chat_turn's events carry their own "type"
                     match cmd["op"].as_str().or(cmd["type"].as_str()) {
                         Some("send") => {
@@ -2326,16 +2415,19 @@ fn app_server(a: &Args) -> Result<()> {
                         Some("sessions") => {
                             let base = labels::dir()?;
                             runlog::recover_open(&base); // another conversation's core may have died since
-                            let dirs: Vec<PathBuf> = match cmd["dirs"].as_array() {
-                                Some(ds) => ds.iter().filter_map(|d| d.as_str().map(PathBuf::from)).take(100).collect(),
-                                None => vec![cwd.clone()],
-                            };
+                            let named: Vec<&str> = cmd["dirs"].as_array().into_iter().flatten().filter_map(|d| d.as_str()).collect();
+                            // (the ones of other computers are listed as those said last)
+                            let (theirs, ours): (Vec<&str>, Vec<&str>) = named.into_iter().partition(|d| far::split(d).is_some());
+                            let dirs: Vec<PathBuf> = if cmd["dirs"].is_array() { ours.iter().map(PathBuf::from).take(100).collect() } else { vec![cwd.clone()] };
                             // `removed`: the ones taken off the lists, for the window's Removed group (review 18: a removed
                             // conversation could not be put back); the reply says which list it is
                             let removed = cmd["removed"] == true;
                             // `full`: the places whose whole history the window shows ("Show more"); the rest send their newest
                             let full: Vec<&str> = cmd["full"].as_array().map(|a| a.iter().filter_map(|d| d.as_str()).collect()).unwrap_or_default();
-                            let (found, pinned) = sessions_reply(&base, &dirs, removed, &full);
+                            let (mut found, pinned) = sessions_reply(&base, &dirs, removed, &full);
+                            if !removed {
+                                found.extend(far::lists(&base, &theirs));
+                            }
                             let mut o = out.lock();
                             let _ = writeln!(o, "{}", if removed { json!({"type": "sessions", "removed": true, "dirs": found}) } else { json!({"type": "sessions", "dirs": found, "pinned": pinned}) });
                             let _ = o.flush();
@@ -2641,7 +2733,12 @@ fn app_server(a: &Args) -> Result<()> {
                         // full-text search across saved conversations in `dirs` (review 24, S3: ⌘K Messages mode)
                         Some("search_sessions") => {
                             let q = cmd["query"].as_str().unwrap_or_default().trim().to_string();
-                            let dirs: Vec<String> = cmd["dirs"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).collect();
+                            let (theirs, dirs): (Vec<String>, Vec<String>) = cmd["dirs"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(String::from)).partition(|d| far::split(d).is_some());
+                            // (each other computer looks through its own, and answers for itself)
+                            let pcs: std::collections::BTreeSet<&str> = theirs.iter().filter_map(|d| Some(far::split(d)?.0)).collect();
+                            if let Some(l) = link.borrow_mut().as_mut().filter(|_| q.len() >= 2) {
+                                pcs.iter().for_each(|pc| l.ask(json!({"op": "computers", "do": "search", "id": pc, "q": q, "req": {"search": q, "pc": pc}}), &tx));
+                            }
                             std::thread::spawn(move || {
                                 let hits = labels::dir().ok().filter(|_| q.len() >= 2).map_or(Some(vec![]), |b| search_conversations(&b, &dirs, &q));
                                 let Some(hits) = hits else { return }; // a newer search goes on in its place
@@ -2686,16 +2783,19 @@ fn app_server(a: &Args) -> Result<()> {
                                     tokens: 0, tools: 0, doing: String::new(), calls: vec![(call.to_string(), t.input["prompt"].as_str().unwrap_or_default().to_string())] }),
                                 _ => None,
                             }));
-                            feeds.retain(|c, _| c == call);
+                            // (each who looks has one open: this window, and another computer's)
+                            let whose = |c: &str| c.split_once('\n').map_or(String::new(), |(w, _)| w.to_string());
+                            let key = if cmd["pc"].is_u64() { format!("{}\n{call}", cmd["pc"]) } else { call.to_string() };
+                            feeds.retain(|c, _| *c == key || whose(c) != whose(&key));
                             match task.as_ref().map(|t| (t, sub_file(&s, t))) {
                                 Some((_, Some(path))) => {
-                                    let f = feeds.entry(call.to_string()).or_insert_with(|| AgentFeed::new(path));
+                                    let f = feeds.entry(key).or_insert_with(|| AgentFeed::new(path));
                                     if !f.reading {
                                         f.reading = true;
-                                        let (tx, path, offset, call) = (tx.clone(), f.path.clone(), f.offset, call.to_string());
+                                        let (tx, path, offset, call, pc) = (tx.clone(), f.path.clone(), f.offset, call.to_string(), cmd["pc"].clone());
                                         std::thread::spawn(move || {
                                             let (to, lines) = agent_lines(&path, offset);
-                                            let _ = tx.send(json!({"type": "tazuna_agent_lines", "call": call, "to": to, "lines": lines}));
+                                            let _ = tx.send(json!({"type": "tazuna_agent_lines", "call": call, "pc": pc, "to": to, "lines": lines}));
                                         });
                                     }
                                 }
@@ -2710,7 +2810,8 @@ fn app_server(a: &Args) -> Result<()> {
                         }
                         Some("tazuna_agent_lines") => {
                             let call = cmd["call"].as_str().unwrap_or_default();
-                            if let Some(f) = feeds.get_mut(call) {
+                            let key = if cmd["pc"].is_u64() { format!("{}\n{call}", cmd["pc"]) } else { call.to_string() };
+                            if let Some(f) = feeds.get_mut(&key) {
                                 let ended = s.subs.iter().find(|x| x.calls.iter().any(|c| c == call)).map(|x| x.status).filter(|st| *st != "running");
                                 if let Some(v) = f.take(&cmd, ended) {
                                     let mut o = out.lock();
@@ -3308,7 +3409,30 @@ fn app_server(a: &Args) -> Result<()> {
                             desk.end();
                             return Ok(());
                         }
+                        // the user's other computers (phone/host/pcs.rs), said back as a `computers` line, now and as they change
+                        Some("computers") => {
+                            computers |= cmd["do"] == "look";
+                            if let Some(l) = link.borrow_mut().as_mut() {
+                                l.ask(cmd.clone(), &tx);
+                            }
+                        }
+                        // what comes from another computer: its conversation, or an answer to this window
+                        Some("tazuna_far") => {
+                            let v = &cmd["v"];
+                            if let Some(q) = v["req"]["search"].as_str() {
+                                let hits = labels::dir().map(|b| far::found(&b, v["req"]["pc"].as_str().unwrap_or_default(), &v["v"])).unwrap_or_default();
+                                say_line(json!({"type": "session_search", "query": q, "pc": v["req"]["pc"], "hits": hits}));
+                            } else if v["t"] == "re" && v["req"].is_u64() {
+                                say_line(json!({"type": "moved", "req": v["req"], "ok": v["error"].is_null(), "error": v["error"]}));
+                            } else if let Some(f) = &mut far {
+                                far_out(f.hear(v));
+                            }
+                        }
                         _ => info(&mut s, format!("unknown command: {cmd}")),
+                    }
+                    if let Some(to) = answers_to {
+                        let lines = out.taken();
+                        link.borrow().iter().for_each(|l| lines.lines().for_each(|x| l.answer(&to, x)));
                     }
                     changed = true;
                 }
@@ -3330,6 +3454,19 @@ fn app_server(a: &Args) -> Result<()> {
                 changed = true;
             }
             changed |= l.is_up() && l.unsaid();
+            // a new host knows nobody: who shows the other computers, and which conversation of theirs is open here
+            if !l.is_up() {
+                computers_asked = false;
+            } else if computers && !std::mem::replace(&mut computers_asked, true) {
+                l.ask(json!({"op": "computers", "do": "look"}), &tx);
+            }
+            if let Some(f) = far.as_ref().filter(|_| l.is_up() && l.unsaid()) {
+                l.brief(json!({"type": "far"}));
+                f.begin().into_iter().for_each(|v| l.ask(v, &tx));
+            }
+        }
+        if let Some(f) = &mut far {
+            far_out(f.pass());
         }
         for (t, e) in live.poll() {
             if e["type"] == "result" && let Some(r) = e["result"].as_str() {
@@ -3391,7 +3528,15 @@ fn app_server(a: &Args) -> Result<()> {
                 changed = true;
             }
         }
-        if changed && last.elapsed() >= Duration::from_millis(50) {
+        if let Some(f) = &mut far && last.elapsed() >= Duration::from_millis(50) {
+            if changed && !s.blocks.is_empty() {
+                f.touch();
+            }
+            if let Some(v) = f.view(&s.view()["blocks"]) {
+                say_line(v);
+            }
+            (changed, last) = (false, Instant::now());
+        } else if changed && last.elapsed() >= Duration::from_millis(50) {
             emit(&s, &untrusted, &live, model_restore.as_ref());
             (changed, last) = (false, Instant::now());
         }
