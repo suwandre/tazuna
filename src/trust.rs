@@ -286,7 +286,7 @@ mod tests {
     #[test]
     fn a_folder_worked_in_before_may_run_its_checks_a_new_one_not() {
         let dir = fresh("checks");
-        let (base, old, new) = (dir.join("data"), dir.join("old \"one\""), dir.join("new"));
+        let (base, old, new) = (dir.join("data"), dir.join(if cfg!(windows) { "old 'one'" } else { "old \"one\"" }), dir.join("new"));
         for d in [&base, &old.join("sub"), &new.join("sub")] { std::fs::create_dir_all(d).unwrap(); }
         for d in [&old, &new] { git(d, &["init", "-q"]); std::fs::write(d.join("Cargo.toml"), "").unwrap(); git(d, &["add", "."]); git(d, &["commit", "-qm", "x"]); }
         // the run log: worked in below its top; a message that quotes a run of another folder's; a cut line
