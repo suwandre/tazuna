@@ -27,6 +27,8 @@ What changes for you:
   own, and each can be taken back at any time. Full access, trusting a folder, commits, the terminal, the browser, settings and keys stay with the computer itself.
 - **They find each other** as your phone finds them: through your Tailscale network, or a relay. A computer that has no relay takes the one your other one has. [How to set it up](docs/GUIDE.md#the-chats-of-your-other-computers),
   [how it works, and who is trusted with what](docs/COMPUTERS.md).
+- **A short break does not matter, for them and for your phone.** After a connection that worked the next one is tried within 2 to 4 seconds. Before, each break made the wait longer (18 s after the fourth). A message on its way when the line
+  goes arrives once: 15 of 15 in a test that cut the line right after sending.
 - **A page in the Browser tab no longer freezes when a menu over it closes at once** (desktop). A still picture stands in for the page while something lies over it, and could stay when the menu was gone before the picture was taken.
 
 It needs 0.22.0 on both computers. No token is spent on it and the prompts are the same.

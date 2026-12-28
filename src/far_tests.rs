@@ -84,6 +84,33 @@ fn a_message_goes_there_and_comes_back_where_it_cannot() {
 }
 
 #[test]
+fn a_message_that_may_have_arrived_says_so_and_the_same_one_again_keeps_its_name() {
+    let mut f = far("unsure", "/work");
+    f.op(&json!({"op": "resume", "id": "s1"}));
+    f.hear(&state(true, "write"));
+    let send = |f: &mut Far, t: &str| f.op(&json!({"op": "send", "text": t})).unwrap().host.remove(0);
+    let gone = |f: &mut Far, v: &Value, went: bool| f.hear(&json!({"t": "re", "req": v["req"], "error": "PC 1 cannot be reached.", "went": went})).window;
+    let notes = |f: &mut Far| { f.touch(); f.view(&json!([])).unwrap()["blocks"].as_array().unwrap().iter().filter(|b| b["kind"] == "notice").map(|b| b["text"].as_str().unwrap().to_string()).collect::<Vec<_>>() };
+    let first = send(&mut f, "Go on");
+    assert_eq!(gone(&mut f, &first, true), [json!({"type": "send_rejected", "text": "Go on"})], "back in the box");
+    assert_eq!(notes(&mut f), ["PC 1 went away before it could answer. Look whether your message arrived there before you send it again."]);
+    let again = send(&mut f, "Go on");
+    assert_eq!(again["v"]["once"], first["v"]["once"]);
+    // it was taken, or known already: the next one with these words is one of its own
+    f.hear(&json!({"t": "re", "req": again["req"], "v": true}));
+    let third = send(&mut f, "Go on");
+    assert_ne!(third["v"]["once"], first["v"]["once"]);
+    // other words, or one that never went, are not that message
+    gone(&mut f, &third, true);
+    assert_ne!(send(&mut f, "Go on, but slower")["v"]["once"], third["v"]["once"]);
+    let fourth = send(&mut f, "Go on");
+    assert_ne!(fourth["v"]["once"], third["v"]["once"]);
+    gone(&mut f, &fourth, false);
+    assert_eq!(notes(&mut f), ["not sent: PC 1 cannot be reached."]);
+    assert_ne!(send(&mut f, "Go on")["v"]["once"], fourth["v"]["once"]);
+}
+
+#[test]
 fn its_files_go_first_and_are_named_as_they_lie_there() {
     let mut f = far("files", "~");
     f.op(&json!({"op": "resume", "id": "s1"}));

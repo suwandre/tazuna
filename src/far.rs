@@ -56,6 +56,8 @@ struct Sending {
     /// the messages of the conversation when it was sent; when it arrived there
     after: usize,
     there: Option<Instant>,
+    /// what it is called there, so that it is not done twice
+    once: Option<String>,
 }
 
 pub struct Far {
@@ -86,6 +88,8 @@ pub struct Far {
     /// the window was told that the conversation it wants is there
     resumed: bool,
     sending: Vec<Sending>,
+    /// a message that may have arrived there, and what it was called: the same one again is not done twice
+    unsure: Option<(String, String)>,
     dirty: bool,
     kept_at: Instant,
     changed: bool,
@@ -106,7 +110,7 @@ impl Far {
         let (pc, dir) = split(at)?;
         let name = crate::sync::computers(base).and_then(|k| k.all.iter().find(|c| c["id"] == pc).map(|c| text(c, "name"))).unwrap_or_else(|| "That computer".into());
         let mut f = Self { base: base.into(), pc: pc.into(), dir: dir.into(), c: None, began: Instant::now(), asked_new: false, failed: false, whole: Whole::default(), told: All::default(), notes: vec![], begun: false, on: None, since: Instant::now(),
-            may: "write".into(), name, held: vec![], open: vec![], resumed: false, sending: vec![], dirty: false, kept_at: Instant::now(), changed: true };
+            may: "write".into(), name, held: vec![], open: vec![], resumed: false, sending: vec![], unsure: None, dirty: false, kept_at: Instant::now(), changed: true };
         // (an empty one until it says something: its page is there at once)
         let mut v = Session::new("", "").view();
         (v["cwd"], v["profile"]) = (json!(if dir == "~" { "" } else { dir }), json!(if dir == "~" { "chat" } else { "repo" }));
@@ -127,7 +131,9 @@ impl Far {
 
     /// Asks there: the answer comes back as `re`, with `req`.
     fn ask(&mut self, mut v: Value, req: Value) -> Value {
-        v["once"] = json!(crate::mcpc::b64url(&crate::phone::seal::random::<9>()));
+        if v["once"].is_null() {
+            v["once"] = json!(crate::mcpc::b64url(&crate::phone::seal::random::<9>()));
+        }
         let v = self.to("ask", json!({"req": req, "v": v}));
         self.open.push(v.clone());
         v
@@ -272,13 +278,13 @@ impl Far {
                     return Some(out);
                 }
                 let files: Vec<(String, Option<String>)> = files_of(&t).into_iter().map(|p| (p, None)).collect();
-                let n = self.sending.len();
+                let (n, again) = (self.sending.len(), self.unsure.take().filter(|u| u.0 == t).map(|u| u.1));
                 for (i, (p, _)) in files.iter().enumerate() {
                     let f = self.to("file", json!({"req": {"file": [n, i]}, "f": crate::mcpc::b64url(&crate::phone::seal::random::<12>()).replace(['-', '_'], "x"), "path": p}));
                     self.open.push(f.clone());
                     out.host.push(f);
                 }
-                self.sending.push(Sending { text: t, draft: cmd["draft"].clone(), cmd: cmd.clone(), files, after: self.prompts(), there: None });
+                self.sending.push(Sending { text: t, draft: cmd["draft"].clone(), cmd: cmd.clone(), files, after: self.prompts(), there: None, once: again });
                 self.changed = true;
                 out.host.extend(self.go(n));
             }
@@ -339,7 +345,9 @@ impl Far {
             d["agent"] = s.cmd["agent"].clone();
         }
         self.sending[n].cmd = Value::Null;
-        Some(self.talk(d, json!({"send": n})))
+        let v = self.ask(json!({"op": "talk", "c": self.c, "dir": self.dir, "do": d, "once": self.sending[n].once}), json!({"send": n}));
+        self.sending[n].once = v["v"]["once"].as_str().map(String::from);
+        Some(v)
     }
 
     /// Message `n` did not go: back into the box.
@@ -435,6 +443,12 @@ impl Far {
                     out.window.push(json!({"type": "pic", "req": req["pic"], "ok": error.is_none(), "error": error, "part": v["v"]}));
                 } else if let Some(n) = req["send"].as_u64() {
                     match error {
+                        // (no answer: it may be there all the same)
+                        Some(_) if v["went"] == true => {
+                            self.unsure = self.sending.get(n as usize).and_then(|m| Some((m.text.clone(), m.once.clone()?)));
+                            let why = format!("{} went away before it could answer. Look whether your message arrived there before you send it again.", self.name);
+                            out.window.extend(self.back(n as usize, why));
+                        }
                         Some(why) => out.window.extend(self.back(n as usize, format!("not sent: {why}"))),
                         None => if let Some(m) = self.sending.get_mut(n as usize) {
                             m.there = Some(Instant::now());

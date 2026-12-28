@@ -91,6 +91,8 @@ struct Wait {
     v: Value,
     until: Instant,
     file: Option<PathBuf>,
+    /// it went to the other computer: without an answer nobody knows whether it was done there
+    went: bool,
 }
 
 /// A computer's name in the account: also a folder's here, so nothing else is taken for one.
@@ -157,7 +159,7 @@ impl Host {
         for i in late {
             let Some(w) = self.pcs.waits.remove(&i) else { continue };
             let name = self.name_of(&w.pc);
-            self.to_core(w.core, &json!({"t": "re", "req": w.req, "error": format!("{name} cannot be reached.")}));
+            self.to_core(w.core, &json!({"t": "re", "req": w.req, "error": format!("{name} cannot be reached."), "went": w.went}));
         }
         let due: Vec<String> = self.pcs.there.iter().filter(|(_, t)| t.unsaved.is_some_and(|u| u.elapsed() > Duration::from_secs(3))).map(|(i, _)| i.clone()).collect();
         due.into_iter().for_each(|i| self.save(&i));
@@ -378,7 +380,8 @@ impl Host {
                     self.pcs.there[id].send(&json!({"op": "open", "c": c, "dir": dir}));
                 }
                 // (what it did already is not done twice: `once`)
-                for (rid, w) in self.pcs.waits.iter().filter(|(_, w)| w.pc == id && w.file.is_none()) {
+                for (rid, w) in self.pcs.waits.iter_mut().filter(|(_, w)| w.pc == id && w.file.is_none()) {
+                    w.went = true;
                     let mut v = w.v.clone();
                     v["rid"] = json!(rid);
                     self.pcs.there[id].send(&v);
@@ -531,8 +534,8 @@ impl Host {
         if v["once"].is_null() {
             v["once"] = json!(b64url(&seal::random::<9>()));
         }
-        let parts = file.is_some();
-        self.pcs.waits.insert(rid, Wait { core, pc: pc.into(), req, v: v.clone(), until: Instant::now() + if parts { PART } else { PATIENT }, file });
+        let (parts, went) = (file.is_some(), self.pcs.there.get(pc).is_some_and(|t| t.on));
+        self.pcs.waits.insert(rid, Wait { core, pc: pc.into(), req, v: v.clone(), until: Instant::now() + if parts { PART } else { PATIENT }, file, went });
         if parts {
             return self.part_of(rid, 0);
         }

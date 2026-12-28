@@ -293,6 +293,37 @@ fn a_connection_that_breaks_comes_back_and_nothing_is_done_twice() {
 }
 
 #[test]
+fn a_message_without_an_answer_says_whether_it_went_and_the_same_again_is_not_done_twice() {
+    let (mut mac, mut pc) = shown("went");
+    open(&mut mac, &mut pc);
+    let there = pc.id.clone();
+    let ask = |req: u64, once: &str| json!({"op": "far", "do": "ask", "pc": there, "req": req, "v": {"op": "talk", "c": "s1", "once": once, "do": {"op": "send", "text": "Once"}}});
+    let sent = |p: &Side| p.said.iter().filter(|v| v["op"] == "send").count();
+    let late = |m: &mut Side| {
+        m.h.pcs.waits.values_mut().for_each(|w| w.until = Instant::now() - Duration::from_millis(1));
+        m.h.others();
+        m.turn();
+    };
+    // done there, and the time is over before the answer is heard
+    mac.say(ask(1, "one"));
+    let t = Instant::now();
+    while sent(&pc) == 0 && t.elapsed() < Duration::from_secs(9) {
+        pc.turn();
+    }
+    late(&mut mac);
+    let re = |m: &Side, n: u64| m.far("re").into_iter().find(|v| v["req"] == n).cloned().unwrap_or_default();
+    assert_eq!((&re(&mac, 1)["went"], re(&mac, 1)["error"].is_string()), (&json!(true), true));
+    mac.say(ask(2, "one"));
+    until(&mut mac, &mut pc, "the same is answered", |m, _| re(m, 2)["v"] == true);
+    assert_eq!(sent(&pc), 1);
+    // asked while the other computer was away
+    mac.h.pcs.there.get_mut(&there).unwrap().on = false;
+    mac.say(ask(3, "two"));
+    late(&mut mac);
+    assert_eq!((&re(&mac, 3)["went"], re(&mac, 3)["error"].is_string()), (&json!(false), true));
+}
+
+#[test]
 fn a_file_goes_in_parts_and_one_that_is_gone_says_so() {
     let (mut mac, mut pc) = shown("file");
     let (there, path) = (pc.id.clone(), mac.h.base.join("photo of it.png"));
