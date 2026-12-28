@@ -25,7 +25,6 @@ What changes for you (desktop):
 - **It keeps them as they are.** A sound goes into your project byte for byte, after a yes. What a script makes has no file: that is saved as a recording. The model cannot hear; it works from the description and the values.
 - **A sound in your project opens in a player** with its wave, when you click its name in an answer.
 - **A speaker in the address bar** while a page plays: one click and it is quiet. The Browser tab shows it too when another tab is in front. A page that tazuna works on out of sight makes no sound.
-
 - **Linux: videos and music load on a page tazuna works on out of sight.** They never did, since the browser came with 0.20.0: WebKit starts none on a page that is in no window. Pages you look at were not affected.
 
 Not possible: what a site protects against copying (Netflix, Spotify). Calls and the microphone are never recorded, and nothing listens unless it was asked to. Whether you may use a sound is between you and its owner.
