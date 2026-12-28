@@ -1690,9 +1690,10 @@ export default function App() {
     const now = new Set((view?.changes ?? []).filter((c) => c.undone).map((c) => c.turn)), seen = undoneSeen.current;
     if (seen.tid === active) {
       const fresh = (view?.changes ?? []).find((c) => c.undone && c.can_redo && !seen.turns.has(c.turn));
-      // (the files edited, as the card counts them: not what a build or test run wrote)
-      const n = fresh ? fresh.files.filter((f) => !generated(f.path)).length || fresh.files.length : 0;
-      if (fresh) undoToast.current = toast(`Undone: ${n} file${n === 1 ? "" : "s"} back as before that turn`, { key: "undo",
+      // (the files edited, as the card counts them: not what a build or test run wrote,
+      // nor one left alone, as another conversation may have written it)
+      const back = fresh?.files.filter((f) => !f.shared) ?? [], left = (fresh?.files.length ?? 0) - back.length, n = back.filter((f) => !generated(f.path)).length || back.length;
+      if (fresh) undoToast.current = toast(`Undone: ${n} file${n === 1 ? "" : "s"} back as before that turn${left ? `, ${left} left alone` : ""}`, { key: "undo",
         action: { label: "Redo", run: () => { core.redo(fresh.turn).catch(() => {}); } } });
     }
     // redone (from the card or the snackbar): the snackbar goes with it
@@ -2195,7 +2196,7 @@ export default function App() {
           onRemoveHeld={inTauri ? (text) => removeHeld(active, text) : undefined}
           onFork={inTauri && view?.session_id ? forkFrom : undefined}
           onEdit={inTauri && !error ? (e, text) => {
-            const files = new Set((view?.changes ?? []).filter((c) => c.at_block > e.block && !c.undone).flatMap((c) => c.files.map((f) => f.path))).size;
+            const files = new Set((view?.changes ?? []).filter((c) => c.at_block > e.block && !c.undone).flatMap((c) => c.files.filter((f) => !f.shared).map((f) => f.path))).size;
             setEditing({ ...e, files, keep: files > 0 }); setDraft({ text, n: Date.now() });
           } : undefined} busy={busy} stopping={stopping} activity={view?.asking ? undefined : view?.compacting ? "Compacting" : view?.activity} asking={!!view?.asking}
           // a compaction's own time while it runs (claude's own mid-turn: "Compacting the conversation 12 s", then the reply's again)
@@ -2223,8 +2224,9 @@ export default function App() {
           onTry={(d) => core.automationSave(null, d, false).then(([id]) => core.automationRun(id).then(() => id, (e) => { couldNot("start it")(e); return id; }), (e) => { couldNot("try it")(e); return undefined; })}
           onRemove={(id) => { const name = autos?.list.find((a) => a.id === id)?.name; dismissKey(`on ${id}`); core.automationRemove(id).then(() => toast(`Deleted “${name}”`, { key: "auto", action: { label: "Undo", run: () => { core.automationRemove(id, false).catch(couldNot("put it back")); } } })).catch(couldNot("delete it")); }}
           onOpenRun={openRun} /></Part>}
-        {/* what stands over the message box, and the box: in the reading column (tz-col), the 700 px ones on the box's edges */}
-        <div className="tz-col flex flex-none flex-col">
+        {/* what stands over the message box, and the box: in the reading column (tz-col), the 700 px ones on the box's edges.
+            The snackbars keep over all of it (`data-foot`, Toaster) */}
+        <div data-foot className="tz-col flex flex-none flex-col">
           {view?.untrusted && (
             <div className="mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] text-ink-2">
               <span className="flex-1">This folder's settings run code ({view.untrusted}). tazuna works here without them until you trust it.</span>

@@ -209,7 +209,7 @@ pub fn first_id(e: &Earlier) -> &str {
     e.ids.first().map_or(e.id.as_str(), String::as_str)
 }
 
-fn hash(text: &str) -> u64 {
+pub fn hash(text: &str) -> u64 {
     // FNV-1a: the same on every machine and in every version (std's hasher promises neither)
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }

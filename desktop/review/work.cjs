@@ -338,6 +338,20 @@ const tests = {
     const notes = await t.core(() => window.__core.notes); check('out of sight: the notice says the checks fail', notes.length === 1 && /checks fail/.test(notes[0][0]), notes); check('and its row', /Checks fail/.test(await t.p.locator('aside a', { hasText: 'Fix the flaky retry test' }).first().innerText()));
     await t.done();
   },
+  // a file another conversation in the folder may have written: said on its row, left out of what Undo says it put back
+  // (Undo in one conversation deleted another's file; review 56)
+  async shared(b) {
+    for (const theme of ['light', 'dark']) {
+      const t = await open(b, { theme, w: 1180 }), main = () => t.p.locator('main').innerText().then((s) => s.replace(/\s+/g, ' ')), row = (f) => t.p.locator('main [title$=": ' + f + '"]').locator('xpath=..');
+      const put = (undone, own = true) => t.core(([undone, own]) => window.__core.change('retry test', (v) => { v.blocks = [{ kind: 'prompt', text: 'fix the retry test' }, { kind: 'text', text: 'Fixed.', live: false }, { kind: 'done', ok: true, stopped: false, secs: 12, turns: 2, cost: 0, usage: { input: 1, cache_write: 0, cache_read: 1, output: 1 }, run_cost: 0, run_usage: { input: 1, cache_write: 0, cache_read: 1, output: 1 }, model: 'claude-opus-5-5', plan: false, provider: null, price_m: null }];
+        v.changes = [{ turn: 0, at_block: 2, undone, can_undo: !undone && own, can_redo: undone, files: [...(own ? [{ path: 'src/retry.ts', added: 3, removed: 1, status: 'M' }] : []), { path: 'src/generated/a-rather-long-name-of-a-file-to-see-what-gives.ts', added: 8, removed: 0, status: 'A', shared: true }] }]; v.activity = 'Done'; v.calls = []; return v; }), [undone, own]).then(() => t.wait(300));
+      const long = 'src/generated/a-rather-long-name-of-a-file-to-see-what-gives.ts', struck = (f) => row(f).locator('.line-through').count();
+      await put(false); check(`${theme}: whose it may be is on its row alone`, (await main()).match(/by this or another conversation/g)?.length === 1 && /by this or another conversation/.test(await row(long).innerText()), (await main()).slice(-300));
+      check(`${theme}: and the row holds it`, await row(long).evaluate((e) => e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().height < 48)); same('Undo is there', await t.p.locator('main').getByRole('button', { name: 'Undo', exact: true }).count(), 1);
+      await put(true); same(`${theme}: undone, only this turn's own is struck through`, [await struck('src/retry.ts') > 0, await struck(long)], [true, 0]); check('and the snackbar counts it apart', /Undone: 1 file back as before that turn, 1 left alone/.test(await t.toasts()), await t.toasts());
+      await put(false, false); same(`${theme}: none of it surely this turn's: no Undo`, await t.p.locator('main').getByRole('button', { name: 'Undo', exact: true }).count(), 0); await t.done();
+    }
+  },
   // a subagent's detail from a list scrolled down, and back to the same row
   async subagent(b) {
     const t = await open(b, { row: 'The upload e2e test', tab: /Subagents/, h: 560 }), s = t.p.locator('#tz-panel-subs'), box = s.locator('.overflow-y-auto').first(), top = () => box.evaluate((x) => x.scrollTop);

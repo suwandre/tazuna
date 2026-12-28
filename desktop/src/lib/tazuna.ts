@@ -129,14 +129,14 @@ export type View = {
   /** every earlier session this conversation goes on from (a change of model, a Retry), oldest first */
   earlier_sessions?: string[];
   /** the oldest open permission question (text made safe by the core) */
-  /** `risky`: one auto asks about because the command is destructive, `risky_why` why (newer cores; the note says so
+  /** `risky`: the command is destructive (in every mode since 0.20.1, before that in auto alone), `risky_why` why (newer cores; the note says so
    * before them) */
   asking?: { id?: string; tool: string; what: string; note: string; once: boolean; queued: number; reviewing?: boolean; risky?: boolean; risky_why?: string; /** the agent that asks: "the agent “check the tests”" */ by?: string;
     /** Claude's own questions, answered with a choice for each (`answerWith`), and a plan to be read before it is approved */ questions?: Question[]; plan?: string;
     /** in the browser: whether the agent may use a site at all, or press something there that sends, buys or deletes (`shot`: a
      * picture of that place on the page) */ page?: Asked } | null;
   /** the turns that changed files: where their card goes (`at_block`, a done block) and what they changed */
-  changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string }[] }[];
+  changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string; /** another conversation in the folder may have written it: Undo leaves it alone (newer cores) */ shared?: boolean }[] }[];
   /** the messages "edit from here" can go back to: checkpoint and the message's block */
   edit_points?: { cp: number; block: number }[];
   /** each model call: the block it began at, its tokens (fresh: sent uncached or written into the cache), its cost at the

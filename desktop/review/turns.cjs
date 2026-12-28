@@ -136,6 +136,18 @@ const parts = {
     await t.send('now style it'); await t.wait(150); same('it goes on, in the same mode', [(await t.log('resume')).length, (await t.log('send')).at(-1)], [1, { text: 'now style it', mode: 'plan', model: 'claude-opus-5-5' }]); await t.done();
     const v = await open(b, { untrusted: { '/Users/x/app': 'hooks' } }); await v.p.locator('aside button[title="~/app"]').click(); await v.wait(500); await v.mode('Plan'); await v.p.getByRole('button', { name: 'Trust folder' }).click(); await v.wait(500); await v.send('begin'); await v.wait(150); same('nothing said yet: the mode picked stays', (await v.log('send')).at(-1)?.mode, 'plan'); await v.done();
   },
+  // a snackbar keeps over what stands above the message box: "Claude Code … is out" lay on the notice that names the folder
+  // whose settings run code (review 56)
+  async notice(b) {
+    for (const [w, h] of [[1440, 900], [1100, 640]]) for (const at of ['start page', 'conversation']) {
+      const t = await open(b, { untrusted: { '/Users/x/app': 'hooks in .claude/settings.json' } }, { w, h }), trust = t.p.getByRole('button', { name: 'Trust folder' }), n = `${at} ${w}x${h}`;
+      if (at === 'conversation') await t.to(ONE); else { await t.p.locator('aside button[title="~/app"]').click(); await t.wait(500); }
+      await trust.waitFor(); await t.row(TWO).click({ button: 'right' }); await t.p.getByRole('menuitem', { name: /^Remove/ }).last().click(); await t.p.locator('aside button', { hasText: /^Remove$/ }).first().click(); await t.until(async () => /Undo/.test(await t.toast())); await t.wait(700);
+      const [over, seen] = await t.core(() => { const at = (e) => e.getBoundingClientRect(), s = at([...document.querySelectorAll('.tz-float[role]')].find((e) => /Undo/.test(e.innerText))), n = at([...document.querySelectorAll('main button')].find((e) => e.innerText === 'Trust folder').parentElement);
+        return [Math.round(n.top - s.bottom), s.top >= 0 && s.left >= 0 && s.right <= innerWidth]; });
+      check(`${n}: the snackbar is over the notice`, over >= 4 && over < 40 && seen, `${over} px between them`); await t.done();
+    }
+  },
   // a worktree removed from a conversation in it: another takes its place, or a new one that sends
   async worktree(b) {
     const gone = async (t) => { await t.palette('Remove this worktree'); await t.p.getByRole('button', { name: 'Remove', exact: true }).last().click(); await t.wait(600); };

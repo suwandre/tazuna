@@ -317,6 +317,8 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     // they came first), the part above done
     // what this conversation did in the terminal or another window meanwhile (the core's continuity.rs)
     else if (b.kind === "notice" && !b.error && /^The last (\d+ messages|message) came in from another window$|^This conversation is at work in another window/.test(b.text)) out.push({ role: "notice", text: b.text });
+    // "Edit from here" with files: the ones it left, with someone else's work in them by now (core 0.20.1)
+    else if (b.kind === "notice" && !b.error && b.text.startsWith("not put back, changed since ")) out.push({ role: "notice", text: `N${b.text.slice(1)}` });
     else if (b.kind === "notice" && !b.error && /^─+\s*context compacted/.test(b.text)) {
       // (set in `current`, a closure: the narrowing here does not see it)
       const was = agent as Extract<Message, { role: "agent" }> | null;
@@ -554,6 +556,8 @@ export function demoView() {
     { kind: "notice", text: "Not logged in · Please run /login", error: true }, { ...done, ok: false }] } as View)
     .map((x) => (x.role === "user" ? `user:${x.text}` : x.role === "notice" ? `notice:${x.text}` : `agent:${x.tools!.map((t) => t.kind).join("+")}|${x.prose.join("+")}|${x.failure?.text ?? ""}`));
   if (shaped.join(" / ") !== "user:a / agent:said+tool|Done.| / user:c / agent:tool|All set.| / notice:continued on Mock Coder 7B / user:b / agent:||Please run /login") throw new Error(`shapes: ${shaped.join(" / ")}`);
+  const stayed = messages({ ...v, calls: [], blocks: [{ kind: "notice", text: "1 file back as before that message", error: false }, { kind: "notice", text: "not put back, changed since by you or another conversation: a.ts", error: false }, { kind: "prompt", text: "a" }] } as View);
+  if (stayed.map((m) => (m.role === "agent" ? "agent" : m.text)).join(" / ") !== "Not put back, changed since by you or another conversation: a.ts / a") throw new Error(`files left as they are: ${JSON.stringify(stayed)}`);
   const compacted = messages({ ...v, calls: [], blocks: [{ kind: "prompt", text: "/compact" }, { kind: "notice", text: "── context compacted: earlier turns are now a summary ──", error: false }, done] } as View);
   if (compacted[1]?.role !== "notice" || compacted[1].text !== "Context compacted") throw new Error(`compacted: ${JSON.stringify(compacted)}`);
   // compacted inside a turn: its steps before the divider above it, the rest of the turn below it (the failure, the answer)

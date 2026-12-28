@@ -195,7 +195,7 @@ function Questions({ asking, onAnswer, onChoices, onShow, keys = true }: AskProp
 // decline. y / a / n answer from the keyboard (see `answers`); nothing answers in the first 600 ms of each question, so a
 // key meant for something else cannot approve a question that just appeared (the terminal's ANSWER_DELAY_MS).
 function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid }: AskProps) {
-  // auto asks before a destructive command alone (the core's `risky` and `risky_why`; an older core's note says so):
+  // a destructive command, in whatever mode it is asked (the core's `risky` and `risky_why`; an older core's note says so):
   // why, under the title, as the terminal says it; Allow then no filled button, as plain as Decline, so a reflex click
   // does not take it, and never "always" (design review 13). Risky with no reason said: its note, as before
   const why = asking.risky_why ?? asking.note.match(/auto asks: (.+?)(?: · always = .*)?$/)?.[1];

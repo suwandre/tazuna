@@ -6635,15 +6635,15 @@ fn asking_parts(q: &str, width: u16) -> (String, Vec<String>, Vec<String>, bool)
     (tool.to_string(), if reason.is_empty() { vec![] } else { wrap_words(&reason, room) }, rows, more)
 }
 
-/// A question's note as the reason under it: auto's rule as a sentence ("once only · auto asks: git push --force: rewrites
+/// A question's note as the reason under it: the rule it met as a sentence ("once only, destructive: git push --force: rewrites
 /// the remote's history" is "git push --force rewrites the remote's history"), and "once only: " gone (the answers leave
 /// "always" out, which says it). "always = this command" is no reason: none.
 fn reason(note: &str) -> String {
     if note.starts_with("always = ") {
         return String::new();
     }
-    // "once only · auto asks: " before 0.3.7
-    if let Some(why) = note.strip_prefix("once only, auto asks: ").or_else(|| note.strip_prefix("once only · auto asks: ")) {
+    // "once only, auto asks: " before 0.20.1, "once only · auto asks: " before 0.3.7
+    if let Some(why) = note.strip_prefix("once only, destructive: ").or_else(|| note.strip_prefix("once only, auto asks: ")).or_else(|| note.strip_prefix("once only · auto asks: ")) {
         // risky.rs words its rules "CMD: WHAT": "dd: a disk or system tool", "rm outside the project: /x" stays as it is
         return match why.split_once(": ") {
             Some((cmd, rest)) if rest.starts_with("a ") => format!("{cmd} is {rest}"),
@@ -9043,7 +9043,7 @@ mod tests {
         assert!(rows.iter().any(|r| r.contains("answer with an empty box")) && rows.last().unwrap().contains("explain closures"), "{rows:#?}");
         assert_eq!(composer_height(&v, 42) as usize, rows.len() + 2, "the box holds the question and the draft");
         // auto's reason wraps whole at any width: it was cut at the edge at 100 columns (design review 13)
-        let q = "bash: git push --force origin main  (once only, auto asks: git push --force: rewrites the remote's history)";
+        let q = "bash: git push --force origin main  (once only, destructive: git push --force: rewrites the remote's history)";
         for outer in [100u16, 80, 60] {
             let v = View { asking: Some(q.into()), ..live_view() };
             let rows = asking_rows(q, Design::Cockpit.theme(), outer - 2, false, false, (0, ""));

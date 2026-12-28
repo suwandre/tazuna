@@ -62,10 +62,12 @@ export function Toaster() {
       // the review covers the box: at its foot, off the lines being read (review 34), over its own box where that is open
       const commit = review && document.querySelector("[data-commit]")?.getBoundingClientRect();
       if (review) { setLift(commit ? Math.round(innerHeight - commit.top + 12) : 44); return; }
+      // over what stands on the box too: an open question, whose buttons are right above it (a snackbar lay on "Allow",
+      // 2026-12-27), the notice that a folder isn't trusted (one lay on the folder's name, review 56), whatever is there
+      const over = [...document.querySelector("[data-foot]")?.children ?? []].find((e) => !e.contains(box ?? null) && e.getBoundingClientRect().height > 0)?.getBoundingClientRect();
       // the start page has its box in the middle: at the window's foot, off the "Today" line over the box (review 36)
-      // and over an open question, whose buttons are right above the box (a snackbar lay on "Allow", 2026-12-27)
-      const card = [...document.querySelectorAll<HTMLElement>("[data-asking]")].find((e) => e.offsetParent)?.getBoundingClientRect(), top = r && card && card.bottom <= r.top + 1 ? Math.max(64, card.top) : r?.top;
-      const up = !r || r.top <= 0 || r.top >= innerHeight ? 112 : r.bottom < innerHeight - 140 ? 44 : Math.max(16, Math.round(innerHeight - top! + 12));
+      const up = !r || r.top <= 0 || r.top >= innerHeight ? 112 : r.bottom < innerHeight - 140 ? Math.max(44, over ? Math.round(innerHeight - over.top + 12) : 0)
+        : Math.max(16, Math.round(innerHeight - (over && over.bottom <= r.top + 1 ? Math.max(64, over.top) : r.top) + 12));
       // a page over it all that reaches down there: under its foot, or at the window's edge (one snackbar is some 42 px;
       // "Removed… Undo" sat on Settings' rows, review 36)
       const foot = page?.bottom ?? 0;

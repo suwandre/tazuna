@@ -440,8 +440,27 @@ impl Change {
     #[inline(never)]
     pub fn event(before: &str, after: &str, files: &[crate::turns::File]) -> Value {
         json!({"type": "harness_turn", "before": before, "after": after,
-            "files": files.iter().map(|f| json!({"path": f.path, "added": f.added, "removed": f.removed, "status": f.status.to_string()})).collect::<Vec<_>>()})
+            "files": files.iter().map(Self::file).collect::<Vec<_>>()})
     }
+
+    /// A file as the record and the window have it.
+    pub fn file(f: &crate::turns::File) -> Value {
+        let mut v = json!({"path": f.path, "added": f.added, "removed": f.removed, "status": f.status.to_string()});
+        if f.shared {
+            v["shared"] = json!(true);
+        }
+        v
+    }
+
+    /// The files that are this turn's alone: what Undo puts back.
+    pub fn own(&self) -> Vec<crate::turns::File> {
+        self.files.iter().filter(|f| !f.shared).cloned().collect()
+    }
+}
+
+/// The turn Undo applies to: the last one that stands, but for those it would leave alone whole.
+pub fn last_undoable(changes: &[Change]) -> Option<usize> {
+    changes.iter().rposition(|t| !t.undone && t.files.iter().any(|f| !f.shared))
 }
 
 pub struct Summary {
@@ -2456,7 +2475,7 @@ impl Session {
             // a turn's changes (main.rs), its card under the turn's answer
             (Some("harness_turn"), _) => {
                 let files = e["files"].as_array().into_iter().flatten().map(|f| crate::turns::File { path: s(&f["path"]), added: f["added"].as_u64(),
-                    removed: f["removed"].as_u64(), status: f["status"].as_str().and_then(|x| x.chars().next()).unwrap_or('M') }).collect();
+                    removed: f["removed"].as_u64(), status: f["status"].as_str().and_then(|x| x.chars().next()).unwrap_or('M'), shared: f["shared"] == true }).collect();
                 let at_block = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_))).unwrap_or(0);
                 self.changes.push(Change { before: s(&e["before"]), after: s(&e["after"]), files, at_block, undone: false });
             }
@@ -5105,7 +5124,7 @@ mod tests {
     #[test]
     fn a_turns_changes_and_their_undo_come_back_with_the_recording() {
         let events = [json!({"type": "harness_user", "text": "change it"}), json!({"type": "result", "subtype": "success", "result": "done", "total_cost_usd": 0}),
-            Change::event("t0", "t1", &[crate::turns::File { path: "NOTES.md".into(), added: Some(3), removed: Some(0), status: 'A' }]),
+            Change::event("t0", "t1", &[crate::turns::File { path: "NOTES.md".into(), added: Some(3), removed: Some(0), status: 'A', shared: false }]),
             json!({"type": "harness_undone", "after": "t1"})];
         let mut s = Session::new("", "high");
         for e in &events {

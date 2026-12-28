@@ -275,9 +275,8 @@ impl Run {
     /// unless it committed the file).
     pub fn written(&self, cwd: &Path) -> Vec<(String, bool)> {
         let files = self.changed_files(cwd).into_iter().filter(|p| !crate::ui::is_generated(p))
-            .map(|path| crate::turns::File { path, added: None, removed: None, status: 'M' }).collect();
-        let runs: Vec<_> = self.tool_runs.iter().map(|(_, a, b)| (*a, *b)).collect();
-        let files = crate::turns::by_agent(cwd, files, &runs);
+            .map(|path| crate::turns::File { path, added: None, removed: None, status: 'M', shared: false }).collect();
+        let files = crate::turns::by_agent(cwd, files, &self.tool_runs, crate::beside::others);
         self.since(cwd, |start, _, commits| files.into_iter().map(|f| {
             let clean = !start.files.contains_key(&f.path) && !commits.own.contains(&f.path);
             (f.path, clean)

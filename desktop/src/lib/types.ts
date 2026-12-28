@@ -55,7 +55,8 @@ export type ToolStep = {
   /** the short thought that led to it, shown in its details (lib/steps.ts `listed`) */
   why?: string;
 };
-export type ChangedFile = { path: string; added: number | null; removed: number | null; status: string };
+export type ChangedFile = { path: string; added: number | null; removed: number | null; status: string;
+  /** another conversation at work in the folder may have written it: on the card, and Undo leaves it alone */ shared?: boolean };
 /** What one turn changed (the core's git snapshots before and after it). */
 export type Change = { turn: number; files: ChangedFile[]; undone: boolean; canUndo: boolean;
   /** undone, and Redo takes it back now (the newest undo, nothing sent since; newer cores) */
