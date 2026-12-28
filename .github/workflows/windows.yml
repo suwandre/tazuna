@@ -121,7 +121,7 @@ jobs:
         run: OUT="$RUNNER_TEMP/window" node bench/browser/window.mjs
       - if: runner.os == 'Linux'
         run: |
-          export OUT="$RUNNER_TEMP/window" LIBGL_ALWAYS_SOFTWARE=1 GST_DEBUG=2
+          export OUT="$RUNNER_TEMP/window" LIBGL_ALWAYS_SOFTWARE=1
           xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- sh -c 'openbox & pulseaudio --start --exit-idle-time=-1; sleep 1; export PULSE_SERVER="$(pactl info | sed -n "s/^Server String: //p")"; pactl info | grep Sink; exec node bench/browser/window.mjs'
       - if: ${{ !cancelled() }}
         run: node bench/core_start.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}

@@ -32,6 +32,7 @@ pub fn build(b: WebViewBuilder<'_>, main: &tauri::WebviewWindow, url: &str, from
     }
     // (the pages one has left are not kept in memory, tens of MB each: "back" loads one again)
     if let Some(s) = webkit2gtk::WebViewExt::settings(&w.webview()) { s.set_enable_page_cache(false); }
+    w.webview().connect_hierarchy_changed(|v, _| if MOVES.get() { v.stop_signal_emission_by_name("hierarchy-changed") });
     questions(&w);
     failures(&w);
     shortcuts(&w);
@@ -43,6 +44,9 @@ pub fn build(b: WebViewBuilder<'_>, main: &tauri::WebviewWindow, url: &str, from
 thread_local! {
     /// Where pages lie in the window: over the window's own page, letting through what is not on one of them.
     static LAYER: RefCell<Option<gtk::Fixed>> = const { RefCell::new(None) };
+    /// A page goes to ROOM or comes from there, and is not told. WebKit takes one in there for a page in no window, and lets no
+    /// video and no sound file in it begin to load: as far as it knows, the page stays in the window it was made in.
+    static MOVES: Cell<bool> = const { Cell::new(false) };
     /// Where a page is while the agent works on it and the window does not show it: a window that is drawn like any other and
     /// on no screen. A page in a hidden window gets no frames and slow timers: menus stop half open, long lists stay empty.
     static ROOM: gtk::Fixed = {
@@ -227,8 +231,12 @@ pub fn put(w: &wry::WebView, window: usize, at: Option<(f64, f64)>, size: (f64, 
     v.set_size_request(size.0.round() as i32, size.1.round() as i32);
     let was = v.parent().and_then(|p| p.downcast::<gtk::Fixed>().ok());
     if was.as_ref() == Some(&home) { home.move_(&v, x, y); return }
+    let room = |f: &gtk::Fixed| ROOM.with(|r| r == f);
+    MOVES.set(room(&home) || was.as_ref().is_some_and(room));
     if let Some(p) = was { p.remove(&v); }
+    MOVES.set(room(&home));
     home.put(&v, x, y);
+    MOVES.set(false);
 }
 
 /// (a page in a window of this system's goes on whatever lies over it)
