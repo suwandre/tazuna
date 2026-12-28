@@ -749,7 +749,7 @@ fn heard(r: &Value) -> (String, String) {
     let played = all.iter().filter(|e| e["kind"] != "live" && e["not"].is_null()).count();
     let line = format!("listened for {} s, {}", secs(r["secs"].as_f64().unwrap_or(0.)), match played { 0 => "nothing was played".into(), 1 => "1 sound was played".into(), n => format!("{n} sounds were played") });
     let mut out: Vec<String> = sounds.iter().take(40).map(|s| {
-        let about: Vec<String> = [s["long"].as_f64().map(|n| format!("{} s", secs(n))), s["size"].as_u64().map(size)].into_iter().flatten().collect();
+        let about: Vec<String> = [s["long"].as_f64().map(|n| format!("{} s", (n * 1000.).round() / 1000.)), s["size"].as_u64().map(size)].into_iter().flatten().collect();
         format!("{} {}{}{}{}", s["id"].as_str().unwrap_or("?"), some(&s["what"], 120).unwrap_or_default(), if about.is_empty() { String::new() } else { format!(" ({})", about.join(", ")) },
             some(&s["url"], 200).map(|u| format!(" {u}")).unwrap_or_default(), some(&s["about"], 300).map(|a| format!(": {a}")).unwrap_or_default())
     }).collect();

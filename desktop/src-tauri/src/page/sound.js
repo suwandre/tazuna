@@ -49,12 +49,13 @@
     beside(AudioParam.prototype, k, null, (p, a) => { if (!S.on) return; const l = plans.get(p) ?? []; if (!l.length) { plans.set(p, l); if (S.held.length < 20000) S.held.push(p); } if (l.length < 24) l.push([how, how === "list" ? a[0][a[0].length - 1] : a[0], a[1], a[2]]); });
   for (const k of ["createMediaStreamSource"]) beside(AudioContext.prototype, k, null, (c) => { S.live.add(c); S.mix.delete(c); note({ kind: "live" }); });
 
-  const round = (v, n = 3) => (Number.isFinite(v) ? String(Number(v.toPrecision(n))) : "?"), secs = (s) => (s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")} min` : `${round(s, s < 1 ? 2 : 3)} s`);
+  // (what the page set is told as it is, but for the noise of its 32 bits; what was measured here, in two or three digits)
+  const round = (v, n = 6) => (Number.isFinite(v) ? String(Number(v.toPrecision(n))) : "?"), set = (s) => (s >= 60 ? secs(s) : `${Number(s.toFixed(3))} s`), secs = (s) => (s >= 60 ? `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")} min` : `${round(s, s < 1 ? 2 : 3)} s`);
   /** One value along the time: "0.4 → 0.001 in 0.2 s (curve)". */
   const said = (p, at, unit = "") => {
     const l = plans.get(p); if (!l?.length) return `${round(p.value)}${unit}`;
     // (from the moment the page set it from: its clock has moved on a little by the time the sound starts)
-    let t = l[0][0] === "set" && at - l[0][2] < 0.1 ? Math.min(at, l[0][2]) : at, out = ""; for (const [how, v, when, more] of l.slice(0, 8)) { const d = Math.max(0, when - t); out += !out ? `${round(v)}${unit}` : how === "set" ? `, ${round(v)}${unit} at ${secs(Math.max(0, when - at))}` : how === "near" ? ` → towards ${round(v)}${unit} (${secs(more ?? 0)})` : ` → ${round(v)}${unit} in ${secs(d)}${how === "curve" ? " (curve)" : ""}`; t = Math.max(t, when); }
+    let t = l[0][0] === "set" && at - l[0][2] < 0.1 ? Math.min(at, l[0][2]) : at, out = ""; for (const [how, v, when, more] of l.slice(0, 8)) { const d = Math.max(0, when - t); out += !out ? `${round(v)}${unit}` : how === "set" ? `, ${round(v)}${unit} at ${set(Math.max(0, when - at))}` : how === "near" ? ` → towards ${round(v)}${unit} (${set(more ?? 0)})` : ` → ${round(v)}${unit} in ${set(d)}${how === "curve" ? " (curve)" : ""}`; t = Math.max(t, when); }
     return out + (l.length > 8 ? ", …" : "");
   };
   const way = (n, at) => {
@@ -63,7 +64,7 @@
       const to = [...(ways.get(x) ?? [])].filter((o) => !seen.has(o)); end = to.some((o) => o instanceof AudioDestinationNode); x = to.find((o) => o instanceof AudioNode && !(o instanceof AnalyserNode)) ?? null; if (!x || end) break; seen.add(x);
       if (x instanceof GainNode) { if (plans.get(x.gain)?.length) out.push(`volume ${said(x.gain, at)}`); else vol *= x.gain.value; }
       else if (x instanceof BiquadFilterNode) out.push(`${x.type} at ${said(x.frequency, at, " Hz")}${x.Q.value !== 1 ? `, Q ${round(x.Q.value)}` : ""}`);
-      else if (x instanceof DelayNode) out.push(`${secs(x.delayTime.value)} later`); else if (x instanceof ConvolverNode) out.push(`room (${secs(x.buffer?.duration ?? 0)})`);
+      else if (x instanceof DelayNode) out.push(`${set(x.delayTime.value)} later`); else if (x instanceof ConvolverNode) out.push(`room (${set(x.buffer?.duration ?? 0)})`);
       else if (x instanceof WaveShaperNode) out.push("driven"); else if (x instanceof DynamicsCompressorNode) out.push("compressed");
       else if (x instanceof StereoPannerNode) { if (x.pan.value) out.push(`pan ${round(x.pan.value)}`); } else if (!(x instanceof ChannelMergerNode || x instanceof ChannelSplitterNode)) out.push(x.constructor.name);
     }
@@ -81,7 +82,7 @@
       const c = []; for (let l = lo; l <= hi; l++) c.push(f(l)); let k = c.findIndex((v) => v < 0.3); if (k < 0) return null; let m = k; for (let i = k; i < c.length; i++) if (c[i] > c[m]) m = i; for (let i = k + 1; i < m; i++) if (c[i] > c[m] * 0.94 && c[i] >= c[i - 1] && c[i] >= (c[i + 1] ?? 0)) { m = i; break; } if (c[m] < 0.8) return null;
       const [p, q, s] = [c[m - 1] ?? c[m], c[m], c[m + 1] ?? c[m]], bend = p - 2 * q + s; return r / (lo + m + (bend ? (p - s) / 2 / bend : 0)); };
     const a = i0 * hop, z = Math.max(a, (last - 2) * hop), tones = b.duration < 4 ? [0.05, 0.3, 0.55, 0.8].map((k) => tone(Math.round(a + (z - a) * k))).filter(Boolean) : [];
-    if (tones.length >= 2) { const [x, y] = [tones[0], tones.at(-1)]; out.push(Math.abs(x - y) / x > 0.06 ? `a tone from ${round(x)} to ${round(y)} Hz` : `a tone of ${round(x)} Hz`); }
+    if (tones.length >= 2) { const [x, y] = [tones[0], tones.at(-1)]; out.push(Math.abs(x - y) / x > 0.06 ? `a tone from ${round(x, 3)} to ${round(y, 3)} Hz` : `a tone of ${round(x, 3)} Hz`); }
     else { let c = 0, k = i1 * hop, e = Math.min(n, k + 4096); for (let j = k + 1; j < e; j++) if (d[j - 1] < 0 !== d[j] < 0) c++; const h = (c * r) / 2 / Math.max(1, e - k); if (b.duration < 4) out.push(`no clear tone, ${h > 3000 ? "bright" : h > 800 ? "middle" : "dull"} (around ${round(h, 2)} Hz)`); }
     if (b.duration >= 4) { const o = env.map((v, i) => Math.max(0, v - (env[i - 1] ?? 0))), per = r / hop, sum = (l) => { let s = 0; for (let i = l; i < o.length; i++) s += o[i] * o[i - l]; return s / (o.length - l); }, zero = sum(0); let best = [0, 0]; for (let bpm = 60; bpm <= 180; bpm++) { const v = sum(Math.round((60 / bpm) * per)); if (v > best[1]) best = [bpm, v]; } if (best[1] > zero * 0.15) out.push(`about ${best[0]} beats a minute`); const q = env.reduce((s, v) => s + v * v, 0) / env.length; out.push(`on average ${db(Math.sqrt(q))} dB`); }
     return out.join(", ");
@@ -104,7 +105,7 @@
       if (n instanceof AudioBufferSourceNode) {
         const b = n.buffer; if (!b) { e.kind = "nothing"; return; } const f = files.get(b), s = sound(b, () => ({ what: f ? name(f.url) || `a sound of the page's` : "a sound its script filled in", url: f?.url ?? "", size: f?.size, bytes: () => f?.bytes ?? wav([Array.from({ length: b.numberOfChannels }, (_, i) => b.getChannelData(i))], b.sampleRate), ending: () => (f?.bytes ? kind(f.bytes) : "wav"), long: b.duration, about: about(b) }));
         if (n.loop) w.unshift(n.loopEnd ? `loops ${round(n.loopStart)} to ${round(n.loopEnd)} s` : "loops"); const v = said(n.playbackRate, at); if (v !== "1") w.unshift(`speed ${v}`); if (n.detune?.value) w.unshift(`${round(n.detune.value)} cents`); Object.assign(e, { kind: "file", id: s?.id });
-      } else { const osc = n instanceof OscillatorNode; Object.assign(e, { kind: "tone", text: osc ? `${n.type === "custom" ? "a wave of its own" : n.type} ${said(n.frequency, at, " Hz")}${n.detune.value ? `, ${round(n.detune.value)} cents` : ""}` : "a steady value" }); if (n.__end) w.push(`${secs(n.__end - at)} long`); }
+      } else { const osc = n instanceof OscillatorNode; Object.assign(e, { kind: "tone", text: osc ? `${n.type === "custom" ? "a wave of its own" : n.type} ${said(n.frequency, at, " Hz")}${n.detune.value ? `, ${round(n.detune.value)} cents` : ""}` : "a steady value" }); if (n.__end) w.push(`${set(n.__end - at)} long`); }
       e.way = w.join(", ");
     }, 60);
   };

@@ -28,7 +28,14 @@ What changes for you (desktop):
 
 Not possible: what a site protects against copying (Netflix, Spotify). Calls and the microphone are never recorded, and nothing listens unless it was asked to. Whether you may use a sound is between you and its owner.
 
-NUMBERS
+It costs nothing until it is used: no script of it is in a page that nobody listens to. The guide a model gets with its first page grows from 298 to about 360 tokens. What it is told of a page with a file and two sounds made by script is about 800
+characters, some 250 tokens, however long they last.
+
+| | 0.22.0 | 0.23.0 |
+|---|---:|---:|
+| binary | 11,112,240 bytes | 11,128,768 bytes |
+
+Checked in the real window on a Mac (`bench/browser/window.mjs sound hear`), the player and the speaker in both engines (`desktop/review/sound.cjs`).
 
 ## 0.22.0 (not released): the chats of your other computers
 
