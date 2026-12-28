@@ -29,7 +29,7 @@ What changes for you:
 - **What cannot be read is still used.** A consent wall of another site, a map drawn by script: tazuna looks at a picture of it and presses there.
 - **Its sign-ins are its own**, apart from your browser's. "Sites and sign-ins" in the tab forgets one.
 - **On Windows without Claude signed in, a conversation is there at once.** tazuna looked for the four model servers a computer may run (Ollama, LM Studio, llama.cpp, vLLM) one after the other, and Windows takes its time to say that nothing
-  is there: 6.4 s before each new conversation, now 0.5 s (test builds on GitHub's Windows machine, medians of 7; `bench/core_start.mjs`). Other systems, and Windows with Claude signed in, never waited.
+  is there: 6.4 s before each new conversation, now 0.5 to 0.7 s (test builds on GitHub's Windows machines, medians of 7; `bench/core_start.mjs`). Other systems, and Windows with Claude signed in, never waited.
 
 Nothing to install: the page is the system's own web engine (WebKit, WebKitGTK, Edge's), driven by tazuna itself. Without a page open it costs nothing but its description: about 14 tokens on Claude, which looks a tool up when it needs it,
 and about 295 on other models, mostly from the cache. A first page adds a guide of 298 tokens, a page's text 700 to 4,000, then only what changed.
