@@ -161,6 +161,43 @@ fn a_new_conversation_starts_there_and_takes_what_was_written_meanwhile() {
     assert_eq!((&h.pass(false).window[0]["text"], &h.view(&json!([])).unwrap()["blocks"][0]["text"]), (&json!("Hello"), &json!("That computer cannot be reached now.")));
 }
 
+/// A row of the list clicked just after the window had asked for a new conversation: it opened, and the empty one came in its
+/// place as its answer did (seen in the check of two computers, in every third run).
+#[test]
+fn one_chosen_while_a_new_one_starts_is_the_one_that_stays() {
+    let close = json!({"op": "far", "do": "close", "pc": PC, "c": "new-7"});
+    let new = |f: &mut Far| {
+        f.hear(&state(true, "write"));
+        f.begin();
+        f.began -= NEW * 2;
+        f.pass(true).host.into_iter().find(|v| v["v"]["op"] == "new").expect("asked for")
+    };
+    let answer = |o: &Value| json!({"t": "re", "req": o["req"], "v": {"c": "new-7"}});
+    // before the answer
+    let mut f = far("chosen", "/work");
+    let asked = new(&mut f);
+    let o = f.op(&json!({"op": "resume", "id": "s1"})).unwrap();
+    assert_eq!(o.host, [json!({"op": "far", "do": "open", "pc": PC, "c": "s1", "dir": "/work"})], "and the new one is not asked for again");
+    assert_eq!((f.hear(&answer(&asked)).host, f.c.as_deref()), (vec![close.clone()], Some("s1")), "the empty one ends there");
+    assert_eq!(f.hear(&view(1, json!([{"kind": "prompt", "text": "hi"}]))).window, [json!({"type": "resumed", "id": "s1"})]);
+    // that could not start: nobody asks
+    let mut f = far("chosen-no", "/work");
+    let asked = new(&mut f);
+    f.op(&json!({"op": "resume", "id": "s1"}));
+    let o = f.hear(&json!({"t": "re", "req": asked["req"], "error": "no such folder"}));
+    assert!(o.host.is_empty() && o.window.is_empty() && f.notes.is_empty() && !f.failed);
+    // after it
+    let mut f = far("chosen-late", "/work");
+    let asked = new(&mut f);
+    f.hear(&answer(&asked));
+    assert_eq!(f.op(&json!({"op": "resume", "id": "s1"})).unwrap().host, [close, json!({"op": "far", "do": "open", "pc": PC, "c": "s1", "dir": "/work"})]);
+    // the same answer twice closes nothing
+    let mut f = far("chosen-twice", "/work");
+    let asked = new(&mut f);
+    f.hear(&answer(&asked));
+    assert!(f.hear(&answer(&asked)).host.is_empty() && f.c.as_deref() == Some("new-7"));
+}
+
 #[test]
 fn what_belongs_to_this_computer_is_answered_here() {
     let mut f = far("ops", "/work");

@@ -61,7 +61,8 @@ try {
   f.say({ op: "resume", id });
   await until("the conversation is there", () => texts(f).includes("Hello from the stand-in."));
   ok("quickly", Date.now() - from < 1500, `${Date.now() - from} ms`);
-  const same = (a, b) => JSON.stringify(a.blocks) === JSON.stringify(b.blocks);
+  // (a time's last digit may turn on the way)
+  const plain = (x) => JSON.stringify(x.blocks, (_, v) => (typeof v === "number" ? Number(v.toPrecision(12)) : v)), same = (a, b) => plain(a) === plain(b);
   await until("every block as over there", () => same(f, w));
   ok("with its model, mode and folder", f.view.model === w.view.model && f.view.mode === "auto" && f.view.cwd === pc.repo, [f.view.model, f.view.mode, f.view.cwd]);
   ok("and what it used", JSON.stringify(f.view.usage ?? null) === JSON.stringify(w.view.usage ?? null) && f.view.cost_usd === w.view.cost_usd);

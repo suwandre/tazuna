@@ -243,7 +243,11 @@ impl Far {
         match op {
             "resume" => {
                 let id = text(cmd, "id");
-                (self.c, self.asked_new, self.resumed) = (Some(id.clone()), true, false);
+                // (a new one, there already or asked for a moment before, is not wanted any more)
+                let was = self.c.replace(id.clone()).filter(|c| *c != id && self.begun);
+                out.host.extend(was.map(|c| self.to("close", json!({"c": c}))));
+                (self.asked_new, self.failed, self.resumed) = (true, false, false);
+                self.open.retain(|o| o["req"]["new"] != true);
                 // (what was seen last is there at once; what it is now comes in its place)
                 if let Some(v) = self.kept(&id) {
                     self.whole = Whole::default();
@@ -404,6 +408,8 @@ impl Far {
                 }
                 if req["new"] == true {
                     match (v["v"]["c"].as_str(), error) {
+                        // (one of the list was chosen meanwhile: that one stays, and the empty one ends there)
+                        (new, _) if self.c.is_some() => out.host.extend(new.filter(|c| self.c.as_deref() != Some(c)).map(|c| self.to("close", json!({"c": c})))),
                         // (what was written while it started goes now: `pass`)
                         (Some(c), _) => (self.c, self.resumed) = (Some(c.into()), true),
                         (None, why) => {
