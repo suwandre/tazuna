@@ -43,10 +43,12 @@ const weight: Plugin = { name: "weight", apply: "build", closeBundle() {
 
 /** The ground comes first and each page's own style after it, as the pages say it: the build turns that around. */
 const order: Plugin = { name: "order", apply: "build", transformIndexHtml: { order: "post", handler: (html) => { const base = /\n?[ \t]*<link rel="stylesheet"[^>]*\/base-[^>]*>/.exec(html)?.[0]; return base ? html.replace(base, "").replace(/\n?[ \t]*<link rel="stylesheet"/, (l) => base + l) : html; } } };
+/** 404.html stands in for any address there is no page at, `/a/b/c` too: what it asks for is named from the top. */
+const top: Plugin = { name: "top", apply: "build", transformIndexHtml: { order: "post", handler: (html, c) => (c.path === "/404.html" ? html.replace(/(href|src)="\.\/(index\.html(?="))?/g, '$1="/') : html) } };
 /** What the browser may do on these pages, as `_headers` (Cloudflare reads it): our own files and nothing else, no script in the page but the one that
  *  sets the look (by its hash). Behind the sign-in it is stricter: nothing may be written into the page as HTML, and no other page may hold it. */
 const rules: Plugin = { name: "rules", apply: "build", closeBundle() {
-  const hashes = ["index.html", "legal/index.html"].filter((f) => existsSync(`${out}/${f}`)).flatMap((f) => [...readFileSync(`${out}/${f}`, "utf8").matchAll(/<script>([^]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`));
+  const hashes = ["index.html", "legal/index.html", "404.html"].filter((f) => existsSync(`${out}/${f}`)).flatMap((f) => [...readFileSync(`${out}/${f}`, "utf8").matchAll(/<script>([^]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`));
   const own = (more: string) => `default-src 'none'; script-src 'self' ${[...new Set(hashes)].join(" ")}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; ${more}`;
   writeFileSync(`${out}/_headers`, `/*\n  Content-Security-Policy: ${own(part === "app" ? "frame-ancestors 'none'; require-trusted-types-for 'script'" : "frame-src 'self'; frame-ancestors 'self'")}\n  X-Content-Type-Options: nosniff\n${part === "public" ? "" : "  X-Robots-Tag: noindex\n"}  Referrer-Policy: no-referrer\n  Strict-Transport-Security: max-age=31536000\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\n  Cross-Origin-Opener-Policy: same-origin\n`
     + `/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/window/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n`
@@ -86,10 +88,10 @@ export default defineConfig({
   root: here(part === "app" ? "you" : "."), base: "./",
   // (what a shared link shows and what crawlers read: only the page for everybody has it)
   publicDir: part === "public" ? "public" : false,
-  plugins: [parts, live, order, weight, rules, map, skills],
+  plugins: [parts, live, order, top, weight, rules, map, skills],
   resolve: { alias: [{ find: /^react-dom\/client$/, replacement: "preact/compat/client" }, { find: /^react(-dom)?$/, replacement: "preact/compat" }, { find: /^react\/jsx-(dev-)?runtime$/, replacement: "preact/jsx-runtime" }] },
   esbuild: { jsx: "automatic", jsxImportSource: "preact" },
   // (the accounts: `npm run dev` in accounts/)
   server: { port: 1422, strictPort: true, fs: { allow: ["../.."] }, proxy: { "/api": { target: "http://localhost:8788", ws: true }, "/.well-known": "http://localhost:8788" } },
-  build: { target: "es2022", outDir: out, emptyOutDir: true, assetsInlineLimit: 0, modulePreload: { polyfill: false }, rollupOptions: { input: part === "app" ? { you: here("you/index.html") } : part === "closed" ? { closed: here("closed.html") } : { index: here("index.html"), legal: here("legal/index.html") } } },
+  build: { target: "es2022", outDir: out, emptyOutDir: true, assetsInlineLimit: 0, modulePreload: { polyfill: false }, rollupOptions: { input: part === "app" ? { you: here("you/index.html") } : part === "closed" ? { closed: here("closed.html") } : { index: here("index.html"), legal: here("legal/index.html"), gone: here("404.html") } } },
 });

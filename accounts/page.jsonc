@@ -8,5 +8,6 @@
   "workers_dev": false,
   "preview_urls": false,
   "routes": [{ "pattern": "tazuna.fyi", "custom_domain": true }],
-  "assets": { "directory": "../desktop/dist-site" }
+  // (an address with no page gets 404.html)
+  "assets": { "directory": "../desktop/dist-site", "not_found_handling": "404-page" }
 }
