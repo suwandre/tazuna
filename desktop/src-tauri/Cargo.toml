@@ -1,6 +1,6 @@
 [package]
 name = "tazuna-desktop"
-version = "0.22.0"
+version = "0.24.0"
 edition = "2021"
 description = "tazuna desktop (docs/DESKTOP.md)"
 license-file = "../../LICENSE"
@@ -19,6 +19,8 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = [] }
 serde_json = "1"
+# already here through tauri
+sha2 = "0.10"
 tauri-plugin-dialog = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-global-shortcut = "2"

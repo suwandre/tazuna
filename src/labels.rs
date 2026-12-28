@@ -5,7 +5,7 @@
 
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
-use std::{collections::HashMap, io::Write, path::{Path, PathBuf}, process::Command};
+use std::{collections::HashMap, path::{Path, PathBuf}, process::Command};
 
 /// A run whose changes are in no commit and gone from the working tree after this long counts as discarded.
 const DISCARD_AFTER_SECS: u64 = 24 * 3600;
@@ -36,10 +36,7 @@ pub fn runs(base: &Path) -> Vec<Value> {
 
 pub fn add(base: &Path, run: &str, verdict: &str, note: &str, source: &str) -> Result<()> {
     let line = json!({"ts": now(), "run": run, "verdict": verdict, "note": note, "source": source});
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(base.join("labels.jsonl"))?;
-    // one write per line: concurrent appends (O_APPEND) then never interleave
-    f.write_all(format!("{line}\n").as_bytes())?;
-    Ok(())
+    Ok(crate::runlog::append(&base.join("labels.jsonl"), &line.to_string())?)
 }
 
 /// The label that counts for each run: the latest user verdict, else the latest git one.
@@ -72,10 +69,10 @@ fn git(cwd: &Path, args: &[&str]) -> Option<String> {
 
 /// Labels finished runs from git: `kept` when any file the run produced was later committed with exactly that content,
 /// `discarded` when a day has passed and none of it is committed or still in the working tree. `only` limits it to runs
-/// in one repo. Returns (kept, discarded).
+/// in one repo. Returns (kept, discarded). Two git processes a folder, however many runs it has: one for each file and each
+/// commit had taken 640 of them at every start of the terminal, for 40 runs of four files (2026-12-28).
 // ponytail: exact content match only; a run whose output you edited before committing stays unlabelled
 pub fn label_git(base: &Path, only: Option<&Path>) -> Result<(usize, usize)> {
-    use std::io::BufRead;
     // only the fields used, a line at a time: the whole log as JSON values (11 MB of runs, 2026-12-19) took the launch to a
     // 122 MiB peak and left 43 MiB held, where tazuna is ~8 MiB without it
     #[derive(serde::Deserialize)]
@@ -84,35 +81,78 @@ pub fn label_git(base: &Path, only: Option<&Path>) -> Result<(usize, usize)> {
     struct Meta { cwd: Option<Value> }
     #[derive(serde::Deserialize)]
     struct Git { after: Option<Value> }
+    /// A run's id, when it ended, and what it left: (path from the repository's top, hash).
+    type Left = (String, u64, Vec<(String, String)>);
     let labelled = load(base);
+    let mut folders: std::collections::BTreeMap<String, Vec<Left>> = Default::default();
+    for r in crate::runlog::rows::<Row>(&base.join("runs.jsonl")) {
+        let (Some(Value::String(id)), Some(Value::String(cwd)), Some(Value::Object(after))) = (r.id, r.meta.and_then(|m| m.cwd), r.git.and_then(|g| g.after)) else { continue };
+        if labelled.contains_key(&id) || after.is_empty() || only.is_some_and(|o| o != Path::new(&cwd)) {
+            continue;
+        }
+        let files = after.into_iter().filter_map(|(p, h)| h.as_str().filter(|h| *h != "deleted").map(|h| (p, h.to_string()))).collect();
+        folders.entry(cwd).or_default().push((id, r.ts.as_ref().and_then(Value::as_u64).unwrap_or(0), files));
+    }
     let (mut kept, mut discarded) = (0, 0);
-    let Ok(file) = std::fs::File::open(base.join("runs.jsonl")) else { return Ok((0, 0)) };
-    for line in std::io::BufReader::new(file).lines().map_while(std::result::Result::ok) {
-        let Ok(r) = serde_json::from_str::<Row>(&line) else { continue };
-        let (Some(Value::String(id)), Some(Value::String(cwd)), Some(Value::Object(after))) =
-            (&r.id, r.meta.as_ref().and_then(|m| m.cwd.as_ref()), r.git.as_ref().and_then(|g| g.after.as_ref())) else { continue };
-        let (id, cwd) = (id.as_str(), Path::new(cwd));
-        if labelled.contains_key(id) || after.is_empty() || only.is_some_and(|o| o != cwd) || !cwd.is_dir() {
-            continue;
-        }
-        let ts = r.ts.as_ref().and_then(Value::as_u64).unwrap_or(0);
-        let files: Vec<(&String, &str)> = after.iter().filter_map(|(p, h)| h.as_str().filter(|h| *h != "deleted").map(|h| (p, h))).collect();
-        let committed = files.iter().any(|(path, hash)| {
-            let commits = git(cwd, &["log", "--all", &format!("--since=@{ts}"), "--format=%H", "--", path]).unwrap_or_default();
-            commits.lines().any(|c| git(cwd, &["rev-parse", &format!("{c}:{path}")]).as_deref() == Some(*hash))
-        });
-        if committed {
-            add(base, id, "kept", "its changes were committed", "git")?;
-            kept += 1;
-            continue;
-        }
-        let still_here = files.iter().any(|(path, hash)| git(cwd, &["hash-object", "--", path]).as_deref() == Some(*hash));
-        if !still_here && now().saturating_sub(ts) > DISCARD_AFTER_SECS {
-            add(base, id, "discarded", "its changes are in no commit and gone from the working tree", "git")?;
-            discarded += 1;
+    for (cwd, runs) in folders {
+        let cwd = Path::new(&cwd);
+        let Some((top, _)) = cwd.is_dir().then(|| crate::platform::repo(cwd)).flatten() else { continue };
+        let mut paths: Vec<&str> = runs.iter().flat_map(|r| &r.2).map(|f| f.0.as_str()).collect();
+        paths.sort_unstable();
+        paths.dedup();
+        let (Some(committed), Some(here)) = (committed(&top, runs.iter().map(|r| r.1).min().unwrap_or(0), &paths), here(&top, &paths)) else { continue };
+        for (id, ts, files) in &runs {
+            if files.iter().any(|f| committed.get(&(f.0.as_str(), f.1.clone())).is_some_and(|at| at >= ts)) {
+                add(base, id, "kept", "its changes were committed", "git")?;
+                kept += 1;
+            } else if now().saturating_sub(*ts) > DISCARD_AFTER_SECS && !files.iter().any(|(p, h)| here.get(p.as_str()) == Some(h)) {
+                add(base, id, "discarded", "its changes are in no commit and gone from the working tree", "git")?;
+                discarded += 1;
+            }
         }
     }
     Ok((kept, discarded))
+}
+
+/// Paths in one command: Windows takes 32,000 characters.
+const SOME: usize = 200;
+
+/// What the commits of every branch since `since` made of `paths`: (path, content's hash) and when last. None: git gave none.
+fn committed<'a>(top: &Path, since: u64, paths: &[&'a str]) -> Option<HashMap<(&'a str, String), u64>> {
+    let mut out = HashMap::new();
+    for some in paths.chunks(SOME) {
+        let mut args: Vec<String> = ["log", "--all", "--raw", "-z", "--no-abbrev", "--no-renames", "--format=%x01%ct"].map(String::from).to_vec();
+        args.extend([format!("--since=@{since}"), "--".into()]);
+        args.extend(some.iter().map(|p| format!(":(top,literal){p}")));
+        let text = git(top, &args.iter().map(String::as_str).collect::<Vec<_>>())?;
+        let (mut at, mut hash) = (0, "");
+        for word in text.split('\0') {
+            if !hash.is_empty() {
+                if let Ok(i) = some.binary_search(&word) {
+                    let last = out.entry((some[i], hash.to_string())).or_insert(at);
+                    *last = at.max(*last);
+                }
+                hash = "";
+            } else if let Some(t) = word.trim_start().strip_prefix('\x01') {
+                at = t.trim().parse().unwrap_or(0);
+            } else if let Some(change) = word.trim_start().strip_prefix(':') {
+                // modes, the hash before and after, what was done; its path is the next word
+                hash = change.split(' ').nth(3).unwrap_or_default();
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The hashes of those of `paths` that are files in the work tree now. None: git gave none.
+fn here<'a>(top: &Path, paths: &[&'a str]) -> Option<HashMap<&'a str, String>> {
+    let there: Vec<&str> = paths.iter().filter(|p| top.join(p).is_file()).copied().collect();
+    let mut out = HashMap::new();
+    for some in there.chunks(SOME) {
+        let hashes = git(top, &[&["hash-object", "--"][..], some].concat())?;
+        out.extend(some.iter().copied().zip(hashes.lines().map(String::from)));
+    }
+    Some(out)
 }
 
 #[cfg(test)]
@@ -139,5 +179,62 @@ mod tests {
         add(&base, "r1", "kept", "", "git").unwrap();
         assert_eq!(load(&base)["r1"]["verdict"], "bad", "a user verdict beats git");
         std::fs::remove_dir_all(&base).ok();
+    }
+
+    #[test]
+    fn many_runs_are_labelled_at_once() {
+        let base = std::env::temp_dir().join(format!("tazuna-labels-many-{}", std::process::id()));
+        let repo = base.join("repo");
+        std::fs::create_dir_all(repo.join("sub")).unwrap();
+        let g = |args: &[&str]| git(&repo, &[&["-c", "user.email=t@t", "-c", "user.name=t"][..], args].concat()).unwrap();
+        g(&["init", "-q"]);
+        std::fs::write(repo.join("first"), "x").unwrap();
+        g(&["add", "."]);
+        g(&["commit", "-qm", "first"]);
+        let old = now() - 3 * 86_400;
+        let mut log = String::new();
+        let mut run = |id: &str, cwd: &Path, ts: u64, path: &str, text: &str| {
+            std::fs::write(base.join("text"), text).unwrap();
+            let hash = git(&repo, &["hash-object", "--", &base.join("text").to_string_lossy()]).unwrap();
+            log += &format!("{}\n", json!({"id": id, "ts": ts, "meta": {"cwd": cwd}, "git": {"after": {path: hash, "gone": "deleted"}}}));
+        };
+        // names git would quote; each committed with what the run left, on another branch too
+        for (id, path) in [("spaces", "a b.txt"), ("umlaut", "sub/ä.txt"), ("odd", "[a]*.txt"), ("branch", "other.txt")] {
+            run(id, &repo, old, path, id);
+        }
+        run("from a folder in it", &repo.join("sub"), old, "sub/deep.txt", "deep");
+        run("earlier content", &repo, old, "a b.txt", "never committed");
+        run("still there", &repo, old, "new.txt", "still");
+        run("changed since", &repo, old, "new.txt", "was");
+        run("fresh", &repo, now() - 60, "none.txt", "was");
+        run("after the commit", &repo, now() + 1000, "a b.txt", "spaces");
+        std::fs::write(base.join("runs.jsonl"), log).unwrap();
+        for (path, text) in [("a b.txt", "spaces"), ("sub/ä.txt", "umlaut"), ("sub/deep.txt", "deep")] {
+            std::fs::write(repo.join(path), text).unwrap();
+        }
+        if cfg!(not(windows)) {
+            std::fs::write(repo.join("[a]*.txt"), "odd").unwrap();
+        }
+        g(&["add", "."]);
+        g(&["commit", "-qm", "kept"]);
+        std::fs::write(repo.join("a b.txt"), "changed later").unwrap();
+        g(&["commit", "-qam", "more"]);
+        g(&["checkout", "-qb", "side"]);
+        std::fs::write(repo.join("other.txt"), "branch").unwrap();
+        g(&["add", "."]);
+        g(&["commit", "-qm", "side"]);
+        g(&["checkout", "-q", "-"]);
+        std::fs::write(repo.join("new.txt"), "still").unwrap();
+        label_git(&base, Some(&repo)).unwrap();
+        assert!(!load(&base).contains_key("from a folder in it"), "another folder's");
+        label_git(&base, None).unwrap();
+        let said = load(&base);
+        let verdict = |id: &str| said.get(id).map_or("none", |l| l["verdict"].as_str().unwrap()).to_string();
+        for (id, is) in [("spaces", "kept"), ("umlaut", "kept"), ("odd", if cfg!(windows) { "discarded" } else { "kept" }), ("branch", "kept"), ("from a folder in it", "kept"), ("earlier content", "discarded"),
+            ("still there", "none"), ("changed since", "discarded"), ("fresh", "none"), ("after the commit", "none")] {
+            assert_eq!(verdict(id), is, "{id}");
+        }
+        assert_eq!(label_git(&base, None).unwrap(), (0, 0), "once");
+        std::fs::remove_dir_all(&base).unwrap();
     }
 }

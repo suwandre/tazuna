@@ -614,14 +614,13 @@ fn alone_refuses(may: &str, tool: &str, input: &Value, cwd: &std::path::Path, ad
         return input["command"].as_str().and_then(|c| crate::risky::alone(may, c, cwd, added, start).0);
     }
     let name = own_tool(tool);
-    if matches!(name, "write" | "edit" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") && (name == tool || tool.starts_with("mcp__lean__")) {
-        let path = ["file_path", "notebook_path", "path"].iter().find_map(|k| input[*k].as_str()).unwrap_or_default();
-        return match crate::engine::edits_alone(cwd, added, path) {
+    if let Some(paths) = edited(tool, input) {
+        return paths.into_iter().find_map(|path| match crate::engine::edits_alone(cwd, added, path) {
             Some(crate::engine::Place::Temporary) => None,
             _ if may == "read" => Some("it may only read".into()),
             Some(crate::engine::Place::Project) => None,
             None => Some(format!("{path} is outside its folder")),
-        };
+        });
     }
     if name == tool || tool.starts_with("mcp__lean__") || (name == "earlier" && tool == format!("mcp__{HISTORY}__earlier")) {
         return (!QUIET.contains(&name)).then(|| format!("{name} is not for a run with nobody there"));
@@ -643,6 +642,17 @@ fn alone_refuses(may: &str, tool: &str, input: &Value, cwd: &std::path::Path, ad
         None => reads && !changes,
     };
     (!ok).then(|| "it may only read, and this tool does not say that it does".into())
+}
+
+/// The files a call of one of the edit tools names, claude's and the own loop's; None for any other tool. Each field that
+/// may hold one counts, whichever the tool reads: a call can carry a harmless one beside it. None given: "".
+fn edited<'a>(tool: &str, input: &'a Value) -> Option<Vec<&'a str>> {
+    let name = own_tool(tool);
+    if !matches!(name, "write" | "edit" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") || (name != tool && !tool.starts_with("mcp__lean__")) {
+        return None;
+    }
+    let paths: Vec<&str> = ["file_path", "notebook_path", "path"].iter().filter_map(|k| input[*k].as_str()).collect();
+    Some(if paths.is_empty() { vec![""] } else { paths })
 }
 
 /// A tool's name without its server ("mcp__lean__edit": edit).
@@ -767,10 +777,8 @@ fn window_in(text: &str, model: &str) -> bool {
 
 /// Paid spend in the run log since `since` (seconds): the own loop's runs, whose log entry says claude_version null, but
 /// those on a plan's key (`plan`: their cost is a reference price, the plan pays; the user, 2026-11-25).
-pub fn paid_since(log: &str, since: u64) -> f64 {
-    log.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|r| r["ts"].as_u64().is_some_and(|t| t >= since) && r["meta"].get("claude_version").is_some_and(Value::is_null) && r["meta"]["plan"] != true)
-        .filter_map(|r| Some(r["cost_usd"].as_f64()? - r["plan_cost_usd"].as_f64().unwrap_or(0.0))).sum()
+pub fn paid_since(log: &Path, since: u64) -> f64 {
+    runlog::rows_since(log, since).filter(|r| r.meta.own && !r.meta.plan).filter_map(|r| Some(r.cost_usd? - r.plan_cost_usd.unwrap_or(0.0))).sum()
 }
 
 /// A message the user sent, as a point /rewind can go back to.
@@ -992,6 +1000,8 @@ pub struct Live {
     /// The message it waited on with nothing of an answer yet (`leave`).
     pub unanswered: Option<String>,
     rec: File,
+    /// Whether the last line did not reach the disk whole (`keep`); None: none ever failed.
+    rec_cut: Option<bool>,
     pub rec_path: PathBuf,
     t0: Instant,
     /// Runs in flight, oldest first (one per message; claude answers them in order).
@@ -1028,6 +1038,10 @@ pub struct Live {
     /// `--advisor MODEL`: Claude Code's advisor tool; the main model can ask MODEL for advice when it is stuck.
     pub advisor: Option<String>,
     pub verify: verify::Mode,
+    /// Whether the project's own checks may run by themselves (trust.rs `checks`). False until the caller knows.
+    pub checks_ok: bool,
+    /// They may not, and these would have run or will (verify.rs `would`): shown with the way to allow them.
+    pub checks_held: Option<String>,
     /// Passed to the tool server: shrink bash output above this many chars (0: off).
     pub bash_cap: usize,
     /// Type/compile errors after each edit (on by default, `--no-diagnostics`): the hook's state directory once started.
@@ -1257,6 +1271,7 @@ impl Live {
             last_heard: None,
             reopening: Reopening::default(),
             rec,
+            rec_cut: None,
             rec_path,
             t0: Instant::now(),
             runs: VecDeque::new(),
@@ -1278,6 +1293,8 @@ impl Live {
             boss_escalate: false,
             advisor: None,
             verify: verify::Mode::Auto,
+            checks_ok: false,
+            checks_held: None,
             bash_cap: crate::mcp::DEFAULT_BASH_CAP,
             diagnostics: false,
             self_review: false,
@@ -1593,13 +1610,13 @@ impl Live {
     /// asks there too: with reads and fetches both allowed, a fetched page could have the agent read ~/.ssh or .env and send
     /// it out in a URL (review, 2026-11-21).
     fn turn_mode(&self) -> (&str, &'static str) {
-        let lean = "mcp__lean__read,mcp__lean__write,mcp__lean__edit";
+        let lean = "mcp__lean__read";
         match (self.handoff.is_some(), self.provider.is_some(), self.profile) {
             (true, true, _) => ("handoff", ""),
             (true, false, _) => ("default", "mcp__lean__fetch,WebSearch"),
-            // reads and edits pre-allowed only in full and auto: the other modes ask about them too. bash is never
-            // pre-allowed: it comes to tazuna, which lets it run in full and in auto unless it is a destructive command
-            // (`auto_allows`); pre-allowed in full, it stayed so after a switch to auto (review, 2026-11-23)
+            // reads pre-allowed only in full and auto: the other modes ask about them too. bash and edits are never
+            // pre-allowed: they come to tazuna, which lets them run in full, and in auto unless risky.rs names them
+            // (`auto_allows`); pre-allowed in full, bash stayed so after a switch to auto (review, 2026-11-23)
             (false, false, Profile::Lean) if self.permission_mode == "bypassPermissions" => (&self.permission_mode, lean),
             (false, false, Profile::Lean) if self.permission_mode == "auto" => ("acceptEdits", lean),
             (false, false, _) if self.permission_mode == "auto" => ("acceptEdits", ""),
@@ -1676,9 +1693,8 @@ impl Live {
     /// A paid model (the own loop) in a live session stops at the user's cap; benchmarks have the usage guard instead.
     fn within_cap(&self) -> Result<()> {
         if self.provider.is_some() && self.mode != "headless" && !self.free() && let Some(cap) = spend_cap() {
-            let log = std::fs::read_to_string(&self.runs_log).unwrap_or_default();
             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-            let spent = paid_since(&log, now.saturating_sub(86_400));
+            let spent = paid_since(&self.runs_log, now.saturating_sub(86_400));
             if spent >= cap {
                 bail!("API spend in the last 24 hours is ${spent:.2}, at your cap of ${cap:.2}: not sent. Raise the cap in the desktop's \
                     Settings or ~/.config/tazuna/spend-cap (\"off\" for none), or switch to a Claude model on your plan (/model)");
@@ -1792,7 +1808,7 @@ impl Live {
         // workspace repo 12 s and ~38 CPU-seconds each (2026-11-11). ponytail: the key is git's view of the tree, so an
         // `npm install` in between keeps the old baseline
         // the trees are compared on the check's thread: the one at this start is still being read
-        run.types_before = verify::typecheck_command(&self.verify, &self.cwd).map(|cmd| {
+        run.types_before = verify::typecheck_command(&self.own_checks(), &self.cwd).map(|cmd| {
             let (cwd, tree, last, checks) = (self.cwd.clone(), run.git_before.clone(), self.types_last.clone(), self.checks());
             std::sync::Arc::new(std::sync::Mutex::new(crate::runlog::Baseline::Pending(std::thread::spawn(move || {
                 let same = last.as_ref().is_some_and(|(was, _)| tree.with(|t| was.with(|w| w.zip(t).is_some_and(|(w, t)| w.same(t)))));
@@ -2332,14 +2348,15 @@ impl Live {
         }
     }
 
-    /// Why a command question is one of the destructive commands auto asks about (risky.rs), and where it leaves claude's
-    /// lean bash; (None, _) for other tools. claude's own Bash goes back to the project when a `cd` leaves it (its CLI),
+    /// Why a question is about something auto asks about too (risky.rs), a destructive command or a change to one of three
+    /// places (`kept`), and where a command leaves claude's lean bash; (None, _) for other tools. claude's own Bash goes back to the project when a `cd` leaves it (its CLI),
     /// so it is read from there: within the project that only errs towards asking.
     fn risky(&self, req: &Value) -> (Option<String>, Option<PathBuf>) {
         let r = &req["request"];
         let tool = r["tool_name"].as_str().unwrap_or_default();
         if always_scope(tool) != "this command" {
-            return (None, self.shell_dir.clone());
+            let why = edited(tool, &r["input"]).into_iter().flatten().find_map(|p| crate::risky::kept(&self.cwd.join(p)));
+            return (why.map(String::from), self.shell_dir.clone());
         }
         let start = if tool == "mcp__lean__bash" { self.shell_dir.clone() } else { Some(self.cwd.clone()) };
         crate::risky::scan(r["input"]["command"].as_str().unwrap_or_default(), &self.cwd, &self.add_dirs, start.as_deref())
@@ -3349,6 +3366,10 @@ impl Live {
                     }
                     let code = self.child.take().and_then(|mut c| c.wait().ok()).and_then(|st| st.code());
                     self.stdin = None;
+                    if code != Some(0) && self.provider.is_some() {
+                        // the own loop was killed, by the system for its memory or by hand: the command it was running goes on
+                        std::thread::spawn(crate::mcp::reap_left);
+                    }
                     if code != Some(0) {
                         self.give_back_held(); // the next one would meet what ended this process
                     }
@@ -3501,12 +3522,18 @@ impl Live {
                 }
             };
         }
-        let tests = verify::command(&self.verify, &self.cwd, &changed);
+        let mode = self.own_checks();
+        let Some(run) = self.runs.front_mut() else { return vec![] };
+        let tests = verify::command(&mode, &self.cwd, &changed);
         // the baseline stays with the run, so fix rounds compare against the state before the run too. Waited for on
         // verification's thread: here it froze the screen until the type check ended, after every reply (2026-11-11)
-        let types = verify::typecheck_command(&self.verify, &self.cwd).filter(|_| verify::touches_types(&changed)).zip(run.types_before.clone());
+        let types = verify::typecheck_command(&mode, &self.cwd).filter(|_| verify::touches_types(&changed)).zip(run.types_before.clone());
         if tests.is_none() && types.is_none() {
-            return self.finish_front();
+            // (what was not there at the start: said once)
+            let held = if self.checks_held.is_none() && !matches!(self.verify, verify::Mode::Off) && matches!(mode, verify::Mode::Off) { verify::would(&self.verify, &self.cwd, Some(&changed)) } else { None };
+            let mut out: Vec<(f64, Value)> = held.map(|w| { let e = held_line(&w, self.window); self.checks_held = Some(w); self.record(e) }).into_iter().collect();
+            out.extend(self.finish_front());
+            return out;
         }
         self.verifying = true;
         self.checks.may_run();
@@ -3550,6 +3577,12 @@ impl Live {
             }
         }
         out
+    }
+
+    /// The checks as they may run here: not the project's own by themselves in a folder nobody has allowed that in. In full
+    /// access every command runs unasked, and a command the user gave is theirs.
+    fn own_checks(&self) -> verify::Mode {
+        if matches!(self.verify, verify::Mode::Auto) && !self.checks_ok && self.permission_mode != "bypassPermissions" { verify::Mode::Off } else { self.verify.clone() }
     }
 
     /// Where a check that starts now is noted: a headless run's are not for anyone to stop.
@@ -3736,7 +3769,7 @@ impl Live {
     fn meta(&self) -> Value {
         json!({
             "model": self.model, "effort": self.effort, "profile": "cc-mid", "version": env!("CARGO_PKG_VERSION"), "mode": self.mode,
-            "verify": match &self.verify { verify::Mode::Auto => "auto", verify::Mode::Command(_) => "command", verify::Mode::Off => "off" },
+            "verify": match &self.verify { verify::Mode::Auto if self.checks_held.is_some() => "held", verify::Mode::Auto => "auto", verify::Mode::Command(_) => "command", verify::Mode::Off => "off" },
             "bash_cap": self.bash_cap, "diagnostics": self.diagnostics, "repo_map": self.repo_map, "explorer": self.explorer, "tester": self.tester, "cache_ttl": self.ttl(), "self_review": self.self_review, "repo_tools": if self.repo_tools_core { "core" } else { "all" }, "rtk": self.rtk, "batch_calls": self.batch_calls, "test_scope": self.test_scope, "lessons": self.lessons, "history": self.history, "boss_effort": self.boss_effort, "boss_pick": self.boss_pick, "boss_escalate": self.boss_escalate, "review_model": self.review_model.as_ref().map(|(m, e)| format!("{m} {e}")),
             "profile": self.profile.name(), "setting_sources": self.setting_sources(),
             "project_instructions": {"bytes": self.instructions_used.0, "files": self.instructions_used.1},
@@ -3803,8 +3836,7 @@ impl Live {
         // one write per line: parallel tazuna runs append to the same log without interleaving. Room at the end of one whose
         // cost comes later (runlog.rs `amend`)
         let room = if self.settling.iter().any(|s| s.1.as_deref() == line["id"].as_str()) { runlog::ROOM } else { "" };
-        let appended = std::fs::OpenOptions::new().create(true).append(true).open(&self.runs_log).and_then(|mut f| f.write_all(format!("{line}{room}\n").as_bytes()));
-        if let Err(e) = appended {
+        if let Err(e) = runlog::append(&self.runs_log, &format!("{line}{room}")) {
             eprintln!("run log: {e}");
         } else if let Some(base) = self.runs_log.parent() {
             crate::sync::ran(base);
@@ -3864,6 +3896,21 @@ impl Live {
         std::borrow::Cow::Owned(Value::Object(o.map(|(k, v)| (k.clone(), v.clone())).collect()))
     }
 
+    /// A line of the recording on the disk. One that could not be written whole (a full disk) is ended before the next one, or
+    /// that would be lost with it, and the user hears of the first.
+    fn keep(&mut self, line: &[u8], t: f64) {
+        let ended = if self.rec_cut == Some(true) { self.rec.write_all(b"\n") } else { Ok(()) };
+        match ended.and_then(|()| self.rec.write_all(line)) {
+            Ok(()) => self.rec_cut = self.rec_cut.map(|_| false),
+            Err(e) => {
+                if self.rec_cut.is_none() {
+                    self.outbox.push((t, json!({"type": "harness_notice", "text": format!("this conversation cannot be saved right now ({e}): what is said meanwhile will be missing when you open it again"), "error": true})));
+                }
+                self.rec_cut = Some(true);
+            }
+        }
+    }
+
     fn record(&mut self, e: Value) -> (f64, Value) {
         self.heard(&e);
         let t = self.elapsed_ms();
@@ -3882,7 +3929,7 @@ impl Live {
         bytes.extend(b",\"e\":");
         let _ = serde_json::to_writer(&mut bytes, &Self::recorded(&e));
         bytes.extend(b"}\n");
-        let _ = self.rec.write_all(&bytes);
+        self.keep(&bytes, t);
         (t, e)
     }
 
@@ -3983,7 +4030,7 @@ impl Live {
             // experiment (TAZUNA_OWN_TEST_SCOPE): the Claude path's test rule. DeepSeek spent about half of each k6 and hugo
             // run in `go test`, whole packages and `./...` included (650 s once), tests tazuna's verify runs anyway after
             // "run the wider suite once at the end"-style habits (2026-11-10)
-            if std::env::var_os("TAZUNA_OWN_TEST_SCOPE").is_some() && self.test_scope && verify::covers(&self.verify, &self.cwd) {
+            if std::env::var_os("TAZUNA_OWN_TEST_SCOPE").is_some() && self.test_scope && verify::covers(&self.own_checks(), &self.cwd) {
                 prompt.push_str("\n- ");
                 prompt.push_str(TEST_SCOPE_RULE);
             }
@@ -4160,7 +4207,7 @@ impl Live {
                 let explore_rule = self.explorer_provider.as_ref().map(|_| EXPLORE_TOOL_RULE)
                     .or(self.explorer.as_ref().map(|_| if strict { EXPLORER_STRICT_RULE } else { EXPLORER_RULE }));
                 // only where verify can test the repo: the rule tells claude that tazuna runs the tests at the end
-                let scoped = self.test_scope && verify::covers(&self.verify, &self.cwd);
+                let scoped = self.test_scope && verify::covers(&self.own_checks(), &self.cwd);
                 let pick = if boss && self.boss_pick {
                     Some(boss_pick_rule(self.boss.as_deref().unwrap_or("haiku"), BOSS_STRONG))
                 } else {
@@ -4284,7 +4331,7 @@ impl Live {
             cmd.arg("--mcp-config").arg(json!({"mcpServers": {crate::browse::SERVER: {"type": "sdk", "name": crate::browse::SERVER}}}).to_string());
         }
         let mut settings = json!({});
-        if self.diagnostics && self.profile != Profile::Chat {
+        if self.diagnostics && self.profile != Profile::Chat && !matches!(self.own_checks(), verify::Mode::Off) {
             if self.diag_dir.is_none() {
                 self.diag_dir = Some(diag::prepare(&self.cwd)?);
             }
@@ -4307,10 +4354,11 @@ impl Live {
         }
         // in auto (and full, which a switch can turn into auto) every command comes to tazuna: an allow rule in the
         // project's claude settings ("Bash(git push:*)") would let a force push run unasked (review, 2026-11-23). Ask
-        // rules win over allow rules; the other modes keep the user's rules as claude reads them.
+        // rules win over allow rules; the other modes keep the user's rules as claude reads them. The same for an edit of
+        // the places auto asks about (risky.rs `kept`).
         // ponytail: a process started in ask, edits or plan and switched to auto keeps those rules; restart it if that matters
         if matches!(self.permission_mode.as_str(), "auto" | "bypassPermissions") && self.mode != "headless" && self.handoff.is_none() {
-            settings["permissions"]["ask"] = json!(["Bash", "Monitor", "mcp__lean__bash"]);
+            settings["permissions"]["ask"] = json!(["Bash", "Monitor", "mcp__lean__bash", "Edit(~/.ssh/**)", "Edit(~/.config/tazuna/hooks.json)", "Edit(//**/.git/**/hooks/**)"]);
         }
         // an automation's run: every call comes here (`alone_refuses`), whatever the project's settings allow
         if self.alone.as_deref().is_some_and(|m| m != "all") {
@@ -4515,7 +4563,7 @@ pub fn checked_dir(path: &str, cwd: &Path) -> Result<PathBuf> {
     let s = p.to_string_lossy().trim_start_matches(r"\\?\").replace('\\', "/").to_lowercase();
     let under = |d: &str| s == d || s.starts_with(&format!("{d}/"));
     let home = crate::platform::home().and_then(|h| h.canonicalize().ok());
-    let keys = home.as_ref().is_some_and(|h| crate::sandbox::CREDENTIALS.iter().chain(&["Library"]).any(|c| p.starts_with(h.join(c))));
+    let keys = home.as_ref().is_some_and(|h| crate::sandbox::CREDENTIALS.iter().chain(&["Library"]).any(|c| p.starts_with(h.join(c))) && !p.starts_with(h.join(crate::sandbox::WORKTREES)));
     if p.parent().is_none() || home.as_ref().is_some_and(|h| h.starts_with(&p)) || SYSTEM_DIRS.iter().any(|d| under(d)) || WIDE_DIRS.contains(&s.as_str()) || keys {
         bail!("can't add {}: the home folder, /, system folders and key stores stay out of the agent's reach", p.display());
     }
@@ -4616,6 +4664,12 @@ pub fn in_git_repo() -> bool {
     std::env::current_dir().is_ok_and(|d| crate::platform::repo(&d).is_some())
 }
 
+/// The project's own checks were not run: why, and how to allow them (the window has a button for it).
+pub fn held_line(what: &str, window: bool) -> Value {
+    let how = if window { "Allow them below the conversation" } else { "/verify on allows it here" };
+    json!({"type": "harness_info", "text": format!("tazuna is new in this folder, so it does not run the project's own checks ({what}) by itself. {how}, if you trust this code")})
+}
+
 /// The own loop's first line: the model by name. A repo's CLAUDE.md ("This file provides guidance to Claude Code") made
 /// DeepSeek answer "I'm Claude, made by Anthropic" (2026-11-05): with no name given, a model takes the one the prompt
 /// suggests. TAZUNA_NO_IDENTITY leaves it out (the A/B).
@@ -4626,7 +4680,55 @@ fn identity(model: &str, url: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::words;
+    use super::{held_line, words};
+
+    /// A project's own checks run by themselves where the user has allowed it, and what they would be is said once elsewhere.
+    #[cfg(unix)]
+    #[test]
+    fn a_new_folders_checks_wait_for_a_yes() {
+        use crate::verify::Mode;
+        let (mut live, dir) = stub::live("held-checks");
+        let kind = |l: &Live| match l.own_checks() { Mode::Off => "off", Mode::Auto => "auto", Mode::Command(_) => "command" };
+        (live.verify, live.checks_ok) = (Mode::Auto, false);
+        for (mode, runs) in [("default", "off"), ("plan", "off"), ("acceptEdits", "off"), ("auto", "off"), ("bypassPermissions", "auto")] {
+            live.set_mode(mode);
+            assert_eq!(kind(&live), runs, "{mode}");
+        }
+        live.set_mode("auto");
+        live.verify = Mode::Command("make check".into());
+        assert_eq!(kind(&live), "command", "the user's own");
+        // a change with a test to it: not run, said, and said once
+        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        live.verify = Mode::Auto;
+        live.checks_held = verify::would(&live.verify, &dir, None);
+        assert_eq!(live.checks_held.as_deref(), Some("cargo test"));
+        assert!(held_line("cargo test", false)["text"].as_str().unwrap().contains("(cargo test) by itself. /verify on allows it here"));
+        live.checks_ok = true;
+        assert_eq!(kind(&live), "auto");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_recording_that_cannot_be_written_is_said_once_and_goes_on_later() {
+        let (mut live, dir) = stub::live("cut-rec");
+        live.record(json!({"type": "harness_info", "text": "one"}));
+        let file = live.rec_path.clone();
+        live.rec = File::open(&file).unwrap(); // (to read alone: each write fails)
+        live.record(json!({"type": "harness_info", "text": "two"}));
+        live.record(json!({"type": "harness_info", "text": "three"}));
+        let said: Vec<String> = live.poll().into_iter().filter(|e| e.1["error"] == true).map(|e| e.1["text"].to_string()).collect();
+        assert!(said.len() == 1 && said[0].contains("cannot be saved"), "{said:?}");
+        // half a line reached the disk, then there is room again
+        live.rec = std::fs::OpenOptions::new().append(true).open(&file).unwrap();
+        live.rec.write_all(b"{\"t\":5,\"e\":{\"ty").unwrap();
+        live.record(json!({"type": "harness_info", "text": "four"}));
+        live.record(json!({"type": "harness_info", "text": "five"}));
+        let r = crate::replay::Replay::load(&file, true).unwrap();
+        let texts: Vec<&str> = r.events().iter().filter_map(|e| e.1["text"].as_str()).collect();
+        assert_eq!((texts, r.damaged), (vec!["one", "four", "five"], 1));
+        std::fs::remove_dir_all(&dir).ok();
+    }
 
     #[test]
     fn what_a_run_may_do_alone() {
@@ -4642,6 +4744,7 @@ mod tests {
             ("read", "mcp__db__execute_query", json!({"query": "select * from users"}), true), ("read", "mcp__db__execute_query", json!({"query": "delete from users"}), false), ("read", "mcp__db__query", json!({"sql": "DROP TABLE x"}), false),
             ("read", "mcp__docs__query", json!({"query": "how to update a page"}), true),
             ("copy", "Edit", file("src/main.rs"), true), ("copy", "Edit", file("../elsewhere.txt"), false), ("folder", "Write", file("/etc/hosts"), false), ("folder", "Edit", file(".git/hooks/pre-commit"), false),
+            ("folder", "mcp__lean__write", json!({"file_path": "a.txt", "path": "/etc/hosts"}), false), ("folder", "Bash", sh("cp a .git/hooks/pre-commit"), false),
             ("folder", "Bash", sh("cargo build"), true), ("folder", "Bash", sh("rm -rf ~/x"), false), ("folder", "Bash", sh("echo x >> ~/.zshrc"), false), ("copy", "mcp__jira__addCommentToJiraIssue", json!({}), true),
             ("all", "Bash", sh("git push --force"), true), ("all", "Edit", file("/etc/hosts"), true), ("all", "AskUserQuestion", json!({}), false), ("folder", "AskUserQuestion", json!({}), false), ("all", "ExitPlanMode", json!({}), false),
         ] {
@@ -5227,9 +5330,9 @@ mod tests {
         let mut live = Live::new("", "").unwrap();
         live.profile = Profile::Lean;
         live.permission_mode = "bypassPermissions".into();
-        assert_eq!(live.turn_mode(), ("bypassPermissions", "mcp__lean__read,mcp__lean__write,mcp__lean__edit"), "bash comes to tazuna");
+        assert_eq!(live.turn_mode(), ("bypassPermissions", "mcp__lean__read"), "bash and edits come to tazuna");
         live.permission_mode = "auto".into();
-        assert_eq!(live.turn_mode(), ("acceptEdits", "mcp__lean__read,mcp__lean__write,mcp__lean__edit"), "the same tools as full: a switch changes none");
+        assert_eq!(live.turn_mode(), ("acceptEdits", "mcp__lean__read"), "the same tools as full: a switch changes none");
         live.permission_mode = "bypassPermissions".into();
         live.handoff = Some((Profile::Chat, None, None));
         // claude, whatever the session's mode: ask mode, the lean fetch and claude's web search allowed (a read asks)
@@ -5816,7 +5919,7 @@ mod tests {
         let args = stub::started(&dir);
         assert_eq!(stub::flag(&args, "--permission-mode").as_deref(), Some("acceptEdits"));
         // every command comes to tazuna: an allow rule in the project's claude settings cannot let one past
-        assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains(r#""ask":["Bash","Monitor","mcp__lean__bash"]"#)), "{args:?}");
+        assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains(r#""ask":["Bash","Monitor","mcp__lean__bash","Edit(~/.ssh/**)""#)), "{args:?}");
         let ask = |live: &Live, id: &str, tool: &str, cmd: &str| stub::feed(live, json!({"type": "control_request", "request_id": id,
             "request": {"subtype": "can_use_tool", "tool_name": tool, "input": {"command": cmd}}}));
         ask(&live, "r-1", "Bash", "ls -la && rm -rf target");
@@ -5855,6 +5958,52 @@ mod tests {
         assert!(got(r#""mode":"bypassPermissions""#), "full: claude's own");
         live.set_mode("auto");
         assert!(got(r#""mode":"acceptEdits""#), "auto reaches claude as acceptEdits");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An edit comes to tazuna too, from either of claude's sets of tools and from the own loop: auto lets it through but in
+    /// three places (risky.rs `kept`), which it asks about each time; full never asks.
+    #[cfg(unix)]
+    #[test]
+    fn auto_asks_before_an_edit_of_what_runs_later() {
+        let (mut live, dir) = stub::live("auto-kept");
+        live.set_mode("auto");
+        live.send_typed("set it up").unwrap();
+        let args = stub::started(&dir);
+        assert!(stub::flag(&args, "--allowedTools").is_none_or(|a| !a.contains("write") && !a.contains("edit")), "{args:?}");
+        let ask = |live: &Live, tool: &str, input: Value| stub::feed(live, json!({"type": "control_request", "request_id": "r", "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input}}));
+        let ssh = crate::platform::home().unwrap().join(".ssh/config").display().to_string();
+        for (tool, input, asked) in [("Edit", json!({"file_path": "src/a.rs"}), false), ("mcp__lean__write", json!({"path": "a.txt"}), false), ("Write", json!({"file_path": "/tmp/elsewhere.txt"}), false),
+            ("Write", json!({"file_path": ssh}), true), ("mcp__lean__edit", json!({"path": ".git/hooks/pre-push"}), true), ("NotebookEdit", json!({"notebook_path": ssh}), true),
+            ("mcp__lean__write", json!({"path": ssh, "file_path": "a.txt"}), true), ("write", json!({"path": ssh}), true), ("Read", json!({"file_path": ssh}), false), ("mcp__other__write", json!({"path": ssh}), false)] {
+            ask(&live, tool, input.clone());
+            let said = live.poll();
+            assert_eq!(live.pending.len(), usize::from(asked), "{tool} {input}");
+            if asked {
+                assert!(said.iter().any(|(_, e)| e["type"] == "harness_permission" && e["scope"] == RISKY_ONCE), "{tool}: once only");
+                assert!(live.pending[0]["request"]["risky"].as_str().unwrap().starts_with("changes "));
+                // "always" holds for no second one
+                assert_eq!(live.answer(true, true).unwrap().1["always"], false, "{tool}");
+            }
+        }
+        // one that waits stays, whoever switches to auto; full lets it go
+        live.set_mode("default");
+        ask(&live, "Write", json!({"file_path": ssh}));
+        live.poll();
+        live.set_mode("auto");
+        assert!(live.answer_for_mode().is_empty() && live.pending.len() == 1);
+        live.set_mode("bypassPermissions");
+        assert!(live.answer_for_mode().len() == 1 && live.pending.is_empty());
+        ask(&live, "Write", json!({"file_path": ssh}));
+        live.poll();
+        assert!(live.pending.is_empty(), "full never asks");
+        // with nobody there it is declined
+        live.set_mode("auto");
+        live.mode = "headless".into();
+        ask(&live, "Write", json!({"file_path": ssh}));
+        live.poll();
+        assert!(live.pending.is_empty() && (0..80).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains("No user is present")) || { std::thread::sleep(Duration::from_millis(25)); false }));
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -7205,7 +7354,7 @@ pub(crate) mod stub {
     /// Another session in `dir` (a later tazuna there), recording to `rec` in it.
     pub fn in_dir(dir: &Path, rec: &str) -> Live {
         let mut live = Live::new("claude-opus-5-5", "high").unwrap();
-        (live.cwd, live.runs_log, live.verify) = (dir.to_path_buf(), dir.join("runs.jsonl"), verify::Mode::Off);
+        (live.cwd, live.runs_log, live.verify, live.checks_ok) = (dir.to_path_buf(), dir.join("runs.jsonl"), verify::Mode::Off, true);
         // the recording: in the folder too, not in the user's sessions
         let _ = std::fs::remove_file(&live.rec_path);
         live.rec_path = dir.join(rec);

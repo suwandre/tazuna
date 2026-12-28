@@ -28,6 +28,8 @@ date and protocol/sample expectations in `docs/pc_report.py`, not the generated 
   reading, pressing, typing, questions, taking over and the keyboard in the real window, for nothing; `… weight` says what a page holds in
   memory (Mac). `jobs.mjs` runs the jobs of `tasks.mjs` with a real model (Opus 5.6 low: about $0.06 each) and judges them by what the site got.
 - `core_start.mjs PATH/TO/tazuna`: how long a conversation's core takes to be there and to go, as the desktop app starts and ends one. Runs in windows.yml on Windows and Linux.
+- `trust_check.mjs PATH/TO/tazuna`: what runs by itself in a folder tazuna is new in, with a stand-in model. Every trap is sprung once without tazuna first. Beside
+  another check that holds port 8000, `MODEL_PORT=0` takes any free one (`phone_check.mjs` too).
 - `tier0.sh`: every change. Binary size, replay render time, tokens per turn, startup, UI CPU and memory.
 - `python3 bench/idle_footprint.py /path/to/tazuna [runs]`: offline macOS terminal comparison. Three launches per installed
   CLI by default; fake keys, no external IP connections or prompts. The 120×40 PTY records time to first visible text;

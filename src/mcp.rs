@@ -4,6 +4,7 @@
 //! claude sees exactly the same tools. Differences: no Node, and a timed-out or stopped command takes its whole process
 //! group down (the Node version left the command's children running).
 
+use crate::outcap::Kept;
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, Read, Write},
@@ -45,6 +46,7 @@ impl Heard {
 }
 
 pub fn serve() -> anyhow::Result<()> {
+    std::thread::spawn(clear_outputs);
     serve_in(Server::new(std::env::current_dir()?), std::io::BufReader::new(std::io::stdin()), std::io::stdout().lock())
 }
 
@@ -120,8 +122,8 @@ pub(crate) struct Server {
     cap: usize,
     /// Full outputs saved so far (file names).
     saved: usize,
-    /// Private directory for saved outputs, created on first use.
-    out_dir: Option<PathBuf>,
+    /// Private directory for saved outputs, created on first use (a command's readers use it from their threads).
+    out_dir: Arc<Mutex<Option<PathBuf>>>,
     /// Own loop only: reads already returned, by (file, offset, limit) -> (hash of the text, read number). The own loop
     /// keeps every earlier result in the conversation, so a repeat of an unchanged read can point back to it instead of
     /// sending the text again. (Claude Code may compact the conversation, so the claude path does not use this.)
@@ -161,6 +163,16 @@ fn processes() -> Vec<(u32, u32, String)> {
         let mut f = l.split_whitespace();
         Some((f.next()?.parse().ok()?, f.next()?.parse().ok()?, f.collect::<Vec<_>>().join(" ")))
     }).collect()
+}
+
+/// When process `pid` started, as `processes` says it. Unix alone has the list that needs it.
+fn started(pid: u32) -> Option<(u32, String)> {
+    if cfg!(windows) {
+        return None;
+    }
+    let out = Command::new("ps").args(["-o", "lstart=", "-p", &pid.to_string()]).output().ok()?;
+    let start = String::from_utf8_lossy(&out.stdout).split_whitespace().collect::<Vec<_>>().join(" ");
+    (!start.is_empty()).then_some((pid, start))
 }
 
 fn kill_matching(left: &[(u32, String)]) {
@@ -225,9 +237,15 @@ pub(crate) fn reap_left() {
         if alive.contains(&owner) {
             continue;
         }
-        let left: Vec<(u32, String)> = std::fs::read_to_string(f.path()).unwrap_or_default().lines()
-            .filter_map(|l| l.split_once(' ').and_then(|(p, s)| Some((p.parse().ok()?, s.to_string())))).collect();
-        kill_matching(&left);
+        let text = std::fs::read_to_string(f.path()).unwrap_or_default();
+        let named = |l: &str| l.split_once(' ').and_then(|(p, s)| Some((p.parse::<u32>().ok()?, s.to_string())));
+        // the command that ran, with its whole group; its number may be somebody else's by now, the time it started is not
+        for (pid, start) in text.lines().filter_map(|l| named(l.strip_prefix("group ")?)) {
+            if started(pid).is_some_and(|(_, s)| s == start) {
+                crate::platform::kill_group(pid);
+            }
+        }
+        kill_matching(&text.lines().filter_map(named).collect::<Vec<_>>());
         let _ = std::fs::remove_file(f.path());
     }
 }
@@ -250,7 +268,7 @@ impl Server {
 
     pub(crate) fn new(cwd: PathBuf) -> Self {
         let keep = std::env::var_os("TAZUNA_HEADLESS").is_some();
-        Server { root: cwd.clone(), cwd, max: max_output(), cap: bash_cap(), saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep, recalled: false, stop: None }
+        Server { root: cwd.clone(), cwd, max: max_output(), cap: bash_cap(), saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep, recalled: false, stop: None }
     }
 
     /// One JSON-RPC message in, at most one reply out (notifications get none).
@@ -470,13 +488,20 @@ impl Server {
             Ok(c) => c,
             Err(e) => return cap(&format!("\n[{e}]"), self.max),
         };
-        let (mut so, mut se) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
-        let (b_out, b_err) = (std::sync::Arc::new(std::sync::Mutex::new(Vec::new())), std::sync::Arc::new(std::sync::Mutex::new(Vec::new())));
-        let t_out = { let b = b_out.clone(); std::thread::spawn(move || read_into(&mut so, &b)) };
-        let t_err = { let b = b_err.clone(); std::thread::spawn(move || read_into(&mut se, &b)) };
+        let (so, se) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
+        // what is too long for memory goes to these files as it comes
+        let names = [format!("bash-{}.txt", self.saved + 1), format!("bash-{}-errors.txt", self.saved + 1)];
+        let kept = names.each_ref().map(|name| {
+            let (dir, name) = (self.out_dir.clone(), name.clone());
+            let spill: crate::outcap::Spill = Box::new(move || new_file(&dir, &name).map(|f| f.1));
+            Arc::new(Mutex::new(Some(Kept::new(crate::outcap::HALF, crate::outcap::ON_DISK, Some(spill)))))
+        });
+        let t_out = { let k = kept[0].clone(); std::thread::spawn(move || Kept::read(so, &k)) };
+        let t_err = { let k = kept[1].clone(); std::thread::spawn(move || Kept::read(se, &k)) };
         let t0 = Instant::now();
         let stopped = || self.stop.as_ref().is_some_and(|s| s());
         let mut by_user = false;
+        let mut noted = false;
         let status = loop {
             match child.try_wait() {
                 Ok(Some(st)) => break Some(st),
@@ -486,7 +511,14 @@ impl Server {
                     let _ = child.wait();
                     break None;
                 }
-                Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+                Ok(None) => {
+                    // (what is over in a second needs no note, and is not slowed by one)
+                    if !noted && t0.elapsed() > Duration::from_secs(1) {
+                        noted = true;
+                        self.note_left(started(child.id()));
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
                 Err(_) => break None,
             }
         };
@@ -500,10 +532,10 @@ impl Server {
             } else {
                 self.left.extend(running);
             }
-            if self.left.len() > before {
-                let lines: String = self.left.iter().map(|(p, s)| format!("{p} {s}\n")).collect();
-                let _ = std::fs::write(&self.left_at, lines);
-            }
+            noted |= self.left.len() > before;
+        }
+        if noted {
+            self.note_left(None);
         }
         // a background process started without redirecting its output keeps the pipes open: do not wait for it
         let t1 = Instant::now();
@@ -511,9 +543,12 @@ impl Server {
             std::thread::sleep(Duration::from_millis(20));
         }
         let held = !(t_out.is_finished() && t_err.is_finished());
-        let text = |b: &std::sync::Arc<std::sync::Mutex<Vec<u8>>>| String::from_utf8_lossy(&b.lock().map(|v| v.clone()).unwrap_or_default()).into_owned();
-        let stdout = text(&b_out);
-        let mut stderr = text(&b_err);
+        // (taken: what still writes there is read on, and kept no more)
+        let [out, err] = kept.map(|k| k.lock().unwrap_or_else(|e| e.into_inner()).take().expect("taken here alone"));
+        let left_out = out.left_out.1 + err.left_out.1;
+        let spilled = [&out, &err].map(|k| (k.left_out.0 > 0).then(|| k.cut_on_disk()));
+        let stdout = out.text();
+        let mut stderr = err.text();
         if let Some(i) = stderr.rfind(CWD_MARK) {
             self.cwd = PathBuf::from(&stderr[i + CWD_MARK.len()..]);
             stderr.truncate(i);
@@ -528,8 +563,30 @@ impl Server {
                              (up to {MAX_TIMEOUT} s) for a long run]", timeout.as_secs()),
         };
         let full = format!("{stdout}{stderr}{tail}");
-        let shrunk = self.shrink(&full);
+        let shrunk = if spilled == [None, None] {
+            self.shrink(&full)
+        } else {
+            self.saved += 1;
+            let files: Vec<String> = names.iter().zip([&stdout, &stderr]).zip(spilled).filter_map(|((name, text), cut)| match cut {
+                None if text.trim().is_empty() => None,
+                None => new_file(&self.out_dir, name).and_then(|(at, mut f)| f.write_all(text.as_bytes()).ok().map(|()| at.display().to_string())),
+                Some(cut) => {
+                    let at = self.out_dir.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?.join(name);
+                    Some(format!("{}{}", if cut { "the beginning of " } else { "" }, at.display())).filter(|_| at.is_file())
+                }
+            }).collect();
+            let where_ = if files.is_empty() { "not saved".into() } else { format!("full output: {}", files.join(" and ")) };
+            shrink_to(&full, self.cap, left_out, || where_.clone())
+        };
         cap(&shrunk, self.max)
+    }
+
+    /// The file a later tazuna reads if this process is killed outright: what is left in the background, and the command that
+    /// runs now with everything it started (its group).
+    fn note_left(&self, running: Option<(u32, String)>) {
+        let mut lines: String = self.left.iter().map(|(p, s)| format!("{p} {s}\n")).collect();
+        lines.extend(running.map(|(p, s)| format!("group {p} {s}\n")));
+        let _ = if lines.is_empty() { std::fs::remove_file(&self.left_at) } else { std::fs::write(&self.left_at, lines) };
     }
 
     /// Long output: drop passing-test chatter, then keep the start and the end. The full text is saved outside the repo
@@ -538,47 +595,68 @@ impl Server {
         if self.cap == 0 || full.chars().count() <= self.cap {
             return full.to_string();
         }
-        let total_lines = full.lines().count();
-        let quiet: String = full.lines().filter(|l| !crate::outcap::is_test_noise(l)).collect::<Vec<_>>().join("\n");
-        let dropped = total_lines - quiet.lines().count();
-        let file = self.save(full);
-        let where_ = file.as_deref().map_or("not saved".into(), |f| format!("full output: {f}"));
-        let note = |omitted: usize| {
-            let noise = if dropped > 0 { format!("{dropped} lines of passing-test output removed, ") } else { String::new() };
-            format!("[tazuna: {noise}{omitted} more lines omitted; {where_} (read it with offset/limit or grep it)]")
-        };
-        match crate::outcap::head_tail(&quiet, self.cap, HEAD_CHARS, note) {
-            Some(kept) => kept,
-            None if dropped > 0 => format!("{quiet}\n[tazuna: {dropped} lines of passing-test output removed; {where_}]"),
-            None => quiet,
-        }
+        let cap = self.cap;
+        shrink_to(full, cap, 0, || self.save(full).map_or("not saved".into(), |f| format!("full output: {f}")))
     }
 
-    /// Saves into a private directory (0700, unpredictable name) with new 0600 files: on a shared /tmp nobody else can read
-    /// the output or plant a symlink for it to be written through.
     fn save(&mut self, full: &str) -> Option<String> {
-        if self.out_dir.is_none() {
-            let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.subsec_nanos();
-            let dir = std::env::temp_dir().join(format!("tazuna-output-{}-{nanos:x}", std::process::id()));
-            crate::platform::private_dir(&dir, false).ok()?; // fails if it already exists
-            self.out_dir = Some(dir);
-        }
         self.saved += 1;
-        let f = self.out_dir.as_ref()?.join(format!("bash-{}.txt", self.saved));
-        let mut file = crate::platform::private_file(&f, true).ok()?;
+        let (at, mut file) = new_file(&self.out_dir, &format!("bash-{}.txt", self.saved))?;
         file.write_all(full.as_bytes()).ok()?;
-        Some(f.to_string_lossy().into_owned())
+        Some(at.to_string_lossy().into_owned())
     }
 }
 
-fn read_into(r: &mut impl Read, buf: &std::sync::Mutex<Vec<u8>>) {
-    let mut chunk = [0u8; 8192];
-    while let Ok(n) = r.read(&mut chunk) {
-        if n == 0 {
-            break;
-        }
-        if let Ok(mut b) = buf.lock() {
-            b.extend_from_slice(&chunk[..n]);
+/// `full`, of which `left_out` lines are missing already, shrunk to `limit` characters (0: as it is); `saved` says where all
+/// of it is.
+fn shrink_to(full: &str, limit: usize, left_out: usize, saved: impl FnOnce() -> String) -> String {
+    let where_ = saved();
+    if limit == 0 {
+        return format!("[tazuna: {left_out} lines left out in the middle; {where_}]\n{full}");
+    }
+    let total_lines = full.lines().count();
+    let quiet: String = full.lines().filter(|l| !crate::outcap::is_test_noise(l)).collect::<Vec<_>>().join("\n");
+    let dropped = total_lines - quiet.lines().count();
+    let note = |omitted: usize| {
+        let noise = if dropped > 0 { format!("{dropped} lines of passing-test output removed, ") } else { String::new() };
+        format!("[tazuna: {noise}{} more lines omitted; {where_} (read it with offset/limit or grep it)]", omitted + left_out)
+    };
+    match crate::outcap::head_tail(&quiet, limit, HEAD_CHARS, note) {
+        Some(kept) => kept,
+        None if dropped > 0 => format!("{quiet}\n[tazuna: {dropped} lines of passing-test output removed; {where_}]"),
+        None => quiet,
+    }
+}
+
+/// A new file for a command's output, in a private directory (0700, unpredictable name; the file 0600): on a shared /tmp
+/// nobody else can read it or plant a symlink for it to be written through.
+fn new_file(dir: &Mutex<Option<PathBuf>>, name: &str) -> Option<(PathBuf, std::fs::File)> {
+    let mut dir = dir.lock().unwrap_or_else(|e| e.into_inner());
+    if dir.is_none() {
+        let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.subsec_nanos();
+        let d = std::env::temp_dir().join(format!("{OUTPUTS}{}-{nanos:x}", std::process::id()));
+        crate::platform::private_dir(&d, false).ok()?; // fails if it already exists
+        *dir = Some(d);
+    }
+    let at = dir.as_ref()?.join(name);
+    let file = crate::platform::private_file(&at, true).ok()?;
+    Some((at, file))
+}
+
+const OUTPUTS: &str = "tazuna-output-";
+
+/// Saved outputs nobody has added to for two weeks go: Windows never empties its temp folder, and nothing else did.
+pub(crate) fn clear_outputs() {
+    clear_outputs_in(&std::env::temp_dir(), Duration::from_secs(14 * 86400));
+}
+
+fn clear_outputs_in(dir: &Path, age: Duration) {
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        // the names `new_file` gives, and folders only (a link is none here)
+        let ours = e.file_name().to_str().and_then(|n| n.strip_prefix(OUTPUTS)?.split_once('-'))
+            .is_some_and(|(pid, n)| pid.parse::<u32>().is_ok() && !n.is_empty() && n.bytes().all(|b| b.is_ascii_hexdigit()));
+        if ours && e.metadata().is_ok_and(|m| m.is_dir() && m.modified().is_ok_and(|t| t.elapsed().is_ok_and(|t| t > age))) {
+            let _ = std::fs::remove_dir_all(e.path());
         }
     }
 }
@@ -1193,6 +1271,69 @@ mod tests {
         assert!(!file.exists());
     }
 
+    /// A process killed outright takes the command it was running with it at the next look (`reap_left`: the core has one as
+    /// soon as the engine is gone), with all that command started.
+    #[test]
+    #[cfg(unix)]
+    fn a_killed_engines_command_ends_too() {
+        let mut s = Server::new(std::env::temp_dir());
+        // named after a process that is over, as the engine's then is
+        let mut over = std::process::Command::new("true").spawn().unwrap();
+        over.wait().unwrap();
+        s.left_at = left_file(over.id());
+        let (file, said) = (s.left_at.clone(), std::env::temp_dir().join(format!("tazuna-group-{}", std::process::id())));
+        let command = format!("sleep 300 & echo $! > '{}'; sleep 301", said.display());
+        let run = std::thread::spawn(move || s.bash(&command, BASH_TIMEOUT));
+        let until = Instant::now() + Duration::from_secs(20);
+        while !std::fs::read_to_string(&file).is_ok_and(|t| t.starts_with("group ") && t.ends_with('\n')) {
+            assert!(Instant::now() < until, "a command that takes longer than a second is noted");
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        let pid = std::fs::read_to_string(&said).unwrap().trim().to_string();
+        assert!(crate::platform::pid_lives(&pid));
+        reap_left();
+        assert!(crate::platform::pid_goes(&pid), "with what it had started");
+        run.join().unwrap();
+        assert!(!file.exists());
+        std::fs::remove_file(&said).unwrap();
+    }
+
+    #[test]
+    fn output_without_end_stays_in_bounds() {
+        let mut s = Server::new(std::env::temp_dir());
+        s.cap = 2000;
+        // 30 MB of lines: about 4 million
+        let out = s.bash("awk 'BEGIN { for (i = 1; i <= 4000000; i++) print i \"\" }'; echo trouble >&2; echo over", Duration::from_secs(100));
+        assert!(out.starts_with("1\n2\n") && out.contains("over\ntrouble"), "{out}");
+        assert!(out.chars().count() < 2600, "{out}");
+        let said = out.lines().find(|l| l.starts_with("[tazuna: ")).unwrap();
+        let omitted: usize = said.split(' ').nth(1).unwrap().parse().unwrap();
+        let shown = out.lines().filter(|l| l.parse::<u32>().is_ok()).count();
+        assert!((4_000_000 - shown..4_000_000 - shown + 4).contains(&omitted), "{omitted} omitted, {shown} shown: {out}");
+        let (file, errors) = said.split_once("full output: ").unwrap().1.split_once(" (read it").unwrap().0.split_once(" and ").unwrap();
+        let text = std::fs::read_to_string(file).unwrap();
+        assert!(text.starts_with("1\n2\n") && text.ends_with("\n4000000\nover\n\n") || text.ends_with("\n4000000\nover\n"), "whole in the file");
+        assert_eq!(text.lines().filter(|l| l.parse::<u32>().is_ok()).count(), 4_000_000);
+        assert_eq!(std::fs::read_to_string(errors).unwrap().trim(), "trouble");
+        std::fs::remove_dir_all(Path::new(file).parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn saved_outputs_go_after_a_while() {
+        let dir = std::env::temp_dir().join(format!("tazuna-old-{}", std::process::id()));
+        let names = ["tazuna-output-12-ab3", "tazuna-output-x-ab3", "tazuna-output-12-", "tazuna-output-12-mine", "tazuna-other", "tazuna-output-13-1"];
+        for n in names {
+            std::fs::create_dir_all(dir.join(n)).unwrap();
+            std::fs::write(dir.join(n).join("bash-1.txt"), "x").unwrap();
+        }
+        clear_outputs_in(&dir, Duration::from_secs(3600));
+        assert!(names.iter().all(|n| dir.join(n).exists()), "none is old");
+        std::thread::sleep(Duration::from_millis(30));
+        clear_outputs_in(&dir, Duration::from_millis(1));
+        assert_eq!(names.map(|n| dir.join(n).exists()), [false, true, true, true, true, false], "only what tazuna itself names so");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn a_call_repeated_three_times_in_a_row_is_named() {
         let mut s = Server::new(std::env::temp_dir());
@@ -1250,7 +1391,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tazuna-mcp-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("f.txt"), "line1\nline2\nline3\n").unwrap();
-        let mut s = Server { root: dir.canonicalize().unwrap(), cwd: dir.canonicalize().unwrap(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
+        let mut s = Server { root: dir.canonicalize().unwrap(), cwd: dir.canonicalize().unwrap(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         let ask = |s: &mut Server, req: &str| s.handle(req);
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#).unwrap(),
@@ -1311,7 +1452,7 @@ mod tests {
 
     #[test]
     fn shrinks_long_output_and_saves_it() {
-        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 2000, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
+        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 2000, saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         let out = s.bash("for i in $(seq 1 400); do echo \"=== RUN   TestN$i\"; echo \"--- PASS: TestN$i\"; done; echo '--- FAIL: TestBroken'; echo '    x_test.go:3: boom'; seq 1 500; exit 1", Duration::from_secs(30));
         assert!(out.chars().count() < 2600, "shrunk to about the cap: {}", out.chars().count());
         assert!(out.contains("--- FAIL: TestBroken") || out.contains("800 lines of passing-test output removed"), "{out}");
@@ -1326,14 +1467,14 @@ mod tests {
             assert_eq!(std::fs::metadata(dir).unwrap().permissions().mode() & 0o777, 0o700, "owner-only directory");
         }
         assert!(saved.contains("=== RUN   TestN1\n") && saved.contains("TestBroken"), "the full output is kept");
-        let mut off = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 0, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
+        let mut off = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 0, saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         assert_eq!(off.bash("seq 1 3000 | wc -l", Duration::from_secs(60)).trim(), "3000");
         assert!(off.bash("seq 1 3000", Duration::from_secs(60)).chars().count() > 13000, "cap 0 leaves output alone");
     }
 
     #[test]
     fn timeout_kills_the_whole_command() {
-        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: None, seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
+        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         let t0 = Instant::now();
         // the background sleep would outlive a plain kill of bash
         // the timeout covers the shell's start too: a login shell under a full parallel test run took over 500 ms to print

@@ -13,13 +13,17 @@ on:
   pull_request:
     paths: ["src/**", "desktop/phone/**", "Cargo.toml", "Cargo.lock", ".github/workflows/release.yml"]
 permissions:
-  contents: write
+  contents: read
 jobs:
   release:
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: create the release, notes from CHANGELOG.md
         env:
           GH_TOKEN: ${{ github.token }}
@@ -33,6 +37,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - run: npm ci && npm run phone
         working-directory: desktop
       - uses: actions/upload-artifact@v7
@@ -59,6 +65,8 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - name: toolchain for ${{ matrix.target }}
         shell: bash
         run: |
@@ -91,28 +99,40 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: Compress-Archive -Path target/${{ matrix.target }}/release/tazuna.exe, LICENSE, THIRD-PARTY-LICENSES.txt -DestinationPath "tazuna-${{ matrix.target }}.zip"
-      - name: upload to the release
-        if: github.event_name == 'push'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        # this job's archives: one, or both Macs'
-        run: gh release upload "$GITHUB_REF_NAME" tazuna-*.*
-      # a pull request's builds, kept a week: `gh run download <run> -n tazuna-<target>` (both Macs' in
-      # tazuna-aarch64-apple-darwin)
-      - if: github.event_name == 'pull_request'
-        uses: actions/upload-artifact@v7
+      # kept a week: `gh run download <run> -n tazuna-<target>` (both Macs' in tazuna-aarch64-apple-darwin)
+      - uses: actions/upload-artifact@v7
         with:
           name: tazuna-${{ matrix.target }}
           path: tazuna-*.*
           retention-days: 7
-  # only when every build passed; after a failure, re-running the failed jobs publishes it
-  publish:
+          overwrite: true
+  # what was built goes onto the draft even while a Mac's build waits for a runner: its files can then be added by hand and
+  # the release signed and published by `gh workflow run sign.yml -f tag=vX.Y.Z`. No build may write to the repository: it
+  # runs what its dependencies bring.
+  upload:
     needs: build
-    if: github.event_name == 'push'
+    if: ${{ github.event_name == 'push' && !cancelled() }}
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: tazuna-*
+          path: out
+          merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: gh release edit "$GITHUB_REF_NAME" --draft=false
+        run: ls -la out && gh release upload "$GITHUB_REF_NAME" out/* --clobber
+  # only when every build passed; after a failure, re-running the failed jobs publishes it (sign.yml: each archive signed)
+  publish:
+    needs: [build, upload]
+    if: github.event_name == 'push'
+    permissions:
+      contents: write
+    uses: ./.github/workflows/sign.yml
+    with:
+      tag: ${{ github.ref_name }}
+    secrets:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

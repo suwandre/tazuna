@@ -153,13 +153,17 @@ function copyFrom(term: XTerm) {
   const text = term.getSelection();
   if (text) navigator.clipboard?.writeText(text).catch(() => toast("Couldn't copy to the clipboard", { kind: "error", key: "term-clip" }));
 }
+/** What a paste may hold: text, tabs and line ends. An escape in it could end the paste early, and the lines behind it would
+ * run at once (xterm sends it as it is): a page can put one into what is copied from it. */
+const CONTROLS = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
+const pasted = (l: Live, text: string) => { l.typed = true; l.term.paste(text.replace(CONTROLS, "")); };
 /** The clipboard's text as a paste (`paste`: a shell that knows them takes several lines as text and waits for Enter; sent
  * raw, the first ran at once). */
 function pasteTo(l: Live, byKey: boolean) {
   const no = () => toast(byKey ? "Couldn't read the clipboard" : `Couldn't read the clipboard. ${pasteKey} pastes here`, { kind: "error", key: "term-clip" });
   const text = navigator.clipboard?.readText();
   if (!text) { no(); return; }
-  text.then((t) => { if (t) { l.typed = true; l.term.paste(t); } }).catch(no);
+  text.then((t) => { if (t) pasted(l, t); }).catch(no);
 }
 /** A paste key where the webview pastes by itself (no question from it): its own paste comes just after the key; where it
  * has none for it, the clipboard is read. */
@@ -198,6 +202,11 @@ function draw(l: Live) {
   l.term.open(l.host);
   l.term.attachCustomKeyEventHandler((e) => keys(l, e));
   l.term.onKey(() => { l.typed = true; });
+  // (the webview's own paste, before xterm has it)
+  l.host.addEventListener("paste", (e) => {
+    const t = e.clipboardData?.getData("text/plain") ?? "";
+    if (t.search(CONTROLS) >= 0) { e.preventDefault(); e.stopPropagation(); pasted(l, t); }
+  }, true);
   for (const ev of ["paste", "compositionend"]) l.host.addEventListener(ev, () => { l.typed = true; }, true);
 }
 

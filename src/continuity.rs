@@ -181,9 +181,7 @@ pub fn go_home(base: &Path, id: &str) -> Result<Option<String>> {
     let (sid, _) = previous_session(base, Path::new(""), Some(id))
         .with_context(|| format!("no conversation {id}: tazuna -c goes on with the last one of a folder, and /resume lists them"))?;
     let names = conversation_names(base);
-    let log = std::fs::read_to_string(base.join("runs.jsonl")).unwrap_or_default();
-    let ran = log.lines().rev().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .find(|r| r["meta"]["session_id"] == sid.as_str()).and_then(|r| r["meta"]["cwd"].as_str().map(String::from));
+    let ran = crate::runlog::rows_back::<crate::runlog::Row>(&base.join("runs.jsonl")).find(|r| r.meta.session_id.as_ref() == Some(&sid)).and_then(|r| r.meta.cwd);
     let Some(dir) = names[&sid]["folder"].as_str().map(String::from).or(ran).map(PathBuf::from) else { return Ok(None) };
     let here = std::env::current_dir()?;
     if session_folder(&dir) == session_folder(&here) {

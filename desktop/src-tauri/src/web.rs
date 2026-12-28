@@ -715,8 +715,13 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
     let seen = web.tab(tid, |t| t.place.is_some() && !t.still);
     let gone = || "that number is not on the page any more: read it again".to_string();
     match what {
-        "open" => { load(app, tid, m["url"].as_str().unwrap_or_default())?; let _ = settle(app, tid, before + 1, more); filled(app, tid); Ok(json!({})) }
+        "open" => {
+            // (the core asks about the site as it reads the address: where this reads another one, nothing is opened)
+            let to = host_of(m["url"].as_str().unwrap_or_default());
+            if m["host"].as_str().is_some_and(|h| h != to) { return Err(if to.is_empty() { NO_PAGE.into() } else { format!("that address leads to {to}: open it by that name") }) }
+            load(app, tid, m["url"].as_str().unwrap_or_default())?; let _ = settle(app, tid, before + 1, more); filled(app, tid); Ok(json!({})) }
         "read" => { let mut r = ask(app, tid, READ, Duration::from_secs(15)); if r.as_ref().is_err_and(|e| e == "gone") { settle(app, tid, before, false)?; r = ask(app, tid, READ, Duration::from_secs(15)); } r }
+        "find" if m["focus"] == true => ask(app, tid, "return T.focus();", SOON),
         "find" => ask(app, tid, &format!("return T.find({});", on().ok_or_else(gone)?), SOON),
         "under" => {
             let n = |i: usize| m["at"][i].as_f64().unwrap_or(-1.);
@@ -776,6 +781,7 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
                 ask(app, tid, "await T.settle(40, 300); return true;", SOON)?;
                 ask(app, tid, &format!("const e = T.el({k}); if (!e) return false; const own = document.activeElement; return T.ready(e.contains(own) && own !== document.body && !e.isContentEditable ? own : e);"), SOON)?;
             }
+            if ask(app, tid, "return T.own()?.type === \"password\";", SOON)? == true { return Err("a password is the user's to type: use login".into()) }
             let t = text.to_string();
             with(app, tid, move |w| os::insert(w, &t))?;
             let k = on().map_or("null".into(), |k| k.to_string());
@@ -837,6 +843,7 @@ fn done(app: &AppHandle, tid: &str, what: &str, m: &Value, run: u64) -> Result<V
         "design" => { let el = on().map_or("null".to_string(), |k| format!("T.el({k})")); ask(app, tid, &DESIGN.replacen("$el", &el, 1), Duration::from_secs(20)).map(|t| json!({"design": t})) }
         "listen" => listen(app, tid),
         "heard" => heard(app, tid, m, run),
+        "hosts" => hosts(app, tid, m),
         "files" => files(app, tid, m),
         // a question about a place on the page: it is marked there, and a picture of it goes along: for a window that does not
         // show the page, and for a phone
@@ -1070,6 +1077,27 @@ fn sound_name(k: &Kept, bytes: &[u8]) -> Option<String> {
 
 const FILE_MAX: usize = 64 << 20;
 
+/// Where files would come from, before one of them is fetched: their whole addresses, the sites of all, and the sites of those
+/// the page has not loaded by itself (`new`: they learn of it only now). A sound that was heard keeps its name (s1); one a
+/// script made is from nowhere.
+fn hosts(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
+    let page = app.state::<Web>().tab(tid, |t| t.url.clone());
+    let base = web_url(&page).ok_or("no page is open")?;
+    let heard = |u: &str| app.state::<Web>().tab(tid, |t| t.heard.iter().find(|k| k.id == u).map(|k| k.url.clone()));
+    let (names, full): (Vec<String>, Vec<String>) = m["urls"].as_array().into_iter().flatten().filter_map(Value::as_str).map(|u| match heard(u) {
+        Some(from) => (u.to_string(), from),
+        None => (whole(&base, u), whole(&base, u)),
+    }).unzip();
+    let has = ask(app, tid, &format!("return T.loaded({});", json!(full)), SOON)?;
+    let of = |all: bool| full.iter().enumerate().filter(|(i, _)| all || has[*i] != true).map(|(_, u)| host_of(u)).filter(|h| !h.is_empty()).collect::<std::collections::BTreeSet<_>>();
+    Ok(json!({"urls": names, "hosts": of(true), "new": of(false)}))
+}
+
+/// An address as it stands on a page, whole ("" where it is none).
+fn whole(base: &tauri::Url, u: &str) -> String {
+    if u.starts_with("data:") || u.starts_with("blob:") { u.to_string() } else { base.join(u).map(|u| u.to_string()).unwrap_or_default() }
+}
+
 /// Each address fetched into `dir` (the core's, outside the project; it puts them where they belong): by tazuna itself first,
 /// without the user's cookies; what the site gives only to its page, through the page.
 fn files(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
@@ -1102,7 +1130,7 @@ fn files(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
 
 /// What is at an address, and the name of its file: by tazuna itself, or through the page.
 fn bring(app: &AppHandle, tid: &str, base: &tauri::Url, u: &str) -> Result<(Vec<u8>, String), String> {
-    let full = if u.starts_with("data:") || u.starts_with("blob:") { u.to_string() } else { base.join(u).map(String::from).unwrap_or_default() };
+    let full = whole(base, u);
     let got = if full.starts_with("http") { tauri::async_runtime::block_on(fetch(&full, base.as_str())) } else { Err(String::new()) };
     let (bytes, kind) = got.or_else(|why| {
         let r = ask(app, tid, &format!("const r = await fetch({}); if (!r.ok) throw new Error(\"the site answered with an error (\" + r.status + \")\"); const b = new Uint8Array(await r.arrayBuffer()); if (b.length > {FILE_MAX}) throw new Error(\"larger than 64 MB\"); let s = \"\"; for (let i = 0; i < b.length; i += 32768) s += String.fromCharCode(...b.subarray(i, i + 32768)); return {{ type: r.headers.get(\"content-type\") ?? \"\", b64: btoa(s) }};", json!(full)), Duration::from_secs(60));
@@ -1223,6 +1251,10 @@ mod tests {
         for l in ["localhost.example", "example.com", "127.0.0.1.example.com", "10.0.0.2", ""] { assert!(!is_local(l), "{l}"); }
         assert_eq!(host_of("https://x.example:8443/a?b"), "x.example:8443");
         assert_eq!(host_of("https://x.example:443/a"), "x.example");
+        // (what the core has to ask about, however it is written)
+        for odd in ["https:///x.example/a", "https:\\\\x.example/a", "https:/x.example", "https://a@x.example\\@localhost/"] { assert_eq!(host_of(odd), "x.example", "{odd}"); }
+        let base = web_url("http://localhost:3000/a/").unwrap();
+        for (u, h) in [("/x.png", "localhost:3000"), ("//x.example/a", "x.example"), ("\\\\x.example\\a", "x.example"), ("ht\ttps://x.example/", "x.example"), ("data:,x", ""), ("blob:https://x.example/1", "")] { assert_eq!(host_of(&whole(&base, u)), h, "{u}"); }
         for no in ["file:///etc/hosts", "javascript:alert(1)", "tauri://localhost", "x", ""] { assert!(web_url(no).is_none() && host_of(no).is_empty(), "{no}"); }
         for s in ["https://accounts.example.com/v3/x", "https://a.example/login", "https://a.example/u/sign-in?next=/", "https://a.example/oauth/authorize"] { assert!(signing(s), "{s}"); }
         for s in ["https://a.example/", "https://a.example/catalogue", "https://a.example/home?from=login", "https://ideas.example/authors"] { assert!(!signing(s), "{s}"); }

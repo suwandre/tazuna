@@ -399,6 +399,29 @@ const tests = {
     await t.k.press('Escape'); await t.wait(300); same('back on what opened it', await t.core(() => !!document.activeElement?.closest('[data-opens-slip]')), true);
     await t.done();
   },
+  // a long conversation while a reply is written: what stands above it is not drawn again with every piece, and still says
+  // what is true now (2026-12-28: 500 steps were drawn anew 20 times a second)
+  async rows(b) {
+    const init = `if (window === window.top) { const R = Date; window.__later = 0; window.Date = class extends R { constructor(...a) { if (a.length) super(...a); else super(R.now() + window.__later); } static now() { return R.now() + window.__later; } };
+      window.__draws = 0; const seen = (f, was) => { for (let n = f; n; n = n.sibling) { const p = n.alternate; if ([0, 11, 14, 15].includes(n.tag) && (n.flags & 1) && (!p || p.memoizedProps !== n.memoizedProps || p.memoizedState !== n.memoizedState || p.child !== n.child)) window.__draws++; if (!p || n.child !== p.child) seen(n.child); } };
+      window.__REACT_DEVTOOLS_GLOBAL_HOOK__ = { supportsFiber: true, renderers: new Map(), inject: () => 1, onCommitFiberUnmount() {}, onPostCommitFiberRoot() {}, onCommitFiberRoot: (_, r) => seen(r.current.child) }; }`;
+    const t = await open(b, { row: 'Fix the flaky retry test', init });
+    // `turns` finished replies of `steps` steps, then one being written after as many: `words` of it, `out` what the first
+    // command printed. A `piece` carries what is new alone, as the core sends it
+    const put = (turns, steps, words, { out = 'ok', piece = false } = {}) => t.core(({ turns, steps, words, out, piece }) => { const A = window.__A, tid = window.__tid ??= Object.keys(A.views).at(-1), u = { input: 1, cache_write: 0, cache_read: 1, output: 1 }, at = Date.now() - window.__later - 60e3;
+      const did = (i) => Array.from({ length: steps }, (_, k) => ({ kind: 'tool', id: `s${i}.${k}`, name: 'Bash', input: { command: `npm test -- ${i}.${k}` }, result: i + k ? 'ok' : out, error: false, secs: 1, running: false }));
+      const old = [...Array.from({ length: turns }, (_, i) => [{ kind: 'prompt', text: `Question ${i}` }, ...did(i), { kind: 'text', text: `Answer ${i}`, live: false },
+        { kind: 'done', ok: true, stopped: false, secs: 12, turns: 2, cost: 0.05, usage: u, run_cost: 0.01, run_usage: u, model: 'claude-opus-5-5', plan: false, provider: null, price_m: null, ended_at: at }]).flat(), { kind: 'prompt', text: 'Go on' }, ...did(turns)];
+      const { from: _, ...top } = window.__top ??= A.views[tid], now = { kind: 'text', text: words, live: true };
+      window.__TAURI_INTERNALS__.emit('tazuna-view', { tid, msg: { ...top, changes: [], calls: [], subagents: [], asking: null, activity: 'Writing', from: piece ? old.length : 0, blocks: piece ? [now] : [...old, now] } }); }, { turns, steps, words, out, piece });
+    const cost = async (turns, steps) => { await put(turns, steps, 'One'); await t.wait(500); const n = []; for (const w of ['One two', 'One two three', 'One two three four']) { await t.core(() => { window.__draws = 0; }); await put(turns, steps, w, { piece: true }); await t.wait(150); n.push(await t.core(() => window.__draws)); } return Math.min(...n); };
+    const few = await cost(2, 3), many = await cost(30, 60); check('a piece of a reply draws as much after 30 long replies as after 2 short ones', few > 0 && many <= few + 10, { few, many });
+    const times = () => t.p.locator('main time').allInnerTexts(); const today = await times(); check('a reply says when it was', today.length > 0 && today.every((x) => /^\d/.test(x)), today.slice(0, 3));
+    await t.core(() => { window.__later = 864e5; }); await put(30, 60, 'One two three four five', { piece: true }); await t.wait(200); const next = await times(); check('past midnight: with its day', next.length === today.length && next.every((x) => /^[A-Z][a-z]{2} \d/.test(x)), next.slice(0, 3));
+    // (what a step far up printed comes later, as a command in the background does)
+    await put(3, 2, 'One'); await t.wait(200); await t.p.locator('main [data-msg="1"] button').first().click(); await t.wait(300); const step = t.p.locator('main [data-msg="1"]').getByText('npm test -- 0.0').first(); await step.click(); await t.wait(300);
+    await put(3, 2, 'One two', { out: 'it ended later' }); await t.wait(250); check('a step far up that changed is drawn again', /it ended later/.test(await t.text(t.p.locator('main [data-msg="1"]'))), await t.text(t.p.locator('main [data-msg="1"]'))); await t.done();
+  },
   // times as this computer writes them, wherever they stand
   async clock(b) {
     const t = await open(b, { row: 'Fix the flaky retry test', init: `if (window === window.top) { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bind(T); T.invoke = async (c, a, o) => (c === "clock24" ? true : inv(c, a, o)); }` });

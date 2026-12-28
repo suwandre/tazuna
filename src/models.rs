@@ -2591,7 +2591,8 @@ pub fn try_key(l: &Login, key: &str) -> Tried {
 
 fn try_key_at(url: &str, messages: bool, key: &str) -> Tried {
     let secs = |n| Some(std::time::Duration::from_secs(n));
-    let http: ureq::Agent = ureq::Agent::config_builder().timeout_connect(secs(3)).timeout_recv_response(secs(3)).timeout_recv_body(secs(1)).http_status_as_error(false).build().into();
+    let http: ureq::Agent = ureq::Agent::config_builder().timeout_connect(secs(3)).timeout_recv_response(secs(3)).timeout_recv_body(secs(1)).http_status_as_error(false)
+        .max_redirects(0).max_redirects_will_error(false).build().into(); // (the key goes to the provider alone: engine.rs `calls`)
     let ask = |key: Option<&str>| {
         let mut r = http.get(url);
         if messages {

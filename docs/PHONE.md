@@ -75,7 +75,7 @@ It says the name this computer has at the relay. To let the relay serve your own
 
 Phones connected before have to be connected again. `npm run dev` runs it on this computer alone, for trying.
 
-What strangers can do there is limited: eight phones for a computer at once; one that says nothing makes room after 20 seconds; the first words are 4 kB at most; ten typed codes, six shown codes and 120 connections a minute for each address.
+What strangers can do there is limited: eight phones for a computer at once; when all places are taken, one that has said nothing to the computer for 20 seconds makes room; the first words are 4 kB at most; ten typed codes, six shown codes and 120 connections a minute for each address.
 
 ## The page on the phone
 

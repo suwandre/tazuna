@@ -464,6 +464,9 @@ impl Change {
         if f.shared {
             v["shared"] = json!(true);
         }
+        if f.big {
+            v["big"] = json!(true);
+        }
         v
     }
 
@@ -1050,21 +1053,30 @@ pub fn last_limits(dir: &std::path::Path) -> Option<(f64, f64, u64, Option<u64>)
     let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(dir).ok()?.filter_map(|e| e.ok().map(|e| e.path())).collect();
     files.sort();
     let now = unix_now();
+    // what the last look found, and when it was: only what was written to since is read. Without a Claude plan no recording
+    // has a reading, and each start read through 200 of them for nothing (30 to 130 ms, 2026-12-28)
+    let kept_at = dir.with_file_name("plan-reading.json");
+    let kept: Value = std::fs::read(&kept_at).ok().and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default();
+    let written = |f: &std::path::Path| std::fs::metadata(f).and_then(|m| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs());
+    let new: Vec<_> = files.iter().rev().take(200).filter(|f| kept["looked"].as_u64().is_none_or(|l| written(f).is_none_or(|w| w + 2 >= l))).collect();
     // the newest files first; a file's name starts with the second it began, each line carries its offset in ms
-    for f in files.iter().rev().take(200) {
+    let found = new.iter().find_map(|f| {
         let began: u64 = f.file_name()?.to_str()?.split('-').next()?.parse().ok()?;
         let text = crate::rec::read(f).unwrap_or_default();
-        let Some(line) = text.lines().rev().find(|l| l.contains("\"rate_limit_event\"")) else { continue };
-        let d: Value = serde_json::from_str(line).ok()?;
-        let w = &d["e"]["rate_limit_info"]["unifiedWindows"];
-        let pct = |k: &str| {
-            let u = w[k]["utilization"].as_f64()? * 100.0;
-            Some(if w[k]["resetsAt"].as_u64().is_some_and(|r| r < now) { 0.0 } else { u })
-        };
-        let reset = w["five_hour"]["resetsAt"].as_u64().filter(|r| *r >= now);
-        return Some((pct("five_hour")?, pct("seven_day")?, began + d["t"].as_u64().unwrap_or(0) / 1000, reset));
+        let mut d: Value = text.lines().rev().filter(|l| l.contains("\"rate_limit_event\"")).find_map(|l| serde_json::from_str(l).ok())?;
+        Some(json!({"at": began + d["t"].as_u64().unwrap_or(0) / 1000, "windows": d["e"]["rate_limit_info"]["unifiedWindows"].take()}))
+    });
+    let read = [found.unwrap_or_default(), kept["reading"].clone()].into_iter().max_by_key(|r| r["at"].as_u64())?;
+    if !new.is_empty() {
+        let _ = std::fs::write(&kept_at, json!({"looked": now, "reading": read}).to_string());
     }
-    None
+    let w = &read["windows"];
+    let pct = |k: &str| {
+        let u = w[k]["utilization"].as_f64()? * 100.0;
+        Some(if w[k]["resetsAt"].as_u64().is_some_and(|r| r < now) { 0.0 } else { u })
+    };
+    let reset = w["five_hour"]["resetsAt"].as_u64().filter(|r| *r >= now);
+    Some((pct("five_hour")?, pct("seven_day")?, read["at"].as_u64()?, reset))
 }
 
 /// tazuna's own slash commands, beside claude's in a session's list. Most are the terminal's (panels, switches): the
@@ -2534,7 +2546,7 @@ impl Session {
             // a turn's changes (main.rs), its card under the turn's answer
             (Some("harness_turn"), _) => {
                 let files = e["files"].as_array().into_iter().flatten().map(|f| crate::turns::File { path: s(&f["path"]), added: f["added"].as_u64(),
-                    removed: f["removed"].as_u64(), status: f["status"].as_str().and_then(|x| x.chars().next()).unwrap_or('M'), shared: f["shared"] == true }).collect();
+                    removed: f["removed"].as_u64(), status: f["status"].as_str().and_then(|x| x.chars().next()).unwrap_or('M'), shared: f["shared"] == true, big: f["big"] == true }).collect();
                 let at_block = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_))).unwrap_or(0);
                 self.changes.push(Change { before: s(&e["before"]), after: s(&e["after"]), files, at_block, undone: false });
             }
@@ -3235,7 +3247,7 @@ impl Session {
             Some("content_block_delta") => {
                 let d = &ev["delta"];
                 self.first_token.get_or_insert(self.now_ms);
-                self.call_deltas += 1;
+                self.call_deltas += d["tazuna_pieces"].as_u64().unwrap_or(1) as u32; // (replay.rs `joined`)
                 self.waiting_note = None;
                 // reasoning that streams (DeepSeek's thinking) is output as well: without it, a call whose reasoning was
                 // shown read as reasoning kept back, and its speed counted the wait before the first token (0.1.137-0.1.147:
@@ -3476,9 +3488,10 @@ pub fn shown(text: &str, max: usize) -> String {
 }
 
 /// Characters that change how text around them looks without showing themselves: bidirectional overrides (which can
-/// make "rm" read as "mr"), zero-width characters, line and paragraph separators.
+/// make "rm" read as "mr"), zero-width characters, line and paragraph separators, the soft hyphen, the fillers that draw
+/// as nothing, and the tag and selector characters a hidden text can be written in.
 pub fn invisible(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}' | '\u{061C}' | '\u{180E}')
+    matches!(c, '\u{AD}' | '\u{34F}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180D}' | '\u{180F}' | '\u{3164}' | '\u{FFA0}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}' | '\u{061C}' | '\u{180E}')
 }
 
 /// A permission mode's name in tazuna's words as `Live::set_mode` takes it: claude's name, or tazuna's own auto and
@@ -4065,6 +4078,8 @@ mod tests {
         assert_eq!(shown(&"x".repeat(10), 4), "xxxx… (+6 chars)");
         assert_eq!(shown("echo hi\u{202E}fr- mr", 100), "echo hi�fr- mr", "a right-to-left override cannot reverse what is shown");
         assert_eq!(shown("a\u{200B}b\u{2028}c", 100), "a�b�c");
+        assert_eq!(shown("rm\u{3164}-\u{AD}rf\u{E0061}", 100), "rm�-�rf�", "fillers, the soft hyphen and tags");
+        assert_eq!(shown("naïve – 日本語 한국어 ❤\u{FE0F}", 100), "naïve – 日本語 한국어 ❤\u{FE0F}", "text and an emoji stay");
     }
 
     #[test]
@@ -4971,7 +4986,8 @@ mod tests {
         assert!(s.estimated && (s.split_cost().1 - (2.0 * 4.0 + 8067.0 * 6.0 + 13295.0 * 0.4 + 4.0 * 20.0) / 1e6).abs() < 1e-9, "{:?}", s.split_cost());
         assert_eq!(crate::ui::cost_str(&s), "≈$0.05 on Claude plan");
         // the last plan reading of an earlier session, a window past its reset counting from 0
-        let dir = std::env::temp_dir().join(format!("tazuna-limits-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("tazuna-limits-{}", std::process::id()));
+        let dir = base.join("sessions");
         std::fs::create_dir_all(&dir).unwrap();
         let now = unix_now();
         let ev = |h5: f64, reset: u64| json!({"t": 5000, "e": {"type": "rate_limit_event", "rate_limit_info": {"unifiedWindows": {
@@ -4981,7 +4997,21 @@ mod tests {
         std::fs::write(dir.join(format!("{}-c-3.jsonl", now - 60)), "{}\n").unwrap();
         let (h5, d7, at, _) = last_limits(&dir).unwrap();
         assert_eq!((h5, (d7 * 10.0).round(), at), (0.0, 140.0, now - 600 + 5), "the newest reading; its 5-hour window has reset");
-        std::fs::remove_dir_all(&dir).ok();
+        // the next look reads only what was written to since: the older one is gone, and still known; a conversation that goes on
+        // in an old file has a newer reading; a line cut off is not the last word
+        let old = |f: &str| std::fs::File::options().write(true).open(dir.join(f)).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60)).unwrap();
+        std::fs::write(dir.join(format!("{}-b-2.jsonl", now - 600)), "{}\n").unwrap();
+        for (age, name) in [(7200, "a-1"), (600, "b-2"), (60, "c-3")] {
+            old(&format!("{}-{name}.jsonl", now - age));
+        }
+        assert_eq!(last_limits(&dir).unwrap().2, now - 600 + 5);
+        let later = ev(0.4, now + 99).replace("5000", "7190000");
+        std::fs::write(dir.join(format!("{}-a-1.jsonl", now - 7200)), format!("{later}\n{}", &later[..later.len() / 2])).unwrap();
+        let (h5, _, at, reset) = last_limits(&dir).unwrap();
+        assert_eq!((h5, at, reset), (40.0, now - 10, Some(now + 99)));
+        std::fs::write(base.join("plan-reading.json"), "{\"looked").unwrap();
+        assert_eq!(last_limits(&dir).unwrap().2, now - 10, "a damaged note costs a look");
+        std::fs::remove_dir_all(&base).ok();
     }
 
     #[test]
@@ -5184,7 +5214,7 @@ mod tests {
     #[test]
     fn a_turns_changes_and_their_undo_come_back_with_the_recording() {
         let events = [json!({"type": "harness_user", "text": "change it"}), json!({"type": "result", "subtype": "success", "result": "done", "total_cost_usd": 0}),
-            Change::event("t0", "t1", &[crate::turns::File { path: "NOTES.md".into(), added: Some(3), removed: Some(0), status: 'A', shared: false }]),
+            Change::event("t0", "t1", &[crate::turns::File { path: "NOTES.md".into(), added: Some(3), removed: Some(0), status: 'A', ..Default::default() }]),
             json!({"type": "harness_undone", "after": "t1"})];
         let mut s = Session::new("", "high");
         for e in &events {

@@ -41,7 +41,45 @@ characters, some 250 tokens, however long they last. A long sound is not unpacke
 
 Checked in the real window on a Mac (`bench/browser/window.mjs sound hear`), the player and the speaker in both engines (`desktop/review/sound.cjs`).
 
-## 0.22.0 (not released): the chats of your other computers
+## 0.23.0 (2026-12-28): safer in a folder you don't know, and quicker with a long history
+
+What changes for you:
+
+- **In a folder that is new to tazuna, the project's own checks wait for your yes.** tazuna type-checked and tested its changes in any folder, one you had just cloned included, and a project's tests can do anything on your computer. Now it
+  asks once: **Allow checks** in the window, `/verify on` in the terminal. Every folder you have used tazuna in counts as said, and so does an empty one. `--run`, full access and a command you name with `--verify` work as before.
+- **Git stays off where a repository's own settings start programs**, until you trust the folder. tazuna says which settings.
+- **A yes in the browser is for one press.** It covered whatever ended something on that site for a while after. Now it is for the button you were shown and the site's own "are you sure?" after it. Giving someone access, and pressing a button
+  with the keyboard, are asked about as well.
+- **`auto` asks before three more things.** A command or an edit that changes `~/.ssh`, tazuna's hooks file or a repository's Git hooks waits for your yes, each time: what is written there lets someone in, or runs by itself later. Everything
+  else runs as before.
+- **An automation that may only read is stricter**, and so is review mode on a Mac: more commands with a flag that writes, starts or sends something are left out, and more places with keys stay closed. If an automation of yours lists something as
+  left out that it needs, give it `copy` or `folder`.
+- **`tazuna upgrade` installs only what is signed** for that version, as the desktop app does. `tazuna rollback` to an older version still works.
+- **Undo leaves out big files git doesn't know.** Of an untracked file over 10 MB (a video, a database) tazuna wrote a copy into `.git` each time it changed, and your message waited for it. Now the card says "big file, no undo".
+- **Plugins you enabled stay enabled.** A yes now holds for exactly the code you saw, by a stronger fingerprint.
+- **The desktop app is quicker with a long history**, and closed conversations leave its memory.
+
+Also: keys never follow a provider's redirect to another address; a paste into the desktop's terminal is text alone; a command's output is kept to its first and last 8 MB in memory and to 256 MB on disk, for 14 days; a command does
+not run on when the part of tazuna that started it was killed; a line cut off in a log, by a full disk for one, costs that line alone; a phone opens a conversation in the mode it was left in.
+
+| 0.22.0 to 0.23.0, on a Mac | before | after |
+|---|--:|--:|
+| A conversation's start with 10,000 runs in the log: CPU | 257 ms | 120 ms |
+| … and memory at its peak | 269 MB | 16 MB |
+| A message to a paid model leaves, 10,000 runs in the log | 261 ms | 30 ms |
+| … beside a changed 60 MB file git doesn't know | 2.0 s | 0.05 s |
+| The terminal's look at 40 recent runs, at its start | 7.5 s | 0.2 s |
+| Wake-ups a second of an open conversation at rest | 58 | 10 |
+| Search (`⌘K`) opens with 3,000 conversations | 345 ms | 53 ms |
+| One piece of a reply drawn, 3,000 conversations | 25 ms | 9 ms |
+| … in a reply of 500 steps | 20 ms | 13 ms |
+| 40 conversations opened one after another: the window's memory | 60 MB | 21 MB |
+| Memory for a command that prints 100 MB | 483 MB | 89 MB |
+
+Medians of three to ten runs with a scripted model and a made-up log; with a short history there is little to gain. Binary 11,112,240 to 11,376,960 bytes; replay 8 to 7 ms, start 7 to 6 ms, terminal memory 9.5 to 9.7 MB, tool server 3.1 to
+3.2 MB. The prompts are the same. No paid model calls.
+
+## 0.22.0 (2026-12-28): the chats of your other computers
 
 What changes for you:
 

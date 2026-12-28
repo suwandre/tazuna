@@ -85,6 +85,7 @@ const NO_USAGE: Usage = { contextPct: 0, contextUsed: "0", contextMax: "", plan5
 import { ACCENT, ACCENTS, NUMBERS, THEME, accentNow, applyLooks, darkNow, look, stepZoom, useLook } from "./lib/chrome";
 import { HOTKEY, composed, core, defaultHotkey, inTauri, menuKeys, mergeAgent, mergeSub, type SubFull, type Accounts, type ClaudeSetup, type Diff, type ModelChoice, type Models, type SendDraft, type SessionRow, type Sessions, type UsageSource, type View } from "./lib/tazuna";
 import { keepPick, savedPick, startPick, type StartPick, withEffort, withModel } from "./lib/startPick";
+import { once } from "./lib/once";
 import { listen } from "@tauri-apps/api/event";
 import { CheckRow, MenuRule, PopMenu, Segmented, accentButton, menuItem, quietButton } from "./components/Controls";
 // the work panel's Terminal tab: xterm.js and its shells load the first time it shows (components/Terminal.tsx)
@@ -1310,6 +1311,8 @@ export default function App() {
   // worktrees (src/worktree.rs): a new conversation in a worktree of this project; its setup script runs on the user's word
   const [wt, setWt] = useState<{ ask?: boolean; script?: string; id?: string; error?: string; remove?: { path: string; dirty?: string } } | null>(null);
   const [wtNotes, setWtNotes] = useState<Record<string, string>>({});
+  /** the folders whose checks are left alone for now ("Not now"): asked again the next time tazuna starts */
+  const [uncheckedLater, setUncheckedLater] = useState<string[]>([]);
   const inWorktree = !!folderHere && isWorktree(folderHere);
   // best-of-N (components/BestOf.tsx): the lanes of one task, and the models still waiting for their worktree (made one
   // after another by the conversation they were started from)
@@ -1675,9 +1678,9 @@ export default function App() {
       ...(autos?.list ?? []).map((a) => ({ id: `au:${a.id}`, group: "Automations", label: a.name, hint: whenWords(a.when), keywords: "automation schedule", run: () => openAuto({ id: a.id }) })),
       ...projects.map((p) => ({ id: `p:${p}`, group: "Folders", label: placeName(p), hint: tilde(p, home), keywords: "open project folder", run: () => open(p) })),
       ...[...(home ? (sessions[home] ?? []).map((r) => [r, null] as const) : []), ...projects.flatMap((p) => (sessions[p] ?? []).map((r) => [r, p] as const))].sort(([a], [b]) => b.last_at - a.last_at)
-        .map(([r, dir]) => ({ id: `s:${r.id}`, group: "Conversations", label: shortTitle(r.first, r.named) || "(no message)", hint: dir ? placeName(dir) : "chat", keywords: `resume continue ${r.first}`, run: () => open(dir, r.id) })),
+        .map(([r, dir]) => ({ id: `s:${r.id}`, group: "Conversations", label: titles(r).title, hint: dir ? placeName(dir) : "chat", keywords: `resume continue ${r.first}`, run: () => open(dir, r.id) })),
       ...(pcs?.list ?? []).filter(opens).flatMap((c) => [c.home, ...c.folders].flatMap((d) => (sessions[d] ?? []).map((r) => [r, d] as const)).sort(([a], [b]) => b.last_at - a.last_at)
-        .map(([r, d]) => ({ id: `s:${r.id}`, group: `On ${shortName(c.name)}`, label: shortTitle(r.first, r.named) || "(no message)", hint: placeName(d), keywords: `resume continue ${r.first}`, unavailable: !away(c) || c.kept.includes(r.id) ? undefined : `${shortName(c.name)} is offline`, run: () => open(d, r.id) }))),
+        .map(([r, d]) => ({ id: `s:${r.id}`, group: `On ${shortName(c.name)}`, label: titles(r).title, hint: placeName(d), keywords: `resume continue ${r.first}`, unavailable: !away(c) || c.kept.includes(r.id) ? undefined : `${shortName(c.name)} is offline`, run: () => open(d, r.id) }))),
     ];
     if (busy) a.unshift({ id: "stop", group: "This conversation", label: "Stop the reply", keys: "Esc", run: stop });
     const undo = view?.changes?.find((c) => c.can_undo);
@@ -1817,7 +1820,7 @@ export default function App() {
   useEffect(() => { if (fresh && view) core.usage().catch(() => {}); }, [fresh, active, day, !!view]);
   useEffect(() => { const t = setTimeout(() => setDay((n) => n + 1), new Date().setHours(24, 0, 1, 0) - Date.now()); return () => clearTimeout(t); }, [day]);
   // in a project, its own conversations; in a chat, everything by when it last ran
-  const startRecent: StartItem[] = Object.entries(sessions).filter(([dir]) => (farHome(folder) ? farOf(dir) === pcHere?.id : folder ? dir === folder : !farOf(dir))).flatMap(([dir, rows]) => rows.filter((r) => !pcHere || !away(pcHere) || pcHere.kept.includes(r.id)).map((r) => ({ id: r.id, title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first),
+  const startRecent: StartItem[] = Object.entries(sessions).filter(([dir]) => (farHome(folder) ? farOf(dir) === pcHere?.id : folder ? dir === folder : !farOf(dir))).flatMap(([dir, rows]) => rows.filter((r) => !pcHere || !away(pcHere) || pcHere.kept.includes(r.id)).map((r) => ({ id: r.id, ...titles(r),
     place: dir === home ? "chat" : placeName(dir), dir: dir === home ? null : dir, at: r.last_at, unsent: waiting.includes(r.id) }))).sort((a, b) => b.at - a.at).slice(0, 3);
   // (until the lists are read, as they were the last time: they came in a moment after the page, and moved all of it up)
   const listsRead = !!Object.keys(sessions).length && (!folder || !!sessions[folder]);
@@ -1859,7 +1862,7 @@ export default function App() {
   // not the one on screen
   const here = new Set([view?.session_id, ...(view?.earlier_sessions ?? [])].filter(Boolean));
   const earlierHere = inTauri ? (sessions[folder ?? home ?? ""] ?? []).filter((r) => !here.has(r.id))
-    .map((r) => { const w = age(r.last_at); return { id: r.id, title: shortTitle(r.first, r.named) || "(no message)", ago: /^\d+[mhd]$/.test(w) ? `${w} ago` : w }; }) : undefined;
+    .map((r) => { const w = age(r.last_at); return { id: r.id, title: titles(r).title, ago: /^\d+[mhd]$/.test(w) ? `${w} ago` : w }; }) : undefined;
   // this conversation's messages that wait for their time, over its box
   const laterHere = view?.session_id ? (autos?.list ?? []).filter((a) => a.on && a.talk?.id === view.session_id) : [];
   const sendLater = (text: string, when: When | null | "repeat") => {
@@ -2317,6 +2320,13 @@ export default function App() {
               {!far && <button disabled={busy || resuming || commits.some((c) => c.key === active)} title={busy ? "Once the reply has ended: tazuna starts again here with the folder's settings" : undefined} onClick={() => { core.trust().then(() => (fresh ? restart() : reopen(active))).catch(couldNot("trust it")); }} className={`${quietButton} font-medium`}>Trust folder</button>}
             </div>
           )}
+          {view?.unchecked && !view.untrusted && !uncheckedLater.includes(view.cwd) && (
+            <div className="mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] text-ink-2">
+              <span className="flex-1">tazuna is new in this folder. May it check its changes with the project's own commands ({view.unchecked})?</span>
+              <button onClick={() => { core.allowChecks().catch(couldNot("allow them")); }} title="They run after a change, and what they find goes back to the agent. Only for code you trust: a project's checks can do anything on this computer" className={`${quietButton} font-medium`}>Allow checks</button>
+              <button onClick={() => setUncheckedLater((l) => [...l, view.cwd])} className={quietButton}>Not now</button>
+            </div>
+          )}
           {error && !failed && <div role="alert" className={`mx-auto mb-2 flex w-full max-w-[756px] items-center gap-3 px-7 text-[12.5px] ${error === REOPENING ? "text-muted" : "text-bad"}`}><span className="flex-1">{error}</span>
             {error !== REOPENING && <button onClick={() => reopen(active)} title="Start it again where it ended" className={`${quietButton} font-medium`}>Reopen</button>}</div>}
           {folder && wtNotes[folder] && (
@@ -2508,7 +2518,9 @@ function changedFiles(v: View | null): ChangedFile[] {
   return [...all.values()];
 }
 
-const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows ?? []).map((r) => ({ id: r.id, title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first),
+/** A saved conversation's name, worked out once for each row as it comes: at every piece of a reply it was all of them again. */
+const titles = once((r: SessionRow) => ({ title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first) }));
+const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows ?? []).map((r) => ({ id: r.id, ...titles(r),
   // its project after its folder: "tazuna › UI/UX"
   place: r.project ? `${place} › ${r.project}` : place, group: r.project ?? undefined, project, at: r.last_at, model: r.model, messages: r.messages, pinned: r.pinned ?? undefined }));
 

@@ -757,7 +757,8 @@ impl Host {
         let Some(c) = self.cores.get_mut(&id) else { return };
         if let Some(m) = c.brief["of"].as_str().and_then(|k| self.mine.get_mut(k)) {
             if let Some(r) = m.resume.take() {
-                let _ = c.out.try_send(json!({"op": "resume", "id": r}).to_string());
+                // (in the mode it was left in, as the window opens it: without `mode` a conversation left in plan or ask went on in auto)
+                let _ = c.out.try_send(json!({"op": "resume", "id": r, "mode": ""}).to_string());
             }
             for v in m.first.drain(..) {
                 let _ = c.out.try_send(v.to_string());
@@ -1476,12 +1477,10 @@ pub fn last_file(t: &str) -> Option<(&str, &str)> {
 
 /// The conversations of every folder tazuna worked in, latest first.
 fn listed(base: &Path) -> Vec<Value> {
-    let log = std::fs::read_to_string(base.join("runs.jsonl")).unwrap_or_default();
     let mut last: HashMap<String, u64> = HashMap::new();
-    for l in log.lines() {
-        let Ok(r) = serde_json::from_str::<Value>(l) else { continue };
-        if let (Some(d), Some(t)) = (r["meta"]["cwd"].as_str(), r["ts"].as_u64()) {
-            let at = last.entry(d.to_string()).or_default();
+    for r in crate::runlog::rows::<crate::runlog::Row>(&base.join("runs.jsonl")) {
+        if let (Some(d), Some(t)) = (r.meta.cwd, r.ts) {
+            let at = last.entry(d).or_default();
             *at = t.max(*at);
         }
     }
@@ -1505,10 +1504,9 @@ fn listed(base: &Path) -> Vec<Value> {
 
 /// The tokens and the money of today, 7 and 30 days, as the window's usage page counts them.
 fn spent(base: &Path, now: u64) -> Value {
-    let log = std::fs::read_to_string(base.join("runs.jsonl")).unwrap_or_default();
     let (day, _) = automations::here(now as i64);
     let since = |days: i64| automations::at(day - (days - 1), 0, 0).max(0) as u64;
-    let rows = crate::usage_rows(&log, since(30));
+    let rows = crate::usage_rows(crate::runlog::rows(&base.join("runs.jsonl")), since(30));
     let n = |r: &Value, i: usize| r[i].as_f64().unwrap_or(0.0);
     let sum = |from: u64| {
         let (mut fresh, mut cached, mut out, mut paid, mut plan) = (0.0, 0.0, 0.0, 0.0, 0.0);

@@ -471,13 +471,33 @@ fn widgets_dir() -> std::path::PathBuf {
     desktop_dir().join("plugins")
 }
 
-/// A plugin's code, fingerprinted: approval holds for this exact code (a change made outside creator mode asks again).
-/// Not a cryptographic hash: whoever can write the plugin can also write the approvals file.
+/// A plugin's code, fingerprinted (SHA-256): approval holds for this exact code (a change made outside creator mode asks
+/// again), and nobody can write another code with the same print.
 fn code_print(code: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(code).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The print before 0.23.0, a short one that was never meant to stand against someone who tries: `moved_over` alone reads it.
+fn old_print(code: &[u8]) -> String {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     code.hash(&mut h);
     format!("{:016x}", h.finish())
+}
+
+/// The approvals, those given before 0.23.0 for the code that is there now under today's print (nobody enables a plugin
+/// again for a new version of tazuna); whether any was moved over.
+fn moved_over(root: &std::path::Path, a: &mut serde_json::Map<String, serde_json::Value>) -> bool {
+    let mut any = false;
+    for (id, print) in a.iter_mut().filter(|(id, p)| widget_id_ok(id) && p.as_str().is_some_and(|p| p.len() == 16)) {
+        let Some(code) = std::fs::read(root.join(id).join("plugin.js")).ok().filter(|c| c.len() <= 1 << 20) else { continue };
+        if print.as_str() == Some(&old_print(&code)) {
+            *print = serde_json::json!(code_print(&code));
+            any = true;
+        }
+    }
+    any
 }
 
 /// plugins.json: {"<id>": "<fingerprint of the code the user enabled>"}.
@@ -501,7 +521,10 @@ fn widget_id_ok(id: &str) -> bool {
 #[tauri::command]
 fn widgets_list() -> Vec<serde_json::Value> {
     let Ok(rd) = std::fs::read_dir(widgets_dir()) else { return vec![] };
-    let ok = approvals();
+    let mut ok = approvals();
+    if moved_over(&widgets_dir(), &mut ok) {
+        let _ = save_approvals(&ok); // (not saved: moved over again at the next look)
+    }
     let mut out: Vec<serde_json::Value> = rd.flatten().filter_map(|e| {
         let id = e.file_name().into_string().ok().filter(|i| widget_id_ok(i))?;
         let manifest: serde_json::Value = std::fs::read_to_string(e.path().join("manifest.json")).ok()
@@ -968,6 +991,7 @@ const IMAGE_MAX: usize = 8 << 20;
 /// load nothing from disk). Images only, by their extension, and up to 8 MB; `cwd` is the folder a relative path is from.
 #[tauri::command]
 async fn image_data(path: String, cwd: Option<String>) -> Result<String, String> {
+    on_this_computer(&path, cwd.as_slice())?;
     let p = std::path::Path::new(&path);
     let p = if let Ok(rest) = p.strip_prefix("~") { home_dir().join(rest) } else if p.is_absolute() { p.to_path_buf() } else { std::path::Path::new(&cwd.ok_or("a relative path needs its folder")?).join(p) };
     let mime = match p.extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).as_deref() {
@@ -1018,9 +1042,24 @@ async fn web_image(url: String) -> Result<String, String> {
     Ok(format!("data:{mime};base64,{}", base64(&bytes)))
 }
 
+/// Refuses a path on another computer (`\\host\share`, however its slashes stand), but for a project that is there itself:
+/// Windows signs in to a host as soon as a file on it is asked for, so a path in an answer would hand the user's login to
+/// whoever it names. Read before the disk is touched.
+fn on_this_computer(path: &str, roots: &[String]) -> Result<(), String> {
+    let flat = |s: &str| s.replace('\\', "/").to_lowercase();
+    let p = flat(path);
+    let far = p.starts_with("//") || p.starts_with("/??/");
+    // ("\\?\C:\x" is Windows' long way to write C:\x)
+    let drive = p.strip_prefix("//?/").or(p.strip_prefix("/??/")).is_some_and(|r| r.as_bytes().get(1) == Some(&b':'));
+    let project = || roots.iter().map(|r| flat(r)).any(|r| r.starts_with("//") && p.starts_with(&format!("{}/", r.trim_end_matches('/'))) && !p.contains("/../"));
+    if far && !drive && !project() { return Err("a path on another computer".into()); }
+    Ok(())
+}
+
 /// Resolves `path` inside canonicalized `cwd` or any canonicalized `extra_dirs` (added folders; review 25, D3).
 fn resolve_project_file(path: &str, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<(std::path::PathBuf, std::path::PathBuf), String> {
     let root_raw = cwd.ok_or("no project folder")?;
+    on_this_computer(path, &[std::slice::from_ref(&root_raw), extra_dirs.as_deref().unwrap_or_default()].concat())?;
     let root = std::fs::canonicalize(&root_raw).map_err(|e| e.to_string())?;
     let mut roots = vec![root.clone()];
     for d in extra_dirs.unwrap_or_default() {
@@ -1144,6 +1183,7 @@ fn open_file(path: String, line: Option<u32>, app: String, cwd: Option<String>, 
 /// that leads to a script is refused.
 const VIEWABLE: [&str; 8] = ["html", "htm", "pdf", "png", "jpg", "jpeg", "gif", "webp"];
 fn viewable_file(path: &str, cwd: Option<String>, extra_dirs: Option<Vec<String>>) -> Result<std::path::PathBuf, String> {
+    on_this_computer(path, &[cwd.as_slice(), extra_dirs.as_deref().unwrap_or_default()].concat())?;
     let real = if std::path::Path::new(path).is_absolute() {
         std::fs::canonicalize(path).map_err(|e| e.to_string())?
     } else {
@@ -1570,7 +1610,7 @@ fn op(core: State<Core>, tid: String, msg: serde_json::Value) -> Result<(), Stri
 }
 
 fn is_window_op(msg: &serde_json::Value) -> bool {
-    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "seller_costs" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "git" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text" | "recall" | "move" | "project" | "pin"
+    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "seller_costs" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "allow_checks" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "git" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text" | "recall" | "move" | "project" | "pin"
         | "phone" | "sync" | "computers" | "pic"
         | "automations" | "automation_save" | "automation_on" | "automation_run" | "automation_stop" | "automation_remove" | "automation_read" | "automations_closed"))
 }
@@ -2756,6 +2796,28 @@ mod tests {
         assert!(long_sound("wav", &flac(44100, 0)));
     }
 
+    /// A plugin enabled before the longer print stays on, under the new one; a changed one, one that is gone and one with
+    /// today's print stay as they are.
+    #[test]
+    fn an_earlier_yes_moves_over() {
+        let root = std::env::temp_dir().join(format!("tazuna-prints-{}", std::process::id()));
+        for (id, code) in [("same", "a"), ("changed", "b"), ("today", "c")] {
+            std::fs::create_dir_all(root.join(id)).unwrap();
+            std::fs::write(root.join(id).join("plugin.js"), code).unwrap();
+        }
+        let before = serde_json::json!({"same": super::old_print(b"a"), "changed": super::old_print(b"was"), "today": super::code_print(b"c"),
+            "gone": super::old_print(b"a"), "../same": super::old_print(b"a")});
+        let mut a = before.as_object().unwrap().clone();
+        assert!(super::moved_over(&root, &mut a));
+        assert_eq!(super::code_print(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+        assert_eq!(a["same"], serde_json::json!(super::code_print(b"a")));
+        for id in ["changed", "today", "gone", "../same"] {
+            assert_eq!(a[id], before[id], "{id}");
+        }
+        assert!(!super::moved_over(&root, &mut a), "once");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     /// A picture on the web: one by its bytes, whatever its name or type; a page, an error, a huge one and another scheme are
     /// refused in words; nothing but tazuna's name goes along.
     #[test]
@@ -2961,6 +3023,22 @@ mod tests {
             assert!(ok(&at("trap.html"), None).is_err(), "named .html, leads to a script");
         }
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A path on another computer is refused before it is asked for, however it is written; one of a project that is there
+    /// itself is not.
+    #[test]
+    fn no_path_in_an_answer_asks_another_computer() {
+        let ok = |p: &str, roots: &[&str]| super::on_this_computer(p, &roots.iter().map(|r| r.to_string()).collect::<Vec<_>>()).is_ok();
+        for bad in [r"\\host\share\a.png", "//host/share/a.png", r"\/host\a.png", r"/\host/a.png", r"\\?\UNC\host\share\a.png", r"\??\UNC\host\a.png", r"\\.\pipe\x", "//wsl$/Ubuntu/../../host/a.png"] {
+            assert!(!ok(bad, &["C:\\proj"]), "{bad}");
+            assert!(tauri::async_runtime::block_on(super::image_data(bad.into(), Some("/p".into()))).unwrap_err().contains("another computer"), "{bad}");
+            assert!(super::viewable_file(bad, None, None).unwrap_err().contains("another computer") && super::resolve_project_file(bad, Some("/p".into()), None).unwrap_err().contains("another computer"), "{bad}");
+        }
+        for good in ["/tmp/a.png", r"C:\proj\a.png", "a/b.png", r"\\?\C:\proj\a.png", "~/a.png", r"\proj\a.png"] {
+            assert!(ok(good, &[]), "{good}");
+        }
+        assert!(ok(r"\\WSL$\Ubuntu\home\me\proj\a.png", &[r"\\wsl$\Ubuntu\home\me\proj\"]) && !ok("//wsl$/Ubuntu/home/me/proj2/a.png", &[r"\\wsl$\Ubuntu\home\me\proj"]) && !ok("//wsl$/p/../../host/a.png", &["//wsl$/p"]));
     }
 
     /// The header's branch: from the nearest .git up the folders, a worktree's .git file followed, none when detached, none

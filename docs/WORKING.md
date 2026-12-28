@@ -86,7 +86,9 @@ work.
 ## Machines (Tailscale)
 
 - Mac: main workstation. Releases from any machine since 0.1.77: `./release.sh` checks, tags and pushes; CI builds
-  every platform.
+  every platform, and its last job signs the files and publishes. Where no Mac runner comes: build and upload the Mac
+  files to the draft by hand, then `gh workflow run sign.yml -f tag=vX.Y.Z` (or `desktop-vX.Y.Z`). Never publish the draft
+  itself: unsigned, `tazuna upgrade` refuses it.
 - PC (Windows, RTX 5090 Laptop): Strata serves local models, e.g. Qwen3.8-Flash-Next on port 8093.
 - Bench VM (Ubuntu, `tazuna-bench`): bench rounds in the bubblewrap jail, reachable only over Tailscale. Set up by
   `bench/vm/provision.sh` and `provision-bench.sh`, so it can move to another host.

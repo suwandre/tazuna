@@ -36,7 +36,7 @@ pub fn split(dir: &str) -> Option<(&str, &str)> {
 const READS: [&str; 7] = ["models", "complete", "agent", "sub", "review", "diff", "context_info"];
 const WRITES: [&str; 12] = ["send", "interrupt", "retry", "model", "effort", "mode", "answer", "undo", "redo", "rewind", "task_stop", "refresh_model_list"];
 /// What only the computer itself does with a conversation of its own. (`pr` and `hook` are asked by the window by itself.)
-const THERE: [&str; 14] = ["trust", "add_dir", "profile", "fork", "fork_branch", "piece", "git", "allow_root", "worktree_new", "worktree_remove", "create", "create_enable", "create_discard", "new"];
+const THERE: [&str; 15] = ["trust", "allow_checks", "add_dir", "profile", "fork", "fork_branch", "piece", "git", "allow_root", "worktree_new", "worktree_remove", "create", "create_enable", "create_discard", "new"];
 const QUIET: [&str; 3] = ["pr", "hook", "worktrees"];
 
 /// What there is to do after something was heard or asked: lines for the window, and for the host.

@@ -60,7 +60,7 @@ pub struct Browse {
     guided: bool,
     /** sites the user let it work on in this conversation */ sites: HashSet<String>,
     /** presses they said yes to for as long as this reply goes on */ presses: HashSet<String>,
-    /** a yes just given: the site's own "are you sure?" right after it is not asked about again */ yes: Option<(String, u8)>,
+    /** a yes just given: the site's own "are you sure?" right after it is not asked about again */ yes: Option<Yes>,
     /** what was typed into last, by its name */ typed: String,
     /** a list read as far as one call goes, by its address: the next call goes on there */ halfway: String,
     /** the page's own question that was answered "no" for want of the user's yes */ refused: Option<String>,
@@ -69,6 +69,9 @@ pub struct Browse {
     /** what was pressed last by a point of its picture, a frame or a drawing: its number, what it is called, and whether something was done there since it was looked at */ blind: Option<(u64, String, bool)>,
     /** calls since the page was told whole: what was told long ago may be out of the model's sight by now */ since: u32,
 }
+
+/// A yes to a press: on which page, to what kind of press, and what was there to be pressed then.
+struct Yes { at: String, kind: u8, there: HashSet<u64> }
 
 /// At most this much of a page in one answer: some 4,000 tokens.
 const MOST: usize = 16_000;
@@ -199,11 +202,11 @@ impl Browse {
     fn one(&mut self, what: &str, a: &Value, more: bool, mode: &str, project: &Path, w: &dyn Ways, extra: &mut String, pictures: &mut Vec<Value>) -> Result<String, String> {
         if what == "open" {
             let url = address(words(&a["on"]).or_else(|| words(&a["text"])).or_else(|| words(&a["url"])).unwrap_or_default().as_str())?;
-            self.site(&host_of(&url), w)?;
-            self.blind = None;
-            let r = self.did(w.page(json!({"do": "open", "url": url, "more": more, "doing": format!("Opening {}", short(&url))}))?);
+            self.site(&url, w)?;
+            (self.blind, self.yes) = (None, None);
+            let r = self.did(w.page(json!({"do": "open", "url": url, "host": host_of(&url), "more": more, "doing": format!("Opening {}", short(&url))}))?);
             // (it led somewhere else: that site is asked about before a word of it is read)
-            self.site(&host_of(&self.url), w)?;
+            self.here(w)?;
             self.renew(more, w)?;
             return Ok(format!("opened {}{r}", short(&self.url)));
         }
@@ -217,7 +220,10 @@ impl Browse {
             }
         }
         if what != "login" {
-            self.site(&host_of(&self.url), w)?;
+            self.here(w)?;
+        }
+        if matches!(what, "back" | "type" | "key" | "login") {
+            self.yes = None;
         }
         let on = self.number(&a["on"]);
         let said = words(&a["text"]).unwrap_or_default();
@@ -231,10 +237,8 @@ impl Browse {
                     Some(at) => { let u = w.page(json!({"do": "under", "on": if a["on"].is_null() { None } else { Some(on?) }, "at": at}))?; (u["on"].as_u64().ok_or(GONE)?, u["to"].clone()) }
                     None => (on?, Value::Null),
                 };
-                let f = w.page(json!({"do": "find", "on": k}))?;
-                if f["gone"] == true {
-                    return Err(GONE.into());
-                }
+                let f = self.find(json!(k), w)?;
+                let host = host_of(&self.url);
                 let name = f["name"].as_str().unwrap_or_default();
                 if at.is_none() { self.still(&a["on"], k, name)?; }
                 let unseen = blind(&f);
@@ -247,12 +251,13 @@ impl Browse {
                 }
                 let why = self.refused.take().map(|q| (3, format!("The page asks: “{q}”"))).or_else(|| final_press(&f, a["final"] == true))
                     // (its buttons have no words tazuna could go by; this computer's own pages are the user's)
-                    .or_else(|| (unseen.is_some() && !is_local(&host)).then(|| (BLIND, "tazuna sees this only as a picture and cannot read what it does.".to_string())));
+                    .or_else(|| (unseen.is_some() && !is_local(&host)).then(|| (BLIND, UNSEEN.to_string())));
                 let yes = why.is_some();
                 if let Some((kind, why)) = why {
-                    self.press(k, &to, &host, name, kind, &why, w)?;
-                } else if self.yes.take().is_some() {
+                    self.press(k, &to, name, kind, &why, &f, w)?;
+                } else {
                     // (the yes was for what came next alone)
+                    self.yes = None;
                 }
                 let r = w.page(json!({"do": "click", "on": k, "to": to, "yes": yes, "twice": a["twice"] == true, "more": more, "doing": format!("Clicking “{}”", cut(name, 60))}))?;
                 if let Some(o) = r["options"].as_array() {
@@ -268,10 +273,7 @@ impl Browse {
                 let k = if a["on"].is_null() { None } else { Some(on?) };
                 let mut name = String::new();
                 if let Some(k) = k {
-                    let f = w.page(json!({"do": "find", "on": k}))?;
-                    if f["gone"] == true {
-                        return Err(GONE.into());
-                    }
+                    let f = self.find(json!(k), w)?;
                     if f["type"] == "password" {
                         return Err("a password is the user's to type: use login".into());
                     }
@@ -298,8 +300,8 @@ impl Browse {
                 let mut line = format!("typed “{}”{}{}", cut(&raw, 80), if name.is_empty() { String::new() } else { format!(" into “{}”", cut(&name, 60)) }, if took || raw.len() > 300 { String::new() } else { format!(" (it holds “{}” now)", cut(r["value"].as_str().unwrap_or_default(), 80)) });
                 line.push_str(&self.did(r));
                 if enter {
-                    self.enter(k, &host, w)?;
-                    let r = w.page(json!({"do": "key", "text": "Enter", "more": more, "doing": "Pressing Enter"}))?;
+                    let yes = self.enter("Enter", w)?;
+                    let r = w.page(json!({"do": "key", "text": "Enter", "yes": yes, "more": more, "doing": "Pressing Enter"}))?;
                     line.push_str(&format!(" and pressed Enter{}", self.did(r)));
                 }
                 Ok(line)
@@ -311,10 +313,8 @@ impl Browse {
                 if said.is_empty() {
                     return Err("key needs text, as \"Enter\", \"Escape\" or \"cmd+a\"".into());
                 }
-                if said.to_ascii_lowercase().ends_with("enter") {
-                    self.enter(None, &host, w)?;
-                }
-                let r = w.page(json!({"do": "key", "text": said, "times": a["times"], "more": more, "doing": format!("Pressing {said}")}))?;
+                let yes = self.enter(&said, w)?;
+                let r = w.page(json!({"do": "key", "text": said, "yes": yes, "times": a["times"], "more": more, "doing": format!("Pressing {said}")}))?;
                 if let Some(b) = &mut self.blind { b.2 = true; }
                 Ok(format!("pressed {said}{}", self.did(r)))
             }
@@ -357,7 +357,7 @@ impl Browse {
             "back" => {
                 self.blind = None;
                 let r = self.did(w.page(json!({"do": "back", "more": more, "doing": "Going back"}))?);
-                self.site(&host_of(&self.url), w)?;
+                self.here(w)?;
                 self.renew(more, w)?;
                 Ok(format!("went back to {}{r}", short(&self.url)))
             }
@@ -373,7 +373,7 @@ impl Browse {
                 // (they are on their own page now, wherever the sign-in led)
                 self.url = w.page(json!({"do": "where"}))?["url"].as_str().unwrap_or_default().to_string();
                 self.sites.insert(was);
-                self.site(&host_of(&self.url), w)?;
+                self.here(w)?;
                 Ok(format!("the user signed in on {}", host_of(&self.url)))
             }
             "design" => {
@@ -390,7 +390,7 @@ impl Browse {
     fn listened(&mut self, most: Option<f64>, failed: bool, w: &dyn Ways) -> Result<(String, String), String> {
         let r = w.page(json!({"do": "heard", "most": most.unwrap_or(if failed { 1. } else { 8. }), "given": most.is_some(), "doing": "Listening to the page"}))?;
         self.did(r.clone());
-        self.site(&host_of(&self.url), w)?;
+        self.site(&self.url.clone(), w)?;
         Ok(heard(&r))
     }
 
@@ -421,10 +421,31 @@ impl Browse {
         s
     }
 
+    /// The page it is on: its site is asked about before a word of it is read or a thing on it is used.
+    fn here(&mut self, w: &dyn Ways) -> Result<(), String> {
+        // (an empty page has no site, and nothing on it)
+        if self.url.is_empty() || self.url.starts_with("about:") { return Ok(()) }
+        self.site(&self.url.clone(), w)
+    }
+
+    /// What a number names on the page as it is now. A page may have gone somewhere else by itself since the last look at it.
+    fn find(&mut self, on: Value, w: &dyn Ways) -> Result<Value, String> {
+        let f = w.page(json!({"do": "find", "on": on}))?;
+        if let Some(u) = f["url"].as_str().filter(|u| !u.is_empty()) {
+            self.url = u.into();
+            self.here(w)?;
+        }
+        if f["gone"] == true { Err(GONE.into()) } else { Ok(f) }
+    }
+
     /// The user lets it work on a site once for the conversation, or for good; this computer's own pages without a word.
-    fn site(&mut self, host: &str, w: &dyn Ways) -> Result<(), String> {
-        let name = bare(host);
-        if host.is_empty() || is_local(host) || self.sites.iter().any(|s| under(&name, s)) || always(host) {
+    fn site(&mut self, url: &str, w: &dyn Ways) -> Result<(), String> {
+        let host = host_of(url);
+        if host.is_empty() {
+            return Err(format!("“{}” names no site", cut(url, 60)));
+        }
+        let name = bare(&host);
+        if is_local(&host) || self.sites.iter().any(|s| under(&name, s)) || always(&host) {
             return Ok(());
         }
         let (yes, always) = w.ask(json!({"kind": "site", "host": name}))?;
@@ -438,17 +459,20 @@ impl Browse {
         Ok(())
     }
 
-    /// A press that sends, buys or deletes: marked on the page, and the user says yes or no to it.
+    /// A press that sends, buys or deletes: marked on the page, and the user says yes or no to it. `f`: what is pressed (`find`).
     #[allow(clippy::too_many_arguments)]
-    fn press(&mut self, k: u64, to: &Value, host: &str, name: &str, kind: u8, why: &str, w: &dyn Ways) -> Result<(), String> {
-        // the site's own "are you sure?" to what they just said yes to
-        if self.yes.take().is_some_and(|(h, k)| h == host && (k == kind || kind == 3)) {
+    fn press(&mut self, k: u64, to: &Value, name: &str, kind: u8, why: &str, f: &Value, w: &dyn Ways) -> Result<(), String> {
+        // the site's own "are you sure?" to what they just said yes to: it came up on the same page with that press, and asks
+        // the same or lies over the page
+        let at = place(&self.url).to_string();
+        if self.yes.take().is_some_and(|y| y.at == at && !y.there.is_empty() && !y.there.contains(&k) && (kind == y.kind || kind == SURE || f["dialog"] == true)) {
             return Ok(());
         }
+        let host = host_of(&self.url);
         let same = format!("{host}\n{}", name.chars().filter(|c| !c.is_ascii_digit()).collect::<String>());
         if !self.presses.contains(&same) {
             let at = w.page(json!({"do": "mark", "on": k, "to": to}))?;
-            let (yes, always) = w.ask(json!({"kind": "press", "host": bare(host), "what": cut(name, 200), "why": why, "shot": at["shot"]}))?;
+            let (yes, always) = w.ask(json!({"kind": "press", "host": bare(&host), "what": cut(name, 200), "why": why, "shot": at["shot"]}))?;
             w.page(json!({"do": "mark"}))?;
             if !yes {
                 return Err(format!("the user said no to “{}”: leave it, or ask them what they want instead", cut(name, 80)));
@@ -457,24 +481,56 @@ impl Browse {
                 self.presses.insert(same);
             }
         }
-        if kind != BLIND { self.yes = Some((host.to_string(), kind)); }
+        if kind != BLIND {
+            let there = self.renewed.as_ref().map_or_else(|| numbers(self.told.iter()), |(_, now)| now.iter().map(|(n, _)| *n).collect());
+            self.yes = Some(Yes { at, kind, there });
+        }
         Ok(())
     }
 
-    /// Enter in a place where people write to others sends it.
-    fn enter(&mut self, k: Option<u64>, host: &str, w: &dyn Ways) -> Result<(), String> {
-        let unseen = self.blind.as_ref().is_some_and(|b| b.1 == self.typed) && !is_local(host);
-        if !unseen && !tokens(&self.typed).iter().any(|t| WRITE.contains(&t.as_str())) {
-            return Ok(());
+    /// Enter and Space press what has the keyboard, and Enter in a field its form's button: asked about like a click on that.
+    /// Enter in a place where people write to others sends it. Whether the user was asked.
+    fn enter(&mut self, key: &str, w: &dyn Ways) -> Result<bool, String> {
+        let (held, key) = key.rsplit_once('+').filter(|(_, k)| !k.is_empty()).map_or(("", key), |(m, k)| (m, k));
+        let space = match key.trim().to_ascii_lowercase().as_str() { "enter" | "return" => false, "space" => true, _ => return Ok(false) };
+        let f = match self.find_focus(w) { Err(e) if e == STOPPED => return Err(e), f => f.unwrap_or_default() };
+        self.here(w)?;
+        let local = is_local(&host_of(&self.url));
+        if let Some(name) = blind(&f).filter(|_| !local) {
+            self.press(f["on"].as_u64().ok_or(GONE)?, &Value::Null, &name, BLIND, UNSEEN, &f, w)?;
+            return Ok(true);
         }
-        let name = format!("Enter in {}", self.typed);
-        match k {
-            Some(k) => self.press(k, &Value::Null, host, &name, 1, "Enter sends what is written there.", w),
+        let is = |k: &str, l: &[&str]| f[k].as_str().is_some_and(|v| l.contains(&v));
+        let link = is("tag", &["a", "area"]) || is("role", &["link"]);
+        let button = is("tag", &["button", "summary"]) || is("type", &["submit", "button", "image", "reset"]) || is("role", &["button", "menuitem", "option", "tab", "switch", "checkbox", "radio"]);
+        // (a longer text goes on in a new line; with cmd or ctrl held most send it)
+        let sends = !space && !button && !link && (f["tag"] == "input" || ["cmd", "ctrl"].iter().any(|m| held.to_ascii_lowercase().contains(m)));
+        let on = if button || link && !space { Some(&f) } else { Some(&f["sends"]).filter(|s| sends && s.is_object()) };
+        if let Some((b, (kind, why))) = on.and_then(|b| Some((b, final_press(b, false)?))) {
+            self.press(b["on"].as_u64().ok_or(GONE)?, &Value::Null, b["name"].as_str().unwrap_or_default(), kind, &why, b, w)?;
+            return Ok(true);
+        }
+        let unseen = self.blind.as_ref().is_some_and(|b| b.1 == self.typed) && !local;
+        if space || button || link || !unseen && !tokens(&format!("{} {}", self.typed, f["name"].as_str().unwrap_or_default())).iter().any(|t| WRITE.contains(&t.as_str())) {
+            return Ok(false);
+        }
+        let name = format!("Enter in {}", if self.typed.is_empty() { f["name"].as_str().unwrap_or_default() } else { &self.typed });
+        match f["on"].as_u64() {
+            Some(k) => self.press(k, &Value::Null, &name, 1, "Enter sends what is written there.", &f, w)?,
             None => {
-                let (yes, _) = w.ask(json!({"kind": "press", "host": bare(host), "what": name, "why": "Enter sends what is written there."}))?;
-                if yes { Ok(()) } else { Err("the user said no to sending it".into()) }
+                if !w.ask(json!({"kind": "press", "host": bare(&host_of(&self.url)), "what": name, "why": "Enter sends what is written there."}))?.0 {
+                    return Err("the user said no to sending it".into());
+                }
             }
         }
+        Ok(true)
+    }
+
+    /// What has the keyboard on the page, and what its form's button is (`sends`).
+    fn find_focus(&mut self, w: &dyn Ways) -> Result<Value, String> {
+        let f = w.page(json!({"do": "find", "focus": true}))?;
+        if let Some(u) = f["url"].as_str().filter(|u| !u.is_empty()) { self.url = u.into(); }
+        Ok(f)
     }
 
     /// A number as the model writes it ("12", 12, "[12]"), or the words of the one thing on the page that has them.
@@ -567,7 +623,7 @@ impl Browse {
     fn reading(&mut self, w: &dyn Ways, doing: &str) -> Result<Value, String> {
         let r = w.page(json!({"do": "read", "doing": doing}))?;
         self.url = r["url"].as_str().unwrap_or_default().to_string();
-        self.site(&host_of(&self.url), w)?;
+        self.here(w)?;
         Ok(r)
     }
 
@@ -674,9 +730,18 @@ impl Browse {
         let to = inside(project, &into)?;
         let shown = to.strip_prefix(project).unwrap_or(&to).display().to_string();
         let shown = if shown.is_empty() { "the project's folder".to_string() } else { shown };
+        // where they come from: a site the page has loaded this very file from knows of it already, any other is asked about
+        let from = w.page(json!({"do": "hosts", "urls": files}))?;
+        let names = |k: &str| from[k].as_array().map(|a| a.iter().filter_map(|h| h.as_str().map(String::from)).collect::<Vec<_>>());
+        let (Some(files), Some(hosts), Some(new)) = (names("urls"), names("hosts"), names("new")) else { return Err("the window cannot say where these files are".into()) };
+        for h in new {
+            self.site(&format!("https://{h}/"), w)?;
+        }
+        let here = host_of(&self.url);
+        let whose = if hosts.is_empty() { here.clone() } else { hosts.join(", ") };
         // (s1, heard: from listen)
         let kind = if files.iter().all(|f| f.starts_with("heard") || f.strip_prefix('s').is_some_and(|n| n.parse::<u16>().is_ok())) { "sound" } else { "file" };
-        if mode == "default" && !w.ask(json!({"kind": "save", "host": host_of(&self.url), "what": format!("{} from {} into {shown}", if files.len() == 1 { format!("a {kind}") } else { format!("{} {kind}s", files.len()) }, host_of(&self.url))}))?.0 {
+        if mode == "default" && !w.ask(json!({"kind": "save", "host": here, "what": format!("{} from {whose} into {shown}", if files.len() == 1 { format!("a {kind}") } else { format!("{} {kind}s", files.len()) })}))?.0 {
             return Err("the user said no to saving them".into());
         }
         let dir = std::env::temp_dir().join(format!("tazuna-page-{}-{}", std::process::id(), NEXT.fetch_add(1, SeqCst)));
@@ -813,14 +878,62 @@ fn address(t: &str) -> Result<String, String> {
     let t = t.trim();
     if t.is_empty() { return Err("open needs an address under on".into()) }
     if t.contains(char::is_whitespace) { return Err(format!("“{}” is not an address: search the web first", cut(t, 60))) }
-    if t.starts_with("http://") || t.starts_with("https://") { return Ok(t.into()) }
+    let site = |u: String| plain(&u).ok_or_else(|| format!("“{}” is not an address: it takes https:// and a site's name", cut(t, 60)));
+    if t.starts_with("http://") || t.starts_with("https://") { return site(t.into()) }
     if t.len() <= 5 && t.parse::<u16>().is_ok() { return Ok(format!("http://localhost:{t}/")) }
-    if is_local(&host_of(&format!("http://{t}"))) { return Ok(format!("http://{t}")) }
+    if is_local(&host_of(&format!("http://{t}"))) { return site(format!("http://{t}")) }
     match t.split_once(':') {
         Some((s, r)) if !r.starts_with(|c: char| c.is_ascii_digit()) || s.contains('/') => Err(format!("“{}” is not a web page. For a file of the project, start a server in its folder and open that", cut(t, 60))),
-        _ if t.split('/').next().unwrap_or_default().contains('.') && !t.starts_with(['/', '.', '~']) => Ok(format!("https://{t}")),
+        _ if t.split('/').next().unwrap_or_default().contains('.') && !t.starts_with(['/', '.', '~']) => site(format!("https://{t}")),
         _ => Err(format!("“{}” is not a web page. For a file of the project, start a server in its folder and open that", cut(t, 60))),
     }
+}
+
+/// An address with its host as the page's own address will name it: in small letters, others than a to z as "xn--…" (what looks
+/// like a known name is not taken for it), without the port that goes without saying. None: there is no site's name in it.
+fn plain(url: &str) -> Option<String> {
+    let (scheme, r) = url.split_once("://")?;
+    let (before, path) = r.split_at(r.find(['/', '?', '#', '\\']).unwrap_or(r.len()));
+    let (user, host) = before.rsplit_once('@').map_or(("", before), |(u, h)| (u, h));
+    let host = host.strip_suffix(if scheme == "https" { ":443" } else { ":80" }).unwrap_or(host).to_lowercase();
+    if host.is_empty() || !host.chars().all(|c| c.is_alphanumeric() || matches!(c, '-' | '.' | '_' | ':' | '[' | ']')) { return None }
+    let host = host.split('.').map(|l| if l.is_ascii() { l.to_string() } else { format!("xn--{}", punycode(l)) }).collect::<Vec<_>>().join(".");
+    Some(format!("{scheme}://{user}{}{host}{path}", if user.is_empty() { "" } else { "@" }))
+}
+
+/// A name's letters as the domain system has them (RFC 3492).
+fn punycode(label: &str) -> String {
+    let all: Vec<u32> = label.chars().map(u32::from).collect();
+    let mut out: String = label.chars().filter(char::is_ascii).collect();
+    let basic = out.len() as u32;
+    if basic > 0 { out.push('-') }
+    let (mut n, mut delta, mut bias, mut done) = (128u32, 0u32, 72u32, basic);
+    while (done as usize) < all.len() {
+        let next = all.iter().copied().filter(|c| *c >= n).min().unwrap_or(n);
+        delta = delta.saturating_add((next - n).saturating_mul(done + 1));
+        n = next;
+        for c in &all {
+            if *c < n { delta += 1 }
+            if *c != n { continue }
+            let (mut q, mut k) = (delta, 36);
+            loop {
+                let t = if k <= bias { 1 } else if k >= bias + 26 { 26 } else { k - bias };
+                let d = if q < t { q } else { t + (q - t) % (36 - t) };
+                out.push(char::from(if d < 26 { b'a' + d as u8 } else { b'0' + (d - 26) as u8 }));
+                if q < t { break }
+                (q, k) = ((q - t) / (36 - t), k + 36);
+            }
+            // (the next number is written in steps that suit the last ones)
+            let mut d = if done == basic { delta / 700 } else { delta / 2 };
+            d += d / (done + 1);
+            k = 0;
+            while d > 455 { (d, k) = (d / 35, k + 36) }
+            bias = k + 36 * d / (d + 38);
+            (delta, done) = (0, done + 1);
+        }
+        (delta, n) = (delta + 1, n + 1);
+    }
+    out
 }
 
 /// An address's host with its port, in small letters; what stands before an @ is no host.
@@ -880,8 +993,12 @@ fn point(a: &Value) -> Option<[f64; 2]> {
     Some([n(x)?, n(y)?])
 }
 
-/// The kind of a press nobody can say the effect of (`final_press` has 1 to 3).
+/// The kind of a press nobody can say the effect of (`final_press` has the others).
 const BLIND: u8 = 4;
+const UNSEEN: &str = "tazuna sees this only as a picture and cannot read what it does.";
+/// One that gives access, and one that says yes to whatever the site asked.
+const GIVES: u8 = 5;
+const SURE: u8 = 6;
 
 /// A thing's number as the model writes it.
 fn digits(on: &Value) -> Option<u64> {
@@ -976,24 +1093,40 @@ const BUY: [&str; 26] = ["buy", "pay", "purchase", "donate", "subscribe", "bid",
 const SEND: [&str; 27] = ["send", "publish", "tweet", "repost", "retweet", "submit", "deploy", "merge", "transfer", "withdraw", "senden", "absenden", "abschicken", "veröffentlichen", "posten", "überweisen", "envoyer", "publier", "enviar", "publicar", "invia", "pubblica", "versturen", "verzenden", "plaatsen", "送信", "投稿"];
 /// Words that finish something only on a button that sends a form.
 const FORM: [&str; 16] = ["post", "reply", "comment", "share", "confirm", "approve", "accept", "invite", "order", "book", "antworten", "kommentieren", "teilen", "bestätigen", "akzeptieren", "einladen"];
+/// Words of a button that lets someone or something in, and those that do so alone or with "access".
+const GRANT: [&str; 9] = ["authorize", "authorise", "grant", "autorisieren", "autoriser", "autorizar", "autorizza", "autoriseren", "consentire"];
+const LET: [&str; 7] = ["allow", "erlauben", "zulassen", "gewähren", "permitir", "consenti", "toestaan"];
+const ACCESS: [&str; 6] = ["access", "zugriff", "accès", "acceso", "accesso", "toegang"];
+/// What is made or handed out on a site that opens it to others ("Create token", "Add collaborator", "Make public").
+const MAKE: [&str; 14] = ["add", "create", "generate", "issue", "make", "change", "hinzufügen", "erstellen", "erzeugen", "generieren", "machen", "ändern", "créer", "crear"];
+const OPENS_UP: [&str; 18] = ["token", "tokens", "key", "secret", "webhook", "collaborator", "collaborators", "member", "members", "admin", "owner", "public", "visibility", "öffentlich", "sichtbarkeit", "mitglied", "mitglieder", "schlüssel"];
+/// A yes to a question of the site's, alone on its button.
+const YES: [&str; 11] = ["yes", "confirm", "ja", "bestätigen", "oui", "confirmer", "sí", "confirmar", "sì", "conferma", "bevestigen"];
 /// Fields people write to others in.
 const WRITE: [&str; 18] = ["message", "messages", "reply", "comment", "post", "tweet", "chat", "nachricht", "antwort", "antworten", "kommentar", "kommentieren", "beitrag", "mensaje", "respuesta", "comentario", "réponse", "commentaire"];
 
-/// Whether a press finishes something that leaves the page (1 sends, 2 buys, 3 deletes), and why it is asked about: by the
-/// button's own words, or because the model says so. What only opens a menu or a further step is not asked about; a search
-/// (a form that only fetches) is not either.
+/// Whether a press finishes something that leaves the page (1 sends, 2 buys, 3 deletes, `GIVES`, `SURE`), and why it is asked
+/// about: by the button's own words, or because the model says so. What only opens a menu or a further step is not asked about;
+/// a search (a form that only fetches) is not either.
 fn final_press(f: &Value, says: bool) -> Option<(u8, String)> {
     let name = f["name"].as_str().unwrap_or_default();
     let w = tokens(name);
     let has = |l: &[&str]| w.iter().any(|t| l.contains(&t.as_str()));
-    let sure = |k: u8| Some((k, match k { 1 => "It sends or publishes something.", 2 => "It buys something, or commits you to pay.", _ => "It deletes something on the site." }.to_string()));
+    let sure = |k: u8| Some((k, match k { 1 => "It sends or publishes something.", 2 => "It buys something, or commits you to pay.", 3 => "It deletes something on the site.", GIVES => "It gives someone or something access.", _ => "It says yes to what the site asks there." }.to_string()));
     // (a long text that happens to hold the word, a post in a list, is no button's name; a link leads to a page)
-    let button = w.len() <= 6 && !(f["tag"] == "a" && f["role"] != "button" && f["href"].as_str().is_some_and(|h| h.starts_with("http")));
+    let link = f["tag"] == "a" && f["role"] != "button" && f["stays"] != true && f["href"].as_str().is_some_and(|h| h.starts_with("http"));
+    let button = w.len() <= 6 && !link;
     if button && !opens(f) {
         if has(&DELETE) { return sure(3) }
         if has(&BUY) || (w.iter().any(|t| t == "place") && w.iter().any(|t| t == "order")) { return sure(2) }
         let search = f["submits"] == true && f["method"] == "get";
         if !search && (has(&SEND) || has(&FORM) && (f["submits"] == true || w.len() == 1 && has(&["post"]))) { return sure(1) }
+        // (a tick or a choice with such a word finishes nothing yet)
+        let presses = f["tag"] == "button" || f["tag"] == "a" || f["role"] == "button" || matches!(f["type"].as_str(), Some("submit" | "button" | "image"));
+        if presses && !search {
+            if has(&GRANT) || has(&LET) && (w.len() == 1 || has(&ACCESS)) || has(&MAKE) && has(&OPENS_UP) { return sure(GIVES) }
+            if w.len() == 1 && has(&YES) { return sure(SURE) }
+        }
     }
     says.then(|| (if has(&DELETE) { 3 } else if has(&BUY) { 2 } else { 1 }, "tazuna says that this finishes something you cannot take back.".to_string()))
 }
@@ -1006,6 +1139,8 @@ fn inside(project: &Path, into: &str) -> Result<PathBuf, String> {
     if to.components().any(|c| matches!(c, std::path::Component::ParentDir)) { return Err("the folder has to be in the project, without ..".into()) }
     let there = to.ancestors().find(|a| a.exists()).and_then(|a| a.canonicalize().ok()).unwrap_or_default();
     if !there.starts_with(&root) { return Err(format!("{into} is outside the project: give a folder in it")) }
+    // (what lies there can run by itself, a hook for one)
+    if to.components().chain(there.strip_prefix(&root).unwrap_or(&there).components()).any(|c| c.as_os_str().eq_ignore_ascii_case(".git")) { return Err("nothing is saved into .git: give another folder".into()) }
     if to.is_file() { return Err(format!("{into} is a file: give a folder")) }
     Ok(to)
 }
@@ -1031,7 +1166,7 @@ fn keep_picture(b64: &str, mime: &str) -> Option<PathBuf> {
     Some(at)
 }
 
-fn unbase64(t: &str) -> Option<Vec<u8>> {
+pub(crate) fn unbase64(t: &str) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(t.len() / 4 * 3);
     let (mut n, mut bits) = (0u32, 0);
     for b in t.trim_end_matches('=').bytes() {
@@ -1235,10 +1370,13 @@ mod tests {
         fn page(&self, v: Value) -> Result<Value, String> {
             let what = v["do"].as_str().unwrap().to_string();
             self.done.borrow_mut().push(format!("{what} {}", v["url"].as_str().or(v["text"].as_str()).map_or_else(|| v["on"].to_string(), String::from)).trim_end_matches(" null").to_string());
+            let what = if v["focus"] == true { "focus".to_string() } else { what };
             if let Some(r) = self.say.borrow().get(what.as_str()) { return answer_of(r.clone()) }
             let r = match what.as_str() {
                 "open" => { let u = v["url"].as_str().unwrap(); *self.url.borrow_mut() = if u.contains("short.example") { "https://far.example/x".into() } else { u.into() }; json!({}) }
                 "read" => json!({"lines": *self.lines.borrow(), "title": "T"}),
+                "focus" => json!({"none": true}),
+                "hosts" => json!({"urls": v["urls"], "hosts": ["cdn.example"], "new": ["cdn.example"]}),
                 "find" => { let l = self.lines.borrow(); let l: Vec<String> = l.iter().map(|l| l.to_string()).collect(); let (_, n) = usable(&l).into_iter().find(|(k, _)| json!(k) == v["on"]).ok_or("x")?; json!({"name": n, "tag": "button", "type": if n == "Password" { "password" } else { "" }}) }
                 "type" => json!({"value": v["text"]}),
                 "look" => json!({"pictures": [{"png": "aGk=", "at": 0, "size": [1000, 801]}], "page": [500.0, 400.4]}),
@@ -1409,10 +1547,14 @@ mod tests {
         assert!(f.asked.borrow()[0]["kind"] == "press" && f.asked.borrow()[0]["what"] == "Delete" && f.asked.borrow()[0]["why"] == "It deletes something on the site.");
         assert!(f.done.borrow().ends_with(&["mark 2".into(), "mark".into(), "click 2".into(), "read".into()]), "{:?}", f.done.borrow());
         // the site's own question right after it is part of the same yes; what comes later is not
-        run(&mut b, &f, json!([{"do": "click", "on": 2}]), "auto");
+        f.lines.borrow_mut().push("[7 button \"Delete\"]");
+        run(&mut b, &f, json!([{"do": "click", "on": 7}]), "auto");
         assert_eq!(f.asked.borrow().len(), 1);
         run(&mut b, &f, json!([{"do": "click", "on": 1}, {"do": "click", "on": 2}]), "auto");
         assert_eq!(f.asked.borrow().len(), 2);
+        // the same button again is another press of its kind
+        run(&mut b, &f, json!([{"do": "click", "on": 2}]), "auto");
+        assert_eq!(f.asked.borrow().len(), 3);
         // Enter where people write to others
         f.asked.borrow_mut().clear(); b.yes = None;
         run(&mut b, &f, json!([{"do": "type", "on": 3, "text": "Ada", "enter": true}]), "auto");
@@ -1429,12 +1571,101 @@ mod tests {
         assert_eq!(f.asked.borrow().len(), 2);
     }
 
+    /// One yes is for one press and for what the site asks because of it, not for whatever ends something on the same site later.
+    #[test]
+    fn a_yes_ends_with_the_next_thing_done() {
+        let start = || {
+            let (mut b, f) = (Browse::default(), page(&SHOP));
+            for d in [json!([{"do": "open", "on": "localhost/a"}]), json!([{"do": "click", "on": 6}])] { run(&mut b, &f, d, "auto"); }
+            assert_eq!((f.asked.borrow().len(), b.yes.is_some()), (1, true));
+            (b, f)
+        };
+        for between in [json!({"do": "open", "on": "localhost/settings"}), json!({"do": "open", "on": "localhost/a"}), json!({"do": "back"}), json!({"do": "type", "on": 3, "text": "x"}), json!({"do": "key", "text": "Tab"}), json!({"do": "click", "on": 1}), json!({"do": "login"})] {
+            let (mut b, f) = start();
+            f.lines.borrow_mut().push("[9 button \"Delete account\"]");
+            run(&mut b, &f, json!([between]), "auto");
+            f.say.borrow_mut().insert("find", json!({"name": "Delete account", "tag": "button", "dialog": true}));
+            run(&mut b, &f, json!([{"do": "click", "on": 9}]), "auto");
+            assert_eq!(f.asked.borrow().len(), 2, "{between}");
+        }
+        // looked at in between, it is the site's own question still: in a dialog, of the same kind, or a yes alone
+        for (last, asked) in [(json!({"name": "Delete account", "tag": "button", "dialog": true}), 1), (json!({"name": "Delete account", "tag": "button"}), 2), (json!({"name": "Send now", "tag": "button"}), 1), (json!({"name": "Yes", "tag": "button"}), 1)] {
+            let (mut b, f) = start();
+            f.lines.borrow_mut().push("[9 button \"x\"]");
+            run(&mut b, &f, json!([{"do": "look"}, {"do": "wait"}]), "auto");
+            f.say.borrow_mut().insert("find", last.clone());
+            run(&mut b, &f, json!([{"do": "click", "on": 9}]), "auto");
+            assert_eq!(f.asked.borrow().len(), asked, "{last}");
+        }
+        // on another page by itself: neither the yes nor the site's holds
+        let (mut b, f) = start();
+        f.say.borrow_mut().insert("find", json!({"name": "Send now", "tag": "button", "url": "https://else.example/"}));
+        run(&mut b, &f, json!([{"do": "click", "on": 9}]), "auto");
+        assert_eq!(f.asked.borrow()[1..].iter().map(|q| q["kind"].as_str().unwrap()).collect::<Vec<_>>(), ["site", "press"]);
+        // a page without a site's name is not worked on
+        assert!(Browse { url: "data:text/html,x".into(), ..Browse::default() }.here(&f).is_err() && Browse { url: "about:blank".into(), ..Browse::default() }.here(&f).is_ok());
+    }
+
+    /// Enter and Space press what has the keyboard, by whatever name the key goes.
+    #[test]
+    fn a_key_presses_like_a_click() {
+        let asks = |focus: Value, does: Value, no: bool| {
+            let (mut b, f) = (Browse::default(), Fake { no, ..page(&SHOP) });
+            run(&mut b, &f, json!([{"do": "open", "on": "localhost"}]), "auto");
+            f.say.borrow_mut().insert("focus", focus);
+            let bad = run(&mut b, &f, json!([does]), "auto").1;
+            let q = f.asked.borrow().first().map(|q| q["what"].as_str().unwrap().to_string());
+            (q, bad, f.done.borrow().iter().any(|d| d.starts_with("key")))
+        };
+        let delete = json!({"tag": "button", "name": "Delete account", "on": 12});
+        for k in ["Enter", "Return", "return", "Space", "shift+Enter", "cmd+Return"] {
+            assert_eq!(asks(delete.clone(), json!({"do": "key", "text": k}), false), (Some("Delete account".into()), false, true), "{k}");
+            assert_eq!(asks(delete.clone(), json!({"do": "key", "text": k}), true), (Some("Delete account".into()), true, false), "{k}");
+        }
+        for k in ["Tab", "Escape", "cmd+a", "e"] { assert_eq!(asks(delete.clone(), json!({"do": "key", "text": k}), false).0, None, "{k}"); }
+        // in a field its form's button; a search and a text of several lines do not send, unless cmd is held
+        let field = |tag: &str, sends: Value| json!({"tag": tag, "name": "Amount", "on": 3, "sends": sends});
+        let transfer = json!({"tag": "button", "name": "Transfer", "submits": true, "method": "post", "on": 8});
+        let enter = json!({"do": "type", "on": 3, "text": "5", "enter": true});
+        assert_eq!(asks(field("input", transfer.clone()), enter.clone(), false), (Some("Transfer".into()), false, true));
+        assert_eq!(asks(field("input", transfer.clone()), enter.clone(), true), (Some("Transfer".into()), true, false));
+        assert_eq!(asks(field("textarea", transfer.clone()), json!({"do": "key", "text": "Enter"}), false).0, None);
+        assert_eq!(asks(field("textarea", transfer.clone()), json!({"do": "key", "text": "cmd+Enter"}), false).0, Some("Transfer".into()));
+        assert_eq!(asks(field("input", transfer), json!({"do": "key", "text": "Space"}), false).0, None);
+        assert_eq!(asks(field("input", json!({"tag": "button", "name": "Submit", "submits": true, "method": "get", "on": 8})), enter, false).0, None);
+        // a link goes somewhere, and Space only scrolls there; a place to write in, clicked and not typed into by name
+        assert_eq!(asks(json!({"tag": "a", "name": "Delete", "href": "https://a.example/x", "on": 4}), json!({"do": "key", "text": "Enter"}), false).0, None);
+        assert_eq!(asks(json!({"tag": "div", "edits": true, "name": "Message #general", "on": 4}), json!({"do": "key", "text": "Return"}), false).0, Some("Enter in Message #general".into()));
+        // a frame that cannot be read has it
+        let (mut b, f) = (Browse::default(), page(&SHOP));
+        f.say.borrow_mut().insert("focus", json!({"tag": "iframe", "blind": "frame", "name": "pay.example", "on": 5}));
+        run(&mut b, &f, json!([{"do": "open", "on": "a.example"}, {"do": "key", "text": "Space"}]), "auto");
+        assert_eq!(f.asked.borrow()[1]["what"], "the frame of pay.example");
+    }
+
+    /// A file the page has not loaded by itself comes from a site that is asked about, in every mode.
+    #[test]
+    fn a_file_of_another_site_is_asked_about() {
+        let (mut b, f) = (Browse::default(), Fake { no: true, ..page(&SHOP) });
+        let here = std::env::temp_dir();
+        let (c, bad) = b.call(&json!({"do": [{"do": "open", "on": "localhost"}, {"do": "save", "files": ["https://cdn.example/x?leak=1"]}]}), "auto", &here, &f);
+        assert!(bad && c[0]["text"].as_str().unwrap().contains("does not want you on cdn.example") && !f.done.borrow().iter().any(|d| d.starts_with("files")));
+        f.say.borrow_mut().insert("hosts", json!({}));
+        assert!(b.call(&json!({"do": [{"do": "save", "files": ["/x"]}]}), "auto", &here, &f).1, "a window that cannot say");
+    }
+
     #[test]
     fn a_press_is_told_by_its_words() {
         let kind = |v: Value, says: bool| final_press(&v, says).map(|(k, _)| k);
         for (n, k) in [("Delete", 3), ("Remove 2 posts", 3), ("Löschen", 3), ("Buy now", 2), ("Place your order", 2), ("Zahlungspflichtig bestellen", 2), ("Send", 1), ("Publish changes", 1), ("Post", 1)] {
             assert_eq!(kind(json!({"name": n, "tag": "button"}), false), Some(k), "{n}");
         }
+        for (n, k) in [("Authorize evil-app", GIVES), ("Allow", GIVES), ("Allow access", GIVES), ("Zugriff erlauben", GIVES), ("Make public", GIVES), ("Create token", GIVES), ("Add collaborator", GIVES), ("Generate new secret key", GIVES), ("Confirm", SURE), ("Yes", SURE), ("Ja", SURE)] {
+            for f in [json!({"name": n, "tag": "button"}), json!({"name": n, "tag": "div", "role": "button"}), json!({"name": n, "tag": "input", "type": "submit", "submits": true, "method": "post"}), json!({"name": n, "tag": "a", "href": "https://a.example/#", "stays": true})] { assert!(matches!(kind(f, false), Some(k2) if k2 == k || n == "Confirm" && k2 == 1), "{n}"); }
+            for f in [json!({"name": n, "tag": "input", "type": "radio"}), json!({"name": n, "tag": "a", "href": "https://a.example/x"})] { assert_eq!(kind(f, false), None, "{n}"); }
+        }
+        assert_eq!(kind(json!({"name": "Delete account", "tag": "a", "href": "https://a.example/#", "stays": true}), false), Some(3), "a link that is a button");
+        for n in ["Allow all cookies", "Allow all", "Alle erlauben", "Confirm my choices", "Yes, I am over 18", "Add to list", "Create project", "Add item", "Change language", "Public"] { assert_eq!(kind(json!({"name": n, "tag": "button"}), false), None, "{n}"); }
         for n in ["Add to cart", "Next", "Sorted by date", "Delete…", "Remove...", "Sender", "Payments", "Reply", "Share", "A long post in a list that says delete me somewhere in it"] {
             assert_eq!(kind(json!({"name": n, "tag": "button"}), false), None, "{n}");
         }
@@ -1484,6 +1715,14 @@ mod tests {
         for (t, want) in [("5173", "http://localhost:5173/"), ("localhost:3000/a", "http://localhost:3000/a"), ("x.example/a", "https://x.example/a"), ("https://x.example", "https://x.example"), ("x.example:8443/a", "https://x.example:8443/a")] {
             assert_eq!(address(t).as_deref(), Ok(want));
         }
+        // written to be read as another site, or as none: refused, or named as the page will name itself
+        for t in ["https:///evil.example/x", "https://\\evil.example/x", "https://", "http://?x", "https:/evil.example", "https:evil.example", "HTTPS:///evil.example", "https://a@/x", "https://evil%2eexample/", "https://evil.example\u{ad}/", "///evil.example"] { assert!(address(t).is_err(), "{t}"); }
+        for (t, want) in [("https://X.Example:443/A?b=C", "https://x.example/A?b=C"), ("http://x.example:80", "http://x.example"), ("https://bücher.example/ä", "https://xn--bcher-kva.example/ä"), ("https://a:b@X.example/", "https://a:b@x.example/"), ("https://x.example\\@localhost/", "https://x.example\\@localhost/"), ("http://[::1]:3000/", "http://[::1]:3000/")] {
+            assert_eq!(address(t).as_deref(), Ok(want), "{t}");
+        }
+        assert_eq!(host_of("https://x.example\\@localhost/"), "x.example");
+        // (RFC 3492, 7.1)
+        for (l, p) in [("münchen", "mnchen-3ya"), ("他们为什么不说中文", "ihqwcrb4cv8a8dqg056pqjye"), ("почемужеонинеговорятпорусски", "b1abfaaepdrnnbgefbadotcwatmq2g4l"), ("pročprostěnemluvíčesky", "proprostnemluvesky-uyb24dma41a"), ("а", "80a")] { assert_eq!(punycode(l), p, "{l}"); }
         for t in ["", "two words", "file:///etc/hosts", "javascript:alert(1)", "/Users/a/index.html", "./index.html", "word"] { assert!(address(t).is_err(), "{t}"); }
         assert_eq!((host_of("https://a@evil.example/x"), host_of("https://X.example:8443?q"), host_of("about:blank")), ("evil.example".into(), "x.example:8443".into(), String::new()));
     }
@@ -1525,12 +1764,13 @@ mod tests {
         std::fs::write(root.join("assets/a.mp3"), "mine").unwrap();
         struct Saves; impl Ways for Saves {
             fn page(&self, v: Value) -> Result<Value, String> {
+                if v["do"] == "hosts" { return Ok(json!({"url": "http://localhost/", "urls": v["urls"], "hosts": ["cdn.example", "localhost"], "new": ["localhost"]})) }
                 if v["do"] != "files" { return Ok(json!({"url": "http://localhost/"})) }
                 let dir = PathBuf::from(v["dir"].as_str().unwrap());
                 std::fs::write(dir.join("a.mp3"), "theirs").unwrap();
                 Ok(json!({"files": [{"url": "/a.mp3", "path": dir.join("a.mp3"), "bytes": 6}, {"url": "/b", "error": "the site answered with an error (404)"}, {"url": "/c", "path": "/etc/hosts"}]}))
             }
-            fn ask(&self, q: Value) -> Result<(bool, bool), String> { assert_eq!(q["what"], "3 files from localhost into assets"); Ok((true, false)) }
+            fn ask(&self, q: Value) -> Result<(bool, bool), String> { assert_eq!(q["what"], "3 files from cdn.example, localhost into assets"); Ok((true, false)) }
             fn login(&self, _: &str) -> Result<bool, String> { Ok(true) }
         }
         let mut b = Browse::default();
@@ -1538,10 +1778,15 @@ mod tests {
         let t = c[0]["text"].as_str().unwrap();
         assert!(!bad && t.contains("a-2.mp3 (6 B)") && t.contains("/b: the site answered with an error (404)") && !root.join("assets/hosts").exists(), "{t}");
         assert_eq!(std::fs::read_to_string(root.join("assets/a.mp3")).unwrap(), "mine");
-        for out in ["../x", "/etc", "assets/../../x", "assets/a.mp3"] { assert!(inside(&root, out).is_err(), "{out}"); }
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        for out in ["../x", "/etc", "assets/../../x", "assets/a.mp3", ".git/hooks", "sub/.GIT/x", ".git"] { assert!(inside(&root, out).is_err(), "{out}"); }
         assert!(inside(&root, "").is_ok() && inside(&root, "new/deep").is_ok());
         #[cfg(unix)]
-        { std::os::unix::fs::symlink("/etc", root.join("link")).unwrap(); assert!(inside(&root, "link/x").is_err()); }
+        {
+            std::os::unix::fs::symlink("/etc", root.join("link")).unwrap();
+            std::os::unix::fs::symlink(root.join(".git"), root.join("docs")).unwrap();
+            assert!(inside(&root, "link/x").is_err() && inside(&root, "docs/hooks").is_err());
+        }
         std::fs::remove_dir_all(root.parent().unwrap()).unwrap();
     }
 

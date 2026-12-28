@@ -12,14 +12,27 @@ use std::path::PathBuf;
 const READERS: &[&str] = &[
     ":", "true", "false", "test", "[", "[[", "fi", "done", "esac", "}", "]]", "case", "for", "select", "in", "break", "continue", "return", "exit", "export", "local", "declare", "typeset", "readonly", "set",
     "unset", "shift", "shopt", "wait", "jobs", "read", "mapfile", "readarray", "printf", "echo", "let", "getopts", "ulimit", "umask", "alias", "unalias", "pwd", "dirs", "cd", "pushd", "popd", "type", "which",
-    "whereis", "hash", "help", "bg", "fg", "disown", "sleep", "function", "setopt", "unsetopt",
+    "whereis", "hash", "help", "bg", "fg", "disown", "sleep", "setopt", "unsetopt",
     "ls", "eza", "cat", "bat", "head", "tail", "less", "more", "wc", "nl", "od", "hexdump", "strings", "file", "stat", "du", "df", "realpath", "readlink", "basename", "dirname", "tac", "rev", "seq", "shuf",
     "grep", "egrep", "fgrep", "zgrep", "rg", "ag", "ack", "cut", "tr", "paste", "join", "comm", "diff", "cmp", "colordiff", "delta", "fold", "fmt", "expand", "unexpand", "column", "jq", "gron", "xq", "zcat",
-    "gzcat", "bzcat", "xzcat", "date", "cal", "man", "info", "tldr", "mktemp", "bc", "dc", "expr", "yes", "md5", "md5sum", "shasum", "sha1sum", "sha256sum", "sha512sum", "cksum", "b2sum",
+    "gzcat", "bzcat", "xzcat", "date", "cal", "man", "info", "tldr", "mktemp", "bc", "expr", "yes", "md5", "md5sum", "shasum", "sha1sum", "sha256sum", "sha512sum", "cksum", "b2sum",
     "whoami", "id", "groups", "users", "who", "w", "last", "hostname", "uname", "sw_vers", "arch", "uptime", "ps", "pgrep", "top", "lsof", "netstat", "ss", "dig", "nslookup", "host", "whois", "ping",
-    "traceroute", "nc", "printenv", "locale", "getconf", "nproc", "free", "vmstat", "iostat", "system_profiler", "journalctl", "dmesg", "mdfind", "mdls", "apt-cache", "dpkg-query", "otool", "nm", "objdump",
+    "traceroute", "printenv", "locale", "getconf", "nproc", "free", "vmstat", "iostat", "system_profiler", "journalctl", "dmesg", "mdfind", "mdls", "apt-cache", "dpkg-query", "otool", "nm", "objdump",
     "readelf", "ldd", "lipo", "dwarfdump", "ffprobe", "identify", "mediainfo", "pdfinfo", "cloc", "tokei", "scc", "difft", "code2prompt",
 ];
+
+/// The readers that write a file when a flag names one: (name, its short flags with a value, the flags that name the file).
+const INTO: &[(&str, &str, &[&str])] = &[
+    ("shuf", "ino", &["-o", "--output"]), ("less", "oOpPjkbhtTxyz", &["-o", "-O", "--log-file", "--LOG-FILE"]), ("info", "dfkno", &["-o", "--output", "--dribble"]), ("dwarfdump", "o", &["-o", "--out-file"]), ("ffprobe", "o", &["-o"]),
+    ("cloc", "", &["--out", "--report-file", "--write-lang-def"]), ("scc", "of", &["-o", "--output"]), ("code2prompt", "oO", &["-o", "-O", "--output", "--output-file"]),
+];
+
+/// What runs other programs or a script of its own: no "--help" and no "--dry-run" on its line says that nothing happens.
+const RUNNERS: &[&str] = &["osascript", "expect", "tclsh", "wish", "parallel", "socat", "script", "gdb", "lldb", "strace", "ltrace", "dtruss", "flock", "systemd-run", "systemd-inhibit", "unshare", "nsenter", "chroot", "entr", "unbuffer",
+    "chronic", "taskset", "at", "batch", "ghci", "runghc", "elixir", "erl", "escript", "clojure", "clj", "scala", "groovy", "racket", "guile", "sbcl", "ocaml", "powershell", "pwsh", "screen", "tmux"];
+
+/// What xargs and fd put behind a command: names nobody can tell from the line.
+pub(super) const HANDED: &str = "$@";
 
 /// Tests, checks and builds: they run, and write what a build writes. Not with a flag that has them mend what they find
 /// (`MENDS`).
@@ -72,6 +85,12 @@ struct Opts<'a> {
     words: Vec<&'a str>,
 }
 
+/// Whether `flag` is `name` or short for it: most programs take "--outp" for "--output". Not where the short one is a flag
+/// of its own.
+fn short_for(flag: &str, name: &str) -> bool {
+    flag == name || (flag.len() > 3 && flag.starts_with("--") && name.starts_with(flag) && !matches!(flag, "--head" | "--checkpoint" | "--list"))
+}
+
 fn opts<'a>(args: &'a [String], short: &str, long: &[&str]) -> Opts<'a> {
     let mut o = Opts { flags: vec![], words: vec![] };
     let mut i = 0;
@@ -82,10 +101,10 @@ fn opts<'a>(args: &'a [String], short: &str, long: &[&str]) -> Opts<'a> {
             o.words.extend(args[i.min(args.len())..].iter().map(String::as_str));
             break;
         } else if a.starts_with("--") {
-            match a.split_once('=') {
-                Some((k, v)) => o.flags.push((k.into(), Some(v))),
-                None => { let v = if long.contains(&a.as_str()) { next() } else { None }; o.flags.push((a.clone(), v)) }
-            }
+            let (k, v) = a.split_once('=').map_or((a.as_str(), None), |(k, v)| (k, Some(v)));
+            let named = long.iter().find(|l| **l == k).or_else(|| long.iter().find(|l| short_for(k, l)));
+            let v = if v.is_none() && named.is_some() { next() } else { v };
+            o.flags.push((named.map_or(k, |n| n).to_string(), v));
         } else if a.len() > 1 && a.starts_with('-') {
             for (at, c) in a.char_indices().skip(1) {
                 let rest = &a[at + c.len_utf8()..];
@@ -105,6 +124,11 @@ fn opts<'a>(args: &'a [String], short: &str, long: &[&str]) -> Opts<'a> {
 impl<'a> Opts<'a> {
     fn has(&self, names: &[&str]) -> bool {
         self.flags.iter().any(|(k, _)| names.contains(&k.as_str()))
+    }
+
+    /// The same for what must not be missed: cut short too.
+    fn may(&self, names: &[&str]) -> bool {
+        self.flags.iter().any(|(k, _)| names.iter().any(|n| short_for(k, n)))
     }
 
     fn values(&self, names: &[&str]) -> Vec<&'a str> {
@@ -140,8 +164,12 @@ fn any(words: &[String], of: &[&str]) -> bool {
 /// Whether a script's or a goal's name says that it changes something ("lint:fix", "deploy.sh"; not "format:check").
 fn goal(name: &str) -> bool {
     let w = words(name);
-    any(&w, GOALS) && !any(&w, &["check", "dry", "status", "list", "diff", "plan", "verify"])
+    name == HANDED || any(&w, GOALS) && !any(&w, &["check", "dry", "status", "list", "diff", "plan", "verify"])
 }
+
+/// Functions that write, load or stop something from inside a query.
+const ACTS: &[&str] = &["writefile", "load_extension", "edit", "lo_export", "lo_import", "lo_unlink", "pg_terminate_backend", "pg_cancel_backend", "pg_reload_conf", "pg_rotate_logfile", "pg_switch_wal", "pg_file_write", "pg_file_unlink",
+    "pg_file_rename", "pg_logical_emit_message", "setval", "dblink_exec", "query_to_file", "sys_exec", "sys_eval"];
 
 /// Whether SQL (or what a database's own shell is told) only reads: each statement by its first word.
 pub(crate) fn sql(text: &str) -> bool {
@@ -153,16 +181,97 @@ pub(crate) fn sql(text: &str) -> bool {
         let has = |those: &[&str]| words.iter().any(|w| those.contains(&w.as_str()));
         let ok = match first.as_str() {
             "select" | "values" | "table" => !has(&["into"]),
-            "with" | "explain" => !has(&["insert", "update", "delete", "merge", "into"]),
-            "show" | "describe" | "desc" | "pragma" | "use" | "set" | "begin" | "commit" | "rollback" | "end" => true,
-            w if w.starts_with('.') => !matches!(w, ".import" | ".read" | ".restore" | ".save" | ".backup" | ".output" | ".once" | ".shell" | ".system" | ".load" | ".clone"),
-            w => w.strip_prefix('\\').is_some_and(|c| c.starts_with('d') || matches!(c, "l" | "x" | "timing" | "pset" | "conninfo" | "a" | "t")),
+            "with" | "explain" => !has(&["insert", "update", "delete", "merge", "into", "create"]),
+            // (one that sets something says so: "pragma user_version = 3")
+            "pragma" => !one.contains('=') || has(&["query_only", "busy_timeout", "foreign_keys", "case_sensitive_like", "cache_size"]),
+            "set" => !has(&["global", "persist", "persist_only", "password"]),
+            "show" | "describe" | "desc" | "use" | "begin" | "commit" | "rollback" | "end" => true,
+            w if w.starts_with(['.', '\\']) => shell(w),
+            _ => false,
         };
-        if !ok {
+        if !ok || has(ACTS) || !asides(one).iter().all(|c| shell(c)) {
             return false;
         }
     }
     some
+}
+
+/// Whether a command of a database's own shell reads: sqlite's and duckdb's behind a dot, psql's behind a backslash.
+fn shell(word: &str) -> bool {
+    const DOTS: &[&str] = &["tables", "table", "schema", "fullschema", "indexes", "indices", "index", "databases", "dbinfo", "dump", "headers", "header", "mode", "width", "widths", "nullvalue", "separator", "timer", "stats", "show", "help", "quit", "exit",
+        "limit", "eqp", "explain", "echo", "bail", "print", "changes", "lint", "sha3sum", "timeout", "version", "maxrows", "maxwidth", "columns", "rows", "highlight", "vfsinfo", "vfslist", "selftest", "connection", "auth", "prompt", "scanstats"];
+    match word.strip_prefix('.') {
+        Some(w) => DOTS.contains(&w),
+        None => word.strip_prefix('\\').is_some_and(|c| c.starts_with('d') || matches!(c, "" | "l" | "x" | "gx" | "timing" | "pset" | "conninfo" | "a" | "t" | "q" | "echo" | "encoding" | "sf" | "sv" | "z")),
+    }
+}
+
+/// psql's commands behind a statement ("select 1 \g out"), not the backslashes in its texts.
+fn asides(one: &str) -> Vec<String> {
+    let (mut out, mut quote) = (vec![], None);
+    for (i, c) in one.char_indices() {
+        match (quote, c) {
+            (Some(q), _) => quote = (c != q).then_some(q),
+            (None, '\'' | '"') => quote = Some(c),
+            (None, '\\') => out.push(one[i..].split(|c: char| c.is_whitespace() || c == '|').next().unwrap_or_default().to_ascii_lowercase()),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Whether a value takes a file's contents, or the environment's: "$(base64 < key)", "$(cat key)".
+pub(super) fn contents(value: &str) -> bool {
+    value.match_indices("$(").map(|(i, _)| &value[i + 2..]).chain(value.split('`').skip(1).step_by(2)).any(|line| {
+        line.replace("<<<", " ").replace("<<", " ").contains('<')
+            || line.split(['|', ';', '&', '(', ')', '\n']).any(|c| c.split_whitespace().next().is_some_and(|w| matches!(base(w), "cat" | "base64" | "xxd" | "od" | "openssl" | "security" | "env" | "printenv" | "gzip" | "tar")))
+    })
+}
+
+/// What fd has run on what it finds: "-x CMD ... ;", "-xCMD", "-HX CMD", "--exec=CMD".
+fn fd(args: &[String]) -> Vec<Vec<String>> {
+    let (mut out, mut i) = (vec![], 0);
+    while let Some(a) = args.get(i).filter(|a| *a != "--") {
+        i += 1;
+        let first = if let Some(r) = a.strip_prefix("--exec-batch").or(a.strip_prefix("--exec")) {
+            Some(r)
+        } else {
+            // (behind a letter that takes a value stands the value)
+            a.strip_prefix('-').and_then(|r| r.char_indices().find(|(_, c)| "xXdEtecSoj-".contains(*c)).filter(|(_, c)| matches!(c, 'x' | 'X')).map(|(at, _)| &r[at + 1..]))
+        };
+        let Some(first) = first.map(|f| f.trim_start_matches('=')) else { continue };
+        let mut one: Vec<String> = Some(first).filter(|f| !f.is_empty()).map(String::from).into_iter().collect();
+        while let Some(a) = args.get(i) {
+            i += 1;
+            if a == ";" {
+                break;
+            }
+            one.push(a.clone());
+        }
+        if !one.iter().any(|w| w.contains('{')) {
+            one.push(HANDED.into());
+        }
+        out.push(one);
+    }
+    out
+}
+
+/// The files and folders a command writes to by a flag of its own, for a run that keeps to its folder.
+pub(super) fn aims<'a>(name: &str, args: &'a [String]) -> Vec<&'a str> {
+    match name {
+        "cp" | "ln" | "install" | "mv" => opts(args, "t", &["--target-directory"]).values(&["-t", "--target-directory"]),
+        "curl" => opts(args, "AbcCdDeEFhHKmoPQrtTuUwxXyYz", &["--output", "--output-dir", "--cookie-jar", "--dump-header"]).values(&["-o", "--output", "--output-dir", "-c", "--cookie-jar", "-D", "--dump-header"]),
+        "wget" => opts(args, "OPoaUtTwQeDlARXIi", &["--output-document", "--directory-prefix", "--output-file"]).values(&["-O", "--output-document", "-P", "--directory-prefix", "-o", "--output-file"]),
+        "sort" | "shuf" => opts(args, "oktSTin", &["--output"]).values(&["-o", "--output"]),
+        "tar" | "bsdtar" | "gtar" => opts(args, "CfTXb", &["--directory", "--file"]).values(&["-C", "--directory"]),
+        "unzip" => opts(args, "dP", &[]).values(&["-d"]),
+        // (not where it only looks at a key: -l its fingerprint, -y its public half, -F a host, -B, -e)
+        "ssh-keygen" => {
+            let o = opts(args, "bCEfFGIJjKMmNnOPRrSsTtVWwYZz", &[]);
+            if o.has(&["-l", "-y", "-F", "-B", "-e"]) { vec![] } else { o.values(&["-f"]) }
+        }
+        _ => vec![],
+    }
 }
 
 impl Cx<'_> {
@@ -193,8 +302,10 @@ impl Cx<'_> {
     /// The program a command is told to start by a flag of its own ("rg --pre CMD"), read as a line.
     fn told(&self, args: &[String], names: &[&str]) -> Option<String> {
         args.iter().enumerate().find_map(|(i, a)| {
-            let (flag, line) = a.split_once('=').map_or((a.as_str(), args.get(i + 1).map(String::as_str)), |(k, v)| (k, Some(v)));
-            if names.contains(&flag) { self.sub().line(line.unwrap_or_default()) } else { None }
+            // ("-Pcat")
+            let glued = names.iter().find(|n| n.len() == 2 && a.len() > 2 && a.starts_with(**n)).map(|n| (*n, Some(&a[2..])));
+            let (flag, line) = glued.unwrap_or_else(|| a.split_once('=').map_or((a.as_str(), args.get(i + 1).map(String::as_str)), |(k, v)| (k, Some(v))));
+            if names.iter().any(|n| short_for(flag, n)) { self.sub().line(line.unwrap_or_default()) } else { None }
         })
     }
 
@@ -206,7 +317,7 @@ impl Cx<'_> {
             "PAGER" | "MANPAGER" | "GIT_PAGER" | "GIT_EXTERNAL_DIFF" | "GIT_EDITOR" | "GIT_SEQUENCE_EDITOR" | "GIT_ASKPASS" | "SSH_ASKPASS" | "GIT_PROXY_COMMAND" | "EDITOR" | "VISUAL" | "LESSOPEN" | "LESSCLOSE" | "PROMPT_COMMAND" => self.sub().line(value),
             "GIT_SSH" | "GIT_SSH_COMMAND" => self.connects(value),
             "NODE_OPTIONS" => alone(["-r ", "--require", "--import", "loader"].iter().any(|f| value.contains(f))),
-            "LD_PRELOAD" | "DYLD_INSERT_LIBRARIES" | "BASH_ENV" | "PYTHONSTARTUP" | "PERL5OPT" | "RUBYOPT" | "GIT_CONFIG_PARAMETERS" => alone(true),
+            "LD_PRELOAD" | "DYLD_INSERT_LIBRARIES" | "BASH_ENV" | "PYTHONSTARTUP" | "PERL5OPT" | "RUBYOPT" | "GIT_CONFIG_PARAMETERS" | "TAR_OPTIONS" => alone(true),
             _ if name.starts_with("GIT_CONFIG_KEY_") => alone(self.setting(value, "!a program").is_some()),
             _ => None,
         }
@@ -230,6 +341,7 @@ impl Cx<'_> {
             _ if last == "helper" && !value.starts_with(['!', '/', '~', '.']) => None,
             "core.pager" | "core.editor" | "sequence.editor" | "core.askpass" | "core.fsmonitor" | "core.gitproxy" | "diff.external" | "interactive.difffilter" => self.sub().line(line),
             _ if key.starts_with("pager.") || matches!(last, "helper" | "textconv" | "cmd" | "command" | "clean" | "smudge" | "process" | "driver" | "program" | "uploadpack" | "receivepack") => self.sub().line(line),
+            _ if key.starts_with("protocol.") && value == "always" => Some(format!("git: {key} has it start programs")),
             "core.hookspath" | "include.path" if self.level == Level::Read && value != "/dev/null" => Some(format!("git: {key} has it load something")),
             _ => None,
         }
@@ -251,23 +363,36 @@ impl Cx<'_> {
     }
 
     /// Why one command is not known to only read. `word`: its name as written; `s`: what feeds it.
-    pub(super) fn changing(&self, name: &str, word: &str, args: &[String], s: &Seg, xargs: bool) -> Option<String> {
+    pub(super) fn changing(&self, name: &str, word: &str, args: &[String], s: &Seg) -> Option<String> {
         let changes = |what: bool| what.then(|| format!("{name}: changes something"));
-        let writes = |files: &[&str]| files.iter().find(|f| !self.may_write(f)).map(|f| format!("{name}: writes {f}"));
+        let writes = |files: &[&str]| self.not_writable(name, files);
+        let sends = |what: bool| what.then(|| format!("{name}: sends something"));
         let flag = |names: &[&str]| args.iter().any(|a| names.contains(&a.split_once('=').map_or(a.as_str(), |a| a.0)));
         // the word behind a flag that is not read as letters (find -fprint, openssl -out)
-        let after = |names: &[&str]| -> Vec<&str> { args.windows(2).filter(|w| names.contains(&w[0].as_str())).map(|w| w[1].as_str()).collect() };
-        let dry = || args.iter().any(|a| a == "--dry-run" || a.strip_prefix("--dry-run=").is_some_and(|v| v != "none" && v != "false"));
+        let after = |names: &[&str]| after(args, names);
+        // (cut short too: for what must not be missed)
+        let might = |names: &[&str]| args.iter().any(|a| names.iter().any(|n| short_for(a.split_once('=').map_or(a.as_str(), |a| a.0), n)));
+        let dry = || args.iter().take_while(|a| *a != "--").any(|a| a == "--dry-run" || a.strip_prefix("--dry-run=").is_some_and(|v| v != "none" && v != "false"));
         // "prettier@3", "@biomejs/biome"
         let name = name.split_once('@').map_or(name, |n| if n.0.is_empty() { name } else { n.0 });
         let plain = opts(args, "", &[]);
         if READERS.contains(&name) {
             // but for a program or a file they are told to use
-            return self.told(args, &["--pager", "--pre", "--hostname-bin", "--compress-program"]).or_else(|| match name {
-                "less" => writes(&opts(args, "oOpPjkbhtTxyz", &["--log-file", "--LOG-FILE"]).values(&["-o", "-O", "--log-file", "--LOG-FILE"])),
+            let into = INTO.iter().find(|i| i.0 == name).and_then(|(_, short, names)| writes(&opts(args, short, names).values(names)));
+            return self.told(args, &["--pager", "--pre", "--hostname-bin", "--compress-program"]).or(into).or_else(|| match name {
                 "man" => self.told(args, &["-P"]),
-                "date" => changes(flag(&["-s", "--set"])),
+                "mapfile" | "readarray" => self.told(args, &["-C"]),
+                // ("-us x"; not "-Iseconds" and "-v+1s")
+                "date" => changes(might(&["--set"]) || args.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.split(['I', 'd', 'f', 'r', 'v']).next().is_some_and(|a| a.contains('s')))),
                 "hostname" => changes(!plain.words.is_empty()),
+                "lipo" => writes(&after(&["-output", "-o"])),
+                "identify" => writes(&after(&["-write"])),
+                "file" => changes(plain.may(&["-C", "--compile"])),
+                "xq" => changes(plain.may(&["-i", "--in-place"])),
+                "journalctl" => changes(args.iter().any(|a| ["--vacuum", "--rotate", "--flush", "--sync"].iter().any(|f| a.starts_with(f)))),
+                "dmesg" => changes(plain.may(&["-c", "-C", "--clear", "--read-clear"])),
+                // a name that is looked up is told to its server
+                "dig" | "nslookup" | "host" | "whois" | "ping" => sends(self.tells(&plain.words)),
                 "export" | "declare" | "typeset" | "local" | "readonly" => args.iter().filter_map(|a| super::assignment(a)).find_map(|(k, v)| self.named(k, v)),
                 "alias" => args.iter().filter_map(|a| a.split_once('=')).find_map(|(_, v)| self.sub().line(v)),
                 _ => None,
@@ -289,12 +414,25 @@ impl Cx<'_> {
             }
             // where it copies to
             "cp" | "ln" | "install" | "rsync" | "scp" => {
-                let o = opts(args, "t", &["--target-directory"]);
+                let far = matches!(name, "rsync" | "scp");
+                let o = opts(args, match name { "rsync" => "efBTM", "scp" => "cDFiJloPSX", "install" => "tmogS", _ => "tS" }, &["--target-directory", "--rsh", "--rsync-path", "--log-file", "--backup-dir", "--partial-dir", "--suffix"]);
+                if let Some(why) = o.values(&["-e", "--rsh", "--rsync-path"]).iter().chain(o.values(&["-S"]).iter().filter(|_| name == "scp")).find_map(|v| if *v == "rsync" { None } else { self.connects(v) }).or_else(|| self.by_way(&o)) {
+                    return Some(why);
+                }
                 if name == "rsync" && (dry() || o.has(&["-n"])) {
                     return None;
                 }
-                let to = o.values(&["-t", "--target-directory"]).into_iter().next().or(o.words.last().copied().filter(|_| !xargs));
-                to.map_or_else(|| changes(true), |t| writes(&[t]))
+                if o.may(&["--remove-source-files"]) {
+                    return changes(true);
+                }
+                let to = o.values(&["-t", "--target-directory"]).into_iter().next().filter(|_| !far).or(o.words.last().copied());
+                // "host:x"
+                if far && to.is_some_and(|t| t.split_once(':').is_some_and(|(host, _)| !host.contains('/'))) {
+                    return sends(true);
+                }
+                // (a link with one name goes where the shell is)
+                let to = if name == "ln" && o.words.len() == 1 && !o.may(&["-t", "--target-directory"]) { Some("./link") } else { to };
+                writes(&o.values(&["--log-file", "--backup-dir", "--partial-dir"])).or_else(|| to.map_or_else(|| changes(true), |t| writes(&[t])))
             }
             "sed" | "gsed" => {
                 let o = opts(args, "ef", &["--expression", "--file"]);
@@ -306,7 +444,7 @@ impl Cx<'_> {
                 }
                 let Some(to) = code::sed(&script) else { return Some("sed: its script starts a command, or cannot be read".into()) };
                 let more = writes(&to.iter().map(String::as_str).collect::<Vec<_>>()).or_else(|| o.values(&["-f", "--file"]).iter().find_map(|f| self.script(f)));
-                if more.is_some() || !(flag(&["--in-place"]) || args.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.split('e').next().unwrap_or(a).contains(['i', 'I']))) {
+                if more.is_some() || !(might(&["--in-place"]) || args.iter().any(|a| a.starts_with('-') && !a.starts_with("--") && a.split('e').next().unwrap_or(a).contains(['i', 'I']))) {
                     return more;
                 }
                 let files: Vec<&str> = files.collect();
@@ -319,7 +457,8 @@ impl Cx<'_> {
                 if files.is_empty() && said.is_empty() {
                     said.extend(o.words.first());
                 }
-                if o.values(&["-i", "--include"]).iter().any(|f| f.contains("inplace")) {
+                // (gawk's -o, -p and -d write what they know of the program)
+                if o.values(&["-i", "--include"]).iter().any(|f| f.contains("inplace")) || o.may(&["-o", "-p", "-d", "--pretty-print", "--profile", "--dump-variables"]) {
                     return changes(true);
                 }
                 files.iter().find_map(|f| self.script(f)).or_else(|| said.iter().find_map(|t| match code::awk(t) {
@@ -327,9 +466,11 @@ impl Cx<'_> {
                     None => Some(format!("{name}: its program writes or starts something")),
                 }))
             }
+            "pandoc" if might(&["--filter", "--lua-filter", "--pdf-engine", "--extract-media", "--log"]) || plain.has(&["-F", "-L"]) => changes(true),
+            "dot" if plain.has(&["-O"]) => changes(!self.here()),
             "sort" | "tree" | "pandoc" | "dot" | "base64" => self.told(args, &["--compress-program"]).or_else(|| writes(&opts(args, "oktSTIPL", &["--output"]).values(&["-o", "--output"]))),
-            "uniq" | "xxd" => writes(opts(args, "fswcglos", &[]).words.get(1..).unwrap_or_default()),
-            "yq" if plain.has(&["-i", "--inplace", "-s", "--split-exp"]) => changes(true),
+            "uniq" | "xxd" => writes(opts(args, if name == "uniq" { "fsw" } else { "cglos" }, &["--skip-fields", "--skip-chars", "--check-chars"]).words.get(1..).unwrap_or_default()),
+            "yq" if plain.may(&["-i", "--inplace", "--in-place", "-s", "--split-exp", "--split-exp-file"]) => changes(true),
             "yq" => None,
             "openssl" => writes(&after(&["-out", "-keyout"])),
             "pdftotext" => writes(&[plain.words.get(1).copied().unwrap_or("text beside it")]),
@@ -339,62 +480,78 @@ impl Cx<'_> {
                 if args.iter().any(|a| a == "-delete") && (starts.is_empty() || !starts.iter().all(|p| self.temporary(p))) {
                     return changes(true);
                 }
-                writes(&after(&["-fprint", "-fprintf", "-fls"])).or_else(|| super::execs(args).into_iter().find_map(|r| {
+                writes(&after(&["-fprint", "-fprint0", "-fprintf", "-fls"])).or_else(|| super::execs(args).into_iter().find_map(|r| {
                     // what it hands on is where it looks
                     let r: Vec<String> = r.iter().map(|w| if w.contains("{}") { w.replace("{}", starts.first().unwrap_or(&".")) } else { w.clone() }).collect();
                     self.rest(&r)
                 }))
             }
-            "fd" | "fdfind" => args.iter().position(|a| matches!(a.as_str(), "-x" | "-X" | "--exec" | "--exec-batch")).and_then(|i| self.rest(&args[i + 1..])),
-            "tar" | "bsdtar" | "gtar" => {
-                if let Some(why) = self.told(args, &["-I", "--use-compress-program", "--to-command", "--checkpoint-action", "--rsh-command", "--info-script"]) {
-                    return Some(why);
-                }
-                let mode = args.first().map_or("", |a| a.trim_start_matches('-'));
-                let has = |c: char, long: &str| (mode.contains(c) && !args[0].starts_with("--")) || flag(&[long]);
-                let to = [after(&["-C", "--directory"]), after(&["-f", "--file"])];
-                if has('t', "--list") || flag(&["-O", "--to-stdout"]) {
-                    None
-                } else if has('x', "--extract") {
-                    if to[0].is_empty() { changes(!self.here()) } else { writes(&to[0]) }
-                } else {
-                    // (without a file: to its output)
-                    let file = to[1].first().copied().or(args.get(1).map(String::as_str).filter(|_| mode.ends_with('f')));
-                    file.and_then(|f| writes(&[f]))
-                }
-            }
+            "fd" | "fdfind" => fd(args).iter().find_map(|r| self.rest(r)),
+            "tar" | "bsdtar" | "gtar" => self.tar(name, args),
             "unzip" => {
-                let to = after(&["-d"]);
-                if plain.has(&["-l", "-p", "-t", "-v", "-Z"]) { None } else if to.is_empty() { changes(!self.here()) } else { writes(&to) }
+                let to = opts(args, "dP", &[]).values(&["-d"]);
+                // (-: lets it out of the folder)
+                if plain.has(&["-l", "-p", "-t", "-v", "-Z"]) { None } else if to.is_empty() { changes(!self.here()) } else if plain.has(&["-:"]) { changes(true) } else { writes(&to) }
             }
-            "gzip" | "gunzip" | "bzip2" | "bunzip2" | "xz" | "unxz" | "zstd" | "brotli" => if plain.has(&["-c", "-l", "-t", "--stdout", "--list", "--test"]) || plain.words.is_empty() { None } else { writes(&plain.words) },
-            "zip" => writes(&[plain.word(0)]),
+            "gzip" | "gunzip" | "pigz" | "bzip2" | "bunzip2" | "xz" | "unxz" | "lzma" | "zstd" | "unzstd" | "zstdmt" | "lz4" | "brotli" => {
+                let to = opts(args, "o", &["--output"]).values(&["-o", "--output"]);
+                if !to.is_empty() { writes(&to) } else if plain.has(&["-c", "-l", "-t", "--stdout", "--list", "--test"]) || plain.words.is_empty() { None } else { writes(&plain.words) }
+            }
+            "zip" => self.told(args, &["-TT", "--unzip-command"]).or_else(|| if plain.may(&["-m", "--move"]) { changes(true) } else { writes(&after(&["-O", "--out", "--output-file"])).or_else(|| writes(&[plain.word(0)])) }),
             // ---- the web and other machines ----
             "curl" => {
-                let o = opts(args, "AbcCdDeEFhHKmoPQrtTuUwxXyYz", &["--output", "--output-dir", "--request", "--cookie-jar", "--dump-header"]);
+                let o = opts(args, "AbcCdDeEFhHKmoPQrtTuUwxXyYz", &["--output", "--output-dir", "--request", "--cookie-jar", "--dump-header", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--data-ascii", "--form", "--form-string",
+                    "--upload-file", "--json", "--header", "--proxy-header", "--url", "--url-query", "--config", "--write-out", "--etag-save", "--hsts", "--alt-svc", "--trace", "--trace-ascii", "--stderr", "--libcurl", "--quote", "--prequote", "--postquote",
+                    "--variable", "--user", "--user-agent", "--cookie", "--referer", "--proxy", "--max-time", "--connect-timeout", "--retry", "--resolve", "--cacert", "--cert", "--key"]);
+                const DATA: &[&str] = &["-d", "--data", "--data-binary", "--data-ascii", "--json", "-F", "--form"];
                 let methods = o.values(&["-X", "--request"]);
-                let sends = o.has(&["-d", "-F", "-T", "--data", "--data-raw", "--data-binary", "--data-urlencode", "--data-ascii", "--form", "--form-string", "--upload-file", "--json"]) && !o.has(&["-G", "--get"]);
-                if methods.iter().any(|m| !matches!(m.to_ascii_uppercase().as_str(), "GET" | "HEAD" | "OPTIONS")) || (sends && !matches!(methods.first(), Some(&"GET"))) {
-                    return Some("curl: sends something".into());
+                let data = o.has(DATA) || o.has(&["--data-raw", "--data-urlencode", "--form-string"]);
+                // a file's contents, into the address or a header: "-G -d @key", "-H @key", "?k=$(base64 < key)"
+                let file = o.values(DATA).iter().chain(&o.values(&["-H", "--header", "--proxy-header", "-w", "--write-out"])).any(|v| v.starts_with('@'))
+                    || o.values(&["--data-urlencode", "--url-query", "--variable"]).iter().any(|v| v.split_once('@').is_some_and(|(k, _)| !k.contains('=')))
+                    || self.tells(&o.words) || self.tells(&o.values(&["--url", "--url-query", "-d", "--data", "--data-raw", "--data-urlencode"]));
+                let addresses = o.words.iter().chain(&o.values(&["--url"])).any(|u| ["gopher", "dict:", "telnet", "smtp", "mqtt"].iter().any(|s| u.to_ascii_lowercase().starts_with(s)));
+                if file || addresses || o.has(&["-T", "--upload-file", "-Q", "--quote", "--prequote", "--postquote"]) || methods.iter().any(|m| !matches!(m.to_ascii_uppercase().as_str(), "GET" | "HEAD" | "OPTIONS"))
+                    || (data && !o.may(&["-G", "--get"]) && methods.first() != Some(&"GET")) {
+                    return sends(true);
                 }
-                let dir = o.values(&["--output-dir"]);
-                if o.has(&["-O", "--remote-name", "--remote-name-all", "-J", "--remote-header-name"]) && dir.is_empty() && !self.here() {
-                    return changes(true);
+                if o.has(&["-K", "--config"]) || o.values(&["-w", "--write-out"]).iter().any(|v| v.contains("%output{")) {
+                    return Some("curl: is told by a file, or to write one".into());
                 }
-                writes(&dir).or_else(|| if dir.is_empty() { writes(&o.values(&["-o", "--output", "-c", "--cookie-jar", "-D", "--dump-header"])) } else { None })
+                let named = o.values(&["-o", "--output"]);
+                // (one behind the other: "--output-dir /tmp -o ../x")
+                let into: Vec<String> = match o.values(&["--output-dir"]).last() {
+                    Some(d) if named.is_empty() => vec![d.to_string()],
+                    Some(d) => named.iter().map(|f| format!("{d}/{f}")).collect(),
+                    None if o.may(&["-O", "--remote-name", "--remote-name-all", "-J", "--remote-header-name"]) && !self.here() => return changes(true),
+                    None => named.iter().map(|f| f.to_string()).collect(),
+                };
+                writes(&into.iter().map(String::as_str).collect::<Vec<_>>()).or_else(|| writes(&o.values(&["-c", "--cookie-jar", "-D", "--dump-header", "--etag-save", "--hsts", "--alt-svc", "--trace", "--trace-ascii", "--stderr", "--libcurl"])))
             }
             "wget" => {
-                let o = opts(args, "OPoaUtTwQeDlARXIi", &["--output-document", "--directory-prefix", "--output-file"]);
-                if o.has(&["--post-data", "--post-file", "--method", "--body-data", "--body-file"]) {
-                    return Some("wget: sends something".into());
+                let o = opts(args, "OPoaUtTwQeDlARXIi", &["--output-document", "--directory-prefix", "--output-file", "--append-output", "--execute", "--save-cookies", "--warc-file", "--hsts-file", "--rejected-log", "--use-askpass"]);
+                if o.may(&["--post-data", "--post-file", "--method", "--body-data", "--body-file"]) || self.tells(&o.words) {
+                    return sends(true);
+                }
+                // (a line of its settings: "-e robots=off")
+                if o.has(&["--use-askpass"]) || o.values(&["-e", "--execute"]).iter().any(|v| !v.trim_start().starts_with("robots")) {
+                    return changes(true);
                 }
                 let to = o.values(&["-O", "--output-document", "-P", "--directory-prefix"]);
-                if o.has(&["--spider"]) { None } else if to.is_empty() { changes(!self.here()) } else { writes(&to) }
+                writes(&o.values(&["-o", "--output-file", "-a", "--append-output", "--save-cookies", "--warc-file", "--hsts-file", "--rejected-log"])).or_else(|| if o.has(&["--spider"]) { None } else if to.is_empty() { changes(!self.here()) } else { writes(&to) })
             }
-            "http" | "https" | "xh" => changes(plain.words.iter().enumerate().any(|(i, w)| (i == 0 && !matches!(*w, "GET" | "HEAD" | "OPTIONS") && w.chars().all(|c| c.is_ascii_uppercase())) || (i > 0 && w.contains('=') && !w.contains("==") && !w.contains("://")))),
+            "http" | "https" | "xh" => {
+                let o = opts(args, "oajspAx", &["--output", "--session", "--auth", "--pretty", "--style", "--print", "--proxy", "--timeout"]);
+                // (what comes in is what it posts)
+                let fed = (s.piped || s.text.is_some() || s.from.as_deref().is_some_and(|f| f != "/dev/null")) && !flag(&["--ignore-stdin", "-I"]);
+                sends(fed || self.tells(&o.words) || o.words.iter().enumerate().any(|(i, w)| (i == 0 && !matches!(*w, "GET" | "HEAD" | "OPTIONS") && w.chars().all(|c| c.is_ascii_uppercase())) || (i > 0 && w.contains(['=', '@']) && !w.contains("==") && !w.contains("://"))))
+                    .or_else(|| if o.may(&["-d", "--download"]) && !o.has(&["-o", "--output"]) { changes(!self.here()) } else { writes(&o.values(&["-o", "--output"])) })
+            }
+            // is a port open: anything else goes over the line
+            "nc" | "ncat" | "netcat" => sends(!plain.has(&["-z"]) || plain.has(&["-e", "-c", "-l"])),
             "ssh" => {
                 let o = opts(args, "bcDEeFIiJLlmOopQRSWw", &[]);
-                if let Some(why) = o.values(&["-o"]).iter().filter_map(|v| v.split_once(['=', ' '])).filter(|(k, _)| k.to_ascii_lowercase().ends_with("command")).find_map(|(_, v)| self.sub().line(v)) {
+                if let Some(why) = self.by_way(&o) {
                     return Some(why);
                 }
                 // over there no path is the project's
@@ -418,7 +575,7 @@ impl Cx<'_> {
                 }
                 Cx { project: &PathBuf::from("/nowhere"), dir: None, ..self.sub() }.check(&rest, s, None)
             }
-            "codesign" => changes(!plain.has(&["-d", "-v", "--verify", "--display"])),
+            "codesign" => changes(!plain.has(&["-d", "-v", "--verify", "--display"]) || plain.may(&["-s", "-f", "--sign", "--force", "--remove-signature"])),
             "sysctl" => changes(plain.has(&["-w"]) || plain.words.iter().any(|w| w.contains('='))),
             "pmset" => changes(!flag(&["-g"])),
             "sips" => { let to = after(&["-o", "--out"]); if flag(&["-g", "--getProperty"]) && to.is_empty() { None } else if to.is_empty() { changes(true) } else { writes(&to) } }
@@ -447,9 +604,10 @@ impl Cx<'_> {
                 // what follows the verb, as it is written
                 let behind = || args.iter().position(|a| a == verb).map_or(&args[..0], |i| &args[i + 1..]);
                 match verb {
+                    "exec" | "x" | "dlx" => self.runner(behind()),
                     _ if dry() => None,
-                    "run" | "run-script" => changes(goal(sub)),
-                    "exec" | "x" | "dlx" => self.rest(tool(behind())),
+                    // (its script gets the words behind "--")
+                    "run" | "run-script" => changes(goal(sub) && !args.iter().any(|a| a == "--dry-run")),
                     "test" | "t" | "tst" | "start" | "build" | "ls" | "list" | "ll" | "la" | "outdated" | "view" | "info" | "why" | "explain" | "ping" | "whoami" | "root" | "prefix" | "bin" | "help" | "doctor" | "fund" | "search"
                         | "versions" | "licenses" | "node" | "ci" => None,
                     "audit" => changes(sub == "fix" || flag(&["--fix"])),
@@ -464,7 +622,7 @@ impl Cx<'_> {
                     v => changes(goal(v)),
                 }
             }
-            "npx" | "bunx" | "uvx" | "pipx" => self.rest(tool(args)),
+            "npx" | "bunx" | "uvx" | "pipx" => self.runner(args),
             "cargo" => {
                 let o = opts(args, "pFjZC", &["--package", "--features", "--manifest-path", "--target", "--jobs", "--bin", "--test", "--example", "--config", "--color"]);
                 let verb = o.words.iter().copied().find(|w| !w.starts_with('+')).unwrap_or_default();
@@ -491,14 +649,29 @@ impl Cx<'_> {
             // the formatters that write unless they are told to look
             "black" | "isort" | "rustfmt" | "taplo" | "dprint" => changes(!flag(&["--check", "--diff", "--check-only", "-c", "check"])),
             "ruff" | "biome" if plain.word(0) == "format" && name == "ruff" => changes(!flag(&["--check", "--diff"])),
+            // python's own: a second name is where it writes, and what it times is code
+            "json.tool" => writes(opts(args, "", &["--indent"]).words.get(1..).unwrap_or_default()),
+            "timeit" if args.iter().any(|a| code::writes("python", a)) => changes(true),
+            // a small shell of its own (cmake -E rm), and what a build puts elsewhere
+            "cmake" if flag(&["-E", "-P", "--install"]) || args.windows(2).any(|w| matches!(w[0].as_str(), "--target" | "-t") && goal(&w[1])) => changes(true),
+            "cc" | "gcc" | "g++" | "clang" | "clang++" | "rustc" if after(&["-o"]).iter().any(|f| !self.may_write(f) && !self.inside(self.resolve(f).as_deref(), false)) => writes(&after(&["-o"])),
             n if CHECKS.contains(&n) => {
                 let mends = plain.flags.iter().any(|(k, _)| MENDS.contains(&k.as_str()) && !(matches!(k.as_str(), "-i" | "-w") && !matches!(n, "prettier" | "gofmt" | "goimports" | "shfmt" | "clang-format")))
                     || (matches!(n, "jest" | "vitest" | "playwright") && plain.has(&["-u", "--update"])) || (n == "rubocop" && plain.has(&["-a", "-A"]));
                 changes(mends || goal(plain.word(0)))
             }
-            "uv" | "poetry" | "pdm" | "pipenv" | "hatch" | "rye" | "conda" | "mamba" | "bundle" | "dotenv" | "direnv" | "doppler" | "mise" | "asdf" | "nix" | "op" | "watch" if matches!(plain.word(0), "run" | "exec") || name == "watch" => {
-                let at = if name == "watch" { 0 } else { args.iter().position(|a| a == plain.word(0)).unwrap_or(0) + 1 };
-                self.rest(tool(&args[at..]))
+            "uv" | "poetry" | "pdm" | "pipenv" | "hatch" | "rye" | "conda" | "mamba" | "bundle" | "dotenv" | "direnv" | "doppler" | "mise" | "asdf" | "nix" | "op" if matches!(plain.word(0), "run" | "exec") => {
+                let at = args.iter().position(|a| a == plain.word(0)).unwrap_or(0) + 1;
+                // (direnv names its folder first)
+                self.rest(tool(&args[at..]).get(usize::from(name == "direnv")..).unwrap_or_default())
+            }
+            // the shell reads what it repeats
+            "watch" => {
+                let mut i = 0;
+                while args.get(i).is_some_and(|a| a.starts_with('-')) {
+                    i += if matches!(args[i].as_str(), "-n" | "--interval" | "-q" | "--equexit") { 2 } else { 1 };
+                }
+                self.sub().line(&args.get(i..).unwrap_or_default().join(" "))
             }
             "pip" | "pip3" | "uv" | "poetry" | "bundle" | "brew" | "conda" if plain.words.is_empty() => None,
             "deno" => match plain.word(0) {
@@ -526,7 +699,8 @@ impl Cx<'_> {
                     let module = args.get(i + 1)?;
                     // http.server, a module of the project's
                     let known = CHECKS.contains(&module.as_str()) || matches!(module.as_str(), "pip" | "black" | "isort" | "uv" | "poetry");
-                    return if known { self.rest(&args[i + 1..]) } else { changes(goal(module) || module == "venv" && !self.temporary(args.get(i + 2)?)) };
+                    let packs = matches!(module.as_str(), "zipfile" | "tarfile") && !flag(&["-l", "-t", "--list", "--test"]);
+                    return if known { self.rest(&args[i + 1..]) } else { changes(packs || goal(module) || module == "venv" && !self.temporary(args.get(i + 2)?)) };
                 }
                 let inline = opts(args, if python { "cWX" } else if n == "php" { "r" } else { "epErl" }, &["--eval", "--print", "--require", "--import", "--loader"]);
                 let text = inline.values(if python { &["-c"] } else if n == "php" { &["-r"] } else { &["-e", "-p", "-E", "--eval", "--print"] });
@@ -549,17 +723,42 @@ impl Cx<'_> {
             // ---- the system ----
             // only what the line itself started
             "kill" => changes(plain.words.is_empty() || !plain.words.iter().all(|w| w.starts_with(['%']) || *w == "$!" || self.own.contains(*w))),
-            "crontab" => changes(!plain.has(&["-l"])),
+            "crontab" => { let o = opts(args, "u", &[]); changes(!o.has(&["-l"]) || o.has(&["-r", "-e", "-i"]) || !o.words.is_empty()) }
+            // what is in the keychain, not the passwords themselves
+            "security" => match plain.word(0) {
+                "find-generic-password" | "find-internet-password" | "find-certificate" | "find-identity" | "verify-cert" | "show-keychain-info" | "error" | "help" => plain.has(&["-w", "-g"]).then(|| "security: hands out a password".into()),
+                "list-keychains" | "default-keychain" | "login-keychain" => changes(plain.has(&["-s"])),
+                _ => changes(true),
+            },
             "defaults" => changes(!matches!(plain.word(0), "read" | "domains" | "find" | "help" | "read-type")),
             "plutil" => changes(!plain.has(&["-p", "--lint"]) && !flag(&["-lint"])),
             "dpkg" => changes(!plain.has(&["-l", "-L", "-s", "-S"])),
             // ---- databases ----
             "sqlite3" | "duckdb" | "psql" | "mysql" | "mariadb" | "clickhouse-client" | "bq" => {
                 let o = opts(args, "cefdhpUu", &["--command", "--execute", "--file", "--query", "--host", "--port", "--dbname", "--username", "--user"]);
-                // (their flags are words behind one dash)
+                // (their flags are words behind one dash; the first word is the database)
                 if matches!(name, "sqlite3" | "duckdb") {
-                    let said: Vec<&str> = args.iter().map(String::as_str).filter(|a| !a.starts_with('-')).skip(1).chain(s.text.as_deref()).collect();
-                    return changes(!flag(&["-readonly"]) && !sql(&said.join(" ; ")));
+                    let (mut words, mut said, mut i) = (vec![], vec![], 0);
+                    while let Some(a) = args.get(i) {
+                        i += 1;
+                        match a.trim_start_matches('-') {
+                            _ if !a.starts_with('-') => words.push(a.as_str()),
+                            "cmd" | "c" | "s" => { said.extend(args.get(i).map(String::as_str)); i += 1; }
+                            "init" | "f" | "A" | "archive" | "ui" => return changes(true),
+                            "separator" | "nullvalue" | "newline" | "vfs" | "maxsize" | "mmap" | "escape" => i += 1,
+                            _ => {}
+                        }
+                    }
+                    said.extend(words.into_iter().skip(1).chain(s.text.as_deref()));
+                    // (a database opened to read still has a shell: ".shell rm x")
+                    let own = said.iter().flat_map(|t| t.split([';', '\n'])).filter_map(|l| l.split_whitespace().next()).filter(|w| w.starts_with('.')).all(|w| shell(&w.to_ascii_lowercase()));
+                    return changes(!(flag(&["-readonly", "--readonly"]) && own && !said.is_empty()) && !sql(&said.join(" ; ")));
+                }
+                if let Some(why) = self.told(args, &["--pager"]).or_else(|| writes(&opts(args, "cefdhpUuoL", &["--output", "--log-file", "--tee"]).values(&["-o", "-L", "--output", "--log-file", "--tee"]))) {
+                    return Some(why);
+                }
+                if name == "bq" && args.iter().any(|a| ["--destination", "--append", "--replace", "--schedule"].iter().any(|f| a.starts_with(f))) {
+                    return changes(true);
                 }
                 if o.has(&["-l", "--list", "--version"]) || (name == "bq" && matches!(o.word(0), "ls" | "show" | "head")) {
                     return None;
@@ -574,13 +773,13 @@ impl Cx<'_> {
             // ---- everything else, by its words ----
             _ if self.own.contains(name) => None,
             _ if word.contains('/') && !word.starts_with("/usr/") && !word.starts_with("/bin/") && !word.starts_with("/opt/") && (self.temporary(word) || !(word.contains("node_modules/.bin/") || word.contains("venv/bin/"))) => self.script(word),
-            _ if (args.len() == 1 && matches!(args[0].as_str(), "--version" | "-V" | "-v" | "-h" | "version" | "help")) || flag(&["--help"]) => None,
+            _ if (args.len() == 1 && matches!(args[0].as_str(), "--version" | "-V" | "-v" | "-h" | "version" | "help")) || helps(name, args) => None,
             _ => {
                 let o = opts(args, "nRl", &["--namespace", "--context", "--kubeconfig", "--profile", "--region", "--project", "--output", "--host", "--file", "--config"]);
                 let builds = matches!(name, "docker" | "podman") && o.words.iter().take(2).any(|w| *w == "build") && !flag(&["--push"]);
                 // (its words are names: "logs deploy/x")
                 let logs = matches!(name, "docker" | "podman" | "kubectl") && o.word(0) == "logs";
-                (!builds && !logs && !dry() && !reads(&o.words)).then(|| format!("{name}: not known to only read"))
+                (!builds && !logs && (!dry() || RUNNERS.contains(&name)) && !reads(&o.words)).then(|| format!("{name}: not known to only read"))
             }
         }
     }
@@ -589,22 +788,22 @@ impl Cx<'_> {
         let (i, at) = self.git_at(args);
         let verb = args.get(i)?.as_str();
         let rest = &args[i + 1..];
-        let o = opts(rest, "", &[]);
+        let o = opts(rest, "", &["--sort", "--format", "--message"]);
         let first = o.words.first().copied();
         let has = |names: &[&str]| rest.iter().any(|a| names.contains(&a.split_once('=').map_or(a.as_str(), |a| a.0)));
-        let to: Vec<&str> = rest.iter().filter_map(|a| a.strip_prefix("--output=").or(a.strip_prefix("--output-directory="))).chain(rest.windows(2).filter(|w| w[0].starts_with("--output") && !w[0].contains('=') || w[0] == "-o" && matches!(verb, "archive" | "format-patch")).map(|w| w[1].as_str())).collect();
+        let to: Vec<&str> = rest.iter().filter_map(|a| a.split_once('=').filter(|(k, _)| short_for(k, "--output") || short_for(k, "--output-directory")).map(|a| a.1)).chain(rest.windows(2).filter(|w| short_for(&w[0], "--output") || short_for(&w[0], "--output-directory") || w[0] == "-o" && matches!(verb, "archive" | "format-patch")).map(|w| w[1].as_str())).collect();
         if let Some(f) = to.iter().find(|f| !self.may_write(f)) {
             return Some(format!("git {verb}: writes {f}"));
         }
         // a program of its own ("difftool -x", "fetch --upload-pack")
-        if let Some(why) = self.told(rest, &["--extcmd", "--upload-pack", "--exec", "--open-files-in-pager"]).or_else(|| if verb == "difftool" { self.told(rest, &["-x"]) } else { None }) {
+        if let Some(why) = self.told(rest, &["--extcmd", "--upload-pack", "--exec", "--open-files-in-pager"]).or_else(|| match verb { "difftool" => self.told(rest, &["-x"]), "clone" => self.told(rest, &["-u"]).or_else(|| after(rest, &["-c", "--config"]).iter().filter_map(|c| c.split_once('=')).find_map(|(k, v)| self.setting(k, v))), _ => None }) {
             return Some(why);
         }
         if verb == "grep" && rest.iter().any(|a| a.starts_with("-O")) {
             return Some("git grep: opens what it finds".into());
         }
         let lists = has(&["-l", "--list", "--contains", "--no-contains", "--merged", "--no-merged", "--points-at", "--show-current", "--get", "--get-all", "--get-regexp", "-a", "-r", "-v", "-vv"]);
-        let changes = has(&["-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy", "-f", "--force", "--unset", "--unset-all", "--add", "--replace-all", "-e", "--edit", "-u", "--set-upstream-to"]);
+        let changes = o.may(&["-d", "-D", "--delete", "-m", "-M", "--move", "-c", "-C", "--copy", "-f", "--force", "--unset", "--unset-all", "--add", "--replace-all", "-e", "--edit", "-u", "--set-upstream-to"]);
         let reads = match verb {
             // "origin main:main" moves a branch of the user's
             "fetch" => !o.words.iter().skip(1).filter_map(|r| r.split_once(':')).any(|(_, to)| !to.starts_with("refs/remotes/")),
@@ -622,12 +821,76 @@ impl Cx<'_> {
             "push" | "add" | "clean" | "rm" | "mv" if has(&["-n"]) => true,
             _ => false,
         };
-        if reads || has(&["--dry-run", "--help"]) {
+        // (not a message's text, nor a word for a command of its own: "commit -m --help", "bisect run x --dry-run")
+        let dry = matches!(verb, "push" | "pull" | "fetch" | "add" | "rm" | "mv" | "clean" | "commit" | "prune" | "remote" | "worktree" | "notes" | "send-email" | "lfs")
+            && rest.iter().take_while(|a| *a != "--").enumerate().any(|(i, a)| a == "--dry-run" && !(i > 0 && (rest[i - 1].starts_with('-') && !rest[i - 1].starts_with("--") && rest[i - 1].ends_with(['m', 'F', 'C', 'c', 't']) || matches!(rest[i - 1].as_str(), "--message" | "--file"))));
+        if reads || dry || rest.first().is_some_and(|a| a == "--help") {
             return None;
         }
         // a repository of its own in a temporary folder
         let mine = at.is_some_and(|p| self.temporary(&p.to_string_lossy())) || (matches!(verb, "clone" | "init") && o.words.last().is_some_and(|d| self.temporary(d)));
         (verb == "push" || !mine).then(|| format!("git {verb}: changes the repository"))
+    }
+
+    /// A command's files, where one is not to be written.
+    fn not_writable(&self, name: &str, files: &[&str]) -> Option<String> {
+        files.iter().find(|f| !self.may_write(f)).map(|f| format!("{name}: writes {f}"))
+    }
+
+    /// Whether words that go out hold a file's contents, by themselves or by a variable the line filled with them.
+    fn tells(&self, words: &[&str]) -> bool {
+        words.iter().any(|w| contents(w) || self.own.iter().filter_map(|o| o.strip_prefix('<')).any(|k| w.contains(&format!("${{{k}")) || w.match_indices(&format!("${k}")).any(|(i, m)| !w[i + m.len()..].starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_'))))
+    }
+
+    /// What ssh and scp start on their way: "-o ProxyCommand=...".
+    fn by_way(&self, o: &Opts) -> Option<String> {
+        o.values(&["-o"]).iter().filter_map(|v| v.split_once(['=', ' '])).filter(|(k, _)| k.to_ascii_lowercase().ends_with("command")).find_map(|(_, v)| self.sub().line(v))
+    }
+
+    /// What npx, npm exec and the like run: a tool with its words, or a line of its own (`-c`).
+    fn runner(&self, args: &[String]) -> Option<String> {
+        let rest = tool(args);
+        match args[..args.len() - rest.len()].iter().find(|a| *a == "-c" || short_for(a.split_once('=').map_or(a, |a| a.0), "--call")) {
+            Some(a) => self.sub().line(a.split_once('=').map(|a| a.1).or(rest.first().map(String::as_str)).unwrap_or_default()),
+            None => self.rest(rest),
+        }
+    }
+
+    /// tar: what it does stands in any of its flags, or in its first word without a dash ("xzfC a.tgz dir").
+    fn tar(&self, name: &str, args: &[String]) -> Option<String> {
+        const VALUES: &str = "CfTXbIKNVgF";
+        let (mut line, mut rest): (Vec<String>, _) = (vec![], args);
+        if let Some(first) = args.first().filter(|a| !a.starts_with('-')) {
+            rest = &args[1..];
+            for c in first.chars() {
+                line.push(format!("-{c}"));
+                if VALUES.contains(c) && let Some((v, r)) = rest.split_first() {
+                    line.push(v.clone());
+                    rest = r;
+                }
+            }
+        }
+        line.extend(rest.iter().cloned());
+        let o = opts(&line, VALUES, &["--file", "--directory", "--files-from", "--exclude", "--exclude-from", "--transform", "--strip-components", "--owner", "--group", "--mode", "--mtime", "--format", "--use-compress-program", "--to-command", "--checkpoint-action",
+            "--rsh-command", "--rmt-command", "--info-script", "--new-volume-script", "--listed-incremental", "--index-file"]);
+        let runs = o.values(&["-I", "-F", "--use-compress-program", "--to-command", "--rsh-command", "--rmt-command", "--info-script", "--new-volume-script"]).into_iter().chain(o.values(&["--checkpoint-action"]).into_iter().filter_map(|v| v.strip_prefix("exec=")));
+        if let Some(why) = runs.into_iter().find_map(|r| self.sub().line(r)).or_else(|| self.not_writable(name, &o.values(&["-g", "--listed-incremental", "--index-file"]))) {
+            return Some(why);
+        }
+        let changes = |what: bool| what.then(|| format!("{name}: changes something"));
+        if o.may(&["-x", "--extract", "--get"]) {
+            if o.has(&["-O", "--to-stdout"]) {
+                return None;
+            }
+            // (each -C from where the one before it led; -P: where the archive says)
+            let to = o.values(&["-C", "--directory"]).iter().fold(String::from("."), |at, d| if d.starts_with(['/', '~', '$']) { d.to_string() } else { format!("{at}/{d}") });
+            changes(o.may(&["-P", "--absolute-names", "--absolute-paths"])).or_else(|| if to == "." { changes(!self.here()) } else { self.not_writable(name, &[&to]) }).or_else(|| self.not_writable(name, &o.values(&["--one-top-level"])))
+        } else if o.has(&["-t", "--list"]) {
+            None
+        } else {
+            // (without a file: to its output)
+            changes(o.may(&["--remove-files"])).or_else(|| self.not_writable(name, &o.values(&["-f", "--file"])))
+        }
     }
 
     /// Past git's own options (-C dir, -c key=value, --git-dir=...): the place of its command, and the folder it works in.
@@ -650,11 +913,22 @@ impl Cx<'_> {
     }
 }
 
+/// The words behind these flags, where they are not read as letters.
+fn after<'a>(args: &'a [String], names: &[&str]) -> Vec<&'a str> {
+    args.windows(2).filter(|w| names.contains(&w[0].as_str())).map(|w| w[1].as_str()).collect()
+}
+
+/// A question for a command's own help: "x y --help", with nothing on the line but its names.
+fn helps(name: &str, args: &[String]) -> bool {
+    let Some((last, before)) = args.split_last() else { return false };
+    last == "--help" && before.len() < 4 && !RUNNERS.contains(&name) && before.iter().all(|a| a.starts_with(|c: char| c.is_ascii_alphabetic()) && a.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ':')))
+}
+
 /// Past a runner's own flags to the tool: "npx --yes -p typescript tsc", "uv run --with x pytest".
 fn tool(args: &[String]) -> &[String] {
     let mut i = 0;
     while args.get(i).is_some_and(|a| a.starts_with('-')) {
-        i += if matches!(args[i].as_str(), "-p" | "--package" | "--with" | "--python" | "--extra" | "--group" | "--project" | "--directory" | "-n" | "--interval" | "-e" | "--env" | "--from" | "-c" | "--name") { 2 } else { 1 };
+        i += if matches!(args[i].as_str(), "-p" | "--package" | "--with" | "--python" | "--extra" | "--group" | "--project" | "--directory" | "-n" | "-e" | "--env" | "--env-file" | "--from" | "--name") { 2 } else { 1 };
     }
     args.get(i..).unwrap_or_default()
 }

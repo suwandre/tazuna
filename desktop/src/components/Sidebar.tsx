@@ -35,6 +35,16 @@ const press = (go?: () => void) => ({
   onKeyDown: (e: React.KeyboardEvent) => { if ((e.key === "Enter" || e.key === " ") && e.target === e.currentTarget) { e.preventDefault(); go?.(); } },
 });
 
+/** "Nov 3", from one formatter for all rows: a new one each time took 65 µs, and every saved conversation's age is worded
+ * at every piece of a reply (3,000 of them: 200 ms). Made anew when the computer's time zone moves. */
+let dates: { zone: number; f: Intl.DateTimeFormat } | undefined;
+function dateName(d: Date): string {
+  if (Number.isNaN(d.getTime())) return "";
+  const zone = new Date().getTimezoneOffset();
+  if (dates?.zone !== zone) dates = { zone, f: new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric" }) };
+  return dates.f.format(d);
+}
+
 /** "now", "5m", "3h", "2d", "Nov 3": how long since a conversation last ran. */
 export function age(at?: number, now = Date.now() / 1000): string {
   if (!at) return "";
@@ -43,7 +53,7 @@ export function age(at?: number, now = Date.now() / 1000): string {
   if (s < 3600) return `${Math.floor(s / 60)}m`;
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   if (s < 7 * 86400) return `${Math.floor(s / 86400)}d`;
-  return new Date(at * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  return dateName(new Date(at * 1000));
 }
 
 /** The day a conversation last ran, in the user's own time: the saved list's groups (until desktop 0.1.94 one "Recent", an
@@ -78,7 +88,7 @@ export function when(at?: number, now = Date.now()): string {
     case "Today": return age(at, now / 1000);
     case "Yesterday": return clock(d);
     case "This week": return d.toLocaleDateString([], { weekday: "short" });
-    default: return d.toLocaleDateString([], { month: "short", day: "numeric" });
+    default: return dateName(d);
   }
 }
 

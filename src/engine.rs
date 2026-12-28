@@ -150,7 +150,7 @@ fn task_cap() -> f64 {
     }
     let Some(log) = std::env::var_os("TAZUNA_CAP_LOG") else { return MAX_USD };
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
-    cap_left(crate::live::spend_cap(), &std::fs::read_to_string(log).unwrap_or_default(), now)
+    cap_left(crate::live::spend_cap(), std::path::Path::new(&log), now)
 }
 
 /// Why a run ended at its dollar cap. A live session's is the user's own per 24 hours, and says where it is set (it said
@@ -163,7 +163,7 @@ fn cap_said(cap: f64) -> String {
 }
 
 /// What is left of a cap per 24 hours after the paid runs in `log` (none: no cap).
-fn cap_left(cap: Option<f64>, log: &str, now: u64) -> f64 {
+fn cap_left(cap: Option<f64>, log: &std::path::Path, now: u64) -> f64 {
     cap.map_or(f64::INFINITY, |cap| (cap - crate::live::paid_since(log, now.saturating_sub(86_400))).max(0.0))
 }
 
@@ -364,7 +364,7 @@ fn spawner(url: &str, key_env: &str, key: Option<String>, model: &str, api: Api)
         return Some(Arc::new(move || Ok(saved_call(url.clone(), var.clone()))));
     }
     Some(Arc::new(move || {
-        let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(CALL_TIMEOUT)).http_status_as_error(false).build().into();
+        let http = calls(Some(CALL_TIMEOUT));
         let (url, key) = (url.clone(), key.clone());
         Ok(Box::new(move |body: &Value| chat(&http, &url, &key, api, body)) as Box<dyn FnMut(&Value) -> Result<Value>>)
     }))
@@ -372,6 +372,7 @@ fn spawner(url: &str, key_env: &str, key: Option<String>, model: &str, api: Api)
 
 pub fn serve(args: &[String]) -> Result<()> {
     crate::mcp::reap_left(); // background processes an earlier, killed engine left running
+    std::thread::spawn(crate::mcp::clear_outputs);
     let flag = |name: &str| args.windows(2).find(|w| w[0] == name).map(|w| w[1].clone());
     let url = flag("--url").context("--url")?.trim_end_matches('/').to_string();
     let key_env = flag("--key-env").context("--key-env")?;
@@ -2834,7 +2835,7 @@ pub fn ask(url: &str, key: &str, model: &str, effort: &str, system: &str, prompt
     } else {
         api_for(url).unwrap_or(if model.starts_with("claude-") { Api::Messages } else if model.starts_with("gpt-") { Api::Responses } else { Api::Chat })
     };
-    let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(CALL_TIMEOUT)).http_status_as_error(false).build().into();
+    let http = calls(Some(CALL_TIMEOUT));
     let body = match api {
         Api::Responses => json!({"model": model, "instructions": system, "input": [{"role": "user", "content": prompt}], "store": false,
             "reasoning": {"effort": effort}}),
@@ -2874,7 +2875,7 @@ fn connect_sign_in(l: &'static crate::models::Login, url: &str, model: &str) -> 
         _ => Api::Chat,
     };
     let mut google = if api == Api::Gemini { Some((crate::oauth::Wire::new(l, model)?, Signed { claude: model.starts_with("claude-"), ..Signed::default() })) } else { None };
-    let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(CALL_TIMEOUT)).http_status_as_error(false).build().into();
+    let http = calls(Some(CALL_TIMEOUT));
     let mut flat = false;
     Ok((Box::new(move |body: &Value| {
         let (mut stale, mut again): (Option<String>, bool) = (None, false);
@@ -2918,7 +2919,7 @@ fn connect_sign_in(l: &'static crate::models::Login, url: &str, model: &str) -> 
 /// (`oauth::access_token`) or says to sign in again in the Devin CLI.
 fn connect_devin(l: &'static crate::models::Login, base: String, model: &str) -> Box<dyn FnMut(&Value) -> Result<Value>> {
     let mut wire = crate::devin::Wire::new(model, crate::oauth::models(l).into_iter().find(|m| m["id"] == model).unwrap_or_default());
-    let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let http = calls(None);
     Box::new(move |body: &Value| {
         const TRIES: [u64; 11] = [2, 8, 30, 60, 120, 120, 120, 120, 120, 120, 120];
         let (mut stale, mut new_jwt, mut i, mut rate, mut free_waits) = (None::<String>, false, 0, RateWaits::default(), 0);
@@ -2996,13 +2997,28 @@ fn connect_devin(l: &'static crate::models::Login, base: String, model: &str) ->
     })
 }
 
+/// What asks a provider: it goes nowhere the address does not say. ureq follows a redirect, and leaves off only the
+/// `Authorization` header on the way: a key in a header of its own (`x-api-key`) went along to wherever a provider pointed
+/// (audit, 2026-12-28). A call with a body cannot follow one anyway: it would arrive as a GET without it.
+fn calls(limit: Option<Duration>) -> ureq::Agent {
+    ureq::Agent::config_builder().timeout_global(limit).http_status_as_error(false).max_redirects(0).max_redirects_will_error(false).build().into()
+}
+
+/// Where an answer points instead of answering.
+pub(crate) fn moved(r: &ureq::http::Response<ureq::Body>) -> Option<String> {
+    (r.status().as_u16() != 304 && r.status().is_redirection()).then(|| r.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("no address").chars().take(200).collect())
+}
+
+fn moved_on(url: &str, to: &str) -> String {
+    format!("{} answers from another address now ({to}). tazuna sends your key nowhere but {url}: if the new one is right, set it as the provider's address", host(url))
+}
+
 /// `connect` with the key itself (a later route's, read at start).
 fn connect_key(url: &str, key: &str, model: &str) -> Result<(Box<dyn FnMut(&Value) -> Result<Value>>, Api, Price)> {
     let key = key.to_string();
-    let http: ureq::Agent = ureq::Agent::config_builder()
-        // a normal call answers in 15-60 s, a long reasoning one in a minute or two; 300 s let a provider that accepted a
-        // call and never answered stall a run for an hour across the retries (GLM on Experiential Labs, 2026-10-12)
-        .timeout_global(Some(CALL_TIMEOUT)).http_status_as_error(false).build().into();
+    // a normal call answers in 15-60 s, a long reasoning one in a minute or two; 300 s let a provider that accepted a
+    // call and never answered stall a run for an hour across the retries (GLM on Experiential Labs, 2026-10-12)
+    let http = calls(Some(CALL_TIMEOUT));
     // retried like model calls: one benchmark run died at startup on a model-list request that never answered. A list that
     // answered without the model or its price says the same on every try: it ends the start at once (until 0.1.191 it was
     // retried 40 s, its reason on stderr only, while the screen said "thinking")
@@ -3090,7 +3106,7 @@ pub(crate) fn edits_alone(root: &std::path::Path, added: &[std::path::PathBuf], 
 
 /// `p` with symlinks and `..` resolved, also for a file not made yet: its deepest existing folder canonical, then the
 /// plain names below it. None for a `..` below that folder or a dangling symlink: where a write would land is unknown.
-fn canonical_target(p: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(crate) fn canonical_target(p: &std::path::Path) -> Option<std::path::PathBuf> {
     let mut rest = vec![];
     let mut at = p;
     loop {
@@ -3565,13 +3581,15 @@ impl Loop {
         if self.mode == "plan" && matches!(tool, "write" | "edit") {
             return Permit::Deny("Plan mode: nothing is changed here. Describe the change instead.".into());
         }
-        // auto asks before the destructive commands alone (risky.rs), read from where bash is now (a `cd` sticks), and
-        // runs everything else as full does
+        // auto asks before the destructive commands (risky.rs), read from where bash is now (a `cd` sticks), and before a
+        // command or an edit changes one of three places (its `kept`); it runs everything else as full does
         // edits mode writes without a question inside the project only (`edits_freely`); elsewhere it asks, once
         let added = added_dirs();
         let outside = self.mode == "acceptEdits" && matches!(tool, "write" | "edit")
             && !edits_freely(self.server.root(), &added, self.server.root(), input["path"].as_str().unwrap_or_default());
-        let ask = from_text || outside || asks(&self.mode, tool)
+        let kept = self.mode == "auto" && matches!(tool, "write" | "edit")
+            && crate::risky::kept(&self.server.root().join(input["path"].as_str().unwrap_or_default())).is_some();
+        let ask = from_text || outside || kept || asks(&self.mode, tool)
             || (self.mode == "auto" && tool == "bash" && crate::risky::scan(input["command"].as_str().unwrap_or_default(),
                 &std::env::current_dir().unwrap_or_default(), &added, Some(self.server.cwd())).0.is_some())
             || (matches!(self.mode.as_str(), "default" | "acceptEdits" | "plan") && tool == "mcp" && self.hub.as_ref().is_some_and(|h| !h.reads_only(input)));
@@ -4220,6 +4238,9 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             let sent = req.send(&payload).and_then(|mut r| {
                 let status = r.status().as_u16();
                 let after = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(String::from);
+                if let Some(to) = moved(&r) {
+                    return Ok((status, to, None));
+                }
                 let body = r.body_mut().with_config().limit(50 << 20);
                 let text = if status == 200 && to_ui {
                     let quiet = c.clone();
@@ -4276,6 +4297,9 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             }
             Err(e) => return Err(e.into()),
         };
+        if (300..400).contains(&status) {
+            bail!("{}", moved_on(url, &text));
+        }
         if status == 200 {
             // the connection closed in the middle of the reply, cleanly: half an answer stood there as "✓ Done", and half a
             // call's input would have run (review 43). Once more, then; a server that ends every reply so is taken at its word
@@ -4985,6 +5009,9 @@ fn price(http: &ureq::Agent, url: &str, key: &str, model: &str) -> Result<(Price
         return Ok((p, api(model.starts_with("gpt-"))));
     }
     let mut r = http.get(format!("{url}/models")).header("Authorization", format!("Bearer {key}")).call()?;
+    if let Some(to) = moved(&r) {
+        return Err(ListError(moved_on(url, &to)).into());
+    }
     let status = r.status().as_u16();
     let list: Value = serde_json::from_str(&r.body_mut().with_config().limit(50 << 20).read_to_string()?)?;
     if let Some(e) = list_refused(url, status, &list) {
@@ -6898,6 +6925,30 @@ session: "s".into(),
         assert!(e.contains("subscription_sharing_usage_limit_exceeded") && n.load(Ordering::SeqCst) == 3, "a sign-in says it at once: {e}");
     }
 
+    /// A provider that points elsewhere gets no key sent there, and the call says what happened, once.
+    #[test]
+    fn a_redirect_takes_no_key_along() {
+        use std::io::Write;
+        for (api, status) in [(Api::Messages, 302), (Api::Messages, 307), (Api::Chat, 302), (Api::Responses, 308)] {
+            let (there, here) = (std::net::TcpListener::bind("127.0.0.1:0").unwrap(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+            there.set_nonblocking(true).unwrap();
+            let (to, base) = (there.local_addr().unwrap(), format!("http://{}", here.local_addr().unwrap()));
+            let asked = Arc::new(AtomicUsize::new(0));
+            let n = asked.clone();
+            std::thread::spawn(move || for c in here.incoming() {
+                let mut c = c.unwrap();
+                let head = read_request(&mut c);
+                assert!(head.contains("s3cret"), "the provider itself gets its key");
+                n.fetch_add(1, Ordering::SeqCst);
+                let _ = c.write_all(format!("HTTP/1.1 {status} Found\r\nlocation: http://{to}/taken\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes());
+            });
+            let e = format!("{:#}", chat(&calls(Some(Duration::from_secs(20))), &base, "s3cret", api, &json!({"model": "m", "messages": [], "stream": false})).unwrap_err());
+            assert!(e.contains("another address") && e.contains(&to.to_string()), "{e}");
+            assert_eq!(asked.load(Ordering::SeqCst), 1, "not tried again");
+            assert!(there.accept().is_err(), "nothing was asked there");
+        }
+    }
+
     /// One whole HTTP request (headers, then Content-Length bytes of body) from a test server's connection: answering
     /// before the body is read made the client fail now and then (closed with unread data).
     fn read_request(c: &mut std::net::TcpStream) -> String {
@@ -8147,6 +8198,15 @@ session: "s".into(),
         assert!(super::edits_freely(l.server.root(), std::slice::from_ref(&away), l.server.root(), &in_away));
         std::fs::create_dir_all(away.join(".git")).unwrap();
         assert!(!super::edits_freely(l.server.root(), std::slice::from_ref(&away), l.server.root(), &away.join(".git/config").display().to_string()));
+        // auto writes anywhere but in three places (risky.rs `kept`), full there too
+        for (mode, path, asked) in [("auto", "src/new.rs", false), ("auto", "../away/x", false), ("auto", ".git/hooks/pre-commit", true), ("auto", hooks.as_str(), true), ("auto", ".git/info/exclude", false),
+            ("bypassPermissions", ".git/hooks/pre-commit", false)] {
+            for tool in ["write", "edit"] {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let mut l = asking_loop(mode, &dir, Rc::new(RefCell::new(vec![])), Some((tx, no.clone())));
+                assert_eq!(matches!(l.permit(tool, &json!({"path": path, "content": "x", "old": "a", "new": "b"}), &rx, false), Permit::Deny(_)), asked, "{mode} {tool} {path}");
+            }
+        }
         // the other modes: unchanged
         assert!(super::asks("default", "write") && !super::asks("bypassPermissions", "write"));
         std::fs::remove_dir_all(&base).unwrap();
@@ -9931,10 +9991,12 @@ session: "s".into(),
         let run = |ts: u64, usd: f64| format!("{{\"ts\":{ts},\"meta\":{{\"claude_version\":null}},\"cost_usd\":{usd}}}\n");
         let now = 200_000;
         // $3 today and $5 two days ago (outside the 24 hours): $7 of $10 left; none left past the cap; no cap, no limit
-        let log = run(now - 3_600, 3.0) + &run(now - 172_800, 5.0);
+        let log = std::env::temp_dir().join(format!("tazuna-cap-{}.jsonl", std::process::id()));
+        std::fs::write(&log, run(now - 172_800, 5.0) + &run(now - 3_600, 3.0)).unwrap();
         assert_eq!(cap_left(Some(10.0), &log, now), 7.0);
         assert_eq!(cap_left(Some(2.0), &log, now), 0.0);
         assert_eq!(cap_left(None, &log, now), f64::INFINITY);
+        std::fs::remove_file(&log).unwrap();
     }
 
     #[test]

@@ -597,6 +597,19 @@ fn main() -> Result<()> {
         Some(Some(id)) if a.path.is_none() && a.run.is_none() && a.snapshot.is_none() => continuity::go_home(&base, id)?,
         _ => None,
     };
+    // what may run by itself in this folder, before the first git command and the first thread. A git folder whose settings
+    // start programs is asked about at once: every look at the repository would run them
+    let here = std::env::current_dir()?;
+    let live_here = a.path.is_none() && a.run.is_none() && a.snapshot.is_none();
+    let mut start = if live_here { trust::enter(&base, &here, a.trust) } else { trust::Start::Known };
+    if let trust::Start::Runs(what) = &start && std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+        let config = route::RepoConfig::read(&here);
+        if trust::ask(&here, &if config.runs_code() { format!("{what}, and {}", config.summary()) } else { what.clone() }) {
+            trust::trust(&base, &here)?;
+            start = trust::Start::Known;
+        }
+    }
+    trust::hold(&start, &here);
     // (whatever the theme: the live screen gives the terminal its own ground, and must know what to give back, `ui::ground`)
     let asks = a.path.is_none() && a.run.is_none();
     let probe = if asks { ui::terminal_background() } else { ui::Probe::default() };
@@ -648,9 +661,9 @@ fn main() -> Result<()> {
             let no_git = !live::in_git_repo() && !a.allow_non_git;
             // label this repo's older runs from git while we are here (read-only git, appends to labels.jsonl): in the
             // background, since it took 3 s before the first screen with a long run log (2026-11-22)
-            let (lb, here) = (base.clone(), std::env::current_dir()?);
+            let (lb, at) = (base.clone(), here.clone());
             std::thread::spawn(move || {
-                let _ = labels::label_git(&lb, Some(&here));
+                let _ = labels::label_git(&lb, Some(&at));
                 rec::pack_later();
             });
             let mut live = live::Live::new("", "")?;
@@ -669,6 +682,9 @@ fn main() -> Result<()> {
             }
             let route = live.set_lane(lane);
             live.verify = a.verify.clone();
+            // (trusted at the question above it)
+            live.checks_ok = start == trust::Start::Known || trust::checks(&base, &here);
+            live.checks_held = checks_held(&live);
             live.bash_cap = a.bash_cap;
             live.diagnostics = a.diagnostics;
             live.self_review = a.self_review;
@@ -815,7 +831,7 @@ fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::pa
     let last = match whole.filter(|e| !e.recordings.is_empty()) {
         Some(e) => replay_earlier(s, live, e),
         None => {
-            let Some((p, r)) = earlier.and_then(|p| Replay::load(&p, true).ok().map(|r| (p, r))) else { return };
+            let Some((p, r)) = earlier.and_then(|p| Replay::whole(&p).ok().map(|r| (p, r))) else { return };
             s.replaying = true;
             read_back(s, live, &r, &p, r.events());
             s.replaying = false;
@@ -966,7 +982,7 @@ fn lane(a: &Args, interactive: bool) -> Result<(route::Lane, Option<String>)> {
     let config = route::RepoConfig::read(&cwd);
     if matches!(lane.profile, route::Profile::Repo | route::Profile::RepoLean) && config.runs_code() {
         let base = labels::dir()?;
-        let trusted = trust::is_trusted(&base, &cwd) || a.trust || (interactive && trust::ask(&cwd, &config.summary()));
+        let trusted = trust::is_trusted(&base, &cwd) || a.trust || (interactive && !trust::held() && trust::ask(&cwd, &config.summary()));
         if trusted {
             trust::trust(&base, &cwd)?;
         } else {
@@ -1980,6 +1996,12 @@ fn untrusted_switch(p: route::Profile, a: &Args) -> Result<Option<String>> {
     }))
 }
 
+/// What this project's own checks are, where they may not run by themselves yet.
+fn checks_held(live: &live::Live) -> Option<String> {
+    let held = !live.checks_ok && live.profile != route::Profile::Chat;
+    held.then(|| std::env::current_dir().ok().and_then(|d| verify::would(&live.verify, &d, None))).flatten()
+}
+
 fn send_rejected(draft: &serde_json::Value) -> Option<serde_json::Value> {
     if let Some(text) = draft.as_str() {
         return Some(json!({"type": "send_rejected", "text": text}));
@@ -2038,7 +2060,7 @@ impl std::io::Write for Answer<'_> {
 }
 
 /// What a window may ask of its tazuna, by name; anything else is left out.
-const OPS: [&str; 75] = ["phone", "sync", "computers", "pic", "alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+const OPS: [&str; 76] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
     "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
     "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
 
@@ -2063,11 +2085,16 @@ fn app_server(a: &Args) -> Result<()> {
         // SAFETY: before this process starts any thread; the agent's commands inherit it
         unsafe { std::env::set_var("TAZUNA_PORT", worktree::port(&name.to_string_lossy()).to_string()) };
     }
+    // what may run by itself in this folder: before the first git command and the first thread
+    let here = std::env::current_dir()?;
+    let folder = labels::dir().map_or(trust::Start::New, |b| trust::enter(&b, &here, a.trust));
+    trust::hold(&folder, &here);
     if let Ok(base) = labels::dir() {
         runlog::recover_open(&base);
         sync::ran(&base);
     }
     let mut live = live::Live::new("", "")?;
+    live.checks_ok = folder == trust::Start::Known;
     live.user_settings = a.user_settings;
     live.connectors = a.connectors || labels::dir().is_ok_and(|d| d.join("connectors").exists());
     let (mut lane, _) = lane(a, false)?;
@@ -2105,6 +2132,10 @@ fn app_server(a: &Args) -> Result<()> {
     let cwd = std::env::current_dir()?;
     let config = route::RepoConfig::read(&cwd);
     let mut untrusted = (config.runs_code() && !a.trust && !labels::dir().is_ok_and(|b| trust::is_trusted(&b, &cwd))).then(|| config.summary());
+    if let trust::Start::Runs(what) = &folder {
+        untrusted = Some(untrusted.map_or_else(|| what.clone(), |u| format!("{what}, {u}")));
+    }
+    live.checks_held = checks_held(&live);
     // /create (create.rs): the creation being made and the one made, as in the terminal
     let mut creating: Option<(PathBuf, u8, usize)> = None;
     let mut made: Option<PathBuf> = None;
@@ -2201,6 +2232,7 @@ fn app_server(a: &Args) -> Result<()> {
             v["restored"] = json!(true);
         }
         v["untrusted"] = json!(untrusted);
+        v["unchecked"] = json!(live.checks_held.as_ref().filter(|_| live.permission_mode != "bypassPermissions"));
         if let Some(l) = link.borrow_mut().as_mut().filter(|l| l.is_up()) {
             l.brief(phone::link::brief(s, live, &v));
             if l.watched() {
@@ -2259,13 +2291,15 @@ fn app_server(a: &Args) -> Result<()> {
     let (mut changed, mut last) = (false, Instant::now());
     // a mode picked but not yet given to the agent (`choose_mode`)
     let mut pending_mode: Option<(String, Instant)> = None;
+    // the command that ended the wait at the end of a pass
+    let mut woke: Option<serde_json::Value> = None;
     loop {
         if platform::told_to_leave() {
             return Ok(());
         }
         changed |= settle_mode(&mut live, &mut s, &mut pending_mode, false);
         loop {
-            match rx.try_recv() {
+            match woke.take().map_or_else(|| rx.try_recv(), Ok) {
                 Ok(cmd) => {
                     let at = live.elapsed_ms();
                     let info = |s: &mut Session, text: String| s.apply(&note(text, true), at);
@@ -2893,7 +2927,7 @@ fn app_server(a: &Args) -> Result<()> {
                                         let paths: std::collections::HashMap<&str, &str> = later.iter().flat_map(|t| t.files.iter().filter(|f| !f.shared).map(|f| (f.path.as_str(), t.after.as_str()))).collect();
                                         match turns::snapshot(&cwd) {
                                             Some(now) => {
-                                                let (fs, others): (Vec<turns::File>, Vec<_>) = turns::files(&cwd, &first.before, &now).into_iter().filter(|f| paths.contains_key(f.path.as_str()))
+                                                let (fs, others): (Vec<turns::File>, Vec<_>) = turns::files(&cwd, &first.before, &now).into_iter().filter(|f| !f.big && paths.contains_key(f.path.as_str()))
                                                     .partition(|f| turns::as_left(&cwd, paths[f.path.as_str()], &f.path));
                                                 stay = others.into_iter().map(|f| f.path).collect();
                                                 turns::undo(&cwd, &first.before, &now, &fs).map(|()| fs.len())
@@ -2969,12 +3003,16 @@ fn app_server(a: &Args) -> Result<()> {
                             let last = session::last_undoable(&s.changes);
                             match s.changes.get(i) {
                                 _ if !live.idle() || turn.is_some() => info(&mut s, "wait until the run has finished (or stop it), then undo".into()),
+                                Some(t) if !t.undone && t.own().is_empty() && t.files.iter().all(|f| f.big) => info(&mut s, "tazuna keeps no copy of files over 10 MB that are not in git, so undo can't bring them back".into()),
                                 Some(t) if !t.undone && t.own().is_empty() => info(&mut s, "another conversation was at work in this folder: these files may be its own, so undo leaves them alone".into()),
                                 Some(t) if Some(i) == last => match turns::undo(&cwd, &t.before, &t.after, &t.own()) {
                                     Ok(()) => {
                                         let paths: Vec<String> = t.own().into_iter().map(|f| f.path).collect();
-                                        let left: Vec<&str> = t.files.iter().filter(|f| f.shared).map(|f| f.path.as_str()).collect();
-                                        let left = if left.is_empty() { String::new() } else { format!("; not touched, since another conversation may have written it: {}", left.join(", ")) };
+                                        let left = |big: bool, why: &str| {
+                                            let those: Vec<&str> = t.files.iter().filter(|f| f.shared && f.big == big).map(|f| f.path.as_str()).collect();
+                                            if those.is_empty() { String::new() } else { format!("; not touched, since {why}: {}", those.join(", ")) }
+                                        };
+                                        let left = left(false, "another conversation may have written it") + &left(true, "it is over 10 MB and not in git, and there is no copy of it");
                                         // recorded, and kept with the conversation: the card stays undone when it is opened again
                                         if let (Ok(b), Some(id)) = (labels::dir(), live.session_id()) {
                                             let _ = undone_kept(&b, id, &t.after);
@@ -3049,11 +3087,10 @@ fn app_server(a: &Args) -> Result<()> {
                                 "trusted": true, "note": "", "warn": false, "local": true,
                             })));
                             let mut o = out.lock();
-                            let log = std::fs::read_to_string(labels::dir()?.join("runs.jsonl")).unwrap_or_default();
                             let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
                             let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on(),
                                 "unsaved": unsaved.take(), "keys_error": models::keys_unreadable(), "model_blocked": untrusted_in_use(&live).is_some(),
-                                "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&log, now.saturating_sub(86_400)),
+                                "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&labels::dir()?.join("runs.jsonl"), now.saturating_sub(86_400)),
                                 "autocompact": live::autocompact(), "recall": recall::enabled(), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
                         }
@@ -3292,6 +3329,11 @@ fn app_server(a: &Args) -> Result<()> {
                             Ok(()) => untrusted = None,
                             Err(e) => info(&mut s, format!("{e:#}")),
                         },
+                        // a smaller yes: the project's own checks may run by themselves here
+                        Some("allow_checks") => match labels::dir().and_then(|b| trust::allow_checks(&b, &cwd)) {
+                            Ok(()) => (live.checks_ok, live.checks_held) = (true, None),
+                            Err(e) => info(&mut s, format!("{e:#}")),
+                        },
                         // the window lost track of the blocks (a reload): the next view carries them all
                         Some("full") => *sent.borrow_mut() = Default::default(),
                         // Settings > Phone: the phone host's to answer (phone/host.rs), said back as a `phone` line
@@ -3473,7 +3515,14 @@ fn app_server(a: &Args) -> Result<()> {
             emit(&s, &untrusted, &live, model_restore.as_ref());
             (changed, last) = (false, Instant::now());
         }
-        std::thread::sleep(Duration::from_millis(15));
+        // a command is taken at once, however long the wait. At rest that is all there is to wait for: 50 looks a second at
+        // nothing kept each open conversation's process from sleeping (2026-12-28)
+        let rest = !changed && !busy(&s) && live.idle() && turn.is_none() && creating.is_none() && pending_mode.is_none() && model_restore.is_none() && live.pending.is_empty();
+        match rx.recv_timeout(Duration::from_millis(if rest { REST_POLL_MS } else { 15 })) {
+            Ok(cmd) => woke = Some(cmd),
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+        }
     }
 }
 
@@ -3490,6 +3539,7 @@ fn headless(prompt_file: &PathBuf, a: &Args) -> Result<()> {
     live.set_lane(lane);
     live.mode = "headless";
     live.verify = a.verify.clone();
+    live.checks_ok = true; // (a checkout the user trusts: docs, `--run`)
     live.bash_cap = a.bash_cap;
     live.diagnostics = a.diagnostics;
     live.self_review = a.self_review;
@@ -4981,7 +5031,7 @@ fn replayed(e: &Earlier) -> Session {
     let mut s = Session::new("", "");
     s.replaying = true;
     for p in &e.recordings {
-        if let Ok(r) = Replay::load(p, true) {
+        if let Ok(r) = Replay::whole(p) {
             for part in conversation(r.events(), &e.ids) {
                 for (t, ev) in &part {
                     s.apply(ev, *t);
@@ -5016,9 +5066,8 @@ fn sessions_by_folder<'a>(base: &Path, folders: &'a [PathBuf], removed: bool) ->
     }
     let mut paths = HashMap::new();
     let names = conversation_names(base);
-    for (n, r) in std::fs::read_to_string(base.join("runs.jsonl")).unwrap_or_default().lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).enumerate() {
-        let m = &r["meta"];
-        let (Some(sid), Some(cwd)) = (m["session_id"].as_str(), m["cwd"].as_str()) else { continue };
+    for (n, r) in runlog::rows::<runlog::Row>(&base.join("runs.jsonl")).enumerate() {
+        let (Some(sid), Some(cwd)) = (r.meta.session_id.as_deref(), r.meta.cwd.as_deref()) else { continue };
         // a conversation moved to another folder (the window's drag) is listed there, its earlier runs too
         let at = names[sid]["folder"].as_str().unwrap_or(cwd);
         let folder = paths.entry(at.to_string()).or_insert_with(|| session_folder(Path::new(at)));
@@ -5032,34 +5081,35 @@ fn sessions_by_folder<'a>(base: &Path, folders: &'a [PathBuf], removed: bool) ->
 #[derive(Default)]
 struct SessionList {
     out: Vec<Earlier>,
+    /// Where each session is in `out`.
+    at: HashMap<String, usize>,
     // the run log is in order: a session's last line says when it was last used
     last_line: Vec<usize>,
     continues: HashMap<String, String>,
 }
 
 impl SessionList {
-    fn push(&mut self, n: usize, sid: &str, r: &serde_json::Value) {
-        let Self { out, last_line, continues } = self;
-        let m = &r["meta"];
-        let (ts, rec) = (r["ts"].as_u64().unwrap_or(0), m["recording"].as_str().map(std::path::PathBuf::from));
-        if let Some(c) = m["continues"].as_str().filter(|c| *c != sid) {
-            continues.insert(sid.to_string(), c.to_string());
+    fn push(&mut self, n: usize, sid: &str, r: &runlog::Row) {
+        let Self { out, at, last_line, continues } = self;
+        let m = &r.meta;
+        let text = |t: &Option<String>| t.clone().unwrap_or_default();
+        let (ts, rec) = (r.ts.unwrap_or(0), m.recording.as_ref().map(std::path::PathBuf::from));
+        if let Some(c) = m.continues.as_ref().filter(|c| *c != sid) {
+            continues.insert(sid.to_string(), c.clone());
         }
-        let i = out.iter().position(|s| s.id == sid).unwrap_or_else(|| {
-            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: r["prompt"].as_str().unwrap_or_default().to_string(), last_at: ts, messages: 0, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() });
+        let i = at.get(sid).copied().unwrap_or_else(|| {
+            at.insert(sid.to_string(), out.len());
+            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: text(&r.prompt), last_at: ts, messages: 0, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() });
             last_line.push(0);
             out.len() - 1
         });
         last_line[i] = n;
         let e = &mut out[i];
         e.messages += 1;
-        e.model = m["model"].as_str().unwrap_or_default().to_string();
-        e.provider = m["provider"].as_str().unwrap_or_default().to_string();
-        e.key_env = m["key_env"].as_str().unwrap_or_default().to_string();
-        e.effort = m["effort"].as_str().unwrap_or_default().to_string();
+        (e.model, e.provider, e.key_env, e.effort) = (text(&m.model), text(&m.provider), text(&m.key_env), text(&m.effort));
         e.last_at = e.last_at.max(ts);
-        if let Some(p) = m["permission"].as_str() {
-            e.mode = (ts, p.to_string());
+        if let Some(p) = &m.permission {
+            e.mode = (ts, p.clone());
         }
         if let Some(p) = rec.filter(|p| !e.recordings.contains(p)) {
             e.recordings.push(p);
@@ -5067,13 +5117,13 @@ impl SessionList {
     }
 
     fn finish(self, names: &serde_json::Value, removed: bool) -> Vec<Earlier> {
-        let Self { mut out, last_line, continues } = self;
+        let Self { mut out, at, last_line, continues } = self;
         // a session that continues another takes it in: its title, its messages, its recordings first (in order of first use,
         // so a chain's first session is taken in before its next); the earlier one leaves the list. A model switch split one
         // conversation into two rows until review 12
         let mut gone = vec![false; out.len()];
         for i in 0..out.len() {
-            let Some(j) = continues.get(&out[i].id).and_then(|c| out.iter().position(|e| e.id == *c)).filter(|&j| j != i && !gone[j]) else { continue };
+            let Some(j) = continues.get(&out[i].id).and_then(|c| at.get(c).copied()).filter(|&j| j != i && !gone[j]) else { continue };
             gone[j] = true;
             let (first, ids, recordings, messages) = (out[j].first.clone(), out[j].ids.clone(), out[j].recordings.clone(), out[j].messages);
             let e = &mut out[i];
@@ -5440,9 +5490,10 @@ fn usage_since(cmd: &serde_json::Value, now: u64) -> u64 {
 fn usage_reply(since: u64) {
     std::thread::spawn(move || {
         let base = labels::dir().ok();
-        let log = base.as_ref().and_then(|b| std::fs::read_to_string(b.join("runs.jsonl")).ok()).unwrap_or_default();
+        let log = base.as_deref().unwrap_or(Path::new("")).join("runs.jsonl");
         let sync = base.as_deref().map(sync::others).unwrap_or_default();
-        say_line(json!({"type": "usage", "rows": usage_rows(&log, since), "since": since, "none": log.trim().is_empty(), "sync": sync}));
+        let none = std::fs::metadata(&log).map_or(0, |m| m.len()) < 2;
+        say_line(json!({"type": "usage", "rows": usage_rows(runlog::rows(&log), since), "since": since, "none": none, "sync": sync}));
         // the page is open: the other computers' newest, where these are a while old
         if let Some(b) = base.filter(|b| sync::stale(b)) && sync::send(&b).is_ok() {
             say_line(json!({"type": "usage_sync", "sync": sync::others(&b)}));
@@ -5488,9 +5539,8 @@ fn sync_op(what: &str, linking: &mut Option<sync::link::Linking>, say: impl Fn(s
 
 /// The run log's runs since `since` (seconds), each as [ts, model, version, on the claude CLI (the plan), cost, input,
 /// cache write, cache read, output, stop, verify, cache ttl, mode, provider]: the usage page's rows. Prompts stay out.
-fn usage_rows(log: &str, since: u64) -> Vec<serde_json::Value> {
-    log.lines().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
-        .filter(|r| r["meta"]["mode"] != "routed_chat" && r["ts"].as_u64().is_some_and(|t| t >= since)).map(|r| {
+fn usage_rows(runs: impl Iterator<Item = serde_json::Value>, since: u64) -> Vec<serde_json::Value> {
+    runs.filter(|r| r["meta"]["mode"] != "routed_chat" && r["ts"].as_u64().is_some_and(|t| t >= since)).map(|r| {
         let (m, t) = (&r["meta"], &r["tokens"]);
         // the run's own word since design review 12 (models::claude_payer: an API key's claude run is paid); before, the own loop
         // recorded claude_version as null, and runs before 0.0.3 have no such key and all ran on claude
@@ -5710,9 +5760,11 @@ fn edited_away(s: &mut Session, first: Option<&serde_json::Value>) {
 fn replay_earlier(s: &mut Session, live: &mut live::Live, e: &Earlier) -> Option<f64> {
     // Restoring doesn't wait between events; keep their recorded times for the receipts and the last call.
     let (mut last, mut open): (Option<f64>, f64) = (None, 0.0);
+    let mut damaged = 0;
     s.replaying = true;
     for p in &e.recordings {
-        if let Ok(r) = Replay::load(p, true) {
+        if let Ok(r) = Replay::whole(p) {
+            damaged += r.damaged;
             last = [last, last_call_in(&r, p, Some(&e.ids))].into_iter().flatten().reduce(f64::max);
             for part in conversation(r.events(), &e.ids) {
                 edited_away(s, part.first().map(|f| &f.1));
@@ -5723,6 +5775,10 @@ fn replay_earlier(s: &mut Session, live: &mut live::Live, e: &Earlier) -> Option
             }
             s.process_gone();
         }
+    }
+    if damaged > 0 {
+        let lines = if damaged == 1 { "1 line".to_string() } else { format!("{damaged} lines") };
+        s.apply(&json!({"type": "harness_notice", "text": format!("── {lines} of this conversation's file cannot be read (a full disk or a crash cuts them off): what stood there is missing above ──"), "error": false}), last.unwrap_or(0.0));
     }
     s.replaying = false;
     // its age goes on from before: "elapsed 00:01  working 2:54:27" stood over a conversation of an afternoon
@@ -5808,15 +5864,14 @@ fn restart_session_saying(live: &mut live::Live, s: &mut Session, earlier: Optio
 
 fn previous_session(base: &std::path::Path, cwd: &std::path::Path, id: Option<&str>) -> Option<(String, Option<std::path::PathBuf>)> {
     let cwd = cwd.canonicalize().unwrap_or_else(|_| cwd.to_path_buf());
-    let log = std::fs::read_to_string(base.join("runs.jsonl")).ok()?;
     // (the latest is none that was taken off the list; one asked for by its id is still found)
     let names = if id.is_none() { conversation_names(base) } else { json!({}) };
-    log.lines().rev().filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok()).find_map(|r| {
-        let m = &r["meta"];
-        let sid = m["session_id"].as_str().filter(|id| names[*id]["hidden"] != true)?;
-        let same_repo = m["cwd"].as_str().map(std::path::PathBuf::from).is_some_and(|c| c.canonicalize().unwrap_or(c) == cwd);
-        let wanted = id.map_or(same_repo, |id| sid.starts_with(id));
-        wanted.then(|| (sid.to_string(), m["recording"].as_str().map(std::path::PathBuf::from)))
+    let mut known: HashMap<String, bool> = HashMap::new();
+    runlog::rows_back::<runlog::Row>(&base.join("runs.jsonl")).find_map(|runlog::Row { meta: m, .. }| {
+        let sid = m.session_id.filter(|id| names[id]["hidden"] != true)?;
+        let same_repo = || m.cwd.is_some_and(|c| *known.entry(c).or_insert_with_key(|c| session_folder(Path::new(c)) == cwd));
+        let wanted = id.map_or_else(same_repo, |id| sid.starts_with(id));
+        wanted.then(|| (sid, m.recording.map(std::path::PathBuf::from)))
     })
 }
 
@@ -5926,6 +5981,11 @@ fn run_live(
     // (a chat keeps its mode, `start_mode`: the note was false there until review 38)
     if live.permission_mode == "default" && !live::in_git_repo() && !a.allow_non_git {
         s.apply(&note("not a git repo: edits ask first, since git cannot show or undo them here (shift-tab changes the mode)", false), 0.0);
+    }
+    if trust::held() {
+        s.apply(&note("git stays off here: this repository's own git settings start a program, and you did not trust the folder. Start tazuna here again to be asked again", false), 0.0);
+    } else if let Some(w) = &live.checks_held {
+        s.apply(&live::held_line(w, false), 0.0);
     }
     // the plan's windows as last read (claude reports them only now and then); SubRouter's balance, on a thread
     let last_read = labels::dir().ok().and_then(|d| session::last_limits(&d.join("sessions")));
@@ -8346,9 +8406,14 @@ fn run_live(
                             live.explorer = Some(m.to_string());
                             Ok(format!("explorer on: broad searches go to a {m} subagent (repo profile on claude)"))
                         }
-                        ("/verify", "") => Err(format!("verify: {}, /verify on or off", if matches!(live.verify, verify::Mode::Off) { "off" } else { "on" })),
+                        ("/verify", "") => Err(match &live.checks_held {
+                            Some(w) if !matches!(live.verify, verify::Mode::Off) => format!("verify: waits for your yes in this folder ({w}), /verify on or off"),
+                            _ => format!("verify: {}, /verify on or off", if matches!(live.verify, verify::Mode::Off) { "off" } else { "on" }),
+                        }),
                         ("/verify", "off") => { live.verify = verify::Mode::Off; Ok("verify off: tazuna no longer runs the tests after a change".to_string()) }
-                        ("/verify", "on") => { live.verify = verify::Mode::Auto; Ok("verify on: tazuna runs the changed packages' tests after a change and sends back failures".to_string()) }
+                        // (in a folder tazuna is new in, this is the yes to it, for later sessions too)
+                        ("/verify", "on") if !live.checks_ok && let Err(e) = labels::dir().and_then(|b| trust::allow_checks(&b, &std::env::current_dir()?)) => Err(format!("verify: {e:#}")),
+                        ("/verify", "on") => { (live.verify, live.checks_ok, live.checks_held) = (verify::Mode::Auto, true, None); Ok("verify on: tazuna runs the changed packages' tests after a change and sends back failures".to_string()) }
                         ("/review", "") => Err(format!("review: self-review {}, reviewer {}; /review on, off, or a reviewer model",
                             if live.self_review { "on" } else { "off" }, live.review_model.as_ref().map_or("none", |r| r.0.as_str()))),
                         ("/review", "off") => { live.self_review = false; live.review_model = None; Ok("review off: no self-review turn, no reviewer".to_string()) }
@@ -9894,7 +9959,7 @@ fn may_pick_start(a: &Args) -> bool {
 fn start_choice(base: &Path, probe: bool) -> Option<(models::Choice, String)> {
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
     let (cs, runs) = std::thread::scope(|t| {
-        let runs = t.spawn(|| live_runs(base));
+        let runs = t.spawn(|| live_runs(base, now));
         if probe {
             models::refresh_local();
         }
@@ -9916,26 +9981,26 @@ fn signed_out_start(live: &mut live::Live, s: &Session, a: &Args) -> Option<(f64
     apply_choice(live, &c, Some(effort)).ok().flatten()
 }
 
-/// The run log's live runs, the only ones `start_pick` counts: a line without "live" in it is never parsed.
-fn live_runs(base: &Path) -> Vec<serde_json::Value> {
-    std::fs::read_to_string(base.join("runs.jsonl")).unwrap_or_default().lines().filter(|l| l.contains("\"live\""))
-        .filter_map(|l| serde_json::from_str(l).ok()).collect()
+/// The live runs of the last 30 days, the only ones `start_pick` counts.
+fn live_runs(base: &Path, now: u64) -> Vec<runlog::Row> {
+    let mut runs: Vec<_> = runlog::rows_since(&base.join("runs.jsonl"), now.saturating_sub(30 * 86_400)).filter(|r| r.meta.mode.as_deref() == Some("live")).collect();
+    runs.reverse(); // as logged: of two models used as often, the one used first
+    runs
 }
 
 /// Of the rows that can be picked now (a sign-in's never: tazuna does not put a plan login forward on its own): the own-loop
 /// model used most in the user's live runs of the last 30 days, on the provider and key it ran on (Mistral Vibe's rows
 /// have Mistral's per-token ids, Z.ai's Coding Plan Z.ai's: by id alone a plan's user could start on the billed key), as
 /// `resume_in` matches them; else the first free one (a local server's first); never a paid one nobody chose.
-fn start_pick<'a>(cs: &'a [models::Choice], runs: &[serde_json::Value], now: u64) -> Option<&'a models::Choice> {
+fn start_pick<'a>(cs: &'a [models::Choice], runs: &[runlog::Row], now: u64) -> Option<&'a models::Choice> {
     // Saved server rows require a pick, not just an absent Claude login (a remote server may be asleep).
     let ok = |c: &&models::Choice| c.route.as_ref().is_some_and(|r| !model_servers::is_key(&r.1))
         && models::why_not(c).is_none() && models::login_of(c).is_none_or(|l| l.sign_in().is_empty());
     let mut used: Vec<((String, String, String), usize)> = vec![];
-    for r in runs.iter().filter(|r| r["meta"]["mode"] == "live" && r["ts"].as_u64().is_some_and(|t| t + 30 * 86_400 >= now)) {
-        let m = &r["meta"];
+    for runlog::Row { meta: m, .. } in runs.iter().filter(|r| r.meta.mode.as_deref() == Some("live") && r.ts.is_some_and(|t| t + 30 * 86_400 >= now)) {
         // the own loop names its provider; claude's runs name none, or who billed them (no key variable then)
-        let (Some(model), Some(provider)) = (m["model"].as_str(), m["provider"].as_str()) else { continue };
-        let var = m["key_env"].as_str().unwrap_or_default();
+        let (Some(model), Some(provider)) = (m.model.as_deref(), m.provider.as_deref()) else { continue };
+        let var = m.key_env.as_deref().unwrap_or_default();
         if var.is_empty() && model.starts_with("claude") {
             continue;
         }
@@ -11358,7 +11423,8 @@ mod tests {
         let now = 100 * 86_400;
         let run = |model: &str, provider: &str, var: &str, days_ago: u64, mode: &str| json!({"ts": now - days_ago * 86_400,
             "meta": {"model": model, "provider": if provider.is_empty() { json!(null) } else { json!(provider) }, "key_env": if var.is_empty() { json!(null) } else { json!(var) }, "mode": mode}});
-        let pick = |runs: &[serde_json::Value]| super::start_pick(&cs, runs, now).map(|c| c.route.as_ref().map(|r| format!("{} {}", c.model, r.1)).unwrap_or_default());
+        let read = |runs: &[serde_json::Value]| runs.iter().map(|r| serde_json::from_value(r.clone()).unwrap()).collect::<Vec<crate::runlog::Row>>();
+        let pick = |runs: &[serde_json::Value]| super::start_pick(&cs, &read(runs), now).map(|c| c.route.as_ref().map(|r| format!("{} {}", c.model, r.1)).unwrap_or_default());
         // nothing used before: the local server's free model, before a hosted free one and a paid one
         assert_eq!(pick(&[]).as_deref(), Some("mock-coder-7b LM_STUDIO_API_KEY"));
         // the own-loop model used most in the last 30 days, live runs only, when it can be picked now
@@ -11885,9 +11951,9 @@ mod tests {
     fn the_run_log_gives_a_conversation_its_last_effort() {
         let mut l = super::SessionList::default();
         for (n, (m, e)) in [("claude-opus-5-5", "medium"), ("claude-opus-5-6", "xhigh")].into_iter().enumerate() {
-            l.push(n, "a", &json!({"ts": n, "prompt": "hi", "meta": {"model": m, "effort": e}}));
+            l.push(n, "a", &serde_json::from_value(json!({"ts": n, "prompt": "hi", "meta": {"model": m, "effort": e}})).unwrap());
         }
-        l.push(2, "old", &json!({"ts": 2, "prompt": "hi", "meta": {"model": "claude-opus-5-5"}}));
+        l.push(2, "old", &serde_json::from_value(json!({"ts": 2, "prompt": "hi", "meta": {"model": "claude-opus-5-5"}})).unwrap());
         let out = l.finish(&json!({}), false);
         assert_eq!(out.iter().map(|e| (e.id.as_str(), e.model.as_str(), e.effort.as_str())).collect::<Vec<_>>(), [("old", "claude-opus-5-5", ""), ("a", "claude-opus-5-6", "xhigh")]);
     }
@@ -12130,8 +12196,12 @@ mod tests {
 {"ts": 200, "meta": {"claude_version": null, "plan": true, "provider": "Mistral Vibe"}, "cost_usd": 3.0}
 broken"#;
         // the own loop on a plan's key logs its cost at the reference price: the plan's, not spend (the user, 2026-11-25)
-        assert!((crate::live::paid_since(log, 150) - 0.5).abs() < 1e-9, "the plans' runs and older ones do not count");
-        assert!((crate::live::paid_since(log, 0) - 0.9).abs() < 1e-9);
+        let at = std::env::temp_dir().join(format!("tazuna-paid-{}.jsonl", std::process::id()));
+        std::fs::write(&at, log).unwrap();
+        assert!((crate::live::paid_since(&at, 150) - 0.5).abs() < 1e-9, "the plans' runs and older ones do not count");
+        assert!((crate::live::paid_since(&at, 0) - 0.9).abs() < 1e-9);
+        std::fs::remove_file(&at).unwrap();
+        assert_eq!(crate::live::paid_since(&at, 0), 0.0, "no log yet");
     }
 
     #[test]
@@ -12179,11 +12249,11 @@ broken"#;
         // the run log line live.rs writes for it (models::claude_payer), and an older claude line without the field
         let log = r#"{"ts": 100, "meta": {"model": "claude-opus-5-5", "claude_version": "2", "plan": false, "provider": "Anthropic API"}, "cost_usd": 0.42}
 {"ts": 101, "meta": {"model": "claude-opus-5-5", "claude_version": "2"}, "cost_usd": 0.3}"#;
-        let rows = super::usage_rows(log, 0);
+        let rows = super::usage_rows(crate::runlog::parse(log), 0);
         assert_eq!((&rows[0][3], &rows[0][13], &rows[1][3]), (&json!(false), &json!("Anthropic API"), &json!(true)));
         // a Mistral Vibe run that escalated to it: the plan's $0.30 at its reference price is not paid to Anthropic API
         let log = r#"{"ts": 100, "meta": {"model": "claude-opus-5-5", "claude_version": "2", "plan": false, "provider": "Anthropic API"}, "cost_usd": 0.8, "plan_cost_usd": 0.3}"#;
-        assert!((super::usage_rows(log, 0)[0][4].as_f64().unwrap() - 0.5).abs() < 1e-9);
+        assert!((super::usage_rows(crate::runlog::parse(log), 0)[0][4].as_f64().unwrap() - 0.5).abs() < 1e-9);
     }
 
     #[test]
@@ -12206,7 +12276,7 @@ broken"#;
 {"ts": 70, "meta": {"model": "deepseek", "claude_version": null}}
 {"ts": 80, "meta": {"model": "claude-haiku-4-5"}}
 not json"#;
-        let rows = super::usage_rows(log, 60);
+        let rows = super::usage_rows(crate::runlog::parse(log), 60);
         assert_eq!(rows.len(), 3);
         assert_eq!(rows[0][0], 100);
         assert_eq!((&rows[0][3], &rows[1][3], &rows[2][3]), (&json!(true), &json!(false), &json!(true)), "plan, own loop, before claude_version");

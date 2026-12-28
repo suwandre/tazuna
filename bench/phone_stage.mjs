@@ -166,7 +166,9 @@ export function relayHere(port) {
 
 /** `web`: the folder of the phone's page, served by the host. `more`: into the environment. `project`: its folder's name. */
 export async function stage(exe, web, more = {}, project = "proj") {
-  if (!model.listening) await new Promise((r) => model.listen(8000, "127.0.0.1", r));
+  // (MODEL_PORT=0: any free one, beside another check that has the usual)
+  if (!model.listening) await new Promise((r) => model.listen(+(process.env.MODEL_PORT ?? 8000), "127.0.0.1", r));
+  MODEL.url = `http://127.0.0.1:${model.address().port}/v1`;
   const EXE = path.resolve(exe), PORT = 20000 + Math.floor(Math.random() * 20000), cache = path.join(os.homedir(), ".cache");
   fs.mkdirSync(cache, { recursive: true });
   const tmp = fs.realpathSync(fs.mkdtempSync(path.join(cache, "tazuna-phone-"))), home = path.join(tmp, "home"), repo = path.join(tmp, "work", project), kept = path.join(home, ".local/share/tazuna/phone");
@@ -180,8 +182,8 @@ export async function stage(exe, web, more = {}, project = "proj") {
   git("add", "-A"); git("commit", "-qm", "first");
   const windows = [], terminals = [];
   /** A window's core, as the desktop runs it. (`heard`: the last line of each kind) */
-  const openWindow = (more = {}, cwd = repo) => {
-    const p = spawn(EXE, ["app-server", "--allow-non-git"], { cwd, env: { ...env, ...more }, stdio: ["pipe", "pipe", "inherit"] }), w = { p, view: null, blocks: [], phone: null, back: null, heard: {} };
+  const openWindow = (more = {}, cwd = repo, ...args) => {
+    const p = spawn(EXE, ["app-server", "--allow-non-git", ...args], { cwd, env: { ...env, ...more }, stdio: ["pipe", "pipe", "inherit"] }), w = { p, view: null, blocks: [], phone: null, back: null, heard: {} };
     createInterface({ input: p.stdout }).on("line", (l) => {
       const v = JSON.parse(l);
       if (v.type) w.heard[v.type] = v;
@@ -194,10 +196,10 @@ export async function stage(exe, web, more = {}, project = "proj") {
     return w;
   };
   /** tazuna in a terminal of its own (pty_screen.py; python with pyte: uv brings it, or PYTHON has it). */
-  const openTerminal = (args = [], rows = 40, cols = 100, more = {}) => {
+  const openTerminal = (args = [], rows = 40, cols = 100, more = {}, at = repo) => {
     const run = [path.join(import.meta.dirname, "pty_screen.py"), rows, cols, EXE, "--allow-non-git", ...args].map(String), [cmd, ...first] = process.env.PYTHON ? [process.env.PYTHON] : ["uv", "run", "-q", "--with", "pyte==0.8.2", "python3"];
     // (never this user's browser or clipboard)
-    const p = spawn(cmd, [...first, ...run], { cwd: repo, env: { ...env, UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? path.join(os.homedir(), ".cache/uv"), TAZUNA_NO_UPDATE_CHECK: "1", TAZUNA_CLIPBOARD_FILE: path.join(tmp, "clip"), ...more }, stdio: ["pipe", "pipe", "inherit"] }), t = { p, text: "", ended: undefined, paged: 0 };
+    const p = spawn(cmd, [...first, ...run], { cwd: at, env: { ...env, UV_CACHE_DIR: process.env.UV_CACHE_DIR ?? path.join(os.homedir(), ".cache/uv"), TAZUNA_NO_UPDATE_CHECK: "1", TAZUNA_CLIPBOARD_FILE: path.join(tmp, "clip"), ...more }, stdio: ["pipe", "pipe", "inherit"] }), t = { p, text: "", ended: undefined, paged: 0 };
     createInterface({ input: p.stdout }).on("line", (l) => { const v = JSON.parse(l); if (v.text != null) t.text = v.text; if (v.page) t.paged += 1; if ("ended" in v) t.ended = v.ended; });
     const say = (v) => p.stdin.write(`${JSON.stringify(v)}\n`);
     t.key = (key) => say({ key });

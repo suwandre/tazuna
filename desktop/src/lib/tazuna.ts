@@ -124,6 +124,8 @@ export type View = {
   context_window_full?: number | null; tasks?: Task[]; subagents?: Sub[]; limits?: [number, number]; limits_at?: number | null; limits_reset?: number | null; balance?: number | null;
   /** what an untrusted folder's config would run (it runs lean until trusted) */
   untrusted?: string | null;
+  /** the project's own checks that wait for the user's yes in a folder tazuna is new in (core 0.22.0 on) */
+  unchecked?: string | null;
   /** the conversation's session: claude's id, or the own loop's ("own-...") (null before the first reply, and right after a
    * change of model or a first message's Retry until the new session has its id: never a new conversation then) */
   session_id?: string | null;
@@ -137,7 +139,7 @@ export type View = {
     /** in the browser: whether the agent may use a site at all, or press something there that sends, buys or deletes (`shot`: a
      * picture of that place on the page) */ page?: Asked } | null;
   /** the turns that changed files: where their card goes (`at_block`, a done block) and what they changed */
-  changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string; /** another conversation in the folder may have written it: Undo leaves it alone (newer cores) */ shared?: boolean }[] }[];
+  changes?: { turn: number; at_block: number; undone: boolean; can_undo: boolean; can_redo?: boolean; files: { path: string; added: number | null; removed: number | null; status: string; /** another conversation in the folder may have written it: Undo leaves it alone (newer cores) */ shared?: boolean; /** over 10 MB and not in git: no copy of it, `shared` too */ big?: boolean }[] }[];
   /** the messages "edit from here" can go back to: checkpoint and the message's block */
   edit_points?: { cp: number; block: number }[];
   /** each model call: the block it began at, its tokens (fresh: sent uncached or written into the cache), its cost at the
@@ -351,6 +353,11 @@ const turnDiffs = new Map<string, Promise<TurnFile | null> & { done?: TurnFile |
 /** A thread's turns are not what they were (closed, undone, rewound, run again, another conversation in it): asked anew. */
 const forgetDiffs = (tid: string) => { for (const k of [...turnDiffs.keys()]) if (k.startsWith(`${tid}\n`)) turnDiffs.delete(k); };
 
+// what each thread's core has sent, whole (onView). A closed one's goes: 40 conversations opened after each other held 60 MB,
+// and one opened again counted twice (2026-12-28)
+const held = { blocks: new Map<string, ViewBlock[]>(), calls: new Map<string, NonNullable<View["calls"]>>(), subs: new Map<string, Sub[]>() };
+const forgetView = (tid: string) => { held.blocks.delete(tid); held.calls.delete(tid); held.subs.delete(tid); };
+
 export const core = {
   /** Commands from now on go to thread `tid`. */
   use: (tid: string) => { current = tid; },
@@ -364,7 +371,7 @@ export const core = {
       return dir;
     })),
   /** Ends thread `tid`'s core. */
-  stop: (tid: string) => (forgetDiffs(tid), forgetSeqs(tid), invoke("stop", { tid })),
+  stop: (tid: string) => (forgetView(tid), forgetDiffs(tid), forgetSeqs(tid), invoke("stop", { tid })),
   /** Resumes a conversation in thread `tid` (right after its start, before it is the current one). */
   /** `mode`: the permission mode its page here says ("" with none of it on screen): the core goes on in the one it was left
    * in, in full only where that page still said so (continuity.rs `mode_left`) */
@@ -630,6 +637,8 @@ export const core = {
    * 0.17.0 on). */
   onResumed: (cb: (tid: string) => void) => on<{ id: string }>("resumed", (_, tid) => cb(tid)),
   trust: () => to("trust"),
+  /** a smaller yes than `trust`: tazuna may run this project's own checks by itself */
+  allowChecks: () => to("op", { msg: { op: "allow_checks" } }),
   /** the automations (lib/automations.ts): the list, answered as `automations` and sent again whenever one changes or runs;
    * saved (with no id a new one: the answer has its id), switched, run now, a run stopped, one taken off and put back, a
    * run's result read, and whether they run with tazuna closed */
@@ -738,7 +747,7 @@ export const core = {
   /** Each thread's session as its core sends it: a view carries the blocks from `from` on (the ones that changed), merged
    * here with that thread's blocks from before. */
   onView: (cb: (v: View, tid: string) => void) => {
-    const blocks = new Map<string, ViewBlock[]>(), calls = new Map<string, NonNullable<View["calls"]>>(), subs = new Map<string, Sub[]>();
+    const { blocks, calls, subs } = held;
     return on<View & { from?: number; calls_from?: number; subagents_from?: number }>("view", (p, tid) => {
       const old = blocks.get(tid) ?? [], from = p.from ?? 0, oldCalls = calls.get(tid) ?? [], callsFrom = p.calls_from ?? 0;
       const mergedSubs = mergeList(subs.get(tid) ?? [], p.subagents ?? [], p.subagents_from ?? 0);

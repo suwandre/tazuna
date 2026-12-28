@@ -17,7 +17,7 @@ changed or taken back at any time, and what the other computer had kept to read 
 "Read and answer": everything a phone may ([PHONE.md](PHONE.md#what-a-phone-may-do)), and undo a turn, put it back, edit an earlier message, look through the uncommitted changes and give a chat another name. "Only read" takes away
 all that changes something.
 
-What only the computer itself does with its own chats: Full access, trusting a folder, commits and pull requests, worktrees, a terminal, the browser, settings, keys and signing in. The computer whose chat it is checks that, not the one
+What only the computer itself does with its own chats: Full access, trusting a folder or allowing its checks, commits and pull requests, worktrees, a terminal, the browser, settings, keys and signing in. The computer whose chat it is checks that, not the one
 that asks (`link::may_pc`). A new chat starts only in a folder tazuna has worked in there.
 
 A picture comes over when an answer shows it, or a message has it beside it. No other file does (`files::shows_all`).

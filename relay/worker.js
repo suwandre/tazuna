@@ -13,7 +13,9 @@ import { DurableObject } from "cloudflare:workers";
 const TEXT = 0, BYTES = 1, GONE = 2, CODE = 3;
 /** Phones of one computer at once, a message's bytes, and messages in ten seconds of one side. */
 const PHONES = 8, LONGEST = 24 << 20, OFTEN = 600;
-/** Before a phone has proved who it is it says two short words, at once: who says none in so long makes room for others. */
+/** Before a phone has proved who it is it says two short words, at once: who has said none to the computer in so long makes
+ * room for others. (Only what the computer heard counts: it sends a stranger away. Eight that spoke while it was away held
+ * every place for good, a phone taken off the list among them.) */
 const WORDS = 2, SHORT = 4096, MUTE = 20_000;
 /** A computer says something every 45 seconds: one silent for longer sleeps, or its network is gone. */
 const SILENT = 100_000;
@@ -98,9 +100,12 @@ export class Room extends DurableObject {
       ours.serializeAttachment({ at: Date.now(), room: url.searchParams.get("r"), from: who(req) });
       for (const p of this.ctx.getWebSockets("phone")) tell(p, '{"t":"here"}');
     } else {
-      const mute = (w) => { const at = w.deserializeAttachment(); return !at.said && Date.now() - at.at > MUTE; };
-      const here = this.ctx.getWebSockets("phone").filter((w) => w.readyState === WebSocket.OPEN && !(mute(w) && (w.close(4003, "silent"), true)));
-      if (here.length >= PHONES) return no(429, "too many phones");
+      const here = this.ctx.getWebSockets("phone").filter((w) => w.readyState === WebSocket.OPEN);
+      if (here.length >= PHONES) {
+        const [longest] = here.map((w) => ({ w, ...w.deserializeAttachment() })).filter((p) => !p.said && Date.now() - p.at > MUTE).sort((a, b) => a.at - b.at);
+        if (!longest) return no(429, "too many phones");
+        longest.w.close(4003, "silent");
+      }
       const id = crypto.getRandomValues(new Uint32Array(1))[0] || 1; // (0: the computer itself)
       this.ctx.acceptWebSocket(ours, ["phone", `p${id}`]);
       ours.serializeAttachment({ id, at: Date.now(), said: 0 });
@@ -113,8 +118,8 @@ export class Room extends DurableObject {
     const at = ws.deserializeAttachment(), first = at.id !== undefined && at.said < WORDS;
     if ((typeof m === "string" ? m.length : m.byteLength) > (first ? SHORT : LONGEST) || this.tooOften(ws)) return ws.close(1008, "too much");
     if (at.id !== undefined) {
-      if (first) ws.serializeAttachment({ ...at, said: at.said + 1 });
       const h = this.host();
+      if (first && h) ws.serializeAttachment({ ...at, said: at.said + 1 });
       return h ? tell(h, packet(at.id, typeof m === "string" ? TEXT : BYTES, m)) : tell(ws, '{"t":"away"}');
     }
     if (typeof m === "string" || m.byteLength < 5) return;

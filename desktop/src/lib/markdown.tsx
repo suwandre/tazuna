@@ -12,6 +12,7 @@ import { AnswerTable } from "../components/AnswerTable";
 import { CopyWords, useCopy } from "../components/Copied";
 import { Diagram } from "../components/Diagram";
 import { Pictures, PicturesCtx } from "../components/Pictures";
+import { elsewhere } from "./elsewhere";
 import { math } from "./math";
 import { core, inTauri } from "./tazuna";
 import { wide } from "./wide";
@@ -77,7 +78,7 @@ export function closed(text: string): string {
 
 /** A link to a file here (2026-12-17: `[Open the preview](file:///tmp/x/preview.html)` showed as its markdown): a path in
  * the project, an absolute path or a file:/// URL, with a :line or #L line if any. Never another scheme (javascript:,
- * data:), a host (//example.com, file://host/) or a step out with "..". */
+ * data:), a host (//example.com, \\host\share, file://host/) or a step out with "..". */
 function localTarget(target: string): { path: string; line?: string; abs: boolean } | null {
   let t = target;
   if (/^file:/i.test(t)) {
@@ -86,7 +87,7 @@ function localTarget(target: string): { path: string; line?: string; abs: boolea
     if (/^\/[A-Za-z]:\//.test(t)) t = t.slice(1); // file:///C:/x is C:/x
   }
   const drive = /^[A-Za-z]:[\\/]/.test(t);
-  if (t.startsWith("//") || t.includes("..") || /[\0-\x1f]/.test(t) || (!drive && /^[A-Za-z][A-Za-z0-9+.-]*:/.test(t))) return null;
+  if (elsewhere(t) || t.includes("..") || /[\0-\x1f]/.test(t) || (!drive && /^[A-Za-z][A-Za-z0-9+.-]*:/.test(t))) return null;
   const m = /^(.+?\.[A-Za-z0-9]{1,8})(?:(?::|#L)(\d{1,6})(?:[-:]L?\d{1,6})?)?$/.exec(t.replace(/^\.\//, ""));
   return m ? { path: m[1], line: m[2], abs: drive || m[1].startsWith("/") } : null;
 }
@@ -132,7 +133,7 @@ function inlineCode(t: string, key: number, canPeek: boolean): ReactNode {
   if (/^#(?:[0-9a-f]{3}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(t)) {
     return <code key={key} className="whitespace-nowrap"><span aria-hidden="true" className="mr-1 inline-block size-[0.8em] translate-y-[0.08em] rounded-[3px] shadow-[inset_0_0_0_1px_rgba(0,0,0,.18)]" style={{ background: t }} />{t}</code>;
   }
-  const f = canPeek && inTauri && !t.startsWith("http") && !t.includes("..") && (onWindows || !t.includes("\\")) && FILE_REF.exec(t);
+  const f = canPeek && inTauri && !t.startsWith("http") && !elsewhere(t) && !t.includes("..") && (onWindows || !t.includes("\\")) && FILE_REF.exec(t);
   // Require a path separator or explicit :line so bare prose tokens (`main.rs`, `obj.go`) don't become error-prone links.
   if (f && (/[/\\]/.test(f[1]) || (!!f[2] && !!langOf(f[1])))) {
     const go = () => peek(f[1], f[2]);

@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc::{Receiver, Sender, SyncSender, sync_channel}};
+use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}, mpsc::{Receiver, Sender, SyncSender, sync_channel}};
 use std::time::{Duration, Instant};
 
 /// Where the host listens and the secret both sides know, in the user's private folder.
@@ -69,6 +69,28 @@ fn line(r: &mut impl BufRead) -> Result<Value> {
     serde_json::from_str(&l).context("not a line of tazuna's")
 }
 
+/// Connections that have not proved themselves yet, at once, and how long one has for it, however it says it: anybody on this
+/// computer can open them.
+const UNPROVEN: usize = 32;
+const PROVES: Duration = Duration::from_millis(if cfg!(test) { 600 } else { 5000 });
+
+/// The first line of one that has yet to prove itself, whole within `PROVES`: a byte now and then keeps no thread.
+fn first_line(s: &mut TcpStream) -> Result<Value> {
+    let (until, mut l, mut b) = (Instant::now() + PROVES, vec![], [0u8; 512]);
+    loop {
+        s.set_read_timeout(Some(until.saturating_duration_since(Instant::now()).max(Duration::from_millis(1))))?;
+        let n = s.peek(&mut b)?;
+        let end = b[..n].iter().position(|c| *c == b'\n');
+        // (what comes behind the line stays for who reads on)
+        let n = std::io::Read::read(s, &mut b[..end.map_or(n, |i| i + 1)])?;
+        l.extend_from_slice(&b[..n]);
+        ensure!(n > 0 && l.len() <= 4096 && Instant::now() < until, "it did not prove itself");
+        if end.is_some() {
+            return serde_json::from_slice(&l).context("not a line of tazuna's");
+        }
+    }
+}
+
 /// Lines out on a thread of their own, so that a side that reads slowly holds up nothing here.
 fn writer(mut s: TcpStream) -> SyncSender<String> {
     let (tx, rx) = sync_channel::<String>(WAITING);
@@ -112,17 +134,28 @@ pub fn listen<S: FnMut(Option<Value>)>(base: &Path, f: impl Fn(SyncSender<String
     let _ = std::fs::remove_file(&new);
     platform::private_file(&new, true)?.write_all(json!({"port": l.local_addr()?.port(), "token": b64url(&token), "pid": std::process::id()}).to_string().as_bytes())?;
     std::fs::rename(&new, &path)?;
-    let f = Arc::new(f);
+    let (f, unproven) = (Arc::new(f), Arc::new(AtomicUsize::new(0)));
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
-            let f = f.clone();
+            if unproven.fetch_add(1, Ordering::Relaxed) >= UNPROVEN {
+                unproven.fetch_sub(1, Ordering::Relaxed);
+                continue;
+            }
+            let (f, unproven) = (f.clone(), unproven.clone());
             std::thread::spawn(move || -> Result<()> {
-                s.set_read_timeout(Some(Duration::from_secs(5)))?;
-                let (mut w, mut r) = (s.try_clone()?, BufReader::new(s));
-                let nonce = b64url(&seal::random::<16>());
-                writeln!(w, "{}", json!({"n": nonce}))?;
-                let m = line(&mut r)?;
-                proves(&token, b"core", &nonce, &m["m"])?;
+                let mut s = s;
+                let mut greet = || -> Result<(TcpStream, Value)> {
+                    s.set_write_timeout(Some(PROVES))?;
+                    let nonce = b64url(&seal::random::<16>());
+                    writeln!(s, "{}", json!({"n": nonce}))?;
+                    let m = first_line(&mut s)?;
+                    proves(&token, b"core", &nonce, &m["m"])?;
+                    s.set_write_timeout(None)?;
+                    Ok((s.try_clone()?, m))
+                };
+                let greeted = greet();
+                unproven.fetch_sub(1, Ordering::Relaxed);
+                let ((mut w, m), r) = (greeted?, BufReader::new(s));
                 writeln!(w, "{}", json!({"m": proof(&token, b"host", &m["n"])?}))?;
                 r.get_ref().set_read_timeout(None)?;
                 let mut hear = f(writer(w), m["v"].as_str().filter(|v| later(v, env!("CARGO_PKG_VERSION"))).map(String::from));
@@ -409,7 +442,7 @@ mod tests {
     fn a_phone_may_only_do_a_few_things() {
         let yes = [json!({"op": "send", "text": "x"}), json!({"op": "mode", "mode": "ask"}), json!({"op": "answer", "id": "r1", "allow": true}), json!({"op": "interrupt"})];
         assert!(yes.iter().all(may));
-        let no = [json!({"op": "mode", "mode": "full"}), json!({"op": "answer", "allow": true}), json!({"op": "trust"}), json!({"op": "login"}), json!({"op": "settings"}),
+        let no = [json!({"op": "mode", "mode": "full"}), json!({"op": "answer", "allow": true}), json!({"op": "trust"}), json!({"op": "allow_checks"}), json!({"op": "login"}), json!({"op": "settings"}),
             json!({"op": "allow_root", "path": "/"}), json!({"op": "mcp_add"}), json!({"op": "add_dir"}), json!({"op": "hook"}), json!({"type": "tazuna_phone"}), json!({"op": 1})];
         for v in no {
             assert!(!may(&v), "{v}");
@@ -505,6 +538,28 @@ mod tests {
         w.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
         assert_eq!(r.get_ref().read_timeout().unwrap().is_none(), cfg!(windows));
         let _ = std::fs::remove_dir_all(&b);
+    }
+
+    /// Anybody on this computer can open the port: who does not prove itself holds a place for a moment, dripping bytes too.
+    #[test]
+    fn strangers_do_not_take_every_place() {
+        let b = base("strangers");
+        // (a side that lets go of the way back ends the connection)
+        listen(&b, |out, _| move |_| drop(out.clone())).unwrap();
+        let port = serde_json::from_slice::<Value>(&std::fs::read(dir(&b).join(PLACE)).unwrap()).unwrap()["port"].as_u64().unwrap() as u16;
+        let mut held: Vec<TcpStream> = (0..UNPROVEN + 8).map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap()).collect();
+        let t0 = Instant::now();
+        while t0.elapsed() < PROVES * 2 {
+            held.iter_mut().for_each(|s| drop(s.write_all(b" ")));
+            std::thread::sleep(PROVES / 10);
+        }
+        let (w, r) = connect(&b).expect("a tazuna comes in while they drip on");
+        // (proven, it stays as long as it likes)
+        std::thread::sleep(PROVES + PROVES / 2);
+        r.get_ref().set_nonblocking(true).unwrap();
+        assert_eq!(r.get_ref().peek(&mut [0u8; 1]).unwrap_err().kind(), std::io::ErrorKind::WouldBlock, "still open");
+        drop((w, held));
+        std::fs::remove_dir_all(&b).unwrap();
     }
 
     #[test]
