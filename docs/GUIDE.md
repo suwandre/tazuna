@@ -177,6 +177,24 @@ From then on `/sync`, **Usage** in the desktop app and app.tazuna.fyi show all o
 
 [How it works, and how to run your own server](SYNC.md).
 
+### The chats of your other computers
+
+Read, answer and start the chats of your PC on your Mac, and the other way round. Nothing is copied: each chat stays on its computer, works there with that one's files and models, and is shown here live.
+
+1. Link both computers with `/sync` (above). That alone shows no chat to anybody.
+2. In the desktop app each computer then has a tab over the list of chats; in the terminal, `/resume` has them side by side (`←` `→`). Choose the other one and ask it.
+3. Both screens show a number. If it is the same, allow it on the other computer: **Read and answer**, or **Only read**.
+
+| | |
+| --- | --- |
+| The other direction | A yes of its own, in **Settings → Sync** on the computer whose chats are to be shown |
+| The other computer is asleep or tazuna is closed there | Chats you had opened can still be read. **Reachable while tazuna is closed**, in Settings there, keeps it in reach |
+| Only there | Full access, trusting a folder, commits, worktrees, the terminal, the browser, settings |
+| Take it back | **No** in **Settings → Sync** there, at any time |
+| Its name | The one your system has for the computer. `TAZUNA_COMPUTER="Studio"` gives it another |
+
+They reach each other as your phone reaches them: through Tailscale, or a relay. [How it works, and who is trusted with what](COMPUTERS.md).
+
 ### Tests and automation
 
 By default, tazuna looks at changed files to pick tests. For example, a change to a Go file can trigger tests for
