@@ -16,6 +16,21 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.20.1 (2026-12-28): Undo leaves another conversation's files alone
+
+What changes for you:
+
+- **Undo no longer touches another conversation's work.** With two conversations at work in one folder, one of them could list a file the other had written, and its Undo deleted it. tazuna went by time alone: whatever changed while
+  a turn's tools ran was that turn's. Now each conversation notes what its tools can have written, and the others read it. A file that either may have written stays on the card, marked "by this or another conversation", and
+  Undo leaves it. "Edit from here" leaves files that have changed since, and names them. What another program writes meanwhile, Claude Code on its own for one, is still told by time alone.
+- **A risky command says why it is asked in every mode.** Only auto did. In ask, edits, review and plan a force push looked like any other command, with a highlighted Allow and "Allow for session". Now the reason stands under the question,
+  Allow is as plain as Decline, and the command is asked about each time: "Allow for session" is not offered for it.
+- **Answers no longer hop as they end** (desktop). A reply that had only thought before it answered opened to all its thinking for an instant and folded again.
+- **Messages at the foot of the window no longer lie on the notice that a folder is not trusted** (desktop). "Claude Code is out" hid the folder's name.
+
+Two real conversations in one folder, five cases on a scripted model: 0.20.0 took back the other one's file in four of four with Undo, this version in none. The notes are files in tazuna's own data folder for you alone, with each command
+as hashed words, never the command itself; they go after a day. The prompts are the same.
+
 ## 0.20.0 (2026-12-28): a browser in the desktop app, yours and the agent's
 
 What changes for you:
