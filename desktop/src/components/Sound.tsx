@@ -53,7 +53,7 @@ export function Sound({ name, load, onOpen, onReady }: { name: string; load: () 
         onPointerDown={(e) => { if (!s || e.button) return; e.currentTarget.setPointerCapture(e.pointerId); move(where(e.clientX)); }} onPointerMove={(e) => { if (s && e.currentTarget.hasPointerCapture(e.pointerId)) move(where(e.clientX)); }}
         onKeyDown={(e) => { const d = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step }[e.key]; if (!s) return; if (d) { e.preventDefault(); move(at + d); } else if (e.key === "Home" || e.key === "End") { e.preventDefault(); move(e.key === "Home" ? 0 : s.b.duration); } else if (e.key === " " || e.key === "Enter") { e.preventDefault(); toggle(); } }}
         className={`relative flex h-16 min-w-0 flex-1 touch-none items-center gap-px rounded-md ${s ? "cursor-pointer" : ""}`}>
-        {bars.map((v, i) => <span key={i} aria-hidden="true" className={`min-w-0 flex-1 rounded-full transition-[height] duration-300 motion-reduce:transition-none ${(i + 0.5) / BARS < part ? "bg-accent" : "bg-line-strong"}`} style={{ height: `${Math.max(3, v * 100)}%` }} />)}
+        {bars.map((v, i) => <span key={i} aria-hidden="true" className={`min-w-0 flex-1 rounded-full transition-[height] duration-300 motion-reduce:transition-none ${(i + 0.5) / BARS < part ? "bg-accent" : "bg-control"}`} style={{ height: `${Math.max(3, v * 100)}%` }} />)}
       </div>
       <span className="w-[92px] flex-none text-right text-[12px] tabular-nums text-muted">{s ? <><span className="text-ink">{clock(at, s.b.duration)}</span> / {clock(s.b.duration)}</> : "Reading…"}</span>
     </div>

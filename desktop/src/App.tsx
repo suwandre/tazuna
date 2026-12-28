@@ -2663,7 +2663,8 @@ function WorktreeOnly({ path, home, onLeave }: { path: string; home: string | nu
 type PanelTab = "work" | "term" | "web" | "subs";
 /** The work panel (design review 14, S2-a of mockups/v14.html): its tabs on the window's top row, Work (its sections),
  * Terminal (where it was moved here: `onMoveTerm` moves it back under the conversation) and Subagents (design review 15), a
- * dot on Terminal while a command runs there out of sight and on Subagents while one works out of sight; one width for every
+ * dot on Terminal while a command runs there out of sight and on Subagents while one works out of sight, a speaker for the
+ * globe while a page plays out of sight; one width for every
  * tab (under 300 px the tabs drop their icons). A new tab is one more option and one more body here. */
 function WorkPanel({ tab: asked, onTab, folder, tid, onAsk, over, subs, narrow, onMoveTerm, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null;
   /** the conversation whose page the Browser tab shows, and words for its message box */ tid: string; onAsk: (text: string) => void; over?: boolean; narrow?: boolean; onMoveTerm?: (to: "side" | "bottom") => void;
@@ -2679,7 +2680,7 @@ function WorkPanel({ tab: asked, onTab, folder, tid, onAsk, over, subs, narrow, 
         <Segmented value={tab} onChange={onTab} label="The work panel shows" tabs="tz-panel" options={[
           ["work", <span className="flex items-center gap-1.5">{icon(PanelRight)}Work</span>],
           ...(onMoveTerm && !far ? [["term", <span className="flex items-center gap-1.5">{icon(SquareTerminal)}Terminal{busy && tab !== "term" && dot("A command is running")}</span>] as const] : []),
-          ...(far ? [] : [["web", <span className="flex items-center gap-1.5">{icon(Globe)}Browser{tab !== "web" && (holder === "agent" ? dot("tazuna works on a page") : holder === "login" || holder === "taken" ? dot("The page waits for you", true) : sound === "on" ? <span role="img" aria-label="The page plays a sound" title="The page plays a sound" className="flex-none text-muted"><Volume2 size={13} strokeWidth={1.6} /></span> : null)}</span>] as const]),
+          ...(far ? [] : [["web", <span className="flex items-center gap-1.5">{tab !== "web" && sound === "on" ? <span role="img" aria-label="The page plays a sound" title="The page plays a sound" className="flex-none"><Volume2 size={14} strokeWidth={1.5} /></span> : icon(Globe)}Browser{tab !== "web" && (holder === "agent" ? dot("tazuna works on a page") : holder === "login" || holder === "taken" ? dot("The page waits for you", true) : null)}</span>] as const]),
           ["subs", <span className="flex items-center gap-1.5">{icon(Bot)}Subagents{subs.busy && tab !== "subs" && dot("A subagent is working")}</span>],
         ]} />
       </div>
