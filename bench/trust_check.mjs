@@ -25,11 +25,11 @@ function folder(name, files, config = "") {
 }
 const NODE = { "package.json": JSON.stringify({ scripts: { typecheck: "echo types >> LOG", test: "echo tests >> LOG" } }), "a.ts": "export const a = 1\n" };
 const ON = ["--provider", MODEL.url, "--key-env", MODEL.key_env, "--model", MODEL.model, "--effort", MODEL.effort, "--price", "0,0,0", "--data", "any"], last = (w) => JSON.stringify(w.blocks).slice(-500);
-/** One message, to the end of its run. */
+/** One message, to the end of its run. (Each window reads the list of models first, 4 s of an unoptimized build: over a dozen at once on four slow cores took 15.) */
 async function say(w, text) {
   const n = w.blocks.filter((b) => b.kind === "done").length;
   w.say({ op: "send", text, agent: true });
-  if (!(await until(`"${text}" is done`, () => w.blocks.filter((b) => b.kind === "done").length > n && /^(Done|Ready)$/.test(w.view.activity) && !w.view.asking, 20000))) throw new Error(last(w));
+  if (!(await until(`"${text}" is done`, () => w.blocks.filter((b) => b.kind === "done").length > n && /^(Done|Ready)$/.test(w.view.activity) && !w.view.asking, 60000))) throw new Error(last(w));
 }
 async function open(f, ...args) {
   const w = s.openWindow({}, f.at, ...ON, ...args);
