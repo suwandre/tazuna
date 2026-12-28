@@ -46,9 +46,9 @@ try {
   await until("tab: the PC, which was not asked", () => m.has("PC 1's chats are not open to") && m.has("Enter asks PC 1."), 30000);
   await shot(m, "ask");
   // asked, no
-  m.key(enter);
-  await until("a number to compare", () => /This number is there too: \d{3} \d{3}|It shows this number too: \d{3} \d{3}/.test(m.flat()));
   const number = () => /too: (\d{3} \d{3})/.exec(m.flat())?.[1];
+  m.key(enter);
+  await until("a number to compare", () => number());
   await until("the PC's terminal asks, with the same", () => p.has("Does Studio show this number?") && p.has(number()));
   await shot(m, "number"); await shot(p, "asks-here");
   await sleep(900);

@@ -45,6 +45,8 @@ struct Sub {
     s: Session,
     came: Came,
     asked: Instant,
+    /// it ran when it was asked for last: its end is still to come
+    ran: bool,
     /// the main transcript's scroll and what was open in it
     place: (usize, HashSet<usize>),
 }
@@ -115,6 +117,7 @@ pub struct Away {
     told: HashSet<String>,
     diffs: HashMap<String, Vec<String>>,
     diffs_asked: HashSet<String>,
+    recount: bool,
     /// an answer came that is on the screen
     drew: bool,
     /// `/model` or `/effort` (true) waits for the list of models there
@@ -139,7 +142,7 @@ impl Away {
         far.changed = true;
         let pc = far.pc.clone();
         Some(Self { far, pc, s: Session::new("", ""), ed, place: Place { since_ms, ..Default::default() }, shown: false, came: Came::default(), up: false, now_ms: since_ms, seen: 0, top: Value::Null, names: vec![], files: vec![], named: false, typed: None, asked: None, confirm: false,
-            answered: Value::Null, mode: None, tasks: None, began: HashMap::new(), sub: None, rewind: None, told: HashSet::new(), diffs: HashMap::new(), diffs_asked: HashSet::new(), drew: false, wants: None, pick: None, out: a.host, back: vec![] })
+            answered: Value::Null, mode: None, tasks: None, began: HashMap::new(), sub: None, rewind: None, told: HashSet::new(), diffs: HashMap::new(), diffs_asked: HashSet::new(), recount: false, drew: false, wants: None, pick: None, out: a.host, back: vec![] })
     }
 
     pub fn name(&self) -> String {
@@ -262,10 +265,10 @@ impl Away {
             self.send(json!({"op": "complete"}));
         }
         if let Some(call) = self.sub.as_ref().filter(|x| on && x.asked.elapsed() > AGAIN).map(|x| x.call.clone()) {
-            if self.running(&call) {
+            let runs = self.running(&call);
+            if self.sub.iter_mut().any(|x| { x.asked = Instant::now(); std::mem::replace(&mut x.ran, runs) || runs }) {
                 self.send(json!({"op": "agent", "call": call}));
             }
-            self.sub.iter_mut().for_each(|x| x.asked = Instant::now());
         }
         if let Some(d) = door {
             self.out.drain(..).for_each(|v| d.pcs(v, tx));
@@ -286,6 +289,9 @@ impl Away {
                 self.changed();
             }
         }
+        if self.recount {
+            self.changed();
+        }
         let on = self.on();
         if self.s.on.as_ref() != Some(&on) {
             (self.s.on, news) = (Some(on), true);
@@ -296,6 +302,11 @@ impl Away {
     /// The files this conversation changed: as its computer counts them, and what the agent's tools wrote beside those. None
     /// is looked for here (main.rs `diff_of`): each has something to say in place of its diff until that comes.
     fn changed(&mut self) {
+        // (while it is on screen the terminal's own list is in its place: the next pass)
+        self.recount = self.shown;
+        if self.shown {
+            return;
+        }
         let name = self.name();
         // (a terminal there has its own list; a window a list for each turn)
         let files: Vec<&Value> = self.list("files").collect();
@@ -477,8 +488,9 @@ impl Away {
         let title = format!("{what}: {}, esc back to the list", text(&t, "description"));
         let mut x = Session::new("", "");
         x.on = s.on.clone();
-        x.take_view(&json!({"from": 0, "blocks": [notice(&title)], "activity": "Ready"}), &[], &mut Came::default(), self.now_ms);
-        self.sub = Some(Sub { call: call.clone(), title, s: x, came: Came::default(), asked: Instant::now(), place: (std::mem::take(&mut v.scroll), std::mem::take(&mut v.open)) });
+        let mut came = Came::default();
+        x.take_view(&json!({"from": 0, "blocks": [notice(&title)], "activity": "Ready"}), &[], &mut came, self.now_ms);
+        self.sub = Some(Sub { call: call.clone(), title, s: x, came, asked: Instant::now(), ran: t["running"] == true, place: (std::mem::take(&mut v.scroll), std::mem::take(&mut v.open)) });
         self.send(json!({"op": "agent", "call": call}));
     }
 
@@ -642,7 +654,7 @@ impl Away {
         if matches!(typed.as_str(), "exit" | "quit") {
             return Did::Not;
         }
-        let word = typed.strip_prefix('/').filter(|_| crate::live::is_command(&typed)).map(|t| t.split_whitespace().next().unwrap_or_default().to_string());
+        let word = typed.strip_prefix('/').filter(|w| *w == "?" || crate::live::is_command(&typed)).map(|t| t.split_whitespace().next().unwrap_or_default().to_string());
         let Some(mut word) = word else {
             if typed.starts_with('!') {
                 self.no(format!("That is only done on {} itself.", self.name()));
@@ -684,7 +696,7 @@ impl Away {
             },
             "effort" if !rest.is_empty() => self.send(json!({"op": "effort", "effort": rest})),
             "model" | "effort" => {
-                if let Some(why) = self.far.shut() {
+                if let Some(why) = self.far.shut().filter(|_| !self.far.waits()) {
                     self.no(why);
                 } else {
                     self.wants = Some(word == "effort");

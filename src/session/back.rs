@@ -373,6 +373,15 @@ mod tests {
         assert!(n > 20);
     }
 
+    #[test]
+    fn what_git_had_a_word_in_comes_back_file_by_file() {
+        let f = |path: &str, added, removed, bits: u8| FileChange { path: path.into(), added, removed, rewritten: bits & 1 > 0, uncounted: bits & 2 > 0, clean: bits & 4 > 0 };
+        let all: Vec<_> = (0..8).map(|b| f(&format!("src/{b}.rs"), 3 + u64::from(b), 1, b)).collect();
+        assert_eq!(files_of(&files_view(&all).unwrap()).unwrap(), all);
+        // (as the edits say it themselves: nothing more goes over the line)
+        assert!(files_view(&[f("a.rs", 1, 1, 0), f("b.rs", 1, 1, 1)]).is_none() && files_view(&[]).is_none() && files_of(&Value::Null).is_none());
+    }
+
     /// The same over recordings of one's own: SESSIONS=folder cargo test back:: -- --ignored --nocapture
     #[test]
     #[ignore]

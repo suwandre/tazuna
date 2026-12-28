@@ -325,3 +325,70 @@ fn a_name_that_is_a_path_leads_nowhere() {
     }
     assert!(keep_far(b, &b64url(&[1; 16]), "../x", &json!({})).is_err());
 }
+
+/// A terminal shows the others only under /resume: until then it hears who asks for it, and no computer is called for it.
+#[test]
+fn who_only_listens_is_told_who_asks_and_calls_nobody() {
+    let (mut mac, mut pc) = linked("hear");
+    pc.say(json!({"op": "computers", "do": "hear"}));
+    mac.say(json!({"op": "computers", "do": "ask", "id": pc.id.clone()}));
+    until(&mut mac, &mut pc, "it is asked", |_, p| p.asks()["number"].is_string());
+    let ask = pc.asks()["ask"].clone();
+    pc.say(json!({"op": "computers", "do": "answer", "ask": ask, "yes": true, "may": "write"}));
+    until(&mut mac, &mut pc, "a yes", |m, _| m.other()["may"] == "write" && m.other()["on"] == true);
+    // and the other way round: the PC may see the Mac's, and holds no line to it while it only listens
+    let id = pc.id.clone();
+    mac.say(json!({"op": "computers", "do": "ours", "id": id, "may": "read"}));
+    until(&mut mac, &mut pc, "it hears that it may", |_, p| p.other()["may"] == "read");
+    for _ in 0..20 { mac.turn(); pc.turn(); std::thread::sleep(Duration::from_millis(10)); }
+    assert!(pc.h.pcs.there.values().all(|t| t.line.is_none()), "nobody looks: nobody is called");
+    pc.say(json!({"op": "computers", "do": "look"}));
+    until(&mut mac, &mut pc, "shown: it is called", |_, p| p.other()["on"] == true);
+    // the terminal ends
+    pc.say(json!({"op": "computers", "do": "hear"}));
+    pc.h.on(Ev::Left(1));
+    assert!(pc.h.pcs.hears.is_empty() && pc.h.pcs.looks.is_empty());
+}
+
+/// What a list's row can do on the other computer: a name, off the list, back on it, and words looked for in all of its chats.
+#[test]
+fn a_chat_of_the_others_is_named_taken_off_put_back_and_found() {
+    let (mut mac, mut pc) = shown("row");
+    let work = pc.h.base.join("shop");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(pc.h.base.join("runs.jsonl"), format!("{}\n", json!({"ts": 5, "prompt": "Fix the import", "meta": {"session_id": "s1", "cwd": work}}))).unwrap();
+    let id = pc.id.clone();
+    let mut n = 0;
+    // one request, and its answer
+    let mut ask = |mac: &mut Side, pc: &mut Side, mut v: Value| {
+        n += 1;
+        (v["op"], v["id"], v["req"]) = (json!("computers"), json!(id), json!(n));
+        mac.say(v);
+        until(mac, pc, "an answer", |m, _| m.far("re").iter().any(|v| v["req"] == n));
+        mac.far("re").into_iter().find(|v| v["req"] == n).unwrap().clone()
+    };
+    let title = |s: &Side| crate::conversation_names(&s.h.base)["s1"].clone();
+    // before its list was read once, and one that was never there
+    let r = ask(&mut mac, &mut pc, json!({"do": "hide", "c": "never", "hidden": false}));
+    assert_eq!(r["error"], "That conversation is not on PC 1 any more.");
+    until(&mut mac, &mut pc, "its list", |_, p| p.h.list.iter().any(|r| r["id"] == "s1"));
+    assert_eq!(ask(&mut mac, &mut pc, json!({"do": "rename", "c": "s1", "title": "  Import  "}))["v"], true);
+    assert_eq!(title(&pc)["title"], "Import");
+    assert!(title(&mac).is_null(), "its name is kept there, not here");
+    assert_eq!(ask(&mut mac, &mut pc, json!({"do": "hide", "c": "s1", "hidden": true}))["v"], true);
+    until(&mut mac, &mut pc, "off its list", |_, p| p.h.list.is_empty());
+    assert_eq!(title(&pc)["hidden"], true);
+    let r = ask(&mut mac, &mut pc, json!({"do": "rename", "c": "s1", "title": "No"}));
+    assert_eq!(r["error"], "That conversation is not on PC 1 any more.");
+    assert_eq!(ask(&mut mac, &mut pc, json!({"do": "hide", "c": "s1", "hidden": false}))["v"], true);
+    until(&mut mac, &mut pc, "back on it", |_, p| p.h.list.iter().any(|r| r["id"] == "s1"));
+    // only reading: looked for, but nothing changed
+    let mine = mac.id.clone();
+    pc.say(json!({"op": "computers", "do": "ours", "id": mine, "may": "read"}));
+    until(&mut mac, &mut pc, "only reading", |m, _| m.other()["may"] == "read" && m.other()["on"] == true);
+    for v in [json!({"do": "rename", "c": "s1", "title": "No"}), json!({"do": "hide", "c": "s1", "hidden": true})] {
+        assert_eq!(ask(&mut mac, &mut pc, v)["error"], "PC 1 lets this computer only read.");
+    }
+    assert!(ask(&mut mac, &mut pc, json!({"do": "search", "q": "import"}))["error"].is_null());
+    assert_eq!(title(&pc)["title"], "Import");
+}

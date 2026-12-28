@@ -1236,6 +1236,8 @@ pub struct SessionsPanel {
     pub asked: bool,
     /// it can be asked: its tazuna was heard of
     pub able: bool,
+    /// the number both screens show while it was asked, to compare
+    pub number: Option<String>,
     /// they can be answered, renamed and removed from here, and new ones started
     pub writes: bool,
 }
@@ -2166,6 +2168,10 @@ fn draw_diff(f: &mut Frame, files: &[Changed], p: &DiffPanel, th: &Theme, mouse:
         format!("{}/{}", sel_vis + 1, vis_idx.len())
     };
     let keys = match (split, gen_n > 0) {
+        // (nothing to open here)
+        (true, true) if far => "↑↓ files   j/k scroll   w wrap   g generated   esc closes",
+        (true, false) if far => "↑↓ files   j/k scroll   w wrap   esc closes",
+        (false, _) if far => "↑↓ move   76 columns show the diff   esc closes",
         (true, true) => "↑↓ files   j/k scroll   w wrap   g generated   o editor   esc closes",
         (true, false) => "↑↓ files   j/k scroll   w wrap   o editor   esc closes",
         (false, true) => "↑↓ move   g generated   enter opens in editor   esc closes",
@@ -2389,7 +2395,6 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
     // main.rs by_project)
     let filed = p.groups.iter().any(|g| !g.is_empty());
     let far = p.computer > 0;
-    let next = if p.computers.is_empty() { "" } else { "tab the next computer   " };
     let group = |i: usize| (filed || p.pins > 0).then(|| (i < p.pins, if i < p.pins { "" } else { p.groups.get(i).map_or("", String::as_str) }));
     let lines_all = with_heads(p.rows.len(), &group);
     let keys = match (&p.rename, &p.filter, p.rows.is_empty(), p.gone > 0) {
@@ -2398,10 +2403,10 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
         (None, Some(_), true, _) => "esc clears search".into(),
         (None, Some(_), ..) => "type to filter   ↑↓ move   enter opens   esc clears search".into(),
         (None, None, true, true) => "u puts it back   esc closes".into(),
-        (None, None, true, false) if far => format!("{}{next}esc closes", match () { _ if p.asked => "c takes it back   ", _ if !p.open => if p.able { "enter asks   " } else { "" }, _ if p.writes => "n new   ", _ => "" }),
-        (None, None, true, false) => format!("{next}esc closes"),
-        (None, None, false, gone) if far => format!("↑↓ move   enter opens   {next}{}/ find   {}esc closes", if gone { "u puts it back   " } else { "" }, if p.writes { "n new   r renames   d removes   " } else { "" }),
-        (None, None, false, gone) => format!("↑↓ move   enter opens   {next}{}/ find   p {}   r renames   m moves   d removes   esc closes",
+        (None, None, true, false) if far => format!("{}esc closes", match () { _ if p.asked => "c takes it back   ", _ if !p.open => if p.able { "enter asks   " } else { "" }, _ if p.writes => "n new   ", _ => "" }),
+        (None, None, true, false) => "esc closes".into(),
+        (None, None, false, gone) if far => format!("↑↓ move   enter opens   {}/ find   {}esc closes", if gone { "u puts it back   " } else { "" }, if p.writes { "n new   r renames   d removes   " } else { "" }),
+        (None, None, false, gone) => format!("↑↓ move   enter opens   {}/ find   p {}   r renames   m moves   d removes   esc closes",
             if gone { "u puts it back   " } else { "" }, if p.selected < p.pins { "unpins" } else { "pins" }),
     };
     // the keys that found no room in the frame are said here (d, which removes one, was said at no width until 0.11)
@@ -2416,7 +2421,7 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
             else if filed { "By project, newest first. Enter resumes on the last model. c starts fresh with a summary." }
             else { "Enter resumes on the last model. c starts fresh with a summary." }, (band.width as usize).saturating_sub(3).max(10)),
     };
-    let search_h = usize::from(p.filter.is_some()) + if p.computers.is_empty() { 0 } else { 2 };
+    let search_h = usize::from(p.filter.is_some()) + if p.computers.is_empty() { 0 } else { 2 } + if p.number.is_some() { 2 } else { 0 };
     let gap = usize::from(band.height >= 14);
     let area = overlay_area(band, lines_all.len().max(1) + about.len() + gap + search_h, false);
     let count = if p.rows.is_empty() { String::new() } else if p.total > p.rows.len() { format!("{}/{} ({})", p.selected.min(p.rows.len() - 1) + 1, p.rows.len(), p.total) } else { format!("{}/{}", p.selected.min(p.rows.len() - 1) + 1, p.rows.len()) };
@@ -2426,11 +2431,19 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
     let mut lines: Vec<Line<'static>> = vec![];
     let mut hits = vec![];
     if !p.computers.is_empty() {
-        let (line, at) = computers_line(p, th);
+        let (mut line, at) = computers_line(p, th);
+        // (the key beside what it switches, where it is no letter of something being typed)
+        let (used, tab) = (line.width(), if p.rename.is_some() || p.filing.is_some() || p.filter.is_some() { "" } else { "tab switches" });
+        if used + tab.width() + 2 <= inner.width as usize {
+            line.push_span(Span::styled(format!("{tab:>w$}", w = inner.width as usize - used - 1), st(th.faint)));
+        }
         hits.extend(at.into_iter().enumerate().filter(|(_, (x, _))| *x < inner.width as usize).map(|(i, (x, w))| (Rect::new(inner.x + x as u16, inner.y, (w as u16).min(inner.width - x as u16), 1), Hit::Group(i))));
         lines.extend([line, Line::from("")]);
     }
     lines.extend(about.into_iter().map(|l| Line::from(Span::styled(format!(" {l}"), st(if p.about.is_empty() { th.faint } else { th.dim })))));
+    if let Some(n) = &p.number {
+        lines.extend([Line::from(""), Line::from(Span::styled(format!(" {}", plain(n)), st(th.accent).add_modifier(Modifier::BOLD)))]);
+    }
     if let Some(q) = &p.filter {
         lines.push(Line::from(vec![Span::styled(" › ", st(th.accent)), Span::styled(typed_end(q, iw.saturating_sub(3)), st(th.text)), Span::styled("▍", st(th.accent)),
             Span::styled(if q.is_empty() { "   type to filter" } else { "" }, st(th.faint))]));
@@ -2818,7 +2831,7 @@ fn draw_models(f: &mut Frame, p: &ModelsPanel, th: &Theme, band: Rect) -> Opened
     // the details under the list: the selected model in full, wrapped; with the providers in hand, the provider's state
     let said = |text: &str, c: Color| wrap_words(&commas(text), iw.saturating_sub(1)).into_iter().map(|l| Line::from(Span::styled(format!(" {l}"), st(c)))).collect::<Vec<Line<'static>>>();
     let detail: Vec<Line<'static>> = if !p.in_models && !p.groups.is_empty() {
-        let state = if gok || p.group == 0 { format!("{} models, enter or → to pick one", p.rows.len()) } else { gwhy.clone() };
+        let state = if gok || p.group == 0 { format!("{} model{}, enter or → to pick one", p.rows.len(), if p.rows.len() == 1 { "" } else { "s" }) } else { gwhy.clone() };
         let terms = if gok && p.group > 0 { gwhy.clone() } else { String::new() };
         [(gname.clone(), th.text), (state, if gok || p.group == 0 { th.dim } else { th.warn }), (terms, th.warn)].into_iter().filter(|(t, _)| !t.is_empty())
             // a provider's reasons (why it cannot be picked, its terms) a line each: as one wrapped row two sentences ran together
@@ -4691,6 +4704,8 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             let later = s.blocks[i + 1..].iter().take_while(|b| !matches!(b, Block::Prompt(_))).any(|b| matches!(b, Block::Verify(y) if y.ok.is_some()));
             verify_lines(x, v, th, later, open, width)
         }
+        // (what another computer set up for a chat started there: its model and mode are on the screen's edges)
+        Block::Notice { text, error: false, .. } if s.on.is_some() && (text.starts_with("mode: ") || text.starts_with("model: ")) && !s.blocks.iter().take(i).any(|b| matches!(b, Block::Prompt(_))) => vec![],
         // a long notice (a provider's error) shows its start until clicked, then all of it
         // a provider's error reads as its message ("provider error: [404] … not found"), the raw reply on a click
         Block::Notice { text, error, .. } => {
@@ -10678,7 +10693,7 @@ mod tests {
         };
         let keys = |t: &str| t.lines().find(|l| l.contains("esc closes")).unwrap_or_default().to_string();
         let t = panel(0, 2, &|_| {});
-        assert!(keys(&t).contains("tab the next computer") && keys(&t).contains("p pins") && t.contains("Chat 1"), "{t}");
+        assert!(t.contains("tab switches") && keys(&t).contains("p pins") && t.contains("Chat 1"), "{t}");
         let t = panel(1, 2, &|p| (p.open, p.writes) = (true, true));
         assert!(["enter opens", "n new", "r renames", "d removes", "/ find"].iter().all(|k| t.contains(k)) && !keys(&t).contains("p pins"), "{t}");
         let t = panel(1, 2, &|p| p.open = true);
@@ -10686,9 +10701,11 @@ mod tests {
         let t = panel(1, 0, &|p| p.able = true);
         assert!(keys(&t).contains("enter asks") && t.contains("What is said of it."), "{t}");
         let t = panel(1, 0, &|_| {});
-        assert!(!keys(&t).contains("enter") && keys(&t).contains("tab the next computer"), "one that can't be asked yet: {t}");
-        let t = panel(1, 0, &|p| (p.asked, p.able) = (true, true));
-        assert!(keys(&t).contains("c takes it back") && !keys(&t).contains("enter"), "{t}");
+        assert!(!keys(&t).contains("enter") && t.contains("tab switches"), "one that can't be asked yet: {t}");
+        let t = panel(1, 0, &|p| (p.asked, p.able, p.number) = (true, true, Some("472 915".into())));
+        assert!(keys(&t).contains("c takes it back") && !keys(&t).contains("enter") && t.contains("472 915"), "{t}");
+        let t = panel(1, 2, &|p| (p.open, p.writes, p.rename) = (true, true, Some("New".into())));
+        assert!(!t.contains("tab switches"), "tab is no way out of a name: {t}");
         let t = panel(1, 0, &|p| (p.open, p.writes, p.gone) = (true, true, 1));
         assert!(t.contains("u puts it back"), "{t}");
         // nothing linked: as it always was

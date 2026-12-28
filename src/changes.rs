@@ -833,6 +833,30 @@ mod tests {
 
     /// The work tree's names and contents are read from the root, wherever it is asked (review 39: from a folder in the
     /// project every changed file read as deleted, and a second edit of one was missed).
+    /// What a diff's first lines come to in words, for one that git made here and one that came from another computer.
+    #[test]
+    fn a_diffs_head_is_said_in_words() {
+        let head = "diff --git a/a.rs b/b.rs\n";
+        for (patch, left_out, want) in [
+            ("similarity index 100%\nrename from a.rs\nrename to b.rs\n", None, &["renamed from a.rs, its lines as they were"][..]),
+            ("rename from a.rs\nrename to b.rs\n--- a/a.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-a\n+b\n", None, &["renamed from a.rs", "@@ -1 +1 @@", "-a", "+b"]),
+            ("new file mode 100644\n--- /dev/null\n+++ b/b.rs\n@@ -0,0 +1 @@\n+b\n", None, &["new file", "@@ -0,0 +1 @@", "+b"]),
+            ("new file mode 100644\n", None, &["new file, no lines changed"]),
+            ("deleted file mode 100644\n--- a/a.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n", None, &["deleted", "@@ -1 +0,0 @@", "-a"]),
+            ("old mode 100644\nnew mode 100755\n", None, &["now a program (executable), no lines changed"]),
+            ("old mode 100755\nnew mode 100644\n", None, &["no longer a program (executable), no lines changed"]),
+            ("old mode 100644\nnew mode 120000\n", None, &["its mode went from 100644 to 120000, no lines changed"]),
+            ("Binary files a/a.png and b/b.png differ\n", None, &["binary file"]),
+            ("new file mode 100644\nGIT binary patch\nliteral 3\n", Some((0, 0)), &["new file, binary file"]),
+            ("", Some((9000, 12)), &["+9000 −12, too much to show here"]),
+            ("--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-@@ -1 @@\n+x\n", None, &["@@ -1 +1 @@", "-@@ -1 @@", "+x"]),
+        ] {
+            assert_eq!(super::lines(&format!("{head}{patch}"), left_out), want, "{patch}");
+        }
+        assert_eq!(super::lines("", None), ["no lines changed"]);
+        assert_eq!(super::lines("@@ -1 +1 @@\n-a\n+b", None), ["@@ -1 +1 @@", "-a", "+b"], "pieces alone");
+    }
+
     #[test]
     fn a_snapshot_from_a_folder_sees_what_changes_again() {
         let t = T::new("snapshot");

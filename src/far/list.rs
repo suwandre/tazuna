@@ -175,7 +175,7 @@ impl Others {
             rows: rows.iter().map(|r| format!("{}\t{}\t{}\t{}", short(r.at), if r.n > 0 { format!("{} msg", r.n) } else { String::new() }, crate::short_resume_title(&r.title, true), if r.model.is_empty() { String::new() } else { ui::model_short(&r.model) })).collect(),
             groups: rows.iter().map(|r| r.of.clone()).collect(), shut: rows.iter().map(|r| r.shut).collect(), selected: self.sel.min(rows.len().saturating_sub(1)),
             rename: self.name.clone(), gone: self.gone.len(), filter: self.filter.clone(), total: total.max(rows.len()), computers, computer: self.at, about: self.about(c, rows.is_empty()),
-            open: opens(c), asked: c["may"] == "asks", able: c["able"] == true, writes: c["may"] == "write" && c["on"] != false, ..Default::default()
+            open: opens(c), asked: c["may"] == "asks", able: c["able"] == true, number: c["number"].as_str().filter(|_| c["may"] == "asks").map(String::from), writes: c["may"] == "write" && c["on"] != false, ..Default::default()
         }
     }
 
@@ -184,7 +184,7 @@ impl Others {
         let this = if MAC { "this Mac" } else { "this computer" };
         let note = text(c, "note");
         let first = match c["may"].as_str() {
-            Some("asks") if let Some(no) = c["number"].as_str() => format!("Say yes on {n}. It shows this number too: {no}"),
+            Some("asks") if c["number"].is_string() => format!("Say yes on {n}, if it shows this number too:"),
             Some("asks") => format!("Calling {n}. {}", if note.is_empty() { "tazuna has to be open there." } else { &note }),
             Some("read" | "write") if c["on"] == false => format!("{n} is offline{}. What you opened here before can still be read.", c["seen"].as_u64().filter(|s| *s > 0).map_or(String::new(), |s| format!(", last seen {}", ago(s)))),
             Some("read" | "write") if none && self.filter.is_none() => format!("No chats on {n} yet."),
