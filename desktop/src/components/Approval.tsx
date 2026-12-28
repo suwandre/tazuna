@@ -252,7 +252,7 @@ function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid, on }: A
             alone, design review 12); its own scroll, so the buttons stay in sight */}
         {plan != null ? <div tabIndex={0} role="region" aria-label="The plan" className="prose-answer mb-2.5 max-h-[min(26rem,45vh)] overflow-auto rounded-md border border-line-soft bg-main px-3.5 py-2.5 select-text"><Markdown text={plan} /></div>
           // a page: what working there means, or the very place on it that would be pressed, as it looks now
-          : page ? <>{about!.note && <p className="-mt-0.5 mb-2.5 pl-[23px] text-[12.5px] leading-relaxed text-muted">{about!.note}</p>}
+          : page ? <>{about!.sites && <p className="-mt-0.5 mb-1 max-h-[min(8rem,20vh)] overflow-auto pl-[23px] text-[12.5px] leading-relaxed text-ink select-text [overflow-wrap:anywhere]">{about!.sites}</p>}{about!.note && <p className="-mt-0.5 mb-2.5 pl-[23px] text-[12.5px] leading-relaxed text-muted">{about!.note}</p>}
             {page.shot && !inSightThere && <img src={page.shot} alt={`The place on ${page.host} that would be pressed`} className="mb-2.5 ml-[23px] max-h-[min(12rem,26vh)] max-w-[calc(100%-23px)] rounded-md border border-line" />}</>
           : input && writes(asking.tool) ? <div className="mb-2.5"><PathLabel path={what} cwd={cwd} wrap className="text-[12px] select-text" />
           <Given name={asking.tool} input={input} cap="max-h-[min(14rem,28vh)]" cwd={cwd} /></div>

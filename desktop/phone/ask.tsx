@@ -37,7 +37,7 @@ function YesNo({ c, a, yes = "Allow", no = "Decline" }: { c: string; a: Asking; 
 }
 
 /** About a page in the browser on the computer: what it means, and the place it is about, as it looks there. */
-const OnPage = ({ a }: { a: Asking }) => <>{pageAsks(a.page!, a.what, false, true).note && <p className="sub in">{pageAsks(a.page!, a.what, false, true).note}</p>}{a.page!.shot && <img className="place" src={a.page!.shot} alt="The place on the page that would be pressed" />}</>;
+const OnPage = ({ a }: { a: Asking }) => <>{pageAsks(a.page!, a.what, false, true).sites && <p className="in">{pageAsks(a.page!, a.what, false, true).sites}</p>}{pageAsks(a.page!, a.what, false, true).note && <p className="sub in">{pageAsks(a.page!, a.what, false, true).note}</p>}{a.page!.shot && <img className="place" src={a.page!.shot} alt="The place on the page that would be pressed" />}</>;
 
 /** In the conversation, in place of the box. */
 export function Dock({ c, a, cwd, given }: { c: string; a: Asking; cwd: string; given?: { name: string; i: number } | null }) {

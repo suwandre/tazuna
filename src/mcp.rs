@@ -47,7 +47,7 @@ impl Heard {
 
 pub fn serve() -> anyhow::Result<()> {
     std::thread::spawn(clear_outputs);
-    serve_in(Server::new(std::env::current_dir()?), std::io::BufReader::new(std::io::stdin()), std::io::stdout().lock())
+    serve_in(Server::new(std::env::current_dir()?).with_page(), std::io::BufReader::new(std::io::stdin()), std::io::stdout().lock())
 }
 
 fn serve_in(server: Server, input: impl BufRead + Send + 'static, mut out: impl Write) -> anyhow::Result<()> {
@@ -140,6 +140,8 @@ pub(crate) struct Server {
     keep: bool,
     /// Earlier conversations were read in a turn a chat handed over: no `fetch` after that.
     recalled: bool,
+    /// There is a page in the user's window (browse.rs) and nothing was said yet about a browser started from the shell.
+    page: bool,
     /// Asked every 20 ms while a command runs: true stops it, with everything it started (the user's stop: esc, ctrl-c).
     stop: Option<Stop>,
 }
@@ -268,7 +270,7 @@ impl Server {
 
     pub(crate) fn new(cwd: PathBuf) -> Self {
         let keep = std::env::var_os("TAZUNA_HEADLESS").is_some();
-        Server { root: cwd.clone(), cwd, max: max_output(), cap: bash_cap(), saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep, recalled: false, stop: None }
+        Server { root: cwd.clone(), cwd, max: max_output(), cap: bash_cap(), saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), page: false, left: vec![], left_at: left_file(std::process::id()), keep, recalled: false, stop: None }
     }
 
     /// One JSON-RPC message in, at most one reply out (notifications get none).
@@ -350,6 +352,11 @@ impl Server {
             // conversations to an address of its own
             "fetch" if self.recalled => Err(NO_FETCH.into()),
             _ if earlier_only() => return Err((-32000, format!("unknown tool {name}"))),
+            // (once: whoever needs it for the work itself runs it again)
+            "bash" if self.page && hidden_browser(s("command")).is_some() => {
+                (self.page, self.last) = (false, (0, 0));
+                Err(format!("Not run yet: this opens {} in a browser of its own, where the user cannot watch. To look at, try out or hear a site, use the browser tool. Where the work itself needs this command (a test, a scraper) or the user asked for it, run it again as it is.", hidden_browser(s("command")).unwrap_or_default()))
+            }
             "bash" => {
                 // seconds, a number or a numeric string (some models quote it)
                 let t = a["timeout"].as_u64().or_else(|| a["timeout"].as_str()?.trim().parse().ok());
@@ -379,6 +386,12 @@ impl Server {
 
     pub(crate) fn with_read_dedupe(mut self) -> Self {
         self.seen = Some(Default::default());
+        self
+    }
+
+    /// Where the conversation has a page in the user's window: live.rs says so.
+    pub(crate) fn with_page(mut self) -> Self {
+        self.page = std::env::var_os("TAZUNA_PAGE").is_some();
         self
     }
 
@@ -664,6 +677,20 @@ fn clear_outputs_in(dir: &Path, age: Duration) {
 /// The earlier conversation this agent was started with (LEAN_EARLIER, live.rs `earlier_tool`), for the `earlier` tool.
 pub(crate) fn earlier() -> Option<String> {
     std::env::var("LEAN_EARLIER").ok().filter(|id| !id.trim().is_empty())
+}
+
+/// The site a command opens in a browser it starts by itself (Playwright, Puppeteer, Selenium, a headless Chrome): told to try
+/// out three sites, GPT-6.3 Astra opened two in the Browser tab and the third so, where nobody saw it (2026-12-28). None for a
+/// browser on this computer's own pages, which is how an app is tested.
+fn hidden_browser(command: &str) -> Option<String> {
+    let starts = [".launch(", "launchPersistentContext(", "launch_persistent_context(", "webdriver.", "--headless", "playwright open ", "playwright screenshot ", "playwright pdf "];
+    if !starts.iter().any(|s| command.contains(s)) || ["://localhost", "://127.0.0.1", "://[::1]", "://0.0.0.0", "file://"].iter().any(|l| command.contains(l)) {
+        return None;
+    }
+    let ends = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '`' | ')' | ',' | ';' | '>' | '<' | '$' | '*' | '{');
+    command.match_indices("http").filter(|(i, _)| command[*i..].starts_with("https://") || command[*i..].starts_with("http://"))
+        .map(|(i, _)| crate::browse::host_of(command[i..].split(ends).next().unwrap_or_default()))
+        .find(|h| h.contains('.') && !crate::browse::is_local(h))
 }
 
 /// What `fetch` answers once a chat's turn has read earlier conversations.
@@ -1203,6 +1230,44 @@ mod tests {
         assert!(r["content"][0]["text"] != NO_FETCH, "tried: {r}");
     }
 
+    /// A browser started from the shell on somebody's site is held back once, where the user has a page they watch.
+    #[test]
+    fn a_browser_nobody_sees_is_held_back_once() {
+        let own = "cat > /tmp/shot.mjs <<'EOF'\nimport { chromium } from 'playwright';\nconst b = await chromium.launch();\n";
+        for (c, site) in [
+            (format!("{own}await p.goto('https://www.site.example/a');\nEOF\nnode /tmp/shot.mjs"), "www.site.example"),
+            (format!("{own}for (const u of ['https://one.example', 'https://two.example']) await p.goto(u);\nEOF"), "one.example"),
+            ("python3 -c \"from playwright.sync_api import sync_playwright as s\nwith s() as p: p.chromium.launch().new_page().goto('https://one.example/x')\"".into(), "one.example"),
+            ("npx playwright screenshot https://one.example shot.png".into(), "one.example"),
+            ("'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' --headless --screenshot=/tmp/a.png https://one.example/".into(), "one.example"),
+            ("python3 - <<'E'\nfrom selenium import webdriver\nd = webdriver.Chrome(); d.get(\"http://one.example\")\nE".into(), "one.example"),
+        ] {
+            assert_eq!(hidden_browser(&c).as_deref(), Some(site), "{c}");
+        }
+        for c in [
+            // its own app, also with an outside address in it; the project's tests; reading and installing
+            format!("{own}await p.goto('http://localhost:5173/');\nEOF"), format!("{own}await p.goto('file://' + process.cwd() + '/index.html');\nEOF"),
+            format!("{own}await p.route('https://api.example/**', r => r.abort()); await p.goto('http://127.0.0.1:3000');\nEOF"),
+            format!("{own}await p.goto(process.argv[2]);\nEOF"), "npx playwright test".into(), "npx playwright install chromium".into(),
+            "curl -s https://one.example | head".into(), "git clone https://one.example/a.git && npm i puppeteer".into(), "grep -rn '.launch(' src".into(), String::new(),
+        ] {
+            assert_eq!(hidden_browser(&c), None, "{c}");
+        }
+        let (mut s, dir) = (Server::new(std::env::temp_dir()), std::env::temp_dir().join(format!("tazuna-hidden-{}", std::process::id())));
+        let _ = std::fs::remove_file(&dir);
+        let run = |s: &mut Server| s.call(&json!({"name": "bash", "arguments": {"command": format!("echo x >> '{}' # chromium.launch() https://one.example", dir.display())}})).unwrap();
+        s.page = true;
+        let r = run(&mut s);
+        assert!(r["isError"] == true && r["content"][0]["text"].as_str().is_some_and(|t| t.starts_with("Not run yet: this opens one.example") && t.contains("use the browser tool")) && !dir.exists(), "{r}");
+        // the same again: it runs, and is not called a repeat
+        let r = run(&mut s);
+        assert!(r["isError"] != true && !r["content"][0]["text"].as_str().unwrap().contains("the same call") && dir.exists(), "{r}");
+        let _ = std::fs::remove_file(&dir);
+        // without a page in the window nothing is held back
+        assert!(run(&mut Server::new(std::env::temp_dir()))["isError"] != true && dir.exists());
+        let _ = std::fs::remove_file(&dir);
+    }
+
     #[test]
     fn nohup_and_disown_ask_to_outlive_the_command() {
         for c in ["nohup python3 -m http.server > /tmp/log 2>&1 &", "cd app && nohup ./run.sh &", "(nohup x &)", "/usr/bin/nohup x &", "npm start & disown"] {
@@ -1391,7 +1456,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("tazuna-mcp-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("f.txt"), "line1\nline2\nline3\n").unwrap();
-        let mut s = Server { root: dir.canonicalize().unwrap(), cwd: dir.canonicalize().unwrap(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
+        let mut s = Server { root: dir.canonicalize().unwrap(), cwd: dir.canonicalize().unwrap(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), page: false, left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         let ask = |s: &mut Server, req: &str| s.handle(req);
         assert_eq!(
             ask(&mut s, r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}"#).unwrap(),
@@ -1452,7 +1517,7 @@ mod tests {
 
     #[test]
     fn shrinks_long_output_and_saves_it() {
-        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 2000, saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
+        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 2000, saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), page: false, left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         let out = s.bash("for i in $(seq 1 400); do echo \"=== RUN   TestN$i\"; echo \"--- PASS: TestN$i\"; done; echo '--- FAIL: TestBroken'; echo '    x_test.go:3: boom'; seq 1 500; exit 1", Duration::from_secs(30));
         assert!(out.chars().count() < 2600, "shrunk to about the cap: {}", out.chars().count());
         assert!(out.contains("--- FAIL: TestBroken") || out.contains("800 lines of passing-test output removed"), "{out}");
@@ -1467,14 +1532,14 @@ mod tests {
             assert_eq!(std::fs::metadata(dir).unwrap().permissions().mode() & 0o777, 0o700, "owner-only directory");
         }
         assert!(saved.contains("=== RUN   TestN1\n") && saved.contains("TestBroken"), "the full output is kept");
-        let mut off = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 0, saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
+        let mut off = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: 0, saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), page: false, left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         assert_eq!(off.bash("seq 1 3000 | wc -l", Duration::from_secs(60)).trim(), "3000");
         assert!(off.bash("seq 1 3000", Duration::from_secs(60)).chars().count() > 13000, "cap 0 leaves output alone");
     }
 
     #[test]
     fn timeout_kills_the_whole_command() {
-        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
+        let mut s = Server { root: std::env::temp_dir(), cwd: std::env::temp_dir(), max: 30000, cap: DEFAULT_BASH_CAP, saved: 0, out_dir: Default::default(), seen: None, reads: 0, last: (0, 0), page: false, left: vec![], left_at: left_file(std::process::id()), keep: false, recalled: false, stop: None };
         let t0 = Instant::now();
         // the background sleep would outlive a plain kill of bash
         // the timeout covers the shell's start too: a login shell under a full parallel test run took over 500 ms to print
