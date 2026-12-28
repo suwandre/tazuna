@@ -16,6 +16,16 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.21.0 (2026-12-28): Antseed seller estimates and context windows
+
+What changes for you:
+
+- **Pin a seller to use its advertised context window.** The meter and auto-compaction now follow that seller's limit, so longer chats may use more tokens before summarising. Any seller, or a seller that gives no limit, keeps the conservative model window.
+- **Sort Antseed sellers by $/answer** in the desktop seller menu or with Ctrl+O in `/model` (Tab cycles sellers). The estimate includes waiting and failures, not just token prices. Sorting doesn't pin a seller or change billing. Cache-weighted stays the default.
+- Browsing sellers briefly signs in to the configured gateway's console with your Antseed key to preview that model. No prompt goes with it. If the preview isn't available, you can still pick by token price.
+
+On one gateway (2026-12-28), the built core matched estimates for 54 of 54 DeepSeek V4.1 Flash 1214 sellers. The lowest was $0.0002/answer. GPT-6.3 Astra started with 150,000 tokens on Any seller and 1,050,000 pinned to a seller offering that window. No inference calls. Mac release core vs 0.20.2: 11,489,984 → 11,556,096 bytes; replay 9 → 8 ms, startup 7.6 → 7.1 ms, UI RSS 9.8 MB both (one screen, not a speed claim).
+
 ## 0.20.2 (2026-12-28): updates on Windows go through, and a paid model is always asked about
 
 What changes for you:
