@@ -16,6 +16,34 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.21.0 (not released): the chats of your other computers
+
+What changes for you:
+
+- **The chats on your PC, live on your Mac, and the other way round.** In the desktop app each computer has a tab over the list of chats; in the terminal `/resume` has them side by side, `Tab` goes from one to the next. Open one and read along,
+  answer its questions, send a message, stop it, look at what it changed, undo a turn, start a new one. It works there, with that computer's files, keys and models.
+- **Nothing is copied.** Each chat stays on the computer it was started on, and is shown on the other one as it happens. The 50 last opened from each computer can still be read while that one is off.
+- **You allow it, on the computer whose chats they are.** Linking computers for usage shows no chat to anybody. One asks, both show a number, and if it is the same you choose "Read and answer" or "Only read". The other direction has a yes of its
+  own, and each can be taken back at any time. Full access, trusting a folder, commits, the terminal, the browser, settings and keys stay with the computer itself.
+- **They find each other** as your phone finds them: through your Tailscale network, or a relay. A computer that has no relay takes the one your other one has. [How to set it up](docs/GUIDE.md#the-chats-of-your-other-computers),
+  [how it works, and who is trusted with what](docs/COMPUTERS.md).
+- **A page in the Browser tab no longer freezes when a menu over it closes at once** (desktop). A still picture stands in for the page while something lies over it, and could stay when the menu was gone before the picture was taken.
+
+It needs 0.21.0 on both computers. No token is spent on it and the prompts are the same.
+
+On a Mac, two computers played by two home folders, 25 s in each state (`bench/computers_footprint.mjs`):
+
+| | 0.20.2 | 0.21.0 |
+|---|---:|---:|
+| binary | 11,770,672 bytes | 12,547,632 bytes |
+| start (`--version`, 200 runs each) | 3.4 ms | 3.5 ms |
+| CPU while drawing, two runs | 1.7%, 1.7% | 1.8%, 1.6% |
+| memory of a terminal, no other computer | 49.7 to 49.9 MB | 49.0 to 50.5 MB |
+| the process that answers the others, once two are linked | | 5 to 6 MB, under 0.05% of a core |
+| the same, a chat from there open | | 6.4 MB, under 0.05% of a core |
+
+With no other computer linked that process does not run (unless you use the phone, which has it already).
+
 ## 0.20.2 (2026-12-28): updates on Windows go through, and a paid model is always asked about
 
 What changes for you:

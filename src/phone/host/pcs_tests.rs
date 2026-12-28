@@ -211,6 +211,18 @@ fn one_that_was_linked_a_moment_ago_does_not_have_to_ask_twice() {
     until(&mut mac, &mut pc, "asked by itself", |m, p| m.other()["number"].is_string() && p.asks()["number"].is_string() && m.other()["note"] == "");
 }
 
+/// Who comes here unknown makes this computer look at the account again, soon at first and then ever more seldom.
+#[test]
+fn a_stranger_does_not_make_it_ask_the_account_all_the_time() {
+    let (_, mut pc) = linked("often");
+    let mut looks = |ago: u64| {
+        pc.h.pcs.synced = Instant::now().checked_sub(Duration::from_secs(ago));
+        assert!(pc.h.asks_pc(&json!({"pc": "nobody"})).err().unwrap().to_string().contains("has not heard of this computer yet"));
+        pc.h.pcs.synced.is_some_and(|s| s.elapsed() < Duration::from_secs(1)) && ago > 1
+    };
+    assert_eq!([2, 4, 4, 7, 7, 13, 13, 301, 4].map(&mut looks), [false, true, false, true, false, true, false, true, false]);
+}
+
 #[test]
 fn who_is_not_of_the_account_is_not_even_asked_about() {
     let (mut mac, mut pc) = linked("stranger");

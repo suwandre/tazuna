@@ -50,6 +50,8 @@ pub(super) struct Pcs {
     synced: Option<Instant>,
     /// how often the account's server was asked for one that has not said yet how it is reached
     waited: u32,
+    /// how often it was asked because somebody unknown came here
+    strange: u32,
     /// first words of who asks here, answered in a while
     firsts: Option<(Instant, usize)>,
     /// another computer's relay, tried here
@@ -778,8 +780,14 @@ impl Host {
         self.know();
         let id = text(m, "pc");
         if self.known(&id).is_none_or(|k| k["chats"]["key"].is_null()) {
-            // (linked a moment ago: heard with the next look at the account)
-            if self.pcs.synced.is_none_or(|s| s.elapsed() > Duration::from_secs(20)) {
+            // (linked a moment ago: heard with the next look at the account. 3 seconds after the last one, 6, 12: anybody can
+            // come here, and is not to make this computer ask all the time)
+            let since = self.pcs.synced.map(|s| s.elapsed());
+            if since.is_none_or(|s| s > LATER) {
+                self.pcs.strange = 0;
+            }
+            if since.is_none_or(|s| s > Duration::from_secs(3 << self.pcs.strange.min(9))) {
+                self.pcs.strange += 1;
                 self.synced();
             }
             return Err(Soon(format!("{} has not heard of this computer yet. It looks now.", self.name)).into());

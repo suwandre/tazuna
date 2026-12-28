@@ -9,8 +9,8 @@ on, works there, with its files, keys and models, and is shown on the other one 
 2. On the one where you want to see the chats, choose the other computer and "Ask". Both screens show a number of six digits.
 3. On the other computer, look whether the number is the same, choose "Read and answer" or "Only read", and say yes.
 
-Each direction has a yes of its own. Once a number was compared, the other direction needs no second one: it is a choice in Settings > Sync on the computer whose chats are to be shown. There it can be changed or taken back at any
-time, and what the other computer had kept to read is deleted there with the next word it hears.
+Each direction has a yes of its own. Once a number was compared, the other direction needs no second one: it is a choice in Settings > Sync (`o` in the terminal's `/resume`) on the computer whose chats are to be shown. There it can be
+changed or taken back at any time, and what the other computer had kept to read is deleted there with the next word it hears.
 
 ## What another computer may do
 
@@ -35,6 +35,8 @@ A picture comes over when an answer shows it, or a message has it beside it. No 
   something here shows them: one line each (`src/phone/line.rs`), however many windows look at their chats. A minute after nobody looks it ends the line.
 - **A chat from there** has a tazuna of its own here, as every chat (`src/far.rs`). It works on nothing: what you do goes to the tazuna over there, and the view comes back, only what changed (`src/phone/view.rs`). A message stands there at
   once, and goes again under the same mark if the line breaks, so it is never lost and never sent twice.
+- **In the terminal** the view is turned back into the conversation (`src/session/back.rs`) and drawn as every other (`src/far/term.rs`); the terminal's own stays open behind it. Until `/resume` is opened, a terminal only hears whether another
+  computer asks: nothing is called for it.
 - **How they find each other**: usage sync carries each computer's public key and where it is reached, sealed like the rest of it; the server cannot read either. They meet through your Tailscale network or a relay, as a phone does. A
   computer without a relay takes the one your other computer has, if that lets it in.
 - **Out of reach**: a chat you had opened can still be read, as it was. The last 50 of each computer are kept for that, in `far/` in tazuna's private folder. They are deleted when the other computer stops showing its chats, or is unlinked.
@@ -63,4 +65,5 @@ All of them run on stand-ins and cost nothing:
 | `cargo test pcs:: far:: line::` | the question and its number, what may be done, messages that wait, what is kept |
 | `node bench/computers_check.mjs` | two computers with the real binary, end to end |
 | `node bench/computers_relay.mjs` | the same through the real relay's worker, and with one that has none of its own |
+| `node bench/computers_terminal.mjs` | two terminals with the real binary: asking, a chat, a question answered, stop, changes, rewind, a new one, the other computer gone |
 | `node desktop/review/computers.mjs DIST` | two real windows in a browser, light and dark |
