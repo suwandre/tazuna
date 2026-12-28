@@ -1,4 +1,5 @@
 import { Suspense, createContext, lazy, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { Bot, ChevronDown, ChevronLeft, ChevronRight, Columns3, Copy, Folder, FolderOpen, FolderPlus, GitBranch, Globe, Layers, LoaderCircle, Lock, LogOut, MessagesSquare, PanelLeft, PanelRight, SquareArrowOutUpRight, SquareTerminal, Terminal, X } from "lucide-react";
 import { AgentPanel } from "./components/AgentPanel";
 import { Approval } from "./components/Approval";
@@ -110,6 +111,10 @@ const recent = (): string[] => { try { return JSON.parse(localStorage.getItem(RE
 // With Claude signed out, a kind with no pick of its own takes the other kind's: the first project after a chat on another
 // model started on Sonnet and failed (review 12's own check).
 let claudeSignedOut = false;  // the last setup reading said claude is signed out or not installed (set in App)
+/** Claude can't run, as far as is known: before this window's first reading, what the last window's said (nothing yet: maybe). */
+const CLAUDE_OUT = "tazuna.claude-out";
+let claudeRead = false;
+const claudeMayBeOut = () => (claudeRead ? claudeSignedOut : localStorage.getItem(CLAUDE_OUT) !== "0");
 /** Set once a message went on a model picked because Claude could not run: the "…, so this starts on X" line is said then. */
 const STARTED_SEEN = "tazuna.started-on.seen";
 /** The start page's recent conversations as they were last there, for its first moment: one list for each folder it stood in. */
@@ -247,6 +252,10 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     if (!f.text.startsWith("/") && !(v && there(v, f))) for (const x of all.slice(i + 1)) if (x.prompts) x.prompts--;
     fly(tid, all.filter((x) => x !== f));
   };
+  // the messages that wait for their new conversation's model, by conversation (`deliver`)
+  const firstPicks = useRef<Record<string, (bills?: string) => void>>({});
+  // the conversations whose model is settled: picked and set, or nothing to pick
+  const picksDone = useRef(new Set<string>());
   /** Every message of yours to a conversation goes through here. `prompts`: see `Flight`. */
   const deliver = async (tid: string, text: string, o: { agent?: boolean; draft?: SendDraft; prompts?: number | null; seen?: boolean } = {}) => {
     const t = live.current[tid], ahead = flights.current[tid] ?? [];
@@ -256,8 +265,14 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     setTick((n) => n + 1);
     // a command that adds no message of yours: seen to be done once idle, with no view to say so
     setTimeout(() => settle(tid), 2100);
-    try { await (o.draft ? core.sendDraft(tid, text, o.draft, o.agent) : core.sendIn(tid, text, o.agent ?? false)); }
-    catch (e) { unfly(tid, f); throw e; }
+    try {
+      // where Claude can't run and no model was ever picked, the window picks a new conversation's once it has the list (the
+      // effect with `autoPicked`): a message sent before that waits for it. The core refused it, having no model yet, and
+      // it was back in the box without a word (review 56)
+      if (t && !t.resume && claudeMayBeOut() && !startModel(t.folder)?.url && !picksDone.current.has(tid) && !t.view?.blocks.some((b) => b.kind === "prompt") && !text.startsWith("/"))
+        await new Promise<void>((ok, no) => { firstPicks.current[tid] = (bills) => (bills ? no(`${bills} bills your key: seen first`) : ok()); setTimeout(ok, 10000); }).finally(() => { delete firstPicks.current[tid]; });
+      await (o.draft ? core.sendDraft(tid, text, o.draft, o.agent) : core.sendIn(tid, text, o.agent ?? false));
+    } catch (e) { unfly(tid, f); throw e; }
   };
   // a send the core refused (send_rejected: claude not found, an untrusted folder), its words put back in the box: its
   // error notice says so (`rejected`); a core before that field sends send_rejected before the view that brings the
@@ -689,7 +704,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
     const p = t.side ? threads[t.side] : t, name = p?.view ? called(p.tid, p.view) : "A conversation";
     return [{ key: t.tid, name: t.side ? `Side chat: ${name}` : name, state: v?.asking ? "asking" as const : "working" as const, since: sinceOf(t.tid), behind }];
   });
-  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, goOn, deliver, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), flying: (flights.current[active] ?? []).filter((f) => !view || !shown(view, f)), busyStart: !!cur?.busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
+  return { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads: list, active, show: bring, close, restart, reopen, goOn, deliver, firstPicks, picksDone, waiting, creator: cur?.creator, draftKey, restoreDraft, side, openSide, closeSide, forget, resuming, held: (held[active] ?? []).map((w) => w.text), flying: (flights.current[active] ?? []).filter((f) => !view || !shown(view, f)), busyStart: !!cur?.busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going, news, up, comingRow };
 }
 
 /** Light or dark: the choice in Settings (lib/chrome.ts keeps it; until desktop 0.1.87 a flip lasted until the window
@@ -765,7 +780,7 @@ export default function App() {
   }, [editing]);
   type ReviewTarget = { scope: string; turn?: number; path?: string };
   const [reviewTarget, setReviewTarget] = useState<{ tid: string; target: ReviewTarget } | null>(null);
-  const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, goOn, deliver, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, flying, busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going: goingIn, news, up, comingRow } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
+  const { view, error, folder, projects, open, toTerminal, pick, models, sessions, groups, totals, setFull, pinned, removed, removedN, setAllRemoved, unforget, refreshRemoved, home, diff, setDiff, refreshSessions, threads, active, show, close, restart, reopen, goOn, deliver, firstPicks, picksDone, waiting, creator, draftKey, restoreDraft, resuming, side, openSide, closeSide, forget, held, flying, busyStart, hold, unhold, removeHeld, sendHeldNow, swapIn, noSwap, listedId, refusedIn, nameOf, sinceOf, going: goingIn, news, up, comingRow } = useCore((draft) => setDraft({ ...draft, n: Date.now() + Math.random() }));
   // Never show the previous thread's diff (or its Send button) in a different conversation.
   const reviewing = reviewTarget?.tid === active ? reviewTarget.target : null;
   const setReviewing = (target: ReviewTarget | null) => { if (target) setAuto(null); setReviewTarget(target && { tid: active, target }); };
@@ -997,7 +1012,8 @@ export default function App() {
       // signed in or out since: the catalog's Claude rows change with it
       if (claudeRef.current && claudeRef.current.claude_login !== s.claude_login) core.models().catch(() => {});
       setClaude(s);
-      claudeSignedOut = s.claude === null || s.claude_login === false;
+      claudeSignedOut = s.claude === null || s.claude_login === false; claudeRead = true;
+      localStorage.setItem(CLAUDE_OUT, claudeSignedOut ? "1" : "0");
     });
     const back = () => { if (claudeRef.current?.claude_login === false) core.setup().catch(() => {}); };
     window.addEventListener("focus", back);
@@ -1008,7 +1024,9 @@ export default function App() {
   useEffect(() => { if (inTauri && claudeRef.current?.claude_login === false) core.setup().catch(() => {}); }, [allTurns]);
   // (a model server of your own runs them too: with one saved, "No model can run yet" stood under it, review 55)
   const noneRuns = !!models && !models.choices.some((c) => !c.why_not);
-  const line = inTauri ? routeLine(choice, view, rows, models?.choices ?? []) : null;
+  // (the one a message goes to: a pick is on its way to the core before the list says so, and sending at once went unasked)
+  const goesTo = mine?.choice ?? choice;
+  const line = inTauri ? routeLine(goesTo, view, rows, models?.choices ?? []) : null;
   // where the conversation's numbers stand (Settings › Appearance): the composer's strip under the box (the default) or
   // above it, the status bar, or nowhere; each number once (design review 14, M-A of mockups/v13.html)
   const numbersAt = useLook(NUMBERS) ?? "under";
@@ -1028,13 +1046,14 @@ export default function App() {
     if (paidAsk.key === draftKey) setDraft({ ...paidAsk.draft, append: true, n: Date.now() + Math.random() }); else addDraft(paidAsk.key, paidAsk.draft);
     setPaidAsk(null);
   }, [active]);
-  const paidKey = choice ? `tazuna.paid-ok.${choice.model}|${choice.url}` : "";
+  const paidKeyOf = (c: ModelChoice) => `tazuna.paid-ok.${c.model}|${c.url}`;
+  const paidKey = goesTo ? paidKeyOf(goesTo) : "";
   // the price you said yes to is kept ("1" until 0.11): asked again once it costs half as much again (review 33)
   const paidWas = (paidKey && localStorage.getItem(paidKey)) || null;
-  const paidUp = !!paidWas && !!choice && dearer(paidWas, choice.price);
+  const paidUp = !!paidWas && !!goesTo && dearer(paidWas, goesTo.price);
   const asksPaid = () => {
-    if (!line?.paid || !choice) return false;
-    if (paidWas === "1") localStorage.setItem(paidKey, choice.price);
+    if (!line?.paid || !goesTo) return false;
+    if (paidWas === "1") localStorage.setItem(paidKey, goesTo.price);
     return !paidWas || paidUp;
   };
   // the pull request of the conversation's branch (gh, through the core): asked when a folder's conversation shows and
@@ -1706,19 +1725,29 @@ export default function App() {
   useEffect(() => { if (startedOn && startedOn.tid === active && !fresh && view?.model === startedOn.model) localStorage.setItem(STARTED_SEEN, "1"); }, [fresh, active, startedOn, view?.model]);
   useEffect(() => {
     // (an earlier conversation keeps the model it ran on, also when Claude is out)
-    if (!fresh || !view || !models || !claude || autoPicked.current.has(active) || threads.find((t) => t.tid === active)?.resume) return;
+    const settled = (bills?: string) => { picksDone.current.add(active); firstPicks.current[active]?.(bills); };
+    if (!(fresh || firstPicks.current[active]) || !view || !models || !claude || autoPicked.current.has(active) || threads.find((t) => t.tid === active)?.resume) return;
     const why = claude.claude === null ? "Claude Code isn't installed" : claude.claude_login === false ? "Claude isn't signed in" : "";
-    if (!why || choice?.url || !/^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model)) return;
+    if (!why || choice?.url || !/^(claude-)?(opus|sonnet|haiku|fable)/.test(view.model)) return settled();
     // the one last picked for this kind of conversation, or for the other (this core started before it was known that Claude
     // is out); then a server of your own, a free one, any with a key
     const left = startModel(folder), runs = models.choices.filter((c) => !c.why_not && c.url);
     const top = (all: ModelChoice[]) => [...all].sort((a, b) => (parseFloat(b.bench ?? "") || 0) - (parseFloat(a.bench ?? "") || 0))[0];
     const mine = left?.url ? runs.find((c) => c.model === left.model && c.url === left.url && (c.key_env ?? null) === (left.key_env ?? null)) : undefined;
     const best = mine ?? top(runs.filter((c) => c.model_server)) ?? top(runs.filter(isFree)) ?? top(runs);
-    if (!best) return;
+    if (!best) return settled();
     autoPicked.current.add(active);
     const label = modelLabel(best.model);
-    core.setModelIn(active, best, (mine && left?.effort) || undefined).then(() => setStartedOn({ tid: active, model: best.model, label, free: isFree(best) && !/\bfree\b/i.test(label), why })).catch(() => {});
+    // (a message goes along to it; one that bills is seen first, unless you said yes to it before)
+    const was = localStorage.getItem(paidKeyOf(best)), bills = routeLine(best, view, null, [])?.paid && (!was || dearer(was, best.price)) ? label : undefined;
+    core.setModelIn(active, best, (mine && left?.effort) || undefined).then(() => {
+      // (drawn before it counts as settled: a message sent in between went out as if nothing had been picked, unasked)
+      flushSync(() => {
+        setShownPick({ tid: active, at: Date.now(), choice: best });
+        setStartedOn({ tid: active, model: best.model, label, free: isFree(best) && !/\bfree\b/i.test(label), why });
+      });
+      settled(bills);
+    }).catch(() => settled());
   }, [fresh, view?.model, models, claude, active]);
   // the subagents: the pill's batch (since your last message) and the tab's body (every one of the conversation)
   const batch = batchOf(view, refused);
@@ -1965,9 +1994,9 @@ export default function App() {
               onCompact={compact} /> : resuming && !view && (numbersAt === "under" || numbersAt === "above") ? <NumbersSoon top={numbersAt === "above"} /> : null}
             above={paidAsk?.tid === active ? (
               <div className="mx-auto mb-2 flex max-w-[700px] items-center gap-3 rounded-lg border border-line-strong bg-card px-3.5 py-2 text-[12.5px] text-ink-2">
-                <span className="flex-1">This goes to <span className="text-ink">{choice ? modelLabel(choice.model) : ""}</span> on {choice?.provider}, {paidUp ? <>which now costs <span className="text-ink">{priceOf(choice!.price) ? priceSaid(choice!.price) : "what each call states"}</span>, up from {price(paidWas!)}</> : <>a paid API{line?.est != null ? `: about ${usd(line.est)} a message` : ""}</>}. Paid spend stops at your cap per 24 hours (Settings).</span>
+                <span className="flex-1">This goes to <span className="text-ink">{goesTo ? modelLabel(goesTo.model) : ""}</span> on {goesTo?.provider}, {paidUp ? <>which now costs <span className="text-ink">{priceOf(goesTo!.price) ? priceSaid(goesTo!.price) : "what each call states"}</span>, up from {price(paidWas!)}</> : <>a paid API{line?.est != null ? `: about ${usd(line.est)} a message` : ""}</>}. Paid spend stops at your cap per 24 hours (Settings).</span>
                 <button onClick={() => {
-                  localStorage.setItem(paidKey, choice?.price ?? "1");
+                  localStorage.setItem(paidKey, goesTo?.price ?? "1");
                   const ask = paidAsk;
                   setPaidAsk(null);
                   if (ask.now) { hold(active, ask.text); sendHeldHere(ask.text); } else sendNow(ask.text, ask.draft);
