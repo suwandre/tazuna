@@ -50,7 +50,7 @@ try {
   await until("asked again", () => other(m).number && w.heard.computers.asks);
   w.say({ op: "computers", do: "answer", ask: w.heard.computers.asks.ask, yes: true, may: "write" });
   await until("it is there", () => other(m).on && other(m).may === "write" && other(m).folders.length === 1);
-  ok("the PC says so", other(w).ours === "write" && other(w).may === "off", other(w));
+  await until("the PC says so", () => other(w).ours === "write" && other(w).may === "off");
 
   // its list, and one of its conversations: all of it
   // (the window takes a folder's name from the computer's own list: on Windows with forward slashes)
