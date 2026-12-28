@@ -16,6 +16,19 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.20.2 (2026-12-28): updates on Windows go through, and a paid model is always asked about
+
+What changes for you:
+
+- **An update of the desktop app on Windows goes through while tazuna still runs in the background.** The phone host and tool servers run on without the window, and Windows overwrites no running program: the installer stopped at "Error
+  opening file for writing", with a new app and an old core. The core now moves aside first, and what runs goes on. This is in the installer, so it helps from whichever version you come; an update that stopped halfway is put right by this one.
+- **The first message to a paid model is always asked about** (desktop). Sent right after picking the model, it could go out without the question: the window went by the core's list, which follows a pick a moment later. It now goes by the
+  model you see.
+- **A first message no longer comes back without a word** (desktop). Where Claude is not installed or not signed in and you never picked a model, tazuna picks one just after a conversation opens, and a message sent before that was
+  refused. It now waits for the pick. If the model picked costs money and you have not agreed to it yet, the message comes back and says so.
+
+The desktop build now checks an update over a running core on Windows. First messages with the real core, quick and slow to start: all eight answered. The core is that of 0.20.1.
+
 ## 0.20.1 (2026-12-28): Undo leaves another conversation's files alone
 
 What changes for you:
