@@ -1,6 +1,7 @@
 // What a page plays, as the agent hears it: its files byte for byte, what its scripts make as a recipe, the recording of it,
 // what set each off; a frame of its own site and one of another; a page that was open before; the speaker in the address bar;
 // and a page that turns the listening against the user.
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { act, win, page, raw, is, later, ok, end, os, out } from "./app.mjs";
 import { SOUNDS } from "./servers.mjs";
@@ -21,7 +22,7 @@ r = await act("files", { urls: ["s1", ...h.sounds.slice(1).map((s) => s.id), ...
 ok("the file comes byte for byte", at(file?.id)?.path?.endsWith("click.wav") && readFileSync(at(file.id).path).equals(SOUNDS["click.wav"]), got); ok("the one made by script as a file of its own", /\.wav$/.test(at(own?.id)?.path) && readFileSync(at(own.id).path).toString("latin1", 0, 4) === "RIFF", at(own?.id));
 const wav = at("heard")?.path && readFileSync(at("heard").path), loud = wav && Array.from({ length: Math.floor((wav.length - 44) / 6) }, (_, i) => Math.abs(wav.readIntLE(44 + i * 6, 3) / 8388608)).reduce((a, b) => Math.max(a, b), 0); ok("the recording has it", loud > 0.05 && loud <= 1 && wav.readUInt16LE(34) === 24, [at("heard"), loud]); ok("a name nothing has is told", !!at("s99")?.error, at("s99"));
 // so long as it is asked to; the page's own player; the speaker
-await act("listen"); await press(p, "Music"); ok("a page that plays says so", await is(() => page()?.sound === "on", 4000), page()?.sound); t = Date.now(); r = await act("heard", { most: 2, given: true }); h = r.ok; ok("exactly as long as asked", Math.abs(Date.now() - t - 2000) < 1500, Date.now() - t);
+await act("listen"); await press(p, "Music"); ok("a page that plays says so", await is(() => page()?.sound === "on", 4000), [page()?.sound, (await raw("return document.body.dataset.music")).ok, os === "linux" && spawnSync("pactl", ["list", "short", "sink-inputs"], { encoding: "utf8" }).stdout]); t = Date.now(); r = await act("heard", { most: 2, given: true }); h = r.ok; ok("exactly as long as asked", Math.abs(Date.now() - t - 2000) < 1500, Date.now() - t);
 const music = h?.sounds.find((s) => s.what === "theme.wav"); ok("music from a player: its file, its beat", music?.long === 8 && /120 beats a minute/.test(music.about) && /volume 0\.5, loops/.test(h.all.find((x) => x.id === music.id)?.way), [music, h?.all]); ok("what was heard before is not told again", h?.sounds.length === 1, h?.sounds);
 await win("mute", { on: true }); ok("switched off by the user", page()?.sound === "off", page()?.sound); r = await act("read"); ok("and it stays off while the agent works on", page()?.sound === "off", page()?.sound);
 await act("listen"); await press(p, "Tone"); r = await act("heard", { most: 2, given: true }); const still = r.ok?.mix[0]; r = await act("files", { urls: ["heard"], dir }); const off = r.ok?.files[0]?.path && readFileSync(r.ok.files[0].path); ok("a page switched off is recorded all the same", still?.secs > 0.3 && page()?.sound === "off" && !!off && Array.from({ length: Math.floor((off.length - 44) / 6) }, (_, i) => Math.abs(off.readIntLE(44 + i * 6, 3) / 8388608)).some((v) => v > 0.05), [still, r]); await win("mute", { on: false }); ok("and on again", await is(() => page()?.sound === "on", 4000), page()?.sound);
