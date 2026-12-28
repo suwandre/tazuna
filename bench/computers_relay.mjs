@@ -7,7 +7,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { accountServer, MODEL, ok, relayHere, sleep, stage, until as waits, wrong } from "./phone_stage.mjs";
 
-const until = async (what, f, ms = 15000) => { const v = await waits(what, f, ms); if (!v) throw new Error(`stopped at "${what}"`); return v; };
+// (where it stops, what the conversation shows then is said with it)
+let shown = () => "";
+const until = async (what, f, ms = 15000) => { const v = await waits(what, f, ms); if (!v) throw new Error(`stopped at "${what}"${shown()}`); return v; };
 const exe = process.argv[2] ?? "target/debug/tazuna", relay = relayHere(8787), account = await accountServer();
 // (no port of its own is told to the other one, as outside a check)
 const web = { TAZUNA_SYNC: account.url, TAZUNA_PHONE_PORT: undefined };
@@ -33,6 +35,8 @@ try {
   w.say({ op: "computers", do: "answer", ask: w.heard.computers.asks.ask, yes: true, may: "write" });
   await until("the PC's chats are there", () => other(m).on && other(m).folders.length === 1);
   const f = mac.openWindow({ TAZUNA_FAR: `@${PC}|${pc.repo}` }, mac.home);
+  const brief = (x) => JSON.stringify(x.blocks.slice(-6)).slice(0, 1500);
+  shown = () => `\n  here: ${brief(f)}\n  there: ${brief(w)}\n  back in the box: ${JSON.stringify(f.back)}\n  the PC: ${JSON.stringify({ ...other(m), folders: undefined })}`;
   f.say({ op: "resume", id: w.view.session_id });
   await until("the conversation too", () => texts(f).length === 1);
   const from = Date.now();

@@ -35,9 +35,9 @@ sign in. What a page says it played is checked: only a real sound is saved as on
 It costs nothing until it is used: no script of it is in a page that nobody listens to. The guide a model gets with its first page grows from 298 to about 360 tokens. What it is told of a page with a file and two sounds made by script is about 800
 characters, some 250 tokens, however long they last. A long sound is not unpacked: the player takes about 15 minutes (20 MB of MP3).
 
-| | 0.22.0 | 0.24.0 |
+| | 0.23.0 | 0.24.0 |
 |---|---:|---:|
-| binary | 11,112,240 bytes | 11,128,768 bytes |
+| binary | 11,376,960 bytes | 11,393,488 bytes |
 
 Checked in the real window on a Mac (`bench/browser/window.mjs sound hear`), the player and the speaker in both engines (`desktop/review/sound.cjs`).
 
