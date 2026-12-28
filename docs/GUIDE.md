@@ -202,7 +202,7 @@ What else there is to know:
 | --- | --- |
 | The other direction | A yes of its own, in **Settings → Sync** (or `o` in `/resume`) on the computer whose chats are to be shown |
 | The other computer is asleep or tazuna is closed there | Chats you had opened can still be read. **Reachable while tazuna is closed**, in Settings there, keeps it in reach |
-| Only there | Full access, trusting a folder, commits, worktrees, the terminal, the browser, settings |
+| Only there | Full access, trusting a folder or allowing its checks, commits, worktrees, the terminal, the browser, settings |
 | Take it back | **No** in the same place, at any time |
 | Its name | The one your system has for the computer. `TAZUNA_COMPUTER="Studio"` gives it another |
 

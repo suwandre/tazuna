@@ -37,22 +37,22 @@ What changes for you:
 Also: keys never follow a provider's redirect to another address; a paste into the desktop's terminal is text alone; a command's output is kept to its first and last 8 MB in memory and to 256 MB on disk, for 14 days; a command does
 not run on when the part of tazuna that started it was killed; a line cut off in a log, by a full disk for one, costs that line alone; a phone opens a conversation in the mode it was left in.
 
-| 0.21.0 to 0.23.0, on a Mac | before | after |
+| 0.22.0 to 0.23.0, on a Mac | before | after |
 |---|--:|--:|
-| A conversation's start with 10,000 runs in the log: CPU | 242 ms | 107 ms |
+| A conversation's start with 10,000 runs in the log: CPU | 257 ms | 120 ms |
 | … and memory at its peak | 269 MB | 16 MB |
-| A message to a paid model leaves, 10,000 runs in the log | 256 ms | 41 ms |
-| … beside a changed 60 MB file git doesn't know | 1.7 s | 0.07 s |
-| The terminal's look at 40 recent runs, at its start | 13 s | 0.2 s |
-| Wake-ups a second of an open conversation at rest | 54 | 9 |
-| Search (`⌘K`) opens with 3,000 conversations | 337 ms | 51 ms |
-| One piece of a reply drawn, 3,000 conversations | 25 ms | 10 ms |
-| … in a reply of 500 steps | 20 ms | 14 ms |
-| 40 conversations opened one after another: the window's memory | 59 MB | 20 MB |
-| Memory for a command that prints 100 MB | 461 MB | 89 MB |
+| A message to a paid model leaves, 10,000 runs in the log | 261 ms | 30 ms |
+| … beside a changed 60 MB file git doesn't know | 2.0 s | 0.05 s |
+| The terminal's look at 40 recent runs, at its start | 7.5 s | 0.2 s |
+| Wake-ups a second of an open conversation at rest | 58 | 10 |
+| Search (`⌘K`) opens with 3,000 conversations | 345 ms | 53 ms |
+| One piece of a reply drawn, 3,000 conversations | 25 ms | 9 ms |
+| … in a reply of 500 steps | 20 ms | 13 ms |
+| 40 conversations opened one after another: the window's memory | 60 MB | 21 MB |
+| Memory for a command that prints 100 MB | 483 MB | 89 MB |
 
-Medians of three to seven runs with a scripted model and a made-up log; with a short history there is little to gain. That 100 MB command takes 0.57 s instead of 0.49, as its output goes to disk. Binary 11,836,800 to 11,820,704 bytes; replay 8 ms
-both, start 7 to 6 ms, terminal memory 9.7 to 9.9 MB, tool server 2.8 to 3.0 MB. The prompts are the same. No paid model calls.
+Medians of three to ten runs with a scripted model and a made-up log; with a short history there is little to gain. Binary 11,112,240 to 11,376,960 bytes; replay 8 to 7 ms, start 7 to 6 ms, terminal memory 9.5 to 9.7 MB, tool server 3.1 to
+3.2 MB. The prompts are the same. No paid model calls.
 
 ## 0.22.0 (2026-12-28): the chats of your other computers
 
