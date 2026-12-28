@@ -86,7 +86,7 @@ jobs:
       - if: ${{ !cancelled() }}
         run: npm ci --prefix relay && node bench/relay_check.mjs && node bench/computers_relay.mjs
       - if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: node bench/trust_check.mjs target/debug/tazuna
+        run: PYTHON="$RUNNER_TEMP/py/bin/python" node bench/trust_check.mjs target/debug/tazuna
       - if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: cargo test --features page
   # The browser in the real window with the system's own page engine, asked what it shows and pressed as a user would, with a

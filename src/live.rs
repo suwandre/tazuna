@@ -4683,6 +4683,7 @@ mod tests {
     use super::{held_line, words};
 
     /// A project's own checks run by themselves where the user has allowed it, and what they would be is said once elsewhere.
+    #[cfg(unix)]
     #[test]
     fn a_new_folders_checks_wait_for_a_yes() {
         use crate::verify::Mode;
@@ -4707,6 +4708,7 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_recording_that_cannot_be_written_is_said_once_and_goes_on_later() {
         let (mut live, dir) = stub::live("cut-rec");

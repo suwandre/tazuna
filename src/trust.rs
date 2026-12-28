@@ -35,7 +35,9 @@ pub fn trust(base: &Path, cwd: &Path) -> Result<()> {
 }
 
 fn whole(p: &Path) -> PathBuf {
-    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+    // (git is given files by these paths: with Windows' own form of them every repository's settings read as broken, and git was
+    // off in each new folder)
+    p.canonicalize().map_or_else(|_| p.to_path_buf(), crate::platform::plain_path)
 }
 
 /// The work tree's top above `here` and its git folder, by looking for `.git` alone: no git command runs before its settings
