@@ -40,7 +40,9 @@ try {
   await until("it is connected through the relay", () => f.home?.pc);
 
   // typed: the relay finds the computer by the first half
-  const second = await show(), url = await whereIs(SITE, second.code);
+  // (nobody types it the moment it is shown: the computer tells the relay at the same time)
+  const second = await show(); await sleep(500);
+  const url = await whereIs(SITE, second.code);
   ok("a typed code finds its computer", url === `${SITE}/ws?r=${room}`, url);
   ok("another beginning finds none", (await said(whereIs(SITE, second.code[0] === "A" ? "BBBBAAAA" : "AAAABBBB"))).startsWith("No computer"));
   const me2 = await makeMe(), typed = connectNew(url, me2, "Typed", new TextEncoder().encode(second.code), true, () => {});
