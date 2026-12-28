@@ -14,8 +14,8 @@ await later(700); await shot("task-asks");
 await later(300); await press("/^Allow/", "[data-asking] button");
 ok("it goes on to its end", await until(`return /out of the cart/.test(document.body.innerText)`, 15000), await text());
 await later(400); ok("the page is the user's again", page().holder === "you", page());
-await js(`for (const b of document.querySelectorAll("[data-msg] button[aria-expanded=false]")) b.click(); return 1`); await later(500);
-await js(`for (const b of document.querySelectorAll("[data-msg] button[aria-expanded=false]")) b.click(); return 1`); await later(900);
+// (all unfolded, again after a list folds itself as the reply ends)
+for (let still = 0; still < 3;) { still = (await js(`const all = document.querySelectorAll("[data-msg] button[aria-expanded=false]"); for (const b of all) b.click(); return all.length`)) ? 0 : still + 1; await later(300); }
 const said = await row();
 ok("what was pressed has its name", /Clicked Add to cart/.test(said.replace(/\s+/g, " ")) || /Add to cart/.test(said), said.slice(0, 1500));
 const pic = await until(`const i = [...document.querySelectorAll("[data-msg] img")]; return i.length ? i.map((x) => [x.naturalWidth, x.naturalHeight]).join(" ") : ""`, 4000); ok("its picture shows", !!pic, pic); console.log("   pictures", pic);

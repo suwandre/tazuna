@@ -5,8 +5,10 @@ const id = tid();
 await menu("browser"); ok("the menu bar's item opens the tab", await until(`return !!document.querySelector("[data-address]")`)); ok("with what could be asked", /One page, for you and tazuna/.test(await text()));
 await go("localhost:4999"); ok("a page where nothing answers says so", await until(`return /localhost:4999 did not open/.test(document.body.innerText) && /Is the server running/.test(document.body.innerText)`), await text());
 await go("file:///etc/hosts"); ok("an address that is none is said", await until(`return /web pages/i.test(document.querySelector("[data-over-page], [role=alert]")?.innerText ?? "")`, 4000), (await text())?.slice(-300));
+// (a window that is not in front takes no keyboard for its page: off the Mac it is in front, there another program may be)
+const front = os !== "darwin" || await js(`return document.hasFocus()`);
 await go("localhost:4871"); ok("a page by hand", await is(() => page()?.title === "Test shop" && !page().loading), page());
-await until(`return !!document.querySelector("[data-web]")`); await later(500); ok("the keyboard is in it then", (await keys()).page === true, await keys());
+await until(`return !!document.querySelector("[data-web]")`); await later(500); ok(front ? "the keyboard is in it then" : "the keyboard stays where it is: the window is not in front", (await keys()).page === front, [front, await keys()]);
 await box(); await later(150); ok("a click in the message box takes it back", (await keys()).page === false);
 { const g = go("localhost:4871/?again"); await g; await box(); await is(() => /again/.test(page()?.url ?? "") && !page().loading); await later(500); ok("written meanwhile: it stays there", (await keys()).page === false); }
 await js(`document.activeElement.blur(); return 1`); await inv("browser", { tid: id, msg: { do: "keys" } }); await later(150); const first = await keys(), had = await is(async () => (await keys()).page, 1500); await menu("close-page"); await later(500); const k = await keys(); ok("closed: the window has it back", had && !k.page && k.window, [first, had, k]); await menu("browser"); await until(`return !!document.querySelector("[data-web]")`); await later(500);

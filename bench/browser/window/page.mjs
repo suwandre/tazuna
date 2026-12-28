@@ -1,8 +1,8 @@
 // The page alone, by what the agent does on it: reading, pressing, typing, questions, pictures, and what it is told when a
 // step cannot be done.
-import { act, page, raw, events, later, ok, end } from "./app.mjs";
+import { act, page, raw, events, later, is, ok, end } from "./app.mjs";
 const U = "http://localhost:4871/", num = (r, w) => +(r.ok.lines.join("\n").match(new RegExp(`\\[(\\d+) [a-z ]+ "${w}`))?.[1] ?? 0), log = async () => { const r = await act("read"); return r.ok?.lines?.find((_, i, a) => a[i - 1] === "# Shelf"); };
-let r = await act("open", { url: "http://localhost:4999/" }); ok("nothing there: said in words", /Nothing answers at localhost:4999/.test(r.err), r); ok("and the window is told", /Nothing answers/.test(page()?.failed), page());
+let r = await act("open", { url: "http://localhost:4999/" }); ok("nothing there: said in words", /Nothing answers at localhost:4999/.test(r.err), r); ok("and the window is told", await is(() => /Nothing answers/.test(page()?.failed), 2000), page());
 r = await act("open", { url: U }); ok("opens", r.ok?.title === "Test shop", r); console.log("   open", r.ms, "ms"); ok("asks the window to show it", events.some((e) => e.event === "tazuna-browser-open"));
 r = await act("read"); console.log(`   read ${r.ms} ms, ${r.ok?.lines?.length} lines`); const p = r;
 ok("text nobody sees is left out", !/evil/.test(r.ok.lines.join())); ok("the frame of the same site is read", num(p, "In the frame") > 0);

@@ -168,6 +168,9 @@ fn told(t: &Tab, kept: &Value) -> Value {
 }
 
 fn tell(app: &AppHandle, tid: &str) {
+    // (read and sent in one go: of two threads that tell at the same time, the one with the older state came last)
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let page = app.state::<Web>().tab(tid, |t| told(t, &kept()));
     let _ = app.emit_to("main", "tazuna-browser", json!({"tid": tid, "page": page}));
 }
