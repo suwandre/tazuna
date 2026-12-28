@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## 0.23.0 (not released): the browser hears
+## 0.24.0 (not released): the browser hears
 
 What changes for you (desktop):
 
@@ -34,7 +34,7 @@ sign in. What a page says it played is checked: only a real sound is saved as on
 It costs nothing until it is used: no script of it is in a page that nobody listens to. The guide a model gets with its first page grows from 298 to about 360 tokens. What it is told of a page with a file and two sounds made by script is about 800
 characters, some 250 tokens, however long they last. A long sound is not unpacked: the player takes about 15 minutes (20 MB of MP3).
 
-| | 0.22.0 | 0.23.0 |
+| | 0.22.0 | 0.24.0 |
 |---|---:|---:|
 | binary | 11,112,240 bytes | 11,128,768 bytes |
 
