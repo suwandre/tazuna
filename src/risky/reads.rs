@@ -265,6 +265,11 @@ pub(super) fn aims<'a>(name: &str, args: &'a [String]) -> Vec<&'a str> {
         "sort" | "shuf" => opts(args, "oktSTin", &["--output"]).values(&["-o", "--output"]),
         "tar" | "bsdtar" | "gtar" => opts(args, "CfTXb", &["--directory", "--file"]).values(&["-C", "--directory"]),
         "unzip" => opts(args, "dP", &[]).values(&["-d"]),
+        // (not where it only looks at a key: -l its fingerprint, -y its public half, -F a host, -B, -e)
+        "ssh-keygen" => {
+            let o = opts(args, "bCEfFGIJjKMmNnOPRrSsTtVWwYZz", &[]);
+            if o.has(&["-l", "-y", "-F", "-B", "-e"]) { vec![] } else { o.values(&["-f"]) }
+        }
         _ => vec![],
     }
 }

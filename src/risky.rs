@@ -2,14 +2,16 @@
 //! 2026-11-23: auto had no guard but one line of the prompt). The list: rm, rmdir and unlink outside the project (and
 //! `find -delete`, `find -exec rm`, `find | xargs rm` there), chmod, chown and chgrp outside it, git push --force or
 //! --mirror, git reset --hard, git clean -f, sudo, doas, su and pkexec, disk and system tools (dd, diskutil, mkfs,
-//! fdisk, shutdown...). The temporary folders count as inside: agents clean up there all the time.
+//! fdisk, shutdown...). The temporary folders count as inside: agents clean up there all the time. And what changes one of
+//! three places (`kept`), by a command or an edit: ~/.ssh, tazuna's hooks file, a repository's Git hooks. Anything else
+//! outside the project it writes without a question (the user, 2026-11-24 and 2026-12-28).
 //!
 //! A reading of the shell line, not a sandbox: it splits it as a shell does (`lex`), skips here-documents, checks what
 //! `$(...)` and backticks run, follows `cd` and the line's own variables (`d=$(mktemp -d)`, `for f in ...`), looks
 //! through `sh -c`, `eval`, `env`, `xargs`, `find -exec`, `if`, `{ ...; }` and the like, and takes a path it cannot work
 //! out ($VAR, ~user) as outside.
-// ponytail: a lexical reading; a symlink in the project pointing out, aliases and functions, and a script the agent wrote
-// and then runs pass. On Windows PowerShell's Remove-Item is not read, and Git Bash's "/c/proj" is not matched to C:\proj
+// ponytail: a lexical reading; a symlink in the project pointing out (but for `kept`), aliases and functions, and a script
+// the agent wrote and then runs pass, and so does a program that writes a file its line does not name (`npx husky`). On Windows PowerShell's Remove-Item is not read, and Git Bash's "/c/proj" is not matched to C:\proj
 // (it errs towards asking). A real fence is the review sandbox (sandbox.rs); widen this list when a miss is seen.
 
 use std::collections::{HashMap, HashSet};
@@ -33,6 +35,55 @@ pub fn alone(may: &str, command: &str, project: &Path, added: &[PathBuf], start:
     read(if may == "read" { Level::Read } else { Level::Inside }, command, project, added, start)
 }
 
+/// The places auto asks about before a command or an edit changes something there, and why: what is written to them lets
+/// somebody in, or runs by itself later, where nobody sees it. ~/.ssh, tazuna's hooks file (hooks.rs) and the hooks of any
+/// repository, the project's own too. `p` counts as it is written and as its links lead; a path that starts with something
+/// that cannot be told ("$X/.ssh/config") as if that were the home folder.
+pub fn kept(p: &Path) -> Option<&'static str> {
+    // as a disk may read them: in any case, and on Windows without the dots and spaces behind a name
+    let names = |p: &Path| -> Vec<String> {
+        clean(p).components().filter_map(|c| match c {
+            Component::Normal(n) => Some(n.to_string_lossy().trim_end_matches(['.', ' ']).to_lowercase()),
+            _ => None,
+        }).collect()
+    };
+    let home = crate::platform::home().unwrap_or_default();
+    let homes = [names(&home), names(&home.canonicalize().unwrap_or_default())];
+    let real = if p.is_absolute() { crate::engine::canonical_target(p) } else { None };
+    std::iter::once(p.to_path_buf()).chain(real).find_map(|p| {
+        let all = names(&p);
+        // ("$(git rev-parse --git-dir)/hooks")
+        let git = |n: &String| n == ".git" || (n.starts_with(['$', '`']) && ["--git-dir", "--git-common-dir", "git_dir"].iter().any(|g| n.contains(g)));
+        if all.iter().skip_while(|n| !git(n)).any(|n| n == "hooks") {
+            return Some("changes a Git hook, which runs by itself later");
+        }
+        let untold = p.to_string_lossy().starts_with(['$', '`', '~']);
+        // Git Bash's "/c/Users/me" is C:\Users\me
+        let drive = usize::from(cfg!(windows) && p.starts_with("/") && all.first().is_some_and(|n| n.len() == 1));
+        let own = if untold { all.get(1..) } else { homes.iter().filter(|h| !h.is_empty()).find_map(|h| all[drive..].strip_prefix(&h[..])) };
+        match own?.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+            [".ssh", ..] => Some("changes ~/.ssh, which holds your keys and says who may log in"),
+            [".config", "tazuna", "hooks.json"] => Some("changes tazuna's hooks, commands that run by themselves"),
+            _ => None,
+        }
+    })
+}
+
+/// `p` without `.` and `..`, by its words alone.
+fn clean(p: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::ParentDir => {
+                out.pop();
+            }
+            Component::CurDir => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
 fn read(level: Level, command: &str, project: &Path, added: &[PathBuf], start: Option<&Path>) -> (Option<String>, Option<PathBuf>) {
     let mut cx = Cx { project, added, dir: start.map(Path::to_path_buf), vars: HashMap::new(), level, own: HashSet::new(), deep: 0 };
     let why = cx.line(command);
@@ -42,7 +93,7 @@ fn read(level: Level, command: &str, project: &Path, added: &[PathBuf], start: O
 /// How much is a reason to stop.
 #[derive(Clone, Copy, PartialEq)]
 enum Level {
-    /// the destructive commands
+    /// the destructive commands, and what changes a place of `kept`
     Auto,
     /// and writing outside the project
     Inside,
@@ -434,6 +485,9 @@ impl Cx<'_> {
         }
         let mut before: Option<&[String]> = None;
         for s in &t.segs {
+            if let Some(why) = s.writes.iter().find_map(|f| self.kept(f)) {
+                return Some(why.into());
+            }
             if let Some(f) = s.writes.iter().find(|f| !self.may_write(f)) {
                 return Some(format!("writes {f}"));
             }
@@ -443,6 +497,11 @@ impl Cx<'_> {
             before = Some(&s.words);
         }
         None
+    }
+
+    /// Why auto asks before it changes `path` (`kept`); reading alone has its own, stricter list.
+    fn kept(&self, path: &str) -> Option<&'static str> {
+        if self.level == Level::Read { None } else { kept(&self.resolve(path).unwrap_or_else(|| path.into())) }
     }
 
     /// Whether an automation's run may write there: reading alone a temporary folder, else not outside the project. A path
@@ -568,6 +627,13 @@ impl Cx<'_> {
         if name == "git" && let Some(why) = self.git_told(args) {
             return Some(why);
         }
+        let aims = if self.level == Level::Read { vec![] } else { self.targets(&name, args, &operands) };
+        // (into a folder, by the names it brings: "cp hooks.json ~/.config/tazuna/")
+        let into = aims.last().filter(|_| matches!(name.as_str(), "cp" | "mv" | "ln" | "install" | "rsync"));
+        let brought = into.into_iter().flat_map(|t| operands.iter().map(move |o| format!("{}/{}", t.trim_end_matches('/'), base(o.trim_end_matches('/')))));
+        if let Some(why) = aims.iter().map(|t| t.to_string()).chain(brought).find_map(|t| self.kept(&t)) {
+            return Some(why.into());
+        }
         match self.level {
             Level::Read => {
                 // xargs puts what it reads behind the command
@@ -576,7 +642,7 @@ impl Cx<'_> {
                     return Some(why);
                 }
             }
-            Level::Inside => if let Some(f) = self.targets(&name, args, &operands).into_iter().find(|f| !self.may_write(f)) {
+            Level::Inside => if let Some(f) = aims.into_iter().find(|f| !self.may_write(f)) {
                 return Some(format!("{name}: changes {f}, outside its folder"));
             },
             Level::Auto => {}
@@ -706,17 +772,7 @@ impl Cx<'_> {
             (None, None) if rest.starts_with('/') || Path::new(rest).is_absolute() => PathBuf::from(rest),
             (None, None) => self.dir.as_ref()?.join(rest),
         };
-        let mut out = PathBuf::new();
-        for c in p.components() {
-            match c {
-                Component::ParentDir => {
-                    out.pop();
-                }
-                Component::CurDir => {}
-                c => out.push(c),
-            }
-        }
-        Some(out)
+        Some(clean(&p))
     }
 
     /// Under the project, a folder added to the conversation or a temporary folder. The folder itself counts as outside
@@ -848,6 +904,49 @@ mod tests {
         }
         // quoted: unquoted, bash reads a Windows home's backslashes as escapes
         assert_eq!(risky(&format!("rm -rf '{home}/x'"), cwd).as_deref(), Some(format!("rm outside the project: {home}/x").as_str()));
+    }
+
+    /// Three places, whoever writes there (the user, 2026-12-28): each beside what looks alike and runs without a question.
+    #[test]
+    fn auto_asks_before_it_changes_what_runs_later_or_lets_someone_in() {
+        let cwd = Path::new("/work/proj");
+        let home = crate::platform::home().unwrap().to_string_lossy().into_owned();
+        let (at_home, elsewhere) = (format!("echo x > '{home}/.ssh/config'"), format!("echo x > '{home}/ssh/config'"));
+        for (asks, runs) in [
+            ("echo key >> ~/.ssh/authorized_keys", "cat ~/.ssh/config"), ("echo x > \"$HOME/.ssh/config\"", "ssh -i ~/.ssh/id_x host ls > out.txt"), (at_home.as_str(), elsewhere.as_str()),
+            ("ssh-keyscan x.y >> ${HOME}/.ssh/known_hosts", "ssh-keyscan x.y >> known_hosts"), ("cd ~/.ssh && echo x > config", "cd ~ && echo x > notes.txt"), ("cp id_x ~/.ssh/", "cp ~/.ssh/config /tmp/"),
+            ("mkdir -p ~/.ssh", "ls ~/.ssh"), ("tee -a ~/.ssh/config < a", "tee -a ~/.zshrc < a"), ("sed -i '' s/a/b/ ~/.ssh/config", "sed -n 1p ~/.ssh/config"), ("mv ~/.ssh ~/ssh-old", "mv a ~/ssh-old"),
+            ("ssh-keygen -t ed25519 -N '' -f ~/.ssh/id_x", "ssh-keygen -lf ~/.ssh/id_x.pub"), ("ssh-keygen -R x.y -f ~/.ssh/known_hosts", "ssh-keygen -y -f ~/.ssh/id_x"), ("curl -so ~/.ssh/authorized_keys https://x.y", "curl -so keys.txt https://x.y"),
+            ("d=~/.ssh; echo x > $d/config", "d=~/.config; echo x > $d/config"), ("echo x > $SOMEWHERE/.ssh/config", "echo x > $SOMEWHERE/config"), ("echo x > ~other/.ssh/authorized_keys", "echo x > a.ssh"),
+            ("echo x > ~/a/../.ssh/config", "echo x > ~/.ssh/../a"), ("echo x > ~/.SSH/config", "echo x > fixtures/.ssh/config"),
+            ("echo '{}' > ~/.config/tazuna/hooks.json", "cat ~/.config/tazuna/hooks.json"), ("cp hooks.json ~/.config/tazuna/", "cp hooks.json ~/.config/other/"), ("cp -t ~/.config/tazuna a/hooks.json", "cp a.json ~/.config/tazuna/"),
+            ("cat > .git/hooks/pre-commit <<'E'\nx\nE", "cat .git/hooks/pre-commit.sample"), ("cp scripts/pre-commit .git/hooks/", "cp scripts/pre-commit hooks/"), ("cp -r hooks .git", "cp -r .git/hooks backup"),
+            ("ln -s ../../hooks/pre-push .git/hooks/pre-push", "ln -s ../hooks/pre-push scripts/pre-push"), ("mv .git/hooks/pre-commit.sample .git/hooks/pre-commit", "mv a b"), ("install -m 755 a .git/hooks/post-merge", "install -m 755 a bin/a"),
+            ("rsync -a hooks/ .git/hooks", "rsync -a hooks/ out/hooks"), ("cd .git && echo x > hooks/post-checkout", "cd src && echo x > hooks/use-x.ts"), ("echo x > ../other/.git/hooks/pre-commit", "echo x > ../other/hooks/pre-commit"),
+            ("echo x > .git/modules/sub/hooks/pre-commit", "echo x > .git/info/exclude"), ("echo x > \"$(git rev-parse --git-dir)/hooks/pre-commit\"", "echo x > \"$(git rev-parse --show-toplevel)/hooks/pre-commit\""),
+            ("sh -c 'echo x > .git/hooks/pre-commit'", "echo '> .git/hooks/pre-commit'"), ("find . -name 'pre-*' -exec cp {} .git/hooks/ ';'", "find .git/hooks -type f"), ("true && touch .GIT/hooks/pre-commit", "git commit -m '.git/hooks/pre-commit'"),
+        ] {
+            assert!(risky(asks, cwd).is_some_and(|w| w.starts_with("changes ")), "should ask: {asks} ({:?})", risky(asks, cwd));
+            assert_eq!(risky(runs, cwd), None, "should run: {runs}");
+            // an automation that keeps to its folder leaves the same out
+            assert!(super::alone("folder", asks, cwd, &[], Some(cwd)).0.is_some(), "{asks}");
+        }
+        // an edit's path, as the tool gets it
+        let is = |p: String| super::kept(Path::new(&p));
+        assert!(is(format!("{home}/.ssh/config")).is_some_and(|w| w.contains("~/.ssh")) && is(format!("{home}/.config/tazuna/hooks.json")).is_some_and(|w| w.contains("tazuna's hooks")));
+        assert!(is("/work/proj/.git/hooks/pre-commit".into()).is_some_and(|w| w.contains("Git hook")) && is("/work/proj/src/a.rs".into()).is_none() && is(home.clone()).is_none() && is(String::new()).is_none());
+    }
+
+    /// A link does not hide the place it leads to, a file not made yet included.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_a_kept_place_asks_too() {
+        let dir = std::env::temp_dir().join(format!("tazuna-kept-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("repo/.git/hooks")).unwrap();
+        std::os::unix::fs::symlink(dir.join("repo/.git/hooks"), dir.join("safe")).unwrap();
+        assert!(super::kept(&dir.join("safe/pre-commit")).is_some() && super::kept(&dir.join("safe-not")).is_none());
+        assert!(risky("cp a safe/pre-commit", &dir).is_some() && risky("cp a safer/pre-commit", &dir).is_none());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     /// The commands are the kinds agents type: the lists were made on 24,000 recorded ones (2026-12-24).

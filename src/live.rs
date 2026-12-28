@@ -614,14 +614,13 @@ fn alone_refuses(may: &str, tool: &str, input: &Value, cwd: &std::path::Path, ad
         return input["command"].as_str().and_then(|c| crate::risky::alone(may, c, cwd, added, start).0);
     }
     let name = own_tool(tool);
-    if matches!(name, "write" | "edit" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") && (name == tool || tool.starts_with("mcp__lean__")) {
-        let path = ["file_path", "notebook_path", "path"].iter().find_map(|k| input[*k].as_str()).unwrap_or_default();
-        return match crate::engine::edits_alone(cwd, added, path) {
+    if let Some(paths) = edited(tool, input) {
+        return paths.into_iter().find_map(|path| match crate::engine::edits_alone(cwd, added, path) {
             Some(crate::engine::Place::Temporary) => None,
             _ if may == "read" => Some("it may only read".into()),
             Some(crate::engine::Place::Project) => None,
             None => Some(format!("{path} is outside its folder")),
-        };
+        });
     }
     if name == tool || tool.starts_with("mcp__lean__") || (name == "earlier" && tool == format!("mcp__{HISTORY}__earlier")) {
         return (!QUIET.contains(&name)).then(|| format!("{name} is not for a run with nobody there"));
@@ -643,6 +642,17 @@ fn alone_refuses(may: &str, tool: &str, input: &Value, cwd: &std::path::Path, ad
         None => reads && !changes,
     };
     (!ok).then(|| "it may only read, and this tool does not say that it does".into())
+}
+
+/// The files a call of one of the edit tools names, claude's and the own loop's; None for any other tool. Each field that
+/// may hold one counts, whichever the tool reads: a call can carry a harmless one beside it. None given: "".
+fn edited<'a>(tool: &str, input: &'a Value) -> Option<Vec<&'a str>> {
+    let name = own_tool(tool);
+    if !matches!(name, "write" | "edit" | "Write" | "Edit" | "MultiEdit" | "NotebookEdit") || (name != tool && !tool.starts_with("mcp__lean__")) {
+        return None;
+    }
+    let paths: Vec<&str> = ["file_path", "notebook_path", "path"].iter().filter_map(|k| input[*k].as_str()).collect();
+    Some(if paths.is_empty() { vec![""] } else { paths })
 }
 
 /// A tool's name without its server ("mcp__lean__edit": edit).
@@ -1600,13 +1610,13 @@ impl Live {
     /// asks there too: with reads and fetches both allowed, a fetched page could have the agent read ~/.ssh or .env and send
     /// it out in a URL (review, 2026-11-21).
     fn turn_mode(&self) -> (&str, &'static str) {
-        let lean = "mcp__lean__read,mcp__lean__write,mcp__lean__edit";
+        let lean = "mcp__lean__read";
         match (self.handoff.is_some(), self.provider.is_some(), self.profile) {
             (true, true, _) => ("handoff", ""),
             (true, false, _) => ("default", "mcp__lean__fetch,WebSearch"),
-            // reads and edits pre-allowed only in full and auto: the other modes ask about them too. bash is never
-            // pre-allowed: it comes to tazuna, which lets it run in full and in auto unless it is a destructive command
-            // (`auto_allows`); pre-allowed in full, it stayed so after a switch to auto (review, 2026-11-23)
+            // reads pre-allowed only in full and auto: the other modes ask about them too. bash and edits are never
+            // pre-allowed: they come to tazuna, which lets them run in full, and in auto unless risky.rs names them
+            // (`auto_allows`); pre-allowed in full, bash stayed so after a switch to auto (review, 2026-11-23)
             (false, false, Profile::Lean) if self.permission_mode == "bypassPermissions" => (&self.permission_mode, lean),
             (false, false, Profile::Lean) if self.permission_mode == "auto" => ("acceptEdits", lean),
             (false, false, _) if self.permission_mode == "auto" => ("acceptEdits", ""),
@@ -2338,14 +2348,15 @@ impl Live {
         }
     }
 
-    /// Why a command question is one of the destructive commands auto asks about (risky.rs), and where it leaves claude's
-    /// lean bash; (None, _) for other tools. claude's own Bash goes back to the project when a `cd` leaves it (its CLI),
+    /// Why a question is about something auto asks about too (risky.rs), a destructive command or a change to one of three
+    /// places (`kept`), and where a command leaves claude's lean bash; (None, _) for other tools. claude's own Bash goes back to the project when a `cd` leaves it (its CLI),
     /// so it is read from there: within the project that only errs towards asking.
     fn risky(&self, req: &Value) -> (Option<String>, Option<PathBuf>) {
         let r = &req["request"];
         let tool = r["tool_name"].as_str().unwrap_or_default();
         if always_scope(tool) != "this command" {
-            return (None, self.shell_dir.clone());
+            let why = edited(tool, &r["input"]).into_iter().flatten().find_map(|p| crate::risky::kept(&self.cwd.join(p)));
+            return (why.map(String::from), self.shell_dir.clone());
         }
         let start = if tool == "mcp__lean__bash" { self.shell_dir.clone() } else { Some(self.cwd.clone()) };
         crate::risky::scan(r["input"]["command"].as_str().unwrap_or_default(), &self.cwd, &self.add_dirs, start.as_deref())
@@ -4343,10 +4354,11 @@ impl Live {
         }
         // in auto (and full, which a switch can turn into auto) every command comes to tazuna: an allow rule in the
         // project's claude settings ("Bash(git push:*)") would let a force push run unasked (review, 2026-11-23). Ask
-        // rules win over allow rules; the other modes keep the user's rules as claude reads them.
+        // rules win over allow rules; the other modes keep the user's rules as claude reads them. The same for an edit of
+        // the places auto asks about (risky.rs `kept`).
         // ponytail: a process started in ask, edits or plan and switched to auto keeps those rules; restart it if that matters
         if matches!(self.permission_mode.as_str(), "auto" | "bypassPermissions") && self.mode != "headless" && self.handoff.is_none() {
-            settings["permissions"]["ask"] = json!(["Bash", "Monitor", "mcp__lean__bash"]);
+            settings["permissions"]["ask"] = json!(["Bash", "Monitor", "mcp__lean__bash", "Edit(~/.ssh/**)", "Edit(~/.config/tazuna/hooks.json)", "Edit(//**/.git/**/hooks/**)"]);
         }
         // an automation's run: every call comes here (`alone_refuses`), whatever the project's settings allow
         if self.alone.as_deref().is_some_and(|m| m != "all") {
@@ -4730,6 +4742,7 @@ mod tests {
             ("read", "mcp__db__execute_query", json!({"query": "select * from users"}), true), ("read", "mcp__db__execute_query", json!({"query": "delete from users"}), false), ("read", "mcp__db__query", json!({"sql": "DROP TABLE x"}), false),
             ("read", "mcp__docs__query", json!({"query": "how to update a page"}), true),
             ("copy", "Edit", file("src/main.rs"), true), ("copy", "Edit", file("../elsewhere.txt"), false), ("folder", "Write", file("/etc/hosts"), false), ("folder", "Edit", file(".git/hooks/pre-commit"), false),
+            ("folder", "mcp__lean__write", json!({"file_path": "a.txt", "path": "/etc/hosts"}), false), ("folder", "Bash", sh("cp a .git/hooks/pre-commit"), false),
             ("folder", "Bash", sh("cargo build"), true), ("folder", "Bash", sh("rm -rf ~/x"), false), ("folder", "Bash", sh("echo x >> ~/.zshrc"), false), ("copy", "mcp__jira__addCommentToJiraIssue", json!({}), true),
             ("all", "Bash", sh("git push --force"), true), ("all", "Edit", file("/etc/hosts"), true), ("all", "AskUserQuestion", json!({}), false), ("folder", "AskUserQuestion", json!({}), false), ("all", "ExitPlanMode", json!({}), false),
         ] {
@@ -5315,9 +5328,9 @@ mod tests {
         let mut live = Live::new("", "").unwrap();
         live.profile = Profile::Lean;
         live.permission_mode = "bypassPermissions".into();
-        assert_eq!(live.turn_mode(), ("bypassPermissions", "mcp__lean__read,mcp__lean__write,mcp__lean__edit"), "bash comes to tazuna");
+        assert_eq!(live.turn_mode(), ("bypassPermissions", "mcp__lean__read"), "bash and edits come to tazuna");
         live.permission_mode = "auto".into();
-        assert_eq!(live.turn_mode(), ("acceptEdits", "mcp__lean__read,mcp__lean__write,mcp__lean__edit"), "the same tools as full: a switch changes none");
+        assert_eq!(live.turn_mode(), ("acceptEdits", "mcp__lean__read"), "the same tools as full: a switch changes none");
         live.permission_mode = "bypassPermissions".into();
         live.handoff = Some((Profile::Chat, None, None));
         // claude, whatever the session's mode: ask mode, the lean fetch and claude's web search allowed (a read asks)
@@ -5904,7 +5917,7 @@ mod tests {
         let args = stub::started(&dir);
         assert_eq!(stub::flag(&args, "--permission-mode").as_deref(), Some("acceptEdits"));
         // every command comes to tazuna: an allow rule in the project's claude settings cannot let one past
-        assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains(r#""ask":["Bash","Monitor","mcp__lean__bash"]"#)), "{args:?}");
+        assert!(stub::flag(&args, "--settings").is_some_and(|x| x.contains(r#""ask":["Bash","Monitor","mcp__lean__bash","Edit(~/.ssh/**)""#)), "{args:?}");
         let ask = |live: &Live, id: &str, tool: &str, cmd: &str| stub::feed(live, json!({"type": "control_request", "request_id": id,
             "request": {"subtype": "can_use_tool", "tool_name": tool, "input": {"command": cmd}}}));
         ask(&live, "r-1", "Bash", "ls -la && rm -rf target");
@@ -5943,6 +5956,52 @@ mod tests {
         assert!(got(r#""mode":"bypassPermissions""#), "full: claude's own");
         live.set_mode("auto");
         assert!(got(r#""mode":"acceptEdits""#), "auto reaches claude as acceptEdits");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// An edit comes to tazuna too, from either of claude's sets of tools and from the own loop: auto lets it through but in
+    /// three places (risky.rs `kept`), which it asks about each time; full never asks.
+    #[cfg(unix)]
+    #[test]
+    fn auto_asks_before_an_edit_of_what_runs_later() {
+        let (mut live, dir) = stub::live("auto-kept");
+        live.set_mode("auto");
+        live.send_typed("set it up").unwrap();
+        let args = stub::started(&dir);
+        assert!(stub::flag(&args, "--allowedTools").is_none_or(|a| !a.contains("write") && !a.contains("edit")), "{args:?}");
+        let ask = |live: &Live, tool: &str, input: Value| stub::feed(live, json!({"type": "control_request", "request_id": "r", "request": {"subtype": "can_use_tool", "tool_name": tool, "input": input}}));
+        let ssh = crate::platform::home().unwrap().join(".ssh/config").display().to_string();
+        for (tool, input, asked) in [("Edit", json!({"file_path": "src/a.rs"}), false), ("mcp__lean__write", json!({"path": "a.txt"}), false), ("Write", json!({"file_path": "/tmp/elsewhere.txt"}), false),
+            ("Write", json!({"file_path": ssh}), true), ("mcp__lean__edit", json!({"path": ".git/hooks/pre-push"}), true), ("NotebookEdit", json!({"notebook_path": ssh}), true),
+            ("mcp__lean__write", json!({"path": ssh, "file_path": "a.txt"}), true), ("write", json!({"path": ssh}), true), ("Read", json!({"file_path": ssh}), false), ("mcp__other__write", json!({"path": ssh}), false)] {
+            ask(&live, tool, input.clone());
+            let said = live.poll();
+            assert_eq!(live.pending.len(), usize::from(asked), "{tool} {input}");
+            if asked {
+                assert!(said.iter().any(|(_, e)| e["type"] == "harness_permission" && e["scope"] == RISKY_ONCE), "{tool}: once only");
+                assert!(live.pending[0]["request"]["risky"].as_str().unwrap().starts_with("changes "));
+                // "always" holds for no second one
+                assert_eq!(live.answer(true, true).unwrap().1["always"], false, "{tool}");
+            }
+        }
+        // one that waits stays, whoever switches to auto; full lets it go
+        live.set_mode("default");
+        ask(&live, "Write", json!({"file_path": ssh}));
+        live.poll();
+        live.set_mode("auto");
+        assert!(live.answer_for_mode().is_empty() && live.pending.len() == 1);
+        live.set_mode("bypassPermissions");
+        assert!(live.answer_for_mode().len() == 1 && live.pending.is_empty());
+        ask(&live, "Write", json!({"file_path": ssh}));
+        live.poll();
+        assert!(live.pending.is_empty(), "full never asks");
+        // with nobody there it is declined
+        live.set_mode("auto");
+        live.mode = "headless".into();
+        ask(&live, "Write", json!({"file_path": ssh}));
+        live.poll();
+        assert!(live.pending.is_empty() && (0..80).any(|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains("No user is present")) || { std::thread::sleep(Duration::from_millis(25)); false }));
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }

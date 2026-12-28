@@ -3106,7 +3106,7 @@ pub(crate) fn edits_alone(root: &std::path::Path, added: &[std::path::PathBuf], 
 
 /// `p` with symlinks and `..` resolved, also for a file not made yet: its deepest existing folder canonical, then the
 /// plain names below it. None for a `..` below that folder or a dangling symlink: where a write would land is unknown.
-fn canonical_target(p: &std::path::Path) -> Option<std::path::PathBuf> {
+pub(crate) fn canonical_target(p: &std::path::Path) -> Option<std::path::PathBuf> {
     let mut rest = vec![];
     let mut at = p;
     loop {
@@ -3581,13 +3581,15 @@ impl Loop {
         if self.mode == "plan" && matches!(tool, "write" | "edit") {
             return Permit::Deny("Plan mode: nothing is changed here. Describe the change instead.".into());
         }
-        // auto asks before the destructive commands alone (risky.rs), read from where bash is now (a `cd` sticks), and
-        // runs everything else as full does
+        // auto asks before the destructive commands (risky.rs), read from where bash is now (a `cd` sticks), and before a
+        // command or an edit changes one of three places (its `kept`); it runs everything else as full does
         // edits mode writes without a question inside the project only (`edits_freely`); elsewhere it asks, once
         let added = added_dirs();
         let outside = self.mode == "acceptEdits" && matches!(tool, "write" | "edit")
             && !edits_freely(self.server.root(), &added, self.server.root(), input["path"].as_str().unwrap_or_default());
-        let ask = from_text || outside || asks(&self.mode, tool)
+        let kept = self.mode == "auto" && matches!(tool, "write" | "edit")
+            && crate::risky::kept(&self.server.root().join(input["path"].as_str().unwrap_or_default())).is_some();
+        let ask = from_text || outside || kept || asks(&self.mode, tool)
             || (self.mode == "auto" && tool == "bash" && crate::risky::scan(input["command"].as_str().unwrap_or_default(),
                 &std::env::current_dir().unwrap_or_default(), &added, Some(self.server.cwd())).0.is_some())
             || (matches!(self.mode.as_str(), "default" | "acceptEdits" | "plan") && tool == "mcp" && self.hub.as_ref().is_some_and(|h| !h.reads_only(input)));
@@ -8196,6 +8198,15 @@ session: "s".into(),
         assert!(super::edits_freely(l.server.root(), std::slice::from_ref(&away), l.server.root(), &in_away));
         std::fs::create_dir_all(away.join(".git")).unwrap();
         assert!(!super::edits_freely(l.server.root(), std::slice::from_ref(&away), l.server.root(), &away.join(".git/config").display().to_string()));
+        // auto writes anywhere but in three places (risky.rs `kept`), full there too
+        for (mode, path, asked) in [("auto", "src/new.rs", false), ("auto", "../away/x", false), ("auto", ".git/hooks/pre-commit", true), ("auto", hooks.as_str(), true), ("auto", ".git/info/exclude", false),
+            ("bypassPermissions", ".git/hooks/pre-commit", false)] {
+            for tool in ["write", "edit"] {
+                let (tx, rx) = std::sync::mpsc::channel();
+                let mut l = asking_loop(mode, &dir, Rc::new(RefCell::new(vec![])), Some((tx, no.clone())));
+                assert_eq!(matches!(l.permit(tool, &json!({"path": path, "content": "x", "old": "a", "new": "b"}), &rx, false), Permit::Deny(_)), asked, "{mode} {tool} {path}");
+            }
+        }
         // the other modes: unchanged
         assert!(super::asks("default", "write") && !super::asks("bypassPermissions", "write"));
         std::fs::remove_dir_all(&base).unwrap();

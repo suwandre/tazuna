@@ -25,6 +25,8 @@ What changes for you:
 - **Git stays off where a repository's own settings start programs**, until you trust the folder. tazuna says which settings.
 - **A yes in the browser is for one press.** It covered whatever ended something on that site for a while after. Now it is for the button you were shown and the site's own "are you sure?" after it. Giving someone access, and pressing a button
   with the keyboard, are asked about as well.
+- **`auto` asks before three more things.** A command or an edit that changes `~/.ssh`, tazuna's hooks file or a repository's Git hooks waits for your yes, each time: what is written there lets someone in, or runs by itself later. Everything
+  else runs as before.
 - **An automation that may only read is stricter**, and so is review mode on a Mac: more commands with a flag that writes, starts or sends something are left out, and more places with keys stay closed. If an automation of yours lists something as
   left out that it needs, give it `copy` or `folder`.
 - **`tazuna upgrade` installs only what is signed** for that version, as the desktop app does. `tazuna rollback` to an older version still works.

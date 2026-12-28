@@ -265,7 +265,7 @@ or changes no file, for example `--escalate claude-opus-5-5`.
 
 ## Permissions and data
 
-- In a Git project, the default `auto` mode can edit files and run commands. It asks about commands it recognizes as destructive. Every mode that asks says what such a command does and asks each time: there is no "allow for this session" for it. That check isn't a sandbox. Review changes with `/diff` or `git diff`.
+- In a Git project, the default `auto` mode can edit files and run commands. It asks about commands it recognizes as destructive, and before a command or an edit changes `~/.ssh`, tazuna's hooks file or a repository's Git hooks. Every mode that asks says what such a call does and asks each time: there is no "allow for this session" for it. That check isn't a sandbox. Review changes with `/diff` or `git diff`.
 - Use `--mode ask` for approvals, `--mode plan` to plan without editing, or `Shift+Tab` to cycle modes. `full` skips approvals. Outside a Git repository, project sessions start in ask mode by default.
 - The desktop app opens a conversation in the mode you left it in. `full` comes back only while the window still shows it, never on another day.
 - In a folder that is new to tazuna, nothing of the project's runs by itself: its [checks](#tests-and-automation), hooks, skills and servers wait for you. Where a repository's own Git settings start programs, tazuna says so and leaves Git off there until you trust the folder.
