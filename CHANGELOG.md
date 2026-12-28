@@ -54,6 +54,39 @@ not run on when the part of tazuna that started it was killed; a line cut off in
 Medians of three to seven runs with a scripted model and a made-up log; with a short history there is little to gain. That 100 MB command takes 0.57 s instead of 0.49, as its output goes to disk. Binary 11,836,800 to 11,820,704 bytes; replay 8 ms
 both, start 7 to 6 ms, terminal memory 9.7 to 9.9 MB, tool server 2.8 to 3.0 MB. The prompts are the same. No paid model calls.
 
+## 0.22.0 (2026-12-28): the chats of your other computers
+
+What changes for you:
+
+- **The chats on your PC, live on your Mac, and the other way round.** In the desktop app each computer has a tab over the list of chats; in the terminal `/resume` has them side by side, `Tab` goes from one to the next. Open one and read along,
+  answer its questions, send a message, stop it, look at what it changed, undo a turn, start a new one. It works there, with that computer's files, keys and models.
+- **Nothing is copied.** Each chat stays on the computer it was started on, and is shown on the other one as it happens. The 50 last opened from each computer can still be read while that one is off.
+- **You allow it, on the computer whose chats they are.** Linking computers for usage shows no chat to anybody. One asks, both show a number, and if it is the same you choose "Read and answer" or "Only read". The other direction has a yes of its
+  own, and each can be taken back at any time. Full access, trusting a folder, commits, the terminal, the browser, settings and keys stay with the computer itself.
+- **They find each other** as your phone finds them: through your Tailscale network, or a relay. A computer that has no relay takes the one your other one has. [How to set it up](docs/GUIDE.md#the-chats-of-your-other-computers),
+  [how it works, and who is trusted with what](docs/COMPUTERS.md).
+- **A short break does not matter, for them and for your phone.** After a connection that worked the next one is tried within 2 to 4 seconds. Before, each break made the wait longer (18 s after the fourth). A message on its way when the line
+  goes arrives once: 15 of 15 in a test that cut the line right after sending.
+- **A page in the Browser tab no longer freezes when a menu over it closes at once** (desktop). A still picture stands in for the page while something lies over it, and could stay when the menu was gone before the picture was taken.
+
+It needs 0.22.0 on both computers. No token is spent on it and the prompts are the same.
+
+On a Mac, two computers played by two home folders, 10 s in each state (`bench/computers_footprint.mjs`):
+
+| | 0.21.0 | 0.22.0 |
+|---|---:|---:|
+| binary | 11,820,288 bytes | 11,112,240 bytes |
+| start (`--version`, 200 runs each) | 2.9 ms | 2.9 ms |
+| CPU while drawing, medians of six runs side by side | 2.2% | 2.4% |
+| memory of a terminal, no other computer | 49.1 to 50.6 MB | 48.8 to 50.3 MB |
+| the process that answers the others, once two are linked | | 5.1 MB, under 0.1% of a core |
+| the same, its chats listed or one of them open | | 5.8 to 6.5 MB, under 0.1% of a core |
+
+With no other computer linked that process does not run (unless you use the phone, which has it already).
+
+The binary is smaller although it does more: tazuna's own code is now built for size, what it stands on still for speed. Built as before it would be 1.5 MB larger. Start and memory are the same. Drawing takes about a tenth more of very little,
+and opening a conversation of 210 to 250 MB 7 to 9% longer (0.52, 0.98 and 1.36 s to 0.57, 1.05 and 1.47 s).
+
 ## 0.21.0 (2026-12-28): Antseed seller estimates and context windows
 
 What changes for you:

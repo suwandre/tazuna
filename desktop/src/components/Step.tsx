@@ -3,7 +3,8 @@ import { BROWSE, browser, useTaken } from "../lib/browser";
 import { BROWSED_NOW, BROWSED_WAIT, isBrowser } from "../lib/onpage";
 import { EARLIER_NOW, EARLIER_WAIT, isEarlier } from "../lib/earlier";
 import { langOf, Markdown } from "../lib/markdown";
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { OnCtx } from "../lib/computers";
+import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { tenths, type Change, type ToolStep } from "../lib/types";
 import { editPiece, numbered, parse, placeEdit, wordMarks, type FileDiff, type Piece } from "../lib/unidiff";
 import { editStart, lineCounts, linesOf, projectPath, readRange, resultCode, saysDone, shortPath, stripCd, withNotes, type Row } from "../lib/steps";
@@ -29,7 +30,7 @@ const bare = (name: string) => name.replace(/^mcp__\w+?__/, "");
  * read whole, "~/" and all). */
 export function PathLabel({ path, cwd, className = "", wrap, interactive = true }: { path: string; cwd?: string | null; className?: string; wrap?: boolean; interactive?: boolean }) {
   const { dir, name } = shortPath(path, cwd);
-  const canPeek = interactive && !!cwd && !wrap;
+  const canPeek = !useContext(OnCtx) && interactive && !!cwd && !wrap;
   const peek = (e: React.MouseEvent | React.KeyboardEvent) => {
     if (!canPeek || window.getSelection()?.toString()) return;
     e.stopPropagation();
@@ -340,7 +341,7 @@ export function Step({ t, solo }: { t: ToolStep;
       setOpen((o) => !o);
     }
   };
-  const taken = useTaken();
+  const taken = useTaken(), on = useContext(OnCtx);
   // (a tool's own name stays as it is)
   const asks = WAIT[t.verb] ? WAIT[t.verb].charAt(0).toLowerCase() + WAIT[t.verb].slice(1) : t.verb;
   // what the model said between its steps: a quiet line in its place, not the answer
@@ -393,7 +394,7 @@ export function Step({ t, solo }: { t: ToolStep;
         </span>
         {more && <ChevronRight size={13} strokeWidth={1.5} className={`flex-none text-faint transition-transform duration-150 ${expanded ? "rotate-90" : ""}`} />}
       </button>
-      {file && t.cwd && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path: file } }))}
+      {file && t.cwd && !on && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path: file } }))}
         title={`Peek ${file}`} className="flex-none rounded px-1.5 py-0.5 text-[11.5px] text-faint opacity-0 transition-opacity hover:bg-hover hover:text-accent-ink focus-visible:opacity-100 group-hover/step:opacity-100">Peek</button>}
       {agent && <button onClick={() => window.dispatchEvent(new CustomEvent("tazuna-agent", { detail: t.id }))} title="See what this subagent did: its reasoning, steps and answers"
         className="flex-none rounded px-1.5 py-px text-[12px] text-accent-ink">{t.running ? "Watch" : "Open"}</button>}

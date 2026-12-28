@@ -17,6 +17,8 @@ export type Thread = { id: string; title: string; project?: string; running?: bo
   messages?: number;
   /** what tells it from a row with the same title (the model, else its length), said on its second line (review 16) */
   twin?: string;
+  /** its computer's name, where conversations of several stand together; `shut`: that one is offline and this is not kept here */
+  pc?: string; shut?: boolean;
   /** kept at the top of the list since then (milliseconds) */
   pinned?: number };
 export type Project = { name: string; path?: string;

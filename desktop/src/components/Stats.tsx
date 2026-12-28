@@ -1,4 +1,5 @@
 import { Activity, Coins, Database, Gauge, Timer } from "lucide-react";
+import { OnCtx } from "../lib/computers";
 import { useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from "react";
 import { LIVE, STATS, useLook } from "../lib/chrome";
 import { CONTEXT_WARN, compactable, costSaid, stats, usage, windowSaid, type Point } from "../lib/fromView";
@@ -302,7 +303,7 @@ export function ConvNumbers({ view: core, choice, busy, turns, top, onCompact }:
   const settle = on && busy, ctx = Math.round(useTween(view.context, settle, est, true));
   const s = stats(view, "all"), u = usage({ ...view, context: ctx }), n = useTween(s.cost ?? s.done, settle, est, true);
   // while a reply runs the strip says "so far" (or, on a plan, at API prices): the cost or the finished turns' sum, eased as one number
-  const paid = costSaid(busy ? { ...s, cost: s.cost == null ? null : n, done: n } : s, choice, busy);
+  const paid = costSaid(busy ? { ...s, cost: s.cost == null ? null : n, done: n } : s, choice, busy, useContext(OnCtx));
   // the speed: the call's own once timed (eased onto from the one before), between calls the reply's, else the last reply's
   // with a speed; eased between them (it jumped at each call's end)
   const last = useMemo(() => lastSpeed(core), [core.blocks, core.calls]), c = est ? liveRow(view) : undefined;

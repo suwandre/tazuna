@@ -78,8 +78,10 @@ fn unseen(args: &[&str]) -> i32 {
 #[tauri::command]
 async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<String>, profile: Option<String>, saved_model: Option<serde_json::Value>) -> Result<String, String> {
     stop_thread(&core, &tid);
+    // one of another computer of the user's (`@COMPUTER|FOLDER`, the core's far.rs): its core shows it, and works nowhere here
+    let far = cwd.clone().filter(|c| c.starts_with('@'));
     // a chat runs in the home folder: HOME, or USERPROFILE on Windows (which has no HOME, and "." is the app's own folder)
-    let dir = cwd.or_else(|| std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok()).unwrap_or_else(|| ".".into());
+    let dir = cwd.filter(|_| far.is_none()).or_else(|| std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")).ok()).unwrap_or_else(|| ".".into());
     // a project moved or deleted since: the command it couldn't start in there was blamed, "No such file or directory"
     if !std::path::Path::new(&dir).is_dir() {
         return Err(format!("no such folder: {dir}"));
@@ -97,7 +99,10 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
         cmd.env("PATH", p);
     }
     // the agent gets the browser tool only where there is a window to show its page in (web.rs)
-    cmd.env("TAZUNA_BROWSER", "1");
+    match &far {
+        Some(f) => cmd.env("TAZUNA_FAR", f),
+        None => cmd.env("TAZUNA_BROWSER", "1"),
+    };
     if let Some(p) = profile {
         cmd.args(["--profile", &p]);
     }
@@ -109,7 +114,7 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
     eprintln!("tazuna desktop: app-server running (pid {})", child.id());
     let mut stdin = child.stdin.take().ok_or("no stdin")?;
     // The saved pick goes in before the window can send a message to this thread.
-    if let Some(req) = saved_model.as_ref().and_then(saved_pick) {
+    if let Some(req) = saved_model.as_ref().filter(|_| far.is_none()).and_then(saved_pick) {
         writeln!(stdin, "{req}").map_err(|e| e.to_string())?;
     }
     let stdout = child.stdout.take().ok_or("no stdout")?;
@@ -132,7 +137,7 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
         }
     });
     core.threads.lock().unwrap().insert(tid, (run, child, stdin));
-    Ok(dir)
+    Ok(far.unwrap_or(dir))
 }
 
 /// The window's saved pick as the core takes it: a provider's model by its URL and key, a Claude model without them, or only
@@ -1579,7 +1584,7 @@ fn op(core: State<Core>, tid: String, msg: serde_json::Value) -> Result<(), Stri
 
 fn is_window_op(msg: &serde_json::Value) -> bool {
     msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "seller_costs" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "allow_checks" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "git" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text" | "recall" | "move" | "project" | "pin"
-        | "phone" | "sync"
+        | "phone" | "sync" | "computers" | "pic"
         | "automations" | "automation_save" | "automation_on" | "automation_run" | "automation_stop" | "automation_remove" | "automation_read" | "automations_closed"))
 }
 

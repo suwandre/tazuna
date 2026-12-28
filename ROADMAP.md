@@ -84,7 +84,7 @@ Two paths, chosen by where the code may go (`--data trusted|any`):
 
 **The user's next features** (2026-12-24, order and reasons in the decision log): finding earlier conversations
 (0.13.0); automations, prompts on a schedule (0.14.0); the phone, with a way to this computer from any network (0.18.0, docs/PHONE.md, through Tailscale; the relay serves the user's own computers); the website, with
-sign-in and synced usage (both built, the sign-in online for the user alone; docs/SYNC.md), settings later. Each is designed first, and measured where it touches tokens or quality.
+sign-in and synced usage (both built, the sign-in online for the user alone; docs/SYNC.md), settings later; a browser the agent drives too (0.20.0); the chats of the user's other computers (0.22.0, docs/COMPUTERS.md). Each is designed first, and measured where it touches tokens or quality.
 
 1. **Daily-driver gaps** (the user's bar for real use: "not comfortable yet"). Done in 0.0.18: permission modes and plan
    mode, input editing and history, resume, subagents under their call. Done after 0.0.18: slash commands (claude runs
@@ -349,6 +349,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
   often and on request, and a question one sees daily is answered without reading.
 - 2026-12-28, releases are signed in a CI job of their own, for file and version, and `tazuna upgrade` takes nothing else. A Mac file built by hand goes through the same job, so no draft is published by hand any more.
 - 2026-12-28, a turn's trees leave out files over 10 MB that git does not know: a copy of each state filled `.git` and held every message back. Undo names them and leaves them alone. A setting for the size was not built: nobody asked.
+- 2026-12-28, the chats of other computers are shown, not synced (0.22.0, [docs/COMPUTERS.md](docs/COMPUTERS.md)). A chat works on files, keys and models of one computer; a copy on another would be a second truth with none of them, and would need
+  rules for two that go on differently. So it stays where it is and the other computer draws it, on the phone's way and seal. Its yes is one of its own, given on the computer whose chats they are after comparing a number: being linked for usage
+  shows nothing. The other computer may do what a phone may, and undo, edit, rename; not what changes the computer itself. In the terminal a chat from there takes the screen, and the terminal's own goes on behind it (the user was not sure how it
+  should be there): one view and one set of keys, no second layout.
 - 2026-12-28: Antseed's expected cost per answer is an optional seller order, not a token price. It accounts for waiting and failures; the cache-weighted agent call stays the default. A pin fixes the seller, so only Any seller or a missing limit needs the conservative model window.
 - 2026-12-28, review 56 (0.20.0, terminal, window and phone): the user took the first four of its fixes. Two change a rule. Whose a file is no longer goes by time alone: each conversation notes what its tools can have written, and
   Undo touches only what is this one's for sure (it had deleted another conversation's file). And a destructive command is asked about each time in every mode that asks, with its reason, as auto did.

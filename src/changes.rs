@@ -634,10 +634,18 @@ pub fn one(cwd: &Path, path: &str, from: Option<&str>) -> Result<Vec<String>> {
     let Some(f) = repo.diff(&args, new.as_ref(), ALONE, ALONE)?.into_iter().find(|f| f.path == path) else {
         return Ok(vec!["the same as in the last commit".into()]);
     };
-    let mode = |starts: &str| f.line(starts).map(text);
-    let mut said = vec![];
-    if let Some(from) = &f.from {
-        said.push(format!("renamed from {from}"));
+    Ok(lines(&f.text(), f.left_out.then_some((f.added, f.removed))))
+}
+
+/// The same from git's text of the one file (what another computer sends of its own, far/term.rs); `left_out`: the lines added
+/// and removed, where they are too many to be in it.
+pub fn lines(patch: &str, left_out: Option<(u64, u64)>) -> Vec<String> {
+    let at = if patch.starts_with("@@ ") { 0 } else { patch.find("\n@@ ").map_or(patch.len(), |i| i + 1) };
+    let (head, pieces) = patch.split_at(at);
+    let mode = |starts: &str| head.lines().find_map(|l| l.strip_prefix(starts));
+    let (from, mut said) = (mode("rename from "), vec![]);
+    if let Some(from) = from {
+        said.push(format!("renamed from {}", name(from.as_bytes())));
     }
     if mode("new file mode ").is_some() {
         said.push("new file".into());
@@ -652,18 +660,16 @@ pub fn one(cwd: &Path, path: &str, from: Option<&str>) -> Result<Vec<String>> {
             _ => format!("its mode went from {a} to {b}"),
         });
     }
-    if f.is_binary() {
+    if mode("Binary files ").is_some() || mode("GIT binary patch").is_some() {
         said.push("binary file".into());
-    } else if f.left_out {
-        said.push(format!("+{} −{}, too much to show here", f.added, f.removed));
-    } else if f.hunks.is_empty() {
-        said.push(if f.from.is_some() { "its lines as they were" } else { "no lines changed" }.into());
+    } else if let Some((added, removed)) = left_out {
+        said.push(format!("+{added} −{removed}, too much to show here"));
+    } else if pieces.is_empty() {
+        said.push(if from.is_some() { "its lines as they were" } else { "no lines changed" }.into());
     }
     let mut out: Vec<String> = if said.is_empty() { vec![] } else { vec![said.join(", ")] };
-    for h in &f.hunks {
-        out.extend(text(&h.raw).lines().map(String::from));
-    }
-    Ok(out)
+    out.extend(pieces.lines().map(String::from));
+    out
 }
 
 /// What a revert took out, to put it back: its patch, and the index's entries of its paths before it.
@@ -827,6 +833,30 @@ mod tests {
 
     /// The work tree's names and contents are read from the root, wherever it is asked (review 39: from a folder in the
     /// project every changed file read as deleted, and a second edit of one was missed).
+    /// What a diff's first lines come to in words, for one that git made here and one that came from another computer.
+    #[test]
+    fn a_diffs_head_is_said_in_words() {
+        let head = "diff --git a/a.rs b/b.rs\n";
+        for (patch, left_out, want) in [
+            ("similarity index 100%\nrename from a.rs\nrename to b.rs\n", None, &["renamed from a.rs, its lines as they were"][..]),
+            ("rename from a.rs\nrename to b.rs\n--- a/a.rs\n+++ b/b.rs\n@@ -1 +1 @@\n-a\n+b\n", None, &["renamed from a.rs", "@@ -1 +1 @@", "-a", "+b"]),
+            ("new file mode 100644\n--- /dev/null\n+++ b/b.rs\n@@ -0,0 +1 @@\n+b\n", None, &["new file", "@@ -0,0 +1 @@", "+b"]),
+            ("new file mode 100644\n", None, &["new file, no lines changed"]),
+            ("deleted file mode 100644\n--- a/a.rs\n+++ /dev/null\n@@ -1 +0,0 @@\n-a\n", None, &["deleted", "@@ -1 +0,0 @@", "-a"]),
+            ("old mode 100644\nnew mode 100755\n", None, &["now a program (executable), no lines changed"]),
+            ("old mode 100755\nnew mode 100644\n", None, &["no longer a program (executable), no lines changed"]),
+            ("old mode 100644\nnew mode 120000\n", None, &["its mode went from 100644 to 120000, no lines changed"]),
+            ("Binary files a/a.png and b/b.png differ\n", None, &["binary file"]),
+            ("new file mode 100644\nGIT binary patch\nliteral 3\n", Some((0, 0)), &["new file, binary file"]),
+            ("", Some((9000, 12)), &["+9000 −12, too much to show here"]),
+            ("--- a/a.rs\n+++ b/a.rs\n@@ -1 +1 @@\n-@@ -1 @@\n+x\n", None, &["@@ -1 +1 @@", "-@@ -1 @@", "+x"]),
+        ] {
+            assert_eq!(super::lines(&format!("{head}{patch}"), left_out), want, "{patch}");
+        }
+        assert_eq!(super::lines("", None), ["no lines changed"]);
+        assert_eq!(super::lines("@@ -1 +1 @@\n-a\n+b", None), ["@@ -1 +1 @@", "-a", "+b"], "pieces alone");
+    }
+
     #[test]
     fn a_snapshot_from_a_folder_sees_what_changes_again() {
         let t = T::new("snapshot");

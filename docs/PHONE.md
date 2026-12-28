@@ -11,8 +11,8 @@ How to set it up is in the [guide](GUIDE.md#on-your-phone); this page is how it 
  automations ─────────────────┘                        └─ or: a relay you set ─────┘
 ```
 
-- **The host** (`src/phone/host.rs`) is one small process per computer. It starts when a phone is set up or being paired, and ends a minute after the last tazuna and the last phone
-  are gone, unless "Reachable while tazuna is closed" is on. It holds the paired phones and nothing else has their keys.
+- **The host** (`src/phone/host.rs`) is one small process per computer. It starts when a phone is set up or being paired, or when another computer of yours is linked ([COMPUTERS.md](COMPUTERS.md)), and ends a minute after the last tazuna
+  and the last phone are gone, unless "Reachable while tazuna is closed" is on. It holds the paired phones and nothing else has their keys.
 - **Each running tazuna** has a line to it on 127.0.0.1 (`src/phone/link.rs`): one short line about how its conversation stands, and the whole view only while a phone looks at it.
   Without a phone there is no connection and no thread, only a look once a second whether a file is there.
 - **The page** (`desktop/phone/`) is built from the window's own parts, so a conversation reads the same. It gets what changed, not the whole again (`src/phone/view.rs`); a step's output, older

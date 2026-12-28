@@ -1,7 +1,7 @@
 # Your computers together
 
 What tazuna used, on every computer you link, added up: in tazuna itself (Usage, and `/sync` in the terminal) and in the web app, app.tazuna.fyi. This page is how it works, what is sent, who is trusted
-with what, and how to run a server of your own. Not online yet.
+with what, and how to run a server of your own. New accounts are not open yet.
 
 ## Linking a computer
 
@@ -14,9 +14,9 @@ The computer then sends what its run log holds so far, and from then on what is 
 ## What is sent
 
 One row for each hour, model, provider and way of paying: cost, tokens (new input, written to the cache, read from it, output) and how many replies. The rows of one day (UTC) make one record, about 1 kB; a day that changed is sent
-again. Beside that the computer's name, its system and tazuna's version. All of it is sealed before it leaves.
+again. Beside that the computer's name, its system and tazuna's version, and where your other computers reach it (its Tailscale name or relay) with a public key, for [their chats](COMPUTERS.md). All of it is sealed before it leaves.
 
-Never sent: what you asked, answers, folders, file names, API keys. Settings, automations and chats are not synced.
+Never sent: what you asked, answers, folders, file names, API keys. Settings, automations and chats are not synced: a chat of another computer is shown from there, once you allowed it, and this server has no part in it.
 
 A computer counts the runs of its own log. Runs that another computer wrote into it (a copied data folder; `meta.machine`) are left out.
 

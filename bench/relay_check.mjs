@@ -2,24 +2,13 @@
 // client. What phone_check.mjs has about the conversations is not looked at again: here is only what lies in between.
 //
 //     (cd relay && npm install) && cargo build && node bench/relay_check.mjs [target/debug/tazuna]
-import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
 import { Line, connectNew, whereIs } from "../desktop/phone/net.ts";
 import { makeMe, unb64 } from "../desktop/phone/seal.ts";
-import { MODEL, ok, sleep, stage, until, wrong } from "./phone_stage.mjs";
+import { MODEL, ok, relayHere, sleep, stage, until, wrong } from "./phone_stage.mjs";
 
-const PORT = 8787, SITE = `ws://127.0.0.1:${PORT}`, relay = path.resolve("relay");
-if (!fs.existsSync("desktop/dist-phone/index.html")) throw new Error("first: npm --prefix desktop run phone");
-let worker = null;
-const windows = process.platform === "win32", kept = fs.mkdtempSync(path.join(windows ? os.tmpdir() : "/tmp", "tazuna-relay-"));
-/** Wrangler's own processes are ended with it: a group of their own. */
-const up = async () => {
-  worker = spawn(process.execPath, [path.join(relay, "node_modules/wrangler/bin/wrangler.js"), "dev", "--port", String(PORT), "--ip", "127.0.0.1", "--persist-to", kept], { cwd: relay, detached: !windows, stdio: "ignore", env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
-  await until("the relay is up", () => fetch(`http://127.0.0.1:${PORT}/`).then((r) => r.ok, () => false), 40000);
-};
-const down = async () => { const w = worker; worker = null; if (!w) return; const end = new Promise((r) => w.once("exit", r)); if (windows) execFileSync("taskkill", ["/T", "/F", "/PID", String(w.pid)], { stdio: "ignore" }); else process.kill(-w.pid, "SIGTERM"); await Promise.race([end, sleep(5000)]); };
+const PORT = 8787, SITE = `ws://127.0.0.1:${PORT}`, { kept, up, down, clean } = relayHere(PORT);
 // (a stand-in for Tailscale: the real one would make a certificate, which names this computer in public)
 const tail = path.join(kept, "tailscale");
 fs.writeFileSync(tail, `#!/bin/sh
@@ -121,7 +110,7 @@ try {
   }
 
   // Tailscale instead: a phone that is not here keeps the relay open until it has heard where (its stand-in is a shell script)
-  if (!windows) {
+  if (process.platform !== "win32") {
   const at = "wss://pc.a-b.ts.net:7443/ws";
   g.line.close();
   await until("one phone is gone", () => (w.say({ op: "phone", do: "look", req: 19 }), w.phone?.phones?.filter((p) => p.here).length === 1));
@@ -165,7 +154,7 @@ try {
 } finally {
   await down();
   await stop();
-  fs.rmSync(kept, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  clean();
 }
 console.log(wrong.length ? `${wrong.length} wrong` : "all right");
 process.exit(wrong.length ? 1 : 0);

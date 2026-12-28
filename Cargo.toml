@@ -37,7 +37,13 @@ ureq = { version = "3.4.2", default-features = false, features = ["rustls"] }
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
+# tazuna's own code for size, what it stands on for speed: 12% smaller, nothing slower that shows but opening a conversation of
+# over 200 MB (7 to 10%; CHANGELOG 0.22.0)
 [profile.release]
 strip = true
 lto = true
 codegen-units = 1
+opt-level = "s"
+
+[profile.release.package."*"]
+opt-level = 3

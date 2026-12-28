@@ -6,7 +6,7 @@
 //! sides prove that they can read the user's private folder before anything is said: another user of this computer can
 //! open the port, or take it once the host is gone.
 
-use super::{ON, dir, seal, start_host};
+use super::{ON, PCS, dir, seal, start_host};
 use crate::{live::Live, mcpc::b64url, oauth::unb64url, platform, session::{Block, Session}};
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
@@ -32,6 +32,24 @@ pub fn may(v: &Value) -> bool {
         Some("answer") => v["id"].is_string(),
         _ => false,
     }
+}
+
+/// What the window on another of the user's computers asks to show a conversation of this one, beside what a phone may.
+const SHOWS: [&str; 7] = ["models", "complete", "agent", "sub", "review", "diff", "context_info"];
+
+/// Whether another computer may do `v` in a conversation; `writes`: it may more than read.
+pub fn may_pc(v: &Value, writes: bool) -> bool {
+    match v["op"].as_str() {
+        _ if !v["type"].is_null() => false,
+        Some(o) if SHOWS.contains(&o) => true,
+        Some("undo" | "redo" | "rewind" | "task_stop") => writes,
+        _ => writes && may(v),
+    }
+}
+
+/// Whether what `v` asks is answered with lines of its own, for who asked alone.
+pub fn answered(v: &Value) -> bool {
+    v["pc"].is_u64() && v["op"].as_str().is_some_and(|o| SHOWS.contains(&o))
 }
 
 fn proof(token: &[u8], who: &[u8], nonce: &Value) -> Result<String> {
@@ -188,18 +206,22 @@ struct Flags {
 pub struct Link {
     base: PathBuf,
     looked: Option<Instant>,
-    /// a phone was set up when it looked last
+    /// a phone was set up when it looked last (another computer may keep the connection up without one)
     on: bool,
+    /// another computer was linked then
+    pcs: bool,
     up: Option<(SyncSender<String>, Arc<Flags>)>,
     /// the brief as last sent
     said: Value,
+    /// when the account was asked last whether another computer can be shown by now, and after how many seconds it is again
+    unclear: (Instant, u64),
     /// what the window asked the host while no connection was up, and until when it is worth sending
     asked: Vec<(Instant, Value)>,
 }
 
 impl Link {
     pub fn new(base: &Path) -> Self {
-        Self { base: base.to_path_buf(), looked: None, on: false, up: None, said: Value::Null, asked: vec![] }
+        Self { base: base.to_path_buf(), looked: None, on: false, pcs: false, up: None, said: Value::Null, unclear: (Instant::now(), 8), asked: vec![] }
     }
 
     /// Once a second: connected while a phone is set up. What the host sends comes in at `tx` as the window's own commands
@@ -213,24 +235,33 @@ impl Link {
         }
         self.looked = Some(Instant::now());
         let late = |t: &Instant| t.elapsed() > Duration::from_secs(8);
-        for (_, v) in self.asked.extract_if(.., |(t, _)| late(t)) {
+        for (_, v) in self.asked.extract_if(.., |(t, _)| late(t)).filter(|(_, v)| v["op"] == "phone") {
             let _ = tx.send(json!({"type": "tazuna_phone", "v": {"type": "phone", "req": v["req"], "error": "tazuna's phone host did not start"}}));
         }
-        let on = dir(&self.base).join(ON).exists();
+        let (on, pcs) = (dir(&self.base).join(ON).exists(), dir(&self.base).join(PCS).exists());
         // the last phone was taken away: the host ends with it, and its word that none is left may not come any more
         if std::mem::replace(&mut self.on, on) && !on {
             let _ = tx.send(json!({"type": "tazuna_phone", "v": super::none(&self.base, &Value::Null)}));
         }
+        if !pcs && self.unclear.0.elapsed() > Duration::from_secs(self.unclear.1) {
+            let (base, secs) = (self.base.clone(), self.unclear.1);
+            self.unclear = (Instant::now(), (secs * 2).min(128));
+            std::thread::spawn(move || crate::sync::others_unclear(&base, secs) && crate::sync::send(&base).is_ok());
+        }
+        // the last other computer was taken off the account
+        if std::mem::replace(&mut self.pcs, pcs) && !pcs {
+            let _ = tx.send(json!({"type": "tazuna_phone", "v": no_computers()}));
+        }
         match &self.up {
             // (not before the host is there: what waits for a connection that then fails would be lost with it)
-            Some((_, f)) if on && !f.met.load(Ordering::Relaxed) => {}
-            Some((out, _)) if on => {
+            Some((_, f)) if (on || pcs) && !f.met.load(Ordering::Relaxed) => {}
+            Some((out, _)) if on || pcs => {
                 for (_, v) in self.asked.drain(..) {
                     let _ = out.try_send(v.to_string());
                 }
             }
             Some(_) => self.up = None,
-            None if on => {
+            None if on || pcs => {
                 let (flags, base, tx) = (Arc::new(Flags::default()), self.base.clone(), tx.clone());
                 let (out, rx) = sync_channel::<String>(WAITING);
                 self.up = Some((out, flags.clone()));
@@ -248,6 +279,16 @@ impl Link {
     /// Something for the host from Settings > Phone, or `/phone`: now, or as soon as it is up. Its answer comes in at `tx`
     /// as `tazuna_phone`; with no phone set up it is said here.
     pub fn ask(&mut self, v: Value, tx: &Sender<Value>) {
+        // the user's other computers: the host has them, or there are none
+        if v["op"] != "phone" {
+            if dir(&self.base).join(PCS).exists() {
+                self.asked.push((Instant::now(), v));
+                self.looked = None;
+            } else {
+                let _ = tx.send(json!({"type": "tazuna_phone", "v": no_computers()}));
+            }
+            return;
+        }
         match super::wanted(&self.base, &v) {
             Ok(None) => {
                 self.asked.push((Instant::now(), v));
@@ -273,6 +314,11 @@ impl Link {
         self.up.is_some()
     }
 
+    /// Whether the host is there, proven, and hears this one.
+    pub fn is_met(&self) -> bool {
+        self.up.as_ref().is_some_and(|(_, f)| f.met.load(Ordering::Relaxed) && !f.gone.load(Ordering::Relaxed))
+    }
+
     /// Whether the host has not heard how this conversation stands: the connection is new.
     pub fn unsaid(&self) -> bool {
         self.said.is_null()
@@ -285,6 +331,13 @@ impl Link {
         }
     }
 
+    /// A line for another computer that asked: number `to` of the host's, and what a handler here said to it, as it stands.
+    pub fn answer(&self, to: &Value, line: &str) {
+        if let Some((out, f)) = &self.up && out.try_send(format!(r#"{{"type":"said","to":{to},"line":{line}}}"#)).is_err() {
+            f.gone.store(true, Ordering::Relaxed);
+        }
+    }
+
     /// How the conversation stands, where that changed.
     pub fn brief(&mut self, b: Value) {
         if self.is_up() && self.said != b {
@@ -292,6 +345,11 @@ impl Link {
             self.said = b;
         }
     }
+}
+
+/// What a window hears of the user's other computers where none is linked.
+fn no_computers() -> Value {
+    json!({"type": "computers", "list": [], "live": [], "asks": null})
 }
 
 /// One connection to the host, until it ends.
@@ -314,10 +372,13 @@ fn carry(base: &Path, rx: Receiver<String>, flags: &Flags, tx: &Sender<Value>) -
         if v["op"] == "watch" {
             flags.watched.store(v["on"] == true, Ordering::Relaxed);
             flags.fresh.store(v["on"] == true, Ordering::Relaxed);
-        } else if v["type"] == "phone" {
+        } else if v["type"] == "phone" || v["type"] == "computers" {
             let _ = tx.send(json!({"type": "tazuna_phone", "v": v}));
+        // (a conversation of another computer's that is shown here: far.rs)
+        } else if v["type"] == "far" {
+            let _ = tx.send(json!({"type": "tazuna_far", "v": v["v"]}));
         // (the host itself, to a tazuna it started: which conversation that goes on with)
-        } else if may(&v) || v["op"] == "resume" && v["type"].is_null() && std::env::var_os("TAZUNA_PHONE").is_some() {
+        } else if may(&v) || v["pc"].is_u64() && may_pc(&v, true) || v["op"] == "resume" && v["type"].is_null() && std::env::var_os("TAZUNA_PHONE").is_some() {
             // (a message the core refuses goes back where it came from: main.rs `send_back`)
             if v["op"] == "send" {
                 v["draft"] = json!({"text": v["text"], "earlier": v["draft"]["earlier"], "door": true});
@@ -349,7 +410,7 @@ pub fn brief(s: &Session, live: &Live, view: &Value) -> Value {
     let done = s.blocks.iter().rev().find_map(|b| if let Block::Done(d) = b { Some(d) } else { None });
     let files: Vec<_> = s.changes.iter().filter(|c| !c.undone).flat_map(|c| &c.files).collect();
     let paths: std::collections::HashSet<_> = files.iter().map(|f| &f.path).collect();
-    json!({"type": "brief", "id": live.conversation_id(), "ids": ids, "dir": s.cwd, "model": s.model, "effort": s.effort, "mode": s.mode,
+    json!({"type": "brief", "id": live.conversation_id(), "ids": ids, "dir": platform::plain(Path::new(&s.cwd)), "model": s.model, "effort": s.effort, "mode": s.mode,
         "busy": !live.idle(), "stopping": view["stopping"], "asking": view["asking"], "last": short(&s.last_prompt, 200), "said": said, "doing": doing,
         "ended_at": done.and_then(|d| d.ended_at).map(|t| t.round() as u64), "ok": done.map(|d| d.ok), "secs": done.map(|d| d.secs.round()),
         "files": view["files"].as_array().map_or(paths.len(), |f| paths.len().max(f.len())), "limits": s.limits, "limits_at": s.limits_at, "limits_reset": s.limits_reset, "of": std::env::var("TAZUNA_PHONE").ok()})

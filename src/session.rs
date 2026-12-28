@@ -2,7 +2,9 @@
 
 use serde_json::{Value, json};
 
+mod back;
 mod ran;
+pub use back::Came;
 
 /// A session's blocks, and the first one that may have changed since the window's last view: the window's core built and
 /// compared the whole conversation ten times a second while a reply streamed, a fifth of a processor core on a long one
@@ -92,6 +94,11 @@ impl Blocks {
     pub fn truncate(&mut self, n: usize) {
         self.touch(n);
         self.list.truncate(n);
+    }
+
+    pub fn split_off(&mut self, n: usize) -> Vec<Block> {
+        self.touch(n);
+        self.list.split_off(n.min(self.list.len()))
     }
 
     pub fn drain(&mut self, r: std::ops::RangeInclusive<usize>) {
@@ -230,6 +237,8 @@ pub struct Tool {
     pub tests: Option<(u64, u64)>,
     /// What a build says of itself at its end, where a pipe hides its exit code: false, it failed (ran.rs, `last_word`).
     pub word: Option<bool>,
+    /// The lines of its result, where only the beginning came over from another computer (back.rs).
+    pub lines: Option<usize>,
 }
 
 /// Where an edit is in its file: the line it starts on, and the lines just above and under it.
@@ -320,6 +329,12 @@ pub struct FileChange {
     pub uncounted: bool,
     /// Git showed no change in it before the run: git's count of its lines is the run's (`count_files`).
     pub clean: bool,
+}
+
+/// A run's files where git had a word in it (a command wrote one, or its lines were counted): what the edit tools' steps do
+/// not say. [path, added, removed, bits: 1 rewritten, 2 uncounted, 4 clean] each.
+fn files_view(files: &[FileChange]) -> Option<Value> {
+    files.iter().any(|f| f.clean || f.uncounted).then(|| files.iter().map(|f| json!([f.path, f.added, f.removed, u8::from(f.rewritten) + 2 * u8::from(f.uncounted) + 4 * u8::from(f.clean)])).collect())
 }
 
 /// What all rounds of a message came to, under its last check: its answer, the fixes that failing checks asked for.
@@ -807,6 +822,8 @@ pub struct Session {
     pub activity: Activity,
     /// Exact $ reported at the last result (summed across processes).
     pub exact_cost: Option<f64>,
+    /// The total as another computer says it, of a conversation there (`take_view`).
+    told_cost: Option<f64>,
     /// Cost of processes that already exited: claude reports cost cumulatively per process, from $0 after a restart.
     cost_base: f64,
     /// The same split by who pays: own-loop providers (`paid`, real money) and claude on the plan (`plan`, at API prices),
@@ -962,6 +979,8 @@ pub struct Session {
     /// or its `activeWorktreeSession` in ~/.claude.json, live.rs `claude_worktree`); None once it left (ExitWorktree, an
     /// init in another folder) or where nothing says so. The view's `worktree_isolated`.
     pub worktree: Option<String>,
+    /// The other computer it runs on; None: this one.
+    pub on: Option<On>,
     /// The folders added to the conversation (`/add-dir`, the desktop's Add folder…), as live.rs keeps them.
     pub add_dirs: Vec<String>,
     /// The wall clock (Unix ms) at the session's 0 ms, as of the last call's start or retry: the window's countdown to the
@@ -995,6 +1014,18 @@ pub struct Session {
     streamed: bool,
     /// This call's text came as a stream (its message then adds no text block of its own).
     streamed_text: bool,
+}
+
+/// Another computer of the user's, whose conversation is shown (far/term.rs).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct On {
+    pub name: String,
+    /// since when it can't be reached ("4m ago"); None: it can
+    pub off: Option<String>,
+    /// it lets this one read, not write
+    pub reads: bool,
+    /// it does not show its conversations here any more
+    pub shut: bool,
 }
 
 pub fn unix_now() -> u64 {
@@ -1078,6 +1109,7 @@ impl Session {
             turns: 0,
             activity: if prompt.trim().is_empty() { Activity::Ready } else { Activity::Starting },
             exact_cost: None,
+            told_cost: None,
             cost_base: 0.0,
             paid_base: 0.0,
             plan_base: 0.0,
@@ -1142,7 +1174,7 @@ impl Session {
             unsent: vec![],
             unanswered: None,
             need: None,
-            worktree: None,
+            worktree: None, on: None,
             add_dirs: Vec::new(),
             epoch_ms: 0.0,
             verify_cancelled: false,
@@ -1393,8 +1425,17 @@ impl Session {
                 None => json!({"kind": "text", "text": if self.hidden(i) { "" } else { text }, "live": live}),
             },
             Block::Thinking { tokens, live, exact, text } => json!({"kind": "thinking", "tokens": tokens, "live": live, "exact": exact, "text": text.chars().take(20_000).collect::<String>()}),
-            Block::Tool(t) => json!({"kind": "tool", "id": t.id, "name": t.name, "input": t.input, "result": t.result.as_deref().filter(|_| !t.unsaid()).map(|r| cut(r, 4000)), "tests": t.tests,
-                "error": t.error || t.failed(), "declined": t.declined(), "refused": t.no() == Some("refused"), "unclear": t.unclear(), "secs": t.secs(), "running": t.done_ms.is_none(), "stopped": t.stopped(), "sub": t.sub.as_ref().map(|(n, last)| json!({"calls": n, "last": last}))}),
+            Block::Tool(t) => { let mut v = json!({"kind": "tool", "id": t.id, "name": t.name, "input": t.input, "result": t.result.as_deref().filter(|_| !t.unsaid()).map(|r| cut(r, 4000)), "tests": t.tests,
+                "error": t.error || t.failed(), "declined": t.declined(), "refused": t.no() == Some("refused"), "unclear": t.unclear(), "secs": t.secs(), "running": t.done_ms.is_none(), "stopped": t.stopped(), "sub": t.sub.as_ref().map(|(n, last)| json!({"calls": n, "last": last}))});
+                // (what the cut left out of it, for a row that counts its lines and says how it ended: back.rs)
+                if let Some(r) = t.result.as_deref().filter(|r| !t.unsaid() && r.chars().nth(4000).is_some()) {
+                    (v["lines"], v["tail"]) = (json!(t.lines.unwrap_or_else(|| r.lines().count())), json!(cut(r.trim_end().lines().last().unwrap_or_default(), 300)));
+                }
+                if let Some(at) = &t.at {
+                    v["at"] = json!(at);
+                }
+                v
+            }
             Block::Done(d) => {
                 let mut v = json!({"kind": "done", "ok": d.ok, "secs": d.secs, "turns": d.turns, "cost": d.cost, "usage": usage(&d.usage), "stopped": d.stopped,
                     "run_cost": d.run_cost, "run_usage": usage(&d.run_usage)});
@@ -1424,6 +1465,9 @@ impl Session {
                 }
                 if d.uncounted > 0 {
                     v["uncounted"] = json!(d.uncounted);
+                }
+                if let Some(f) = files_view(&d.changes) {
+                    v["changed"] = f;
                 }
                 if d.compaction {
                     v["compaction"] = json!(true);
@@ -1466,6 +1510,9 @@ impl Session {
                     "timed_out": v.timed_out, "cannot_run": v.cannot_run, "stopped": v.stopped, "output": cut(&v.output, 4000)});
                 if let Some(w) = &v.whole {
                     e["whole"] = json!({"fixes": w.fixes, "cost": w.cost, "plan": w.plan, "secs": w.secs, "estimate": w.estimate, "basis": w.basis.name()});
+                    if let Some(f) = files_view(&w.files) {
+                        e["whole"]["changed"] = f;
+                    }
                 }
                 e
             }
@@ -1486,6 +1533,9 @@ impl Session {
             "mode": self.mode, "activity": format!("{:?}", self.activity), "cost": self.cost(), "usage": usage(&self.usage), "turns": self.turns,
             "context": self.context, "context_window": self.context_window, "context_window_full": self.context_window_full, "limits": self.limits, "limits_at": self.limits_at, "limits_reset": self.limits_reset, "balance": self.balance,
             "calls": self.calls_view(calls_from), "live": live, "quiet_since": quiet, "cache": cache,
+            // (since when it works, the waits for the user's answers moved out of it: a terminal that shows it from another
+            // computer counts on from there, back.rs)
+            "works_since": self.run_since.map(|t| (self.epoch_ms + t + self.asked_ms).round() as u64),
             // the provider holds the call open with no output yet (the core's keep-alive note): the window says so rather
             // than "thinking" (review 16: two minutes of "thinking" on a call that never started)
             "waiting": self.waiting_note,
@@ -1695,6 +1745,9 @@ impl Session {
 
     /// Exact cost so far plus an estimate for tokens used since the last reported result.
     pub fn cost(&self) -> f64 {
+        if let Some(c) = self.told_cost {
+            return c;
+        }
         let (u, b) = (&self.usage, &self.usage_at_result);
         let since = Usage {
             input: u.input - b.input,
@@ -1830,13 +1883,7 @@ impl Session {
         if runs.len() < 2 || checks.len() < 2 {
             return;
         }
-        let mut files: Vec<FileChange> = vec![];
-        for c in runs.iter().flat_map(|d| &d.changes) {
-            match files.iter_mut().find(|f| f.path == c.path) {
-                Some(f) => (f.added, f.removed, f.rewritten) = (f.added + c.added, f.removed + c.removed, f.rewritten || c.rewritten),
-                None => files.push(c.clone()),
-            }
-        }
+        let files = self.files_since(from);
         let (cost, basis) = spent_in(&self.blocks[from..]);
         let whole = Whole {
             files,
@@ -1850,6 +1897,18 @@ impl Session {
         if let Some(Block::Verify(v)) = self.blocks.newest_mut(|b| matches!(b, Block::Verify(_))) {
             v.whole = Some(whole);
         }
+    }
+
+    /// What the runs from block `from` on changed, together.
+    fn files_since(&self, from: usize) -> Vec<FileChange> {
+        let mut files: Vec<FileChange> = vec![];
+        for c in self.blocks[from..].iter().filter_map(|b| if let Block::Done(d) = b { Some(d) } else { None }).flat_map(|d| &d.changes) {
+            match files.iter_mut().find(|f| f.path == c.path) {
+                Some(f) => (f.added, f.removed, f.rewritten) = (f.added + c.added, f.removed + c.removed, f.rewritten || c.rewritten),
+                None => files.push(c.clone()),
+            }
+        }
+        files
     }
 
     /// The last message's checks failed and nothing fixed them.
@@ -3178,6 +3237,7 @@ impl Session {
                             at: None,
                             tests: None,
                             word: None,
+                            lines: None,
                         }));
                         self.activity = Activity::Tool;
                     }

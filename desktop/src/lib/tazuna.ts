@@ -1,6 +1,7 @@
 // The bridge to tazuna's core (src-tauri/src/main.rs runs one `tazuna app-server` per open conversation, a "thread").
 // Commands go to the thread on screen (`use`); views come from every thread, tagged. Outside the Tauri window (a plain
 // browser preview) there is no core: the app shows its demo data instead.
+import type { Computers } from "./computers";
 import type { Asked } from "./onpage";
 import type { Automations, Draft } from "./automations";
 import { savedPick, type StartPick } from "./startPick";
@@ -364,7 +365,11 @@ export const core = {
   now: () => current,
   /** Starts thread `tid`'s core; resolves to the folder it runs in. */
   start: (tid: string, cwd?: string, profile?: string, savedModel?: StartPick | null) =>
-    (forgetSeqs(tid), invoke<string>("start", { tid, cwd, profile, savedModel })),
+    (forgetSeqs(tid), invoke<string>("start", { tid, cwd, profile, savedModel }).then((dir) => {
+      // (each core says how the user's other computers stand, now and as that changes: the one that did may close)
+      void core.opIn(tid, { op: "computers", do: "look" }).catch(() => {});
+      return dir;
+    })),
   /** Ends thread `tid`'s core. */
   stop: (tid: string) => (forgetView(tid), forgetDiffs(tid), forgetSeqs(tid), invoke("stop", { tid })),
   /** Resumes a conversation in thread `tid` (right after its start, before it is the current one). */
@@ -393,6 +398,12 @@ export const core = {
   /** Settings > Sync (lib/sync.ts): `do` look, link, stop, send, unlink; how it stands comes back as `sync`, and each step of linking */
   sync: (msg: { do: string }) => to("op", { msg: { op: "sync", ...msg } }),
   onSync: (cb: (s: SyncState) => void) => on<SyncState>("sync", cb),
+  /** the user's other computers and their conversations (lib/computers.ts): `do` look, ask, ours (what one may do here) */
+  computers: (msg: { do: string; id?: string; may?: string; ask?: number; yes?: boolean; on?: boolean }) => to("op", { msg: { op: "computers", ...msg } }),
+  /** a conversation there gets another name, or goes off its list (`hidden: false`: is listed again); throws with why not */
+  renameFar: (pc: string, id: string, title: string) => done({ op: "computers", do: "rename", id: pc, c: id, title }),
+  hideFar: (pc: string, id: string, hidden = true) => done({ op: "computers", do: "hide", id: pc, c: id, hidden }),
+  onComputers: (cb: (c: Computers) => void) => on<Computers>("computers", cb),
   /** what new conversations start on here, for those a phone starts */
   phoneStart: () => void to("op", { msg: { op: "phone", do: "start", pick: savedPick("project") ?? savedPick("chat") } }).catch(() => {}),
   diff: (turn: number, path: string) => to("op", { msg: { op: "diff", turn, path } }),
@@ -551,7 +562,8 @@ export const core = {
     on<{ cwd: string; instructions: { label: string; tokens: number }[]; instructions_tokens: number; mcp_on: boolean; mcp_servers: string[]; mcp_tokens: number; hook: string | null }>("context_info", cb),
   /** full-text search across saved conversations in `dirs` (review 24, S3) */
   searchSessions: (dirs: string[], query: string) => to("op", { msg: { op: "search_sessions", dirs, query } }),
-  onSessionSearch: (cb: (r: { query: string; hits: SearchHit[] }) => void) => on<{ query: string; hits: SearchHit[] }>("session_search", cb),
+  /** (`pc`: another computer's answer, each comes by itself) */
+  onSessionSearch: (cb: (r: { query: string; hits: SearchHit[]; pc?: string }) => void) => on<{ query: string; hits: SearchHit[]; pc?: string }>("session_search", cb),
   /** the branch checked out in a folder's repository (null outside one, or on a detached HEAD): the header's chip */
   gitBranch: (path: string) => invoke<string | null>("git_branch", { path }),
   onSettings: (cb: (s: Settings) => void) => on<Settings>("settings", cb),
@@ -650,6 +662,20 @@ export const core = {
   onComplete: (cb: (c: { commands: [string, string][]; files: string[] }, tid: string) => void) => on<{ commands: [string, string][]; files: string[] }>("complete", cb),
   /** an image file as a data URL (the page may not read files): `cwd` for a path an answer gives from its folder */
   imageData: (path: string, cwd?: string) => invoke<string>("image_data", { path, cwd }).then(sized),
+  /** the same for a conversation on another computer, over there: in pieces (src/far.rs) */
+  farImage: async (path: string) => {
+    const tid = current, parts: string[] = [];
+    type Part = { of: number; type: string; when: number; at: number; data: string };
+    let head: Part | null = null;
+    for (let at = 0; !head || at < head.of;) {
+      const p = ((await answered("pic", { op: "pic", path, at }, tid)) as unknown as { part: Part }).part;
+      if (head && p.when !== head.when || p.at <= at) throw new Error("it changed meanwhile");
+      head ??= p;
+      parts.push(atob(p.data));
+      at = p.at;
+    }
+    return sized(`data:${head.type};base64,${btoa(parts.join(""))}`);
+  },
   /** a picture on the web as a data URL, on the user's click alone (Pictures.tsx) */
   webImage: (url: string) => invoke<string>("web_image", { url }).then(sized),
   /** a pasted image's bytes saved as a file (src-tauri paste_image): its path, for the message */

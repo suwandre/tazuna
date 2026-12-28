@@ -130,7 +130,8 @@ type AskProps = { asking: NonNullable<View["asking"]>; onAnswer: (allow: boolean
    * the diff's) */ keys?: boolean;
   /** what the asked call was given (its step's input): an edit or a write shows what would change */
   input?: Record<string, unknown> | null;
-  /** the conversation's folder: the file's path is shown from it */ cwd?: string; /** the conversation: whether its page is in sight */ tid?: string };
+  /** the conversation's folder: the file's path is shown from it */ cwd?: string; /** the conversation: whether its page is in sight */ tid?: string;
+  /** the other computer it would run on */ on?: string };
 
 export const Approval = (p: AskProps) => (p.asking.questions?.length ? <Questions {...p} key={JSON.stringify(p.asking.questions)} /> : <YesNo {...p} />);
 
@@ -194,7 +195,7 @@ function Questions({ asking, onAnswer, onChoices, onShow, keys = true }: AskProp
 // tazuna's permission question over the composer: allow once, always (this command or tool, for the session), or
 // decline. y / a / n answer from the keyboard (see `answers`); nothing answers in the first 600 ms of each question, so a
 // key meant for something else cannot approve a question that just appeared (the terminal's ANSWER_DELAY_MS).
-function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid }: AskProps) {
+function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid, on }: AskProps) {
   // a destructive command, in whatever mode it is asked (the core's `risky` and `risky_why`; an older core's note says so):
   // why, under the title, as the terminal says it; Allow then no filled button, as plain as Decline, so a reflex click
   // does not take it, and never "always" (design review 13). Risky with no reason said: its note, as before
@@ -240,7 +241,7 @@ function YesNo({ asking, onAnswer, onShow, keys = true, input, cwd, tid }: AskPr
       <div className={cardShell}>
         <div className="mb-1.5 flex items-center gap-2 text-[12.5px] font-medium text-ink">
           {plan != null ? <ListChecks size={15} strokeWidth={1.5} className="text-warn" /> : page?.kind === "login" ? <KeyRound size={15} strokeWidth={1.5} className="text-warn" /> : page ? <Globe size={15} strokeWidth={1.5} className="text-warn" /> : <ShieldQuestion size={15} strokeWidth={1.5} className="text-warn" />}
-          {plan != null ? "Go ahead with this plan?" : about ? <span className="min-w-0 [overflow-wrap:anywhere]">{about.title}</span> : /^bash$/i.test(tool) ? "Allow a shell command?" : writes(asking.tool) ? "Allow this edit?" : `Allow ${tool}?`}
+          {plan != null ? "Go ahead with this plan?" : about ? <span className="min-w-0 [overflow-wrap:anywhere]">{about.title}</span> : `${/^bash$/i.test(tool) ? "Allow a shell command" : writes(asking.tool) ? "Allow this edit" : `Allow ${tool}`}${on ? ` on ${on}` : ""}?`}
           {asking.queued > 0 && <span className="flex items-center text-faint"><Sep />{asking.queued} more waiting</span>}
           {asking.reviewing && <span role="status" className="flex items-center text-muted"><Sep />the reviewer is checking it; you can answer first</span>}
         </div>

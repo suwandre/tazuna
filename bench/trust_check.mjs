@@ -32,7 +32,7 @@ async function say(w, text) {
   if (!(await until(`"${text}" is done`, () => w.blocks.filter((b) => b.kind === "done").length > n && /^(Done|Ready)$/.test(w.view.activity) && !w.view.asking, 20000))) throw new Error(last(w));
 }
 async function open(f, ...args) {
-  const w = s.openWindow(f.at, ...ON, ...args);
+  const w = s.openWindow({}, f.at, ...ON, ...args);
   // (what it asks is allowed: a yes to a command is not one to the folder)
   let said = null; const t = setInterval(() => { const q = w.view?.asking; if (q && q.id !== said) { said = q.id; w.say({ op: "answer", id: q.id, allow: true }); } if (w.p.exitCode !== null) clearInterval(t); }, 40); t.unref();
   if (!(await until("a window is up", () => w.view?.model === MODEL.model))) throw new Error("no window");

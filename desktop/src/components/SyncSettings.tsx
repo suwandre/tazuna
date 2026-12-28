@@ -3,7 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { core } from "../lib/tazuna";
 import { agoSaid, type SyncState } from "../lib/sync";
 import { onMac, usd } from "../lib/types";
-import { accentButton, quietButton } from "./Controls";
+import { shortName, type Computers } from "../lib/computers";
+import { Segmented, Switch, accentButton, quietButton } from "./Controls";
+import { notYet } from "./Computers";
 import { CopyMark, useCopy } from "./Copied";
 import { Row, Section } from "./SettingsView";
 
@@ -61,7 +63,29 @@ export function SyncSettings() {
           {c.here && <button onClick={() => setSure(true)} className={quietButton}>Unlink</button>}</Row>)}
       <Row title="Another computer" note={`Install tazuna there and link it the same way: Settings, Sync, or /sync in the terminal. To unlink one that is not here, open ${st.site}.`} />
     </Section>}
+    {st.on && <ChatsOf />}
   </>);
+}
+
+/** Each other computer's chats here, and this one's there: a yes of its own on each, apart from the usage above. */
+function ChatsOf() {
+  const [pcs, setPcs] = useState<Computers | null>(null);
+  useEffect(() => { const off = core.onComputers(setPcs); void off.then(() => core.computers({ do: "look" }).catch(() => {})); return () => { void off.then((f) => f()); }; }, []);
+  const others = pcs?.list.filter((c) => !c.here) ?? [];
+  if (!others.length) return null;
+  const say = (msg: Parameters<typeof core.computers>[0]) => void core.computers(msg).catch(() => {}), shown = others.some((c) => c.ours !== "off");
+  return (
+    <Section title="Sync" label={<>Chats<span className="mt-0.5 block text-[12px] font-normal leading-relaxed text-muted">A chat stays on its computer and runs there. You see it here live, sealed from end to end. Each computer says yes for itself.</span></>}>
+      {others.map((c) => { const n = shortName(c.name); return [
+        <Row key={`${c.id}:there`} title={`${n}'s chats here`} note={c.may === "asks" ? c.number ? <>Say yes on {n}. It shows this number too: <span role="status" className="font-mono text-[13px] tracking-[.04em] text-ink">{c.number}</span></> : <span role="status">{c.note || `Calling ${n}. tazuna has to be open there.`}</span>
+          : c.may === "off" ? c.able ? c.note ? <span role="status" className="text-warn">{c.note}</span> : `Not shown. The yes comes from ${n}.` : `Not shown. ${notYet(c)}` : c.may === "read" ? `You can read them. To answer too, allow it on ${n}.` : "You can read and answer them, and start new ones."}>
+          {c.may === "off" ? <button onClick={() => say({ do: "ask", id: c.id })} disabled={!c.able} className={accentButton}>Ask {n}</button>
+            : <button onClick={() => say({ do: "leave", id: c.id })} className={quietButton}>{c.may === "asks" ? "Cancel" : "Stop showing them"}</button>}</Row>,
+        <Row key={`${c.id}:here`} title={`${THIS[0].toUpperCase()}${THIS.slice(1)}'s chats on ${n}`} note={!c.known ? `${n} can't see them. Ask for them there: Settings, Sync.` : c.ours === "off" ? `${n} can't see them.` : c.ours === "read" ? `${n} can read them.` : `${n} can read and answer them, and start new ones.`}>
+          {c.known && <Segmented label={`What ${n} may do with ${THIS}'s chats`} value={c.ours} onChange={(may) => say({ do: "ours", id: c.id, may })} options={[["off", "No"], ["read", "Read"], ["write", "Read and answer"]]} />}</Row>]; })}
+      {shown && <Row title="Reachable while tazuna is closed" note={`A small part of tazuna keeps running, for your own computers and phones. Without it, ${THIS}'s chats are there while tazuna is open.`}>
+        <Switch label="Reachable while tazuna is closed" on={!!pcs?.closed} onChange={(on) => say({ do: "closed", on })} /></Row>}
+    </Section>);
 }
 
 /** The web app is open in the browser; or its code, for a browser that is signed in elsewhere. */

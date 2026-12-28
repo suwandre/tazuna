@@ -3,13 +3,13 @@
 # On every push to main that touches the core, and by hand (`gh workflow run windows.yml`). From 2026-11-08 it ran by
 # hand only: on every push it used ~770 of a private repo's Actions minutes in eight days. The repo is public since, so
 # standard runners cost nothing, and the release no longer waits on these tests (release.yml builds only, 2026-12-21).
-# The job `phone` runs what a phone, its computer and the relay between them do, end to end and for nothing, on Windows and
+# The job `phone` runs what a phone, its computer, another computer and the relay between them do, end to end and for nothing, on Windows and
 # on Linux (the only Linux tests here): processes, private files and closed pipes behave differently on each.
 name: windows
 on:
   push:
     branches: [main]
-    paths: ["src/**", "desktop/phone/**", "desktop/src/lib/**", "desktop/src-tauri/**", "relay/**", "accounts/**", "bench/phone_*", "bench/relay_*", "bench/sync_*", "bench/browser/**", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
+    paths: ["src/**", "desktop/phone/**", "desktop/src/lib/**", "desktop/src-tauri/**", "relay/**", "accounts/**", "bench/phone_*", "bench/computers_*", "bench/relay_*", "bench/sync_*", "bench/browser/**", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
   workflow_dispatch:
     inputs:
       only:
@@ -72,16 +72,19 @@ jobs:
         working-directory: desktop
       - run: cargo build --features page
       - run: node bench/phone_check.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
-      # (one that fails keeps no other from running)
+      # (one that fails keeps no other from running; two computers of one user, and their chats on each other)
+      - if: ${{ !cancelled() }}
+        run: node bench/computers_check.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
       - if: ${{ !cancelled() }}
         run: node bench/relay_units.mjs && node --no-warnings bench/sync_units.mjs
       - if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
           # (a folder of its own: the check gives tazuna, and so python, another home)
           python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q pyte==0.8.2
-          PYTHON="$RUNNER_TEMP/py/bin/python" node bench/phone_terminal.mjs
+          export PYTHON="$RUNNER_TEMP/py/bin/python"
+          node bench/phone_terminal.mjs && node bench/computers_terminal.mjs
       - if: ${{ !cancelled() }}
-        run: npm ci --prefix relay && node bench/relay_check.mjs
+        run: npm ci --prefix relay && node bench/relay_check.mjs && node bench/computers_relay.mjs
       - if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: node bench/trust_check.mjs target/debug/tazuna
       - if: ${{ !cancelled() && runner.os == 'Linux' }}

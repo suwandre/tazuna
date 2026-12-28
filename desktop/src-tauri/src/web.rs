@@ -570,7 +570,10 @@ fn place(app: &AppHandle, tid: &str, b: &Value) -> Result<(), String> {
             if web.tab(tid, |t| t.place.is_some_and(|p| p.covered)) {
                 let _ = app.emit_to("main", "tazuna-browser-still", json!({"tid": tid, "src": format!("data:image/jpeg;base64,{}", super::base64(&shot.bytes))}));
                 std::thread::sleep(Duration::from_millis(50));
-                web.tab(tid, |t| t.still = t.place.is_some_and(|p| p.covered));
+                // (free again meanwhile: who said so found no picture to take away)
+                if !web.tab(tid, |t| { t.still = t.place.is_some_and(|p| p.covered); t.still }) {
+                    let _ = app.emit_to("main", "tazuna-browser-still", json!({"tid": tid, "src": null}));
+                }
             }
         }
         Some(p) if p.covered => {}
