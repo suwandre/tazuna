@@ -2101,6 +2101,13 @@ pub fn refresh_local() -> bool {
     changed
 }
 
+/// Whether a program listens at `url`, an address of this computer: one that does is there at once. Windows tries a closed port
+/// again for two seconds: asked for a list one after the other, the four held up the start by six where Claude cannot run.
+fn listens(url: &str) -> bool {
+    let at = url.trim_start_matches("http://").split('/').next().unwrap_or_default();
+    at.parse().map_or(true, |a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(250)).is_ok())
+}
+
 /// Each of `servers` that answers with a list (and names the owner it must): {name: {url, data}}.
 /// No key goes with the probe: whatever answers on those ports gets none before it is known to be the server (a server that
 /// wants one is not found, and its models are set up by hand). Ollama's models that run elsewhere (a cloud model, or one
@@ -2109,7 +2116,9 @@ fn probe_local(servers: &[(&str, &str, &str, &str)]) -> Value {
     let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_millis(1500))).build().into();
     let get = |url: String| http.get(url).call().ok().and_then(|mut r| r.body_mut().read_to_string().ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok());
     let mut found = serde_json::Map::new();
-    for (name, url, _, owner) in servers {
+    // (all asked at once whether anything is there, off the start's path or on it: see `listens`)
+    let there: Vec<bool> = std::thread::scope(|t| servers.iter().map(|(_, url, ..)| t.spawn(|| listens(url))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap_or(false)).collect());
+    for ((name, url, _, owner), _) in servers.iter().zip(there).filter(|(_, there)| *there) {
         let Some(mut v) = get(format!("{url}/models")) else { continue };
         if *name == "Ollama" {
             let tags = get(format!("{}/api/tags", url.trim_end_matches("/v1"))).unwrap_or_default();
@@ -3977,10 +3986,11 @@ mod tests {
             let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
             let log = seen.clone();
             std::thread::spawn(move || {
-                for c in server.incoming().take(2) {
+                for c in server.incoming().take(3) {
                     let mut c = c.unwrap();
                     let mut buf = [0u8; 4096];
                     let n = c.read(&mut buf).unwrap();
+                    if n == 0 { continue } // (asked whether it is there)
                     let req = String::from_utf8_lossy(&buf[..n]).to_string();
                     let body = if req.starts_with("GET /api/tags ") { tags } else { models };
                     log.lock().unwrap().push_str(&req);
@@ -3993,13 +4003,13 @@ mod tests {
         let (ollama, asked) = stub(r#"{"object":"list","data":[{"id":"qwen3-coder:30b","owned_by":"library"},{"id":"gpt-oss:120b-cloud","owned_by":"library"},{"id":"nomic-embed-text:latest","owned_by":"library"},{"id":"glm-4.6:cloud","owned_by":"library"},{"id":"my-coder:latest","owned_by":"library"}]}"#,
             r#"{"models":[{"name":"qwen3-coder:30b","model":"qwen3-coder:30b"},{"name":"my-coder:latest","model":"my-coder:latest","remote_model":"glm-4.6","remote_host":"https://ollama.com:443"}]}"#);
         let (other, _) = stub(r#"{"data":[{"id":"gpt-6","owned_by":"openai"}]}"#, "{}");
-        let closed = { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); format!("http://{}/v1", l.local_addr().unwrap()) };
+        let closed = || -> &'static str { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); Box::leak(format!("http://{}/v1", l.local_addr().unwrap()).into_boxed_str()) };
         let t = std::time::Instant::now();
         // a key variable that is set (HOME): the probe still sends no key to whatever answers on the port
         let found = probe_local(&[("Ollama", Box::leak(ollama.into_boxed_str()), SET, ""),
                                   ("llama.cpp", Box::leak(other.into_boxed_str()), SET, "llamacpp"),
-                                  ("vLLM", Box::leak(closed.into_boxed_str()), "TAZUNA_TEST_NO_SUCH_KEY", "vllm")]);
-        assert!(t.elapsed() < std::time::Duration::from_secs(2), "no waiting on a closed port");
+                                  ("vLLM", closed(), "TAZUNA_TEST_NO_SUCH_KEY", "vllm"), ("LM Studio", closed(), SET, ""), ("A third", closed(), SET, "")]);
+        assert!(t.elapsed() < std::time::Duration::from_secs(1), "no waiting on closed ports: {:?}", t.elapsed());
         assert_eq!(found.as_object().unwrap().keys().collect::<Vec<_>>(), ["Ollama"], "a gateway on llama.cpp's port is not llama.cpp");
         let asked = asked.lock().unwrap().to_lowercase();
         assert!(asked.contains("get /v1/models ") && asked.contains("get /api/tags ") && !asked.contains("authorization"), "{asked}");
