@@ -1,0 +1,39 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Search tazuna.fyi",
+    "version": "1.0.0",
+    "description": "Finds passages of this website for keywords or a question, as Markdown. No key is needed. Cloudflare runs it (Search for Agents)."
+  },
+  "servers": [{ "url": "https://tazuna.fyi" }],
+  "externalDocs": { "url": "https://developers.cloudflare.com/ai-search/how-to/search-for-agents/" },
+  "security": [],
+  "paths": {
+    "/.well-known/search": {
+      "get": {
+        "operationId": "search",
+        "summary": "Search this website",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Keywords or a question; keywords find more. Without it the answer explains how to use the search.",
+            "schema": { "type": "string", "maxLength": 8000 },
+            "example": "memory"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A section for each passage found (`## <address> (score: <0 to 1>)`), or `No results found.`",
+            "content": { "text/markdown": { "schema": { "type": "string" } } }
+          },
+          "400": { "description": "The query is too long.", "content": { "text/plain": { "schema": { "type": "string" } } } },
+          "503": {
+            "description": "The search is being set up or is not available: try again later.",
+            "headers": { "Retry-After": { "description": "When to try again.", "schema": { "type": "string" } } }
+          }
+        }
+      }
+    }
+  }
+}

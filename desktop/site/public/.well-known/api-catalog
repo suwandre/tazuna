@@ -1,0 +1,9 @@
+{
+  "linkset": [
+    {
+      "anchor": "https://tazuna.fyi/.well-known/search",
+      "service-desc": [{ "href": "https://tazuna.fyi/openapi.json", "type": "application/json", "title": "Search this website (OpenAPI 3.1)" }],
+      "service-doc": [{ "href": "https://developers.cloudflare.com/ai-search/how-to/search-for-agents/", "type": "text/html", "title": "Cloudflare's Search for Agents" }]
+    }
+  ]
+}

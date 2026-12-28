@@ -1,0 +1,15 @@
+# The page is for everybody: to find, to read and to answer from, but not to train on (https://contentsignals.org/).
+# /api/ is the sign-in's, and holds nothing to read.
+User-agent: *
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Disallow: /api/
+Allow: /
+
+# The search of this website (/.well-known/search) leaves the Impressum out. A crawler named here reads only its own part, so the rest is said again.
+User-agent: Cloudflare-AI-Search
+Content-Signal: search=yes, ai-input=yes, ai-train=no
+Disallow: /legal
+Disallow: /api/
+Allow: /
+
+Sitemap: https://tazuna.fyi/sitemap.xml

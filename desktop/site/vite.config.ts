@@ -49,7 +49,22 @@ const rules: Plugin = { name: "rules", apply: "build", closeBundle() {
   const hashes = ["index.html", "legal/index.html"].filter((f) => existsSync(`${out}/${f}`)).flatMap((f) => [...readFileSync(`${out}/${f}`, "utf8").matchAll(/<script>([^]*?)<\/script>/g)].map((m) => `'sha256-${createHash("sha256").update(m[1]).digest("base64")}'`));
   const own = (more: string) => `default-src 'none'; script-src 'self' ${[...new Set(hashes)].join(" ")}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; ${more}`;
   writeFileSync(`${out}/_headers`, `/*\n  Content-Security-Policy: ${own(part === "app" ? "frame-ancestors 'none'; require-trusted-types-for 'script'" : "frame-src 'self'; frame-ancestors 'self'")}\n  X-Content-Type-Options: nosniff\n${part === "public" ? "" : "  X-Robots-Tag: noindex\n"}  Referrer-Policy: no-referrer\n  Strict-Transport-Security: max-age=31536000\n  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()\n  Cross-Origin-Opener-Policy: same-origin\n`
-    + `/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/window/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n`);
+    + `/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n/window/assets/*\n  Cache-Control: public, max-age=31536000, immutable\n`
+    // (which APIs there are, for programs, public/.well-known/api-catalog: RFC 9727 wants this type, and the link in answer to HEAD)
+    + (part === "public" ? `/.well-known/api-catalog\n  Content-Type: application/linkset+json; profile="https://www.rfc-editor.org/info/rfc9727"\n  Link: </.well-known/api-catalog>; rel="api-catalog"\n` : ""));
+} };
+
+/** `sitemap.xml`, for whoever searches (public/robots.txt names it): the address each built page gives as its own (`canonical`), so a page that comes or
+ *  goes is in it or out of it with the next build. A page that says `noindex` stays out; one that says neither stops the build. */
+const map: Plugin = { name: "map", apply: "build", closeBundle() {
+  if (part !== "public") return;
+  const pages = readdirSync(out, { recursive: true, encoding: "utf8" }).filter((f) => f.endsWith(".html")).sort().flatMap((f) => {
+    const html = readFileSync(`${out}/${f}`, "utf8"); if (/<meta name="robots" content="[^"]*noindex/.test(html)) return [];
+    const at = /<link rel="canonical" href="(https:[^"]+)"/.exec(html)?.[1]; if (!at) throw new Error(`${f}: a page for searches says its address (<link rel="canonical" href="https://…">), any other says noindex`);
+    return [at];
+  });
+  if (!pages.length) throw new Error("no page for sitemap.xml");
+  writeFileSync(`${out}/sitemap.xml`, `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${[...new Set(pages)].map((at) => `  <url><loc>${at}</loc></url>\n`).join("")}</urlset>\n`);
 } };
 
 /** Whether everybody may make an account, as the server has it (`OPEN` in accounts/wrangler.jsonc): the door says so at once, and asks nobody. */
@@ -57,9 +72,9 @@ const open = process.env.OPEN === "yes" || !process.argv.includes("build") || /^
 export default defineConfig({
   define: { __OPEN__: open },
   root: here(part === "app" ? "you" : "."), base: "./",
-  // (what a shared link shows: only the page for everybody has it)
+  // (what a shared link shows and what crawlers read: only the page for everybody has it)
   publicDir: part === "public" ? "public" : false,
-  plugins: [parts, live, order, weight, rules],
+  plugins: [parts, live, order, weight, rules, map],
   resolve: { alias: [{ find: /^react-dom\/client$/, replacement: "preact/compat/client" }, { find: /^react(-dom)?$/, replacement: "preact/compat" }, { find: /^react\/jsx-(dev-)?runtime$/, replacement: "preact/jsx-runtime" }] },
   esbuild: { jsx: "automatic", jsxImportSource: "preact" },
   // (the accounts: `npm run dev` in accounts/)
