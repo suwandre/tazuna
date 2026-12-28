@@ -30,7 +30,7 @@ impl Side {
     }
 
     fn record(&self) -> Value {
-        json!({"id": self.id, "name": self.h.name, "system": "macOS 27", "version": "0.21.0", "made": 1, "seen": 5000, "gone": null, "chats": {"key": b64url(&self.h.key.public()), "at": self.at}})
+        json!({"id": self.id, "name": self.h.name, "system": "macOS 27", "version": "0.22.0", "made": 1, "seen": 5000, "gone": null, "chats": {"key": b64url(&self.h.key.public()), "at": self.at}})
     }
 
     fn turn(&mut self) {

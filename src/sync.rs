@@ -234,7 +234,7 @@ fn about(base: &Path) -> Value {
 }
 
 /// The first version whose computers show each other their conversations.
-const CHATS_SINCE: &str = "0.21.0";
+const CHATS_SINCE: &str = "0.22.0";
 
 /// The account's computers, for their conversations: this one's name in it, what all of them know (and no server), and all as
 /// `take` keeps them. None where nothing is linked.

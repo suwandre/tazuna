@@ -279,10 +279,10 @@ export type ModelChoice = {
   label?: string; place?: string; url?: string | null; key_env?: string | null; efforts?: string[]; effort?: string | null; bench?: string; current?: boolean;
   no_key?: boolean; model_server?: boolean;
   /** The model in use's Antseed sellers (core app_models, its row only): each pinned by its `model` id on the same key. */
-  sellers?: Seller[]; seller?: string | null;
+  sellers?: Seller[]; seller?: string | null; seller_model?: string | null;
 };
 /** An Antseed seller as its gateway reports it: trust 0-100, success 0-1, median first token (ms) and tokens a second. */
-export type Seller = { model: string; name: string; price: string; trust: number | null; success: number | null; first_token_ms: number | null; tps: number | null; health: string };
+export type Seller = { model: string; name: string; price: string; trust: number | null; success: number | null; first_token_ms: number | null; tps: number | null; health: string; context_window?: number | null };
 export type ModelServer = { name: string; url: string; count: number; has_key: boolean; efforts?: string[] };
 export type ModelServerResult = { req: number; ok: boolean; text: string };
 export type Accounts = {
@@ -701,6 +701,19 @@ export const core = {
   newChat: () => (forgetDiffs(current), to("new_chat")),
   setProfile: (name: string) => to("set_profile", { name }),
   models: () => to("op", { msg: { op: "models" } }),
+  /** Antseed route preview for this menu only, keyed by the seller's full model id. An older core may never reply. */
+  sellerCosts: (model: string, url: string) => {
+    const tid = current, req = ++asks;
+    return new Promise<Record<string, number> | null>((resolve) => {
+      if (!inTauri) return resolve(null);
+      const off = on<{ req: number; costs: Record<string, number> | null }>("seller_costs", (m, from) => {
+        if (from === tid && m.req === req) end(m.costs);
+      });
+      const end = (costs: Record<string, number> | null) => { clearTimeout(late); off.then((u) => u(), () => {}); resolve(costs); };
+      const late = setTimeout(() => end(null), 16_000);
+      off.then(() => invoke("op", { tid, msg: { op: "seller_costs", model, url, req } })).catch(() => end(null));
+    });
+  },
   /** one provider's model list again, or every one (free requests: the providers' lists alone) */
   refreshModelList: (provider?: string) => to("op", { msg: { op: "refresh_model_list", ...(provider ? { provider } : {}) } }),
   saveModelServer: (tid: string, req: number, server: { name: string; url: string; key?: string; model?: string; efforts?: string[] }) =>

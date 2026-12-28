@@ -35,7 +35,7 @@ async function shell(s) {
       return far ?? cwd ?? s.home;
     },
     op: ({ tid, msg }) => say(tid, msg), send: ({ tid, text, agent, draft }) => say(tid, { op: "send", text, agent, draft }), interrupt: ({ tid }) => say(tid, { op: "interrupt" }), stop: ({ tid }) => stop(tid),
-    widgets_list: () => [], pick_files: () => [], open_apps: () => ["files", "vscode"], "plugin:app|version": () => "0.21.0", git_branch: ({ path: p }) => { if (p.startsWith("@")) throw `asked this computer for ${p}`; return "main"; },
+    widgets_list: () => [], pick_files: () => [], open_apps: () => ["files", "vscode"], "plugin:app|version": () => "0.22.0", git_branch: ({ path: p }) => { if (p.startsWith("@")) throw `asked this computer for ${p}`; return "main"; },
   };
   const server = createServer(async (q, r) => {
     const u = q.url.split("?")[0];
