@@ -95,8 +95,10 @@ fn first_line(s: &mut TcpStream) -> Result<Value> {
 fn writer(mut s: TcpStream) -> SyncSender<String> {
     let (tx, rx) = sync_channel::<String>(WAITING);
     std::thread::spawn(move || {
-        while let Ok(l) = rx.recv() {
-            if s.write_all(l.as_bytes()).and_then(|()| s.write_all(b"\n")).is_err() {
+        while let Ok(mut l) = rx.recv() {
+            // (in one piece: Linux holds a second one back until the first is confirmed, 40 ms later)
+            l.push('\n');
+            if s.write_all(l.as_bytes()).is_err() {
                 break;
             }
         }
@@ -146,6 +148,7 @@ pub fn listen<S: FnMut(Option<Value>)>(base: &Path, f: impl Fn(SyncSender<String
                 let mut s = s;
                 let mut greet = || -> Result<(TcpStream, Value)> {
                     s.set_write_timeout(Some(PROVES))?;
+                    s.set_nodelay(true)?;
                     let nonce = b64url(&seal::random::<16>());
                     writeln!(s, "{}", json!({"n": nonce}))?;
                     let m = first_line(&mut s)?;
