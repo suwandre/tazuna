@@ -36,7 +36,7 @@ Ask for something on a page ("order the blue mug on …", "why does the button o
 opens it for you alone, and what is only read online still goes the cheaper way, without a page.
 
 - **Yours at any time.** Click into the page, or on **Take over**, and tazuna stops and waits. **Give it back** and it looks again and goes on.
-- **What is asked.** Each new site once, for the conversation or for good. Before something is sent, bought or deleted the place is marked and you decide; files are saved into the project after a yes. Your phone can answer too. With full access only signing in is left to you.
+- **What is asked.** Each new site once, for the conversation or for good. Before something is sent, bought, deleted or opened to others the place is marked and you decide; files are saved into the project after a yes. A yes is for that one press and for the site's own "are you sure?" after it. Your phone can answer too. With full access only signing in is left to you.
 - **Signing in** is yours: tazuna waits until you are in, and never sees or types a password. These sign-ins are apart from your own browser's; **More → Sites and sign-ins** forgets one. Some sites, Google's sign-in among them, may refuse a
   browser that is not one of the big ones. Mind a site's own rules: some do not allow automation.
 - **Copying a design.** "Build this card with the same colours and movement" gets the page's own values, timings and curves included. It can save a page's pictures and sounds; whether you may use them is between you and their owner.
@@ -187,6 +187,10 @@ the change. After a change by a model on an API key or a sign-in, a Go check goe
 changed ones the most, for up to two minutes. In a chat it stops there as soon as you send a message.
 Esc stops the checks. Use `--review-model` with a model ID for a separate review.
 
+In a folder tazuna hasn't worked in before, the project's own checks wait for your yes, since a project's tests can do anything on
+your computer: **Allow checks** in the desktop app, `/verify on` in the terminal. Once is enough for a repository and its worktrees.
+A folder you trusted, a command you name with `--verify` and an empty folder count as a yes.
+
 `tazuna --run task.txt` reads a prompt from a file and prints JSON. It runs without interactive approvals, even if
 `--mode ask` is set. Use it only in a trusted checkout. It starts on the same model and effort as a session, or on the ones
 you name with `--model` and `--effort`. `/loop` works through `TODO.md`. The command-line version,
@@ -264,6 +268,9 @@ or changes no file, for example `--escalate claude-opus-5-5`.
 - In a Git project, the default `auto` mode can edit files and run commands. It asks about commands it recognizes as destructive. Every mode that asks says what such a command does and asks each time: there is no "allow for this session" for it. That check isn't a sandbox. Review changes with `/diff` or `git diff`.
 - Use `--mode ask` for approvals, `--mode plan` to plan without editing, or `Shift+Tab` to cycle modes. `full` skips approvals. Outside a Git repository, project sessions start in ask mode by default.
 - The desktop app opens a conversation in the mode you left it in. `full` comes back only while the window still shows it, never on another day.
+- In a folder that is new to tazuna, nothing of the project's runs by itself: its [checks](#tests-and-automation), hooks, skills and servers wait for you. Where a repository's own Git settings start programs, tazuna says so and leaves Git off there until you trust the folder.
+- Undo puts back what a reply changed. It keeps no copy of files over 10 MB that Git doesn't know; the change card marks them, and Undo leaves them alone.
+- `tazuna upgrade` and the desktop app install only what this project's release has signed for that version.
 - `CLAUDE.md` and `AGENTS.md` can supply project instructions. Use `--no-project-instructions` to skip them. Only approve repository hooks and skills you trust.
 - API keys stored by tazuna aren't exported to the shell. Keys you export yourself can be visible to commands Claude runs. Plan logins and MCP credentials are stored separately in `~/.config/tazuna/logins/` and `~/.config/tazuna/mcp-auth/`.
 

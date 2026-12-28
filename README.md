@@ -130,7 +130,7 @@ Windows was measured later, with newer versions of nearly every agent, so don't 
 ## Safety
 
 The provider you choose receives your prompts and the code they need: read the [provider notes](docs/GUIDE.md#providers) before you connect an account.
-Only trust project hooks and skills you've reviewed. For a checkout you don't know, use `tazuna --mode ask --no-project-instructions`.
+In a folder that is new to it, tazuna runs none of the project's own checks, hooks or skills until you say so: only allow what you've reviewed. For a checkout you don't know, use `tazuna --mode ask --no-project-instructions`.
 
 [Permissions and data](docs/GUIDE.md#permissions-and-data) | [Security model](SECURITY_MODEL.md)
 

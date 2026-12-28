@@ -342,6 +342,11 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-28, what a folder may run by itself. A project's own checks ran in any folder, a stranger's just cloned included. Now they wait for one yes where tazuna is new; every folder it has worked in counts as said, and so does an empty
+  one, so that nobody is asked about their own projects. Not put into the trust prompt: that one is for hooks, skills and servers, and most projects have none. Where a repository's git settings start programs, git is off rather than
+  run with those settings overridden: a filter that encrypts would then let a commit through in the clear.
+- 2026-12-28, releases are signed in a CI job of their own, for file and version, and `tazuna upgrade` takes nothing else. A Mac file built by hand goes through the same job, so no draft is published by hand any more.
+- 2026-12-28, a turn's trees leave out files over 10 MB that git does not know: a copy of each state filled `.git` and held every message back. Undo names them and leaves them alone. A setting for the size was not built: nobody asked.
 - 2026-12-28: Antseed's expected cost per answer is an optional seller order, not a token price. It accounts for waiting and failures; the cache-weighted agent call stays the default. A pin fixes the seller, so only Any seller or a missing limit needs the conservative model window.
 - 2026-12-28, review 56 (0.20.0, terminal, window and phone): the user took the first four of its fixes. Two change a rule. Whose a file is no longer goes by time alone: each conversation notes what its tools can have written, and
   Undo touches only what is this one's for sure (it had deleted another conversation's file). And a destructive command is asked about each time in every mode that asks, with its reason, as auto did.
