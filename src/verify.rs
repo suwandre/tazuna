@@ -1565,7 +1565,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let sh = |c: &str| assert!(crate::platform::shell(c, &[]).current_dir(&dir).stdout(Stdio::null()).stderr(Stdio::null()).status().unwrap().success(), "{c}");
         std::fs::write(dir.join("go.mod"), "module x\n\ngo 1.21\n").unwrap();
-        std::fs::write(dir.join("a_test.go"), "package x\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) { var p *int; _ = *p }\n\nfunc TestB(t *testing.T) { t.Fatal(\"no git-lfs\") }\n\nfunc TestC(t *testing.T) {}\n").unwrap();
+        // (a panic as Gitea's, not a nil pointer: on Windows Go 1.26 sometimes dies handling that one, "exception dispatched below
+        // goroutine stack bottom", and then names no test, 2026-12-28)
+        std::fs::write(dir.join("a_test.go"), "package x\n\nimport \"testing\"\n\nfunc TestA(t *testing.T) { panic(\"no gitea\") }\n\nfunc TestB(t *testing.T) { t.Fatal(\"no git-lfs\") }\n\nfunc TestC(t *testing.T) {}\n").unwrap();
         sh("git init -q && git add -A && git -c user.name=t -c user.email=t@t commit -qm base");
         let names = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
         let old = failing_before(&dir, "go test ./", &names(&["TestA", "TestB", "TestC", "TestNew"]), "", &Checks::default()).unwrap();
