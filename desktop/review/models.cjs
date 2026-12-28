@@ -41,11 +41,21 @@ const core = `(() => {
   T.invoke = async (cmd, args, o) => {
     if (cmd !== "op" || !S.choices) return inv(cmd, args, o);
     const m = args.msg, tid = args.tid;
-    if (["models", "model", "effort", "refresh_model_list", "worktree_new"].includes(m.op)) window.__SENT__.push([cmd, args]);
+    if (["models", "model", "effort", "seller_costs", "refresh_model_list", "worktree_new"].includes(m.op)) window.__SENT__.push([cmd, args]);
+    if (m.op === "seller_costs") {
+      raw(tid, { type: "seller_costs", req: m.req - 1, costs: {} });
+      raw(tid, { type: "seller_costs", req: m.req, costs: S.costs ?? null });
+      return null;
+    }
     if (m.op === "models") return models(tid), null;
     if (m.op === "worktree_new") { const n = S.trees = (S.trees ?? 0) + 1; raw(tid, { type: "worktree", path: "/Users/x/wt-" + n, branch: "tazuna/wt-" + n, port: 4000 + 10 * n, copied: [] }); return null; }
     if (m.op === "refresh_model_list") return null;
-    if (m.op === "model") { for (const c of S.choices) { c.current = !c.why_not && c.model === m.model && (c.url ?? null) === (m.url ?? null); if (c.current && m.effort) c.effort = m.effort; } view(tid); return null; }
+    if (m.op === "model") { for (const c of S.choices) {
+      const pin = c.sellers?.find((s) => s.model === m.model);
+      c.current = !c.why_not && (c.model === m.model || !!pin) && (c.url ?? null) === (m.url ?? null);
+      if (c.current && c.sellers) { c.seller = pin?.name; c.seller_model = pin?.model; }
+      if (c.current && m.effort) c.effort = m.effort;
+    } view(tid); return null; }
     if (m.op === "effort") { cur().effort = m.effort; view(tid); return null; }
     return inv(cmd, args, o);
   };
@@ -227,6 +237,38 @@ const parts = {
     await t.find('glm').catch(() => {}); await t.shut(); same('Esc shuts it', [await failed.count(), await t.pill().catch(() => 'gone')], [0, 'Opus 5.6, medium']);
     same('the message is untouched', await box.inputValue(), 'half a message');
     check('the error is the one made here', t.errors.length > 0 && t.errors.every((e) => /startsWith/.test(e)), t.errors); t.errors.length = 0;
+  },
+  async sellers(t) {
+    const model = 'deepseek-v4.1-flash-1214', id = (c) => c.repeat(40) + '@' + model;
+    await t.core(({ model, ids }) => {
+      const seller = (i, name, price) => ({ model: ids[i], name, price, context_window: i === 2 ? 1050000 : null, success: 0.97, tps: 120, trust: 55 });
+      const S = window.__core, c = S.choices.find((r) => r.current);
+      Object.assign(c, { model, label: model, provider: 'Antseed', url: 'https://gateway.example/v1', key_env: 'ANTSEED_API_KEY', price: '0.0025 / 0.0005 / 0.01', sellers: [
+        seller(0, 'Token', '0.0025 / 0.0005 / 0.01'), seller(1, 'Unknown', '0.01 / 0.01 / 0.02'), seller(2, 'Best', '0.01 / 0.0097 / 0.014'), seller(3, 'Tie', '1 / 0.1 / 3') ] });
+      S.costs = { [ids[0]]: 0.00299, [ids[2]]: 0.000223, [ids[3]]: 0.000223 };
+    }, { model, ids: ['a', 'b', 'c', 'd'].map(id) });
+    const menu = t.p.getByRole('menu'), rows = menu.locator('button').filter({ hasText: /in \/ cached \/ out/ });
+    const order = async () => (await rows.allTextContents()).map((r) => r.match(/Token|Unknown|Best|Tie/)[0]);
+    const by = (s) => menu.getByRole('menuitemradio', { name: s, exact: true });
+    const original = ['Token', 'Unknown', 'Best', 'Tie'];
+    same('no preview on catalog load', (await t.sent('seller_costs')).length, 0);
+    await t.p.getByText('any seller', { exact: true }).first().click();
+    await menu.getByText('$0.0002/answer', { exact: true }).first().waitFor();
+    same('default is cache-weighted', await order(), original);
+    await by('$/answer').click();
+    same('ascending, stable, unknown last', await order(), ['Best', 'Tie', 'Token', 'Unknown']);
+    check('token prices, estimate and context together', /\$0\.0002\/answer.*0\.01 \/ 0\.0097 \/ 0\.014.*1,050,000 context/.test(await rows.first().textContent()));
+    same('sorting did not pin', (await t.sent('model')).length, 0);
+    await by('Cache-weighted').click(); same('restore order', await order(), original);
+    await by('$/answer').click(); await rows.first().click(); await t.wait(250);
+    same('pin the right peer, never its position', (await t.sent('model')).at(-1)?.model, id('c'));
+    await t.core(() => { window.__core.costs = null; });
+    await t.p.getByText('Best', { exact: true }).first().click();
+    await menu.getByText(/unavailable/).waitFor();
+    same('unavailable keeps all sellers', await order(), original);
+    check('answer order disabled, pin checked', await by('$/answer').isDisabled() && await rows.nth(2).getAttribute('aria-checked') === 'true');
+    await menu.getByText('Any seller', { exact: true }).click(); await t.wait(200);
+    same('unpin', (await t.sent('model')).at(-1)?.model, model);
   },
   // narrow, dark, and by the keyboard alone
   async small(t) {

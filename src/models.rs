@@ -9,6 +9,7 @@ use crate::model_servers;
 use serde_json::Value;
 use std::path::Path;
 
+pub(crate) mod antseed;
 pub(crate) mod tokenrouter;
 
 pub const LEVELS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
@@ -239,12 +240,14 @@ pub struct Seller {
     pub first_token_ms: Option<u64>,
     pub tps: Option<f64>,
     pub health: String,
+    pub window: Option<u64>,
 }
 
 impl Seller {
     /// In words, what is known: "98% success, 0.8 s first token, 178 tok/s, trust 81".
     pub fn said(&self) -> String {
         let parts = [
+            self.window.map(|w| format!("{} context", crate::ui::human(w))),
             self.success.map(|s| format!("{}% success", (s * 100.0).round())),
             self.first_token_ms.map(|t| format!("{:.1} s first token", t as f64 / 1000.0)),
             self.tps.map(|t| format!("{} tok/s", t.round())),
@@ -1241,8 +1244,8 @@ pub fn refresh_antseed() {
 /// Antseed's /models as tazuna keeps it: the text models on Chat Completions that may take tools (most sellers state no
 /// capabilities: a model is left out only where every seller that does says it takes none; none of Claude Fable 5.2's
 /// sellers state any), each with its aliases, its sellers' prices, trust score, speed and health, whether a seller says it
-/// reasons, Antseed's reference price where it has one (input, output), and a window: the smallest a seller states (the
-/// gateway may send a call to any of them), else the model's own. Image, video, speech and routing services stay out:
+/// reasons, Antseed's reference price where it has one (input, output), and each seller's window. Any seller keeps the
+/// smallest stated window, else the model's own. Image, video, speech and routing services stay out:
 /// 505 of 934 models kept, 2.8 MB to 645 KB (2026-12-18). None: no model left.
 fn trim_antseed(v: &Value) -> Option<Value> {
     const PEER: [&str; 7] = ["peerId", "displayName", "inputUsdPerMillion", "outputUsdPerMillion", "cachedInputUsdPerMillion", "effectiveReputationScore", "performance"];
@@ -1258,6 +1261,9 @@ fn trim_antseed(v: &Value) -> Option<Value> {
         let reasoning = peers.iter().any(|p| p["capabilities"]["reasoning"] == true);
         let peers: Vec<Value> = peers.iter().map(|p| {
             let mut o: serde_json::Map<String, Value> = PEER.iter().filter(|k| !p[**k].is_null()).map(|k| (k.to_string(), p[*k].clone())).collect();
+            if let Some(w) = p["capabilities"]["contextWindow"].as_u64().filter(|w| *w > 0) {
+                o.insert("context_length".into(), w.into());
+            }
             if let Some(s) = p["health"]["status"].as_str() {
                 o.insert("health".into(), Value::String(s.into()));
             }
@@ -1363,6 +1369,7 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
                     first_token_ms: perf["firstTokenMsP50"].as_f64().map(|t| t.round() as u64),
                     tps: perf["tokensPerSecondP50"].as_f64(),
                     health: p["health"].as_str().unwrap_or_default().into(),
+                    window: p["context_length"].as_u64().filter(|w| *w > 0),
                 }),
             })
         }).collect();
@@ -1427,15 +1434,21 @@ pub(crate) fn antseed_listed(m: &Value, peer: Option<&str>) -> Option<((f64, f64
     let peers = m["peers"].as_array()?;
     let peers: Vec<Value> = peers.iter().filter(|p| peer.is_none_or(|id| p["peerId"] == id)).cloned().collect();
     let (_, (i, o, c), _) = antseed_prices(&peers)?;
-    let window = trim_antseed(&serde_json::json!({"data": [m]})).and_then(|t| listed_window(&t["data"][0]));
+    let window = trim_antseed(&serde_json::json!({"data": [m]})).and_then(|t| seller_window(&t["data"][0], peer));
     Some(((i, c.unwrap_or(i), o), window))
+}
+
+/// Only a pin fixes which seller will serve the request. Fall back to the conservative model window for Any seller,
+/// an old catalog, or a seller that did not state its own limit.
+fn seller_window(m: &Value, peer: Option<&str>) -> Option<(u64, bool)> {
+    peer.and_then(|id| m["peers"].as_array()?.iter().find(|p| p["peerId"] == id).and_then(listed_window)).or_else(|| listed_window(m))
 }
 
 /// The window of `model` in Antseed's kept list (`trim_antseed`), found by its id or an alias.
 fn antseed_window(list: &Value, model: &str) -> Option<(u64, bool)> {
-    let model = unpinned(model);
-    list["data"].as_array()?.iter().find(|m| m["id"] == model || m["aliases"].as_array().is_some_and(|a| a.iter().any(|x| x == model)))
-        .and_then(listed_window)
+    let base = unpinned(model);
+    let m = list["data"].as_array()?.iter().find(|m| m["id"] == base || m["aliases"].as_array().is_some_and(|a| a.iter().any(|x| x == base)))?;
+    seller_window(m, model.strip_suffix(base).and_then(|p| p.strip_suffix('@')))
 }
 
 /// Effort levels as OmniRoute spells them at the end of a model's id (agy/gemini-4-argon-high), lowest first.
@@ -4656,7 +4669,7 @@ mod tests {
         assert_eq!((ms[0]["context_length"].as_u64(), ms[0]["reasoning"].as_bool(), ms[1]["context_length"].is_null()), (Some(1_000_000), Some(true), true));
         assert_eq!((&ms[0]["reference_price"], &ms[1]["reference_price"]), (&serde_json::json!([0.05, 0.48]), &Value::Null));
         assert_eq!(ms[0]["peers"][0], serde_json::json!({"peerId": aa, "displayName": "Forge", "inputUsdPerMillion": 0, "outputUsdPerMillion": 0,
-            "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4, "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "health": "healthy"}));
+            "cachedInputUsdPerMillion": 0, "effectiveReputationScore": 81.4, "performance": {"successRate": 1, "tokensPerSecondP50": 180}, "context_length": 1048576, "health": "healthy"}));
         assert!(trim_antseed(&serde_json::json!({"data": [raw["data"][4]]})).is_none(), "nothing for an agent: no list (the last copy stays)");
         // --provider on its gateway: the row's price (the cheapest paid seller's), its sellers' window
         assert_eq!(antseed_listed(&raw["data"][0], None), Some(((0.0029, 0.0007, 0.0177), Some((1_000_000, false)))));
@@ -4664,11 +4677,16 @@ mod tests {
         assert_eq!(antseed_listed(&raw["data"][5], None), None);
         // a pinned seller: its own price, free where it is; none for a seller the model does not have
         assert_eq!(antseed_listed(&raw["data"][0], Some(&cc)), Some(((0.015, 0.015, 0.06), Some((1_000_000, false)))));
-        assert_eq!(antseed_listed(&raw["data"][0], Some(&aa)).map(|p| p.0), Some((0.0, 0.0, 0.0)));
+        assert_eq!(antseed_listed(&raw["data"][0], Some(&aa)), Some(((0.0, 0.0, 0.0), Some((1_048_576, false)))), "--provider: the pinned seller's window");
         assert_eq!(antseed_listed(&raw["data"][0], Some(&dd)), None);
         assert_eq!((antseed_window(&kept, "deepseek-v4.1-flash"), antseed_window(&kept, "deepseek-v4-1-flash"), antseed_window(&kept, "kimi-k3")),
                    (Some((1_000_000, false)), Some((1_000_000, false)), None), "by its id or an alias");
-        assert_eq!(antseed_window(&kept, &format!("{bb}@deepseek-v4.1-flash")), Some((1_000_000, false)), "pinned: the model's window");
+        assert_eq!(antseed_window(&kept, &format!("{aa}@deepseek-v4.1-flash")), Some((1_048_576, false)), "a pin by alias gets the seller's larger window");
+        assert_eq!(antseed_window(&kept, &format!("{bb}@deepseek-v4-1-flash")), Some((1_000_000, false)));
+        assert_eq!(antseed_window(&kept, &format!("{cc}@deepseek-v4.1-flash")), Some((1_000_000, false)), "unknown seller window: conservative fallback");
+        let mut old = kept.clone();
+        old["data"][0]["peers"][0].as_object_mut().unwrap().remove("context_length");
+        assert_eq!(antseed_window(&old, &format!("{aa}@deepseek-v4.1-flash")), Some((1_000_000, false)), "pre-upgrade catalog");
         assert_eq!((unpinned(&format!("{bb}@deepseek-v4.1-flash")), unpinned("deepseek-v4.1-flash-1017@fast"), unpinned("x@y")),
                    ("deepseek-v4.1-flash", "deepseek-v4.1-flash-1017@fast", "x@y"), "only a 40-digit peer id is a seller");
         // rows: the id models.dev knows, its levels; "free" shown where a seller is, the route on the cheapest paid one
@@ -4690,7 +4708,7 @@ mod tests {
         let forge = pinned(ds, 1);
         assert_eq!((forge.model.clone(), forge.label.as_str(), forge.price.as_str(), forge.route.as_ref().unwrap().2.as_str()),
                    (format!("{aa}@deepseek-v4.1-flash"), "deepseek-v4.1-flash (Forge)", "free", "0,0,0"));
-        assert_eq!(forge.place, "Antseed, Forge only (100% success, 180 tok/s, trust 81; pinned; tab: next)");
+        assert_eq!(forge.place, "Antseed, Forge only (1.05M context, 100% success, 180 tok/s, trust 81; pinned; tab: next)");
         let cent = pinned(ds, 3);
         assert_eq!((cent.price.as_str(), cent.route.as_ref().unwrap().2.as_str(), cent.place.as_str()), ("0.015 / 0.015 / 0.06", "0.015,0.015,0.06", "Antseed, Cent only (pinned; tab: next)"));
         assert_eq!((pin_of(ds, &cent.model), pin_of(ds, &ds.model), pin_of(ds, "")), (Some(3), None, None));

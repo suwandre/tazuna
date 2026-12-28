@@ -2088,7 +2088,7 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 72] = ["phone", "sync", "alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+        const OPS: [&str; 73] = ["phone", "sync", "alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
             "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
             "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
@@ -2802,6 +2802,17 @@ fn app_server(a: &Args) -> Result<()> {
                                 let _ = writeln!(o, "{}", json!({"type": "models", "choices": rows, "rebuild": rebuild, "cautions": cautions, "catalogs": catalogs, "servers": servers}));
                                 let _ = o.flush();
                             }
+                        }
+                        // The Antseed menu asks only about the model in use. Neither the URL nor the key comes from the window.
+                        Some("seller_costs") => {
+                            let route = live.provider.clone().filter(|(url, var)| var == "ANTSEED_API_KEY" && cmd["url"] == *url);
+                            let model = models::unpinned(&live.model).to_string();
+                            std::thread::spawn(move || {
+                                let costs = route.filter(|_| cmd["model"] == model).map(|(url, _)| models::antseed::costs(&url, &model));
+                                let mut o = std::io::stdout().lock();
+                                let _ = writeln!(o, "{}", json!({"type": "seller_costs", "req": cmd["req"], "ok": true, "costs": costs}));
+                                let _ = o.flush();
+                            });
                         }
                         Some("model_server") => app_model_server(cmd, tx.clone()),
                         // a model picked: {"op":"model","model":..,"url":..,"key_env":..,"effort":..} (url and key_env null for
@@ -6389,6 +6400,14 @@ fn run_live(
                     let (t, e) = live.note(e);
                     s.apply(&e, t);
                 }
+                Some("tazuna_seller_costs") => {
+                    if let Some(pk) = pick.as_mut() && let Some(i) = e["i"].as_u64().map(|i| i as usize)
+                        && let Some(c) = pk.cs.get(i) && e["model"] == c.model && c.route.as_ref().is_some_and(|r| e["url"] == r.0)
+                        && let Some(order) = pk.index.sellers.get_mut(&i) {
+                        order.costs = Some(e["costs"].clone());
+                        models_drawn = None;
+                    }
+                }
                 Some("tazuna_key_models") => {
                     let ms = e["models"].as_array().into_iter().flatten().filter_map(|m| m.as_str().map(String::from)).collect();
                     key_models.insert(e["var"].as_str().unwrap_or_default().to_string(), ms);
@@ -7130,9 +7149,30 @@ fn run_live(
                     KeyCode::Home => *sel = 0,
                     KeyCode::End => *sel = last,
                     KeyCode::Left => *in_models = false,
-                    // tab: the next checked provider pinned (after the last, any of them again); shift-tab: back
-                    KeyCode::Tab => if let Some(i) = at { prov[i] = (prov[i] + 1) % (cs[i].pins.len() + 1) },
-                    KeyCode::BackTab => if let Some(i) = at { prov[i] = (prov[i] + cs[i].pins.len()) % (cs[i].pins.len() + 1) },
+                    // Tab: the next checked provider (after the last, any again). Only browsing sellers asks Antseed
+                    // for a preview: no calls as the user types a search or moves down a long list of models.
+                    KeyCode::Tab | KeyCode::BackTab | KeyCode::Char('o') if key.code != KeyCode::Char('o') || ctrl => if let Some(i) = at {
+                        let sort = key.code == KeyCode::Char('o');
+                        let row = &cs[i];
+                        if row.pins.first().is_some_and(|p| p.seller.is_some()) && can_pick(row, live) && let Some((url, ..)) = &row.route {
+                            let order = pk.index.sellers.entry(i).or_insert_with(|| {
+                                let (url, model, tx) = (url.clone(), row.model.clone(), status_tx.clone());
+                                std::thread::spawn(move || {
+                                    let costs = models::antseed::costs(&url, &model);
+                                    let _ = tx.send(json!({"type": "tazuna_seller_costs", "i": i, "model": model, "url": url, "costs": costs}));
+                                });
+                                SellerOrder::default()
+                            });
+                            if sort {
+                                order.by_answer = !order.by_answer;
+                                models_drawn = None;
+                            }
+                        }
+                        if !sort {
+                            let back = key.code == KeyCode::BackTab;
+                            prov[i] = pk.index.sellers.get(&i).unwrap_or(&SellerOrder::default()).step(&row.pins, prov[i], back);
+                        }
+                    },
                     // Backspace edits the filter without kicking back to the providers pane on an extra tap (← returns there)
                     KeyCode::Backspace if !filter.is_empty() => {
                         filter.pop();
@@ -8681,6 +8721,45 @@ fn take_credits(s: &mut Session, credits: &serde_json::Value, only: Option<&str>
 }
 
 
+/// Tab walks the original pin indices, starting and ending on 0 (Any seller). Sorting must not move the selection,
+/// not even when the estimate arrives between Tab and Enter. No estimate: after the priced ones in the original order.
+#[derive(Default)]
+struct SellerOrder {
+    by_answer: bool,
+    costs: Option<serde_json::Value>, // None while the gateway answers, null if unavailable
+}
+
+impl SellerOrder {
+    fn cost(&self, p: &models::Pin) -> Option<f64> {
+        self.costs.as_ref()?[&p.model].as_f64()
+    }
+
+    fn step(&self, pins: &[models::Pin], at: usize, back: bool) -> usize {
+        let n = pins.len() + 1;
+        let step = |i: usize| (i + if back { n - 1 } else { 1 }) % n;
+        if !self.by_answer { return step(at); }
+        let mut order: Vec<usize> = (0..n).collect();
+        let cost = |i: &usize| self.cost(&pins[*i - 1]).unwrap_or(f64::INFINITY);
+        order[1..].sort_by(|a, b| cost(a).total_cmp(&cost(b)));
+        order[step(order.iter().position(|&i| i == at).unwrap_or(0))]
+    }
+
+    fn detail(&self, pins: &[models::Pin], at: usize) -> String {
+        let Some(_) = self.costs else { return "Getting Antseed’s $/answer…".into() };
+        if !pins.iter().any(|p| self.cost(p).is_some()) { return "$/answer unavailable, cache-weighted".into(); }
+        let price = match at.checked_sub(1).and_then(|i| pins.get(i)) {
+            None => String::new(),
+            Some(p) => match self.cost(p) {
+                Some(x) if x > 0.0 && x < 0.0001 => "<$0.0001/answer, ".into(),
+                Some(x) => format!("${x:.4}/answer, "),
+                None => "—/answer, ".into(),
+            },
+        };
+        let order = if self.by_answer { "$/answer" } else { "cache-weighted" };
+        format!("{price}{order} (ctrl-o sorts; $/answer includes wait and failures)")
+    }
+}
+
 /// Pre-computed per-choice search/display metadata for instant `/model` filtering & sorting on 5,000+ model catalogs (review 25, C1).
 struct PickerIndex {
     providers: Vec<String>,
@@ -8700,6 +8779,8 @@ struct PickerIndex {
     current: Option<usize>,
     /// Cached left-pane groups: All models, Free (runs now), then providers.
     groups: Vec<(String, usize, bool, String)>,
+    /// Only Antseed rows the user has browsed. The costs change Tab order, never the pin index or the route.
+    sellers: HashMap<usize, SellerOrder>,
     /// Cached filtered+sorted indices for `(psel, filter)`.
     cache: std::cell::RefCell<Option<(usize, String, Vec<usize>)>>,
 }
@@ -8744,7 +8825,7 @@ impl PickerIndex {
             let why = if ok { String::new() } else { is.first().and_then(|&i| models::why_not(&cs[i])).unwrap_or_default() };
             (name, is.len(), ok, [why.as_str(), note].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join("\n"))
         }));
-        Self { providers, pretty_labels, even_prices, free_flags, hays, level_keys, ids, away, current: None, groups, cache: std::cell::RefCell::new(None) }
+        Self { providers, pretty_labels, even_prices, free_flags, hays, level_keys, ids, away, current: None, groups, sellers: HashMap::new(), cache: std::cell::RefCell::new(None) }
     }
 
     /// The models among `rows` that two or more providers have.
@@ -9232,9 +9313,11 @@ fn app_models(cs: &[models::Choice], live: &live::Live, has_model: bool) -> (Vec
                     let s = p.seller.clone().unwrap_or_default();
                     json!({"model": p.model, "name": p.provider, "price": models::pinned(c, models::pin_of(c, &p.model).unwrap_or(0)).price,
                            "trust": s.trust.map(f64::round), "success": s.success, "first_token_ms": s.first_token_ms, "tps": s.tps.map(f64::round),
-                           "health": s.health})
+                           "health": s.health, "context_window": s.window})
                 }).collect();
-                row["seller"] = json!(c.pins.iter().find(|p| p.model == live.model).map(|p| &p.provider));
+                let pin = c.pins.iter().find(|p| p.model == live.model);
+                row["seller"] = json!(pin.map(|p| &p.provider));
+                row["seller_model"] = json!(pin.map(|p| &p.model));
             }
             return row;
         };
@@ -9981,7 +10064,11 @@ fn models_panel(pk: &Picker, live: &live::Live, note: String) -> ui::ModelsPanel
                 more = c.model.clone();
             }
             let on = at == *sel;
-            ui::ModelRow { label, provider, same, more, levels: if on { models::levels_text(&c.efforts) } else { String::new() }, pins: on && !cs[i].pins.is_empty(), place: c.place.clone(), price, note: c.note.clone(), bench: c.bench.clone(), aa: c.aa.clone(),
+            let place = if on && cs[i].pins.first().is_some_and(|p| p.seller.is_some()) && can_pick(c, live) {
+                let order = index.sellers.get(&i).map_or_else(|| "ctrl-o sorts by $/answer".to_string(), |s| s.detail(&cs[i].pins, prov[i]));
+                format!("{order} · {}", c.place)
+            } else { c.place.clone() };
+            ui::ModelRow { label, provider, same, more, levels: if on { models::levels_text(&c.efforts) } else { String::new() }, pins: on && !cs[i].pins.is_empty(), place, price, note: c.note.clone(), bench: c.bench.clone(), aa: c.aa.clone(),
                 state: match c.state { models::State::Ready => 0, models::State::NoKey => 1, models::State::Untrusted => 2, models::State::Unchecked => 3, models::State::NotOnKey => 4 },
                 why: models::why_not(c).unwrap_or_default(), stale: c.stale, current: in_use(c, live) }
         }).collect(),
@@ -10773,10 +10860,25 @@ mod tests {
         let ant = models::ANTSEED;
         let [a, b] = ['a', 'b'].map(|c| c.to_string().repeat(40));
         let seller = |peer: &str, name: &str, price: (f64, f64)| models::Pin { provider: name.into(), key_env: "ANTSEED_API_KEY".into(), price, state: models::State::Ready,
-            cached: None, model: format!("{peer}@glm-5.3-flash"), seller: Some(models::Seller { peer: peer.into(), trust: Some(80.6), success: Some(0.97), first_token_ms: Some(900), tps: Some(41.2), health: "healthy".into() }) };
+            cached: None, model: format!("{peer}@glm-5.3-flash"), seller: Some(models::Seller { peer: peer.into(), trust: Some(80.6), success: Some(0.97), first_token_ms: Some(900), tps: Some(41.2), health: "healthy".into(), window: Some(1_050_000) }) };
         let row = models::Choice { model: "glm-5.3-flash".into(), label: "glm-5.3-flash".into(), route: Some((ant.into(), "ANTSEED_API_KEY".into(), "0.1,0.01,0.4".into())),
             place: "Antseed (2 sellers)".into(), efforts: vec![], price: "free".into(), note: String::new(), stale: false, state: models::State::Ready,
             bench: String::new(), aa: String::new(), pins: vec![seller(&a, "Forge", (0.0, 0.0)), seller(&b, "Cent", (0.1, 0.4))] };
+        // Sorting only changes the order Tab walks. The highlighted index always names the same seller, even if the
+        // order arrives while a seller is highlighted. Equal scores keep the cache-weighted order; no score is last.
+        let pins = [seller(&a, "Token", (0.0025, 0.01)), seller(&b, "Best", (0.01, 0.014)),
+            seller(&"c".repeat(40), "Unknown", (0.02, 0.02)), seller(&"d".repeat(40), "Tie", (1.0, 3.0))];
+        let mut order = super::SellerOrder { by_answer: true, costs: None };
+        assert_eq!(order.step(&pins, 0, false), 1);
+        assert!(order.detail(&pins, 1).contains("Getting"));
+        order.costs = Some(json!({&pins[0].model: 0.000229, &pins[1].model: 0.000223, &pins[3].model: 0.000223}));
+        assert_eq!([0, 2, 4, 1, 3].map(|i| order.step(&pins, i, false)), [2, 4, 1, 3, 0]);
+        assert_eq!([0, 3, 1, 4, 2].map(|i| order.step(&pins, i, true)), [3, 1, 4, 2, 0]);
+        assert!(order.detail(&pins, 2).starts_with("$0.0002/answer"));
+        order.by_answer = false;
+        assert_eq!(order.step(&pins, 0, false), 1);
+        order.costs = Some(serde_json::Value::Null);
+        assert!(order.detail(&pins, 1).contains("unavailable"));
         let cs = [row.clone()];
         // the window's seller menu sends the seller's id on the row's provider: the row pinned to it; Auto, the row
         let pick = |model: &str| super::app_model_choice(&cs, &json!({"model": model, "url": ant, "key_env": "ANTSEED_API_KEY"}));
@@ -10792,7 +10894,8 @@ mod tests {
         let (rows, _) = super::app_models(&cs, &live, true);
         assert_eq!((rows[0]["current"].as_bool(), rows[0]["seller"].as_str()), (Some(true), Some("Cent")), "{}", rows[0]);
         assert_eq!(rows[0]["sellers"][0], json!({"model": format!("{a}@glm-5.3-flash"), "name": "Forge", "price": "free", "trust": 81.0, "success": 0.97,
-                                                  "first_token_ms": 900, "tps": 41.0, "health": "healthy"}));
+                                                  "first_token_ms": 900, "tps": 41.0, "health": "healthy", "context_window": 1_050_000}));
+        assert_eq!(rows[0]["seller_model"], cent.model);
         assert_eq!(rows[0]["sellers"][1]["price"], "0.1 / – / 0.4");
         live.model = "glm-5.3-flash".into();
         let (rows, _) = super::app_models(&cs, &live, true);
@@ -10807,7 +10910,7 @@ mod tests {
         let ant = models::ANTSEED;
         let [a, b] = ['a', 'b'].map(|c| c.to_string().repeat(40));
         let seller = |peer: &str, name: &str| models::Pin { provider: name.into(), key_env: "ANTSEED_API_KEY".into(), price: (0.1, 0.4), state: models::State::Ready,
-            cached: None, model: format!("{peer}@glm-5.3-flash"), seller: Some(models::Seller { peer: peer.into(), trust: None, success: None, first_token_ms: None, tps: None, health: "healthy".into() }) };
+            cached: None, model: format!("{peer}@glm-5.3-flash"), seller: Some(models::Seller { peer: peer.into(), trust: None, success: None, first_token_ms: None, tps: None, health: "healthy".into(), window: None }) };
         let row = models::Choice { model: "glm-5.3-flash".into(), label: "glm-5.3-flash".into(), route: Some((ant.into(), "ANTSEED_API_KEY".into(), "0.1,0.01,0.4".into())),
             place: "Antseed (2 sellers)".into(), efforts: vec![], price: "0.1 / 0.4".into(), note: String::new(), stale: false, state: models::State::Ready,
             bench: String::new(), aa: String::new(), pins: vec![seller(&a, "Forge"), seller(&b, "Cent")] };

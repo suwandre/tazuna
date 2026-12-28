@@ -958,7 +958,7 @@ export default function App() {
   const mine = shownPick?.tid === active ? shownPick : null;
   // (a new conversation's saved pick likewise, until its core took it in)
   const starts = mine ? null : threads.find((t) => t.tid === active)?.starts ?? null;
-  const sameChoice = (a: Pick<ModelChoice, "model" | "url" | "key_env">, b: StartPick) => a.model === b.model && (a.url ?? null) === (b.url ?? null) && (a.key_env ?? null) === (b.key_env ?? null);
+  const sameChoice = (a: ModelChoice, b: StartPick) => (a.seller_model ?? a.model) === b.model && (a.url ?? null) === (b.url ?? null) && (a.key_env ?? null) === (b.key_env ?? null);
   useEffect(() => {
     if (!shownPick) return;
     const t = setTimeout(() => setShownPick((p) => (p?.at === shownPick.at ? null : p)), 6000);
@@ -1025,7 +1025,9 @@ export default function App() {
   // (a model server of your own runs them too: with one saved, "No model can run yet" stood under it, review 55)
   const noneRuns = !!models && !models.choices.some((c) => !c.why_not);
   // (the one a message goes to: a pick is on its way to the core before the list says so, and sending at once went unasked)
-  const goesTo = mine?.choice ?? choice;
+  // The catalog row is still Any seller. A pin has its own token price, regardless of the preview's $/answer.
+  const pin = choice?.sellers?.find((s) => s.model === choice.seller_model);
+  const goesTo = mine?.choice ?? (choice && pin ? { ...choice, model: pin.model, price: pin.price } : choice);
   const line = inTauri ? routeLine(goesTo, view, rows, models?.choices ?? []) : null;
   // where the conversation's numbers stand (Settings › Appearance): the composer's strip under the box (the default) or
   // above it, the status bar, or nowhere; each number once (design review 14, M-A of mockups/v13.html)

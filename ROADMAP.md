@@ -342,6 +342,7 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-28: Antseed's expected cost per answer is an optional seller order, not a token price. It accounts for waiting and failures; the cache-weighted agent call stays the default. A pin fixes the seller, so only Any seller or a missing limit needs the conservative model window.
 - 2026-12-28, review 56 (0.20.0, terminal, window and phone): the user took the first four of its fixes. Two change a rule. Whose a file is no longer goes by time alone: each conversation notes what its tools can have written, and
   Undo touches only what is this one's for sure (it had deleted another conversation's file). And a destructive command is asked about each time in every mode that asks, with its reason, as auto did.
 - 2026-12-28, how the browser is built. The page is made through wry itself, not as a child view of Tauri's: those are "unstable", take the window's shortcuts from every page and give a page a way to the app's commands. No browser-use and no
