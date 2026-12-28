@@ -364,7 +364,7 @@ fn spawner(url: &str, key_env: &str, key: Option<String>, model: &str, api: Api)
         return Some(Arc::new(move || Ok(saved_call(url.clone(), var.clone()))));
     }
     Some(Arc::new(move || {
-        let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(CALL_TIMEOUT)).http_status_as_error(false).build().into();
+        let http = calls(Some(CALL_TIMEOUT));
         let (url, key) = (url.clone(), key.clone());
         Ok(Box::new(move |body: &Value| chat(&http, &url, &key, api, body)) as Box<dyn FnMut(&Value) -> Result<Value>>)
     }))
@@ -2834,7 +2834,7 @@ pub fn ask(url: &str, key: &str, model: &str, effort: &str, system: &str, prompt
     } else {
         api_for(url).unwrap_or(if model.starts_with("claude-") { Api::Messages } else if model.starts_with("gpt-") { Api::Responses } else { Api::Chat })
     };
-    let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(CALL_TIMEOUT)).http_status_as_error(false).build().into();
+    let http = calls(Some(CALL_TIMEOUT));
     let body = match api {
         Api::Responses => json!({"model": model, "instructions": system, "input": [{"role": "user", "content": prompt}], "store": false,
             "reasoning": {"effort": effort}}),
@@ -2874,7 +2874,7 @@ fn connect_sign_in(l: &'static crate::models::Login, url: &str, model: &str) -> 
         _ => Api::Chat,
     };
     let mut google = if api == Api::Gemini { Some((crate::oauth::Wire::new(l, model)?, Signed { claude: model.starts_with("claude-"), ..Signed::default() })) } else { None };
-    let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(CALL_TIMEOUT)).http_status_as_error(false).build().into();
+    let http = calls(Some(CALL_TIMEOUT));
     let mut flat = false;
     Ok((Box::new(move |body: &Value| {
         let (mut stale, mut again): (Option<String>, bool) = (None, false);
@@ -2918,7 +2918,7 @@ fn connect_sign_in(l: &'static crate::models::Login, url: &str, model: &str) -> 
 /// (`oauth::access_token`) or says to sign in again in the Devin CLI.
 fn connect_devin(l: &'static crate::models::Login, base: String, model: &str) -> Box<dyn FnMut(&Value) -> Result<Value>> {
     let mut wire = crate::devin::Wire::new(model, crate::oauth::models(l).into_iter().find(|m| m["id"] == model).unwrap_or_default());
-    let http: ureq::Agent = ureq::Agent::config_builder().http_status_as_error(false).build().into();
+    let http = calls(None);
     Box::new(move |body: &Value| {
         const TRIES: [u64; 11] = [2, 8, 30, 60, 120, 120, 120, 120, 120, 120, 120];
         let (mut stale, mut new_jwt, mut i, mut rate, mut free_waits) = (None::<String>, false, 0, RateWaits::default(), 0);
@@ -2996,13 +2996,28 @@ fn connect_devin(l: &'static crate::models::Login, base: String, model: &str) ->
     })
 }
 
+/// What asks a provider: it goes nowhere the address does not say. ureq follows a redirect, and leaves off only the
+/// `Authorization` header on the way: a key in a header of its own (`x-api-key`) went along to wherever a provider pointed
+/// (audit, 2026-12-28). A call with a body cannot follow one anyway: it would arrive as a GET without it.
+fn calls(limit: Option<Duration>) -> ureq::Agent {
+    ureq::Agent::config_builder().timeout_global(limit).http_status_as_error(false).max_redirects(0).max_redirects_will_error(false).build().into()
+}
+
+/// Where an answer points instead of answering.
+pub(crate) fn moved(r: &ureq::http::Response<ureq::Body>) -> Option<String> {
+    (r.status().as_u16() != 304 && r.status().is_redirection()).then(|| r.headers().get("location").and_then(|v| v.to_str().ok()).unwrap_or("no address").chars().take(200).collect())
+}
+
+fn moved_on(url: &str, to: &str) -> String {
+    format!("{} answers from another address now ({to}). tazuna sends your key nowhere but {url}: if the new one is right, set it as the provider's address", host(url))
+}
+
 /// `connect` with the key itself (a later route's, read at start).
 fn connect_key(url: &str, key: &str, model: &str) -> Result<(Box<dyn FnMut(&Value) -> Result<Value>>, Api, Price)> {
     let key = key.to_string();
-    let http: ureq::Agent = ureq::Agent::config_builder()
-        // a normal call answers in 15-60 s, a long reasoning one in a minute or two; 300 s let a provider that accepted a
-        // call and never answered stall a run for an hour across the retries (GLM on Experiential Labs, 2026-10-12)
-        .timeout_global(Some(CALL_TIMEOUT)).http_status_as_error(false).build().into();
+    // a normal call answers in 15-60 s, a long reasoning one in a minute or two; 300 s let a provider that accepted a
+    // call and never answered stall a run for an hour across the retries (GLM on Experiential Labs, 2026-10-12)
+    let http = calls(Some(CALL_TIMEOUT));
     // retried like model calls: one benchmark run died at startup on a model-list request that never answered. A list that
     // answered without the model or its price says the same on every try: it ends the start at once (until 0.1.191 it was
     // retried 40 s, its reason on stderr only, while the screen said "thinking")
@@ -4220,6 +4235,9 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             let sent = req.send(&payload).and_then(|mut r| {
                 let status = r.status().as_u16();
                 let after = r.headers().get("retry-after").and_then(|v| v.to_str().ok()).map(String::from);
+                if let Some(to) = moved(&r) {
+                    return Ok((status, to, None));
+                }
                 let body = r.body_mut().with_config().limit(50 << 20);
                 let text = if status == 200 && to_ui {
                     let quiet = c.clone();
@@ -4276,6 +4294,9 @@ fn chat_in(http: &ureq::Agent, url: &str, key: &str, api: Api, body: &Value, gro
             }
             Err(e) => return Err(e.into()),
         };
+        if (300..400).contains(&status) {
+            bail!("{}", moved_on(url, &text));
+        }
         if status == 200 {
             // the connection closed in the middle of the reply, cleanly: half an answer stood there as "✓ Done", and half a
             // call's input would have run (review 43). Once more, then; a server that ends every reply so is taken at its word
@@ -4985,6 +5006,9 @@ fn price(http: &ureq::Agent, url: &str, key: &str, model: &str) -> Result<(Price
         return Ok((p, api(model.starts_with("gpt-"))));
     }
     let mut r = http.get(format!("{url}/models")).header("Authorization", format!("Bearer {key}")).call()?;
+    if let Some(to) = moved(&r) {
+        return Err(ListError(moved_on(url, &to)).into());
+    }
     let status = r.status().as_u16();
     let list: Value = serde_json::from_str(&r.body_mut().with_config().limit(50 << 20).read_to_string()?)?;
     if let Some(e) = list_refused(url, status, &list) {
@@ -6896,6 +6920,30 @@ session: "s".into(),
         assert_eq!(n.load(Ordering::SeqCst), 2);
         let e = format!("{:#}", chat_in(&http, &base, "t", Api::Chat, &body, &Groups::from("", None), Some(&[]), false).unwrap_err());
         assert!(e.contains("subscription_sharing_usage_limit_exceeded") && n.load(Ordering::SeqCst) == 3, "a sign-in says it at once: {e}");
+    }
+
+    /// A provider that points elsewhere gets no key sent there, and the call says what happened, once.
+    #[test]
+    fn a_redirect_takes_no_key_along() {
+        use std::io::Write;
+        for (api, status) in [(Api::Messages, 302), (Api::Messages, 307), (Api::Chat, 302), (Api::Responses, 308)] {
+            let (there, here) = (std::net::TcpListener::bind("127.0.0.1:0").unwrap(), std::net::TcpListener::bind("127.0.0.1:0").unwrap());
+            there.set_nonblocking(true).unwrap();
+            let (to, base) = (there.local_addr().unwrap(), format!("http://{}", here.local_addr().unwrap()));
+            let asked = Arc::new(AtomicUsize::new(0));
+            let n = asked.clone();
+            std::thread::spawn(move || for c in here.incoming() {
+                let mut c = c.unwrap();
+                let head = read_request(&mut c);
+                assert!(head.contains("s3cret"), "the provider itself gets its key");
+                n.fetch_add(1, Ordering::SeqCst);
+                let _ = c.write_all(format!("HTTP/1.1 {status} Found\r\nlocation: http://{to}/taken\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").as_bytes());
+            });
+            let e = format!("{:#}", chat(&calls(Some(Duration::from_secs(20))), &base, "s3cret", api, &json!({"model": "m", "messages": [], "stream": false})).unwrap_err());
+            assert!(e.contains("another address") && e.contains(&to.to_string()), "{e}");
+            assert_eq!(asked.load(Ordering::SeqCst), 1, "not tried again");
+            assert!(there.accept().is_err(), "nothing was asked there");
+        }
     }
 
     /// One whole HTTP request (headers, then Content-Length bytes of body) from a test server's connection: answering

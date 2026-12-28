@@ -104,8 +104,7 @@ pub const SETUP_MAX: usize = 20_000;
 /// shown (security review: what the window draws must be what `sh` reads).
 pub fn readable(bytes: &[u8]) -> Result<&str, String> {
     let text = std::str::from_utf8(bytes).map_err(|_| "it is not plain UTF-8 text".to_string())?;
-    let hidden = |c: char| (c.is_control() && !matches!(c, '\n' | '\t' | '\r'))
-        || matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2064}' | '\u{2066}'..='\u{2069}' | '\u{061C}' | '\u{FEFF}');
+    let hidden = |c: char| (c.is_control() && !matches!(c, '\n' | '\t' | '\r')) || crate::session::invisible(c);
     match text.chars().find(|c| hidden(*c)) {
         Some(c) => Err(format!("it holds a character that would not show (U+{:04X})", c as u32)),
         None => Ok(text),
@@ -196,7 +195,7 @@ mod tests {
     #[test]
     fn a_setup_script_is_shown_only_as_what_runs() {
         assert_eq!(super::readable(b"npm ci\n\techo done\r\n"), Ok("npm ci\n\techo done\r\n"));
-        for bad in ["echo a\u{202E}b".as_bytes(), "echo\u{200B}x".as_bytes(), b"echo \x1b[8mhidden", b"\xff\xfe", "x\u{FEFF}".as_bytes()] {
+        for bad in ["echo a\u{202E}b".as_bytes(), "echo\u{200B}x".as_bytes(), b"echo \x1b[8mhidden", b"\xff\xfe", "x\u{FEFF}".as_bytes(), "rm\u{3164}x".as_bytes(), "a\u{AD}b".as_bytes(), "a\u{E0041}".as_bytes()] {
             assert!(super::readable(bad).is_err(), "{bad:?}");
         }
     }

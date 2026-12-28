@@ -41,13 +41,27 @@ const text = (n) => "x".repeat(n);
   await r.webSocketMessage(mute[0], text(100));
   now += 21_000;
   const ninth = await open("/ws");
-  ok("one that says nothing makes room", typeof ninth === "object" && mute.filter((w) => w.closed === 4003).length === 7 && !mute[0].closed, mute.map((w) => w.closed));
+  ok("the one silent for longest makes room", typeof ninth === "object" && mute[1].closed === 4003 && mute.filter((w) => w.closed).length === 1, mute.map((w) => w.closed));
   await r.webSocketMessage(ninth, text(4097));
   ok("a stranger's first words are short", ninth.closed === 1008 && host.sent.length === 1, [ninth.closed, host.sent.length]);
   const known = mute[0];
   await r.webSocketMessage(known, text(100));
   await r.webSocketMessage(known, text(200_000));
   ok("a phone that came in sends what it likes", !known.closed && host.sent.length === 3, [known.closed, host.sent.length]);
+}
+{
+  // somebody who knows the room (a phone that was taken off the list) speaks on eight connections while the computer is away
+  const { r, open } = room(), held = [];
+  for (let i = 0; i < 8; i++) { const s = await open("/ws", "6.6.6.6"); await r.webSocketMessage(s, "x"); await r.webSocketMessage(s, "x"); held.push(s); }
+  ok("nobody is sent away at once", (await open("/ws", "1.1.1.1")) === 429);
+  now += 21_000;
+  const mine = await open("/ws", "1.1.1.1"), host = await open("/host");
+  ok("they hold no place for good", typeof mine === "object" && held.filter((s) => s.closed).length === 1, [typeof mine, held.map((s) => s.closed)]);
+  ok("and say nothing long before the computer heard them", (await r.webSocketMessage(held[1], text(5000)), held[1].closed) === 1008 && !host.sent.length, [held[1].closed, host.sent.length]);
+  await r.webSocketMessage(mine, "x");
+  now += 21_000;
+  for (let i = 0; i < 6; i++) await open("/ws", "6.6.6.6");
+  ok("a phone the computer talks with keeps its place", !mine.closed && host.sent.length === 1, [mine.closed, host.sent.length]);
 }
 {
   const { r, open } = room(), host = await open("/host", "2001:db8:1:2:3:4:5:6"), other = room(), next = await other.open("/host", "2001:db8:1:2::9");

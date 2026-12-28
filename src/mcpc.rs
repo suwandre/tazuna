@@ -384,7 +384,8 @@ impl Client {
         let t = match spec["url"].as_str().map(expand) {
             _ if spec["type"] == "sse" => bail!("{name}: the older SSE transport is not supported, only streamable HTTP (most servers offer both: the URL ending in /mcp)"),
             Some(url) => Transport::Http {
-                agent: ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(10))).http_status_as_error(false).build().into(),
+                // (the headers may hold a key: they go to the server's own address alone, wherever it points)
+                agent: ureq::Agent::config_builder().timeout_connect(Some(Duration::from_secs(10))).http_status_as_error(false).max_redirects(0).max_redirects_will_error(false).build().into(),
                 headers: spec["headers"].as_object().into_iter().flatten().filter_map(|(k, v)| Some((k.clone(), expand(v.as_str()?)))).collect(),
                 session: None,
                 token: access_token(name, &url),
@@ -517,6 +518,9 @@ impl Client {
                             continue;
                         }
                         return Err(NeedsLogin(name).into());
+                    }
+                    if let Some(to) = crate::engine::moved(&r) {
+                        bail!("{name}: the server answers from another address now ({to}). If that is right, set it as the server's address");
                     }
                     if status == 404 && session.is_some() {
                         *session = None;

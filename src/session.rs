@@ -3416,9 +3416,10 @@ pub fn shown(text: &str, max: usize) -> String {
 }
 
 /// Characters that change how text around them looks without showing themselves: bidirectional overrides (which can
-/// make "rm" read as "mr"), zero-width characters, line and paragraph separators.
+/// make "rm" read as "mr"), zero-width characters, line and paragraph separators, the soft hyphen, the fillers that draw
+/// as nothing, and the tag and selector characters a hidden text can be written in.
 pub fn invisible(c: char) -> bool {
-    matches!(c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}' | '\u{061C}' | '\u{180E}')
+    matches!(c, '\u{AD}' | '\u{34F}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180D}' | '\u{180F}' | '\u{3164}' | '\u{FFA0}' | '\u{1D173}'..='\u{1D17A}' | '\u{E0000}'..='\u{E0FFF}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{2069}' | '\u{2028}' | '\u{2029}' | '\u{FEFF}' | '\u{061C}' | '\u{180E}')
 }
 
 /// A permission mode's name in tazuna's words as `Live::set_mode` takes it: claude's name, or tazuna's own auto and
@@ -4005,6 +4006,8 @@ mod tests {
         assert_eq!(shown(&"x".repeat(10), 4), "xxxx… (+6 chars)");
         assert_eq!(shown("echo hi\u{202E}fr- mr", 100), "echo hi�fr- mr", "a right-to-left override cannot reverse what is shown");
         assert_eq!(shown("a\u{200B}b\u{2028}c", 100), "a�b�c");
+        assert_eq!(shown("rm\u{3164}-\u{AD}rf\u{E0061}", 100), "rm�-�rf�", "fillers, the soft hyphen and tags");
+        assert_eq!(shown("naïve – 日本語 한국어 ❤\u{FE0F}", 100), "naïve – 日本語 한국어 ❤\u{FE0F}", "text and an emoji stay");
     }
 
     #[test]
