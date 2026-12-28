@@ -562,6 +562,24 @@ mod tests {
         std::fs::remove_dir_all(&b).unwrap();
     }
 
+    /// A line is there when it is sent: written in two pieces, Linux held the second back for 40 ms, each time.
+    #[test]
+    fn a_line_does_not_wait_for_the_one_before() {
+        let b = base("quick");
+        listen(&b, |out, _| move |v: Option<Value>| if let Some(v) = v { let _ = out.send(v.to_string()); }).unwrap();
+        let (mut w, mut r) = connect(&b).unwrap();
+        let mut took: Vec<Duration> = (0..40).map(|i| {
+            let t0 = Instant::now();
+            writeln!(w, "{}", json!({"n": i})).unwrap();
+            assert_eq!(line(&mut r).unwrap()["n"], i);
+            t0.elapsed()
+        }).collect();
+        took.sort();
+        assert!(took[20] < Duration::from_millis(20), "there and back: {took:?}");
+        drop((w, r));
+        std::fs::remove_dir_all(&b).unwrap();
+    }
+
     #[test]
     fn who_cannot_read_the_folder_hears_nothing() {
         let b = base("stranger");
