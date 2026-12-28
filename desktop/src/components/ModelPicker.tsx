@@ -2,7 +2,7 @@ import { Check, ChevronLeft, ChevronRight, Columns3, Plus, RefreshCw, Search, St
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import type { ModelChoice, Models } from "../lib/tazuna";
 import { choiceKey, idOf, levelsText, moved, oldLists, PINS, pinnedRows, pins, priceOf, sameIds, since } from "../lib/routes";
-import { andList, capital, matchesWords, modelLabel, unDot } from "../lib/types";
+import { andList, besidePrice, capital, matchesWords, modelLabel, unDot } from "../lib/types";
 import { menuItem, menuRow, rovingKeys, Segmented } from "./Controls";
 import { Sep } from "./Sep";
 
@@ -20,7 +20,7 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width
   useLayoutEffect(() => {
     const el = box.current, anchor = el?.parentElement;
     if (!el || !anchor) return;
-    const card = anchor.closest("[data-composer]") ?? anchor;
+    const card = anchor.closest("[data-composer], [data-commit]") ?? anchor;
     let clip: Element | null = card.parentElement;
     while (clip && clip !== document.body && !/auto|scroll|hidden/.test(getComputedStyle(clip).overflowY)) clip = clip.parentElement;
     const boundary = clip ?? document.body;
@@ -29,7 +29,8 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width
       if (boundary.scrollLeft) boundary.scrollLeft = 0;
       const a = anchor.getBoundingClientRect(), button = anchor.querySelector(":scope > button")?.getBoundingClientRect() ?? a, b = card.getBoundingClientRect(), v = boundary.getBoundingClientRect();
       const above = b.top - v.top - 12, below = v.bottom - b.bottom - 12, need = Math.min(want, el.scrollHeight);
-      let down = above < need && below > above, lift = down ? b.bottom - a.bottom : a.top - b.top, room = down ? below : above;
+      // (on the start page downwards where it fits: the sentence is at the box's lower edge, the greeting over it)
+      let down = card !== anchor && card.closest(".tz-scroller") ? below >= need || below > above : above < need && below > above, lift = down ? b.bottom - a.bottom : a.top - b.top, room = down ? below : above;
       // no room on either side of the box (a long draft makes it tall): from its button, over the box's own text, rather than
       // a strip that showed no row (2026-12-01: the picker was a search field and its column heads)
       // (three rows of a completion are enough beside the box: over it, it hides what is being written)
@@ -175,13 +176,28 @@ const FREE = "\u0000free", PINNED = "\u0000pinned", SAME = "\u0000same:";
 const routeFilters: Record<string, (c: ModelChoice) => boolean> = {
   Free: (c) => !c.model_server && isFree(c),
   Plan: (c) => c.price === "plan",
-  Loopback: (c) => {
+  Local: (c) => {
     if (!c.url) return false;
     try { return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(c.url).hostname); }
     catch { return false; }
   },
   Servers: (c) => !!c.model_server,
 };
+
+/** The chips over the list: all, the properties, and each provider. A property that holds just what one provider's chip holds,
+ * or what the one before it does, has no chip of its own: Loopback, Servers and Studio were the same two rows three times
+ * (review 55). Free always has: it is a word people look for. */
+export function chipsOf(usable: ModelChoice[]): string[] {
+  const by = new Map<string, ModelChoice[]>();
+  for (const c of usable) by.set(c.provider, [...(by.get(c.provider) ?? []), c]);
+  const same = (a: ModelChoice[], b: ModelChoice[]) => a.length === b.length && a.every((c) => b.includes(c));
+  const props: [string, ModelChoice[]][] = [];
+  for (const [name, has] of Object.entries(routeFilters)) {
+    const rows = usable.filter(has);
+    if (rows.length && (name === "Free" || ![...by.values(), ...props.filter(([n]) => n !== "Free").map(([, r]) => r)].some((r) => same(r, rows)))) props.push([name, rows]);
+  }
+  return ["All", ...props.map(([name]) => name), ...[...by.keys()].map((p) => `provider:${p}`)];
+}
 
 /** What an effort level does, where it was measured (the realwork bench, 2026-12-03): low on SWE-2.1 ran 3x faster and scored
  * 0.9 lower (worse on 9 of 11 tasks); no thinking on Caffeine's router collapsed (half the runs hit the cost cap); Opus above
@@ -212,7 +228,7 @@ const CATALOG_STATUS = {
 const listButton = "shrink-0 rounded-md border border-line px-2 py-1 text-[11.5px] text-ink enabled:hover:bg-hover focus-visible:outline focus-visible:outline-accent disabled:text-faint";
 const names = (l: string[]) => (l.length < 4 ? andList(l) : `${l.slice(0, 2).join(", ")} and ${l.length - 2} more`);
 
-export function ModelPicker({ models, current, onPick, onClose, onKey, onRefreshModelList, onModelServers, onBestOf, efforts = [], effort, onEffort }: { models: Models | null; onPick: (c: ModelChoice) => void; onClose: () => void;
+export function ModelPicker({ models, current, onPick, onClose, onKey, onRefreshModelList, onModelServers, onBestOf, efforts = [], effort, onEffort }: { models: Models | null; onPick: (c: ModelChoice) => void; /** `kept`: with Enter, the model as it is */ onClose: (kept?: boolean) => void;
   onModelServers?: () => void;
   /** the conversation's model (its id): its row comes first, as "Current", even when it cannot run (the core marks only a
    * row that can) */
@@ -277,7 +293,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     const rows = [...(box.current?.querySelectorAll<HTMLButtonElement>("button[data-row]:not(:disabled)") ?? [])];
     const inSearch = e.target === search.current, i = rows.indexOf(e.target as HTMLButtonElement);
     const inTabs = !!(e.target as Element | null)?.closest?.("[role=tablist]");
-    if (inSearch && e.key === "Enter" && !q.trim()) { e.preventDefault(); onClose(); return; }
+    if (inSearch && e.key === "Enter" && !q.trim()) { e.preventDefault(); onClose(true); return; }
     if (!rows.length || (!inSearch && !inTabs && i < 0)) return;
     const go = (n: number) => { e.preventDefault(); touch(); const to = n < 0 ? search.current : rows[Math.min(n, rows.length - 1)]; to?.focus({ preventScroll: true }); to?.scrollIntoView({ block: "nearest" }); };
     // (Enter takes a model, never the footer's "Try on several models…")
@@ -301,11 +317,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
     if (pending?.length) setSeenPending((seen) => pending.every((p) => seen.has(p)) ? seen : new Set([...seen, ...pending]));
   }, [models?.catalogs]);
   // Filter by verifiable route properties, never infer privacy or quality from a name.
-  const providers = useMemo(() => {
-    const usable = (held?.choices ?? []).filter((c) => !c.why_not);
-    const filters = Object.keys(routeFilters).filter((name) => usable.some(routeFilters[name]));
-    return ["All", ...filters, ...new Set(usable.map((c) => `provider:${c.provider}`))];
-  }, [held]);
+  const providers = useMemo(() => chipsOf((held?.choices ?? []).filter((c) => !c.why_not)), [held]);
   useEffect(() => { if (held && !providers.includes(prov)) setProv("All"); }, [providers, prov, held]);
   // the rows as the lists have them now, for those on screen
   const now = useMemo(() => (models === held ? null : new Map((models?.choices ?? []).filter((c) => !c.why_not).map((c) => [choiceKey(c), c]))), [models, held]);
@@ -394,7 +406,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
         )}
       </div>
       {providers.length > 2 && <ProviderTabs providers={providers} value={prov} onChange={setProv} className="border-b border-line-soft px-2 py-1.5" />}
-      {prov === "Loopback" && <div className="px-3 pt-2 text-[11.5px] text-muted">Endpoints on this machine. A server can still forward requests elsewhere.</div>}
+      {prov === "Local" && <div className="px-3 pt-2 text-[11.5px] text-muted">On this computer. A server can still pass a request on to somewhere else.</div>}
       {efforts.length > 1 && onEffort && (
         <div className="border-b border-line-soft px-3 py-2 text-[12px]">
           <div className="flex items-center gap-2">
@@ -407,7 +419,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
       {models?.rebuild && <div className="border-b border-line-soft px-3 py-1.5 text-[12px] text-warn">Switching between Claude models: {models.rebuild}</div>}
       {/* scroll room under the sticky column heads and over the bottom fade (22 px; the last row needs the room under it
           too): a row reached by the keyboard is not under either */}
-      <div ref={list} onPointerMove={touch} onWheel={touch} className={`scroll-pt-7 overflow-auto ${above ? "min-h-0 flex-1" : ""} ${scrolls ? "tz-scrollfade scroll-pb-6 pb-6!" : "pb-1.5"}`}>
+      <div ref={list} onPointerMove={touch} onWheel={touch} className={`tz-tiles scroll-pt-7 overflow-auto ${above ? "min-h-0 flex-1" : ""} ${scrolls ? "tz-scrollfade scroll-pb-6 pb-6!" : "pb-1.5"}`}>
         {quick.length > 0 && (
           <div className="border-b border-line-soft px-3 py-2">
             <div className="mb-1.5 text-[11px] font-medium text-faint">Recent</div>
@@ -415,7 +427,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
               {quick.map(live).map((c) => (
                 <button key={choiceKey(c)} type="button" data-row disabled={!!c.why_not} onClick={() => pick(c)} title={[c.model, unDot(c.provider), c.why_not ?? priceSaid(c.price)].join(", ")}
                   className="inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-md border border-line bg-card px-2.5 py-0.5 text-[11.5px] text-ink-2 hover:bg-hover hover:text-ink disabled:text-faint">
-                  <span className="truncate">{modelLabel(c.model)}</span>
+                  <span className="truncate">{isFree(c) ? besidePrice(c.model) : modelLabel(c.model)}</span>
                   <span className="max-w-[42%] truncate text-faint">{unDot(c.provider)}</span>
                   {isFree(c) && <span className="text-ok">free</span>}
                 </button>
@@ -454,8 +466,9 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
             {(() => {
               // Disambiguate rows in the same group that share a display label (e.g. OmniRoute multi-channel Sonnet 4.6; review 25, P3).
               const labelCounts = new Map<string, number>();
-              const nameOf = (c: ModelChoice) => (routes ? unDot(c.provider) : modelLabel(c.model));
-              for (const r of rows) labelCounts.set(nameOf(r), (labelCounts.get(nameOf(r)) ?? 0) + 1);
+              // ("GLM-5.3 (free)" is "GLM-5.3" here, its price says free; it and the paid one are still two names)
+              const whole = (c: ModelChoice) => (routes ? unDot(c.provider) : modelLabel(c.model)), nameOf = (c: ModelChoice) => (!routes && isFree(c) ? besidePrice(c.model) : whole(c));
+              for (const r of rows) labelCounts.set(whole(r), (labelCounts.get(whole(r)) ?? 0) + 1);
               // a route with terms of its own keeps them where its provider has no group here
               const warned = new Set<string>();
               return rows.map((shown) => {
@@ -467,7 +480,7 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
               const was = c.why_not ? null : (key === PINNED || isPin ? info[ck]?.price : null) ?? shown.price;
               const went = was && !c.price.startsWith("from ") ? moved(was, c.price) : null, gone = !!c.why_not && !shown.why_not, bare = key === FREE || key === PINNED;
               const why = c.no_key ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"] : unDot(c.why_not ?? "");
-              const dup = (labelCounts.get(baseName) ?? 0) > 1;
+              const dup = (labelCounts.get(whole(c)) ?? 0) > 1;
               const channel = dup && key !== PINNED && key !== FREE ? (c.model.includes("/") ? c.model.split("/")[0] : c.label && c.label !== baseName ? c.label : c.model) : "";
               // one unified calm tooltip per row (avoids 3 nested competing tooltips flickering horizontally)
               const rowTip = toKey ? NO_KEY[c.why_not ?? ""] ?? NO_KEY["no key"]

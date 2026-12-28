@@ -1,12 +1,17 @@
 [package]
 name = "tazuna-desktop"
-version = "0.17.0"
+version = "0.20.0"
 edition = "2021"
 description = "tazuna desktop (docs/DESKTOP.md)"
-license = "MIT"
+license-file = "../../LICENSE"
+publish = false
 
 # its own build, apart from the CLI's crate in the repository root
 [workspace]
+
+[features]
+# asked over stdin what it shows and does (probe.rs, bench/browser/window.mjs): for tests alone, in no build that goes out
+probe = ["tauri/custom-protocol"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -19,6 +24,8 @@ tauri-plugin-notification = "2"
 tauri-plugin-global-shortcut = "2"
 tauri-plugin-updater = "2"
 portable-pty = "0.9"
+# the browser's page (web.rs): the web view tauri itself stands on, at the version it links
+wry = { version = "0.57", default-features = false, features = ["os-webview"] }
 # a picture on the web, on a click (web_image): the client and its TLS that the updater already links, with its features
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
@@ -29,15 +36,22 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.18"
+# (web_linux.rs; the version wry links. 2.40: a page's scripts in a world of their own that wait for an answer)
+webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
+javascriptcore-rs = "=1.1.2"
 
-# the files copied in Finder or Explorer (copied_files); the versions tauri itself links
+# the files copied in Finder or Explorer (copied_files), a picture to paste elsewhere (copy_picture); the versions tauri itself links
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSPasteboard"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "block2", "NSApplication", "NSBitmapImageRep", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSImage", "NSImageRep", "NSPasteboard", "NSResponder", "NSView", "NSWindow", "objc2-core-foundation", "objc2-core-graphics"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSRange", "NSSet", "NSString", "NSURL", "NSValue", "NSUUID"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "WKContentWorld", "WKFrameInfo", "WKNavigation", "WKSnapshotConfiguration", "WKWebView", "WKWebViewConfiguration", "WKWebsiteDataRecord", "WKWebsiteDataStore"] }
+block2 = "0.6"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_System_DataExchange", "Win32_System_Ole", "Win32_UI_Shell"] }
+windows = { version = "0.62", features = ["Win32_Graphics_Gdi", "Win32_System_DataExchange", "Win32_System_Ole", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+# (web_win.rs; the version wry links)
+webview2-com = "0.39"
 
 [profile.release]
 codegen-units = 1

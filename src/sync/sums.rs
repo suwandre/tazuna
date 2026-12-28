@@ -123,7 +123,7 @@ mod tests {
         ].join("\n");
         let days = days(&log, Some("mine"), |_| 0);
         let rows: Vec<&Row> = days.values().flatten().collect();
-        let page = crate::usage_rows(&log, 0, "", false);
+        let page = crate::usage_rows(&log, 0);
         let page: Vec<&Value> = page.iter().filter(|r| r[1] != "copied" && (5..9).any(|i| r[i].as_u64() > Some(0))).collect();
         assert_eq!(rows.iter().map(|r| r.9).sum::<u64>(), page.len() as u64);
         for plan in [true, false] {

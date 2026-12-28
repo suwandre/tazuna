@@ -8,13 +8,16 @@ use std::borrow::Cow;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager, State};
 
 mod pty;
+#[cfg(feature = "probe")]
+mod probe;
+mod web;
 
 #[cfg(unix)]
 static PATH: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
@@ -93,6 +96,8 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
     if let Some(p) = PATH.get_or_init(login_path) {
         cmd.env("PATH", p);
     }
+    // the agent gets the browser tool only where there is a window to show its page in (web.rs)
+    cmd.env("TAZUNA_BROWSER", "1");
     if let Some(p) = profile {
         cmd.args(["--profile", &p]);
     }
@@ -113,7 +118,12 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
     std::thread::spawn(move || {
         for line in BufReader::new(stdout).lines().map_while(Result::ok) {
             if let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) {
-                let _ = app.emit("tazuna-view", serde_json::json!({"tid": t, "msg": v}));
+                // (the core asks the shell for something on a page: not the window's)
+                if v["type"] == "browse" {
+                    web::from_core(&app, &t, &v);
+                } else {
+                    let _ = app.emit("tazuna-view", serde_json::json!({"tid": t, "msg": v}));
+                }
             }
         }
         let mine = app.state::<Core>().threads.lock().unwrap().get(&t).is_some_and(|(r, ..)| *r == run);
@@ -136,8 +146,9 @@ fn saved_pick(m: &serde_json::Value) -> Option<serde_json::Value> {
 
 /// Ends thread `tid`'s core (its conversation stays in the lists, resumable).
 #[tauri::command]
-async fn stop(core: State<'_, Core>, tid: String) -> Result<(), String> {
+async fn stop(app: AppHandle, core: State<'_, Core>, tid: String) -> Result<(), String> {
     stop_thread(&core, &tid);
+    web::gone(&app, &tid);
     Ok(())
 }
 
@@ -847,6 +858,37 @@ fn relaunch(app: AppHandle, core: State<'_, Core>) {
     app.restart()
 }
 
+/// Whether this computer writes the time with 24 hours, by its region or its own setting; None: not known, the web view's guess
+/// by the language stays (lib/clock.ts).
+#[tauri::command]
+fn clock24() -> Option<bool> {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::{class, msg_send, runtime::AnyObject};
+        // the system's own pattern for an hour ("j"): "HH" with 24 hours, "h a" with am and pm
+        // SAFETY: class methods without side effects; both answers are autoreleased and used here only
+        unsafe {
+            let locale: *mut AnyObject = msg_send![class!(NSLocale), currentLocale];
+            let hour = objc2_foundation::NSString::from_str("j");
+            let said: *mut objc2_foundation::NSString = msg_send![class!(NSDateFormatter), dateFormatFromTemplate: &*hour, options: 0usize, locale: locale];
+            said.as_ref().map(|s| !s.to_string().contains('a'))
+        }
+    }
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        extern "system" {
+            fn GetLocaleInfoEx(name: *const u16, kind: u32, out: *mut u16, len: i32) -> i32;
+        }
+        let mut said = [0u16; 8];
+        // the user's own locale (null), LOCALE_ITIME: "1" is 24 hours
+        // SAFETY: writes at most the 8 letters it is told of
+        (unsafe { GetLocaleInfoEx(std::ptr::null(), 0x23, said.as_mut_ptr(), 8) } > 0).then(|| said[0] == u16::from(b'1'))
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
+    None
+}
+
 /// The quick-chat shortcut from anywhere (Settings; empty: none): the window comes to the front and opens a new chat. A
 /// chord another app holds, or one that is not a chord, fails here and Settings says so.
 #[tauri::command]
@@ -878,10 +920,10 @@ fn shortcut(keys: &str) -> Result<Option<tauri_plugin_global_shortcut::Shortcut>
     if keys.is_empty() {
         return Ok(None);
     }
-    let s: tauri_plugin_global_shortcut::Shortcut = keys.parse().map_err(|_| format!("“{keys}” is not a shortcut: write it like Alt+Space or Cmd+Shift+K"))?;
-    // a key alone would be taken from every app: no "k" typed anywhere again
-    if s.mods.is_empty() && !keys.trim_start_matches(['F', 'f']).parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) {
-        return Err(format!("“{keys}” alone would be taken from every app: add Alt, Ctrl, Cmd or Shift"));
+    let s: tauri_plugin_global_shortcut::Shortcut = keys.parse().map_err(|_| format!("“{keys}” can't be one: take a letter, a digit, Space or an F key"))?;
+    // a key alone, or with Shift, would be taken from every app: no "k" typed anywhere again
+    if (s.mods - tauri_plugin_global_shortcut::Modifiers::SHIFT).is_empty() && !keys.rsplit('+').next().unwrap_or_default().trim().trim_start_matches(['F', 'f']).parse::<u8>().is_ok_and(|n| (1..=24).contains(&n)) {
+        return Err(format!("“{keys}” alone would be taken from every app: add Alt, Ctrl or Cmd"));
     }
     Ok(Some(s))
 }
@@ -1362,6 +1404,89 @@ fn copied_files_come_by_path_in_order() {
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
+/// The PNG in a request's body, of 20 MB at most; anything else is refused.
+fn picture_bytes(body: &tauri::ipc::InvokeBody) -> Result<Cow<'_, [u8]>, String> {
+    let png = paste_bytes(body)?;
+    if !png.starts_with(b"\x89PNG\r\n\x1a\n") || png.len() > 20 << 20 { return Err("no picture to take".into()); }
+    Ok(png)
+}
+
+/// A picture the window drew (a receipt to share) on the system's clipboard. Windows' own web view does it from the page
+/// (lib/tazuna.ts copyPicture), so there it is refused here.
+#[tauri::command]
+fn copy_picture(request: tauri::ipc::Request<'_>) -> Result<(), String> {
+    let png = picture_bytes(request.body())?;
+    #[cfg(target_os = "macos")]
+    return picture_on(&objc2_app_kit::NSPasteboard::generalPasteboard(), &png);
+    #[cfg(target_os = "linux")]
+    {
+        let image = gtk::gdk_pixbuf::Pixbuf::from_read(std::io::Cursor::new(png.into_owned())).map_err(|e| e.to_string())?;
+        let board = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+        board.set_image(&image);
+        // (kept by the desktop once this window is gone)
+        board.store();
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        drop(png);
+        Err("the page copies it here".into())
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn picture_on(board: &objc2_app_kit::NSPasteboard, png: &[u8]) -> Result<(), String> {
+    board.clearContents();
+    // SAFETY: a constant of AppKit's
+    let kind = unsafe { objc2_app_kit::NSPasteboardTypePNG };
+    if board.setData_forType(Some(&objc2_foundation::NSData::with_bytes(png)), kind) { Ok(()) } else { Err("the clipboard did not take it".into()) }
+}
+
+/// The same picture as a file, saved where the user picks; its path, or None when the dialog was cancelled. The name offered
+/// is in an `x-name` header.
+#[tauri::command]
+async fn save_picture(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let png = picture_bytes(request.body())?.into_owned();
+    let name = picture_name(request.headers().get("x-name").and_then(|v| v.to_str().ok()));
+    let Some(path) = app.dialog().file().add_filter("PNG", &["png"]).set_file_name(name).blocking_save_file().and_then(|p| p.into_path().ok()) else { return Ok(None) };
+    std::fs::write(&path, png).map_err(|e| e.to_string())?;
+    Ok(Some(path.to_string_lossy().into_owned()))
+}
+
+/// A plain file name, never a path.
+fn picture_name(asked: Option<&str>) -> String {
+    asked.filter(|n| n.len() < 80 && n.ends_with(".png") && !n.starts_with('.') && n.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.'))).unwrap_or("tazuna-receipt.png").to_string()
+}
+
+#[cfg(test)]
+#[test]
+fn a_picture_is_a_png_under_a_plain_name() {
+    use tauri::ipc::InvokeBody;
+    let png = b"\x89PNG\r\n\x1a\nrest".to_vec();
+    assert_eq!(picture_bytes(&InvokeBody::Raw(png.clone())).unwrap().as_ref(), &png[..]);
+    // (the web view's other way in sends them as numbers)
+    assert_eq!(picture_bytes(&InvokeBody::Json(serde_json::json!(png))).unwrap().as_ref(), &png[..]);
+    for other in [b"GIF89a".to_vec(), vec![], b"<svg/>".to_vec()] { assert!(picture_bytes(&InvokeBody::Raw(other)).is_err()); }
+    assert!(picture_bytes(&InvokeBody::Raw([&png[..], &vec![0; 20 << 20]].concat())).is_err());
+    assert_eq!(picture_name(Some("tazuna-receipt-2026-12-25.png")), "tazuna-receipt-2026-12-25.png");
+    for odd in [None, Some("../x.png"), Some("/etc/x.png"), Some(".png"), Some("x.app"), Some("a b.png")] { assert_eq!(picture_name(odd), "tazuna-receipt.png", "{odd:?}"); }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn a_picture_goes_on_the_clipboard_as_it_is() {
+    use objc2_foundation::NSString;
+    // a pasteboard of the test's own: the user's clipboard is not touched
+    let board = objc2_app_kit::NSPasteboard::pasteboardWithUniqueName();
+    let (png, text) = (b"\x89PNG\r\n\x1a\nrest", unsafe { objc2_app_kit::NSPasteboardTypeString });
+    board.clearContents();
+    board.setString_forType(&NSString::from_str("what was there"), text);
+    picture_on(&board, png).unwrap();
+    assert_eq!(board.dataForType(unsafe { objc2_app_kit::NSPasteboardTypePNG }).unwrap().to_vec(), png);
+    assert!(board.stringForType(text).is_none(), "the words copied before are gone with it");
+}
+
 fn save_pasted_image(bytes: &[u8], ext: &str) -> Result<String, String> {
     if bytes.is_empty() || bytes.len() > 20 << 20 { return Err("an image up to 20 MB".into()); }
     let dir = std::env::temp_dir().join("tazuna-desktop-images");
@@ -1406,13 +1531,15 @@ async fn pick_folder(app: AppHandle) -> Option<String> {
 #[tauri::command]
 fn op(core: State<Core>, tid: String, msg: serde_json::Value) -> Result<(), String> {
     if !is_window_op(&msg) {
-        return Err(format!("not a command the window sends: {msg}"));
+        // (in words: "not a command the window sends: {"do":"look","op":"phone"}" stood on Settings > Phone in 0.18.0)
+        return Err(format!("This part of tazuna's window and the program behind it do not fit together (“{}”). Please update tazuna.", msg["op"].as_str().unwrap_or("?")));
     }
     write(&core, &tid, msg)
 }
 
 fn is_window_op(msg: &serde_json::Value) -> bool {
-    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text" | "recall" | "move" | "project" | "pin"
+    msg.get("type").is_none() && matches!(msg["op"].as_str(), Some("add_dir" | "models" | "refresh_model_list" | "model" | "model_server" | "effort" | "sessions" | "search_sessions" | "resume" | "mode" | "answer" | "diff" | "undo" | "redo" | "settings" | "login" | "data" | "route" | "full" | "rename" | "hide" | "rewind" | "mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check" | "hook" | "setup" | "gallery" | "gallery_get" | "accounts" | "review" | "piece" | "git" | "allow_root" | "fork" | "fork_branch" | "context_info" | "usage" | "spend_cap" | "worktree_new" | "worktrees" | "worktree_remove" | "pr" | "create" | "create_enable" | "create_discard" | "retry" | "complete" | "agent" | "sub" | "task_stop" | "usage_sources" | "usage_track" | "usage_allowance" | "autocompact" | "reasoning_as_text" | "recall" | "move" | "project" | "pin"
+        | "phone" | "sync"
         | "automations" | "automation_save" | "automation_on" | "automation_run" | "automation_stop" | "automation_remove" | "automation_read" | "automations_closed"))
 }
 
@@ -1535,7 +1662,7 @@ const CONSOLE_JS: &str = include_str!("console.js");
 /// The console windows' state: whether a hidden reading runs (one at a time), and who waits for its report.
 #[derive(Default)]
 struct Consoles {
-    hidden: std::sync::atomic::AtomicBool,
+    hidden: AtomicBool,
     waiting: Mutex<Option<(String, std::sync::mpsc::Sender<&'static str>)>>,
     /// held around a learn file's read, merge and write: reports arrive on several threads at once
     learning: Mutex<()>,
@@ -1977,11 +2104,17 @@ fn console_store(app: &AppHandle, c: &Console) -> Result<std::path::PathBuf, Str
     Ok(app.path().app_data_dir().map_err(|e| e.to_string())?.join("console").join(slug(c.name)))
 }
 
+/// This Mac's system version ("26.6"), asked once.
+#[cfg(target_os = "macos")]
+fn mac_version() -> Option<&'static str> {
+    static V: std::sync::OnceLock<Option<String>> = std::sync::OnceLock::new();
+    V.get_or_init(|| Command::new("/usr/bin/sw_vers").arg("-productVersion").output().ok().and_then(|o| String::from_utf8(o.stdout).ok()).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())).as_deref()
+}
+
 /// macOS 14 or later: before it WebKit has no store of a window's own, and a console window would share the main window's.
 #[cfg(target_os = "macos")]
 fn own_stores() -> Result<(), String> {
-    let v = Command::new("/usr/bin/sw_vers").arg("-productVersion").output().ok().and_then(|o| String::from_utf8(o.stdout).ok()).unwrap_or_default();
-    if v.split('.').next().and_then(|m| m.trim().parse::<u32>().ok()).unwrap_or(0) < 14 {
+    if mac_version().and_then(|v| v.split('.').next()?.parse::<u32>().ok()).unwrap_or(0) < 14 {
         return Err("Reading a provider's console needs macOS 14 or later.".into());
     }
     Ok(())
@@ -2013,12 +2146,14 @@ fn console_window(app: &AppHandle, c: &'static Console, mode: &str, url: &str, v
 }
 
 /// A console or sign-in window's rules (console_window, popup), with one record (Nav) for both: frames over https alone, its
-/// pages on nav_ok's list (console_page), the windows its pages open (popup).
+/// pages on nav_ok's list (console_page), the windows its pages open (popup). Hidden, its page goes on, only slower: macOS puts
+/// a page nobody sees to sleep some three seconds after it has loaded, and a reading waits 30 for the page's numbers.
 #[inline(never)]
 fn guard<'a>(b: tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle>, app: &AppHandle, c: &'static Console, visible: bool) -> tauri::WebviewWindowBuilder<'a, tauri::Wry, AppHandle> {
     let (nav, handle) = (std::sync::Arc::new(Mutex::new(Nav::default())), app.clone());
     let opens = nav.clone();
-    b.on_navigation(|u| u.scheme() == "https" || u.as_str() == "about:blank")
+    b.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Throttle)
+        .on_navigation(|u| u.scheme() == "https" || u.as_str() == "about:blank")
         .on_page_load(move |w, p| console_page(w, c, visible, &nav, p.url(), matches!(p.event(), tauri::webview::PageLoadEvent::Finished)))
         .on_new_window(move |url, features| popup(&handle, c, visible, &opens, url, features))
 }
@@ -2270,6 +2405,103 @@ async fn console_learned(app: AppHandle, provider: String) -> Result<Option<serd
     }))
 }
 
+/// Closing the main window ends every reply and terminal in it, and until 0.17 it did without a word (review 55). The page
+/// says when something begins or ends to run (`busy`); while something does, a close (the window's button, ⌘W, ⌘Q, Quit in
+/// the Dock, logging out) is asked about in the page first (`leaving`), which says what is to happen (`leave`).
+/// `asked`: how often it was; `heard`: the last ask the page took.
+#[derive(Default)]
+struct Leaving {
+    busy: AtomicBool,
+    asked: AtomicU64,
+    heard: AtomicU64,
+}
+
+/// How long the page has to take an ask. One that is gone or hangs cannot keep the window: it closes by itself then.
+const HEARD: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Whether the window may go now; false: the page has been asked.
+fn may_leave(app: &AppHandle) -> bool {
+    let leaving = app.state::<Leaving>();
+    let Some(w) = app.get_webview_window("main") else { return true };
+    if !leaving.busy.load(Ordering::SeqCst) {
+        return true;
+    }
+    let n = leaving.asked.fetch_add(1, Ordering::SeqCst) + 1;
+    let _ = app.emit_to("main", "leaving", n);
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(HEARD);
+        if app.state::<Leaving>().heard.load(Ordering::SeqCst) < n {
+            let _ = w.destroy();
+        }
+    });
+    false
+}
+
+/// Something runs in the window (a reply, a command in a terminal), or nothing does any more.
+#[tauri::command]
+fn busy(leaving: State<'_, Leaving>, on: bool) {
+    leaving.busy.store(on, Ordering::SeqCst);
+}
+
+/// The page took the last ask: `close` says the window may go (the user said so, or all is done now); else it asks the user,
+/// so the window comes to the front (⌘Q from a console window, or with this one minimized).
+#[tauri::command]
+fn leave(app: AppHandle, leaving: State<'_, Leaving>, close: bool) {
+    leaving.heard.store(leaving.asked.load(Ordering::SeqCst), Ordering::SeqCst);
+    let Some(w) = app.get_webview_window("main") else { return };
+    if close {
+        let _ = w.destroy();
+    } else {
+        let _ = w.unminimize();
+        let _ = w.set_focus();
+    }
+}
+
+/// Quit in the Dock, logging out and shutting down end the app past its windows: AppKit asks the app's delegate first, where
+/// it answers `applicationShouldTerminate:`, which Tauri's does not. Added to its class, the answer is `may_leave`'s.
+#[cfg(target_os = "macos")]
+fn ask_at_quit(app: &AppHandle) {
+    use objc2::{class, ffi, msg_send, runtime::{AnyObject, Imp, Sel}, sel};
+    static APP: std::sync::OnceLock<AppHandle> = std::sync::OnceLock::new();
+    extern "C-unwind" fn should(_: &AnyObject, _: Sel, _: *mut AnyObject) -> usize {
+        // NSTerminateNow, NSTerminateCancel
+        usize::from(APP.get().is_none_or(may_leave))
+    }
+    if APP.set(app.clone()).is_err() {
+        return;
+    }
+    // SAFETY: on the main thread (Tauri's setup), with the method's own signature (`Q@:@`); the delegate is Tauri's, alive as
+    // long as the app
+    unsafe {
+        let ns: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        let delegate: *mut AnyObject = msg_send![ns, delegate];
+        let Some(d) = delegate.as_ref() else { return };
+        let imp: extern "C-unwind" fn(&'static AnyObject, Sel, *mut AnyObject) -> usize = should;
+        ffi::class_addMethod(std::ptr::from_ref(d.class()).cast_mut(), sel!(applicationShouldTerminate:), std::mem::transmute::<_, Imp>(imp), c"Q@:@".as_ptr());
+        // (AppKit notes what a delegate answers when it is set)
+        let _: () = msg_send![ns, setDelegate: delegate];
+    }
+}
+
+/// Tab goes to every button, as in tazuna for Windows and Linux: the Mac's web view stops at text fields only, unless told so
+/// (its Safari keeps that as a setting), and most of the window was out of the keyboard's reach.
+#[cfg(target_os = "macos")]
+fn tab_to_buttons(app: &AppHandle) {
+    use objc2::{msg_send, runtime::AnyObject};
+    let Some(w) = app.get_webview_window("main") else { return };
+    // SAFETY: on the main thread, with the window's own WKWebView; `tabFocusesLinks` is there from macOS 12.3, asked first
+    let _ = w.with_webview(|w| unsafe {
+        let view: *mut AnyObject = w.inner().cast();
+        let config: *mut AnyObject = msg_send![view, configuration];
+        let prefs: *mut AnyObject = msg_send![config, preferences];
+        let has: bool = msg_send![prefs, respondsToSelector: objc2::sel!(setTabFocusesLinks:)];
+        if has {
+            let _: () = msg_send![prefs, setTabFocusesLinks: true];
+        }
+    });
+}
+
 /// A window gone: the main one takes the cores and the console windows with it (until the console reader, any window's end
 /// stopped every core); a console window's end tells Settings, which shows what was learned.
 #[inline(never)]
@@ -2277,6 +2509,7 @@ fn window_gone(w: &tauri::Window) {
     if w.label() == "main" {
         stop_all(&w.state::<Core>());
         w.state::<std::sync::Arc<pty::Ptys>>().kill_all();
+        web::all_gone(w.app_handle());
         for (label, cw) in w.app_handle().webview_windows() {
             if label.starts_with("console-") || label.starts_with("popup-") {
                 let _ = cw.destroy();
@@ -2317,24 +2550,24 @@ fn main_only(invoke: tauri::ipc::Invoke, commands: fn(tauri::ipc::Invoke) -> boo
     true
 }
 
-/// The macOS menu bar: the system's own items (Quit, Hide, the Edit menu that copy and paste need) and tazuna's (new chat,
-/// open folder, the palette, the shortcuts, light or dark). tazuna's send a `menu` event with their id; their shortcuts
-/// are the window's (docs/DESKTOP.md "Desktop habits").
+/// The macOS menu bar: the system's own items (Hide, the Edit menu that copy and paste need) and tazuna's. tazuna's send a
+/// `menu` event with their id; their shortcuts are the window's (docs/DESKTOP.md "Desktop habits").
 #[cfg(target_os = "macos")]
 fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem as P, Submenu};
-    let item = |id: &str, text: &str, keys: &str| MenuItem::with_id(app, id, text, true, Some(keys));
+    let item = |id: &str, text: &str, keys: &str| MenuItem::with_id(app, id, text, true, (!keys.is_empty()).then_some(keys));
     let sep = || P::separator(app);
     Menu::with_items(app, &[
         &Submenu::with_items(app, "tazuna", true, &[
-            &P::about(app, None, None)?, &MenuItem::with_id(app, "update", "Check for Updates…", true, None::<&str>)?, &sep()?,
+            &P::about(app, None, None)?, &item("update", "Check for Updates…", "")?, &sep()?,
             &item("settings", "Settings…", "CmdOrCtrl+,")?, &sep()?, &P::services(app, None)?, &sep()?,
-            &P::hide(app, None)?, &P::hide_others(app, None)?, &P::show_all(app, None)?, &sep()?, &P::quit(app, None)?,
+            // (Quit is tazuna's own: the system's ends the app before anything can be asked)
+            &P::hide(app, None)?, &P::hide_others(app, None)?, &P::show_all(app, None)?, &sep()?, &item("quit", "Quit tazuna", "CmdOrCtrl+Q")?,
         ])?,
         &Submenu::with_items(app, "File", true, &[
             &item("new-chat", "New Chat", "CmdOrCtrl+N")?, &item("open-folder", "Open Folder…", "CmdOrCtrl+O")?, &sep()?,
-            // ⌘W is the window's: in the terminal it closes the terminal's session, elsewhere the window (App.tsx)
-            &item("close", "Close Window", "CmdOrCtrl+W")?,
+            // ⌘W is the page's: the terminal's session, a page over the conversation, the conversation, then the window (App.tsx)
+            &item("close", "Close", "CmdOrCtrl+W")?,
         ])?,
         &Submenu::with_items(app, "Edit", true, &[
             &P::undo(app, None)?, &P::redo(app, None)?, &sep()?,
@@ -2343,10 +2576,20 @@ fn menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
             &item("find", "Find…", "CmdOrCtrl+F")?,
         ])?,
         &Submenu::with_items(app, "View", true, &[
-            &item("palette", "Command Palette", "CmdOrCtrl+K")?, &item("shortcuts", "Keyboard Shortcuts", "CmdOrCtrl+/")?,
-            &item("theme", "Light or Dark", "CmdOrCtrl+Shift+L")?, &item("usage", "Usage", "CmdOrCtrl+Shift+U")?, &sep()?, &P::fullscreen(app, None)?,
+            &item("palette", "Command Palette", "CmdOrCtrl+K")?, &sep()?,
+            &item("sidebar", "Sidebar", "CmdOrCtrl+B")?, &item("panel", "Work Panel", "CmdOrCtrl+Backslash")?,
+            &item("terminal", "Terminal", "CmdOrCtrl+J")?, &item("browser", "Browser", "CmdOrCtrl+Shift+B")?, &item("review", "Review", "Ctrl+Shift+G")?, &item("usage", "Usage", "CmdOrCtrl+Shift+U")?, &sep()?,
+            // (their keys are the page's: a keyboard's + is on another key in each country)
+            &item("larger", "Larger Text", "")?, &item("smaller", "Smaller Text", "")?, &item("actual", "Actual Size", "")?, &sep()?,
+            &item("theme", "Light or Dark", "CmdOrCtrl+Shift+L")?, &P::fullscreen(app, None)?,
         ])?,
-        &Submenu::with_items(app, "Window", true, &[&P::minimize(app, None)?, &P::maximize(app, None)?])?,
+        &Submenu::with_items(app, "Window", true, &[
+            &P::minimize(app, None)?, &P::maximize(app, None)?, &sep()?,
+            &item("next", "Next Conversation", "Ctrl+Tab")?, &item("previous", "Previous Conversation", "Ctrl+Shift+Tab")?,
+        ])?,
+        &Submenu::with_items(app, "Help", true, &[
+            &item("shortcuts", "Keyboard Shortcuts", "CmdOrCtrl+/")?, &item("guide", "tazuna Guide", "")?, &item("changes", "What's New", "")?, &item("issue", "Report a Problem…", "")?,
+        ])?,
     ])
 }
 
@@ -2358,7 +2601,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--phone-host") {
         std::process::exit(unseen(&["phone", "host", "--stay"]));
     }
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill, web::browser];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
@@ -2400,13 +2643,22 @@ fn main() {
             {
                 let handle = app.handle().clone();
                 app.set_menu(menu(&handle)?)?;
+                ask_at_quit(&handle);
+                tab_to_buttons(&handle);
                 app.on_menu_event(|app, e| {
+                    if e.id().0 == "quit" {
+                        if may_leave(app) {
+                            app.exit(0);
+                        }
+                        return;
+                    }
                     // ⌘W is the focused window's: a console reader's or a sign-in popup closes itself, the main window's
-                    // page decides (its terminal's session, or the window)
+                    // page decides
                     if e.id().0 == "close" {
                         match app.webview_windows().into_values().find(|w| w.is_focused().unwrap_or(false)) {
                             Some(w) if w.label() != "main" => { let _ = w.close(); }
-                            Some(_) => { let _ = app.emit_to("main", "menu", "close"); }
+                            // (with the keyboard in the browser's page it is that tab's)
+                            Some(_) => { let _ = app.emit_to("main", "menu", if web::has_keyboard() { "close-page" } else { "close" }); }
                             None => {}
                         }
                         return;
@@ -2414,12 +2666,16 @@ fn main() {
                     let _ = app.emit("menu", e.id().0.clone());
                 });
             }
+            #[cfg(feature = "probe")]
+            probe::start(app);
             let _ = app;
             Ok(())
         })
         .manage(Core::default())
         .manage(Downloaded::default())
         .manage(Consoles::default())
+        .manage(Leaving::default())
+        .manage(web::Web::default())
         .manage(std::sync::Arc::new(pty::Ptys::default()))
         // the page loading again (Settings' safe mode, WebKit bringing back a crashed page, a development reload) can reach
         // none of the old page's terminals and conversations: they end. A conversation's process went on without a window,
@@ -2427,16 +2683,21 @@ fn main() {
         .on_page_load(|w, p| {
             if w.label() == "main" && p.event() == tauri::webview::PageLoadEvent::Started {
                 w.state::<std::sync::Arc<pty::Ptys>>().kill_all();
+                web::all_gone(w.app_handle());
                 // taken now, before the new page starts its own; waited for off this thread, which draws the window
                 let old = take_all(&w.state::<Core>());
                 std::thread::spawn(move || quit_all(old));
             }
         })
         .invoke_handler(move |invoke| main_only(invoke, commands))
-        .on_window_event(|w, e| {
-            if let tauri::WindowEvent::Destroyed = e {
-                window_gone(w);
+        .on_window_event(|w, e| match e {
+            tauri::WindowEvent::CloseRequested { api, .. } if w.label() == "main" => {
+                if !may_leave(w.app_handle()) {
+                    api.prevent_close();
+                }
             }
+            tauri::WindowEvent::Destroyed => window_gone(w),
+            _ => {}
         })
         .build(tauri::generate_context!())
         .expect("tazuna desktop failed to start")
@@ -2758,8 +3019,16 @@ mod tests {
     fn a_shortcut_is_read_before_the_old_one_goes() {
         let ok = |k: &str| super::shortcut(k).map(|s| s.is_some());
         assert_eq!([ok("Alt+Space"), ok("Cmd+Shift+K"), ok("F5"), ok("  ")], [Ok(true), Ok(true), Ok(true), Ok(false)]);
-        assert!(ok("foo").unwrap_err().contains("not a shortcut") && ok("Alt+").is_err());
-        assert!(ok("k").unwrap_err().contains("every app"));
+        assert!(ok("foo").unwrap_err().contains("can't be one") && ok("Alt+").is_err());
+        assert!(ok("k").unwrap_err().contains("every app") && ok("Shift+K").unwrap_err().contains("every app") && ok("Shift+F5") == Ok(true));
+        // (as the window records them: a key by its place on the keyboard)
+        assert_eq!([ok("Alt+ArrowUp"), ok("Shift+Cmd+K"), ok("Ctrl+1"), ok("Super+Backquote")], [Ok(true), Ok(true), Ok(true), Ok(true)]);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_system_says_how_it_writes_the_time() {
+        assert!(super::clock24().is_some());
     }
 
     #[test]
@@ -3059,7 +3328,8 @@ mod tests {
             std::fs::write(&tool, "").unwrap();
             let apps = [dir.join("none"), dir.clone()];
             let (program, args) = super::file_command(id, file, Some(12), &apps).unwrap();
-            assert_eq!((program.as_str(), args), (tool.to_str().unwrap(), at.iter().map(|a| a.to_string()).collect()), "{id}");
+            // (as paths: on Windows the one has its / as \\)
+            assert_eq!((std::path::Path::new(&program), args), (tool.as_path(), at.iter().map(|a| a.to_string()).collect()), "{id}");
             assert_eq!(super::file_command(id, file, None, &apps).unwrap().1, ["/work/src/a b.ts"], "{id}: no line");
             assert_eq!(super::file_command(id, file, Some(0), &apps).unwrap().1, ["/work/src/a b.ts"], "{id}: line 0 is none");
         }

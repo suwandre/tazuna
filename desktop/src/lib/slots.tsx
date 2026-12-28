@@ -73,10 +73,10 @@ export class Guard extends Component<{ id: string; source: string; fallback?: (a
 }
 
 /** Renders a spot: its entries in order, each guarded. `only` renders just the first (a spot that holds one part, such
- * as the renderer of an answer's text). */
-export function Slot<P>({ name, props, only }: { name: string; props: P; only?: boolean }) {
+ * as the renderer of an answer's text); `less` leaves out the ones drawn elsewhere. */
+export function Slot<P>({ name, props, only, less }: { name: string; props: P; only?: boolean; less?: string[] }) {
   useSlots();
-  const list = slots.entries(name);
+  const list = slots.entries(name).filter((e) => !less?.includes(e.id));
   return <>{(only ? list.slice(0, 1) : list).map((e) => <Guard key={e.id} id={e.id} source={e.source}>{e.render(props)}</Guard>)}</>;
 }
 

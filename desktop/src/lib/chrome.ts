@@ -96,6 +96,12 @@ export function installMenus() {
   });
 }
 
+/** What reaches far to the side with nothing there (`.tz-tiles`, styles.css) stays at its left: words marked with the mouse
+ * past its edge would scroll it. The page hears of a scroll before it is drawn, so nothing moves. */
+export function installTiles() {
+  document.addEventListener("scroll", (e) => { const el = e.target; if (el instanceof HTMLElement && el.scrollLeft && el.classList.contains("tz-tiles")) el.scrollLeft = 0; }, true);
+}
+
 /** A closed menu or dialog fades out (`.tz-out`) where it was: entries had their motion since desktop 0.1.74, exits were
  * a cut. React takes the element out at once, as before; a copy that takes no input stays for the length of the fade. One
  * place for every menu and dialog, however it was closed, and for what else says `data-fades`: a snackbar, the way back to

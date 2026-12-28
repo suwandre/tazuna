@@ -193,6 +193,7 @@ const name = () => b64(rnd(16)), is = (r, s) => r.status === s;
 {
   const { p } = await signUp(), dial = async (as, cookie = "", from = "10.1.0.1", code = "ABCD", origin = HOME) => { const r = await W.default.fetch(new Request(`${HOME}/api/link?p=${code}&as=${as}`, { headers: { Upgrade: "websocket", Origin: origin, Cookie: cookie, "CF-Connecting-IP": from } }), env); return { status: r.status, ws: r.status === 101 ? all.LINK.get(code).ctx.getWebSockets(as).at(-1) : null }; };
   const link = () => all.LINK.get("ABCD");
+  { env.OPEN = ""; const shut = await dial("computer", "", "10.1.0.9", "WXYZ"); env.OPEN = "yes"; const wide = await dial("computer", "", "10.1.0.9", "WXY2"); ok("a computer hears that new accounts are not open, and only then", shut.ws.sent.join() === '{"t":"closed"}' && !wide.ws.sent.length, [shut.ws, wide.ws]); }
   ok("no computer shows that code", is(await dial("page", p.cookie), 404)); const c = await dial("computer"); ok("a computer shows it", is(c, 101)); ok("no second one the same", is(await dial("computer"), 409));
   ok("only who is signed in meets it", is(await dial("page"), 401) && is(await dial("page", p.cookie, "10.1.0.1", "ABCD", "https://evil.test"), 401)); const g = await dial("page", p.cookie); ok("a page that is meets it", is(g, 101)); ok("one at a time", is(await dial("page", p.cookie), 409));
   link().webSocketMessage(g.ws, "hello"); link().webSocketMessage(c.ws, "hi"); ok("each hears the other", c.ws.sent.join() === "hello" && g.ws.sent.join() === "hi", [c.ws.sent, g.ws.sent]);

@@ -7,6 +7,7 @@ export type SyncState = {
   on: boolean; /** "app.tazuna.fyi" */ site: string;
   /** while it is being linked: what the web app has to hear, and once a browser came, the number both show */
   code?: { code: string; link: string } | null; asks?: { number: string; name: string; /** said here already */ same?: boolean } | null;
+  /** the server takes no new accounts yet */ closed?: boolean;
   /** why it is linked no more; what went wrong just now */
   ended?: string; error?: string;
   page?: string; computers?: SyncComputer[]; /** when it was sent last (seconds; 0: never) */ sent?: number; trouble?: string | null;
@@ -19,7 +20,7 @@ export type Synced = { here: string | null; others: { id: string; name: string; 
 
 /** Another computer's hours as the usage page counts runs: each stands for as many. */
 export const hoursOf = (rows: HourRow[]): Run[] => rows.map(([ts, model, provider, plan, cost, i, w, r, , n]) =>
-  ({ ts, hour: true, n, day: "", model: model || "(default)", version: "", plan, cost, read: i + w + r, cached: r, real: false, strong: [], soft: [], provider }));
+  ({ ts, hour: true, n, day: "", model: model || "(default)", plan, cost, read: i + w + r, cached: r, provider }));
 
 /** "just now", "4 minutes ago", "3 hours ago", "2 days ago". */
 export function agoSaid(ms: number, now = Date.now()): string {

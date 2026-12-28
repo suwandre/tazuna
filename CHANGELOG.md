@@ -16,7 +16,44 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## Next (not released): what all your computers used, together
+## 0.20.0 (2026-12-28): a browser in the desktop app, yours and the agent's
+
+What changes for you:
+
+- **Ask for something on a page, and watch it happen.** "Find the design posts in my bookmarks and put them into a file", "why does this button do nothing?" on your local server: the Browser tab opens beside the conversation and tazuna clicks,
+  types and reads there. `⌘⇧B` (`Ctrl+Shift+B`) opens it for you alone. One click into the page and it is yours; "Give it back" and tazuna goes on.
+- **You stay the one who decides.** A new site is asked about once. Before anything is sent, bought or deleted the place is marked on the page and you say yes or no, also on your phone, with a picture (not with full access). You sign in yourself; tazuna never
+  sees or types a password.
+- **It takes a page's design as it is.** Colours, type, spacing, animations with their timings and curves, in the page's own values; pictures and sounds a page uses go into your project, after a yes.
+- **Point at what you mean.** Pick an element on the page and it goes along with your message.
+- **What cannot be read is still used.** A consent wall of another site, a map drawn by script: tazuna looks at a picture of it and presses there.
+- **Its sign-ins are its own**, apart from your browser's. "Sites and sign-ins" in the tab forgets one.
+- **On Windows without Claude signed in, a conversation is there at once.** tazuna looked for the four model servers a computer may run (Ollama, LM Studio, llama.cpp, vLLM) one after the other, and Windows takes its time to say that nothing
+  is there: 6.4 s before each new conversation, now 0.5 to 0.7 s (test builds on GitHub's Windows machines, medians of 7; `bench/core_start.mjs`). Other systems, and Windows with Claude signed in, never waited.
+
+Nothing to install: the page is the system's own web engine (WebKit, WebKitGTK, Edge's), driven by tazuna itself. Without a page open it costs nothing but its description: about 14 tokens on Claude, which looks a tool up when it needs it,
+and about 295 on other models, mostly from the cache. A first page adds a guide of 298 tokens, a page's text 700 to 4,000, then only what changed.
+
+Ten jobs (`bench/browser/tasks.mjs`), Claude Opus 5.6 low, one run each, 2026-12-27. All three did all ten. A direction, not a verdict. The browser part alone is about 40% cheaper than Playwright's and
+10% cheaper than browser-use's; the rest is the smaller prompt tazuna starts with.
+
+| | tazuna | Claude Code with browser-use | Claude Code with Playwright MCP |
+|---|---:|---:|---:|
+| cost of the ten | $0.65 | $1.30 | $1.52 |
+| time of the nine all were timed on | 145 s | 107 s | 129 s |
+
+Its pointer glides so that you can follow it, and a page is given time to settle: that was before a round of speeding up, and is not measured again side by side yet. On a Mac:
+
+| | 0.19.0 | 0.20.0 |
+|---|---:|---:|
+| binary | 11,473,184 bytes | 11,721,104 bytes |
+| start (`--version`, 200 runs each) | 2.8 ms | 2.8 ms |
+| memory, a page open (a small one, Wikipedia, GitHub, tazuna.fyi) | | +23, +103, +197, +183 MB |
+| at rest, a page open | | under 1% of a core more, or what the page itself does |
+
+The same checks in the real window are right on Windows (137) and Linux (137), and on the Mac (123: without those that need the user's pointer).
+
+## 0.19.0 (2026-12-27): what all your computers used, together
 
 What changes for you:
 
@@ -25,18 +62,24 @@ What changes for you:
 - **Sealed before it leaves.** The server keeps what it cannot read. Sent are cost, tokens, model, provider and hour, and the computer's name; never what you asked, answers, files, folders or keys.
   [Who is trusted with what](docs/SYNC.md#who-is-trusted-with-what)
 - **No email, no password.** A passkey is the account, and six words are the way back in without it.
+- **By invitation for now.** New accounts are not open to everyone yet. `/sync`, Settings and the sign-in page say so. [A server of your own](docs/SYNC.md) works today.
+- **Settings > Phone works in the desktop app.** In 0.18.0 it showed only `not a command the window sends: {"do":"look","op":"phone"}`, on every system: the window's own program did not pass the phone's commands on. `/phone` in the terminal
+  was not touched by it. The desktop's own tests say so and ran nowhere by themselves; they do now, with every push to main and before a release.
+- **A reply on a Mac no longer hangs at its end.** Rarely, a process tazuna started kept a pipe open that was meant for `git`. tazuna then waited for that process to end, and the reply never finished. Each command on a Mac now
+  starts 0.8 ms slower (1.1 to 1.9 ms).
 
-Nothing of it runs until a computer is linked, and it spends no tokens. Mac builds against 0.17.0; a send on a run log of 7,300 runs (11 MB):
+Nothing of it runs until a computer is linked, and it spends no tokens. Mac builds; a send on a run log of 7,300 runs (11 MB):
 
-| | 0.17.0 | with sync |
+| | 0.18.0 | 0.19.0 |
 |---|---:|---:|
-| binary | 10,778,560 bytes | 11,026,672 bytes |
-| start (`--version`, 200 runs each) | 3.2 ms | 3.2 to 3.4 ms |
+| binary | 11,208,544 bytes | 11,473,184 bytes |
+| start (`--version`, 200 runs each) | 2.97 ms | 2.96 ms |
+| the screen at work, medians of four | 2.2% of a core, 9.7 MB | 2.3% of a core, 9.9 MB |
 | a send with one new run | | 30 ms, 20 ms of CPU, 21 MB for that moment |
 | a send with nothing new | | 20 ms, under 10 ms of CPU, 5 MB |
 | three months for a new browser | | 131 KB |
 
-## 0.17.0 (not released): your conversations on your phone
+## 0.18.0 (2026-12-26): your conversations on your phone, and a license
 
 What changes for you:
 
@@ -49,24 +92,158 @@ What changes for you:
 - **A chat that doesn't know looks it up.** A question that needs the web or your files goes from a chat to the agent by itself. A few answers slipped through with "that came out after my training data, so I don't know": now those go to the
   agent too. On 3,155 recorded chat answers the rule caught two, both rightly, and none of 1,123 ordinary benchmark answers.
 - **Claude's questions can be answered in the terminal too,** with the arrows or a number. Until now it offered only yes or no there, not the choices.
+- **A waiting message says when it is read.** Since 0.17.1 every model reads your message at its next step, but outside Claude the line under it still said "goes after this reply".
 - **`/keys` and longer notes wrap** in a narrow terminal, such as one on a phone over SSH.
 - **A reply still running is no longer shown as cut off in a second window.** Another window on the conversation, or a phone, said "It ended before its answer was done." Where Claude had gone on by
   itself after a background command, it also let you send a message beside the reply. Now it says that the conversation is at work, holds your message back, and shows the reply when it is there.
+- **A license.** tazuna is free to use, at work too, and its code is here to read, but it isn't open source: [LICENSE](LICENSE). The downloads now also carry the [licenses of the libraries inside](THIRD-PARTY-LICENSES.txt).
 
-Nothing of it runs until you set up a phone, and it spends no tokens. Mac builds against 0.16.9:
+Nothing of the phone runs until you set one up, and it spends no tokens. Mac builds against 0.17.2:
 
-| | 0.16.9 | 0.17.0 |
+| | 0.17.2 | 0.18.0 |
 |---|---:|---:|
-| binary | 9,836,192 bytes | 10,844,704 bytes |
-| start (`--version`, 200 runs each) | 3.3 ms | 3.3 ms |
-| first frame of a recording | 7.2 ms | 7.2 ms |
-| CPU while animating (two runs each) | 1.0 to 1.2% | 1.0 to 1.6% |
-| memory while animating | 9.3 MB | 9.2 to 9.6 MB |
-| memory of a window, no phone set up | | 27 MB |
-| the same with a phone looking on | | 27 MB, and 0.5 ms of CPU a second more |
-| the phone's own process | | 2.5 MB, 0.2 ms of CPU a second |
+| binary | 10,183,520 bytes | 11,208,560 bytes |
+| start (`--version`, 200 runs each) | 2.83 ms | 2.85 ms |
+| first frame of a recording (two runs each) | 6.7 to 7.1 ms | 7.1 to 7.2 ms |
+| CPU while animating (two runs each) | 2.0 to 2.1% | 2.1% |
+| memory while animating | 9.6 to 9.7 MB | 9.5 to 9.6 MB |
+| tool server | 2.7 MB | 2.8 MB |
 
-The binary grows by 10%: 0.7 MB of code and 0.27 MB for the phone's page and its fonts.
+A window of the desktop app, measured against 0.17.0: 25 to 28 MB and 1.0 to 1.5 ms of CPU a second with nothing running became 26 to 29 MB and the same CPU, and 28 MB and 1.25 ms while a phone looks on. The phone's own process takes
+2.6 MB and under 0.3 ms of CPU a second.
+
+The binary grows by 10%: 0.76 MB of code and 0.27 MB for the phone's page and its fonts.
+
+## 0.17.2 (2026-12-26): the final check also looks at committed work, and blames a change for less
+
+What changes for you:
+
+- **Work the agent commits is checked too.** A run that committed left a clean tree, so tazuna took it for a run that changed nothing: no final tests, no type check, no reviewer, no search for leftovers. That was so in 48 of 49
+  coding runs of the Harness Leaderboard. A change is now read against the commit it stands on, and what the agent repairs afterwards is committed as well. Committing your own changes ("commit this") does not count as the agent's change.
+- **Fewer false alarms** (models outside Claude, whose final check is tazuna's own). What failed before the change is left alone in five more cases: pytest projects whose summary leaves the failures out, tests that fail only when
+  the whole suite runs, new test files that need a package that is not installed, Go packages that did not build before either, and `npm test`, which was never compared. Where `npm test` stays unclear the agent gets both outputs, once.
+
+**Measured, 2026-12-26**, 46 finished DeepSWE runs on 22 projects (mortera-cloud, low), taken again to the end of the work and then checked, without a model: the first check failed in 14 before the fixes (after a review turn) and in 7
+with them (without one). Of the 7, one is a real fault of the change (fastapi, an old test it broke), two come from a test database that stops on that machine, three get both outputs of `npm test`, and one is the missing package,
+fixed since and covered by a test only. Looking for commits costs nothing in a normal run (27.6 against 27.7 ms) and about 30 ms once after a commit.
+
+Against 0.17.1 on the Mac: binary 10,117,296 to 10,183,520 bytes; start 6.6 and 6.6 ms to 6.6 and 6.9 ms; window memory 9.3 and 9.5 MB to 9.8 and 9.8 MB, tool server 2.7 MB. The prompts of a normal run are the same.
+
+Tried with it and dropped: a review turn against the request. 44 pairs of runs: 32 passed without, 33 with it (6 only with, 5 only without), 50 to 71 calls and 22 to 34 minutes a task. The review itself is 11 calls and 6.5 minutes of
+that. Graded before and after it, 42 of 46 runs came out the same; it saved one, broke one, and in two what helped was a failed old test and a missing commit.
+
+## 0.17.1 (2026-12-26): in the terminal, other models read your message while they work
+
+What changes for you in the terminal, with every model that runs on tazuna's own loop (DeepSeek, Muse, GPT and others). Claude already worked this way:
+
+- **"No, not like that" arrives at once.** A message sent while the model works used to wait until the whole task was done. Now the model reads it at its next step, and the work goes on with it. Nothing is stopped.
+- **Esc brings it back.** A message the model has not read yet returns to your box when you stop, and when the provider fails. It never runs on its own after that.
+- **It survives a long task.** When the conversation gets summarized in the middle of the work, your message stays in it word for word.
+- **Strict servers take it too.** Mistral's API and some local models refuse a user message right after a tool's result. tazuna notices and puts a short turn between.
+
+The desktop app is unchanged: there a message waits in the queue under the reply, with Send now.
+
+**Measured, 2026-12-26**, four small programs from a written spec, twice each, one correction sent while the model works: waiting for the end (0.17.0) against reading it at the next step. Tokens, minutes and cost
+with each task counted the same (95% by resampling the tasks), on Mortera, high effort, 8 chats a cell:
+
+| | DeepSeek V4.1 Flash 1214 | Muse Ember 1.1 |
+|---|---:|---:|
+| The model sees the message after | 97 s to 1 s | 140 s to 8 s |
+| Tokens | -29% (-65% to +7%) | -42% (-69% to -14%) |
+| Minutes | -18% (-42% to +7%) | -25% (-41% to -15%) |
+| Cost | -5% (-36% to +40%) | -26% (-32% to -17%) |
+| Corrections kept | 8 of 8 both ways | 8 of 8 both ways |
+| Judge, Opus 5.6 xhigh, blind | 7.00 to 7.25 | 7.25 to 7.06 |
+
+On DeepSeek the saving differs from task to task and its range reaches zero; on Muse it does not. The judge sees no difference over both (+0.03, -0.88 to +1.06). Checked with real models too: Esc by its key in the
+terminal, three chats with a stop, a correction and a reopening (15 of 15 things kept), three with a summary forced after the message had gone in. Small programs only, no long work in a large repository.
+
+Against 0.17.0 on the Mac: binary 10,100,784 to 10,117,296 bytes; start 7.4 and 7.3 ms to 7.8 and 7.3 ms; window memory 9.5 and 9.4 MB to 9.6 MB, tool server 2.7 MB, within noise.
+
+## 0.17.0 (2026-12-26): commit from Review, a darker dark, and a Mac app that stays light
+
+What changes for you in the desktop app:
+
+- **Closing asks first while something runs.** The red button, ⌘W, ⌘Q and the Dock's Quit ended every running reply and terminal without a word. Now the question names what would stop, and
+  "Close when they are done" waits for it. ⌘W closes what is on top first: a terminal, a menu, a page, the conversation, and only then the window.
+- **Review can finish the job.** `c` or "Commit…" opens a box: write what changed, or have a model write it, and one sentence says what the button does ("Commit all 6 files to
+  fix/retry-backoff, and push it to GitHub."). Its words are the choices: what goes in, the branch, and whether it is pushed or becomes a pull request. Undo takes the commit back. If a step
+  fails it says why and what helps.
+- **You can scroll up while a reply is written.** On a Mac the page went straight back to its end: one turn of the wheel was lost two times out of three, Page Up and Home nearly
+  always. The find bar's match was lost the same way, on Windows too.
+- **Long sessions stay light on a Mac.** The Mac's web engine kept a picture of every long thing it had drawn, for good. Eight long answers with code took the window to 580 MB, and 540 of
+  it stayed when you went to another conversation; now it is 190 and 115. A window open for a day had held 1.6 GB. A reply in a very long conversation takes 22% of a processor core, not 71%.
+- **A tick means it worked.** A build or a test run that failed behind `| tail` got a green tick: 195 of 17,922 commands in recorded conversations. Its own last lines decide now, and where
+  nothing tells, the tick is grey. What you stopped or refused is no failure. Test counts add up every run, leave out what was skipped, and a reply's last line has them only where nothing
+  changed after them. In the terminal too.
+- **A conversation keeps its permission mode.** One left in Plan or Ask was back in Auto when you opened it again. Full access comes back only while the window still shows it.
+- **What you send while a conversation opens, or after its process has ended, goes in order, once.** It could be lost, overtake the one before it, or stand there twice after "Send now".
+- **Edit and Fork stay on your messages** when you open another conversation and come back, and after a restart.
+- **A first message is never lost.** One that could not be sent vanished from the box in most fresh starts on a Mac. It is back in the box with the reason.
+- **The dark theme is darker**, ink in place of olive brown, in the terminal too. Your messages have no stripe any more, and the box no blue ring while you type.
+- **A step says what came of it**: the lines an edit changed, how many tests passed. Times under a second are gone, and so are rows such as "Thought, ~17 tokens": a
+  short thought is told by the step it led to. A file's row opens its diff.
+- **The start page says what will happen in one sentence**: project, branch, model, and what it may do without asking. Click a word to change it. The box then glides to its place.
+- **Keys to get around**: ⌃Tab and ⌘1 to ⌘9 for conversations, ⌘J for the terminal, ⌘B for the sidebar, ⌃⇧G for Review; in the Mac's menu bar too. ⌘/ lists them. After a pick in
+  one of the message box's menus you type on at once.
+- **The sidebar can be hidden or made wider, and the terminal stands under the conversation**, as wide as it is. At the side it was 33 characters wide.
+- **A receipt can be shared as a picture**, dark or light, to copy or save. What you asked is left out unless you switch it on.
+- **Another free model is one press away** when the one you picked keeps being refused. Nothing switches by itself.
+- **Pictures and colours show.** A drawing that names no size was 0 pixels large, and a command's colours stood as codes in its output.
+- **Your own model server counts as a model.** Without Claude the start page said "No model can run yet" beside a server that worked.
+- **Going back to a conversation shows it at once**, as you left it. The shortcut for a new chat is pressed in Settings, not typed. Times follow your computer's 12 or 24 hours.
+- **Usage pages that load slowly are read to the end.** macOS puts a page nobody sees to sleep about three seconds after it has loaded; the hidden one that reads a provider's numbers stays awake
+  now until it has them.
+- **One broken part no longer takes the window with it.** It turned black with nothing to press. Now that part alone stops and says so, and if all of it does, there is a page that
+  loads the window again.
+- **An update waits for a commit or a push too**, and asks before it ends a command in a terminal. "Look again" opens the conversation whose folder is back; it started an empty one. In a
+  narrow window the menus of the sidebar's rows can be pressed.
+- Gone: "How the runs went" on the usage page, the Context chip and half the title in the header, one of an automation's two switches, "Loopback" in the model list.
+
+In the terminal:
+
+- **It says what happened.** "ran 4 tools, edit ×3, bash ×1, 13 lines" is now each step by its file, its command, its tests and its changed lines, with one line at the end. Files a command
+  changed are named too.
+- **Changed lines are counted as git counts them.** A line an edit left alone between two it changed stood as removed and added again.
+- **Formulas keep their value.** 2 to the power of (n − 1) was written `2^n-1`, another number. Powers are raised or in brackets, fractions, sums and sets as well.
+- **The `/` menu starts with the everyday commands**, and a name typed whole comes first. A command a notice asks you to run is set off from its sentence.
+- **Closing the terminal's window ends tazuna without a crash.** Each time it ended as one, and macOS wrote a report. Nothing was lost by it.
+
+| The window on a Mac, in its own web view (1440 by 900, Retina) | 0.16.9 | Now |
+|---|--:|--:|
+| Start page | 104 MB | 65 MB |
+| A conversation of about 4,000 parts open | 158 to 193 MB | 125 to 139 MB |
+| Eight answers of 208 lines of code written in it | 574 to 580 MB | 185 to 197 MB |
+| After going to another conversation | 534 to 540 MB | 113 to 120 MB |
+| Its processor time while a reply is written there | 71% of a core | 22% |
+
+Measured against 0.16.10 on the Mac, by turns: binary 9,852,720 to 10,100,768 bytes (+2.5%); memory in the terminal 9.1 to 9.3 MB and now 9.5 to 9.7 MB, tool
+server 2.6 to 2.7 MB; start 6.7 to 6.9 ms and now 6.8 to 7.0 ms, processor while a reply is drawn 1.1 to 1.3% and now 1.1 to 1.8%, both within noise.
+Against 0.16.9, whose window 0.16.10 left as it was: a conversation of 238 MB opens in 1.16 to 1.18 s (1.12 to 1.14), with the same memory. The window's main script 930.7 to 1,020.5 kB
+(302 to 333 kB compressed), its page ready in 79 and 74 ms, now 81 and 79 ms, its memory for scripts 5.98 to 6.16 MB (Chromium, medians of 14, twice). Hidden, the window uses no processor
+time at all, as before.
+What a model is sent is the same: 13 requests of three `--run`s over a local stand-in are alike byte for byte, but for how long the project's own tests took; so no paid quality run. The
+window's checks and what is left to try by hand are in [the review's results](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25).
+
+## 0.16.10 (2026-12-25): a task no longer ends when the provider loses a tool call
+
+What changes for you:
+
+- **tazuna notices when a tool call got lost.** Some providers now and then bill a whole answer and drop the tool call in it. What arrives is "Now the `bulk` command", or only the start of a tag ("<to").
+  tazuna took that for the final answer and reported the task as done, half finished. Now it asks for the call again, up to three times in a row, and a line on the screen says so. This holds in chats and in `--run`.
+- **`--run` goes on when the model only says what it does next.** Chats already did ("Now update docs/config.md:").
+- **An unseen character before the answer is gone.** Two of SubRouter's DeepSeek sellers put a zero-width space before every answer. It stood in the answer and went back to the model with every call.
+
+How it knows: the text breaks off inside a tool call's tag, or it is far shorter than what was billed (under 1.5 bytes a token; whole answers have 2.4 and more). The second counts only where every earlier answer
+in the conversation had its length, because GPT and Muse Ember bill reasoning they do not show. If the model replies that there was no call, the answer stands and tazuna stops suspecting that route.
+
+Found in the Harness Leaderboard run of 2026-12-24: GLM-5.3 Flash on Mortera, 12 of tazuna's 137 runs ended on a lost call.
+
+**Measured, 2026-12-25**, the new rules over 2,184 recorded endings of the own loop: in the GLM runs they step in at 14 of 108 (12 as lost, 2 as announced), in the other 2,076 (DeepSeek, Ernie, GPT and others) never,
+so nothing changes there. Against a stand-in provider that loses two calls in a task of three files: 0.16.9 stopped after 2 calls with 1 file and reported success, now all 3 are written in 6 calls. Without losses 4 calls each.
+Not run again on the paid benchmark. Not caught: a loss before the route has sent any answer of normal length, if the text does not say what comes next.
+
+Against 0.16.9 on the Mac: binary 9,836,208 to 9,852,736 bytes; start 7.1 and 7.2 ms to 7.6 and 7.1 ms; window memory 9.2 to 9.3 MB, tool server 2.7 to 2.6 MB, within noise.
 
 ## 0.16.9 (2026-12-25): the model sees the pictures it reads
 

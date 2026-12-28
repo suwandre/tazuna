@@ -83,7 +83,7 @@ Two paths, chosen by where the code may go (`--data trusted|any`):
 ## Next
 
 **The user's next features** (2026-12-24, order and reasons in the decision log): finding earlier conversations
-(0.13.0); automations, prompts on a schedule (0.14.0); the phone, with a way to this computer from any network (built as 0.17.0, docs/PHONE.md, through Tailscale; the relay serves the user's own computers; waits for the user's own test and word); the website, with
+(0.13.0); automations, prompts on a schedule (0.14.0); the phone, with a way to this computer from any network (0.18.0, docs/PHONE.md, through Tailscale; the relay serves the user's own computers); the website, with
 sign-in and synced usage (both built, the sign-in online for the user alone; docs/SYNC.md), settings later. Each is designed first, and measured where it touches tokens or quality.
 
 1. **Daily-driver gaps** (the user's bar for real use: "not comfortable yet"). Done in 0.0.18: permission modes and plan
@@ -280,6 +280,7 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 | Idea | Result | Reason |
 |---|---|---|
+| Own loop: four neutral lines instead of the coding rules in a folder that is no git repository; earlier reasoning in its own field instead of as text (2026-12-25, DeepSeek V4.1 Flash low, Terminal-Bench 2.1) | 55 pairs on 30 tasks: 15.7 calls each (95% -12 to +12%), 43 passed against 44; 43 pairs on 24 tasks: 14.0 calls each, 37 against 38 | meant to save calls on small tasks, no effect on calls, cost or passes; two bugs were what cost them (0.16.9: pictures read as bytes, a shell whose folder was gone) |
 | jevgrep in cc-mid | −0.7 to −0.8 judge | no saving on Opus medium |
 | Own loop: covering tests while working, the changed packages once at the end (`TAZUNA_OWN_TEST_FOCUS`, 2026-11-12) | hugo and k6, 3 runs each, Fable judge: 5.00 vs 4.33 and 6.00 vs 5.67 (within noise), but 20-79 min vs 16-43 | meant to save test time, it ran longer; the speed gap had closed anyway (0.1.104-0.1.106) |
 | Claude path at Opus low instead of medium (tazuna 0.1.106, 2026-11-12) | six tasks x 3 runs, Fable judge: 5.83 vs 6.83, hidden 60 vs 63/72, $6.29 vs $12.43, 4 vs 7 min | lower on 5 of 6 tasks, a point beyond noise: half the price is not worth it; medium stays |
@@ -330,6 +331,7 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 | Thorough lane on the own loop: plan, implement, verify as three messages (`…ph` arms, TAZUNA_NO_NUDGE; rounds sp, sw) | Caffeine: 6.96 vs 6.25 (5 of 6 tasks better), +37% cost, +32% time; SWE-2.1: 6.70 vs 6.77 (7 better, 4 worse), +52% time | helps on one model, flat on another: no slider; a third model first if it comes back |
 | Own loop without the pass note (`TAZUNA_NO_GREEN`, round ng: DeepSeek V4.1 Flash 1017 high on Qwen Cloud, tazuna 0.1.239, 12 tasks x 3, six of them judged, 2026-11-30) | Sol judge 6.79 vs 6.79, turns +41% (82 vs 58 a run on the judged tasks), all hidden tests 11 vs 12 of 18 | the note costs no quality and saves the checking it cuts short: it stays at high and max (thinking off sends none since 0.1.236) |
 | Own-loop self-review (`--self-review` on the own loop, round qs, 12 tasks x 3, 2026-11-30) | no gain on the 10 of 12 tasks no arm read reference material on (CHANGELOG, bench leak 2026-11-30); no fuller numbers recorded | stays off |
+| Own-loop review against the request, sentence by sentence, with the whole suite once (DeepSWE, 22 tasks, mortera-cloud low, 44 pairs, 2026-12-26) | 32 vs 33 passed, +42% calls, +55% time; graded before and after the review 42 of 46 runs the same, one saved, one broken | the second no for this idea (first 2026-11-30): out again; not a third time without a model that profits from it |
 | Own loop: the final check also tests the packages that import a changed one (`TAZUNA_VERIFY_IMPORTERS`, round oa, 12 tasks x 3, 2026-11-30) | judge 6.91 vs 7.03, +73% time (CHANGELOG 0.1.238); no gain on the 4 of 12 tasks clean after the bench leak | more test time for nothing: stays off; two packages with a time limit came back in 0.16.7 (decision log 2026-12-25) |
 | t3code as a rival (0.1.7, 2026-11-08, one-line fix, Opus 5.5 medium) | first call 34.7k tokens vs 17.6k for stock `claude -p`, ~725 MB RAM vs 250 MB (its server alone 418 MB idle) | on Claude it runs the `claude` CLI through the Agent SDK with Claude Code's full prompt plus its own Artifact tool (33.7k chars); nothing leaner to borrow. Its idle compaction before the cache expires is parked |
 | Context Mode (mksglu/context-mode 2.2.20: big tool outputs kept in a local store, the agent searches it; Haiku 5.5 low, 2026-12-14) | Go PRs: +28% calls for tazuna and Claude Code alike, tazuna +52% cost, Claude Code +1%, hidden tests 41 vs 46 and 49 vs 52; analyses: +57% calls, +23% cost, quality level | big outputs are 4-11% of what tazuna's Claude runs re-read; it cut reads as small as a 4 KB README and the model searched for the rest (as rtk and the bash cap: less output, more calls) |
@@ -340,14 +342,56 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-28, how the browser is built. The page is made through wry itself, not as a child view of Tauri's: those are "unstable", take the window's shortcuts from every page and give a page a way to the app's commands. No browser-use and no
+  Playwright (each brings a browser or a server of its own, and tens of tools): one tool, `browser`, several actions in a call, the page as numbered text, later only what changed. Claude gets it over the `claude` CLI's own channel for tools of
+  the program that started it, so no server and no port. Against both, ten jobs, one run each, Opus 5.6 low: $0.65, $1.30, $1.52, all ten done by each; the browser part alone about 40% cheaper than Playwright and 10% than browser-use, the rest is
+  the smaller prompt. Driving the installed Chrome, the way back had ours been clearly worse, is not needed.
+- 2026-12-28, frames of other sites and what is drawn by script are pressed at a point of a picture, not read: reading such a frame wants a way of its own on each of the three engines, and helps with no drawing. On a site
+  each such press is asked about (tazuna cannot say what the button does), with one yes for all in that frame. Opus 5.6 low did a consent wall and a map at the first try, 9 s and $0.06 to $0.08 each.
+- 2026-12-28, pages one has left are not kept in memory for a quicker way back (WebKit's default, the last two whole, 200 MB after three pages): footprint is the first goal, and "back" loads the page again in under a second.
+- 2026-12-27, the order from here (the user's yes): usage sync goes out as 0.19.0, then a browser in the work panel, then the chats of other computers. The browser is the tab picked on 2026-11-29 (v14, S3 a), with one thing turned
+  round: the agent drives it too (the user: "the agent should also be able to control it"), in the one tab the user sees and can take over. It keeps sign-ins of its own, asks once for each new site and before anything is sent,
+  bought or deleted, and reads a page as short text, a picture only where it needs one; its tokens are measured against browser-use. First a test whether the system's own web view can be driven well enough, and where signing in
+  is refused; then a preview to click through. X's developer rules answer browser automation with a suspended account, so nothing of ours suggests it there.
+- 2026-12-27, 0.19.0 goes out with new accounts closed: everybody gets `/sync`, so the server tells a computer that links (`closed`) and the sign-in page has it from its build (`OPEN`). Opening them later needs no new tazuna.
+- 2026-12-26, a license of tazuna's own: free to use, at work too, the code there to read, all other rights kept (the user: not open source yet). Until now there was none, so nobody had a clear right even to use it, and the
+  desktop app's `Cargo.toml` said MIT by mistake. MIT, Apache 2.0 or the FSL can still follow; none of them can be taken back for a version that is out. The downloads carry LICENSE and THIRD-PARTY-LICENSES.txt, which
+  `desktop/scripts/credits.mjs` writes from what is built (`release.sh` checks it). Open: OpenAI's guide describes the ChatGPT sign-in as one for "open-source and locally hosted apps"; its terms don't ask for a license.
 - 2026-12-25, a chat's reply that opens with "past my training, so I don't know" is a hand-off as well (the user: other harnesses "wouldve searched about it directly", people "might think tazuna is dumber because of this chat mode"). By its wording,
   since the prompt's line already asks for it and a longer one made ordinary answers shorter (0.1.194). Free to check: 2 of 3,155 recorded answers caught, both rightly, 0 of 1,123 ordinary ones. Tools in the chat itself stay out: measured no better, and dearer (0.1.123).
-- 2026-12-25, 0.17.0 comes without a relay: phones go through the user's own Tailscale, and `phone.tazuna.fyi` serves the author's computers alone (the user's yes). Reason: a relay open to everybody is a public service, and in Germany
+- 2026-12-25, 0.18.0 comes without a relay: phones go through the user's own Tailscale, and `phone.tazuna.fyi` serves the author's computers alone (the user's yes). Reason: a relay open to everybody is a public service, and in Germany
   that needs a name and a postal address on it, which the user is not sure about. What it costs: a first setup of three steps in another app, shown one after the other. What it gains: nothing of ours in between, and the page from
   the user's own computer. A relay can be set (`tazuna phone relay`), so ours can be switched on for all with one line once an address is published.
 - 2026-12-25, each part of tazuna online has an address of its own: `tazuna.fyi` the public page, `app.tazuna.fyi` what one signs in to, `phone.tazuna.fyi` the phone's page and relay (the user's idea for the app:
   clearer, and it can grow into a whole web app). A browser keeps addresses apart, so a fault in the public page cannot reach the key and the numbers the app keeps there. The phone moves before its first release:
   a phone belongs to the address it was connected at. Chats in the web app would come through the same relay and be connected on their own, since signing in shows numbers and a chat steers a computer.
+- 2026-12-26: a run that commits its work is checked like any other, and the final check leaves more of what failed before alone. A review turn against the request was tried for a better place on the Harness
+  Leaderboard and dropped (table above). One of the eleven tasks lost there, eicrud, cannot be passed on our machines: its MongoDB stops with "too many open files" in every run, old and new build alike.
+- 2026-12-26: the own loop takes a message in at its next step instead of after the whole run, as Claude Code and pi do (0.17.1: tokens
+  -29% on DeepSeek 1214 and -42% on Muse Ember 1.1, quality level). It reaches the terminal; the window keeps its queue with Send now
+  (the user's choice, 0.1.115).
+- 2026-12-25, design review 55 (0.16.1 in the terminal and the window beside opencode, T3 Code, Claude Code, Codex, pi, omp and kilo): the user took the whole list, 8 bugs, 4 ideas,
+  6 things to add and 7 to remove ([what came of each](docs/UI-UX-ROADMAP.md#review-55-beside-seven-harnesses-2026-12-24-to-12-25)). Where it changes a direction:
+  - **Review commits, pushes and opens the pull request.** Until now it stopped at staging (review 34: "makes no commits"), so one checked every piece here and then went to a terminal to
+    finish. The core does the steps with git and `gh`, no model needed; the words are typed, or written by a model when asked. What goes in is what was on screen: if a file moved since,
+    nothing is written and the box says so. Nothing is pushed unless the sentence on the button's side says so, and the last choice is kept per folder.
+  - **Closing asks while something runs, and ⌘W closes what is on top.** The red button, ⌘W, ⌘Q and the Dock's Quit ended every reply and terminal without a word, and in the apps people come
+    from ⌘W closes a tab. The question names what would stop and can wait for it. Nothing asks when nothing runs.
+  - **The dark theme is ink, not brown.** The grounds of 2026-11-21 (#211f1b under the text) read as olive beside every other window's dark. Now #171613, near black with a trace of warmth,
+    each text level still at 4.5:1 or more on every ground it stands on, and the same ink in the terminal. Light is unchanged.
+  - **Less is said twice.** No stripe on your messages, no row for a thought of a few words, no time under a second, no chip that repeats the pill beside it. In return a step says what it did:
+    the lines an edit changed, how many tests passed. The title comes into the header once your first message has scrolled away.
+  - **The start page says what will happen in one sentence** ("In api-gateway on main, with Opus 5.6, high. It asks before risky commands."), as an automation does. Four pills left it to
+    the reader how project, model and rights belong together, and the rights are what one has to know before Enter.
+  - **The terminal stands under the conversation.** In the work panel's 300 px it was 33 characters wide and every line of a test run broke. The panel is still one click away.
+  - **A receipt can be shared as a picture.** An honest receipt per answer is what no other harness here has, and until now nobody else could see one. Made in the window, sent nowhere: it is
+    copied or saved, and your own words stay off it until you pick them.
+  - **A free model that keeps being refused offers another free one**, from its second try on: one tried 13 times in 75 seconds and never offered any. One press, never by itself, never a paid
+    one, since a provider is never changed for the user (review 27's rule).
+  - **"How the runs went" is off the usage page.** It was there to tune tazuna, and its user can do nothing with it. `bench/realuse.py` prints the same numbers.
+  - **A conversation keeps its permission mode**, as it keeps its model: one left in Plan was in Auto, which writes files, after a look at another one. Full access does not come back by
+    itself on another day, only while the window still shows it: that right is given where it is used.
+  - **A tick is a claim.** It stands only where the exit code or the program's own last words say so. Where a pipe hides both, the tick is grey: "unknown" is said, not guessed.
 - 2026-12-25, the final check of the own loop reaches further in Go again, narrower than what was ruled out on 2026-11-30 (up to eight packages: +73% time, no gain). Reason: in 6 of 83 saved own-loop
   runs a test was broken in a package the check had not run, and it had said "verified"; runs on Claude: 0 of 99, so theirs stays as it was. Now the two packages that use the most changed ones, two
   minutes for everything, a failure only if it repeats and is new. It is a net, not a gain in quality on every task: numbers and limits in CHANGELOG 0.16.7. Not built: the same for Rust, Python and

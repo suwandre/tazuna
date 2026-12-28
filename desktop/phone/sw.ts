@@ -1,6 +1,7 @@
 // The page's service worker: tazuna opens at once and without a network (what it shows then is kept in keep.ts), and says
 // what the computer told it while nobody looked (src/phone/push.rs). Built with the names of the page's files (vite.config.ts).
 import { get } from "./keep";
+import { pageAsks, type Asked } from "../src/lib/onpage";
 import { asks, isShell, writes, type Goes } from "./say";
 
 declare const FILES: string[];
@@ -21,13 +22,15 @@ me.addEventListener("fetch", (e) => {
 });
 
 /** What the computer tells: `k` is ask, done or low. `p`: the name this phone has there. */
-type Told = { k?: string; p?: string; pc?: string; c?: string; d?: string; n?: number; t?: string; b?: string; ok?: boolean; tool?: string; q?: string | null; plan?: boolean; what?: string; pct?: number | null; left?: number | null; reset?: number | null };
+type Told = { k?: string; p?: string; pc?: string; c?: string; d?: string; n?: number; t?: string; b?: string; ok?: boolean; tool?: string; q?: string | null; plan?: boolean; page?: Asked | null; what?: string; pct?: number | null; left?: number | null; reset?: number | null };
 
 const line = (t = "") => t.replace(/[#*_`>]+/g, "").replace(/[\s⏎]+/g, " ").trim(), file = (p: string) => p.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || p;
 const at = (sec: number) => { const d = new Date(sec * 1000), days = (d.getTime() - Date.now()) / 86_400_000; return `${days > 0.9 ? `${d.toLocaleDateString([], { weekday: "long" })} ` : ""}${d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`; };
 /** `pc`: which computer says it, where this phone has several. */
 function words(m: Told, pc: string): [title: string, body: string] {
   if (m.k === "ask") {
+    const on = m.page && pageAsks(m.page, m.what ?? "", false, true);
+    if (on) return [on.title, [m.page!.kind === "site" ? "" : on.note, `${m.t || "New conversation"}${pc && `, on ${pc}`}`].filter(Boolean).join("\n")];
     const what = m.q || m.plan ? "" : isShell(m.tool ?? "") ? line(m.what) : writes(m.tool ?? "") ? file(m.what ?? "") : line(m.what);
     return [asks(m.tool ?? "", m.q, m.plan), [what.slice(0, 200), `${m.t || "New conversation"}${pc && `, on ${pc}`}`].filter(Boolean).join("\n")];
   }

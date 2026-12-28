@@ -80,11 +80,11 @@ def modelmouse():
         mouse(t, spot(t, "› max")); time.sleep(.5); ck(f"{n}: and a second one takes it", "╭ model" not in t.text() and "DeepSeek" in rows(t)[0] + rows(t)[1], t)
         opened(t, "/model", "model"); mouse(t, (1, 1) if c > 44 else None); ck(f"{n}: a click outside closes it", c <= 44 or "╭ model" not in t.text(), t); t.close()
     each(at)
-def effort():
+def effort():   # (Opus 5.6 starts at low since 0.15: the level below it is the first to pick)
     def at(c, r):
-        n = f"/effort {c}x{r}"; t, _ = K.saved((20,), cols=c, rows=r, design="zen"); opened(t, "/effort", "model"); t.key(UP, .2); t.key(ENTER, .4); s = re.sub(r"\s+", " ", " ".join(pane(t))); price = re.search(r"≈\$[\d.]+ of plan usage", s)
+        n = f"/effort {c}x{r}"; t, _ = K.saved((20,), cols=c, rows=r, design="zen"); opened(t, "/effort", "model"); t.key(DOWN, .2); t.key(ENTER, .4); s = re.sub(r"\s+", " ", " ".join(pane(t))); price = re.search(r"≈\$[\d.]+ of plan usage", s)
         ck(f"{n}: the price is whole before the second enter", "Enter again to switch" in s and price, t); ck(f"{n}: every level is there", all(re.search(rf"[› ] {l}\b", t.text()) for l in ("low", "medium", "high", "xhigh", "max")), t)
-        t.key(DOWN, .2); ck(f"{n}: another level takes the question back", "Enter again" not in squash(t), t); t.key(ESC, .3); ck(f"{n}: esc changes nothing", "medium" in t.text() and "╭ model" not in t.text(), t); t.close()
+        t.key(DOWN, .2); ck(f"{n}: another level takes the question back", "Enter again" not in squash(t), t); t.key(ESC, .3); ck(f"{n}: esc changes nothing", " low " in t.text().split("\n")[0] + " " and "╭ model" not in t.text(), t); t.close()
     each(at, [(40, 12), (60, 20), (80, 24), (100, 30)])
 def login():
     kept = lambda t: json.loads((t.cfg / "keys.json").read_text()) if (t.cfg / "keys.json").exists() else {}

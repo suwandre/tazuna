@@ -17,7 +17,7 @@ const system = `(() => { const T = window.__TAURI_INTERNALS__, inv = T.invoke.bi
   Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { window.__clip.push(t); } } });
   const pic = (w, h) => "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '"><rect width="100%" height="100%" fill="#5b8"/></svg>');
   T.invoke = async (cmd, args, o) => {
-    if (cmd === "image_data") { window.__asked.push(args.path); const m = /(\\d+)x(\\d+)[^/]*\\.\\w+$/.exec(args.path); if (/broken/.test(args.path)) return "data:image/png;base64,AAAA"; if (/huge/.test(args.path)) throw "larger than 8 MB"; if (!m) throw "No such file or directory (os error 2)"; return pic(m[1], m[2]); }
+    if (cmd === "image_data") { window.__asked.push(args.path); const m = /(\\d+)x(\\d+)[^/]*\\.\\w+$/.exec(args.path); if (/broken/.test(args.path)) return "data:image/png;base64,AAAA"; if (/huge/.test(args.path)) throw "larger than 8 MB"; const v = /drawn-(\\d+)-(\\d+)\\.svg$/.exec(args.path); if (v) return "data:image/svg+xml;base64," + btoa('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ' + v[1] + " " + v[2] + '"><rect width="100%" height="100%" fill="#5b8"/></svg>'); if (!m) throw "No such file or directory (os error 2)"; return pic(m[1], m[2]); }
     if (cmd === "web_image") { window.__web.push(args.url); await new Promise((r) => setTimeout(r, 60)); if (/fails/.test(args.url) && window.__web.filter((u) => u === args.url).length < 2) throw "the site could not be reached"; return pic(800, 500); }
     return inv(cmd, args, o); }; })()`;
 
@@ -40,7 +40,7 @@ async function open(browser, { w = 1440, h = 900, dark = false, still = false, l
   return { p, context, wait, errors, net, a, k: p.keyboard, put: (blocks, activity) => p.evaluate(([b, a]) => window.__put(b, a), [blocks, activity]),
     show: async (text, ms = 350) => { await p.evaluate((b) => window.__put(b), [ask('Show me'), say(text), done]); await wait(ms); }, clip: () => p.evaluate(() => window.__clip.at(-1)), top: () => p.evaluate(() => { document.querySelector('[data-find-root]').scrollTop = 0; }) };
 }
-const sideways = (t) => t.p.evaluate(() => { const c = document.querySelector('[data-find-root]'); return [c.scrollWidth - c.clientWidth, document.documentElement.scrollWidth - innerWidth]; });
+const sideways = (t) => t.p.evaluate(() => { return [window.__wide(document.querySelector('[data-find-root]')), document.documentElement.scrollWidth - innerWidth]; });
 
 const KINDS = { flowchart: 'flowchart LR\n  A[Your message] --> B{Which model?}\n  B -->|Claude| C[claude]\n  B -->|Any other| D[own loop]', sequence: 'sequenceDiagram\n  M->>T: Run git push\n  T->>Y: Allow this?\n  Note over T,Y: it waits', state: 'stateDiagram-v2\n  [*] --> Idle\n  Idle --> Working: send',
   class: 'classDiagram\n  class Session {\n    +id: String\n  }\n  Session --> Live', er: 'erDiagram\n  USER ||--o{ SESSION : opens\n  USER {\n    string id PK\n  }', gantt: 'gantt\n  dateFormat YYYY-MM-DD\n  section Build\n  Pictures :a1, 2026-12-24, 2d\n  Diagrams :after a1, 1d' };
@@ -58,6 +58,9 @@ const parts = {
     check('in a table the two are beside each other', b.old[2] === b.new[2] && b.old[1] <= 221, [b.old, b.new]);
     same('what is only named is under the answer, once', await t.p.evaluate(() => [...document.querySelectorAll('[data-msg] > :not(.prose-answer) [data-pic]')].map((e) => e.dataset.pic)), ['out/320x200.png']);
     same('nothing goes sideways', await sideways(t), [0, 0]); same('nothing came from the web', t.net, []);
+    // (review 55: a drawing with a viewBox and no size was 0 by 0 px)
+    await t.show('The chart:\n\n![Latency](out/drawn-500-300.svg)\n\nAnd the mark:\n\n![Mark](out/drawn-24-24.svg)');
+    same('a drawing that names no size stands at its own units, an icon large enough to see', await t.p.evaluate(() => [...document.querySelectorAll('.prose-answer .tz-pic img')].map((i) => { const r = i.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height)]; })), [[500, 300], [240, 240]]);
     await t.show('Gone: ![An old chart](out/gone.png)\n\n![Not one](out/broken.png)\n\n![](out/huge.png)\n\n![Far](//server/share/1x300x200.png) ![](file:////server/share/2x300x200.png) ![](%5C%5Cserver/3x300x200.png), `//server/share/4x300x200.png`');
     const says = (await t.a.last().innerText()).replace(/\n+/g, ' | '); check('one that is gone, broken or too large says so', /An old chart \| out\/gone\.png \| There is no file there \| Not one \| out\/broken\.png \| Not a picture \| out\/huge\.png \| Larger than 8 MB \| Open/.test(says), says);
     same("another computer's is never asked for", await t.p.evaluate(() => window.__asked.filter((p) => /server/.test(p))), []); check('and says why', /Not on this computer, so it is not loaded/.test(says), says);
@@ -127,7 +130,7 @@ const parts = {
   // while it is written: the source, then the drawing in its place; a picture and a table once they are whole
   async live(t) {
     const text = `Here it is:\n\n${fence(KINDS.flowchart)}\n\nAnd the page ![The list](out/600x400.png)\n\n${TABLE}\n\nDone.`;
-    const o = await t.p.evaluate(async (text) => { let s = '', raw = [], tools = 0, early = 0; for (const part of text.match(/\s*\S{1,6}|\s+/g)) { s += part; window.__put([{ kind: 'prompt', text: 'q' }, { kind: 'text', text: s, live: true }], 'Writing'); await window.__drawn(); const e = document.querySelector('[data-find-root] .prose-answer'); if (!e) continue;
+    const o = await t.p.evaluate(async (text) => { let s = '', raw = [], tools = 0, early = 0; for (const part of text.match(/\s*\S{1,6}|\s+/g)) { s += part; window.__put([{ kind: 'prompt', text: 'q' }, { kind: 'text', text: s, live: true }], 'Writing'); await window.__drawn(); const e = document.querySelector('[data-find-root] .prose-answer'); if (!e || !/^He/.test(e.textContent)) continue; // (on a busy computer the page of before stands a moment longer)
       const c = e.cloneNode(true); c.querySelectorAll('pre, .code-head').forEach((x) => x.remove()); if (/[![\]()]\w|https|\.png|\|/.test(c.textContent.replace(/\(MiB\)/g, ''))) raw.push(c.textContent.slice(-60)); if (e.querySelector('.tz-draw') && !s.includes('own loop]\n```')) early++; if (e.querySelector('.tz-table-tools') && !s.includes('2,150.93 |\n\n')) tools++; } await new Promise((r) => setTimeout(r, 700)); return { raw: raw.slice(0, 3), early, tools, drawn: document.querySelectorAll('.tz-draw img').length, pics: document.querySelectorAll('.tz-shot').length, table: document.querySelectorAll('.tz-table-tools').length }; }, text);
     same('as it is written', o, { raw: [], early: 0, tools: 0, drawn: 1, pics: 1, table: 1 });
     // a picture that came stays the same element while the next words come
@@ -143,7 +146,7 @@ const parts = {
     await box.getByRole('button', { name: 'Copy', exact: true }).click(); await t.wait(80); same('copied as cells, in the order shown', await t.clip(), 'Terminal\tMemory (MiB)\tChange\tWakeups/s\nDirge, "new"\t34.00\tn/a\t2,150.93\npi\t151.55\t+3%\t0.13\ntazuna\t14.43\t-56%\t57.12');
     await box.getByRole('button', { name: 'Copy as CSV' }).click(); await t.wait(80); same('and as CSV', await t.clip(), 'Terminal,Memory (MiB),Change,Wakeups/s\n"Dirge, ""new""",34.00,n/a,"2,150.93"\npi,151.55,+3%,0.13\ntazuna,14.43,-56%,57.12');
     // the chart: the control clicked stays under the pointer
-    const chart = box.getByRole('radio', { name: 'Chart' }), y = (await chart.boundingBox()).y; await chart.click(); await t.wait(500); near('Chart stays under the pointer', (await chart.boundingBox()).y, y, 1.5);
+    const chart = box.getByRole('radio', { name: 'Chart' }), still = async () => { for (let was = NaN, y; ; was = y) { y = (await chart.boundingBox()).y; if (y === was) return y; await t.wait(120); } }, y = await still(); await chart.click(); await t.wait(500); near('Chart stays under the pointer', await still(), y, 1.5);
     const bars = () => t.p.evaluate(() => [...document.querySelectorAll('.tz-bars > div')].map((r) => { const i = r.querySelector('i')?.getBoundingClientRect(), p = r.querySelector('.tz-plot').getBoundingClientRect(); return [r.firstElementChild.innerText, r.querySelector('b').innerText, i ? Math.round((i.width / p.width) * 100) : null, i ? Math.round(((i.left - p.left) / p.width) * 100) : null]; }));
     same('a bar for each row, in the same order', await bars(), [['Dirge, "new"', '34.00', 22, 0], ['pi', '151.55', 100, 0], ['tazuna', '14.43', 10, 0]]); const way = box.locator('.tz-chart-by > button');
     same('which it names', await way.innerText(), 'A to Z, by Terminal'); await way.click(); await t.wait(400); same('its own order by a click', [await way.innerText(), (await bars()).map((b) => b[0])], ['Largest first', ['pi', 'Dirge, "new"', 'tazuna']]);
@@ -167,7 +170,7 @@ const parts = {
 const colours = async (t) => {
   const inks = () => t.p.evaluate(() => [...document.querySelectorAll('.tz-draw img')].map((i) => decodeURIComponent(i.src).includes(getComputedStyle(document.documentElement).getPropertyValue('--ink').trim()))), all = Object.keys(KINDS).map(() => true), odd = () => t.p.evaluate(() => [...document.querySelectorAll('.tz-draw img')].filter((i) => /color\(from/.test(decodeURIComponent(i.src))).length);
   const theme = (dark) => t.p.evaluate((dark) => document.documentElement.classList.toggle('dark', dark), dark);
-  await t.put([ask('Show me'), say(Object.values(KINDS).map(fence).join('\n\n')), done]); await t.wait(1500); same('in its ink from the start', [await inks(), await odd()], [all, 0]);
+  await t.put([ask('Show me'), say(Object.values(KINDS).map(fence).join('\n\n')), done]); for (let n = 0; n < 60 && (await inks()).length < all.length; n++) await t.wait(100); await t.wait(500); same('in its ink from the start', [await inks(), await odd()], [all, 0]);
   await t.put([ask('Again'), say(Object.values(KINDS).map((k) => fence(`${k}\n%% again`)).join('\n\n')), done]); await t.p.evaluate(() => new Promise((r) => requestAnimationFrame(r))); await theme(true); await t.wait(30); await theme(false); await t.wait(30); await theme(true); await t.wait(1500);
   same("in the dark theme's ink", [await inks(), await odd()], [all, 0]); await theme(false); await t.wait(800); same("and in the light one's, though both were drawn at once", [await inks(), await odd()], [all, 0]);
 };
@@ -180,7 +183,7 @@ const narrow = async (t) => {
 
 (async () => {
   if (!url) throw new Error('usage: node review/rich.cjs URL');
-  const browser = await require(process.env.PW || 'playwright')[engine].launch();
+  const browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check);
   try {
     await Promise.all([...Object.entries(parts).map(([n, run]) => [n, run, {}]), ['narrow', narrow, { w: 700, h: 640, dark: true, still: true }], ['colours', colours, { lateStyles: 700 }]].filter(([name]) => !only || only.includes(name)).map(async ([name, run, how]) => {
       let t;

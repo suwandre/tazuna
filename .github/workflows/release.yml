@@ -85,12 +85,12 @@ jobs:
         shell: bash
         run: |
           for t in ${{ matrix.target }} ${{ matrix.also }}; do
-            tar -C "target/$t/release" -czf "tazuna-$t.tar.gz" tazuna
+            tar -czf "tazuna-$t.tar.gz" LICENSE THIRD-PARTY-LICENSES.txt -C "target/$t/release" tazuna
           done
       - name: package (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
-        run: Compress-Archive -Path target/${{ matrix.target }}/release/tazuna.exe -DestinationPath "tazuna-${{ matrix.target }}.zip"
+        run: Compress-Archive -Path target/${{ matrix.target }}/release/tazuna.exe, LICENSE, THIRD-PARTY-LICENSES.txt -DestinationPath "tazuna-${{ matrix.target }}.zip"
       - name: upload to the release
         if: github.event_name == 'push'
         shell: bash

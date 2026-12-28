@@ -1,7 +1,8 @@
 import { Check, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { useDialog } from "../lib/dialog";
-import { keysOf } from "../lib/types";
+import { chordSaid } from "../lib/keys";
+import { keysOf, onMac } from "../lib/types";
 import { HOTKEY, core, defaultHotkey, type ClaudeSetup, type Settings } from "../lib/tazuna";
 import { accentButton, dialogShell, quietButton } from "./Controls";
 import { CopyWords, useCopy } from "./Copied";
@@ -107,7 +108,7 @@ export function Setup({ onSettings, onClose }: { onSettings: (tab?: string) => v
           {row(st ? true : undefined, "Who may see your code",
             st?.data_any ? "Any provider, for this session." : "Trusted providers only: the ones you saved a key for and the trusted list. Code never goes elsewhere unless you allow it.",
             <button onClick={() => onSettings("Privacy & spend")} className={button}>Change</button>)}
-          {row(!!hotkey, "Quick chat from anywhere", hotkey ? <><span className="font-mono">{hotkey}</span> brings tazuna up with a new chat.</> : "Off.",
+          {row(!!hotkey, "Quick chat from anywhere", hotkey ? <><span className="font-medium text-ink-2">{chordSaid(hotkey, onMac)}</span> brings tazuna up with a new chat.</> : "Off.",
             <button onClick={() => onSettings("General")} className={button}>Change</button>)}
         </div>
         <div className="flex justify-end gap-2 border-t border-line-soft px-5 py-3">

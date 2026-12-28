@@ -44,7 +44,7 @@ async function open(browser, { w = 1440, h = 900, theme = 'light', panel = 300, 
   // (the mock says Linux: the system asked for stands)
   await context.addInitScript((ua) => { const d = Object.defineProperty; d(navigator, 'userAgent', { get: () => ua }); Object.defineProperty = (o, k, v) => (o === navigator && k === 'userAgent' ? o : d(o, k, v)); }, ua);
   await context.addInitScript(fs.readFileSync(path.join(__dirname, 'mock.js'), 'utf8')); await context.addInitScript(core);
-  await context.addInitScript((n) => { localStorage.setItem('tazuna.panel-width', String(n)); localStorage.setItem('tazuna.panel-open', '1'); }, panel);
+  await context.addInitScript((n) => { localStorage.setItem('tazuna.panel-width', String(n)); localStorage.setItem('tazuna.panel-open', '1'); localStorage.setItem('tazuna.terminal-at', 'side'); }, panel);
   const p = await context.newPage(), errors = []; p.setDefaultTimeout(6000);
   p.on('pageerror', (e) => errors.push(String(e).split('\n')[0])); p.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text().slice(0, 300)); });
   await p.goto(url);
@@ -308,7 +308,7 @@ const tests = {
   async waits(b) {
     const RETRY = 'retry test', t = await open(b), main = () => t.p.locator('main').innerText();
     await t.core((w) => window.__core.change(w, (v) => { v.activity = 'Waiting'; v.blocks = v.blocks.filter((x) => x.kind !== 'done'); v.blocks.push({ kind: 'prompt', text: 'and now?' }, { kind: 'notice', text: 'Claude is overloaded: 2 tries failed, trying again', error: false, retry_at: Date.now() + 9000, tries: 2, of: 11 }); return v; }), RETRY); await t.wait(200);
-    check('a retry: what is wrong, the try, the wait', /Claude is overloaded[\s\S]*try 2 of 11 failed[\s\S]*next try in \d+ s/i.test(await main()), (await main()).slice(-400));
+    const s = await main(); check('a retry: what is wrong and the try by the reply, the wait in the one line that counts it', /Claude is overloaded[\s\S]*try 2 of 11 failed/i.test(s) && s.match(/next try in \d+ s/gi)?.length === 1 && /Waiting to retry[\s.]+next try in/i.test(s), s.slice(-900));
     await t.core((w) => window.__core.ask(w), RETRY); await t.core((w) => window.__core.change(w, (v) => { v.asking = { ...v.asking, by: 'the agent “check the tests”' }; return v; }), RETRY); await t.wait(200);
     const card = await t.p.locator('[data-asking]').innerText(); check('whose question it is', /Asked by the agent “check the tests”/.test(card), card);
     await t.done();
@@ -323,7 +323,7 @@ const tests = {
       v.activity = more.activity ?? 'Done'; v.calls = []; return v; }), [W, blocks, more]).then(() => t.wait(200));
     const text = (s) => ({ kind: 'text', text: s, live: false }), verify = (ok, more = {}) => ({ kind: 'verify', cmd: 'npm test --silent', ok, secs: 1.4, round: 1, output: ok === false ? 'FAIL tests/retry.test.ts\nexpected 3, got 2' : '', ...more }), end = { kind: 'done' }, back = { kind: 'notice', text: '↻ sent the failure back to be fixed (round 1 of 2)', error: false };
     const whole = { fixes: 1, cost: 0.04, plan: false, secs: 27, estimate: false, basis: null };
-    await put([text('Fixed.'), end, verify(true)]); check('passed: on the change card, no sum', /src\/retry\.ts \+3 −1 Diff Checks passed npm test --silent 1\.4 s 1 file changed in this turn Review Undo/.test(await main()), (await main()).slice(-300));
+    await put([text('Fixed.'), end, verify(true)]); check('passed: on the change card, no sum', /src\/retry\.ts \+3 −1 Checks passed npm test --silent 1\.4 s 1 file changed in this turn Review Undo/.test(await main()), (await main()).slice(-300));
     await put([text('Fixed.'), end, verify(null)], { activity: 'Verifying', no: true }); check('while it runs the live status says so, once', /running the checks/i.test(await main()) && !/Checking/.test(await main()), (await main()).slice(-300));
     await put([text('Fixed.'), end, verify(false), back, text('Now it is.'), end, verify(true, { whole })]); let s = await main();
     check('a failed round says it went back', /Checks failed, sent back to be fixed npm test --silent 1\.4 s Show output/.test(s), s.slice(-500)); check('the last card: the rounds and their sum', /1 file changed in this turn 1 fix round \$0\.04\d* and 27 s in all/.test(s), s.slice(-300));
@@ -354,7 +354,7 @@ const tests = {
 };
 
 (async () => {
-  const browser = await require(process.env.PW || 'playwright')[engine].launch(), names = Object.keys(tests).filter((n) => !only || only.includes(n));
+  const browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check), names = Object.keys(tests).filter((n) => !only || only.includes(n));
   // three at a time: each its own window
   const todo = [...names], one = async () => { for (let n; (n = todo.shift());) { try { await tests[n](browser); } catch (e) { check(n, false, String(e.message).split('\n').slice(0, 3).join(' ')); } } };
   await Promise.all([one(), one(), one()]);

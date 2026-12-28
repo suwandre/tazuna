@@ -81,14 +81,13 @@ def code():
     ck("code: a fence in a fence stays one block", " ```js" in l and " let a = 1;" in l and s.count("── md") == 1 and "── js" not in s, t); ck("code: tildes are a fence", "── py" in s and "~~~" not in s, t)
     ck("marks: none left as written", "both and it and snake_case_name, https://example.com/x, https://example.com/a_(b)." in " ".join(s.split()) and "a chart of latency" in s and "![" not in s and "!a chart" not in s, t); t.close()
 def tools():
-    t = start(rows=44, cols=100); shut = say(t, "do tools", "All of it ran."); ck("steps: one line for the run", "ran 4 tools" in shut and "echo one" not in shut, t)
-    click(t, "ran 4 tools"); s = t.text(); ck("steps: a click opens the run to all of them", all(w in s for w in ("echo one … +2 lines", "for i in $(seq 1 60)", "f0.rs", "ls /nope/nope")) and "row 1 of" not in s, t)
-    click(t, "echo one …"); s = t.text(); ck("steps: a click on one shows its other lines and what it said", "echo two" in s and "echo three" in s and re.search(r"▎ three", s), t); click(t, "echo one")
+    t = start(rows=44, cols=100); shut = say(t, "do tools", "All of it ran."); ck("steps: each by its file or command, shut, the failure marked", all(re.search(w, shut) for w in (r"✓ ran +echo one", r"✓ ran +for i in", r"⌁ read +f0\.rs", r"✗ ran +ls /nope/nope")) and "row 1 of" not in shut and "echo two" not in shut, t)
+    click(t, "echo one"); s = t.text(); ck("steps: a click on one shows its other lines and what it said, where it stands", "echo two" in s and "echo three" in s and re.search(r"▎ three", s) and "row 1 of" not in s, t); click(t, "echo one"); ck("steps: a second click shuts it", "echo two" not in t.text(), t)
     click(t, "for i in"); t.key("\x1b[5~", .2); t.key("\x1b[5~", .2); a = t.text(); t.key("\x1b[6~", .3); b = t.text(); t.key("\x1b[6~", .3); c = t.text()
     ck("steps: a long output is there to its last row", "row 1 of the output" in a + b and "row 60 of the output" in b + c and "click to show" not in a + b + c, t)
-    top(t); click(t, "ran 4 tools"); ck("steps: a click shuts the run again", "row 60" not in t.text() and "echo one" not in t.text() and "ran 4 tools" in t.text(), t)
+    top(t); click(t, "for i in"); ck("steps: and shuts again", "row 60" not in t.text() and "for i in" in t.text(), t)
     t.key("\x0f", .4); top(t); s = t.text(); ck("ctrl-o: every step, twenty rows of an output, and where the rest is", "echo three" in s and "row 20 of" in s and "+40 lines, click to show" in s and "row 21 of" not in s, t); t.close()
-    t = start(rows=30, cols=100); say(t, "do one", "All of it ran."); click(t, "ran 1 tool"); ck("steps: a run of one opens to what it said", re.search(r"▎ said by the only step", t.text()), t); t.close()
+    t = start(rows=30, cols=100); say(t, "do one", "All of it ran."); click(t, "echo said"); ck("steps: a run of one opens to what it said", re.search(r"▎ said by the only step", t.text()), t); t.close()
 def question():
     def at(design, w, r):
         t = start("--mode", "ask", "--design", design, rows=r, cols=w); t.say("do script", .1); t.until("Allow this command?", 10); time.sleep(.4); s = t.text(); n = f"question, {design} {w}x{r}"
@@ -126,7 +125,7 @@ def place():   # scrolled up, what is read stays there while the reply goes on; 
         for _ in range(12): seen.add(first()); time.sleep(.1)
         ck(f"{n}: a reply that goes on moves nothing {sorted(seen)[:3]}", seen == {was} and was, t); t.key("\x1b[6~\x1b[6~\x1b[6~\x1b[6~\x1b[6~\x1b[6~", .5); a = first(); time.sleep(.5); ck(f"{n}: at the end it follows again", first() != a and not re.search(r"↓ \d+ lines", t.text()), t); t.close()
         t = start("--design", design, rows=24, cols=90); say(t, "show rows"); say(t, "do tools", "All of it ran."); y = lambda w: next((i for i, l in enumerate(t.text().split("\n")) if w in l), None)
-        if design == "zen": at = y("ran 4 tools"); click(t, "ran 4 tools"); ck(f"{n}: a run that opens keeps its line", y("ran 4 tools") == at, t)
+        if design == "zen": at = y("echo one"); click(t, "echo one"); ck(f"{n}: a step that opens keeps its line", y("echo one") == at, t); click(t, "echo one")
         at = y("for i in"); click(t, "for i in"); ck(f"{n}: a long output opens under its step, from its first row", y("for i in") == at and y("row 1 of") in (at + 1, at + 2), t); click(t, "for i in"); ck(f"{n}: and shuts there", y("for i in") == at and "row 1 of" not in t.text(), t)
         for _ in range(30): t.key("\x1b[5~", .02)
         time.sleep(.2); top = t.text(); t.key("\x1b[6~", .3); ck(f"{n}: past the start, the way down answers at once", t.text() != top, t); t.close()

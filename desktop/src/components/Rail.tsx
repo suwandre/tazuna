@@ -4,7 +4,7 @@ import { Slot } from "../lib/slots";
 import { tokens, widgetUrl, type UserWidget } from "../lib/widgets";
 import { OPEN_PR, checksOf, checksSaid, type Pr } from "../lib/pr";
 import type { View } from "../lib/tazuna";
-import { PANEL, generated, tenths, type ChangedFile, type Message, type Usage } from "../lib/types";
+import { PANEL, SIDE, TERM, generated, tenths, type ChangedFile, type Message, type Usage } from "../lib/types";
 import { Counts, Sep } from "./Sep";
 import { quietButton } from "./Controls";
 
@@ -26,7 +26,7 @@ export type Work = {
   checks: { cmd: string; ok?: boolean; secs: number; none?: string; undone?: boolean }[];
   pr?: Pr | null;
   folder?: string | null;
-  review?: (path?: string) => void; openPr?: () => void;
+  review?: (path?: string) => void; openPr?: () => void; /** the review with its box: a commit, a pull request */ commit?: () => void; newPr?: () => void;
   /** a message to the agent (the PR section's "Ask tazuna to open one") */
   ask?: (text: string) => void;
   /** the conversation as the core sends it, and the window's id for it: the Stats read its calls (the user, 2026-11-25) */
@@ -101,7 +101,8 @@ export function ChangesSection() {
         {made.length > 0 && side.length > 0 && !showSide && <button onClick={() => setShowSide(true)} title={side.map((f) => f.path).join("\n")}
           className="mt-0.5 flex min-h-6 w-full items-center gap-2 py-[3px] text-left text-[12px] text-faint hover:text-ink">
           <span className="flex-1">{side.length} generated file{side.length === 1 ? "" : "s"} (caches, build output)</span><span className="text-accent-ink">Show</span></button>}
-        {w.review && <div className="mt-2 flex gap-1.5"><button onClick={() => w.review!()} title="Go through the uncommitted changes piece by piece: stage or revert" className={btn}>Review</button></div>}
+        {w.review && <div className="mt-2 flex gap-1.5"><button onClick={() => w.review!()} title="Go through the uncommitted changes piece by piece: stage or revert" className={btn}>Review</button>
+          {w.commit && <button onClick={w.commit} title="Commit what changed, and push it or open a pull request with it" className={btn}>Commit…</button>}</div>}
       </>}
     </Section>
   );
@@ -141,7 +142,8 @@ export function PrSection() {
           {said && <><Sep /><span className={said.tone === "bad" ? "text-bad" : said.tone === "ok" ? "text-ok" : ""}>{said.text}</span></>}</div>
         {p.stale && <div className="text-[11.5px] text-faint" title={p.stale}>As last read: GitHub did not answer since</div>}
       </>}
-      {p.none ? w.ask && <div className="mt-2 flex gap-1.5"><button onClick={() => w.ask!(OPEN_PR)} title="tazuna commits what is ready, pushes the branch and opens it with gh" className={btn}>Ask tazuna to open one</button></div>
+      {p.none ? (w.newPr || w.ask) && <div className="mt-2 flex flex-wrap gap-1.5">{w.newPr && <button onClick={w.newPr} title="In the branch's review: a title, what changed, and it is open" className={btn}>Open one…</button>}
+          {w.ask && <button onClick={() => w.ask!(OPEN_PR)} title="tazuna commits what is ready, pushes the branch and opens it with gh" className={btn}>Ask tazuna to</button>}</div>
         : w.openPr && <div className="mt-2 flex gap-1.5"><button onClick={w.openPr} className={btn}>Checks and reviews</button></div>}
     </Section>
   );
@@ -155,7 +157,7 @@ export function Timeline({ messages }: { messages: Message[] }) {
     <Section title="Your messages" right={mine.length} fill>
       {/* rows keep their height and the list scrolls: a long list squeezed them and cut the letters' tails (design review 6);
           as tall as the room left in the panel, at least its rows up to nine (24 px each) where the cards take it all */}
-      <div className="-mx-1 flex flex-[1_1_0px] flex-col overflow-y-auto *:shrink-0" style={{ minHeight: Math.min(mine.length, 9) * 24 }}>
+      <div className="tz-tiles -mx-1 flex flex-[1_1_0px] flex-col overflow-y-auto *:shrink-0" style={{ minHeight: Math.min(mine.length, 9) * 24 }}>
         {mine.map((m) => (
           <button key={m.i} title={m.text} onClick={() => window.dispatchEvent(new CustomEvent("tazuna-jump", { detail: m.i }))}
             className="truncate rounded px-1 py-[3px] text-left text-[12px] leading-[18px] text-ink-2 hover:bg-hover">{m.text || "(attachment)"}</button>
@@ -206,39 +208,47 @@ export function Rail({ usage, data, messages, over }: { usage: Usage; data?: unk
     // grid), the cards do not reflow in it. With no card (a plain chat) it says so, not a blank column. Under the panel's tabs
     // (App's WorkPanel, on the window's top row since design review 14); `over`: on its own sheet over the conversation
     // (B2), even sides
-    <aside aria-label="The work" className={`tz-enter flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto pb-4 pt-3.5 w-full ${over ? "px-4" : "pl-2.5 pr-4"} empty:after:text-[12.5px] empty:after:leading-relaxed empty:after:text-faint empty:after:content-['Nothing_here_for_a_plain_chat._In_a_project_this_shows_its_changes,_checks_and_pull_request.']`}>
+    <aside aria-label="The work" className={`tz-enter tz-tiles flex min-h-0 flex-1 flex-col gap-3.5 overflow-y-auto pb-4 pt-3.5 w-full ${over ? "px-4" : "pl-2.5 pr-4"} empty:after:text-[12.5px] empty:after:leading-relaxed empty:after:text-faint empty:after:content-['Nothing_here_for_a_plain_chat._In_a_project_this_shows_its_changes,_checks_and_pull_request.']`}>
       <Slot name="rail" props={{ usage, data, messages }} />
     </aside>
   );
 }
 
-/** The work panel's inner edge: dragged, it sets the panel's width (260 px to `max`, panelState); the arrows by 16 px
- * (Shift: 64), Home and End to the least and the most, Enter or a double click back to 300. While it is dragged the width
- * is a CSS variable on the root (`--tz-panel`, App sets it from `w` otherwise), moved once a frame and given to `onSize`
- * when the pointer lets go: the transcript does not draw again for each move; `tz-sizing` holds the cursor and takes the
- * transitions off (styles.css), so the column follows the pointer and only opening and shutting slide. */
-export function PanelEdge({ w, max, onSize, className }: { w: number; max: number; onSize: (w: number) => void; className: string }) {
+/** What an edge sizes: its CSS variable on the root, the least, what it starts at, and where the pointer goes to make it
+ * larger (the panel lies at the window's right, the terminal at its foot, the sidebar at its left). */
+const EDGES = {
+  panel: { css: "--tz-panel", min: PANEL.min, base: PANEL.base, way: -1, up: false, label: "Width of the work panel" },
+  side: { css: "--tz-side", min: SIDE.min, base: SIDE.base, way: 1, up: false, label: "Width of the sidebar" },
+  term: { css: "--tz-term-h", min: TERM.min, base: TERM.base, way: -1, up: true, label: "Height of the terminal" },
+};
+/** The edge of the work panel, the sidebar or the terminal at the foot: dragged, it sets their size (the least to `max`);
+ * the arrows by 16 px (Shift: 64), Home and End to the least and the most, Enter or a double click back to where it
+ * started. While it is dragged the size is a CSS variable on the root (App sets it from `w` otherwise), moved once a frame
+ * and given to `onSize` when the pointer lets go: the transcript does not draw again for each move; `tz-sizing` holds the
+ * cursor and takes the transitions off (styles.css), so what is sized follows the pointer and only opening and shutting
+ * slide. */
+export function PanelEdge({ of = "panel", w, max, onSize, className }: { of?: keyof typeof EDGES; w: number; max: number; onSize: (w: number) => void; className: string }) {
+  const { css, min, base, way, up, label } = EDGES[of];
   const me = useRef<HTMLDivElement>(null), drag = useRef<{ x: number; w: number; at: number; frame: number } | null>(null);
-  const fit = (v: number) => Math.round(Math.max(PANEL.min, Math.min(max, v)));
-  const put = (v: number) => { document.documentElement.style.setProperty("--tz-panel", `${v}px`); me.current?.setAttribute("aria-valuenow", String(v)); };
-  // the panel lies at the window's right: the pointer going left makes it wider
-  const now = (d: NonNullable<typeof drag.current>) => fit(d.w + d.x - d.at);
+  const fit = (v: number) => Math.round(Math.max(min, Math.min(max, v))), at = (e: { clientX: number; clientY: number }) => (up ? e.clientY : e.clientX);
+  const put = (v: number) => { document.documentElement.style.setProperty(css, `${v}px`); me.current?.setAttribute("aria-valuenow", String(v)); };
+  const now = (d: NonNullable<typeof drag.current>) => fit(d.w + way * (d.at - d.x));
   const end = () => {
     const d = drag.current; if (!d) return;
     drag.current = null; cancelAnimationFrame(d.frame);
-    // the last width is laid out before the transitions come back, or the grid would slide the last frame's step
+    // the last size is laid out before the transitions come back, or the grid would slide the last frame's step
     const v = now(d); put(v); void document.documentElement.offsetWidth;
-    document.documentElement.classList.remove("tz-sizing");
-    // a press that did not move keeps the width kept (a smaller window's hold is not the user's choice)
+    document.documentElement.classList.remove("tz-sizing", "tz-sizing-up");
+    // a press that did not move keeps the size kept (a smaller window's hold is not the user's choice)
     if (d.at !== d.x) onSize(v);
   };
   // taken away mid-drag (⌘\, another conversation), or the window left (⌘Tab, Mission Control: the pointer's release never
-  // comes): the drag ends as if let go, never leaving the cursor, the width or a panel that follows the mouse behind
+  // comes): the drag ends as if let go, never leaving the cursor, the size or a panel that follows the mouse behind
   const ending = useRef(end);
   ending.current = end;
   useEffect(() => { const off = () => ending.current(); window.addEventListener("blur", off); return () => { window.removeEventListener("blur", off); off(); }; }, []);
   return (
-    <div ref={me} role="separator" aria-orientation="vertical" aria-label="Width of the work panel" aria-valuenow={w} aria-valuemin={PANEL.min} aria-valuemax={max} tabIndex={0}
+    <div ref={me} role="separator" aria-orientation={up ? "horizontal" : "vertical"} aria-label={label} aria-valuenow={w} aria-valuemin={min} aria-valuemax={max} tabIndex={0}
       // a press neither focuses it nor selects (focus stays in the box: typed text went nowhere and Enter reset the width);
       // it is a Tab stop for the keyboard. A second pointer while one drags starts nothing
       onMouseDown={(e) => e.preventDefault()}
@@ -246,24 +256,24 @@ export function PanelEdge({ w, max, onSize, className }: { w: number; max: numbe
         if (e.button !== 0 || drag.current) return;
         e.preventDefault();
         e.currentTarget.setPointerCapture(e.pointerId);
-        drag.current = { x: e.clientX, w, at: e.clientX, frame: 0 };
-        document.documentElement.classList.add("tz-sizing");
+        drag.current = { x: at(e), w, at: at(e), frame: 0 };
+        document.documentElement.classList.add("tz-sizing", ...(up ? ["tz-sizing-up"] : []));
       }}
       onPointerMove={(e) => {
         const d = drag.current; if (!d) return;
         // a move with the button up: its release went elsewhere
         if (!(e.buttons & 1)) return end();
-        d.at = e.clientX;
+        d.at = at(e);
         if (!d.frame) d.frame = requestAnimationFrame(() => { d.frame = 0; if (drag.current === d) put(now(d)); });
       }}
       onPointerUp={end} onPointerCancel={end} onLostPointerCapture={end}
-      onDoubleClick={() => onSize(fit(PANEL.base))}
+      onDoubleClick={() => onSize(fit(base))}
       onKeyDown={(e) => {
-        const by = e.shiftKey ? 64 : 16;
-        const v = { ArrowLeft: w + by, ArrowRight: w - by, Home: PANEL.min, End: max, Enter: PANEL.base }[e.key];
+        const by = e.shiftKey ? 64 : 16, [less, more] = up ? ["ArrowDown", "ArrowUp"] : way < 0 ? ["ArrowRight", "ArrowLeft"] : ["ArrowLeft", "ArrowRight"];
+        const v = { [more]: w + by, [less]: w - by, Home: min, End: max, Enter: base }[e.key];
         if (v == null) return;
         e.preventDefault(); onSize(fit(v));
       }}
-      className={`absolute inset-y-0 z-10 cursor-col-resize outline-none before:pointer-events-none before:absolute before:inset-y-0 before:w-px hover:before:bg-line-strong [.tz-sizing_&]:before:bg-faint focus-visible:before:w-0.5 focus-visible:before:bg-accent ${className}`} />
+      className={`absolute z-10 outline-none before:pointer-events-none before:absolute hover:before:bg-line-strong [.tz-sizing_&]:before:bg-faint focus-visible:before:bg-accent ${up ? "inset-x-0 cursor-row-resize before:inset-x-0 before:h-px focus-visible:before:h-0.5" : "inset-y-0 cursor-col-resize before:inset-y-0 before:w-px focus-visible:before:w-0.5"} ${className}`} />
   );
 }

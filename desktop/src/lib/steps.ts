@@ -2,6 +2,7 @@
 // without its cd into that folder, the one file a command prints or searches (so its language), the line numbers a read or
 // a search gives (into a gutter), and whether an edit's result only says it worked.
 import { langOf } from "./markdown";
+import type { ToolStep } from "./types";
 import { editPiece, wordMarks } from "./unidiff";
 
 /** A line of a file's text in a step: its number where the result gives it, the file it is from (a search over several). */
@@ -14,11 +15,14 @@ const trim = (p?: string | null) => (p ?? "").replace(/[/\\]+$/, "");
 const homeOf = (cwd?: string | null) => trim(cwd).match(/^(\/Users\/[^/]+|\/home\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)/)?.[1] ?? null;
 const inside = (p: string, dir: string) => p.startsWith(`${dir}/`) || p.startsWith(`${dir}\\`);
 
+/** macOS keeps these under /private: a tool names the one, the project the other. */
+const real = (p: string) => p.replace(/^\/private(?=\/(?:tmp|var|etc)(?:\/|$))/, "");
+
 /** A path as a step shows it: from the project's folder inside it, else with ~ for the home folder; its folder ("" for none,
  * else ending in its separator) and its name. A plain chat's folder is the home folder: its paths keep the ~. */
 export function shortPath(path: string, cwd?: string | null): { dir: string; name: string } {
-  const root = trim(cwd), home = homeOf(cwd);
-  let p = path;
+  const root = real(trim(cwd)), home = homeOf(cwd);
+  let p = real(path);
   if (root && root !== home && inside(p, root)) p = p.slice(root.length + 1);
   else if (home && (p === home || inside(p, home))) p = `~${p.slice(home.length)}`;
   const cut = Math.max(p.lastIndexOf("/"), p.lastIndexOf("\\")) + 1;
@@ -27,7 +31,7 @@ export function shortPath(path: string, cwd?: string | null): { dir: string; nam
 
 /** A path from the project's folder as git names it ("src/a.ts", a relative path as it is); null outside the folder. */
 export function projectPath(path: string, cwd?: string | null): string | null {
-  const root = trim(cwd).replace(/\\/g, "/"), p = path.replace(/\\/g, "/");
+  const root = real(trim(cwd).replace(/\\/g, "/")), p = real(path.replace(/\\/g, "/"));
   if (!/^([/~]|[A-Za-z]:)/.test(p)) return p.replace(/^\.\//, "");
   return root && p.startsWith(`${root}/`) ? p.slice(root.length + 1) : null;
 }
@@ -43,6 +47,18 @@ export function stripCd(command: string, cwd?: string | null): { cmd: string; di
     // a relative folder is in the project; not one that leaves it or names another root, a variable, home
     : !/^([/\\~$]|[A-Za-z]:|\.\.)/.test(to) ? to.replace(/^\.(\/|$)/, "") : null;
   return dir == null ? { cmd: command, dir: null } : { cmd: command.slice(m[0].length), dir };
+}
+
+/** A command as its row says it: paths in the project's folder from there, the home folder as ~ (every read said
+ * "/Users/…/api-gateway/src/retry.mjs", review 55; the step has it whole). Where the command goes to another folder first the
+ * project's stays: without it, its paths would be others. */
+export function shortCommand(command: string, cwd?: string | null): string {
+  const root = trim(cwd), home = homeOf(cwd), at = (p: string) => `(^|[\\s"'=:(<>])${p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`;
+  let s = command;
+  if (root && root !== home && !/(?:^|[\s;&|(])(?:cd|pushd)\s/.test(s))
+    for (const r of new Set([root, real(root), /^\/(?:tmp|var|etc)\//.test(root) ? `/private${root}` : root]))
+      s = s.replace(new RegExp(`${at(r)}([/\\\\]?)([^\\s"';|&)]?)`, "g"), (m, before: string, slash: string, next: string) => (slash ? before + (next || ".") : next ? m : `${before}.`));
+  return home ? s.replace(new RegExp(`${at(home)}(?=[/\\\\\\s"';|&)]|$)`, "g"), "$1~") : s;
 }
 
 /** A command's words, quotes taken off (enough for the few commands read here). */
@@ -120,18 +136,26 @@ export function readRange(offset: unknown, limit: unknown): { from: number; coun
   return r && Number(r[2]) >= Number(r[1]) ? { from: Math.max(1, Number(r[1])), count: count ?? Number(r[2]) - Number(r[1]) + 1 } : null;
 }
 
-// the own loop's notes around a result: before it ("[read #2]", "[the same call 3 times in a row: …]"), after it ("[lines
-// 1-40 of 90; …]", "[truncated 120 chars]"), or in its place ("[unchanged since read #2 above: …]")
-const LEAD = /^\[(read #\d+|the same call \d+ times in a row\b.*|unchanged since read #\d+\b.*)\]$/, TAIL = /^\[(lines \d+-\d+ of \d+\b.*|truncated \d+ chars)\]$/;
+// the own loop's notes around a result, written for the model: before it ("[read #2]", "[the same call 3 times in a row: …]"),
+// in its place ("[unchanged since read #2 above: …]"), after it ("[lines 1-40 of 90; read with offset=41 for more]",
+// "[truncated 120 chars]"). Those that say something to you are said in words, the others go (review 55)
+const LEAD: [RegExp, string][] = [[/^\[read #\d+\]$/, ""], [/^\[the same call \d+ times in a row\b.*\]$/, ""], [/^\[unchanged since read #\d+\b.*\]$/, "Unchanged since it was read above"]];
+const TAIL: [RegExp, string][] = [[/^\[lines (\d+)-(\d+) of (\d+)\b.*\]$/, "Lines $1–$2 of $3"], [/^\[truncated (\d+) chars\]$/, "$1 more characters, not shown"]];
+function noted(text: string): { before: string[]; lines: string[]; after: string[] } {
+  const lines = linesOf(text), of = (l: string, all: [RegExp, string][]) => { const hit = all.find(([r]) => r.test(l)); return hit && l.replace(...hit); };
+  const before: string[] = [], after: string[] = [];
+  for (let s = lines.length ? of(lines[0], LEAD) : undefined; s !== undefined; s = lines.length ? of(lines[0], LEAD) : undefined) { lines.shift(); if (s) before.push(s); }
+  for (let s = lines.length ? of(lines.at(-1)!, TAIL) : undefined; s !== undefined; s = lines.length ? of(lines.at(-1)!, TAIL) : undefined) { lines.pop(); after.unshift(s); }
+  return { before, lines, after };
+}
+/** What a command printed, its notes said in words. */
+export const withNotes = (text: string) => (/^\[|\]\s*$/.test(text) ? (({ before, lines, after }) => [...before, ...lines, ...after].join("\n"))(noted(text)) : text);
 /** The own loop's read: the file's text alone (never "12→" numbers: a TSV's first column is its own), numbered from line
  * `from` (null: not known, no numbers), its notes before and after it unnumbered. */
 export function fromLine(text: string, from: number | null): Row[] {
-  const lines = linesOf(text), note = (code: string): Row => ({ n: null, code, plain: true });
-  let i = 0, end = lines.length;
-  while (i < end && LEAD.test(lines[i])) i++;
-  while (end > i && TAIL.test(lines[end - 1])) end--;
+  const { before, lines, after } = noted(text), note = (code: string): Row => ({ n: null, code, plain: true });
   let n = from ?? 0;
-  return [...lines.slice(0, i).map(note), ...lines.slice(i, end).map((code) => ({ n: from == null ? null : n++, code })), ...lines.slice(end).map(note)];
+  return [...before.map(note), ...lines.map((code) => ({ n: from == null ? null : n++, code })), ...after.map(note)];
 }
 
 /** grep -n and rg -n output: "12:code" (one file), "path:12:code" (several), a context line with "-" for ":", "--" between
@@ -219,10 +243,52 @@ export function rewritten(step: Call, later: Call[], cwd?: string | null): boole
   });
 }
 
+/** What an edit or a write says of itself beside its file: the lines it added and removed (`every`: a replace_all, counted
+ * once), or how long the file is that it wrote; what a write wrote over is not known to it. Null for any other call. */
+export function lineCounts(c: Call): { added: number; removed: number; every: boolean } | { lines: number } | null {
+  const text = c.input?.content, pieces = piecesOf(c);
+  if (/^(Write|write)$/.test(bare(c.name ?? "")) && typeof text === "string") return { lines: text ? linesOf(text).length : 0 };
+  if (!pieces.length || pieces.some((p) => typeof (p.old_string ?? p.old) !== "string")) return null;
+  const all = pieces.flatMap((p) => editPiece((p.old_string ?? p.old)!, p.new_string ?? p.new ?? "").lines), of = (sign: string) => all.filter((l) => l[0] === sign).length;
+  return { added: of("+"), removed: of("-"), every: pieces.some((p) => p.replace_all === true) };
+}
+
+/** A thought this short, in characters, says why the next step is taken and nothing more. */
+const SHORT = 240;
+/** A reply's steps as they are listed, each with its place among all of them (a row keeps it as others go): a short thought
+ * is told by the step it led to, in its details (`why`), not in a row of its own. "Thought | ~17 tokens" was 6 of the 13
+ * rows of a real run (review 55). With no step after it yet, it keeps its row; one with no words is listed from 1k tokens. */
+export function listed(tools: ToolStep[]): [number, ToolStep][] {
+  const rows: [number, ToolStep][] = [];
+  let next: ToolStep | null = null;
+  for (let i = tools.length - 1; i >= 0; i--) {
+    const t = tools[i], said = t.text?.trim() ?? "";
+    if (t.kind === "thinking" && !t.running) {
+      if (!said && !/k tokens/.test(t.detail ?? "")) continue;
+      if (said && said.length <= SHORT && next) { next.why = next.why ? `${said}\n${next.why}` : said; continue; }
+    }
+    const row = { ...t };
+    // (a subagent's row is its own card, which tells no thought)
+    if (t.kind === "tool") next = t.sub ? null : row;
+    rows.push([i, row]);
+  }
+  return rows.reverse();
+}
+
 /** A check: `npx tsx -e 'import("./src/lib/steps.ts").then(m => m.demo())'`. */
 export function demo() {
   const eq = (got: unknown, want: unknown, what: string) => { if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(`steps: ${what}: ${JSON.stringify(got)}`); };
   const P = "/Users/x/api-gateway";
+  // what an edit changed, what a write left
+  eq([lineCounts({ name: "Edit", input: { old_string: "a\nb\nc", new_string: "a\nB\nc\nd" } }), lineCounts({ name: "edit", input: { old: "x", new: "y", replace_all: true } }), lineCounts({ name: "MultiEdit", input: { edits: [{ old_string: "a", new_string: "b" }, { old_string: "c", new_string: "" }] } })],
+    [{ added: 2, removed: 1, every: false }, { added: 1, removed: 1, every: true }, { added: 1, removed: 2, every: false }], "lineCounts of edits");
+  eq(lineCounts({ name: "Write", input: { content: "" } }), { lines: 0 }, "an empty file has no line");
+  eq([lineCounts({ name: "mcp__lean__write", input: { content: "a\nb\n" } }), lineCounts({ name: "Bash", input: { command: "ls" } }), lineCounts({ name: "Edit", input: {} })], [{ lines: 2 }, null, null], "lineCounts of a write, of anything else");
+  // a short thought goes into the step it led to; the last one, a long one, one still coming keep their rows
+  const th = (text: string, more: Partial<ToolStep> = {}): ToolStep => ({ kind: "thinking", verb: "Thought", target: "", secs: 0, ok: true, text, ...more }), did = (target: string): ToolStep => ({ kind: "tool", verb: "Read", target, secs: 0, ok: true });
+  const rows = (l: ToolStep[]) => listed(l).map(([i, t]) => [i, t.kind === "tool" ? t.target : t.text, ...(t.why ? [t.why] : [])]);
+  eq(rows([th("Look first."), th("Then there."), did("a"), did("b"), th("x".repeat(300)), did("c"), th("Done now.")]), [[2, "a", "Look first.\nThen there."], [3, "b"], [4, "x".repeat(300)], [5, "c"], [6, "Done now."]], "short thoughts");
+  eq(rows([th("", { detail: "~17 tokens" }), th("", { detail: "~2.1k tokens" }), did("a"), th("Hm", { running: true })]), [[1, ""], [2, "a"], [3, "Hm"]], "thoughts without words, and one still coming");
   // the language from a path, and from a command
   eq(["a/b.tsx", "x.PY", "ci.yml", "Dockerfile", "notes.md", "LICENSE", "C:\\w\\q.rs"].map(langOf), ["ts", "py", "yaml", "sh", "md", null, "rs"], "langOf");
   eq(printedFile("sed -n 1,40p summary.unit.ts"), { file: "summary.unit.ts", numbered: false }, "sed -n");
@@ -236,6 +302,8 @@ export function demo() {
   eq(stripCd(`cd '${P}/src/routes/orders' && ls`, `${P}/`), { cmd: "ls", dir: "src/routes/orders" }, "cd into a folder in it");
   eq(stripCd("cd src && make", P), { cmd: "make", dir: "src" }, "a relative cd");
   eq([stripCd("cd /tmp && ls", P).dir, stripCd("cd .. && ls", P).dir, stripCd("cd $HOME && ls", P).dir, stripCd("ls", P).dir], [null, null, null, null], "a cd elsewhere stays");
+  eq([shortCommand(`cat ${P}/src/a.ts && ls ${P}/ | wc -l`, P), shortCommand(`git -C "${P}" status`, P), shortCommand(`ls ${P}-two /Users/x/other`, P), shortCommand(`cd /tmp && cat ${P}/a.ts`, P), shortCommand("npm test", P), shortCommand("cat /private/tmp/w/a.ts", "/tmp/w")],
+    ["cat src/a.ts && ls . | wc -l", 'git -C "." status', `ls ${P.replace("/Users/x", "~")}-two ~/other`, `cd /tmp && cat ${P.replace("/Users/x", "~")}/a.ts`, "npm test", "cat a.ts"], "a command from the project's folder");
   // paths from the project, ~ outside it, the home folder's chat with ~
   eq(shortPath(`${P}/src/routes/a.ts`, P), { dir: "src/routes/", name: "a.ts" }, "in the project");
   eq(shortPath("/Users/x/other/b.py", P), { dir: "~/other/", name: "b.py" }, "outside it");
@@ -244,12 +312,14 @@ export function demo() {
   // a read's and a search's numbers into the gutter
   eq(numberedRows("   988→  // clearing holds.\n   989→}\n\n<system-reminder>x</system-reminder>"), [{ n: 988, code: "  // clearing holds." }, { n: 989, code: "}" }, { n: null, code: "", plain: true }, { n: null, code: "<system-reminder>x</system-reminder>", plain: true }], "Read's numbers");
   eq(numberedRows("     7\tlet a = 1;")?.[0], { n: 7, code: "let a = 1;" }, "cat -n's");
-  eq(fromLine("[read #2]\nfn a() {}\n}\n[lines 40-41 of 90; read with offset=42 for more]", 40).map((r) => r.n), [null, 40, 41, null], "the own loop's read");
+  eq(fromLine("[read #2]\nfn a() {}\n}\n[lines 40-41 of 90; read with offset=42 for more]", 40).map((r) => r.n ?? r.code), [40, 41, "Lines 40–41 of 90"], "the own loop's read");
+  eq([fromLine("[unchanged since read #2 above: same lines, same content]", 1).map((r) => r.code), withNotes("[the same call 3 times in a row: use what it returned, or do something different]\n[a] b\n[truncated 120 chars]"), withNotes("[ok]\n1 [x]")],
+    [["Unchanged since it was read above"], "[a] b\n120 more characters, not shown", "[ok]\n1 [x]"], "the loop's notes, in words");
   // review: the own loop's offsets as the core reads them, its notes unnumbered, a TSV's first column its own, CRLF
   eq([readRange("100,140", undefined), readRange(" 7 ", 5), readRange("100-90", undefined), readRange(undefined, "x"), readRange(0, undefined)],
     [{ from: 100, count: 41 }, { from: 7, count: 5 }, null, null, { from: 1, count: null }], "readRange");
   eq(resultCode("read", { path: "a.ts", offset: "100,140" }, "[the same call 3 times in a row: use what it returned, or do something different]\n[read #4]\nlet a;\nlet b;")?.rows.map((r) => r.n),
-    [null, null, 100, 101], "the own loop's notes and string offset");
+    [100, 101], "the own loop's notes and string offset");
   eq(resultCode("read", { path: "fruit.tsv" }, "1\tapple\t3\n2\tpear\t5")?.rows[0], { n: 1, code: "1\tapple\t3" }, "a TSV read by the own loop keeps its first column");
   eq(resultCode("read", { path: "Cargo.toml" }, "[package]\nname = \"x\"")?.rows.map((r) => r.n), [1, 2], "a TOML table is line 1, not a note");
   eq([numberedRows("     1→a\r\n     2→b\r\n")?.map((r) => r.code), grepRows("3:x\r\n4:y").map((r) => r.code), editPiece("a\r\nb\r\n", "a\r\nc\r\n").lines],

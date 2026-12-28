@@ -20,7 +20,7 @@ export function DiffView({ diff, onClose, plain }: { diff: Diff; onClose: () => 
   const parsed = useMemo(() => (plain ? [] : parse(diff.text)), [diff.text, plain]);
   const plainLines = useMemo(() => (plain ? diff.text.split("\n") : []), [diff.text, plain]);
   return (
-    <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-20 grid place-items-center bg-scrim p-10">
+    <div onMouseDown={onClose} className="tz-fade fixed inset-0 z-30 grid place-items-center bg-scrim p-10">
       <div ref={dialog} role="dialog" aria-modal="true" aria-label="Changes" tabIndex={-1} onMouseDown={(e) => e.stopPropagation()} className={`${dialogShell(860)} w-full! max-w-[min(860px,calc(100vw-5rem))]!`}>
         <div className="flex items-center gap-2 border-b border-line-soft px-4 py-2.5">
           <span className="flex-1 truncate font-mono text-[12.5px] text-ink">{diff.path}</span>

@@ -56,7 +56,7 @@ function said(n: Node, r: Range): Said {
   }
   if (n.tagName === "A") { const to = n.getAttribute("href") ?? ""; return { text, html: /^https?:/.test(to) ? `<a href="${escape(to)}">${html}</a>` : html }; }
   const tag = n.tagName.toLowerCase();
-  return { text, html: TAGS.test(n.tagName) ? `<${tag}>${html}</${tag}>` : apart(n) && !n.querySelector("p,div,ul,ol,table,pre") ? `<div>${html}</div>` : html };
+  return { text, html: TAGS.test(n.tagName) ? `<${tag}>${html}</${tag}>` : apart(n) && !n.closest("pre") && !n.querySelector("p,div,ul,ol,table,pre") ? `<div>${html}</div>` : html };
 }
 const firstWords = (e: Element) => document.createTreeWalker(e, NodeFilter.SHOW_TEXT).nextNode();
 

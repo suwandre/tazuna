@@ -38,12 +38,14 @@ pub struct Review {
 
 /// Blocking; call from a thread. `model@url` reviews through that provider's API with `key` (one call, the changed files
 /// in the prompt instead of tools); a plain model name through `claude -p`.
-pub fn run(cwd: &Path, task: &str, model: &str, effort: &str, key: Option<&str>) -> Review {
+/// `base`: what the run's own commits stand on, where it made some; else its change is what differs from HEAD.
+pub fn run(cwd: &Path, task: &str, model: &str, effort: &str, key: Option<&str>, base: Option<&str>) -> Review {
+    let base = base.unwrap_or("HEAD");
     if let Some((m, url)) = model.split_once('@') {
-        return run_api(cwd, task, m, url, effort, key);
+        return run_api(cwd, task, m, url, effort, key, base);
     }
     let t0 = Instant::now();
-    let prompt = format!("# Task\n\n{task}\n\n# The change (against HEAD; new files in full)\n\n```diff\n{}\n```", diff(cwd));
+    let prompt = format!("# Task\n\n{task}\n\n# The change (against {base}; new files in full)\n\n```diff\n{}\n```", diff(cwd, base));
     // TAZUNA_REVIEWER: a stand-in for `claude` (tests of the feedback path need a reviewer that finds something)
     let spawned = Command::new(std::env::var("TAZUNA_REVIEWER").unwrap_or_else(|_| "claude".into()))
         // the task and the diff on stdin, not as an argument (an agent's `pkill -f` matched text in the arguments, 0.0.76)
@@ -94,13 +96,13 @@ pub fn run(cwd: &Path, task: &str, model: &str, effort: &str, key: Option<&str>)
 /// The reviewer on a provider's API (2026-10-29: GPT-6 Astra on SubRouter as a reviewer for a cheap implementer). It has
 /// no tools, so the changed files come in full after the diff. Cost from TAZUNA_REVIEW_PRICE (USD per million: input,
 /// cached, output) when set.
-fn run_api(cwd: &Path, task: &str, model: &str, url: &str, effort: &str, key: Option<&str>) -> Review {
+fn run_api(cwd: &Path, task: &str, model: &str, url: &str, effort: &str, key: Option<&str>, base: &str) -> Review {
     let t0 = Instant::now();
     let fail = |e: String| Review { ok: true, issues: vec![], cost: 0.0, secs: t0.elapsed().as_secs_f64(), error: Some(e) };
     let Some(key) = key else { return fail("no key for the reviewer (--review-key-env)".into()) };
     let system = SYSTEM.replace("Read the task, the diff, and any code you need with your read-only tools, including code outside the diff.",
         "Read the task, the diff and the changed files in full below; you have no tools, so reason about code outside them from what they call.");
-    let prompt = format!("# Task\n\n{task}\n\n# The change (against HEAD; new files in full)\n\n```diff\n{}\n```\n\n# The changed files now\n\n{}", diff(cwd), changed_files(cwd));
+    let prompt = format!("# Task\n\n{task}\n\n# The change (against {base}; new files in full)\n\n```diff\n{}\n```\n\n# The changed files now\n\n{}", diff(cwd, base), changed_files(cwd, base));
     // the same limit as the claude path: a call that stalls (one Astra review ran past 30 minutes and the run was taken for
     // hung, 2026-10-29) leaves the run unreviewed instead of holding it
     let (tx, rx) = std::sync::mpsc::channel();
@@ -138,10 +140,10 @@ fn read_inside(cwd: &Path, f: &str) -> Option<String> {
 }
 
 /// Every changed or new text file in full, each under its path, cut at MAX_DIFF in all.
-fn changed_files(cwd: &Path) -> String {
+fn changed_files(cwd: &Path, base: &str) -> String {
     let git = |args: &[&str]| Command::new("git").args(args).current_dir(cwd).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     let mut out = String::new();
-    for f in git(&["diff", "HEAD", "--name-only"]).lines().chain(git(&["ls-files", "--others", "--exclude-standard"]).lines()) {
+    for f in git(&["diff", base, "--name-only"]).lines().chain(git(&["ls-files", "--others", "--exclude-standard"]).lines()) {
         if let Some(text) = read_inside(cwd, f) {
             if out.len() + text.len() > MAX_DIFF {
                 out.push_str(&format!("## {f}\n[left out: over the size limit]\n\n"));
@@ -163,10 +165,10 @@ fn parse(text: &str) -> Option<(bool, Vec<String>)> {
     Some((v["verdict"] != "fix" || issues.is_empty(), issues))
 }
 
-/// The run's change: `git diff HEAD` plus untracked files in full, cut at MAX_DIFF.
-fn diff(cwd: &Path) -> String {
+/// The run's change: `git diff` against `base` plus untracked files in full, cut at MAX_DIFF.
+fn diff(cwd: &Path, base: &str) -> String {
     let git = |args: &[&str]| Command::new("git").args(args).current_dir(cwd).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
-    let mut d = git(&["diff", "HEAD"]);
+    let mut d = git(&["diff", base]);
     for f in git(&["ls-files", "--others", "--exclude-standard"]).lines() {
         if let Some(text) = read_inside(cwd, f) {
             d.push_str(&format!("\n--- /dev/null\n+++ b/{f}\n{}", text.lines().map(|l| format!("+{l}\n")).collect::<String>()));
@@ -235,7 +237,7 @@ mod tests {
         });
         // SAFETY: no other test reads this variable
         unsafe { std::env::set_var("TAZUNA_REVIEW_PRICE", "2,0.2,10") };
-        let r = run(&repo, "make a call b", &format!("gpt-6-astra@{url}"), "max", Some("rk"));
+        let r = run(&repo, "make a call b", &format!("gpt-6-astra@{url}"), "max", Some("rk"), None);
         let (body, auth) = got.join().unwrap();
         assert_eq!(auth.to_lowercase(), "authorization: bearer rk");
         assert_eq!((body["model"].as_str(), body["reasoning"]["effort"].as_str()), (Some("gpt-6-astra"), Some("max")));
@@ -258,7 +260,7 @@ mod tests {
         sh("git init -q && echo a > a.txt && git add -A && git -c user.name=t -c user.email=t@t commit -qm base");
         std::os::unix::fs::symlink(base.join("secret.txt"), repo.join("leak.txt")).unwrap();
         std::fs::write(repo.join("a.txt"), "b\n").unwrap();
-        let (d, files) = (diff(&repo), changed_files(&repo));
+        let (d, files) = (diff(&repo, "HEAD"), changed_files(&repo, "HEAD"));
         assert!(!d.contains("TOPSECRET") && !files.contains("TOPSECRET"), "{d}\n{files}");
         assert!(files.contains("## a.txt"), "{files}");
         std::fs::remove_dir_all(&base).ok();
@@ -272,7 +274,7 @@ mod tests {
         sh("git init -q && echo a > old.txt && git add -A && git -c user.name=t -c user.email=t@t commit -qm base");
         std::fs::write(repo.join("old.txt"), "b\n").unwrap();
         std::fs::write(repo.join("new.txt"), "fresh\n").unwrap();
-        let d = diff(&repo);
+        let d = diff(&repo, "HEAD");
         assert!(d.contains("-a\n+b") && d.contains("+++ b/new.txt\n+fresh"), "{d}");
         std::fs::remove_dir_all(&repo).ok();
     }

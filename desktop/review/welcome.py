@@ -119,7 +119,7 @@ def early():   # typed before the first screen, as soon as tazuna has the keyboa
     while not t.raw and time.time() < end: time.sleep(.005)
     t.key("typed early\r", 0); t.until("╭ login"); t.key("\x1b", .3); ck("a message typed while it starts is kept too", "typed early" in box(t), t); t.close()
 def focus():
-    t = start(); stub(t.h, True); back(t, "Sonnet 5.5"); s = t.text(); ck("Claude installed meanwhile: seen on coming back", "Sonnet 5.5" in s.split("\n")[0] and "One model" not in s and "ready" in box(t), t); t.close()
+    t = start(); stub(t.h, True); back(t, "Sonnet 5.5"); s = t.text(); ck("Claude installed meanwhile: seen on coming back", "Sonnet 5.5" in s.split("\n")[0] and "One model" not in s and "for commands" in box(t), t); t.close()
 def signsin():
     t = start(claude=False, wait=1.2); s = t.text(); ck("signed out: the welcome says what to run", "run `claude auth login` in another terminal" in s and "no model yet" in s, t); ck("signed out: said once", "Claude isn't signed in" not in s, t)
     t.key("hello", .1); t.key("\r", .1); t.until("╭ login"); ck("signed out: the message is kept", "hello" in box(t) and "╭ login" in t.text(), t); t.key("\x1b", .3)
@@ -139,7 +139,7 @@ def picker():   # (a saved key is asked about first: of nobody here)
     t.say("/model", .8); t.key("deepseek v4 pro", .3); s = t.text(); ck("the list says enter logs in", "enter logs in" in s, t); sel = row(t, "› DeepSeek"); t.key("\r", .5); s = t.text(); ck("enter on a model without a key: its provider's page", "╭ log in to" in s and "effort" not in s, t)
     who = (re.search(r"log in to ([^─]+?) ─", s) or [0, ""])[1]; ck("the page opens no browser by itself", not (pathlib.Path(t.h) / "stub/asked").exists(), t); t.key("\x1b", .4); ck("esc: back in the list, the search kept", "╭ model" in t.text() and "deepseek v4 pro" in t.text(), t)
     t.key("\x15", .1); t.key("\x1b", .3); t.say("/model", .6); down(t, "›○ DeepSeek"); t.key("\x1b[C", .2); t.key("\x1b[B", .2); t.key("\r", .5); t.key("sk-stand-in-000\r", 1.0); s = t.text()
-    ck("the key saved: back at that model", "╭ model" in s and "›● DeepSeek" in s and "› DeepSeek V4 Flash" in s, t); t.key("\r", .4); t.key("\r", .6); s = t.text(); ck("picked: the header names it", "DeepSeek V4 Flash" in s.split("\n")[0] and "no model yet" not in s and "ready" in box(t), t); ck("picked: the welcome is the usual one", "One model" not in s and "/resume" in s, t); t.close()
+    ck("the key saved: back at that model", "╭ model" in s and "›● DeepSeek" in s and "› DeepSeek V4 Flash" in s, t); t.key("\r", .4); t.key("\r", .6); s = t.text(); ck("picked: the header names it", "DeepSeek V4 Flash" in s.split("\n")[0] and "no model yet" not in s and "for commands" in box(t), t); ck("picked: the welcome is the usual one", "One model" not in s and "/resume" in s, t); t.close()
 def sizes():
     t = start(cols=100, rows=30)
     for w, r in ((40, 12), (40, 24), (60, 20), (60, 24), (80, 24), (79, 23), (130, 36), (200, 50), (30, 20)):
@@ -169,7 +169,7 @@ def local():
     finally: s.shutdown(); s.server_close()
     t = start(); t.key("haiku", .1); t.key("\r", .1); t.until("╭ login"); t.key("\x1b", .3); ck("held with no server", "haiku" in box(t), t)
     m = subprocess.Popen([sys.executable, str(HERE / "model.py")], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try: time.sleep(.6); t.key("\r", .1); t.until("▎ haiku"); s = t.text(); ck("a server by now: the same enter sends it there", "▎ haiku" in s and "haiku" not in box(t) and "Mock" in s.split("\n")[0], t); ck("and the answer comes", bool(t.until(["done", "ready"], 8)) and "Failed" not in t.text(), t); os.environ.get("SHOW") and print(t.text()); t.close()
+    try: time.sleep(.6); t.key("\r", .1); t.until("▎ haiku"); s = t.text(); ck("a server by now: the same enter sends it there", "▎ haiku" in s and "haiku" not in box(t) and "Mock" in s.split("\n")[0], t); ck("and the answer comes", bool(t.until("✓ Done", 8)) and "Failed" not in t.text(), t); os.environ.get("SHOW") and print(t.text()); t.close()
     finally: m.terminate(); m.wait()
 def headless():
     hp = home(); e = {"HOME": hp[0], "PATH": "/usr/bin:/bin", "TERM": "dumb"}; pathlib.Path(hp[1], "task.md").write_text("say hi"); r = subprocess.run([BIN, "--run", "task.md"], cwd=hp[1], env=e, capture_output=True, text=True, timeout=30); o = r.stdout + r.stderr; ck("--run with nothing set up: fails and says why", r.returncode != 0 and "claude.com/claude-code" in o); os.environ.get("SHOW") and print(r.returncode, o[-600:])

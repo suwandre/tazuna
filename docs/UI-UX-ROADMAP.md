@@ -1,7 +1,7 @@
 # UI/UX roadmap · desktop and CLI
 
-Resume here after review 49 (2026-12-23), the user's answers to Sign-off. All 21 groups are done, approved and released: P0 to D3 in 0.10.0, D4 to D9, C1 to C6, S1, S3 to S5
-and Sign-off in 0.11.0. What needs a person is left (end of the review 49 results); then comes a time of using the app, and another round after it. Record each result with the version,
+Resume here after review 55 (2026-12-25): the round after Sign-off, both clients beside seven harnesses, everything on its list built and released in 0.17.0. Before it, all 21 groups below
+were done, approved and released: P0 to D3 in 0.10.0, D4 to D9, C1 to C6, S1, S3 to S5 and Sign-off in 0.11.0. What needs a person is left (end of reviews 49 and 55). Record each result with the version,
 platform and evidence. A check is not a request to add a feature. Keep the comparison IDs stable; the original captures
 are local, not a dependency of this roadmap.
 
@@ -309,7 +309,7 @@ without git. "Before" is D5's build. $0.
 | A project in a subfolder | Stage and Revert outside it do nothing | They work |
 | `diff.external`, `color.ui=always` | "No changes" | The changes |
 
-Known limits: Review settles no merge conflicts and makes no commits. A file past 8 MB of diff, or the files past 3,000, are
+Known limits: Review settles no merge conflicts and makes no commits (it does since review 55). A file past 8 MB of diff, or the files past 3,000, are
 counted, not shown. A line edited beyond recognition loses its comment's place (it is sent as it was). The terminal's
 `/diff` was not touched (C2). A Windows or Linux window was not looked at.
 
@@ -826,6 +826,78 @@ Two finished fixes came along: Auto-compact on Claude counts from 400K, and a re
 
 **Left for a person:** what review 48 lists, without the macOS question.
 
+## Review 55: beside seven harnesses (2026-12-24 to 12-25)
+
+0.16.1 in the terminal and in the window, every tab, menu and movement by hand, over a scripted model and one run on a free model. The same bug report went to opencode and T3 Code
+(windows) and to Claude Code, Codex, opencode, pi, omp and kilo (terminals); the Codex and Claude desktop apps were compared from their documentation. The user took the whole list.
+
+| | Before | Now |
+|---|---|---|
+| **Bugs** | | |
+| The red button, ⌘W, ⌘Q, the Dock's Quit | Every running reply and terminal ended, no question | They ask while something runs, by name, and can close once it is done. ⌘W closes what is on top first |
+| Edit and Fork on your messages | Gone once the conversation was opened again | They stay, after a restart too. A fork ends at its message, a message edited away stays gone |
+| The first message with no model that can run | Lost from the box in 7 of 10 fresh starts (WebKit) | Back in the box, with the reason |
+| An SVG with a viewBox and no size | 0 by 0 px in an answer | At its own units, 240 px wide at least |
+| A command that prints colours | Its codes in the text | Its colours |
+| 2 to the power of (n − 1) in the terminal | `2^n-1`, another number | Raised or in brackets; fractions, sums and sets keep their value too |
+| Your own model server, without Claude | "No model can run yet" | It counts as a model and is started on |
+| Small slips | The chosen row brown under the pointer, messages at the foot centred on the window, half a line of code over a file's name in Review, "[read #1]" on a file, two countdowns on one retry | Gone |
+| **Ideas** | | |
+| The dark theme | Olive brown (#211f1b under the text) | Ink (#171613), every text at 4.5:1 or more |
+| A step | "edited main.rs", Peek, "0.1 s", "Thought, ~17 tokens" before most of them | What came of it: the lines an edit changed, the tests that passed, a time from one second up; a short thought is told by the step it led to. The row opens its diff |
+| The start page's choices | Four pills | One sentence whose words are the choices |
+| The box after the first message | In the middle in one frame, at the foot in the next | It glides there in 260 ms |
+| The terminal's steps | "ran 4 tools, edit ×3, bash ×1, 13 lines" | Each step by its file, command and test count, one line at the end; the ground fills the window |
+| **Added** | | |
+| Commit and pull request | Staging was the end | `c` in Review: one box, what goes in, to which branch and what follows in one sentence; undo; a failure says what helps |
+| Keys | None for the next conversation, the terminal, the sidebar | ⌃Tab, ⌘1 to ⌘9, ⌘J, ⌘B, ⌃⇧G and more, in the Mac's menu bar too |
+| The sidebar | 248 px on every screen | 208 to 400 px, or hidden |
+| The terminal | 33 characters wide at the side | Under the conversation, as wide as it is; the side is one click away |
+| A receipt | To copy as text | As a picture too, dark or light, your own words off it until you pick them |
+| A free model that keeps being refused | 13 tries in 75 s, nothing offered | Another free one, one press away, from the second try on |
+| **Removed** | "How the runs went" on Usage, the Context chip, the title's second half in the header, one of an automation's two switches, "Loopback" in the model list, the two-line note that opened a terminal conversation | |
+
+**Found while building, fixed too.** Going back to a conversation showed a new chat's page on the default model until its core had read it; it stands there at once, as it was left. A first
+message a slow core had not answered was nowhere to be seen. A dialog left the status bar bright and in use. Tab passed every button by in the Mac app. A question left open on another page
+of Settings took the first Escape, and nothing one could see happened. Settings opened from the model picker gave the focus back to nothing. A side chat floating over the conversation had
+two dark bands. The quick-chat shortcut had to be typed as text; now it is pressed. Times stood in 12 hours on a computer set to 24. After a pick in one of the message box's menus Enter
+opened the menu again instead of sending. One part of the window that failed took all of it along and left it black; now it stops alone, and there is always a way back. And one of our own
+from this review, seen on a picture for it: a command that ended in the terminal while that was put away moved the whole window 42 px up, for good. The window's frames cannot scroll any more.
+The terminal counted a line an edit had left alone, between two it changed, as removed and added: "+4 −4" over a reply that said "+3 −3". It compares line by line now, as git does (400 made-up
+edits counted by both, all alike), and marks in a changed line only what changed, not the word beside it. Two presses close together could let the text being read slip by a few pixels. The start
+page's sentence said "on Studio" a fifth of a second after its first frame; it keeps the room now, for a seller too.
+
+**Found by three fresh readers of the finished work, and by its checks.** Some thirty faults, in what this review built and in what was there before, all fixed.
+- *Committing.* A Stop, or the window closed while a hook ran, could lose edits that were not staged (pre-commit puts them aside meanwhile). A push went to the branch the folder was on by
+  then, not to the one in the sentence. Undo could take back somebody else's commit, and an update could end a push.
+- *Conversations.* Plan or Ask was Auto again after a look at another conversation. A message sent while one opened, or after its process had ended, could be lost or overtake the one before
+  it. One opened earlier changed its model by itself where Claude was not there. Retry and Edit could mean an earlier message with the same words ("go on").
+- *How steps are told.* 195 of 17,922 recorded commands had failed behind a pipe and showed a green tick; a test loop counted its tests as many times as it ran; a stopped command was red.
+  A cost nobody knows read "$0". It is decided in one place now, for both faces (`src/session/ran.rs`), and read against those commands: no false alarm in the 104 that can be checked.
+- *Memory on a Mac.* Pictures the engine held on to made up 1.2 of the 1.6 GB of a window open for a day. Three habits in the styles end that ([which](DESKTOP.md#architecture)), and `tiles.cjs` watches them.
+- *Scrolling up while a reply is written.* A turn of the wheel was taken back in 27 of 39 tries in WebKit, Page Up in 9 of 10, a match of the find bar in 8 of 9 (Chromium 6 of 9). A check that
+  failed now and then for "load" was this fault. None of 52 now, and one turn moves the page once.
+- *The terminal's window closed.* tazuna ended by a crash after all was saved, each time. The check had sent the signal and left the terminal open; it closes it now.
+
+**Checks on this build**, 0.16.10 merged into it. 868 Rust tests, the desktop's 42, and the 44 self-checks in the window's sources. In the terminal: receipts 68, working 144, transcript 94, welcome 96, cockpit 99,
+pickers 266, writing 129, continuity 40, recovery 53, states 73. In the window, in Chromium and WebKit: around 200 (new: this review's own), turns 47 (new: conversations in unusual orders),
+automations 92, composer 226, earlier 35, journeys 66, looks 1,652, models 88, motion 104, navigation 81, reading 94, review 98, rich 108, settings 123, work 155, workflows 80, and the
+console without a word. With the machine busy one check in some thousands can fail for its timing; each that did passed when it was run again.
+The design sweep in its 18 parts, 1,156 steps in each engine: nothing fails. It had been left behind since 0.4.1 with up to 150 steps failing; it is up to date, and now also looks at every
+step for a frame that has moved. (`AT_ONCE=1` runs its main part's four blocks one after another, for a small machine.)
+The real program over a scripted model: the mode kept, Retry and Edit after a conversation was opened again, and a commit stopped in the real pre-commit.
+In the app's own shell on a Mac, over the real program and a scripted model, its window in sight and hidden: a quit with nothing running takes 0.2 s. While a reply runs the red button and the
+Dock's Quit ask; "Keep it open" keeps it, "Close when it is done" closes two seconds after the reply, with the conversation saved whole and nothing left running. A page that no longer answers
+closes five seconds after the quit, and what was written until then is saved. The quick-chat shortcut takes a rare chord, refuses a letter alone, and goes off again. A window nobody sees sleeps,
+and what hangs on an event still happens ([how](DESKTOP.md#architecture)).
+
+**Left for a person:** what review 48 lists, and
+- The Windows and Linux builds: their picture on the clipboard, their shortcut and their clock setting have not run. For Windows the program and the app's shell are type-checked. On Windows a
+  Stop ends a commit's hook at once.
+- The packaged app with its menu bar, and VoiceOver.
+- A conversation with Claude on a subscription: this review ran on scripted and free models.
+- The pages in [benchmarks](benchmarks) keep the old dark: they are of the versions they measured.
+
 ## Blocked or deliberately excluded
 
 The 14 environment-dependent checks need native accounts or downloads (login/expiry/logout, update and restart,
@@ -856,5 +928,8 @@ editor; [rich](../desktop/review/rich.cjs) checks their pictures, diagrams, tabl
 [work](../desktop/review/work.cjs) checks the work panel, and what asks for you;
 [settings](../desktop/review/settings.cjs) checks Settings and the usage dates. Record build metrics in the
 [changelog](../CHANGELOG.md) and keep live provider testing separate.
-[sweep](../desktop/review/sweep.cjs) is behind the interface: 122 of its checks fail on 0.9.0 itself (review 28), so
-compare it with an unmodified build until it is brought up to date.
+[around](../desktop/review/around.cjs) checks review 55's additions: closing, committing, keys, sidebar, terminal, a receipt's picture;
+[turns](../desktop/review/turns.cjs) what becomes of a conversation and its messages when its process is slow, gone or started again;
+[sweep](../desktop/review/sweep.cjs) goes through every screen in 18 parts for text cut off, contrast, small targets and frames that moved.
+It is up to date since review 55 and passes in both engines.
+[tiles](../desktop/review/tiles.cjs) is in all of them but motion: it fails a run in which a list leaves pictures behind on a Mac ([why](DESKTOP.md#architecture)).

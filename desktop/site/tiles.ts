@@ -36,7 +36,7 @@ export function tiles(canvas: HTMLCanvasElement, areas: () => { box: DOMRect; fl
   const step = (dt: number) => {
     let busy = false; for (const t of all) {
       if (t.wait > 0) { t.wait -= dt; busy = true; continue; }
-      const X = up ? t.tx : t.hx, Y = up ? t.ty : t.hy, Z = up ? t.ts : t.hs, k = 74, c = 12.6; t.vx += ((X - t.x) * k - t.vx * c) * dt; t.vy += ((Y - t.y) * k - t.vy * c) * dt; t.vs += ((Z - t.s) * k - t.vs * 16) * dt; t.x += t.vx * dt; t.y += t.vy * dt; t.s += t.vs * dt;
+      const X = up ? t.tx : t.hx, Y = up ? t.ty : t.hy, Z = up ? t.ts : t.hs, k = 104, c = 15; t.vx += ((X - t.x) * k - t.vx * c) * dt; t.vy += ((Y - t.y) * k - t.vy * c) * dt; t.vs += ((Z - t.s) * k - t.vs * 19) * dt; t.x += t.vx * dt; t.y += t.vy * dt; t.s += t.vs * dt;
       const near = Math.hypot(t.x + t.s / 2 - mouse.x, t.y + t.s / 2 - mouse.y), L = !up || t.pile === pick || t.pile === 0 ? 1 : Math.max(0, 0.75 - near / 150), P = up ? t.full : 1, O = there ? 1 : 0; t.l += (L - t.l) * Math.min(1, dt * 9); t.p += (P - t.p) * Math.min(1, dt * 7); t.o += (O - t.o) * Math.min(1, dt * 5);
       if (Math.abs(X - t.x) + Math.abs(Y - t.y) + Math.abs(Z - t.s) > 0.08 || Math.abs(t.vx) + Math.abs(t.vy) > 0.6 || Math.abs(L - t.l) + Math.abs(P - t.p) + Math.abs(O - t.o) > 0.012) busy = true; else { t.x = X; t.y = Y; t.s = Z; t.vx = t.vy = t.vs = 0; t.l = L; t.p = P; t.o = O; }
     } return busy;
@@ -52,7 +52,7 @@ export function tiles(canvas: HTMLCanvasElement, areas: () => { box: DOMRect; fl
     count(n: number[]) { const first = !counts.length; counts = n; if (first) return size(); aim(); if (calm.matches) settle(); wake(); },
     /** In sight: the mark comes; then `build` sends the tiles off to their piles. Out of sight below, it starts over. */
     show(on: boolean) { if (calm.matches || there === on) return; there = on; if (!on) { up = false; settle(); for (const t of all) t.o = 0; } wake(); },
-    build() { if (up) return; up = true; const last = Math.max(1, ...all.map((t) => t.row)); for (const t of all) { t.wait = Math.random() * 0.22 + (t.row / last) * 0.5; const a = Math.atan2(t.y - cy, t.x - cx), f = 90 + Math.random() * 160; t.vx = Math.cos(a) * f; t.vy = Math.sin(a) * f - 60; } wake(); },
+    build() { if (up) return; up = true; const last = Math.max(1, ...all.map((t) => t.row)); for (const t of all) { t.wait = Math.random() * 0.1 + (t.row / last) * 0.26; const a = Math.atan2(t.y - cy, t.x - cx), f = 90 + Math.random() * 160; t.vx = Math.cos(a) * f; t.vy = Math.sin(a) * f - 60; } wake(); },
     choose(i: number) { if (i === pick) return; pick = i; if (up && !calm.matches) for (const t of all) if (t.pile === i && !t.wait) t.vy -= 52 + t.row * 5; wake(); },
     mouse(x: number, y: number) { mouse.x = x; mouse.y = y; wake(); },
   };

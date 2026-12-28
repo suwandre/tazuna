@@ -9,7 +9,7 @@ async function run(browser, theme) {
   const p = await browser.newPage({ viewport: { width: 1280, height: 800 }, colorScheme: theme });
   p.setDefaultTimeout(3200);
   p.on('pageerror', err => errors.push(err.message));
-  await p.addInitScript(fixture + `\n;localStorage.setItem('tazuna.theme','${theme}');`);
+  await p.addInitScript(fixture + `\n;localStorage.setItem('tazuna.theme','${theme}');localStorage.setItem('tazuna.terminal-at','side');`);
   await p.goto(url);
   const wait = (ms = 240) => p.waitForTimeout(ms), key = async k => { await p.keyboard.press(k); await wait(); };
   const click = async el => { await el.first().click(); await wait(); };
@@ -76,7 +76,7 @@ async function run(browser, theme) {
     if(input==='Infinity') await snap('cap',true); if(input==='') await snap('uncap');
   }
   await key('Escape');await click(by('button[title="Model and effort"]'));await snap('models',true);
-  for(const filter of ['Plan','Loopback','Servers']) {
+  for(const filter of ['Plan','Local','Servers']) {
     const tab=named(filter,'tab');if(await tab.isVisible()) await click(tab);
     const picker=by('.tz-pop:has(input[aria-label="Search models and providers"])');const text=await picker.locator('.scroll-pt-7').innerText();
     check('filter '+filter,await tab.isVisible() && (filter==='Plan' ? !text.includes('Office server') && text.includes('on your plan') : text.includes('Local studio') && text.includes('Office server')===(filter==='Servers')));
@@ -123,19 +123,19 @@ async function run(browser, theme) {
   await p.evaluate(()=>window.noDiff=true);await click(review.getByText('Branch',{exact:true}));await snap('review-fail'); check('review load failure visible',await named('Retry').isVisible());
   await p.evaluate(()=>window.noDiff=false); if(await named('Retry').isVisible()){ await click(named('Retry'));check('diff recovers',await viewed.isVisible()); }
   await key('Escape');await p.setViewportSize({width:1440,height:900});await wait();
-  await click(by('button[data-panel]'));await snap('work',true);
+  await click(by('button[data-panel=true]'));await snap('work',true);
   await click(by('#tz-panel-tab-term'));await wait(440); await snap('terminal');
   await click(named('New terminal'));await wait();check('second terminal',await p.locator('[aria-label=Terminals] [role=tab]').count()===2);
   await key('F6');await key('ArrowLeft');await key('Delete');await wait();check('close leaves sibling',await p.locator('[aria-label=Terminals] [role=tab]').count()===1);
   await click(by('#tz-panel-tab-subs'));await wait();await snap('empty-agents');
-  await click(by('button[data-panel]')); await open('Bump the TLS');await wait(720); await msg.fill('yes please wait');await snap('approval',true);
+  await click(by('button[data-panel=true]')); await open('Bump the TLS');await wait(720); await msg.fill('yes please wait');await snap('approval',true);
   check('typing never approves',await p.evaluate(()=>!window.calls.some(([,a])=>a.msg?.op==='answer')));
   await key('Shift+Tab');check('reverse tab enters approval',await p.evaluate(()=>!!document.activeElement.closest('[data-asking]')));
   await p.close();
 }
 (async()=>{
   if(dest)fs.mkdirSync(dest,{recursive:true});
-  const b=await require(process.env.PW||'playwright')[process.env.ENGINE||'chromium'].launch();
+  const b=require('./tiles.cjs')(await require(process.env.PW||'playwright')[process.env.ENGINE||'chromium'].launch(),check);
   try{for(const theme of ['light','dark']) await run(b,theme)}finally{
     await b.close();const n=results.filter(x=>x[1]).length;
     console.log(n+'/'+results.length,'checks',errors.length,'page errors',Object.keys(audit).length,'audits');

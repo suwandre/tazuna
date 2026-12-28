@@ -674,7 +674,7 @@ fn public_only(url: &str) -> Result<(), String> {
         }
     };
     match addrs.iter().find(|ip| private(ip)) {
-        Some(ip) => Err(format!("{url}: {host} is {ip}, a local or private address: fetch only reaches the public web")),
+        Some(ip) => Err(format!("{url}: {host} is {ip}, a local or private address: fetch only reaches the public web (for a page of this computer: the browser tool where there is one, or curl)")),
         None if addrs.is_empty() => Err(format!("{url}: {host} does not resolve")),
         None => Ok(()),
     }

@@ -280,7 +280,7 @@ const setups = {
 
 (async () => {
   if (!url) throw new Error('usage: node review/navigation.cjs URL');
-  const browser = await require(process.env.PW || 'playwright')[engine].launch();
+  const browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check);
   const run = async ([name, part]) => {
     const t = await open(browser, setups[name]);
     try { await part(t); } catch (e) { check(`${name} ran to its end`, false, String(e).split('\n').slice(0, 3).join(' ')); }

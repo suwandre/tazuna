@@ -440,6 +440,15 @@ pub fn provider_name(url: &str, var: &str) -> String {
         .map_or_else(|| host_of(url).to_string(), |l| l.name.to_string())
 }
 
+/// A provider's name for a sentence about it ("OpenRouter refused the key"), a model server's as it was given. None where
+/// there is only an address: the sentence says "the provider" then.
+pub fn said_name(url: &str, var: &str) -> Option<String> {
+    if model_servers::is_key(var) {
+        return model_servers::get(var).filter(|s| s.url == url).map(|s| s.name).filter(|n| !n.is_empty());
+    }
+    Some(provider_name(url, var)).filter(|n| n != host_of(url))
+}
+
 /// `/model`'s providers in their order (Claude, SubRouter, Mortera, Mistral, then the rest as they come), each with its
 /// rows' indices.
 pub fn providers(cs: &[Choice]) -> Vec<(String, Vec<usize>)> {
@@ -1464,7 +1473,12 @@ pub fn runs_on(c: &Choice, model: &str) -> bool {
 pub fn id_of(model: &str) -> String {
     let m = model.trim();
     let m = m.split_once('@').filter(|(peer, _)| peer.len() == 40 && peer.chars().all(|c| c.is_ascii_hexdigit())).map_or(m, |(_, id)| id);
-    m.rsplit('/').next().unwrap_or(m).to_lowercase().replace(['.', '_'], "-")
+    let id = m.rsplit('/').next().unwrap_or(m).to_lowercase().replace(['.', '_'], "-");
+    // the maker written before the family with a dash for the slash ("zai-glm-5-3-flash"): "GLM-5.3 Flash" stood twice in
+    // /model, with 2 providers and with 30 (review 55)
+    const MAKERS: [(&str, &str); 14] = [("z-ai-", "glm"), ("zai-org-", "glm"), ("zai-", "glm"), ("moonshotai-", "kimi"), ("openai-", "gpt"), ("anthropic-", "claude"), ("google-", "gem"),
+        ("deepseek-ai-", "deepseek"), ("x-ai-", "grok"), ("xai-", "grok"), ("meta-", "llama"), ("minimaxai-", "minimax"), ("mistralai-", "mistral"), ("xiaomi-", "mimo")];
+    MAKERS.iter().find_map(|(maker, family)| id.strip_prefix(maker).filter(|r| r.starts_with(family))).map(String::from).unwrap_or(id)
 }
 
 /// A route's effort levels in a few words, as the window's `levelsText`: "effort low, high, max", "effort none, low to max"
@@ -2087,6 +2101,13 @@ pub fn refresh_local() -> bool {
     changed
 }
 
+/// Whether a program listens at `url`, an address of this computer: one that does is there at once. Windows tries a closed port
+/// again for two seconds: asked for a list one after the other, the four held up the start by six where Claude cannot run.
+fn listens(url: &str) -> bool {
+    let at = url.trim_start_matches("http://").split('/').next().unwrap_or_default();
+    at.parse().map_or(true, |a| std::net::TcpStream::connect_timeout(&a, std::time::Duration::from_millis(250)).is_ok())
+}
+
 /// Each of `servers` that answers with a list (and names the owner it must): {name: {url, data}}.
 /// No key goes with the probe: whatever answers on those ports gets none before it is known to be the server (a server that
 /// wants one is not found, and its models are set up by hand). Ollama's models that run elsewhere (a cloud model, or one
@@ -2095,7 +2116,9 @@ fn probe_local(servers: &[(&str, &str, &str, &str)]) -> Value {
     let http: ureq::Agent = ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_millis(1500))).build().into();
     let get = |url: String| http.get(url).call().ok().and_then(|mut r| r.body_mut().read_to_string().ok()).and_then(|t| serde_json::from_str::<Value>(&t).ok());
     let mut found = serde_json::Map::new();
-    for (name, url, _, owner) in servers {
+    // (all asked at once whether anything is there, off the start's path or on it: see `listens`)
+    let there: Vec<bool> = std::thread::scope(|t| servers.iter().map(|(_, url, ..)| t.spawn(|| listens(url))).collect::<Vec<_>>().into_iter().map(|t| t.join().unwrap_or(false)).collect());
+    for ((name, url, _, owner), _) in servers.iter().zip(there).filter(|(_, there)| *there) {
         let Some(mut v) = get(format!("{url}/models")) else { continue };
         if *name == "Ollama" {
             let tags = get(format!("{}/api/tags", url.trim_end_matches("/v1"))).unwrap_or_default();
@@ -3460,6 +3483,17 @@ pub fn claude_row(cs: &[Choice], model: &str) -> Option<Choice> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_model_has_one_id_however_its_maker_is_written() {
+        // "GLM-5.3 Flash" stood twice in /model: two providers write the maker with a dash (review 55)
+        for m in ["glm-5.3-flash", "GLM-5.3-Flash", "z-ai/glm-5.3-flash", "zai-glm-5-3-flash", "z-ai-glm-5.3-flash", "zai-org-GLM-5.3-Flash", "zai-org/GLM-5.3-Flash"] {
+            assert_eq!(id_of(m), "glm-5-3-flash", "{m}");
+        }
+        assert_eq!([id_of("openai-gpt-oss-120b"), id_of("anthropic-claude-opus-5.6"), id_of("moonshotai-kimi-k2.5"), id_of("deepseek-ai-DeepSeek-V4")], ["gpt-oss-120b", "claude-opus-5-6", "kimi-k2-5", "deepseek-v4"].map(String::from));
+        // a maker's name that is the model's own stays, and a suffix is another model
+        assert_eq!([id_of("openai-whisper"), id_of("meta-prompt-7b"), id_of("google-t5"), id_of("glm-5.3-flash:free")], ["openai-whisper", "meta-prompt-7b", "google-t5", "glm-5-3-flash:free"].map(String::from));
+    }
+
     /// A plan's address runs with no price listed (the plan pays); an address that is not all plans, or unknown, does not.
     /// A key as it is typed and as a provider answers it: what cannot be one is told before anything is sent; only a clear
     /// no counts as refused, and only a list that is closed without the key says it is good.
@@ -3952,10 +3986,11 @@ mod tests {
             let seen = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
             let log = seen.clone();
             std::thread::spawn(move || {
-                for c in server.incoming().take(2) {
+                for c in server.incoming().take(3) {
                     let mut c = c.unwrap();
                     let mut buf = [0u8; 4096];
                     let n = c.read(&mut buf).unwrap();
+                    if n == 0 { continue } // (asked whether it is there)
                     let req = String::from_utf8_lossy(&buf[..n]).to_string();
                     let body = if req.starts_with("GET /api/tags ") { tags } else { models };
                     log.lock().unwrap().push_str(&req);
@@ -3968,13 +4003,13 @@ mod tests {
         let (ollama, asked) = stub(r#"{"object":"list","data":[{"id":"qwen3-coder:30b","owned_by":"library"},{"id":"gpt-oss:120b-cloud","owned_by":"library"},{"id":"nomic-embed-text:latest","owned_by":"library"},{"id":"glm-4.6:cloud","owned_by":"library"},{"id":"my-coder:latest","owned_by":"library"}]}"#,
             r#"{"models":[{"name":"qwen3-coder:30b","model":"qwen3-coder:30b"},{"name":"my-coder:latest","model":"my-coder:latest","remote_model":"glm-4.6","remote_host":"https://ollama.com:443"}]}"#);
         let (other, _) = stub(r#"{"data":[{"id":"gpt-6","owned_by":"openai"}]}"#, "{}");
-        let closed = { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); format!("http://{}/v1", l.local_addr().unwrap()) };
+        let closed = || -> &'static str { let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap(); Box::leak(format!("http://{}/v1", l.local_addr().unwrap()).into_boxed_str()) };
         let t = std::time::Instant::now();
         // a key variable that is set (HOME): the probe still sends no key to whatever answers on the port
         let found = probe_local(&[("Ollama", Box::leak(ollama.into_boxed_str()), SET, ""),
                                   ("llama.cpp", Box::leak(other.into_boxed_str()), SET, "llamacpp"),
-                                  ("vLLM", Box::leak(closed.into_boxed_str()), "TAZUNA_TEST_NO_SUCH_KEY", "vllm")]);
-        assert!(t.elapsed() < std::time::Duration::from_secs(2), "no waiting on a closed port");
+                                  ("vLLM", closed(), "TAZUNA_TEST_NO_SUCH_KEY", "vllm"), ("LM Studio", closed(), SET, ""), ("A third", closed(), SET, "")]);
+        assert!(t.elapsed() < std::time::Duration::from_secs(1), "no waiting on closed ports: {:?}", t.elapsed());
         assert_eq!(found.as_object().unwrap().keys().collect::<Vec<_>>(), ["Ollama"], "a gateway on llama.cpp's port is not llama.cpp");
         let asked = asked.lock().unwrap().to_lowercase();
         assert!(asked.contains("get /v1/models ") && asked.contains("get /api/tags ") && !asked.contains("authorization"), "{asked}");

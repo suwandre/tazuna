@@ -13,6 +13,12 @@ export function Parts({ items, className }: { items: (ReactNode | string | null 
   return <span className={className}>{shown.map((x, i) => <Fragment key={i}>{i > 0 && <Sep />}{x}</Fragment>)}</span>;
 }
 
+/** The same on a line that may wrap, each item whole: the hairline goes with the item after it and is out of sight where that
+ * one begins a line (it stood alone at the start of the second line, review 55). */
+export const WrapParts = ({ items }: { items: (ReactNode | false | null | undefined)[] }) => (
+  <span className="min-w-0 overflow-x-clip"><span className="tz-parts">{items.filter((x) => x !== null && x !== undefined && x !== false && x !== "").map((x, i) => <span key={i}>{x} </span>)}</span></span>
+);
+
 /** Lines added and removed, "+3 −1", in the result colours; a side with nothing is left out, never "+3 −0" (design review
  * 12). */
 export const Counts = ({ added, removed, className = "" }: { added: number; removed: number; className?: string }) => <>

@@ -767,8 +767,11 @@ pub fn command_menu(prefix: &str, commands: &[String], mine: &[(String, String)]
     let starts = all.iter().filter(|c| c.starts_with(&p));
     let inside = all.iter().filter(|c| !c.starts_with(&p) && c.contains(&p));
     let mut rows: Vec<(String, String)> = starts.chain(inside).map(|c| (format!("/{c}"), about(c))).collect();
-    // stable: the matches' order within each group; the way out last, where "/ex" and enter meant /explorer
-    rows.sort_by_key(|r| (claude_row(&r.1).is_some(), r.0 == "/exit"));
+    // the ones used every day first, then by name; the way out last, where "/ex" and enter meant /explorer. From A to Z the
+    // list opened on /add-dir, /agent and /bad (review 55)
+    const FIRST: [&str; 14] = ["/model", "/effort", "/new", "/resume", "/compact", "/diff", "/mode", "/usage", "/review", "/rewind", "/copy", "/mcp", "/login", "/keys"];
+    // (a name typed whole is the one meant: "/mode" and enter opened /model)
+    rows.sort_by_key(|r| (r.0[1..] != p, claude_row(&r.1).is_some(), r.0 == "/exit", !r.0[1..].starts_with(&p), FIRST.iter().position(|f| *f == r.0).unwrap_or(FIRST.len())));
     rows.truncate(60);
     rows
 }
@@ -851,7 +854,12 @@ mod tests {
         assert_eq!(super::command_menu("my", &cmds, &[])[0].1, "Claude: a command or skill");
         // tazuna's own first (/compact among them: the own loop's too), then Claude's
         let all: Vec<String> = super::command_menu("", &cmds, &[]).into_iter().map(|r| r.0).collect();
-        assert_eq!(all, ["/compact", "/diff", "/model", "/new", "/review", "/my-skill", "/security-review"]);
+        assert_eq!(all, ["/model", "/new", "/compact", "/diff", "/review", "/my-skill", "/security-review"], "the everyday ones first");
+        let own: Vec<String> = crate::session::OWN_COMMANDS.map(String::from).to_vec();
+        let named = |p: &str| super::command_menu(p, &own, &[]).into_iter().map(|r| r.0).collect::<Vec<_>>();
+        assert_eq!((named("")[..3].to_vec(), named("").last().unwrap().as_str()), (["/model", "/effort", "/new"].map(String::from).to_vec(), "/exit"));
+        assert_eq!([&named("mode")[0], &named("mod")[0], &named("exit")[0]], ["/mode", "/model", "/exit"], "a name typed whole comes first");
+        assert_eq!(named("re")[..4], ["/resume", "/review", "/rewind", "/recall"].map(String::from), "by use, then by name, then those that only hold it");
         // the user's own command: its description, and claude's plugin name for it left out
         let with = [cmds.clone(), vec!["tazuna:standup".into()]].concat();
         let m = super::command_menu("st", &with, &[("standup".into(), "Write today's standup".into())]);

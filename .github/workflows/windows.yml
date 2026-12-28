@@ -9,10 +9,15 @@ name: windows
 on:
   push:
     branches: [main]
-    paths: ["src/**", "desktop/phone/**", "relay/**", "accounts/**", "bench/phone_*", "bench/relay_*", "bench/sync_*", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
+    paths: ["src/**", "desktop/phone/**", "desktop/src/lib/**", "desktop/src-tauri/**", "relay/**", "accounts/**", "bench/phone_*", "bench/relay_*", "bench/sync_*", "bench/browser/**", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
   workflow_dispatch:
+    inputs:
+      only:
+        description: "one job alone (build, window, phone, browser)"
+        default: ""
 jobs:
   build:
+    if: ${{ !inputs.only || inputs.only == 'build' }}
     runs-on: windows-latest
     steps:
       # the whole repo: also checks that every path in it is valid on Windows
@@ -24,7 +29,29 @@ jobs:
           name: tazuna-windows
           path: target/release/tazuna.exe
           retention-days: 7
+  # The desktop's own tests: what its page asks the program behind it for, files and folders, the terminal. They ran nowhere
+  # by themselves until 0.19.0, and Settings > Phone went out in 0.18.0 with every command of it refused, though a test here
+  # says so.
+  window:
+    if: ${{ !inputs.only || inputs.only == 'window' }}
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: npm ci && npm run build
+        working-directory: desktop
+      # (Tauri wants the program the app carries to be there; the tests do not start it)
+      - run: |
+          mkdir -p binaries && touch "binaries/tazuna-$(rustc -vV | sed -n 's/^host: //p').exe"
+          cargo test
+        working-directory: desktop/src-tauri
   phone:
+    if: ${{ !inputs.only || inputs.only == 'phone' }}
     strategy:
       fail-fast: false
       matrix:
@@ -55,3 +82,50 @@ jobs:
         run: npm ci --prefix relay && node bench/relay_check.mjs
       - if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: cargo test --features page
+  # The browser in the real window with the system's own page engine, asked what it shows and pressed as a user would, with a
+  # stand-in for the model (bench/browser/window.mjs). The Mac's runs by hand on a Mac.
+  browser:
+    if: ${{ !inputs.only || inputs.only == 'browser' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-22.04]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      ONE_BY_ONE: 1
+      ALL: 1
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf \
+            xvfb openbox dbus-x11 x11-utils xdotool imagemagick libgl1-mesa-dri libegl1
+      - run: npm ci
+        working-directory: desktop
+      # (a runner's screen is smaller than the window)
+      - if: runner.os == 'Windows'
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - if: runner.os == 'Windows'
+        run: OUT="$RUNNER_TEMP/window" node bench/browser/window.mjs
+      - if: runner.os == 'Linux'
+        run: |
+          export OUT="$RUNNER_TEMP/window" LIBGL_ALWAYS_SOFTWARE=1
+          xvfb-run -a -s "-screen 0 1440x900x24" dbus-run-session -- sh -c 'openbox & sleep 1; exec node bench/browser/window.mjs'
+      - if: ${{ !cancelled() }}
+        run: node bench/core_start.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
+      - if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: window-${{ runner.os }}
+          path: ${{ runner.temp }}/window/*.png
+          if-no-files-found: ignore
+          retention-days: 7

@@ -1,5 +1,6 @@
-// The work panel's Terminal tab (design review 14, S2-a of mockups/v14.html), loaded only when the tab first opens (xterm.js
-// in a chunk of its own). Sessions per folder (lib/terms.ts) as tabs with + and ×, each a real PTY running the user's login
+// The terminal: along the foot of the conversation, as wide as it is (review 55: at the work panel's 300 px every line of a
+// test run or of `ls -la` broke), or in the work panel as its Terminal tab (design review 14, S2-a of mockups/v14.html),
+// whichever you choose. Loaded only when it first opens (xterm.js in a chunk of its own). Sessions per folder (lib/terms.ts) as tabs with + and ×, each a real PTY running the user's login
 // shell (src-tauri/src/pty.rs). A session starts only when asked for (the Terminal tab or "Open terminal here" pressed, +),
 // and only then does the keyboard go to it. Stop interrupts what runs in front of the shell; what takes no notice can then be
 // killed (Force stop). A shell that was killed, or was over as it started, stays with its output and says so. Drawn in the
@@ -9,11 +10,12 @@ import { FitAddon } from "@xterm/addon-fit";
 import { Terminal as XTerm, type ITheme } from "@xterm/xterm";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
-import { ChevronDown, ChevronUp, ClipboardPaste, Copy, LoaderCircle, Plus, Search, SquareTerminal, SquareX, X } from "lucide-react";
+import { ChevronDown, ChevronUp, ClipboardPaste, Copy, LoaderCircle, PanelBottom, PanelRight, Plus, Search, SquareTerminal, SquareX, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { core } from "../lib/tazuna";
 import { endSaid, keyOf, label, takeAsk, terms, useAsk, useElsewhere, useTerms } from "../lib/terms";
 import { toast } from "../lib/toast";
+import { keysOf } from "../lib/types";
 import { PopMenu, menuItem, quietButton, rovingKeys } from "./Controls";
 
 type Live = { term: XTerm; fit: FitAddon; host: HTMLDivElement; opened: boolean; /** something was typed or pasted into it */ typed: boolean };
@@ -168,10 +170,10 @@ function pasteAfter(l: Live) {
   setTimeout(() => { l.host.removeEventListener("paste", on, true); if (!came) pasteTo(l, true); }, 80);
 }
 
-/** What goes past the terminal: F6, which leaves it for its session tab, and on a Mac the window's ⌘ shortcuts. Every other
- * key is the shell's, as in a terminal (Tab, Esc, and elsewhere Ctrl+K, N, O and \ too): out of it by F6, the window's
- * Ctrl shortcuts work again. */
-const appKey = (e: KeyboardEvent) => e.key === "F6" || (mac && e.metaKey);
+/** What goes past the terminal: F6, which leaves it for its session tab, on a Mac the window's ⌘ shortcuts, and two no shell
+ * has a use for: Ctrl+Tab (the next conversation) and Ctrl+` (the terminal away). Every other key is the shell's, as in a
+ * terminal (Tab, Esc, and elsewhere Ctrl+K, N, O and \ too): out of it by F6, the window's Ctrl shortcuts work again. */
+const appKey = (e: KeyboardEvent) => e.key === "F6" || (mac && e.metaKey) || (e.ctrlKey && !e.altKey && (e.key === "Tab" || e.key === "`" || e.code === "Backquote"));
 
 /** The terminal's keys that are the app's: true passes one to the shell. Copy and paste are each platform's own: ⌘C and ⌘V on a
  * Mac; Ctrl+Shift+C and V elsewhere, and on Windows, as its own terminal has them, Ctrl+V, and Ctrl+C where text is selected
@@ -262,7 +264,12 @@ const refused = (e: unknown) => { if (/not reading/.test(String(e))) toast("Inpu
 const cannot = (why: string) => { const gone = why.match(/^no such folder: (.*)$/s); return gone ? <>This folder is not there any more: <span className="[overflow-wrap:anywhere]">{gone[1]}</span></> : <>Could not start a terminal: {why}</>; };
 const name = (folder: string | null) => (folder ? folder.split(/[\\/]/).filter(Boolean).pop() ?? folder : "~");
 
-export default function TerminalPane({ folder }: { folder: string | null }) {
+export default function TerminalPane({ folder, at = "side", onMove, onHide }: { folder: string | null;
+  /** at the conversation's foot, on a ground of its own, or in the work panel; its button moves it to the other */
+  at?: "side" | "bottom"; onMove?: (to: "side" | "bottom") => void;
+  /** put away (what runs in it goes on) */
+  onHide?: () => void }) {
+  const foot = at === "bottom";
   const key = keyOf(folder), t = useTerms(key), asks = useAsk(), box = useRef<HTMLDivElement>(null);
   const on = t.list.find((s) => s.id === t.on), elsewhere = useElsewhere(key);
   // a session running a command is closed on a second ask (×, Delete or ⌘W again within a few seconds): the first one says
@@ -366,7 +373,7 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
     };
   }, [t.on, t.list, sure]);
   const pick = (id: number) => { focusNext.current = true; terms.choose(key, id); };
-  const at = t.list.findIndex((s) => s.id === t.on), many = t.list.length > 2;
+  const nth = t.list.findIndex((s) => s.id === t.on), many = t.list.length > (foot ? 5 : 2);
   // more tabs than fit: the row fades where it goes on (cut clean, the rest looked closed)
   const [cut, setCut] = useState("");
   const edges = () => {
@@ -381,7 +388,7 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
     edges();
   }, [t.list, t.on, sure]);
   return (
-    <div className="flex min-h-0 flex-1 flex-col gap-2 pb-4">
+    <div className={`flex min-h-0 flex-1 flex-col ${foot ? "gap-1 px-3 pb-2 pt-[7px]" : "gap-2 pb-4"}`}>
       <div className="flex h-7 min-w-0 flex-none items-center gap-1">
         {/* the arrows, Home and End move between sessions, Delete (⌘⌫ on a Mac) closes the chosen one (Esc takes back its
             question) */}
@@ -389,7 +396,7 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
           onKeyDown={(e) => {
             if (e.key === "Delete" || (e.key === "Backspace" && e.metaKey)) { e.preventDefault(); if (t.on != null) shut(t.on, true); }
             else if (e.key === "Escape" && sure != null) { e.preventDefault(); e.stopPropagation(); setSure(null); }
-            else rovingKeys(e, t.list.map((s) => s.id), at, (id) => { setSure(null); terms.choose(key, id); });
+            else rovingKeys(e, t.list.map((s) => s.id), nth, (id) => { setSure(null); terms.choose(key, id); });
           }}>
           {t.list.map((s) => {
             const chosen = s.id === t.on, whole = label(s, name(folder)), name_ = label(s, name(folder), many && !chosen), asking = sure === s.id;
@@ -417,6 +424,10 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
         {/* while something runs (Windows' console does not say, so there always) */}
         {on && !on.ended && (on.running || windows) && <button onClick={() => interrupt(on.id)} title={stop === "stuck" ? `${on.running} did not stop. This ends it at once: what it has not saved is lost` : "Stop (Ctrl+C)"}
           className={`${quietButton} flex flex-none items-center gap-1.5 whitespace-nowrap py-0.5 text-[12px] ${stop === "stuck" ? "!text-bad" : ""}`}><span aria-hidden="true" className="size-[9px] rounded-[1.5px] bg-current" />{stop === "stuck" ? "Force stop" : "Stop"}</button>}
+        {onMove && <button onClick={() => { handOn = true; onMove(foot ? "side" : "bottom"); }} aria-label={foot ? "Move it to the work panel" : "Move it under the conversation"} title={foot ? "Move it to the work panel" : "Move it under the conversation"}
+          className="grid size-[26px] flex-none place-items-center rounded-md text-faint hover:text-ink">{foot ? <PanelRight size={14} strokeWidth={1.5} /> : <PanelBottom size={14} strokeWidth={1.5} />}</button>}
+        {onHide && <button onClick={onHide} aria-label="Hide the terminal" title={`Hide the terminal (${keysOf("⌘J")}). What runs in it goes on`}
+          className="grid size-[26px] flex-none place-items-center rounded-md text-faint hover:text-ink"><ChevronDown size={15} strokeWidth={1.5} /></button>}
       </div>
       {/* by the tabs, never over the terminal's lines: why the shell shown is gone (its output stays), or why another one could
           not start beside it */}
@@ -430,7 +441,7 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
       )}
       <div role="tabpanel" id="tz-term-panel" aria-labelledby={on ? `tz-term-tab-${on.id}` : undefined} aria-description="F6 leaves the terminal"
         onContextMenu={(e) => { if (!t.list.length) return; e.preventDefault(); setCtxMenu({ x: e.clientX, y: e.clientY }); }}
-        className="relative min-h-0 flex-1 overflow-hidden rounded-[10px] border border-line bg-term py-2.5 pl-3 pr-1">
+        className={`relative min-h-0 flex-1 overflow-hidden ${foot ? "pl-1" : "rounded-[10px] border border-line bg-term py-2.5 pl-3 pr-1"}`}>
         {findOpen && (
           <div role="search" data-esc-own onKeyDown={(e) => {
             if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); setFindOpen(false); activeLive?.term.clearSelection(); activeLive?.term.focus(); }
@@ -453,7 +464,7 @@ export default function TerminalPane({ folder }: { folder: string | null }) {
           <button role="menuitem" disabled={!!on?.ended} onClick={() => { if (activeLive) pasteTo(activeLive, false); setCtxMenu(null); activeLive?.term.focus(); }} className={menuItem}><ClipboardPaste size={14} strokeWidth={1.5} className="text-muted" />Paste</button>
           <button role="menuitem" onClick={() => { setCtxMenu(null); openFind(); }} className={menuItem}><Search size={14} strokeWidth={1.5} className="text-muted" />Find in terminal</button>
         </PopMenu>}
-        {!t.list.length && !opening && <div className="absolute inset-0 flex flex-col items-start gap-2 px-3 py-2.5 text-[12.5px] text-muted">
+        {!t.list.length && !opening && <div className={`absolute inset-0 flex flex-col items-start gap-2 py-2.5 text-[12.5px] text-muted ${foot ? "px-1" : "px-3"}`}>
           <span role="status">{failed ? cannot(failed) : "No terminal open"}
             {/* terminals left open in other folders: they come back with a conversation there */}
             {elsewhere > 0 && <span className="block text-faint">{elsewhere === 1 ? "1 open in another folder" : `${elsewhere} open in other folders`}</span>}</span>

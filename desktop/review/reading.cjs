@@ -47,7 +47,10 @@ async function open(browser, { w = 1440, h = 900 } = {}) {
   const wait = (ms) => p.waitForTimeout(ms);
   return { p, context, wait, errors, k: p.keyboard,
     put: (blocks, activity) => p.evaluate(([b, a]) => window.__put(b, a), [blocks, activity]),
-    up: async (by) => { await p.evaluate((by) => { const c = window.__box(); c.scrollTop = c.scrollHeight - c.clientHeight - by; }, by); await wait(120); },
+    // (off its end by the wheel first, as a reader goes: a place set by a script is taken back when the page is drawn before
+    // the scroll's event, one run in five of a busy WebKit)
+    up: async (by) => { if (by) { const c = await p.locator(S).boundingBox(); await p.mouse.move(c.x + c.width / 2, c.y + c.height / 2); await p.mouse.wheel(0, -40); await wait(120); }
+      await p.evaluate((by) => { const c = window.__box(); c.scrollTop = c.scrollHeight - c.clientHeight - by; }, by); await wait(120); },
     mark: () => p.evaluate(() => window.__mark()), at: () => p.evaluate(() => (window.__at.isConnected ? window.__at.getBoundingClientRect().top : 'gone')), gap: () => p.evaluate(() => window.__gap()) };
 }
 
@@ -64,7 +67,7 @@ const parts = {
     await t.put(turns(30)); await t.wait(200); await away(); near('left at its end: opened at its end', await t.gap(), 0);
     await t.up(9000); let was = await seen(); await away(); there('left while reading further up: the same line in the same place', await seen(), was);
     await t.p.getByRole('button', { name: /earlier messages/ }).first().evaluate((e) => e.click()); await t.wait(200); await t.p.evaluate(() => { const c = window.__box(); c.scrollTop = 1500; }); await t.wait(150); was = await seen(); check('in a message drawn on request', was[0] < 18, was);
-    await away(); there('and there too', await seen(), was); for (let i = 0; i < 4; i++) await away(); there('five times over: no creeping', await seen(), was); await t.put([]); await t.wait(150); await t.put(turns(30)); await t.wait(200); there('its core started again: the same', await seen(), was);
+    await away(); there('and there too', await seen(), was); for (let i = 0; i < 4; i++) await away(); there('five times over: no creeping', await seen(), was); await t.put([]); await t.wait(150); await t.put(turns(30)); await t.wait(700); there('its core started again: the same', await seen(), was);
     await t.p.evaluate(() => window.dispatchEvent(new Event('tazuna-sent'))); await t.wait(200); near('a message sent: to the end', await t.gap(), 0); await away(); near('and it stays there', await t.gap(), 0);
   },
   // an answer a few characters at a time: no raw mark is seen, it never gets shorter, no word is drawn and then moved
@@ -124,6 +127,29 @@ const parts = {
     await t.put([...turns(3)]); await t.wait(500); await t.up(0); const last = t.p.locator(`${S} button[aria-expanded]`, { hasText: 'Worked' }).last(); await last.scrollIntoViewIfNeeded(); await t.wait(200);
     const y0 = (await last.boundingBox()).y; await last.click(); await t.wait(700); near('and in a long page too', (await last.boundingBox()).y, y0); await last.click(); await t.wait(700); near('and shut under it', (await last.boundingBox()).y, y0, 2);
   },
+  // up the page while a reply is written, a new view each 50 ms: WebKit tells of a scroll a frame or more after it, and by then
+  // the page was back at its end (the wheel two times of three, PageUp nearly always, a match of the find bar in both engines)
+  async rise(t) {
+    const base = [...turns(12), ask('And now?')], text = long(60000), write = (base) => t.p.evaluate(([base, text]) => { let i = 4000; clearInterval(window.__write); window.__write = setInterval(() => { i += 12; window.__put([...base, { kind: 'text', text: text.slice(0, i), live: true }], 'Writing'); }, 50); }, [base, text]);
+    await t.put([...base, say(text.slice(0, 4000), true)], 'Writing'); await t.wait(400); await write(base);
+    const c = await t.p.locator(S).boundingBox(); await t.p.mouse.move(c.x + c.width / 2, c.y + c.height / 2);
+    const end = async () => { await t.p.evaluate(() => window.dispatchEvent(new Event('tazuna-sent'))); await t.wait(180 + Math.random() * 60); };
+    const often = async (name, n, act, ms, least) => { const lost = []; for (let i = 0; i < n; i++) { await end(); await act(); await t.wait(ms); const g = await t.gap(); if (g < least) lost.push(g); } same(`while it is written, ${name}: up the page each time`, lost, []); };
+    const last = () => t.p.evaluate(() => [...document.querySelectorAll('[data-find-root] [data-msg]')].pop().focus({ preventScroll: true }));
+    await often('one turn of the wheel', 10, () => t.p.mouse.wheel(0, -90), 260, 80);
+    await often('PageUp', 4, async () => { await last(); await t.k.press('PageUp', { delay: 60 }); }, 500, 300); await often('Home', 3, async () => { await last(); await t.k.press('Home', { delay: 60 }); }, 700, 2000); await often('the arrow', 3, async () => { await last(); await t.k.press('ArrowUp', { delay: 100 }); }, 400, 30);
+    // exactly as far as it was turned, once
+    await end(); await t.p.mouse.wheel(0, -90); await t.wait(300); let y = await t.mark(); await t.wait(400); near('and it stays there', await t.at(), y);
+    await t.p.evaluate(() => window.dispatchEvent(new Event('tazuna-find'))); await t.wait(200); const input = t.p.locator('[role=search] input').first(); await input.fill('Question 11'); await t.wait(400);
+    await often('a match of the find bar', 3, async () => { await input.focus(); await t.k.press('Enter'); }, 1100, 800); await t.k.press('Escape');
+    // nothing above to go to, and a box in the page that goes up itself: the page follows on
+    await end(); await t.p.evaluate(() => { clearInterval(window.__write); }); await t.put([ask('q'), say('Short.', true)], 'Writing'); await t.wait(300); await t.p.mouse.wheel(0, -90); await t.wait(60); await t.put([ask('q'), say(text.slice(0, 5000), true)], 'Writing'); await t.wait(500);
+    near('turned up where nothing is above: it follows as the reply outgrows it', await t.gap(), 0, 2);
+    await write([ask('q')]); await t.wait(200); await t.p.evaluate(() => { const b = document.createElement('div'); b.id = 'own'; b.style.cssText = 'position:sticky;bottom:0;height:120px;overflow-y:auto'; b.innerHTML = '<div style="height:900px"></div>'; [...document.querySelectorAll('[data-find-root] [data-msg]')].pop().append(b); b.scrollTop = 700; });
+    await t.wait(200); const o = await t.p.locator('#own').boundingBox(); await t.p.mouse.move(o.x + o.width / 2, o.y + 30); let most = 0; for (let i = 0; i < 6; i++) { await t.p.mouse.wheel(0, -40); await t.wait(50); most = Math.max(most, await t.gap()); }
+    check('a box in the page turned up itself: the page follows all along', most <= 90 && (await t.p.evaluate(() => document.getElementById('own').scrollTop)) < 700, most); await t.wait(400); near('and after it', await t.gap(), 0, 70);
+    await t.p.evaluate(() => { clearInterval(window.__write); document.getElementById('own').remove(); });
+  },
   // a selection lives while the answer goes on, and the page does not run from under it
   async select(t) {
     const text = long(6000), at = (n) => t.put([ask('q'), say(text.slice(0, n), true)], 'Writing'), words = () => t.p.evaluate(() => getSelection().toString());
@@ -168,7 +194,16 @@ const parts = {
     const big = `$$${Array.from({ length: 40 }, (_, i) => `x_{${i}} + \\frac{a_{${i}}}{b}`).join(' + ')} = 0$$`;
     for (const [name, text] of Object.entries({ formula: big, 'formula in a line': `So $${big.slice(2, -2)}$ here.`, table: `|${' a long header |'.repeat(14)}\n|${'---|'.repeat(14)}\n|${' some `code/in/it` |'.repeat(14)}`, code: `\`\`\`\n${'x'.repeat(5000)}\n\`\`\``, word: 'w'.repeat(3000), quote: `> \`\`\`\n> ${'y'.repeat(900)}\n> \`\`\`` })) {
       await t.put([ask('q'), say(text)]); await t.wait(150);
-      same(`a wide ${name}`, await t.p.evaluate(() => { const c = window.__box(); return [c.scrollWidth - c.clientWidth, document.documentElement.scrollWidth - innerWidth]; }), [0, 0]);
+      same(`a wide ${name}`, await t.p.evaluate(() => { return [window.__wide(window.__box()), document.documentElement.scrollWidth - innerWidth]; }), [0, 0]);
+    }
+    // code and a table that get wider than the answer while they are written: marked in the frame they do (the Mac's engine
+    // then keeps no picture of all of them), nothing in them moves by it, and there is nothing to scroll down to
+    const rows = (n, more = '') => Array.from({ length: n }, (_, i) => `const row${i} = ${i};`).join('\n') + more, mark = engine === 'webkit', cells = (n, c = 3) => `|${' a head |'.repeat(c)}\n|${'---|'.repeat(c)}${`\n|${' some words |'.repeat(c)}`.repeat(n)}`;
+    const box = (sel) => t.p.evaluate(async (sel) => { await window.__drawn(); const e = [...document.querySelectorAll(sel)].at(-1), r = e.getBoundingClientRect(), in_ = e.querySelector('code > span, th'), s = [...document.querySelectorAll('.prose-answer .code-head [aria-pressed]')].at(-1); return { wide: e.hasAttribute('data-wide'), over: e.scrollWidth > e.clientWidth, down: e.scrollHeight - e.clientHeight, h: r.height, first: in_.getBoundingClientRect().top - r.top, wrap: s?.getAttribute('aria-pressed') }; }, sel);
+    for (const [name, sel, short, long, line] of [['code', '.prose-answer pre', `\`\`\`ts\n${rows(12)}`, `\`\`\`ts\n${rows(12, `\n// ${'far '.repeat(60)}`)}`, 1], ['a table', '.table-wrap', cells(4), cells(4, 30), 0]]) {
+      await t.put([ask('q'), say(short, true)], 'Writing'); const a = await box(sel); await t.put([ask('q'), say(long, true)], 'Writing'); const z = await box(sel);
+      same(`${name}: marked once it is wider`, [a.over, a.wide, z.over, z.wide], [false, false, true, mark]); same(`${name}: only sideways`, [a.down, z.down], [0, 0]); same(`${name}: its first line stays`, z.first, a.first);
+      if (line) { check(`${name}: a line more is a line more`, Math.abs(z.h - a.h - (a.h - 24) / 12) < 0.6, [a.h, z.h]); await t.p.getByRole('button', { name: 'Wrap' }).last().click(); const w = await box(sel); same('wrapped: no mark, nothing sideways', [w.wrap, w.over, w.wide], ['true', false, false]); }
     }
     await t.put([ask('q'), say(`Before.\n\n\`\`\`ts\n${Array.from({ length: 90 }, (_, i) => `const row${i} = ${i};`).join('\n')}\n\`\`\`\n\nAfter.`)]); await t.wait(200);
     await t.p.evaluate(() => { window.__box().scrollTop = 800; }); await t.wait(100);
@@ -202,7 +237,7 @@ const parts = {
 
 (async () => {
   if (!url) throw new Error('usage: node review/reading.cjs URL');
-  const browser = await require(process.env.PW || 'playwright')[engine].launch();
+  const browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check);
   try {
     await Promise.all(Object.entries(parts).filter(([name]) => !only || only.includes(name)).map(async ([name, run]) => {
       const t = await open(browser);

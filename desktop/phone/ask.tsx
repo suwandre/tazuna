@@ -6,10 +6,11 @@ import { stripCd } from "../src/lib/steps";
 import { Markdown } from "../src/lib/markdown";
 import { app, type Asking, type Brief } from "./app";
 import { Icon, nameOf, Sep } from "./bits";
+import { pageAsks } from "../src/lib/onpage";
 import { asks, writes } from "./say";
 import { Given } from "./step";
 
-export const headline = (a: Asking) => asks(a.tool, a.questions?.[0]?.question, a.plan != null);
+export const headline = (a: Asking) => a.page ? pageAsks(a.page, a.what, false, true).title : asks(a.tool, a.questions?.[0]?.question, a.plan != null);
 
 /** When each question was first seen here: one looked at again on another screen need not wait again. */
 const seen = new Map<string, number>();
@@ -35,14 +36,18 @@ function YesNo({ c, a, yes = "Allow", no = "Decline" }: { c: string; a: Asking; 
     <button className={`btn ${a.risky ? "" : "go"}`} disabled={!ready} onClick={() => void app.answer(c, a, { allow: true })}>{yes}</button></div>;
 }
 
+/** About a page in the browser on the computer: what it means, and the place it is about, as it looks there. */
+const OnPage = ({ a }: { a: Asking }) => <>{pageAsks(a.page!, a.what, false, true).note && <p className="sub in">{pageAsks(a.page!, a.what, false, true).note}</p>}{a.page!.shot && <img className="place" src={a.page!.shot} alt="The place on the page that would be pressed" />}</>;
+
 /** In the conversation, in place of the box. */
 export function Dock({ c, a, cwd, given }: { c: string; a: Asking; cwd: string; given?: { name: string; i: number } | null }) {
   if (a.questions?.length) return <Questions c={c} a={a} />;
+  const page = a.page && pageAsks(a.page, a.what, false, true);
   return (
     <div className="dock" role="dialog" aria-label={headline(a)}><h3>{headline(a)}</h3><Why a={a} />
-      {a.plan != null ? <div className="plan said"><Markdown text={a.plan} /></div> : writes(a.tool) ? <Edit c={c} given={given} what={a.what} /> : <Command what={a.what} cwd={cwd} />}
-      <YesNo c={c} a={a} yes={a.plan != null ? "Go ahead" : undefined} no={a.plan != null ? "Keep planning" : undefined} />
-      {!a.once && !a.risky && a.plan == null && <button className="link" onClick={() => void app.answer(c, a, { allow: true, always: true })}>Allow for this session</button>}
+      {a.plan != null ? <div className="plan said"><Markdown text={a.plan} /></div> : page ? <OnPage a={a} /> : writes(a.tool) ? <Edit c={c} given={given} what={a.what} /> : <Command what={a.what} cwd={cwd} />}
+      <YesNo c={c} a={a} yes={a.plan != null ? "Go ahead" : page?.yes} no={a.plan != null ? "Keep planning" : page?.no} />
+      {!a.once && !a.risky && a.plan == null && (!page || page.always) && <button className="link" onClick={() => void app.answer(c, a, { allow: true, always: true })}>{page?.always ?? "Allow for this session"}</button>}
     </div>
   );
 }
@@ -80,7 +85,7 @@ export function WaitCard({ b, title, folder, open }: { b: Brief; title: string; 
   return (
     <div className="wait">
       <button className="of" onClick={open}><span className="cut">{title}</span><Sep /><span>{folder}</span><span className="gap" /><Icon n="right" size={16} w={2} /></button>
-      {here ? <div className="in-card"><h3>{headline(a)}</h3><Why a={a} /><Command what={a.what} cwd={b.dir} /><YesNo c={c} a={a} /></div>
+      {here ? <div className="in-card"><h3>{headline(a)}</h3><Why a={a} />{a.page ? <OnPage a={a} /> : <Command what={a.what} cwd={b.dir} />}<YesNo c={c} a={a} yes={a.page ? pageAsks(a.page, a.what, false, true).yes : undefined} no={a.page ? pageAsks(a.page, a.what, false, true).no : undefined} /></div>
         : <button className="in-card" onClick={open}><h3>{headline(a)}</h3><span className="sub">{n ? `${n} answers to choose from, or your own` : a.plan != null ? "Read the plan, then say yes or no" : nameOf(a.what)}</span></button>}
     </div>
   );

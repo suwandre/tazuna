@@ -27,6 +27,56 @@ Open a folder and select a model. To add a provider, open **Settings → Provide
 conversations: `/desktop` in the terminal opens the one you are in there, and **Open conversation in CLI** in the folder's menu goes the other way.
 It can stay open in both. What you send in one shows in the other; while one works, the other keeps your message in the box.
 
+On the start page, the sentence under the message box says what goes with your first message: the project and branch, the model, and what it may do without asking.
+Click a word in it to change it.
+
+### The browser
+
+Ask for something on a page ("order the blue mug on …", "why does the button on my local page do nothing?") and the **Browser** tab opens in the work panel: tazuna reads, clicks and types there while you watch. `⌘⇧B` (`Ctrl+Shift+B`)
+opens it for you alone, and what is only read online still goes the cheaper way, without a page.
+
+- **Yours at any time.** Click into the page, or on **Take over**, and tazuna stops and waits. **Give it back** and it looks again and goes on.
+- **What is asked.** Each new site once, for the conversation or for good. Before something is sent, bought or deleted the place is marked and you decide; files are saved into the project after a yes. Your phone can answer too. With full access only signing in is left to you.
+- **Signing in** is yours: tazuna waits until you are in, and never sees or types a password. These sign-ins are apart from your own browser's; **More → Sites and sign-ins** forgets one. Some sites, Google's sign-in among them, may refuse a
+  browser that is not one of the big ones. Mind a site's own rules: some do not allow automation.
+- **Copying a design.** "Build this card with the same colours and movement" gets the page's own values, timings and curves included. It can save a page's pictures and sounds; whether you may use them is between you and their owner.
+- **Pick an element** (the arrow in the tab's bar) and it goes along with your next message.
+- **Files and small windows.** A file a page offers lands in your downloads folder. A sign-in's small window opens as one, and closes itself when it is done.
+- **Sizes.** More → Phone, Tablet or Desktop shows a page as wide as there.
+
+### Commit and open a pull request
+
+Open **Review** and press `c`, or choose **Commit…** in the work panel. Write what changed and why. The sentence beside the button says what it does, for example
+"Commit all 6 files to fix/retry-backoff, and push it to GitHub." Click its words to commit only what you staged, to start a new branch, to push, or to open a pull request.
+
+- **Write it for me** has a model write the message from the changes: Claude Haiku on your plan, or the conversation's own model on an API key.
+- Nothing is committed if a file changed after you looked at it. A key or password in the changes, or in earlier commits that would go along with a push, is shown to you first.
+- You can stop a commit. Your files, what was staged and the branch are then as they were.
+- **Undo** takes the commit back while nothing else came after it.
+- Pull requests need GitHub's [`gh`](https://cli.github.com), signed in once with `gh auth login`.
+
+### Share a receipt
+
+Click what an answer cost to see its receipt. **Copy** takes it as text. **Picture…** makes a picture of it, dark or light, to copy or save. The picture is drawn on
+your computer and sent nowhere. What you asked is left out unless you switch it on.
+
+### Keys
+
+| Task | macOS | Windows and Linux |
+| --- | --- | --- |
+| Next or previous conversation | `⌃Tab`, `⌃⇧Tab` | `Ctrl+Tab`, `Ctrl+Shift+Tab` |
+| The first nine conversations | `⌘1` to `⌘9` | `Ctrl+1` to `Ctrl+9` |
+| Review the changes | `⌃⇧G` | `Ctrl+Shift+G` |
+| The terminal | `⌘J` | `Ctrl+J` |
+| The browser | `⌘⇧B` | `Ctrl+Shift+B` |
+| The sidebar, the work panel | `⌘B`, `⌘\` | `Ctrl+B`, `Ctrl+\` |
+| Close what is on top, then the conversation, then the window | `⌘W` | `Ctrl+W` |
+| A new chat, from any app | `⌥Space` | `Ctrl+Alt+Space` |
+| All keys | `⌘/` | `Ctrl+/` |
+
+To change the key for a new chat, open **Settings → General**, click it and press the keys you want. While a reply, a command, a commit or a push runs, closing the window or quitting
+asks first; **Close when they are done** closes the window once they have finished.
+
 ## Sessions
 
 Use `tazuna -c` to continue the latest session in this repository, or `/resume` to choose one; `p` there pins it. `tazuna --resume ID`
@@ -114,6 +164,8 @@ See what tazuna used on all your computers, added up. Type `/sync` in the termin
 1. tazuna opens the web app, app.tazuna.fyi. A passkey signs you in: your fingerprint, face or PIN, no email and no password. The first time, it makes your account.
 2. Both show a number. If it is the same, say so on both: `y` in the terminal, **It is the same** in the desktop app and in the browser.
 
+New accounts are not open to everyone yet: for now you need one, or an invitation.
+
 From then on `/sync`, **Usage** in the desktop app and app.tazuna.fyi show all of them, or one. New runs arrive within five minutes, and when you close tazuna.
 
 | | |
@@ -198,7 +250,7 @@ An empty list disables the override. Omit `default`; tazuna adds it.
 
 tazuna reads the model's context size from the same list when a conversation starts: `context_length`, `max_model_len` (vLLM)
 or `meta.n_ctx` (llama.cpp). It keeps a quarter of it free for the reply, 16,384 tokens at most, and compacts the conversation
-before the rest is full (Settings › Auto-compact, 90% by default). A server that lists no size still works: the conversation
+before the rest is full (Settings › General › Auto-compact, 90% by default). A server that lists no size still works: the conversation
 is compacted once the server refuses a request or cuts a reply off. To set the size yourself, start tazuna with
 `TAZUNA_CONTEXT_WINDOW=65536`.
 
@@ -210,6 +262,7 @@ or changes no file, for example `--escalate claude-opus-5-5`.
 
 - In a Git project, the default `auto` mode can edit files and run commands. It asks about commands it recognizes as destructive. That check isn't a sandbox. Review changes with `/diff` or `git diff`.
 - Use `--mode ask` for approvals, `--mode plan` to plan without editing, or `Shift+Tab` to cycle modes. `full` skips approvals. Outside a Git repository, project sessions start in ask mode by default.
+- The desktop app opens a conversation in the mode you left it in. `full` comes back only while the window still shows it, never on another day.
 - `CLAUDE.md` and `AGENTS.md` can supply project instructions. Use `--no-project-instructions` to skip them. Only approve repository hooks and skills you trust.
 - API keys stored by tazuna aren't exported to the shell. Keys you export yourself can be visible to commands Claude runs. Plan logins and MCP credentials are stored separately in `~/.config/tazuna/logins/` and `~/.config/tazuna/mcp-auth/`.
 

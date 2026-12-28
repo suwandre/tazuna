@@ -263,7 +263,7 @@ const tests = {
     for (const [w, theme] of [[760, 'light'], [960, 'dark']]) {
       const s = await open(b, { uncommitted: say([file('packages/service/src/components/very/deep/folder/with-a-long-name.test.ts', [[1, '-a\n+b\n'], [90, '-c\n+d\n']], { facts: { staged: 1, pieces: [2, 0] }, from: 'packages/service/src/components/other/folder/with-a-long-name.ts' }), A('', { staged: 2 })]) }, { w, theme });
       const wide = await s.pane.evaluate((el) => [...el.querySelectorAll('*')].filter((x) => { const r = x.getBoundingClientRect(), p = el.getBoundingClientRect(); return r.width && (r.right > p.right + 1 || r.left < p.left - 1); }).length);
-      same(`nothing runs out of a ${w} px window`, [wide, await s.body.evaluate((el) => el.scrollWidth <= el.clientWidth)], [0, true]);
+      same(`nothing runs out of a ${w} px window`, [wide, await s.body.evaluate((el) => window.__wide(el))], [0, 0]);
       check(`its buttons are whole at ${w} px`, await s.pane.locator('button:visible').evaluateAll((l) => l.every((x) => x.scrollWidth <= x.clientWidth + 1 || x.querySelector('.truncate') || x.className.includes('truncate'))));
       await s.done();
     }
@@ -271,7 +271,7 @@ const tests = {
 };
 
 (async () => {
-  const browser = await require(process.env.PW || 'playwright')[engine].launch();
+  const browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check);
   const names = Object.keys(tests).filter((n) => !only || only.includes(n));
   // three at a time: more made timings fail on a busy machine
   await Promise.all(Array.from({ length: 3 }, async () => { for (let n; (n = names.shift());) await tests[n](browser).catch((e) => check(`${n} ran to its end`, false, String(e).split('\n').slice(0, 3).join(' | '))); }));

@@ -6,23 +6,23 @@ in ptys with a home folder of its own, a scripted provider on a port nobody else
   pip install pyte && cargo build
   BIN=target/debug/tazuna python3 desktop/review/states.py [case…]     # a debug build; all: a quarter of a minute; SHOW=1 prints a failed screen
 """
-import concurrent.futures, hashlib, io, json, os, pathlib, re, subprocess, sys, threading, time
+import concurrent.futures, hashlib, io, json, os, pathlib, re, shutil, subprocess, sys, threading, time
 import recovery as R, welcome as W
 from recovery import flat, ck, box, OK, BAD
 E = lambda msg, **k: json.dumps({"error": {"message": msg, **k}})
 SAYS = {  # what a provider answers (the shapes of real ones), what the terminal says, and the line under it
-    "401": (401, E("Incorrect API key provided: sk-****-key.", type="invalid_request_error", param=None, code="invalid_api_key"), "the provider refused the key (HTTP 401: Incorrect API key provided: sk-****-key.)", "/login for its key ↑ your message again /model to switch"),
-    "bare": (401, '{"error": "Unauthorized"}', "the provider refused the key (HTTP 401: Unauthorized)", "/login for its key"),
-    "402": (402, E("Insufficient Balance", type="unknown_error", code="invalid_request_error"), "the provider account has no balance left (HTTP 402: Insufficient Balance)", "↑ your message again /model to switch"),
-    "quota": (429, E("You exceeded your current quota.", type="insufficient_quota", code="insufficient_quota"), "the provider account has no balance left (HTTP 429: You exceeded your current quota.)", "/model to switch"),
-    "403": (403, E("No access to this model.", type="permission_error"), "the provider refused this (HTTP 403: No access to this model.)", "/model to switch"),
-    "404": (404, E("No endpoints found for stand-in-1.", code=404), "the provider doesn't serve this model, or not to this account (HTTP 404: No endpoints found for stand-in-1.)", "/model to switch"),
-    "page": (400, "<html><head><title>400 Bad Request</title></head><body><h1>nginx</h1></body></html>", "the provider refused this (HTTP 400: Bad Request)", "/model to switch"),
-    "limit": (429, E("Rate limit reached: 3 a minute.", type="requests", code="rate_limit_exceeded"), "the provider is rate limiting this model", "trying again in"),
-    "down": (502, "<html><head><title>502 Bad Gateway</title></head></html>", "the provider failed (HTTP 502)", "trying again in"),
+    "401": (401, E("Incorrect API key provided: sk-****-key.", type="invalid_request_error", param=None, code="invalid_api_key"), "Stand In refused the key (HTTP 401: Incorrect API key provided: sk-****-key.)", "/login for its key ↑ your message again /model to switch"),
+    "bare": (401, '{"error": "Unauthorized"}', "Stand In refused the key (HTTP 401: Unauthorized)", "/login for its key"),
+    "402": (402, E("Insufficient Balance", type="unknown_error", code="invalid_request_error"), "the Stand In account has no balance left (HTTP 402: Insufficient Balance)", "↑ your message again /model to switch"),
+    "quota": (429, E("You exceeded your current quota.", type="insufficient_quota", code="insufficient_quota"), "the Stand In account has no balance left (HTTP 429: You exceeded your current quota.)", "/model to switch"),
+    "403": (403, E("No access to this model.", type="permission_error"), "Stand In refused this (HTTP 403: No access to this model.)", "/model to switch"),
+    "404": (404, E("No endpoints found for stand-in-1.", code=404), "Stand In doesn't serve this model, or not to this account (HTTP 404: No endpoints found for stand-in-1.)", "/model to switch"),
+    "page": (400, "<html><head><title>400 Bad Request</title></head><body><h1>nginx</h1></body></html>", "Stand In refused this (HTTP 400: Bad Request)", "/model to switch"),
+    "limit": (429, E("Rate limit reached: 3 a minute.", type="requests", code="rate_limit_exceeded"), "Stand In is rate limiting this model", "trying again in"),
+    "down": (502, "<html><head><title>502 Bad Gateway</title></head></html>", "Stand In failed (HTTP 502)", "trying again in"),
 }
-CLAUDE = {"limit": "You've hit your session limit, resets 3pm (Europe/Berlin)", "week": "You've hit your weekly limit, resets Dec 26, 3am", "spend": "You've hit your monthly spend limit: `/usage-credits` in claude to raise it",
-    "login": "Claude Code isn't signed in. Run `claude auth login` in a terminal, then send your message again.", "offline": "can't reach Claude: check your internet connection (ENOTFOUND)", "balance": "the Anthropic API account claude pays with has no balance left",
+CLAUDE = {"limit": "You've hit your session limit, resets 3pm (Europe/Berlin)", "week": "You've hit your weekly limit, resets Dec 26, 3am", "spend": "You've hit your monthly spend limit: /usage-credits in claude to raise it",
+    "login": "Claude Code isn't signed in. Run claude auth login in a terminal, then send your message again.", "offline": "can't reach Claude: check your internet connection (ENOTFOUND)", "balance": "the Anthropic API account claude pays with has no balance left",
     "model": "There's an issue with the selected model (claude-opus-9).", "orgkey": "Your organization doesn't allow API keys for Claude Code. Unset ANTHROPIC_API_KEY", "full": "Claude is overloaded: try again in a moment"}
 class H(R.Server):
     """"answer NAME" is answered with that refusal; the rest as recovery.py's server"""
@@ -49,7 +49,8 @@ def offline():
     hp = R.place(); s, url = serve(); var = "TAZUNA_MODEL_SERVER_" + hashlib.sha256(url.encode()).hexdigest().upper(); d = pathlib.Path(hp[0], ".local/share/tazuna/model-servers"); [f.unlink() for f in d.iterdir()]; d.joinpath(var + ".json").write_text(json.dumps({"name": "Stand In", "url": url, "key": "", "models": ["stand-in-1"], "efforts": []}))
     t = R.first(hp, rows=22); s.shutdown(); s.server_close(); t.say("fix the retry", .1); t.until("✗ Failed", 15); x = flat(t); ck("a model server that is off: which one and what to check", "! Model server http://127.0.0.1:" in x and "Check that it is running and reachable, then retry" in x, t); t.close()
     t = W.Term(*R.place(), "--provider", "https://api.nowhere-stand-in.invalid/v1", "--key-env", "K", "--price", "0,0,0", "--model", "stand-in-1", "--data", "any", rows=22, env={"K": "sk-stand-in"}); t.until("Stand In", 15); time.sleep(.5); t.say("fix the retry", .1); t.until("trying again", 15); x = flat(t); ck("no network: in words, and it goes on trying", "can't reach the provider: check your internet connection" in x and "nodename" not in x, t); t.close()
-    t = R.first(R.place(), rows=22); t.say("/update", .1); t.until("no new version", 10); ck("/update without a network", "no new version could be looked for: check your internet connection" in flat(t), t); t.close()
+    # (a copy: one in its own build folder says how it is built again, and asks nobody)
+    hp = R.place(); b = shutil.copy2(W.BIN, pathlib.Path(hp[0], "tazuna")); t = R.first(hp, rows=22, bin=str(b)); t.say("/update", .1); t.until("no new version", 10); ck("/update without a network", "no new version could be looked for: check your internet connection" in flat(t), t); t.close()
 NOTHING = {"/resume": "Nothing here yet: your conversations in this folder will be listed here.", "/usage": ("Nothing to read yet: Claude Code isn't installed.", "/login adds one."), "/compact": "nothing to compact yet: no message sent in this conversation", "/rewind": "nothing to rewind yet: no message sent",
     "/diff": "no file changed in this conversation yet", "/copy": "no reply yet", "/jira": "which ticket? /jira ABC-123", "/agent": "/agent MESSAGE sends it to the coding agent", "/loop status": "no loop started: no preset status", "/good": "no finished run to rate yet", "/hook": "no hook"}
 def empty():

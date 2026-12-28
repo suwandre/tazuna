@@ -2,6 +2,8 @@ import { Check, ChevronDown, ChevronLeft, ChevronUp } from "lucide-react";
 import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
 import { core, type Review } from "../lib/tazuna";
+import { setDesk, STEPS, useDesk, type Step } from "../lib/commit";
+import type { Pr } from "../lib/pr";
 import { patchOf, patchOfFile, sideBySide } from "../lib/unidiff";
 import { folds, follow, headId, isOn, letter, rowsOf, shown, statusOf, type Note, type Shown } from "../lib/review";
 import { toast } from "../lib/toast";
@@ -10,7 +12,7 @@ import { EAGER, partKey, ReviewFile, Said, type Ops } from "./ReviewFile";
 import { Counts, Parts } from "./Sep";
 import { generated } from "../lib/types";
 import { accentButton, menuItem, PopMenu, Segmented, quietButton } from "./Controls";
-import { macOverlay } from "./Sidebar";
+import { CommitPlace } from "./CommitBox";
 
 const SPLIT = "tazuna.review.split";
 // Comments and drafts not sent yet, kept while the window runs: over an accidental Esc (review 24, D3), and over a diff that
@@ -29,11 +31,13 @@ const NONE: Note[] = [];
 // without interfering with text selection, and the comments go to the agent together. Scopes: uncommitted, the branch
 // against its base, one turn (from its change card). It reads the files again when the window comes back to the front and
 // when the agent's work changed something (`work`), and keeps the place, what was viewed and the comments (review 34).
-export function ReviewView({ start, turns, onClose, onSend, draftKey = "default", work, foot }: {
+export function ReviewView({ start, turns, onClose, onSend, draftKey = "default", work, foot, git }: {
   /** with `path`: that file in view once the diff is in (a change card's "Diff") */
   start: { scope: string; turn?: number; path?: string }; turns: number[]; onClose: () => void; onSend: (text: string) => void; draftKey?: string;
   /** differs once the agent may have changed files */ work?: string;
   /** under the diff: a question tazuna asks meanwhile (Review lies over the conversation, and it with it) */ foot?: ReactNode;
+  /** a commit and a pull request from here (CommitBox.tsx): the conversation, its folder and its pull request */
+  git?: { id: string; folder: string; branch: string | null; busy: boolean; pr: Pr | null; onDone: (step: Step) => void; openPr: () => void };
 }) {
   const [scope, setScope] = useState(start);
   const [review, setReview] = useState<Review | null>(null);
@@ -56,6 +60,20 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   const [loadError, setLoadError] = useState(false);
   const saved = notes.filter((n) => n.text), now = useRef({ writing, saved: 0 });
   now.current = { writing, saved: saved.length };
+  // the box at the foot: a commit of the uncommitted changes, a pull request of the branch. A turn's changes are part of the
+  // folder's: its way to a commit leads there (the change card's Review opens a turn, and it had none). None where there is
+  // no repository (its review names no place in one), nor on a core that does not say what a commit would take
+  const onTurn = scope.scope === "turn", desk = useDesk(git?.id ?? ""), canBox = !!git && !(review && (review.prefix == null || (scope.scope === "uncommitted" && !review.marks))), boxOn = canBox && !onTurn && desk.open;
+  const openBox = (on: boolean) => { if (!git) return; setDesk(git.id, { open: on }); if (!on) pane.current?.focus({ preventScroll: true }); };
+  const toBox = () => {
+    if (!canBox) return;
+    // (at the file you were looking at)
+    if (onTurn) { setScope({ scope: "uncommitted", turn: undefined }); setSel(current ?? null); setWanted(current); }
+    // (what was just done stands there: on to the next)
+    if (boxOn && desk.done && !desk.run) setDesk(git!.id, { done: null, bad: null });
+    openBox(true);
+    requestAnimationFrame(() => (document.querySelector<HTMLElement>("[data-commit] textarea") ?? document.querySelector<HTMLElement>("[data-commit]"))?.focus({ preventScroll: true }));
+  };
   const closeWithNotice = () => {
     const n = now.current.saved;
     if (n > 0) toast(`${n} unsent review comment${n === 1 ? "" : "s"} kept until you return to Review`, { key: "review-draft" });
@@ -134,7 +152,10 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     }
     setShownFor((v) => v + 1);
   };
-  const toFile = (path: string) => { setSel(path); goTo(path); };
+  // the file asked for (a change card's row, the list, a key) stays the chosen one until you scroll: near the end of the
+  // changes it cannot come up to the top, and the one above it was marked (review 55)
+  const chosen = useRef<string | null>(null);
+  const toFile = (path: string) => { chosen.current = path; setSel(path); goTo(path); };
   const go = useRef((path: string) => latest.current.toFile(path));
   const stepFile = (dir: 1 | -1) => {
     if (!listed.length) return;
@@ -145,7 +166,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     if (!all.length) return;
     const at = activeHunk ? all.findIndex((h) => h.path === activeHunk.path && h.k === activeHunk.k) : -1;
     const next = all[at < 0 ? (dir > 0 ? 0 : all.length - 1) : (at + dir + all.length) % all.length];
-    setActiveHunk(next); setSel(next.path);
+    chosen.current = next.path; setActiveHunk(next); setSel(next.path);
     goTo(next.path, next.k);
   };
   const toggleViewed = (path: string) => {
@@ -186,7 +207,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     void load();
   };
   // the cards' way to all of this: one object for good, what it does always the newest
-  const latest = useRef({ act, toggleViewed, restore, comment: (_f: Shown, _k: number, _i: number) => {}, close: (_id: number, _how: "save" | "draft" | "drop", _text?: string) => {}, showAlone: (_path: string) => {}, stepHunk, stepFile, toFile, closeWithNotice, sel, listed, load });
+  const latest = useRef({ act, toggleViewed, restore, comment: (_f: Shown, _k: number, _i: number) => {}, close: (_id: number, _how: "save" | "draft" | "drop", _text?: string) => {}, showAlone: (_path: string) => {}, stepHunk, stepFile, toFile, closeWithNotice, sel, listed, load, boxOn, openBox, toBox });
   const ops = useRef<Ops>({
     act: (...a) => latest.current.act(...a), view: (p) => latest.current.toggleViewed(p),
     fold: (path, on) => { setOpen((o) => new Map(o).set(path, on)); if (on) latest.current.showAlone(path); },
@@ -215,7 +236,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     setAlone((m) => new Map(m).set(f.id, ""));
     core.review(scope.scope, scope.turn, f.path, f.from).catch(() => setAlone((m) => { const n = new Map(m); n.delete(f.id); return n; }));
   };
-  latest.current = { act, toggleViewed, restore, comment, close, showAlone, stepHunk, stepFile, toFile, closeWithNotice, sel, listed, load };
+  latest.current = { act, toggleViewed, restore, comment, close, showAlone, stepHunk, stepFile, toFile, closeWithNotice, sel, listed, load, boxOn, openBox, toBox };
 
   // the file at the top of the view and how far it is from there: put back after the diff changed above or in it
   const place = useRef<{ path: string; top: number } | null>(null);
@@ -244,8 +265,8 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
       const more = asked.current.more;
       asked.current = { at: 0, more: false };
       if (more) void latest.current.load();
-      // the same as it was: nothing is drawn again
-      const is = JSON.stringify([r.text, r.files, r.error]);
+      // the same as it was: nothing is drawn again (`marks`: a file whose lines are not shown can be another one)
+      const is = JSON.stringify([r.text, r.files, r.error, r.marks]);
       if (is === last) return;
       last = is;
       const box = scroller.current, top = box?.getBoundingClientRect().top ?? 0;
@@ -257,15 +278,18 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     asked.current = { at: 0, more: false };
     load();
     setActiveHunk(null);
-    pane.current?.focus();
+    // (its box has the keyboard as it opens, and as its own buttons change the scope)
+    if (!document.activeElement?.closest("[data-commit]")) pane.current?.focus();
     // Esc goes back to the conversation unless a dialog/menu, FindBar or comment editor sits above it;
-    // j/k step hunks, [/] step files, v toggles Viewed on the active file (review 25, S2); undo takes a revert back.
+    // j/k step hunks, [/] step files, v toggles Viewed on the active file (review 25, S2), c goes to the commit box; undo takes
+    // a revert back. Esc shuts that box first.
     const key = (e: KeyboardEvent) => {
       const t = e.target as HTMLElement | null, on = latest.current;
       const inField = t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement || t?.isContentEditable;
       const modalUp = !!document.querySelector("[role=dialog]:not(.tz-out), [role=alertdialog]:not(.tz-out), [role=menu], [role=search], .tz-pop:not(.tz-out)");
       if (e.key === "Escape" && !modalUp) {
         if (now.current.writing !== null) { on.close(now.current.writing, "draft"); return; }
+        if (on.boxOn) { on.openBox(false); return; }
         on.closeWithNotice();
         requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus());
       } else if (!inField && !modalUp && (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
@@ -275,6 +299,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
         else if (e.key === "k") { e.preventDefault(); on.stepHunk(-1); }
         else if (e.key === "]") { e.preventDefault(); on.stepFile(1); }
         else if (e.key === "[") { e.preventDefault(); on.stepFile(-1); }
+        else if (e.key === "c") { e.preventDefault(); on.toBox(); }
         else if (e.key === "v") {
           const cur = on.sel ?? on.listed[0]?.path;
           if (cur) { e.preventDefault(); on.toggleViewed(cur); }
@@ -304,10 +329,24 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   useEffect(() => { if (writing === null && due.current) { due.current = false; void latest.current.load(); } }, [writing]);
   // a change card's "Diff" opens here at its file
   const [wanted, setWanted] = useState(start.path);
+  // asked for again while it is open (the palette): that scope, that file
+  const began = useRef(start);
   useEffect(() => {
-    if (!wanted || !files.length) return;
+    if (began.current === start) return;
+    began.current = start;
+    setScope({ scope: start.scope, turn: start.turn }); setSel(start.path ?? null); setWanted(start.path);
+  }, [start]);
+  /** The line a key stands on (0: the file). */
+  const showLine = (path: string, line: number) => {
+    const f = files.find((f) => f.path === path), r = f && line ? rowsOf(f).find((r) => r.line === line && r.quote[0] !== "-") : undefined;
+    chosen.current = path; setSel(path);
+    if (r) goTo(path, r.k, r.i); else goTo(path);
+  };
+  useEffect(() => {
+    // (the files of the scope before are still there for a moment as it changes)
+    if (!wanted || !files.length || review?.scope !== scope.scope) return;
     const f = files.find((f) => f.path === wanted) ?? files.find((f) => f.from === wanted);
-    if (f) { cards.current.get(f.path)?.scrollIntoView({ block: "start" }); setSel(f.path); }
+    if (f) { cards.current.get(f.path)?.scrollIntoView({ block: "start" }); chosen.current = f.path; setSel(f.path); }
     setWanted(undefined);
   }, [files, wanted]);
   // about how many letters a row holds, for the height of parts not drawn yet
@@ -315,7 +354,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   // scroll-spy: highlight whichever file sits at the top of the diff viewport
   const onDiffScroll = () => {
     const box = scroller.current;
-    if (!box || !listed.length) return;
+    if (!box || !listed.length || (chosen.current && listed.some((f) => f.path === chosen.current))) return;
     const top = box.getBoundingClientRect().top + 48;
     // the last file that begins above that line, by halves: thousands of them were measured on every step
     let a = 0, b = listed.length - 1;
@@ -326,6 +365,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
     const active = listed[a].path;
     setSel((cur) => (cur === active ? cur : active));
   };
+  const byHand = () => { chosen.current = null; };
   const nav = useRef<HTMLDivElement>(null), current = sel !== null && listed.some((f) => f.path === sel) ? sel : listed[0]?.path;
   useEffect(() => { nav.current?.querySelector("[aria-current]")?.scrollIntoView({ block: "nearest" }); }, [current]);
 
@@ -369,7 +409,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
   return (
     <section ref={pane} tabIndex={-1} aria-label="Review changes" className="tz-enter @container/review absolute inset-0 z-20 flex min-h-0 flex-col bg-main outline-none">
       {/* on the conversation's header's row (a drag region as it is), clear of the traffic lights in a narrow window */}
-      <div data-tauri-drag-region="deep" className={`flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center gap-2.5 border-b border-line-soft pl-3 pr-4 ${macOverlay ? "max-[1000px]:pl-[calc(92*var(--tz-pt)-8px)]" : ""}`}>
+      <div data-tauri-drag-region="deep" className="flex h-[calc(40*var(--tz-pt)+1px)] flex-none items-center gap-2.5 border-b border-line-soft pl-[max(12px,var(--tz-lights,0px))] pr-4">
         <button onClick={closeWithNotice} aria-label="Back to the conversation" title="Back to the conversation (Esc)" className="flex min-h-7 flex-none items-center gap-1.5 rounded-md px-2 py-1 text-[12.5px] text-muted hover:bg-hover hover:text-ink">
           <ChevronLeft size={14} strokeWidth={1.5} /><span className="@max-[900px]/review:hidden">Conversation</span><kbd className="rounded-[5px] border border-line px-[5px] font-mono text-[11px] text-faint @max-[800px]/review:hidden">Esc</kbd></button>
         <span className="h-4 w-px bg-line-strong" aria-hidden="true" />
@@ -388,10 +428,13 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
         <Segmented label="Layout" value={split ? "split" : "unified"} options={[["unified", "Unified"], ["split", "Split"]]} onChange={(v) => setSplit(v === "split")} />
         {saved.length > 0 && <button onClick={send} className={`${accentButton} flex-none`}>
           Send {saved.length} <span className="@max-[860px]/review:sr-only">comment{saved.length === 1 ? "" : "s"}</span></button>}
+        {canBox && <button onClick={() => (boxOn && !desk.done ? openBox(false) : toBox())} aria-expanded={boxOn} aria-keyshortcuts="c"
+          title={scope.scope === "branch" ? "Push this branch, or open a pull request (c)" : "Commit what changed, and push it or open a pull request with it (c)"} className={`${quietButton} flex-none ${boxOn ? "bg-hover" : ""}`}>
+          {desk.run && desk.run.step !== "write" ? <span className="tz-live">{STEPS[desk.run.step]}</span> : scope.scope === "branch" ? "Pull request…" : "Commit…"}</button>}
       </div>
       <div className="flex min-h-0 flex-1">
         <nav aria-label="Changed files" className="flex w-60 flex-none flex-col border-r border-line-soft">
-          <div ref={nav} className="flex min-h-0 flex-1 flex-col overflow-auto p-2">
+          <div ref={nav} className="tz-tiles flex min-h-0 flex-1 flex-col overflow-auto p-2">
           {loadError ? <div role="alert" className="px-2 py-1.5 text-[12.5px] text-muted">Couldn’t load changes. <button onClick={load} className={quietButton}>Retry</button></div>
             : !review && <div className="px-2 py-1.5 text-[12.5px] text-faint">Loading…</div>}
           {review && files.length === 0 && <div className="px-2 py-1.5 text-[12.5px] text-faint">{error ? "Nothing to compare." : "No changes."}</div>}
@@ -432,7 +475,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
         </nav>
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
         <FindBar rootSelector="[data-review-find-root]" placeholder="Find in this diff" file={{ lines, start: shownFor, reveal }} />
-        <div ref={scroller} data-review-find-root="" onScroll={onDiffScroll} className="min-w-0 flex-1 overflow-auto px-5 py-4 [overflow-anchor:none]">
+        <div ref={scroller} data-review-find-root="" onScroll={onDiffScroll} onWheel={byHand} onTouchMove={byHand} onPointerDown={byHand} onKeyDown={byHand} className="tz-tiles min-w-0 flex-1 overflow-auto px-5 py-4 [overflow-anchor:none]">
           {!review && !loadError && <div className="px-1 py-2 text-[12.5px] text-faint">Loading diff…</div>}
           {review && !files.length && <div className="mx-auto max-w-[380px] py-16 text-center">
             <p className="font-prose text-[21px] text-ink">{error ? "Nothing to compare" : "No changes to review"}</p>
@@ -453,7 +496,10 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
         </div>
         </div>
       </div>
-      {foot && <div className="flex-none border-t border-line-soft bg-main pt-3">{foot}</div>}
+      {canBox && <CommitPlace open={boxOn} id={git!.id} kind={scope.scope === "branch" ? "branch" : "commit"} folder={git!.folder} branch={git!.branch} review={scope.scope === "uncommitted" ? review : null} busy={git!.busy} pr={git!.pr}
+        onSay={(text) => { onSend(text); onClose(); }} onReload={() => { void latest.current.load(); }} onShow={showLine} onDone={git!.onDone} openPr={git!.openPr} onClose={() => openBox(false)}
+        onKind={(k) => { setScope({ scope: k === "branch" ? "branch" : "uncommitted", turn: undefined }); setSel(null); }} />}
+      {foot && <div className="flex-none border-t border-line-soft bg-main pb-1 pt-3">{foot}</div>}
     </section>
   );
 }

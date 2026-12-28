@@ -424,14 +424,22 @@ fn subagents(explorer: Option<&str>, tester: Option<&str>, implementer: Option<&
     serde_json::Value::Object(agents).to_string()
 }
 
-/// `--self-review`: sent once when claude first says it is done and the run changed files.
+/// `--self-review`: sent once when claude first says it is done and the run changed files. `{diff}`: `diff_of`.
 const REVIEW: &str = "Before you finish, review your own change:
-1. Run `git diff` and read all of it.
+1. Run `{diff}` and read all of it.
 2. Go through every requirement and acceptance criterion in the task. For each, name the code that meets it, or fix the gap.
 3. Revert changes the task did not ask for.
 4. Check names and assumptions you have not read in the code (columns, functions, fields, APIs): read them now.
 5. If you changed anything, run the relevant tests again.
 Then finish with a short summary of what changed.";
+
+/// For what goes back to a run that committed its work: the fix belongs in a commit too.
+const COMMIT_TOO: &str = "\n\nYou committed your work: commit what you change now as well.";
+
+/// The command that shows a run's change: after its own commits, against what they stand on (runlog.rs `Run::base`).
+fn diff_of(base: Option<&str>) -> String {
+    base.map_or("git diff".into(), |b| format!("git diff {}", &b[..b.len().min(12)]))
+}
 
 /// The most an image may hold: a provider takes 5 MB, counted as sent, in base64, which is a third more than the file. (The
 /// file's own size was held against it: one of 4 to 5 MB was refused, and ended the run.)
@@ -785,6 +793,83 @@ pub struct Checkpoint {
     /// Sent into a session that already had a history: `before` None then means a reply this window does not know (a
     /// reopened conversation), not the start of the conversation.
     pub continued: bool,
+    /// From before this process opened the conversation (`reopened`): not sent from here.
+    pub reopened: bool,
+    /// Such a one's place among the typed messages, and among those with the same words: "go on" is said more than once.
+    pub place: Option<(usize, usize)>,
+}
+
+/// A typed message of a conversation opened again, as its recordings have it.
+struct Heard {
+    text: String,
+    /// The id claude keeps it by (what `rewind_files` takes), as claude said it back.
+    uuid: String,
+    /// Claude's reply before it, where the session it goes on in has that reply.
+    before: Option<String>,
+    images: bool,
+    recap: Option<crate::recap::Recap>,
+}
+
+/// What a conversation opened again says of its typed messages (`heard_before`), until they are the points it can go back to
+/// (`reopened`).
+#[derive(Default)]
+struct Reopening {
+    heard: Vec<Heard>,
+    /// The session claude's last reply was in, and that reply.
+    session: Option<String>,
+    reply: Option<String>,
+    /// The next session holds what came before it (an edit, a retry: a fork). Any other new one starts without it (a switch).
+    forks: bool,
+}
+
+impl Reopening {
+    fn take(&mut self, e: &Value) {
+        let text = e["text"].as_str().unwrap_or_default();
+        match e["type"].as_str().unwrap_or_default() {
+            "harness_user" => self.heard.push(Heard { text: text.into(), uuid: String::new(), before: self.reply.clone(), images: e["images"] == true, recap: None }),
+            // taken back before it went
+            "harness_unqueued" => {
+                if let Some(i) = self.heard.iter().rposition(|h| h.text == text) {
+                    self.heard.remove(i);
+                }
+            }
+            "harness_earlier" => {
+                if let Some(h) = self.heard.last_mut() {
+                    let s = |k: &str| e[k].as_str().unwrap_or_default().to_string();
+                    h.recap = Some(crate::recap::Recap { id: s("id"), title: s("title"), text: s("text"), ..Default::default() });
+                }
+            }
+            "harness_notice" if text.starts_with("── rewound conversation") || text.starts_with("── rewound files and conversation") => {
+                if let Some(i) = e["q"].as_str().and_then(|q| self.heard.iter().rposition(|h| h.text == q)) {
+                    self.reply = self.heard[i].before.clone();
+                    self.heard.truncate(i);
+                }
+                self.forks = true;
+            }
+            "harness_retry" => self.forks = true,
+            "user" if e["isReplay"] == true => {
+                let words = match &e["message"]["content"] {
+                    Value::String(s) => s.clone(),
+                    parts => parts.as_array().into_iter().flatten().filter_map(|p| p["text"].as_str()).collect::<Vec<_>>().join("\n"),
+                };
+                let sent = |h: &&mut Heard| h.uuid.is_empty() && words.trim_end().ends_with(h.text.trim_end());
+                if let (Some(h), Some(id)) = (self.heard.iter_mut().find(sent), e["uuid"].as_str()) {
+                    h.uuid = id.into();
+                }
+            }
+            "assistant" if e["parent_tool_use_id"].is_null() => {
+                let (Some(id), Some(reply)) = (e["session_id"].as_str(), e["uuid"].as_str()) else { return };
+                if self.session.as_deref() != Some(id) {
+                    if self.session.is_some() && !self.forks {
+                        self.heard.iter_mut().for_each(|h| h.before = None);
+                    }
+                    (self.session, self.forks) = (Some(id.into()), false);
+                }
+                self.reply = Some(reply.into());
+            }
+            _ => {}
+        }
+    }
 }
 
 /// Where the next process resumes after a retry or an edit (`back_before`, then `resume_before`).
@@ -844,6 +929,9 @@ enum Msg {
     Verified(verify::Outcome),
     /// The independent reviewer finished.
     Reviewed(review::Review),
+    /// The page in the window's work panel (browse.rs): a question to the user, one taken back, an answer to the agent. Never
+    /// read from the agent's output, so nothing it writes can pose as one.
+    Page(Value),
 }
 
 /// `Live::elsewhere`: nothing new, a reply on its way in another process, or so many messages that ended there.
@@ -889,7 +977,7 @@ pub struct Live {
     /// How much of the run log this conversation knows (`elsewhere`): its length when it was last read here.
     log_seen: u64,
     /// The recording this conversation was read from, where that ends inside a reply: with another process still on the
-    /// conversation, the reply is on its way there. ponytail: for tazunas before 0.17.0, which put no mark in `open/` for the
+    /// conversation, the reply is on its way there. ponytail: for tazunas before 0.18.0, which put no mark in `open/` for the
     /// replies claude starts by itself; goes once nobody runs those next to a newer one.
     pub cut_there: Option<PathBuf>,
     /// tazuna is closing (`leave`), and whether a run was at work then: its engine gets a moment to save its history.
@@ -899,6 +987,8 @@ pub struct Live {
     /// The last message of the conversation as it was opened, claude's reply before it, and whether images went with it
     /// (`retry`).
     last_heard: Option<(String, Option<String>, bool)>,
+    /// A conversation being opened again.
+    reopening: Reopening,
     /// The message it waited on with nothing of an answer yet (`leave`).
     pub unanswered: Option<String>,
     rec: File,
@@ -988,6 +1078,9 @@ pub struct Live {
     /// The conversation shows in the desktop app (`tazuna app-server`), whose answers draw pictures and diagrams: the agent is
     /// told so (`WINDOW_RULE`), or it names a file and leaves you to open it. Never in the terminal, nor in a benchmark's run.
     pub window: bool,
+    /// The window has a page of the web in its work panel, the agent's too (browse.rs), and this conversation's side of it.
+    pub page: bool,
+    desk: std::sync::Arc<crate::browse::Desk>,
     pub left_out: Vec<String>,
     requests_sent: u64,
     /// Commands claude started that have not finished: claude wakes up again for background ones, so the session is
@@ -999,6 +1092,8 @@ pub struct Live {
     pub bg: Vec<BgTask>,
     /// The messages the user sent in this process's conversation, oldest first: what /rewind offers.
     pub checkpoints: Vec<Checkpoint>,
+    /// How many typed messages were there when this process opened the conversation: what it sends itself comes after them.
+    pub before_here: usize,
     /// The tree at the last run's start and the type check baseline taken there (`start_run`).
     types_last: Option<(crate::runlog::Before, crate::runlog::SharedBaseline)>,
     /// The checks at work, for a stop to end.
@@ -1160,6 +1255,7 @@ impl Live {
             unsent: 0,
             unanswered: None,
             last_heard: None,
+            reopening: Reopening::default(),
             rec,
             rec_path,
             t0: Instant::now(),
@@ -1202,6 +1298,7 @@ impl Live {
             tasks: Default::default(),
             bg: Vec::new(),
             checkpoints: Vec::new(),
+            before_here: 0,
             types_last: None,
             checks: verify::Checks::stoppable(),
             last_assistant: None,
@@ -1218,6 +1315,8 @@ impl Live {
             alone: None,
             alone_note: String::new(),
             window: false,
+            page: false,
+            desk: Default::default(),
             left_out: vec![],
             requests_sent: 0,
             tasks_done: None,
@@ -1273,6 +1372,11 @@ impl Live {
     /// The conversation this is, before its first message too: the session it resumed (a routed chat's `continues`).
     pub fn conversation_id(&self) -> Option<&str> {
         self.session_id().or(self.continues.as_deref())
+    }
+
+    /// The permission mode in tazuna's words, as the window's pill and the terminal's line have it.
+    pub fn mode_shown(&self) -> &str {
+        if self.reviewer { "review" } else { crate::session::mode_name(&self.permission_mode) }
     }
 
     /// Continue an earlier claude session (`--continue`, `--resume`): the first message resumes it instead of starting fresh.
@@ -1422,6 +1526,7 @@ impl Live {
     /// conversation does not hold yet go with its next message, as they would have before.
     #[inline(never)]
     pub fn heard_before(&mut self, e: &Value) {
+        self.reopening.take(e);
         // the folders it had added, as they were last
         if e["type"] == "harness_user" {
             self.last_heard = e["text"].as_str().map(|t| (t.to_string(), self.last_assistant.clone(), e["images"] == true));
@@ -1588,14 +1693,12 @@ impl Live {
         // held while the tests run, and while a turn a chat handed over runs: it goes to the session's own conversation after
         // that turn (`hand_back`), not into the one thrown away; and behind anything held before it
         // behind a hand-off that waits only for background commands, it starts now (send_held lets it pass)
-        let behind = self.held.iter().any(|h| h.2.is_none()) || (!self.held.is_empty() && !self.runs.is_empty())
-            // the own loop takes a message only when the run before it has ended (it folds none into a running turn as
-            // claude does): it waits here meanwhile, so the user's stop can give it back (`stop`, design review 13)
-            || (self.provider.is_some() && !self.runs.is_empty());
+        let behind = self.held.iter().any(|h| h.2.is_none()) || (!self.held.is_empty() && !self.runs.is_empty());
         let held = self.verifying || self.handoff.is_some() || behind;
-        // claude takes it itself, into the running turn at its next step or once that ends: until it does it waits on screen
-        // as the own loop's do (`taken`). It stood as sent at once, its answer pages below it (review 43)
-        let waits = !held && self.provider.is_none() && !self.runs.is_empty();
+        // the agent takes it itself, into the running turn at its next step or once that ends (claude; the own loop since
+        // 2026-12-26, engine.rs `take_in`): until it does it waits on screen (`taken`). It stood as sent at once, its answer
+        // pages below it (review 43)
+        let waits = !held && !self.runs.is_empty();
         if held {
             self.held.push_back((text.to_string(), attach, None));
             self.checks.give_way();
@@ -1692,7 +1795,7 @@ impl Live {
         run.types_before = verify::typecheck_command(&self.verify, &self.cwd).map(|cmd| {
             let (cwd, tree, last, checks) = (self.cwd.clone(), run.git_before.clone(), self.types_last.clone(), self.checks());
             std::sync::Arc::new(std::sync::Mutex::new(crate::runlog::Baseline::Pending(std::thread::spawn(move || {
-                let same = last.as_ref().is_some_and(|(was, _)| tree.with(|t| t.is_some() && was.with(|w| w == t)));
+                let same = last.as_ref().is_some_and(|(was, _)| tree.with(|t| was.with(|w| w.zip(t).is_some_and(|(w, t)| w.same(t)))));
                 if let Some((_, b)) = last.filter(|_| same) && let Some(out) = b.lock().unwrap_or_else(|e| e.into_inner()).get() {
                     return Some(out);
                 }
@@ -1744,7 +1847,7 @@ impl Live {
         let uuid = self.handoff.is_none().then(new_uuid);
         if let Some(u) = &uuid {
             self.checkpoints.push(Checkpoint { uuid: u.clone(), text: text.to_string(), before: self.last_assistant.clone(), carry: carry.clone(), attach, epoch: self.switches, recap: recap.clone(),
-                continued: self.session_id.is_some() });
+                continued: self.session_id.is_some(), reopened: false, place: None });
         }
         // the images the user's own words name (not the earlier messages' or a repo map's), with all that is sent
         let (mut content, notes) = if attach { user_content(text, &self.cwd) } else { (Value::Null, vec![]) };
@@ -2087,6 +2190,8 @@ impl Live {
         }
         self.respawn(self.model.clone(), self.effort.clone());
         self.checkpoints.clear();
+        self.before_here = 0;
+        self.reopening = Reopening::default();
         self.seen_elsewhere(); // the caller reads all of it now
         // a conversation's own: a resumed one gets its folders back from its recordings (`heard_before`)
         self.add_dirs.clear();
@@ -2138,6 +2243,12 @@ impl Live {
     pub fn answer(&mut self, allow: bool, always: bool) -> Option<(f64, Value)> {
         let req = self.pending.pop_front()?;
         let tool = req["request"]["tool_name"].as_str().unwrap_or_default().to_string();
+        // a page's question: the page keeps what "always" covers there, a site or presses like this one (browse.rs)
+        let page = !req["request"]["page"].is_null();
+        if page && allow && always {
+            self.desk.answered(req["request_id"].as_str().unwrap_or_default(), true, true);
+        }
+        let always = always && !page;
         // nor a destructive command auto asked about (`risky` set in `poll`): always for a force push would have let every
         // later one past auto's guard for the session (design review 13)
         let always = allow && always && req["request"]["from_text"] != true && req["request"]["outside"] != true && req["request"]["handoff"] != true
@@ -2195,6 +2306,10 @@ impl Live {
     }
 
     fn respond(&mut self, req: &Value, allow: bool, permissions: Option<Value>) {
+        // the page's own question, not the agent's: its answer goes to the page
+        if !req["request"]["page"].is_null() {
+            return self.desk.answered(req["request_id"].as_str().unwrap_or_default(), allow, false);
+        }
         // an allowed lean bash command may move its shell (`cd`): the next question is read from where it went
         if allow && self.provider.is_none() && req["request"]["tool_name"] == "mcp__lean__bash" {
             self.shell_dir = self.risky(req).1;
@@ -2252,9 +2367,11 @@ impl Live {
             let r = &req["request"];
             let tool = r["tool_name"].as_str().unwrap_or_default().to_string();
             let theirs = !matches!(tool.as_str(), "AskUserQuestion" | "ExitPlanMode") && r["from_text"] != true;
+            // (a page's: full lets it work on any site; nobody but the user signs in)
+            let page = r["page"]["kind"].as_str();
             let free = theirs && match self.permission_mode.as_str() {
-                "bypassPermissions" => true,
-                "auto" => r["outside"] != true && self.risky(req).0.is_none(),
+                "bypassPermissions" => page != Some("login"),
+                "auto" => page.is_none() && r["outside"] != true && self.risky(req).0.is_none(),
                 _ => false,
             };
             if !free {
@@ -2320,6 +2437,9 @@ impl Live {
             bail!("wait until the run has finished (or stop it with esc), then rewind");
         }
         let cp = self.checkpoints.get(i).cloned().context("no such message")?;
+        if files && cp.uuid.is_empty() {
+            bail!("this conversation's recordings lack what claude calls that message, so its files can't go back: c takes the conversation back alone");
+        }
         if files {
             if self.child.is_none() {
                 self.spawn()?;
@@ -2339,6 +2459,7 @@ impl Live {
         let gone = conversation && self.checkpoints[i..].iter().any(|c| c.recap.is_some());
         if conversation {
             self.checkpoints.truncate(i);
+            self.before_here = cp.place.map_or(self.before_here, |p| p.0);
             self.back_before(&cp);
             if let Some(j) = self.conv.iter().rposition(|c| c.0 == cp.text) {
                 self.conv.truncate(j);
@@ -2371,21 +2492,27 @@ impl Live {
         if !self.idle() {
             bail!("wait until the run has finished (or stop it), then retry");
         }
-        // its checkpoint: a message this process sent to the model (one sent before the window opened the conversation, or
-        // handed to the agent in a turn of its own, has none: the history could not go back before it)
-        let cp = self.checkpoints.last().filter(|c| c.text == text).cloned();
+        // its checkpoint: a message this process sent to the model (one handed to the agent in a turn of its own has none: the
+        // history could not go back before it). One from before the window opened the conversation is not it: the own loop's
+        // last point may be an earlier message with the same words, answered since ("go on" twice, review 55)
+        let cp = self.checkpoints.last().filter(|c| !c.reopened && c.text == text).cloned();
         // the conversation opened again after a crash or a quit: every message in it is from before (the button said "cannot be
         // sent again from here", review 46). Claude goes back to the reply before it; the own loop, whose history has no
         // unanswered message and names none of these, takes it after the steps of the first try
         let (before, images) = self.last_heard.clone().filter(|h| h.0 == text).map_or((None, false), |h| (h.1, h.2));
-        let again = self.checkpoints.is_empty() && self.session_id.is_some() && self.profile != Profile::Chat;
-        let cp = cp.or_else(|| (again && self.provider.is_none()).then(|| Checkpoint { uuid: String::new(), text: text.to_string(), before, carry: vec![], attach: images, epoch: self.switches, recap: None, continued: true }));
+        let again = self.checkpoints.iter().all(|c| c.reopened) && self.session_id.is_some() && self.profile != Profile::Chat;
+        let cp = cp.or_else(|| (again && self.provider.is_none()).then(|| Checkpoint { uuid: String::new(), text: text.to_string(), before, carry: vec![], attach: images, epoch: self.switches, recap: None, continued: true, reopened: true, place: None }));
         if cp.is_none() && !again {
             bail!("that message cannot be sent again from here (it was handed to the agent): send it again");
         }
         self.within_cap()?;
+        if again {
+            // on screen since before, sent from here now
+            self.before_here = self.before_here.saturating_sub(1);
+        }
         if let Some(cp) = &cp {
-            self.checkpoints.pop();
+            // (its own alone: one that claude's recordings give no reply before has none)
+            self.checkpoints.pop_if(|c| c.text == text && (!c.reopened || c.before == cp.before));
             self.back_before(cp);
             self.resume_before();
         }
@@ -2435,6 +2562,47 @@ impl Live {
             self.earlier.push(id.clone());
         }
         self.continues = Some(id);
+    }
+
+    /// The points a conversation opened again can go back to (`/rewind`, the window's Edit and Fork): its typed messages as
+    /// its recordings have them, once they were read back (`heard_before`). Until 0.17 only a message sent from this process
+    /// had one, so looking at another conversation and coming back took Edit and Fork off every message, and a fork from an
+    /// earlier message kept all that came after it (review 55).
+    ///
+    /// Claude goes back to the reply before a message, where the session it goes on in has that reply; the own loop's saved
+    /// history says where each message begins. A message neither knows gets no point.
+    pub fn reopened(&mut self) {
+        let Reopening { heard, session, .. } = std::mem::take(&mut self.reopening);
+        self.before_here = heard.len();
+        let Some(id) = self.session_id.clone() else { return };
+        let point = |i: usize, uuid: String, carry| {
+            let h: &Heard = &heard[i];
+            Checkpoint { uuid, text: h.text.clone(), before: h.before.clone(), carry, attach: h.images, epoch: self.switches, recap: h.recap.clone(), continued: true, reopened: true,
+                place: Some((i, heard[..i].iter().filter(|x| x.text == h.text).count())) }
+        };
+        let mut points = vec![];
+        if self.provider.is_some() {
+            let mut next = 0;
+            for p in crate::engine::points(&id) {
+                // its words end what went to the model (a map of the repository or the exchanges before a switch went first)
+                let Some(i) = (next..heard.len()).find(|&i| p.words.trim_end().ends_with(heard[i].text.trim_end())) else { continue };
+                // the first of a session that a switch began: the exchanges before it go with it again
+                let carry = if p.first && i > 0 { carried(&self.conv[..self.conv.iter().position(|c| c.0 == heard[i].text).unwrap_or(0)]) } else { vec![] };
+                points.push(point(i, p.id, carry));
+                next = i + 1;
+            }
+        } else {
+            let here = session.is_some() && session == self.session_id;
+            for (i, h) in heard.iter().enumerate() {
+                if here && h.before.is_some() {
+                    points.push(point(i, h.uuid.clone(), vec![]));
+                } else if i == 0 {
+                    // nothing before it: a fresh session
+                    points.push(Checkpoint { before: None, continued: false, ..point(i, h.uuid.clone(), vec![]) });
+                }
+            }
+        }
+        self.checkpoints = points;
     }
 
     /// Every earlier session the conversation continues from, oldest first (the view's `earlier_sessions`).
@@ -2496,12 +2664,13 @@ impl Live {
 
     /// The user's stop (esc, ctrl-c in the terminal): `interrupt`, and the messages typed behind the run that the agent has
     /// not taken yet come back (`harness_unqueued`, into the box) instead of each starting a turn once the stop ends the
-    /// run, as the window's Stop gives back its queue (design review 13). The own loop's wait here (`send_message`); claude's
-    /// are in its queue, cancelled with the stop (`cancel_queued`) and given back by its answer (`poll`). One claude has
-    /// folded into the running turn already (`isReplay`) is no longer queued: it stays with that turn.
+    /// run, as the window's Stop gives back its queue (design review 13). They are in the agent's queue (claude's and the own
+    /// loop's), cancelled with the stop (`cancel_queued`) and given back by its answer (`poll`); what waits here meanwhile (a
+    /// check runs, a hand-off is under way) at once. One the agent has folded into the running turn already (`isReplay`) is no
+    /// longer queued: it stays with that turn.
     pub fn stop(&mut self) -> Option<(f64, Value)> {
-        // the own loop's waiting messages, and the hand-offs the user typed (/agent); one a chat asked for stays
-        // (the own loop's were drawn as queued: `queued`, so the screen takes them from there and from nowhere else)
+        // the messages waiting here, and the hand-offs the user typed (/agent); one a chat asked for stays
+        // (the messages were drawn as queued: `queued`, so the screen takes them from there and from nowhere else)
         self.give_back_held();
         // a second stop kills the process (`interrupt`), and claude's queue goes with it
         if self.interrupting.is_some() {
@@ -2510,7 +2679,7 @@ impl Live {
             }
         }
         // claude without cancel_queued runs its queue after the stop, as before (nothing is said to come back)
-        let cancel = self.cancel_queued && self.provider.is_none();
+        let cancel = self.cancel_queued;
         if cancel && self.interrupting.is_none() {
             self.stop_wait = self.runs.front().map(|r| r.prompt.clone());
         }
@@ -2681,6 +2850,7 @@ impl Live {
         if self.idle() && self.pending.is_empty() {
             return None;
         }
+        self.desk.over();
         // a stop also answers open questions: no
         while let Some(req) = self.pending.pop_front() {
             self.respond(&req, false, None);
@@ -2761,6 +2931,40 @@ impl Live {
         self.record(json!({"type": "harness_notice", "text": format!("{why}, send a message to continue"), "error": false, "tazuna_stop": times}))
     }
 
+    /// A question taken back (its call is gone, or what it asked for is done): off the list.
+    fn take_back(&mut self, id: &Value) -> Option<(f64, Value)> {
+        let at = self.pending.iter().position(|p| p["request_id"] == *id && !id.is_null())?;
+        self.pending.remove(at);
+        Some(self.record(json!({"type": "harness_permission_gone", "at": at})))
+    }
+
+    /// Whether the agent has the page in the window's work panel: an agent in the window's own conversation, with the user
+    /// there to answer.
+    fn browses(&self) -> bool {
+        self.page && self.alone.is_none() && self.mode != "headless" && self.profile != Profile::Chat
+    }
+
+    /// What the page has to say (`Msg::Page`). Its questions wait with the others; full answers them itself, but for a
+    /// sign-in, which only the user can do.
+    fn page_says(&mut self, v: Value) -> Option<(f64, Value)> {
+        if let (Some(line), Some(stdin)) = (v.get("answer"), self.stdin.as_mut()) {
+            let _ = writeln!(stdin, "{line}").and_then(|_| stdin.flush());
+        }
+        if let Some(id) = v.get("gone") {
+            return self.take_back(id);
+        }
+        let mut e = v.get("ask")?.clone();
+        let full = self.permission_mode == "bypassPermissions" && e["request"]["page"]["kind"] != "login";
+        if full || self.interrupting.is_some() {
+            self.respond(&e, full && self.interrupting.is_none(), None);
+            return None;
+        }
+        e["asked"] = json!(format!("{}-{:x}", e["request_id"].as_str().unwrap_or_default(), SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos())));
+        let q = json!({"type": "harness_permission", "tool": crate::browse::TOOL, "input": e["request"]["input"], "scope": "this site"});
+        self.pending.push_back(e);
+        Some(self.record(q))
+    }
+
     /// Events that arrived since the last call, timestamped and recorded.
     pub fn poll(&mut self) -> Vec<(f64, Value)> {
         let mut out = std::mem::take(&mut self.outbox);
@@ -2833,11 +3037,17 @@ impl Live {
                     // claude takes a question back: a hook answered it, or the call it was about is gone. It stayed open here,
                     // and the answer went to nothing
                     if e["type"] == "control_cancel_request" {
-                        if let Some(at) = self.pending.iter().position(|p| p["request_id"] == e["request_id"] && !p["request_id"].is_null()) {
-                            self.pending.remove(at);
-                            out.push(self.record(json!({"type": "harness_permission_gone", "at": at})));
-                        }
+                        out.extend(self.take_back(&e["request_id"]));
                         continue;
+                    }
+                    // a call of the browser tool, over the agent's own channel (browse.rs)
+                    if e["type"] == "control_request" && e["request"]["subtype"] == "mcp_message" {
+                        let (tx, g) = (self.tx.clone(), self.generation);
+                        crate::browse::message(&self.desk, &e, &self.permission_mode, &self.cwd, self.interrupting.is_some(), move |v| drop(tx.send((g, Msg::Page(v)))));
+                        continue;
+                    }
+                    if e["subtype"] == "compact_boundary" {
+                        self.desk.forget(false);
                     }
                     if e["type"] == "control_request" && e["request"]["subtype"] == "can_use_tool" && self.interrupting.is_some() {
                         // asked as the user's stop was on its way: the answer is no, and nobody is asked under "Stopped"
@@ -3122,11 +3332,13 @@ impl Live {
                     }
                     out.push(self.record(e));
                     if is_result {
+                        self.desk.over();
                         out.extend(self.after_result());
                     }
                 }
                 Msg::Verified(o) => out.extend(self.after_verify(o)),
                 Msg::Reviewed(r) => out.extend(self.after_review(r)),
+                Msg::Page(v) => out.extend(self.page_says(v)),
                 Msg::Exited(stderr) => {
                     // the process and its commands are gone
                     self.tasks.clear();
@@ -3242,7 +3454,9 @@ impl Live {
         if self.self_review && !run.reviewed && !changed.is_empty() {
             // review before verification: its fixes get tested too
             run.reviewed = true;
-            return match self.write_user(REVIEW) {
+            let base = run.base(&self.cwd);
+            let text = REVIEW.replace("{diff}", &diff_of(base.as_deref()));
+            return match self.write_user(&(text + base.map_or("", |_| COMMIT_TOO))) {
                 Ok(()) => vec![self.record(json!({"type": "harness_review"}))],
                 Err(e) => {
                     let mut out = vec![self.record(json!({"type": "harness_notice", "text": format!("could not send the self-review: {e:#}"), "error": true}))];
@@ -3257,7 +3471,7 @@ impl Live {
             // the reviewer gets the task and the diff in a fresh context; verification waits for its verdict
             self.task_reviewed = true;
             self.verifying = true;
-            let (tx, g, cwd) = (self.tx.clone(), self.generation, self.cwd.clone());
+            let (tx, g, cwd, base) = (self.tx.clone(), self.generation, self.cwd.clone(), self.runs.front().and_then(|r| r.base(&self.cwd)));
             // with --lessons the reviewer checks against the repo's list too
             let task = match self.lessons.then(|| crate::lessons::load(&self.cwd)).flatten() {
                 Some(l) => format!("{}\n\n{l}", self.task),
@@ -3265,17 +3479,18 @@ impl Live {
             };
             let (m, e, k) = (model.clone(), effort.clone(), self.review_key.clone());
             std::thread::spawn(move || {
-                let _ = tx.send((g, Msg::Reviewed(review::run(&cwd, &task, &m, &e, k.as_deref()))));
+                let _ = tx.send((g, Msg::Reviewed(review::run(&cwd, &task, &m, &e, k.as_deref(), base.as_deref()))));
             });
             return vec![self.record(json!({"type": "harness_review_start", "model": model, "effort": effort}))];
         }
         let Some(run) = self.runs.front_mut() else { return vec![] };
+        let base = run.base(&self.cwd);
         // debugging leftovers go back once each before the tests run, so a fix round's prints are caught before the last one
-        let found = if matches!(self.verify, verify::Mode::Off) { vec![] } else { verify::leftovers(&self.cwd, &changed) };
+        let found = if matches!(self.verify, verify::Mode::Off) { vec![] } else { verify::leftovers(&self.cwd, &changed, base.as_deref()) };
         if found.iter().any(|f| !run.leftovers.contains(f)) {
             let text = format!("debugging leftovers sent back: {}", found.len());
             run.leftovers.extend(found.iter().cloned());
-            return match self.write_user(&verify::leftovers_note(&found)) {
+            return match self.write_user(&(verify::leftovers_note(&found) + base.map_or("", |_| COMMIT_TOO))) {
                 Ok(()) => vec![self.record(json!({"type": "harness_info", "text": text}))],
                 Err(e) => {
                     let mut out = vec![self.record(json!({"type": "harness_notice", "text": format!("could not send the leftovers: {e:#}"), "error": true}))];
@@ -3296,8 +3511,8 @@ impl Live {
         if !self.held.is_empty() {
             self.checks.give_way();
         }
-        let checks = if self.mode == "headless" { verify::Checks::default() } else { self.checks.clone() };
         let round = run.failed_rounds() + 1;
+        let checks = self.checks().since(base);
         let cmd = [tests.clone(), types.as_ref().map(|t| t.0.clone())].into_iter().flatten().collect::<Vec<_>>().join(" + ");
         let (tx, g, cwd) = (self.tx.clone(), self.generation, self.cwd.clone());
         let users = verify::checks_users(&self.verify, self.provider.is_some());
@@ -3319,12 +3534,13 @@ impl Live {
         run.add_cost(r.cost);
         run.review = Some(json!({"ok": r.ok, "issues": r.issues.len(), "cost_usd": (r.cost * 1e6).round() / 1e6, "secs": (r.secs * 10.0).round() / 10.0, "error": r.error}));
         let interrupted = run.is_interrupted();
+        let commit = run.base(&self.cwd).map_or("", |_| COMMIT_TOO);
         let mut out = vec![self.record(json!({"type": "harness_review_done", "ok": r.ok, "issues": r.issues, "cost": r.cost, "secs": r.secs, "error": r.error}))];
         if r.ok || interrupted {
             out.extend(self.after_result());
             return out;
         }
-        match self.write_user(&review::feedback(&r)) {
+        match self.write_user(&(review::feedback(&r) + commit)) {
             Ok(()) => {}
             Err(e) => {
                 out.push(self.record(json!({"type": "harness_notice", "text": format!("could not send the review: {e:#}"), "error": true})));
@@ -3375,7 +3591,7 @@ impl Live {
             "type": "harness_verify_done", "cmd": o.cmd, "ok": o.ok, "code": o.code, "secs": o.secs, "output": o.output, "final": !retry,
         }))];
         if !o.preexisting.is_empty() {
-            let text = format!("tests: {} fail on the last commit too, without this change: not counted against it", verify::listed(&o.preexisting));
+            let text = format!("tests: {} fail without this change too: not counted against it", verify::listed(&o.preexisting));
             out.push(self.record(json!({"type": "harness_info", "text": text})));
         }
         if more && repeated {
@@ -3398,7 +3614,8 @@ impl Live {
             if cross {
                 self.session_id = None;
             }
-            let feedback = verify::feedback(&o);
+            let committed = self.runs.front().and_then(|r| r.base(&self.cwd));
+            let feedback = verify::feedback(&o) + committed.map_or("", |_| COMMIT_TOO);
             let msg = if cross {
                 format!("{}\n\n---\nA cheaper model already worked on this task; its changes are in the working tree (`git diff` shows them). Its result does not pass yet. Continue from there: fix what is wrong, or redo it.\n\n{feedback}", self.task)
             } else {
@@ -3505,6 +3722,7 @@ impl Live {
             self.log(line);
         }
         self.note_open();
+        self.desk.over();
         let gone = Some(self.generation);
         self.settling.retain(|s| s.2 != gone);
         self.proc_cost = 0.0;
@@ -3532,6 +3750,9 @@ impl Live {
             "plan": if self.provider.is_some() { self.on_plan() } else { self.claude_bill.0 },
             // the session this one continues: the lists show them as one conversation (main.rs sessions_of)
             "continues": self.continues,
+            // the permission mode it ended in, for where the conversation opens next (continuity.rs `mode_left`); none of a run
+            // nobody sat at (`--run`, an automation's), whose mode is not the user's choice for the conversation
+            "permission": (self.mode != "headless" && self.alone.is_none()).then(|| self.mode_shown()),
         })
     }
 
@@ -3715,6 +3936,7 @@ impl Live {
     }
 
     fn spawn(&mut self) -> Result<()> {
+        self.desk.forget(self.session_id.is_none());
         if let Some((url, key_env)) = self.provider.clone() {
             // the engine asks before commands (ask, edits, plan) and edits (ask); plan refuses edits
             // the own loop: lean prompt and tools, the repo's instructions in the prompt
@@ -3820,6 +4042,11 @@ impl Live {
                 cmd.env_remove(k);
             }
             cmd.envs(self.earlier_env());
+            // the page in the window's work panel (browse.rs)
+            cmd.env_remove("TAZUNA_PAGE");
+            if self.browses() {
+                cmd.env("TAZUNA_PAGE", "1");
+            }
             // an automation's run: every call comes here
             cmd.env_remove("TAZUNA_ALONE");
             if self.alone.as_deref().is_some_and(|m| m != "all") {
@@ -3882,11 +4109,9 @@ impl Live {
         let earlier = self.earlier_env();
         let alone = matches!(self.profile, Profile::Repo | Profile::RepoLean);
         let its = format!("mcp__{}__earlier", if alone { HISTORY } else { "lean" });
-        let allowed = match (self.turn_mode().1, earlier.is_empty()) {
-            ("", false) => its,
-            (a, false) => format!("{a},{its}"),
-            (a, true) => a.to_string(),
-        };
+        // nor the page's: it asks about the sites and presses there itself (browse.rs)
+        let page = if self.browses() { crate::browse::TOOL } else { "" };
+        let allowed = [self.turn_mode().1, if earlier.is_empty() { "" } else { &its }, page].into_iter().filter(|a| !a.is_empty()).collect::<Vec<_>>().join(",");
         if !allowed.is_empty() {
             cmd.args(["--allowedTools", &allowed]);
         }
@@ -4051,6 +4276,10 @@ impl Live {
                 env[*k] = json!(v);
             }
             cmd.arg("--mcp-config").arg(json!({"mcpServers": {HISTORY: {"type": "stdio", "command": exe, "args": ["mcp"], "env": env}}}).to_string());
+        }
+        // the page in the window: tazuna is its server itself, over claude's own control channel
+        if self.browses() {
+            cmd.arg("--mcp-config").arg(json!({"mcpServers": {crate::browse::SERVER: {"type": "sdk", "name": crate::browse::SERVER}}}).to_string());
         }
         let mut settings = json!({});
         if self.diagnostics && self.profile != Profile::Chat {
@@ -5148,19 +5377,26 @@ mod tests {
         assert!(live.runs.is_empty() && live.idle(), "nothing starts after the stop");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
-        // the own loop: a message typed while a run works waits here, and the stop gives it back
+        // the own loop, the same: a message typed while a run works goes to it at once, waits on screen until it is taken in,
+        // and the stop's answer gives it back; the hand-offs wait here and come back with the stop itself
         let (mut live, dir) = stub::live("stop-queue-own");
+        live.send_typed("slow one").unwrap();
+        stub::started(&dir);
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "own-1", "capabilities": ["interrupt_cancel_queued_v1"]}));
+        live.poll();
         live.provider = Some(("https://api.example".into(), "KEY".into()));
-        live.runs.push_back(Run::new("slow one", 0.0, &live.cwd));
-        live.send_typed("a follow up").unwrap();
-        assert_eq!((live.runs.len(), live.held.len()), (1, 1), "held, not sent to the loop");
+        assert_eq!(live.send_typed("a follow up").unwrap().1["queued"], true);
+        assert!((live.runs.len(), live.held.len()) == (2, 0) && live.runs[1].waiting && stub::sent(&dir, "a follow up"), "sent to the loop, waiting on screen");
         live.hand_off("weather?", "weather?", HANDOFF_SENT).unwrap();
         live.hand_off("prices?", "prices?", HANDOFF_NEEDS).unwrap();
         live.stop();
+        assert!(stub::sent(&dir, "cancel_queued"), "the own loop cancels its queue with the stop");
+        let u = live.checkpoints.iter().find(|c| c.text == "a follow up").unwrap().uuid.clone();
+        stub::feed(&live, json!({"type": "control_response", "response": {"subtype": "success", "request_id": "interrupt-1", "response": {"still_queued": [], "cancelled": [u]}}}));
         let given: Vec<(String, Option<String>)> = live.poll().into_iter().filter(|(_, e)| e["type"] == "harness_unqueued")
             .map(|(_, e)| (e["text"].as_str().unwrap().to_string(), e["draft"].as_str().map(String::from))).collect();
-        assert_eq!(given, [("a follow up".to_string(), None), ("weather?".to_string(), Some("/agent weather?".to_string()))], "the user's /agent comes back as typed");
-        assert_eq!(live.held.len(), 1, "the chat's own hand-off stays");
+        assert_eq!(given, [("weather?".to_string(), Some("/agent weather?".to_string())), ("a follow up".to_string(), None)], "the user's /agent comes back as typed");
+        assert_eq!((live.runs.len(), live.held.len()), (1, 1), "the stopped run until its result; the chat's own hand-off stays");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -5302,16 +5538,20 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
-    /// The own loop's queue does not go on into a provider that has just failed: it comes back to the box, in order.
+    /// The own loop's queue does not go on into a provider that has just failed: the loop names what waited (engine.rs, "interrupt-failed"),
+    /// and it comes back to the box, in order.
     #[cfg(unix)]
     #[test]
     fn a_failed_reply_gives_its_queue_back() {
         let (mut live, dir) = stub::live("queue-failed");
+        live.send_typed("one").unwrap();
+        stub::started(&dir);
         live.provider = Some(("https://api.example".into(), "KEY".into()));
-        live.runs.push_back(Run::new("one", 0.0, &live.cwd));
         live.send_typed("two").unwrap();
         live.send_typed("three").unwrap();
+        let ids: Vec<String> = ["two", "three"].iter().map(|t| live.checkpoints.iter().find(|c| c.text == *t).unwrap().uuid.clone()).collect();
         stub::feed(&live, json!({"type": "result", "subtype": "error_during_execution", "is_error": true, "result": "HTTP 400"}));
+        stub::feed(&live, json!({"type": "control_response", "response": {"subtype": "success", "request_id": "interrupt-failed", "response": {"still_queued": [], "cancelled": ids}}}));
         let given: Vec<String> = (0..2).flat_map(|_| live.poll()).filter(|(_, e)| e["type"] == "harness_unqueued").map(|(_, e)| e["text"].as_str().unwrap().to_string()).collect();
         assert_eq!(given, ["two", "three"]);
         assert!(live.held.is_empty() && live.runs.is_empty(), "nothing goes on into it");
@@ -6213,6 +6453,68 @@ mod tests {
         std::fs::remove_dir_all(&dir).ok();
     }
 
+    /// A task that asks for a commit: the review and the checks come after it as after any change, and what goes back asks
+    /// for a commit too. "Commit this" afterwards changes nothing: no review.
+    #[cfg(unix)]
+    #[test]
+    fn a_run_that_commits_its_work_is_checked_too() {
+        let (mut live, dir) = stub::live("commit-checks");
+        let git = |a: &[&str]| {
+            let o = std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t"]).args(a).current_dir(&dir).output().unwrap();
+            assert!(o.status.success(), "{a:?}");
+            String::from_utf8(o.stdout).unwrap().trim().to_string()
+        };
+        std::fs::write(dir.join(".gitignore"), "*\n!*.txt\n").unwrap();
+        std::fs::write(dir.join("old.txt"), "a\n").unwrap();
+        git(&["init", "-q"]);
+        git(&["add", "-f", ".gitignore", "old.txt"]);
+        git(&["commit", "-qm", "base"]);
+        let base = git(&["rev-parse", "--short=12", "HEAD"]);
+        (live.verify, live.self_review) = (verify::Mode::Command("grep -q good old.txt || { echo the check says no; exit 1; }".into()), true);
+        let until = |live: &mut Live, kind: &str| {
+            let mut said: Vec<Value> = vec![];
+            for _ in 0..400 {
+                said.extend(live.poll().into_iter().map(|(_, e)| e));
+                if said.iter().any(|e| e["type"] == kind) {
+                    return said;
+                }
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            panic!("no {kind} in {said:?}")
+        };
+        let done = json!({"type": "result", "subtype": "success", "is_error": false, "result": "done", "total_cost_usd": 0.0});
+        live.send("change it and commit").unwrap();
+        stub::started(&dir);
+        live.runs.front().unwrap().git_before.with(|t| assert!(t.is_some()));
+        std::fs::write(dir.join("old.txt"), "bad\n").unwrap();
+        git(&["commit", "-qam", "work"]);
+        stub::feed(&live, done.clone());
+        until(&mut live, "harness_review");
+        assert!(stub::sent(&dir, &format!("1. Run `git diff {base}` and read all of it.")) && stub::sent(&dir, COMMIT_TOO));
+        stub::feed(&live, done.clone());
+        let e = until(&mut live, "harness_verify_feedback");
+        assert!(e.iter().any(|e| e["type"] == "harness_verify_done" && e["ok"] == false), "{e:?}");
+        assert!(stub::sent(&dir, &format!("finish with a short summary.{COMMIT_TOO}")));
+        std::fs::write(dir.join("old.txt"), "good\n").unwrap();
+        git(&["commit", "-qam", "fixed"]);
+        stub::feed(&live, done.clone());
+        let e = until(&mut live, "harness_verify_done");
+        assert!(e.iter().any(|e| e["type"] == "harness_verify_done" && e["ok"] == true), "{e:?}");
+        assert!(live.idle());
+        // the user's own edit, committed as asked
+        std::fs::write(dir.join("old.txt"), "bad again\n").unwrap();
+        std::thread::sleep(Duration::from_millis(20));
+        live.verify = verify::Mode::Off; // a command of the user's own runs whatever changed
+        live.send("commit this").unwrap();
+        live.runs.front().unwrap().git_before.with(|t| assert!(t.is_some()));
+        git(&["commit", "-qam", "theirs"]);
+        stub::feed(&live, done);
+        let e = until(&mut live, "result");
+        assert!(live.idle() && !e.iter().any(|e| e["type"] == "harness_review" || e["type"] == "harness_files"), "{e:?}");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// Through a session on scripted events: the chat replies [[agent]], the lean agent takes the message in a fresh
     /// conversation, and the chat's own comes back after it.
     /// A switch between claude and the own loop: the new model gets the conversation so far as text in front of its first
@@ -6329,6 +6631,76 @@ mod tests {
         let a = stub::started(&dir);
         assert_eq!((stub::flag(&a, "--resume").as_deref(), stub::flag(&a, "--resume-session-at").as_deref()), (Some("c-1"), Some("u-1")));
         assert!(stub::sent(&dir, "and a limerick?") && live.checkpoints.len() == 1);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// "go on" was answered, a second "go on" stopped before a step, then the conversation opened again: Retry sends the
+    /// second again after all there is. The last point has the same words, and the loop lost the answer to the first (review
+    /// 55).
+    #[cfg(unix)]
+    #[test]
+    fn a_retry_in_a_reopened_conversation_of_the_own_loop_keeps_what_was_answered() {
+        let (mut live, dir) = stub::live("retry-own");
+        live.provider = Some(("http://127.0.0.1:1/v1".into(), "LM_STUDIO_API_KEY".into()));
+        live.resume("own-1");
+        for e in [json!({"type": "harness_user", "text": "a"}), json!({"type": "result", "subtype": "success", "result": "1", "tazuna_prompt": "a"}),
+            json!({"type": "harness_user", "text": "go on"}), json!({"type": "result", "subtype": "success", "result": "2", "tazuna_prompt": "go on"}), json!({"type": "harness_user", "text": "go on"})] {
+            live.heard_before(&e);
+        }
+        live.reopened();
+        // as its saved history has them: the unanswered one is not in it
+        let point = |uuid: &str, text: &str, at: usize| Checkpoint { uuid: uuid.into(), text: text.into(), before: None, carry: vec![], attach: false, epoch: 0, recap: None, continued: true, reopened: true, place: Some((at, 0)) };
+        live.checkpoints = vec![point("m-1", "a", 0), point("m-2", "go on", 1)];
+        let _ = live.retry("go on"); // (the engine it starts is this test binary, which knows no such words and ends)
+        // cut and forked, the next session would continue this one (`continue_from`)
+        assert!(live.continues.is_none() && live.pending_resume.is_none() && live.session_id.as_deref() == Some("own-1"), "the history whole");
+        assert_eq!(live.checkpoints.iter().map(|c| (c.uuid.as_str(), c.reopened)).take(2).collect::<Vec<_>>(), [("m-1", true), ("m-2", true)], "and its points");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A conversation opened again can go back to its messages (the window's Edit and Fork, `/rewind`): each at the reply
+    /// before it, the first to a fresh session. Those edited away are none of them, and after a switch to a model that took
+    /// no history the ones before it aren't either.
+    #[cfg(unix)]
+    #[test]
+    fn a_reopened_conversation_goes_back_to_its_messages() {
+        let user = |t: &str| json!({"type": "harness_user", "text": t});
+        let said_back = |t: &str, u: &str| json!({"type": "user", "isReplay": true, "uuid": u, "message": {"role": "user", "content": format!("a map\n---\n\n{t}")}});
+        let reply = |s: &str, u: &str| json!({"type": "assistant", "session_id": s, "parent_tool_use_id": null, "uuid": u, "message": {"content": [{"type": "text", "text": "ok"}]}});
+        let opened = |name: &str, id: &str, events: &[Value]| {
+            let (mut live, dir) = stub::live(name);
+            live.resume(id);
+            events.iter().for_each(|e| live.heard_before(e));
+            live.reopened();
+            (live, dir)
+        };
+        let points = |live: &Live| live.checkpoints.iter().map(|c| (c.text.clone(), c.before.clone(), c.continued)).collect::<Vec<_>>();
+        let p = |t: &str, b: Option<&str>| (t.to_string(), b.map(String::from), b.is_some());
+        // "b" was edited into "c", in a fork: its session holds the replies up to there
+        let (mut live, dir) = opened("points", "c-2", &[user("a"), reply("c-1", "u-1"), user("b"), reply("c-1", "u-2"),
+            json!({"type": "harness_notice", "text": "── rewound conversation to before: b ──", "q": "b"}), user("c"), reply("c-2", "u-3"), user("d"), reply("c-2", "u-4")]);
+        assert_eq!(points(&live), [p("a", None), p("c", Some("u-1")), p("d", Some("u-3"))]);
+        live.rewind(1, false, true).unwrap();
+        live.send_typed("e").unwrap();
+        let a = stub::started(&dir);
+        assert_eq!((stub::flag(&a, "--resume").as_deref(), stub::flag(&a, "--resume-session-at").as_deref()), (Some("c-2"), Some("u-1")));
+        assert!(a.contains(&"--fork-session".to_string()) && live.checkpoints.len() == 2 && !live.checkpoints[1].reopened);
+        std::fs::remove_dir_all(&dir).ok();
+        // before the first message there is nothing: a fresh session
+        let (mut live, dir) = opened("points-first", "c-1", &[user("a"), said_back("a", "m-1"), reply("c-1", "u-1"), user("b"), reply("c-1", "u-2")]);
+        assert_eq!(live.checkpoints.iter().map(|c| c.uuid.as_str()).collect::<Vec<_>>(), ["m-1", ""], "claude's id for its files, where it said one");
+        assert!(live.rewind(1, true, true).is_err_and(|e| e.to_string().contains("c takes the conversation back alone")) && live.checkpoints.len() == 2);
+        live.rewind(0, false, true).unwrap();
+        live.send_typed("a, better").unwrap();
+        assert!(stub::flag(&stub::started(&dir), "--resume").is_none());
+        std::fs::remove_dir_all(&dir).ok();
+        // a new session without a rewind or a retry before it: a switch, which carried the conversation as text
+        let (live, dir) = opened("points-switch", "c-9", &[user("a"), reply("own", "o-1"), user("b"), reply("own", "o-2"), user("c"), reply("c-9", "u-1"), user("d"), reply("c-9", "u-2")]);
+        assert_eq!(points(&live), [p("a", None), p("d", Some("u-1"))]);
+        std::fs::remove_dir_all(&dir).ok();
+        // a message taken back before it went is none
+        let (live, dir) = opened("points-unsent", "c-1", &[user("a"), reply("c-1", "u-1"), user("b"), json!({"type": "harness_unqueued", "text": "b"})]);
+        assert_eq!(points(&live), [p("a", None)]);
         std::fs::remove_dir_all(&dir).ok();
     }
 
@@ -6498,6 +6870,65 @@ mod tests {
         }
     }
 
+    /// The page in the window's work panel: its tool comes over claude's own channel, only where the window has one and the
+    /// user is there; its questions wait with the others, each mode as it says, and a stop ends them.
+    #[cfg(unix)]
+    #[test]
+    fn the_windows_page_is_the_agents_too() {
+        let page = |a: &[String]| (a.iter().any(|x| x.contains(r#""tazuna_window":{"name":"tazuna_window","type":"sdk"}"#) || x.contains(r#""tazuna_window":{"type":"sdk","name":"tazuna_window"}"#)), stub::flag(a, "--allowedTools").unwrap_or_default().split(',').any(|t| t == crate::browse::TOOL));
+        let (mut live, dir) = stub::live("page-tool");
+        for (on, profile, alone, want) in [(true, Profile::Repo, false, true), (true, Profile::Lean, false, true), (false, Profile::Repo, false, false), (true, Profile::Chat, false, false), (true, Profile::Repo, true, false)] {
+            (live.page, live.profile, live.alone) = (on, profile, alone.then(|| "all".into()));
+            live.spawn().unwrap();
+            assert_eq!(page(&stub::started(&dir)), (want, want), "{on} {profile:?} {alone}");
+            live.kill("again");
+        }
+        (live.page, live.profile, live.alone, live.permission_mode) = (true, Profile::Repo, None, "auto".into());
+        live.send_typed("open it").unwrap();
+        stub::started(&dir);
+        live.poll();
+        let call = |live: &Live, n: u64| stub::feed(live, json!({"type": "control_request", "request_id": format!("m{n}"), "request": {"subtype": "mcp_message", "server_name": "tazuna_window",
+            "message": {"jsonrpc": "2.0", "id": n, "method": "tools/call", "params": {"name": "browser", "arguments": {"do": [{"do": "open", "on": "never.example"}]}}}}}));
+        let until = |live: &mut Live, f: &dyn Fn(&Live) -> bool| (0..200).any(|_| { live.poll(); f(live) || { std::thread::sleep(Duration::from_millis(10)); false } });
+        // auto asks about a new site; the answer goes to the page, and what comes of it to claude
+        call(&live, 1);
+        assert!(until(&mut live, &|l| l.pending.len() == 1), "asked");
+        let q = live.pending[0].clone();
+        assert!(q["request"]["page"] == json!({"kind": "site", "host": "never.example"}) && q["asked"].as_str().is_some_and(|a| a.starts_with("page-")), "{q}");
+        live.set_mode("acceptEdits");
+        assert!(live.answer_for_mode().is_empty() && live.pending.len() == 1, "no other mode answers for them");
+        live.answer(false, false);
+        assert!(until(&mut live, &|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(r#""request_id":"m1""#) && s.contains("does not want you on never.example"))));
+        assert!(!std::fs::read_to_string(dir.join("stdin")).unwrap().contains(r#""request_id":"page-"#), "claude knows nothing of the question");
+        // full: not asked, now or when it is picked while one waits; a sign-in stays the user's
+        call(&live, 2);
+        assert!(until(&mut live, &|l| l.pending.len() == 1));
+        let login = |live: &Live| live.tx.send((live.generation, Msg::Page(json!({"ask": {"request_id": "page-x", "request": {"tool_name": crate::browse::TOOL, "input": {}, "page": {"kind": "login", "host": "a.example"}}}})))).unwrap();
+        login(&live);
+        assert!(until(&mut live, &|l| l.pending.len() == 2));
+        live.set_mode("bypassPermissions");
+        assert_eq!((live.answer_for_mode().len(), live.pending.len()), (1, 1));
+        // seen on the page: taken back
+        live.tx.send((live.generation, Msg::Page(json!({"gone": "page-x"})))).unwrap();
+        assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_permission_gone") && live.pending.is_empty());
+        login(&live);
+        live.poll();
+        assert_eq!(live.pending.len(), 1, "asked in full too");
+        // a stop answers it, and what is asked under it is not shown
+        live.interrupt();
+        assert!(live.pending.is_empty());
+        login(&live);
+        call(&live, 3);
+        assert!(until(&mut live, &|_| std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(r#""request_id":"m3""#))) && live.pending.is_empty());
+        // a line of claude's own cannot pose as the page's
+        let before = live.pending.len();
+        stub::feed(&live, json!({"ask": {"request_id": "page-y"}, "gone": "page-y"}));
+        live.poll();
+        assert_eq!(live.pending.len(), before);
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
     /// With TAZUNA_EARLIER_TOOL=off, and for a pick in a conversation already under way (its tools are part of its cached
     /// prompt), the summary goes alone; the repo profile gets the tool from a lean server of its own.
     #[cfg(unix)]
@@ -6610,7 +7041,7 @@ mod tests {
             json!({"type": "harness_user", "text": "and a limerick?"})] {
             live.heard_before(&e);
         }
-        live.checkpoints.push(Checkpoint { uuid: "m-2".into(), text: "and a limerick?".into(), before: None, carry: vec![], attach: true, epoch: 0, recap: None, continued: true });
+        live.checkpoints.push(Checkpoint { uuid: "m-2".into(), text: "and a limerick?".into(), before: None, carry: vec![], attach: true, epoch: 0, recap: None, continued: true, reopened: false, place: None });
         live.switch("claude-opus-5-5".into(), "high".into(), None).unwrap();
         live.retry("and a limerick?").unwrap();
         let a = stub::started(&dir);
@@ -6619,7 +7050,7 @@ mod tests {
         assert!(!stub::sent(&dir, "asked: and a limerick?"));
         assert_eq!((live.continues.as_deref(), live.earlier_sessions()), (Some("own-1"), &["own-1".to_string()][..]));
         // the other way: a Claude message's reply id never reaches the own loop
-        live.checkpoints.push(Checkpoint { uuid: "m-3".into(), text: "x".into(), before: Some("claude-reply".into()), carry: vec![], attach: true, epoch: 1, recap: None, continued: true });
+        live.checkpoints.push(Checkpoint { uuid: "m-3".into(), text: "x".into(), before: Some("claude-reply".into()), carry: vec![], attach: true, epoch: 1, recap: None, continued: true, reopened: false, place: None });
         live.switches = 2;
         live.provider = Some(("http://127.0.0.1:1/v1".into(), "LM_STUDIO_API_KEY".into()));
         let cp = live.checkpoints.last().cloned().unwrap();

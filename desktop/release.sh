@@ -13,5 +13,7 @@ grep -q "^version = \"$v\"" src-tauri/Cargo.toml || { echo "src-tauri/Cargo.toml
 git fetch -q origin main
 [ "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)" ] || { echo "push main first"; exit 1; }
 git ls-remote --exit-code --tags origin "refs/tags/desktop-v$v" >/dev/null && { echo "desktop-v$v is tagged already: bump the version"; exit 1; }
+# the desktop's own tests (0.18.0 went out with every command of Settings > Phone refused; a test here says so)
+(cd src-tauri && cargo test -q) || { echo "the desktop's tests fail"; exit 1; }
 git tag "desktop-v$v" && git push -q origin "desktop-v$v"
 echo "desktop-v$v pushed: CI builds, signs and publishes it (gh run watch); installed apps offer it within the hour, or Check for Updates"

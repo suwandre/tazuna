@@ -1,5 +1,6 @@
 // What the window finds around its conversations: other conversations, automations, models, a month of use. Made up, as a screenshot's
 // would be; the conversation it opens with (story.json) is a recorded one.
+import type { Row } from "../../src/lib/usage";
 export const HOME = "/Users/you", PROJECT = `${HOME}/api-gateway`, FLASH = "deepseek-v4.1-flash", OPUS = "claude-opus-5-6";
 export const now = Math.floor(Date.now() / 1000), DAY = 86_400;
 type Block = Record<string, unknown>;
@@ -55,9 +56,9 @@ export const choices: Block[] = [claude(OPUS, "Opus 5.6"), claude("claude-sonnet
   none({ model: "chatgpt-models", label: "ChatGPT's models", provider: "ChatGPT", price: "plan" }, "not signed in"), none({ model: "copilot-models", label: "GitHub Copilot's models", provider: "GitHub Copilot", price: "plan" }, "not signed in"), none({ model: "or/qwen-4-coder", label: "Qwen 4 Coder", provider: "OpenRouter", price: "0.2 / 0.8" }), none({ model: "glm-5.3", label: "GLM 5.3", provider: "Z.ai Coding Plan", price: "plan" }), none({ model: "gpt-oss-120b", label: "gpt-oss 120B", provider: "Cerebras", price: "0.35 / 0.75" })];
 
 /** Thirty days of use: a run's row as the core tells it (src/lib/usage.ts, Row). */
-export const rows = (version: string) => Array.from({ length: 30 }, (_, d) => Array.from({ length: ((d * 7) % 5) + 1 }, (_, k) => {
+export const rows = (version: string): Row[] => Array.from({ length: 30 }, (_, d) => Array.from({ length: ((d * 7) % 5) + 1 }, (_, k): Row => {
   const plan = (d + k) % 6 !== 0, model = plan ? (k % 3 ? OPUS : "claude-sonnet-5-6") : FLASH, cost = plan ? 0.3 + ((d * k) % 7) * 0.12 : 0.02 + (k % 3) * 0.01;
-  return [now - d * DAY - k * 600 - 200, model, version, plan, cost, 2000 + k * 300, 500, 38_000 + ((d * 13) % 9) * 1000, 1200, null, null, null, "auto", true, [], [], plan ? null : "DeepSeek"];
+  return [now - d * DAY - k * 600 - 200, model, version, plan, cost, 2000 + k * 300, 500, 38_000 + ((d * 13) % 9) * 1000, 1200, null, null, null, "auto", plan ? null : "DeepSeek"];
 })).flat();
 
 const at = (days: number, hour: number, minute = 0) => { const d = new Date(); d.setHours(hour, minute, 0, 0); d.setDate(d.getDate() + days); return Math.floor(d.getTime() / 1000); };

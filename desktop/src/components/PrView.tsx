@@ -4,14 +4,16 @@ import { core } from "../lib/tazuna";
 import { useDialog } from "../lib/dialog";
 import { byNeed, checksOf, fromCollaborator, oneLine, type Check, type Pr, OPEN_PR } from "../lib/pr";
 import { Sep } from "./Sep";
+import { CopyWords, useCopy } from "./Copied";
 import { accentButton, dialogShell, quietButton } from "./Controls";
 
 // The PR panel (docs/DESKTOP.md 0.3): the pull request of this folder's branch through gh. Its checks, reviews and
-// comments; a failing check or the review comments go to the agent in one click; no PR yet: ask tazuna to open one.
-export function PrView({ pr, busy, worktree, onClose, onSend, onRefresh, onRemoveWorktree }: {
-  pr: Pr | null; /** GitHub is being asked */ busy: boolean; worktree: boolean; onClose: () => void; onSend: (text: string) => void; onRefresh: () => void; onRemoveWorktree: () => void;
+// comments; a failing check or the review comments go to the agent in one click; no PR yet: open one, or ask tazuna to.
+export function PrView({ pr, busy, worktree, onClose, onSend, onRefresh, onOpen, onRemoveWorktree }: {
+  pr: Pr | null; /** GitHub is being asked */ busy: boolean; worktree: boolean; onClose: () => void; onSend: (text: string) => void; onRefresh: () => void; /** by hand, in the branch's review */ onOpen: () => void; onRemoveWorktree: () => void;
 }) {
   const dialog = useDialog();
+  const [copied, copy] = useCopy("Could not copy the command. Select it and copy manually.");
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -55,7 +57,14 @@ export function PrView({ pr, busy, worktree, onClose, onSend, onRefresh, onRemov
         <div className="overflow-auto px-5 pb-5 pt-3 text-[12.5px]">
           {!pr && <div className="text-faint">Asking GitHub…</div>}
           {/* gh missing is no error of yours: a quiet empty state with its install page (it was red raw text, design review 14) */}
-          {pr?.error && (/gh is not installed/.test(pr.error) ? <div className="py-6 text-center">
+          {pr?.error && (/gh auth login|GH_TOKEN|not logged in/i.test(pr.error) ? <div className="py-6 text-center">
+            <div className="text-[13px] text-ink-2">GitHub CLI (gh) isn't signed in.</div>
+            <div className="mt-1 text-muted">Run this in a terminal once, then check again: <code className="font-mono text-ink-2">gh auth login</code></div>
+            <div className="mt-3 flex justify-center gap-2">
+              <button onClick={() => copy("gh auth login")} className={quietButton}><CopyWords done={copied != null}>Copy command</CopyWords></button>
+              <button onClick={() => { if (!busy) onRefresh(); }} aria-disabled={busy || undefined} className={quietButton}>{busy ? "Asking GitHub…" : "Check again"}</button>
+            </div>
+          </div> : /gh is not installed/.test(pr.error) ? <div className="py-6 text-center">
             <div className="text-[13px] text-ink-2">GitHub CLI (gh) isn't installed.</div>
             <div className="mt-3 flex justify-center gap-2">
               <button onClick={() => core.openLink("https://cli.github.com").catch(() => {})} className={quietButton}>Install page</button>
@@ -65,8 +74,9 @@ export function PrView({ pr, busy, worktree, onClose, onSend, onRefresh, onRemov
           {pr?.stale && <div role="status" className="mb-2.5 rounded-md border border-line px-3 py-2 text-ink-2">GitHub did not answer: this is what it last said. <span className="text-faint [overflow-wrap:anywhere]">{oneLine(pr.stale, 200)}</span></div>}
           {pr?.none && <>
             <div className="text-ink-2">No pull request for the branch <span className="font-mono">{pr.branch}</span> yet.</div>
-            <button onClick={() => onSend(OPEN_PR)}
-              className={`mt-3 ${quietButton}`}>Ask tazuna to open one</button>
+            <div className="mt-3 flex gap-2">
+              <button onClick={onOpen} title="In the branch's review: a title, what changed, and it is open" className={quietButton}>Open one…</button>
+              <button onClick={() => onSend(OPEN_PR)} title="tazuna commits what is ready, pushes the branch and opens it with gh" className={quietButton}>Ask tazuna to open one</button></div>
           </>}
           {pr && !pr.none && !pr.error && <>
             <div className="flex flex-wrap gap-x-3 text-muted">

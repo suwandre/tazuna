@@ -41,7 +41,7 @@ export function SyncSettings() {
             <div className="flex flex-wrap gap-2">{!asks.same && <button onClick={() => say("yes")} className={accentButton}>It is the same</button>}
               <button onClick={() => say("no")} className={quietButton}>It is different</button><button onClick={() => say("stop")} className={quietButton}>Stop</button></div>
           </div>
-        ) : code ? <Code code={code} site={st.site} stop={() => say("stop")} />
+        ) : code ? <Code code={code} site={st.site} closed={!!st.closed} stop={() => say("stop")} />
           : <Row title={`Link ${THIS}`} note={st.ended || `Opens ${st.site} in your browser. A passkey signs you in: no email, no password.`}>
             <button onClick={() => { setAsked(true); opens.current = true; say("link"); }} disabled={asked} className={accentButton}>{asked ? "One moment" : `Link ${THIS}`}</button></Row>}
       </div>}
@@ -86,12 +86,13 @@ function ChatsOf() {
 }
 
 /** The web app is open in the browser; or its code, for a browser that is signed in elsewhere. */
-function Code({ code, site, stop }: { code: NonNullable<SyncState["code"]>; site: string; stop: () => void }) {
+function Code({ code, site, closed, stop }: { code: NonNullable<SyncState["code"]>; site: string; closed: boolean; stop: () => void }) {
   const [copied, copy] = useCopy("The link could not be copied.");
   return (
     <div className="px-4 py-4">
       <div className="text-[13px] font-medium text-ink">Go on in your browser</div>
-      <p className="mt-0.5 text-[12px] leading-relaxed text-muted" role="status">{site} is open there and asks for your passkey, or makes you an account.</p>
+      <p className="mt-0.5 text-[12px] leading-relaxed text-muted" role="status">{site} is open there and asks for your passkey{closed ? "" : ", or makes you an account"}.</p>
+      {closed && <p className="mt-1.5 text-[12px] leading-relaxed text-warn">New accounts are not open to everyone yet. You need one, or an invitation.</p>}
       <p className="mt-3 text-[12px] leading-relaxed text-muted">Signed in on another computer or phone? Choose Link a computer there, and type
         <span className="mt-1 block select-text font-mono text-[17px] tracking-[.06em] text-ink">{code.code.slice(0, 4)} {code.code.slice(4)}</span></p>
       <div className="mt-3 flex flex-wrap gap-2"><button onClick={() => void core.openLink(code.link).catch(() => {})} className={quietButton}>Open it again</button>

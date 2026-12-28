@@ -114,8 +114,6 @@ def measure(binary, repo, env, dirs, sid, samples, url, newer=True):
             p, "view", lambda d: len(d.get("blocks", [])) > 1000, op="resume", id=sid)
         if newer:
             values["usage page, whole 6,001-run log"] = cmd(p, "usage", lambda d: d.get("since") == 0, op="usage", since=0)
-            values["usage page with signals (recordings read)"] = cmd(
-                p, "usage", lambda d: d.get("signals") is True, op="usage", since=0, signals=True)
             values["usage sources"] = cmd(p, "usage_sources", op="usage_sources", req=1)
         stop(p)
 

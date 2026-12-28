@@ -558,8 +558,8 @@ pub fn tool_tally(s: &Session) -> Vec<(String, usize, usize, f64, usize)> {
             }
         };
         out[i].1 += 1;
-        // a call the user said no to is no failure
-        out[i].2 += (t.error && !t.declined()) as usize;
+        // a call the user said no to, or stopped, is no failure
+        out[i].2 += t.failed() as usize;
         out[i].3 += t.secs().unwrap_or(0.0);
         out[i].4 += t.result.is_none() as usize;
     }

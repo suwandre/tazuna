@@ -5,6 +5,7 @@ import { useMemo, useRef, useState, type CSSProperties, type ReactNode } from "r
 import { createPortal } from "react-dom";
 import { asCsv, asTabs, named, numbers } from "../lib/cells";
 import { glide, reorder } from "../lib/glide";
+import { wide } from "../lib/wide";
 import { Segmented } from "./Controls";
 import { CopyWords, useCopy } from "./Copied";
 
@@ -55,7 +56,7 @@ export function AnswerTable({ text, n, live, aligns, read, heads, row }: {
             </div>
             <Bars box={bars} data={data} order={order} measure={measure} />
           </div>
-          : <div className="table-wrap"><table>
+          : <div className="table-wrap"><div className="tz-cut"><div className="tz-long"><table ref={wide}>
             <thead><tr>{heads.map((h, c) => {
               const on = sort?.by === c ? sort : null, Mark = on ? (on.down ? ArrowDown : ArrowUp) : ArrowUpDown, mark = <Mark size={11} strokeWidth={1.75} aria-hidden="true" />;
               return <th key={c} scope="col" style={align(aligns[c])} aria-sort={on ? (on.down ? "descending" : "ascending") : undefined}>
@@ -63,7 +64,7 @@ export function AnswerTable({ text, n, live, aligns, read, heads, row }: {
                 <button type="button" disabled={!sortable} title={sortable ? `Sort by ${data!.names[c] || `column ${c + 1}`}` : undefined} onClick={() => reorder(rows.current, () => setSort(next(c)))}>{aligns[c] === "r" && mark}<span>{h}</span>{aligns[c] !== "r" && mark}</button></th>;
             })}</tr></thead>
             <tbody ref={rows}>{order.map((i) => row(i))}</tbody>
-          </table></div>}
+          </table></div></div></div>}
       </div>
       {data && n > 0 && <div className="tz-table-tools" data-holds>
         {cols.length > 0 && n > 1 && <Segmented label="Show as" value={view} options={[["table", <span key="t"><Table2 size={13} strokeWidth={1.5} />Table</span>], ["chart", <span key="c"><ChartBar size={13} strokeWidth={1.5} />Chart</span>]]} onChange={(v) => glide(body.current, () => setView(v))} />}

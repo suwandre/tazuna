@@ -34,6 +34,8 @@ pub struct Run {
     /// within milliseconds (what changed, then the log's summary: 110 ms each at 100,000 files, on the screen's thread).
     /// Kept for `FRESH`, and dropped on the run's next event.
     after: std::cell::RefCell<Option<(std::time::Instant, Tree)>>,
+    /// The commits it made, as of the one checked out then.
+    commits: std::cell::RefCell<Option<(Option<String>, Commits)>>,
     /// $ across all rounds (claude reports per process; the caller adds each result's share).
     cost: f64,
     verify_cmd: Option<String>,
@@ -79,26 +81,44 @@ pub type SharedBaseline = std::sync::Arc<std::sync::Mutex<Baseline>>;
 pub struct Before(std::sync::Arc<std::sync::Mutex<Snapshot>>);
 
 enum Snapshot {
-    Pending(std::thread::JoinHandle<Option<BTreeMap<String, String>>>),
-    Done(Option<BTreeMap<String, String>>),
+    Pending(std::thread::JoinHandle<Option<Start>>),
+    Done(Option<Start>),
+}
+
+/// The work tree a run starts on.
+#[derive(Clone)]
+pub struct Start {
+    /// `Tree::files`, and `Tree::head`.
+    files: BTreeMap<String, String>,
+    head: Option<String>,
+    began: std::time::SystemTime,
+}
+
+impl Start {
+    fn now(cwd: &Path, began: std::time::SystemTime) -> Option<Start> {
+        read_tree(cwd).map(|t| Start { files: not_since(t.files, cwd, began), head: t.head, began })
+    }
+
+    /// The same files on the same commit: nothing changed between two runs' starts.
+    pub fn same(&self, other: &Start) -> bool {
+        (&self.files, &self.head) == (&other.files, &other.head)
+    }
 }
 
 impl Before {
     /// The tree read now, on a thread.
     pub fn read(cwd: &Path) -> Before {
         let (cwd, began) = (cwd.to_path_buf(), std::time::SystemTime::now());
-        Before(std::sync::Arc::new(std::sync::Mutex::new(Snapshot::Pending(std::thread::spawn(move || {
-            git_snapshot(&cwd).map(|tree| not_since(tree, &cwd, began))
-        })))))
+        Before(std::sync::Arc::new(std::sync::Mutex::new(Snapshot::Pending(std::thread::spawn(move || Start::now(&cwd, began))))))
     }
 
     /// One known already (none for a chat, or a test's).
-    pub fn known(tree: Option<BTreeMap<String, String>>) -> Before {
-        Before(std::sync::Arc::new(std::sync::Mutex::new(Snapshot::Done(tree))))
+    fn known(start: Option<Start>) -> Before {
+        Before(std::sync::Arc::new(std::sync::Mutex::new(Snapshot::Done(start))))
     }
 
     /// `f` on the tree, once read (None: not a git work tree, or git failed).
-    pub fn with<R>(&self, f: impl FnOnce(Option<&BTreeMap<String, String>>) -> R) -> R {
+    pub fn with<R>(&self, f: impl FnOnce(Option<&Start>) -> R) -> R {
         let mut s = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if let Snapshot::Pending(_) = &*s {
             let Snapshot::Pending(h) = std::mem::replace(&mut *s, Snapshot::Done(None)) else { unreachable!() };
@@ -159,6 +179,7 @@ impl Run {
             tool_runs: Vec::new(),
             git_before,
             after: Default::default(),
+            commits: Default::default(),
             cost: 0.0,
             verify_cmd: None,
             verify_none: None,
@@ -224,24 +245,43 @@ impl Run {
         self.interrupted
     }
 
-    /// Files this run has changed so far.
+    /// Files this run has changed so far, those in the commits it made too.
     pub fn changed_files(&self, cwd: &Path) -> Vec<String> {
-        self.git_before.with(|before| {
-            // no tree at the start (not a repository): nothing to compare, git not asked (a reply's end waited for it)
-            let Some(before) = before else { return Vec::new() };
-            let Some(after) = self.tree(cwd) else { return Vec::new() };
-            changed(before, &after.files).into_iter().cloned().collect()
+        self.since(cwd, changed_since).unwrap_or_default()
+    }
+
+    /// What stood before the commits this run made (a commit, or git's empty tree): HEAD is not that any more. None: it
+    /// made none that changed a file.
+    pub fn base(&self, cwd: &Path) -> Option<String> {
+        self.since(cwd, |_, _, commits| commits.base.clone()).flatten()
+    }
+
+    /// `f` on the tree at the start, the one now, and the commits in between. None without a tree at the start (not a
+    /// repository): nothing to compare, git not asked (a reply's end waited for it).
+    fn since<R>(&self, cwd: &Path, f: impl FnOnce(&Start, &Tree, &Commits) -> R) -> Option<R> {
+        self.git_before.with(|start| {
+            let start = start?;
+            let after = self.tree(cwd)?;
+            let mut known = self.commits.borrow_mut();
+            if known.as_ref().is_none_or(|(head, _)| *head != after.head) {
+                *known = Some((after.head.clone(), commits(cwd, start, after.head.as_deref())));
+            }
+            Some(f(start, &after, &known.as_ref()?.1))
         })
     }
 
     /// The files its tools wrote, whichever they were (a shell command too), for the report under its answer: each path from
-    /// the repository's root, and whether git showed no change in it before the run (its lines against HEAD are the run's then).
+    /// the repository's root, and whether git showed no change in it before the run (its lines against HEAD are the run's then,
+    /// unless it committed the file).
     pub fn written(&self, cwd: &Path) -> Vec<(String, bool)> {
         let files = self.changed_files(cwd).into_iter().filter(|p| !crate::ui::is_generated(p))
             .map(|path| crate::turns::File { path, added: None, removed: None, status: 'M' }).collect();
         let runs: Vec<_> = self.tool_runs.iter().map(|(_, a, b)| (*a, *b)).collect();
         let files = crate::turns::by_agent(cwd, files, &runs);
-        self.git_before.with(|before| files.into_iter().map(|f| { let clean = before.is_some_and(|b| !b.contains_key(&f.path)); (f.path, clean) }).collect())
+        self.since(cwd, |start, _, commits| files.into_iter().map(|f| {
+            let clean = !start.files.contains_key(&f.path) && !commits.own.contains(&f.path);
+            (f.path, clean)
+        }).collect()).unwrap_or_default()
     }
 
     /// The work tree now: the one `changed_files` read if it is under FRESH old and nothing came from the run since.
@@ -314,7 +354,7 @@ impl Run {
 
     /// Builds the log line. `result` is claude's last result event, or None if the process died first.
     pub fn finish(self, result: Option<&Value>, at_ms: f64, meta: &Value, cwd: &Path) -> Value {
-        let git = self.git_before.with(|before| git_changes(cwd, before, before.and_then(|_| self.tree(cwd))));
+        let git = self.since(cwd, |start, after, commits| git_changes(cwd, changed_since(start, after, commits), after.clone(), commits)).unwrap_or(Value::Null);
         self.line(result, at_ms, meta, git)
     }
 
@@ -566,6 +606,86 @@ fn git(cwd: &Path, args: &[&str]) -> Option<String> {
 struct Tree {
     files: BTreeMap<String, String>,
     state: Option<u64>,
+    /// The commit checked out; None before a repository's first.
+    head: Option<String>,
+}
+
+/// The commits a run made, as far as they matter for what it changed.
+#[derive(Default)]
+struct Commits {
+    /// The files in them.
+    own: std::collections::BTreeSet<String>,
+    /// What differs between the commit the run started on and the one checked out now, its own work or not: path -> content
+    /// hash in each, or "deleted".
+    moved: BTreeMap<String, (String, String)>,
+    /// `Run::base`.
+    base: Option<String>,
+}
+
+/// A run that commits its work leaves a clean tree. Compared with the tree at its start alone, it had changed nothing, so no
+/// review, no type check and no tests came after it: 48 of 49 coding tasks of the Harness Leaderboard, which all ask for a
+/// commit, ended unchecked (2026-12-25). Its own commits are those made since it began that were not on another branch
+/// before: a pull or a checkout brings other people's, a rebase gives old ones a new date (`--cherry-pick` knows them).
+// ponytail: a commit the user makes meanwhile in another window counts as the run's, as their edits do
+fn commits(cwd: &Path, start: &Start, head: Option<&str>) -> Commits {
+    find_commits(cwd, start, head).unwrap_or_default()
+}
+
+fn find_commits(cwd: &Path, start: &Start, head: Option<&str>) -> Option<Commits> {
+    let head = head.filter(|h| Some(*h) != start.head.as_deref())?;
+    // paths come from the root, whatever `diff.relative` says
+    let root = &crate::ui::repo_root(&cwd.to_string_lossy()).map_or(cwd.to_path_buf(), PathBuf::from);
+    let from = match &start.head {
+        Some(h) => h.clone(),
+        None => git(root, &["hash-object", "-t", "tree", "--stdin"])?.trim().to_string(), // nothing on stdin: the empty tree
+    };
+    let mut moved = BTreeMap::new();
+    let raw = git(root, &["diff-tree", "-r", "-z", "--no-renames", &from, head])?;
+    let mut parts = raw.split('\0');
+    // ":100644 100644 <hash> <hash> M", then the path; a side without the file has a hash of zeros
+    while let (Some(l), Some(path)) = (parts.next(), parts.next()) {
+        let side = |n: usize| l.split(' ').nth(n).filter(|h| h.bytes().any(|b| b != b'0')).unwrap_or("deleted").to_string();
+        moved.insert(path.to_string(), (side(2), side(3)));
+    }
+    let since = format!("--max-age={}", start.began.duration_since(std::time::UNIX_EPOCH).ok()?.as_secs());
+    let range = start.head.as_ref().map_or(head.to_string(), |s| format!("{s}..{head}"));
+    // each with its parents, the newest first
+    let log = git(root, &["log", "--no-show-signature", "--format=%H %P", &since, &range, "--"])?;
+    let mut made: Vec<Vec<&str>> = log.lines().map(|l| l.split_whitespace().collect::<Vec<_>>()).filter(|c| !c.is_empty()).collect();
+    // they do not stand on the start: a rebase or another branch, so some may be commits from before in a new place
+    if let (Some(s), Some([_, parent, ..])) = (&start.head, made.last().map(|c| &c[..])) && parent != s {
+        let (both, not) = (format!("{s}...{head}"), format!("^{parent}"));
+        let new = git(root, &["log", "--no-show-signature", "--format=%H", "--cherry-pick", "--right-only", &both, &not, "--"])?;
+        made.retain(|c| new.lines().any(|n| n == c[0]));
+    }
+    let mut own = std::collections::BTreeSet::new();
+    for some in made.chunks(200) {
+        // of a merge, the files that are as in none of its parents: conflicts it resolved
+        let names = git(root, &[&["show", "--no-show-signature", "--format=", "--name-only", "--no-renames", "--cc", "-z"][..], &some.iter().map(|c| c[0]).collect::<Vec<_>>(), &["--"]].concat())?;
+        own.extend(names.split('\0').map(|p| p.trim_start_matches('\n')).filter(|p| !p.is_empty()).map(String::from));
+    }
+    // before the oldest of them; after a pull that is not where the run began. An amended commit was there at the start
+    let base = made.last().filter(|_| !own.is_empty()).map(|c| match c.get(1) {
+        Some(p) if *p != from && git(root, &["merge-base", "--is-ancestor", p, &from]).is_none() => p.to_string(),
+        _ => from.clone(),
+    });
+    Some(Commits { own, moved, base })
+}
+
+/// The files that are not as they were when the run started, by its doing: against the last commit as far as the tree goes,
+/// and in the commits it made. One it only committed (the user's changes from before) is as it was.
+fn changed_since(start: &Start, after: &Tree, commits: &Commits) -> Vec<String> {
+    let all: std::collections::BTreeSet<&String> = start.files.keys().chain(after.files.keys()).chain(&commits.own).collect();
+    all.into_iter().filter(|p| {
+        let moved = commits.moved.get(*p);
+        match (start.files.get(*p), after.files.get(*p)) {
+            (Some(was), Some(now)) => was != now,
+            // as in the commit checked out now; the same one as at the start: the run took the change back
+            (Some(was), None) => moved.is_none_or(|(_, now)| now != was),
+            (None, Some(now)) => moved.is_none_or(|(was, _)| was != now),
+            (None, None) => moved.is_some(),
+        }
+    }).cloned().collect()
 }
 
 /// What git last said about a repository (by its root), kept while it is still true: a turn asked it five times, each
@@ -606,7 +726,8 @@ pub(crate) fn git_snapshot(cwd: &Path) -> Option<BTreeMap<String, String>> {
 /// The work tree now (read-only: `git status`, and `git hash-object` for the files whose content is not known).
 fn read_tree(cwd: &Path) -> Option<Tree> {
     let now = std::time::SystemTime::now();
-    let status = git(cwd, &["status", "--porcelain=v2", "-z", "--untracked-files=all"])?;
+    let status = git(cwd, &["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--untracked-files=all"])?;
+    let head = status.split('\0').find_map(|l| l.strip_prefix("# branch.oid ")).filter(|h| !h.starts_with('(')).map(String::from);
     // it names them from the repository's root, wherever it runs: from a folder in it none was found, all of them read as
     // deleted, and an edit of a file that had changed before the conversation was missed (review 39)
     let root = &crate::ui::repo_root(&cwd.to_string_lossy()).map_or(cwd.to_path_buf(), std::path::PathBuf::from);
@@ -632,7 +753,7 @@ fn read_tree(cwd: &Path) -> Option<Tree> {
         (&status, &files).hash(&mut h);
         h.finish()
     });
-    Some(Tree { files, state })
+    Some(Tree { files, state, head })
 }
 
 /// The paths in `git status --porcelain=v2 -z`: "1 XY sub mH mI mW hH hI path", "2 … score path" with a rename's old name
@@ -680,10 +801,8 @@ pub(crate) fn changed<'a>(before: &'a BTreeMap<String, String>, after: &'a BTree
     v
 }
 
-/// Files this run changed (compared with the snapshot at its start), plus the working tree's total diff against HEAD.
-fn git_changes(cwd: &Path, before: Option<&BTreeMap<String, String>>, after: Option<Tree>) -> Value {
-    let (Some(before), Some(Tree { files: after, state })) = (before, after) else { return Value::Null };
-    let changed = changed(before, &after);
+/// Files this run changed (`changed_since`), plus the working tree's total diff against HEAD.
+fn git_changes(cwd: &Path, changed: Vec<String>, Tree { files: after, state, .. }: Tree, commits: &Commits) -> Value {
     // only the files that differ from HEAD can be in the diff, and `after` names them all (none but new ones: no diff): the whole tree's
     // stat took 70 ms of the screen at every turn's end at 100,000 files (2026-12-16). ponytail: a staged rename is counted
     // as its new file, without the old one's lines
@@ -702,13 +821,17 @@ fn git_changes(cwd: &Path, before: Option<&BTreeMap<String, String>>, after: Opt
         }
     };
     let num = |word: &str| stat.split(',').find(|p| p.contains(word)).and_then(|p| p.split_whitespace().next()?.parse::<u64>().ok()).unwrap_or(0);
-    json!({
+    let mut v = json!({
         "files_changed": changed.len(),
         "files": changed.iter().take(20).collect::<Vec<_>>(),
         // content hash of each changed file after the run: lets `--label-git` find it in later commits
-        "after": changed.iter().take(200).map(|p| ((*p).clone(), json!(after.get(*p).map_or("deleted", |h| h.as_str())))).collect::<serde_json::Map<_, _>>(),
+        "after": changed.iter().take(200).map(|p| (p.clone(), json!(after.get(p).or(commits.moved.get(p).map(|(_, now)| now)).map_or("deleted", |h| h.as_str())))).collect::<serde_json::Map<_, _>>(),
         "worktree_vs_head": {"insertions": num("insertion"), "deletions": num("deletion")},
-    })
+    });
+    if let Some(base) = &commits.base {
+        v["committed_on"] = json!(base); // the work tree's diff is against its own commits then
+    }
+    v
 }
 
 /// `tazuna --log [N]`: the last N runs as a table.
@@ -806,7 +929,7 @@ mod tests {
         git(&["init", "-q"]);
         let mut run = Run::new("task", 0.0, &repo);
         // the start's tree is read on a thread; an agent's first edit comes after it (it needs the message and a reply)
-        assert!(run.git_before.with(|t| t.is_some_and(|t| t.is_empty())), "a clean tree at the start");
+        assert!(run.git_before.with(|t| t.is_some_and(|t| t.files.is_empty())), "a clean tree at the start");
         std::fs::write(repo.join("a.txt"), "a").unwrap();
         assert_eq!(run.changed_files(&repo), ["a.txt"]);
         std::fs::write(repo.join("b.txt"), "b").unwrap();
@@ -851,17 +974,161 @@ mod tests {
         std::fs::remove_file(repo.join("sub/gone.txt")).unwrap();
         for at in [repo.clone(), repo.join("sub")] {
             let mut run = Run::new("task", 0.0, &at);
-            run.git_before = Before::known(Some(not_since(git_snapshot(&at).unwrap(), &at, began)));
+            run.git_before = Before::known(Start::now(&at, began));
             assert_eq!(run.changed_files(&at), ["both.txt", "kept.txt", "sub/gone.txt", "sub/new.txt"]);
             // whether both.txt had changes of the user's before it is not known: no count of git's for it
             assert!(run.written(&at).iter().all(|(_, clean)| !clean));
         }
         // the user's changes taken back right away are the run's doing too
         let mut run = Run::new("task", 0.0, &repo);
-        run.git_before = Before::known(Some(not_since(git_snapshot(&repo).unwrap(), &repo, began)));
+        run.git_before = Before::known(Start::now(&repo, began));
         git(&["checkout", "both.txt"]);
         assert!(run.changed_files(&repo).contains(&"both.txt".to_string()));
         let _ = std::fs::remove_dir_all(&repo);
+    }
+
+    /// A run that commits leaves a clean tree: what it committed is its change all the same, and what others did is not.
+    #[test]
+    fn what_a_run_committed_is_its_change() {
+        let top = std::env::temp_dir().join(format!("tazuna-commits-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&top);
+        // a repository with one commit from long ago; `git` at `at`, `later` with that date on its commits
+        let git_at = |at: &Path, date: Option<&str>, a: &[&str]| {
+            let mut c = std::process::Command::new("git");
+            c.args(["-c", "user.name=t", "-c", "user.email=t@t", "-c", "core.autocrlf=false", "-c", "commit.gpgsign=false"]).args(a).current_dir(at);
+            if let Some(d) = date {
+                c.env("GIT_COMMITTER_DATE", d).env("GIT_AUTHOR_DATE", d);
+            }
+            let o = c.output().unwrap();
+            assert!(o.status.success(), "{a:?}: {}", String::from_utf8_lossy(&o.stderr));
+            String::from_utf8(o.stdout).unwrap().trim().to_string()
+        };
+        const OLD: Option<&str> = Some("2020-01-01T00:00:00Z");
+        let repo = |name: &str| {
+            let at = top.join(name);
+            std::fs::create_dir_all(at.join("sub")).unwrap();
+            for f in ["a.txt", "gone.txt", "mine.txt", "sub/c.txt"] {
+                std::fs::write(at.join(f), "1\n").unwrap();
+            }
+            git_at(&at, None, &["init", "-q", "-b", "main"]);
+            git_at(&at, None, &["add", "-A"]);
+            git_at(&at, OLD, &["commit", "-qm", "base"]);
+            let base = git_at(&at, None, &["rev-parse", "HEAD"]);
+            (at.canonicalize().unwrap(), base)
+        };
+        let start = |at: &Path| {
+            let run = Run::new("task", 0.0, at);
+            run.git_before.with(|t| assert!(t.is_some()));
+            run
+        };
+        let commit = |at: &Path, name: &str| {
+            git_at(at, None, &["add", "-A"]);
+            git_at(at, None, &["commit", "-qm", name]);
+        };
+
+        // on a branch of its own, in two commits, asked from the root and from a folder; then more on top, not committed
+        let (at, base) = repo("own");
+        for from in [at.clone(), at.join("sub")] {
+            git_at(&at, None, &["checkout", "-q", "--detach", &base]);
+            let mut run = start(&from);
+            assert_eq!((run.changed_files(&from).len(), run.base(&from)), (0, None));
+            git_at(&at, None, &["checkout", "-q", "-B", "work"]);
+            std::fs::write(at.join("a.txt"), "2\n").unwrap();
+            commit(&at, "one");
+            std::fs::write(at.join("sub/ü.txt"), "new\n").unwrap();
+            std::fs::remove_file(at.join("gone.txt")).unwrap();
+            commit(&at, "two");
+            run.observe(&json!({"type": "assistant", "message": {"content": []}}));
+            assert_eq!(run.changed_files(&from), ["a.txt", "gone.txt", "sub/ü.txt"]);
+            assert_eq!(run.base(&from).as_deref(), Some(base.as_str()));
+            std::fs::write(at.join("sub/c.txt"), "2\n").unwrap();
+            std::fs::write(at.join("a.txt"), "1\n").unwrap();
+            run.observe(&json!({"type": "assistant", "message": {"content": []}}));
+            assert_eq!(run.changed_files(&from), ["gone.txt", "sub/c.txt", "sub/ü.txt"], "a.txt is back as it was at the start");
+            let line = run.finish(None, 1.0, &json!({}), &from);
+            assert_eq!((line["git"]["files_changed"].as_u64(), line["git"]["committed_on"].as_str()), (Some(3), Some(base.as_str())));
+            let blob = git_at(&at, None, &["rev-parse", "HEAD:sub/ü.txt"]);
+            assert_eq!((line["git"]["after"]["sub/ü.txt"].as_str(), line["git"]["after"]["gone.txt"].as_str()), (Some(blob.as_str()), Some("deleted")));
+            git_at(&at, None, &["checkout", "-qf", "--detach", &base]);
+        }
+
+        // "commit this": the user's changes from before are as they were
+        let (at, base) = repo("theirs");
+        std::fs::write(at.join("mine.txt"), "2\n").unwrap();
+        std::fs::write(at.join("new.txt"), "2\n").unwrap();
+        std::fs::remove_file(at.join("gone.txt")).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let run = start(&at);
+        commit(&at, "as asked");
+        assert!(run.changed_files(&at).is_empty(), "{:?}", run.changed_files(&at));
+        // one it changed further is its own
+        git_at(&at, None, &["reset", "-q", "--soft", &base]);
+        let run = start(&at);
+        std::fs::write(at.join("mine.txt"), "3\n").unwrap();
+        commit(&at, "with a fix");
+        assert_eq!(run.changed_files(&at), ["mine.txt"]);
+
+        // other people's commits, pulled: not the run's; what it commits on top is, against them
+        let (at, base) = repo("pulled");
+        git_at(&at, None, &["checkout", "-q", "-b", "upstream"]);
+        std::fs::write(at.join("a.txt"), "theirs\n").unwrap();
+        git_at(&at, OLD, &["commit", "-qam", "theirs"]);
+        let theirs = git_at(&at, None, &["rev-parse", "HEAD"]);
+        git_at(&at, None, &["checkout", "-q", "main"]);
+        let mut run = start(&at);
+        git_at(&at, None, &["merge", "-q", "--ff-only", "upstream"]);
+        assert_eq!((run.changed_files(&at).len(), run.base(&at)), (0, None));
+        std::fs::write(at.join("sub/c.txt"), "2\n").unwrap();
+        commit(&at, "mine");
+        run.observe(&json!({"type": "assistant", "message": {"content": []}}));
+        assert_eq!((run.changed_files(&at), run.base(&at)), (vec!["sub/c.txt".to_string()], Some(theirs.clone())));
+
+        // a rebase of commits that were there gives them a new date and nothing else
+        git_at(&at, None, &["checkout", "-q", "-b", "older", &base]);
+        std::fs::write(at.join("mine.txt"), "older\n").unwrap();
+        git_at(&at, OLD, &["commit", "-qam", "older"]);
+        let run = start(&at);
+        git_at(&at, None, &["rebase", "-q", "upstream"]);
+        assert_eq!((run.changed_files(&at).len(), run.base(&at)), (0, None));
+        // with a conflict it resolved in a merge, that file is its own
+        git_at(&at, None, &["checkout", "-q", "-b", "side", &base]);
+        std::fs::write(at.join("a.txt"), "side\n").unwrap();
+        git_at(&at, OLD, &["commit", "-qam", "side"]);
+        let run = start(&at);
+        let merge = std::process::Command::new("git").args(["-c", "user.name=t", "-c", "user.email=t@t", "merge", "-q", "upstream"]).current_dir(&at).output().unwrap();
+        assert!(!merge.status.success(), "a conflict");
+        std::fs::write(at.join("a.txt"), "both\n").unwrap();
+        commit(&at, "merged");
+        assert_eq!(run.changed_files(&at), ["a.txt"]);
+
+        // an amended commit: what is new in it, against it as it was; a commit taken back again: nothing
+        let (at, _) = repo("amended");
+        std::fs::write(at.join("a.txt"), "2\n").unwrap();
+        git_at(&at, OLD, &["commit", "-qam", "theirs"]);
+        let was = git_at(&at, None, &["rev-parse", "HEAD"]);
+        let mut run = start(&at);
+        std::fs::write(at.join("sub/c.txt"), "2\n").unwrap();
+        git_at(&at, None, &["commit", "-qa", "--amend", "--no-edit"]);
+        assert_eq!((run.changed_files(&at), run.base(&at)), (vec!["sub/c.txt".to_string()], Some(was)));
+        git_at(&at, None, &["revert", "--no-edit", "HEAD"]);
+        git_at(&at, None, &["checkout", "HEAD~1", "--", "a.txt"]);
+        std::fs::write(at.join("sub/c.txt"), "1\n").unwrap();
+        commit(&at, "all back");
+        run.observe(&json!({"type": "assistant", "message": {"content": []}}));
+        assert!(run.changed_files(&at).is_empty(), "{:?}", run.changed_files(&at));
+
+        // a repository's first commit: against git's empty tree
+        let at = top.join("first");
+        std::fs::create_dir_all(&at).unwrap();
+        git_at(&at, None, &["init", "-q"]);
+        std::fs::write(at.join("notes.txt"), "the user's\n").unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let run = start(&at);
+        std::fs::write(at.join("main.go"), "package main\n").unwrap();
+        commit(&at, "first");
+        assert_eq!(run.changed_files(&at), ["main.go"]);
+        assert_eq!(git_at(&at, None, &["diff", "--name-only", &run.base(&at).unwrap()]), "main.go\nnotes.txt");
+        let _ = std::fs::remove_dir_all(&top);
     }
 
     #[test]
@@ -877,6 +1144,7 @@ mod tests {
         git(&["add", "-A"]);
         git(&["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base"]);
         let before = git_snapshot(&repo).unwrap();
+        let git_changes = |repo: &Path, before: Option<&BTreeMap<String, String>>, after: Option<Tree>| super::git_changes(repo, changed(before.unwrap(), &after.as_ref().unwrap().files).into_iter().cloned().collect(), after.unwrap(), &Commits::default());
         let worktree = |r: &Value| (r["worktree_vs_head"]["insertions"].as_u64().unwrap(), r["worktree_vs_head"]["deletions"].as_u64().unwrap());
         assert_eq!(worktree(&git_changes(&repo, Some(&before), read_tree(&repo))), (0, 0), "a clean tree");
         std::fs::write(repo.join("a.txt"), "1\ntwo\n3\n4\n").unwrap();
@@ -912,7 +1180,7 @@ mod tests {
             std::fs::File::options().write(true).open(repo.join(p)).unwrap().set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(secs)).unwrap();
         };
         let counts = |t: Option<Tree>| {
-            let v = git_changes(&repo, Some(&BTreeMap::new()), t);
+            let v = git_changes(&repo, vec![], t.unwrap(), &Commits::default());
             (v["worktree_vs_head"]["insertions"].as_u64().unwrap(), v["worktree_vs_head"]["deletions"].as_u64().unwrap())
         };
         let root = PathBuf::from(crate::ui::repo_root(&repo.to_string_lossy()).unwrap_or_default());

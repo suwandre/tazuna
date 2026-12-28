@@ -1,10 +1,11 @@
 /** The four strokes of 手 (Stroke Order), on its 16-cell grid: the mark's, and a subagent's avatar's (Subagents.tsx). */
-export const strokes = [
+export const STROKES = [
   "M5 5h3V4h3v1H8v1H5z",
   "M5 7h3v1H5z",
   "M4 9h4v1H4z",
   "M9 6h1v6H6v-1h3z",
-].map((d) => <path key={d} d={d} />);
+];
+export const strokes = STROKES.map((d) => <path key={d} d={d} />);
 
 export function Mark({ size = 20, motion = "still" }: { size?: number; motion?: "still" | "write" | "pulse" }) {
   return (

@@ -3,9 +3,9 @@ import { useEffect, useRef, useState } from "react";
 import { core } from "../lib/tazuna";
 import { qrPath, seenSaid, TAILSCALE, type PhoneState } from "../lib/phone";
 import { onMac } from "../lib/types";
-import { accentButton, quietButton, Segmented } from "./Controls";
+import { accentButton, quietButton, Segmented, Switch } from "./Controls";
 import { CopyMark, useCopy } from "./Copied";
-import { Row, Section, Switch } from "./SettingsView";
+import { Row, Section } from "./SettingsView";
 
 // Settings > Phone: this computer's conversations on a phone. Scan, compare a number, done; each phone can be taken off, and
 // stops working at once. Nothing of it runs before the first code is shown.

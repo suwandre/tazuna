@@ -74,7 +74,7 @@ def ended(t, s=20):
     # over: an end in the status, nothing left to stop, for half a second (a failed check's line is no end: a fix round follows)
     end, since = time.time() + s, None
     while time.time() < end:
-        x = t.text(); over = any(w in x for w in ("✓ done", "✗ checks fail", "■ stopped")) and "esc stops" not in x
+        x = t.text(); over = any(w in x for w in ("✓ Done", "✗ checks", "■ Stopped", "■ checks stopped")) and "esc stops" not in x
         since = (since or time.time()) if over else None
         if since and time.time() - since > .5: return
         time.sleep(.03)
@@ -86,7 +86,7 @@ logged = lambda t: [json.loads(l)["cost_usd"] for l in pathlib.Path(t.h, ".local
 def passes():
     t = term("a"); t.say("task: right", .2); ended(t); s = t.text()
     ck("the files a command changed stand on the answer's line, with git's lines", "README.md +3" in line(t, "✓ Done") and "calc.py +1 −1" in line(t, "✓ Done"), t)
-    ck("the check: how it went, its time, its command", re.search(r"✓ checks passed  \d+\.\d s   python3 -m (unittest|pytest)", line(t, "checks passed")), t); ck("one round: no sum under it", "in all" not in s, t); ck("the status says done", "✓ done" in s, t); t.close()
+    ck("the check: how it went, its time, its command", re.search(r"✓ checks passed  \d+\.\d s   python3 -m (unittest|pytest)", line(t, "checks passed")), t); ck("one round: no sum under it", "in all" not in s, t); ck("done is said once, on the answer's line", s.count("✓ Done") == 1 and "✓ done" not in s, t); t.close()
 def rounds():
     t = term("b", rows=44); t.say("task: twice", .2); ended(t); ck("the sum of all rounds is a floor while its account is read", "≥$" in line(t, "in all"), t); till(lambda: "≈$2.00" in line(t, "in all"), 16); s = t.text()
     ck("a failure goes back, and says so for any model", "sent the failure back to be fixed (round 1 of 2)" in s and "to claude" not in s, t)
@@ -102,7 +102,7 @@ def stops():
     t = term("d", slow=37); t.say("task: slow", .2); t.until("checking", 15); time.sleep(1.2)
     at = lambda: subprocess.run(["pgrep", "-f", "sleep 37"], capture_output=True, text=True).stdout.split()
     ck("the check runs what it starts", len(at()) > 0, t); t0 = time.time(); t.key("\x1b", 0); t.until("checks stopped", 5); ck("esc ends it at once", time.time() - t0 < 2, t); time.sleep(.4)
-    ck("with what it started", not at(), t); ck("the status: stopped, not failed", "■ stopped" in t.text() and "checks fail" not in t.text(), t)
+    ck("with what it started", not at(), t); ck("stopped, not failed", "■ checks stopped" in t.text() and "checks fail" not in t.text(), t)
     t.say("task: slow", .2); t.until("⠋ checking", .1); time.sleep(1); t.close(); time.sleep(.5)
     t = term("e", slow=38); t.say("task: slow", .2); t.until("checking", 15); time.sleep(1); t.key("\x04", .1); t.key("\x04", 1.5); ck("leaving ends a check too", not subprocess.run(["pgrep", "-f", "sleep 38"], capture_output=True).stdout, t); t.close()
 def dirty():

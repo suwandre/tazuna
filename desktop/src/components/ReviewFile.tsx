@@ -108,7 +108,8 @@ export const ReviewFile = memo(function ReviewFile({ f, viewed, open, split, can
   const onlyHead = shut && !(why && viewed !== "yes") || hollow;
   return (
     <>
-      <div className={`sticky top-0 z-10 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-line bg-field py-2 pl-2 pr-3 ${onlyHead ? "rounded-lg border-b-0" : "rounded-t-lg"}`}>
+      {/* (a sticky part stops at its scroller's padding: half a line of code ran through the 16 px over the name, review 55) */}
+      <div className={`sticky -top-4 z-10 flex flex-wrap items-center gap-x-2.5 gap-y-1 border-b border-line bg-field py-2 pl-2 pr-3 ${onlyHead ? "rounded-lg border-b-0" : "rounded-t-lg"}`}>
         <button type="button" onClick={() => ops.fold(f.path, shut)} aria-expanded={!shut} title={f.from ? `${f.from} → ${f.path}` : f.path}
           className={`flex min-h-6 min-w-0 items-center gap-1.5 rounded pr-1 text-left font-mono text-[12.5px] ${viewed === "yes" ? "text-muted" : "text-ink"}`}>
           <Fold size={13} strokeWidth={1.75} className="flex-none text-faint" aria-hidden="true" />

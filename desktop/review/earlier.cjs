@@ -27,7 +27,7 @@ async function open(browser, { w = 1240, h = 860, theme = 'light' } = {}) {
 }
 
 (async () => {
-  const browser = await require(process.env.PW || 'playwright')[engine].launch();
+  const browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check);
   for (const theme of ['light', 'dark']) {
     const t = await open(browser, { theme });
     await t.moment('searching'); await t.unfold();
@@ -46,7 +46,7 @@ async function open(browser, { w = 1240, h = 860, theme = 'light' } = {}) {
     same('its words marked, endings and all', [...new Set((await t.page.locator('mark').allInnerTexts()).map((x) => x.toLowerCase()))].sort(), ['refund', 'refunds', 'round', 'rounded', 'rounding']);
     check('every one it found is in view', await t.page.getByRole('region', { name: /Which rounding/ }).isVisible() && await t.page.evaluate((r) => [...r.querySelectorAll('section')].every((e) => { const b = e.parentElement; return b.scrollHeight <= b.clientHeight + 1; })));
     check('its length at rest, Open under the pointer', !await t.page.getByRole('region', { name: /Speed up/ }).getByText('Open', { exact: true }).isVisible() && await t.page.getByRole('region', { name: /Speed up/ }).getByText('9 messages').isVisible());
-    same('nothing pushes the page sideways', await t.p.evaluate(() => { const r = document.querySelector('[data-find-root]'); return r.scrollWidth - r.clientWidth; }), 0);
+    same('nothing pushes the page sideways', await t.p.evaluate(() => window.__wide(document.querySelector('[data-find-root]'))), 0);
     await t.shot('found');
     await t.step('refund rounding').click(); await t.wait();
     await t.step('Read an earlier conversation').click(); await t.wait();
@@ -100,7 +100,7 @@ async function open(browser, { w = 1240, h = 860, theme = 'light' } = {}) {
   }, async () => {
     const t = await open(browser, { w: 560, h: 780 });
     await t.p.keyboard.press('Escape'); await t.moment('done'); await t.unfold(); await t.step('refund rounding').click(); await t.wait();
-    same('a narrow window: nothing sideways', await t.p.evaluate(() => { const r = document.querySelector('[data-find-root]'); return r.scrollWidth - r.clientWidth; }), 0);
+    same('a narrow window: nothing sideways', await t.p.evaluate(() => window.__wide(document.querySelector('[data-find-root]'))), 0);
     await t.shot('narrow');
     await t.context.close();
   }, async () => {

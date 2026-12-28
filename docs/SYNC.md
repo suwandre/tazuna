@@ -118,7 +118,7 @@ opens the account at any address.
 | `sure` | the passkey once more. The next five minutes these are allowed: `computer`, `passkey`, `unpasskey`, `recovery`, `erase` |
 | `unlink`, `forget`, `leave` | a computer sends no more; an unlinked one's records are deleted; signed out |
 | `sync` | a computer's: puts records, gets the others'. Signed: `X-Tazuna: ACCOUNT.COMPUTER.MILLISECONDS.SIGNATURE` over the address, those and the body's hash. Each time is taken once |
-| `GET link?p=ABCD` | a WebSocket to the other side of a code, `as=computer` or `as=page` |
+| `GET link?p=ABCD` | a WebSocket to the other side of a code, `as=computer` or `as=page`. A computer hears `{"t":"closed"}` first where new accounts are not open |
 
 ## Checks
 

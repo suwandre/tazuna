@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { GOES } from "../lib/follow";
 import { menuKeys } from "../lib/tazuna";
 
 /** The window event that opens the find bar (the macOS menu's Find…; Ctrl+F elsewhere is caught here). */
@@ -110,6 +111,7 @@ export function FindBar({ rootSelector = "[data-find-root]", placeholder = "Find
     }
     wanted.current = false;
     if (marks) CSS.highlights.set("tz-find-now", new Highlight(hit));
+    hit.startContainer.parentElement?.dispatchEvent(new Event(GOES, { bubbles: true })); // (the page may be following a reply)
     hit.startContainer.parentElement?.scrollIntoView({ block: "center", behavior: file || matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   };
   const step = (k: number) => { wanted.current = false; go(k); };

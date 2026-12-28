@@ -146,7 +146,7 @@ async function menus(browser, w, h) {
 
 (async () => {
   if (!url) throw new Error('usage: node review/composer.cjs URL');
-  const browser = await require(process.env.PW || 'playwright')[engine].launch(), jobs = [];
+  const browser = require('./tiles.cjs')(await require(process.env.PW || 'playwright')[engine].launch(), check), jobs = [];
   for (const [name, run] of Object.entries(parts)) if (!only || only.includes(name)) jobs.push((async () => { const t = await open(browser); try { await run(t); } catch (e) { check(`${name} ran to its end`, false, String(e).split('\n')[0]); } same(`${name}: no page errors`, t.errors, []); await t.context.close(); })());
   if (!only || only.includes('menus')) for (const [w, h] of [[768, 480], [960, 600], [960, 760], [1100, 700], [1440, 900]]) jobs.push(menus(browser, w, h).catch((e) => check(`menus at ${w} x ${h} ran to their end`, false, String(e).split('\n')[0])));
   try { await Promise.all(jobs); } finally { await browser.close(); }

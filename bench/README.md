@@ -24,6 +24,10 @@ date and protocol/sample expectations in `docs/pc_report.py`, not the generated 
 - `drawings/`: whether the desktop app's sentence on pictures and diagrams makes a model draw where it helps, and only there
   (2026-12-24): eight questions with and without it. `run.py --offline` checks the arms with no model call, `--report` prints
   the round. A question that asks for a chart may open a browser window in the arm without the sentence.
+- `browser/`: the desktop app's browser. `node bench/browser/window.mjs` builds the app with its test channel (feature `probe`) and checks
+  reading, pressing, typing, questions, taking over and the keyboard in the real window, for nothing; `… weight` says what a page holds in
+  memory (Mac). `jobs.mjs` runs the jobs of `tasks.mjs` with a real model (Opus 5.6 low: about $0.06 each) and judges them by what the site got.
+- `core_start.mjs PATH/TO/tazuna`: how long a conversation's core takes to be there and to go, as the desktop app starts and ends one. Runs in windows.yml on Windows and Linux.
 - `tier0.sh`: every change. Binary size, replay render time, tokens per turn, startup, UI CPU and memory.
 - `python3 bench/idle_footprint.py /path/to/tazuna [runs]`: offline macOS terminal comparison. Three launches per installed
   CLI by default; fake keys, no external IP connections or prompts. The 120×40 PTY records time to first visible text;

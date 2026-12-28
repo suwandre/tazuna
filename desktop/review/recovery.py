@@ -52,6 +52,13 @@ def ends(t, s=5):   # until the program is gone; what it said as it ended, after
     t0 = time.time()
     while not t.dead and time.time() - t0 < s: time.sleep(.02)
     d = time.time() - t0; out = re.sub(r"\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\x07\x1b]*(\x07|\x1b\\)", "", t.raw[-900:].decode("utf8", "ignore")); t.close(); return d, out
+def shut(t, s=5):   # its window closed for real, the terminal's other side gone: how it ended (below 0: by that signal; None: it did not)
+    t.closing = True; time.sleep(.1); os.close(t.fd); t0 = time.time()
+    while time.time() - t0 < s:
+        p, st = os.waitpid(t.pid, os.WNOHANG)
+        if p: return os.waitstatus_to_exitcode(st)
+        time.sleep(.02)
+    os.kill(t.pid, signal.SIGKILL); os.waitpid(t.pid, 0); return None
 def family(pid):   # it and everything it started
     ps = [tuple(map(int, l.split())) for l in os.popen("ps -Ao pid=,ppid=")]; out = [pid]
     for p in out: out += [c for c, up in ps if up == p]
@@ -72,13 +79,14 @@ def waits():
         if how == "ctrl-d": a.key("\x15", .1); a.key("\x04", .1); d, out = ends(a); ck(f"{how} while it waits for the model: left at once ({d:.1f} s)", d < 2); ck(f"{how}: it says the message comes back", "your last message was not answered: back in the box when you resume" in out)
         elif how == "/exit": a.key("\x15", .1); a.say("/exit", .1); d, out = ends(a); ck("/exit while it waits: left at once", d < 2 and "tazuna -c" in out)
         elif how == "closed": os.kill(a.pid, signal.SIGHUP); ck("the terminal closed: it ends", ends(a)[0] < 3)
+        elif how == "window": code = shut(a); ck(f"its window closed: it ends, and not as a crash ({code})", code is not None and code >= 0); how = "closed"
         else: a.close()
         b = again(hp); b.until("back in the box", 5); time.sleep(.2); s = flat(b); ck(f"{how}: the message is in the box again", "hang on this, please" in box(b) or "hang on this, please" in s.split("continued from here")[-1], b)
         ck(f"{how}: and why", ("your last message was not answered: it is back in the box" if how != "closed" else "what was not answered or not sent is back in the box") in s, b)
         if how == "closed": ck("closed: the draft with it", "half a thought" in s.split("continued from here")[-1], b)
         ck(f"{how}: how it ended", ("■ Stopped" if how != "killed" else "✗ Cut off") in s, b); b.key("\x15" * 3, .2); b.say("say two", .1); b.until("one / say two", 6); ck(f"{how}: and it goes on", "say one / say two" in flat(b), b); b.close()
         c = again(hp); ck(f"{how}: once", "hang on" not in box(c) and "back in the box" not in flat(c), c); c.close()
-    with concurrent.futures.ThreadPoolExecutor(4) as ex: list(ex.map(one, ("ctrl-d", "/exit", "closed", "killed")))
+    with concurrent.futures.ThreadPoolExecutor(5) as ex: list(ex.map(one, ("ctrl-d", "/exit", "closed", "window", "killed")))
 def begun():
     hp = place(); a = first(hp); say(a, "say one", "I know of"); a.say("steps 2 hang", .1); a.until("did step 2", 8); time.sleep(.3); a.key("\x04", .1); d, out = ends(a); ck("left after two steps: nothing comes back", "back in the box" not in out)
     b = again(hp); ck("and the box is empty", "steps 2" not in box(b) and "back in the box" not in flat(b), b); b.close()

@@ -278,11 +278,14 @@ function Numbers({ view: core, scope, live, rows }: { view: View; scope: Scope; 
   );
 }
 
+const strip = (top?: boolean) => `-ml-4 -mr-3 flex h-8 items-center whitespace-nowrap bg-[color-mix(in_srgb,var(--field)_40%,var(--card))] pl-[9px] pr-[5px] text-[12.5px] tabular-nums text-muted ${top ? "-mt-3 mb-2.5 rounded-t-[calc(var(--radius-xl)-1px)] border-b border-line" : "-mb-2 mt-2 rounded-b-[calc(var(--radius-xl)-1px)] border-t border-line"}`;
+/** The strip's place while its conversation is still on its way: the box keeps its height. */
+export const NumbersSoon = ({ top }: { top?: boolean }) => <div aria-hidden="true" className={strip(top)} />;
 /** The conversation's numbers in the composer's own strip, along its lower edge or its top (design review 14, M-A of
  * mockups/v13.html; Settings › Appearance › Conversation numbers): its context against the model's window, its cost
  * (`costSaid`), the cache's share, and a speed, appended last so nothing moves when it comes: while a call streams (Live
- * stats) its time to first token, counting, then its writing speed; between calls the reply's; once it ended the last
- * reply's average. The cost opens the conversation's receipt (as the status bar's "this chat" does), the speed Stats over
+ * stats) its time to first token once the token came, then its writing speed; between calls the reply's; once it ended the
+ * last reply's average. The cost opens the conversation's receipt (as the status bar's "this chat" does), the speed Stats over
  * this turn, the rest Stats over the conversation. The Stats' and the status bar's own numbers: no sums of its own. A
  * short row drops the cache's share, then the cost's words, then "of 128k", then the cache's warmth (`data-drop`,
  * styles.css); never wraps. With Live stats on the numbers follow the call in flight every frame, in `muted` while
@@ -340,12 +343,13 @@ export function ConvNumbers({ view: core, choice, busy, turns, top, onCompact }:
   const shape = parts.map((p) => `${p[0]}${p[3].length}`).join();
   useLayoutEffect(() => { fit(row.current); }, [shape]);
   useEffect(() => { const el = row.current; if (!el) return; const r = new ResizeObserver(() => fit(el)); r.observe(el); return () => r.disconnect(); }, [!parts.length]);
-  if (!parts.length) return null;
+  // (the first reply's numbers come half a second into it: their place is there from its start, so the box does not grow)
+  if (!parts.length) return busy ? <NumbersSoon top={top} /> : null;
   // tabIndex: WebKit's Tab skips buttons; data-panel: a press here is not "outside" a work panel open over the conversation
   const part = "flex h-6 items-center gap-1.5 rounded-md px-[7px] hover:bg-hover hover:text-ink-2";
   return (
     <div ref={row} aria-label="This conversation's numbers" role="group"
-      className={`tz-nums -ml-4 -mr-3 flex h-8 items-center whitespace-nowrap bg-[color-mix(in_srgb,var(--field)_40%,var(--card))] pl-[9px] pr-[5px] text-[12.5px] tabular-nums text-muted ${top ? "-mt-3 mb-2.5 rounded-t-[calc(var(--radius-xl)-1px)] border-b border-line" : "-mb-2 mt-2 rounded-b-[calc(var(--radius-xl)-1px)] border-t border-line"}`}>
+      className={`tz-nums ${strip(top)}`}>
       {parts.map(([k, title, inner], i) => (
         <span key={k} className={`flex flex-none items-center ${k === "cache" ? "tz-n1" : k === "warm" ? "tz-n4" : ""}`}>
           {i > 0 && k !== "compact" && <i aria-hidden="true" className="mx-[3px] h-3.5 w-px bg-line" />}

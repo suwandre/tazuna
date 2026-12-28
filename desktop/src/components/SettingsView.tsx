@@ -6,15 +6,17 @@ import { checkUpdate, installUpdate, progressText, useUpdate } from "../lib/upda
 import { safeMode } from "../lib/plugins";
 import { HOTKEY, core, defaultHotkey, usageReq, type Allowance, type GalleryItem, type Hook, type Learned, type Mcp, type Provider, type Settings, type SignIn, type UsageMethod, type UsageSource } from "../lib/tazuna";
 import { asked0, askUsage, cap as capital, usageAnswer, usageExpire, usageState, type Asked } from "../lib/health";
-import { andList, matchesWords, usd } from "../lib/types";
+import { andList, matchesWords, onMac, usd } from "../lib/types";
+import { chordSaid } from "../lib/keys";
 import { dryRun, summary, widgets, type UserWidget } from "../lib/widgets";
 import { ACCENT, ACCENTS, LIVE, NUMBERS, PROSE, STATS, TEXT_SIZES, THEME, ZOOM, accentNow, look } from "../lib/chrome";
 import { Parts } from "./Sep";
 import { PhoneSettings } from "./PhoneSettings";
 import { SyncSettings } from "./SyncSettings";
 import { CopyMark, useCopy } from "./Copied";
-import { accentButton, Segmented, Swatches, dialogShell, quietButton } from "./Controls";
+import { accentButton, Segmented, Swatches, dialogShell, quietButton, Switch } from "./Controls";
 import { ClaudeButtons, ClaudeNote, useClaude } from "./Setup";
+import { ShortcutKeys } from "./ShortcutKeys";
 import { PICK_MODEL } from "./Composer";
 import { openUsage } from "./Rail";
 import { Mark } from "./Mark";
@@ -94,7 +96,7 @@ const keptNow = (x: Settings): Record<Kept, string> => ({ route: x.route ? "on" 
   reasoning: x.reasoning_as_text === "off" ? "off" : "auto", recall: x.recall === false ? "off" : "on", cap: x.spend_cap == null ? "none" : String(x.spend_cap) });
 
 /** What was typed and not saved when Settings closed: there again when it opens (a key never is). */
-const left: { cap?: string; hook?: { cwd: string; text: string }; keys?: string; server?: { name: string; target: string } } = {};
+const left: { cap?: string; hook?: { cwd: string; text: string }; server?: { name: string; target: string } } = {};
 
 export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdit, onRemove, onChanged, chat, onModelServers, onBack, running = 0 }: { onClose: () => void;
   /** Settings again, after it closed with something typed and not saved */
@@ -140,8 +142,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
   // Antseed's gateway as typed on its row while its key field is open (absent: the one in use, unchanged)
   const [gateways, setGateways] = useState<Record<string, string>>({});
   const [askAny, setAskAny] = useState(false);
-  const hotkeyKept = () => localStorage.getItem(HOTKEY) ?? defaultHotkey;
-  const [keysNow, setKeysNow] = useState(() => left.keys ?? hotkeyKept());
+  const [hotkey, setHotkey] = useState(() => localStorage.getItem(HOTKEY) ?? defaultHotkey);
   const [hotkeyNote, setHotkeyNote] = useState<{ text: string; bad?: boolean } | null>(null);
   const [cap, setCap] = useState<string | null>(left.cap ?? null);
   const [capSaved, setCapSaved] = useState(false);
@@ -265,10 +266,14 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
   };
   const dropAsk = useRef<{ name: string; tid: string } | null>(null);
   const removeServer = (name: string) => { dropAsk.current = { name, tid: core.now() }; core.mcpRemove(name).catch(() => { dropAsk.current = null; }); };
-  const saveHotkey = () => core.hotkey(keysNow.trim())
-    .then(() => { localStorage.setItem(HOTKEY, keysNow.trim()); setHotkeyNote({ text: keysNow.trim() ? "Saved." : "Off." }); })
-    // the core of it says why; the one before is on again
-    .catch((e) => setHotkeyNote({ text: `Not set: ${e}.${hotkeyKept() ? ` ${hotkeyKept()} stays.` : ""}`, bad: true }));
+  const saveHotkey = (chord: string) => core.hotkey(chord)
+    .then(() => { localStorage.setItem(HOTKEY, chord); setHotkey(chord); setHotkeyNote({ text: chord ? "Saved." : "Off." }); })
+    // the shell says why; the one before is wanted back (off while the keys were pressed)
+    .catch((e) => { core.hotkey(hotkey).catch(() => {}); setHotkeyNote({ text: `Not set: ${e}.${hotkey ? ` ${chordSaid(hotkey, onMac)} stays.` : ""}`, bad: true }); });
+  const hearHotkey = (on: boolean, why?: string) => {
+    setHotkeyNote(!on ? null : why ? { text: `${why}.`, bad: true } : { text: `Press the keys you want.${hotkey ? ` Esc keeps ${chordSaid(hotkey, onMac)}.` : ""}` });
+    if (!why) core.hotkey(on ? "" : hotkey).catch(() => {});
+  };
   const refresh = () => core.settings().catch(() => {});
   // closed with something typed and not saved: said, and kept for when it opens again
   const unsaved = useRef<() => string[]>(() => []);
@@ -278,9 +283,8 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
     const hookLeft = hook && hookCmd != null && hookAsk.current == null && hookCmd.trim() !== (hook.after_turn ?? "");
     // one typed for another project stays its own
     left.hook = hookLeft ? { cwd: hook.cwd, text: hookCmd } : left.hook?.cwd !== hook?.cwd ? left.hook : undefined;
-    left.keys = keysNow.trim() !== hotkeyKept() ? keysNow : undefined;
     left.server = addAsk.current == null && (adding.name.trim() || adding.target.trim()) ? adding : undefined;
-    return [left.cap != null && "the cap", left.keys != null && "the shortcut", hookLeft && "the project hook", left.server && "the MCP server",
+    return [left.cap != null && "the cap", hookLeft && "the project hook", left.server && "the MCP server",
       ...Object.entries(keys).filter(([p, k]) => k.trim() && !(signing[p] && signing[p].ok == null)).map(([p]) => `the key for ${p}`)].filter((x): x is string => !!x);
   };
   const onClose = () => {
@@ -355,12 +359,14 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
     core.hook().catch(() => {});
     const esc = (e: KeyboardEvent) => {
       if (e.key !== "Escape") return;
-      if (document.querySelector("[aria-labelledby=plan-welcome], [aria-label$=' key']:focus")) return;
-      const st_ = subStateRef.current;
-      if (st_.reading) { e.preventDefault(); e.stopPropagation(); setReading(null); return; }
-      if (st_.confirming) { e.preventDefault(); e.stopPropagation(); setConfirming(null); return; }
-      if (st_.asking) { e.preventDefault(); e.stopPropagation(); setDropping(null); setReloading(null); setAskAny(false); return; }
-      if (st_.keyFor) { e.preventDefault(); e.stopPropagation(); closeKey(st_.keyFor); return; }
+      if (document.querySelector("[aria-labelledby=plan-welcome], [aria-label$=' key']:focus, [data-listens]")) return;
+      // only out of one that is on screen: one left open on another page, or under the folded More providers, took the first
+      // Escape and nothing one could see happened (review 55); a key typed there is said as Settings closes ("Not saved")
+      const st_ = subStateRef.current, seen = (k: string) => !!document.querySelector(`[data-inner=${k}]`);
+      if (st_.reading && seen("reading")) { e.preventDefault(); e.stopPropagation(); setReading(null); return; }
+      if (st_.confirming && seen("confirming")) { e.preventDefault(); e.stopPropagation(); setConfirming(null); return; }
+      if (st_.asking && seen("asking")) { e.preventDefault(); e.stopPropagation(); setDropping(null); setReloading(null); setAskAny(false); return; }
+      if (st_.keyFor && seen("key")) { e.preventDefault(); e.stopPropagation(); closeKey(st_.keyFor); return; }
       e.preventDefault(); e.stopPropagation(); close.current();
     };
     window.addEventListener("keydown", esc, true);
@@ -450,7 +456,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
         aria-label={`${p.name} Google Cloud project`} placeholder="Google Cloud project ID" autoComplete="off" spellCheck={false} className={`w-44 ${input}`} />}
       {p.sign_in && <>
         {confirming === p.name ? <>
-          <button onClick={() => setConfirming(null)} className={quietButton}>Cancel</button>
+          <button data-inner="confirming" onClick={() => setConfirming(null)} className={quietButton}>Cancel</button>
           <button autoFocus onClick={() => signIn(p)} className={accentButton}>I understand, sign in</button>
         </> : p.key ? <>
           {/* plan use declined at the consent page: a sign-in that asks for it again; ChatGPT: another account in its place */}
@@ -468,7 +474,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
       </>}
       {!p.local && !p.sign_in && <>
         {dropping === p.name ? <>
-          <button onClick={() => setDropping(null)} className={quietButton}>Cancel</button>
+          <button data-inner="asking" onClick={() => setDropping(null)} className={quietButton}>Cancel</button>
           <button autoFocus onClick={(e) => { if (e.detail < 2) removeKey(p); /* not by the second half of a double click */ }} className={accentButton}>Remove key</button>
         </> : keyFor === p.name ? <>
           {/* Antseed's gateway: this machine's, or the address of one the user runs elsewhere (its key comes from its console) */}
@@ -480,7 +486,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
             placeholder={p.key ? (p.gateway != null ? "Paste a new key (empty: keep it)" : "Paste a new key") : `Paste a key${p.example ? ` (${p.example})` : ""}`} autoComplete="off" spellCheck={false} className={`w-56 ${input}`} />
           <button disabled={!savable(p)} onClick={() => save(p.name)} className={button}>Save</button>
           {p.saved && <button onClick={() => setDropping(p.name)} className={button}>Remove…</button>}
-          <button onClick={() => closeKey(p.name)} className={quietButton}>Cancel</button>
+          <button data-inner="key" onClick={() => closeKey(p.name)} className={quietButton}>Cancel</button>
         </> : <>
           {/* the same key on Mistral and Mistral Vibe: the row's line asks which it is; yes keeps it here (nothing typed is sent)
             and takes it off the other. Kept from before under Mistral Vibe: yes confirms it there, remove takes it out */}
@@ -515,7 +521,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
           <span className="flex-1 font-medium">{tab}</span>
           <button onClick={onClose} title="Close (Esc)" aria-label="Close" className="grid size-6 place-items-center rounded text-muted hover:bg-hover"><X size={15} strokeWidth={1.5} /></button>
         </div>
-        <div key={tab} className="flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
+        <div key={tab} className="tz-tiles flex-1 overflow-auto bg-main px-6 pb-7 pt-5">
           <TabCtx.Provider value={tab}>
           {tab === "Phone" && <PhoneSettings />}
           {tab === "Sync" && <SyncSettings />}
@@ -583,10 +589,8 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
             </Section>
           </>}
             <Section title="General" label="Quick chat">
-              <Row title="Global shortcut" note={hotkeyNote ? <span role="status" className={hotkeyNote.bad ? "text-bad" : undefined}>{hotkeyNote.text}</span> : "Brings tazuna up with a new chat, from any app: for example Alt+Space or Cmd+Shift+K. Empty: off."}>
-                <input value={keysNow} onChange={(e) => { setKeysNow(e.target.value); setHotkeyNote(null); }} onKeyDown={(e) => { if (e.key === "Enter") saveHotkey(); }} aria-label="Shortcut"
-                  placeholder="none" spellCheck={false} className={`w-40 ${input}`} />
-                <button onClick={saveHotkey} className={button}>Save</button>
+              <Row title="Global shortcut" note={hotkeyNote ? <span role="status" className={hotkeyNote.bad ? "text-bad" : undefined}>{hotkeyNote.text}</span> : "Brings tazuna up with a new chat, from any app. Press it here to record another."}>
+                <ShortcutKeys keys={hotkey} onSet={saveHotkey} onListen={hearHotkey} />
               </Row>
             </Section>
           {st && <>
@@ -639,7 +643,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
                   onChange={(v) => { if (v === "trusted") { setAskAny(false); if (st.data_any || waiting.data) keep("data", "trusted", () => core.setData("trusted")); } else if (!st.data_any) setAskAny(true); }} />
               </Row>
               {askAny && !st.data_any && (
-                <div className="flex items-center gap-2 px-4 py-2.5 text-[12px]">
+                <div data-inner="asking" className="flex items-center gap-2 px-4 py-2.5 text-[12px]">
                   <span className="flex-1 text-warn">For a work repository this may not be allowed.</span>
                   <button onClick={() => { setAskAny(false); keep("data", "any", () => core.setData("any", true)); }} className={button}>Allow in this conversation</button>
                   <button onClick={() => setAskAny(false)} className={quietButton}>Cancel</button>
@@ -707,7 +711,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
                 </Row>
               ))}
               {reading && (
-                <div role="region" aria-label={`${reading.w.title}: its code`} ref={shown} className="scroll-mt-2 px-4 py-3">
+                <div data-inner="reading" role="region" aria-label={`${reading.w.title}: its code`} ref={shown} className="scroll-mt-2 px-4 py-3">
                   <div className="text-[12.5px] font-medium text-ink">{reading.w.title}</div>
                   {reading.w.imported && <div className="text-[12.5px] font-medium text-warn">It came from someone else (a shared file or the gallery). Enable it only if you
                     have read the code and trust where it came from.</div>}
@@ -742,7 +746,7 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
               <Row title="Safe mode: start without plugins" note={<>For when a plugin breaks the window. Panels stay. The window reloads: terminals and running replies end.
                 {reloading != null && <span role="status" className="block text-warn">{running === 1 ? "A conversation is" : `${running} conversations are`} working now, and would be stopped.</span>}</>}>
                 {reloading != null ? <>
-                  <button onClick={() => setReloading(null)} className={quietButton}>Cancel</button>
+                  <button data-inner="asking" onClick={() => setReloading(null)} className={quietButton}>Cancel</button>
                   <button autoFocus onClick={(e) => { if (e.detail < 2) safe(reloading); }} className={accentButton}>Stop and reload</button>
                 </> : <Switch label="Safe mode" on={safeMode()} onChange={(on) => (running ? setReloading(on) : safe(on))} />}
               </Row>
@@ -812,8 +816,9 @@ export function Section({ title, note, label, children }: { title: string; note?
   return (
     // a part may come in pieces, each under its own `label` (Providers: yours, then the rest)
     <section className="mt-6 first:mt-0">
-      {note && <p className="mb-3 text-[12.5px] leading-relaxed text-muted">{note}</p>}
-      {label && <div className="mb-2 text-[12.5px] font-medium text-ink-2">{label}</div>}
+      {/* (its words stood over the heading they are about until review 55) */}
+      {label && <div className={`text-[12.5px] font-medium text-ink-2 ${note ? "" : "mb-2"}`}>{label}</div>}
+      {note && <p className="mb-2.5 mt-0.5 text-[12px] leading-relaxed text-muted">{note}</p>}
       {children && <div className="divide-y divide-line-soft rounded-lg border border-line bg-card">{children}</div>}
     </section>
   );
@@ -930,18 +935,6 @@ function UsageLine({ u, learned, busy, track, check, allow, note, say, refreshLe
       {!isConsole && learned?.store && <div className="flex items-center gap-2"><p className="min-w-0 flex-1 text-faint">Console sign-in kept</p>{forget("Forget")}</div>}
       {note && <p role="status" className={note.bad ? "text-bad" : "text-ink-2"}>{note.text}</p>}
     </div>
-  );
-}
-
-/** On or off, told apart by shape as well as colour (review 29): on, a filled track with a full knob in the accent's own ink
- * (white on a dark theme's pale accent was 1.7-2.6:1); off, an outline with a smaller one. `busy` while its change is being
- * saved: a click then does nothing. */
-export function Switch({ on, onChange, label, busy }: { on: boolean; onChange: (on: boolean) => void; label: string; busy?: boolean }) {
-  return (
-    <button role="switch" aria-checked={on} aria-label={label} aria-busy={busy || undefined} onClick={() => { if (!busy) onChange(!on); }}
-      className={`relative h-5 w-9 flex-none rounded-full ${on ? "bg-accent" : "bg-field shadow-[inset_0_0_0_1.5px_var(--control)] hover:bg-hover"}`}>
-      <span className={`absolute left-0.5 top-0.5 size-4 rounded-full transition-[translate,scale,background-color] duration-150 ${on ? "translate-x-4 bg-on-accent" : "scale-[.7] bg-control"}`} />
-    </button>
   );
 }
 

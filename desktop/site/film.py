@@ -8,28 +8,25 @@ from pathlib import Path
 out, here = Path(sys.argv[1]), Path(__file__).parent
 GROUND = "171613"  # (what tazuna paints everywhere: here the window has a ground of its own)
 HOME = re.compile(r"/[^\s\"]*/work/(?=api-gateway)")  # (the folder it was recorded in is nobody's business: shown as ~/work)
-load = lambda n: [json.loads(HOME.sub("~/work/", l.replace(f'"{GROUND}"', '"default"'))) for l in open(out / f"{n}.jsonl")]
+own = lambda t, f, b, w: [t, "default" if f == GROUND and (b == GROUND or not t.strip()) else f, "default" if b == GROUND else b, w]
+load = lambda n: [{**f, "lines": [[own(*x) for x in l] for l in f["lines"]]} for f in (json.loads(HOME.sub("~/work/", l)) for l in open(out / f"{n}.jsonl"))]
 lines, seen = [], {}
 
-# Recorded once, in the dark of 0.17.0, and shown in both looks: each colour tazuna paints there with its light one (src/ui/mod.rs, LIGHT) and with the
-# darker one it has since (DARK, sumi ink), where that changed. In between are the frames of a fade or a flash: they are found on the line between two of these,
-# and lie at the same place between the other two.
-INK = {"ece8df": "23221e", "d2cdc2": "3f3c35", "afaa9e": "5b574f", "a29d95": "625e56", "7fb0d0": "1d5f86", "e0b46a": "8c5811", "e08b7f": "aa4236", "7cc08f": "347045", "3a3731": "d8d2c5", "ffffff": "0f0e0c"}
-BACK = {GROUND: "fffefb", "211f1b": "f3f0e8", "2a2823": "ebe7de", "273127": "dde8dd", "3d5742": "b3cfb9", "372924": "f3dfda", "63423c": "e2b9b2", "2a2824": "2a2824", "7fb0d0": "1d5f86"}
-INKIER = {"ece8df": "f5f1e9", "d2cdc2": "d8d3c9", "afaa9e": "aaa499", "a29d95": "9a9489", "7fb0d0": "86b9db", "3a3731": "3c3933", "211f1b": "1f1e1a", "2a2823": "26241f", "2a2824": "26241f"}
+# Recorded once, in the dark, and shown in both looks: each colour tazuna paints there with its light one (src/ui/mod.rs, DARK and LIGHT). In between are
+# the frames of a fade or a flash: they are found on the line between two of these, and lie at the same place between the other two.
+INK = {"f5f1e9": "23221e", "d8d3c9": "3f3c35", "aaa499": "5b574f", "9a9489": "625e56", "86b9db": "1d5f86", "e0b46a": "8c5811", "e08b7f": "aa4236", "7cc08f": "347045", "3c3933": "d8d2c5", "ffffff": "0f0e0c", GROUND: "f6f4ef"}
+BACK = {GROUND: "fffefb", "1f1e1a": "f3f0e8", "26241f": "ebe7de", "273127": "dde8dd", "3d5742": "b3cfb9", "372924": "f3dfda", "63423c": "e2b9b2", "86b9db": "1d5f86"}
+BADGE = "2a2824"  # (dark in both looks, and what stands on it)
 rgb, code = lambda c: [int(c[i:i + 2], 16) for i in (0, 2, 4)], lambda v: "".join(f"{round(x):02x}" for x in v)
 used = {"a": {}, "b": {}}  # (inks and grounds, each with the number its class carries)
 
 
 def looks(c, table):
     """What a recorded colour is now: (light, dark)."""
-    dark = lambda x: INKIER.get(x, x)
-    if c.endswith("!"):  # (on the badge, which is dark in both looks)
-        return (dark(c[:-1]),) * 2
-    if c == "2a2824":
-        return (dark(c),) * 2
+    if c == BADGE or c.endswith("!"):
+        return (c.rstrip("!"),) * 2
     if c in table:
-        return table[c], dark(c)
+        return table[c], c
     if table is BACK:
         raise SystemExit(f"a new ground: {c}")
     best = None
@@ -42,7 +39,7 @@ def looks(c, table):
             t = min(1, max(0, sum((o - m) * n for o, m, n in zip(v, p, d)) / long))
             off = sum((o - m - n * t) ** 2 for o, m, n in zip(v, p, d))
             if best is None or off < best[0] - .5:
-                best = off, *(code([m + (n - m) * t for m, n in zip(rgb(u), rgb(v2))]) for u, v2 in ((x, y), (dark(a), dark(b))))
+                best = off, *(code([m + (n - m) * t for m, n in zip(rgb(u), rgb(v2))]) for u, v2 in ((x, y), (a, b)))
     if best[0] > 30:
         raise SystemExit(f"a new colour: {c}, off by {best[0]:.0f}")
     return best[1:]
@@ -53,7 +50,7 @@ def name(kind, c):
 
 
 def look(fg, bg, bold):
-    return " ".join(x for x in (fg != "default" and name("a", fg + "!" * (bg == "2a2824")), bg != "default" and name("b", bg), bold and "k") if x)
+    return " ".join(x for x in (fg != "default" and name("a", fg + "!" * (bg == BADGE)), bg != "default" and name("b", bg), bold and "k") if x)
 
 
 def signs(t):
