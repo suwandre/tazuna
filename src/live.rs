@@ -187,8 +187,8 @@ pub const HANDOFF_NEEDS: &str = "answered by the agent: needed to look something
 pub const HANDOFF_SENT: &str = "answered by the agent";
 /// A question in a turn a chat handed over: allowed once or not, never "always" (that turn's process is gone after it).
 pub const HANDOFF_ONCE: &str = "once only: the agent is answering a chat's question";
-/// The scope of a destructive command auto asks about (risky.rs): yes or no, never always (design review 13).
-pub const RISKY_ONCE: &str = "once only: auto asks before a destructive command";
+/// The scope of a destructive command (risky.rs): yes or no, never always (design review 13).
+pub const RISKY_ONCE: &str = "once only: a destructive command";
 
 /// Whether a chat may hand its message to the agent (TAZUNA_CHAT_HANDOFF=0: benchmarks of the plain model).
 pub fn handoff_on() -> bool {
@@ -2249,8 +2249,8 @@ impl Live {
             self.desk.answered(req["request_id"].as_str().unwrap_or_default(), true, true);
         }
         let always = always && !page;
-        // nor a destructive command auto asked about (`risky` set in `poll`): always for a force push would have let every
-        // later one past auto's guard for the session (design review 13)
+        // nor a destructive command (`risky` set in `poll`): always for a force push would have let every later one past
+        // the question for the session (design review 13)
         let always = allow && always && req["request"]["from_text"] != true && req["request"]["outside"] != true && req["request"]["handoff"] != true
             && req["request"]["risky"].is_null();
         if always {
@@ -3103,9 +3103,10 @@ impl Live {
                             self.respond(&e, false, None);
                         } else {
                             let tool = e["request"]["tool_name"].as_str().unwrap_or_default().to_string();
-                            // why auto asks this one, for the question's note ("auto asks: rm outside the project"); it is
-                            // asked once only (`answer`)
-                            let risky = risky.filter(|_| self.permission_mode == "auto");
+                            // a destructive command, with the rule it met for the question ("git push --force: rewrites the
+                            // remote's history"), and asked once only (`answer`): in every mode that asks. Until 0.20.0 only
+                            // auto said so, and in ask a force push looked like any other command, with a filled Allow and an
+                            // "Allow for session" (review 56)
                             if let Some(why) = &risky {
                                 e["request"]["risky"] = json!(why);
                             }
@@ -3274,6 +3275,7 @@ impl Live {
                     if let Some(run) = self.runs.front_mut() {
                         run.observe(&e);
                     }
+                    crate::beside::tell(&self.cwd, &e);
                     let is_result = e["type"] == "result";
                     if is_result && self.provider.is_some() {
                         e["tazuna_paid"] = json!(true); // the own loop spends money; claude's cost is on the plan
@@ -4350,6 +4352,8 @@ impl Live {
 
     /// Starts the agent process and the threads that read its output.
     fn start(&mut self, mut cmd: Command) -> Result<()> {
+        // (a tazuna one of its commands runs is this conversation's work, not one beside it: beside.rs)
+        cmd.env(crate::beside::INSIDE, "1");
         // without the terminal, so nothing the agent's commands start prints over the screen (platform::detach)
         let claude = cmd.get_program() == "claude";
         let mut child = crate::platform::detach(&mut cmd)
@@ -5853,6 +5857,34 @@ mod tests {
         assert!(got(r#""mode":"acceptEdits""#), "auto reaches claude as acceptEdits");
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A destructive command says why it is asked in every mode, and is asked once only: until 0.20.0 only auto did, and ask
+    /// had `git push --force` with "Allow for session" and no word on what it does (review 56).
+    #[cfg(unix)]
+    #[test]
+    fn a_destructive_command_says_so_in_every_mode() {
+        for mode in ["default", "acceptEdits", "plan"] {
+            let (mut live, dir) = stub::live(&format!("risky-{mode}"));
+            live.set_mode(mode);
+            live.send_typed("tidy up").unwrap();
+            stub::started(&dir);
+            let ask = |live: &Live, id: &str, cmd: &str| stub::feed(live, json!({"type": "control_request", "request_id": id, "request": {"subtype": "can_use_tool", "tool_name": "Bash", "input": {"command": cmd}}}));
+            ask(&live, "r-1", "git push --force");
+            assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_permission" && e["scope"] == RISKY_ONCE), "{mode}");
+            assert_eq!(live.pending.front().unwrap()["request"]["risky"], "git push --force: rewrites the remote's history", "{mode}");
+            assert_eq!(live.answer(true, true).unwrap().1["always"], false, "{mode}: once only");
+            // any other command as before: a yes for the session holds
+            ask(&live, "r-2", "npm test");
+            assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_permission" && e["scope"] == "this command"), "{mode}");
+            assert!(live.pending.front().unwrap()["request"]["risky"].is_null(), "{mode}");
+            assert_eq!(live.answer(true, true).unwrap().1["always"], true, "{mode}");
+            ask(&live, "r-3", "npm test");
+            live.poll();
+            assert!(live.pending.is_empty(), "{mode}: answered already");
+            drop(live);
+            std::fs::remove_dir_all(&dir).ok();
+        }
     }
 
     /// An automation's run on claude: every call comes to tazuna, whatever the project's own settings allow, and is answered

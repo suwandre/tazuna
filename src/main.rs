@@ -61,6 +61,7 @@ mod accounts;
 mod automations;
 mod wake;
 mod behave;
+mod beside;
 mod browse;
 mod changes;
 mod create;
@@ -2874,11 +2875,16 @@ fn app_server(a: &Args) -> Result<()> {
                                 None => info(&mut s, "that message cannot be edited from here (sent before this window opened it, or by an earlier tazuna)".into()),
                                 Some(block) => {
                                     let later: Vec<&session::Change> = s.changes.iter().filter(|t| t.at_block > block && !t.undone).collect();
+                                    let mut stay: Vec<String> = vec![];
                                     let files_back = if cmd["files"] == true && let Some(first) = later.first() {
-                                        let paths: std::collections::HashSet<&str> = later.iter().flat_map(|t| t.files.iter().map(|f| f.path.as_str())).collect();
+                                        // each file with the last of those turns that changed it: one that is not as that turn left
+                                        // it has someone else's work in it by now (another conversation's, the user's), and stays
+                                        let paths: std::collections::HashMap<&str, &str> = later.iter().flat_map(|t| t.files.iter().filter(|f| !f.shared).map(|f| (f.path.as_str(), t.after.as_str()))).collect();
                                         match turns::snapshot(&cwd) {
                                             Some(now) => {
-                                                let fs: Vec<turns::File> = turns::files(&cwd, &first.before, &now).into_iter().filter(|f| paths.contains(f.path.as_str())).collect();
+                                                let (fs, others): (Vec<turns::File>, Vec<_>) = turns::files(&cwd, &first.before, &now).into_iter().filter(|f| paths.contains_key(f.path.as_str()))
+                                                    .partition(|f| turns::as_left(&cwd, paths[f.path.as_str()], &f.path));
+                                                stay = others.into_iter().map(|f| f.path).collect();
                                                 turns::undo(&cwd, &first.before, &now, &fs).map(|()| fs.len())
                                             }
                                             None => Err(anyhow::anyhow!("not a git repository: no snapshot to put files back from")),
@@ -2894,6 +2900,9 @@ fn app_server(a: &Args) -> Result<()> {
                                             s.apply(&e, t);
                                             if n > 0 {
                                                 s.apply(&note(format!("{n} file{} back as before that message", if n == 1 { "" } else { "s" }), false), t);
+                                            }
+                                            if !stay.is_empty() {
+                                                s.apply(&note(format!("not put back, changed since by you or another conversation: {}", stay.join(", ")), false), t);
                                             }
                                         }
                                         Err(e) => info(&mut s, format!("{e:#}")),
@@ -2946,12 +2955,15 @@ fn app_server(a: &Args) -> Result<()> {
                         // the last turn's files back as they were before it; the next message tells the model
                         Some("undo") => {
                             let i = cmd["turn"].as_u64().unwrap_or(u64::MAX) as usize;
-                            let last = s.changes.iter().rposition(|t| !t.undone);
+                            let last = session::last_undoable(&s.changes);
                             match s.changes.get(i) {
                                 _ if !live.idle() || turn.is_some() => info(&mut s, "wait until the run has finished (or stop it), then undo".into()),
-                                Some(t) if Some(i) == last => match turns::undo(&cwd, &t.before, &t.after, &t.files) {
+                                Some(t) if !t.undone && t.own().is_empty() => info(&mut s, "another conversation was at work in this folder: these files may be its own, so undo leaves them alone".into()),
+                                Some(t) if Some(i) == last => match turns::undo(&cwd, &t.before, &t.after, &t.own()) {
                                     Ok(()) => {
-                                        let paths: Vec<String> = t.files.iter().map(|f| f.path.clone()).collect();
+                                        let paths: Vec<String> = t.own().into_iter().map(|f| f.path).collect();
+                                        let left: Vec<&str> = t.files.iter().filter(|f| f.shared).map(|f| f.path.as_str()).collect();
+                                        let left = if left.is_empty() { String::new() } else { format!("; not touched, since another conversation may have written it: {}", left.join(", ")) };
                                         // recorded, and kept with the conversation: the card stays undone when it is opened again
                                         if let (Ok(b), Some(id)) = (labels::dir(), live.session_id()) {
                                             let _ = undone_kept(&b, id, &t.after);
@@ -2966,7 +2978,7 @@ fn app_server(a: &Args) -> Result<()> {
                                         redoable.push((i, undo_note.clone().unwrap_or_default()));
                                         redo_top.set(Some(i));
                                         undo_note = Some(told);
-                                        s.apply(&note(format!("undone: {} file{} back as before the turn", paths.len(), if paths.len() == 1 { "" } else { "s" }), false), at);
+                                        s.apply(&note(format!("undone: {} file{} back as before the turn{left}", paths.len(), if paths.len() == 1 { "" } else { "s" }), false), at);
                                     }
                                     Err(e) => info(&mut s, format!("{e:#}")),
                                 },
@@ -2983,9 +2995,9 @@ fn app_server(a: &Args) -> Result<()> {
                             }
                             match s.changes.get(i) {
                                 _ if !live.idle() || turn.is_some() => info(&mut s, "wait until the run has finished (or stop it), then redo".into()),
-                                Some(t) if t.undone && redoable.last().is_some_and(|r| r.0 == i) => match turns::redo(&cwd, &t.before, &t.after, &t.files) {
+                                Some(t) if t.undone && redoable.last().is_some_and(|r| r.0 == i) => match turns::redo(&cwd, &t.before, &t.after, &t.own()) {
                                     Ok(()) => {
-                                        let n = t.files.len();
+                                        let n = t.own().len();
                                         if let (Ok(b), Some(id)) = (labels::dir(), live.session_id()) {
                                             let _ = undone_unkept(&b, id, &t.after);
                                         }
@@ -3417,8 +3429,7 @@ fn app_server(a: &Args) -> Result<()> {
         if turn.as_ref().is_some_and(|t| t.1) && live.idle() && let Some((before, _)) = turn.take()
             && let Some(after) = turns::snapshot(&cwd)
         {
-            let runs: Vec<_> = tool_runs.drain(..).map(|(_, a, b)| (a, b)).collect();
-            let files = turns::by_agent(&cwd, turns::files(&cwd, &before, &after), &runs);
+            let files = turns::by_agent(&cwd, turns::files(&cwd, &before, &after), &std::mem::take(&mut tool_runs), beside::others);
             if !files.is_empty() {
                 // recorded, so the conversation opened again has its card (session::Change)
                 let (t, e) = live.note(session::Change::event(&before, &after, &files));
@@ -3843,11 +3854,11 @@ fn shown_view(s: &Session, live: &live::Live, sent: &mut SentView, redo: Option<
         let (from, rest) = changed_from(old, at, items.as_array().map(Vec::as_slice).unwrap_or_default());
         (v[from_key], v[key]) = (json!(from), json!(rest));
     }
-    let last_undoable = s.changes.iter().rposition(|t| !t.undone);
+    let last_undoable = session::last_undoable(&s.changes);
     v["changes"] = json!(s.changes.iter().enumerate().map(|(i, t)| json!({
         "turn": i, "at_block": t.at_block, "undone": t.undone, "can_undo": Some(i) == last_undoable,
         "can_redo": t.undone && redo == Some(i) && !s.blocks.iter().skip(t.at_block + 1).any(|b| matches!(b, session::Block::Prompt(_))),
-        "files": t.files.iter().map(|f| json!({"path": f.path, "added": f.added, "removed": f.removed, "status": f.status.to_string()})).collect::<Vec<_>>(),
+        "files": t.files.iter().map(session::Change::file).collect::<Vec<_>>(),
     })).collect::<Vec<_>>());
     // claude's background tasks (a subagent, a command), running and ended, as the terminal's ctrl-b lists them: the
     // window shows the running ones and opens an agent's own conversation (the "agent" op). No running clock in it:
@@ -4428,13 +4439,13 @@ fn asked_by(req: &serde_json::Value) -> String {
     }
 }
 
-/// A permission question as the window's `asking` has it (its place in the queue added by the caller): `risky` where auto
-/// asks because the command is destructive (live.rs), whichever note won; the window read that from the note, and a
+/// A permission question as the window's `asking` has it (its place in the queue added by the caller): `risky` where the
+/// command is destructive (live.rs), whichever note won; the window read that from the note, and a
 /// hand-off's "once only: the agent is answering a chat's question" hid it (design review 13).
 fn asking_view(req: &serde_json::Value) -> serde_json::Value {
     let (tool, what, note) = question_parts(req);
     let mut a = json!({"tool": tool, "what": what, "once": note.starts_with("once only"), "note": note});
-    // and the rule it met, as the terminal says it after "auto asks:" (made safe to show)
+    // and the rule it met, as the terminal says it (made safe to show)
     if let Some(why) = req["request"]["risky"].as_str() {
         (a["risky"], a["risky_why"]) = (json!(true), json!(session::shown(why, 120)));
     }
@@ -4489,10 +4500,10 @@ fn question_parts(req: &serde_json::Value) -> (String, String, String) {
     } else if r["handoff"] == true {
         live::HANDOFF_ONCE.to_string()
     } else {
-        // auto asks only about a destructive command: say which rule it met. Once only: "a" approved a force push for the
-        // whole session, defeating auto's guard (design review 13); the window hides Always for it (`once` in its asking)
+        // a destructive command: say which rule it met, in every mode. Once only: "a" approved a force push for the whole
+        // session (design review 13); the window hides Always for it (`once` in its asking)
         match r["risky"].as_str() {
-            Some(why) => format!("once only, auto asks: {}", session::shown(why, 120)),
+            Some(why) => format!("once only, destructive: {}", session::shown(why, 120)),
             None => format!("always = {}", if matches!(tool.as_str(), "Bash" | "bash" | "PowerShell") { "this command" } else { "this tool" }),
         }
     };
@@ -13072,7 +13083,7 @@ not json"#;
         let mut req = json!({"request_id": "p", "request": {"subtype": "can_use_tool", "tool_name": "mcp__lean__bash", "input": {"command": "df -h"}}});
         assert_eq!(question(&req), "bash: df -h  (always = this command)");
         req["request"]["risky"] = json!("rm outside the project: ~/x");
-        assert_eq!(question(&req), "bash: df -h  (once only, auto asks: rm outside the project: ~/x)", "why auto asks, and no always for it");
+        assert_eq!(question(&req), "bash: df -h  (once only, destructive: rm outside the project: ~/x)", "why it is asked, and no always for it");
         assert!(question_parts(&req).2.starts_with("once only"), "the window's asking gets once: true");
         assert_eq!(super::asking_view(&req)["risky"], true, "the window knows a destructive command from the field");
         assert_eq!(super::asking_view(&req)["risky_why"], "rm outside the project: ~/x", "and the rule it met");

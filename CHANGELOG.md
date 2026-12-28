@@ -16,6 +16,37 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.20.2 (2026-12-28): updates on Windows go through, and a paid model is always asked about
+
+What changes for you:
+
+- **An update of the desktop app on Windows goes through while tazuna still runs in the background.** The phone host and tool servers run on without the window, and Windows overwrites no running program: the installer stopped at "Error
+  opening file for writing", with a new app and an old core. The core now moves aside first, and what runs goes on. This is in the installer, so it helps from whichever version you come; an update that stopped halfway is put right by this one.
+- **The first message to a paid model is always asked about** (desktop). Sent right after picking the model, it could go out without the question: the window went by the core's list, which follows a pick a moment later. It now goes by the
+  model you see.
+- **A first message no longer comes back without a word** (desktop). Where Claude is not installed or not signed in and you never picked a model, tazuna picks one just after a conversation opens, and a message sent before that was
+  refused. It now waits for the pick. If the model picked costs money and you have not agreed to it yet, the message comes back and says so.
+
+The desktop build now checks an update over a running core on Windows. First messages with the real core, quick and slow to start: all eight answered. The core is that of 0.20.1.
+
+## 0.20.1 (2026-12-28): Undo leaves another conversation's files alone
+
+What changes for you:
+
+- **Undo no longer touches another conversation's work.** With two conversations at work in one folder, one of them could list a file the other had written, and its Undo deleted it. tazuna went by time alone: whatever changed while
+  a turn's tools ran was that turn's. Now each conversation notes what its tools can have written, and the others read it. A file that either may have written stays on the card, marked "by this or another conversation", and
+  Undo leaves it. "Edit from here" leaves files that have changed since, and names them. What another program writes meanwhile, Claude Code on its own for one, is still told by time alone.
+- **A risky command says why it is asked in every mode.** Only auto did. In ask, edits, review and plan a force push looked like any other command, with a highlighted Allow and "Allow for session". Now the reason stands under the question,
+  Allow is as plain as Decline, and the command is asked about each time: "Allow for session" is not offered for it.
+- **Answers no longer hop as they end** (desktop). A reply that had only thought before it answered opened to all its thinking for an instant and folded again.
+- **Messages at the foot of the window no longer lie on the notice that a folder is not trusted** (desktop). "Claude Code is out" hid the folder's name.
+
+Two real conversations in one folder, five cases on a scripted model: 0.20.0 took back the other one's file in four of four with Undo, this version in none. The notes are files in tazuna's own data folder for you alone, with each command
+as hashed words, never the command itself; they go after a day. The prompts are the same.
+
+Terminal, Mac build, 0.20.0 to 0.20.1, two runs each in turn: binary 11,721,104 to 11,770,688 bytes; start 13.4 and 7.4 ms to 7.7 and 7.4 ms (the first run right after the builds); CPU while drawing 1.8% and 2.3% to 1.5% and 1.9%;
+memory 10.5 and 9.9 MB to 10.1 and 9.9 MB, tool server 2.8 MB both. 969 Rust tests pass, 8 are ignored. No paid model calls.
+
 ## 0.20.0 (2026-12-28): a browser in the desktop app, yours and the agent's
 
 What changes for you:

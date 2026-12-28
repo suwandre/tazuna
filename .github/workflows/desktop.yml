@@ -134,6 +134,13 @@ jobs:
           name: linux-smoke
           path: linux-shot.png
           retention-days: 3
+      # Windows overwrites no running program, and the core often runs on without the app (installer.nsh)
+      - name: update over a running core (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $b = "desktop/src-tauri"
+          ./desktop/scripts/update-check.ps1 (Get-Item "$b/target/release/bundle/nsis/*-setup.exe").FullName (Get-Item "$b/binaries/tazuna-*.exe").FullName "$env:RUNNER_TEMP\tazuna-installed"
       - name: collect the installers
         shell: bash
         run: |

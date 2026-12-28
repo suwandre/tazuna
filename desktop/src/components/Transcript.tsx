@@ -136,20 +136,23 @@ function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }:
       {/* undone: its files go faint, not see-through (at 60% they read 2.5-3.4:1, review 29), and there is no diff to show, so
           the row opens none: the files are as they were. Its footer (and Redo there) stays */}
       {files.map((f) => {
+        // (one another conversation may have written stays as it is when the turn is undone)
+        const gone = change.undone && !f.shared;
         const row = "flex w-full items-center gap-2.5 border-b border-line-soft px-3 py-[8px] text-left last:border-b-0 first:rounded-t-[9px]", said = <>
-          <span className={`flex min-w-0 flex-1 items-center gap-[7px] font-mono text-[12px] ${change.undone ? "text-faint" : "text-ink-2"}`} title={`${STATUS[f.status] ?? f.status}: ${f.path}`}>
+          <span className={`flex min-w-0 flex-1 items-center gap-[7px] font-mono text-[12px] ${gone ? "text-faint" : "text-ink-2"}`} title={`${STATUS[f.status] ?? f.status}: ${f.path}`}>
             <FileText size={14} strokeWidth={1.5} className="flex-none" /><span className="truncate">{f.path}</span>
             {f.status !== "M" && <span className="flex-none font-sans text-[11px] text-faint">{STATUS[f.status] ?? f.status}</span>}
           </span>
+          {f.shared && <span className="flex-none text-[11px] text-faint" title="Another conversation was at work in this folder and may have written it. Undo leaves it alone.">by this or another conversation</span>}
           {/* undone, the counts are struck through and lose their colours: faded at 60% a green "+38" still read as applied
               (review 18) */}
           {f.added == null ? <span className="text-[12px] text-faint">binary</span> : <>
-            {f.added > 0 && <span className={`text-[12px] font-medium tabular-nums ${change.undone ? "text-faint line-through" : "text-ok"}`}>+{f.added}</span>}
-            {(f.removed ?? 0) > 0 && <span className={`text-[12px] font-medium tabular-nums ${change.undone ? "text-faint line-through" : "text-bad"}`}>−{f.removed}</span>}
+            {f.added > 0 && <span className={`text-[12px] font-medium tabular-nums ${gone ? "text-faint line-through" : "text-ok"}`}>+{f.added}</span>}
+            {(f.removed ?? 0) > 0 && <span className={`text-[12px] font-medium tabular-nums ${gone ? "text-faint line-through" : "text-bad"}`}>−{f.removed}</span>}
           </>}
           </>;
         // (undone, it keeps its height: nothing under the card moves)
-        return change.undone || !onDiff ? <div key={f.path} className={`${row} ${change.undone ? "pr-[38px]" : ""}`}>{said}</div>
+        return gone || !onDiff ? <div key={f.path} className={`${row} ${gone ? "pr-[38px]" : ""}`}>{said}</div>
           : <button key={f.path} onClick={() => onDiff(change.turn, f.path)} aria-label={`${f.path}: show what changed`} className={`group/file ${row} hover:bg-hover focus-visible:-outline-offset-2`}>{said}
             <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" className="flex-none text-faint group-hover/file:text-ink-2" /></button>;
       })}
@@ -432,6 +435,9 @@ function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, comp
   const failed = fails.length - retried;
   const took = secs == null ? "" : ` ${dur(secs)}`;
   const [body, toggle] = useFold(shown, setOpen);
+  // folding away as the reply ends, it folds from what stood there: a lone thought's row gave way to all its words first,
+  // open for one frame, and the answer under it went down by them and back (up to 278 px in 0.2 s; review 56)
+  const leaving = kept && !live && open === null;
   useLayoutEffect(() => {
     if (live || !kept || open !== null) return;
     const el = body.current;
@@ -469,7 +475,7 @@ function WorkFold({ tools, secs, live, asking, since, out, liveCall, retry, comp
       {shown && (
         <div ref={body} className="ml-[5px] mt-1 flex flex-col gap-0.5 border-l border-line pl-3.5">
           {/* a short thought is no step of its own (rows of "Thought ~14 tokens" between the commands): `listed` */}
-          {listed(tools).map(([k, t], _, shown) => <Slot key={k} name="tool.view" props={{ step: t, solo: thoughtOnly && shown.length === 1 }} only />)}
+          {listed(tools).map(([k, t], _, shown) => <Slot key={k} name="tool.view" props={{ step: t, solo: thoughtOnly && !leaving && shown.length === 1 }} only />)}
         </div>
       )}
     </div>

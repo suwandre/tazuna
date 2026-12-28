@@ -5,9 +5,11 @@
 //! two trees give the turn's files and line counts and each file's diff, whichever engine made the change (an edit tool
 //! or a shell command). Undo writes the files back from the tree before, only while they are still as the turn left them.
 
+use crate::beside::{self, Whose, Wrote};
 use anyhow::{bail, Context, Result};
 use std::path::Path;
 use std::process::Command;
+use std::time::SystemTime;
 
 fn git(cwd: &Path, args: &[&str], index: Option<&Path>) -> Result<String> {
     let mut c = crate::changes::git(cwd);
@@ -39,17 +41,19 @@ pub fn snapshot(cwd: &Path) -> Option<String> {
 
 /// The repository's root: the files' paths are from there, whatever folder of it the project is (Undo in a subfolder looked
 /// for "app/app/a.ts" and said the file had changed).
-fn top(cwd: &Path) -> std::path::PathBuf {
+pub fn top(cwd: &Path) -> std::path::PathBuf {
     git(cwd, &["rev-parse", "--show-toplevel"], None).map_or(cwd.into(), |t| t.trim_end().into())
 }
 
-/// One file a turn changed: its path, lines added and removed (None for a binary file), and A, M or D.
+/// One file a turn changed: its path, lines added and removed (None for a binary file), and A, M or D. `shared`: another
+/// conversation at work in the folder may have written it (beside.rs), so Undo leaves it alone.
 #[derive(Clone, Debug, PartialEq)]
 pub struct File {
     pub path: String,
     pub added: Option<u64>,
     pub removed: Option<u64>,
     pub status: char,
+    pub shared: bool,
 }
 
 /// The files that differ between two trees.
@@ -71,7 +75,7 @@ pub fn files(cwd: &Path, before: &str, after: &str) -> Vec<File> {
     let mut out: Vec<File> = num.split('\0').filter(|l| !l.is_empty()).filter_map(|l| {
         let mut f = l.splitn(3, '\t');
         let (a, r, p) = (f.next()?, f.next()?, f.next()?);
-        Some(File { path: p.to_string(), added: a.parse().ok(), removed: r.parse().ok(), status: *status.get(p).unwrap_or(&'M') })
+        Some(File { path: p.to_string(), added: a.parse().ok(), removed: r.parse().ok(), status: *status.get(p).unwrap_or(&'M'), shared: false })
     }).collect();
     // a file the turn did not delete but newly ignored (it wrote a .gitignore over it): still on disk, out of the tree
     // after since `add -A` skips ignored files, and no change of the turn (review 16: three .pyc files read "deleted")
@@ -84,33 +88,57 @@ pub fn files(cwd: &Path, before: &str, after: &str) -> Vec<File> {
     out
 }
 
-/// The files a turn's agent changed among those that differ: written while one of its tools ran (`runs`: each tool call's
-/// start and end, an unfinished one up to now), give or take two seconds for the file system's clock. Another program
-/// writing in the project meanwhile (a benchmark beside the chat, 2026-12-08) is no change of the turn, and Undo leaves
-/// it alone. A deleted file has no time to tell: it stays.
-pub fn by_agent(cwd: &Path, files: Vec<File>, runs: &[(std::time::SystemTime, Option<std::time::SystemTime>)]) -> Vec<File> {
-    use std::time::{Duration, SystemTime};
-    let slack = Duration::from_secs(2);
-    let (now, top) = (SystemTime::now(), if files.is_empty() { cwd.into() } else { top(cwd) });
-    files.into_iter().filter(|f| {
-        let Ok(at) = std::fs::symlink_metadata(top.join(&f.path)).and_then(|m| m.modified()) else { return true };
-        runs.iter().any(|(a, b)| at + slack >= *a && at <= b.unwrap_or(now) + slack)
+/// The files a turn's agent changed among those that differ: written while one of its tools ran that can have written it
+/// (`runs`: each call's start and end, an unfinished one up to now), give or take two seconds for the file system's clock.
+/// Another program writing in the project meanwhile (a benchmark beside the chat, 2026-12-08) is no change of the turn, and
+/// Undo leaves it alone; nor is what another conversation wrote (beside.rs, `theirs`). A deleted file has no time to tell: it
+/// stays where a command ran.
+pub fn by_agent(cwd: &Path, files: Vec<File>, runs: &ToolRuns, theirs: impl FnOnce(&Path, SystemTime) -> Vec<beside::Work>) -> Vec<File> {
+    let mine: Vec<beside::Work> = runs.iter().filter_map(|r| match r.call.wrote(cwd) {
+        Wrote::Nothing => None,
+        // (an edit that failed wrote nothing itself; what ran on it, a hook, may have)
+        Wrote::File(_) if r.failed => Some(beside::Work { wrote: Wrote::Any(vec![]), start: r.start, end: r.end }),
+        wrote => Some(beside::Work { wrote, start: r.start, end: r.end }),
+    }).collect();
+    let (false, Some(since)) = (files.is_empty(), mine.iter().map(|w| w.start).min()) else { return vec![] };
+    let top = beside::real(&top(cwd));
+    let theirs = theirs(&top, since);
+    files.into_iter().filter_map(|mut f| {
+        let at = std::fs::symlink_metadata(top.join(&f.path)).and_then(|m| m.modified()).ok();
+        // an edit's own file counts whenever it changed last: another conversation may have been at it since
+        let timed = match at {
+            Some(at) => mine.iter().any(|w| beside::ran_at(at, w.start, w.end)),
+            None => mine.iter().any(|w| matches!(w.wrote, Wrote::Any(_))),
+        };
+        let whose = beside::whose(&top, &f.path, at, &mine, &theirs);
+        f.shared = whose == Whose::Either;
+        (whose != Whose::Theirs && (timed || f.shared)).then_some(f)
     }).collect()
 }
 
-/// Each tool call's id, start and end.
-pub type ToolRuns = Vec<(String, std::time::SystemTime, Option<std::time::SystemTime>)>;
+/// A tool call of the turn: when it ran, and what it was.
+#[derive(Clone, Debug)]
+pub struct ToolRun {
+    id: String,
+    start: SystemTime,
+    end: Option<SystemTime>,
+    failed: bool,
+    call: beside::Call,
+}
+pub type ToolRuns = Vec<ToolRun>;
 
 /// Each tool call's start (its `tool_use` came) and end (its result came), for the turn's change card.
 pub fn note_tool_runs(runs: &mut ToolRuns, e: &serde_json::Value) {
-    let now = std::time::SystemTime::now();
+    let now = SystemTime::now();
     let kind = e["type"].as_str();
     for c in e["message"]["content"].as_array().into_iter().flatten() {
         match (kind, c["type"].as_str(), c["id"].as_str().or(c["tool_use_id"].as_str())) {
-            (Some("assistant"), Some("tool_use"), Some(id)) if !runs.iter().any(|r| r.0 == id) => runs.push((id.to_string(), now, None)),
+            (Some("assistant"), Some("tool_use"), Some(id)) if !runs.iter().any(|r| r.id == id) => {
+                runs.push(ToolRun { id: id.to_string(), start: now, end: None, failed: false, call: beside::Call::of(c["name"].as_str().unwrap_or_default(), &c["input"]) });
+            }
             (Some("user"), Some("tool_result"), Some(id)) => {
-                if let Some(r) = runs.iter_mut().find(|r| r.0 == id && r.2.is_none()) {
-                    r.2 = Some(now);
+                if let Some(r) = runs.iter_mut().find(|r| r.id == id && r.end.is_none()) {
+                    (r.end, r.failed) = (Some(now), c["is_error"] == true);
                 }
             }
             _ => {}
@@ -162,6 +190,11 @@ pub const GONE: &str = "this turn's snapshot is gone (git cleaned it up)";
 /// two weeks), and a card from a conversation opened again can outlive them. They read as "changed after that turn".
 pub fn gone(cwd: &Path, before: &str, after: &str) -> bool {
     [before, after].iter().any(|t| git(cwd, &["cat-file", "-e", &format!("{t}^{{tree}}")], None).is_err())
+}
+
+/// `path` is still as the turn left it (its tree `after`): neither the user nor another conversation changed it since.
+pub fn as_left(cwd: &Path, after: &str, path: &str) -> bool {
+    on_disk(&top(cwd), path) == blob(cwd, after, path)
 }
 
 /// Puts the turn's files back as they were before it. Refused, with nothing written, when any of them changed after the
@@ -238,27 +271,78 @@ pub fn apply_piece(cwd: &Path, patch: &str, stage: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+    use std::time::Duration;
+
+    fn file(p: &str, status: char) -> File {
+        File { path: p.into(), added: Some(1), removed: Some(0), status, shared: false }
+    }
+    /// A tool call `from` seconds ago that ended `to` seconds ago (None: it runs).
+    fn run_of(tool: &str, input: serde_json::Value, from: u64, to: Option<u64>) -> ToolRun {
+        let ago = |s| SystemTime::now() - Duration::from_secs(s);
+        ToolRun { id: format!("{tool}-{from}"), start: ago(from), end: to.map(ago), failed: false, call: beside::Call::of(tool, &input) }
+    }
+    fn alone(_: &Path, _: SystemTime) -> Vec<beside::Work> {
+        vec![]
+    }
 
     /// A file another program wrote while the agent waited on its model is not the turn's; one written while a tool ran is,
     /// and so is a deleted one.
     #[test]
     fn only_files_written_while_a_tool_ran_are_the_turns() {
-        use std::time::{Duration, SystemTime};
         let dir = std::env::temp_dir().join(format!("tazuna-by-agent-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let old = SystemTime::now() - Duration::from_secs(60);
         std::fs::write(dir.join("bench.jsonl"), "x\n").unwrap();
         std::fs::File::options().write(true).open(dir.join("bench.jsonl")).unwrap().set_modified(old).unwrap();
         std::fs::write(dir.join("mine.txt"), "y\n").unwrap();
-        let f = |p: &str, status| File { path: p.into(), added: Some(1), removed: Some(0), status };
-        let all = vec![f("bench.jsonl", 'M'), f("mine.txt", 'A'), f("gone.txt", 'D')];
-        let runs = [(SystemTime::now() - Duration::from_secs(5), Some(SystemTime::now()))];
-        let kept: Vec<String> = by_agent(&dir, all.clone(), &runs).into_iter().map(|f| f.path).collect();
-        assert_eq!(kept, ["mine.txt", "gone.txt"]);
-        let open = [(SystemTime::now() - Duration::from_secs(5), None)];
-        assert_eq!(by_agent(&dir, all.clone(), &open).len(), 2, "a tool still running counts up to now");
-        assert_eq!(by_agent(&dir, all, &[]).len(), 1, "no tool ran: only the deletion stays");
+        let all = vec![file("bench.jsonl", 'M'), file("mine.txt", 'A'), file("gone.txt", 'D')];
+        let test = json!({"command": "npm test"});
+        let of = |runs: &ToolRuns| by_agent(&dir, all.clone(), runs, alone).into_iter().map(|f| f.path).collect::<Vec<_>>();
+        assert_eq!(of(&vec![run_of("Bash", test.clone(), 5, Some(0))]), ["mine.txt", "gone.txt"]);
+        assert_eq!(of(&vec![run_of("Bash", test, 5, None)]).len(), 2, "a tool still running counts up to now");
+        assert!(of(&vec![]).is_empty(), "no tool ran: nothing is the turn's");
+        assert!(of(&vec![run_of("Read", json!({"file_path": "a.rs"}), 5, None), run_of("Bash", json!({"command": "ls -la && cat a.rs"}), 5, None)]).is_empty(), "one that only read changed nothing: the user did");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Two conversations at work in one folder (review 56): one that changed nothing had the other's new file on its card,
+    /// and its Undo deleted it.
+    #[test]
+    fn a_file_of_another_conversation_is_not_the_turns() {
+        let dir = std::env::temp_dir().join(format!("tazuna-by-other-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in ["latency.svg", "a.rs", "b.rs", "both.rs", "gen.rs"] {
+            std::fs::write(dir.join(f), "x\n").unwrap();
+        }
+        let real = beside::real(&dir);
+        let work = |tool: &str, input: serde_json::Value, from: u64, to: Option<u64>| { let r = run_of(tool, input, from, to); beside::Work { wrote: r.call.wrote(&real), start: r.start, end: r.end } };
+        let of = |files: &[&str], runs: Vec<ToolRun>, theirs: Vec<beside::Work>| by_agent(&dir, files.iter().map(|f| file(f, if dir.join(f).exists() { 'A' } else { 'D' })).collect(), &runs, |_, _| theirs)
+            .into_iter().map(|f| format!("{}{}", f.path, if f.shared { "?" } else { "" })).collect::<Vec<_>>();
+        let (tests, edit) = (|| run_of("bash", json!({"command": "npm test"}), 30, None), |p: &str| json!({"path": p}));
+        // the other's edit tool wrote it, however long our tests ran
+        assert!(of(&["latency.svg"], vec![tests()], vec![work("write", edit("latency.svg"), 3, Some(2))]).is_empty());
+        // ours did, and theirs ran a command meanwhile
+        assert_eq!(of(&["a.rs"], vec![run_of("Edit", json!({"file_path": real.join("a.rs")}), 3, None), tests()], vec![work("Bash", json!({"command": "cargo test a.rs"}), 30, None)]), ["a.rs"]);
+        // both edited it; two commands, neither of which names it
+        assert_eq!(of(&["both.rs"], vec![run_of("edit", edit("both.rs"), 9, Some(8))], vec![work("edit", edit("both.rs"), 3, Some(2))]), ["both.rs?"]);
+        assert_eq!(of(&["gen.rs", "gone.rs"], vec![tests()], vec![work("bash", json!({"command": "make"}), 9, None)]), ["gen.rs?", "gone.rs?"]);
+        // an edit, and a command of the other side after it: both had a hand in it, whichever way round
+        assert_eq!(of(&["both.rs"], vec![run_of("edit", edit("both.rs"), 30, Some(29)), run_of("bash", json!({"command": "sleep 30"}), 29, None)], vec![work("bash", json!({"command": "npm run format"}), 3, None)]), ["both.rs?"]);
+        assert_eq!(of(&["both.rs"], vec![run_of("edit", edit("both.rs"), 3, Some(1))], vec![work("bash", json!({"command": "echo x >> both.rs"}), 1, None)]), ["both.rs?"]);
+        assert_eq!(of(&["both.rs"], vec![run_of("bash", json!({"command": "npm run format"}), 3, None)], vec![work("edit", edit("both.rs"), 30, Some(29))]), ["both.rs?"]);
+        // a command that names it: not ours, and no proof that it is where we are the one
+        assert!(of(&["latency.svg"], vec![tests()], vec![work("bash", json!({"command": "python3 plot.py > ./latency.svg"}), 9, None)]).is_empty());
+        assert_eq!(of(&["latency.svg"], vec![run_of("bash", json!({"command": "python3 plot.py > latency.svg"}), 9, None)], vec![work("bash", json!({"command": "npm test"}), 9, None)]), ["latency.svg?"]);
+        // theirs only read, or had ended before: as with one conversation
+        assert_eq!(of(&["b.rs"], vec![tests()], vec![work("bash", json!({"command": "grep -n x b.rs"}), 9, None), work("bash", json!({"command": "make"}), 90, Some(60))]), ["b.rs"]);
+        std::fs::remove_dir_all(&dir).ok();
+        // Undo applies to the last turn with a file that is its own for sure
+        let turn = |files: &[(&str, bool)], undone| crate::session::Change { before: String::new(), after: String::new(), files: files.iter().map(|(p, shared)| File { shared: *shared, ..file(p, 'M') }).collect(), at_block: 0, undone };
+        let turns = [turn(&[("a.rs", false)], false), turn(&[("b.rs", true), ("c.rs", false)], false), turn(&[("gen.rs", true)], false)];
+        assert_eq!(crate::session::last_undoable(&turns), Some(1));
+        assert_eq!(turns[1].own().iter().map(|f| f.path.as_str()).collect::<Vec<_>>(), ["c.rs"]);
+        assert_eq!(crate::session::last_undoable(&turns[2..]), None);
     }
 
     #[test]
@@ -380,14 +464,13 @@ mod tests {
         run(&["add", "-A"]);
         run(&["commit", "-qm", "init"]);
         let before = snapshot(&app).unwrap();
-        let start = std::time::SystemTime::now();
         std::fs::write(app.join("a.txt"), "one\ntwo\n").unwrap();
         std::fs::write(app.join("new.txt"), "n\n").unwrap();
         std::fs::remove_file(dir.join("beside.txt")).unwrap();
         let after = snapshot(&app).unwrap();
         let fs = files(&app, &before, &after);
-        assert_eq!(by_agent(&app, fs.clone(), &[(start, None)]).len(), 3);
-        assert_eq!(by_agent(&app, fs.clone(), &[]).len(), 1, "a time is read for each file still there");
+        assert_eq!(by_agent(&app, fs.clone(), &vec![run_of("bash", json!({"command": "make"}), 5, None)], alone).len(), 3);
+        assert_eq!(by_agent(&app, fs.clone(), &vec![run_of("bash", json!({"command": "make"}), 90, Some(60))], alone).len(), 1, "a time is read for each file still there");
         undo(&app, &before, &after, &fs).unwrap();
         assert_eq!((std::fs::read_to_string(app.join("a.txt")).unwrap().as_str(), app.join("new.txt").exists(), dir.join("beside.txt").exists()), ("one\n", false, true));
         redo(&app, &before, &after, &fs).unwrap();

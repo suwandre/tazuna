@@ -669,7 +669,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - The transcript is a document, not two-sided bubbles: no speaker labels (your message is the field block), a reply's
   steps folded into one line ("Worked 41 s | read 2 files, ran 3 commands"; open while it runs, a click unfolds it), prose,
   then a change card (a row for each file with its +/−, the row itself opening its diff; the checks; Review and Undo; once
-  undone it says "Undone", with Redo, and its rows open nothing) and its metadata line (cost, tokens, cached, time). A step says what came
+  undone it says "Undone", with Redo, and its rows open nothing) and its metadata line (cost, tokens, cached, time). With another
+  conversation at work in the same folder, its files are not on the card; one that either of them may have written says "by this or
+  another conversation", and Undo leaves it as it is (review 56: Undo in one conversation had deleted the other's file). A step says what came
   of it without being opened (design review 55): the lines an edit changed, how many tests passed, its time from one second
   up. How it went is decided once, in the core (`Tool::failed`, `unclear`, session/ran.rs), and the terminal shows the same:
   the red sign where it failed, also behind a pipe that hides the exit code, by the build's own last lines; a grey tick ("⌁"
@@ -812,7 +814,7 @@ Design review 29 went through every screen in grayscale, every control's states 
   track of 7). Shadows are the three in `elevation` and nothing else; a key has a hair of one.
 
 ## Motion
-- A toast stands over the message box, over its middle where the box is not the window's; at the window's foot on the start page, whose box is in the middle, and in Review;
+- A toast stands over the message box and over what stands on it (the trust notice, a question, the goal: all in `data-foot`), over its middle where the box is not the window's; at the window's foot on the start page, whose box is in the middle, and in Review;
   over a page that reaches down there, under the page's foot, never on its rows.
 - CSS transitions of 120-200 ms with the easing above; panels slide, toasts fade. One time for every hover and press,
   .12 s (`--default-transition-duration`): buttons took .12 and rows .15, side by side.

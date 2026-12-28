@@ -76,4 +76,4 @@ export const pc: Record<System, Record<string, Five>> = {
 export const beside: Record<System, number> = { macOS: 54.4, Windows: 55.9, Linux: 38.3 };
 
 /** The desktop app's newest release: its files carry the number in their names (set it when one comes out, before the site is built). */
-export const app = "0.20.0";
+export const app = "0.20.2";

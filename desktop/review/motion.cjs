@@ -128,6 +128,23 @@ const tests = {
     check('scrolled and unfolded: no row starts from elsewhere', !far.length, far.slice(0, 3)); check('nor jumps', step(f, 'row', box).d <= most, step(f, 'row', box));
     await t.done();
   },
+  // a reply that only thought before it answered ends: its thought folds from the row it was, and never opens on the way (its
+  // words stood there for a frame, and the answer went down by them and back, review 56)
+  async thought(b) {
+    for (const [w, h] of [[1440, 900], [1280, 640]]) {
+      const t = await open(b, { w, h }), say = (done) => t.core(([w, done]) => __core.change(w, (v, last) => {
+        v.blocks = [...v.blocks.slice(0, last + 1), { kind: "thinking", tokens: 580, live: false, text: Array.from({ length: 14 }, (_, i) => "Line " + (i + 1) + " of what it thought, which nobody asked to see while it answers.").join(String.fromCharCode(10)) },
+          { kind: "text", live: !done, text: "The first of two paragraphs, long enough to wrap in the column where the answer stands, so that its place is a measure.\n\nThe second one." }];
+        v.activity = done ? "Done" : "Writing"; if (done) v.blocks.push({ kind: "done", ok: true, stopped: false, secs: 10, turns: 1, cost: 0, usage: { input: 1, cache_write: 0, cache_read: 1, output: 1 }, run_cost: 0, run_usage: { input: 1, cache_write: 0, cache_read: 1, output: 1 }, model: "claude-opus-5-5", plan: false, provider: null, price_m: null });
+      }), [RETRY, done]);
+      await say(false); await t.wait(500);
+      const f = await t.film({ p: ['.prose-answer p', 'The first of two'], words: ['main', 'nobody asked to see'] }, 500, () => say(true)), tops = f.map((x) => x.p[0]?.top);
+      check(`${w}x${h}: its words never show`, f.every((x) => !x.words.length), f.filter((x) => x.words.length).length);
+      check(`${w}x${h}: the answer only goes up`, tops.every((y, i) => !i || y <= tops[i - 1] + 1.2) && tops[0] - Math.min(...tops) < 60, tops.join(' '));
+      // and it is still there for a click
+      await t.p.getByRole('button', { name: /^Thought/ }).last().click(); await t.wait(300); check(`${w}x${h}: a click opens them`, /nobody asked to see/.test(await t.p.locator('main').innerText())); await t.done();
+    }
+  },
   // a reply ends: followed, its last words glide up as the receipt opens; read in its middle, they stay; a short page has no
   // snap at the end; a conversation opened with its replies in it plays none of that
   async ends(b) {

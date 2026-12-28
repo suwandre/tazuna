@@ -48,7 +48,9 @@ tags desktop-vX.Y.Z; CI builds the three systems, signs the update packages and 
 desktop-latest release, which the apps read. The signature is tazuna's own updater key (free, not Apple's or a Windows
 certificate): the private half is ~/.tauri/tazuna-updater.key on the Mac and the GitHub secret TAURI_SIGNING_PRIVATE_KEY,
 the public half in tauri.conf.json. Losing it means one manual reinstall with a new key. Linux updates the AppImage
-(.deb and .rpm through the package manager). 0.1.21 (with tazuna 0.1.142), routing that explains itself: a line under the
+(.deb and .rpm through the package manager). On Windows the installer moves the core aside before it writes
+(src-tauri/installer.nsh): the phone host and tool servers run on without the app, Windows overwrites no running program,
+and an update stopped halfway, a new app with an old core (2026-12-28). 0.1.21 (with tazuna 0.1.142), routing that explains itself: a line under the
 message box says where the next message goes and what it costs (Claude on your plan with the 5-hour window's use; a free
 model; a paid one with about what a message cost on it in your own use, else its price per million tokens). When the
 plan's 5 hours pass 90%, it offers the own-loop model you used most in the last 30 days. The first message to a paid
