@@ -83,9 +83,15 @@ fn been(all: &mut Vec<Been>, url: &str, title: &str, failed: &str) -> bool {
     true
 }
 
+/// Whether the page shown is one that came. (Edge shows a page of its own for one that did not, and it ends loading like any
+/// other, perhaps before `arrived` has written down why: `lost` is told before that.)
+fn came(t: &Tab) -> bool {
+    t.failed.is_empty() && (t.pages == 0 || t.lost != t.pages)
+}
+
 /// The page that is there now, among the sites opened.
 fn is_there(app: &AppHandle, tid: &str) {
-    if app.state::<Web>().tab(tid, |t| t.failed.is_empty() && been(&mut t.been, &t.url, &t.title, "")) { tell(app, tid); }
+    if app.state::<Web>().tab(tid, |t| came(t) && been(&mut t.been, &t.url, &t.title, "")) { tell(app, tid); }
 }
 
 #[derive(Default)]
@@ -336,8 +342,8 @@ fn loaded(app: &AppHandle, tid: &str, finished: bool, url: &str) {
     std::thread::spawn(move || {
         look_again(&a, &t);
         if finished {
-            let (url, title) = a.state::<Web>().tab(&t, |t| (t.url.clone(), t.title.clone()));
-            visited(&url, &title);
+            let (url, title, came) = a.state::<Web>().tab(&t, |t| (t.url.clone(), t.title.clone(), came(t)));
+            if came { visited(&url, &title); }
             is_there(&a, &t);
             let t2 = t.clone();
             let a2 = a.clone();
@@ -1308,6 +1314,9 @@ mod tests {
         assert_eq!(row(&all)[1..], ["https://b.example/x?q=1 B", "http://localhost:5173/ Shop", "https://d.example/ D"]);
         (0..SITES).for_each(|i| { been(&mut all, &format!("https://n{i}.example/"), "", ""); });
         assert!(all.len() == SITES && all[0].url == "https://n0.example/", "the latest");
+        // the page Edge shows for one that did not come is none, before the reason is written down and after
+        let page = |pages, lost, failed: &str| came(&Tab { pages, lost, failed: failed.into(), ..Tab::default() });
+        assert_eq!((page(0, 0, ""), page(3, 0, ""), page(3, 2, ""), page(3, 3, ""), page(3, 0, "no answer")), (true, true, true, false, false));
     }
 
     #[test]

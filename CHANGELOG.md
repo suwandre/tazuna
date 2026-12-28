@@ -30,6 +30,9 @@ What changes for you (desktop):
 
 Fixed: in a window narrower than about 1370 px a click in a menu of the work panel shut the panel and did nothing (the browser's **More** menu, for one). Forgetting a site takes "www." of it along.
 
+Also fixed: closing tazuna while a project's own check still ran before a commit to a new branch could leave you on that branch, with everything staged. Nothing was lost, but it was not as before, as promised (3 of 540 closes in a test; 0 of 540
+now). On Windows a page that did not open could be among the pages opened last.
+
 One page stays one page: no sites are kept open side by side, as each would hold memory of its own. No conversation pays for this in tokens: what a model reads about the browser is unchanged, and the hint (about 65 tokens) comes only with a
 command that is held back.
 

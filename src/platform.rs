@@ -352,6 +352,23 @@ pub fn detach(cmd: &mut Command) -> &mut Command {
     own_files(cmd)
 }
 
+/// For what may be asked to end (`Tree::ask_to_end`): it hears a Ctrl+C, though tazuna itself was started where nobody does (a
+/// script's `tazuna &`), which everything started from there takes along.
+pub fn hears_ctrl_c(cmd: &mut Command) -> &mut Command {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // SAFETY: signal is async-signal-safe, and changes the new process alone
+        unsafe {
+            cmd.pre_exec(|| {
+                libc::signal(libc::SIGINT, libc::SIG_DFL);
+                Ok(())
+            });
+        }
+    }
+    cmd
+}
+
 /// The same from the other side (`own_files`), first thing in a core: pipes the desktop app was just making for something else.
 pub fn drop_strays() {
     #[cfg(target_os = "macos")]
