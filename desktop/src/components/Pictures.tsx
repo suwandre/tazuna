@@ -26,7 +26,7 @@ async function decoded(src: string): Promise<Loaded> {
   return { src, w: i.naturalWidth, h: i.naturalHeight };
 }
 /** On another computer: Windows asks "//server/share" by itself, and signs in there with your name. */
-export const elsewhere = (path: string) => /^[\\/]{2}/.test(path);
+export const elsewhere = (path: string) => /^[\\/](?:[\\/]|\?\?)/.test(path);
 /** A path as an answer writes it: `file:///…` too, and "%20" for a space where there is no file of that very name. */
 async function fromFile(from: Source, path: string): Promise<Loaded> {
   const plain = path.replace(/^file:\/\//i, "").replace(/^\/(?=[A-Za-z]:\/)/, ""), said = /%[0-9a-f]{2}/i.test(plain) ? (() => { try { return decodeURIComponent(plain); } catch { return plain; } })() : plain;
