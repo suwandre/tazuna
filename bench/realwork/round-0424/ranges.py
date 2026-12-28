@@ -4,13 +4,20 @@ Intervals resample the tasks, as round-0150/table.py does; with five to eight ta
 bench's noise threshold; "level" needs it inside -0.75 to +0.75.
 The Go tasks are split by whether the repository has a CLAUDE.md or AGENTS.md at the task's base commit: tazuna then runs with Claude Code's own tools and
 prompt (src/route.rs, `profile_for`), and lean otherwise. Terraform has neither, nor has any of the eight build and analysis tasks.
-Opus high on Go is left out: two runs a side."""
+Opus high on Go is left out: two runs a side.
+"at one hour" prices tazuna's same tokens with cache writes at Claude Code's rate. `--run` writes the prompt cache for five minutes (1.25 x the input price), Claude
+Code for an hour (2 x), and so do tazuna's live sessions (src/live.rs, `ttl`). It is a price put on recorded tokens, not a measurement: with an hour, a run would also
+have kept what it cached again after a wait of five minutes (three Opus medium runs on Go), and may have read part of its first prompt from the cache."""
 import collections, json, random
 from pathlib import Path
 HERE = Path(__file__).resolve().parent
 NONE = {"terraform-import-foreach"}
 SETUPS = [("opus", "high"), ("opus", "medium"), ("opus", "low"), ("sonnet", "high")]
 JUDGES = {"Astra": ".astra", "Sol": ".sol", "Fable": ""}
+PRICE = {"opus": (4, .2, 20), "sonnet": (2, .1, 10)}  # $ a million: input, cache read, output; with 2 x input for cache writes they give every Claude Code row's cost, with 1.25 x every one of tazuna's
+def an_hour(r):
+    inp, read, out = PRICE["opus" if "opus" in r["harness"] else "sonnet"]
+    return (r["inp"] * inp + r["cache_w"] * inp * 2 + r["cache_r"] * read + r["out"] * out) / 1e6
 lines = lambda f: [json.loads(l) for l in open(HERE / f) if l.startswith("{")]
 mean = lambda v: sum(v) / len(v)
 def interval(n, stat, rounds=20000):
@@ -32,7 +39,8 @@ for title, kind, keep in (("Eight build and analysis tasks, no CLAUDE.md or AGEN
         cells = by_task(rows, arms, keep, lambda r: r["cost"])
         if not cells: continue
         gap, ci = ratio(cells); sent, _ = ratio(by_task(rows, arms, keep, lambda r: r["inp"] + r["cache_w"] + r["cache_r"]))
-        print(f"  {model} {effort:6} {len(cells)} tasks, {sum(len(c[0]) for c in cells)} and {sum(len(c[1]) for c in cells)} runs: cost {gap:+.1%}" + (f" [{ci[0]:+.0%}, {ci[1]:+.0%}]" if ci else "") + f", input {sent:+.0%}")
+        same, sci = ratio(by_task(rows, arms, keep, an_hour))
+        print(f"  {model} {effort:6} {len(cells)} tasks, {sum(len(c[0]) for c in cells)} and {sum(len(c[1]) for c in cells)} runs: cost {gap:+.1%}" + (f" [{ci[0]:+.0%}, {ci[1]:+.0%}]" if ci else "") + f", input {sent:+.0%}; at one hour {same:+.0%}" + (f" [{sci[0]:+.0%}, {sci[1]:+.0%}]" if sci else ""))
         for judge, end in JUDGES.items():
             f = f"judge.grid0424-{kind}-{model}-{effort}{end}.jsonl"
             if not (HERE / f).exists(): continue
