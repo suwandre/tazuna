@@ -905,7 +905,7 @@ export function resetIn(at?: number | null, now = Date.now() / 1000): string {
  * turns at API prices and not billed (the plan named on hover), or "not billed" where it has no reference price; a free
  * model's nothing; while a reply runs the Stats' "so far", the finished turns' sum where its calls bring no price, so the
  * part never goes and comes back (the review of design review 14: a paid reply after plan turns read "not billed"). */
-export function costSaid(s: ReturnType<typeof stats>, choice: ModelChoice | undefined, busy: boolean): [string, string, string] | null {
+export function costSaid(s: ReturnType<typeof stats>, choice: ModelChoice | undefined, busy: boolean, on?: string | null): [string, string, string] | null {
   const plan = s.plans.map(planName).join(", ") || planName(null), money = (n: number) => `${s.about ? "about " : ""}${usd(n)}`;
   if (s.noMoney) return ["not billed", `(${plan})`, `On your ${plan}: it has no reference price, not billed`];
   // live streaming on a non-priced coding plan (e.g. Qwen Cloud Token Plan, Mistral Vibe): show "not billed" right away
@@ -914,7 +914,7 @@ export function costSaid(s: ReturnType<typeof stats>, choice: ModelChoice | unde
     const p = planName(choice.provider);
     return ["not billed", `(${p})`, `On your ${p}: it has no reference price, not billed`];
   }
-  if (choice && isFree(choice) && !s.cost) return ["free", /^https?:\/\/(localhost|127\.|\[::1\])/.test(choice.url ?? "") ? "on this machine" : "", "Nothing paid"];
+  if (choice && isFree(choice) && !s.cost) return ["free", /^https?:\/\/(localhost|127\.|\[::1\])/.test(choice.url ?? "") ? `on ${on ?? "this machine"}` : "", "Nothing paid"];
   if (busy) { const n = s.cost ?? s.done;
     // (no price yet, or a model server's none ever: nothing, not a dash; review 55)
     return !n ? null : s.planNow ? [money(n), "at API prices, not billed", `On your ${plan}: what it would cost at API prices so far, not billed`] : [money(n), "so far", "This conversation's cost so far"]; }

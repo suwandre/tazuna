@@ -2036,6 +2036,11 @@ impl std::io::Write for Answer<'_> {
     }
 }
 
+/// What a window may ask of its tazuna, by name; anything else is left out.
+const OPS: [&str; 74] = ["phone", "sync", "computers", "pic", "alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
+    "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
+
 /// `tazuna app-server [flags]` (2026-11-15): tazuna's core behind the desktop app (docs/DESKTOP.md). Commands come as JSON
 /// lines on stdin: {"op":"send","text":...}, {"op":"interrupt"}, {"op":"new"}, {"op":"profile","name":...}; the session
 /// goes out as JSON lines on stdout, a `view` (Session::view) after each change, at most every 50 ms. Run in the folder
@@ -2139,9 +2144,6 @@ fn app_server(a: &Args) -> Result<()> {
     std::thread::spawn(move || {
         // only the window's own commands: "routed" and chat events are this process's, and a line posing as one would
         // skip the checks a send goes through
-        const OPS: [&str; 73] = ["phone", "sync", "computers", "alone", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
-            "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
-            "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
         for line in std::io::stdin().lock().lines().map_while(Result::ok) {
             let Ok(v) = serde_json::from_str::<serde_json::Value>(&line) else { continue };
             // the page in the window's work panel has done what the agent asked of it: a thread waits for it (browse.rs)
@@ -3413,7 +3415,7 @@ fn app_server(a: &Args) -> Result<()> {
                         Some("computers") => {
                             computers |= cmd["do"] == "look";
                             // (who there is may be a while old, or not known here yet: linked before they could show each other this)
-                            if cmd["do"] == "look" && let Some(b) = labels::dir().ok().filter(|b| sync::stale(b)) {
+                            if cmd["do"] == "look" && let Some(b) = labels::dir().ok().filter(|b| sync::stale(b) || sync::others_unclear(b, 3)) {
                                 std::thread::spawn(move || sync::send(&b));
                             }
                             if let Some(l) = link.borrow_mut().as_mut() {
@@ -10232,6 +10234,18 @@ fn short_command<'a>(word: &str, commands: &'a [String]) -> Option<&'a String> {
 
 #[cfg(test)]
 mod tests {
+    /// Every request the window's code sends is taken here: one that is not on the list was left out without a word, and
+    /// what waited for its answer waited for good.
+    #[test]
+    fn every_op_the_window_sends_is_taken() {
+        let ts = include_str!("../desktop/src/lib/tazuna.ts");
+        let ops: Vec<&str> = ts.match_indices("{ op: \"").map(|(i, m)| &ts[i + m.len()..]).map(|r| &r[..r.find('"').unwrap()]).collect();
+        assert!(ops.len() > 20 && ops.contains(&"pic"), "{ops:?}");
+        for op in ops {
+            assert!(super::OPS.contains(&op) || super::automations::OPS.contains(&op), "the window sends {op:?} and it is left out");
+        }
+    }
+
     #[test]
     fn live_frames_settle_after_the_fade_but_keep_animating_during_work() {
         use super::{Design, Duration, Fx, Session, Terminal, TestBackend, accounts_panel, live_frame_due, session::Activity, view};

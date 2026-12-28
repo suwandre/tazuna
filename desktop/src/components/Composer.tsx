@@ -1,6 +1,7 @@
 import { ArrowUp, Check, ChevronDown, Clock, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, SquareMousePointer, Store, X, Zap } from "lucide-react";
 import type { Picked } from "../lib/onpage";
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { OnCtx } from "../lib/computers";
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DRAFT, attachSaved, attachTo, boxFor, draftFiles, draftFrom, joined, keep, moveDraft, saveDraftFiles, saveDraftFrom, typed, useSaving } from "../lib/drafts";
 import { undoHistory, type Snap } from "../lib/undo";
 import { composed, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SendDraft, type View } from "../lib/tazuna";
@@ -166,6 +167,9 @@ export const MODES: [string, string, string][] = [
   ["plan", "reads only, no edits", "only reads, and edits nothing"],
   ["full", "never asks", "never asks"],
 ];
+
+/** The ones to choose here: a conversation on another computer is let go of every question only there. */
+const useModes = () => (useContext(OnCtx) ? MODES.filter(([m]) => m !== "full") : MODES);
 
 /** A copied file as one a message can name. An image the models take is saved from its contents; one they do not (HEIC, TIFF)
  * as the PNG this engine makes of it, where it can (they were saved under .png as they were, and refused); anything else
@@ -367,7 +371,8 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
     }, (over) => setDragging(over && !covered()));
     return () => { off.then((f) => f()); };
   }, [onDrop]);
-  const nextMode = useCallback(() => { const i = MODES.findIndex(([m]) => m === session.mode); onMode?.(MODES[(i + 1) % MODES.length][0]); }, [session.mode, onMode]);
+  const modes = useModes();
+  const nextMode = useCallback(() => { const i = modes.findIndex(([m]) => m === session.mode); onMode?.(modes[(i + 1) % modes.length][0]); }, [session.mode, onMode, modes]);
   // ⌘⇧M (Ctrl+Shift+M) cycles permission mode consistently regardless of where the numbers strip sits
   useEffect(() => {
     if (readOnly || !onMode || asking) return;
@@ -649,8 +654,8 @@ const lastSaid = (): Record<string, [string, string, string?]> => { try { return
  * named yet is a bar as wide as the words that stood there last time, and so is the model's server or seller until the list
  * that names it is here: the lines break where they will, and nothing is said that may be another. */
 function StartSentence({ composer: c, ids }: { composer: ComposerBag; ids: string[] }) {
-  const w = c.where!, has = (id: string) => ids.includes(`composer.${id}`), kind = w.folder ? "project" : "chat";
-  const model = c.sendBlocked ? "" : modelSaid(c), server = serverOf(c), mode = MODES.find(([m]) => m === c.session.mode)?.[2] ?? "", [last] = useState(() => lastSaid()[kind] ?? ["Opus 5.6, high", MODES[0][2]]);
+  const w = c.where!, has = (id: string) => ids.includes(`composer.${id}`), on = useContext(OnCtx), kind = `${w.folder ? "project" : "chat"}${on ? ` on ${on}` : ""}`;
+  const model = c.sendBlocked || on && !c.models ? "" : modelSaid(c), server = serverOf(c), mode = MODES.find(([m]) => m === c.session.mode)?.[2] ?? "", [last] = useState(() => lastSaid()[kind] ?? ["Opus 5.6, high", MODES[0][2]]);
   const from = has("seller") && sellersOf(c), at = !c.models ? last[2] : server ? `on ${bareName(server)}` : from ? `from ${sellerOf(c)}` : "";
   const [, way, who] = (!c.models && (!model || model === last[0]) && /^(on|from) (.+)$/.exec(last[2] ?? "")) || [];
   useEffect(() => { if (model && mode) localStorage.setItem(LAST_SAID, JSON.stringify({ ...lastSaid(), [kind]: [model, mode, at] })); }, [model, mode, at, kind]);
@@ -729,7 +734,7 @@ export function WherePill({ composer: c, word: said }: { composer: ComposerBag; 
 }
 
 export function ModePill({ composer: c, word: said }: { composer: ComposerBag; word?: boolean }) {
-  const [open, setOpen] = useState(false), full = c.session.mode === "full";
+  const [open, setOpen] = useState(false), full = c.session.mode === "full", modes = useModes();
   // in a plain chat too: a question it hands to the agent asks for each command (in every mode but full), and a chat in
   // the home folder, not a repo, starts in ask; hidden there, 17 questions came with no way to see or change the mode
   // (the user, 2026-11-24)
@@ -745,7 +750,7 @@ export function ModePill({ composer: c, word: said }: { composer: ComposerBag; w
       </button>
       {open && (
         <Menu onClose={() => setOpen(false)} width={320}>
-          {MODES.map(([m, about]) => (
+          {modes.map(([m, about]) => (
             <button key={m} role="menuitemradio" aria-checked={m === c.session.mode} onClick={() => { setOpen(false); c.onMode?.(m); toBox(); }} className={`${menuRow} items-start py-[6px]`}>
               <span className="mt-0.5 w-3.5 flex-none text-accent">{m === c.session.mode && <Check size={14} strokeWidth={1.75} />}</span>
               <span><span className="block text-ink">{capital(m)}</span><span className="block text-[11.5px] text-faint">{about}</span></span>

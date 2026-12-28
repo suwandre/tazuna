@@ -5,7 +5,7 @@
 //     cargo build && node bench/computers_check.mjs [target/debug/tazuna]
 import fs from "node:fs";
 import path from "node:path";
-import { accountServer, asked, LONG, MODEL, ok, sleep, stage, until as waits, wrong } from "./phone_stage.mjs";
+import { accountServer, asked, LONG, MODEL, ok, pictures, sleep, stage, until as waits, wrong } from "./phone_stage.mjs";
 
 // (what never comes ends it: the rest stands on it)
 const until = async (what, f, ms = 8000) => { const v = await waits(what, f, ms); if (!v) throw new Error(`stopped at "${what}"`); return v; };
@@ -117,6 +117,17 @@ try {
   const there = /"(.+?)"/.exec(w.blocks.findLast((b) => b.kind === "prompt").text)?.[1];
   ok("which lies there now", there && there !== pic && there.startsWith(pc.home) && fs.readFileSync(there).equals(bytes), there);
   await until("the Mac has its answer", () => done(f) && same(f, w));
+
+  // the pictures of an answer come from there, in pieces, and no other file does
+  pictures(pc.repo);
+  say(f, "SHOWN please");
+  await until("an answer with pictures", () => /The start page/.test(texts(f).at(-1) ?? "") && done(f));
+  let reqs = 100;
+  const get = async (path, at = 0, req = ++reqs) => { f.heard.pic = null; f.say({ op: "pic", req, path, at }); await until(`an answer for ${path}`, () => f.heard.pic?.req === req); return f.heard.pic; };
+  const large = fs.readFileSync(path.join(pc.repo, "shots", "large.bmp")), got = [];
+  for (let at = 0; at < large.length;) { const p = await get("shots/large.bmp", at); if (!p.ok) { ok("the picture comes", false, p.error); break; } got.push(Buffer.from(p.part.data, "base64")); at = p.part.at; }
+  ok("the picture is the same", got.length > 1 && Buffer.concat(got).equals(large), got.length);
+  for (const [p, why] of [["shots/gone.png", /no file/], ["retry.ts", /does not show/]]) { const r = await get(p); ok(`${p} does not come`, r.ok === false && why.test(r.error), r); }
 
   // the search, a name, taken off the list
   m.say({ op: "search_sessions", query: "LONG one", dirs: [dir] });

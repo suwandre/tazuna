@@ -31,9 +31,9 @@ pub fn split(dir: &str) -> Option<(&str, &str)> {
 
 /// What is done in the conversation, there: read, and written (the host there looks at both again, link.rs `may_pc`).
 const READS: [&str; 7] = ["models", "complete", "agent", "sub", "review", "diff", "context_info"];
-const WRITES: [&str; 13] = ["send", "interrupt", "retry", "model", "effort", "mode", "answer", "undo", "redo", "rewind", "task_stop", "trust", "refresh_model_list"];
+const WRITES: [&str; 12] = ["send", "interrupt", "retry", "model", "effort", "mode", "answer", "undo", "redo", "rewind", "task_stop", "refresh_model_list"];
 /// What only the computer itself does with a conversation of its own. (`pr` and `hook` are asked by the window by itself.)
-const THERE: [&str; 13] = ["add_dir", "profile", "fork", "fork_branch", "piece", "git", "allow_root", "worktree_new", "worktree_remove", "create", "create_enable", "create_discard", "new"];
+const THERE: [&str; 14] = ["trust", "add_dir", "profile", "fork", "fork_branch", "piece", "git", "allow_root", "worktree_new", "worktree_remove", "create", "create_enable", "create_discard", "new"];
 const QUIET: [&str; 3] = ["pr", "hook", "worktrees"];
 
 /// What there is to do after something was heard or asked: lines for the window, and for the host.
@@ -135,6 +135,15 @@ impl Far {
         self.ask(json!({"op": "talk", "c": self.c, "dir": self.dir, "do": d}), req)
     }
 
+    /// A conversation that was new has a name of its own by now, and its computer knows no other once tazuna started again
+    /// there.
+    fn renamed(&mut self) -> bool {
+        let id = self.whole.top.get("session_id").and_then(Value::as_str).filter(|i| !i.is_empty()).map(String::from);
+        let Some(id) = id.filter(|_| self.c.as_ref().is_some_and(|c| c.starts_with("new-"))) else { return false };
+        self.c = Some(id);
+        true
+    }
+
     fn note(&mut self, t: String) {
         self.notes.push(json!({"kind": "notice", "error": true, "text": t}));
         self.changed = true;
@@ -219,7 +228,7 @@ impl Far {
             self.notes.clear();
             self.changed = true;
         }
-        if self.waits() && (READS.contains(&op) || WRITES.contains(&op)) && cmd["restore"] != true && cmd["mode"] != "full" {
+        if self.waits() && (READS.contains(&op) || WRITES.contains(&op) || op == "pic") && cmd["restore"] != true && cmd["mode"] != "full" {
             // (a new one that could not be started there is tried again with the next message)
             if op == "send" && std::mem::take(&mut self.failed) {
                 (self.asked_new, self.began) = (false, Instant::now());
@@ -269,6 +278,14 @@ impl Far {
             // (its own start chooses the model there)
             "model" if cmd["restore"] == true => {}
             "mode" if cmd["mode"] == "full" => self.note(format!("Full is chosen on {} itself.", self.name)),
+            // a picture that the conversation shows, a piece at a time
+            "pic" => {
+                let req = json!({"pic": cmd["req"]});
+                match self.on == Some(true) {
+                    true => out.host.push(self.ask(json!({"op": "pic", "c": self.c, "path": cmd["path"], "at": cmd["at"]}), req)),
+                    false => out.window.push(json!({"type": "pic", "req": cmd["req"], "ok": false, "error": format!("{} cannot be reached now.", self.name)})),
+                }
+            }
             _ if READS.contains(&op) || WRITES.contains(&op) => {
                 if self.on == Some(true) {
                     let d = if op == "refresh_model_list" { json!({"op": "models"}) } else { cmd.clone() };
@@ -366,7 +383,15 @@ impl Far {
                 self.changed = true;
                 out.window.push(json!({"type": "send_rejected", "text": v["text"]}));
             }
-            Some("lost") => self.note(text(v, "why")),
+            Some("lost") => {
+                let old = self.c.clone();
+                if self.renamed() {
+                    // (what was asked by the old name is answered with no, and a message is back in the box)
+                    out.host.extend([self.to("close", json!({"c": old})), self.to("open", json!({"c": self.c, "dir": self.dir}))]);
+                } else {
+                    self.note(text(v, "why"));
+                }
+            }
             Some("re") => {
                 let (req, error) = (&v["req"], v["error"].as_str().map(String::from));
                 if let Some(i) = self.open.iter().position(|o| o["req"] == *req) {
@@ -395,6 +420,8 @@ impl Far {
                         }
                         (None, why) => out.window.extend(self.back(n, format!("not sent, its file did not arrive: {}", why.unwrap_or_default()))),
                     }
+                } else if req["pic"].is_u64() {
+                    out.window.push(json!({"type": "pic", "req": req["pic"], "ok": error.is_none(), "error": error, "part": v["v"]}));
                 } else if let Some(n) = req["send"].as_u64() {
                     match error {
                         Some(why) => out.window.extend(self.back(n as usize, format!("not sent: {why}"))),

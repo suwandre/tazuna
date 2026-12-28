@@ -1,8 +1,9 @@
 import { Check, ChevronDown, LoaderCircle, Monitor } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { shortName, type Computer } from "../lib/computers";
+import { away, opens, shortName, type Computer, type Computers } from "../lib/computers";
+import { useDialog } from "../lib/dialog";
 import { onMac } from "../lib/types";
-import { PopMenu, menuRow, quietButton, rovingKeys } from "./Controls";
+import { PopMenu, Segmented, accentButton, dialogShell, menuRow, quietButton, rovingKeys } from "./Controls";
 import { agoSaid } from "../lib/sync";
 
 // The conversations of the user's other computers, beside this one's: the switch over the list, the computer's name where
@@ -11,17 +12,20 @@ export const THIS = onMac ? "This Mac" : "This PC";
 const label = (c: Computer) => (c.here ? THIS : shortName(c.name));
 type Now = { working: number; asking: number };
 
+/** (one whose conversations are not shown is not said to be offline: nobody tried) */
+const off = (c: Computer) => away(c) && opens(c);
+
 const ago = (seen: number) => agoSaid(seen * 1000);
 
 /** How a computer is, beside its name: away, waiting for you, at work; nothing where there is nothing to say. (On the switch no
  * question is marked: "Needs you" under it lists those of every computer.) */
 function How({ c, now, asks }: { c: Computer; now?: Now; asks?: boolean }) {
-  if (!c.here && !c.on) return <span title={`${c.name} is offline`} className="size-[7px] flex-none rounded-full border-[1.5px] border-control" />;
+  if (off(c)) return <span title={`${c.name} is offline`} className="size-[7px] flex-none rounded-full border-[1.5px] border-control" />;
   if (asks && now?.asking) return <span title={`${now.asking} ${now.asking === 1 ? "needs" : "need"} you`} className="size-1.5 flex-none rounded-full bg-warn" />;
   if (now?.working) return <LoaderCircle size={11} strokeWidth={2} className="flex-none animate-spin text-live" aria-hidden="true" />;
   return null;
 }
-const said = (c: Computer, now?: Now) => [label(c), !c.here && !c.on && "offline", now?.asking && `${now.asking} need you`, now?.working && `${now.working} at work`].filter(Boolean).join(", ");
+const said = (c: Computer, now?: Now) => [label(c), off(c) && "offline", now?.asking && `${now.asking} need you`, now?.working && `${now.working} at work`].filter(Boolean).join(", ");
 
 /** Whose conversations the list shows. Up to three are keys side by side; from four on their names would be cut to nothing, and
  * it is a menu. */
@@ -43,7 +47,7 @@ export function ComputerSwitch({ list, at, now, onPick }: { list: Computer[]; at
         <button key={x.id} role="menuitemradio" aria-checked={k === i} onClick={() => { setMenu(null); onPick(ids[k]); }} className={`${menuRow} items-center py-[5px] text-ink`}>
           <span className="w-3.5 flex-none text-accent">{k === i && <Check size={14} strokeWidth={1.75} />}</span>
           <span className="min-w-0 flex-1 truncate pr-4">{label(x)}</span>
-          <span className="flex items-center gap-1.5 text-[11.5px] text-faint">{!x.here && !x.on ? "offline" : now(ids[k]).asking ? "needs you" : ""}<How c={x} now={now(ids[k])} asks /></span>
+          <span className="flex items-center gap-1.5 text-[11.5px] text-faint">{off(x) ? "offline" : now(ids[k]).asking ? "needs you" : ""}<How c={x} now={now(ids[k])} asks /></span>
         </button>))}</PopMenu>}
     </>;
   }
@@ -51,10 +55,10 @@ export function ComputerSwitch({ list, at, now, onPick }: { list: Computer[]; at
     <div ref={track} role="tablist" aria-label="Computers" onKeyDown={(e) => rovingKeys(e, ids, i, onPick)} className="relative mb-1 flex flex-none rounded-[7px] bg-field p-0.5 text-[12.5px] shadow-[inset_0_0_0_1px_var(--line)]">
       {thumb && <span aria-hidden="true" className="tz-seg-thumb" style={{ left: thumb.left, width: thumb.width, top: 2, bottom: 2 }} />}
       {list.map((c, k) => {
-        const away = !c.here && !c.on;
-        return <button key={c.id} role="tab" aria-selected={k === i} aria-label={said(c, now(ids[k]))} title={away ? `${c.name} is offline${c.seen ? `, last seen ${ago(c.seen)}` : ""}` : c.name} tabIndex={k === i ? 0 : -1} onClick={() => onPick(ids[k])}
-          className={`relative z-[1] flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[5px] px-2 py-[4px] hover:bg-transparent ${k === i ? `font-medium ${away ? "text-muted" : "text-ink"}` : away ? "text-faint hover:text-muted" : "text-muted hover:text-ink"}`}>
-          <span className="truncate">{label(c)}</span>{(away || k !== i) && <How c={c} now={now(ids[k])} />}</button>;
+        const gone = off(c);
+        return <button key={c.id} role="tab" aria-selected={k === i} aria-label={said(c, now(ids[k]))} title={gone ? `${c.name} is offline${c.seen ? `, last seen ${ago(c.seen)}` : ""}` : c.name} tabIndex={k === i ? 0 : -1} onClick={() => onPick(ids[k])}
+          className={`relative z-[1] flex min-w-0 flex-1 items-center justify-center gap-1.5 rounded-[5px] px-2 py-[4px] hover:bg-transparent ${k === i ? `font-medium ${gone ? "text-muted" : "text-ink"}` : gone ? "text-faint hover:text-muted" : "text-muted hover:text-ink"}`}>
+          <span className="truncate">{label(c)}</span>{(gone || k !== i) && <How c={c} now={now(ids[k])} />}</button>;
       })}
     </div>
   );
@@ -71,21 +75,56 @@ export function AwayNote({ c }: { c: Computer }) {
   return <p role="status" className="tz-fade px-[9px] pb-1 pt-2 text-[12px] leading-[1.45] text-muted"><span className="font-medium text-ink-2">{shortName(c.name)} is offline</span>{c.seen ? `, last seen ${ago(c.seen)}` : ""}. What you opened here before can still be read.</p>;
 }
 
+/** Why it cannot be asked yet. */
+export const notYet = (c: Computer) => (c.old ? `First update tazuna on ${shortName(c.name)}.` : `Open tazuna on ${shortName(c.name)} first. A moment later it can be asked.`);
+
 /** Its conversations are not open to this computer yet, or it said no. */
 export function NotShared({ c, onAsk, onLeave }: { c: Computer; onAsk?: () => void; onLeave?: () => void }) {
+  const n = shortName(c.name);
   return (
     <div className="tz-fade mt-3 px-[9px] text-[12.5px] leading-[1.5] text-muted">
       {c.may === "asks" ? <>
-        <p className="font-medium text-ink">Say yes on {shortName(c.name)}</p>
-        <p className="mt-1">It shows this number too:</p>
-        <p role="status" className="my-2.5 font-mono text-[24px] leading-none tracking-[.04em] text-ink">{c.number}</p>
+        <p className="font-medium text-ink">{c.number ? `Say yes on ${n}` : `Calling ${n}`}</p>
+        {c.number ? <><p className="mt-1">It shows this number too:</p>
+          <p role="status" className="my-2.5 font-mono text-[24px] leading-none tracking-[.04em] text-ink">{c.number}</p></>
+          : <p role="status" className="mb-2.5 mt-1">{c.note || `tazuna has to be open there.`}</p>}
         <button onClick={onLeave} className={quietButton}>Cancel</button>
       </> : <>
-        <p className="font-medium text-ink">See {shortName(c.name)}'s chats here</p>
-        <p className="mt-1">They stay on {shortName(c.name)} and run there. You read and answer them from {THIS.replace("This", "this")}.</p>
-        <button onClick={onAsk} disabled={!c.on} className={`mt-3 ${quietButton}`}>Ask {shortName(c.name)}</button>
-        {!c.on && <p className="mt-2 text-[12px] text-faint">It is offline now.</p>}
+        <p className="font-medium text-ink">See {n}'s chats here</p>
+        <p className="mt-1">They stay on {n} and run there. You read and answer them from {THIS.replace("This", "this")}.</p>
+        <button onClick={onAsk} disabled={!c.able} className={`mt-3 ${quietButton}`}>Ask {n}</button>
+        {(c.note || !c.able) && <p role="status" className="mt-2 text-[12px] text-muted">{c.able ? c.note : notYet(c)}</p>}
       </>}
+    </div>
+  );
+}
+
+/** Another computer asks to see the conversations here: over everything, for its user stands in front of this one now. (No key
+ * says yes by itself: it may come up while somebody types.) */
+export function AsksHere({ asks, onAnswer }: { asks: NonNullable<Computers["asks"]>; onAnswer: (yes: boolean, may: "read" | "write") => void }) {
+  const dialog = useDialog(), [may, setMay] = useState<"read" | "write">("write"), n = shortName(asks.name), no = useRef(onAnswer);
+  no.current = onAnswer;
+  useEffect(() => {
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); no.current(false, "read"); } };
+    window.addEventListener("keydown", esc, true);
+    return () => window.removeEventListener("keydown", esc, true);
+  }, []);
+  return (
+    <div className="tz-fade fixed inset-0 z-50 grid place-items-center bg-scrim p-10">
+      <div ref={dialog} role="alertdialog" aria-modal="true" aria-labelledby="tz-asks" aria-describedby="tz-asks-what" tabIndex={-1} className={`${dialogShell(420)} p-5`}>
+        <div className="flex items-center gap-2 text-[12.5px] text-muted"><Monitor size={15} strokeWidth={1.5} className="flex-none" aria-hidden="true" /><span className="min-w-0 truncate">{asks.name}</span></div>
+        <h2 id="tz-asks" className="mt-1.5 text-[15px] font-semibold text-ink">Show {THIS.replace("This", "this")}'s chats on {n}?</h2>
+        <div className="my-4 rounded-lg bg-field px-4 py-3 shadow-[inset_0_0_0_1px_var(--line)]">
+          <div className="text-[12px] text-muted">{n} has to show the same number</div>
+          <div className="mt-1.5 font-mono text-[30px] leading-none tracking-[.04em] text-ink">{asks.number}</div>
+        </div>
+        <div className="flex"><Segmented label={`What ${n} may do`} value={may} onChange={setMay} options={[["write", "Read and answer"], ["read", "Only read"]]} /></div>
+        <p id="tz-asks-what" className="mt-3 text-[12.5px] leading-relaxed text-muted">{may === "write" ? `${n} can then read every chat here, answer it and start new ones, which work on ${THIS.replace("This", "this")}.` : `${n} can then read every chat here, and change nothing.`} The chats stay here. You can take it back at any time in Settings, Sync.</p>
+        <div className="mt-5 flex justify-end gap-2">
+          <button onClick={() => onAnswer(false, may)} className={quietButton}>No</button>
+          <button onClick={() => onAnswer(true, may)} className={accentButton}>Yes, show them</button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -98,9 +137,10 @@ export function ReadOnly({ c, fresh, busy, onHere }: { c: Computer; fresh?: bool
     <div className="w-full px-7 pb-4">
       <div role="status" className="tz-fade mx-auto flex max-w-[700px] items-center gap-3 rounded-xl border border-dashed border-line-strong px-4 py-3 text-[13px] leading-[1.5] text-muted">
         <Monitor size={16} strokeWidth={1.5} className="flex-none text-faint" aria-hidden="true" />
-        {c.on ? <span className="min-w-0 flex-1"><b className="font-medium text-ink">Only for reading.</b> To answer too, allow it on {n}: Settings, Sync.</span>
+        {!opens(c) ? <span className="min-w-0 flex-1"><b className="font-medium text-ink">{n} does not show its chats here any more.</b> You can ask it again in the sidebar.</span>
+          : !away(c) ? <span className="min-w-0 flex-1"><b className="font-medium text-ink">Only for reading.</b> To answer too, allow it on {n}: Settings, Sync.</span>
           : <span className="min-w-0 flex-1"><b className="font-medium text-ink">{n} is offline.</b> {fresh ? "You can start here once it is back." : <>{busy ? "It was at work here and may go on there; you see" : "You see"} the chat as it was {c.seen ? ago(c.seen) : "last"}.</>}</span>}
-        {fresh && !c.on && <button onClick={onHere} className={quietButton}>New chat on {THIS.replace("This", "this")}</button>}
+        {fresh && <button onClick={onHere} className={quietButton}>New chat on {THIS.replace("This", "this")}</button>}
       </div>
     </div>
   );

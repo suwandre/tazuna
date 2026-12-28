@@ -124,12 +124,23 @@ fn a_new_conversation_starts_there_and_takes_what_was_written_meanwhile() {
     f.hear(&json!({"t": "re", "req": {"new": true}, "v": {"c": "new-1-1"}}));
     let o = f.pass(true);
     assert_eq!((done(&o)[0]["op"].clone(), done(&o)[1]["text"].clone(), &o.host[1]["v"]["c"]), (json!("model"), json!("First"), &json!("new-1-1")));
+    f.hear(&json!({"t": "re", "req": o.host[1]["req"], "v": true}));
     // kept once it has a name of its own
     let mut v = view(1, json!([{"kind": "prompt", "text": "First"}]));
     (v["c"], v["top"]["session_id"]) = (json!("new-1-1"), Value::Null);
     f.hear(&v);
     f.kept_at = Instant::now() - EACH * 2;
     assert!(f.pass(true).host.is_empty());
+    // tazuna started again over there: it knows the conversation by its own name alone
+    assert_eq!(f.hear(&json!({"t": "lost", "c": "new-1-1", "why": "gone"})).host.len(), 0, "not one that has none yet");
+    v["top"]["session_id"] = json!("s7");
+    f.hear(&v);
+    let o = f.hear(&json!({"t": "lost", "c": "new-1-1", "why": "gone"}));
+    assert_eq!(o.host, [json!({"op": "far", "do": "close", "pc": PC, "c": "new-1-1"}), json!({"op": "far", "do": "open", "pc": PC, "c": "s7", "dir": "~"})]);
+    (v["c"], v["whole"]) = (json!("s7"), json!(true));
+    f.hear(&v);
+    assert_eq!(f.view(&json!([])).unwrap()["blocks"], json!([{"kind": "prompt", "text": "First"}, {"kind": "notice", "error": true, "text": "gone"}]));
+    assert_eq!(done(&f.op(&json!({"op": "interrupt"})).unwrap()).len(), 1);
     // the other computer cannot start one: said, the message is back in the box, and the next one tries it again
     let mut g = far("new2", "/gone");
     g.began = Instant::now() - NEW * 2;
@@ -216,4 +227,22 @@ fn the_lists_of_other_computers_stand_beside_the_ones_here() {
     let hits = found(&f.base, PC, &json!([{"id": "a", "dir": r"C:\Users\me"}, {"id": "b", "dir": r"C:\code\shop"}]));
     assert_eq!((&hits[0]["dir"], &hits[1]["dir"]), (&json!(home), &json!(shop)));
     assert_eq!((split("/x|y"), split("@only"), split(&home)), (None, None, Some((PC, "~"))));
+}
+
+#[test]
+fn a_picture_comes_in_pieces_to_who_asked_for_it() {
+    let mut f = far("pic", "/work");
+    f.op(&json!({"op": "resume", "id": "s1"}));
+    let ask = json!({"op": "pic", "req": 4, "path": "out/a.png", "at": 0});
+    assert!(f.op(&ask).unwrap().host.is_empty(), "asked before it is known how that computer stands");
+    f.hear(&state(true, "read"));
+    let o = f.pass(true);
+    assert_eq!((&o.host[0]["v"]["op"], &o.host[0]["v"]["c"], &o.host[0]["v"]["path"], &o.host[0]["v"]["at"]), (&json!("pic"), &json!("s1"), &json!("out/a.png"), &json!(0)), "one that may only read sees it too");
+    let part = json!({"of": 3, "type": "image/png", "when": 1, "at": 3, "data": "AAAA"});
+    let w = f.hear(&json!({"t": "re", "req": o.host[0]["req"], "v": part})).window;
+    assert_eq!(w, [json!({"type": "pic", "req": 4, "ok": true, "error": null, "part": part})]);
+    let w = f.hear(&json!({"t": "re", "req": {"pic": 5}, "error": "There is no file there."})).window;
+    assert_eq!((&w[0]["ok"], &w[0]["error"]), (&json!(false), &json!("There is no file there.")));
+    f.hear(&state(false, "read"));
+    assert_eq!(f.op(&ask).unwrap().window, [json!({"type": "pic", "req": 4, "ok": false, "error": "PC 1 cannot be reached now."})]);
 }

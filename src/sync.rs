@@ -269,6 +269,13 @@ pub fn shows(c: &Value) -> bool {
     c["gone"].is_null() && c["version"].as_str().is_some_and(|v| !v.is_empty() && !crate::phone::link::later(CHATS_SINCE, v))
 }
 
+/// Whether another computer is linked, but none that is known to show its conversations, and that was heard `secs` ago: it may
+/// have been updated, or have linked itself a moment after this one looked.
+pub fn others_unclear(base: &Path, secs: u64) -> bool {
+    load(base).is_some_and(|k| k.at + secs < now_ms() as u64 / 1000)
+        && computers(base).is_some_and(|c| { let mut o = c.all.iter().filter(|o| o["id"] != c.here.as_str() && o["gone"].is_null()).peekable(); o.peek().is_some() && !o.any(shows) })
+}
+
 /// Another computer whose tazuna can show its conversations is linked, or none (any more): the phone host is there for them.
 fn tell_host(base: &Path) {
     let any = computers(base).is_some_and(|c| c.all.iter().any(|o| o["id"] != c.here.as_str() && shows(o)));

@@ -352,6 +352,18 @@ impl std::fmt::Display for End {
 
 impl std::error::Error for End {}
 
+/// Why another computer is turned away for a moment only: it tries again by itself.
+#[derive(Debug)]
+struct Soon(String);
+
+impl std::fmt::Display for Soon {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Soon {}
+
 fn text(v: &Value, k: &str) -> String {
     v[k].as_str().unwrap_or_default().to_string()
 }
@@ -935,7 +947,7 @@ impl Host {
     fn refuse(&mut self, id: u64, why: &anyhow::Error) {
         if let Some(mut p) = self.phones.remove(&id) {
             // (`gone`: another computer forgets what it had of this one)
-            let v = json!({"t": "bye", "why": format!("{why:#}"), "end": why.is::<End>(), "gone": why.downcast_ref::<End>().is_some_and(|e| e.0 == pcs::PARTED)});
+            let v = json!({"t": "bye", "why": format!("{why:#}"), "end": why.is::<End>(), "soon": why.is::<Soon>(), "gone": why.downcast_ref::<End>().is_some_and(|e| e.0 == pcs::PARTED)});
             match &mut p.stage {
                 Stage::In(i) => p.out.send(Got::Bytes(i.seal.seal(v.to_string().as_bytes()))),
                 Stage::Asking(s, ..) => p.out.send(Got::Bytes(s.seal(v.to_string().as_bytes()))),

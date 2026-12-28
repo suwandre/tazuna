@@ -56,7 +56,7 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
   const dialog = useDialog();
   const list = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const latestQuery = useRef("");
+  const latestQuery = useRef(""), found = useRef<Record<string, SearchHit[]>>({});
   const switchMode = (next: "all" | "msgs") => {
     setMode(next);
     // Keep typing uninterrupted when switching Commands <-> Messages (review 25, P2).
@@ -75,7 +75,10 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
     // Guard against stale async search replies arriving out of order while typing rapidly (review 25, P2).
     const off = core.onSessionSearch((r) => {
       if (r.query.trim() !== latestQuery.current) return;
-      setHits(r.hits); setSearching(false);
+      // (each of the user's other computers answers for itself, a moment later)
+      found.current[r.pc ?? ""] = r.hits;
+      setHits([...found.current[""] ?? [], ...Object.entries(found.current).filter(([k]) => k).flatMap(([, h]) => h)]);
+      if (!r.pc) setSearching(false);
     });
     return () => { off.then((f) => f()); };
   }, []);
@@ -84,7 +87,7 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
     const trimmed = q.trim();
     latestQuery.current = trimmed;
     // Never leave the previous query's first result actionable under new text.
-    setHits([]); setFailed(false);
+    found.current = {}; setHits([]); setFailed(false);
     if (trimmed.length < 2) { setSearching(false); return; }
     setSearching(true);
     const t = setTimeout(() => { core.searchSessions(searchDirs, trimmed).catch(() => {

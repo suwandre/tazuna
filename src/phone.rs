@@ -114,7 +114,8 @@ pub fn key(base: &Path) -> Result<seal::Key> {
 /// on. None: the host answers.
 pub fn wanted(base: &Path, cmd: &Value) -> Result<Option<Value>> {
     let on = dir(base).join(ON);
-    if on.exists() {
+    // (what new conversations start on here: another computer starts some too)
+    if on.exists() || cmd["do"] == "start" && dir(base).join(PCS).exists() {
         return Ok(None);
     }
     if cmd["do"] == "pair" {
@@ -168,8 +169,11 @@ pub fn main(args: &[String]) -> Result<()> {
     }
 }
 
-/// This computer's name, as its phones show it.
+/// This computer's name, as the user's phones and other computers show it. (TAZUNA_COMPUTER: one of the user's own.)
 pub fn computer() -> String {
+    if let Some(n) = std::env::var("TAZUNA_COMPUTER").ok().map(|n| crate::session::shown(n.trim(), 40)).filter(|n| !n.is_empty()) {
+        return n;
+    }
     let run = |c: &str, a: &[&str]| Command::new(c).args(a).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).filter(|n| !n.is_empty());
     let name = if cfg!(target_os = "macos") { run("scutil", &["--get", "ComputerName"]) } else { std::env::var("COMPUTERNAME").ok().or_else(|| run("hostname", &[])) };
     name.map_or_else(|| "Computer".into(), |n| n.trim_end_matches(".local").chars().take(40).collect())

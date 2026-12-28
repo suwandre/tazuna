@@ -67,6 +67,27 @@ pub fn shows(blocks: &[Value], path: &str) -> bool {
     path.len() > 2 && blocks.iter().any(|b| b["kind"] == "text" && b["text"].as_str().is_some_and(|t| t.contains(&held) || t.match_indices(&plain).any(|(i, m)| t[i + m.len()..].starts_with([')', ' ']))))
 }
 
+/// The same for another computer, whose window shows more of them as this one's does: what an answer only names in code marks,
+/// and what the user put beside a message.
+pub fn shows_all(blocks: &[Value], path: &str) -> bool {
+    let (named, address) = (format!("`{path}`"), format!("file://{}{path}", if path.starts_with('/') { "" } else { "/" }));
+    let beside = |t: &str| {
+        let mut t = t.trim_end();
+        while let Some((rest, p)) = super::host::last_file(t) {
+            if p == path {
+                return true;
+            }
+            t = rest.trim_end();
+        }
+        false
+    };
+    shows(blocks, path) || path.len() > 2 && (shows(blocks, &address) || blocks.iter().any(|b| match (b["kind"].as_str(), b["text"].as_str()) {
+        (Some("text"), Some(t)) => t.contains(&named),
+        (Some("prompt"), Some(t)) => beside(t),
+        _ => false,
+    }))
+}
+
 /// What kind of picture begins like this; an SVG says it by its name (it is shown as a picture, where nothing in it runs).
 fn kind(b: &[u8], path: &Path) -> Option<&'static str> {
     Some(match b {
@@ -161,6 +182,12 @@ mod tests {
         let blocks = [json!({"kind": "text", "text": "Before ![The page](a%20shot%20(2).png) and ![it](<a shot (2).png>), ![k](key.png \"t\")"}), json!({"kind": "prompt", "text": "![x](../secret.png)"})];
         for (path, yes) in [("a%20shot%20(2).png", true), ("a shot (2).png", true), ("key.png", true), ("../secret.png", false), ("a%20shot", false), ("shot (2).png", false), ("", false)] {
             assert_eq!(shows(&blocks, path), yes, "{path}");
+            assert_eq!(shows_all(&blocks, path), yes, "{path}");
+        }
+        // another computer's window has those too that an answer names, and those beside a message
+        let more = [json!({"kind": "text", "text": "Saved `out/chart.png`, see ![b](file:///tmp/b.png)."}), json!({"kind": "prompt", "text": "Not /tmp/c.png, these\n\n\"/tmp/d 1.png\" \"C:\\in\\e.png\""}), json!({"kind": "tool", "text": "`f.png`"})];
+        for (path, yes) in [("out/chart.png", true), ("/tmp/b.png", true), ("/tmp/d 1.png", true), ("C:\\in\\e.png", true), ("/tmp/c.png", false), ("f.png", false), ("chart.png", false), ("", false)] {
+            assert_eq!((shows(&more, path), shows_all(&more, path)), (false, yes), "{path}");
         }
         let get = |p: &str, v: Value| picture(&cwd, p, &v);
         let first = get("a%20shot%20(2).png", json!({})).unwrap();

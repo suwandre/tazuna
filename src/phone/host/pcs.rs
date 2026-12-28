@@ -488,9 +488,17 @@ impl Host {
         self.pcs.open.iter().filter(|o| o.1 == id).for_each(|o| self.to_core(o.0, &self.state(id)));
     }
 
+    /// Whether computer `id` is reached now; null while it is being called for the first time.
+    fn on_now(&self, id: &str) -> Value {
+        match self.pcs.there.get(id) {
+            Some(t) if t.line.is_some() && !t.on && !t.tried => Value::Null,
+            t => json!(t.is_some_and(|t| t.on)),
+        }
+    }
+
     fn state(&self, id: &str) -> Value {
         let gives = conf_of(&self.conf, id).filter(|p| p["calls"] == true).map_or_else(|| json!(OFF), |p| p["gives"].clone());
-        json!({"t": "state", "pc": id, "name": self.name_of(id), "on": if self.pcs.there.get(id).is_some_and(|t| t.line.is_some() && !t.on && !t.tried) { Value::Null } else { json!(self.pcs.there.get(id).is_some_and(|t| t.on)) }, "may": gives})
+        json!({"t": "state", "pc": id, "name": self.name_of(id), "on": self.on_now(id), "may": gives})
     }
 
     /// A tazuna here ended.
@@ -741,9 +749,9 @@ impl Host {
             // (heard last by this computer itself, or by the account's server)
             let at = e.and_then(|p| p["seen"].as_u64()).unwrap_or(0).max(c["seen"].as_u64().unwrap_or(0) / 1000);
             let asks = t.is_some_and(|t| t.asks.is_some());
-            list.push(json!({"id": id, "name": c["name"], "system": c["system"], "on": t.is_some_and(|t| t.on), "seen": at, "may": if asks { "asks" } else { gives },
+            list.push(json!({"id": id, "name": c["name"], "system": c["system"], "on": self.on_now(&id), "seen": at, "may": if asks { "asks" } else { gives },
                 "number": t.and_then(|t| t.number.as_ref()), "ours": e.map_or_else(|| json!(OFF), |p| p["may"].clone()), "known": e.is_some_and(|p| p["key"].is_string()),
-                "able": c["chats"]["key"].is_string(), "home": format!("@{id}|~"), "folders": folders, "kept": kept, "note": t.map_or("", |t| &t.note)}));
+                "able": c["chats"]["key"].is_string(), "old": !sync::shows(c), "home": format!("@{id}|~"), "folders": folders, "kept": kept, "note": t.map_or("", |t| &t.note)}));
             for r in t.and_then(|t| t.live.as_array()).into_iter().flatten() {
                 let d = text(r, "dir");
                 live.push(json!({"id": r["c"], "dir": if d == root { format!("@{id}|~") } else { format!("@{id}|{d}") }, "title": r["title"], "state": r["state"]}));
@@ -764,7 +772,7 @@ impl Host {
             if self.pcs.synced.is_none_or(|s| s.elapsed() > Duration::from_secs(20)) {
                 self.synced();
             }
-            bail!("{} does not know this computer yet. Ask again in a minute.", self.name);
+            return Err(Soon(format!("{} has not heard of this computer yet. It looks now.", self.name)).into());
         }
         let (since, n) = self.pcs.firsts.filter(|(t, _)| t.elapsed() < CODE).unwrap_or((Instant::now(), 0));
         ensure!(n < ASKED, "Too many questions in a short time. Wait ten minutes.");
@@ -857,7 +865,7 @@ impl Host {
             Some("file") => files::take(&self.base, v, more),
             Some("pic") => {
                 let (path, v) = (text(v, "path"), v.clone());
-                match self.core_of(&key).map(|c| &self.cores[&c]).filter(|c| files::shows(&c.whole.blocks, &path)).map(|c| PathBuf::from(text(&c.brief, "dir"))) {
+                match self.core_of(&key).map(|c| &self.cores[&c]).filter(|c| files::shows_all(&c.whole.blocks, &path)).map(|c| PathBuf::from(text(&c.brief, "dir"))) {
                     Some(cwd) => return self.beside(id, rid, move |_| files::picture(&cwd, &path, &v)),
                     None => Err(anyhow::anyhow!("This conversation does not show that picture.")),
                 }

@@ -2,7 +2,7 @@ import { ArchiveRestore, ChevronRight, Copy, Ellipsis, FolderInput, FolderOpen, 
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Slot } from "../lib/slots";
-import { bare, opens, type Computer } from "../lib/computers";
+import { away, bare, farOf, opens, type Computer } from "../lib/computers";
 import type { Project, Thread } from "../lib/types";
 import { toClipboard } from "./Copied";
 import { AwayNote, ComputerSwitch, NotShared, OnComputer } from "./Computers";
@@ -609,7 +609,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
       {/* relative: the rows' offsetTop for the sliding; tz-edges fades the list at its ends, so a row cut by the scroll reads
           as more to come, not as a sliced heading (design review 10) */}
       <div key={computers?.at ?? "here"} ref={listRef} onKeyDown={arrows} onFocus={(e) => { const el = navOf(e); if (el) stopAt(wasOn.current = el); }} className={`tz-edges tz-tiles relative flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto pb-[18px] *:shrink-0 ${computers ? "tz-fade" : ""} ${drag ? "tz-dragging" : ""}`}>
-      {pcNow && !pcNow.on && opensIt && <AwayNote c={pcNow} />}
+      {pcNow && away(pcNow) && opensIt && <AwayNote c={pcNow} />}
       {pcNow && !opensIt && <NotShared c={pcNow} onAsk={computers?.onAsk} onLeave={computers?.onLeave} />}
       {/* the conversations open now by what they need: an answer from you, time to work, nothing (when more than one is open);
           then every saved one by when it last ran, its project and age under its name; then the projects (2026-11-18) */}
@@ -681,7 +681,7 @@ export function Sidebar({ chats, projects, active, planLeft, home, onNewChat, on
       {projectMenu && (() => { const { p, at } = projectMenu, shut = () => setProjectMenu(null); return <PopMenu at={at} label={p.name} onClose={shut}>{menuGroups([
         <Item icon={Plus} label="New chat here" go={() => { shut(); onOpenProject?.(p); }} />,
         onGroup && <Item icon={Layers} label="New project here" go={() => { shut(); setAdding(p.path!); setFold((f) => ({ ...f, [p.path!]: true })); }} />,
-      ], folderItems(p.path, onReveal, shut), onForget && <Item icon={Trash2} label="Remove from the list" title="Its files and conversations stay; Open folder brings it back" go={() => { shut(); onForget(p.path!); }} />)}</PopMenu>; })()}
+      ], folderItems(p.path && bare(p.path), farOf(p.path) ? undefined : onReveal, shut), onForget && <Item icon={Trash2} label="Remove from the list" title="Its files and conversations stay; Open folder brings it back" go={() => { shut(); onForget(p.path!); }} />)}</PopMenu>; })()}
       {groupMenu && (() => { const g = groupMenu, shut = () => setGroupMenu(null); return <PopMenu at={g.at} label={g.name} onClose={shut}>{menuGroups(
         onNewChatIn && <Item icon={Plus} label="New chat here" go={() => { shut(); onNewChatIn(g.dir, g.name); }} />, [
         <Item icon={Pencil} label="Rename" go={() => { shut(); setRenaming({ dir: g.dir, name: g.name }); }} />,

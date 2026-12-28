@@ -200,13 +200,25 @@ fn once_compared_the_other_way_needs_no_second_number() {
 }
 
 #[test]
+fn one_that_was_linked_a_moment_ago_does_not_have_to_ask_twice() {
+    let (mut mac, mut pc) = linked("soon");
+    sync::link_for_test(&pc.h.base, &K, &pc.id, json!([pc.record()]));
+    let there = pc.id.clone();
+    mac.say(json!({"op": "computers", "do": "ask", "id": there}));
+    until(&mut mac, &mut pc, "not heard of", |m, _| m.other()["may"] == "asks" && m.other()["note"].as_str().is_some_and(|n| n.starts_with("PC 1 has not heard")));
+    sync::link_for_test(&pc.h.base, &K, &pc.id, json!([mac.record(), pc.record()]));
+    pc.h.pcs.read = None;
+    until(&mut mac, &mut pc, "asked by itself", |m, p| m.other()["number"].is_string() && p.asks()["number"].is_string() && m.other()["note"] == "");
+}
+
+#[test]
 fn who_is_not_of_the_account_is_not_even_asked_about() {
     let (mut mac, mut pc) = linked("stranger");
     // not linked there
     sync::link_for_test(&pc.h.base, &K, &pc.id, json!([pc.record()]));
     let there = pc.id.clone();
     mac.say(json!({"op": "computers", "do": "ask", "id": there}));
-    until(&mut mac, &mut pc, "not known", |m, _| m.other()["note"].as_str().is_some_and(|n| n.starts_with("PC 1 does not know this computer yet")));
+    until(&mut mac, &mut pc, "not known", |m, _| m.other()["note"].as_str().is_some_and(|n| n.starts_with("PC 1 has not heard of this computer yet")));
     // it says it is the Mac, and has another key
     let mut other = mac.record();
     other["chats"]["key"] = json!(b64url(&seal::Key::from(&seal::Key::make().unwrap()).unwrap().public()));

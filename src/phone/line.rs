@@ -273,8 +273,8 @@ impl Connection<'_> {
         };
         if v["t"] == "bye" {
             let why = crate::session::shown(v["why"].as_str().unwrap_or("it ended the connection"), 200);
-            // (a question it did not take is not asked again and again)
-            ensure!(v["end"] == true || self.call.ask.is_some(), "{why}");
+            // (a question it did not take is not asked again and again, unless it says that it only has to look)
+            ensure!(v["end"] == true || self.call.ask.is_some() && v["soon"] != true, "{why}");
             return Ok(Some(End::No(why, v["gone"] == true)));
         }
         self.at = match std::mem::replace(&mut self.at, At::Away) {

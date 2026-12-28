@@ -42,7 +42,7 @@ pub fn may_pc(v: &Value, writes: bool) -> bool {
     match v["op"].as_str() {
         _ if !v["type"].is_null() => false,
         Some(o) if SHOWS.contains(&o) => true,
-        Some("undo" | "redo" | "rewind" | "task_stop" | "trust") => writes,
+        Some("undo" | "redo" | "rewind" | "task_stop") => writes,
         _ => writes && may(v),
     }
 }
@@ -180,13 +180,15 @@ pub struct Link {
     up: Option<(SyncSender<String>, Arc<Flags>)>,
     /// the brief as last sent
     said: Value,
+    /// when the account was asked last whether another computer can be shown by now, and after how many seconds it is again
+    unclear: (Instant, u64),
     /// what the window asked the host while no connection was up, and until when it is worth sending
     asked: Vec<(Instant, Value)>,
 }
 
 impl Link {
     pub fn new(base: &Path) -> Self {
-        Self { base: base.to_path_buf(), looked: None, on: false, pcs: false, up: None, said: Value::Null, asked: vec![] }
+        Self { base: base.to_path_buf(), looked: None, on: false, pcs: false, up: None, said: Value::Null, unclear: (Instant::now(), 8), asked: vec![] }
     }
 
     /// Once a second: connected while a phone is set up. What the host sends comes in at `tx` as the window's own commands
@@ -207,6 +209,11 @@ impl Link {
         // the last phone was taken away: the host ends with it, and its word that none is left may not come any more
         if std::mem::replace(&mut self.on, on) && !on {
             let _ = tx.send(json!({"type": "tazuna_phone", "v": super::none(&self.base, &Value::Null)}));
+        }
+        if !pcs && self.unclear.0.elapsed() > Duration::from_secs(self.unclear.1) {
+            let (base, secs) = (self.base.clone(), self.unclear.1);
+            self.unclear = (Instant::now(), (secs * 2).min(128));
+            std::thread::spawn(move || crate::sync::others_unclear(&base, secs) && crate::sync::send(&base).is_ok());
         }
         // the last other computer was taken off the account
         if std::mem::replace(&mut self.pcs, pcs) && !pcs {

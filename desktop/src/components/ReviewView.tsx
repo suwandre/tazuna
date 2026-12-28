@@ -490,7 +490,7 @@ export function ReviewView({ start, turns, onClose, onSend, draftKey = "default"
               <div className="flex items-start gap-2"><Said note={n} ops={ops} /></div></div>)}
           </section>}
           {listed.map((f) => <div key={f.path} ref={(el) => { if (el) cards.current.set(f.path, el); else cards.current.delete(f.path); }} className="mb-4 scroll-mt-4 rounded-lg border border-line bg-card">
-            <ReviewFile f={f} viewed={isViewed(f) ? "yes" : viewed.has(f.path) ? "stale" : null} open={open.get(f.path)} split={split} canAct={scope.scope === "uncommitted"}
+            <ReviewFile f={f} viewed={isViewed(f) ? "yes" : viewed.has(f.path) ? "stale" : null} open={open.get(f.path)} split={split} canAct={scope.scope === "uncommitted" && !!git}
               notes={byFile.get(f.path) ?? NONE} writing={writing !== null && byFile.get(f.path)?.some((n) => n.id === writing) ? writing : null} active={activeHunk?.path === f.path ? activeHunk.k : null}
               at={starts.get(f.path)!} eager={eager.get(f.path)!} loading={alone.get(f.id) === ""} ops={ops} /></div>)}
         </div>
