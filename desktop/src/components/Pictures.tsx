@@ -5,6 +5,7 @@ import { ChevronLeft, ChevronRight, Image as ImageMark, ImageOff, X } from "luci
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { useDialog } from "../lib/dialog";
+import { elsewhere } from "../lib/elsewhere";
 import { glide } from "../lib/glide";
 import { accentButton, quietButton } from "./Controls";
 
@@ -25,8 +26,6 @@ async function decoded(src: string): Promise<Loaded> {
   try { await i.decode(); } catch { throw "not a picture"; }
   return { src, w: i.naturalWidth, h: i.naturalHeight };
 }
-/** On another computer: Windows asks "//server/share" by itself, and signs in there with your name. */
-export const elsewhere = (path: string) => /^[\\/](?:[\\/]|\?\?)/.test(path);
 /** A path as an answer writes it: `file:///…` too, and "%20" for a space where there is no file of that very name. */
 async function fromFile(from: Source, path: string): Promise<Loaded> {
   const plain = path.replace(/^file:\/\//i, "").replace(/^\/(?=[A-Za-z]:\/)/, ""), said = /%[0-9a-f]{2}/i.test(plain) ? (() => { try { return decodeURIComponent(plain); } catch { return plain; } })() : plain;
