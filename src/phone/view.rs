@@ -32,6 +32,8 @@ pub struct Whole {
     calls: Vec<Value>,
     subagents: Vec<Value>,
     numbers: [Vec<u64>; 3],
+    /// the last of the news it heard (`hear`): one that got lost on the way is noticed
+    heard: u64,
 }
 
 impl Whole {
@@ -71,9 +73,13 @@ impl Whole {
 
     /// What `All::news` of the other computer said. False: it goes on from what never came.
     pub fn hear(&mut self, v: &Value) -> bool {
+        let n = v["n"].as_u64().unwrap_or(0);
         if v["whole"] == true {
             *self = Self::default();
+        } else if n != self.heard + 1 {
+            return false;
         }
+        self.heard = n;
         for (k, x) in v["top"].as_object().into_iter().flatten() {
             self.top.insert(k.clone(), x.clone());
         }
@@ -179,13 +185,14 @@ pub struct All {
     numbers: [Vec<u64>; 3],
     /// the last block as it has it: a reply that streams goes out once, not again with each word
     last: Option<Value>,
-    begun: bool,
+    /// what was sent so far; 0: nothing yet, and the next is `whole`
+    sent: u64,
 }
 
 impl All {
     /// What `w` has that it has not: None where that is nothing.
     pub fn news(&mut self, w: &Whole) -> Option<Value> {
-        let mut out = json!({});
+        let (mut out, begun) = (json!({}), self.sent > 0);
         let changed: Map<_, _> = w.top.iter().filter(|(k, v)| self.top.get(*k) != Some(v)).map(|(k, v)| (k.clone(), v.clone()))
             // (one that is said no more is over)
             .chain(self.top.keys().filter(|k| !w.top.contains_key(*k)).map(|k| (k.clone(), Value::Null))).collect();
@@ -195,23 +202,24 @@ impl All {
         for (i, list) in [&w.blocks, &w.calls, &w.subagents].into_iter().enumerate() {
             let (was, is) = (&self.numbers[i], &w.numbers[i]);
             let mut from = was.iter().zip(is).take_while(|(a, b)| a == b).count();
-            if self.begun && from == was.len() && from == is.len() {
+            if begun && from == was.len() && from == is.len() {
                 continue;
             }
-            if i == 0 && self.begun && from + 1 == was.len() && let (Some(a), Some(b)) = (&self.last, list.get(from)) && let Some(more) = grown(a, b) {
+            if i == 0 && begun && from + 1 == was.len() && let (Some(a), Some(b)) = (&self.last, list.get(from)) && let Some(more) = grown(a, b) {
                 out["add"] = json!(more);
                 from += 1;
             }
             let (k, at) = LISTS[i];
-            (out[at], out[k]) = (json!(from), if i == 0 && !self.begun { json!(newest(list)) } else { json!(list[from..]) });
+            (out[at], out[k]) = (json!(from), if i == 0 && !begun { json!(newest(list)) } else { json!(list[from..]) });
         }
-        if !self.begun {
+        if !begun {
             out["whole"] = json!(true);
         }
         if out.as_object().is_none_or(Map::is_empty) {
             return None;
         }
-        (self.top, self.numbers, self.last, self.begun) = (w.top.clone(), w.numbers.clone(), w.blocks.last().cloned(), true);
+        (self.top, self.numbers, self.last, self.sent) = (w.top.clone(), w.numbers.clone(), w.blocks.last().cloned(), self.sent + 1);
+        out["n"] = json!(self.sent);
         Some(out)
     }
 
@@ -390,7 +398,8 @@ mod tests {
         assert!(here.take(line(4, json!([]), json!({"calls_from": 4, "calls": [], "mode": "ask"}))));
         let n = same(&here, &mut there).unwrap();
         assert_eq!((&n["top"], n.get("from")), (&json!({"mode": "ask", "restored": null}), None), "{n}");
-        assert!(!here.take(line(9, json!([]), json!({"calls_from": 4}))) && !there.hear(&json!({"from": 9, "blocks": []})), "from blocks that never came");
+        assert!(!here.take(line(9, json!([]), json!({"calls_from": 4}))) && !there.hear(&json!({"n": 5, "from": 9, "blocks": []})), "from blocks that never came");
+        assert!(!there.hear(&json!({"n": 7, "top": {"mode": "auto"}})), "one got lost");
         // kept on disk and read again it is the same
         let mut kept = Whole::default();
         assert!(kept.take(there.all()));
@@ -404,11 +413,11 @@ mod tests {
         assert!(w.take(view(0, json!([{"kind": "prompt", "text": "a"}, {"kind": "text", "text": "b", "live": true}]), json!({}))));
         let v = told.line(&w, &[]);
         assert_eq!((&v["type"], &v["from"], v["blocks"].as_array().map(Vec::len), &v["calls"], &v["mode"]), (&json!("view"), &json!(0), Some(2), &json!([1, 2, 3]), &json!("auto")));
-        assert!(w.hear(&json!({"add": "c", "from": 2, "blocks": [{"kind": "done"}]})));
+        assert!(w.hear(&json!({"n": 1, "add": "c", "from": 2, "blocks": [{"kind": "done"}]})));
         let v = told.line(&w, &[json!({"kind": "notice", "text": "not sent"})]);
         assert_eq!((&v["from"], &v["blocks"], &v["calls_from"], &v["calls"]), (&json!(1), &json!([{"kind": "text", "text": "bc", "live": true}, {"kind": "done"}, {"kind": "notice", "text": "not sent"}]), &json!(3), &json!([])));
         // its computer is gone: what ran there is not said to run
-        assert!(w.hear(&json!({"from": 2, "blocks": [{"kind": "tool", "running": true}, {"kind": "prompt", "text": "next", "queued": true}], "top": {"asking": {"id": "1"}, "activity": "Tool", "tasks": [{"running": true}, {"running": false}]}})));
+        assert!(w.hear(&json!({"n": 2, "from": 2, "blocks": [{"kind": "tool", "running": true}, {"kind": "prompt", "text": "next", "queued": true}], "top": {"asking": {"id": "1"}, "activity": "Tool", "tasks": [{"running": true}, {"running": false}]}})));
         w.still();
         let v = told.line(&w, &[]);
         assert_eq!((&v["asking"], &v["activity"], &v["tasks"]), (&Value::Null, &json!("Done"), &json!([{"running": false}])));

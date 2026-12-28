@@ -223,9 +223,52 @@ fn post(kept: &mut Kept, body: &Value) -> std::result::Result<Value, No> {
     Err(No::Why(anyhow!("{} does not take this computer's clock", named(&kept.server))))
 }
 
-/// What this computer says of itself.
-fn about() -> Value {
-    json!({"name": crate::phone::computer(), "system": system(), "version": env!("CARGO_PKG_VERSION")})
+/// What this computer says of itself; `chats`: how the others reach its phone host, once that has run (phone/host/pcs.rs).
+fn about(base: &Path) -> Value {
+    let mut v = json!({"name": crate::phone::computer(), "system": system(), "version": env!("CARGO_PKG_VERSION")});
+    let kept = crate::phone::load(base);
+    if let Some(key) = kept["key"].as_str().and_then(|k| seal::Key::from(&unb64url(k).ok()?).ok()) {
+        v["chats"] = json!({"key": b64url(&key.public()), "at": kept["at"].as_str().unwrap_or_default()});
+    }
+    v
+}
+
+/// The first version whose computers show each other their conversations.
+const CHATS_SINCE: &str = "0.21.0";
+
+/// The account's computers, for their conversations: this one's name in it, what all of them know (and no server), and all as
+/// `take` keeps them. None where nothing is linked.
+pub struct Computers {
+    pub here: String,
+    pub secret: [u8; 32],
+    pub all: Vec<Value>,
+}
+
+pub fn computers(base: &Path) -> Option<Computers> {
+    let kept = load(base)?;
+    let secret = seal::derive::<32>(b"tazuna account", &unb64url(&kept.k).ok()?, b"computers");
+    Some(Computers { here: kept.computer, secret, all: read::<Others>(base, OTHERS).unwrap_or_default().computers })
+}
+
+/// A computer that is linked, for the tests of what goes between two: the account's key, its own name, and all there are.
+#[cfg(test)]
+pub fn link_for_test(base: &Path, k: &[u8; 32], here: &str, all: Value) {
+    let _one = only_one(base).unwrap();
+    let kept = Kept { server: "http://127.0.0.1:1".into(), account: "a".into(), computer: here.into(), key: b64url(&seal::Key::make().unwrap()), k: b64url(k), ..Kept::default() };
+    write(base, KEPT, &kept).unwrap();
+    write(base, OTHERS, &Others { computers: all.as_array().unwrap().clone(), ..Others::default() }).unwrap();
+}
+
+/// When what is kept of the others was written: it is read again once that changes.
+pub fn stamp(base: &Path) -> Option<SystemTime> {
+    std::fs::metadata(dir(base).join(OTHERS)).and_then(|m| m.modified()).ok().filter(|_| linked(base))
+}
+
+/// Another computer whose tazuna can show its conversations is linked, or none (any more): the phone host is there for them.
+fn tell_host(base: &Path) {
+    let old = |v: &str| crate::phone::link::later(CHATS_SINCE, v);
+    let any = computers(base).is_some_and(|c| c.all.iter().any(|o| o["id"] != c.here.as_str() && o["gone"].is_null() && o["version"].as_str().is_some_and(|v| !v.is_empty() && !old(v))));
+    crate::phone::beside(base, any);
 }
 
 /// "macOS 27.3", "Windows 11", "Ubuntu 26.04".
@@ -259,7 +302,9 @@ pub fn send(base: &Path) -> Result<()> {
         }
         Ok(()) => {
             (kept.at, kept.trouble) = (now_ms() as u64 / 1000, None);
-            write(base, KEPT, &kept)
+            write(base, KEPT, &kept)?;
+            tell_host(base);
+            Ok(())
         }
         Err(No::Why(e)) => {
             kept.trouble = Some(format!("{e:#}"));
@@ -285,7 +330,7 @@ fn exchange(base: &Path, kept: &mut Kept) -> std::result::Result<(), No> {
             }
         }
     }
-    let me = about();
+    let me = about(base);
     let me_hash = hash(&me.to_string());
     let mut first = true;
     loop {
@@ -338,11 +383,21 @@ fn take(others: &mut Others, keys: &Keys, v: &Value) {
             if *n > 1 {
                 name = format!("{name} {n}");
             }
-            json!({"id": id, "name": name, "system": text("system", ""), "version": text("version", ""), "made": c["made"].as_u64(), "seen": c["seen"].as_u64(), "gone": c["gone"].as_u64()})
+            json!({"id": id, "name": name, "system": text("system", ""), "version": text("version", ""), "made": c["made"].as_u64(), "seen": c["seen"].as_u64(), "gone": c["gone"].as_u64(), "chats": way_to(&a["chats"])})
         }).collect();
         // numbers that were deleted there are deleted here
         others.records.retain(|_, r| all.iter().any(|c| c["id"] == r.0.as_str()));
     }
+}
+
+/// How another computer's phone host is reached, as that one says it: its key, and an address of the kind a host has.
+fn way_to(v: &Value) -> Value {
+    let (key, at) = (v["key"].as_str().unwrap_or_default(), v["at"].as_str().unwrap_or_default());
+    if unb64url(key).map_or(0, |k| k.len()) != 65 {
+        return Value::Null;
+    }
+    let fits = (at.starts_with("wss://") || at.starts_with("ws://127.0.0.1:")) && at.len() < 300 && at.bytes().all(|b| b.is_ascii_graphic());
+    json!({"key": key, "at": if fits { at } else { "" }})
 }
 
 /// Everything of the account goes off this computer.
@@ -353,7 +408,9 @@ fn forget(base: &Path, why: &str) -> Result<()> {
             _ => {}
         }
     }
-    Ok(std::fs::write(dir(base).join(ENDED), why)?)
+    std::fs::write(dir(base).join(ENDED), why)?;
+    tell_host(base);
+    Ok(())
 }
 
 /// This computer sends no more. What it sent stays until it is deleted in the web app.

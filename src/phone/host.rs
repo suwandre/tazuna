@@ -3,7 +3,9 @@
 //! the list and the one conversation it looks at, each only as it changes (view.rs); what it asks for is on `ask`'s list and
 //! nothing else is done. One thread holds all of it; slow readings happen beside it and come back as an event.
 
-use super::{ON, computer, dir, files, link::{self, may}, load, now, only_one, push::{self, Looks}, relay::{self, Relay}, relay_of, seal, serve, tail::{self, Tail}, update, view::{Sent, Whole}, ws::Got};
+pub mod pcs;
+
+use super::{ON, computer, dir, files, line, link::{self, may}, load, now, only_one, push::{self, Looks}, relay::{self, Relay}, relay_of, seal, serve, tail::{self, Tail}, update, view::{All, Sent, Whole}, ws::Got};
 use crate::{accounts, automations, mcpc::b64url, wake};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -29,6 +31,8 @@ const QUIET: Duration = Duration::from_secs(28);
 const ALONE: Duration = Duration::from_secs(60);
 /// The conversations in a phone's list.
 const LISTED: usize = 60;
+/// The ones another computer gets (host/pcs.rs), and that are read.
+const ALL: usize = 400;
 /// Built without the phone's page, and with no relay whose site has it.
 const NO_PAGE: &str = "This build of tazuna has no page for your phone. Build it with the page (docs/PHONE.md), or set a relay.";
 /// What a way is, as the window and the terminal say it: who is in between, and whose page the phone runs. `site`: the
@@ -71,6 +75,8 @@ pub enum Ev {
     TailReady,
     /// the relay took the beginning of the code shown here, or another computer shows one that begins so
     Code(bool),
+    /// the line to another of the user's computers (line.rs), by its number
+    Far(String, u64, line::Said),
 }
 
 /// The way to one phone: messages go to a thread that writes them, through the relay the same one for all (`which`).
@@ -129,9 +135,10 @@ struct Core {
 enum Stage {
     New,
     Greeted(Box<seal::Greeted>, String),
-    Meeting(Box<seal::Meeting>),
+    /// `Some`: another computer of the user's, by its name in the account
+    Meeting(Box<seal::Meeting>, Option<String>),
     /// paired once the user says so at the computer
-    Asking(seal::Seal, seal::Open, seal::Met),
+    Asking(seal::Seal, seal::Open, seal::Met, Option<String>),
     In(Box<In>),
 }
 
@@ -147,6 +154,11 @@ struct In {
     home_at: Instant,
     /// the page is on its screen
     seen: bool,
+    /// it is another computer of the user's: that one's name in the account, each conversation it has open and what it has
+    /// of it, and the list as it has it
+    pc: Option<String>,
+    chats: HashMap<String, All>,
+    rows: HashMap<String, Value>,
 }
 
 struct Phone {
@@ -230,6 +242,8 @@ pub struct Host {
     low_at: Instant,
     /// a later tazuna takes over
     over: bool,
+    /// the user's other computers
+    pcs: pcs::Pcs,
 }
 
 /// `tazuna phone host`. `stay`: the system started it at login, and starts it again when it does not end well.
@@ -247,7 +261,7 @@ pub fn run(base: &Path, stay: bool) -> Result<()> {
     }
     h.ways();
     h.stay_awake();
-    if !stay && unwakeable(&h.conf) && h.conf["phones"].as_array().is_some_and(|p| !p.is_empty()) {
+    if !stay && unwakeable(&h.conf) && (h.conf["phones"].as_array().is_some_and(|p| !p.is_empty()) || pcs::lets_in(&h.conf)) {
         rewake(base);
     }
     files::clean(base);
@@ -347,12 +361,12 @@ impl Host {
         let key = super::key(base)?;
         Ok(Self { base: base.into(), key, name: computer(), conf: load(base), tx, cores: BTreeMap::new(), phones: BTreeMap::new(), mine: HashMap::new(), started: 0, pairing: None, settings: HashSet::new(),
             list: vec![], list_of: None, listing: false, accounts: Value::Null, accounts_at: None, reading: false, once: vec![], dirty: false, sent_at: Instant::now(), alone_since: Instant::now(),
-            relay: None, relay_off: Some(String::new()), old_until: None, door: None, tail: None, tail_off: None, tail_at: None, tailing: false, offer: false, next, ticked: SystemTime::now(), awake: None, awake_at: Instant::now(), news: push::News::default(), low_at: Instant::now(), over: false })
+            relay: None, relay_off: Some(String::new()), old_until: None, door: None, tail: None, tail_off: None, tail_at: None, tailing: false, offer: false, next, ticked: SystemTime::now(), awake: None, awake_at: Instant::now(), news: push::News::default(), low_at: Instant::now(), over: false, pcs: pcs::Pcs::default() })
     }
 
     fn go(&mut self, rx: &Receiver<Ev>) -> Result<()> {
         loop {
-            let wait = if self.dirty { OFTEN.saturating_sub(self.sent_at.elapsed()).max(Duration::from_millis(5)) } else if self.phones.is_empty() && !self.news.any() { Duration::from_secs(5) } else { Duration::from_secs(1) };
+            let wait = if self.dirty { OFTEN.saturating_sub(self.sent_at.elapsed()).max(Duration::from_millis(5)) } else if self.phones.is_empty() && !self.news.any() && !self.beside_pcs() { Duration::from_secs(5) } else { Duration::from_secs(1) };
             match rx.recv_timeout(wait) {
                 Ok(ev) => {
                     self.on(ev);
@@ -382,6 +396,7 @@ impl Host {
             Ev::Left(id) => {
                 self.cores.remove(&id);
                 self.settings.remove(&id);
+                self.core_left(id);
                 // the code was on its screen
                 if self.settings.is_empty() {
                     drop(self.end_code());
@@ -397,10 +412,15 @@ impl Host {
                 }
             }
             Ev::Gone(id) => {
-                self.phones.remove(&id);
+                // (a new conversation it had open, and wrote nothing in)
+                if let Some(Phone { stage: Stage::In(i), .. }) = self.phones.remove(&id) {
+                    i.chats.keys().for_each(|c| self.end_new(c));
+                }
                 self.look();
                 self.tell_settings();
+                self.pcs.dirty = true;
             }
+            Ev::Far(id, turn, s) => self.heard(&id, turn, s),
             Ev::Read(id, v) => self.send(id, &v),
             Ev::Accounts(v) => {
                 (self.accounts, self.reading, self.accounts_at) = (v, false, Some(Instant::now()));
@@ -410,6 +430,7 @@ impl Host {
                 (self.list, self.list_of, self.listing) = (l, of, false);
                 self.dirty = true;
             }
+            Ev::Relay(off) if self.relay.is_none() && self.tried(off.as_deref()) => {}
             Ev::Relay(off) => {
                 if off.is_none() && self.pairing.is_some() {
                     self.tell_code();
@@ -470,7 +491,9 @@ impl Host {
     /// How phones come here, as it is chosen: through the relay, or Tailscale alone. The way they came until now stays open
     /// until each of them heard of the new one.
     fn ways(&mut self) {
-        let (relay, tail) = (!self.direct() || self.old_way(false), self.direct() || self.old_way(true));
+        // (for other computers alone Tailscale opens once one of them is wanted: they are linked for more than this)
+        let used = self.conf["phones"].as_array().is_some_and(|p| !p.is_empty()) || self.pairing.is_some() || self.conf["way"] == TAILSCALE || self.wants_door();
+        let (relay, tail) = (!self.direct() || self.old_way(false), self.direct() && used || self.old_way(true));
         let open = if self.direct() { self.relay.is_some() && !relay } else { self.tail.is_some() && !tail };
         // (a phone that is here just heard it: its connection ends a little later)
         self.old_until = if open { self.old_until.or_else(|| Some(Instant::now() + Duration::from_secs(3))) } else { None };
@@ -496,6 +519,7 @@ impl Host {
             (self.tail, self.tail_off) = (None, Some(tail::CONNECT.into()));
             self.tell_settings();
         }
+        self.borrow_relay();
         let again = if self.pairing.is_some() { TAIL_SOON } else { TAIL_AGAIN };
         if tail && self.tail.is_none() && !self.tailing && self.tail_at.is_none_or(|t| t.elapsed() >= again) {
             self.tail_at = Some(Instant::now());
@@ -567,16 +591,19 @@ impl Host {
     /// False: nothing is left to do here.
     fn tick(&mut self) -> bool {
         // (every few seconds, unless the computer slept)
-        if std::mem::replace(&mut self.ticked, SystemTime::now()).elapsed().is_ok_and(|d| d > Duration::from_secs(20)) && let Some((_, r)) = &self.relay {
-            r.awake();
+        if std::mem::replace(&mut self.ticked, SystemTime::now()).elapsed().is_ok_and(|d| d > Duration::from_secs(20)) {
+            self.relay.iter().for_each(|(_, r)| r.awake());
+            self.woke();
         }
-        if !dir(&self.base).join(ON).exists() {
+        let pcs = self.beside_pcs();
+        if !pcs && !dir(&self.base).join(ON).exists() {
             return false;
         }
         if self.over {
             return false;
         }
         self.ways();
+        self.others();
         if self.awake_at.elapsed() > Duration::from_secs(30) {
             self.awake_at = Instant::now();
             self.stay_awake();
@@ -588,7 +615,9 @@ impl Host {
         // none connected, none on its way, and no window that shows Settings > Phone: nothing of it runs any more
         if self.conf["phones"].as_array().is_none_or(Vec::is_empty) && self.pairing.is_none() && self.settings.is_empty() && self.phones.is_empty() && self.alone_since.elapsed() > ALONE {
             let _ = std::fs::remove_file(dir(&self.base).join(ON));
-            return false;
+            if !pcs {
+                return false;
+            }
         }
         // one that said nothing it should in 20 seconds, or that nobody allowed
         let late: Vec<u64> = self.phones.iter().filter(|(_, p)| !matches!(p.stage, Stage::In(_)) && p.since.elapsed() > if matches!(p.stage, Stage::Asking(..)) { CODE } else { Duration::from_secs(20) }).map(|(i, _)| *i).collect();
@@ -613,8 +642,10 @@ impl Host {
         if self.at_home() {
             self.read_list();
         }
-        let alone = self.phones.is_empty() && self.cores.len() <= self.mine.len() && self.mine.is_empty() && self.pairing.is_none();
-        let unused = self.conf["phones"].as_array().is_none_or(Vec::is_empty) && self.pairing.is_none() && self.settings.is_empty() && self.phones.is_empty();
+        // (another computer that only has the list keeps nothing running here)
+        let visited = self.phones.values().any(|p| !matches!(&p.stage, Stage::In(i) if i.pc.is_some() && i.chats.is_empty()));
+        let alone = !visited && self.cores.len() <= self.mine.len() && self.mine.is_empty() && self.pairing.is_none();
+        let unused = self.conf["phones"].as_array().is_none_or(Vec::is_empty) && self.pairing.is_none() && self.settings.is_empty() && self.phones.is_empty() && !pcs;
         if !unused && (!alone || self.conf["closed"] == true) {
             self.alone_since = Instant::now();
         }
@@ -689,9 +720,14 @@ impl Host {
             // a message its core did not take: back in the phone's box
             Some("send_rejected") => {
                 let names = names_of(&c.brief);
+                self.line_for_pc(id, None, "back", "text", &v["text"]);
                 let at: Vec<u64> = self.phones.iter().filter(|(_, p)| matches!(&p.stage, Stage::In(i) if i.at.as_ref().is_some_and(|a| names.contains(&a.0)))).map(|(i, _)| *i).collect();
                 at.into_iter().for_each(|i| self.send(i, &json!({"t": "back", "text": v["text"]})));
             }
+            // what another computer asked of a conversation here
+            Some("said") => self.line_for_pc(id, v["to"].as_u64(), "said", "line", &v["line"]),
+            _ if v["op"] == "computers" => self.computers(id, &v),
+            _ if v["op"] == "far" => self.far(id, &v),
             _ if v["op"] == "phone" => {
                 let answer = self.setting(id, &v).unwrap_or_else(|e| json!({"error": format!("{e:#}")}));
                 self.answer_window(id, &v["req"], answer);
@@ -722,9 +758,9 @@ impl Host {
 
     /// Each tazuna says its whole view while a phone looks at it, and only then.
     fn look(&mut self) {
-        let at: HashSet<u64> = self.phones.values().filter_map(|p| match &p.stage {
-            Stage::In(i) if i.seen => i.at.as_ref().and_then(|a| self.core_of(&a.0)),
-            _ => None,
+        let at: HashSet<u64> = self.phones.values().flat_map(|p| match &p.stage {
+            Stage::In(i) if i.seen => i.at.iter().map(|a| &a.0).chain(i.chats.keys()).filter_map(|k| self.core_of(k)).collect(),
+            _ => vec![],
         }).collect();
         for (id, c) in &mut self.cores {
             let on = at.contains(id);
@@ -753,7 +789,7 @@ impl Host {
     }
 
     fn end_unused(&mut self) {
-        let looked: HashSet<String> = self.phones.values().filter_map(|p| if let Stage::In(i) = &p.stage { i.at.as_ref().map(|a| a.0.clone()) } else { None }).collect();
+        let looked: HashSet<String> = self.phones.values().filter_map(|p| if let Stage::In(i) = &p.stage { Some(i.at.iter().map(|a| a.0.clone()).chain(i.chats.keys().cloned()).collect::<Vec<_>>()) } else { None }).flatten().collect();
         let busy: HashSet<String> = self.cores.values().filter(|c| c.brief["busy"] == true || !c.brief["asking"].is_null()).filter_map(|c| c.brief["of"].as_str().map(String::from)).collect();
         self.mine.retain(|k, m| {
             if !matches!(m.child.try_wait(), Ok(None)) {
@@ -784,15 +820,21 @@ impl Host {
                 let v: Value = serde_json::from_slice(line).context("not a message of tazuna's")?;
                 return self.ask(id, &v, more.get(1..).unwrap_or_default());
             }
-            (Got::Text(t), Stage::New | Stage::Greeted(..) | Stage::Meeting(_)) => serde_json::from_str::<Value>(&t).context("not a message of tazuna's")?,
+            (Got::Text(t), Stage::New | Stage::Greeted(..) | Stage::Meeting(..)) => serde_json::from_str::<Value>(&t).context("not a message of tazuna's")?,
             _ => bail!("out of order"),
         };
         ensure!(m["v"].is_null() || m["v"] == 1, End("This phone's tazuna is newer than the one on the computer. Update tazuna there."));
         // (a first word starts it over: the relay told the phone that this computer is back while its hello was on the way)
         let answer = match std::mem::replace(&mut p.stage, Stage::New) {
-            Stage::Greeted(..) | Stage::Meeting(_) if m["v"] == 1 => {
+            Stage::Greeted(..) | Stage::Meeting(..) if m["v"] == 1 => {
                 p.since = Instant::now();
                 return self.got(id, Got::Text(m.to_string()));
+            }
+            Stage::New if m["pc"].is_string() => {
+                let (a, meeting) = self.asks_pc(&m)?;
+                let Some(p) = self.phones.get_mut(&id) else { return Ok(()) };
+                p.stage = Stage::Meeting(Box::new(meeting), Some(text(&m, "pc")));
+                return Ok(p.out.send(Got::Text(a.to_string())));
             }
             Stage::New if m["pair"] == true => {
                 let Some(code) = &mut self.pairing else { bail!("No code is shown on your computer. Open Settings, Phone there.") };
@@ -803,11 +845,18 @@ impl Host {
                     bail!("Too many tries with this code. Show a new one on your computer.");
                 }
                 let (a, meeting) = seal::meet(&self.key, &m)?;
-                p.stage = Stage::Meeting(Box::new(meeting));
+                p.stage = Stage::Meeting(Box::new(meeting), None);
                 a
             }
             Stage::New => {
                 let dev = text(&m, "dev");
+                if let Some(pc) = dev.strip_prefix("pc:") {
+                    let device = self.key_of_pc(pc)?;
+                    let (a, g) = seal::greet(&self.key, &device, &m)?;
+                    let Some(p) = self.phones.get_mut(&id) else { return Ok(()) };
+                    p.stage = Stage::Greeted(Box::new(g), dev);
+                    return Ok(p.out.send(Got::Text(a.to_string())));
+                }
                 let device = self.conf["phones"].as_array().into_iter().flatten().find(|d| d["id"] == dev.as_str()).and_then(|d| crate::oauth::unb64url(d["key"].as_str()?).ok());
                 let device = device.context(End(REMOVED))?;
                 let (a, g) = seal::greet(&self.key, &device, &m)?;
@@ -818,14 +867,15 @@ impl Host {
                 let (seal, open) = g.done(&m)?;
                 return self.enter(id, seal, open, dev);
             }
-            Stage::Meeting(meeting) => {
+            Stage::Meeting(meeting, Some(pc)) => return self.met_pc(id, *meeting, pc, &m),
+            Stage::Meeting(meeting, None) => {
                 // one try a code: a wrong one ends it, so a short code cannot be guessed
                 let Some(code) = self.end_code() else { bail!("The code is no longer good. Your computer shows a new one.") };
                 // scanned, it carries the long secret; typed, it is the code itself
                 let Some(p) = self.phones.get_mut(&id) else { return Ok(()) };
                 let done = meeting.done(&self.key, if m["typed"] == true { code.code.as_bytes() } else { &code.secret }, &m);
                 let done = done.map(|(a, seal, open, met)| {
-                    p.stage = Stage::Asking(seal, open, met);
+                    p.stage = Stage::Asking(seal, open, met, None);
                     p.out.send(Got::Text(a.to_string()));
                 });
                 self.tell_settings();
@@ -840,23 +890,27 @@ impl Host {
     /// A phone is connected and known.
     fn enter(&mut self, id: u64, seal: seal::Seal, open: seal::Open, dev: String) -> Result<()> {
         // (it may have been removed since its first word)
-        ensure!(self.paired(&dev), End(REMOVED));
+        let pc = dev.strip_prefix("pc:").map(String::from);
+        ensure!(pc.as_ref().map_or_else(|| self.paired(&dev), |pc| self.lets_pc(pc)), End(REMOVED));
         if let Some(p) = self.phones.get_mut(&id) {
-            p.stage = Stage::In(Box::new(In { seal, open, dev: dev.clone(), at: None, home: Value::Null, home_at: Instant::now(), seen: true }));
+            p.stage = Stage::In(Box::new(In { seal, open, dev: dev.clone(), at: None, home: Value::Null, home_at: Instant::now(), seen: true, pc: pc.clone(), chats: HashMap::new(), rows: HashMap::new() }));
         }
         let url = self.way();
         if let Some(url) = &url {
             self.send(id, &json!({"t": "way", "url": url}));
         }
+        let (list, name) = pc.as_ref().map_or(("phones", dev.as_str()), |pc| ("pcs", pc.as_str()));
         self.keep(|v| {
-            if let Some(d) = v["phones"].as_array_mut().and_then(|l| l.iter_mut().find(|d| d["id"] == dev.as_str())) {
+            if let Some(d) = v[list].as_array_mut().and_then(|l| l.iter_mut().find(|d| d["id"] == name)) {
                 d["seen"] = json!(now());
-                if let Some(url) = url {
+                if let (Some(url), "phones") = (url, list) {
                     d["way"] = json!(url);
                 }
             }
         });
-        self.read_accounts(false);
+        if pc.is_none() {
+            self.read_accounts(false);
+        }
         self.read_list();
         self.dirty = true;
         self.tell_settings();
@@ -876,7 +930,8 @@ impl Host {
     /// Ends a connection, with why.
     fn refuse(&mut self, id: u64, why: &anyhow::Error) {
         if let Some(mut p) = self.phones.remove(&id) {
-            let v = json!({"t": "bye", "why": format!("{why:#}"), "end": why.is::<End>()});
+            // (`gone`: another computer forgets what it had of this one)
+            let v = json!({"t": "bye", "why": format!("{why:#}"), "end": why.is::<End>(), "gone": why.downcast_ref::<End>().is_some_and(|e| e.0 == pcs::PARTED)});
             match &mut p.stage {
                 Stage::In(i) => p.out.send(Got::Bytes(i.seal.seal(v.to_string().as_bytes()))),
                 Stage::Asking(s, ..) => p.out.send(Got::Bytes(s.seal(v.to_string().as_bytes()))),
@@ -890,6 +945,9 @@ impl Host {
     /// What a phone asks: this list, and nothing else.
     fn ask(&mut self, id: u64, v: &Value, more: &[u8]) -> Result<()> {
         let Some(Phone { stage: Stage::In(me), .. }) = self.phones.get_mut(&id) else { return Ok(()) };
+        if let Some(pc) = me.pc.clone() {
+            return self.ask_pc(id, &pc, v, more);
+        }
         let (key, rid, dev) = (text(v, "c"), v["rid"].clone(), me.dev.clone());
         ensure!(self.conf["phones"].as_array().into_iter().flatten().any(|d| d["id"] == dev.as_str()), End(REMOVED));
         let writes = self.conf["phones"].as_array().into_iter().flatten().any(|d| d["id"] == me.dev.as_str() && d["may"] != READ);
@@ -1063,9 +1121,17 @@ impl Host {
 
     /// Each phone gets what changed since it last heard.
     fn show(&mut self) {
+        let of = |pc: bool| self.phones.iter().filter(|(_, p)| matches!(&p.stage, Stage::In(i) if i.pc.is_some() == pc)).map(|(i, _)| *i).collect::<Vec<u64>>();
+        let (phones, computers) = (of(false), of(true));
+        if !computers.is_empty() {
+            let home = self.home_pc();
+            computers.into_iter().for_each(|id| self.show_pc(id, &home));
+        }
+        if phones.is_empty() {
+            return;
+        }
         let home = self.home();
-        let ids: Vec<u64> = self.phones.keys().copied().collect();
-        for id in ids {
+        for id in phones {
             let core = match self.phones.get(&id).map(|p| &p.stage) {
                 Some(Stage::In(i)) if i.seen => i.at.as_ref().and_then(|a| self.core_of(&a.0)),
                 _ => continue,
@@ -1113,7 +1179,7 @@ impl Host {
             b
         }).collect();
         // (`stays`: a phone that finds nobody here may guess why)
-        json!({"t": "home", "pc": self.name, "v": env!("CARGO_PKG_VERSION"), "stays": self.conf["closed"] == true, "running": running, "list": self.list,
+        json!({"t": "home", "pc": self.name, "v": env!("CARGO_PKG_VERSION"), "stays": self.conf["closed"] == true, "running": running, "list": self.list.iter().take(LISTED).collect::<Vec<_>>(),
             "limits": self.limits().map(|b| json!({"used": b["limits"], "at": b["limits_at"], "reset": b["limits_reset"]})),
             "start": self.conf["start"], "accounts": self.accounts, "read": self.accounts_at.map(|t| now() - t.elapsed().as_secs()), "reading": self.reading})
     }
@@ -1157,7 +1223,7 @@ impl Host {
     fn settings_view(&self) -> Value {
         let here: HashSet<&str> = self.phones.values().filter_map(|p| if let Stage::In(i) = &p.stage { Some(i.dev.as_str()) } else { None }).collect();
         let phones: Vec<Value> = self.conf["phones"].as_array().into_iter().flatten().map(|d| json!({"id": d["id"], "name": d["name"], "seen": d["seen"], "may": d["may"], "here": here.contains(d["id"].as_str().unwrap_or_default())})).collect();
-        let asks = self.phones.iter().find_map(|(id, p)| if let Stage::Asking(_, _, m) = &p.stage { Some(json!({"id": id, "name": m.name, "number": m.number})) } else { None });
+        let asks = self.phones.iter().find_map(|(id, p)| if let Stage::Asking(_, _, m, None) = &p.stage { Some(json!({"id": id, "name": m.name, "number": m.number})) } else { None });
         // `off`: null while phones can come, else why not ("" for now: it is just being opened)
         let site = relay_of(&self.conf);
         let off = match (self.direct(), &self.relay) {
@@ -1233,10 +1299,10 @@ impl Host {
             Some("pair_stop") => drop(self.end_code()),
             Some("allow") => {
                 let phone = v["phone"].as_u64().unwrap_or(0);
-                let Some(p) = self.phones.get_mut(&phone).filter(|p| matches!(p.stage, Stage::Asking(..))) else { bail!("That phone is gone. Show a new code.") };
+                let Some(p) = self.phones.get_mut(&phone).filter(|p| matches!(p.stage, Stage::Asking(.., None))) else { bail!("That phone is gone. Show a new code.") };
                 if v["yes"] != true {
                     self.refuse(phone, &End("Your computer said no.").into());
-                } else if let Stage::Asking(mut seal, open, met) = std::mem::replace(&mut p.stage, Stage::New) {
+                } else if let Stage::Asking(mut seal, open, met, _) = std::mem::replace(&mut p.stage, Stage::New) {
                     let dev = b64url(&seal::random::<12>());
                     update(&self.base, |c| {
                         let l = c["phones"].as_array_mut().context("no list of phones")?;
@@ -1305,11 +1371,11 @@ impl Host {
         }
         self.conf = load(&self.base);
         // none left and none on its way: nothing of it runs any more
-        if v["do"] != "look" && self.conf["phones"].as_array().is_none_or(Vec::is_empty) && self.pairing.is_none() && !self.phones.values().any(|p| matches!(p.stage, Stage::Asking(..) | Stage::Meeting(_))) {
+        if v["do"] != "look" && self.conf["phones"].as_array().is_none_or(Vec::is_empty) && self.pairing.is_none() && !self.phones.values().any(|p| matches!(p.stage, Stage::Asking(.., None) | Stage::Meeting(_, None))) {
             let _ = std::fs::remove_file(dir(&self.base).join(ON));
             self.offer = false;
-            // (the choice stays, for the next phone)
-            if self.conf["closed_by"].as_str().is_some_and(|b| !b.is_empty()) {
+            // (the choice stays, for the next phone; another computer that is let in still needs it)
+            if !pcs::lets_in(&self.conf) && self.conf["closed_by"].as_str().is_some_and(|b| !b.is_empty()) {
                 update(&self.base, |c| {
                     c["closed_by"] = json!("");
                     Ok(())
@@ -1415,9 +1481,9 @@ fn listed(base: &Path) -> Vec<Value> {
     let runs = automations::sessions(base);
     let mut rows: Vec<(u64, Value)> = crate::sessions_by_folder(base, &folders, false).into_iter().flat_map(|(f, l)| l.into_iter().map(move |e| (f, e)))
         .filter(|(_, e)| !automations::only_run(&runs, e))
-        .map(|(f, e)| (e.last_at, json!({"id": e.id, "ids": e.ids, "dir": crate::platform::plain(f), "title": if e.named { crate::short_resume_title(&e.first, true) } else { title(&e.first) }, "at": e.last_at, "n": e.messages, "model": e.model}))).collect();
+        .map(|(f, e)| (e.last_at, json!({"id": e.id, "ids": e.ids, "dir": crate::platform::plain(f), "title": if e.named { crate::short_resume_title(&e.first, true) } else { title(&e.first) }, "named": e.named, "at": e.last_at, "n": e.messages, "model": e.model}))).collect();
     rows.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
-    rows.truncate(LISTED);
+    rows.truncate(ALL);
     rows.into_iter().map(|(_, r)| r).collect()
 }
 

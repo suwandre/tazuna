@@ -2,11 +2,13 @@
 //! the host (host.rs), holds the paired phones and carries everything sealed (seal.rs); each running tazuna is linked to it
 //! on this computer (link.rs). Here: what is kept (`phone/phone.json`), and how the host starts.
 //!
-//! Nothing of it runs until a phone is set up: `phone/on` says that one is (or is being paired).
+//! Nothing of it runs until a phone is set up: `phone/on` says that one is (or is being paired). Another computer of the
+//! user's is let in by the same host (docs/COMPUTERS.md): `phone/pcs` says that one is linked.
 
 pub mod door;
 pub mod files;
 pub mod host;
+pub mod line;
 pub mod link;
 pub mod push;
 pub mod relay;
@@ -48,8 +50,9 @@ fn relay(base: &Path, to: Option<&str>) -> Result<String> {
             r.to_string()
         }
     };
+    // ("": none is wanted, not the one another computer has either: host/pcs.rs)
     update(base, |c| {
-        c["relay"] = if site.is_empty() { Value::Null } else { json!(site) };
+        c["relay"] = json!(site);
         Ok(())
     })?;
     if site.is_empty() {
@@ -60,6 +63,8 @@ fn relay(base: &Path, to: Option<&str>) -> Result<String> {
 
 /// The file that says a phone is set up.
 pub const ON: &str = "on";
+/// The file that says another of the user's computers is linked (sync.rs).
+pub const PCS: &str = "pcs";
 const KEPT: &str = "phone.json";
 
 pub fn dir(base: &Path) -> PathBuf {
@@ -118,6 +123,16 @@ pub fn wanted(base: &Path, cmd: &Value) -> Result<Option<Value>> {
         return Ok(None);
     }
     Ok(Some(none(base, &cmd["req"])))
+}
+
+/// Whether another computer of the user's is there to be let in: its host runs beside the user's tazunas then.
+pub fn beside(base: &Path, any: bool) {
+    let at = dir(base).join(PCS);
+    if any && !at.exists() {
+        let _ = platform::private_dir(&dir(base), true).and_then(|()| Ok(std::fs::write(at, "")?));
+    } else if !any {
+        let _ = std::fs::remove_file(at);
+    }
 }
 
 /// How things stand with no phone set up.
