@@ -1534,7 +1534,7 @@ mod tests {
     fn a_code_answers_few_first_words() {
         let mut h = host("few", json!([]));
         h.pairing = Some(Pairing { secret: vec![7; 16], code: "K7QF2M9X".into(), until: Instant::now() + CODE, asked: 0 });
-        let first = other::ask(&key()).0.to_string();
+        let first = other::ask(&key()).unwrap().0.to_string();
         let (to, rx) = channel::<Post>();
         h.on(Ev::Phone(5, Out::new(to, 5)));
         for n in 1..=ASKED {
@@ -1553,12 +1553,12 @@ mod tests {
         std::fs::write(dir(&h.base).join(ON), "").unwrap();
         let (to, rx) = channel::<Post>();
         h.on(Ev::Phone(5, Out::new(to.clone(), 5)));
-        h.on(Ev::Got(5, Got::Text(other::hello("lost").0.to_string())));
+        h.on(Ev::Got(5, Got::Text(other::hello("lost").unwrap().0.to_string())));
         assert!(told(&rx).unwrap()["e"].is_string());
         h.setting(1, &json!({"do": "remove", "phone": "lost"})).unwrap();
         assert!(!h.phones.contains_key(&5) && told(&rx).unwrap()["end"] == true, "its half of a hello goes too");
         // (and whatever way it had come: what is not on the list gets no answer)
-        let hello = other::hello("new");
+        let hello = other::hello("new").unwrap();
         h.on(Ev::Phone(6, Out::new(to, 6)));
         while rx.try_recv().is_ok() {}
         h.on(Ev::Got(6, Got::Text(hello.0.to_string())));
@@ -1580,7 +1580,7 @@ mod tests {
         h.on(Ev::Said(1, json!({"type": "brief", "id": "s1", "ids": ["s1"], "dir": "/x"})));
         let (to, rx) = channel::<Post>();
         h.on(Ev::Phone(5, Out::new(to, 5)));
-        let hello = other::hello("d");
+        let hello = other::hello("d").unwrap();
         h.on(Ev::Got(5, Got::Text(hello.0.to_string())));
         let (last, mut to_host, _) = hello.done(&me, &h.key.public(), &told(&rx).unwrap()).unwrap();
         h.on(Ev::Got(5, Got::Text(last.to_string())));

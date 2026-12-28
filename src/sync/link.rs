@@ -310,7 +310,7 @@ mod tests {
     /// Whoever knows the code meets the computer, as a browser does or a server that worked it out: what it shows and how it seals.
     fn meets(t: &mut Talk, code: &str) -> (Do, Option<(seal::Seal, seal::Open)>) {
         let me = key();
-        let asking = phone::ask(&me);
+        let asking = phone::ask(&me).unwrap();
         let Do::Answer(answer) = t.hear(&asking.0).unwrap() else { panic!("no answer") };
         let (word, asked) = asking.tell(&me, code.as_bytes(), "Safari on macOS", &answer).unwrap();
         let next = t.hear(&word).unwrap();
@@ -357,10 +357,10 @@ mod tests {
         let me = key();
         let mut t = talk(&me);
         for _ in 0..ASKED {
-            assert!(matches!(t.hear(&phone::ask(&key()).0).unwrap(), Do::Answer(_)));
+            assert!(matches!(t.hear(&phone::ask(&key()).unwrap().0).unwrap(), Do::Answer(_)));
             assert_eq!(t.hear(&json!({"t": "left"})).unwrap(), Do::Nothing);
         }
-        assert_eq!(t.hear(&phone::ask(&key()).0).unwrap(), Do::Another(None));
+        assert_eq!(t.hear(&phone::ask(&key()).unwrap().0).unwrap(), Do::Another(None));
         assert_eq!(meets(&mut talk(&me), "K7QF2M9Y").0, Do::Another(Some(json!({"t": "wrong"}))));
         assert!(talk(&me).take(vec![0; 64], KEY).is_err(), "a key before anybody was met");
     }
