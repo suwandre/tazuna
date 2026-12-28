@@ -213,12 +213,46 @@ pub(super) fn writes(language: &str, text: &str) -> bool {
         "Deno.Command", "Deno.run", "requests.post", "requests.put", "requests.patch", "requests.delete", "'POST'", "\"POST\"", "'PUT'", "\"PUT\"", "'DELETE'", "\"DELETE\"", "'PATCH'", "\"PATCH\""];
     // the ones whose functions stand without a dot or a bracket
     const BARE: &[&str] = &["unlink", "rename", "mkdir", "rmdir", "system", "exec", "qx", "symlink", "chmod", "chown", "truncate", "popen", "spawn", "fork", "shell_exec", "passthru", "proc_open", "syswrite"];
+    // what R and Julia write with
+    const OTHERS: &[&str] = &["system(", "system2(", "unlink(", "writeLines(", "write.", "saveRDS(", "file.remove(", "file.rename(", "file.copy(", "file.create(", "sink(", "run(`", "rm(", "write(", "mv(", "cp("];
     let bare = matches!(language, "perl" | "ruby" | "php");
-    PLAIN.iter().any(|m| text.contains(m))
+    let text = &renamed(text);
+    imports(text) || (matches!(language, "Rscript" | "julia") && OTHERS.iter().any(|m| text.contains(m))) || (text.contains("urlopen(") && text.contains("data=")) || PLAIN.iter().any(|m| text.contains(m))
         || opens(text)
         || (bare && (text.contains('`') || text.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| BARE.contains(&w))))
         // open(F, ">x"), open my $f, '>', 'x'
         || (language == "perl" && text.contains("open") && ["\">", "'>", "\"+<", "'+<", "\"|", "'|"].iter().any(|m| text.contains(m)))
+}
+
+/// "import os as o": its functions by the module's own name.
+fn renamed(text: &str) -> String {
+    text.split(['\n', ';']).filter_map(|l| l.trim().strip_prefix("import ")).flat_map(|l| l.split(',')).filter_map(|m| m.trim().split_once(" as ")).filter(|(m, _)| matches!(m.trim(), "os" | "shutil" | "posix"))
+        .fold(text.to_string(), |t, (m, n)| {
+            let (m, n) = (if m.trim() == "posix" { "os" } else { m.trim() }, format!("{}.", n.trim()));
+            t.rmatch_indices(&n).filter(|(i, _)| !t[..*i].ends_with(|c: char| c.is_alphanumeric() || c == '_' || c == '.')).fold(t.clone(), |out, (i, _)| format!("{}{m}.{}", &out[..i], &out[i + n.len()..]))
+        })
+}
+
+/// The functions that change something, taken out of their module: "from os import system", "const {rm} = require('fs')".
+fn imports(text: &str) -> bool {
+    const OS: &[&str] = &["*", "system", "popen", "remove", "unlink", "rename", "renames", "replace", "rmdir", "removedirs", "mkdir", "makedirs", "chmod", "chown", "symlink", "link", "truncate", "open", "write", "fork", "kill", "putenv"];
+    const FS: &[&str] = &["rm", "rmdir", "unlink", "rename", "mkdir", "cp", "chmod", "chown", "symlink", "link", "truncate", "open", "write", "mkdtemp"];
+    // ("system as s", "rm: gone")
+    let any = |names: &str, of: &[&str]| names.split([',', '(', ')', '{', '}']).filter_map(|n| n.split(|c: char| c.is_whitespace() || c == ':').find(|w| !w.is_empty())).any(|n| of.contains(&n) || (of == OS && ["exec", "spawn", "posix_spawn"].iter().any(|p| n.starts_with(p))));
+    let python = text.match_indices("from ").filter_map(|(i, _)| text[i + 5..].split_once(" import ")).any(|(module, names)| {
+        let names = if names.trim_start().starts_with('(') { names.split(')').next() } else { names.split(['\n', ';']).next() }.unwrap_or_default();
+        match module.trim() {
+            "os" | "posix" | "nt" => any(names, OS),
+            "shutil" => !names.trim().split(',').all(|n| matches!(n.trim(), "which" | "disk_usage" | "get_terminal_size")),
+            "pty" => true,
+            _ => false,
+        }
+    });
+    python || text.match_indices('}').any(|(i, _)| {
+        let behind = text[i + 1..].trim_start().trim_start_matches(['=', ' ']);
+        let module = behind.trim_start_matches("await ").trim_start_matches("import(").trim_start_matches("require(").trim_start_matches("from").trim_start();
+        ["fs", "node:fs"].iter().any(|m| module.get(1..).is_some_and(|r| r.strip_prefix(m).is_some_and(|r| r.starts_with(['\'', '"', '/'])))) && text[..i].rfind('{').is_some_and(|at| any(&text[at + 1..i], FS))
+    })
 }
 
 /// open(path, "w"), and path.open("w").
