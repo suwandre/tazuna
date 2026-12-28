@@ -60,7 +60,8 @@ What changes for you:
 - **The desktop app is quicker with a long history**, and closed conversations leave its memory.
 
 Also: keys never follow a provider's redirect to another address; a paste into the desktop's terminal is text alone; a command's output is kept to its first and last 8 MB in memory and to 256 MB on disk, for 14 days; a command does
-not run on when the part of tazuna that started it was killed; a line cut off in a log, by a full disk for one, costs that line alone; a phone opens a conversation in the mode it was left in.
+not run on when the part of tazuna that started it was killed; a line cut off in a log, by a full disk for one, costs that line alone; a phone opens a conversation in the mode it was left in; on
+Linux, another computer's answer shows up to 40 ms sooner, and a message sent right after that computer came back is no longer handed back.
 
 | 0.22.0 to 0.23.0, on a Mac | before | after |
 |---|--:|--:|
