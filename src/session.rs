@@ -331,6 +331,12 @@ pub struct FileChange {
     pub clean: bool,
 }
 
+/// A run's files where git had a word in it (a command wrote one, or its lines were counted): what the edit tools' steps do
+/// not say. [path, added, removed, bits: 1 rewritten, 2 uncounted, 4 clean] each.
+fn files_view(files: &[FileChange]) -> Option<Value> {
+    files.iter().any(|f| f.clean || f.uncounted).then(|| files.iter().map(|f| json!([f.path, f.added, f.removed, u8::from(f.rewritten) + 2 * u8::from(f.uncounted) + 4 * u8::from(f.clean)])).collect())
+}
+
 /// What all rounds of a message came to, under its last check: its answer, the fixes that failing checks asked for.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Whole {
@@ -1429,6 +1435,9 @@ impl Session {
                 if d.uncounted > 0 {
                     v["uncounted"] = json!(d.uncounted);
                 }
+                if let Some(f) = files_view(&d.changes) {
+                    v["changed"] = f;
+                }
                 if d.compaction {
                     v["compaction"] = json!(true);
                 }
@@ -1470,6 +1479,9 @@ impl Session {
                     "timed_out": v.timed_out, "cannot_run": v.cannot_run, "stopped": v.stopped, "output": cut(&v.output, 4000)});
                 if let Some(w) = &v.whole {
                     e["whole"] = json!({"fixes": w.fixes, "cost": w.cost, "plan": w.plan, "secs": w.secs, "estimate": w.estimate, "basis": w.basis.name()});
+                    if let Some(f) = files_view(&w.files) {
+                        e["whole"]["changed"] = f;
+                    }
                 }
                 e
             }

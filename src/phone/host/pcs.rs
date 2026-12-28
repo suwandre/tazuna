@@ -885,7 +885,9 @@ impl Host {
                 return self.beside(id, rid, move |b| Ok(json!(crate::search_conversations(&b, &dirs, q.trim()).unwrap_or_default())));
             }
             Some(op @ ("rename" | "hide")) => {
-                let r = if key.is_empty() || key.contains(['/', '\\']) || !self.list.iter().any(|r| r["id"] == key.as_str()) { Err(anyhow::anyhow!("That conversation is not on {} any more.", self.name)) } else {
+                // (one taken off the list is not in it: it can be put back)
+                let gone = op == "hide" && v["hidden"] == false && crate::conversation_names(&self.base)[key.as_str()]["hidden"] == true;
+                let r = if key.is_empty() || key.contains(['/', '\\']) || !gone && !self.list.iter().any(|r| r["id"] == key.as_str()) { Err(anyhow::anyhow!("That conversation is not on {} any more.", self.name)) } else {
                     let (field, value) = if op == "rename" { ("title", json!(text(v, "title").trim().chars().take(120).collect::<String>())) } else { ("hidden", json!(v["hidden"] != false)) };
                     crate::name_conversation(&self.base, &key, field, value)
                 };

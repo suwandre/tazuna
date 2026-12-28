@@ -33,6 +33,11 @@ impl Basis {
     }
 }
 
+/// `files_view`'s, back.
+fn files_of(v: &Value) -> Option<Vec<FileChange>> {
+    Some(v.as_array()?.iter().map(|f| { let (n, bits) = (|i: usize| f[i].as_u64().unwrap_or(0), f[3].as_u64().unwrap_or(0)); FileChange { path: f[0].as_str().unwrap_or_default().into(), added: n(1), removed: n(2), rewritten: bits & 1 > 0, uncounted: bits & 2 > 0, clean: bits & 4 > 0 } }).collect())
+}
+
 impl Need {
     fn from_name(n: &Value) -> Option<Self> {
         [Self::Key, Self::SignIn, Self::Claude, Self::Balance].into_iter().find(|x| n == x.name())
@@ -131,7 +136,8 @@ impl Session {
             Some("tool") => Block::Tool(self.tool_of(b, started, now_ms)),
             Some("done") => self.done_of(b),
             Some("verify") => {
-                let (files, w) = (self.files_since(self.asked_from()), &b["whole"]);
+                let w = &b["whole"];
+                let files = files_of(&w["changed"]).unwrap_or_else(|| self.files_since(self.asked_from()));
                 let whole = w.is_object().then(|| Whole { files, fixes: w["fixes"].as_u64().unwrap_or(0), cost: w["cost"].as_f64(), estimate: w["estimate"] == true, basis: Basis::from_name(&w["basis"]),
                     plan: w["plan"] == true, secs: w["secs"].as_f64().unwrap_or(0.0) });
                 Block::Verify(Verify { cmd: text(b, "cmd"), no_tests: b["no_tests"] == true, timed_out: b["timed_out"] == true, cannot_run: b["cannot_run"] == true, stopped: b["stopped"] == true,
@@ -191,7 +197,7 @@ impl Session {
         }
         Block::Done(Summary { ok: b["ok"] == true, secs: b["secs"].as_f64().unwrap_or(0.0), turns: b["turns"].as_u64().unwrap_or(0), cost: b["cost"].as_f64().unwrap_or(0.0), usage: usage_of(&b["usage"]),
             stopped: b["stopped"] == true, routed_chat: b["routed_chat"] == true, run_cost: b["run_cost"].as_f64(), run_usage: usage_of(&b["run_usage"]), bill, estimate: b["estimate"] == true,
-            basis: Basis::from_name(&b["basis"]), uncounted: b["uncounted"].as_u64().unwrap_or(0) as u32, sub_calls: b["sub_calls"].as_u64().unwrap_or(0) as usize, changes: self.run_changes(),
+            basis: Basis::from_name(&b["basis"]), uncounted: b["uncounted"].as_u64().unwrap_or(0) as u32, sub_calls: b["sub_calls"].as_u64().unwrap_or(0) as usize, changes: files_of(&b["changed"]).unwrap_or_else(|| self.run_changes()),
             tests: ran::at_the_end(&self.blocks, &self.cwd), compaction: b["compaction"] == true, ended_at: b["ended_at"].as_f64(), cut: false, need: Need::from_name(&b["need"]), settling: None })
     }
 

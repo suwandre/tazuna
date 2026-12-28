@@ -4757,7 +4757,7 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
             ("wheel, PgUp", "scroll the conversation (PgDn back down)"), ("drag", "select and copy"), ("click", "a line in full"),
             ("ctrl-s", "mouse off, for the terminal's own selection")]),
         ("In a list", &[("↑ ↓, a click", "mark a row"), ("enter", "take it (or click it once more; not in /rewind)"), ("esc", "close it; so does a click outside"),
-            ("p", "in /resume: pin a conversation, or not any more"), ("ctrl-x", "in /login: take a saved key out")]),
+            ("p", "in /resume: pin a conversation, or not any more"), ("tab", "in /resume: the chats of your next computer"), ("ctrl-x", "in /login: take a saved key out")]),
     ];
     let mut rows = vec![];
     for (head, keys) in parts {
@@ -8653,6 +8653,11 @@ fn run_live(
                     let list = resume_list(&base);
                     match text["/resume".len()..].trim() {
                         "" => {
+                            // (who there is may be a while old, or not known here yet: as the window looks, above)
+                            if sync::stale(&base) || sync::others_unclear(&base, 3) {
+                                let b = base.clone();
+                                std::thread::spawn(move || sync::send(&b));
+                            }
                             others.open(&base, None);
                             (resume_pick, resume_name, resume_file, resume_filter, resume_gone) = (Some((list, 0)), None, None, None, vec![]);
                         }

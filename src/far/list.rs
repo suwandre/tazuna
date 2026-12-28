@@ -175,7 +175,7 @@ impl Others {
             rows: rows.iter().map(|r| format!("{}\t{}\t{}\t{}", short(r.at), if r.n > 0 { format!("{} msg", r.n) } else { String::new() }, crate::short_resume_title(&r.title, true), if r.model.is_empty() { String::new() } else { ui::model_short(&r.model) })).collect(),
             groups: rows.iter().map(|r| r.of.clone()).collect(), shut: rows.iter().map(|r| r.shut).collect(), selected: self.sel.min(rows.len().saturating_sub(1)),
             rename: self.name.clone(), gone: self.gone.len(), filter: self.filter.clone(), total: total.max(rows.len()), computers, computer: self.at, about: self.about(c, rows.is_empty()),
-            open: opens(c), asked: c["may"] == "asks", writes: c["may"] == "write" && c["on"] != false, ..Default::default()
+            open: opens(c), asked: c["may"] == "asks", able: c["able"] == true, writes: c["may"] == "write" && c["on"] != false, ..Default::default()
         }
     }
 

@@ -1234,6 +1234,8 @@ pub struct SessionsPanel {
     /// it shows them here; else it was asked for them, and shows the number this one shows
     pub open: bool,
     pub asked: bool,
+    /// it can be asked: its tazuna was heard of
+    pub able: bool,
     /// they can be answered, renamed and removed from here, and new ones started
     pub writes: bool,
 }
@@ -2396,7 +2398,7 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
         (None, Some(_), true, _) => "esc clears search".into(),
         (None, Some(_), ..) => "type to filter   ↑↓ move   enter opens   esc clears search".into(),
         (None, None, true, true) => "u puts it back   esc closes".into(),
-        (None, None, true, false) if far => format!("{}{next}esc closes", match () { _ if p.asked => "c takes it back   ", _ if !p.open => "enter asks   ", _ if p.writes => "n new   ", _ => "" }),
+        (None, None, true, false) if far => format!("{}{next}esc closes", match () { _ if p.asked => "c takes it back   ", _ if !p.open => if p.able { "enter asks   " } else { "" }, _ if p.writes => "n new   ", _ => "" }),
         (None, None, true, false) => format!("{next}esc closes"),
         (None, None, false, gone) if far => format!("↑↓ move   enter opens   {next}{}/ find   {}esc closes", if gone { "u puts it back   " } else { "" }, if p.writes { "n new   r renames   d removes   " } else { "" }),
         (None, None, false, gone) => format!("↑↓ move   enter opens   {next}{}/ find   p {}   r renames   m moves   d removes   esc closes",
@@ -10650,120 +10652,71 @@ mod tests {
         term.draw(|f| { let a = draw(f, &Session::new("", ""), &live_view()); assert!(a.picker.is_none() && a.hits.is_empty()); }).unwrap();
     }
 
-    /// Not a check: the frames of the clickable preview (`OUT=FILE cargo test computers_preview -- --ignored`), drawn by the
-    /// program itself: `/resume` on each computer with each row chosen, and the chats it opens.
+    /// `/resume` with the user's other computers over it: which one's list it is, what is said of that one, and only the keys
+    /// that do something there.
     #[test]
-    #[ignore]
-    fn computers_preview() {
-        use serde_json::{Value, json};
-        const W: u16 = 112;
-        const H: u16 = 32;
-        let color = |c: Color| match c { Color::Rgb(r, g, b) => json!(format!("#{r:02x}{g:02x}{b:02x}")), _ => Value::Null };
-        let cells = |b: &ratatui::buffer::Buffer| -> Value {
-            (0..H).map(|y| {
-                let mut runs: Vec<(String, Value)> = vec![];
-                for x in 0..W {
-                    let c = &b[(x, y)];
-                    let (mut fg, mut bg) = (c.fg, c.bg);
-                    if c.modifier.contains(Modifier::REVERSED) { std::mem::swap(&mut fg, &mut bg); }
-                    let style = json!([color(fg), color(bg), u8::from(c.modifier.contains(Modifier::BOLD)) + 2 * u8::from(c.modifier.contains(Modifier::ITALIC))]);
-                    match runs.last_mut() { Some((t, s)) if *s == style => t.push_str(c.symbol()), _ => runs.push((c.symbol().to_string(), style)) }
-                }
-                runs.into_iter().map(|(t, s)| json!([t, s[0], s[1], s[2]])).collect::<Value>()
-            }).collect()
+    fn resume_shows_the_other_computers_and_the_keys_that_work_there() {
+        let shown = |p: SessionsPanel, w: u16, h: u16| {
+            let (mut term, mut hits) = (ratatui::Terminal::new(ratatui::backend::TestBackend::new(w, h)).unwrap(), vec![]);
+            term.draw(|f| hits = draw(f, &Session::new("", ""), &View { sessions: Some(p), ..live_view() }).hits).unwrap();
+            (term.backend().buffer().clone(), hits)
         };
-        let say = |s: &mut Session, t: &str, at: f64| s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "text", "text": t}]}}), at);
-        let step = |s: &mut Session, id: &str, name: &str, input: Value, at: f64, out: Option<(&str, f64)>| {
-            s.apply(&json!({"type": "assistant", "message": {"content": [{"type": "tool_use", "id": id, "name": name, "input": input}]}}), at);
-            if let Some((o, end)) = out { s.apply(&json!({"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": id, "content": o}]}}), end); }
-        };
-        let end = |s: &mut Session, at: f64, cost: f64| s.apply(&json!({"type": "result", "subtype": "success", "result": "", "total_cost_usd": cost, "duration_ms": at, "num_turns": 2,
-            "usage": {"input_tokens": 900, "cache_read_input_tokens": 16_000, "cache_creation_input_tokens": 0, "output_tokens": 300}}), at);
-        let start = |prompt: &str, on: bool, dir: &str| { let mut s = Session::new(prompt, "high"); (s.model, s.cwd) = ("claude-opus-5-6".into(), dir.into()); s.on = on.then(|| crate::session::On { name: "PC 1".into(), ..Default::default() }); s };
-        // PC 1's chat at work: `n` of its steps
-        let prices = |n: usize| {
-            let mut s = start("Import the supplier's new price list. It is in Downloads. Tell me what went up by more than 10%.", true, "C:\\code\\price-watch");
-            step(&mut s, "a", "Bash", json!({"command": "Get-Item ~\\Downloads\\prices-2027.xlsx"}), 1000.0, Some(("prices-2027.xlsx  1.4 MB", 1200.0)));
-            step(&mut s, "b", "Read", json!({"file_path": "src/import.py"}), 1500.0, Some(("def load(path):", 1600.0)));
-            say(&mut s, "The price now comes per pack, with the pack size beside it. The importer would have read a pack's price as a piece's, so I teach it the pack size first.", 4000.0);
-            step(&mut s, "c", "Bash", json!({"command": "python -m pytest tests/test_import.py"}), 5000.0, Some(("9 passed in 3.8s", 9100.0)));
-            step(&mut s, "d", "Bash", json!({"command": "python -m price_watch import prices-2027.xlsx"}), 10_000.0, (n > 0).then_some(("4,120 rows, 0 errors", 36_000.0)));
-            if n > 0 { step(&mut s, "e", "Bash", json!({"command": "python -m price_watch compare --over 10"}), 37_000.0, (n > 1).then_some(("37 parts", 51_000.0))); }
-            if n > 1 { say(&mut s, "All 4,120 rows are in. **37 parts went up by more than 10%**, most of them cables:\n\n| Part | Was | Is now | |\n|---|---:|---:|---:|\n| HDMI cable, 2 m | €4.10 | €5.90 | +44% |\n| 60 mm fan | €3.20 | €4.05 | +27% |\n| USB-C sockets | €0.38 | €0.46 | +21% |\n\nThe whole list is in `reports/over-10.csv`.", 58_000.0); end(&mut s, 58_000.0, 0.22); }
-            s
-        };
-        let stock = |answered: Option<bool>| {
-            let mut s = start("Tidy up the old stock tables. Remove the ones nothing uses any more.", true, "C:\\code\\inventory");
-            (s.model, s.effort) = ("deepseek-v4.1-flash".into(), "high".into());
-            step(&mut s, "a", "Bash", json!({"command": "rg -n \"stock_old|stock_2024\" --type py"}), 1000.0, Some(("(nothing found)", 1300.0)));
-            step(&mut s, "b", "Bash", json!({"command": "sqlite3 inventory.db .tables"}), 1500.0, Some(("parts  stock  stock_2024  stock_old  suppliers", 1600.0)));
-            say(&mut s, "Nothing reads `stock_old` or `stock_2024`: no code, no view, no trigger. I made a copy of the database first (`inventory-before.db`).", 4000.0);
-            let drop = "sqlite3 inventory.db \"drop table stock_old; drop table stock_2024;\"";
-            step(&mut s, "c", "Bash", json!({"command": drop}), 5000.0, answered.map(|y| (if y { "" } else { "declined" }, 5400.0)));
-            if let Some(yes) = answered { say(&mut s, if yes { "Both are gone, and the program starts and counts as before. The copy stays in `inventory-before.db` until you delete it." } else { "I left both tables as they are." }, 7000.0); end(&mut s, 7000.0, 0.002); }
-            s
-        };
-        let minimum = || {
-            let mut s = start("Which parts are under their minimum?", true, "C:\\code\\inventory");
-            step(&mut s, "a", "Bash", json!({"command": "sqlite3 inventory.db < queries/below_minimum.sql"}), 1000.0, Some(("14 rows", 1200.0)));
-            say(&mut s, "Fourteen, and three of them are empty:\n\n| Part | In stock | Minimum |\n|---|---:|---:|\n| M3 screws, 8 mm | 0 | 500 |\n| 60 mm fan | 0 | 12 |\n| USB-C sockets | 0 | 40 |\n| Heat sinks | 6 | 20 |\n\nThe other ten miss only a few. The fans take the longest to come: 16 days the last time.", 8000.0);
-            end(&mut s, 9000.0, 0.06); s
-        };
-        let slow = || {
-            let mut s = start("Why is the CI build so slow? Give me the top three fixes.", false, "/Users/you/api-gateway");
-            step(&mut s, "a", "Read", json!({"file_path": ".github/workflows/ci.yml"}), 1000.0, Some(("name: CI", 1100.0)));
-            step(&mut s, "b", "Bash", json!({"command": "gh run list --limit 20 --json databaseId,conclusion"}), 1500.0, Some(("20 runs", 3900.0)));
-            say(&mut s, "Most of it is spent before the first test starts:\n\n1. **Cache the npm store**, keyed on the lock file. It saves about a minute.\n2. **Run the type check beside the tests.** They share nothing.\n3. **Split the slowest test file**, `gateway.e2e.test.js`: 31 s on its own.\n\nTogether that is about 230 s down to 120.", 30_000.0);
-            end(&mut s, 38_000.0, 0.31); s
-        };
-        let off = |mut s: Session| { s.on = Some(crate::session::On { name: "PC 1".into(), off: Some("just now".into()), ..Default::default() }); s };
-        let here = [("needs you", "2m", 2, "Bump the TLS library to the latest minor", "DeepSeek V4.1"), ("newest first", "now", 3, "The retry test fails on CI but passes here", "DeepSeek V4.1"), ("newest first", "3h", 1, "Why is the CI build so slow?", "Opus 5.6"),
-            ("newest first", "5h", 1, "Do you remember yesterday, when we fixed the refund rounding?", "Opus 5.6"), ("newest first", "1d", 4, "Refunds are off by a cent on some orders", "Opus 5.6")];
-        let there = [("needs you", "3m", 1, "Tidy up the old stock tables", "DeepSeek V4.1"), ("working", "now", 1, "Import the supplier's new price list", "Opus 5.6"), ("newest first", "3h", 2, "Which parts are under their minimum?", "Opus 5.6"),
-            ("newest first", "1d", 1, "A quiet fan curve for this PC", "Qwen3.8 27B"), ("newest first", "2d", 1, "Is my graphics driver up to date?", "Qwen3.8 27B"), ("newest first", "3d", 5, "Tell me by email when a price drops", "Opus 5.6")];
-        // (`left`: what still goes on there: nothing asks, nothing works)
-        let list = |at: usize, sel: usize, how: &str| {
-            let (off, open) = (how == "off", at == 0 || matches!(how, "on" | "off"));
-            let rows: Vec<_> = if at == 0 { here.to_vec() } else { there.to_vec() }.into_iter().map(|r| if off && at == 1 { ("newest first", if r.0 == "working" { "now" } else { r.1 }, r.2, r.3, r.4) } else { r }).collect();
-            let mut rows = if open { rows } else { vec![] };
-            if off && at == 1 { rows.swap(0, 1); }
-            SessionsPanel { rows: rows.iter().map(|r| format!("{}\t{} msg\t{}\t{}", r.1, r.2, r.3, r.4)).collect(), groups: rows.iter().map(|r| r.0.to_string()).collect(), selected: sel, total: rows.len(),
-                computers: vec![Computer { name: "This Mac".into(), ..Default::default() }, Computer { name: "PC 1".into(), off, asks: how == "on", works: false }], computer: at,
-                about: match (at, how) {
-                    (0, _) => "Enter resumes on the last model. c starts fresh with a summary.",
-                    (_, "on") => "They run on PC 1. Enter opens one live, tab goes back to this Mac.",
-                    (_, "off") => "PC 1 is offline, last seen just now. What you opened here before can still be read.",
-                    (_, "new") => "PC 1's chats are not open to this Mac yet. They stay on PC 1 and run there; you read and answer them here. Enter asks PC 1.",
-                    _ => "Say yes on PC 1. It shows this number too: 4 7 2",
-                }.into(),
-                asked: how == "asks",
-                shut: rows.iter().map(|r| off && at == 1 && !["Import", "Which", "A quiet"].iter().any(|w| r.3.starts_with(w))).collect(), ..Default::default() }
-        };
-        let mut out = serde_json::Map::new();
-        for light in [false, true] {
-            LIGHT_ON.store(light, std::sync::atomic::Ordering::Relaxed);
-            for design in [Design::Zen, Design::Cockpit] {
-                let mut all = serde_json::Map::new();
-                let mut put = |name: String, s: &Session, v: &View| { all.insert(name, cells(&frame(s, v, W, H).0)); };
-                let base = || View { design, last_here: None, ..live_view() };
-                let home = slow();
-                put("home".into(), &home, &base());
-                for (at, how, n) in [(0, "on", 5), (0, "off", 5), (0, "new", 5), (0, "asks", 5), (1, "on", 6), (1, "off", 6), (1, "new", 1), (1, "asks", 1)] {
-                    for sel in 0..n { put(format!("list {at} {how} {sel}"), &home, &View { sessions: Some(list(at, sel, how)), ..base() }); }
-                }
-                for n in 0..3 { let s = prices(n); let t = [20_000.0, 44_000.0, 60_000.0][n];
-                    for i in 0..if n < 2 { 8 } else { 1 } { put(format!("prices {n} {i}"), &s, &View { clock_ms: t + 125.0 * f64::from(i), ..base() }); }
-                    put(format!("prices {n} off"), &off(prices(n)), &View { clock_ms: t, ..base() }); }
-                let ask = "bash: sqlite3 inventory.db \"drop table stock_old; drop table stock_2024;\"";
-                put("stock ask".into(), &stock(None), &View { asking: Some(ask.into()), ask_by: "on PC 1".into(), clock_ms: 9000.0, ..base() });
-                put("stock off".into(), &off(stock(None)), &View { clock_ms: 9000.0, ..base() });
-                for (n, y) in [("yes", true), ("no", false)] { put(format!("stock {n}"), &stock(Some(y)), &View { clock_ms: 9000.0, ..base() }); put(format!("stock {n} off"), &off(stock(Some(y))), &View { clock_ms: 9000.0, ..base() }); }
-                put("minimum on".into(), &minimum(), &base());
-                put("minimum off".into(), &off(minimum()), &base());
-                out.insert(format!("{} {}", if design == Design::Zen { "zen" } else { "cockpit" }, if light { "light" } else { "dark" }), Value::Object(all));
+        let panel = |at: usize, rows: usize, f: &dyn Fn(&mut SessionsPanel)| {
+            let make = || { let mut p = SessionsPanel { rows: (0..rows).map(|i| format!("now\t{i} msg\tChat {i}\tOpus 5.6")).collect(), groups: vec!["shop".into(); rows], shut: vec![false; rows], total: rows, computer: at, about: "What is said of it.".into(),
+                computers: vec![Computer { name: "This Mac".into(), asks: true, ..Default::default() }, Computer { name: "PC 1".into(), works: true, ..Default::default() }, Computer { name: "Laptop".into(), off: true, ..Default::default() }], ..Default::default() }; f(&mut p); p };
+            let mut all = vec![];
+            for (w, h) in [(112, 30), (60, 24), (34, 12)] {
+                let (b, hits) = shown(make(), w, h);
+                let text = (0..h).map(|y| (0..w).map(|x| b[(x, y)].symbol()).collect::<String>()).collect::<Vec<_>>().join("\n");
+                // each computer is there to click on, where its name stands
+                let places: Vec<String> = hits.iter().filter_map(|(r, h)| matches!(h, Hit::Group(_)).then(|| (r.x..r.right()).map(|x| b[(x, r.y)].symbol()).collect::<String>())).collect();
+                assert_eq!(places.len(), 3, "{w}: {text}");
+                assert!(places[1].contains("PC 1") && places[2].contains("Laptop"), "{places:?}");
+                all.push(text);
             }
+            all.remove(0)
+        };
+        let keys = |t: &str| t.lines().find(|l| l.contains("esc closes")).unwrap_or_default().to_string();
+        let t = panel(0, 2, &|_| {});
+        assert!(keys(&t).contains("tab the next computer") && keys(&t).contains("p pins") && t.contains("Chat 1"), "{t}");
+        let t = panel(1, 2, &|p| (p.open, p.writes) = (true, true));
+        assert!(["enter opens", "n new", "r renames", "d removes", "/ find"].iter().all(|k| t.contains(k)) && !keys(&t).contains("p pins"), "{t}");
+        let t = panel(1, 2, &|p| p.open = true);
+        assert!(keys(&t).contains("enter opens") && !["n new", "r renames", "d removes"].iter().any(|k| t.contains(k)), "only read: {t}");
+        let t = panel(1, 0, &|p| p.able = true);
+        assert!(keys(&t).contains("enter asks") && t.contains("What is said of it."), "{t}");
+        let t = panel(1, 0, &|_| {});
+        assert!(!keys(&t).contains("enter") && keys(&t).contains("tab the next computer"), "one that can't be asked yet: {t}");
+        let t = panel(1, 0, &|p| (p.asked, p.able) = (true, true));
+        assert!(keys(&t).contains("c takes it back") && !keys(&t).contains("enter"), "{t}");
+        let t = panel(1, 0, &|p| (p.open, p.writes, p.gone) = (true, true, 1));
+        assert!(t.contains("u puts it back"), "{t}");
+        // nothing linked: as it always was
+        let (b, hits) = shown(SessionsPanel { rows: vec!["now\t1 msg\tA\tOpus 5.6".into()], groups: vec![String::new()], total: 1, ..Default::default() }, 112, 30);
+        let t: String = (0..30).map(|y| (0..112).map(|x| b[(x, y)].symbol()).collect::<String>() + "\n").collect();
+        assert!(!t.contains("computer") && !hits.iter().any(|h| matches!(h.1, Hit::Group(_))), "{t}");
+    }
+
+    /// Another computer asks to see the chats here: the number and the keys are there at every size, over whatever is open.
+    #[test]
+    fn a_computer_that_asks_stands_in_front_of_everything() {
+        for (w, h) in [(112, 30), (60, 24), (40, 14), (30, 10)] {
+            let v = View { asks_here: Some(pcs::AsksHere { name: "PC 1".into(), number: "472 915".into(), ask: serde_json::json!(1), since: std::time::Instant::now() }), sessions: Some(SessionsPanel { rows: vec!["now\t1 msg\tA chat\tOpus 5.6".into()], groups: vec![String::new()], total: 1, ..Default::default() }), ..live_view() };
+            let (b, _) = frame(&Session::new("", ""), &v, w, h);
+            let t: String = (0..h).map(|y| (0..w).map(|x| b[(x, y)].symbol()).collect::<String>() + "\n").collect();
+            let flat = t.replace(['│', '\n'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(flat.contains("Does PC 1 show this number?") && flat.contains("472 915") && flat.contains("y ") && flat.contains("r only read"), "{w}x{h}: {t}");
+            assert!(!t.contains("A chat"), "{w}x{h}: {t}");
         }
-        LIGHT_ON.store(false, std::sync::atomic::Ordering::Relaxed);
-        std::fs::write(std::env::var("OUT").expect("OUT"), Value::Object(out).to_string()).unwrap();
+    }
+
+    /// A folder of another computer has its own words: a Windows path on a Mac, and a file's place in it.
+    #[test]
+    fn a_folder_that_is_on_another_computer_is_named_as_it_is_there() {
+        assert_eq!(rel_to("C:\\code\\shop", "C:\\code\\shop\\src\\a.rs"), "src\\a.rs");
+        assert_eq!(rel_to("/work/shop", "/work/shop/src/a.rs"), "src/a.rs");
+        assert_eq!(rel_to("/work/shop", "/work/shopping/a.rs"), "/work/shopping/a.rs", "only at a folder's end");
+        assert_eq!(repo_path("C:\\code\\shop", "C:\\code\\shop\\src\\a.rs"), "src/a.rs", "one file, however it is written");
+        assert_eq!(repo_path("/no/such/folder", "/no/such/folder/src/a.rs"), "src/a.rs");
     }
 }

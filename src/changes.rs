@@ -634,10 +634,18 @@ pub fn one(cwd: &Path, path: &str, from: Option<&str>) -> Result<Vec<String>> {
     let Some(f) = repo.diff(&args, new.as_ref(), ALONE, ALONE)?.into_iter().find(|f| f.path == path) else {
         return Ok(vec!["the same as in the last commit".into()]);
     };
-    let mode = |starts: &str| f.line(starts).map(text);
-    let mut said = vec![];
-    if let Some(from) = &f.from {
-        said.push(format!("renamed from {from}"));
+    Ok(lines(&f.text(), f.left_out.then_some((f.added, f.removed))))
+}
+
+/// The same from git's text of the one file (what another computer sends of its own, far/term.rs); `left_out`: the lines added
+/// and removed, where they are too many to be in it.
+pub fn lines(patch: &str, left_out: Option<(u64, u64)>) -> Vec<String> {
+    let at = if patch.starts_with("@@ ") { 0 } else { patch.find("\n@@ ").map_or(patch.len(), |i| i + 1) };
+    let (head, pieces) = patch.split_at(at);
+    let mode = |starts: &str| head.lines().find_map(|l| l.strip_prefix(starts));
+    let (from, mut said) = (mode("rename from "), vec![]);
+    if let Some(from) = from {
+        said.push(format!("renamed from {}", name(from.as_bytes())));
     }
     if mode("new file mode ").is_some() {
         said.push("new file".into());
@@ -652,18 +660,16 @@ pub fn one(cwd: &Path, path: &str, from: Option<&str>) -> Result<Vec<String>> {
             _ => format!("its mode went from {a} to {b}"),
         });
     }
-    if f.is_binary() {
+    if mode("Binary files ").is_some() || mode("GIT binary patch").is_some() {
         said.push("binary file".into());
-    } else if f.left_out {
-        said.push(format!("+{} −{}, too much to show here", f.added, f.removed));
-    } else if f.hunks.is_empty() {
-        said.push(if f.from.is_some() { "its lines as they were" } else { "no lines changed" }.into());
+    } else if let Some((added, removed)) = left_out {
+        said.push(format!("+{added} −{removed}, too much to show here"));
+    } else if pieces.is_empty() {
+        said.push(if from.is_some() { "its lines as they were" } else { "no lines changed" }.into());
     }
     let mut out: Vec<String> = if said.is_empty() { vec![] } else { vec![said.join(", ")] };
-    for h in &f.hunks {
-        out.extend(text(&h.raw).lines().map(String::from));
-    }
-    Ok(out)
+    out.extend(pieces.lines().map(String::from));
+    out
 }
 
 /// What a revert took out, to put it back: its patch, and the index's entries of its paths before it.

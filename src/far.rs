@@ -292,7 +292,9 @@ impl Far {
             _ if READS.contains(&op) || WRITES.contains(&op) => {
                 if self.on == Some(true) {
                     let d = if op == "refresh_model_list" { json!({"op": "models"}) } else { cmd.clone() };
-                    out.host.push(self.talk(d, json!({"op": op})));
+                    // (which one could not be looked at is said with why)
+                    let req = if op == "review" { json!({"op": op, "scope": cmd["scope"], "file": cmd["file"]}) } else { json!({"op": op}) };
+                    out.host.push(self.talk(d, req));
                 } else if op == "review" {
                     // (who waits for it is told)
                     out.window.push(json!({"type": "review", "scope": cmd["scope"], "turn": cmd["turn"], "path": cmd["path"], "file": cmd["file"], "text": "", "error": format!("{} cannot be reached now.", self.name)}));
@@ -434,7 +436,7 @@ impl Far {
                     }
                 } else if let (Some(op), Some(why)) = (req["op"].as_str(), error) {
                     if op == "review" {
-                        out.window.push(json!({"type": "review", "text": "", "error": why}));
+                        out.window.push(json!({"type": "review", "scope": req["scope"], "file": req["file"], "text": "", "error": why}));
                     } else {
                         self.note(why);
                     }

@@ -16,7 +16,7 @@ const AGAIN: Duration = Duration::from_millis(1500);
 /// A mode just picked is shown until the other computer says it.
 const MODE: Duration = Duration::from_secs(3);
 /// tazuna's commands that are about this computer or this screen: they do what they always do. (`exit`, `quit`: main.rs.)
-const HERE: [&str; 15] = ["keys", "help", "?", "vim", "copy", "usage", "changelog", "update", "upgrade", "sync", "phone", "automations", "exit", "quit", "desktop"];
+const HERE: [&str; 14] = ["keys", "help", "?", "vim", "copy", "usage", "changelog", "update", "upgrade", "sync", "phone", "automations", "exit", "quit"];
 /// The ones that are done there, beside what the agent there takes.
 const THERE: [&str; 8] = ["back", "diff", "effort", "mode", "model", "new", "resume", "rewind"];
 
@@ -110,6 +110,13 @@ pub struct Away {
     began: HashMap<String, Instant>,
     sub: Option<Sub>,
     rewind: Option<usize>,
+    /// the files that changed there as that computer counts them, each one's diff by its git once it was asked for, and the
+    /// ones that are asked for since something changed
+    told: HashSet<String>,
+    diffs: HashMap<String, Vec<String>>,
+    diffs_asked: HashSet<String>,
+    /// an answer came that is on the screen
+    drew: bool,
     /// `/model` or `/effort` (true) waits for the list of models there
     wants: Option<bool>,
     pick: Option<Picker>,
@@ -132,7 +139,7 @@ impl Away {
         far.changed = true;
         let pc = far.pc.clone();
         Some(Self { far, pc, s: Session::new("", ""), ed, place: Place { since_ms, ..Default::default() }, shown: false, came: Came::default(), up: false, now_ms: since_ms, seen: 0, top: Value::Null, names: vec![], files: vec![], named: false, typed: None, asked: None, confirm: false,
-            answered: Value::Null, mode: None, tasks: None, began: HashMap::new(), sub: None, rewind: None, wants: None, pick: None, out: a.host, back: vec![] })
+            answered: Value::Null, mode: None, tasks: None, began: HashMap::new(), sub: None, rewind: None, told: HashSet::new(), diffs: HashMap::new(), diffs_asked: HashSet::new(), drew: false, wants: None, pick: None, out: a.host, back: vec![] })
     }
 
     pub fn name(&self) -> String {
@@ -198,6 +205,7 @@ impl Away {
 
     /// What an op there was answered with, as the window gets it.
     fn line(&mut self, v: &Value) {
+        self.drew = true;
         match v["type"].as_str() {
             Some("send_rejected") => self.back.push(text(v, "text")),
             Some("complete") => {
@@ -221,6 +229,16 @@ impl Away {
                 }
                 w["from"] = json!(if from == 0 { 0 } else { from + 1 });
                 x.s.take_view(&w, &[], &mut x.came, self.now_ms);
+            },
+            Some("review") => if let Some(f) = v["file"].as_str() {
+                let left_out = v["files"][0]["left_out"].is_u64().then(|| (v["files"][0]["added"].as_u64().unwrap_or(0), v["files"][0]["removed"].as_u64().unwrap_or(0)));
+                match (v["error"].as_str(), text(v, "text")) {
+                    (Some(why), _) => drop(self.diffs.insert(f.into(), vec![why.into()])),
+                    // (it is in the last commit by now: what the tools wrote stays, where they did)
+                    (_, t) if t.is_empty() && left_out.is_none() => drop(self.diffs.insert(f.into(), vec![])),
+                    (_, t) => drop(self.diffs.insert(f.into(), crate::changes::lines(&t, left_out))),
+                }
+                self.changed();
             },
             _ => {}
         }
@@ -255,16 +273,18 @@ impl Away {
         for t in std::mem::take(&mut self.back) {
             self.ed.untake(t);
         }
-        let mut news = false;
+        let mut news = std::mem::take(&mut self.drew);
         if let Some((mut v, beside)) = self.far.said() {
             news = true;
             self.s.take_view(&v, &beside, &mut self.came, now_ms);
             let wrote = |b: &Value| b["running"] != true && matches!(b["name"].as_str().map(ui::short_name), Some("edit" | "write" | "Edit" | "Write" | "MultiEdit" | "NotebookEdit"));
-            if v["from"] == 0 || v["blocks"].as_array().is_some_and(|b| b.iter().any(wrote)) {
+            let wrote = v["from"] == 0 || v["blocks"].as_array().is_some_and(|b| b.iter().any(wrote));
+            v.as_object_mut().map(|o| ["blocks", "calls", "subagents"].iter().for_each(|k| drop(o.remove(*k))));
+            let was = std::mem::replace(&mut self.top, v);
+            if wrote || ["files", "changes"].iter().any(|k| was[*k] != self.top[*k]) {
+                self.diffs_asked.clear();
                 self.changed();
             }
-            v.as_object_mut().map(|o| ["blocks", "calls", "subagents"].iter().for_each(|k| drop(o.remove(*k))));
-            self.top = v;
         }
         let on = self.on();
         if self.s.on.as_ref() != Some(&on) {
@@ -273,12 +293,41 @@ impl Away {
         (news, self.question(), self.pick.take())
     }
 
+    /// The files this conversation changed: as its computer counts them, and what the agent's tools wrote beside those. None
+    /// is looked for here (main.rs `diff_of`): each has something to say in place of its diff until that comes.
     fn changed(&mut self) {
         let name = self.name();
-        self.place.changed = crate::with_tools(vec![], &self.s);
-        for d in self.place.changed.iter_mut().filter_map(|c| c.diff.as_mut()).filter_map(|d| d.first_mut()) {
-            *d = format!("as the agent wrote it on {name}");
+        // (a terminal there has its own list; a window a list for each turn)
+        let files: Vec<&Value> = self.list("files").collect();
+        let files = if files.is_empty() { self.list("changes").filter(|t| t["undone"] != true).flat_map(|t| t["files"].as_array().into_iter().flatten()).collect() } else { files };
+        let mut all: Vec<ui::Changed> = vec![];
+        for f in files {
+            let (path, added, removed) = (text(f, "path"), f["added"].as_u64().unwrap_or(0), f["removed"].as_u64().unwrap_or(0));
+            match all.iter_mut().find(|c| c.path == path) {
+                Some(c) => (c.added, c.removed) = (c.added + added, c.removed + removed),
+                None => all.push(ui::Changed { path, from: None, added, removed, diff: None }),
+            }
         }
+        self.told = all.iter().map(|c| c.path.clone()).collect();
+        for mut w in ui::written_by_tools(&self.s, &[]) {
+            if let Some(d) = w.diff.as_mut().and_then(|d| d.first_mut()) {
+                *d = format!("as the agent wrote it on {name}");
+            }
+            // (the tools name it from the folder, git from the repository's)
+            match all.iter_mut().find(|c| c.path == w.path || c.path.strip_suffix(&w.path).is_some_and(|r| r.ends_with('/'))) {
+                Some(c) => c.diff = w.diff,
+                None => all.push(w),
+            }
+        }
+        for c in &mut all {
+            match self.diffs.get(&c.path) {
+                Some(d) if !d.is_empty() => c.diff = Some(d.clone()),
+                Some(_) => drop(c.diff.get_or_insert_with(|| vec!["the same as in the last commit".into()])),
+                None => drop(c.diff.get_or_insert_with(|| vec![if self.far.on == Some(true) { format!("asking {name}…") } else { format!("{name} cannot be reached now") }])),
+            }
+        }
+        all.sort_by_key(|c| ui::is_generated(&c.path));
+        self.place.changed = all;
     }
 
     fn on(&self) -> On {
@@ -354,11 +403,23 @@ impl Away {
         v.mode = self.mode.as_ref().map_or_else(|| s.mode.clone(), |m| m.0.clone());
         v.cant_run = None;
         v.last_here = None;
+        if self.wants.is_some() {
+            v.toast = Some((format!("asking {} for its models…", self.name()), Instant::now()));
+        }
         let rows = self.tasks();
         v.running = rows.iter().filter(|r| r.0).map(|r| r.1.clone()).collect();
         v.bg_running = v.running.len();
         self.tasks = self.tasks.map(|i| i.min(rows.len().saturating_sub(1)));
         v.tasks = self.tasks.filter(|_| self.sub.is_none()).map(|i| ui::TasksPanel { selected: i, rows: rows.into_iter().map(|r| r.1).collect() });
+        // the diff that is looked at: its git's, asked for once
+        if let Some(p) = &mut v.diff && let Some(c) = v.changed.get(p.selected) {
+            if self.far.on == Some(true) && self.told.contains(&c.path) && self.diffs_asked.insert(c.path.clone()) {
+                self.send(json!({"op": "review", "scope": "uncommitted", "file": c.path}));
+            }
+            if c.diff.as_ref().is_some_and(|d| *d != p.diff) {
+                p.diff = c.diff.clone().unwrap_or_default();
+            }
+        }
         v.rewind = self.rewind.map(|i| ui::RewindPanel { items: self.points(s).into_iter().map(|p| p.1).collect(), selected: i, far: true });
     }
 
@@ -424,6 +485,13 @@ impl Away {
     /// A key, before the message box and the transcript get it.
     pub fn key(&mut self, k: &Key, s: &mut Session, ed: &mut Editor, v: &mut View) -> Did {
         let stop = k.ctrl && matches!(k.code, KeyCode::Char('c' | 'd'));
+        // (the list of models is on its way: whoever goes on typing, or esc, wants it no more)
+        if self.wants.take().is_some() {
+            v.toast = None;
+            if k.code == KeyCode::Esc {
+                return Did::Yes;
+            }
+        }
         if let (Some(i), false) = (self.rewind, stop) {
             let points = self.points(s);
             let last = points.len().saturating_sub(1);
@@ -621,7 +689,6 @@ impl Away {
                 } else {
                     self.wants = Some(word == "effort");
                     self.send(json!({"op": "models"}));
-                    v.toast = Some((format!("asking {} for its models…", self.name()), Instant::now()));
                 }
             }
             "rewind" => match self.points(s).len() {
@@ -634,6 +701,8 @@ impl Away {
                 let t = format!("/{w} {rest}").trim().to_string();
                 self.send(json!({"op": "send", "text": t, "draft": {"text": t}}));
             }
+            // (what it hands over is a chat of this computer's)
+            "desktop" => self.say(&format!("tazuna Desktop shows {}'s chats too: choose it over the sidebar", self.name())),
             w if session::OWN_COMMANDS.contains(&w) => self.no(format!("That is only done on {} itself.", self.name())),
             w => {
                 let near = all.iter().min_by_key(|c| crate::edit_distance(w, c)).filter(|c| crate::edit_distance(w, c) <= 2);

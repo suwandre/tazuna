@@ -138,6 +138,12 @@ try {
   await until("in both lists", async () => (await sessions(m, dir)).list[0].first === "The shop's import");
   m.say({ op: "computers", do: "rename", id: PC, c: "nobody", title: "x", req: 42 });
   await until("one that is not there has none", () => m.heard.moved?.req === 42 && m.heard.moved.ok === false && /not on/.test(m.heard.moved.error));
+  m.say({ op: "computers", do: "hide", id: PC, c: id, hidden: true, req: 43 });
+  await until("taken off its list", async () => m.heard.moved?.req === 43 && m.heard.moved.ok && !(await sessions(m, dir)).list.length);
+  m.say({ op: "computers", do: "hide", id: PC, c: id, hidden: false, req: 44 });
+  await until("and put back", async () => m.heard.moved?.req === 44 && m.heard.moved.ok && (await sessions(m, dir)).list[0]?.first === "The shop's import");
+  m.say({ op: "computers", do: "hide", id: PC, c: "nobody", hidden: false, req: 45 });
+  await until("not one that was never there", () => m.heard.moved?.req === 45 && m.heard.moved.ok === false);
 
   // a new one there, from here
   const n = farWindow(pc.repo);
