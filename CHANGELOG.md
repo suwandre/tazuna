@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## 0.28.0 (not released): a model that hears listens for yours
+## 0.29.0 (not released): a model that hears listens for yours
 
 What changes for you:
 
@@ -45,9 +45,9 @@ Sixteen made recordings with 32 known details, each twice, judged blind by Opus 
 | what it adds to a conversation | nothing, byte for byte | 233 tokens |
 | switched on in a running conversation | | nothing is read again: all 3,838 tokens came from the cache |
 
-| | 0.27.0 | 0.28.0 |
+| | 0.28.0 | 0.29.0 |
 |---|---:|---:|
-| binary, both built here with the phone's page | 11,591,968 bytes | SIZE |
+| binary, both built here with the phone's page | SIZE | SIZE |
 ## Not released: a gap in a recording is one
 
 Fixed (desktop): tazuna said a recording of a page's sounds had gaps when nothing was missing, and could miss a real one. A page that is busy hands its sound over a little late, and that was taken for a gap. Now only sound that was really lost counts.
