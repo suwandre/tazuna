@@ -18,6 +18,11 @@ const SAYS = {
     [null, { for: "hear what the page plays", do: [{ do: "open", on: "localhost:4871/sound.html" }, { do: "listen" }, { do: "click", on: "Click" }, { do: "click", on: "Tone" }] }],
     [null, { for: "keep the sounds", do: [{ do: "save", files: ["s1", "heard"], text: "assets" }] }],
     ["The click is in `assets/click.wav`, all of it in `assets/heard.wav`.", null]],
+  ears: [
+    [null, { for: "record what the page plays", do: [{ do: "open", on: "localhost:4871/sound.html" }, { do: "listen" }, { do: "click", on: "Tone" }] }],
+    [null, { tool: "hear", path: "heard", question: "Does the tone fall?" }],
+    [null, { tool: "hear", path: "heard-7" }],
+    ["The tone falls, as it should.", null]],
   save: [[null, { for: "save the sound", do: [{ do: "open", on: "localhost:4871" }, { do: "design" }, { do: "save", files: ["/a.mp3"], text: "assets" }] }], ["Saved it.", null]],
 };
 const flat = (c) => (typeof c === "string" ? c : (c ?? []).map((p) => p.text ?? (/image/.test(p.type ?? "") ? "[picture]" : "")).join(" ")), first = (m) => flat(m.content).trim().split(/\s/)[0].toLowerCase();
@@ -26,9 +31,15 @@ const model = (log) => createServer(async (q, r) => {
   const json = (o) => { const b = JSON.stringify(o); r.writeHead(200, { "content-type": "application/json", "content-length": Buffer.byteLength(b) }); r.end(b); };
   if (q.method === "GET") return json({ object: "list", data: [{ id: "stand-in", object: "model", context_length: 200000 }] });
   let b = ""; for await (const c of q) b += c; b = JSON.parse(b);
+  // (who listens for it, asked with a recording: what came along is kept by its size, a WAV or not)
+  const sound = Array.isArray(b.messages?.[0]?.content) && b.messages[0].content.find((c) => c.type === "input_audio")?.input_audio;
+  if (sound) {
+    const w = Buffer.from(sound.data, "base64"); appendFileSync(log, JSON.stringify({ heard: { wav: w.toString("latin1", 0, 4) === "RIFF", rate: w.readUInt32LE(24), secs: (w.length - 44) / 2 / w.readUInt32LE(24), asks: b.messages[0].content[0].text }, tools: [], last: [] }) + "\n");
+    return json({ id: "x", choices: [{ index: 0, message: { role: "assistant", content: "0.1 s: A buzzy tone that falls quickly.\n\n**Answer:** Yes, it falls." }, finish_reason: "stop" }], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } });
+  }
   const ms = b.messages ?? []; appendFileSync(log, JSON.stringify({ home: JSON.stringify(ms[0]).match(/home-\w+/)?.[0], tools: (b.tools ?? []).map((t) => t.function.name), last: ms.slice(-3) }) + "\n");
   const at = ms.findLastIndex((m) => m.role === "user" && first(m) in SAYS), script = at < 0 ? [["Hello.", null]] : SAYS[first(ms[at])], [say, does] = script[Math.min(ms.slice(at).filter((m) => m.role === "tool").length, script.length - 1)];
-  const delta = { role: "assistant", content: say ?? "", ...(does ? { tool_calls: [{ index: 0, id: `c${ms.length}`, type: "function", function: { name: "browser", arguments: JSON.stringify(does) } }] } : {}) }, usage = { prompt_tokens: 1000, completion_tokens: 20, total_tokens: 1020 }, finish_reason = does ? "tool_calls" : "stop";
+  const delta = { role: "assistant", content: say ?? "", ...(does ? { tool_calls: [{ index: 0, id: `c${ms.length}`, type: "function", function: { name: does.tool ?? "browser", arguments: JSON.stringify({ ...does, tool: undefined }) } }] } : {}) }, usage = { prompt_tokens: 1000, completion_tokens: 20, total_tokens: 1020 }, finish_reason = does ? "tool_calls" : "stop";
   if (!b.stream) return json({ id: "x", choices: [{ index: 0, message: delta, finish_reason }], usage });
   r.writeHead(200, { "content-type": "text/event-stream" }); for (const e of [{ id: "x", choices: [{ index: 0, delta, finish_reason: null }] }, { id: "x", choices: [{ index: 0, delta: {}, finish_reason }], usage }]) r.write(`data: ${JSON.stringify(e)}\n\n`); r.end("data: [DONE]\n\n");
 });

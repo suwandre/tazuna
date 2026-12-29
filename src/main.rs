@@ -8502,7 +8502,7 @@ fn run_live(
                 if text == "/listen" || text.starts_with("/listen ") {
                     let arg = text["/listen".len()..].trim();
                     let all = app_catalog().unwrap_or_default();
-                    match arg.parse::<usize>().ok().and_then(|n| hear::listed(&all).into_iter().nth(n.wrapping_sub(1))) {
+                    match arg.parse::<usize>().ok().and_then(|n| hear::numbered(&all, n)) {
                         Some(e) => {
                             v.toast = Some((format!("Playing {} a test sound", e.name), Instant::now()));
                             let tx = status_tx.clone();
@@ -8512,7 +8512,7 @@ fn run_live(
                             });
                         }
                         None => {
-                            let no = match arg { "on" | "off" => hear::set_on(arg == "on").err(), "" => None, _ => Some(format!("there is no {arg} in the list")) };
+                            let no = match arg { "on" | "off" => hear::set_on(arg == "on").err(), "" => None, "1" => Some("This is the list: /listen and a number picks from it.".into()), _ => Some(format!("There is no {arg} in the list.")) };
                             v.list = Some(info_panel("listen", hear::panel(&all, no.as_deref()).into_iter().map(|(l, dim)| (l, if dim { ui::Tone::Dim } else { ui::Tone::Plain })).collect()));
                         }
                     }

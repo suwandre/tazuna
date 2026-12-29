@@ -237,6 +237,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     if (cmd === "op" && args.msg.op === "recall") return keep({ recall: args.msg.on });
     // who listens (src/lib/hearing.ts): a model is played a test sound first; through Mortera it never arrives (`__EARS_MS__`: how long)
     if (cmd === "op" && args.msg.op === "ears") {
+      window.__SENT__.push([cmd, args]);
       const E = window.__EARS__, again = () => T.invoke("op", { tid: args.tid, msg: { op: "settings" } });
       if (args.msg.on !== undefined) { E.on = args.msg.on; again(); return null; }
       const r = E.routes.find((x) => x.id === args.msg.pick); E.trying = r.id; again();
@@ -1147,8 +1148,9 @@ T.invoke = async (cmd, args) => {
 // a model that listens for one that cannot hear (src/lib/hearing.ts): who can, and a conversation "h1" of the project with what
 // was heard: window.__HEARING__.moment("listening" | "done" | "failed"). The sounds are made here, as `heard_data` gives them.
 window.__EARS__ = { on: false, pick: null, trying: null, routes: [
-  { id: "antseed:gpt-6.3-astra", name: "GPT-6.3 Astra", via: "Antseed", price: 0.007, tried: null, score: [28, 32] },
-  { id: "mortera:gemini-helium", name: "Gemini Helium", via: "Mortera", price: 0.001, tried: null, score: [25, 32] },
+  { id: "subrouter:gpt-6-3-astra", name: "GPT-6.3 Astra", via: "SubRouter", price: 0.0002, tried: null, score: [31, 32] },
+  { id: "antseed:gpt-6.3-astra", name: "GPT-6.3 Astra", via: "Antseed", price: 0.0002, tried: null, score: [31, 32] },
+  { id: "mortera:gemini-helium", name: "Gemini Helium", via: "Mortera", price: 0.0008, tried: null, score: [26, 32] },
   { id: "mortera:gemini-4-argon", name: "Gemini 4 Argon", via: "Mortera", price: 0.003, tried: null, score: [23, 32] },
   { id: "mortera:gpt-6.3-astra", name: "GPT-6.3 Astra", via: "Mortera", price: 0.001, tried: null }] };
 (() => { const T = window.__TAURI_INTERNALS__; if (!T?.cbs) return; const inv = T.invoke.bind(T), emit = T.emit.bind(T);
@@ -1159,7 +1161,7 @@ window.__EARS__ = { on: false, pick: null, trying: null, routes: [
     t(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); t(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true); v.setUint32(24, r, true); v.setUint32(28, r * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); t(36, "data"); v.setUint32(40, n * 2, true);
     for (let i = 0; i < n; i++) { let x = 0; tones.forEach(([a, b, at, long, fades], k) => { const p = (i / r - at) / long; if (p < 0 || p >= 1) return; ph[k] += (a * (b / a) ** p) / r; x += (ph[k] % 1 < 0.5 ? 0.22 : -0.22) * (fades ? (1 - p) ** 1.5 : 1); }); v.setInt16(44 + i * 2, x * 32767, true); }
     return v.buffer; };
-  const head = "Heard by GPT-6.3 Astra through Antseed, $0.007. It can mishear a detail; what is measured is exact.\n";
+  const head = "Heard by GPT-6.3 Astra through SubRouter, $0.00017. It can mishear a detail; what is measured is exact.\n";
   const hear = (id, path, question, result, more = {}) => ({ kind: "tool", id, name: "mcp__tazuna_window__hear", input: { path: `${P}/${path}`, question }, result: result && head + result, error: false, secs: result ? 4.2 : 1.4, running: !result, ...more });
   const run = (id, command, result) => ({ kind: "tool", id, name: "Bash", input: { command }, result, error: false, secs: 0.3, running: false });
   const ask = { kind: "prompt", text: "Make a jump and a coin sound for the game, and check that they sound right." }, q1 = "Does it sound like a light jump? Is anything harsh or cut off?";
@@ -1170,12 +1172,17 @@ window.__EARS__ = { on: false, pick: null, trying: null, routes: [
   const edit = { kind: "tool", id: "he", name: "Edit", input: { file_path: `${P}/tools/sounds.py`, old_string: "sweep(720, 170)", new_string: "sweep(300, 940, fade=0.2)" }, result: "ok", error: false, secs: 0.1, running: false };
   const end = [{ kind: "text", live: false, text: "Both sounds are in `sounds/`, made by `tools/sounds.py`.\n\nThe first jump was wrong: it fell in pitch and ended with a click. I turned it round and let it fade, and it was heard as a light, playful jump. The coin was right at once.\n\n- [sounds/jump.wav](sounds/jump.wav)\n- [sounds/coin.wav](sounds/coin.wav)" },
     { kind: "done", ok: true, secs: 41, turns: 8, cost: 0.093, usage: u(3100, 0, 41_000, 2100), stopped: false }];
-  const failed = { ...hear("h1", "sounds/jump.wav", q1), running: false, error: true, secs: 6, result: "Not heard: the recording did not reach GPT-6.3 Astra through Antseed this time. Nothing is known about how it sounds; the user can choose another listener in Settings." };
-  const at = { listening: [ask, write, run("hr", "python3 tools/sounds.py", "2 files"), hear("h1", "sounds/jump.wav", q1)], failed: [ask, write, run("hr", "python3 tools/sounds.py", "2 files"), failed],
-    done: [ask, write, run("hr", "python3 tools/sounds.py", "2 files"), h1, edit, run("hs", "python3 tools/sounds.py", "2 files"), h2, h3, ...end] };
+  // paid to the listener beside the plan's calls: a row's price of its own, and a line
+  const paid = { ...end[1], run_cost: 0.093, model: "claude-opus-5-6", plan: true, provider: null, price_m: [5, 0.5, 25], heard: [["SubRouter", 0.00051]] };
+  const calls = [1, 2, 3, 4, 5, 6, 7, 8].map((block) => ({ block, fresh: 390, cached: 5125, out: 262, cost: block === 8 ? 0.01199 : 0.0115, first_ms: 900, tps: 60, total_ms: 3400, model: "claude-opus-5-6", estimate: true, plan: true }));
+  const failed = { ...hear("h1", "sounds/jump.wav", q1), running: false, error: true, secs: 6, result: "Not heard: the recording did not reach GPT-6.3 Astra through SubRouter. Nothing is known about how it sounds; the user can choose another listener in Settings." };
+  // what the browser recorded, and not kept any more
+  const page = { ...hear("hp", "x", undefined, "Measured: 3 s, peak -9 dB, average -20 dB\n0 s: A slow piano tune.\n1.8 s: A bell, once."), input: { path: "heard" } };
+  const at = { page: [{ kind: "prompt", text: "What does the page play?" }, page, { kind: "text", live: false, text: "A slow piano tune, and a bell." }, end[1]], listening: [ask, write, run("hr", "python3 tools/sounds.py", "2 files"), hear("h1", "sounds/jump.wav", q1)], failed: [ask, write, run("hr", "python3 tools/sounds.py", "2 files"), failed],
+    done: [ask, write, run("hr", "python3 tools/sounds.py", "2 files"), h1, edit, run("hs", "python3 tools/sounds.py", "2 files"), h2, h3, end[0], paid] };
   const base = { type: "view", from: 0, model: "claude-opus-5-6", effort: "high", cwd: P, profile: "repo", mode: "auto", activity: "Done", cost: 0.093, usage: u(3100, 0, 41_000, 2100), turns: 8, context: 24_300, context_window: 200_000, changes: [], edit_points: [], calls: [], subagents: [], tasks: [] };
   let tid = null, moment = "done";
-  const show = (m) => { moment = m ?? moment; if (tid) T.view(tid, { ...base, session_id: "h1", activity: moment === "listening" ? "Tool" : "Done", blocks: at[moment] }); };
+  const show = (m) => { moment = m ?? moment; if (tid) T.view(tid, { ...base, session_id: "h1", activity: moment === "listening" ? "Tool" : "Done", calls: moment === "done" ? calls : [], blocks: at[moment] }); };
   window.__HEARING__ = { moment: show };
   T.invoke = async (cmd, args) => {
     if (cmd === "heard_data") { const t = [h1, h2, h3].find((t) => t.result === args.told); if (!t) throw "it is not kept any more"; return wav(SOUNDS[t.id]); }

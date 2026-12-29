@@ -4453,7 +4453,9 @@ pub fn recap(s: &Session, git: &[Changed]) -> Option<String> {
         let (added, removed) = files.iter().fold((0, 0), |(a, r), f| (a + f.1, r + f.2));
         parts.push(format!("{} changed +{added} −{removed}", files_n(files.len())));
     }
-    let known: Vec<(f64, bool)> = runs.iter().filter_map(|d| d.run_cost.map(|c| (c, d.bill.as_ref().is_some_and(|b| b.plan)))).collect();
+    // (what listened to a recording is paid for, on a plan too)
+    let known: Vec<(f64, bool)> = runs.iter().filter_map(|d| d.run_cost.map(|c| (d, c, d.heard.iter().map(|h| h.1).sum::<f64>())))
+        .flat_map(|(d, c, heard)| [(c - heard, d.bill.as_ref().is_some_and(|b| b.plan)), (heard, false)]).collect();
     let about = near(runs.iter().any(|d| d.estimate || d.run_cost.is_none()), Basis::of_sum(runs.iter().copied()));
     let (paid, plan): (f64, f64) = (known.iter().filter(|k| !k.1).map(|k| k.0).sum(), known.iter().filter(|k| k.1).map(|k| k.0).sum());
     let plans: Vec<(String, bool)> = runs.iter().filter_map(|d| d.bill.as_ref()).filter_map(|b| Some((b.plan_name()?.to_string(), b.unpriced_plan()))).collect();
@@ -4981,6 +4983,10 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
                             out.push((Line::from(Span::styled(format!("  … +{} more calls", tcalls.len() - 12), st(th.faint))), vec![Span::raw("  ")]));
                         }
                     }
+                }
+                // what listened to a recording is in the sum and in no call; paid on a plan too (hear.rs)
+                for (via, c) in &d.heard {
+                    out.push((Line::from(Span::styled(format!("  {} of it for listening, paid to {via}", usd(*c)), st(th.dim))), vec![Span::raw("  ")]));
                 }
                 let who = d.bill.as_ref().and_then(|b| b.provider.as_deref()).unwrap_or("the provider");
                 let from = match d.basis {
@@ -10007,7 +10013,7 @@ mod tests {
         let mut s = Session::new("", "medium");
         assert_eq!(recap(&s, &[]), None);
         let file = |path: &str, added: u64, removed: u64| crate::session::FileChange { path: path.into(), added, removed, ..Default::default() };
-        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, ok: true, secs, turns: 1, compaction: false,
+        let run = |secs: f64, cost: Option<f64>, plan: bool, changes: Vec<crate::session::FileChange>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, heard: vec![], ok: true, secs, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: cost, run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0, changes,
             bill: Some(crate::session::Bill { model: "m".into(), plan, provider: None, price_m: None, providers: vec![] }) });
         s.blocks.extend([run(60.0, Some(0.01), false, vec![file("notes.txt", 3, 0)]), run(90.0, Some(0.03), true, vec![file("main.rs", 1, 1)]), run(90.0, Some(0.02), false, vec![])]);
@@ -10028,7 +10034,7 @@ mod tests {
     fn plan_money_names_its_plan() {
         assert_eq!([plan_word("Mistral Vibe"), plan_word("Alibaba Coding Plan China"), plan_word("MiniMax Plan"), plan_word("Xiaomi Token Plan Europe")],
             ["on Mistral Vibe plan", "on Alibaba Coding Plan China", "on MiniMax Plan", "on Xiaomi Token Plan Europe"]);
-        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, ok: true, secs: 60.0, turns: 1, compaction: false,
+        let run = |cost: f64, provider: Option<&str>, price_m: Option<(f64, f64, f64)>| Block::Done(crate::session::Summary { ended_at: None, tests: None, cut: false, need: None, settling: None, heard: vec![], ok: true, secs: 60.0, turns: 1, compaction: false,
             cost: 0.0, usage: Default::default(), stopped: false, routed_chat: false, run_cost: Some(cost), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,
             changes: vec![], bill: Some(crate::session::Bill { model: "m".into(), plan: true, provider: provider.map(String::from), price_m, providers: vec![] }) });
         let mut s = Session::new("", "medium");
@@ -10036,6 +10042,12 @@ mod tests {
         assert_eq!(recap(&s, &[]).as_deref(), Some("tazuna   1 turn   $0.05 on Mistral Vibe plan   1 min"));
         s.blocks.push(run(0.4, None, Some((4.0, 0.4, 20.0))));
         assert_eq!(recap(&s, &[]).as_deref(), Some("tazuna   2 turns   $0.45 on plans   2 min"));
+        // a recording listened to on the way is paid for: not the plan's
+        if let Some(Block::Done(d)) = s.blocks.last_mut() { (d.run_cost, d.heard) = (Some(0.42), vec![("SubRouter".into(), 0.02)]); }
+        assert_eq!(recap(&s, &[]).as_deref(), Some("tazuna   2 turns   $0.02 + $0.45 on plans   2 min"));
+        let open = View { design: Design::Zen, expand_all: true, ..live_view() };
+        let rows = rows_of(&frame(&s, &open, 100, 40).0);
+        assert!(rows.iter().filter(|r| r.trim() == "$0.02 of it for listening, paid to SubRouter").count() == 1, "{}", rows.join("\n"));
         let mut k = Session::new("", "medium");
         k.blocks.push(run(0.0, Some("Kimi Code"), None));
         assert_eq!(recap(&k, &[]).as_deref(), Some("tazuna   1 turn   on Kimi Code plan   1 min"));
@@ -10287,7 +10299,7 @@ mod tests {
         let mut sd = Session::new("", "medium");
         sd.blocks.push(Block::Done(crate::session::Summary {
             tests: None,
-            ended_at: None, cut: false, need: None, settling: None, ok: true, secs: 2.0, turns: 1, compaction: false, cost: 0.0, usage: Default::default(), stopped: false,
+            ended_at: None, cut: false, need: None, settling: None, heard: vec![], ok: true, secs: 2.0, turns: 1, compaction: false, cost: 0.0, usage: Default::default(), stopped: false,
             routed_chat: false, run_cost: Some(0.0), run_usage: Default::default(), estimate: false, basis: Default::default(), uncounted: 0, sub_calls: 0,
             changes: vec![crate::session::FileChange { path: "src/calc.py".into(), added: 1, removed: 2, ..Default::default() }], bill: None,
         }));

@@ -202,7 +202,8 @@ impl Session {
         Block::Done(Summary { ok: b["ok"] == true, secs: b["secs"].as_f64().unwrap_or(0.0), turns: b["turns"].as_u64().unwrap_or(0), cost: b["cost"].as_f64().unwrap_or(0.0), usage: usage_of(&b["usage"]),
             stopped: b["stopped"] == true, routed_chat: b["routed_chat"] == true, run_cost: b["run_cost"].as_f64(), run_usage: usage_of(&b["run_usage"]), bill, estimate: b["estimate"] == true,
             basis: Basis::from_name(&b["basis"]), uncounted: b["uncounted"].as_u64().unwrap_or(0) as u32, sub_calls: b["sub_calls"].as_u64().unwrap_or(0) as usize, changes: files_of(&b["changed"]).unwrap_or_else(|| self.run_changes()),
-            tests: ran::at_the_end(&self.blocks, &self.cwd), compaction: b["compaction"] == true, ended_at: b["ended_at"].as_f64(), cut: false, need: Need::from_name(&b["need"]), settling: None })
+            tests: ran::at_the_end(&self.blocks, &self.cwd), compaction: b["compaction"] == true, ended_at: b["ended_at"].as_f64(), cut: false, need: Need::from_name(&b["need"]), settling: None,
+            heard: b["heard"].as_array().into_iter().flatten().filter_map(|h| Some((h[0].as_str()?.to_string(), h[1].as_f64()?))).collect() })
     }
 
     /// A notice; a call that is tried again says so in one sentence, and the screen counts to its next try.

@@ -92,6 +92,7 @@ export type ViewBlock =
       /** `run_cost` is tazuna's estimate at list prices (nobody reported it: a stopped turn, a hard stop, a crash);
        * `uncounted`: tries the provider may have billed that are not in it (empty replies sent again, timed-out ones) */
       estimate?: boolean; uncounted?: number;
+      /** what recordings listened to on the way cost, by who was paid (hear.rs): in `run_cost`, in none of the calls, paid on a plan too */ heard?: [string, number][];
       /** on a provider that names neither who answered nor the cost (SubRouter): the account's balance before and after, or
        * the cheapest price there */ basis?: "balance" | "at_least" | "rest_next";
       /** how this turn was paid, as it ran (a receipt takes nothing from the conversation's model of now): the model's id,

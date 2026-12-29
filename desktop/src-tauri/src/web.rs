@@ -1153,6 +1153,7 @@ fn files(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
         // (what was heard has names of its own: s1, heard)
         let heard = app.state::<Web>().tab(tid, |t| t.heard.iter().find(|k| k.id == asked).cloned());
         let got = match heard.as_ref().map(|k| sound(app, tid, k)) {
+            None if recording(asked) => Err("there is no such recording (any more): listen again".into()),
             None => bring(app, tid, &base, asked),
             Some(Err(Ok(url))) => bring(app, tid, &base, &url),
             Some(Err(Err(e))) => Err(e),
@@ -1169,6 +1170,12 @@ fn files(app: &AppHandle, tid: &str, m: &Value) -> Result<Value, String> {
         out.push(done.unwrap_or_else(|e: String| json!({"url": asked, "error": e})));
     }
     Ok(json!({"files": out}))
+}
+
+/// heard, heard-2, s1: a name listen gives (the core's `is_recorded`), never a page's address.
+fn recording(name: &str) -> bool {
+    let n = |r: &str| !r.is_empty() && r.len() < 5 && r.bytes().all(|b| b.is_ascii_digit());
+    name == "heard" || name.strip_prefix("heard-").is_some_and(n) || name.strip_prefix('s').is_some_and(n)
 }
 
 /// What is at an address, and the name of its file: by tazuna itself, or through the page.

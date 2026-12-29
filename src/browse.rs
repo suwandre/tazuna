@@ -72,7 +72,7 @@ pub struct Browse {
     /** the reply these belong to */ run: u64,
     /** a page opened by this very call: what its numbers named before, as far as it was told, and what they name now */ renewed: Option<(Vec<(u64, String)>, Vec<(u64, String)>)>,
     /** what was pressed last by a point of its picture, a frame or a drawing: its number, what it is called, and whether something was done there since it was looked at */ blind: Option<(u64, String, bool)>,
-    /** whether a model that hears is there for the asking (hear.rs), and whether it was said how the user gets one */ pub ears: bool, ears_said: bool,
+    /** whether a model that hears is there for the asking (hear.rs), and whether it was said how the user gets one */ ears: bool, ears_said: bool,
     /** calls since the page was told whole: what was told long ago may be out of the model's sight by now */ since: u32,
 }
 
@@ -1302,6 +1302,8 @@ pub struct Desk {
     run: AtomicU64,
     used: AtomicBool,
     forget: AtomicU8,
+    /// `Browse::ears`, as the process that asks has it.
+    ears: AtomicBool,
 }
 
 impl Desk {
@@ -1337,6 +1339,7 @@ impl Desk {
             }
             _ => *page = Browse::default(),
         }
+        page.ears = self.ears.load(SeqCst);
         // (their yes to a press was for that reply)
         if page.run != run {
             (page.run, page.yes, page.refused) = (run, None, None);
@@ -1486,7 +1489,7 @@ pub fn message(desk: &Arc<Desk>, request: &Value, mode: &str, project: &Path, st
             let (input, mode, project) = (m["params"]["arguments"].clone(), mode.to_string(), project.to_path_buf());
             let w = Window { desk: desk.clone(), say, run: desk.run.load(SeqCst) };
             std::thread::spawn(move || {
-                w.desk.page.lock().unwrap_or_else(std::sync::PoisonError::into_inner).ears = has.ears;
+                w.desk.ears.store(has.ears, SeqCst);
                 let (content, failed) = w.desk.call(&input, &mode, &project, w.run, &w);
                 (w.say)(answer(json!({"content": content, "isError": failed}), &n));
             });
@@ -1962,6 +1965,18 @@ mod tests {
         desk.forget(true);
         read(&desk);
         assert!(desk.page.lock().unwrap().sites.is_empty());
+        // what a page played: who can listen to it is known from the first call of a conversation on; where nobody can, how
+        // the user gets somebody is said once
+        f.say.borrow_mut().insert("heard", json!({"secs": 2, "sounds": [], "all": [], "presses": [], "mix": [{"id": "heard-2", "secs": 1.5}]}));
+        let listen = |desk: &Desk| desk.call(&json!({"do": [{"do": "listen"}]}), "auto", Path::new("/nowhere"), 0, &f).0[0]["text"].as_str().unwrap().to_string();
+        let (who, how) = ("(hear with path \"heard-2\" tells how it sounds)", "Settings, General, Listen to recordings)");
+        let t = [listen(&desk), listen(&desk)];
+        assert!(t[0].contains(how) && !t[1].contains(how) && !t[0].contains(who), "{t:?}");
+        desk.forget(true);
+        desk.ears.store(true, SeqCst);
+        run(&mut desk.page.lock().unwrap(), &f, json!([{"do": "open", "on": "localhost"}]), "auto");
+        let t = [listen(&desk), { let _ = desk.call(&json!({"do": [{"do": "open", "on": "localhost"}]}), "auto", Path::new("/nowhere"), 0, &f); listen(&desk) }];
+        assert!(t[1].contains(who) && !t[1].contains(how), "{t:?}");
         // a reply that is over takes no call
         assert_eq!(desk.call(&json!({}), "auto", Path::new("/"), 7, &f).0[0]["text"], STOPPED);
     }
@@ -1982,6 +1997,18 @@ mod tests {
             fn ask(&self, q: Value) -> Result<(bool, bool), String> { assert_eq!(q["what"], "3 files from cdn.example, localhost into assets"); Ok((true, false)) }
             fn login(&self, _: &str) -> Result<bool, String> { Ok(true) }
         }
+        // what listen recorded, fetched out of the window to be listened to (hear.rs): only from the folder made for it, and
+        // nothing is left where it did not come
+        let (at, dir) = recorded("heard", &Saves).unwrap();
+        assert!(at.starts_with(&dir) && std::fs::read_to_string(&at).unwrap() == "theirs");
+        std::fs::remove_dir_all(&dir).unwrap();
+        struct Says(Value); impl Ways for Says {
+            fn page(&self, v: Value) -> Result<Value, String> { assert_eq!((&v["do"], &v["urls"]), (&json!("files"), &json!(["heard-2"]))); Ok(self.0.clone()) }
+            fn ask(&self, _: Value) -> Result<(bool, bool), String> { unreachable!("the recording is the user's own") }
+            fn login(&self, _: &str) -> Result<bool, String> { unreachable!() }
+        }
+        assert_eq!(recorded("heard-2", &Says(json!({"files": [{"error": "nothing was recorded"}]}))).unwrap_err(), "nothing was recorded");
+        for odd in [json!({"files": [{"path": "/etc/hosts"}]}), json!({"files": []}), json!({})] { assert_eq!(recorded("heard-2", &Says(odd)).unwrap_err(), "it did not come"); }
         let mut b = Browse::default();
         let (c, bad) = b.call(&json!({"do": [{"do": "save", "files": ["/a.mp3", "/b", "/c"], "text": "assets"}]}), "default", &root, &Saves);
         let t = c[0]["text"].as_str().unwrap();

@@ -13,7 +13,7 @@ export function EarsRow({ ears, onPick, onOn, onProviders }: { ears: Ears; onPic
       below={open && <div className="-mx-1 mt-1">
         {ears.routes.length ? <div role="radiogroup" aria-label="Who listens" className="flex flex-col">
           {ears.routes.map((r) => <Route key={r.id} r={r} on={r.id === ears.pick} trying={r.id === ears.trying} busy={!!ears.trying} onPick={() => onPick(r.id)} />)}
-        </div> : <div className="flex items-center gap-3 px-1 pb-1 text-[12.5px] text-muted"><span className="min-w-0 flex-1">None of your providers has a model that can hear. Antseed, Mortera, OpenRouter and Google have some.</span><button type="button" onClick={onProviders} className={quietButton}>Add a provider</button></div>}
+        </div> : <div className="flex items-center gap-3 px-1 pb-1 text-[12.5px] text-muted"><span className="min-w-0 flex-1">None of your providers has a model that can hear. SubRouter, Antseed, Mortera and OpenRouter have some.</span><button type="button" onClick={onProviders} className={quietButton}>Add a provider</button></div>}
       </div>}>
       <Switch label="Listen to recordings" on={ears.on} onChange={onOn} />
     </Row>
@@ -29,7 +29,7 @@ function Route({ r, on, trying, busy, onPick }: { r: EarRoute; on: boolean; tryi
       <span aria-hidden="true" className={`grid size-4 flex-none place-items-center rounded-full border-[1.5px] ${on ? "border-accent" : "border-control"}`}>{on && <span className="size-2 rounded-full bg-accent" />}</span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13px] text-ink">{r.name}</span>
-        <Parts className="block truncate text-[11.5px] text-faint" items={[`through ${r.via}`, r.score && `${r.score[0]} of ${r.score[1]} details right in tazuna’s test`]} />
+        <Parts className="block truncate text-[11.5px] text-faint" items={[`through ${r.via}`, r.score && `${r.score[0]} of ${r.score[1]} details right`]} />
       </span>
       <span className="flex min-w-0 flex-none flex-col items-end text-right text-[11.5px]">
         <span role={trying ? "status" : undefined} className={`flex items-center gap-1.5 ${bad ? "text-warn" : trying ? "text-muted" : "text-ok"}`}>

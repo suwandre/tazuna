@@ -27,10 +27,10 @@ pub fn tool() -> Value {
 /// Models that hear, best first: the id's last part (dots as dashes), its name, how many of the 32 details of
 /// bench/hearing's recordings it had right, and the tokens one recording took, in and out.
 const MODELS: [(&str, &str, u8, [f64; 2]); 4] = [
-    ("gpt-6-3-astra", "GPT-6.3 Astra", 28, [213.0, 135.0]),
-    ("gemini-helium", "Gemini Helium", 25, [310.0, 1050.0]),
+    ("gpt-6-3-astra", "GPT-6.3 Astra", 31, [213.0, 330.0]),
+    ("gemini-helium", "Gemini Helium", 26, [310.0, 1050.0]),
     ("gemini-4-argon", "Gemini 4 Argon", 23, [202.0, 534.0]),
-    ("qwen3-8-omni-flash", "Qwen 3.8 Omni Flash", 19, [202.0, 592.0]),
+    ("qwen3-8-omni-flash", "Qwen 3.8 Omni Flash", 20, [202.0, 592.0]),
 ];
 const DETAILS: u8 = 32;
 /// Ways on which the recording did not arrive on 2026-12-29: offered last and without a score. Its provider may have mended
@@ -109,6 +109,9 @@ pub fn ears(all: &[Choice]) -> Vec<Ear> {
     for e in &mut out {
         let costs = |p: &[f64; 2]| MODELS.iter().find(|m| m.1 == e.name).map_or(0.0, |m| m.3[0] * p[0] + m.3[1] * p[1]);
         e.by.sort_by(|a, b| costs(&a.1).total_cmp(&costs(&b.1)));
+        // (the next is asked when one fails: never at a price nobody was shown. SubRouter has the same model at $0.15 and at $8)
+        let most = 3.0 * costs(&e.by[0].1);
+        e.by.retain(|b| costs(&b.1) <= most);
         e.by.truncate(4);
         (e.model, e.price) = e.by[0].clone();
     }
@@ -193,9 +196,14 @@ fn shown(v: &Value, ears: &[Ear], trying: Option<&str>) -> Value {
     }).collect::<Vec<_>>()})
 }
 
-/// The rows of `panel`, in its order.
-pub fn listed(all: &[Choice]) -> Vec<Ear> {
-    few(ears(all), &kept(setting_file()))
+/// Who the terminal's list named, by number, as it was last shown: it can change between the look and the answer (the
+/// providers' lists come in), and a recording goes where the user pointed.
+static NAMED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The one the list shown last has under `n` (from 1); none where no list was shown yet.
+pub fn numbered(all: &[Choice], n: usize) -> Option<Ear> {
+    let id = NAMED.lock().unwrap().get(n.checked_sub(1)?)?.clone();
+    ears(all).into_iter().find(|e| e.id == id)
 }
 
 /// The same for the terminal (`/listen`), line by line, and whether a line stands back.
@@ -203,16 +211,17 @@ pub fn panel(all: &[Choice], no: Option<&str>) -> Vec<(String, bool)> {
     let kept = kept(setting_file());
     let v = shown(&kept, &few(ears(all), &kept), None);
     let routes = v["routes"].as_array().cloned().unwrap_or_default();
+    *NAMED.lock().unwrap() = routes.iter().filter_map(|r| r["id"].as_str().map(String::from)).collect();
     let mut out: Vec<(String, bool)> = no.map(|n| (n.to_string(), false)).into_iter().collect();
     let who = routes.iter().find(|r| r["id"] == v["pick"]).map(|r| format!("{} through {}", r["name"].as_str().unwrap_or_default(), r["via"].as_str().unwrap_or_default()));
     out.push((match (v["on"] == true, who) {
         (true, Some(w)) => format!("{w} listens to recordings for the agent, only when it asks. /listen off ends that."),
-        (true, None) => "Nobody listens to recordings yet. Pick who does with its number.".into(),
+        (true, None) => "Nobody listens to recordings yet: pick one by its number.".into(),
         (false, Some(w)) => format!("Off: no recording goes anywhere. /listen on lets {w} listen again."),
         (false, None) => "Claude and most other models cannot hear. One that can listens for them and writes down what it hears.".into(),
     }, false));
     if routes.is_empty() {
-        out.push(("None of your providers has a model that can. Antseed, Mortera, OpenRouter and Google have some: /login adds one.".into(), true));
+        out.push(("None of your providers has a model that can. SubRouter, Antseed, Mortera and OpenRouter have some: /login adds one.".into(), true));
         return out;
     }
     out.push((String::new(), true));
@@ -224,10 +233,10 @@ pub fn panel(all: &[Choice], no: Option<&str>) -> Vec<(String, bool)> {
             "silent" => "the test sound never reached it".into(),
             "wrong" => "got the test sound wrong".into(),
             "failed" => r["why"].as_str().unwrap_or("did not answer").to_string(),
-            _ => r["price"].as_f64().map_or(String::new(), |p| if p == 0.0 { "free".into() } else { format!("about {} a recording", dollars((p * 1000.0).ceil() / 1000.0)) }),
+            _ => r["price"].as_f64().map_or(String::new(), |p| if p == 0.0 { "free".into() } else if p < 0.001 { "under $0.001 a recording".into() } else { format!("about {} a recording", dollars(p)) }),
         };
         out.push((format!("{}  {} through {}", i + 1, s("name"), s("via")), false));
-        let score = r["score"][0].as_u64().map(|n| format!("{n} of {DETAILS} details right in tazuna's test"));
+        let score = r["score"][0].as_u64().map(|n| format!("{n} of {DETAILS} details right"));
         out.push((format!("   {}", [score, Some(went).filter(|w| !w.is_empty())].into_iter().flatten().collect::<Vec<_>>().join(", ")), true));
     }
     out.push((String::new(), true));
@@ -511,12 +520,12 @@ fn is_mp3(b: &[u8]) -> bool {
 
 // ── asking ──
 
-struct No { why: String, /** the provider refused what was sent, not the user's key: another way may work */ shape: bool }
+struct No { why: String, /** the provider refused what was sent, not the user's key: another way may work */ shape: bool, /** it may pass by itself: no connection, too much at once */ passing: bool }
 
 /// The recording and `words` sent to `e`: what it says, and what that cost. `room`: how much it may answer (a provider can
 /// hold that much money back while it works).
 fn ask(e: &Ear, sound: &[u8], kind: &str, words: &str, (most, room): (Duration, u32)) -> Result<(String, Option<f64>), No> {
-    let no = |why: String, shape| No { why, shape };
+    let no = |why: String, shape| No { why, shape, passing: false };
     let key = models::key(&e.var).ok_or_else(|| no(format!("there is no key for {} any more", e.via), false))?;
     let data = crate::mcp::base64(sound);
     let part = if e.way == "file" { json!({"type": "file", "file": {"filename": format!("recording.{kind}"), "file_data": format!("data:audio/{};base64,{data}", if kind == "mp3" { "mpeg" } else { kind })}}) }
@@ -531,7 +540,7 @@ fn ask(e: &Ear, sound: &[u8], kind: &str, words: &str, (most, room): (Duration, 
         let (code, text) = match r {
             Ok(mut r) => (r.status().as_u16(), r.body_mut().read_to_string().unwrap_or_default()),
             Err(ureq::Error::Timeout(_)) => return Err(no(format!("{} did not answer in time", e.via), false)),
-            Err(_) => return Err(no(format!("{} cannot be reached", e.via), false)),
+            Err(_) => return Err(No { passing: true, ..no(format!("{} cannot be reached", e.via), false) }),
         };
         let v: Value = serde_json::from_str(&text).unwrap_or_default();
         if code != 200 || v["error"].is_object() {
@@ -542,12 +551,12 @@ fn ask(e: &Ear, sound: &[u8], kind: &str, words: &str, (most, room): (Duration, 
             }
             let why = [&v["error"]["message"], &v["message"], &v["error"]].into_iter().find_map(|m| m.as_str()).map(|m| m.split_whitespace().collect::<Vec<_>>().join(" ")).filter(|m| !m.is_empty());
             let why = why.map(|w| w.chars().take(160).collect::<String>());
-            return Err(no(match code {
+            return Err(No { passing: code == 429, ..no(match code {
                 401 | 403 => format!("{} refused the key", e.via),
                 402 => format!("there is no credit left at {}", e.via),
                 429 => format!("{} is busy or a limit there is reached", e.via),
                 _ => format!("{} answered {code}{}", e.via, why.map_or(String::new(), |w| format!(": {w}"))),
-            }, !matches!(code, 401..=403 | 429)));
+            }, !matches!(code, 401..=403 | 429)) });
         }
         let said = match &v["choices"][0]["message"]["content"] {
             Value::String(s) => s.trim().to_string(),
@@ -600,7 +609,7 @@ fn heard(input: &Value, cwd: &Path, at: Option<PathBuf>, base: Option<&Path>) ->
     let bytes = std::fs::read(&path).map_err(|e| free(format!("{name}: {e}")))?;
     let num = |k: &str| input[k].as_f64().or_else(|| input[k].as_str()?.trim().trim_end_matches(|c: char| c.is_alphabetic() || c == ' ').parse().ok()).filter(|n| n.is_finite() && *n >= 0.0);
     let from = num("from").unwrap_or(0.0);
-    let question = input["question"].as_str().map(str::trim).filter(|q| !q.is_empty()).map(|q| format!("\nThe agent asks: {}\nAnswer that first, in a line of its own without a time.", q.chars().take(600).collect::<String>())).unwrap_or_default();
+    let question = input["question"].as_str().map(str::trim).filter(|q| !q.is_empty()).map(|q| format!("\nLast, in one line that begins with \"Answer:\", answer the agent's question from the lines you wrote. It cannot hear, and what it expects may not be there; then say what is there instead. It asks: {}", q.chars().take(600).collect::<String>())).unwrap_or_default();
     let sound = match read_wav(&bytes) { Some(s) => Ok(s), None => converted(&path).and_then(|b| read_wav(&b).ok_or_else(|| "there is no sound in it that can be read".into())) };
     let (s, part, mut notes) = match sound {
         Ok(s) => {
@@ -636,7 +645,7 @@ fn heard(input: &Value, cwd: &Path, at: Option<PathBuf>, base: Option<&Path>) ->
             }
             Err(n) => {
                 why = n.why;
-                if !n.shape { break }
+                if n.passing { std::thread::sleep(Duration::from_secs(2)) } else if !n.shape { break }
             }
         }
         if let Some((model, price)) = next.next() { (e.model, e.price) = (model.clone(), *price) }
@@ -644,7 +653,13 @@ fn heard(input: &Value, cwd: &Path, at: Option<PathBuf>, base: Option<&Path>) ->
     let cost = paid;
     let paid = cost.map(|c| json!({"cost": c, "model": models::unpinned(&e.model), "via": e.via, "key_env": e.var}));
     let Some(said) = said else { return Err((format!("{why}. Nothing is known about how it sounds; the user can choose another listener in Settings"), paid)) };
-    let lines: Vec<String> = said.lines().filter(|l| !l.trim().is_empty()).map(|l| placed(l, from)).collect();
+    let mut lines: Vec<String> = said.lines().filter(|l| !l.trim().is_empty()).map(|l| placed(l, from)).collect();
+    // (written last, so that what was heard does not follow the question; read first)
+    if let Some(i) = lines.iter().rposition(|l| l.starts_with("Answer:")) {
+        let a = lines.remove(i);
+        lines.insert(0, a["Answer:".len()..].trim().to_string());
+        lines.retain(|l| !l.is_empty());
+    }
     let mut out = vec![format!("Heard by {} through {}{}. It can mishear a detail; what is measured is exact.", e.name, e.via, cost.map_or(String::new(), |c| format!(", {}", dollars(c))))];
     out.append(&mut notes);
     out.extend(lines);
@@ -809,12 +824,23 @@ mod tests {
         let seller = "a".repeat(40) + "@gpt-6.3-astra";
         let mut a = ear("Antseed", &seller, [0.1, 0.4]);
         a.by = vec![(seller, [0.1, 0.4])];
-        assert_eq!((plain(&a.model), a.known().unwrap().2), ("gpt-6-3-astra".into(), 28));
+        assert_eq!((plain(&a.model), a.known().unwrap().2), ("gpt-6-3-astra".into(), 31));
         let all: Vec<Ear> = ["Antseed", "B", "C", "D", "E"].iter().map(|v| ear(v, "gpt-6.3-astra", [1.0, 1.0])).collect();
         let of = |v: Value| few(all.clone(), &v).iter().map(|e| e.via.clone()).collect::<Vec<_>>().join(" ");
         assert_eq!(of(json!({})), "Antseed B C");
         assert_eq!(of(json!({"tried": {"b:gpt-6.3-astra": {"how": "silent"}, "c:gpt-6.3-astra": {"how": "heard"}}})), "Antseed B C D", "one that did not hear it stays, and the next comes");
         assert_eq!(of(json!({"pick": {"id": "e:gpt-6.3-astra"}})), "Antseed B C E");
+        // the other ways in that are asked when the first fails cost about the same: not fifty times as much, nor something for free
+        let c = |model: &str, price: &str| Choice { model: model.into(), route: Some(("https://subrouter.ai/v1".into(), "HEAR_WAYS_KEY".into(), price.into())), label: String::new(), place: String::new(), efforts: vec![], price: String::new(), note: String::new(), stale: false, state: State::Ready, bench: String::new(), aa: String::new(), pins: vec![] };
+        // SAFETY: this variable is this test's alone
+        unsafe { std::env::set_var("HEAR_WAYS_KEY", "k") };
+        let ways = |p: [&str; 3]| ears(&[c("openai/gpt-6.3-astra", p[0]), c("gpt-6-3-astra", p[1]), c("x/gpt-6-3-astra", p[2])]).iter().map(|e| e.by.iter().map(|b| b.0.clone()).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
+        assert_eq!(ways(["8,0.8,40", "0.147,0.02,0.418", "0.2,0.02,0.9"]), ["gpt-6-3-astra x/gpt-6-3-astra"]);
+        assert_eq!(ways(["8,0.8,40", "0,0,0", "0.2,0.02,0.9"]), ["gpt-6-3-astra"]);
+        // the terminal's numbers: nothing before a list was shown, then what that one said
+        assert!(numbered(&[], 0).is_none() && numbered(&[], 1).is_none());
+        let rows = panel(&[], Some("There is no 9 in the list."));
+        assert!(rows[0].0 == "There is no 9 in the list." && rows.last().unwrap().0.contains("/login adds one"), "{rows:?}");
     }
 
     fn ear(via: &str, model: &str, price: [f64; 2]) -> Ear {
@@ -824,7 +850,7 @@ mod tests {
     #[test]
     fn who_listens_is_kept_and_shown() {
         let (a, b) = (ear("Antseed", "openai/gpt-6.3-astra", [8.0, 40.0]), ear("Mortera", "gpt-6.3-astra", [0.3, 1.5]));
-        assert!((a.costs().unwrap() - 0.0071).abs() < 0.0001 && !a.lost() && b.lost(), "no score where it was lost on the way");
+        assert!((a.costs().unwrap() - 0.0149).abs() < 0.0001 && !a.lost() && b.lost(), "no score where it was lost on the way");
         let dir = std::env::temp_dir().join(format!("tazuna-ears-{}", std::process::id()));
         let f = Some(dir.join("ears.json"));
         assert_eq!(chosen_in(&kept(f.clone())), None);
@@ -832,7 +858,7 @@ mod tests {
         let v = kept(f.clone());
         assert_eq!(chosen_in(&v), Some(a.clone()));
         let s = shown(&v, &[a.clone(), b.clone()], Some(&b.id));
-        assert!(s["on"] == true && s["pick"] == a.id.as_str() && s["trying"] == b.id.as_str() && s["routes"][0]["score"] == json!([28, 32]) && s["routes"][1]["score"].is_null() && s["routes"][1]["tried"] == "silent", "{s}");
+        assert!(s["on"] == true && s["pick"] == a.id.as_str() && s["trying"] == b.id.as_str() && s["routes"][0]["score"] == json!([31, 32]) && s["routes"][1]["score"].is_null() && s["routes"][1]["tried"] == "silent", "{s}");
         assert!(shown(&v, &[b], None)["pick"].is_null(), "its key is gone");
         keep(f.clone(), |v| v["on"] = json!(false)).unwrap();
         assert_eq!(chosen_in(&kept(f.clone())), None);
@@ -862,7 +888,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel::<Value>();
         std::thread::spawn(move || {
             let said = |t: &str| (200, json!({"choices": [{"message": {"content": t}}], "usage": {"prompt_tokens": 1000, "completion_tokens": 100}}));
-            for (code, v) in [said("It is a beep.\n**0:00** – A beep\n0.1 s: It ends"), said("NO-RECORDING"), said("NO-RECORDING"), said("NO-RECORDING"), said("no-recording"), said("0 s: At the second try"), (402, json!({"error": {"message": "no money"}})), (400, json!({"error": {"message": "this model\ntakes no audio"}})), (400, json!({"error": {"message": "this model\ntakes no audio"}})), (400, json!({"error": {"message": "this model\ntakes no audio"}})), said("0.5 s: late")] {
+            for (code, v) in [said("**0:00** – A beep\n0.1 s: It ends\n\n**Answer:** It is a beep."), said("NO-RECORDING"), said("NO-RECORDING"), said("NO-RECORDING"), said("no-recording"), said("0 s: At the second try"), (402, json!({"error": {"message": "no money"}})), (400, json!({"error": {"message": "this model\ntakes no audio"}})), (400, json!({"error": {"message": "this model\ntakes no audio"}})), (400, json!({"error": {"message": "this model\ntakes no audio"}})), said("0.5 s: late"), (0, Value::Null), said("0 s: After the gap")] {
                 let (mut c, _) = server.accept().unwrap();
                 let mut r = std::io::BufReader::new(c.try_clone().unwrap());
                 let (mut n, mut l) = (0, String::new());
@@ -873,6 +899,7 @@ mod tests {
                 let mut b = vec![0; n];
                 r.read_exact(&mut b).unwrap();
                 tx.send(serde_json::from_slice(&b).unwrap()).unwrap();
+                if code == 0 { continue } // (gone in the middle)
                 let v = v.to_string();
                 write!(c, "HTTP/1.1 {code} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{v}", v.len()).unwrap();
             }
@@ -895,7 +922,7 @@ mod tests {
         assert!(dir.join("heard").join(sound_name(&h.text)).is_file(), "kept for the window");
         let sent = rx.recv().unwrap();
         let part = &sent["messages"][0]["content"];
-        assert!(part[0]["text"].as_str().unwrap().contains("The agent asks: Is it a beep?") && part[1]["input_audio"]["format"] == "wav" && part[1]["input_audio"]["data"].as_str().unwrap().starts_with("UklGR"), "{sent}");
+        assert!(part[0]["text"].as_str().unwrap().ends_with("It asks: Is it a beep?") && part[1]["input_audio"]["format"] == "wav" && part[1]["input_audio"]["data"].as_str().unwrap().starts_with("UklGR"), "{sent}");
         let h = run(json!({"path": "a.wav"}));
         assert!(h.failed && h.text.contains("did not reach GPT-6.3 Astra through Antseed") && h.paid.as_ref().unwrap()["cost"].as_f64().is_some_and(|c| (c - 0.036).abs() < 1e-9), "three tries, paid all the same: {}", h.text);
         assert_eq!(rx.try_iter().map(|v| v["model"].as_str().unwrap().to_string()).collect::<Vec<_>>(), ["openai/gpt-6.3-astra", "seller-b", "seller-c"], "each at another seller");
@@ -905,6 +932,10 @@ mod tests {
         // a part of a long one: its lines' places are the whole one's
         let h = run(json!({"path": "long.wav", "from": 10}));
         assert!(h.text.contains("\nThat is 10 to 190 s of 200 s; from goes on there.\n10.5 s: late"), "{}", h.text);
+        // a connection that breaks off is tried again
+        rx.try_iter().count();
+        let h = run(json!({"path": "a.wav"}));
+        assert!(!h.failed && h.text.ends_with("0 s: After the gap") && rx.try_iter().count() == 2, "{}", h.text);
         // nothing of these goes anywhere
         for (v, why) in [(json!({}), "path says which recording"), (json!({"path": "no.wav"}), "there is no file no.wav"), (json!({"path": "."}), ". is no file"), (json!({"path": "a.txt"}), "a.txt: "),
             (json!({"path": "https://a.example/x.mp3"}), "save it first"), (json!({"path": "a.wav", "from": "3 s"}), "a.wav is only 0.2 s long")] {

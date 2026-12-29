@@ -10,7 +10,7 @@ import { answerPics, Viewer, type Pic } from "./Pictures";
 import { elsewhere } from "../lib/elsewhere";
 import { pickedOf } from "../lib/onpage";
 import { attachments, besidePrice, generated, IMAGE_FILE, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
-import { AnswerSlip, dur, nearOf, priceSaid, refless, tok } from "./Receipt";
+import { AnswerSlip, dur, heardOf, nearOf, ownOf, priceSaid, refless, tok } from "./Receipt";
 import { Parts, Sep, WrapParts } from "./Sep";
 import { exactly } from "../lib/health";
 import { hours24 } from "../lib/clock";
@@ -850,7 +850,9 @@ export function MessageMeta({ message: m, index }: { message: Message; index?: n
             // what a compaction's turn paid for, said first: its line was "$0.344 | 1 min 2 s" alone (the user, 2026-12-01)
             a.compaction === "only" && <span className="text-muted">Compacting the conversation</span>,
             // a plan without a reference price: no "$0" (the user, 2026-11-25)
-            <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.cost, nearOf(a))}{a.billing?.plan && !refless(a.billing) && " at API prices, not billed"}</span>,
+            <span className="font-medium text-muted">{refless(a.billing) ? "not billed" : priceSaid(a.billing?.plan ? ownOf(a) : a.cost, nearOf(a))}{a.billing?.plan && !refless(a.billing) && " at API prices, not billed"}</span>,
+            // on a plan, what a listener was paid beside it (a provider's turn has it in its sum)
+            !!a.billing?.plan && heardOf(a) > 0 && <>{usdExact(heardOf(a))} for listening</>,
             // (nothing cached, a conversation's first call: no "(0% cached)")
             !!a.in && <>{tok(a.in)} in{a.cachedPct != null && a.cachedPct > 0 && <span className="ml-1">({pctText(a.cachedPct)}% cached)</span>}</>,
             !!a.in && <>{tok(a.out ?? 0)} out</>,

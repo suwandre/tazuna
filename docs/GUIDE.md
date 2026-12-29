@@ -43,7 +43,7 @@ opens it for you alone, and what is only read online still goes the cheaper way,
   browser that is not one of the big ones. Mind a site's own rules: some do not allow automation.
 - **Copying a design.** "Build this card with the same colours and movement" gets the page's own values, timings and curves included. It can save a page's pictures and sounds; whether you may use them is between you and their owner.
 - **Sound.** "Give my button the click of this page" works too. tazuna listens while it uses the page: which sound plays when, its file, or how the page's script makes it (tone, length, volume). It can save each file as it is, and a recording of
-  what the scripts played. The model reads this as text, it does not hear it. Videos and music that are protected against copying, as on Netflix or Spotify, cannot be saved. While tazuna works on a page you do not see, the page is quiet.
+  what the scripts played. The model reads this as text; for how it sounds, let [a model that hears](#let-a-model-that-hears-listen) listen. Videos and music that are protected against copying, as on Netflix or Spotify, cannot be saved. While tazuna works on a page you do not see, the page is quiet.
   A part of a page that comes from another site is not listened to; tazuna opens that one by itself if you want its sounds. What you type into a field is never part of what it hears.
 - **Too loud?** While a page plays, a speaker stands in its address bar: click it and the page is quiet, click again and it plays. A sound in your project opens in a small player when you click its name in an answer.
 - **Pick an element** (the arrow in the tab's bar) and it goes along with your next message.
@@ -112,6 +112,27 @@ What was said there goes along with your message: a short chat whole, a long one
 once; name the chat again, and only what was said since goes. A message that names no chat costs nothing extra. `tazuna --resume k7m2p` opens a chat by its ID, wherever you are.
 
 An ID works on the computer its chat is on. A chat of another computer has none to copy, and an ID that is no chat's here stays as you wrote it, with a line that says so.
+
+### Let a model that hears listen
+
+Claude and most other models take text and pictures, no sound. Asked "does this jump sound right?", they can only read the numbers of the file. Choose a model that hears, and it listens for them and writes down what it hears and when:
+a sound tazuna just made for your game, a voice note, the sound of a video, what a page in the browser played.
+
+It is **off until you choose who listens**, because a recording then goes to that model's provider. Only the recordings the agent asks about go there, never anything else of your conversation but the agent's question.
+
+| Where | How |
+| --- | --- |
+| Desktop | **Settings → General → Listen to recordings**, then pick one of the models your providers have |
+| Terminal | `/listen` shows them, `/listen 1` picks the first, `/listen off` ends it |
+
+Picking one plays it a test sound first: some providers say their model takes sound and lose it on the way, and the model answers all the same. Only one that heard the test sound is chosen. SubRouter, Antseed, Mortera and OpenRouter have models that hear; GPT-6.3 Astra
+through SubRouter did best in our test, 31 of 32 details right at about $0.0002 a recording.
+
+- In the desktop app the step in the answer has the recording to play, and what was heard line by line; a click on a line plays from there. The receipt says what listening cost and who was paid.
+- **It can mishear.** The agent is told so, and gets what needs no trust beside it: length, loudness, silence and clipping are measured on your computer.
+- One call hears up to three minutes; the agent asks for a longer recording part by part. WAV files work everywhere. Other formats and videos go through what the Mac brings, or through `ffmpeg` where that is installed.
+- `tazuna hear FILE ["your question"]` does the same by hand, without an agent.
+- Your spending cap counts here too. While it is off, no model is told of it and it costs nothing.
 
 | Task | Command |
 | --- | --- |

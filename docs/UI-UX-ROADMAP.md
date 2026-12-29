@@ -933,4 +933,5 @@ editor; [rich](../desktop/review/rich.cjs) checks their pictures, diagrams, tabl
 [sweep](../desktop/review/sweep.cjs) goes through every screen in 18 parts for text cut off, contrast, small targets and frames that moved.
 It is up to date since review 55 and passes in both engines.
 [chats](../desktop/review/chats.cjs) checks chats named by their ID: copying one, its title in the box and in messages, what went along; [chats.py](../desktop/review/chats.py) the same in the terminal.
+[listening](../desktop/review/listening.cjs) checks who listens to recordings and what was heard: choosing one by its test sound, the step with its player and lines, what it cost in the receipt; the case `listen` of [pickers.py](../desktop/review/pickers.py) the same choice in the terminal.
 [tiles](../desktop/review/tiles.cjs) is in all of them but motion: it fails a run in which a list leaves pictures behind on a Mac ([why](DESKTOP.md#architecture)).

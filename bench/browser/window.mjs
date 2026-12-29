@@ -1,5 +1,5 @@
 // The browser of the desktop app, checked in the real window with the real page of the system (WebKit, WebKitGTK, Edge's):
-//   node bench/browser/window.mjs [page panel task sound hear hand keep stay real speed; weight by hand]
+//   node bench/browser/window.mjs [page panel task sound hear ears hand keep stay real speed; weight by hand]
 // builds the core and the window (feature `probe`: src-tauri/src/probe.rs), serves a small site and a stand-in model, and runs
 // the checks, each with a window and a home of its own. No model is asked, nothing leaves the computer. `BUILT=1`: as built
 // before. Linux wants a screen and a session: `xvfb-run -s "-screen 0 1440x900x24" dbus-run-session -- node …`, with a window
@@ -13,7 +13,7 @@ import { serve } from "./window/servers.mjs";
 
 const here = fileURLToPath(new URL(".", import.meta.url)), root = fileURLToPath(new URL("../..", import.meta.url)), win = process.platform === "win32", exe = win ? ".exe" : "";
 // (those with the keyboard are alone on the screen: one window has it)
-const ALL = ["page", "panel", "task", "sound", "hear", "keep", "stay", "speed"], ALONE = ["hand", ...(process.platform === "darwin" ? [] : ["real"])];
+const ALL = ["page", "panel", "task", "sound", "hear", "ears", "keep", "stay", "speed"], ALONE = ["hand", ...(process.platform === "darwin" ? [] : ["real"])];
 const asked = process.argv.slice(2), names = asked.length ? asked : [...ALL, ...ALONE];
 const run = (what, args, o = {}) => { const r = spawnSync(what, args, { cwd: root, stdio: "inherit", ...o }); if (r.status) { console.log(`${what} ${args.join(" ")}: ${r.status ?? r.error}`); process.exit(1); } };
 

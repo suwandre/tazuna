@@ -66,7 +66,7 @@ function calls(v: View): (Call & { block: number })[] {
   return list.map((c, i) => {
     const end = list[i + 1]?.block ?? v.blocks.length, counts = new Map<string, number>();
     for (const b of v.blocks.slice(c.block, end)) if (b.kind === "tool") { const w = verb(b.name, b.input).replace(/:$/, ""); counts.set(w, (counts.get(w) ?? 0) + 1); }
-    const tools = [...counts].map(([w, n]) => (n > 1 ? `${w} ×${n}` : w)).join(", ");
+    const tools = [...counts].map(([w, n]) => [w === HEARD ? "Listened" : w, n] as const).map(([w, n]) => (n > 1 ? `${w} ×${n}` : w)).join(", ");
     return { block: c.block, tools, fresh: c.fresh, cached: c.cached, out: c.out, cost: c.cost, firstMs: c.first_ms, tps: c.tps, totalMs: c.total_ms, model: c.model, role: c.role, estimate: c.estimate };
   });
 }
@@ -108,11 +108,13 @@ export function stats(v: View, scope: "turn" | "all") {
   // how it was paid, from the finished turns themselves (as the receipt has it); one still running says so when it ends, so
   // its money is "so far" (a paid reply after plan turns read "not billed": the review of 2026-11-25)
   const said = turns.length > 0 && turns.every((b) => b.model !== undefined && b.plan != null), plan = said ? turns.filter((b) => b.plan) : [];
-  const planned = plan.reduce((a, b) => a + (run(b) ?? 0), 0), paid = turns.reduce((a, b) => a + (b.plan ? 0 : run(b) ?? 0), 0);
-  const noMoney = said && turns.every(noRef) && runCost == null;
+  // (a recording listened to is paid for on a plan too, by who was paid: `heard`)
+  const heard = (of: Done[]) => of.reduce((a, b) => a + (b.heard ?? []).reduce((s, [, n]) => s + n, 0), 0), ears = heard(plan);
+  const planned = plan.reduce((a, b) => a + (run(b) ?? 0), 0) - ears, paid = turns.reduce((a, b) => a + (b.plan ? 0 : run(b) ?? 0), 0) + ears;
+  const noMoney = said && turns.every(noRef) && runCost == null && !ears;
   // the turn running on a plan, each of its calls (core 0.1.230's `plan`), after finished turns all on a plan: at API prices
   // and not billed as they are, not "so far" (the review of 2026-11-26: "about $0.759 so far" counted up on Claude's plan)
-  const planNow = running.length > 0 && running.every((c) => c.plan) && (!turns.length || (said && plan.length === turns.length));
+  const planNow = running.length > 0 && running.every((c) => c.plan) && (!turns.length || (said && plan.length === turns.length)) && !ears;
   // this turn: what runs now, or its own when it has ended; the conversation: the core's total, or while a reply runs the
   // finished turns' and that reply's by the same rule
   const done = turns.reduce((a, b) => a + (run(b) ?? 0), 0);
@@ -122,14 +124,14 @@ export function stats(v: View, scope: "turn" | "all") {
   // a payee nobody named (a model on this machine, a gateway it cannot name): no word, as the receipt has none
   const payees = [...new Set(turns.map((b) => paidTo({ plan: b.plan, provider: b.provider ?? undefined, providers: b.providers })))];
   const how = noMoney ? "not billed" : cost == null || !said && !running.length ? undefined : planNow ? "at API prices, not\u00a0billed" : running.length ? "so far"
-    : plan.length === turns.length ? "at API prices, not\u00a0billed" : !plan.length
+    : plan.length === turns.length && !ears ? "at API prices, not\u00a0billed" : !plan.length
     // nothing to pay (a free model): "free on Mortera", not "paid to Mortera" under $0 (review 18)
     ? (cost === 0 ? (payees.length === 1 && payees[0] ? `free on ${payees[0]}` : "free") : payees.every(Boolean) ? (payees.length === 1 ? `paid to ${payees[0]}` : "paid") : undefined)
     : `${planned > 0 ? `${usd(planned)} ` : ""}not\u00a0billed + ${usd(paid)} paid`;
   // the finished turns' own time (the receipt line's), and the running one's calls so far
   const secs = turns.reduce((a, b) => a + b.secs, 0) + (scope === "all" || open ? after : []).reduce((a, c) => a + (c.total_ms ?? 0) / 1000, 0);
   // on a plan alone (every finished turn says so), and the plans' providers (none: the claude CLI's, "Claude plan")
-  const planOnly = said && plan.length === turns.length, plans = [...new Set([...plan.map((b) => b.provider ?? null), ...(planNow ? running.map((c) => c.provider ?? null) : [])])];
+  const planOnly = said && plan.length === turns.length && !ears, plans = [...new Set([...plan.map((b) => b.provider ?? null), ...(planNow ? running.map((c) => c.provider ?? null) : [])])];
   // a finished reply with output but no writing speed says why, never a blank (the user, 2026-11-30): the core times a call
   // only from 20 tokens, 5 streamed pieces and half a second after its first token, and one handed over at once (claude's
   // short replies) has no first token either
@@ -377,7 +379,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
         // how the turn was paid comes from the turn itself or not at all (the conversation's model of now said "not billed"
         // under answers a provider had billed, design review 11); a `plan` not sent is not known, not false
         billing: b.model === undefined ? undefined : { plan: b.plan ?? undefined, provider: b.provider ?? undefined, perM: b.price_m ?? undefined, providers: b.providers },
-        subCalls: b.sub_calls, estimate: b.estimate, basis: b.basis, uncounted: b.uncounted, unknownCalls: unknown || undefined, compaction: b.compaction ? (worked ? "also" : "only") : undefined };
+        subCalls: b.sub_calls, estimate: b.estimate, basis: b.basis, uncounted: b.uncounted, heard: b.heard, unknownCalls: unknown || undefined, compaction: b.compaction ? (worked ? "also" : "only") : undefined };
       // a reply that ended without its answer says why, where a provider's error before it said (until desktop 0.1.74 the
       // error was its raw JSON, as the answer's text, and a failed reply ended with nothing)
       if (!b.ok || b.stopped) {
@@ -952,6 +954,8 @@ export function demoStrip() {
     ["the first plan reply running", said(view([p], [call(1, { model: "claude-opus-5-5", cost: 0.01, plan: true })], "Writing"), true), "$0.01 at API prices, not billed"],
     ["a plan reply running after a paid turn", said(view([done(0.02, { plan: false, provider: "DeepSeek" }), p], [call(0), call(2, { model: "claude-opus-5-5", cost: 0.01, plan: true })], "Writing", 0.02), true), "$0.03 so far"],
     ["a plan reply with a paid call", said(view([...plan3, p], [call(0), call(1), call(2), call(4, { model: "claude-opus-5-5", cost: 0.01, plan: true }), call(5, { model: "deepseek-v4.1-flash", cost: 0.01 })], "Tool", 0.53), true), "$0.55 so far"],
+    // a recording listened to is paid for: the sum, and how much of it on hover
+    ["plan turns and a listener", costSaid(stats(view([...plan3, done(0.0305, { heard: [["SubRouter", 0.0005]] })], [call(0), call(1), call(2), call(3)], "Done", 0.5605), "all"), undefined, false)!.join(" "), "$0.56 this chat This conversation's cost, $0.56 not\u00a0billed + <$0.001 paid"],
     ["a plan with no reference price", said(view([done(0, { provider: "Z.ai Coding Plan", model: "glm-5.3" })], [call(0)]), false), "not billed (Z.ai Coding Plan)"],
     ["a local model", said(view([done(0, { plan: false, provider: "Ollama" })], [call(0)]), false, { model: "q", provider: "Ollama", price: "free", why_not: null, url: "http://localhost:11434/v1" }), "free on this machine"],
     ["paid", said(view([done(0.02, { plan: false, provider: "DeepSeek" })], [call(0)], "Done", 0.02), false), "$0.02 this chat"],

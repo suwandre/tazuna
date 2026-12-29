@@ -1,6 +1,7 @@
-"""Test recordings whose content is known, because it was made here. 24 kHz mono 16-bit WAV, no packages needed."""
-import math, random, struct, subprocess, wave, json, os
-R = 24000; D = os.path.join(os.path.dirname(os.path.abspath(__file__)), "wav"); random.seed(4)
+"""Test recordings whose content is known, because it was made here. 24 kHz mono 16-bit WAV, no packages needed:
+python3 make.py OUT (OUT/wav). The spoken ones need a Mac (`say`)."""
+import math, random, struct, subprocess, wave, json, os, sys
+HERE = os.path.dirname(os.path.abspath(__file__)); R = 24000; D = os.path.join(sys.argv[1] if len(sys.argv) > 1 else HERE, "wav"); os.makedirs(D, exist_ok=True); random.seed(4)
 def quiet(s): return [0.0] * int(R * s)
 def tone(f0, f1, secs, shape="sine", vol=.4, a=.005, d=None):
     out, ph, n = [], 0.0, int(R * secs)
@@ -52,5 +53,5 @@ if __name__ == "__main__":
     # cut after "Your fleet is": the pause structure is found by saying only that much
     n = len(say("Welcome back, commander. Your fleet is", "Samantha")); SET["cutoff"] = (at(.2, CUT[:int(n * .93)]), SET["cutoff"][1])
     for k, (x, _) in SET.items(): save(k, x)
-    json.dump({k: f for k, (_, f) in SET.items()}, open(os.path.join(D, "..", "facts.json"), "w"), indent=1, ensure_ascii=False)
+    json.dump({k: f for k, (_, f) in SET.items()}, open(os.path.join(HERE, "facts.json"), "w"), indent=1, ensure_ascii=False)
     print({k: round(len(x) / R, 1) for k, (x, _) in SET.items()})

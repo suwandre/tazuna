@@ -16,6 +16,38 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.28.0 (not released): a model that hears listens for yours
+
+What changes for you:
+
+- **Your agent can find out how something sounds.** Claude and most other models take no sound. Pick a model that hears, and it listens for them and writes down what it hears and when: a sound tazuna just made for your game, a voice note, a video's sound, what a page in the browser played. "Does it sound like a jump?" gets an answer, and a wrong one is made again.
+- **Off until you choose who listens**, since a recording then goes to that model's provider: desktop **Settings → General → Listen to recordings**, terminal `/listen`. Only what the agent asks about goes there.
+- **Picked by a test sound.** Some providers drop the recording on the way, and the model answers all the same. A listener has to describe five tones first, and is chosen only if it heard them.
+- **In the answer you hear it too** (desktop): the recording to play, and what was heard line by line; a click plays from there.
+- **The receipt says what listening cost and who was paid**, on a plan too.
+- `tazuna hear FILE ["question"]` does the same by hand.
+
+Also: a recording from the browser that is gone was looked up as an address on the open page and came back as an error 404. Now it says that there is no such recording.
+
+Sixteen made recordings with 32 known details, each twice, judged blind by Opus 5.6 (`bench/hearing`):
+
+| | Details right (of 32) | False claims | A recording | Time |
+|---|---:|---:|---:|---:|
+| **GPT-6.3 Astra through SubRouter** | 31 and 31 | 1 and 1 | $0.00018 | 7.5 s |
+| Gemini Helium through Mortera | 26 and 27 | 3 and 4 | $0.00078 | 12.9 s |
+| Gemini 4 Argon through Mortera | 25 and 22 | 5 and 6 | $0.0035 | 11.5 s |
+| Qwen 3.8 Omni Flash through Mortera | 21 and 19 | 8 and 6 | $0.00006 | 10.2 s |
+
+**It does not simply agree.** Ten questions that expect something wrong ("it should fall, does it?"), twice each: GPT-6.3 Astra contradicted 20 of 20, 18 when it was to answer first and describe after; Gemini Helium 14, and 10. What can be measured is measured on your computer and stands beside it: length, loudness, silence, clipping.
+
+| | off | on |
+|---|---:|---:|
+| what it adds to a conversation | nothing, byte for byte | 233 tokens |
+| switched on in a running conversation | | nothing is read again: all 3,838 tokens came from the cache |
+
+| | 0.27.0 | 0.28.0 |
+|---|---:|---:|
+| binary, both built here with the phone's page | 11,591,968 bytes | SIZE |
 ## Not released: a gap in a recording is one
 
 Fixed (desktop): tazuna said a recording of a page's sounds had gaps when nothing was missing, and could miss a real one. A page that is busy hands its sound over a little late, and that was taken for a gap. Now only sound that was really lost counts.
