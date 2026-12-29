@@ -1,13 +1,11 @@
+import { OPEN_EARLIER, openEarlier, type OpenEarlier } from "../lib/chats";
 import { Fragment, useMemo, type ReactNode } from "react";
 import { looked, searchedWords, type FoundMessage, type FoundTalk, type ReadPart } from "../lib/earlier";
 import { plain } from "../lib/ansi";
 import { Markdown } from "../lib/markdown";
 import { PicturesCtx } from "./Pictures";
 
-/** Opens an earlier conversation by the name the tool gives it, at its message `n` whose words are `asked` (App listens). */
-export const OPEN_EARLIER = "tazuna-earlier";
-export type OpenEarlier = { handle: string; n?: number; asked?: string };
-export const openEarlier = (handle: string, n?: number, asked?: string) => window.dispatchEvent(new CustomEvent<OpenEarlier>(OPEN_EARLIER, { detail: { handle, n, asked } }));
+export { OPEN_EARLIER, openEarlier, type OpenEarlier };
 
 /** The words searched for, each marked whole ("refund" finds "refunds"), as the core finds them inside words too. */
 function marked(text: string, words: string[]): ReactNode {

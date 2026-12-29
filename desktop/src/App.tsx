@@ -12,6 +12,7 @@ import { ReviewView } from "./components/ReviewView";
 import { MAYS, mayOf, nameFrom, whenOf, whenWords, type AutoRun, type Automation, type Automations, type Draft, type When } from "./lib/automations";
 import { Palette, Shortcuts, type Action } from "./components/Palette";
 import { OPEN_EARLIER, type OpenEarlier } from "./components/Earlier";
+import { ChatsCtx, type ChatRef } from "./lib/chats";
 import { messageAt } from "./lib/earlier";
 import { creatorMessage, dryRun, summary, widgetData, widgetId, widgets, type UserWidget } from "./lib/widgets";
 import { footprint, load, onPaletteChange, pluginActions, safeMode, setActions, setData, unload } from "./lib/plugins";
@@ -37,7 +38,7 @@ import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./com
 import { Guard, Slot, slots } from "./lib/slots";
 import { SubOpen, SubPart } from "./lib/subs";
 import { FOCUSABLE } from "./lib/dialog";
-import { Sidebar, age, copyPath, macOverlay, standing, stopsOf, type Open as SidebarOpen, type Spot } from "./components/Sidebar";
+import { copyId, Sidebar, age, copyPath, macOverlay, standing, stopsOf, type Open as SidebarOpen, type Spot } from "./components/Sidebar";
 import { Coming, SWAP_OFF, Transcript } from "./components/Transcript";
 import { CoreFailed, Start, type StartItem } from "./components/Start";
 import { ConvNumbers, NumbersSoon } from "./components/Stats";
@@ -1663,6 +1664,17 @@ export default function App() {
   const folderNamed = useMemo(() => folderNames(projects), [projects]),
     farNamed = useMemo(() => new Map((pcs?.list ?? []).map((c) => [c.id, folderNames(c.folders)])), [pcs]),
     placeName = (dir: string) => (farHome(dir) ? "chat" : (farNamed.get(farOf(dir) ?? "") ?? folderNamed).get(dir)?.place ?? base(dir));
+  // every chat of the lists by its ID (lib/chats.tsx), a removed one too: words of yours or of the agent's name it
+  const chats = useMemo(() => {
+    const all = new Map<string, ChatRef>(), add = (dir: string, rows: SessionRow[]) => { for (const r of rows) if (r.handle && !all.has(r.handle)) {
+      const far = farOf(dir), w = age(r.last_at);
+      all.set(r.handle, { handle: r.handle, id: r.id, title: titles(r).title, place: dir === home || farHome(dir) ? "" : placeName(dir), when: /^\d+[mhd]$/.test(w) ? `${w} ago` : w, pc: far ? pcs?.list.find((c) => c.id === far)?.name : undefined });
+    } };
+    for (const [dir, rows] of Object.entries(sessions)) add(dir, rows);
+    for (const r of pinned) add(r.dir, [r]);
+    for (const [dir, rows] of Object.entries(removed)) add(dir, rows);
+    return all;
+  }, [sessions, pinned, removed, folderNamed, farNamed, home]);
   // the other computer the conversation on screen is on: named in its header, on its questions and where nothing can be sent
   // (one that is not linked any more is still named by what it was, while its conversation is on screen)
   const pcWas = useRef<Computer | null>(null), pcHere = farOf(folder) ? pcs?.list.find((c) => !c.here && c.id === farOf(folder)) ?? (pcWas.current?.id === farOf(folder) ? { ...pcWas.current!, may: "off" as const, on: false } : null) : null;
@@ -1679,7 +1691,7 @@ export default function App() {
       ...(autos?.list ?? []).map((a) => ({ id: `au:${a.id}`, group: "Automations", label: a.name, hint: whenWords(a.when), keywords: "automation schedule", run: () => openAuto({ id: a.id }) })),
       ...projects.map((p) => ({ id: `p:${p}`, group: "Folders", label: placeName(p), hint: tilde(p, home), keywords: "open project folder", run: () => open(p) })),
       ...[...(home ? (sessions[home] ?? []).map((r) => [r, null] as const) : []), ...projects.flatMap((p) => (sessions[p] ?? []).map((r) => [r, p] as const))].sort(([a], [b]) => b.last_at - a.last_at)
-        .map(([r, dir]) => ({ id: `s:${r.id}`, group: "Conversations", label: titles(r).title, hint: dir ? placeName(dir) : "chat", keywords: `resume continue ${r.first}`, run: () => open(dir, r.id) })),
+        .map(([r, dir]) => ({ id: `s:${r.id}`, group: "Conversations", label: titles(r).title, hint: dir ? placeName(dir) : "chat", keywords: `resume continue ${r.first}`, code: r.handle, run: () => open(dir, r.id) })),
       ...(pcs?.list ?? []).filter(opens).flatMap((c) => [c.home, ...c.folders].flatMap((d) => (sessions[d] ?? []).map((r) => [r, d] as const)).sort(([a], [b]) => b.last_at - a.last_at)
         .map(([r, d]) => ({ id: `s:${r.id}`, group: `On ${shortName(c.name)}`, label: titles(r).title, hint: placeName(d), keywords: `resume continue ${r.first}`, unavailable: !away(c) || c.kept.includes(r.id) ? undefined : `${shortName(c.name)} is offline`, run: () => open(d, r.id) }))),
     ];
@@ -1693,6 +1705,7 @@ export default function App() {
     if (lanes) a.push({ id: "lanes", group: "This project", label: "Compare the lanes", hint: `${lanes.lanes.length} models`, keywords: "best of n lanes", run: () => setShowLanes(true) });
     if (inWorktree) a.push({ id: "worktree-remove", group: "This project", label: "Remove this worktree", hint: "its branch stays", run: () => setWt({ remove: { path: folder! } }) });
     if (view?.session_id && !side && !far) a.push({ id: "side", group: "This conversation", label: "Side chat", hint: "ask about it; nothing goes back", keywords: "btw aside question fork", run: () => openSide(active) });
+    if (idHere) a.push({ id: "copy-id", group: "This conversation", label: "Copy this chat's ID", hint: "to name it in another chat", keywords: "reference link share id", run: copyIdHere });
     if (side) a.push({ id: "side-close", group: "This conversation", label: "Close the side chat", run: () => sideCloseRequest.current?.() });
     if (view && folder) a.push(
       { id: "review-uncommitted", group: "Review", label: "Review uncommitted changes", keys: "⌃⇧G", keywords: "diff stage revert hunk", run: () => setReviewing({ scope: "uncommitted" }) },
@@ -1839,8 +1852,12 @@ export default function App() {
   useEffect(() => { if (overlay === "palette") setFull((f) => { const all = [home, ...projects].filter((d): d is string => !!d); return all.every((d) => f.includes(d)) ? f : all; }); }, [overlay, home, projects.length]);
   const settingsAt = (tab: string) => { localStorage.setItem(TAB, tab); setOverlay("settings"); };
   const find = (q: string) => { setPaletteQ(q); setOverlay("palette"); };
+  // the ID of the chat on screen, once it is saved
+  const idHere = view ? [...(sessions[folder ?? home ?? ""] ?? []), ...pinned].find((r) => [view.session_id, ...(view.earlier_sessions ?? [])].includes(r.id))?.handle : undefined;
+  const copyIdHere = () => (idHere ? void copyId(idHere) : toast("This chat has no ID yet: it gets one with its first reply"));
   const windowCommands: Record<string, [string, () => void]> = inTauri ? {
     new: ["A fresh conversation", () => open(folder)],
+    id: ["Copy this chat's ID, to name it in another chat", copyIdHere],
     resume: ["Continue an earlier conversation", () => find("resume")],
     mcp: ["Your MCP servers for every model", () => settingsAt("Tools & plugins")],
     login: ["Save a provider's API key", () => settingsAt("Providers")],
@@ -2207,7 +2224,7 @@ export default function App() {
     onDismiss={narrow ? () => setNavOpen(false) : undefined}
     planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} /></Part></AutomationsCtx.Provider>;
   return (
-    <PicturesCtx.Provider value={pictures}><OnCtx.Provider value={pcHere ? shortName(pcHere.name) : null}>
+    <ChatsCtx.Provider value={chats}><PicturesCtx.Provider value={pictures}><OnCtx.Provider value={pcHere ? shortName(pcHere.name) : null}>
     {/* paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
         the conversation (and a side chat or subagent beside it) is a smooth sheet on it */}
     <div className="tz-desk-grain tz-frame flex h-screen flex-col bg-desk">
@@ -2467,7 +2484,7 @@ export default function App() {
       onRefresh={haveView ? () => readAccounts() : undefined} refreshing={acct.busy} readAt={readAt} /></Guard>
       : <footer aria-label="Demo status" className="flex h-7 flex-none items-center bg-desk px-3.5 text-[12px] text-muted">Example data, not live usage</footer>}
     </div>
-    </OnCtx.Provider></PicturesCtx.Provider>
+    </OnCtx.Provider></PicturesCtx.Provider></ChatsCtx.Provider>
   );
 }
 
@@ -2521,7 +2538,7 @@ function changedFiles(v: View | null): ChangedFile[] {
 
 /** A saved conversation's name, worked out once for each row as it comes: at every piece of a reply it was all of them again. */
 const titles = once((r: SessionRow) => ({ title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first) }));
-const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows ?? []).map((r) => ({ id: r.id, ...titles(r),
+const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows ?? []).map((r) => ({ id: r.id, handle: r.handle, ...titles(r),
   // its project after its folder: "tazuna › UI/UX"
   place: r.project ? `${place} › ${r.project}` : place, group: r.project ?? undefined, project, at: r.last_at, model: r.model, messages: r.messages, pinned: r.pinned ?? undefined }));
 

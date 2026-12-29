@@ -38,7 +38,14 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
   cbs: {}, n: 0, h: {},
   transformCallback(cb) { const id = ++this.n; this.cbs[id] = cb; return id; },
-  emit(event, payload) { for (const id of this.h[event] || []) this.cbs[id]({ event, id: 1, payload: JSON.parse(JSON.stringify(payload)) }); },
+  // every saved conversation has its ID, as the core sends them (src/recall.rs `handle`); one of another computer has none
+  ids(m) {
+    if (m?.type !== "sessions") return;
+    const ABC = "abcdefghijkmnpqrstuvwxyz23456789", of = (id) => { let h = 0xcbf29ce484222325n; for (const b of new TextEncoder().encode(id)) h = ((h ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn; return [0, 1, 2, 3, 4].map((i) => ABC[Number((h >> BigInt(i * 5)) & 31n)]).join(""); };
+    for (const d of m.dirs ?? []) for (const r of d.list ?? []) r.handle ??= String(d.dir).startsWith("@") ? null : of(r.id);
+    for (const r of m.pinned ?? []) r.handle ??= of(r.id);
+  },
+  emit(event, payload) { this.ids(payload?.msg); for (const id of this.h[event] || []) this.cbs[id]({ event, id: 1, payload: JSON.parse(JSON.stringify(payload)) }); },
   view(tid, v) { this.emit("tazuna-view", { tid, msg: v }); },
   msg(tid, m) { setTimeout(() => this.emit("tazuna-view", { tid, msg: m }), 10); },
   async invoke(cmd, args) {
@@ -1041,7 +1048,7 @@ It finished.
     const m = payload?.msg, proj = m?.type === "sessions" && m.dirs.find((d) => d.dir === P);
     if (proj && !proj.list.some((e) => e.id === "e1")) {
       const p3 = proj.list.find((e) => e.id === "p3"); if (p3) p3.handle = "m4xrq";
-      proj.list.push({ id: "e1", first: ask.text, last_at: now - 60, messages: 1, model: "claude-opus-5-5", handle: "e1e1e" }, { id: "e0", first: old[0].text, last_at: now - 86_400, messages: 4, model: "claude-opus-5-5", handle: "k3f9a" });
+      proj.list.push({ id: "e1", first: ask.text, last_at: now - 60, messages: 1, model: "claude-opus-5-5", handle: "e7e2e" }, { id: "e0", first: old[0].text, last_at: now - 86_400, messages: 4, model: "claude-opus-5-5", handle: "k3f9a" });
     }
     return emit(event, payload);
   };

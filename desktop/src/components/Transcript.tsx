@@ -21,11 +21,12 @@ import { Mark } from "./Mark";
 import { Tokens } from "./Stats";
 import type { Live } from "../lib/live";
 import type { ModelChoice } from "../lib/tazuna";
+import { mayName, Named } from "../lib/chats";
 import { useFollow } from "../lib/follow";
 import { leaves } from "../lib/glide";
 
 function inlineCode(text: string) {
-  return text.split(/(`[^`]+`)/).map((part, i) => part.startsWith("`") ? <code key={i}>{part.slice(1, -1)}</code> : part);
+  return text.split(/(`[^`]+`)/).map((part, i) => part.startsWith("`") ? <code key={i}>{part.slice(1, -1)}</code> : mayName(part) ? <Named key={i} text={part} /> : part);
 }
 
 // one "thinking" from send to the first output (no "starting", then "waiting", then "thinking")

@@ -16,7 +16,7 @@ const core = `(() => {
   const S = window.__core = JSON.parse(sessionStorage.getItem("nav.core") ?? "null") ?? { chats: [], projects: {} };
   const mine = JSON.parse(sessionStorage.getItem("nav.mine") ?? "null"); if (mine) for (const [k, v] of Object.entries(mine)) localStorage.setItem(k, v);
   window.addEventListener("pagehide", () => { sessionStorage.setItem("nav.core", JSON.stringify(S)); sessionStorage.setItem("nav.mine", JSON.stringify({ ...localStorage })); });
-  const raw = (tid, msg, ms = 5) => setTimeout(() => { for (const id of T.h["tazuna-view"] || []) T.cbs[id]({ event: "tazuna-view", id: 1, payload: JSON.parse(JSON.stringify({ tid, msg })) }); }, ms);
+  const raw = (tid, msg, ms = 5) => setTimeout(() => { T.ids(msg); for (const id of T.h["tazuna-view"] || []) T.cbs[id]({ event: "tazuna-view", id: 1, payload: JSON.parse(JSON.stringify({ tid, msg })) }); }, ms);
   window.__raw = raw;
   const row = (c) => ({ id: c.id, first: c.first, last_at: c.at, messages: c.messages ?? 2, model: c.model ?? "claude-opus-5-5", named: !!c.named, project: c.project ?? null, ...(c.pinned ? { pinned: c.pinned } : {}) });
   const byTime = (l) => [...l].sort((a, b) => b.at - a.at);
@@ -87,7 +87,7 @@ async function open(browser, { data = YEAR, folders = FOLDERS, w = 1440, h = 900
     folders: () => side.evaluate((e) => [...e.querySelectorAll('[data-drop]')].map((x) => [x.dataset.drop, x.innerText.replace(/\s+/g, ' ').trim()]).filter(([k]) => { const [d, g] = JSON.parse(k); return !g && d !== '/Users/x'; }).map(([, s]) => s)),
     folder: (dir, group = '') => side.locator(`[data-drop='${JSON.stringify([dir, group])}']`),
     unfold: async (dir, group) => { const b = t.folder(dir, group).locator('button[aria-expanded]').first(); if ((await b.getAttribute('aria-expanded')) === 'false') await b.click(); await wait(120); },
-    menu: () => p.locator('[role=menu]').last().evaluate((m) => [...m.children].map((x) => (x.getAttribute('role') === 'separator' ? '-' : x.innerText.trim()))),
+    menu: () => p.locator('[role=menu]').last().evaluate((m) => [...m.children].map((x) => (x.getAttribute('role') === 'separator' ? '-' : x.innerText.trim().replace(/^(Copy chat ID)\n[a-kmnp-z2-9]{5}$/, '$1')))), // (with its ID)
     pick: (name) => p.locator('[role=menu]').last().getByRole('menuitem', { name, exact: true }).click(),
     toast: () => p.locator('[role=status], [role=alert]').allInnerTexts().then((l) => l.map((s) => s.replace(/\s+/g, ' ').trim()).filter(Boolean).join(' | ')),
     state: (f) => p.evaluate(f), sent: (op) => p.evaluate((op) => window.__SENT__.filter((x) => x[0] === 'op' && x[1].msg.op === op).map((x) => x[1].msg), op),
@@ -96,9 +96,9 @@ async function open(browser, { data = YEAR, folders = FOLDERS, w = 1440, h = 900
   return t;
 }
 
-const CHAT_MENU = ['Continue in a new conversation', 'Open in CLI', '-', 'Pin', 'Rename', 'Move to…', '-', 'Open in the file manager', 'Copy path', '-', 'Remove from the list'];
+const CHAT_MENU = ['Continue in a new conversation', 'Open in CLI', 'Copy chat ID', '-', 'Pin', 'Rename', 'Move to…', '-', 'Open in the file manager', 'Copy path', '-', 'Remove from the list'];
 /** a plain chat's: it has no folder */
-const PLAIN = ['Continue in a new conversation', 'Open in CLI', '-', 'Pin', 'Rename', 'Move to…', '-', 'Remove from the list'];
+const PLAIN = ['Continue in a new conversation', 'Open in CLI', 'Copy chat ID', '-', 'Pin', 'Rename', 'Move to…', '-', 'Remove from the list'];
 const ALL = process.platform === 'darwin' ? 'Meta+a' : 'Control+a';
 const parts = {
   // hundreds of chats: every one can be reached, by the list and by its name, and the one on screen is marked
@@ -184,7 +184,7 @@ const parts = {
     // one at work or waiting for you: its menu too, not the web page's
     await t.row('Question number 2').click(); await t.wait(300); await t.p.evaluate(() => window.__at(window.__tid(), 'h1', '/Users/x', 'Writing')); await t.wait(300);
     const busy = t.side.locator('[data-flip=h1] a'); await busy.click({ button: 'right' }); await t.wait(200);
-    same("a working chat's menu", await t.p.locator('[role=menu]').count() ? await t.menu() : 'none', ['Pin', 'Rename', '-', 'Close']); await t.k.press('Escape');
+    same("a working chat's menu", await t.p.locator('[role=menu]').count() ? await t.menu() : 'none', ['Copy chat ID', '-', 'Pin', 'Rename', '-', 'Close']); await t.k.press('Escape');
     const own = await t.p.evaluate(() => { const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 860 }); document.querySelector('aside[aria-label=Conversations]').dispatchEvent(e); return e.defaultPrevented; });
     check("a right click beside a row never opens the web page's own menu", own);
   },

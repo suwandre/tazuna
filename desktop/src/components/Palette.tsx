@@ -8,7 +8,7 @@ import { dialogShell, KeyHints, Segmented } from "./Controls";
 import { age } from "./Sidebar";
 
 /** One thing the palette can do: shown under its group, found by its label and `keywords`. */
-export type Action = { id: string; group: string; label: string; hint?: string; keys?: string; keywords?: string; unavailable?: string; run: () => void };
+export type Action = { id: string; group: string; label: string; hint?: string; keys?: string; keywords?: string; unavailable?: string; /** a chat's ID: found by it, and said on the row then */ code?: string; run: () => void };
 
 // Cmd-K: every action of the window in one searchable list (new chat, folders, conversations, model, effort, mode, undo,
 // theme). Arrows move, Enter runs, Esc closes. With nothing typed it shows the first few of each group.
@@ -26,7 +26,7 @@ function marked(label: string, q: string) {
  * above Settings (design review 14). */
 export function ranked(actions: Action[], q: string): Action[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = actions.filter((a) => { const t = `${a.group} ${a.label} ${a.hint ?? ""} ${a.keywords ?? ""}`.toLowerCase(); return words.every((w) => t.includes(w)); });
+  const hits = actions.filter((a) => { const t = `${a.group} ${a.label} ${a.hint ?? ""} ${a.keywords ?? ""} ${a.code ? `chat ${a.code}` : ""}`.toLowerCase(); return words.every((w) => t.includes(w)); });
   const rank = (a: Action) => Math.max(...words.map((w) => { const l = a.label.toLowerCase(), i = l.indexOf(w); return i === 0 ? 0 : new RegExp(`\\b${w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`).test(l) ? 1 : i > 0 ? 2 : 3; }));
   const r = new Map(hits.map((a) => [a, rank(a)])), best = new Map<string, number>();
   for (const a of hits) best.set(a.group, Math.min(best.get(a.group) ?? 9, r.get(a)!));
@@ -170,6 +170,7 @@ export function Palette({ actions, onClose, query = "", searchDirs = [], placeNa
                   <button data-i={i} disabled={!!a.unavailable} title={a.unavailable} onMouseMove={() => setSel(i)} onClick={() => run(a)}
                     className={`flex w-full items-center gap-3 px-3.5 py-[6px] text-left disabled:cursor-default disabled:text-faint ${i === sel ? "bg-selected text-ink" : "text-ink-2"}`}>
                     <span className="min-w-0 flex-1 truncate">{marked(a.label, q)}{(a.unavailable || a.hint) && <span className="ml-2 text-[12px] text-faint">{a.unavailable || a.hint}</span>}</span>
+                    {a.code && q.toLowerCase().split(/\s+/).some((w) => w.length > 1 && a.code!.startsWith(w)) && <span className="flex-none font-mono text-[11.5px] text-faint">{marked(a.code, q)}</span>}
                     {a.keys && <kbd className="rounded-[5px] border border-line px-[5px] py-px font-mono text-[11px] text-faint">{keysOf(a.keys)}</kbd>}
                   </button>
                 </div>

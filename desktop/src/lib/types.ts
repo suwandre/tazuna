@@ -20,7 +20,9 @@ export type Thread = { id: string; title: string; project?: string; running?: bo
   /** its computer's name, where conversations of several stand together; `shut`: that one is offline and this is not kept here */
   pc?: string; shut?: boolean;
   /** kept at the top of the list since then (milliseconds) */
-  pinned?: number };
+  pinned?: number;
+  /** its ID, to name it in a message (lib/chats.tsx); null: it is on another computer, and cannot be read from here */
+  handle?: string | null };
 export type Project = { name: string; path?: string;
   /** before its name in a list of folders: what tells it from another of that name, or the folder it is in (lib/folders.ts) */
   before?: string; open: boolean; pending?: number; threads: Thread[];

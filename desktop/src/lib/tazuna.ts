@@ -266,8 +266,8 @@ export type SessionRow = { id: string; first: string; last_at: number; messages:
   project?: string | null;
   /** kept at the top of the list since then (core 0.11.0 on) */
   pinned?: number | null;
-  /** what the agent's `earlier` tool calls it (core 0.13.0 on): a conversation it found is opened by it */
-  handle?: string };
+  /** what the agent's `earlier` tool calls it (core 0.13.0 on): a conversation it found is opened by it; null: on another computer */
+  handle?: string | null };
 /** `removed`: the conversations taken off the lists, asked for with `removed` (core 0.2.0 on), for the Removed group;
  * `projects`: each folder's projects (core 0.4.20 on); `folder`: its one real path; `pinned`: the pinned ones in their order,
  * of any folder (`dir`; both core 0.11.0 on) */

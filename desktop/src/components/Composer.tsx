@@ -1,7 +1,9 @@
-import { ArrowUp, Check, ChevronDown, Clock, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, Paperclip, Plus, Shield, Square, SquareMousePointer, Store, X, Zap } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Clock, FileText, FolderOpen, Gauge, GitBranch, LoaderCircle, MessageCircle, MessageCircleOff, Paperclip, Plus, Shield, Square, SquareMousePointer, Store, X, Zap } from "lucide-react";
 import type { Picked } from "../lib/onpage";
+import { ChatsCtx, idText, openEarlier, type ChatRef } from "../lib/chats";
+import { edited, shown, snapped, toShown, toText, type Piece, type Shown } from "../lib/chatbox";
 import { OnCtx } from "../lib/computers";
-import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { DRAFT, attachSaved, attachTo, boxFor, draftFiles, draftFrom, joined, keep, moveDraft, saveDraftFiles, saveDraftFrom, typed, useSaving } from "../lib/drafts";
 import { undoHistory, type Snap } from "../lib/undo";
 import { composed, core, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SendDraft, type View } from "../lib/tazuna";
@@ -206,6 +208,12 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
   const [files, setFiles] = useState<string[]>(() => draftKey ? draftFiles(draftKey) : []);
   // the earlier conversation the message continues from (`@`, "Continue from…"): a chip over the text (persisted with draft)
   const [from, setFrom] = useState<Earlier | null>(() => draftKey ? draftFrom(draftKey) : null);
+  // a chat the message names by its ID is its title in the box, in one piece (lib/chatbox.ts); `text` keeps the ID
+  const known = useContext(ChatsCtx), view = useMemo(() => shown(text, known), [text, known]);
+  const names = useRef(new Map<string, string>());
+  for (const p of view.pieces) names.current.set(p.label, p.chat.handle);
+  // the selection in the box's words; one chat's name selected alone has a card over it
+  const [range, setRange] = useState<[number, number]>([0, 0]), [, nudge] = useState(0), under = useRef<HTMLDivElement>(null), about = useRef<HTMLDivElement>(null);
   // visual drag-over affordance when files are dragged over the composer
   const [dragging, setDragging] = useState(false);
   const dragDepth = useRef(0);
@@ -241,6 +249,10 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
   // where the caret goes once a text set from here is in the box (`useLayoutEffect` below)
   const caretTo = useRef<number | null>(null);
   const put = (at: number) => { setCaret(at); caretTo.current = at; };
+  const held = away || readOnly ? undefined : view.pieces.find((p) => p.from === range[0] && p.to === range[1]);
+  const takeOut = (p: Piece) => { const a = text.slice(0, p.a), b = text.slice(p.b); setText(a + (/(^|\s)$/.test(a) ? b.replace(/^[ \t]/, "") : b)); put(p.a); box.current?.focus(); };
+  /** The chat's name under the pointer. */
+  const nameAt = (x: number, y: number) => { const all = [...(under.current?.querySelectorAll<HTMLElement>("[data-chat]") ?? [])], i = all.findIndex((s) => [...s.getClientRects()].some((r) => x >= r.left && x <= r.right && y >= r.top && y <= r.bottom)); return i < 0 ? null : { el: all[i], piece: view.pieces[i] }; };
   const take = (p: Pick) => {
     const el = box.current;
     if (!el || !menu) return;
@@ -266,8 +278,13 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
     m.value = el.value;
     const h = `${Math.min(m.scrollHeight, Math.round(window.innerHeight * 0.4))}px`;
     if (el.style.height !== h) el.style.height = h;
+    beside();
   }, []);
-  useLayoutEffect(resize, [text, resize]);
+  // what is drawn behind the words lies as they do (a scrollbar beside them makes them narrower)
+  const beside = () => { const el = box.current, u = under.current; if (!el || !u) return; u.style.top = `${el.offsetTop}px`; u.style.width = `${el.clientWidth}px`; u.style.height = `${el.clientHeight}px`; u.scrollTop = el.scrollTop; };
+  useLayoutEffect(resize, [view.value, resize]);
+  // the words changed without an edit (a chat's title came or changed): the caret stays where it was
+  useLayoutEffect(() => { const el = box.current!, at = toShown(view, caret); if (caretTo.current == null && el === document.activeElement && el.selectionStart === el.selectionEnd && el.selectionStart !== at) el.setSelectionRange(at, at); }, [view.value]);
   /** The caret's line, from the top of the box's text (measured on the twin). */
   const lineAt = (at: number) => {
     const el = box.current!, m = mirror.current!, look = getComputedStyle(el);
@@ -288,8 +305,9 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
     const l = lineAt(at);
     if (l.top < el.scrollTop) el.scrollTop = l.top; else if (l.bottom > el.scrollTop + el.clientHeight) el.scrollTop = at === el.value.length ? el.scrollHeight : l.bottom - el.clientHeight;
   };
-  useLayoutEffect(() => reveal(text.length), []);
-  useLayoutEffect(() => { if (caretTo.current == null) return; reveal(caretTo.current); caretTo.current = null; });
+  useLayoutEffect(() => reveal(view.value.length), []);
+  useLayoutEffect(() => { if (caretTo.current == null) return; reveal(toShown(view, caretTo.current)); caretTo.current = null; });
+  useLayoutEffect(beside);
   // Undo and Redo of the Edit menu, which reach the box as edits of the browser's own: several at once for one press, where
   // macOS took a few of them as one (two steps went back, review 30)
   useEffect(() => {
@@ -457,6 +475,7 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             </span>
           </div>
         )}
+        {view.missing.length > 0 && <p role="status" className="tz-fade mb-2 flex items-center gap-1.5 text-[12px] text-muted"><MessageCircleOff size={13} strokeWidth={1.5} className="flex-none text-faint" />No {[...new Set(view.missing.map((m) => idText(m.handle)))].join(", ")} on this computer</p>}
         {!!picks?.length && (
           <div role="group" aria-label="Picked on the page" className="mb-2 flex flex-wrap gap-1.5">
             {picks.map((p) => <span key={p.id} title={`${p.tag}, ${p.size[0]} × ${p.size[1]} px, on ${p.url}`} className="tz-fade inline-flex max-w-full items-center gap-1.5 rounded-lg border border-line bg-field py-1 pl-2 pr-1 text-[12px] text-ink-2">
@@ -470,8 +489,36 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             {files.map((f) => <Chip key={f} path={f} onImage={onImage} onRemove={() => { setFiles((all) => all.filter((x) => x !== f)); box.current?.focus(); }} />)}
           </div>
         )}
-        <textarea ref={box} rows={1} autoFocus aria-label={readOnly ? "Demo draft" : "Message"} aria-describedby={readOnly ? "demo-draft-help" : undefined} value={text} onChange={(e) => { composing.current = (e.nativeEvent as InputEvent).isComposing; histIdx.current = null; if (draftKey) typed(draftKey, e.target.value); setText(e.target.value); setCaret(e.target.selectionStart); setShut(false); }}
-          onSelect={(e) => setCaret(e.currentTarget.selectionStart)} onFocus={() => setAway(false)} onBlur={() => setAway(true)} aria-autocomplete="list" aria-controls={menu ? "tz-complete" : undefined} aria-activedescendant={menu?.items[sel] ? `tz-option-${sel}` : undefined}
+        <div className="relative">
+        {/* behind the words: what makes a chat's title one thing in the sentence */}
+        {view.pieces.length + view.missing.length > 0 && <div ref={under} aria-hidden="true" className="tz-under"><Under view={view} held={held} /></div>}
+        <textarea ref={box} rows={1} autoFocus aria-label={readOnly ? "Demo draft" : "Message"} aria-describedby={readOnly ? "demo-draft-help" : undefined} value={view.value} onChange={(e) => {
+            const { value, selectionStart: at } = e.target, by = e.nativeEvent as InputEvent;
+            composing.current = by.isComposing; histIdx.current = null;
+            const next = edited(view, value, at, names.current, by.inputType === "insertFromPaste");
+            if (draftKey) typed(draftKey, next.text);
+            setText(next.text); setCaret(next.at); setShut(false); setRange([at, at]);
+            // (the box's words are other ones than were typed: an ID became a title, or a title went)
+            if (shown(next.text, known).value !== value) { put(next.at); nudge((n) => n + 1); }
+          }}
+          onSelect={(e) => {
+            const el = e.currentTarget, { selectionStart: s, selectionEnd: t } = el, to = snapped(view, s, t, range);
+            if (to) el.setSelectionRange(to[0], to[1], el.selectionDirection);
+            const [a, b] = to ?? [s, t];
+            setCaret(toText(view, a)); if (a !== range[0] || b !== range[1]) setRange([a, b]);
+          }}
+          onClick={(e) => { const el = e.currentTarget, hit = view.pieces.length && el.selectionStart === el.selectionEnd ? nameAt(e.clientX, e.clientY)?.piece : null; if (hit) { el.setSelectionRange(hit.from, hit.to); setCaret(hit.a); setRange([hit.from, hit.to]); } }}
+          onMouseMove={(e) => {
+            if (!view.pieces.length && !e.currentTarget.title) return;
+            const el = e.currentTarget, hit = nameAt(e.clientX, e.clientY), title = hit ? `${hit.piece.chat.title}\n${whereOf(hit.piece.chat)}` : "";
+            if (el.title !== title) { el.title = title; el.style.cursor = hit ? "pointer" : ""; }
+            under.current?.querySelectorAll("[data-chat]").forEach((x) => x.toggleAttribute("data-over", x === hit?.el));
+          }}
+          onMouseLeave={() => under.current?.querySelectorAll("[data-over]").forEach((x) => x.removeAttribute("data-over"))} onScroll={beside}
+          // copied and cut as the message has it: a chat by its ID
+          onCopy={(e) => { const el = e.currentTarget, t = view.pieces.length ? text.slice(toText(view, el.selectionStart), toText(view, el.selectionEnd, true)) : ""; if (t) { e.preventDefault(); e.clipboardData.setData("text/plain", t); } }}
+          onCut={(e) => { const el = e.currentTarget, a = toText(view, el.selectionStart), b = toText(view, el.selectionEnd, true); if (!view.pieces.length || a === b || readOnly) return; e.preventDefault(); e.clipboardData.setData("text/plain", text.slice(a, b)); setText(text.slice(0, a) + text.slice(b)); put(a); }}
+          onFocus={() => setAway(false)} onBlur={(e) => { if (!about.current?.contains(e.relatedTarget)) setAway(true); }} aria-autocomplete="list" aria-controls={menu ? "tz-complete" : undefined} aria-activedescendant={menu?.items[sel] ? `tz-option-${sel}` : undefined}
           // Cmd-V of an image: an attachment, as a picked or dropped one (until desktop 0.1.114 the paste went nowhere).
           // Files copied in Finder bring their names as text too: the files alone go in, each kind (until review 30 the
           // images alone, the others dropped without a word)
@@ -495,6 +542,7 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             if (readOnly) return;
             if (e.nativeEvent.isComposing || e.keyCode === 229) return;
             const key = e.key.toLowerCase();
+            if (held && e.key === "Escape") { e.preventDefault(); e.stopPropagation(); put(held.b); setRange([held.to, held.to]); return; }
             if ((e.metaKey || e.ctrlKey) && !e.altKey && (key === "z" || (key === "y" && e.ctrlKey && !onMac))) {
               e.preventDefault(); back(key === "y" || e.shiftKey ? steps.redo() : steps.undo());
               return;
@@ -510,8 +558,8 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             if (!menu && !e.shiftKey && !e.metaKey && !e.ctrlKey && !e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
               const ta = e.currentTarget, ss = ta.selectionStart, se = ta.selectionEnd;
               const collapsed = ss === se;
-              const onFirstLine = collapsed && !text.slice(0, ss).includes("\n");
-              const onLastLine = collapsed && !text.slice(se).includes("\n");
+              const onFirstLine = collapsed && !ta.value.slice(0, ss).includes("\n");
+              const onLastLine = collapsed && !ta.value.slice(se).includes("\n");
               const hist = readHistory();
               if (e.key === "ArrowUp" && hist.length && onFirstLine && (text === "" || histIdx.current != null)) {
                 e.preventDefault();
@@ -521,7 +569,7 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
                 setText(next); setShut(true); put(next.length);
                 return;
               }
-              if (e.key === "ArrowDown" && histIdx.current != null && onLastLine && ss === text.length) {
+              if (e.key === "ArrowDown" && histIdx.current != null && onLastLine && ss === ta.value.length) {
                 e.preventDefault();
                 if (histIdx.current + 1 < hist.length) {
                   histIdx.current++;
@@ -540,7 +588,9 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
             if (e.key === "Escape" && busy && !document.querySelector("[role=dialog]:not(.tz-out), [role=menu], .tz-pop:not(.tz-out)")) onStop?.();
             if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(busy && (e.metaKey || e.ctrlKey)); } }}
           placeholder={readOnly ? "Try writing here. Nothing will be sent." : busy ? `Type your next message: it goes after this reply. ${keysOf("⌘↵")} sends it now`
-            : cold && cache?.rebuild ? `Cache cold: the next message re-reads ${short(cache.rebuild)} tokens` : earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files"} className="max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
+            : cold && cache?.rebuild ? `Cache cold: the next message re-reads ${short(cache.rebuild)} tokens` : earlier?.length ? "/ for commands, @ for files and earlier conversations" : "/ for commands, @ for files"} className="relative max-h-[40vh] w-full resize-none overflow-y-auto bg-transparent pb-3 pt-0.5 text-ink outline-none placeholder:text-faint" />
+        {held && <ChatCard ref={about} piece={held} at={() => under.current?.querySelectorAll<HTMLElement>("[data-chat]")[view.pieces.indexOf(held)]} onLeave={() => setAway(true)} onRemove={() => takeOut(held)} />}
+        </div>
         {/* a container: the mode pill says more where the row has room (design review 13, D4). A narrow box has the sentence in
             its whole width, its buttons under it */}
         <div className={`tz-pills @container flex gap-1.5 ${said.length ? "flex-wrap items-end justify-end" : "items-center"}`}>
@@ -552,6 +602,43 @@ export function Composer({ session, where, chat, noModel, busy, stopping, sendBl
       {readOnly && <p id="demo-draft-help" className="mx-auto mt-1.5 max-w-[700px] px-1 text-[11.5px] text-muted">Draft only. Copy it before leaving this page.</p>}
       {below && <div className="mx-auto mt-1.5 max-w-[700px] px-1">{below}</div>}
     </footer>
+  );
+}
+
+const whereOf = (c: ChatRef) => [c.pc ? `on ${c.pc}` : c.place, c.when].filter(Boolean).join(", ");
+
+/** The box's words again, unseen, with the chats' names marked: they lie behind the box's own. */
+function Under({ view: v, held }: { view: Shown; held?: Piece }) {
+  const marks = [...v.pieces, ...v.missing].sort((a, b) => a.from - b.from);
+  let at = 0;
+  return <>{marks.map((m) => { const before = v.value.slice(at, m.from); at = m.to; return (
+    <Fragment key={m.from}>{before}{"chat" in m
+      ? <span data-chat={m.chat.handle} data-held={m === held || undefined}><MessageCircle size={12} strokeWidth={1.75} />{m.label}</span>
+      : <span data-missing>{v.value.slice(m.from, m.to)}</span>}</Fragment>); })}{v.value.slice(at)}{"\u200b"}</>;
+}
+
+/** What a chat named in the box is, over its name while that is selected: a click on it does. */
+function ChatCard({ ref, piece: { chat: c }, at, onLeave, onRemove }: { ref: RefObject<HTMLDivElement | null>; piece: Piece; at: () => HTMLElement | undefined; onLeave: () => void; onRemove: () => void }) {
+  useLayoutEffect(() => {
+    const el = ref.current!, pill = at()?.getClientRects()[0], room = el.offsetParent?.getBoundingClientRect();
+    if (!pill || !room) return;
+    const over = pill.top - el.offsetHeight - 8 > 48;
+    el.style.left = `${Math.max(0, Math.min(pill.left - room.left - 4, room.width - el.offsetWidth))}px`;
+    el.style.top = `${(over ? pill.top - el.offsetHeight - 7 : pill.bottom + 7) - room.top}px`;
+    el.style.transformOrigin = over ? "20px 100%" : "20px 0";
+  });
+  const act = "rounded-md border border-line-strong px-2.5 py-1 text-[12px] text-ink-2 hover:bg-hover hover:text-ink";
+  return (
+    <div ref={ref} role="group" aria-label={`Chat “${c.title}”`} onMouseDown={(e) => e.preventDefault()} onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget) && (e.relatedTarget as Element | null)?.getAttribute("aria-label") !== "Message") onLeave(); }}
+      className="tz-pop absolute z-20 w-[320px] max-w-full rounded-xl border border-line-strong bg-card p-3">
+      <p className="line-clamp-2 text-[13px] font-medium leading-[1.4] text-ink">{c.title}</p>
+      <p className="mt-0.5 truncate text-[12px] text-muted">{whereOf(c)}</p>
+      <div className="mt-2.5 flex items-center gap-1.5">
+        <button type="button" className={act} onClick={() => openEarlier(c.handle)}>Open chat</button>
+        <button type="button" className={act} onClick={onRemove}>Remove</button>
+        <span className="ml-auto font-mono text-[11.5px] text-faint">{c.handle}</span>
+      </div>
+    </div>
   );
 }
 
