@@ -210,6 +210,8 @@ class App {
   draft(c: string, text: string) {
     if (text) this.drafts[c] = text; else delete this.drafts[c];
     save("drafts", this.drafts);
+    // (a short note has been read once one writes on)
+    if (text && this.toast) this.set({ toast: null });
   }
 
   say(text: string) {

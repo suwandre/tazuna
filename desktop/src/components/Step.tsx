@@ -343,23 +343,23 @@ export function Step({ t, solo }: { t: ToolStep;
     }
   };
   const taken = useTaken(), on = useContext(OnCtx), chats = useContext(ChatsCtx);
+  // a look at earlier conversations: what it found as conversations to open; its words are in the row already. (Before the
+  // returns below: a thought that ends while it is on screen takes one of them, and every hook has to have run)
+  const thinking = t.kind === "thinking", past = !thinking && isEarlier(t.name ?? "") && !t.declined;
+  const handle = past && typeof t.input?.conversation === "string" ? t.input.conversation.trim().replace(/^(?:chat )?\[?|\]$/gi, "").toLowerCase() : null;
+  const chat = handle ? chats.get(handle) : undefined;
+  useEffect(() => { if (handle && t.ok && !chat) ask([handle]); }, [handle, t.ok, chat]);
   // (a tool's own name stays as it is)
   const asks = WAIT[t.verb] ? WAIT[t.verb].charAt(0).toLowerCase() + WAIT[t.verb].slice(1) : t.verb;
   // what the model said between its steps: a quiet line in its place, not the answer
   if (t.kind === "said") return <div className="prose-answer py-0.5 !font-sans !text-[12.5px] !leading-[1.55] text-muted [&_p]:!mb-1"><Markdown text={t.text ?? ""} /></div>;
-  const thinking = t.kind === "thinking";
   // the reply's only step, a thought with words: its fold ("Thought 3 s") opens straight to them, not to a second
   // "Thought · ~42 tokens" row with its own chevron (review 20)
   if (solo && thinking && t.text?.trim() && !t.running) return <div className={`${box} font-serif`}><Words text={t.text} /></div>;
-  // a look at earlier conversations: what it found as conversations to open; its words are in the row already
-  const past = !thinking && isEarlier(t.name ?? "") && !t.declined;
   // a step on a page: what it did there, one line each, and what the page said
   const paged = !thinking && isBrowser(t.name ?? "") && !t.declined;
   // (it goes no further while you have the page: said here too, with the way back)
   const held = taken && paged && t.running && !t.waiting ? taken : null;
-  const handle = past && typeof t.input?.conversation === "string" ? t.input.conversation.trim().replace(/^(?:chat )?\[?|\]$/gi, "").toLowerCase() : null;
-  const chat = handle ? chats.get(handle) : undefined;
-  useEffect(() => { if (handle && t.ok && !chat) ask([handle]); }, [handle, t.ok, chat]);
   // a read's row says which file already: its details are the file's lines alone
   const read = !thinking && /^(Read|read)$/.test(bare(t.name ?? "")), given = !read && !!t.input && Object.keys(t.input).length > 0, whole = thinking ? null : oneBox(t);
   const more = past ? !!t.result : thinking ? !!t.text?.trim() : given || !!t.result || !!t.why;

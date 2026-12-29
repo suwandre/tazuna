@@ -173,10 +173,18 @@ async function phone(name, type, device, dark) {
     const said = await wait("it is copied with its word", () => p.evaluate(() => window.copied)), id = said?.split(" ")[1];
     ok("an ID of five", /^chat [a-kmnp-z2-9]{5}$/.test(said ?? ""), said);
     await text(`Copied “${said}”`).waitFor();
+    // the note stands over the box, whatever the box holds, and goes once one writes
+    const over = () => p.evaluate(() => { const t = document.querySelector(".toast")?.getBoundingClientRect(), b = [...document.querySelectorAll(".page:not([data-gone]) .comp")].at(-1)?.getBoundingClientRect(); return t && b ? Math.round(b.top - t.bottom) : null; });
+    await sleep(300);
+    ok("the note is over the box, not on it", (await over()) >= 4, await over());
     await sleep(260);
     await back();
     await sleep(350);
+    await p.evaluate(() => { window.app.draft("", "One line\nand another\nand a third"); window.app.set({}); }); await p.evaluate(() => window.app.say("A note")); await sleep(400);
+    ok("also over one with more in it", (await over()) >= 4, await over());
+    await p.evaluate(() => { window.app.draft("", ""); window.app.set({}); }); await p.evaluate(() => window.app.say("A note")); await sleep(300);
     await field().pressSequentially(`Do it as in ${said}`);
+    ok("it goes once one writes", await p.evaluate(() => window.app.toast === null));
     ok("the box has its title, the draft its ID", (await field().inputValue()).replaceAll("\u00a0", " ").trim().endsWith(title) && !(await field().inputValue()).includes(id) && (await p.evaluate(() => window.app.drafts[""])) === `Do it as in ${said}`, [await field().inputValue(), await p.evaluate(() => window.app.drafts[""])]);
     await field().pressSequentially(", not as in chat q8w3z");
     await text("No chat q8w3z on your computer").waitFor();
@@ -193,7 +201,8 @@ async function phone(name, type, device, dark) {
     await now().locator(".said").getByText("Hello from the stand-in.").waitFor();
     ok("the message has its title", (await now().locator(".me .tz-chat-name").innerText()) === title, await now().locator(".me").innerText());
     await text(/With a summary of that chat, about \d+ tokens/).waitFor();
-    await wait("and so has the screen's", async () => (await now().locator(".ti > span").first().innerText()) === `Do it as in “${title}”`, 5000);
+    const head = () => now().locator(".ti > span").first().innerText();
+    if (!(await wait("and so has the screen's", async () => (await head()) === `Do it as in “${title}”`, 5000))) console.log(`  it says: ${await head()}`);
     await looks("a chat in a message");
     await now().locator(".me .tz-chat-name").click();
     await wait("a tap opens it", async () => (await now().locator(".ti > span").first().innerText()) === title);

@@ -103,6 +103,23 @@ Unused (`r-unrelated`) the tool costs 11 to 21 tokens of about 21,200: claude sh
 Known gaps: `today` had five short transcripts to dig through, far fewer than a real project, so the lead is likely larger
 in use; one repo and one set of conversations; no model on the own loop yet (`--offline` checks it without one).
 
+## A chat named by its ID (2026-12-29)
+
+`named.py` asks about a chat the message names ("as in chat k7m2p"), through `tazuna app-server` as the window sends it: `tazuna --run` takes no IDs. The conversations and facts are the ones above; twelve cases, one about a chat of another project, one about two
+chats, one never discussed, and four whose answer is at the end of the chat, spread over it, or in the full summary and cut off in the outline. Arms: `named` (the outline, 0.26.0), `full` (the 16,000-character summary), `before` (0.25.0: the tool alone) and `words` (no
+ID). Round `r1`, 80 runs each: Opus 5.6 at low, $4.89 at API prices, and DeepSeek V4.1 Flash at high in a sandbox, $0.02. The ten cases about the long chat, two runs each (`words` has four of them):
+
+| Arm | Opus: right | cost | seconds | steps | DeepSeek: right | cost | seconds, median |
+|---|---|---|---|---|---|---|---|
+| `named` | 20 of 20 | $0.0561 | 7.4 | 3.9 | 20 of 20 | $0.00026 | 12.6 |
+| `full` | 20 of 20 | $0.0863 | 7.6 | 3.5 | 17 of 20 | $0.00033 | 18.0 |
+| `before` | 20 of 20 | $0.0666 | 11.2 | 8.9 | 20 of 20 | $0.00033 | 14.5 |
+| `words` | 8 of 8 | $0.0549 | 12.6 | 6.8 | 8 of 8 | $0.00019 | 11.9 |
+
+The three misses of `full`: it leaves out the middle of the chat, and the model took what it had for all there was. The outline names every message, so it looked. On the chat of another project `before` was wrong in 3 of 4 runs, once with a confident answer from the
+wrong chat. `short` and `elsewhere` came out cheaper in `named` than in `full` though both send the same words there: the plan's cache still had them from the runs before, so those two are not in the table. A message without an ID is sent as before,
+byte for byte, by both ways. Known gaps: one made-up conversation; two runs a case; no real conversation yet.
+
 ## Deciding
 
 Per `bench/LOOPS.md`: compare per case before pooling, show the spread of the two runs, and check `arm_ok` and the

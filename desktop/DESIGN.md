@@ -693,6 +693,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   `accent-soft`), all six in view without a scroll; a message read in full is drawn as it went: yours beside a rule, the
   answer as prose, a command over its output, an edit as lines out and in. Every row opens that conversation at that
   message; one that is in no list any more says so. A hit in ⌘K's Messages opens at its message the same way.
+- A chat named by its ID (lib/chats.tsx, lib/chatbox.ts; `review/chats.cjs` checks what follows) is its title in the ID's place, on a quiet ground with the chat's mark (in the terminal in the accent): in the box, in a sent message, in an answer, in another chat's name. Never the ID and the title both: two marks
+  for one thing read as two things, and taking one out takes the other. In the box a title is one piece for the caret, the selection and the delete key; copied, it is the ID again. An ID that is no chat's stays as written, with a quiet line under the box before
+  it is sent. What went along stands under the message in one line ("With a summary of that chat, about 900 tokens") and opens to the words the model got. "Copy chat ID" is in every chat's menu, greyed with its reason where there is none, never missing.
 - Automations (components/Automations.tsx, lib/automations.ts; `review/automations.cjs` checks what follows) have no form. One
   is a message box as everywhere, and under it one sentence that says when, where and how it runs; its words are its controls
   (`tz-word`: ink over a dashed line, `accent` under the pointer and while open), each opening a menu with a line on what a
@@ -948,6 +951,7 @@ of a conversation (`src/lib`), so both say the same words; what a finger needs i
 - What waits for the user is first in the list, with its buttons where it is safe to answer from there (a command shown whole); an edit or a question opens the conversation.
 - What is at work has the turning ring of the window's list: before its title, and on the line that says what it does now. Nothing beside it moves.
 - A question stands over the message box, where the thumb is. Its yes counts from a moment after it is seen, so that a tap meant for something else allows nothing.
+- A short note ("Copied …") comes up over what stands at the foot of the screen, the box or a question, however tall that is, and goes once one writes.
 - What a finger hits is 44 px, never under 36. Text 15 px, a reply's 17, nothing under 12.5; 4.5:1 in both themes.
 - Motion says where something came from: 120 to 200 ms, a sheet 240; numbers and bars go from the old value to the new one (now, 7 days, 30 days). With reduced motion nothing moves.
 - Numbers are few there: what is left of each plan and balance, and a day's, week's and month's spend. The rest is at the computer.

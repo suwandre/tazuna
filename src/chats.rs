@@ -223,20 +223,28 @@ pub fn any_in(text: &str, cwd: &Path) -> bool {
 }
 
 fn title(e: &Earlier) -> String {
-    e.first.lines().next().unwrap_or_default().trim().chars().take(120).collect()
+    // (a picture that came along is not its name: its path, cut short, took the end of a title that names this one with it)
+    let first = if e.named { &e.first } else { crate::phone::host::without_files(&e.first) };
+    first.lines().next().unwrap_or_default().trim().chars().take(120).collect()
 }
 
 fn count(n: usize, one: &str) -> String {
     format!("{n} {one}{}", if n == 1 { "" } else { "s" })
 }
 
-/// `total` characters shared out: each gets what it needs, at most `ROOM`, and what a short one leaves goes to the others.
-fn shares(needs: &[usize], total: usize) -> Vec<usize> {
+/// What a named chat may take, in characters (some 2,000 tokens), where the `earlier` tool reads the rest. Without the tool:
+/// `ROOM`, as for a picked one.
+const LEAN: usize = 6_000;
+
+/// Room for twice `most` characters shared out: each gets what it needs, `most` at most, and what a short one leaves goes to
+/// the others.
+fn shares(needs: &[usize], most: usize) -> Vec<usize> {
+    let total = 2 * most;
     let mut by: Vec<usize> = (0..needs.len()).collect();
     by.sort_by_key(|&i| needs[i]);
     let (mut out, mut left) = (vec![0; needs.len()], total);
     for (done, &i) in by.iter().enumerate() {
-        out[i] = needs[i].min(left / (needs.len() - done)).min(ROOM);
+        out[i] = needs[i].min(left / (needs.len() - done)).min(most);
         left -= out[i];
     }
     out
@@ -280,8 +288,9 @@ pub fn tell(base: &Path, cwd: &Path, ids: &[String], here: &[&str], held: impl F
         format!("{}tazuna wrote {these} from {its} saved messages; {they} not in your history. Use {them} as background, and check the code before you rely on {them}: things may have changed since.", if one { " " } else { "" })
     };
     let needs: Vec<usize> = told.iter().map(|t| t.xs[t.from.min(t.xs.len())..].iter().enumerate().map(|(i, x)| x.text(t.from + i + 1).chars().count()).sum()).collect();
-    for (t, room) in told.iter().zip(shares(&needs, 2 * ROOM)) {
-        text += &format!("\n\n<earlier-conversation id=\"{}\">\n{}</earlier-conversation>", t.f.handle, recap::body(&t.xs, t.from, room));
+    let write = if tool { recap::outline } else { recap::body };
+    for (t, room) in told.iter().zip(shares(&needs, if tool { LEAN } else { ROOM })) {
+        text += &format!("\n\n<earlier-conversation id=\"{}\">\n{}</earlier-conversation>", t.f.handle, write(&t.xs, t.from, room));
     }
     if tool {
         let names: Vec<&str> = told.iter().map(|t| t.f.handle.as_str()).chain(rest.iter().map(|f| f.handle.as_str())).collect();
@@ -337,12 +346,18 @@ pub mod tests {
         let names = [("k7m2p".to_string(), "Fix the retry loop, and then the tests of it too".to_string()), ("9xw3t".into(), "Refund".into())];
         assert_eq!(titled("Do it as in chat K7M2P and [9xw3t], not q8w3z", &names), "Do it as in “Fix the retry loop, and then the te…” and “Refund”, not q8w3z");
         assert_eq!((titled("chat k7m2p", &[]), titled("again", &names)), ("chat k7m2p".into(), "again".into()));
-        let (base, here, _) = store("titles");
+        let (base, here, _) = store("in-titles");
         let row = |id: &str, names: Value| json!({"prompt": "Do it as in chat 9xw3t", "ts": 5, "names": names, "meta": {"session_id": id, "cwd": here}}).to_string() + "\n";
         std::fs::write(base.join("runs.jsonl"), row("a", json!([["9xw3t", "Refund"]])) + &row("b", Value::Null) + &row("c", json!("odd")) + &row("d", json!([["9xw3t"], 3]))).unwrap();
         let mut got: Vec<(String, String)> = crate::sessions_of(&base, &here).into_iter().map(|e| (e.id, e.first)).collect();
         got.sort();
         assert_eq!(got.iter().map(|g| g.1.as_str()).collect::<Vec<_>>(), ["Do it as in “Refund”", "Do it as in chat 9xw3t", "Do it as in chat 9xw3t", "Do it as in chat 9xw3t"]);
+        // one whose first message carried a picture: a name without it, whole in the title of the one that names it
+        for (id, first, name) in [("s-pic", "Why is this red? \"/x/shots of today/a long name of a picture.png\" \"/x/notes.txt\"", "Why is this red?"), ("s-only", "\"/x/shot.png\"", "shot.png")] {
+            talk(&base, &here, id, &[(first, "It is not.")]);
+            let t = title(&find(&base, &[handle(id)], &here)[0].e);
+            assert_eq!((t.as_str(), titled(&format!("as in chat {}", handle(id)), &[(handle(id), t.clone())])), (name, format!("as in “{name}”")));
+        }
         std::fs::remove_dir_all(&base).ok();
     }
 
@@ -451,17 +466,19 @@ pub mod tests {
     /// Many or long chats stay in the room of two; past eight they are named and left to the tool.
     #[test]
     fn many_chats_share_the_room() {
-        assert_eq!(shares(&[100, 50_000, 9_000], 32_000), [100, 16_000, 9_000]);
-        assert_eq!(shares(&[50_000, 50_000, 50_000, 50_000], 32_000), [8_000; 4]);
-        assert_eq!(shares(&[0], 32_000), [0]);
-        assert!(shares(&[], 32_000).is_empty());
+        assert_eq!(shares(&[100, 50_000, 9_000], 16_000), [100, 16_000, 9_000]);
+        assert_eq!(shares(&[50_000, 50_000, 50_000, 50_000], 16_000), [8_000; 4]);
+        assert_eq!(shares(&[0], 16_000), [0]);
+        assert!(shares(&[], 16_000).is_empty());
         let (base, here, _) = store("many");
         let long = "word ".repeat(400);
         let said: Vec<(&str, &str)> = (0..12).map(|_| ("go on", long.as_str())).collect();
         let ids: Vec<String> = (0..10).map(|i| { let id = format!("s-{i}"); talk(&base, &here, &id, &said); format!("chat {}", handle(&id)) }).collect();
         let r = told(&base, &here, &ids.join(", ")).unwrap();
-        assert!((30_000..36_000).contains(&r.text.chars().count()), "{}", r.text.chars().count());
-        assert!(r.text.contains("Message 1\n") && r.text.contains("Message 12\n") && r.text.contains("(10 messages in between left out)"), "how each began and ended");
+        assert!((11_000..16_000).contains(&r.text.chars().count()), "{}", r.text.chars().count());
+        assert!(r.text.contains("Message 1\n") && r.text.contains("Message 12\n") && r.text.contains("\n11. go on -> word"), "how each began and ended, and what came between");
+        let whole = tell(&base, &here, &named_in(&ids.join(", ")), &[], |_| None, true, false).unwrap().text;
+        assert!((30_000..36_000).contains(&whole.chars().count()) && whole.contains("(10 messages in between left out)"), "{}: more where nothing can be read on", whole.chars().count());
         assert_eq!((r.text.matches("<earlier-conversation id=").count(), r.text.matches("\n- chat ").count(), r.chats.len()), (8, 10, 10));
         assert!(r.chats[..8].iter().all(|c| c.messages == 12) && r.chats[8..].iter().all(|c| c.messages == 0), "a named one goes when it is named again");
         let v: Value = json!(r.chats.iter().map(Chat::json).collect::<Vec<_>>());

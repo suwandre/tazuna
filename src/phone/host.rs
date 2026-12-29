@@ -1450,6 +1450,11 @@ fn session_folder(p: &Path) -> PathBuf {
 /// A conversation's name where it has none: its first words, without the files that came along; those alone name it by the
 /// first one.
 fn title(first: &str) -> String {
+    crate::short_resume_title(without_files(first), false)
+}
+
+/// A first message without the files that came along at its end; with nothing else in it, the first file's name.
+pub fn without_files(first: &str) -> &str {
     let (mut t, mut file) = (first.trim_end(), None);
     // (what is kept of a long message may end in the middle of a path)
     if t.ends_with(" chars)") {
@@ -1461,7 +1466,7 @@ fn title(first: &str) -> String {
     while let Some((rest, p)) = last_file(t) {
         (t, file) = (rest.trim_end(), Some(p));
     }
-    crate::short_resume_title(if t.is_empty() { file.map_or(first, |p| p.rsplit(['/', '\\']).next().unwrap_or(p)) } else { t }, false)
+    if t.is_empty() { file.map_or(first, |p| p.rsplit(['/', '\\']).next().unwrap_or(p)) } else { t }
 }
 
 fn is_path(p: &str) -> bool {

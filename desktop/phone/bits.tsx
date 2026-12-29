@@ -73,6 +73,14 @@ function Under({ v }: { v: Shown }) {
   return <>{[...v.pieces, ...v.missing].sort((a, b) => a.from - b.from).map((m) => { const before = v.value.slice(at, m.from); at = m.to; return <Fragment key={m.from}>{before}{"chat" in m ? <span data-chat={m.chat.handle}><Icon n="chat" size={13} />{m.label}</span> : <span data-missing>{v.value.slice(m.from, m.to)}</span>}</Fragment>; })}{v.value.slice(at)}{"\u200b"}</>;
 }
 
+/** What stands at the foot of the screen: a short note comes up over it, not on it, however tall it is (`.toasts`). */
+export const foot = (e: HTMLElement | null) => {
+  if (!e) return;
+  const all = e.closest<HTMLElement>(".foot") ?? e, o = new ResizeObserver(() => document.documentElement.style.setProperty("--foot", `${all.offsetHeight}px`));
+  o.observe(all);
+  return () => o.disconnect();
+};
+
 /** The box: what is written stays in it until it is sent, whatever else happens. `c`: whose words they are. A chat named by its ID
  * is its title there, in one piece, as in the window's box (lib/chatbox.ts); the draft keeps the ID. */
 export function Composer({ c, ph, chips, busy, stopping, onSend }: { c: string; ph: string; chips?: ReactNode; busy?: boolean; stopping?: boolean; onSend: (text: string) => void }) {
@@ -116,7 +124,7 @@ export function Composer({ c, ph, chips, busy, stopping, onSend }: { c: string; 
     onSend(t);
   };
   return (
-    <div className="box"><div className="comp">
+    <div className="box" ref={foot}><div className="comp">
       <Stay>{(held.length > 0 || app.making > 0) && <In key="held" way="grow"><div className="helds"><Stay>{[...held.map((a) => <In key={a.id} way="show"><Held c={c} a={a} /></In>), app.making > 0 && <In key="making" way="none"><span className="held doc pulse" role="status">Getting it ready</span></In>]}</Stay></div></In>}</Stay>
       {v.missing.length > 0 && <p className="none" role="status">No {[...new Set(v.missing.map((m) => idText(m.handle)))].join(", ")} on your computer</p>}
       <div className="words">{v.pieces.length + v.missing.length > 0 && <div ref={under} className="under" aria-hidden="true"><Under v={v} /></div>}

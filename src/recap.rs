@@ -246,6 +246,62 @@ pub fn body(xs: &[Exchange], from: usize, room: usize) -> String {
     body
 }
 
+/// A long conversation by its outline, in about `room` characters: how it began and how it ended as in `body`, and a line for
+/// each message between them, so that the one a question is about can be read by its number. A short one is whole. It goes
+/// where the `earlier` tool reads the rest: beside `body`'s 16,000 characters it had every answer right too, at half the cost
+/// (bench/earlier/named.py).
+pub fn outline(xs: &[Exchange], from: usize, room: usize) -> String {
+    let texts: Vec<String> = xs.iter().enumerate().skip(from).map(|(i, x)| x.text(i + 1)).collect();
+    let size = |t: &str| t.chars().count();
+    if texts.iter().map(|t| size(t)).sum::<usize>() <= room {
+        return body(xs, from, room);
+    }
+    let last = texts.len() - 1;
+    if last == 0 {
+        return cut(&texts[0], room) + "\n";
+    }
+    // three fifths for the lines at most; the others for the first message and the latest ones that fit (the last one
+    // always, shortened if it has to be)
+    let ends = room - (room * 3 / 5).min((last - 1) * LINE);
+    let first = cut(&texts[0], ends / 3) + "\n\n";
+    let mut left = ends.saturating_sub(size(&first));
+    let mut end = cut(&texts[last], left) + "\n";
+    left = left.saturating_sub(size(&end));
+    let mut to = last;
+    while to > 1 && size(&texts[to - 1]) < left {
+        to -= 1;
+        left -= size(&texts[to]) + 1;
+        end = format!("{}\n{end}", texts[to]);
+    }
+    // a line for each between them: the more there are, the shorter, and past that for the latest ones
+    let list = room - ends;
+    let each = (list / (to - 1).max(1)).saturating_sub(10).clamp(60, LINE);
+    let shown = (list / (each + 10)).min(to - 1); // (its number and the arrow)
+    let mut out = first;
+    if to - 1 > shown {
+        out += &format!("(Messages {} to {}: the `earlier` tool lists them.)\n", from + 2, from + to - shown);
+    }
+    if shown > 0 {
+        out += "The beginning of each message and its answer (the `earlier` tool has them whole, by `message` number):\n";
+        for (i, x) in xs.iter().enumerate().take(from + to).skip(from + to - shown) {
+            let asked = start(&x.asked, each * 3 / 5);
+            let answer = start(&x.answer, each.saturating_sub(size(&asked)).max(20));
+            out += &format!("{}. {asked}{}\n", i + 1, if answer.is_empty() { String::new() } else { format!(" -> {answer}") });
+        }
+        out.push('\n');
+    }
+    out + &end
+}
+
+/// A line of `outline` at most: a message's beginning and its answer's.
+const LINE: usize = 220;
+
+/// The first `max` characters of `text` on one line.
+fn start(text: &str, max: usize) -> String {
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if line.chars().count() > max { line.chars().take(max).collect::<String>().trim_end().to_string() + "…" } else { line }
+}
+
 /// The summary of a replayed conversation: `title` and `when` (e.g. "2d ago") as the lists show it, `model` the one it
 /// ran on last. `chat`: the conversation it goes into is a chat (no tools, no code), so the summary is framed as the
 /// earlier part of this conversation, not as repo background to check against the code (a chat model read the repo wording
@@ -504,6 +560,35 @@ mod tests {
         assert!(t.contains("User: question 0 ") && t.contains("User: question 39 "));
         assert!(!t.contains("User: question 1 ") && t.contains("messages in between left out"));
         assert!(t.contains("(now, 40 messages)"));
+    }
+
+    /// The parts of an outline: whole while it fits, both ends in full, a line for each between them, and always near its room.
+    #[test]
+    fn an_outline_has_both_ends_and_a_line_for_each_between() {
+        let xs = |n: usize, asked: usize, answer: usize| -> Vec<Exchange> {
+            (1..=n).map(|i| Exchange { asked: format!("question {i} {}", "x".repeat(asked)), answer: format!("answer {i}\n{}", "y".repeat(answer)), ended: Some("finished"), ..Default::default() }).collect()
+        };
+        assert_eq!(outline(&xs(3, 5, 5), 0, 6_000), body(&xs(3, 5, 5), 0, 6_000));
+        assert_eq!(outline(&[], 0, 6_000), "(no messages were recorded)\n");
+        let t = outline(&xs(26, 40, 600), 0, 6_000);
+        assert!(t.starts_with("Message 1\nUser: question 1 ") && t.trim_end().ends_with("It finished.") && t.contains("\nMessage 26\nUser: question 26 ") && t.contains("\nMessage 25\n"), "{t}");
+        assert!((2..=24).all(|i| t.contains(&format!("\n{i}. question {i} xxx")) && t.contains(&format!("-> answer {i} yyy"))) && !t.contains("\n25. "), "{t}");
+        for (n, asked, answer, room) in [(1, 9_000, 9_000, 6_000), (2, 1_400, 9_000, 6_000), (3, 1_400, 9_000, 6_000), (26, 1_400, 9_000, 6_000), (400, 1_400, 9_000, 6_000), (400, 5, 5, 6_000), (30, 1_400, 9_000, 1_500), (2, 900, 900, 1_500)] {
+            for from in [0, n / 2] {
+                let t = outline(&xs(n, asked, answer), from, room);
+                let size = t.chars().count();
+                assert!((room / 2..room + 400).contains(&size) || from > 0 && size < room + 400, "{n} from {from} in {room}: {size}");
+                assert!(t.contains(&format!("Message {n}\nUser: question {n} ")), "how it ended is never left out: {t}");
+            }
+        }
+        // more than there are lines for: which ones are missing is said
+        let t = outline(&xs(400, 5, 5), 0, 6_000);
+        let listed: Vec<usize> = t.lines().filter_map(|l| l.split_once(". question ")).map(|(n, _)| n.parse().unwrap()).collect();
+        let gone: usize = t.split_once("(Messages 2 to ").unwrap().1.split_once(':').unwrap().0.parse().unwrap();
+        let whole = t.split("\nMessage ").nth(1).unwrap().split('\n').next().unwrap().parse::<usize>().unwrap();
+        assert_eq!((listed[0], *listed.last().unwrap()), (gone + 1, whole - 1), "{t}");
+        assert!(listed.windows(2).all(|w| w[1] == w[0] + 1) && listed.len() >= 50);
+        assert_eq!((start("a\n b  c", 9), start("日本語です", 3), start("", 3)), ("a b c".into(), "日本語…".into(), String::new()));
     }
 
     #[test]

@@ -342,6 +342,10 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-29, chats by their ID (the user: "wouldnt it make sense to mark chats with an ID so i can copy the ID so i can tell them to reference a particular chat?"). The box shows the title in the ID's place: with a chip above the text as well, one thing stood there twice,
+  and whoever took the ID out lost the chip (the user, on the preview). What was said in the chat goes along once instead of only the tool to look it up: a model with the ID alone needed nine steps where it now needs four, and cannot see another project. A long chat
+  goes by its outline (6,000 characters), not by the 16,000 a picked conversation gets: as many right answers at two thirds of the cost (`bench/earlier/named.py`). The tool's description says nothing of IDs, so a message without one costs nothing. Titles are kept in the
+  run log with the message, so a list never has to look one up. Open: whether the outline also does for a picked conversation (`@`, Continue). There the point is to go on, not one fact, and the pointer missed 3 of 8 on real ones (2026-12-21), so it wants its own round.
 - 2026-12-29, the saving next to Claude Code is a one-off run's (the user's yes). `--run` writes the prompt cache for five minutes (1.25 x input), live sessions for an hour (2 x). Claude Code takes an hour on a subscription and five minutes on an API key.
   Round 0424 was all `--run` on a subscription. Its tokens priced at the hour's rate (`ranges.py`, "at one hour"): 11 to 14% less on Opus and 5% on Sonnet without agent files, 6 to 16% dearer with them. Both at five minutes (one-off runs on an API key):
   10 to 11% and 4% less, 7 to 15% dearer. The pages say "in one-off runs" and give the estimate beside it. Round 0240 measures it (`bench/realwork/round-0240`, rules first) and its figures become the main ones, also if they are smaller.
