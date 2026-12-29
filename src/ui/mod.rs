@@ -3773,17 +3773,22 @@ pub fn fetch_label(t: &Tool) -> String {
 }
 
 /// A look at earlier conversations: the words searched for, or the conversation read by its title (a search before it in this
-/// one named it) and the message, not the code the tool calls it by. The window says the same (desktop lib/earlier.ts).
+/// one named it, or the user's message did) and the message, not the code the tool calls it by. The window says the same
+/// (desktop lib/earlier.ts).
 fn earlier_label(t: &Tool, s: &Session) -> String {
     let i = &t.input;
     let said = |k: &str| i[k].as_str().map(str::trim).filter(|x| !x.is_empty());
     let message = i["message"].as_u64().map(|n| n.to_string()).or(said("message").map(String::from)).map(|n| format!("message {n}"));
-    let title = said("conversation").map(|c| c.trim_matches(['[', ']'])).map(|c| {
+    let title = said("conversation").map(|c| c.trim_start_matches("chat ").trim_matches(['[', ']']).to_ascii_lowercase()).map(|c| {
         let named = format!("[{c}] “");
-        s.blocks.iter().filter_map(|b| if let Block::Tool(x) = b { x.result.as_deref() } else { None })
-            .find_map(|r| r.split_once(&named)?.1.split_once('”')).map_or("an earlier conversation".to_string(), |(title, _)| format!("“{title}”"))
+        s.blocks.iter().find_map(|b| match b {
+            Block::Tool(x) => x.result.as_deref()?.split_once(&named)?.1.split_once('”').map(|(title, _)| title.to_string()),
+            Block::Earlier(r) => r.chats.iter().find(|x| x.handle == c).map(|x| x.title.clone()),
+            _ => None,
+        }).map_or("an earlier conversation".to_string(), |title| format!("“{title}”"))
     });
     match (title, message) {
+        (Some(t), None) if let Some(q) = said("query") => format!("{q} in {t}"),
         (Some(t), Some(m)) => format!("{t}, {m}"),
         (Some(x), None) | (None, Some(x)) => x,
         (None, None) => said("query").unwrap_or("the latest").to_string(),
@@ -9071,6 +9076,11 @@ mod tests {
         assert_eq!(tool_summary(&read(serde_json::json!({"conversation": "k3f9a"})), &s), "an earlier conversation");
         s.blocks.push(Block::Tool(tool(serde_json::json!({"query": "refund"}), Some("1 message with these words.\n[k3f9a] “why is refund rounding off?” (2 messages)\n"))));
         assert_eq!(tool_summary(&read(serde_json::json!({"conversation": "[k3f9a]", "message": "2"})), &s), "“why is refund rounding off?”, message 2");
+        // one the user's message named; words looked for in one conversation
+        s.blocks.push(Block::Earlier(crate::recap::Recap { chats: vec![crate::chats::Chat { handle: "m4xrq".into(), title: "Speed up the build".into(), ..Default::default() }], ..Default::default() }));
+        assert_eq!(tool_summary(&read(serde_json::json!({"conversation": "chat m4xrq", "message": 1})), &s), "“Speed up the build”, message 1");
+        assert_eq!(tool_summary(&read(serde_json::json!({"conversation": "m4xrq", "query": "cache key"})), &s), "cache key in “Speed up the build”");
+        assert_eq!(tool_summary(&read(serde_json::json!({"conversation": "zzzzz", "query": "cache"})), &s), "cache in an earlier conversation");
         s.activity = Activity::Tool;
         s.blocks.push(Block::Tool(read(serde_json::json!({"query": "refund"}))));
         assert_eq!(doing(&s), None, "its row says it");

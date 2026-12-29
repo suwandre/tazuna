@@ -294,7 +294,7 @@ pub fn tell(base: &Path, cwd: &Path, ids: &[String], here: &[&str], held: impl F
     }
     if tool {
         let names: Vec<&str> = told.iter().map(|t| t.f.handle.as_str()).chain(rest.iter().map(|f| f.handle.as_str())).collect();
-        text += &format!("\nAny of {its} messages in full (the steps, command output, whole answers, and messages left out above): the `earlier` tool with conversation {}.", names.join(" or "));
+        text += &format!("\nMore of {them}: the `earlier` tool with conversation {} and either query (words: the places that have them, short) or message (a number: that one in full, each step with its output, often long).", names.join(" or "));
     }
     // (a reply still under way is not all there yet: it goes again with the chat's next mention)
     let chats: Vec<Chat> = told.iter().map(|t| Chat { handle: t.f.handle.clone(), id: t.f.e.id.clone(), title: title(&t.f.e), messages: t.xs.iter().rposition(recap::Exchange::over).map_or(0, |i| i + 1) })
@@ -384,11 +384,11 @@ pub mod tests {
         let (a, b) = (handle("s-1"), handle("s-2"));
         let one = told(&base, &here, &format!("as in chat {a}")).unwrap();
         assert!(one.text.starts_with(&format!("The user's message names another conversation by its ID, chat {a}: “fix the login” (2h ago, on Opus 5.5, 2 messages). tazuna wrote this summary")), "{}", one.text);
-        assert!(one.text.contains(&format!("<earlier-conversation id=\"{a}\">\nMessage 1\nUser: fix the login")) && one.text.ends_with(&format!("the `earlier` tool with conversation {a}.")) && !one.text.contains("project"), "{}", one.text);
+        assert!(one.text.contains(&format!("<earlier-conversation id=\"{a}\">\nMessage 1\nUser: fix the login")) && one.text.contains(&format!("\nMore of it: the `earlier` tool with conversation {a} and either query (words: ")) && one.text.ends_with("often long).") && !one.text.contains("project"), "{}", one.text);
         assert_eq!(one.chats, [Chat { handle: a.clone(), id: "s-1".into(), title: "fix the login".into(), messages: 2 }]);
         let both = told(&base, &here, &format!("chat {b} like {a} or chat {b}, not chat 22222")).unwrap();
         assert!(both.text.contains(&format!("\n- chat {b}: “why is the refund off?” (2h ago, on Opus 5.5, 1 message, in another project: its files are in {})\n- chat {a}: ", crate::platform::plain(&there.canonicalize().unwrap()))), "{}", both.text);
-        assert!(both.text.find("Banker's").unwrap() < both.text.find("It redirects now.").unwrap() && both.text.ends_with(&format!("with conversation {b} or {a}.")));
+        assert!(both.text.find("Banker's").unwrap() < both.text.find("It redirects now.").unwrap() && both.text.contains(&format!("\nMore of them: the `earlier` tool with conversation {b} or {a} and either query")));
         assert_eq!(both.chats.iter().map(|c| c.handle.as_str()).collect::<Vec<_>>(), [&b, &a]);
         assert!(told(&base, &here, "chat 22222").is_none() && told(&base, &here, "chat about it").is_none());
         // its own, by any of its sessions; without the tool nothing is said of it

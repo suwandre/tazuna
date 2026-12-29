@@ -347,7 +347,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       if (isEarlier(b.name)) {
         const { target: to, detail } = earlierSaid(b.input, found);
         t.target = to; t.detail = detail;
-        if (b.result && !b.error) { t.detail ??= earlierCount(b.result); found.unshift(b.result); }
+        if (b.result && !b.error) { t.detail ??= earlierCount(b.result, !!b.input?.conversation); found.unshift(b.result); }
       }
       step(t);
       // one in the background has a row under the answer too, in a card of its own (it outlives the fold)

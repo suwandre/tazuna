@@ -686,8 +686,8 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   Copy), so an answer followed by a to-do step is not folded away. A declined step says its plain verb ("Edit main.rs | declined"). A change of
   model that goes on in a new session is a quiet divider ("continued on Mock Coder 7B"); the conversation above it stays.
 - Earlier conversations the agent looked up (components/Earlier.tsx, lib/earlier.ts; `review/earlier.cjs` checks what follows)
-  are steps in words: "Searched earlier conversations | refund rounding | 3 conversations", "Read an earlier conversation",
-  its title and the message's number, with Open beside it; the fold says "looked up earlier conversations". Never the tool's
+  are steps in words: "Searched earlier conversations | refund rounding | 3 conversations", "Searched an earlier
+  conversation | refund | 2 messages" where it looked in one, "Read an earlier conversation", its title and the message's number, with Open beside it; the fold says "looked up earlier conversations". Never the tool's
   name, a conversation's short name or the instructions the model gets with a result. Unfolded, a search shows each
   conversation once with its messages under it (time in one column, what you asked, the reply, the words found on
   `accent-soft`), all six in view without a scroll; a message read in full is drawn as it went: yours beside a rule, the

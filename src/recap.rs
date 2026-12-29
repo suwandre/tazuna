@@ -282,7 +282,7 @@ pub fn outline(xs: &[Exchange], from: usize, room: usize) -> String {
         out += &format!("(Messages {} to {}: the `earlier` tool lists them.)\n", from + 2, from + to - shown);
     }
     if shown > 0 {
-        out += "The beginning of each message and its answer (the `earlier` tool has them whole, by `message` number):\n";
+        out += "The beginning of each message and its answer:\n";
         for (i, x) in xs.iter().enumerate().take(from + to).skip(from + to - shown) {
             let asked = start(&x.asked, each * 3 / 5);
             let answer = start(&x.answer, each.saturating_sub(size(&asked)).max(20));

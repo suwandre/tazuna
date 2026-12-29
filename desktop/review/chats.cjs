@@ -122,10 +122,16 @@ async function along(browser, theme) {
   check('a picked conversation keeps its card beside it', await t.page.getByText('Continues from “Picked one”').isVisible());
   same('one that stands alone in the message has its title too', await t.page.locator('.tz-chat-name').allInnerTexts(), [TITLE, TITLE, 'Where should the rate limiter live?']); await t.shot('along');
   await two.click(); await t.wait(); check('a click shows what the model got', await t.page.getByText('BOTH OF THEM').isVisible() && !(await t.page.getByText('THE SUMMARY').count())); await t.shot('along-open'); await two.click(); await t.wait(400); same('and hides it', await t.page.getByText('BOTH OF THEM').count(), 0);
-  // the agent read one of another project
-  await t.show([prompt('What did it say?'), { kind: 'tool', id: 'e1', name: 'mcp__tazuna_history__earlier', input: { conversation: '7qf3a', message: 2 }, result: 'Message 2 of 4\nUser: and the tests?\n\nAssistant: They pass.', error: false, declined: false, secs: 0.1, running: false, stopped: false, sub: null }, said]);
+  // the agent looked for words in one of another project, and read a message of it
+  const far = '(a conversation of another project, its files are in /Users/x/webhooks)\n', look = (id, input, result) => ({ kind: 'tool', id, name: 'mcp__tazuna_history__earlier', input, result: far + result, error: false, declined: false, secs: 0.1, running: false, stopped: false, sub: null });
+  await t.show([prompt('What did it say?'), look('e0', { conversation: '7qf3a', query: 'retries tests' }, '2 messages with these words. Read one in full with its conversation and message.\n[7qf3a] “Cap the retries of the webhook sender” (4 messages)\n  message 2, yesterday 14:02: and the tests?\n    reply: They pass, the retries too.\n  message 4, yesterday 14:20: thanks\n    reply: Any time: the tests stay.\n'),
+    look('e1', { conversation: '7qf3a', message: 2 }, 'Message 2 of 4\nUser: and the tests?\n\nAssistant: They pass.'), said]);
   const f = t.page.locator('button[aria-expanded="false"]', { hasText: /^(Worked|Working)/ }).first(); if (await f.count()) await f.click(); await t.wait(400);
-  check('a step that read one has its title', /“Cap the retries of the webhook sender”/.test(await t.page.innerText()), await t.page.innerText()); await t.shot('step');
+  check('a step that read one has its title', /“Cap the retries of the webhook sender”/.test(await t.page.innerText()), await t.page.innerText());
+  check('one that looked for words in it says them, and how many messages have them', /Searched an earlier conversation\s*retries tests\s*2 messages/.test(await t.page.innerText()), await t.page.innerText()); await t.shot('step');
+  for (const s of ['Searched an earlier conversation', 'Read an earlier conversation']) { await t.page.locator('button[aria-expanded="false"]', { hasText: s }).last().click(); await t.wait(200); }
+  const inside = await t.page.innerText(); check('both open as what was found and said, not as the raw text', /They pass, the retries too\./.test(inside) && /yesterday 14:20/.test(inside) && !/another project|with these words|Message 2 of 4|User: /.test(inside), inside);
+  same('its words marked', [...new Set(await t.page.locator('mark').allInnerTexts())].sort(), ['retries', 'tests']); await t.shot('step-open');
   same('no errors: along', t.errors, []); await t.context.close();
 }
 

@@ -23,30 +23,40 @@ What changes for you (desktop, terminal and phone):
 - **Every chat has a short ID to copy.** Right-click it in the sidebar, **Copy chat ID**; in the terminal `/id`, or `i` on one in `/resume`; on the phone under **More**. Paste it into any message: "set up the retries as in chat k7m2p".
 - **You see the chat's name, not its ID.** In the box and in your message its title stands in the ID's place, and one press of the delete key takes it out whole. A click opens that chat. An ID that is no chat's says so before you send.
 - **It works across projects.** The agent could only look into the project it runs in. A chat you name is found wherever it is, also one you took off the lists.
-- **The agent knows what was said there.** A short chat goes along whole, a long one by its outline: how it began and ended, and a line for each message between, so that the agent reads the right one in full instead of searching. The line under your
-  message says how much that was, and shows it. Once per conversation: named again, only what is new goes.
+- **The agent knows what was said there.** A short chat goes along whole, a long one by its outline: how it began and ended, and a line for each message between, so that the agent knows where to look. For a detail it searches in that chat alone and gets the few places that have it, not whole messages. The line under your
+  message says how much went along, and shows it. Once per conversation: named again, only what is new goes.
 - A chat that begins with "do it as in chat k7m2p" has that chat's title in its own name, in every list.
 - `tazuna --resume k7m2p` opens a chat by its ID.
+
+Fixed on the way: what the agent read in a chat of another project opened as raw text in its step.
 
 Phone: a short note ("Copied …") no longer stands on the message box when that has more than one line, and goes once you write.
 
 **A message that names no chat costs nothing extra.** What goes to the model is the same as in 0.25.0, byte for byte (Claude and other providers); looking for an ID in a message takes 0.0002 ms.
 
-Opus 5.6 at low effort, the same question about a chat of 26 messages, ten questions, two runs each (`bench/earlier/named.py`):
+Opus 5.6 at low effort, twelve questions about four real chats, long ones, one or two runs each:
+
+| | Right | Cost | Time | Steps |
+|---|---:|---:|---:|---:|
+| The full summary, as a picked conversation gets it (tried, not used) | 15 of 15 | $0.254 | 7.5 s | 4.1 |
+| The outline alone (tried first) | 24 of 24 | $0.212 | 8.4 s | 4.3 |
+| **0.26.0, the outline and a search in that chat** | 24 of 24 | **$0.170** | 8.0 s | 3.8 |
+
+And ten questions about a made-up chat of 26 messages, two runs each (`bench/earlier/named.py`):
 
 | | Right | Cost | Time | Steps |
 |---|---:|---:|---:|---:|
 | 0.25.0, which has only the ID to look for | 20 of 20 | $0.067 | 11.2 s | 8.9 |
 | The full summary, as a picked conversation gets it (tried, not used) | 20 of 20 | $0.086 | 7.6 s | 3.5 |
-| **0.26.0, the outline** | 20 of 20 | **$0.056** | 7.4 s | 3.9 |
+| **0.26.0** | 20 of 20 | **$0.059** | 7.6 s | 4.1 |
 
-Two more, about a short chat and one of another project: 4 of 4 right at $0.013; 0.25.0 had 2 of 4 at $0.032, as it cannot see the other project. Without an ID, only described in words, four of the ten questions were all right too, at the same cost and in 12.6 s
-against 9.0: words are enough where they are clear, an ID is for when they are not. One made-up conversation, few runs: they show that it works and in which order the ways come, not the exact saving. DeepSeek V4.1 Flash shows the same order at $0.0003 a question, and more: with the full
+Two more, about a short chat and one of another project: 4 of 4 right at $0.032; 0.25.0 had 2 of 4 at the same cost, as it cannot see the other project. Without an ID, only described in words, four of the ten questions were all right too, at the same cost and in 12.6 s
+against 9.0: words are enough where they are clear, an ID is for when they are not. The search saves on the long real chats and nothing on the short made-up one. Few runs each: they show that it works and in which order the ways come, not the exact saving. DeepSeek V4.1 Flash shows the same order at $0.0003 a question, and more: with the full
 summary 3 of 20 answers missed something, since it leaves out the middle of a long chat and the model took it for all there was; with the outline none did.
 
 | | 0.25.0 | 0.26.0 |
 |---|---:|---:|
-| binary | 11,410,016 bytes | BINSIZE bytes |
+| binary | 11,410,016 bytes | 11,509,264 bytes |
 | finding a named chat among 2,748 | not possible | 69 ms |
 
 ## 0.25.0 (2026-12-29): several sites in the browser

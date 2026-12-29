@@ -7107,7 +7107,7 @@ mod tests {
         live.send_typed(&q).unwrap();
         stub::started(&dir);
         let sent = last(&dir);
-        assert!(sent.contains("fix the login") && sent.contains("Banker's rounding.") && sent.contains(&format!("the `earlier` tool with conversation {a} or {b}.")) && sent.ends_with(&format!("The user's message:\n{q}")), "{sent}");
+        assert!(sent.contains("fix the login") && sent.contains("Banker's rounding.") && sent.contains(&format!("the `earlier` tool with conversation {a} or {b} and either query")) && sent.ends_with(&format!("The user's message:\n{q}")), "{sent}");
         assert_eq!(cards(&live.poll()), [vec![(a.clone(), 1), (b.clone(), 1)]], "one card for both");
         stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
         // failed, and tried again: with it again
