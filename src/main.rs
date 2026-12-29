@@ -63,6 +63,7 @@ mod wake;
 mod behave;
 mod beside;
 mod browse;
+mod hear;
 mod changes;
 mod chats;
 mod create;
@@ -456,6 +457,15 @@ fn main() -> Result<()> {
     }
     if std::env::args().nth(1).as_deref() == Some("recall-digest") {
         return recall::digest_now(&PathBuf::from(std::env::args_os().nth(2).context("tazuna recall-digest FOLDER")?));
+    }
+    // `tazuna hear FILE [QUESTION]`: what a recording sounds like, from who listens (hear.rs; /listen or the app's Settings)
+    if std::env::args().nth(1).as_deref() == Some("hear") {
+        let a: Vec<String> = std::env::args().skip(2).collect();
+        let base = labels::dir()?;
+        let h = hear::call(&json!({"path": a.first(), "question": a.get(1)}), &std::env::current_dir()?, None, Some(&base));
+        if let Some(p) = &h.paid { hear::log(&base, p) }
+        println!("{}", h.text);
+        std::process::exit(i32::from(h.failed));
     }
     if std::env::args().nth(1).as_deref() == Some("automations") {
         // `tazuna automations [add|run|on|off|remove|closed]`: messages that send themselves (automations.rs)
@@ -2066,8 +2076,8 @@ impl std::io::Write for Answer<'_> {
 }
 
 /// What a window may ask of its tazuna, by name; anything else is left out.
-const OPS: [&str; 78] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
-    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
+const OPS: [&str; 79] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "chats", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "ears",
     "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
 
 /// `tazuna app-server [flags]` (2026-11-15): tazuna's core behind the desktop app (docs/DESKTOP.md). Commands come as JSON
@@ -3127,7 +3137,7 @@ fn app_server(a: &Args) -> Result<()> {
                             let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on(),
                                 "unsaved": unsaved.take(), "keys_error": models::keys_unreadable(), "model_blocked": untrusted_in_use(&live).is_some(),
                                 "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&labels::dir()?.join("runs.jsonl"), now.saturating_sub(86_400)),
-                                "autocompact": live::autocompact(), "recall": recall::enabled(), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
+                                "autocompact": live::autocompact(), "recall": recall::enabled(), "ears": hear::view(|| app_catalog().unwrap_or_default()), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
                         }
                         // a provider's key from the settings page: saved and its host trusted, as /login does
@@ -3264,6 +3274,22 @@ fn app_server(a: &Args) -> Result<()> {
                         Some("recall") => {
                             unsaved = keep_setting(recall::setting_file(), (cmd["on"] != true).then_some("off")).err().map(|e| format!("{e:#}"));
                         }
+                        // who listens to recordings (hear.rs): {"on": …}, or {"pick": id}, who is played a test sound first. The
+                        // settings go out again as that begins and once it is over
+                        Some("ears") => match cmd["pick"].as_str() {
+                            None => {
+                                unsaved = hear::set_on(cmd["on"] == true).err();
+                                let _ = tx.send(json!({"op": "settings"}));
+                            }
+                            Some(id) => {
+                                let (id, tx) = (id.to_string(), tx.clone());
+                                std::thread::spawn(move || {
+                                    let again = || { let _ = tx.send(json!({"op": "settings"})); };
+                                    let _ = hear::pick(&app_catalog().unwrap_or_default(), &id, again);
+                                    again();
+                                });
+                            }
+                        },
                         // MCP servers for every model (~/.config/tazuna/mcp.json), as the terminal's /mcp: the settings page lists
                         // them, adds, removes and checks one (logging in where it asks), and switches them on or off (remembered)
                         Some("mcp" | "mcp_on" | "mcp_add" | "mcp_remove" | "mcp_restore" | "mcp_check") => {
@@ -8470,6 +8496,26 @@ fn run_live(
                         Ok(()) => format!("recall: {}, when you refer to earlier work the agent can look it up in this project's conversations (/recall on, /recall off; a new conversation follows it)", if recall::enabled() { "on" } else { "off" }),
                         Err(e) => format!("recall: not saved: {e:#}"),
                     }}), at);
+                    continue;
+                }
+                // /listen [N|on|off]: who listens to recordings for the agent (hear.rs), as in the app's Settings
+                if text == "/listen" || text.starts_with("/listen ") {
+                    let arg = text["/listen".len()..].trim();
+                    let all = app_catalog().unwrap_or_default();
+                    match arg.parse::<usize>().ok().and_then(|n| hear::listed(&all).into_iter().nth(n.wrapping_sub(1))) {
+                        Some(e) => {
+                            v.toast = Some((format!("Playing {} a test sound", e.name), Instant::now()));
+                            let tx = status_tx.clone();
+                            std::thread::spawn(move || {
+                                let said = hear::pick(&all, &e.id, || {}).unwrap_or_else(|e| format!("listen: {e}"));
+                                let _ = tx.send(json!({"type": "tazuna_update", "text": said}));
+                            });
+                        }
+                        None => {
+                            let no = match arg { "on" | "off" => hear::set_on(arg == "on").err(), "" => None, _ => Some(format!("there is no {arg} in the list")) };
+                            v.list = Some(info_panel("listen", hear::panel(&all, no.as_deref()).into_iter().map(|(l, dim)| (l, if dim { ui::Tone::Dim } else { ui::Tone::Plain })).collect()));
+                        }
+                    }
                     continue;
                 }
                 // /explorer [on|off|MODEL], /verify [on|off], /review [on|off|MODEL]: as their flags at start, for the rest of

@@ -1081,7 +1081,7 @@ pub fn last_limits(dir: &std::path::Path) -> Option<(f64, f64, u64, Option<u64>)
 
 /// tazuna's own slash commands, beside claude's in a session's list. Most are the terminal's (panels, switches): the
 /// window lists only the ones a sent message runs (main.rs, "complete").
-pub const OWN_COMMANDS: [&str; 40] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "hook", "id", "jira", "keys", "login", "loop", "mcp", "mode", "model", "new", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "sync", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 41] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "hook", "id", "jira", "keys", "listen", "login", "loop", "mcp", "mode", "model", "new", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "sync", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -2497,6 +2497,13 @@ impl Session {
                 let r = crate::recap::Recap::of(e);
                 r.chats.iter().for_each(|c| crate::chats::know(&c.handle, &c.title));
                 self.push(Block::Earlier(r));
+            }
+            // a recording was listened to, by a model of its own provider (hear.rs): on top of what the process reports, paid
+            (Some("harness_heard"), _) => {
+                let c = e["cost"].as_f64().filter(|c| c.is_finite() && *c > 0.0).unwrap_or(0.0);
+                self.cost_base += c;
+                self.paid_base += c;
+                self.exact_cost = self.exact_cost.map(|x| x + c);
             }
             (Some("harness_interrupt"), _) => {
                 self.stopping = true;
@@ -5853,6 +5860,27 @@ mod tests {
         assert_eq!(s.working_for(12_500.0), 0.0);
         s.apply(&json!({"type": "harness_held_start"}), 13_000.0);
         assert_eq!(s.working_for(14_000.0), 1_000.0);
+    }
+
+    /// A recording a model of its own provider listened to (hear.rs): in the answer's cost, the conversation's and what was
+    /// paid for, on a plan too, before the process says a figure and after.
+    #[test]
+    fn what_a_listener_cost_is_the_answers_too() {
+        let mut s = Session::new("claude-opus-5-5", "high");
+        let mut t = 0.0;
+        let mut on = |s: &mut Session, e: Value| { t += 1_000.0; s.apply(&e, t) };
+        let result = |c: f64| json!({"type": "result", "subtype": "success", "total_cost_usd": c, "duration_ms": 2_000});
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        let runs = |s: &Session| s.blocks.iter().filter_map(|b| if let Block::Done(d) = b { d.run_cost } else { None }).collect::<Vec<_>>();
+        for (n, c, want) in [(0.02, 0.10, 0.12), (0.005, 0.15, 0.055)] {
+            on(&mut s, json!({"type": "harness_user", "text": "how does it sound?"}));
+            on(&mut s, json!({"type": "harness_heard", "cost": n, "model": "m", "via": "X"}));
+            on(&mut s, result(c));
+            assert!(near(*runs(&s).last().unwrap(), want), "{:?}", runs(&s));
+        }
+        assert!(near(s.exact_cost.unwrap(), 0.175) && near(s.split_cost().0, 0.025), "{:?} {:?}", s.exact_cost, s.split_cost());
+        on(&mut s, json!({"type": "harness_heard", "cost": null}));
+        assert!(near(s.exact_cost.unwrap(), 0.175), "one that was free");
     }
 
     /// SubRouter's account books a run's calls after it has ended (engine.rs): it says "at least" until its figure comes, and

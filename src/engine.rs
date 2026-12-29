@@ -315,6 +315,11 @@ fn tool_list(mode: &str, web: bool) -> Vec<Value> {
         let t = crate::browse::tool();
         fns.push(json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}));
     }
+    // a model that listens to recordings (hear.rs), where the user picked one
+    if std::env::var_os("TAZUNA_EARS").is_some() {
+        let t = crate::hear::tool();
+        fns.push(json!({"type": "function", "function": {"name": t["name"], "description": t["description"], "parameters": t["inputSchema"]}}));
+    }
     fns
 }
 
@@ -2709,7 +2714,7 @@ impl Loop {
                             Some(h) => h.call(&input),
                             None => ("MCP is off: the user turns it on with /mcp on".to_string(), true),
                         },
-                        Permit::Allow(input) if name == "browser" && self.tools.iter().any(|t| t["function"]["name"] == "browser") => match self.browse(&input, rx) {
+                        Permit::Allow(input) if matches!(name.as_str(), "browser" | "hear") && self.tools.iter().any(|t| t["function"]["name"] == name.as_str()) => match self.in_tazuna(&name, &input, rx) {
                             Some(r) => told_with(&r, results.len(), self.drop_images, &mut pictures),
                             None => {
                                 self.not_run(&parsed[k..], results);
@@ -3382,7 +3387,7 @@ impl Loop {
         let (system, tools, mode) = if read_only(input) {
             (EXPLORE_PROMPT.to_string(), read_only_tools(), "explore".to_string())
         } else {
-            let tools = self.tools.iter().filter(|t| !matches!(t["function"]["name"].as_str(), Some("agent" | "mcp" | "browser"))).cloned().collect();
+            let tools = self.tools.iter().filter(|t| !matches!(t["function"]["name"].as_str(), Some("agent" | "mcp" | "browser" | "hear"))).cloned().collect();
             (format!("{}{SUBAGENT_RULE}", self.system), tools, self.mode.clone())
         };
         let (api, model, effort, price, max_out, session) = (self.api, self.model.clone(), self.effort.clone(), self.price, self.max_out, format!("{}-{id}", self.session));
@@ -3614,11 +3619,12 @@ impl Loop {
         }
     }
 
-    /// A call to the page in the window (browse.rs), sent as claude sends it: its result, or None when the user stops.
-    fn browse(&mut self, input: &Value, rx: &Receiver<Value>) -> Option<Value> {
+    /// A call to what tazuna's own process has, the page in the window (browse.rs) and the listener (hear.rs), sent as claude
+    /// sends it: its result, or None when the user stops.
+    fn in_tazuna(&mut self, name: &str, input: &Value, rx: &Receiver<Value>) -> Option<Value> {
         self.asked += 1;
         let id = format!("page-{}", self.asked);
-        let call = json!({"jsonrpc": "2.0", "id": self.asked, "method": "tools/call", "params": {"name": "browser", "arguments": input}});
+        let call = json!({"jsonrpc": "2.0", "id": self.asked, "method": "tools/call", "params": {"name": name, "arguments": input}});
         let r = self.answer_to(&id, json!({"subtype": "mcp_message", "server_name": crate::browse::SERVER, "message": call}), rx)?;
         Some(r["mcp_response"]["result"].clone())
     }
@@ -8111,7 +8117,8 @@ session: "s".into(),
         let mut l = asking_loop("default", &std::env::temp_dir(), ev.clone(), Some((tx, answer)));
         let input = json!({"do": [{"do": "look"}]});
         assert!(matches!(l.permit("browser", &input, &rx, false), Permit::Allow(_)) && !asks("plan", "browser") && !asks("handoff", "browser"));
-        let r = l.browse(&input, &rx).unwrap();
+        assert!(!asks("default", "hear") && !asks("plan", "hear") && !asks("acceptEdits", "hear"));
+        let r = l.in_tazuna("browser", &input, &rx).unwrap();
         let sent = ev.borrow().iter().find(|e| e["type"] == "control_request").cloned().unwrap();
         assert!(sent["request"]["subtype"] == "mcp_message" && sent["request"]["message"]["params"]["arguments"] == input && sent["request"]["server_name"] == crate::browse::SERVER, "{sent}");
         let mut pictures = vec![];
@@ -8119,9 +8126,15 @@ session: "s".into(),
         assert!(pictures.len() == 2 && pictures[1].0 == 3 && pictures[1].1["source"]["data"] == "ag==");
         assert_eq!(told_with(&r, 3, true, &mut vec![]).0, format!("looked\n{BLIND}"));
         assert_eq!(told_with(&json!({"content": [{"type": "text", "text": "no"}], "isError": true}), 0, false, &mut vec![]), ("no".into(), true));
+        // a recording to listen to goes the same way (hear.rs)
+        let (tx, rx) = std::sync::mpsc::channel();
+        let heard = json!({"type": "control_response", "response": {"subtype": "success", "request_id": "page-1", "response": {"mcp_response": {"jsonrpc": "2.0", "id": 1, "result": {"content": [{"type": "text", "text": "0 s: A beep"}], "isError": false}}}}});
+        let ev = Rc::new(RefCell::new(vec![]));
+        let r = asking_loop("auto", &std::env::temp_dir(), ev.clone(), Some((tx, heard))).in_tazuna("hear", &json!({"path": "a.wav"}), &rx).unwrap();
+        assert!(told_with(&r, 0, false, &mut vec![]) == ("0 s: A beep".into(), false) && ev.borrow().iter().any(|e| e["request"]["message"]["params"] == json!({"name": "hear", "arguments": {"path": "a.wav"}})));
         let (tx, rx) = std::sync::mpsc::channel();
         tx.send(json!({"type": "control_request", "request_id": "interrupt-1", "request": {"subtype": "interrupt"}})).unwrap();
-        assert!(asking_loop("auto", &std::env::temp_dir(), Rc::new(RefCell::new(vec![])), None).browse(&input, &rx).is_none(), "a stop ends it");
+        assert!(asking_loop("auto", &std::env::temp_dir(), Rc::new(RefCell::new(vec![])), None).in_tazuna("browser", &input, &rx).is_none(), "a stop ends it");
     }
 
     #[test]

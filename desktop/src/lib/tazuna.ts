@@ -4,6 +4,7 @@
 import type { Computers } from "./computers";
 import type { Asked } from "./onpage";
 import type { Automations, Draft } from "./automations";
+import type { Ears } from "./hearing";
 import { savedPick, type StartPick } from "./startPick";
 import type { Question } from "./asking";
 import type { PhoneState } from "./phone";
@@ -228,6 +229,8 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   reasoning_as_text?: "auto" | "off" | "on";
   /** whether the agent may look up a project's earlier conversations (core 0.13.0 on) */
   recall?: boolean;
+  /** a model that listens for those that cannot hear (absent: a core before it) */
+  ears?: Ears | null;
   /** core 0.11 on: why the last setting sent was not kept (said once); why keys.json cannot be read; the model in use is not
    * one the data policy lets see the code, so nothing is sent */
   unsaved?: string | null; keys_error?: string | null; model_blocked?: boolean };
@@ -516,6 +519,9 @@ export const core = {
   setAutocompact: (value: number | null) => to("op", { msg: { op: "autocompact", value } }),
   /** reasoning as text where a provider drops it: auto (the default), off or on; taken as each own-loop engine starts */
   setRecall: (on: boolean) => to("op", { msg: { op: "recall", on } }),
+  /** who listens: played a test sound first (the answer is the next settings) */
+  pickEars: (id: string) => to("op", { msg: { op: "ears", pick: id } }),
+  setEars: (on: boolean) => to("op", { msg: { op: "ears", on } }),
   setReasoningAsText: (value: "auto" | "off" | "on") => to("op", { msg: { op: "reasoning_as_text", value } }),
   /** MCP servers (src/mcpc.rs), as the terminal's /mcp: list, on or off, add (a URL, or a command and its arguments), remove,
    * check (login: log in again first) */
@@ -562,6 +568,8 @@ export const core = {
   /** a conversation the terminal's /desktop handed over just now (once): its id (null: a new one on that model), its folder */
   handed: () => invoke<Handed | null>("handed"),
   /** read-only UTF-8 text file preview inside `cwd` or `extraDirs` (`Add folder…`) for Quick File Peek (review 24 S1 + review 25 D3) */
+  /** the recording a step had listened to, as it was then (the file may have changed since): kept by what was told of it */
+  heardData: (told: string) => invoke<ArrayBuffer>("heard_data", { told }),
   soundData: (path: string, cwd?: string, extraDirs?: string[]) => invoke<ArrayBuffer>("sound_data", { path, cwd, extraDirs }),
   readFile: (path: string, cwd?: string, extraDirs?: string[]) => invoke<{ path: string; abs: string; text: string; lines: number }>("read_file", { path, cwd, extraDirs }),
   /** open a project file directly at `line` in an installed editor (review 25, D3) */

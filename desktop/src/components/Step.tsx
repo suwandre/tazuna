@@ -2,6 +2,7 @@ import { Brain, Check, ChevronRight, LoaderCircle, Square, X } from "lucide-reac
 import { BROWSE, browser, useTaken } from "../lib/browser";
 import { BROWSED_NOW, BROWSED_WAIT, isBrowser } from "../lib/onpage";
 import { EARLIER_NOW, EARLIER_WAIT, isEarlier } from "../lib/earlier";
+import { HEARD_NOW, HEARD_WAIT, isHear, pageSound } from "../lib/hearing";
 import { langOf, Markdown } from "../lib/markdown";
 import { ask, ChatsCtx } from "../lib/chats";
 import { OnCtx } from "../lib/computers";
@@ -16,6 +17,7 @@ import { CopyMark, useCopy } from "./Copied";
 import { CodeRow, MAX_ROWS, More } from "./DiffView";
 import { Browsed } from "./Browsed";
 import { Looked, openEarlier } from "./Earlier";
+import { Heard } from "./Heard";
 import { PicturesCtx } from "./Pictures";
 import { Sep } from "./Sep";
 
@@ -311,8 +313,8 @@ function Said({ t }: { t: ToolStep }) {
 
 // a step still going says so: "Running npm test", then "Ran npm test"; one that waits for your answer has not started:
 // "Waits for you: run npm install"
-const WAIT: Record<string, string> = { Read: "Read", Ran: "Run", Edited: "Edit", Wrote: "Write", Searched: "Search", Listed: "List", Fetched: "Fetch", ...EARLIER_WAIT, ...BROWSED_WAIT };
-const NOW: Record<string, string> = { Read: "Reading", Ran: "Running", Edited: "Editing", Wrote: "Writing", Searched: "Searching", Listed: "Listing", Fetched: "Fetching", ...EARLIER_NOW, ...BROWSED_NOW };
+const WAIT: Record<string, string> = { Read: "Read", Ran: "Run", Edited: "Edit", Wrote: "Write", Searched: "Search", Listed: "List", Fetched: "Fetch", ...EARLIER_WAIT, ...HEARD_WAIT, ...BROWSED_WAIT };
+const NOW: Record<string, string> = { Read: "Reading", Ran: "Running", Edited: "Editing", Wrote: "Writing", Searched: "Searching", Listed: "Listing", Fetched: "Fetching", ...EARLIER_NOW, ...HEARD_NOW, ...BROWSED_NOW };
 
 // A step before the answer, one line; a click opens what it was given and what came back (or the reasoning, where the
 // model shows it). Steps with nothing more to show do not open.
@@ -364,7 +366,8 @@ export function Step({ t, solo }: { t: ToolStep;
   const read = !thinking && /^(Read|read)$/.test(bare(t.name ?? "")), given = !read && !!t.input && Object.keys(t.input).length > 0, whole = thinking ? null : oneBox(t);
   const more = past ? !!t.result : thinking ? !!t.text?.trim() : given || !!t.result || !!t.why;
   const path = (k: string) => (typeof t.input?.[k] === "string" ? (t.input[k] as string) : null);
-  const file = !thinking && /^(Read|read|Edit|edit|Write|write|MultiEdit|multi_edit)$/.test(bare(t.name ?? "")) ? path("file_path") ?? path("path") : null;
+  const heard = !thinking && isHear(t.name ?? "") && !t.declined && t.ok && !!t.result && !t.running;
+  const file = !thinking && ((isHear(t.name ?? "") && !pageSound(t.input?.path)) || /^(Read|read|Edit|edit|Write|write|MultiEdit|multi_edit)$/.test(bare(t.name ?? ""))) ? path("file_path") ?? path("path") : null;
   // a subagent: its own conversation opens beside this one (App listens for "tazuna-agent")
   const agent = !thinking && (t.name === "Agent" || t.name === "Task") && !!t.id && !t.stopped;
   return (
@@ -411,7 +414,7 @@ export function Step({ t, solo }: { t: ToolStep;
           so lines 1–5 are crisp full-contrast from token #1 (review 24: unconditional mask erased lines 1–2) */}
       {tail && <div ref={tailRef} aria-live="off" className={`${box} font-serif !max-h-[calc(16px+5lh)] !overflow-hidden flex flex-col justify-end ${tailOver ? "[mask-image:linear-gradient(to_bottom,transparent_4px,#000_28px)]" : ""}`}><div><Words text={t.text!.trimStart()} /></div></div>}
       {shownOpen && t.why && <p className="mt-0.5 whitespace-pre-wrap break-words font-serif text-[12.5px] leading-[1.5] text-ink-2 select-text"><Words text={t.why} /></p>}
-      {shownOpen && (thinking ? <div className={`${box} font-serif`}><Words text={t.text!} /></div> : past && t.ok ? <Looked result={t.result ?? ""} query={typeof t.input?.query === "string" ? t.input.query : ""} handle={handle} /> : paged ? <Browsed input={t.input} result={t.result ?? ""} ok={t.ok} /> : <>
+      {shownOpen && (thinking ? <div className={`${box} font-serif`}><Words text={t.text!} /></div> : past && t.ok ? <Looked result={t.result ?? ""} query={typeof t.input?.query === "string" ? t.input.query : ""} handle={handle} /> : heard ? <Heard result={t.result!} name={path("path") ?? "the recording"} question={path("question") ?? undefined} /> : paged ? <Browsed input={t.input} result={t.result ?? ""} ok={t.ok} /> : <>
         {whole != null && <CommandBox command={whole} text={t.result!} ok={t.ok} cwd={t.cwd} />}
         {given && whole == null && <Given name={t.name ?? ""} input={t.input!} cwd={t.cwd} result={t.result} change={t.change} unsure={t.unsure} />}
         {/* an edit's or a write's "updated successfully" says nothing its diff does not */}

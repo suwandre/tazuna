@@ -3721,6 +3721,7 @@ pub fn tool_summary(t: &Tool, s: &Session) -> String {
         "Skill" => i["skill"].as_str().or(i["name"].as_str()).unwrap_or_default().to_string(),
         "earlier" => earlier_label(t, s),
         "browser" => crate::browse::label(i),
+        "hear" => hear_label(t, s),
         _ => i.to_string(),
     }
 }
@@ -3770,6 +3771,16 @@ pub fn fetch_label(t: &Tool) -> String {
         let bare = bare.split(['?', '#']).next().unwrap_or(bare).trim_end_matches('/');
         bare.chars().take(80).collect()
     })
+}
+
+/// A recording that was listened to: its file, or that it is the page's, the part, and how long it is (src/hear.rs says it).
+fn hear_label(t: &Tool, s: &Session) -> String {
+    let path = tool_arg(t, "path");
+    let what = if crate::browse::is_recorded(path) { "the page's recording".to_string() } else { rel(s, path) };
+    let secs = |k: &str| t.input[k].as_f64().map(|n| format!("{n}"));
+    let part = match (secs("from"), secs("to")) { (None, None) => String::new(), (a, None) => format!(" from {} s", a.unwrap_or_default()), (a, Some(b)) => format!(" {} to {b} s", a.unwrap_or("0".into())) };
+    let long = t.result.as_deref().and_then(|r| r.lines().find_map(|l| l.strip_prefix("Measured: "))).and_then(|m| m.split(", ").next()).filter(|m| m.starts_with(|c: char| c.is_ascii_digit()));
+    format!("{what}{part}{}", long.map_or(String::new(), |l| format!(", {l}")))
 }
 
 /// A look at earlier conversations: the words searched for, or the conversation read by its title (a search before it in this
@@ -9086,6 +9097,25 @@ mod tests {
         assert_eq!(doing(&s), None, "its row says it");
         let zen = |s: &Session| { let v = crate::view(Design::Zen, true, 1.0); transcript(s, &v, Design::Zen.theme(), &zen::OPTS, 90).0.iter().map(|l| l.to_string().trim_end().to_string()).collect::<Vec<_>>().join("\n") };
         assert!(zen(&s).contains("recalling refund"), "{}", zen(&s));
+    }
+
+    /// A recording that was listened to reads as its file and its length, never as raw JSON.
+    #[test]
+    fn a_heard_recording_says_which_and_how_long() {
+        let mut s = Session::new("claude-opus-5-5", "high");
+        s.cwd = "/w/game".into();
+        let tool = |input: serde_json::Value, result: Option<&str>| Tool { id: "h".into(), name: crate::hear::TOOL.into(), input, result: result.map(String::from), error: false, started_ms: 0.0, done_ms: result.map(|_| 1.0), sub: None, at: None, tests: None, word: None, lines: None };
+        let told = "Heard by GPT-6.3 Astra through SubRouter, $0.0002. It can mishear a detail; what is measured is exact.\nMeasured: 0.4 s, peak -3 dB, average -9 dB\n0 s: A rising tone.";
+        assert_eq!(tool_summary(&tool(serde_json::json!({"path": "/w/game/sounds/jump.wav", "question": "x"}), Some(told)), &s), "sounds/jump.wav, 0.4 s");
+        assert_eq!(tool_summary(&tool(serde_json::json!({"path": "sounds/jump.wav", "from": 2, "to": 4.5}), None), &s), "sounds/jump.wav 2 to 4.5 s");
+        assert_eq!(tool_summary(&tool(serde_json::json!({"path": "a.wav", "from": 2}), Some("Not heard: there is no file a.wav")), &s), "a.wav from 2 s");
+        assert_eq!(tool_summary(&tool(serde_json::json!({"path": "heard-2"}), Some("Measured: 0:07, silence")), &s), "the page's recording, 0:07");
+        let zen = |s: &Session| { let v = crate::view(Design::Zen, true, 1.0); transcript(s, &v, Design::Zen.theme(), &zen::OPTS, 90).0.iter().map(|l| l.to_string().trim_end().to_string()).collect::<Vec<_>>().join("\n") };
+        s.activity = Activity::Tool;
+        s.blocks.push(Block::Tool(tool(serde_json::json!({"path": "sounds/coin.wav"}), None)));
+        assert!(zen(&s).contains("hearing sounds/coin.wav") || zen(&s).contains("hearing  sounds/coin.wav"), "{}", zen(&s));
+        s.blocks = vec![Block::Tool(tool(serde_json::json!({"path": "sounds/jump.wav"}), Some(told)))].into();
+        assert!(zen(&s).contains("heard    sounds/jump.wav, 0.4 s"), "{}", zen(&s));
     }
 
     #[test]

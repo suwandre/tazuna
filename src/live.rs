@@ -1105,6 +1105,8 @@ pub struct Live {
     pub window: bool,
     /// The window has a page of the web in its work panel, the agent's too (browse.rs), and this conversation's side of it.
     pub page: bool,
+    /// Whether the process that runs was given a listener for recordings (hear.rs; `hears` when it was started).
+    ears: bool,
     desk: std::sync::Arc<crate::browse::Desk>,
     pub left_out: Vec<String>,
     requests_sent: u64,
@@ -1344,6 +1346,7 @@ impl Live {
             alone_note: String::new(),
             window: false,
             page: false,
+            ears: false,
             desk: Default::default(),
             left_out: vec![],
             requests_sent: 0,
@@ -1839,6 +1842,12 @@ impl Live {
                 let (m, e) = (self.model.clone(), self.effort.clone());
                 self.respawn(m, e);
             }
+        }
+        // somebody listens to recordings since (hear.rs): the agent has the tool from this message on, resuming the session.
+        // Switched off it stays until the next process, and says so: its list begins the cached prompt
+        if self.child.is_some() && !self.ears && self.tasks.is_empty() && self.hears() {
+            let (m, e) = (self.model.clone(), self.effort.clone());
+            self.respawn(m, e);
         }
         let mut run = Run::new(text, self.elapsed_ms(), &self.cwd);
         // ponytail: taken while claude starts reading; an edit that lands first is counted as known, never as new. The
@@ -3006,11 +3015,21 @@ impl Live {
         self.page && self.alone.is_none() && self.mode != "headless" && self.profile != Profile::Chat
     }
 
+    /// Whether the agent can have recordings listened to: the user picked who does (hear.rs). Not where nobody is there, nor
+    /// in a turn a chat handed over.
+    fn hears(&self) -> bool {
+        self.alone.is_none() && self.handoff.is_none() && self.mode != "headless" && self.profile != Profile::Chat && crate::hear::chosen().is_some()
+    }
+
     /// What the page has to say (`Msg::Page`). Its questions wait with the others; full answers them itself, but for a
     /// sign-in, which only the user can do.
     fn page_says(&mut self, v: Value) -> Option<(f64, Value)> {
         if let (Some(line), Some(stdin)) = (v.get("answer"), self.stdin.as_mut()) {
             let _ = writeln!(stdin, "{line}").and_then(|_| stdin.flush());
+        }
+        // (what a listener cost: into the conversation's sum, as real money)
+        if let Some(p) = v.get("heard") {
+            return Some(self.record(json!({"type": "harness_heard", "cost": p["cost"], "model": p["model"], "via": p["via"]})));
         }
         if let Some(id) = v.get("gone") {
             return self.take_back(id);
@@ -3105,7 +3124,8 @@ impl Live {
                     // a call of the browser tool, over the agent's own channel (browse.rs)
                     if e["type"] == "control_request" && e["request"]["subtype"] == "mcp_message" {
                         let (tx, g) = (self.tx.clone(), self.generation);
-                        crate::browse::message(&self.desk, &e, &self.permission_mode, &self.cwd, self.interrupting.is_some(), move |v| drop(tx.send((g, Msg::Page(v)))));
+                        let has = crate::browse::Offers { page: self.browses(), ears: self.ears, base: Some(self.places().0.to_path_buf()) };
+                        crate::browse::message(&self.desk, &e, &self.permission_mode, &self.cwd, self.interrupting.is_some(), has, move |v| drop(tx.send((g, Msg::Page(v)))));
                         continue;
                     }
                     if e["subtype"] == "compact_boundary" {
@@ -4143,6 +4163,12 @@ impl Live {
             if self.browses() {
                 cmd.env("TAZUNA_PAGE", "1");
             }
+            // who listens to recordings (hear.rs)
+            cmd.env_remove("TAZUNA_EARS");
+            self.ears = self.hears();
+            if self.ears {
+                cmd.env("TAZUNA_EARS", "1");
+            }
             // an automation's run: every call comes here
             cmd.env_remove("TAZUNA_ALONE");
             if self.alone.as_deref().is_some_and(|m| m != "all") {
@@ -4207,7 +4233,9 @@ impl Live {
         let its = format!("mcp__{}__earlier", if alone { HISTORY } else { "lean" });
         // nor the page's: it asks about the sites and presses there itself (browse.rs)
         let page = if self.browses() { crate::browse::TOOL } else { "" };
-        let allowed = [self.turn_mode().1, if earlier.is_empty() { "" } else { &its }, page].into_iter().filter(|a| !a.is_empty()).collect::<Vec<_>>().join(",");
+        self.ears = self.hears();
+        let ears = if self.ears { crate::hear::TOOL } else { "" };
+        let allowed = [self.turn_mode().1, if earlier.is_empty() { "" } else { &its }, page, ears].into_iter().filter(|a| !a.is_empty()).collect::<Vec<_>>().join(",");
         if !allowed.is_empty() {
             cmd.args(["--allowedTools", &allowed]);
         }
@@ -4377,8 +4405,8 @@ impl Live {
             }
             cmd.arg("--mcp-config").arg(json!({"mcpServers": {HISTORY: {"type": "stdio", "command": exe, "args": ["mcp"], "env": env}}}).to_string());
         }
-        // the page in the window: tazuna is its server itself, over claude's own control channel
-        if self.browses() {
+        // the page in the window, and who listens to recordings: tazuna is their server itself, over claude's own control channel
+        if self.browses() || self.ears {
             cmd.arg("--mcp-config").arg(json!({"mcpServers": {crate::browse::SERVER: {"type": "sdk", "name": crate::browse::SERVER}}}).to_string());
         }
         let mut settings = json!({});
@@ -7301,6 +7329,60 @@ mod tests {
         stub::feed(&live, json!({"ask": {"request_id": "page-y"}, "gone": "page-y"}));
         live.poll();
         assert_eq!(live.pending.len(), before);
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Somebody listens to recordings (hear.rs): its tool is claude's over the same channel, without a page too, from the next
+    /// message on in a conversation that runs; not where nobody is there or in a chat. What it cost is the conversation's.
+    #[cfg(unix)]
+    #[test]
+    fn who_listens_is_there_from_the_next_message_on() {
+        let hears = |a: &[String]| (a.iter().any(|x| x.contains(r#""tazuna_window""#)), stub::flag(a, "--allowedTools").unwrap_or_default().split(',').any(|t| t == crate::hear::TOOL));
+        let (mut live, dir) = stub::live("hear-tool");
+        for (on, profile, alone, mode, want) in [(true, Profile::Repo, false, "live", true), (true, Profile::Lean, false, "live", true), (true, Profile::RepoLean, false, "live", true), (false, Profile::Repo, false, "live", false),
+            (true, Profile::Chat, false, "live", false), (true, Profile::Repo, true, "live", false), (true, Profile::Repo, false, "headless", false)] {
+            crate::hear::listens(on);
+            (live.profile, live.alone, live.mode) = (profile, alone.then(|| "all".into()), mode);
+            live.spawn().unwrap();
+            assert_eq!(hears(&stub::started(&dir)), (want, want), "{on} {profile:?} {alone} {mode}");
+            live.kill("again");
+        }
+        crate::hear::listens(false);
+        (live.profile, live.alone, live.mode) = (Profile::Repo, None, "live");
+        let over = |live: &mut Live| { stub::feed(live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.01})); live.poll(); };
+        live.send_typed("make a sound").unwrap();
+        assert_eq!(hears(&stub::started(&dir)), (false, false));
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
+        over(&mut live);
+        // picked meanwhile: with the next message, in the same conversation; a background command is not ended for it
+        crate::hear::listens(true);
+        live.tasks.insert("t1".into(), None);
+        let n = live.generation;
+        live.send_typed("go on").unwrap();
+        assert_eq!(live.generation, n, "not while something runs behind");
+        live.tasks.clear();
+        over(&mut live);
+        live.send_typed("how does it sound?").unwrap();
+        let a = stub::started(&dir);
+        assert_eq!((hears(&a), stub::flag(&a, "--resume").as_deref()), ((true, true), Some("c-1")), "{a:?}");
+        over(&mut live);
+        // its list has the one tool; a call is answered on the same channel, whatever became of it
+        let ask = |live: &Live, m: Value| stub::feed(live, json!({"type": "control_request", "request_id": format!("m{}", m["id"]), "request": {"subtype": "mcp_message", "server_name": "tazuna_window", "message": m}}));
+        ask(&live, json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}));
+        ask(&live, json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {"name": "hear", "arguments": {"path": "https://a.example/x.wav"}}}));
+        let said = |live: &mut Live, w: &str| (0..200).any(|_| { live.poll(); std::fs::read_to_string(dir.join("stdin")).is_ok_and(|s| s.contains(w)) || { std::thread::sleep(Duration::from_millis(10)); false } });
+        assert!(said(&mut live, "Not heard: path is a file here: save it first"));
+        let s = std::fs::read_to_string(dir.join("stdin")).unwrap();
+        assert!(s.contains(r#""name":"hear""#) && !s.contains(r#""name":"browser""#), "{s}");
+        // what it cost
+        live.tx.send((live.generation, Msg::Page(json!({"heard": {"cost": 0.02, "model": "m", "via": "X"}})))).unwrap();
+        assert!(live.poll().iter().any(|(_, e)| e["type"] == "harness_heard" && e["cost"] == 0.02));
+        // switched off again: the process and its cache stay
+        crate::hear::listens(false);
+        let n = live.generation;
+        live.send_typed("thanks").unwrap();
+        assert_eq!(live.generation, n);
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -1,0 +1,66 @@
+{
+ "jump": [
+  "one short sound",
+  "its pitch goes up"
+ ],
+ "coin": [
+  "two notes right after each other (a short one, then one that rings longer)",
+  "the second is higher"
+ ],
+ "laser": [
+  "one short sound",
+  "its pitch falls"
+ ],
+ "explosion": [
+  "a noise like an explosion, thunder or a rumble, not a tone",
+  "it is loud at the start and dies away"
+ ],
+ "silence": [
+  "nothing is heard; it is silent"
+ ],
+ "beeps": [
+  "exactly three beeps",
+  "at about 0.5, 1.5 and 3 s (each within 0.3 s)",
+  "all of one pitch"
+ ],
+ "clipped": [
+  "it is distorted, overdriven or clipped",
+  "a simple tune of single notes"
+ ],
+ "star": [
+  "the tune is Twinkle, Twinkle, Little Star (or Ah vous dirai-je, or the alphabet song)",
+  "no words are sung"
+ ],
+ "ode": [
+  "the tune is Beethoven's Ode to Joy",
+  "it sounds like an old game console: a plain electronic tone"
+ ],
+ "speech": [
+  "the words: Level three complete. You found eleven of fourteen keys. Press any button to go on."
+ ],
+ "german": [
+  "the words: Das Spiel wurde gespeichert. Noch zwei Leben übrig.",
+  "they are German"
+ ],
+ "over": [
+  "the words: The bridge is out, take the tunnel.",
+  "a tune or notes play at the same time as the voice"
+ ],
+ "softer": [
+  "the same sound twice",
+  "the second is much quieter"
+ ],
+ "cutoff": [
+  "the words: Welcome back, commander. Your fleet (then is, or a piece of the next word)",
+  "it ends in the middle of the sentence or a word"
+ ],
+ "lose": [
+  "four notes",
+  "each is lower than the one before",
+  "it sounds sad, or like losing or game over, not like a win"
+ ],
+ "click": [
+  "a steady chord or hum",
+  "a click or pop in it, at about 1.7 s (within 0.4 s)"
+ ]
+}

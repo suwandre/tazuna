@@ -16,7 +16,7 @@ const FILES: usize = 4;
 const THOUGHT: u64 = 1_000;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Kind { Read, Searched, Web, Fetched, Recalled, File, Ran, Asked, Planned, Used, Declined, Stopped, More(&'static str) }
+enum Kind { Read, Searched, Web, Fetched, Recalled, Heard, File, Ran, Asked, Planned, Used, Declined, Stopped, More(&'static str) }
 
 /// One row: its place among the others, and the calls it stands for (their blocks).
 struct Did<'a> {
@@ -63,6 +63,7 @@ fn kind(t: &Tool, s: &Session) -> (Kind, String) {
         "WebSearch" => (Kind::Web, String::new()),
         "fetch" | "WebFetch" => (Kind::Fetched, String::new()),
         "earlier" => (Kind::Recalled, String::new()),
+        "hear" => (Kind::Heard, String::new()),
         "Agent" | "Task" | "agent" => (Kind::Asked, t.id.clone()),
         "TodoWrite" => (Kind::Planned, String::new()),
         _ => (Kind::Used, String::new()),
@@ -98,7 +99,7 @@ fn sorted<'a>(base: usize, blocks: &'a [Block], s: &Session, v: &View) -> Run<'a
             // a failed step a later one of the same kind put right is not told as a failure (review 16: `python` not found,
             // then `python3` passed, and the turn read "1 failed"): a command's row says how its last run went, a file's
             // that it was changed, any other failure has a row of its own unless the same was tried again and worked
-            let own = t.error && matches!(kind, Kind::Read | Kind::Searched | Kind::Web | Kind::Fetched | Kind::Recalled | Kind::Used)
+            let own = t.error && matches!(kind, Kind::Read | Kind::Searched | Kind::Web | Kind::Fetched | Kind::Recalled | Kind::Heard | Kind::Used)
                 && !blocks[k - base + 1..].iter().any(|l| matches!(l, Block::Tool(l) if !l.error && l.result.is_some() && l.name == t.name && named(l, s) == named(t, s)));
             match run.did.iter_mut().find(|d| d.kind == kind && d.key == key && (d.failed == own || matches!(kind, Kind::Ran | Kind::File | Kind::Asked))) {
                 Some(d) => {
@@ -163,7 +164,7 @@ fn named(t: &Tool, s: &Session) -> String {
         "WebSearch" | "search" if !tool_arg(t, "query").is_empty() => quoted("query"),
         "Skill" => format!("the {} skill", tool_summary(t, s)),
         "agent" => tool_arg(t, "description").to_string(),
-        "bash" | "fetch" | "WebFetch" | "earlier" | "browser" | "Agent" | "Task" => tool_summary(t, s),
+        "bash" | "fetch" | "WebFetch" | "earlier" | "browser" | "hear" | "Agent" | "Task" => tool_summary(t, s),
         // an MCP server's tool: the server's name and its own
         n => n.strip_prefix("mcp__").unwrap_or(n).replacen("__", " ", 1),
     }
@@ -456,6 +457,7 @@ fn head(d: &Did<'_>, s: &Session, th: &Theme, width: usize, open: bool, shown: b
                 Kind::Read => (quiet, "read"),
                 Kind::Fetched => (quiet, "fetched"),
                 Kind::Recalled => (quiet, "recalled"),
+                Kind::Heard => (quiet, "heard"),
                 Kind::Used => (quiet, "used"),
                 _ => (quiet, "searched"),
             };
@@ -484,6 +486,7 @@ fn doing_now(t: &Tool) -> &'static str {
         "Grep" | "Glob" | "search" | "WebSearch" | "ToolSearch" => "searching",
         "fetch" | "WebFetch" => "fetching",
         "earlier" => "recalling",
+        "hear" => "hearing",
         "Agent" | "Task" | "agent" => "asking",
         "TodoWrite" => "planning",
         _ => "using",

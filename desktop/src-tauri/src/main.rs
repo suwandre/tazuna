@@ -1112,6 +1112,19 @@ async fn sound_data(path: String, cwd: Option<String>, extra_dirs: Option<Vec<St
     Ok(tauri::ipc::Response::new(bytes))
 }
 
+/// A recording the agent had listened to, as it was then: the core keeps it by what was told of it (src/hear.rs `sound_name`,
+/// the same name there), so a step plays what was heard and not what its file has become since.
+#[tauri::command]
+async fn heard_data(told: String) -> Result<tauri::ipc::Response, String> {
+    let bytes = std::fs::read(share_dir().join("heard").join(heard_name(&told))).map_err(|_| "it is not kept here")?;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
+fn heard_name(told: &str) -> String {
+    let h = told.trim().chars().take(600).collect::<String>().bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    format!("{h:016x}.wav")
+}
+
 /// By what a file says of itself (FLAC, which can pack hours of silence into nothing), else by its size.
 fn long_sound(kind: &str, b: &[u8]) -> bool {
     if b.starts_with(b"fLaC") {
@@ -2673,7 +2686,7 @@ fn main() {
     if std::env::args().nth(1).as_deref() == Some("--phone-host") {
         std::process::exit(unseen(&["phone", "host", "--stay"]));
     }
-    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, sound_data, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill, web::browser];
+    let commands: fn(tauri::ipc::Invoke) -> bool = tauri::generate_handler![start, stop, send, op, trust, pick_folder, pick_files, image_data, web_image, read_file, sound_data, heard_data, open_file, open_local, open_cli, handed, paste_image, paste_clipboard_image, copied_files, copy_picture, save_picture, open_key_page, open_link, open_in, notify, ui_log, widgets_list, widgets_new, widgets_path, widgets_remove, widgets_restore, plugins_enable, plugins_code, plugins_export, plugins_import, plugins_import_file, hotkey, clock24, update_check, update_download, update_apply, cli_versions, cli_update, relaunch, busy, leave, interrupt, new_chat, set_profile, console_open, console_forget, console_refresh, console_learned, git_branch, pty::pty_open, pty::pty_write, pty::pty_resize, pty::pty_ack, pty::pty_interrupt, pty::pty_kill, web::browser];
     tauri::Builder::default()
         .register_uri_scheme_protocol("tzwidget", |ctx, req| {
             // the main window's alone (a panel's frame is inside it): a console page gets nothing
@@ -2783,6 +2796,13 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+    /// The names the core gives them (src/hear.rs `a_recording_is_kept_by_what_was_told_of_it`).
+    #[test]
+    fn a_recording_is_found_by_what_was_told_of_it() {
+        assert_eq!(heard_name("abc"), "e71fa2190541574b.wav");
+        assert_eq!(heard_name("Heard by A through B, $0.007. é"), heard_name(" Heard by A through B, $0.007. é\n"));
+    }
+
     #[test]
     fn a_sound_too_long_to_unpack_is_for_another_program() {
         use super::long_sound;
