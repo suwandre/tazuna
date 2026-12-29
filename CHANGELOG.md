@@ -24,10 +24,12 @@ What changes for you:
 - **Each seller's real cache rate**: how much of its buyers' input came from cache in the last seven days, and from how many calls.
 - **Agent call uses that rate** instead of 98% for everyone. More orders: **Input**, **Cached**, **Output**, **Cache rate** and **Wait**.
 - **The desktop's seller menu is a table**: one line a seller, each column sorts. Point at a column or a seller, and the panel below says in words what its numbers mean.
+- **Sellers fill in as their answers come, the cheapest first**: a bar stands in for each number on its way, with a line for how many have answered. The first eight sellers were known after 1.9 to 4.3 s, before that only with the last one, after 4.2 to 11.5 s (three models, 2026-12-29).
+- **The menu fits every window**: the whole table from 720 px of its own width, a card a seller under 580 px, all six orders at any size. On a touch screen the first tap explains a seller, the second picks it.
 - **$/answer is no longer an order.** It is Antseed's score for one tiny question and mostly waiting time, so the menu sorts by the wait itself and shows the score as the sum it is.
 - Browsing sellers now also asks antscan.co, Antseed's public explorer. No key and no prompt goes there; it sees your IP address, the model and its sellers.
 
-Measured on 2026-12-29, no paid calls. Against what buyers paid 387 offers in a week, the 98% was typically off by a factor of 1.73, the seller's own rate by 1.14. As a forecast (the rate of the seven days before against the bills of the next three, 206 offers): 1.79 against 1.34. GPT-6.2 Sol, 49 sellers: checks after 1.3 s, cache rates after 9 s the first time, at once after that.
+Measured on 2026-12-29, no paid calls. Against what buyers paid 387 offers in a week, the 98% was typically off by a factor of 1.73, the seller's own rate by 1.14. As a forecast (the rate of the seven days before against the bills of the next three, 206 offers): 1.79 against 1.34. GPT-6.2 Sol, 49 sellers: checks after 1.3 s, cache rates after 9 to 12 s the first time, at once after that.
 
 ## 0.24.0 (2026-12-28): the browser hears
 

@@ -291,8 +291,9 @@ export type SellerCosts = { costs: Record<string, number>; waits: Record<string,
 /** What Antseed's public explorer says of a model's sellers (core `antseed::facts`), by the id that pins each: whether auditors found the model it
  * names ("tokens": only its count of tokens is off), the audit that is from (test answers `wrong` of `asked`, and how many the real model gets wrong
  * at most), the share of input its cache served over seven days and the calls that is from (null: too little to tell), and what an agent's call
- * costs there per M of input (`guess`: at the other sellers' usual cache rate). `audited`: whether anybody checks this model at all. */
-export type SellerFacts = { audited: boolean | null; sellers: Record<string, { check: "same" | "diff" | "tokens" | null; audit?: { state: string | null; asked: number | null; wrong: number | null; usual: number | null; at: number | null } | null; cached: number | null; calls: number | null; per_m: number | null; guess: boolean }> };
+ * costs there per M of input (`guess`: at the other sellers' usual cache rate; `pending`: its rate is still being asked for). `audited`: whether
+ * anybody checks this model at all; `rates`: while they are asked for, how many sellers of how many have answered. */
+export type SellerFacts = { audited: boolean | null; rates?: [number, number] | null; sellers: Record<string, { check: "same" | "diff" | "tokens" | null; audit?: { state: string | null; asked: number | null; wrong: number | null; usual: number | null; at: number | null } | null; cached: number | null; calls: number | null; per_m: number | null; guess: boolean; pending?: boolean }> };
 export type ModelServer = { name: string; url: string; count: number; has_key: boolean; efforts?: string[] };
 export type ModelServerResult = { req: number; ok: boolean; text: string };
 export type Accounts = {

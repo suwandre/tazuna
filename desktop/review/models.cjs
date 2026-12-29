@@ -255,7 +255,9 @@ const parts = {
       S.waits = { [ids[0]]: wait(17.1, true), [ids[2]]: wait(6.2, false), [ids[3]]: wait(6.2, false) };
       const audit = (state, wrong) => ({ state, asked: 100, wrong, usual: 6, at: 1798413423 }), fact = (check, cached, calls, per_m, audit = null) => ({ check, audit, cached, calls, per_m, guess: cached == null });
       const sellers = { [ids[0]]: fact('diff', 0.4, 60, 0.0017, audit('diff', 26)), [ids[1]]: fact(null, null, null, 0.0101, { state: 'expired', asked: null }), [ids[2]]: fact('same', 0.954, 3207, 0.00981, audit('verified', 1)), [ids[3]]: fact('tokens', 0.77, 132, 0.31, audit('diff', 1)) };
-      S.facts = { audited: true, sellers: { [ids[0]]: fact('diff', null, null, 0.002) } }; S.later = { audited: true, sellers };
+      // the first of four has answered; the others are on their way
+      const waits = { ...fact(null, null, null, 0.01), pending: true };
+      S.facts = { audited: true, rates: [1, 4], sellers: { [ids[0]]: sellers[ids[0]], [ids[1]]: waits, [ids[2]]: { ...waits, check: 'same' }, [ids[3]]: waits } }; S.later = { audited: true, sellers };
     }, { model, ids: ['a', 'b', 'c', 'd'].map(id) });
     const menu = t.p.getByRole('menu'), rows = menu.locator('[data-seller]'), said = menu.locator('dl');
     const order = async () => (await rows.allTextContents()).map((r) => r.match(/Token(?! count)|Unknown|Best|Tie/)[0]);
@@ -264,10 +266,17 @@ const parts = {
     const asks = async () => [(await t.sent('seller_costs')).length, (await t.sent('seller_facts')).length];
     same('nothing asked on catalog load', await asks(), [0, 0]);
     await t.p.getByText('any seller', { exact: true }).first().click();
-    await menu.getByText(/Getting model checks/).waitFor();
+    await menu.getByText('Reading cache rates: 1 of 4 sellers').waitFor();
+    const bones = () => rows.evaluateAll((all) => all.map((r) => [...r.querySelectorAll('.tz-bone')].map((b) => b.parentElement.dataset.col ?? 'check')));
+    same('what is on its way is a bar in its place, what is known stands', [await bones(), await numbers('cached')], [[[], ['cached', 'rate'], ['cached', 'rate'], ['cached', 'rate']], ['$0.0017', '', '', '']]);
+    const line = menu.getByRole('progressbar', { includeHidden: true }), far = async () => [await line.getAttribute('aria-valuenow'), await line.getAttribute('aria-valuemax'), await line.getAttribute('aria-hidden'), Math.round(await line.evaluate((e) => 100 * (parseFloat(e.firstElementChild?.style.width) || 0) / 100))];
+    same('how far it is', await far(), ['1', '4', 'false', 25]);
+    await t.wait(300); // (the menu's own opening is a scale)
+    const steady = await rows.evaluateAll((all) => all.map((r) => Math.round(r.getBoundingClientRect().top)));
     same('the core’s order until the cache rates are there', await order(), original);
     // what arrives under the pointer waits for it to leave: a click must not land on another seller
-    await rows.nth(1).hover(); await t.p.evaluate(() => window.__later()); await menu.getByText('Verified model', { exact: true }).waitFor();
+    await rows.nth(1).hover(); await t.p.evaluate(() => window.__later()); await t.wait(150);
+    same('all there: no bar, no line, nothing jumped', [(await bones()).flat(), (await far())[2], await rows.evaluateAll((all) => all.map((r) => Math.round(r.getBoundingClientRect().top)))], [[], 'true', steady]);
     same('no row moves under the pointer', await order(), original);
     await by('Agent call').hover(); await t.wait(100);
     same('an agent’s call at each seller’s own rate, a guess marked', [await order(), await numbers('cached')], [['Token', 'Best', 'Unknown', 'Tie'], ['$0.0017', '$0.00981', '~$0.0101', '$0.31']]);
@@ -296,12 +305,27 @@ const parts = {
     const [tall, low, least] = [await room(600), await room(345), await room(290)];
     same('the list gives way before the words', [tall[1], low[1], low[0] < tall[0], least[0], least[1] < 136], [136, 136, true, 96, true]);
     if (process.env.SHOTS) await t.p.screenshot({ path: path.join(process.env.SHOTS, `sellers-${engine}.png`) });
-    const size = t.p.viewportSize(); await t.p.setViewportSize({ width: 700, height: 760 }); await t.wait(250);
-    same('fewer columns in a narrow window', await fits(), [4, true, true, true]);
-    if (process.env.SHOTS) await t.p.screenshot({ path: path.join(process.env.SHOTS, `sellers-narrow-${engine}.png`) });
+    // its own width decides: the table, the sticker as a sign, then a card a seller; every order stays, no name is lost
+    const size = t.p.viewportSize(), narrow = () => menu.evaluate((e) => { const v = e.getBoundingClientRect(), seen = (x) => x.getClientRects().length > 0 && getComputedStyle(x).clipPath === 'none' && x.getBoundingClientRect().width > 1, heads = [...e.querySelectorAll('[role=group] button')].filter(seen), rows = [...e.querySelectorAll('[data-seller]')];
+      const box = (x) => { const q = document.createRange(); q.selectNodeContents(x); return q.getBoundingClientRect(); }, hit = (a, b) => Math.min(a.right, b.right) - Math.max(a.left, b.left) > .5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > .5;
+      const apart = rows.every((r) => { const c = [r.children[1].getBoundingClientRect(), ...[...r.querySelectorAll('[data-col]')].filter(seen).map(box)]; return c.every((a, i) => a.right <= v.right && c.every((b, j) => j <= i || !hit(a, b))); });
+      return [heads.length, v.left >= 0 && v.right <= innerWidth && v.top >= 0 && v.bottom <= innerHeight && heads.every((h) => h.getBoundingClientRect().right <= v.right), e.scrollWidth <= e.clientWidth + 1 && document.documentElement.scrollWidth <= innerWidth, apart, Math.min(...rows.map((r) => r.children[1].getBoundingClientRect().width)) >= 110, [...rows[0].querySelectorAll('[data-col]')].filter(seen).length, Math.max(...rows.map((r) => r.getBoundingClientRect().height)) <= 48]; });
+    for (const [w, h, cols] of [[960, 600, 6], [768, 480, 6], [700, 760, 6], [500, 700, 1], [390, 844, 1], [320, 568, 1]]) {
+      await t.p.setViewportSize({ width: w, height: h }); await t.wait(200);
+      same(`${w} x ${h}: whole, every order, names readable`, await narrow(), [6, true, true, true, true, cols, true]);
+      if (process.env.SHOTS) await t.p.screenshot({ path: path.join(process.env.SHOTS, `sellers-${w}-${engine}.png`) });
+    }
+    // a finger: the first tap tells, and picks nothing
+    const touch = (r) => r.evaluate((e) => { for (const n of ['pointerover', 'pointerdown', 'pointerup', 'pointerout']) e.dispatchEvent(new PointerEvent(n, { bubbles: true, pointerType: 'touch' })); e.click(); });
+    await touch(rows.nth(1)); await t.wait(80);
+    check('the first tap tells of the seller', /only|counts input tokens differently/.test(await said.textContent()) && (await t.sent('model')).length === 0 && await menu.count() === 1);
     await t.p.setViewportSize(size); await t.wait(250);
-    await t.p.keyboard.press('End'); await t.wait(60); check('the keyboard is told the same', /too few calls to tell/.test(await said.textContent()));
-    await rows.first().click(); await t.wait(250);
+    await by('Wait').click(); await t.p.keyboard.press('End'); await t.wait(60); check('the keyboard is told the same', /too few calls to tell/.test(await said.textContent()));
+    // the list scrolls by itself under a resting mouse: the words stay with the seller in focus
+    await menu.evaluate((e) => { e.style.maxHeight = '290px'; }); await by('Wait').click(); await rows.nth(1).hover(); await t.wait(60); await t.p.keyboard.press('End'); await t.wait(200);
+    check('a resting mouse does not talk over the keyboard', /too few calls to tell/.test(await said.textContent()) && await rows.last().evaluate((e) => e === document.activeElement));
+    await menu.evaluate((e) => { e.style.maxHeight = ''; });
+    await touch(rows.first()); await t.wait(60); await touch(rows.first()); await t.wait(250);
     same('pin the right peer, never its position', (await t.sent('model')).at(-1)?.model, id('c'));
     await t.core(() => { Object.assign(window.__core, { costs: null, waits: null, facts: null, later: null }); });
     await t.p.getByText('Best', { exact: true }).first().click(); await t.p.mouse.move(2, 2);

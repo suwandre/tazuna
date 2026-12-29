@@ -6666,7 +6666,11 @@ fn run_live(
                     if let Some(pk) = pick.as_mut() && let Some(i) = e["i"].as_u64().map(|i| i as usize)
                         && let Some(c) = pk.cs.get(i) && e["model"] == c.model && c.route.as_ref().is_some_and(|r| e["url"] == r.0)
                         && let Some(order) = pk.index.sellers.get_mut(&i) {
-                        (order.facts, order.told) = (e["facts"].clone(), e["done"] == true);
+                        // (the order Tab walks stands still while the rates come in)
+                        let rates = e["facts"]["rates"].clone();
+                        if e["done"] == true || order.facts.is_null() || order.facts["audited"] != e["facts"]["audited"] { order.facts = e["facts"].clone(); }
+                        order.facts["rates"] = rates;
+                        order.told = e["done"] == true;
                         models_drawn = None;
                     }
                 }
@@ -9288,7 +9292,10 @@ impl SellerOrder {
                 _ => of["per_m"].as_f64().map(|x| format!("{}${} per M for an agent's call", if of["guess"] == true { "~" } else { "" }, models::per_m(x))),
             });
         }
-        if !self.told { said.push("getting checks and cache rates…".into()); }
+        if !self.told {
+            let of = |i: usize| self.facts["rates"][i].as_u64();
+            said.push(match of(0).zip(of(1)) { Some((n, all)) if n > 0 => format!("getting cache rates, {n} of {all}…"), _ => "getting checks and cache rates…".into() });
+        }
         let place = match self.place(&self.order(pins), at) { 0 => String::new(), n => format!("{n} of {} ", pins.len()) };
         said.push(format!("{place}by {} (ctrl-o: next order)", self.by.name()));
         said.join(", ")
@@ -11448,6 +11455,8 @@ mod tests {
         let fact = |check: serde_json::Value, cached: serde_json::Value, per_m: f64| json!({"check": check, "guess": cached.is_null(), "cached": cached, "per_m": per_m});
         order.facts = json!({"audited": true, "sellers": {&pins[0].model: fact(json!("diff"), json!(0.4), 0.02), &pins[1].model: fact(json!("same"), json!(0.954), 0.005),
             &pins[2].model: fact(json!(null), json!(null), 0.01), &pins[3].model: fact(json!(null), json!(0.7), 0.3)}});
+        order.facts["rates"] = json!([3, 4]);
+        assert!(order.detail(&pins, 2).contains("getting cache rates, 3 of 4…"));
         order.told = true;
         assert_eq!(walk(&order), [2, 3, 1, 4]);
         assert_eq!(order.detail(&pins, 2), "verified model, 95% cached, $0.005 per M for an agent's call, 1 of 4 by cost of an agent's call (ctrl-o: next order)");
