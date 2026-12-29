@@ -9,7 +9,7 @@ name: windows
 on:
   push:
     branches: [main]
-    paths: ["src/**", "desktop/phone/**", "desktop/src/lib/**", "desktop/src-tauri/**", "relay/**", "accounts/**", "bench/phone_*", "bench/computers_*", "bench/relay_*", "bench/sync_*", "bench/browser/**", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
+    paths: ["src/**", "desktop/phone/**", "desktop/src/lib/**", "desktop/src-tauri/**", "relay/**", "accounts/**", "bench/phone_*", "bench/computers_*", "bench/far_*", "bench/relay_*", "bench/sync_*", "bench/browser/**", "Cargo.toml", "Cargo.lock", ".github/workflows/windows.yml"]
   workflow_dispatch:
     inputs:
       only:
@@ -75,6 +75,9 @@ jobs:
       # (one that fails keeps no other from running; two computers of one user, and their chats on each other)
       - if: ${{ !cancelled() }}
         run: node bench/computers_check.mjs target/debug/tazuna${{ runner.os == 'Windows' && '.exe' || '' }}
+      # (pages and a terminal of the other one; on Linux below, where a terminal can be read)
+      - if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: node bench/far_check.mjs target/debug/tazuna.exe
       - if: ${{ !cancelled() }}
         run: node bench/relay_units.mjs && node --no-warnings bench/sync_units.mjs
       - if: ${{ !cancelled() && runner.os == 'Linux' }}
@@ -82,7 +85,7 @@ jobs:
           # (a folder of its own: the check gives tazuna, and so python, another home)
           python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install -q pyte==0.8.2
           export PYTHON="$RUNNER_TEMP/py/bin/python"
-          node bench/phone_terminal.mjs && node bench/computers_terminal.mjs
+          node bench/phone_terminal.mjs && node bench/computers_terminal.mjs && node bench/far_check.mjs
       - if: ${{ !cancelled() }}
         run: npm ci --prefix relay && node bench/relay_check.mjs && node bench/computers_relay.mjs
       - if: ${{ !cancelled() && runner.os == 'Linux' }}

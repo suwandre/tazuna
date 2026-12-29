@@ -252,13 +252,24 @@ In the terminal a chat from there takes the place of your own, which goes on beh
 | `r`, `d`, `u` | Rename, take off the list, put back |
 | `o` | What that computer may do with the chats here |
 
+**Its pages and its terminal.** The agent on your PC made a `report.html`? Click its name in the chat and it opens in the Browser tab here, with its styles and pictures, and follows as the agent goes on. What runs there opens too: type its port, like `5173`, or choose it from the list the empty tab shows. The terminal (`⌘J`) is one on the PC in a chat from there. Your PC asks you once whether it may be, since it can run any command.
+
+| In the terminal | |
+| --- | --- |
+| `/open report.html` | The page, in your browser. A port (`/open 5173`) is what runs there; `/open` alone lists both |
+| `/terminal` | A terminal there, in the chat's folder; `exit` leads back to the chat |
+| `tazuna shell pc ~/shop` | The same from any shell, without a chat |
+
 What else there is to know:
 
 | | |
 | --- | --- |
+| A page while the PC is off | Stays as it was, and is live again when the PC is back. A command in its terminal goes on when only the connection broke |
+| Files that never open | Hidden ones, like `.env` and `.git` |
+| Take the terminal back | **Settings → Sync** on the PC, or `t` in `o` of `/resume`. What still runs in it ends |
 | The other direction | A yes of its own, in **Settings → Sync** (or `o` in `/resume`) on the computer whose chats are to be shown |
 | The other computer is asleep or tazuna is closed there | Chats you had opened can still be read. **Reachable while tazuna is closed**, in Settings there, keeps it in reach |
-| Only there | Full access, trusting a folder or allowing its checks, commits, worktrees, the terminal, the browser, settings |
+| Only there | Full access, trusting a folder or allowing its checks, commits, worktrees, settings, and the browser its agent works in |
 | Take it back | **No** in the same place, at any time |
 | Its name | The one your system has for the computer. `TAZUNA_COMPUTER="Studio"` gives it another |
 

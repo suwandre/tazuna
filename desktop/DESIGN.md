@@ -359,6 +359,11 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
 - Several sites (2026-12-28, `Opened` in `components/Browser.tsx`): one page stays one page, each more would hold its own memory. The sites opened in a conversation stand in a row of 24 px between the bar and the page, from the second one
   on (one alone the address names), in the order they came, each once: 12 px, `muted`, the open one in ink on `hover`. As many as fit, the open one always among them, the rest behind "+N", whose menu lists all with their titles. A site
   that did not open has the unplugged sign, and a click tries again. A click leads to the page last seen there. The question about several sites opened together is one: "Let tazuna work on these 5 sites?", their names under it in ink.
+- Pages and a terminal of another computer (preview of 2026-12-29, "looks great as a first draft"; `lib/farpages.tsx`): the two tabs are the ones there are, nothing new to learn, and the computer's sign, the small screen with its name,
+  stands where the eye asks whose it is: at the start of the address and of the terminal's tabs, as over the conversation. A page is called by its name there (`report.html`, `localhost:5173`), never by the address it has here. It is opened from
+  where it is named: the answer's own words, Open beside the file. The line under the page says "Live from PC 1. It changes here as it changes there."; out of reach the page stays as it was, its sign dashed, and the line says so. The
+  terminal is drawn paler then, and "Offline. What runs there goes on." stands in its row of tabs, not over it: a line more would draw it anew. Before the first one a card in its place says what it is and has one button, Ask PC 1. There the
+  question is a dialog with the caution first ("Commands typed on … would run on this PC, as you"), no key says yes to it, and it is one switch in Settings, Sync afterwards. One taken back says who took it, and that what ran has ended.
 - The work panel is as wide as the user drags it (the user, 2026-11-26: the Checks command and long paths were cut): its
   inner edge is a 12 px handle over the desk between it and the sheet (a near miss there moved the window), the resize
   cursor, a hairline in `line-strong` on hover, `faint` while dragged, the focus ring's `accent` (2 px) from the keyboard;

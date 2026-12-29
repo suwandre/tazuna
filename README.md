@@ -92,7 +92,7 @@ To approve every step, start it with `tazuna --mode ask` or press `Shift+Tab`.
 - **Automations.** A brief in the morning, the tests at night, a fix on a branch of its own. [Set one up](docs/GUIDE.md#automations)
 - **A browser it uses too.** In the desktop app, ask for something on a page and watch it click, type and read. It asks before it sends, buys or deletes, and you take over with a click. [The browser](docs/GUIDE.md#the-browser)
 - **Your phone.** Follow the work and answer its questions from any network. [Pair it with `/phone`](docs/GUIDE.md#on-your-phone)
-- **Your other computers.** The chats of your PC, live on your Mac: read them, answer them, start new ones. Nothing is copied. [Set it up](docs/GUIDE.md#the-chats-of-your-other-computers)
+- **Your other computers.** The chats of your PC, live on your Mac: read them, answer them, start new ones, open the pages they made, use a terminal there. Nothing is copied. [Set it up](docs/GUIDE.md#the-chats-of-your-other-computers)
 
 ### The same conversation, in a window of its own
 
