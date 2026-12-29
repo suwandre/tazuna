@@ -47,7 +47,7 @@ Sixteen made recordings with 32 known details, each twice, judged blind by Opus 
 
 | | 0.28.0 | 0.29.0 |
 |---|---:|---:|
-| binary, both built here with the phone's page | SIZE | SIZE |
+| binary, both built here with the phone's page | 11,608,496 bytes | 11,757,440 bytes |
 
 ## 0.28.0 (2026-12-29): Claude's cache lasts through a break
 
