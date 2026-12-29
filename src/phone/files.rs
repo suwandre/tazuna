@@ -138,10 +138,11 @@ pub fn picture(cwd: &Path, path: &str, v: &Value) -> Result<Value> {
     let plain = path.strip_prefix("file://").unwrap_or(path);
     let plain = if plain.as_bytes().get(2) == Some(&b':') && plain.starts_with('/') { &plain[1..] } else { plain };
     let there = [plain.to_string(), unescaped(plain)].into_iter().find_map(|p| {
-        if elsewhere(&p) {
+        let below = p.strip_prefix("~/");
+        if elsewhere(below.unwrap_or(&p)) {
             return None;
         }
-        let p = match p.strip_prefix("~/") { Some(rest) => platform::home()?.join(rest), None => cwd.join(p) };
+        let p = match below { Some(rest) => platform::home()?.join(rest), None => cwd.join(p) };
         p.is_file().then_some(p)
     }).context("There is no file there.")?;
     let (mut f, at) = (std::fs::File::open(&there)?, v["at"].as_u64().unwrap_or(0));

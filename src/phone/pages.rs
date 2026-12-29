@@ -2,10 +2,10 @@
 //! answers a browser on a port here. (How it shows them there: near.rs.) Each request comes as a stream of its own
 //! (tunnel.rs) and is answered as a small web server answers; nothing listens here for it.
 //!
-//! Files are read, never written. Which ones: everything in the conversation's folder but what is hidden (`.env`, `.git`);
-//! of a page that lies elsewhere, what a page is made of beside it; and where that is the home folder itself, only what the
-//! page names. The folder comes back with every request, sealed with a word only this computer knows, so nothing is kept
-//! here of what is open there.
+//! Files are read, never written. Which ones: everything in the conversation's folder but what is hidden (`.env`, `.git`).
+//! A page that lies elsewhere, in no hidden folder, brings what a page is made of beside it to who may work here, and only
+//! what it names to who may only read, or where that is the home folder itself. The folder comes back with every request,
+//! sealed with a word only this computer knows, for that computer alone, so nothing is kept here of what is open there.
 
 use super::{files::{elsewhere, unescaped}, tunnel::Stream, ws};
 use crate::{mcpc::b64url, platform};
@@ -27,16 +27,37 @@ fn seal(secret: &[u8], root: &Value) -> String {
     b64url(ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, secret), format!("page {root}").as_bytes()).as_ref())
 }
 
-/// The page `file` as a conversation in `dir` names it: what is sealed for it, its folder and its path below that. `any`:
-/// whoever asks may have the agent read whatever it likes here, or that conversation shows this very file.
-pub fn page(secret: &[u8], dir: &Path, file: &str, any: impl Fn(&str) -> bool) -> Result<Value> {
+/// Who asks: a computer by its name in the account, and whether it may do more than read.
+#[derive(Clone)]
+pub struct By {
+    pub pc: String,
+    pub writes: bool,
+}
+
+impl By {
+    /// What was sealed for this computer, and for no more than it still may.
+    fn has(&self, secret: &[u8], v: &Value) -> Result<()> {
+        let root = &v["root"];
+        ensure!(v["seal"] == seal(secret, root) && root["pc"] == self.pc.as_str() && (self.writes || root["more"] == false), "Open the page again.");
+        Ok(())
+    }
+}
+
+/// The page `file` as a conversation in `dir` names it: what is sealed for it, its folder and its path below that. `shown`:
+/// that conversation shows this very file. (Who may do more than read can have the agent read whatever it likes here.)
+pub fn page(secret: &[u8], by: &By, dir: &Path, file: &str, shown: bool) -> Result<Value> {
     let plain = file.trim().strip_prefix("file://").unwrap_or(file.trim());
     let plain = if plain.as_bytes().get(2) == Some(&b':') && plain.starts_with('/') { &plain[1..] } else { plain };
     // (`report.html?x=1#two` is that file, unless one is called so)
     let cut = plain.find(['?', '#']).unwrap_or(plain.len());
     let found = [(plain, ""), plain.split_at(cut)].into_iter().flat_map(|(p, after)| [(p.to_string(), after), (unescaped(p), after)]).find_map(|(p, after)| {
-        let at = match p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\")) { Some(rest) => platform::home()?.join(rest), None => dir.join(&p) };
-        (!elsewhere(&p) && at.is_file()).then_some((at, after))
+        let below = p.strip_prefix("~/").or_else(|| p.strip_prefix("~\\"));
+        // (before anything is looked at: to look is to sign in there, on Windows)
+        if elsewhere(below.unwrap_or(&p)) {
+            return None;
+        }
+        let at = match below { Some(rest) => platform::home()?.join(rest), None => dir.join(&p) };
+        at.is_file().then_some((at, after))
     });
     let (at, after) = found.with_context(|| format!("There is no {} there.", crate::session::shown(plain, 120)))?;
     let at = platform::plain_path(at.canonicalize()?);
@@ -44,19 +65,21 @@ pub fn page(secret: &[u8], dir: &Path, file: &str, any: impl Fn(&str) -> bool) -
     // (the home folder, or one it is in)
     let wide = |d: &Path| d.parent().is_none() || home.as_ref().is_some_and(|h| h.starts_with(d));
     let dir = platform::plain_path(dir.canonicalize().unwrap_or_else(|_| dir.into()));
+    const HIDDEN: &str = "Hidden files are not shown on other computers.";
     let (root, all) = if at.starts_with(&dir) && !wide(&dir) {
         (dir, WHOLE)
     } else {
-        ensure!(any(file), "Only pages from the chat's own folder, or that the chat shows.");
+        ensure!(by.writes || shown, "Only pages from the chat's own folder, or that the chat shows.");
+        ensure!(!home.as_ref().and_then(|h| at.strip_prefix(h).ok()).unwrap_or(&at).components().any(|c| dotted(&c)), HIDDEN);
+        ensure!(matches!(kind(&at), Some("text/html" | "application/xhtml+xml" | "image/svg+xml" | "application/pdf")), "That is not a page.");
         let d = at.parent().context("no folder")?.to_path_buf();
-        let all = if wide(&d) { NAMED } else { PARTS };
+        let all = if by.writes && !wide(&d) { PARTS } else { NAMED };
         (d, all)
     };
     let rel = at.strip_prefix(&root)?;
-    ensure!(!hidden(rel), "Hidden files are not shown on other computers.");
-    ensure!(all == WHOLE || kind(rel).is_some(), "That is not a page.");
+    ensure!(!hidden(rel), HIDDEN);
     let path = rel.components().map(|c| escaped(&c.as_os_str().to_string_lossy())).collect::<Vec<_>>().join("/");
-    let sealed = json!({"dir": root.to_string_lossy(), "all": all, "page": if all == NAMED { json!(path) } else { Value::Null }});
+    let sealed = json!({"dir": root.to_string_lossy(), "all": all, "page": if all == NAMED { json!(path) } else { Value::Null }, "pc": by.pc, "more": all != WHOLE && by.writes});
     Ok(json!({"root": sealed, "seal": seal(secret, &sealed), "path": format!("/{path}{after}")}))
 }
 
@@ -65,9 +88,13 @@ fn escaped(t: &str) -> String {
     t.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~!$&'()*+,;=:@".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
-/// Whether something of `rel` begins with a dot.
+/// Whether something of `rel` begins with a dot, or leads out of its folder.
 fn hidden(rel: &Path) -> bool {
-    rel.components().any(|c| !matches!(c, Component::Normal(n) if !n.to_string_lossy().starts_with('.')))
+    rel.components().any(|c| !matches!(c, Component::Normal(_)) || dotted(&c))
+}
+
+fn dotted(c: &Component) -> bool {
+    matches!(c, Component::Normal(n) if n.to_string_lossy().starts_with('.'))
 }
 
 /// What a page is made of, by its name's ending. Anything else is only shown as text, to who opens it by itself.
@@ -136,31 +163,31 @@ fn version(m: &std::fs::Metadata) -> String {
     format!("\"{at:x}-{:x}\"", m.len())
 }
 
-/// The file that `path` (an address: `/docs/a%20b.html?x`) is in `root`, open. None: there is none that is shown.
-fn found(root: &Value, path: &str) -> Option<(File, std::fs::Metadata, PathBuf)> {
+/// What `path` (an address: `/docs/a%20b.html?x`) is in `root`, a file or a folder, and its path below that. None: there is
+/// nothing that is shown.
+fn below(root: &Value, path: &str) -> Option<(PathBuf, PathBuf)> {
     let dir = Path::new(root["dir"].as_str()?).canonicalize().ok()?;
     let rel = unescaped(path.split(['?', '#']).next()?.strip_prefix('/')?);
-    // (on Windows `a:b` is a stream of file `a`, and `\` goes up and down as `/` does)
-    if rel.contains('\0') || cfg!(windows) && rel.contains([':', '\\']) || hidden_said(&rel) {
+    // (another `/` in front begins anew: at the top, or on Windows at another computer, which is asked by looking. There `a:b`
+    // is a stream of file `a`, and `\` goes up and down as `/` does)
+    if rel.contains('\0') || rel.starts_with(['/', '\\']) || cfg!(windows) && rel.contains([':', '\\']) || rel.split('/').any(|p| p.starts_with('.')) {
         return None;
-    }
-    let mut at = dir.join(&rel);
-    if at.is_dir() {
-        at = at.join("index.html");
     }
     // (where links lead counts, not what they are called)
-    let at = at.canonicalize().ok()?;
+    let at = dir.join(&rel).canonicalize().ok()?;
     let rel = at.strip_prefix(&dir).ok().filter(|r| !hidden(r))?.to_path_buf();
-    if root["all"] == NAMED && !names(&dir, root["page"].as_str()?, &rel) {
-        return None;
+    (root["all"] != NAMED || rel.as_os_str().is_empty() || names(&dir, root["page"].as_str()?, &rel)).then_some((at, rel))
+}
+
+/// The file that `path` is there, open; of a folder, its index.
+fn found(root: &Value, path: &str) -> Option<(File, std::fs::Metadata, PathBuf)> {
+    let (mut at, mut rel) = below(root, path)?;
+    if at.is_dir() {
+        (at, rel) = below(root, &format!("{}/index.html", path.split(['?', '#']).next()?.trim_end_matches('/')))?;
     }
     let f = File::open(&at).ok()?;
     let m = f.metadata().ok()?;
     m.is_file().then_some((f, m, rel))
-}
-
-fn hidden_said(rel: &str) -> bool {
-    rel.split('/').any(|p| p.starts_with('.'))
 }
 
 /// Whether page `page` in `dir` names `rel`: the file, or the folder below `dir` it is in.
@@ -185,7 +212,7 @@ fn answer(root: &Value, first: &str, h: &[(String, String)]) -> Answer {
     }
     let bare = path.split(['?', '#']).next().filter(|p| p.starts_with('/')).unwrap_or("/.");
     // (`/docs` is a folder: what its page names is beside `/docs/index.html`)
-    if !bare.ends_with('/') && !bare.starts_with("//") && !hidden_said(&unescaped(&bare[1..])) && root["dir"].as_str().is_some_and(|d| Path::new(d).join(unescaped(&bare[1..])).is_dir()) {
+    if !bare.ends_with('/') && below(root, bare).is_some_and(|(at, _)| at.is_dir()) {
         let mut a = words("301 Moved Permanently", "A folder", "");
         a.head += &format!("Location: {bare}/\r\n");
         return a;
@@ -241,19 +268,19 @@ fn part_of(range: &str, len: u64) -> Option<Option<(u64, u64)>> {
 }
 
 /// Whether one of the files in `were` ([path, version], "": there was none) is another one by now.
-pub fn changed(secret: &[u8], v: &Value) -> Result<Value> {
-    ensure!(v["seal"] == seal(secret, &v["root"]), "Open the page again.");
+pub fn changed(secret: &[u8], by: &By, v: &Value) -> Result<Value> {
+    by.has(secret, v)?;
     let now = |path: &str| found(&v["root"], path).map(|(_, m, _)| version(&m)).unwrap_or_default();
     Ok(json!(v["were"].as_array().into_iter().flatten().any(|w| w[1].as_str() != Some(&now(w[0].as_str().unwrap_or_default())))))
 }
 
-/// One request, or the connection to a port here: `what` says which (near.rs). `writes`: more than read.
-pub fn serve(secret: &[u8], what: &Value, writes: bool, s: Stream) -> Result<()> {
+/// One request, or the connection to a port here: `what` says which (near.rs).
+pub fn serve(secret: &[u8], by: &By, what: &Value, s: Stream) -> Result<()> {
     if let Some(port) = what["port"].as_u64().and_then(|p| u16::try_from(p).ok()) {
-        ensure!(writes, "This computer may only read there.");
+        ensure!(by.writes, "This computer may only read there.");
         return carry(s, dial(port));
     }
-    ensure!(what["seal"] == seal(secret, &what["root"]), "Open the page again.");
+    by.has(secret, what)?;
     let mut r = BufReader::new(&s);
     let (first, h) = ws::head(&mut r)?;
     let mut a = answer(&what["root"], &first, &h);

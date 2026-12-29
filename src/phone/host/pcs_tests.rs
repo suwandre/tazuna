@@ -479,8 +479,17 @@ fn work(mac: &mut Side, pc: &mut Side) -> PathBuf {
     std::fs::write(work.join("report.html"), "<h1>Shop</h1>").unwrap();
     std::fs::write(work.join(".env"), "KEY=1").unwrap();
     std::fs::write(pc.h.base.join("runs.jsonl"), format!("{}\n", json!({"ts": 5, "prompt": "Fix the import", "meta": {"session_id": "s1", "cwd": work}}))).unwrap();
-    pc.h.read_list();
-    until(mac, pc, "its list", |_, p| p.h.list.iter().any(|r| r["id"] == "s1"));
+    // (one that is being read already may have begun before)
+    let since = Instant::now();
+    while !pc.h.list.iter().any(|r| r["id"] == "s1") {
+        assert!(since.elapsed() < Duration::from_secs(10), "its list");
+        pc.h.read_list();
+        (0..20).for_each(|_| {
+            mac.turn();
+            pc.turn();
+            std::thread::sleep(Duration::from_millis(5));
+        });
+    }
     until(mac, pc, "the way for pages", |m, p| m.h.ways.has(&p.id).is_some());
     work
 }
@@ -522,8 +531,8 @@ fn a_page_there_opens_here_and_says_when_it_changed() {
     mac.say(json!({"op": "computers", "do": "leave", "id": id}));
     until(&mut mac, &mut pc, "left", |m, _| m.other()["may"] == "off");
     assert!(mac.h.ways.has(&id).is_none());
-    let a = std::net::TcpStream::connect(("127.0.0.1", a["page"]["origin"].as_str().unwrap().rsplit(':').next().unwrap().parse::<u16>().unwrap()));
-    assert!(a.is_err(), "nothing of it is open here any more");
+    let port = a["page"]["origin"].as_str().unwrap().rsplit(':').next().unwrap().parse::<u16>().unwrap();
+    until(&mut mac, &mut pc, "nothing of it is open here any more", |_, _| std::net::TcpStream::connect(("127.0.0.1", port)).is_err());
 }
 
 #[test]
@@ -552,6 +561,42 @@ fn what_runs_there_opens_here_for_one_that_may_answer() {
     let a = one(&mut mac, &mut pc, json!({"do": "page", "server": format!("localhost:{port}"), "path": "/"}));
     assert!(a["error"].as_str().unwrap().contains("Read and answer"), "{a}");
     assert_eq!(one(&mut mac, &mut pc, json!({"do": "servers"}))["servers"], json!([]));
+}
+
+#[test]
+fn a_terminal_goes_on_where_the_line_stood_anew_without_a_word() {
+    use crate::phone::shells::tests::{SUM, Term, there};
+    let (mut mac, mut pc) = shown("woke");
+    pc.h.shells = there();
+    let (id, mine) = (pc.id.clone(), mac.id.clone());
+    let work = work(&mut mac, &mut pc);
+    pc.say(json!({"op": "computers", "do": "ours_term", "id": mine, "on": true}));
+    until(&mut mac, &mut pc, "it may", |m, _| m.other()["term"] == "yes");
+    let sums = |mac: &mut Side, pc: &mut Side, mut t: Term| {
+        let works = std::thread::spawn(move || {
+            t.heard.clear();
+            t.types(SUM);
+            t.until("42");
+            t
+        });
+        until(mac, pc, "it works", |_, _| works.is_finished());
+        works.join().unwrap()
+    };
+    let t = Term::new(&mac.h.ways, &mac.h.closed, &id, &work);
+    let t = sums(&mut mac, &mut pc, t);
+    // the Mac slept: its lines are called anew, and none said that it was gone
+    let was = mac.h.ways.has(&id).unwrap();
+    mac.h.woke();
+    until(&mut mac, &mut pc, "another line", |m, _| m.h.ways.has(&id).is_some_and(|w| !Arc::ptr_eq(&w, &was)));
+    let t = sums(&mut mac, &mut pc, t);
+    // only reading from now on: what is open is told so at once, over the line that stays
+    let page = one(&mut mac, &mut pc, json!({"do": "page", "dir": format!("@{id}|{}", work.display()), "file": "report.html"}));
+    let was = mac.h.ways.has(&id).unwrap();
+    let ends = std::thread::spawn(move || { let mut t: Term = t; String::from_utf8(t.next(crate::pty::NONE)).unwrap() });
+    pc.say(json!({"op": "computers", "do": "ours", "id": mine, "may": "read"}));
+    until(&mut mac, &mut pc, "the terminal is told", |_, _| ends.is_finished());
+    assert_eq!(ends.join().unwrap(), "PC 1 gives this computer no terminal.");
+    assert!(Arc::ptr_eq(&mac.h.ways.has(&id).unwrap(), &was) && browse(&mut mac, &mut pc, page["url"].as_str().unwrap()).contains(" 200 "));
 }
 
 #[test]

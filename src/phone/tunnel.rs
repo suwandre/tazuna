@@ -298,9 +298,16 @@ impl Mux {
                 DATA => {
                     st.owed += len;
                     st.since = st.since.or_else(|| Some(Instant::now()));
-                    if let Some(s) = st.streams.get_mut(&id).filter(|s| !s.dropped) {
-                        ensure!(s.came.len() + len <= UNREAD, "more than was asked for");
-                        s.came.extend(data);
+                    let State { streams, refused, .. } = &mut *st;
+                    match streams.get_mut(&id) {
+                        Some(s) if s.dropped => {}
+                        Some(s) => {
+                            ensure!(s.came.len() + len <= UNREAD, "more than was asked for");
+                            s.came.extend(data);
+                        }
+                        // (it does not know that this one is gone)
+                        None if !refused.contains(&id) => refused.push(id),
+                        None => {}
                     }
                 }
                 _ => {
@@ -332,6 +339,16 @@ impl Mux {
 
     pub fn end(&self) {
         self.0.end();
+    }
+
+    /// All of them break off, on both sides; new ones may come.
+    pub fn cut(&self) {
+        for s in self.0.lock().streams.values_mut() {
+            (s.dropped, s.last) = (true, false);
+            s.came.clear();
+            s.out.clear();
+        }
+        self.0.cv.notify_all();
     }
 }
 
@@ -478,7 +495,7 @@ mod tests {
         let ways: [Arc<Mutex<Option<Way>>>; 2] = Default::default();
         let side = |w: &Arc<Mutex<Option<Way>>>| {
             let w = w.clone();
-            Arc::new(Mux::new(true, move |b| w.lock().unwrap().as_ref().is_some_and(|f| f(b))))
+            Arc::new(Mux::new(false, move |b| w.lock().unwrap().as_ref().is_some_and(|f| f(b))))
         };
         let (a, b, (tx, rx)) = (side(&ways[0]), side(&ways[1]), channel());
         let lag = Duration::from_millis(lag);
@@ -562,6 +579,26 @@ mod tests {
     }
 
     #[test]
+    fn one_side_forgets_them_and_the_other_hears_it() {
+        // all cut there: whoever waits here is told, and a new one comes through the same line
+        let (a, b, new, _) = two(50 << 20, 1);
+        let s = a.open("one".into()).unwrap();
+        let (_, _there) = new.recv().unwrap();
+        b.cut();
+        assert_eq!((&s).read(&mut [0; 9]).unwrap(), 0);
+        assert!(s.broken());
+        let s = a.open("two".into()).unwrap();
+        let (_, there) = new.recv().unwrap();
+        (&there).write_all(b"x").unwrap();
+        (&s).read_exact(&mut [0; 1]).unwrap();
+        // the other side began anew without a word: it says so of what it does not know
+        b.0.lock().streams.clear();
+        (&s).write_all(b"x").unwrap();
+        assert_eq!((&s).read(&mut [0; 9]).unwrap(), 0);
+        assert!(s.broken());
+    }
+
+    #[test]
     fn a_slow_line_is_not_filled() {
         // 200 KB a second: a page of 600 KB takes three seconds, and what is sent beside it does not wait for them
         let (a, _b, new, queued) = two(200_000, 20);
@@ -582,7 +619,6 @@ mod tests {
         }
         let took = since.elapsed().as_secs_f64();
         assert_eq!(got, 600_000);
-        // (the tests beside it take from the same number of packets)
         assert!(took < 9.0, "the line stood still: {took} s");
         assert!(most < 120_000, "{most} bytes waited before it");
     }

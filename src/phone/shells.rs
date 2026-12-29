@@ -10,7 +10,7 @@ use crate::pty::{self, News, Ptys, put, take};
 use anyhow::{Context, Result, ensure};
 use portable_pty::CommandBuilder;
 use serde_json::{Value, json};
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::io::{Read, Write};
 use std::path::Path;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, atomic::{AtomicBool, Ordering}};
@@ -33,6 +33,8 @@ fn held<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 pub struct Shells {
     ptys: Arc<Ptys>,
     all: Mutex<Vec<Arc<Shell>>>,
+    /// how often each computer's were taken from it (`leave`)
+    taken: Mutex<HashMap<String, u64>>,
     with: fn(&Path) -> CommandBuilder,
 }
 
@@ -69,25 +71,31 @@ struct Log {
 
 impl Shells {
     pub fn with(with: fn(&Path) -> CommandBuilder) -> Self {
-        Self { ptys: Arc::default(), all: Mutex::default(), with }
+        Self { ptys: Arc::default(), all: Mutex::default(), taken: Mutex::default(), with }
+    }
+
+    /// That `pc` may have one, as it is now: good until `end_of`. (Asked where that is known, and one begins on a thread of its
+    /// own, maybe after it was taken back.)
+    pub fn leave(&self, pc: &str) -> u64 {
+        held(&self.taken).get(pc).copied().unwrap_or(0)
     }
 
     /// One stream of computer `pc`'s: `what` is {shell, dir, cols, rows, at, new}. Until it ends, or that computer lets go.
-    pub fn serve(self: &Arc<Self>, pc: &str, what: &Value, s: Stream) {
-        if let Err(e) = self.one(pc, what, &s) {
+    pub fn serve(self: &Arc<Self>, pc: &str, leave: u64, what: &Value, s: Stream) {
+        if let Err(e) = self.one(pc, leave, what, &s) {
             let _ = put(&mut &s, pty::NONE, format!("{e:#}").as_bytes());
         }
         s.done();
     }
 
-    fn one(self: &Arc<Self>, pc: &str, what: &Value, s: &Stream) -> Result<()> {
+    fn one(self: &Arc<Self>, pc: &str, leave: u64, what: &Value, s: &Stream) -> Result<()> {
         let id = what["shell"].as_str().filter(|i| (8..=60).contains(&i.len())).context("no name")?;
         let size = |k: &str, or: u16| what[k].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(or);
         let (cols, rows, at) = (size("cols", 80), size("rows", 24), what["at"].as_u64().unwrap_or(0));
         let there = held(&self.all).iter().find(|s| s.id == id && s.pc == pc).cloned();
         let shell = match there {
             Some(s) => s,
-            None if what["new"] == true => self.start(pc, id, what["dir"].as_str().unwrap_or("~"), cols, rows)?,
+            None if what["new"] == true => self.start(pc, leave, id, what["dir"].as_str().unwrap_or("~"), cols, rows)?,
             None => anyhow::bail!("This terminal has ended there."),
         };
         let (who, n, missed) = {
@@ -135,12 +143,12 @@ impl Shells {
         Ok(())
     }
 
-    fn start(self: &Arc<Self>, pc: &str, id: &str, dir: &str, cols: u16, rows: u16) -> Result<Arc<Shell>> {
+    fn start(self: &Arc<Self>, pc: &str, leave: u64, id: &str, dir: &str, cols: u16, rows: u16) -> Result<Arc<Shell>> {
         let full = |n: usize| held(&self.all).iter().filter(|s| s.pc == pc).count() >= n;
         if full(MOST) {
             // (one nobody came back to makes room)
             let old = held(&self.all).iter().filter(|s| s.pc == pc).filter_map(|s| Some((held(&s.log).left?, s.id.clone()))).min();
-            old.inspect(|(_, id)| self.end(|s| s.id == *id));
+            old.inspect(|(_, id)| self.close(pc, id));
         }
         ensure!(!full(MOST), "{MOST} terminals are open there already. Close one first.");
         let dir = pty::start_dir(Some(dir).filter(|d| *d != "~").map(String::from)).map_err(anyhow::Error::msg)?;
@@ -173,7 +181,15 @@ impl Shells {
             told.cv.notify_all();
         }).map_err(anyhow::Error::msg)?;
         held(&shell.log).pty = n;
-        held(&self.all).push(shell.clone());
+        let mut all = held(&self.all);
+        // (several begin at once, and meanwhile it may have been taken back: `end_of` finds it from here on)
+        let why = if self.leave(pc) != leave { "It may have no terminal there any more." } else if all.iter().filter(|s| s.pc == pc).count() >= MOST || all.iter().any(|s| s.pc == pc && s.id == id) { "Too many at once." } else { "" };
+        if !why.is_empty() {
+            drop(all);
+            let _ = self.ptys.kill(n, Duration::from_secs(2));
+            anyhow::bail!(why);
+        }
+        all.push(shell.clone());
         Ok(shell)
     }
 
@@ -260,6 +276,7 @@ impl Shells {
 
     /// `pc` has no terminal here any more.
     pub fn end_of(&self, pc: &str) {
+        *held(&self.taken).entry(pc.into()).or_default() += 1;
         self.end(|s| s.pc == pc);
     }
 
@@ -290,7 +307,7 @@ pub type Closed = Arc<Mutex<Vec<(String, String)>>>;
 pub fn carry(ways: &Ways, closed: &Closed, m: &Value, mut r: impl Read + Send, mut w: impl Write) {
     let (pc, id) = (m["pc"].as_str().unwrap_or_default(), crate::mcpc::b64url(&super::seal::random::<12>()));
     let now: Mutex<Option<Arc<Stream>>> = Mutex::new(None);
-    // typed before its shell was there: that waits for it
+    // typed before its shell was there, or while the line is broken and nobody was told so yet: that waits for it
     let early: Mutex<Option<Vec<u8>>> = Mutex::new(Some(vec![]));
     let size = Mutex::new((m["cols"].clone(), m["rows"].clone()));
     // it was closed here; the shell is over, or there never was one
@@ -303,12 +320,13 @@ pub fn carry(ways: &Ways, closed: &Closed, m: &Value, mut r: impl Read + Send, m
                 if let (pty::RESIZE, [a, b, c, d]) = (kind, &b[..]) {
                     *held(&size) = (json!(u16::from_be_bytes([*a, *b])), json!(u16::from_be_bytes([*c, *d])));
                 }
-                // (what is typed while the line is broken is not done later)
-                let to = held(&now).clone();
+                // (what is typed once it is said to be out of reach is not done later)
+                let to = held(&now);
                 if to.is_none() && kind == pty::INPUT && let Some(e) = held(&early).as_mut().filter(|e| e.len() < PIECE) {
                     e.extend(&b);
                     continue;
                 }
+                let to = to.clone();
                 let told = to.as_ref().is_some_and(|s| put(&mut &**s, kind, &b).is_ok());
                 if kind == pty::CLOSE {
                     gone.store(true, Ordering::Relaxed);
@@ -329,8 +347,13 @@ pub fn carry(ways: &Ways, closed: &Closed, m: &Value, mut r: impl Read + Send, m
         while !gone.load(Ordering::Relaxed) {
             let waits = Duration::from_secs(if on { 6 } else { 3600 });
             let Some(mux) = ways.to(pc, waits, || !gone.load(Ordering::Relaxed)) else {
-                if std::mem::take(&mut on) && put(&mut w, pty::LINE, &[0]).is_err() {
-                    break;
+                if std::mem::take(&mut on) {
+                    if begun {
+                        *held(&early) = None;
+                    }
+                    if put(&mut w, pty::LINE, &[0]).is_err() {
+                        break;
+                    }
                 }
                 continue;
             };
@@ -373,6 +396,7 @@ pub fn carry(ways: &Ways, closed: &Closed, m: &Value, mut r: impl Read + Send, m
                     return;
                 }
             }
+            *held(&early) = Some(vec![]);
             *held(&now) = None;
             // (an end without a word: the line broke)
             tries = if begun { 0 } else { tries + 1 };

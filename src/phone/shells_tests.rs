@@ -25,8 +25,8 @@ fn line(pc: &'static str, shells: &Arc<Shells>) -> Arc<Mux> {
     std::thread::spawn(move || {
         for p in a_rx {
             for (what, s) in at.took(&p).unwrap() {
-                let shells = shells.clone();
-                std::thread::spawn(move || shells.serve(pc, &serde_json::from_str(&what).unwrap(), s));
+                let (shells, leave) = (shells.clone(), shells.leave(pc));
+                std::thread::spawn(move || shells.serve(pc, leave, &serde_json::from_str(&what).unwrap(), s));
             }
         }
         at.end();
@@ -155,6 +155,23 @@ fn a_broken_line_loses_nothing_that_ran_there() {
     t.says(pty::CLOSE, b"");
     soon("it is closed", || held(&shells.all).is_empty());
     assert!(held(&closed).is_empty());
+}
+
+#[test]
+fn one_that_begins_as_it_is_taken_back_does_not_stay() {
+    let (shells, _, _, dir) = setting();
+    let begin = |leave, id: &str| shells.start("pc", leave, id, dir.to_str().unwrap(), 80, 24).map(|_| ()).map_err(|e| e.to_string());
+    let was = shells.leave("pc");
+    assert_eq!(begin(was, "a-shell-1"), Ok(()));
+    shells.end_of("pc");
+    assert_eq!(begin(was, "a-shell-2"), Err("It may have no terminal there any more.".into()), "asked for before, there after");
+    assert!(!shells.any());
+    let now = shells.leave("pc");
+    assert_eq!((begin(now, "a-shell-3"), begin(now, "a-shell-3").is_err()), (Ok(()), true));
+    // another computer's stay
+    assert!(shells.start("mac", shells.leave("mac"), "a-shell-4", dir.to_str().unwrap(), 80, 24).is_ok());
+    shells.end_of("pc");
+    assert_eq!(held(&shells.all).iter().map(|s| s.pc.clone()).collect::<Vec<_>>(), ["mac"]);
 }
 
 #[cfg(unix)]

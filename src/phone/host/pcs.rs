@@ -370,9 +370,12 @@ impl Host {
         }
     }
 
-    /// This computer slept: every line anew.
+    /// This computer slept: every line anew. (What was open over them waits for that from now on.)
     pub(super) fn woke(&self) {
-        self.pcs.there.values().filter_map(|t| t.line.as_ref()).for_each(Line::again);
+        for (id, l) in self.pcs.there.iter().filter_map(|(id, t)| Some((id, t.line.as_ref()?))) {
+            self.ways.set(id, None);
+            l.again();
+        }
     }
 
     /// The question is over, or it does not take this computer.
@@ -392,6 +395,9 @@ impl Host {
         match s {
             Said::On => {
                 (t.on, t.tried, t.asks, t.number, t.note) = (true, true, None, None, String::new());
+                // (a line can stand anew without a word that it was gone: after sleep, or where the other one came back to the
+                // relay. What was open over the one before is known to nobody there)
+                self.ways.set(id, None);
                 let open: BTreeMap<String, String> = self.pcs.open.iter().filter(|o| o.1 == id).map(|o| (o.2.clone(), o.3.clone())).collect();
                 for (c, dir) in open {
                     self.pcs.there[id].send(&json!({"op": "open", "c": c, "dir": dir}));
@@ -666,7 +672,9 @@ impl Host {
                     json!({"page": page, "url": url})
                 }
                 ("servers", _) => {
-                    let ports = v.as_array().into_iter().flatten().filter_map(|s| s["port"].as_u64().and_then(|p| u16::try_from(p).ok())).collect();
+                    // (as many as that computer's tazuna says at most; each has a listener here)
+                    let v = json!(v.as_array().map(|a| &a[..a.len().min(12)]).unwrap_or_default());
+                    let ports = v.as_array().into_iter().flatten().filter_map(|s| s["port"].as_u64().and_then(|p| u16::try_from(p).ok())).filter(|p| *p >= 1024).collect();
                     if let Some(t) = self.pcs.there.get_mut(&w.pc) {
                         (t.servers, t.servers_at) = (ports, Some(Instant::now()));
                         if w.core == 0 {
@@ -858,8 +866,8 @@ impl Host {
             self.shells.end_of(id);
             self.pcs.terms.retain(|t| t.1 != id);
             // (what it has open of the servers here breaks off; its pages come again by themselves)
-            self.phones.values_mut().for_each(|p| if let Stage::In(i) = &mut p.stage && i.pc.as_deref() == Some(id) {
-                i.net = None;
+            self.phones.values().for_each(|p| if let Stage::In(i) = &p.stage && i.pc.as_deref() == Some(id) && let Some(m) = &i.net {
+                m.cut();
             });
         }
         if may == OFF {
@@ -1039,12 +1047,13 @@ impl Host {
     pub(super) fn ask_pc(&mut self, id: u64, pc: &str, v: &Value, more: &[u8]) -> Result<()> {
         ensure!(self.lets_pc(pc), End(PARTED));
         let writes = conf_of(&self.conf, pc).is_some_and(|p| p["may"] == "write");
+        let by = pages::By { pc: pc.into(), writes };
         let (key, rid) = (text(v, "c"), v["rid"].clone());
         let dir = if v["dir"] == "~" { platform::home().unwrap_or_default().to_string_lossy().into_owned() } else { text(v, "dir") };
         let Some(Phone { stage: Stage::In(me), .. }) = self.phones.get_mut(&id) else { return Ok(()) };
         let done: Result<Value> = match v["op"].as_str() {
             Some("ping") => Ok(json!(true)),
-            Some("net") => return self.net(id, pc, writes, more),
+            Some("net") => return self.net(id, by, more),
             // a page of a conversation's folder, or of what runs here (pages.rs)
             Some("page") if v["port"].is_u64() => {
                 let port = v["port"].as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(0);
@@ -1056,15 +1065,15 @@ impl Host {
             Some("page") => {
                 let (folder, file, secret) = (PathBuf::from(&dir), text(v, "file"), self.secret);
                 let known = v["dir"] == "~" || self.folders().contains(&folder) || self.briefs().any(|b| b["dir"] == dir.as_str());
-                let shown = writes || self.core_of(&key).is_some_and(|c| files::names(&self.cores[&c].whole.blocks, &file));
+                let shown = self.core_of(&key).is_some_and(|c| files::names(&self.cores[&c].whole.blocks, &file));
                 if known {
-                    return self.beside(id, rid, move |_| pages::page(&secret, &folder, &file, |_| shown));
+                    return self.beside(id, rid, move |_| pages::page(&secret, &by, &folder, &file, shown));
                 }
                 Err(anyhow::anyhow!("tazuna has not worked in that folder there."))
             }
             Some("changed") => {
                 let (secret, v) = (self.secret, v.clone());
-                return self.beside(id, rid, move |_| pages::changed(&secret, &v));
+                return self.beside(id, rid, move |_| pages::changed(&secret, &by, &v));
             }
             Some("servers") if writes => {
                 let known = self.folders();
@@ -1177,23 +1186,23 @@ impl Host {
     }
 
     /// A packet of its pages and terminals (tunnel.rs). What it opens is answered on a thread of its own.
-    fn net(&mut self, id: u64, pc: &str, writes: bool, packet: &[u8]) -> Result<()> {
+    fn net(&mut self, id: u64, by: pages::By, packet: &[u8]) -> Result<()> {
         let Some(Phone { stage: Stage::In(me), out, .. }) = self.phones.get_mut(&id) else { return Ok(()) };
         let (tx, relay) = (self.tx.clone(), out.relayed());
         let new = me.net.get_or_insert_with(|| Mux::new(relay, move |b| tx.send(Ev::Net(id, b)).is_ok())).took(packet)?;
-        let term = writes && conf_of(&self.conf, pc).is_some_and(|p| p["term"] == true);
+        let leave = (by.writes && conf_of(&self.conf, &by.pc).is_some_and(|p| p["term"] == true)).then(|| self.shells.leave(&by.pc));
         for (what, s) in new {
-            let (shells, secret, pc, name) = (self.shells.clone(), self.secret, pc.to_string(), self.name.clone());
+            let (shells, secret, by, name) = (self.shells.clone(), self.secret, by.clone(), self.name.clone());
             std::thread::spawn(move || {
                 let what: Value = serde_json::from_str(&what).unwrap_or_default();
-                match what["shell"].is_string() {
-                    true if term => shells.serve(&pc, &what, s),
-                    true => {
+                match (what["shell"].is_string(), leave) {
+                    (true, Some(l)) => shells.serve(&by.pc, l, &what, s),
+                    (true, None) => {
                         let s: Stream = s;
                         let _ = crate::pty::put(&mut &s, crate::pty::NONE, format!("{name} gives this computer no terminal.").as_bytes());
                         s.done();
                     }
-                    false => drop(pages::serve(&secret, &what, writes, s)),
+                    (false, _) => drop(pages::serve(&secret, &by, &what, s)),
                 }
             });
         }

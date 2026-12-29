@@ -326,7 +326,8 @@ impl Page {
         head += if upgrade { "connection: Upgrade\r\n\r\n" } else { "connection: close\r\n\r\n" };
         (&*s).write_all(head.as_bytes())?;
         // (what else the browser says: the rest of the request, a websocket; when it goes away, so does this)
-        c.set_read_timeout(None)?;
+        // (`r` reads by a handle of its own, and that has its own patience on Windows)
+        r.get_ref().set_read_timeout(None)?;
         let up = s.clone();
         std::thread::spawn(move || {
             let _ = std::io::copy(&mut r, &mut &*up);
@@ -393,7 +394,7 @@ impl Page {
     fn may(&self, h: &[(String, String)]) -> bool {
         let cookie = h.iter().filter(|(k, _)| k == "cookie").flat_map(|(_, v)| v.split(';')).any(|c| c.trim().strip_prefix(COOKIE).and_then(|c| c.split_once('=')).is_some_and(|c| c.1 == self.all.cookie));
         let from = ws::header(h, "origin").and_then(|o| o.strip_prefix("http://localhost:")).and_then(|p| p.parse::<u16>().ok());
-        cookie || matches!(self.there, There::Port(_)) && from.is_some_and(|f| held(&self.all.ports).iter().any(|p| p.0 == self.pc && p.1 == f))
+        cookie || matches!(self.there, There::Port(_)) && from.is_some_and(|f| f != self.here && held(&self.all.ports).iter().any(|p| p.0 == self.pc && p.1 == f))
     }
 
     fn host_there(&self, host: &str) -> String {

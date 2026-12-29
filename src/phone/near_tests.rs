@@ -18,7 +18,8 @@ fn there(ways: &Ways, pc: &str, writes: bool) {
         std::thread::spawn(move || {
             for p in rx {
                 for (what, s) in to.took(&p).unwrap() {
-                    std::thread::spawn(move || drop(pages::serve(S, &serde_json::from_str(&what).unwrap(), writes, s)));
+                    let by = pages::By { pc: "mac".into(), writes };
+                    std::thread::spawn(move || drop(pages::serve(S, &by, &serde_json::from_str(&what).unwrap(), s)));
                 }
             }
         });
@@ -100,7 +101,8 @@ fn a_folders_page_is_shown_to_the_browser_that_was_let_in_alone() {
     let ways = Arc::new(Ways::default());
     let mut near = Near::new(ways.clone());
     there(&ways, "pc", false);
-    let v = pages::page(S, &b, "docs/a b.html?q=ä", |_| false).unwrap();
+    let by = pages::By { pc: "mac".into(), writes: false };
+    let v = pages::page(S, &by, &b, "docs/a b.html?q=ä", false).unwrap();
     let (page, url) = near.files("pc", "PC 1", &v).unwrap();
     let origin = page["origin"].as_str().unwrap().to_string();
     assert!(origin.starts_with("http://127.0.0.1:") && page["root"] == v["root"]["dir"] && page["pc"] == "pc");
@@ -135,9 +137,9 @@ fn a_folders_page_is_shown_to_the_browser_that_was_let_in_alone() {
     assert_eq!(ask(&format!("{origin}/gone.css"), &cookie).code, "404");
     let l = near.loaded("pc", &origin).unwrap();
     assert_eq!(l["were"].as_array().unwrap().iter().map(|w| w[0].as_str().unwrap()).collect::<Vec<_>>(), ["/docs/a%20b.html", "/docs/big.png", "/gone.css"]);
-    assert_eq!((pages::changed(S, &l).unwrap(), near.loaded("other", &origin).is_none()), (json!(false), true));
+    assert_eq!((pages::changed(S, &by, &l).unwrap(), near.loaded("other", &origin).is_none()), (json!(false), true));
     std::fs::write(b.join("docs/a b.html"), "new").unwrap();
-    assert_eq!(pages::changed(S, &l).unwrap(), json!(true));
+    assert_eq!(pages::changed(S, &by, &l).unwrap(), json!(true));
     // the other computer goes, and the page is told so; and the address ends with it
     ways.set("pc", None);
     let w = ways.clone();
@@ -190,13 +192,23 @@ fn what_runs_there_hears_a_browser_as_it_does_at_home() {
     near.port("pc", "PC 1", other, "/").unwrap();
     let to = near.pages[1].origin();
     assert_eq!((ask(&format!("{to}/go"), &format!("Origin: {origin}\r\n")).code.as_str(), ask(&format!("{to}/go"), "Origin: http://localhost:9\r\n").code.as_str()), ("302", "403"));
+    // (its own page has the cookie: who names that one alone is none)
+    assert_eq!(ask(&format!("{to}/go"), &format!("Origin: {to}\r\n")).code, "403");
     assert!(heard.recv().unwrap().contains(&format!("|http://localhost:{port}|")), "it hears the address the page has there");
     // one whose port is free here has the same address
-    let free = { let l = TcpListener::bind("127.0.0.1:0").unwrap(); l.local_addr().unwrap().port() };
+    // (not one the system gives to the tests beside this one)
+    let from = 15_000 + u16::from_be_bytes(seal::random()) % 4_000;
+    let free = (from..from + 500).find(|p| listen(*p).is_ok()).unwrap();
     near.beside("pc", "PC 1", [free, port, free].into_iter());
     assert_eq!(near.pages.iter().filter(|p| p.here == free).count(), 1);
     assert!(near.pages.len() == 3 && near.loaded("pc", &origin).is_none());
     drop(near);
+    // (its listeners go a moment after)
+    let since = Instant::now();
+    while dial(free).is_ok() {
+        assert!(since.elapsed() < Duration::from_secs(5), "it still listens");
+        std::thread::sleep(Duration::from_millis(5));
+    }
     let gone = ways.to("pc", Duration::ZERO, || true).unwrap().open(json!({"port": free}).to_string()).unwrap();
     let mut t = String::new();
     (&gone).read_to_string(&mut t).unwrap();

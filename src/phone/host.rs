@@ -87,13 +87,18 @@ pub struct Out {
     to: Sender<Post>,
     which: u32,
     waiting: Arc<AtomicUsize>,
+    /// bytes of what goes beside the conversations
+    beside: Arc<AtomicUsize>,
 }
+
+/// So much of that waits at most: more than is ever on the way at once (tunnel.rs), so the other side said it had what it had not.
+const BESIDE: usize = 16 << 20;
 
 /// What is to be written: for which phone, what, and that it waits until this is dropped.
 pub struct Post {
     pub which: u32,
     pub what: Got,
-    waits: Option<Arc<AtomicUsize>>,
+    waits: Option<(Arc<AtomicUsize>, usize)>,
 }
 
 impl Post {
@@ -105,25 +110,31 @@ impl Post {
 
 impl Drop for Post {
     fn drop(&mut self) {
-        if let Some(w) = &self.waits {
-            w.fetch_sub(1, Ordering::Relaxed);
+        if let Some((w, n)) = &self.waits {
+            w.fetch_sub(*n, Ordering::Relaxed);
         }
     }
 }
 
 impl Out {
     pub fn new(to: Sender<Post>, which: u32) -> Self {
-        Self { to, which, waiting: Arc::default() }
+        Self { to, which, waiting: Arc::default(), beside: Arc::default() }
     }
 
     pub fn send(&self, what: Got) {
         self.waiting.fetch_add(1, Ordering::Relaxed);
-        let _ = self.to.send(Post { which: self.which, what, waits: Some(self.waiting.clone()) });
+        let _ = self.to.send(Post { which: self.which, what, waits: Some((self.waiting.clone(), 1)) });
     }
 
-    /// The same for what has a measure of its own (tunnel.rs): the conversations do not wait for it.
-    fn pass(&self, what: Got) {
-        let _ = self.to.send(Post::plain(self.which, what));
+    /// The same for what has a measure of its own (tunnel.rs): the conversations do not wait for it. False: too much does.
+    fn pass(&self, b: Vec<u8>) -> bool {
+        let n = b.len();
+        if self.beside.fetch_add(n, Ordering::Relaxed) + n > BESIDE {
+            self.beside.fetch_sub(n, Ordering::Relaxed);
+            return false;
+        }
+        let _ = self.to.send(Post { which: self.which, what: Got::Bytes(b), waits: Some((self.beside.clone(), n)) });
+        true
     }
 
     /// Whether it goes through the relay (which numbers them from 1; serve.rs has 0 for its own).
@@ -459,8 +470,10 @@ impl Host {
             }
             Ev::Far(id, turn, s) => self.heard(&id, turn, s),
             Ev::Net(id, b) => {
-                if let Some(Phone { out, stage: Stage::In(i), .. }) = self.phones.get_mut(&id) {
-                    out.pass(Got::Bytes(i.seal.seal(&[&br#"{"t":"net"}"#[..], b"\n", &b].concat())));
+                let Some(Phone { out, stage: Stage::In(i), .. }) = self.phones.get_mut(&id) else { return };
+                // (sealed is counted: one that is left out ends the connection)
+                if !out.pass(i.seal.seal(&[&br#"{"t":"net"}"#[..], b"\n", &b].concat())) {
+                    self.refuse(id, &anyhow::anyhow!("too much at once"));
                 }
             }
             Ev::Read(id, v) => self.send(id, &v),

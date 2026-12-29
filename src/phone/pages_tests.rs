@@ -15,8 +15,9 @@ fn place(name: &str) -> PathBuf {
     b.canonicalize().unwrap()
 }
 
-fn no(_: &str) -> bool {
-    false
+/// The other computer of these checks, which may read alone or more.
+fn by(writes: bool) -> By {
+    By { pc: "mac".into(), writes }
 }
 
 /// What is answered to a request for `path`, its headers and its words.
@@ -35,10 +36,10 @@ fn get(v: &Value, path: &str, more: &[(&str, &str)]) -> (String, String, String)
 fn a_page_of_the_chats_folder_is_shown_with_what_it_is_made_of_and_nothing_hidden() {
     let b = place("whole");
     let shop = b.join("shop");
-    let v = page(S, &shop, "docs/my report.html?x=1#top", no).unwrap();
+    let v = page(S, &by(false), &shop, "docs/my report.html?x=1#top", false).unwrap();
     assert_eq!((v["path"].as_str(), v["root"]["all"].as_str(), v["root"]["dir"].as_str()), (Some("/docs/my%20report.html?x=1#top"), Some("whole"), Some(platform::plain_path(shop.clone()).to_str().unwrap())));
     for file in ["./docs/my%20report.html".to_string(), shop.join("docs").join("my report.html").to_string_lossy().into_owned(), format!("file://{}", shop.join("docs/my report.html").display())] {
-        assert_eq!(page(S, &shop, &file, no).map(|p| p["path"].clone()).ok(), Some(json!("/docs/my%20report.html")), "{file}");
+        assert_eq!(page(S, &by(false), &shop, &file, false).map(|p| p["path"].clone()).ok(), Some(json!("/docs/my%20report.html")), "{file}");
     }
     let (code, h, t) = get(&v, "/docs/my%20report.html?x=1", &[]);
     assert!(code == "200" && h.starts_with("text/html; charset=utf-8\r\n") && t.contains("img/a.png"), "{code} {h}");
@@ -47,7 +48,7 @@ fn a_page_of_the_chats_folder_is_shown_with_what_it_is_made_of_and_nothing_hidde
     let (code, h, _) = get(&v, "/", &[]);
     assert!(code == "200" && h.starts_with("text/html\r\n"), "{h}");
     assert!(get(&v, "/docs", &[]).1.contains("Location: /docs/\r\n") && get(&v, "/docs/", &[]).0 == "404");
-    for path in ["/.env", "/%2Eenv", "/.git/config", "/docs/../.env", "/docs/%2e%2e/.env", "/../other/page.html", "/%2E%2E/other/page.html", "//etc/hosts", "/docs\0", "/gone.html", "", "*"] {
+    for path in ["/.env", "/%2Eenv", "/.git/config", "/docs/../.env", "/docs/%2e%2e/.env", "/../other/page.html", "/%2E%2E/other/page.html", "//etc/hosts", "///etc", "/%2Fetc", "/%2F%2Fserver/share/a.html", "/%5C%5Cserver/share", "//docs", "/docs\0", "/gone.html", "", "*"] {
         assert_eq!(get(&v, path, &[("sec-fetch-dest", "document")]).0, "404", "{path:?}");
     }
     // what no page is made of: for the user who opens it, not for a script
@@ -55,8 +56,8 @@ fn a_page_of_the_chats_folder_is_shown_with_what_it_is_made_of_and_nothing_hidde
     let (code, h, t) = get(&v, "/src/main.rs", &[("sec-fetch-dest", "document")]);
     assert!(code == "200" && h.starts_with("text/plain") && t == "fn main() {}");
     assert!(answer(&v["root"], "POST /data.json HTTP/1.1", &[]).code.starts_with("405"));
-    for (file, why) in [("gone.html", "There is no gone.html there"), (".env", "Hidden files"), (".git/config", "Hidden files"), ("", "There is no"), ("../other/page.html", "Only pages from the chat's own folder"), ("//server/share/a.html", "There is no")] {
-        let e = page(S, &shop, file, no).unwrap_err().to_string();
+    for (file, why) in [("gone.html", "There is no gone.html there"), (".env", "Hidden files"), (".git/config", "Hidden files"), ("", "There is no"), ("../other/page.html", "Only pages from the chat's own folder"), ("//server/share/a.html", "There is no"), ("~///server/share/a.html", "There is no"), ("~/%2Fserver/share/a.html", "There is no")] {
+        let e = page(S, &by(false), &shop, file, false).unwrap_err().to_string();
         assert!(e.contains(why), "{file}: {e}");
     }
     #[cfg(unix)]
@@ -72,12 +73,29 @@ fn a_page_of_the_chats_folder_is_shown_with_what_it_is_made_of_and_nothing_hidde
 fn a_page_elsewhere_brings_only_what_pages_are_made_of() {
     let b = place("parts");
     let (shop, at) = (b.join("shop"), b.join("other/page.html").to_string_lossy().into_owned());
-    assert!(page(S, &shop, &at, no).is_err());
-    let v = page(S, &shop, &at, |f| f == at).unwrap();
+    assert!(page(S, &by(false), &shop, &at, false).is_err());
+    let v = page(S, &by(true), &shop, &at, false).unwrap();
     assert_eq!((v["root"]["all"].as_str(), v["path"].as_str()), (Some("parts"), Some("/page.html")));
-    assert_eq!([("/page.html"), "/key.html", "/notes.py"].map(|p| get(&v, p, &[("sec-fetch-dest", "document")]).0), ["200", "200", "404"]);
-    let e = page(S, &shop, &b.join("other/notes.py").to_string_lossy(), |_| true).unwrap_err().to_string();
-    assert_eq!(e, "That is not a page.");
+    let all = |v: &Value| [("/page.html"), "/key.html", "/notes.py"].map(|p| get(v, p, &[("sec-fetch-dest", "document")]).0);
+    assert_eq!(all(&v), ["200", "200", "404"]);
+    // who may only read gets it where the conversation shows it, and beside it what it names alone; what was opened as more than
+    // that is over with it, and nothing opens for another computer
+    let r = page(S, &by(false), &shop, &at, true).unwrap();
+    assert_eq!((r["root"]["all"].as_str(), all(&r)), (Some("named"), ["200", "404", "404"].map(String::from)));
+    let has = |by: By, v: &Value| by.has(S, v).is_ok() && changed(S, &by, v).is_ok();
+    assert_eq!((has(by(true), &v), has(by(false), &v), has(by(true), &r), has(by(false), &r)), (true, false, true, true));
+    assert!(!has(By { pc: "phone".into(), writes: true }, &r));
+    // no page: a file of settings a conversation happens to name; and nothing in a hidden folder, whoever asks
+    std::fs::create_dir_all(b.join("other/.config/x")).unwrap();
+    for f in ["other/keys.json", "other/.config/x/a.html", "other/.config/x/keys.json"] {
+        std::fs::write(b.join(f), "x").unwrap();
+    }
+    for (file, why) in [("notes.py", "That is not a page."), ("keys.json", "That is not a page."), (".config/x/a.html", "Hidden files"), (".config/x/keys.json", "Hidden files")] {
+        for writes in [false, true] {
+            let e = page(S, &by(writes), &shop, &b.join("other").join(file).to_string_lossy(), true).unwrap_err().to_string();
+            assert!(e.contains(why), "{file}: {e}");
+        }
+    }
     // where the folder is the home folder (or holds it) only what the page names
     let v = json!({"root": {"dir": b.join("shop/docs"), "all": "named", "page": "my%20report.html"}});
     std::fs::write(b.join("shop/docs/secret.html"), "x").unwrap();
@@ -90,7 +108,7 @@ fn a_page_elsewhere_brings_only_what_pages_are_made_of() {
 #[test]
 fn a_film_comes_in_parts_and_a_file_that_did_not_change_not_again() {
     let b = place("parts-of");
-    let v = page(S, &b.join("shop"), "index.html", no).unwrap();
+    let v = page(S, &by(false), &b.join("shop"), "index.html", false).unwrap();
     let part = |r: &str| {
         let (code, h, t) = get(&v, "/film.mp4", &[("range", r)]);
         (code, h.lines().find_map(|l| l.strip_prefix("Content-Range: ")).unwrap_or_default().to_string(), t)
@@ -106,7 +124,7 @@ fn a_film_comes_in_parts_and_a_file_that_did_not_change_not_again() {
     assert_eq!((get(&v, "/film.mp4", &[("if-none-match", &tag)]).0, get(&v, "/film.mp4", &[("if-none-match", "\"x\"")]).0), ("304".into(), "200".into()));
     assert_eq!((get(&v, "/film.mp4", &[("range", "bytes=1-1"), ("if-range", &tag)]).0, get(&v, "/film.mp4", &[("range", "bytes=1-1"), ("if-range", "\"x\"")]).0), ("206".into(), "200".into()));
     // whether something of a page is another one now
-    let asked = |were: Value| changed(S, &json!({"root": v["root"], "seal": v["seal"], "were": were})).unwrap();
+    let asked = |were: Value| changed(S, &by(false), &json!({"root": v["root"], "seal": v["seal"], "were": were})).unwrap();
     assert_eq!((asked(json!([["/film.mp4", tag], ["/gone.png", ""]])), asked(json!([["/gone.png", "\"1\""]]))), (json!(false), json!(true)));
     std::fs::write(b.join("shop/gone.png"), "x").unwrap();
     assert_eq!(asked(json!([["/film.mp4", tag], ["/gone.png", ""]])), json!(true));
@@ -115,7 +133,7 @@ fn a_film_comes_in_parts_and_a_file_that_did_not_change_not_again() {
     // a folder nobody sealed here
     let mut other = v["root"].clone();
     other["dir"] = json!(b.join("other"));
-    assert!(changed(S, &json!({"root": other, "seal": v["seal"], "were": []})).is_err() && changed(b"x", &json!({"root": v["root"], "seal": v["seal"], "were": []})).is_err());
+    assert!(changed(S, &by(false), &json!({"root": other, "seal": v["seal"], "were": []})).is_err() && changed(b"x", &by(false), &json!({"root": v["root"], "seal": v["seal"], "were": []})).is_err());
     std::fs::remove_dir_all(b).unwrap();
 }
 
