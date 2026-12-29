@@ -23,6 +23,10 @@ const SAYS = {
     [null, { tool: "hear", path: "heard", question: "Does the tone fall?" }],
     [null, { tool: "hear", path: "heard-7" }],
     ["The tone falls, as it should.", null]],
+  page: [
+    [null, { tool: "write", path: "report.html", content: '<!doctype html><title>Sales</title><link rel=stylesheet href=look/a.css><h1>Week 52</h1><script type=module src=look/a.js></script>' }],
+    ["The week is in `report.html`.", null]],
+  redo: [[null, { tool: "edit", path: "report.html", old: "Week 52", new: "Week 53" }], ["Done: `report.html` has the new week.", null]],
   save: [[null, { for: "save the sound", do: [{ do: "open", on: "localhost:4871" }, { do: "design" }, { do: "save", files: ["/a.mp3"], text: "assets" }] }], ["Saved it.", null]],
 };
 const flat = (c) => (typeof c === "string" ? c : (c ?? []).map((p) => p.text ?? (/image/.test(p.type ?? "") ? "[picture]" : "")).join(" ")), first = (m) => flat(m.content).trim().split(/\s/)[0].toLowerCase();

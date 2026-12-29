@@ -18,9 +18,12 @@ use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, atomic::{AtomicBool, AtomicUsize, Ordering}};
 use std::time::{Duration, Instant};
 
-const COOKIE: &str = "tazuna_page";
+/// (and the port: a browser has one jar for all ports of a computer, and each conversation is a tazuna of its own)
+const COOKIE: &str = "tazuna_page_";
 /// Where the first look goes (a page has no such name).
 const ENTER: &str = "/__tazuna?";
+/// The browser is known for so long, in seconds: longer than a page is there without being used.
+const KEPT: u32 = 7 * 86_400;
 /// A key that was used is good for so long still: a browser may ask twice.
 const TWICE: Duration = Duration::from_secs(20);
 /// The other computer is waited for so long, a page nobody asked anything of is let go of after so long, and so many are
@@ -373,7 +376,8 @@ impl Page {
         }
     }
 
-    /// The first look: a key is good once, and the browser that brought it is known from then on.
+    /// The first look: a key is good once, and the browser that brought it is known from then on. (Lax: strict, and WebKit
+    /// kept it back where one of these pages leads to the other kind, 127.0.0.1 to localhost, or a sign-in elsewhere leads back.)
     fn lets_in(&self, c: &TcpStream, q: &str) -> Result<()> {
         let of = |k: &str| q.split('&').find_map(|p| p.strip_prefix(k)).unwrap_or_default();
         let good = held(&self.keys).iter_mut().find(|k| k.0 == of("k=") && k.1.is_none_or(|t| t.elapsed() < TWICE)).map(|k| k.1 = k.1.or(Some(Instant::now()))).is_some();
@@ -382,12 +386,12 @@ impl Page {
         if !good || !inside {
             return say(c, "403 Forbidden", "This address was used already", "Open the page in tazuna again.", "");
         }
-        say(c, "303 See Other", "", "", &format!("Location: {to}\r\nSet-Cookie: {COOKIE}={}; Path=/; HttpOnly; SameSite=Strict\r\nReferrer-Policy: no-referrer\r\n", self.all.cookie))
+        say(c, "303 See Other", "", "", &format!("Location: {to}\r\nSet-Cookie: {COOKIE}{}={}; Path=/; Max-Age={KEPT}; HttpOnly; SameSite=Lax\r\nReferrer-Policy: no-referrer\r\n", self.here, self.all.cookie))
     }
 
     /// Whether the browser was let in, or a page of the same computer's asks that was.
     fn may(&self, h: &[(String, String)]) -> bool {
-        let cookie = h.iter().filter(|(k, _)| k == "cookie").flat_map(|(_, v)| v.split(';')).any(|c| c.trim().strip_prefix(COOKIE).and_then(|c| c.strip_prefix('=')).is_some_and(|c| c == self.all.cookie));
+        let cookie = h.iter().filter(|(k, _)| k == "cookie").flat_map(|(_, v)| v.split(';')).any(|c| c.trim().strip_prefix(COOKIE).and_then(|c| c.split_once('=')).is_some_and(|c| c.1 == self.all.cookie));
         let from = ws::header(h, "origin").and_then(|o| o.strip_prefix("http://localhost:")).and_then(|p| p.parse::<u16>().ok());
         cookie || matches!(self.there, There::Port(_)) && from.is_some_and(|f| held(&self.all.ports).iter().any(|p| p.0 == self.pc && p.1 == f))
     }

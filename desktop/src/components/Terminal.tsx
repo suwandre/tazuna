@@ -272,8 +272,9 @@ function start(folder: string | null, box: HTMLElement | null): Promise<void> {
 const close = (id: number) => { invoke("pty_kill", { id }).catch(() => {}); terms.remove(id); };
 /** Input the shell's side refused (its program reads nothing and a lot waits already): said, never dropped silently. */
 const refused = (e: unknown) => { if (/not reading/.test(String(e))) toast("Input dropped: the program in this terminal isn't reading it", { key: "term-refused" }); };
-/** Why one could not start, said plainly: a folder moved or deleted since, else the system's own words. */
-const cannot = (why: string) => { const gone = why.match(/^no such folder: (.*)$/s); return gone ? <>This folder is not there any more: <span className="[overflow-wrap:anywhere]">{gone[1]}</span></> : <>Could not start a terminal: {why}</>; };
+/** Why one could not start, said plainly: a folder moved or deleted since, a computer out of reach ("off"), else the system's own
+ * words. */
+const cannot = (why: string, pc?: Pc) => { if (pc && why === "off") return <>{pc.name} does not answer right now.</>; const gone = why.match(/^no such folder: (.*)$/s); return gone ? <>This folder is not there any more: <span className="[overflow-wrap:anywhere]">{gone[1]}</span></> : <>Could not start a terminal: {why}</>; };
 const name = (folder: string | null) => (folder ? bare(folder).split(/[\\/]/).filter(Boolean).pop() ?? folder : "~");
 
 /** `pc`: the conversation runs on another computer, and so do its shells, once that computer allowed it (`onAsk`). */
@@ -453,7 +454,7 @@ export default function TerminalPane({ folder, pc, onAsk, onLeave, at = "side", 
           not start beside it */}
       {(on?.ended || (failed && t.list.length > 0)) && (
         <div role="status" className="flex flex-none flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[10px] border border-line-strong bg-card py-1.5 pl-3 pr-1.5 text-[12.5px] text-ink-2">
-          <span className="min-w-[150px] flex-1">{failed ? cannot(failed) : on!.ended}</span>
+          <span className="min-w-[150px] flex-1">{failed ? cannot(failed, pc) : on!.ended}</span>
           <span className="ml-auto flex flex-none gap-1.5">
             <button onClick={() => { if (!failed) close(on!.id); begin(true); }} className={quietButton}>{failed ? "Try again" : "New terminal"}</button>
             <button onClick={() => { if (failed) { setFailed(null); activeLive?.term.focus(); } else shut(on!.id); }} className={quietButton}>{failed ? "Dismiss" : "Close"}</button></span>
@@ -486,10 +487,10 @@ export default function TerminalPane({ folder, pc, onAsk, onLeave, at = "side", 
           <button role="menuitem" onClick={() => { setCtxMenu(null); openFind(); }} className={menuItem}><Search size={14} strokeWidth={1.5} className="text-muted" />Find in terminal</button>
         </PopMenu>}
         {allowed && !t.list.length && !opening && <div className={`absolute inset-0 flex flex-col items-start gap-2 py-2.5 text-[12.5px] text-muted ${foot ? "px-1" : "px-3"}`}>
-          <span role="status">{failed ? cannot(failed) : off ? `${pc!.name} is offline. A terminal opens there once it is back.` : "No terminal open"}
+          <span role="status">{failed && !(off && failed === "off") ? cannot(failed, pc) : off ? `${pc!.name} is offline. A terminal opens there once it is back.` : "No terminal open"}
             {/* terminals left open in other folders: they come back with a conversation there */}
             {elsewhere > 0 && <span className="block text-faint">{elsewhere === 1 ? "1 open in another folder" : `${elsewhere} open in other folders`}</span>}</span>
-          <button ref={empty} disabled={off} onClick={() => begin(true)} className={quietButton}>{failed ? "Try again" : "New terminal"}</button></div>}
+          <button ref={empty} disabled={off} onClick={() => begin(true)} className={quietButton}>{failed && !off ? "Try again" : "New terminal"}</button></div>}
       </div>
     </div>
   );

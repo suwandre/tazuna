@@ -54,7 +54,7 @@ fn enter(url: &str) -> (String, String) {
     // (the names in it were made small above, its value is not)
     let raw = { let mut c = TcpStream::connect(format!("127.0.0.1:{}", host.rsplit(':').next().unwrap())).unwrap(); write!(c, "GET {} HTTP/1.1\r\nHost: {}\r\n\r\n", &url[host.len()..], &host[7..]).unwrap(); let mut t = String::new(); c.read_to_string(&mut t).unwrap(); t };
     let cookie = raw.lines().find_map(|l| l.strip_prefix("Set-Cookie: ")).unwrap().split(';').next().unwrap().to_string();
-    assert!(of("set-cookie:").contains("httponly; samesite=strict"));
+    assert!(of("set-cookie:").contains("httponly; samesite=lax"));
     (format!("Cookie: a=1; {cookie}\r\n"), format!("{host}{}", of("location:")))
 }
 
@@ -112,7 +112,14 @@ fn a_folders_page_is_shown_to_the_browser_that_was_let_in_alone() {
     // another browser, another site, a name that leads here, a made-up key, one that leads away
     let at = format!("{origin}/docs/a%20b.html");
     assert_eq!(ask(&at, "").code, "403");
-    assert_eq!(ask(&at, "Cookie: tazuna_page=x\r\n").code, "403");
+    assert_eq!(ask(&at, "Cookie: tazuna_page_1=x\r\n").code, "403");
+    // another conversation's tazuna, in the same browser: neither puts the other out
+    let mut second = Near::new(ways.clone());
+    let (theirs, their) = enter(&second.files("pc", "PC 1", &v).unwrap().1);
+    let one = |c: &str| c.trim_start_matches("Cookie: a=1; ").to_string();
+    let both = format!("{}; {}", cookie.trim_end(), one(&theirs));
+    assert_ne!(one(&cookie).split('=').next(), one(&theirs).split('=').next(), "{both}");
+    assert_eq!((ask(&at, &both).code, ask(&their.replace('ä', "%C3%A4"), &both).code, ask(&at, &theirs).code), ("200".into(), "200".into(), "403".into()));
     assert_eq!(ask(&at, "Origin: http://localhost:3000\r\n").code, "403");
     let port = origin.rsplit(':').next().unwrap();
     let mut c = TcpStream::connect(format!("127.0.0.1:{port}")).unwrap();

@@ -4,13 +4,13 @@ import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { createInterface } from "node:readline";
 
-export const os = process.platform, out = process.env.OUT, home = mkdtempSync(join(out, "home-")); mkdirSync(`${home}/.config/tazuna`, { recursive: true }); mkdirSync(`${home}/Downloads`);
+export const os = process.platform, out = process.env.OUT, home = process.env.AT_HOME ?? mkdtempSync(join(out, "home-")); mkdirSync(`${home}/.config/tazuna`, { recursive: true }); mkdirSync(`${home}/Downloads`, { recursive: true });
 // (a claude that is signed out, as on a computer where nobody set it up: no check may reach the user's; jobs.mjs names what a
 // real model needs from here, `PASS`)
-const bin = `${home}/bin`; mkdirSync(bin);
+const bin = `${home}/bin`; mkdirSync(bin, { recursive: true });
 if (os !== "win32" && !process.env.PASS) { writeFileSync(`${bin}/claude`, `#!/bin/sh\ncase "$1" in --version|-v) echo "2.1.357 (Claude Code)";; auth) echo '{"loggedIn": false, "authMethod": "none", "apiProvider": "firstParty"}'; exit 1;; *) sleep 1; exit 1;; esac\n`); chmodSync(`${bin}/claude`, 0o755); }
 const { PATH = process.env.Path, TMPDIR, USER, DISPLAY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, LIBGL_ALWAYS_SOFTWARE, XAUTHORITY, PULSE_SERVER, GST_DEBUG } = process.env;
-const env = { ...(os === "win32" ? process.env : { TMPDIR, USER, DISPLAY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, LIBGL_ALWAYS_SOFTWARE, XAUTHORITY, PULSE_SERVER, GST_DEBUG, NO_AT_BRIDGE: "1", LANG: os === "linux" ? "C.UTF-8" : "en_US.UTF-8", SHELL: "/bin/sh" }), PATH: bin + delimiter + PATH, HOME: home, USERPROFILE: home, TAZUNA_TAILSCALE: "/bin/false" };
+const env = { ...(os === "win32" ? process.env : { TMPDIR, USER, DISPLAY, DBUS_SESSION_BUS_ADDRESS, XDG_RUNTIME_DIR, LIBGL_ALWAYS_SOFTWARE, XAUTHORITY, PULSE_SERVER, GST_DEBUG, NO_AT_BRIDGE: "1", LANG: os === "linux" ? "C.UTF-8" : "en_US.UTF-8", SHELL: "/bin/sh" }), PATH: bin + delimiter + PATH, HOME: home, USERPROFILE: home, TAZUNA_TAILSCALE: "/bin/false", ...JSON.parse(process.env.MORE_ENV ?? "{}") };
 for (const k of (process.env.PASS ?? "").split(",").filter(Boolean)) env[k] = process.env[k];
 for (const k of Object.keys(env)) if (env[k] === undefined || (os === "win32" && k === "Path")) delete env[k];
 
