@@ -57,7 +57,7 @@ import { choiceKey, dearer, nextFree, priceOf } from "./lib/routes";
 import { Leave, type Going } from "./components/Leave";
 import { ModelServers } from "./components/ModelServers";
 import { MarkdownPeekCtx } from "./lib/markdown";
-import { farPage, FarPagesCtx, pagesMade, thereOf, type Pc } from "./lib/farpages";
+import { farPage, FarPagesCtx, farSaid, pagesMade, thereOf, type Pc } from "./lib/farpages";
 import { PicturesCtx, type Source as PictureSource } from "./components/Pictures";
 import { share, useShared } from "./lib/picture";
 import { dismiss, dismissKey, toast } from "./lib/toast";
@@ -1698,13 +1698,18 @@ export default function App() {
     if (what) openAt(what);
     return !!what;
   };
-  const openAt = (what: NonNullable<ReturnType<typeof thereOf>>) => {
+  const openAt = (what: NonNullable<ReturnType<typeof thereOf>>, outside?: boolean) => {
     const tid = active;
-    if (onPc && folder) core.farPage(onPc.id, "file" in what ? { dir: folder, file: what.file } : what).then((url) => browser.go(tid, url)).catch((e) => toast(String(e).replace(/^Error:\s*/, ""), { kind: "error", key: "far-page" }));
+    if (onPc && folder) core.farPage(onPc.id, "file" in what ? { dir: folder, file: what.file } : what).then((url) => (outside ? core.openLink(url) : browser.go(tid, url))).catch((e) => toast(String(e).replace(/^Error:\s*/, ""), { kind: "error", key: "far-page" }));
+  };
+  /** One of them by its address here, once more: that lets one browser in, and may be gone since. */
+  const againPc = (url: string, outside?: boolean) => {
+    const at = farSaid(url), u = new URL(url);
+    if (at) openAt(at.page.server ? { server: at.page.server, path: u.pathname + u.search + u.hash } : { file: at.whole + at.after }, outside);
   };
   openThere.current = (file) => { browse.current(); openAt({ file }); };
   const termAsk = useMemo(() => ({ onAsk: () => void core.computers({ do: "term", id: far! }).catch(() => {}), onLeave: () => void core.computers({ do: "term_leave", id: far! }).catch(() => {}) }), [far]);
-  const pcPanel = onPc && { far: { pc: onPc, made, open: openPc }, term: termAsk };
+  const pcPanel = onPc && { far: { pc: onPc, made, open: openPc, again: againPc }, term: termAsk };
   const farPages = useMemo(() => (onPc ? { name: onPc.name, made, open: (path: string) => openThere.current(path) } : null), [onPc?.name, made]);
   // a page of its shown here follows what changes there: once a step that may have written a file is done, and when the computer
   // is back in reach
@@ -1713,7 +1718,7 @@ export default function App() {
     const was = wroteWas.current; wroteWas.current = { tid: active, n: wrote, off: !!onPc?.off };
     const at = farPage(webPage.url);
     if (!onPc || onPc.off || !at || was.tid !== active) return;
-    if (was.off) void browser.reload(active);
+    if (was.off) { if (webPage.failed) againPc(webPage.url); else void browser.reload(active); }
     else if (wrote > was.n && at.root) core.farChanged(at).then((yes) => { if (yes) void browser.reload(active); }, () => {});
   }, [active, wrote, onPc?.off]);
   const pcShut = pcHere && (away(pcHere) || pcHere.may !== "write"),

@@ -501,3 +501,88 @@ fn it_says_when_the_own_one_waits_and_starts_a_new_one_beside() {
     assert!(n.out.is_empty());
     n.close(&mut None, &g.tx);
 }
+
+fn changed(p: &str) -> ui::Changed {
+    ui::Changed { path: p.into(), from: None, added: 1, removed: 0, diff: None }
+}
+
+/// What the host is asked for a page, without its number.
+fn page(g: &mut Stage) -> Value {
+    let mut v = g.asked().pop().unwrap();
+    assert_eq!((v["op"].clone(), v["id"].clone(), v["req"].clone()), (json!("computers"), json!(PC), json!(g.a.page.0)));
+    ["op", "id", "req"].iter().for_each(|k| drop(v.as_object_mut().unwrap().remove(*k)));
+    v
+}
+
+#[test]
+fn a_page_there_opens_in_the_browser_here() {
+    let mut g = stage("page", json!([block("prompt", "Make a report")]), json!({}));
+    for (typed, want) in [
+        ("/open report.html", json!({"do": "page", "dir": format!("@{PC}|/work/shop"), "file": "report.html", "c": "s1"})),
+        ("/open 5173", json!({"do": "page", "server": "localhost:5173", "path": "/"})),
+        ("/open http://127.0.0.1:3000/a?b=1", json!({"do": "page", "server": "localhost:3000", "path": "/a?b=1"})),
+        ("/open localhost", json!({"do": "page", "server": "localhost:80", "path": "/"})),
+        ("/open localhosts/x.html", json!({"do": "page", "dir": format!("@{PC}|/work/shop"), "file": "localhosts/x.html", "c": "s1"})),
+    ] {
+        assert_eq!(g.enter(typed), Did::Yes);
+        assert_eq!(page(&mut g), want, "{typed}");
+    }
+    // an earlier question's answer opens nothing; the last one's does
+    let n = g.a.page.0;
+    assert_eq!(g.a.page_said(&json!({"type": "far_page", "ok": true, "req": n - 1, "url": "http://127.0.0.1:1/x"})), None);
+    assert_eq!(g.a.page_said(&json!({"type": "far_page", "ok": true, "req": n, "url": "http://127.0.0.1:1/x"})).as_deref(), Some("http://127.0.0.1:1/x"));
+    g.turn();
+    assert!(g.said().last().unwrap().contains("localhosts/x.html is open in your browser, live from PC 1."), "{:?}", g.said());
+    assert_eq!(g.a.page_said(&json!({"type": "far_page", "ok": false, "req": n, "error": "Nothing answers there."})), None);
+    g.turn();
+    assert!(g.said().iter().any(|s| s.contains("Nothing answers there.")));
+    // nothing named: what there is
+    g.v.changed = ["src/a.rs", "docs/report.HTML"].map(|p| changed(p)).into();
+    g.enter("/open");
+    assert_eq!(page(&mut g), json!({"do": "servers"}));
+    let n = g.a.page.0;
+    assert_eq!(g.a.page_said(&json!({"type": "far_servers", "ok": true, "req": n, "servers": [{"port": 5173, "what": "shop, vite"}, {"port": 8080, "what": ""}]})), None);
+    g.turn();
+    assert!(g.said().last().unwrap().ends_with("live from PC 1.\nPages made here: docs/report.HTML\nRuns there: 5173 (shop, vite), 8080"), "{:?}", g.said());
+    // a changed file that is chosen
+    assert_eq!((g.a.file("src/a.rs"), g.a.file("C:\\shop\\report.html")), ("that file is on PC 1".into(), "opening report.html from PC 1".into()));
+    assert_eq!(page(&mut g)["file"], "C:\\shop\\report.html");
+}
+
+#[test]
+fn a_terminal_there_is_asked_for_and_opened_once_it_may_be() {
+    let mut g = stage("shell", json!([block("prompt", "Run it")]), json!({}));
+    assert_eq!(g.enter("/terminal"), Did::Shell);
+    let c = |more: Value| { let mut c = json!({"id": PC, "on": true, "may": "write", "term": "no", "term_note": ""}); more.as_object().unwrap().iter().for_each(|(k, v)| c[k] = v.clone()); c };
+    let ask = |g: &mut Stage, c: Option<Value>| {
+        let mut asked = None;
+        let may = g.a.shell(c.as_ref(), |v| asked = Some(v));
+        g.turn();
+        (may, asked, g.said().last().cloned().unwrap_or_default())
+    };
+    // what is in its way
+    for (c, why) in [(None, "PC 1 is offline"), (Some(c(json!({"on": false, "term": "yes"}))), "PC 1 is offline"), (Some(c(json!({"may": "read"}))), "only read"), (Some(c(json!({"term": null}))), "First update tazuna on PC 1")] {
+        let (may, asked, said) = ask(&mut g, c);
+        assert!(!may && asked.is_none() && said.contains(why), "{said}");
+    }
+    assert_eq!(ask(&mut g, Some(c(json!({"term": "yes"})))).0, true);
+    // its user is asked, once, and what they say is told
+    let (may, asked, said) = ask(&mut g, Some(c(json!({}))));
+    assert_eq!((may, asked), (false, Some(json!({"op": "computers", "do": "term", "id": PC}))));
+    assert!(said.contains("Say yes on PC 1"));
+    assert_eq!(ask(&mut g, Some(c(json!({"term": "asks"})))).1, None);
+    g.a.shell_said(Some(&c(json!({"term": "asks"}))));
+    assert!(g.a.shell);
+    g.a.shell_said(Some(&c(json!({"term_note": "PC 1 said no."}))));
+    g.turn();
+    assert!(!g.a.shell && g.said().last().unwrap().contains("PC 1 said no."));
+    ask(&mut g, Some(c(json!({}))));
+    g.a.shell_said(Some(&c(json!({"term": "yes"}))));
+    g.turn();
+    assert!(!g.a.shell && g.said().last().unwrap().contains("PC 1 said yes. /terminal opens it."));
+    // (nobody asked: a yes given there by its switch says nothing here)
+    let n = g.said().len();
+    g.a.shell_said(Some(&c(json!({"term": "yes"}))));
+    g.turn();
+    assert_eq!(g.said().len(), n);
+}

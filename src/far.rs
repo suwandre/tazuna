@@ -139,6 +139,11 @@ impl Far {
         v
     }
 
+    /// The conversation shown here, by its name on `pc`, where it is one of its.
+    pub fn here(&self, pc: &str) -> Value {
+        json!(self.c.as_ref().filter(|_| self.pc == pc))
+    }
+
     /// Something done in the conversation.
     fn talk(&mut self, d: Value, req: Value) -> Value {
         self.ask(json!({"op": "talk", "c": self.c, "dir": self.dir, "do": d}), req)

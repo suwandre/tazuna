@@ -10,7 +10,7 @@ fn there(ways: &Ways, pc: &str, writes: bool) {
     let slot: [Arc<Mutex<Option<Send>>>; 2] = Default::default();
     let side = |w: &Arc<Mutex<Option<Send>>>| {
         let w = w.clone();
-        Arc::new(Mux::new(move |b| held(&w).as_ref().is_some_and(|f| f(b))))
+        Arc::new(Mux::new(false, move |b| held(&w).as_ref().is_some_and(|f| f(b))))
     };
     let (a, b) = (side(&slot[0]), side(&slot[1]));
     for (i, to) in [(0, b.clone()), (1, a.clone())] {

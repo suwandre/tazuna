@@ -518,7 +518,7 @@ impl Host {
             (t.term_asks, t.term_note) = (None, String::new());
         }
         if self.ways.has(id).is_none() && let Some(l) = &t.line {
-            self.ways.set(id, Some(Arc::new(Mux::new(l.net()))));
+            self.ways.set(id, Some(Arc::new(Mux::new(l.at.lock().unwrap_or_else(PoisonError::into_inner).contains("/ws?r="), l.net()))));
             let shut: Vec<String> = self.closed.lock().unwrap_or_else(PoisonError::into_inner).extract_if(.., |c| c.0 == id).map(|c| c.1).collect();
             if !shut.is_empty() {
                 t.send(&json!({"op": "shut", "shells": shut}));
@@ -1066,7 +1066,10 @@ impl Host {
                 let (secret, v) = (self.secret, v.clone());
                 return self.beside(id, rid, move |_| pages::changed(&secret, &v));
             }
-            Some("servers") if writes => return self.beside(id, rid, |_| Ok(json!(pages::servers()))),
+            Some("servers") if writes => {
+                let known = self.folders();
+                return self.beside(id, rid, move |_| Ok(json!(pages::servers(&known))));
+            }
             Some("servers") => Ok(json!([])),
             Some("term") if !writes => Err(anyhow::anyhow!("{} lets this computer only read.", self.name)),
             Some("term") => {
@@ -1074,8 +1077,8 @@ impl Host {
                     self.pcs.terms.push((self.next.fetch_add(1, Ordering::Relaxed) as u64, pc.into(), Instant::now()));
                     self.pcs.dirty = true;
                 }
-                // (it may have been allowed by now: said again)
-                me.home = Value::Null;
+                // (it may have been allowed by now: that alone is said again)
+                me.home.as_object_mut().into_iter().for_each(|h| drop(h.remove("term")));
                 self.dirty = true;
                 Ok(json!(true))
             }
@@ -1175,9 +1178,9 @@ impl Host {
 
     /// A packet of its pages and terminals (tunnel.rs). What it opens is answered on a thread of its own.
     fn net(&mut self, id: u64, pc: &str, writes: bool, packet: &[u8]) -> Result<()> {
-        let Some(Phone { stage: Stage::In(me), .. }) = self.phones.get_mut(&id) else { return Ok(()) };
-        let tx = self.tx.clone();
-        let new = me.net.get_or_insert_with(|| Mux::new(move |b| tx.send(Ev::Net(id, b)).is_ok())).took(packet)?;
+        let Some(Phone { stage: Stage::In(me), out, .. }) = self.phones.get_mut(&id) else { return Ok(()) };
+        let (tx, relay) = (self.tx.clone(), out.relayed());
+        let new = me.net.get_or_insert_with(|| Mux::new(relay, move |b| tx.send(Ev::Net(id, b)).is_ok())).took(packet)?;
         let term = writes && conf_of(&self.conf, pc).is_some_and(|p| p["term"] == true);
         for (what, s) in new {
             let (shells, secret, pc, name) = (self.shells.clone(), self.secret, pc.to_string(), self.name.clone());

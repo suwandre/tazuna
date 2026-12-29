@@ -10799,12 +10799,19 @@ mod tests {
     #[test]
     fn a_computer_that_asks_stands_in_front_of_everything() {
         for (w, h) in [(112, 30), (60, 24), (40, 14), (30, 10)] {
-            let v = View { asks_here: Some(pcs::AsksHere { name: "PC 1".into(), number: "472 915".into(), ask: serde_json::json!(1), since: std::time::Instant::now() }), sessions: Some(SessionsPanel { rows: vec!["now\t1 msg\tA chat\tOpus 5.6".into()], groups: vec![String::new()], total: 1, ..Default::default() }), ..live_view() };
+            let v = View { asks_here: Some(pcs::AsksHere { name: "PC 1".into(), number: "472 915".into(), term: false, ask: serde_json::json!(1), since: std::time::Instant::now() }), sessions: Some(SessionsPanel { rows: vec!["now\t1 msg\tA chat\tOpus 5.6".into()], groups: vec![String::new()], total: 1, ..Default::default() }), ..live_view() };
             let (b, _) = frame(&Session::new("", ""), &v, w, h);
             let t: String = (0..h).map(|y| (0..w).map(|x| b[(x, y)].symbol()).collect::<String>() + "\n").collect();
             let flat = t.replace(['│', '\n'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
             assert!(flat.contains("Does PC 1 show this number?") && flat.contains("472 915") && flat.contains("y ") && flat.contains("r only read"), "{w}x{h}: {t}");
             assert!(!t.contains("A chat"), "{w}x{h}: {t}");
+            // and for a terminal here: what that can do, and no yes that only reads
+            let v = View { asks_here: Some(pcs::AsksHere { name: "PC 1".into(), number: String::new(), term: true, ask: serde_json::json!(2), since: std::time::Instant::now() }), ..live_view() };
+            let (b, _) = frame(&Session::new("", ""), &v, w, h);
+            let t: String = (0..h).map(|y| (0..w).map(|x| b[(x, y)].symbol()).collect::<String>() + "\n").collect();
+            let flat = t.replace(['│', '\n'], " ").split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(flat.contains("Give PC 1 a terminal here?") && flat.contains("y yes") && flat.contains("n no") && !flat.contains("only read"), "{w}x{h}: {t}");
+            assert!(h < 14 || flat.contains("Say yes only if you just asked for it there."), "{w}x{h}: {t}");
         }
     }
 

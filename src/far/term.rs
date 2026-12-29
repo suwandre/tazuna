@@ -18,7 +18,7 @@ const MODE: Duration = Duration::from_secs(3);
 /// tazuna's commands that are about this computer or this screen: they do what they always do. (`exit`, `quit`: main.rs.)
 const HERE: [&str; 14] = ["keys", "help", "?", "vim", "copy", "usage", "changelog", "update", "upgrade", "sync", "phone", "automations", "exit", "quit"];
 /// The ones that are done there, beside what the agent there takes.
-const THERE: [&str; 8] = ["back", "diff", "effort", "mode", "model", "new", "resume", "rewind"];
+const THERE: [&str; 10] = ["back", "diff", "effort", "mode", "model", "new", "open", "resume", "rewind", "terminal"];
 
 /// What the message box and the transcript of a conversation hold, while the other one is on screen.
 #[derive(Default)]
@@ -83,6 +83,8 @@ pub enum Did {
     Back,
     Resume(String),
     New,
+    /// a terminal on that computer
+    Shell,
 }
 
 pub struct Away {
@@ -122,9 +124,35 @@ pub struct Away {
     drew: bool,
     /// `/model` or `/effort` (true) waits for the list of models there
     wants: Option<bool>,
+    /// a terminal there was asked for, and its user has not answered
+    shell: bool,
+    /// the page that is on its way, by the question's number, and the pages this conversation made (`/open`)
+    page: (u64, String),
+    made: Vec<String>,
     pick: Option<Picker>,
     out: Vec<Value>,
     back: Vec<String>,
+}
+
+/// What opens as a page, as in the window (desktop/src/lib/farpages.tsx).
+fn is_page(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, e)| ["html", "htm", "xhtml", "svg", "pdf"].contains(&e.to_lowercase().as_str()))
+}
+
+/// A port or an address of a computer's own: as "localhost:PORT", and the path.
+fn server(typed: &str) -> Option<(String, String)> {
+    let t = typed.trim();
+    if (2..=5).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit()) {
+        return Some((format!("localhost:{t}"), "/".into()));
+    }
+    let t = t.strip_prefix("http://").or_else(|| t.strip_prefix("https://")).unwrap_or(t);
+    let (host, path) = t.split_once('/').map_or((t, "/".into()), |(h, p)| (h, format!("/{p}")));
+    let port = ["localhost", "127.0.0.1", "0.0.0.0", "[::1]"].iter().find_map(|h| host.strip_prefix(h))?;
+    match port.strip_prefix(':') {
+        Some(p) if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) => Some((format!("localhost:{p}"), path)),
+        None if port.is_empty() => Some(("localhost:80".into(), path)),
+        _ => None,
+    }
 }
 
 fn notice(t: &str) -> Value {
@@ -142,7 +170,7 @@ impl Away {
         far.changed = true;
         let pc = far.pc.clone();
         Some(Self { far, pc, s: Session::new("", ""), ed, place: Place { since_ms, ..Default::default() }, shown: false, came: Came::default(), up: false, now_ms: since_ms, seen: 0, top: Value::Null, names: vec![], files: vec![], named: false, typed: None, asked: None, confirm: false,
-            answered: Value::Null, mode: None, tasks: None, began: HashMap::new(), sub: None, rewind: None, told: HashSet::new(), diffs: HashMap::new(), diffs_asked: HashSet::new(), recount: false, drew: false, wants: None, pick: None, out: a.host, back: vec![] })
+            answered: Value::Null, mode: None, tasks: None, began: HashMap::new(), sub: None, rewind: None, told: HashSet::new(), diffs: HashMap::new(), diffs_asked: HashSet::new(), recount: false, drew: false, wants: None, shell: false, page: (0, String::new()), made: vec![], pick: None, out: a.host, back: vec![] })
     }
 
     pub fn name(&self) -> String {
@@ -204,6 +232,78 @@ impl Away {
     pub fn hear(&mut self, v: &Value) {
         let o = self.far.hear(v);
         self.take(o);
+    }
+
+    /// A terminal there: whether it may be opened now. Else what is in its way is said, or its user asked (`ask`).
+    pub fn shell(&mut self, c: Option<&Value>, ask: impl FnOnce(Value)) -> bool {
+        let (n, null) = (self.name(), Value::Null);
+        let c = c.unwrap_or(&null);
+        self.shell = false;
+        match (c["term"].as_str(), c["may"].as_str()) {
+            _ if c["on"] != true => self.no(format!("{n} is offline. A terminal opens there once it is back.")),
+            (_, Some("read")) => self.no(format!("{n} lets this computer only read. More is chosen there: in Settings, Sync, or under /resume.")),
+            (None, _) => self.no(format!("First update tazuna on {n}. The one there has no terminal to give yet.")),
+            (Some("yes"), _) => return true,
+            (term, _) => {
+                self.shell = true;
+                if term != Some("asks") {
+                    ask(json!({"op": "computers", "do": "term", "id": self.pc}));
+                }
+                self.say(&format!("Say yes on {n}: tazuna there asks whether this computer may have a terminal. What you type in it runs there, as you."));
+            }
+        }
+        false
+    }
+
+    /// What became of that question.
+    pub fn shell_said(&mut self, c: Option<&Value>) {
+        let Some(c) = c.filter(|_| self.shell) else { return };
+        match (c["term"].as_str(), c["term_note"].as_str().filter(|n| !n.is_empty())) {
+            (Some("yes"), _) => self.say(&format!("{} said yes. /terminal opens it.", self.name())),
+            (_, Some(why)) => self.no(session::shown(why, 200)),
+            _ => return,
+        }
+        self.shell = false;
+    }
+
+    /// `/open`: a page of that computer's in the browser here: a file, a port, an address there. Nothing named: what there is.
+    fn open_page(&mut self, what: &str) {
+        self.page = (self.page.0 + 1, what.into());
+        let mut v = json!({"op": "computers", "id": self.pc, "req": self.page.0});
+        match server(what) {
+            _ if what.is_empty() => v["do"] = json!("servers"),
+            Some((at, path)) => (v["do"], v["server"], v["path"]) = (json!("page"), json!(at), json!(path)),
+            None => (v["do"], v["dir"], v["file"], v["c"]) = (json!("page"), json!(self.folder()), json!(what), json!(self.far.c)),
+        }
+        self.out.push(v);
+    }
+
+    /// The answer to that: an address for the browser here.
+    pub fn page_said(&mut self, v: &Value) -> Option<String> {
+        if v["req"] != self.page.0 {
+            return None;
+        }
+        let n = self.name();
+        if let Some(e) = v["error"].as_str() {
+            self.no(session::shown(e, 300));
+        } else if let Some(all) = v["servers"].as_array() {
+            let runs: Vec<String> = all.iter().filter_map(|s| Some(match s["what"].as_str().unwrap_or_default() { "" => s["port"].to_string(), w => format!("{} ({})", s["port"].as_u64()?, session::shown(w, 40)) })).collect();
+            let list = |what: &str, l: &[String]| if l.is_empty() { String::new() } else { format!("\n{what}: {}", l.join(", ")) };
+            self.say(&format!("/open FILE or PORT shows it in your browser, live from {n}.{}{}", list("Pages made here", &self.made.clone()), list("Runs there", &runs)));
+        }
+        v["url"].as_str().map(|u| {
+            self.say(&format!("{} is open in your browser, live from {n}.", session::shown(&self.page.1.clone(), 100)));
+            u.to_string()
+        })
+    }
+
+    /// A changed file that was chosen: a page opens here; anything else is only there.
+    pub fn file(&mut self, path: &str) -> String {
+        if is_page(path) {
+            self.open_page(path);
+            return format!("opening {} from {}", path.rsplit(['/', '\\']).next().unwrap_or(path), self.name());
+        }
+        format!("that file is on {}", self.name())
     }
 
     /// What an op there was answered with, as the window gets it.
@@ -685,6 +785,11 @@ impl Away {
             "back" => return Did::Back,
             "resume" => return Did::Resume(rest),
             "new" => return Did::New,
+            "terminal" => return Did::Shell,
+            "open" => {
+                self.made = v.changed.iter().map(|c| c.path.clone()).filter(|p| is_page(p)).collect();
+                self.open_page(&rest);
+            }
             "diff" => match v.changed.iter().position(|c| !ui::is_generated(&c.path)).or(if v.changed.is_empty() { None } else { Some(0) }) {
                 Some(i) => v.diff = Some(ui::DiffPanel { selected: i, diff: v.changed[i].diff.clone().unwrap_or_default(), scroll: 0, show_gen: false, wrap: true }),
                 None => self.say("no file changed in this conversation yet"),

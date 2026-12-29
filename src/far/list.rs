@@ -196,7 +196,9 @@ impl Others {
         if c["known"] != true || c["may"] == "asks" {
             return first;
         }
-        format!("{first} {n} {} (o changes that).", match c["ours"].as_str() { Some("write") => "may read and answer the chats here", Some("read") => "may read the chats here", _ => "does not see the chats here" })
+        // (all that a terminal can do is more than any of these: it is said, and goes with one key)
+        let term = if c["ours_term"] == true { format!(" It has a terminal {} (t takes it back).", if MAC { "on this Mac" } else { "here" }) } else { String::new() };
+        format!("{first} {n} {} (o changes that).{term}", match c["ours"].as_str() { Some("write") => "may read and answer the chats here", Some("read") => "may read the chats here", _ => "does not see the chats here" })
     }
 
     /// Text pasted while it is open: into what is being typed, else it searches.
@@ -254,6 +256,7 @@ impl Others {
                 KeyCode::Enter if !asks && c["able"] == true => Act::Host(to("ask", json!({})), String::new()),
                 KeyCode::Char('c') if asks => Act::Host(to("leave", json!({})), String::new()),
                 KeyCode::Char('o') if c["known"] == true => self.lets(&c, &name, to),
+                KeyCode::Char('t') if c["ours_term"] == true => Act::Host(to("ours_term", json!({"on": false})), format!("{name} has no terminal here any more")),
                 KeyCode::Esc => Act::Close,
                 _ => Act::Stay,
             };
@@ -312,6 +315,7 @@ impl Others {
             }
             KeyCode::Char('/') if !ctrl => (self.filter, self.sel) = (Some(String::new()), 0),
             KeyCode::Char('o') if !ctrl && c["known"] == true => return self.lets(&c, &name, to),
+            KeyCode::Char('t') if !ctrl && c["ours_term"] == true => return Act::Host(to("ours_term", json!({"on": false})), format!("{name} has no terminal here any more")),
             KeyCode::Char('n') if !ctrl => return writes().unwrap_or_else(|| Act::New(row.map_or(format!("@{pc}|~"), |r| r.dir.clone()))),
             KeyCode::Char('r') if !ctrl && let Some(r) = row => match writes() {
                 Some(no) => return no,
@@ -362,14 +366,14 @@ impl Others {
         if !a.is_object() || a["ask"] == self.answered {
             return None;
         }
-        now.filter(|n| n.ask == a["ask"]).or_else(|| Some(AsksHere { name: short_name(&text(a, "name")), number: text(a, "number"), ask: a["ask"].clone(), since: Instant::now() }))
+        now.filter(|n| n.ask == a["ask"]).or_else(|| Some(AsksHere { name: short_name(&text(a, "name")), number: text(a, "number"), term: a["term"] == true, ask: a["ask"].clone(), since: Instant::now() }))
     }
 
     /// A key while it asks: what the host is told.
     pub fn answer(&mut self, ask: &Value, k: KeyCode) -> Option<Value> {
         let (yes, may) = match k {
             KeyCode::Char('y') => (true, "write"),
-            KeyCode::Char('r') => (true, "read"),
+            KeyCode::Char('r') if self.v["asks"]["term"] != true => (true, "read"),
             KeyCode::Char('n') | KeyCode::Esc => (false, "read"),
             _ => return None,
         };

@@ -231,3 +231,22 @@ fn a_computer_that_asks_is_answered_once() {
         assert!(o.asks_here(None).is_some(), "the next one is another question");
     }
 }
+
+#[test]
+fn a_terminal_is_given_by_a_yes_and_taken_back_with_a_key() {
+    let (b, mut o) = shop("term", json!({"ours": "write", "ours_term": false}), json!([]));
+    assert!(!panel(&o).about.contains("terminal") && press(&mut o, &b, 't') == Act::Stay);
+    let mut v = said(1, json!([pc(PC, "PC 1", json!({"ours": "write", "ours_term": false}))]), json!([]));
+    v["asks"] = json!({"ask": 9, "id": PC, "name": "PC 1", "term": true});
+    o.hear(&b, &v);
+    let a = o.asks_here(None).unwrap();
+    assert_eq!((a.name.as_str(), a.number.as_str(), a.term), ("PC 1", "", true));
+    // (there is no terminal that only reads)
+    assert_eq!(o.answer(&json!(9), KeyCode::Char('r')), None);
+    assert_eq!(o.answer(&json!(9), KeyCode::Char('y')), Some(json!({"op": "computers", "do": "answer", "ask": 9, "yes": true, "may": "write"})));
+    for may in ["write", "off"] {
+        o.hear(&b, &said(1, json!([pc(PC, "PC 1", json!({"ours": "write", "ours_term": true, "may": may}))]), json!([])));
+        assert!(panel(&o).about.contains("It has a terminal") && panel(&o).about.ends_with("(t takes it back)."), "{}", panel(&o).about);
+        assert_eq!(press(&mut o, &b, 't'), Act::Host(json!({"op": "computers", "do": "ours_term", "id": PC, "on": false}), "PC 1 has no terminal here any more".into()));
+    }
+}

@@ -126,6 +126,11 @@ impl Out {
         let _ = self.to.send(Post::plain(self.which, what));
     }
 
+    /// Whether it goes through the relay (which numbers them from 1; serve.rs has 0 for its own).
+    fn relayed(&self) -> bool {
+        self.which > 0
+    }
+
     fn busy(&self) -> bool {
         self.waiting.load(Ordering::Relaxed) >= AHEAD
     }

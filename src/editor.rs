@@ -823,6 +823,8 @@ pub fn describe(cmd: &str) -> &'static str {
         "add-dir" => "Another folder the agent may work in (remove, or none to list)",
         "agent" => "Send to the coding agent, past the chat router",
         "back" => "Back to your own chat on this computer",
+        "open" => "A page there, or what runs there, in your browser (/open FILE or PORT)",
+        "terminal" => "A terminal on that computer, in this chat's folder",
         "good" | "bad" => "Rate the last run (kept on this machine)",
         "boss" => "A lead model directs Haiku workers (on, off, or a model)",
         "chat" => "A plain chat, or back to the profile before it",

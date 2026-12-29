@@ -19,8 +19,8 @@ pub fn there() -> Arc<Shells> {
 /// A line to `shells` as computer `pc`, the end here: it breaks when that is told to end.
 fn line(pc: &'static str, shells: &Arc<Shells>) -> Arc<Mux> {
     let ((a_tx, a_rx), (b_tx, b_rx)) = (channel::<Vec<u8>>(), channel::<Vec<u8>>());
-    let a = Arc::new(Mux::new(move |p| a_tx.send(p).is_ok()));
-    let b = Arc::new(Mux::new(move |p| b_tx.send(p).is_ok()));
+    let a = Arc::new(Mux::new(false, move |p| a_tx.send(p).is_ok()));
+    let b = Arc::new(Mux::new(false, move |p| b_tx.send(p).is_ok()));
     let (at, shells) = (b.clone(), shells.clone());
     std::thread::spawn(move || {
         for p in a_rx {
@@ -116,6 +116,7 @@ fn a_shell_there_works_in_its_folder_and_says_how_it_ended() {
     let (shells, ways, closed, dir) = setting();
     ways.set("pc", Some(line("pc", &shells)));
     let mut t = Term::new(&ways, &closed, "pc", &dir);
+    assert_eq!(t.next(pty::FROM), [0; 8], "that it is there is said before anything of it");
     t.types(if cfg!(windows) { "cd" } else { "pwd" });
     t.until(dir.file_name().unwrap().to_str().unwrap());
     t.types(SUM);
@@ -172,7 +173,8 @@ fn a_flood_while_nobody_looks_is_cut_to_its_end() {
     ways.set("pc", Some(line("pc", &shells)));
     let all = t.until("the-2-end");
     let new = all.len() - had;
-    assert!((KEPT - 4096..KEPT + 4096).contains(&new), "{new}");
+    // (and what was on the way when it broke)
+    assert!((KEPT - 4096..KEPT + (512 << 10)).contains(&new), "{new}");
     assert!(all.contains("\x1b[0m\r\n"));
 }
 

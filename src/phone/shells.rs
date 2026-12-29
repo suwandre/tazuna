@@ -359,8 +359,8 @@ pub fn carry(ways: &Ways, closed: &Closed, m: &Value, mut r: impl Read + Send, m
                         if begun && from > at {
                             let _ = put(&mut w, pty::OUTPUT, b"\x1b[0m\r\n");
                         }
+                        // (said on, too: it is there now)
                         (at, begun) = (from, true);
-                        continue;
                     }
                     pty::OUTPUT => at += b.len() as u64,
                     pty::ENDED | pty::NONE => over.store(true, Ordering::Relaxed),

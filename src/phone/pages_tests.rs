@@ -127,8 +127,17 @@ fn what_runs_here_is_told_by_its_project() {
     assert_eq!(proc_net(tcp), [(4242, 5173)]);
     let win = "5173\tnode.exe\t\"C:\\Program Files\\nodejs\\node.exe\" \"C:\\Users\\Ann Lee\\code\\shop\\node_modules\\.bin\\\\..\\vite\\bin\\vite.js\"\r\n8000\tpython.exe\tpython -m http.server 8000\r\n\
         49664\tlsass.exe\t\r\n3000\tserver.exe\tC:/Users/Ann Lee/code/api/target/debug/server.exe --port 3000\r\n6463\tDiscord.exe\t\"C:\\Users\\Ann Lee\\AppData\\Local\\Discord\\Discord.exe\"\r\n";
-    let said = windows_said(win, "C:\\Users\\Ann Lee");
+    let said = windows_said(win, "C:\\Users\\Ann Lee", &[]);
     assert_eq!(said, [(5173, "shop, vite".into()), (8000, "python".into()), (3000, "api, server".into())]);
+    // a project beside the home folder, once tazuna worked in it
+    let win = "5174\tnode.exe\t\"C:\\Program Files\\nodejs\\node.exe\" \"D:\\Code\\shop\\node_modules\\vite\\bin\\vite.js\"\n8080\tapi.exe\tD:\\code\\shop\\target\\debug\\api.exe\n8081\tother.exe\tD:\\code\\shopping\\other.exe\n";
+    assert_eq!(windows_said(win, "C:\\Users\\Ann", &["D:\\code\\shop".into()]), [(5174, "shop, vite".into()), (8080, "shop, api".into())]);
+    assert_eq!(windows_said(win, "C:\\Users\\Ann", &[]), [(5174, "node".into())]);
+    let home = platform::home().unwrap();
+    let known = [PathBuf::from("/work/shop"), home.clone(), PathBuf::from("/")];
+    for (dir, mine) in [(home.join("code/shop"), true), (home.clone(), false), (home.join("Library/x"), false), ("/work/shop/api".into(), true), ("/work/shopping".into(), false), ("/".into(), false), ("/usr/lib".into(), false)] {
+        assert_eq!(cfg!(windows) || own(&dir, &known) == mine, true, "{}", dir.display());
+    }
     // one that answers a browser, and one that does not
     let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = l.local_addr().unwrap().port();

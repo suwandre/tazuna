@@ -586,6 +586,7 @@ fn a_terminal_there_waits_for_a_yes_of_its_own() {
     let ask = pc.asks()["ask"].clone();
     pc.say(json!({"op": "computers", "do": "answer", "ask": ask, "yes": true}));
     until(&mut mac, &mut pc, "yes", |m, p| m.other()["term"] == "yes" && p.other()["ours_term"] == true);
+    assert_eq!(mac.h.pcs.there[&id].rows.len(), 1, "its chats are listed as before");
     // its shell runs, until it is taken away there
     let mut t = Term::new(&mac.h.ways, &mac.h.closed, &id, &work);
     let works = std::thread::spawn(move || {

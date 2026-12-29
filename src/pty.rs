@@ -14,9 +14,11 @@ use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-/// Output is sent in batches of at most this, gathered for at most `WINDOW` (one message a frame, not one per read).
+/// Output is sent in batches of at most this, gathered for at most `WINDOW` (one message a frame, not one per read), and
+/// while more comes within `NEXT`: a key's echo, which is all there is, does not wait for a frame's end.
 const BATCH: usize = 64 * 1024;
 const WINDOW: Duration = Duration::from_millis(16);
+const NEXT: Duration = Duration::from_millis(3);
 /// Output the window has not yet drawn (its acks, `pty_ack`): past this the session stops reading its PTY, so the program
 /// writing waits on the PTY as it would on a slow terminal.
 const UNACKED: usize = 1024 * 1024;
@@ -273,7 +275,7 @@ impl Ptys {
                 let until = Instant::now() + WINDOW;
                 let mut ended = false;
                 while batch.len() < BATCH {
-                    match read_rx.recv_timeout(until.saturating_duration_since(Instant::now())) {
+                    match read_rx.recv_timeout(until.saturating_duration_since(Instant::now()).min(NEXT)) {
                         Ok(more) => batch.extend_from_slice(&more),
                         Err(RecvTimeoutError::Timeout) => break,
                         Err(RecvTimeoutError::Disconnected) => { ended = true; break; }

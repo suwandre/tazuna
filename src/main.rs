@@ -3460,8 +3460,13 @@ fn app_server(a: &Args) -> Result<()> {
                             if cmd["do"] == "look" && let Some(b) = labels::dir().ok().filter(|b| sync::stale(b) || sync::others_unclear(b, 3)) {
                                 std::thread::spawn(move || sync::send(&b));
                             }
+                            let mut cmd = cmd.clone();
+                            // (a page may lie outside the folder where this conversation shows it)
+                            if let Some(f) = far.as_ref().filter(|_| cmd["do"] == "page") {
+                                cmd["c"] = f.here(cmd["id"].as_str().unwrap_or_default());
+                            }
                             if let Some(l) = link.borrow_mut().as_mut() {
-                                l.ask(cmd.clone(), &tx);
+                                l.ask(cmd, &tx);
                             }
                         }
                         // what comes from another computer: its conversation, or an answer to this window
@@ -5965,6 +5970,34 @@ fn previous_session(base: &std::path::Path, cwd: &std::path::Path, id: Option<&s
     })
 }
 
+/// The terminal as it was, while something else has it (an editor, a shell), and tazuna's screen again.
+fn lend_screen<T>(term: &mut ui::Term, mouse: bool, to: impl FnOnce() -> T) -> T {
+    let _ = execute!(std::io::stdout(), PopKeyboardEnhancementFlags, DisableBracketedPaste, DisableMouseCapture, DisableFocusChange);
+    ui::set_ground(false);
+    ratatui::restore();
+    let did = to();
+    *term = ui::init_term();
+    ui::set_ground(true);
+    let _ = execute!(std::io::stdout(), EnableBracketedPaste, EnableFocusChange);
+    if mouse {
+        let _ = execute!(std::io::stdout(), EnableMouseCapture);
+    }
+    if ui::keyboard_enhancement_fast() {
+        let _ = execute!(std::io::stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES));
+    }
+    did
+}
+
+/// `/terminal`: a shell on computer `pc` in folder `dir` (`@ID|PATH`), on the whole screen until it ends. A program of its
+/// own (phone/shell.rs), so that nothing of it still reads the keys afterwards.
+fn shell_there(pc: &str, dir: &str, name: &str) -> Result<()> {
+    println!("\x1b[2m{}, {}. exit leads back to the chat.\x1b[0m", session::shown(name, 60), session::shown(far::split(dir).map_or(dir, |d| d.1), 300));
+    let done = std::process::Command::new(std::env::current_exe().context("locating the tazuna binary")?).args(["shell", pc, dir]).stdin(std::process::Stdio::inherit()).stdout(std::process::Stdio::inherit()).stderr(std::process::Stdio::piped()).spawn().and_then(|c| c.wait_with_output()).context("the terminal did not start")?;
+    let said = String::from_utf8_lossy(&done.stderr);
+    anyhow::ensure!(said.trim().is_empty(), "{}", session::shown(said.trim().trim_start_matches("Error: "), 300));
+    Ok(())
+}
+
 /// Opens `text` in `editor` (a shell command such as `vim` or `code --wait`; the file is its last argument) and returns
 /// what was saved, without the final newline editors add. A failing editor leaves the message as it was.
 fn edit_in(editor: &str, text: &str) -> Result<String> {
@@ -6629,6 +6662,11 @@ fn run_live(
                 // the host's, of the user's other computers and of a conversation of theirs
                 Some("tazuna_phone") if e["v"]["type"] == "computers" => if let Ok(b) = labels::dir() {
                     others.hear(&b, &e["v"]);
+                    away.iter_mut().for_each(|a| a.shell_said(others.of(&a.pc)));
+                },
+                // a page there, by an address of this computer (/open)
+                Some("tazuna_phone") if matches!(e["v"]["type"].as_str(), Some("far_page" | "far_servers")) => if let Some(url) = away.as_mut().and_then(|a| a.page_said(&e["v"])) && let Err(e) = platform::open_url(&url) {
+                    v.toast = Some((format!("the browser did not open: {e}"), Instant::now()));
                 },
                 Some("tazuna_far") => if let Some(a) = &mut away {
                     a.hear(&e["v"]);
@@ -6871,7 +6909,7 @@ fn run_live(
         // another computer asks to see the conversations here: not over a question of this one's
         let (asked_here, here) = (v.asks_here.is_some(), others.asks_here(v.asks_here.take()).filter(|_| v.asking.is_none()));
         if let Some(h) = here.as_ref().filter(|_| !asked_here) {
-            alert_question(&format!("{} asks to see the chats here", h.name), focused);
+            alert_question(&if h.term { format!("{} asks for a terminal here", h.name) } else { format!("{} asks to see the chats here", h.name) }, focused);
         }
         news |= asked_here != here.is_some();
         v.asks_here = here;
@@ -7232,7 +7270,7 @@ fn run_live(
                             } else if let Some(&(_, i)) = diff_files.iter().find(|(r, _)| v.diff.is_some() && r.contains(pos)) {
                                 // a file in the diff view: select it and open it where its first change is
                                 let d = diff_of(&v.changed[i]);
-                                v.toast = Some((away.as_ref().map_or_else(|| open_file(&v.changed[i].path, ui::first_change(&d)), |a| format!("that file is on {}", a.name())), Instant::now()));
+                                v.toast = Some((away.as_mut().map_or_else(|| open_file(&v.changed[i].path, ui::first_change(&d)), |a| a.file(&v.changed[i].path)), Instant::now()));
                                 let (show_gen, wrap) = v.diff.as_ref().map_or((false, true), |p| (p.show_gen, p.wrap));
                                 v.diff = Some(ui::DiffPanel { selected: i, diff: d, scroll: 0, show_gen, wrap });
                             } else if files_area.is_some_and(|r| r.contains(pos)) && !v.changed.is_empty() {
@@ -7362,9 +7400,14 @@ fn run_live(
         // ctrl-c and ctrl-d still stop or quit: stopping answers every open question with no
         let stop_key = ctrl && matches!(key.code, KeyCode::Char('c') | KeyCode::Char('d'));
         // another computer asks to see the conversations here: a key that is typing answers nothing
-        if let (Some((ask, name, since)), false) = (v.asks_here.as_ref().map(|p| (p.ask.clone(), p.name.clone(), p.since)), stop_key) {
+        if let (Some((ask, name, since, shell)), false) = (v.asks_here.as_ref().map(|p| (p.ask.clone(), p.name.clone(), p.since, p.term)), stop_key) {
             if answer_key_counts(since.elapsed(), since_key) && let Some(said) = others.answer(&ask, key.code) {
-                v.toast = Some((if said["yes"] != true { format!("{name} does not see the chats here") } else { format!("{name} sees the chats here now") }, Instant::now()));
+                v.toast = Some((match (shell, said["yes"] == true) {
+                    (true, true) => format!("{name} has a terminal here now"),
+                    (true, false) => format!("{name} has no terminal here"),
+                    (false, true) => format!("{name} sees the chats here now"),
+                    (false, false) => format!("{name} does not see the chats here"),
+                }, Instant::now()));
                 v.asks_here = None;
                 door.iter_mut().for_each(|d| d.pcs(said.clone(), &status_tx));
             }
@@ -7727,7 +7770,7 @@ fn run_live(
                 KeyCode::End => p.scroll = dmax,
                 KeyCode::Enter | KeyCode::Char('o') => {
                     if let Some(c) = v.changed.get(p.selected) {
-                        v.toast = Some((away.as_ref().map_or_else(|| open_file(&c.path, ui::first_change(&p.diff)), |a| format!("that file is on {}", a.name())), Instant::now()));
+                        v.toast = Some((away.as_mut().map_or_else(|| open_file(&c.path, ui::first_change(&p.diff)), |a| a.file(&c.path)), Instant::now()));
                     }
                 }
                 KeyCode::Esc | KeyCode::Char('q') => v.diff = None,
@@ -8209,20 +8252,7 @@ fn run_live(
             // ctrl-g: the message so far in $VISUAL / $EDITOR (vi without either); what is saved comes back here
             KeyCode::Char('g') if ctrl => {
                 let editor = std::env::var("VISUAL").or_else(|_| std::env::var("EDITOR")).unwrap_or_else(|_| "vi".into());
-                let _ = execute!(std::io::stdout(), PopKeyboardEnhancementFlags, DisableBracketedPaste, DisableMouseCapture, DisableFocusChange);
-                ui::set_ground(false);
-                ratatui::restore();
-                let edited = edit_in(&editor, &ed.text);
-                *term = ui::init_term();
-                ui::set_ground(true);
-                let _ = execute!(std::io::stdout(), EnableBracketedPaste, EnableFocusChange);
-                if mouse {
-                    let _ = execute!(std::io::stdout(), EnableMouseCapture);
-                }
-                if ui::keyboard_enhancement_fast() {
-                    let _ = execute!(std::io::stdout(), PushKeyboardEnhancementFlags(KeyboardEnhancementFlags::DISAMBIGUATE_ESCAPE_CODES));
-                }
-                match edited {
+                match lend_screen(term, mouse, || edit_in(&editor, &ed.text)) {
                     Ok(text) => ed.set(text),
                     Err(e) => s.apply(&json!({"type": "harness_info", "text": format!("editor: {e:#} (the message is unchanged)")}), live.elapsed_ms()),
                 }
@@ -8281,6 +8311,13 @@ fn run_live(
                         Did::Yes => continue,
                         Did::Back => {
                             come_home(&mut away, &mut s, &mut ed, &mut v, &mut door, &status_tx);
+                            continue;
+                        }
+                        Did::Shell => {
+                            let host = |v| if let Some(d) = &mut door { d.pcs(v, &status_tx) };
+                            if a.shell(others.of(&a.pc), host) && let Err(e) = lend_screen(term, mouse, || shell_there(&a.pc, &a.folder(), &a.name())) {
+                                a.say(&format!("{e:#}"));
+                            }
                             continue;
                         }
                         Did::New => {

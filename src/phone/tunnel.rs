@@ -93,7 +93,7 @@ impl Pace {
 }
 
 /// The relay lets 600 messages of one connection through in ten seconds, whatever they hold, and the conversations need
-/// some: 25 packets a second of all lines together, and a few at once after a rest (keys as they are typed).
+/// some: 25 packets a second of all lines that go through it, and a few at once after a rest (keys as they are typed).
 struct Often(Option<(f64, Instant)>);
 static OFTEN: Mutex<Often> = Mutex::new(Often(None));
 
@@ -131,8 +131,9 @@ struct State {
     next: u32,
     turn: u32,
     pace: Pace,
-    /// came in, and the other side has not heard so
+    /// came in, and the other side has not heard so, and since when
     owed: usize,
+    since: Option<Instant>,
     refused: Vec<u32>,
     over: bool,
 }
@@ -164,9 +165,18 @@ impl One {
     }
 }
 
+/// That a little came in is said with what goes next, or by itself after so long: a key's echo is its answer.
+const LITTLE: usize = 8 << 10;
+const SOON: Duration = Duration::from_millis(40);
+
 impl State {
+    /// How long what came in may wait still to be said.
+    fn may_wait(&self) -> Option<Duration> {
+        (self.owed > 0 && self.owed < LITTLE).then(|| SOON.saturating_sub(self.since.map_or(SOON, |t| t.elapsed())))
+    }
+
     fn says(&self) -> bool {
-        self.owed > 0 || !self.refused.is_empty() || self.streams.values().any(|s| s.says(self.pace.room()))
+        self.owed > 0 && self.may_wait().is_none_or(|t| t.is_zero()) || !self.refused.is_empty() || self.streams.values().any(|s| s.says(self.pace.room()))
     }
 
     /// What goes now: each stream's turn, from the one after the last, as often as there is room.
@@ -174,6 +184,7 @@ impl State {
         let mut b = vec![];
         if self.owed > 0 {
             frame(&mut b, 0, GOT, &(std::mem::take(&mut self.owed) as u32).to_be_bytes());
+            self.since = None;
         }
         self.refused.drain(..).for_each(|id| frame(&mut b, id, GONE, b""));
         let ids: Vec<u32> = self.streams.range(self.turn..).chain(self.streams.range(..self.turn)).map(|(id, _)| *id).collect();
@@ -221,24 +232,27 @@ impl State {
 pub struct Mux(Arc<Shared>);
 
 impl Mux {
-    /// `send` carries a packet to the other side; false: it cannot any more.
-    pub fn new(send: impl Fn(Vec<u8>) -> bool + Send + 'static) -> Self {
+    /// `send` carries a packet to the other side; false: it cannot any more. `relay`: the line goes through that.
+    pub fn new(relay: bool, send: impl Fn(Vec<u8>) -> bool + Send + 'static) -> Self {
         // (from anywhere: a packet of the connection before that comes late means none of these)
         let next = u32::from_be_bytes(seal::random()) | 1;
-        let all = Arc::new(Shared { st: Mutex::new(State { streams: BTreeMap::new(), next, turn: 0, pace: Pace::new(), owed: 0, refused: vec![], over: false }), cv: Condvar::new() });
+        let all = Arc::new(Shared { st: Mutex::new(State { streams: BTreeMap::new(), next, turn: 0, pace: Pace::new(), owed: 0, since: None, refused: vec![], over: false }), cv: Condvar::new() });
         let me = all.clone();
         std::thread::spawn(move || {
             loop {
                 let mut st = me.lock();
                 while !st.over && !st.says() {
-                    st = me.wait(st);
+                    st = match st.may_wait() {
+                        Some(t) => me.cv.wait_timeout(st, t).unwrap_or_else(PoisonError::into_inner).0,
+                        None => me.wait(st),
+                    };
                 }
                 if st.over {
                     return;
                 }
                 drop(st);
                 // (what comes meanwhile goes with it)
-                while let Some(wait) = { OFTEN.lock().unwrap_or_else(PoisonError::into_inner).take() } {
+                while relay && let Some(wait) = { OFTEN.lock().unwrap_or_else(PoisonError::into_inner).take() } {
                     std::thread::sleep(wait);
                 }
                 let b = me.lock().packet();
@@ -283,6 +297,7 @@ impl Mux {
                 }
                 DATA => {
                     st.owed += len;
+                    st.since = st.since.or_else(|| Some(Instant::now()));
                     if let Some(s) = st.streams.get_mut(&id).filter(|s| !s.dropped) {
                         ensure!(s.came.len() + len <= UNREAD, "more than was asked for");
                         s.came.extend(data);
@@ -463,7 +478,7 @@ mod tests {
         let ways: [Arc<Mutex<Option<Way>>>; 2] = Default::default();
         let side = |w: &Arc<Mutex<Option<Way>>>| {
             let w = w.clone();
-            Arc::new(Mux::new(move |b| w.lock().unwrap().as_ref().is_some_and(|f| f(b))))
+            Arc::new(Mux::new(true, move |b| w.lock().unwrap().as_ref().is_some_and(|f| f(b))))
         };
         let (a, b, (tx, rx)) = (side(&ways[0]), side(&ways[1]), channel());
         let lag = Duration::from_millis(lag);
@@ -574,7 +589,7 @@ mod tests {
 
     #[test]
     fn a_packet_that_is_none_is_refused_and_too_many_streams_too() {
-        let m = Mux::new(|_| true);
+        let m = Mux::new(true, |_| true);
         for b in [&[0u8; 5][..], &[0, 0, 0, 1, DATA, 0, 0, 0, 9, 1]] {
             assert!(m.took(b).is_err());
         }
@@ -596,7 +611,7 @@ mod tests {
     fn few_packets_go_however_much_is_said() {
         let n = Arc::new(AtomicUsize::new(0));
         let m = n.clone();
-        let a = Mux::new(move |_| m.fetch_add(1, Ordering::Relaxed) < usize::MAX);
+        let a = Mux::new(true, move |_| m.fetch_add(1, Ordering::Relaxed) < usize::MAX);
         let s = a.open("keys".into()).unwrap();
         let since = Instant::now();
         while since.elapsed() < Duration::from_secs(2) {

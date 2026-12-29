@@ -306,8 +306,8 @@ fn carry(s: Stream, c: std::io::Result<TcpStream>) -> Result<()> {
 // What runs here
 
 /// What listens on this computer, is somebody's project, and answers a browser: [{port, what}], the lowest ports first.
-pub fn servers() -> Vec<Value> {
-    let found = listening();
+pub fn servers(known: &[PathBuf]) -> Vec<Value> {
+    let found = listening(known);
     let asks: Vec<_> = found.into_iter().take(40).map(|(port, what)| std::thread::spawn(move || answers(port).then(|| json!({"port": port, "what": what})))).collect();
     asks.into_iter().filter_map(|a| a.join().ok().flatten()).take(12).collect()
 }
@@ -325,10 +325,11 @@ fn answers(port: u16) -> bool {
     ask().unwrap_or(false)
 }
 
-/// Whether a program that works in `dir` is one of the user's own: the system's and apps' run in `/`, in the home folder, or
-/// in a library of theirs.
-fn own(dir: &Path) -> bool {
-    platform::home().is_some_and(|h| dir.starts_with(&h) && dir != h && !["Library", "AppData", ".local", ".cache"].iter().any(|d| dir.starts_with(h.join(d))))
+/// Whether a program that works in `dir` is one of the user's own: in a folder tazuna worked in (`known`), or in the home
+/// folder; the system's and apps' run in `/`, in the home folder itself, or in a library of theirs.
+#[cfg_attr(windows, allow(dead_code))]
+fn own(dir: &Path, known: &[PathBuf]) -> bool {
+    known.iter().any(|k| dir.starts_with(k) && k.components().count() > 1 && platform::home().is_none_or(|h| *k != h)) || platform::home().is_some_and(|h| dir.starts_with(&h) && dir != h && !["Library", "AppData", ".local", ".cache"].iter().any(|d| dir.starts_with(h.join(d))))
 }
 
 fn called(dir: &Path, program: &str) -> String {
@@ -336,7 +337,7 @@ fn called(dir: &Path, program: &str) -> String {
 }
 
 #[cfg(target_os = "macos")]
-fn listening() -> Vec<(u16, String)> {
+fn listening(known: &[PathBuf]) -> Vec<(u16, String)> {
     let run = |args: &[&str]| std::process::Command::new("/usr/sbin/lsof").args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     let found = lsof(&run(&["-nP", "-iTCP", "-sTCP:LISTEN", "-Fpcn"]));
     let ids: Vec<String> = found.iter().map(|f| f.0.to_string()).collect();
@@ -350,7 +351,7 @@ fn listening() -> Vec<(u16, String)> {
             _ => {}
         }
     }
-    found.into_iter().filter_map(|(pid, program, port)| at.get(&pid).filter(|d| own(d)).map(|d| (port, called(d, &program)))).collect()
+    found.into_iter().filter_map(|(pid, program, port)| at.get(&pid).filter(|d| own(d, known)).map(|d| (port, called(d, &program)))).collect()
 }
 
 /// `lsof -Fpcn`: each process by its number and name, then what it listens on.
@@ -374,12 +375,12 @@ fn lsof(said: &str) -> Vec<(u32, String, u16)> {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn listening() -> Vec<(u16, String)> {
+fn listening(known: &[PathBuf]) -> Vec<(u16, String)> {
     let ports: Vec<(u64, u16)> = ["/proc/net/tcp", "/proc/net/tcp6"].iter().filter_map(|p| std::fs::read_to_string(p).ok()).flat_map(|t| proc_net(&t)).collect();
     let mut out: Vec<(u16, String)> = vec![];
     // (only the user's own processes say what they have open)
     for p in std::fs::read_dir("/proc").into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().bytes().all(|b| b.is_ascii_digit()))) {
-        let Some(dir) = std::fs::read_link(p.join("cwd")).ok().filter(|d| own(d)) else { continue };
+        let Some(dir) = std::fs::read_link(p.join("cwd")).ok().filter(|d| own(d, known)) else { continue };
         for s in std::fs::read_dir(p.join("fd")).into_iter().flatten().flatten().filter_map(|e| std::fs::read_link(e.path()).ok()) {
             let inode = s.to_string_lossy().strip_prefix("socket:[").and_then(|s| s.trim_end_matches(']').parse::<u64>().ok());
             if let Some((_, port)) = inode.and_then(|i| ports.iter().find(|q| q.0 == i)) && !out.iter().any(|o| o.0 == *port) {
@@ -403,29 +404,33 @@ fn proc_net(said: &str) -> Vec<(u64, u16)> {
 
 /// Windows tells no program's folder: a dev server's command line has its project in it.
 #[cfg(windows)]
-fn listening() -> Vec<(u16, String)> {
+fn listening(known: &[PathBuf]) -> Vec<(u16, String)> {
     const ASK: &str = "$p=@{};Get-CimInstance Win32_Process|%{$p[[int]$_.ProcessId]=$_};Get-NetTCPConnection -State Listen|?{$_.LocalPort -ge 1024}|sort LocalPort -Unique|%{$q=$p[[int]$_.OwningProcess];if($q){\"$($_.LocalPort)`t$($q.Name)`t$($q.CommandLine)\"}}";
     let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let mut c = std::process::Command::new(Path::new(&root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
     std::os::windows::process::CommandExt::creation_flags(c.args(["-NoProfile", "-NonInteractive", "-Command", ASK]).stdin(std::process::Stdio::null()), 0x0800_0000);
-    windows_said(&c.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default(), &platform::home().unwrap_or_default().to_string_lossy())
+    windows_said(&c.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default(), &platform::home().unwrap_or_default().to_string_lossy(), known)
 }
 
 /// Lines of port, program and command line: the ones a language runs in (its own server, or one it starts), or whose command
-/// line lies in a project below `home`.
+/// line lies in a project below `home` or in one that is `known`.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn windows_said(said: &str, home: &str) -> Vec<(u16, String)> {
+fn windows_said(said: &str, home: &str, known: &[PathBuf]) -> Vec<(u16, String)> {
     const RUNS: [&str; 14] = ["node", "python", "python3", "pythonw", "py", "ruby", "php", "java", "dotnet", "deno", "bun", "go", "cargo", "perl"];
-    let home = format!("{}\\", home.replace('/', "\\").to_ascii_lowercase());
+    let small = |d: &str| d.replace('/', "\\").trim_end_matches('\\').to_ascii_lowercase();
+    // (what a path begins with that is one, and how it goes on)
+    let roots: Vec<(String, String)> = std::iter::once((format!("{}\\", small(home)), String::new()))
+        .chain(known.iter().filter_map(|k| small(&k.to_string_lossy()).rsplit_once('\\').map(|(d, n)| (format!("{d}\\"), format!("{n}\\"))))).collect();
     said.lines().filter_map(|l| {
         let mut w = l.trim_end().splitn(3, '\t');
         let (port, program, line) = (w.next()?.trim().parse().ok()?, w.next()?.trim(), w.next().unwrap_or_default().replace('/', "\\"));
         let program = program.strip_suffix(".exe").unwrap_or(program);
         // (the first path below the home folder that no app was installed to; a name in it may have a space, the user's too)
-        let own = line.to_ascii_lowercase().match_indices(&home).map(|(i, m)| {
+        let low = line.to_ascii_lowercase();
+        let own = roots.iter().flat_map(|(root, then)| low.match_indices(root).map(move |(i, m)| (i, i + m.len(), then))).map(|(i, at, then)| {
             let end = if line[..i].ends_with('"') { '"' } else { ' ' };
-            line[i + m.len()..].split(end).next().unwrap_or_default().to_string()
-        }).find(|p| p.contains('\\') && !["appdata\\", "."].iter().any(|d| p.to_ascii_lowercase().starts_with(d)));
+            (line[at..].split(end).next().unwrap_or_default().to_string(), then)
+        }).filter(|(p, then)| p.to_ascii_lowercase().starts_with(then.as_str())).map(|p| p.0).find(|p| p.contains('\\') && !["appdata\\", "."].iter().any(|d| p.to_ascii_lowercase().starts_with(d)));
         let last = |d: &str| d.rsplit('\\').next().unwrap_or_default().to_string();
         Some((port, match own.as_deref().map(|p| p.split_once("\\node_modules\\").ok_or(p)) {
             // (...\shop\node_modules\vite\bin\vite.js, or ...\node_modules\.bin\..\vite\...)

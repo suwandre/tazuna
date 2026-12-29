@@ -14,15 +14,18 @@ const tool = "grid size-7 flex-none place-items-center rounded-md text-muted hov
 const SIZE_ICON: Record<PageSize, typeof Tablet> = { fit: MoveHorizontal, phone: Smartphone, tablet: Tablet, desktop: Monitor };
 
 /** `onAsk`: words for the message box (the empty tab's examples). `far`: the conversation runs on another computer; the pages it
- * `made` and what runs there open here too (`open`: a file or an address of its, null if it is neither). */
-export type Far = { pc: Pc; made: string[]; open: (typed: string) => boolean };
+ * `made` and what runs there open here too (`open`: a file or an address of its, false if it is neither; `again`: one that is
+ * open by its address here, here or in the user's own browser). */
+export type Far = { pc: Pc; made: string[]; open: (typed: string) => boolean; again: (url: string, outside?: boolean) => void };
 export default function Browser({ tid, onAsk, far }: { tid: string; onAsk?: (text: string) => void; far?: Far }) {
   const p = usePage(tid), [sites, setSites] = useState(false), [menu, setMenu] = useState<{ x: number; y: number } | null>(null), more = useRef<HTMLButtonElement>(null);
   useEffect(() => { void browser.open(tid); setSites(false); }, [tid]);
   useEffect(() => { if (p.holder !== "you") setSites(false); }, [p.holder]);
   useEffect(() => { pageShown(tid); return () => pageShown(null); }, [tid]);
-  const go = (url: string) => { setSites(false); void browser.go(tid, url); };
   const there = farSaid(p.url), gone = !!there && !!far?.pc.off;
+  const go = (url: string) => { setSites(false); if (far && farPage(url)) far.again(url); else void browser.go(tid, url); };
+  // (the address a page of another computer has here may be gone since: it is asked for anew)
+  const reload = () => { if (p.failed && there) far?.again(p.url); else void browser.reload(tid); };
   const open = !!p.url, waits = p.holder === "login" || p.holder === "asks", ring = !open || sites || p.failed ? "border-line" : p.holder === "agent" ? "border-live shadow-[0_0_0_3px_color-mix(in_srgb,var(--live)_18%,transparent)]" : waits ? "border-warn shadow-[0_0_0_3px_color-mix(in_srgb,var(--warn)_16%,transparent)]" : "border-line-strong";
   const copy = () => { void navigator.clipboard.writeText(there?.whole ?? p.url).then(() => toast("Address copied"), () => {}); };
   return (
@@ -30,7 +33,7 @@ export default function Browser({ tid, onAsk, far }: { tid: string; onAsk?: (tex
       <div className="flex h-7 flex-none items-center gap-0.5" role="group" aria-label="The browser's bar">
         <button className={tool} disabled={!p.back} onClick={() => void browser.back(tid)} aria-label="Back" title="Back"><ArrowLeft size={15} strokeWidth={1.6} /></button>
         <button className={tool} disabled={!p.forward} onClick={() => void browser.forward(tid)} aria-label="Forward" title="Forward"><ArrowRight size={15} strokeWidth={1.6} /></button>
-        <Address p={p} pc={far?.pc} onGo={(typed) => { if (!far?.open(typed)) go(addressOf(typed)); else setSites(false); }} onReload={() => void browser.reload(tid)} onMute={(on) => void browser.mute(tid, on)} />
+        <Address p={p} pc={far?.pc} onGo={(typed) => { if (!far?.open(typed)) go(addressOf(typed)); else setSites(false); }} onReload={reload} onMute={(on) => void browser.mute(tid, on)} />
         <button className={`${tool} ${p.picking ? "!bg-accent-soft !text-accent-ink" : ""}`} disabled={!open || !!p.failed || p.holder === "agent"} aria-pressed={p.picking} onClick={() => void browser.pick(tid, !p.picking)} aria-label="Pick an element for your message" title="Pick an element for your message"><SquareMousePointer size={15} strokeWidth={1.6} /></button>
         <button ref={more} className={tool} aria-haspopup="menu" aria-expanded={!!menu} onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); setMenu(menu ? null : { x: r.right - 232, y: r.bottom + 6 }); }} aria-label="More" title="More"><Ellipsis size={15} strokeWidth={1.6} /></button>
         {menu && <PopMenu at={menu} label="The browser" anchor={more.current} onClose={() => setMenu(null)}>
@@ -39,14 +42,14 @@ export default function Browser({ tid, onAsk, far }: { tid: string; onAsk?: (tex
               {on ? <Check size={14} strokeWidth={1.75} className="flex-none" aria-label="chosen" /> : SIZES[s].w && <span className="flex-none text-[11.5px] tabular-nums text-faint">{SIZES[s].w} px</span>}</button>); })}
           <MenuRule />
           <button role="menuitem" disabled={!open} onClick={() => { setMenu(null); copy(); }} className={menuItem}><Copy size={14} strokeWidth={1.5} className="flex-none text-muted" />{there?.page.root ? "Copy its path" : "Copy the address"}</button>
-          <button role="menuitem" disabled={!open} onClick={() => { setMenu(null); void browser.outside(tid); }} className={menuItem}><ExternalLink size={14} strokeWidth={1.5} className="flex-none text-muted" />Open in your own browser</button>
+          <button role="menuitem" disabled={!open} onClick={() => { setMenu(null); if (there) far?.again(p.url, true); else void browser.outside(tid); }} className={menuItem}><ExternalLink size={14} strokeWidth={1.5} className="flex-none text-muted" />Open in your own browser</button>
           <MenuRule />
           <button role="menuitem" onClick={() => { setMenu(null); setSites(true); }} className={menuItem}><KeyRound size={14} strokeWidth={1.5} className="flex-none text-muted" />Sites and sign-ins</button>
         </PopMenu>}
       </div>
       {p.been.length > 1 && <Opened p={p} onGo={go} />}
       <div className={`relative min-h-0 flex-1 overflow-hidden rounded-lg border bg-card transition-[border-color,box-shadow] duration-200 ${ring}`}>
-        {sites ? <Sites tid={tid} p={p} onBack={() => setSites(false)} /> : p.failed && !p.loading ? <Failed p={p} pc={far?.pc} onAgain={() => void browser.reload(tid)} /> : open ? <Frame tid={tid} p={p} /> : far ? <FarEmpty p={p} far={far} onGo={go} /> : <Empty p={p} onGo={go} onAsk={onAsk} />}
+        {sites ? <Sites tid={tid} p={p} onBack={() => setSites(false)} /> : p.failed && !p.loading ? <Failed p={p} pc={far?.pc} onAgain={reload} /> : open ? <Frame tid={tid} p={p} /> : far ? <FarEmpty p={p} far={far} onGo={go} /> : <Empty p={p} onGo={go} onAsk={onAsk} />}
         {p.loading && <span aria-hidden="true" className="tz-loading absolute inset-x-0 top-0 z-[2] h-0.5" />}
       </div>
       <Whose tid={tid} p={p} pc={far?.pc} gone={gone} />
