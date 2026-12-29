@@ -230,7 +230,7 @@ fn what_belongs_to_this_computer_is_answered_here() {
     let mut f = far("ops", "/work");
     f.op(&json!({"op": "resume", "id": "s1"}));
     f.hear(&state(true, "write"));
-    for op in ["sessions", "settings", "usage", "login", "phone", "sync", "computers", "automations", "quit", "mcp", "rename", "search_sessions", "spend_cap"] {
+    for op in ["sessions", "settings", "usage", "login", "phone", "sync", "computers", "automations", "quit", "mcp", "rename", "search_sessions", "chats", "spend_cap"] {
         assert!(f.op(&json!({"op": op})).is_none(), "{op}");
     }
     for op in READS.iter().chain(&WRITES).filter(|o| **o != "send") {

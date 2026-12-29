@@ -301,7 +301,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
     else if (b.kind === "earlier") {
       const i = lastOf(out, "user"), u = out[i];
       if (kept && i < kept.mark.out) return again();
-      if (u?.role === "user") { u.earlier = { title: b.title, text: b.text, tokens: b.tokens }; mark = null; }
+      if (u?.role === "user") { if (b.chats?.length) u.named = { chats: b.chats.map((c) => c.handle), text: b.text, tokens: b.tokens }; else u.earlier = { title: b.title, text: b.text, tokens: b.tokens }; mark = null; }
     }
     // the router answered it as a chat (app server, 0.1.127's router): the reply carries the tag and the ask, for "send to agent"
     else if (b.kind === "notice" && b.text.startsWith("answered as a chat")) { Object.assign(current(), { routedChat: true, ask }); }
@@ -349,7 +349,7 @@ export function messages(v: View, refused: ReadonlyMap<number, string> = new Map
       if (isEarlier(b.name)) {
         const { target: to, detail } = earlierSaid(b.input, found);
         t.target = to; t.detail = detail;
-        if (b.result && !b.error) { t.detail ??= earlierCount(b.result); found.unshift(b.result); }
+        if (b.result && !b.error) { t.detail ??= earlierCount(b.result, !!b.input?.conversation); found.unshift(b.result); }
       }
       step(t);
       // one in the background has a row under the answer too, in a card of its own (it outlives the fold)
@@ -780,6 +780,9 @@ export function demoView() {
   const recapV = { ...v, calls: [], subagents: [], blocks: [{ kind: "prompt", text: "go on" }, { kind: "earlier", id: "s1", title: "fix the login", text: "SUMMARY", tokens: 2 }, { kind: "text", text: "Done.", live: false }, done] } as View;
   const rm = messages(recapV);
   if (rm.map((x) => x.role).join("|") !== "user|agent" || rm[0].role !== "user" || rm[0].earlier?.title !== "fix the login" || rm[0].earlier.text !== "SUMMARY") throw new Error(`the earlier card: ${JSON.stringify(rm[0])}`);
+  // and those of the chats it names beside it, a line of their own
+  const both = messages({ ...recapV, blocks: [...recapV.blocks.slice(0, 2), { kind: "earlier", id: "s2", title: "x", text: "TWO", tokens: 9, chats: [{ handle: "k7m2p", id: "s2", title: "x" }, { handle: "9xw3t", id: "s3", title: "y" }] }, ...recapV.blocks.slice(2)] } as View)[0];
+  if (both.role !== "user" || both.earlier?.text !== "SUMMARY" || both.named?.text !== "TWO" || both.named.chats.join() !== "k7m2p,9xw3t") throw new Error(`the named chats' line: ${JSON.stringify(both)}`);
   console.log("view ok");
 }
 

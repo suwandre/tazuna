@@ -170,7 +170,7 @@ fn slim(b: &Value) -> Value {
             v.as_object_mut().map(|o| o.remove("output"));
             v
         }
-        Some("earlier") => keep(&["kind", "id", "title", "tokens"]),
+        Some("earlier") => keep(&["kind", "id", "title", "tokens", "chats"]),
         _ => b.clone(),
     }
 }

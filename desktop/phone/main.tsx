@@ -1,8 +1,10 @@
+import { useEffect, useMemo } from "react";
 import { createRoot } from "react-dom/client";
+import { ChatsCtx, OPEN_EARLIER, useAsked, type ChatRef, type OpenEarlier } from "../src/lib/chats";
 import "./style.css";
 import { app, useApp, type Place } from "./app";
-import { Edge } from "./bits";
-import { Home, Search } from "./home";
+import { Edge, folderOf, when } from "./bits";
+import { Home, openTalk, Search } from "./home";
 import { In, Stay } from "./move";
 import { iPhone, linked, Pair, putsOn } from "./pair";
 import { Review } from "./review";
@@ -10,17 +12,39 @@ import { Sheets } from "./sheets";
 import type { Goes } from "./say";
 import { Talk } from "./talk";
 
+/** The chats words can name by their IDs, with their folders: those of the list, and the ones the computer was asked for. */
+function useChats() {
+  const list = useApp().home?.list, { found } = useAsked();
+  const dirs = useMemo(() => new Map<string, string>(), [list, found]);
+  const chats = useMemo(() => {
+    const all = new Map<string, ChatRef>(), add = (handle: string | null | undefined, id: string, title: string, dir: string, at: number) => { if (!handle || all.has(handle)) return; const f = folderOf(dir); dirs.set(handle, dir); all.set(handle, { handle, id, title, place: f === "Chat" ? "" : f, when: when(at * 1000) }); };
+    for (const r of list ?? []) add(r.handle, r.id, r.title, r.dir, r.at);
+    for (const r of found.values()) add(r.handle, r.id, r.first.split("\n")[0], r.dir, r.last_at);
+    return all;
+  }, [list, found]);
+  // a tap on one
+  useEffect(() => {
+    const open = (e: Event) => {
+      const { handle } = (e as CustomEvent<OpenEarlier>).detail, c = chats.get(handle);
+      if (c) openTalk(c.id, dirs.get(handle)!);
+    };
+    addEventListener(OPEN_EARLIER, open);
+    return () => removeEventListener(OPEN_EARLIER, open);
+  }, [chats]);
+  return chats;
+}
+
 function App() {
-  const a = useApp(), p = a.at;
+  const a = useApp(), p = a.at, chats = useChats();
   if (!a.ready) return null;
   // (a conversation begun here gets the computer's name for it once it has one: the same screen)
   const key = p.page === "talk" || p.page === "review" ? `${p.page}` : p.page;
-  return (<>
+  return (<ChatsCtx.Provider value={chats}>
     <Stay><In key={key} way="page" as="section" className="page">{p.page === "home" ? <Home /> : p.page === "search" ? <Search /> : p.page === "pair" ? <Pair /> : p.page === "talk" ? <Talk c={p.c} dir={p.dir} /> : "c" in p && <Review c={p.c} />}</In></Stay>
     <Edge dim={!!a.sheet} />
     <Sheets />
     <div className="toasts" aria-live="polite"><Stay>{a.toast && <In key={a.toast.n} way="rise" className="toast">{a.toast.text}</In>}</Stay></div>
-  </>);
+  </ChatsCtx.Provider>);
 }
 
 // back: the arrow, a swipe from the edge, Android's button. A swipe has shown the page going already: it does not go twice

@@ -12,6 +12,7 @@ import { AnswerTable } from "../components/AnswerTable";
 import { CopyWords, useCopy } from "../components/Copied";
 import { Diagram } from "../components/Diagram";
 import { Pictures, PicturesCtx } from "../components/Pictures";
+import { CHAT_ID, mayName, Named } from "./chats";
 import { elsewhere } from "./elsewhere";
 import { math } from "./math";
 import { core, inTauri } from "./tazuna";
@@ -120,7 +121,9 @@ function pictured(text: string): { words: string; pics: Picture[] } | null {
 }
 
 /** A newline left in a paragraph's text is a line break (chat apps have it so; a haiku in a quote ran on as one line). */
-const breaks = (p: string, key: number) => (p.includes("\n") ? p.split("\n").map((x, j) => <Fragment key={`${key}.${j}`}>{j > 0 && <br />}{x}</Fragment>) : p);
+const breaks = (p: string, key: number) => (p.includes("\n") ? p.split("\n").map((x, j) => <Fragment key={`${key}.${j}`}>{j > 0 && <br />}{named(x, j)}</Fragment>) : named(p, key));
+// a chat named by its ID shows its title and opens it (lib/chats.tsx)
+const named = (p: string, key: number) => (mayName(p) ? <Named key={`c${key}`} text={p} /> : p);
 
 /** Inline code; hex colours (`#4282aa`) get a colour swatch, and project file references (`src/engine.rs:915`)
  * open Quick File Peek on click or Enter/Space only when inside a project folder (review 24 S1 + review 25 D6). */
@@ -140,7 +143,7 @@ function inlineCode(t: string, key: number, canPeek: boolean): ReactNode {
     return <code key={key} role="button" tabIndex={0} onClick={go} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }}
       title={`Peek ${t}`} className="cursor-pointer underline decoration-line-strong underline-offset-2 hover:text-accent-ink hover:decoration-accent">{t}</code>;
   }
-  return <code key={key}>{t}</code>;
+  return CHAT_ID.test(t) ? <Named key={key} text={t} code /> : <code key={key}>{t}</code>;
 }
 
 // canPeek null: inside a link's words, which keep their marks but make no second link or file button

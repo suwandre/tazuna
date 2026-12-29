@@ -352,6 +352,10 @@ pub fn code_signals(text: &str, cwd: &Path) -> Vec<String> {
     if text.contains("```") || text.matches('`').count() >= 2 {
         out.push("code quote".into());
     }
+    // a chat named by its ID: what was said there goes with the message to the agent, never to a chat model (chats.rs)
+    if crate::chats::any_in(text, cwd) {
+        out.push("chat ID".into());
+    }
     // a message that points back at the conversation ("what we did", "the same for") goes on with the agent's work
     let lower_text = text.to_lowercase();
     for back in ["we did", "you did", "so far", "the same for", "same thing", "your last", "you just", "earlier", "above", "as before", "undo", "revert", "continue", "go on"] {

@@ -73,7 +73,7 @@ async function open(browser, { w = 1240, h = 860, theme = 'light' } = {}) {
     check('a step\'s output said to be one', /Not in what was said, only in what a command printed/.test(await t.page.innerText()));
     await t.shot('output');
     const other = t.page.getByTitle('Open that conversation'); await other.last().click(); await t.wait(4300);
-    check('one in no list any more says so', /not in your list any more/.test(await t.p.locator('body').innerText()));
+    check('one in no list any more says so', /not on this computer any more/.test(await t.p.locator('body').innerText()));
     await t.context.close();
   }, async () => {
     const t = await open(browser);

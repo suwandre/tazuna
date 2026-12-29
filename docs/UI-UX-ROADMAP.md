@@ -932,4 +932,5 @@ editor; [rich](../desktop/review/rich.cjs) checks their pictures, diagrams, tabl
 [turns](../desktop/review/turns.cjs) what becomes of a conversation and its messages when its process is slow, gone or started again;
 [sweep](../desktop/review/sweep.cjs) goes through every screen in 18 parts for text cut off, contrast, small targets and frames that moved.
 It is up to date since review 55 and passes in both engines.
+[chats](../desktop/review/chats.cjs) checks chats named by their ID: copying one, its title in the box and in messages, what went along; [chats.py](../desktop/review/chats.py) the same in the terminal.
 [tiles](../desktop/review/tiles.cjs) is in all of them but motion: it fails a run in which a list leaves pictures behind on a Mac ([why](DESKTOP.md#architecture)).

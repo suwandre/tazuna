@@ -214,9 +214,12 @@ pub fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// A conversation's name in the tool: five characters instead of an id of 36, which would be some 25 tokens each time.
+/// What a handle is made of: no l, o, 0 or 1.
+pub const ABC: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
+
+/// A conversation's name in the tool, and the ID the user copies (chats.rs): five characters instead of an id of 36, which would
+/// be some 25 tokens each time.
 pub fn handle(id: &str) -> String {
-    const ABC: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
     let h = hash(id);
     (0..5).map(|i| ABC[(h >> (i * 5) & 31) as usize] as char).collect()
 }
@@ -399,8 +402,11 @@ const SHOWN: usize = 6;
 const OF_ONE: usize = 3;
 const LISTED: usize = 15;
 
-/// What a search answers: its text for the model, empty when no message has a word of it.
-fn found(list: &[Earlier], talks: &[Talk], query: &str, now: u64) -> String {
+/// What a search answers: its text for the model, empty when no message has a word of it. `one`: only one conversation was
+/// asked about, by its name. Then more places in it, each with more around it, so that no message has to be read in full
+/// for a line of it (that is often ten times as long).
+fn found(list: &[Earlier], talks: &[Talk], query: &str, now: u64, one: bool) -> String {
+    let (of_one, asked, said) = if one { (5, 160, 700) } else { (OF_ONE, 110, 240) };
     let by: HashMap<&str, &Earlier> = list.iter().map(|e| (first_id(e), e)).collect();
     let (days, rest) = dates(query);
     let on = |x: &Said| days.is_empty() || {
@@ -437,7 +443,7 @@ fn found(list: &[Earlier], talks: &[Talk], query: &str, now: u64) -> String {
             break;
         }
         match groups.iter_mut().find(|(t, _)| t.id == h.talk.id) {
-            Some((_, ns)) if ns.len() == OF_ONE => continue,
+            Some((_, ns)) if ns.len() == of_one => continue,
             Some((_, ns)) => ns.push(h.n),
             None => groups.push((h.talk, vec![h.n])),
         }
@@ -452,13 +458,13 @@ fn found(list: &[Earlier], talks: &[Talk], query: &str, now: u64) -> String {
         out += &format!("{} ({})\n", head(t), plural(t.said.len(), "message"));
         for n in ns {
             let x = &t.said[n - 1];
-            out += &format!("  message {n}, {}: {}\n", when(x.at, now), around(&x.asked, &q, 110));
+            out += &format!("  message {n}, {}: {}\n", when(x.at, now), around(&x.asked, &q, asked));
             // what was said, or the commands and files where only those have the words
             let (low, did) = (x.said.to_lowercase(), x.did.to_lowercase());
             let has = |t: &str| q.iter().any(|w| places(t, w).next().is_some());
             let (what, text) = if !has(&low) && has(&did) { ("did", &x.did) } else { ("reply", &x.said) };
             if !text.trim().is_empty() {
-                out += &format!("    {what}: {}\n", around(text, &q, 240));
+                out += &format!("    {what}: {}\n", around(text, &q, said));
             }
         }
     }
@@ -517,6 +523,10 @@ fn here(recording: &Path) -> HashSet<String> {
         }
     }
     ids
+}
+
+fn is_here(e: &Earlier) -> bool {
+    std::env::var_os("LEAN_HERE").is_some_and(|p| { let now = here(Path::new(&p)); e.ids.iter().any(|i| now.contains(i)) })
 }
 
 /// The project's conversations but the one the agent is in, latest first.
@@ -599,15 +609,39 @@ pub fn lookup(picked: Option<&str>, input: &Value) -> Result<String, String> {
     answer(&base, &cwd, cache_file(&cwd).as_deref(), picked, input, crate::session::unix_now())
 }
 
+/// A conversation that was named: message N of it in full, the places in it that have the query's words, or its messages.
+fn within(e: &Earlier, query: Option<&str>, message: &Value, now: u64) -> Result<String, String> {
+    let (list, q) = (std::slice::from_ref(e), words(&dates(query.unwrap_or_default()).1));
+    if q.is_empty() || !message.is_null() {
+        return recap::read(&crate::replayed(e), message);
+    }
+    Ok(match found(list, &[digest(e)], query.unwrap_or_default(), now, true) {
+        o if !o.is_empty() => o,
+        _ => match in_output(list, &q, now) {
+            o if o.is_empty() => "Nothing in this conversation has these words. Other words may, or leave query out for its messages.".into(),
+            o => format!("Nothing said in it has these words, but a command's output does. Read one in full with its conversation and message.\n{o}"),
+        },
+    })
+}
+
 fn answer(base: &Path, cwd: &Path, cache: Option<&Path>, picked: Option<&str>, input: &Value, now: u64) -> Result<String, String> {
     let text = |k: &str| input[k].as_str().map(str::trim).filter(|t| !t.is_empty());
     let list = others(base, cwd);
     let message = &input["message"];
     let wanted = text("conversation").map(|c| c.trim_matches(['[', ']'])).or(picked.filter(|_| !message.is_null() || text("query").is_none()));
     if let Some(c) = wanted {
-        let e = list.iter().find(|e| handle(first_id(e)) == c || e.ids.iter().any(|i| i == c))
-            .ok_or_else(|| format!("no conversation {c} in this project: search with query, or leave everything out for the latest"))?;
-        return recap::read(&crate::replayed(e), message);
+        let c = c.trim_start_matches("chat ").to_ascii_lowercase();
+        if let Some(e) = list.iter().find(|e| handle(first_id(e)) == c || e.ids.iter().any(|i| *i == c)) {
+            return within(e, text("query"), message, now);
+        }
+        // one of another project, by the ID the user gave (chats.rs): a search never names those
+        let f = crate::chats::find(base, std::slice::from_ref(&c), cwd).pop()
+            .ok_or_else(|| format!("no conversation {c} on this computer: search this project's with query, or leave everything out for the latest"))?;
+        if crate::session_folder(cwd) == f.folder && is_here(&f.e) {
+            return Err(format!("{c} is this conversation"));
+        }
+        let of = if crate::session_folder(cwd) == f.folder { String::new() } else { format!("(a conversation of another project, its files are in {})\n", crate::platform::plain(&f.folder)) };
+        return within(&f.e, text("query"), message, now).map(|t| of + &t);
     }
     if !message.is_null() {
         return Err("which conversation? give conversation as a search or the list names it".into());
@@ -618,7 +652,7 @@ fn answer(base: &Path, cwd: &Path, cache: Option<&Path>, picked: Option<&str>, i
     }
     let talks = ready(cache, cwd, &list);
     let q = words(&dates(query).1);
-    let out = found(&list, &talks, query, now);
+    let out = found(&list, &talks, query, now, false);
     if !out.is_empty() {
         return Ok(out);
     }
@@ -723,6 +757,47 @@ mod tests {
         let picked = |input: Value| answer(&s.base, &s.repo, None, Some("s-2"), &input, NOW).unwrap();
         assert!(picked(json!({"message": 1})).contains("rename the login page") && picked(json!({})).starts_with("1 message;"));
         assert!(picked(json!({"query": "refund"})).contains("Banker's"));
+    }
+
+    /// Words asked for in one conversation are looked for there only: more places than a search of them all shows, each with
+    /// more around it, and what a command printed where nothing said has them.
+    #[test]
+    fn words_in_one_conversation() {
+        let mut s = Store::new("within");
+        let long = format!("{} The refund seed is 81731, kept in seeds.toml. {}", "Some other words here. ".repeat(60), "And more of them. ".repeat(60));
+        let said: Vec<(String, String)> = (1..=7).map(|i| (format!("refund question {i}"), if i == 4 { long.clone() } else { "Nothing on it.".into() })).collect();
+        s.talk("s-1", 86_400 * 3, &said.iter().map(|(q, a)| (q.as_str(), a.as_str())).collect::<Vec<_>>());
+        s.talk("s-2", 7_200, &[("the refund seed elsewhere", "It is 5.")]);
+        let [call, out] = bash("t1", "pytest -q", "FAILED test_login seed=99120\nmore");
+        let rec = s.record(500, &[init("s-3"), user("run the tests"), call, out, text("One fails."), done("One fails.", "s-3")]);
+        s.row("s-3", 500, "run the tests", &rec);
+        let (a, c) = (handle("s-1"), handle("s-3"));
+        let ask = |v: Value| s.ask(v).unwrap();
+        let t = ask(json!({"conversation": a, "query": "refund seed"}));
+        assert!(t.starts_with("The best 5 of 7 messages with these words. Read one in full") && t.contains(&format!("\n[{a}] “refund question 1” (7 messages)\n  message 4, ")), "{t}");
+        assert!(t.contains("    reply: …") && t.contains("The refund seed is 81731, kept in seeds.toml.") && !t.contains("elsewhere"), "{t}");
+        let all = ask(json!({"query": "refund seed"}));
+        assert!(all.contains("elsewhere") && all.matches("  message ").count() == 4, "a search of them all is as before: {all}");
+        let wide = |t: &str| t.lines().find(|l| l.contains("81731")).unwrap().chars().count();
+        assert!((600..760).contains(&wide(&t)) && wide(&all) < 280, "{} and {}", wide(&t), wide(&all));
+        // a message is meant where both are given; a date alone has no words to look for
+        assert!(ask(json!({"conversation": a, "query": "refund", "message": 2})).starts_with("Message 2 of 7\n"));
+        assert!(ask(json!({"conversation": a, "query": "2026-12-20"})).starts_with("7 messages;"));
+        assert!(ask(json!({"conversation": a, "query": "kubernetes"})).starts_with("Nothing in this conversation has these words. "));
+        let t = ask(json!({"conversation": c, "query": "99120"}));
+        assert!(t.starts_with("Nothing said in it has these words, but a command's output does.") && t.contains("message 1, a step's output: FAILED test_login seed=99120"), "{t}");
+        // the one the user picked is not meant by words alone (they go over all of them), as before
+        assert!(answer(&s.base, &s.repo, None, Some("s-3"), &json!({"query": "refund seed"}), NOW).unwrap().contains("elsewhere"));
+        // of another project: said first, and never by a search of this one's
+        let far = s.base.join("far");
+        std::fs::create_dir_all(&far).unwrap();
+        crate::chats::tests::talk(&s.base, &far, "far-1", &[("why does the parser stall", "A lock is held over the read.")]);
+        let f = handle("far-1");
+        for (q, want) in [("parser lock", "1 message with these words."), ("kubernetes", "Nothing in this conversation")] {
+            let t = ask(json!({"conversation": f, "query": q}));
+            assert!(t.starts_with("(a conversation of another project, its files are in ") && t.split_once(")\n").unwrap().1.starts_with(want), "{t}");
+        }
+        assert!(!ask(json!({"query": "parser stall"})).contains("lock"));
     }
 
     /// Without words: the latest first, by how each was left, or those of a day.

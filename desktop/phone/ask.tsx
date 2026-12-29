@@ -5,7 +5,7 @@ import { useQuestions } from "../src/lib/asking";
 import { stripCd } from "../src/lib/steps";
 import { Markdown } from "../src/lib/markdown";
 import { app, type Asking, type Brief } from "./app";
-import { Icon, nameOf, Sep } from "./bits";
+import { foot, Icon, nameOf, Sep } from "./bits";
 import { pageAsks } from "../src/lib/onpage";
 import { asks, writes } from "./say";
 import { Given } from "./step";
@@ -44,7 +44,7 @@ export function Dock({ c, a, cwd, given }: { c: string; a: Asking; cwd: string; 
   if (a.questions?.length) return <Questions c={c} a={a} />;
   const page = a.page && pageAsks(a.page, a.what, false, true);
   return (
-    <div className="dock" role="dialog" aria-label={headline(a)}><h3>{headline(a)}</h3><Why a={a} />
+    <div className="dock" ref={foot} role="dialog" aria-label={headline(a)}><h3>{headline(a)}</h3><Why a={a} />
       {a.plan != null ? <div className="plan said"><Markdown text={a.plan} /></div> : page ? <OnPage a={a} /> : writes(a.tool) ? <Edit c={c} given={given} what={a.what} /> : <Command what={a.what} cwd={cwd} />}
       <YesNo c={c} a={a} yes={a.plan != null ? "Go ahead" : page?.yes} no={a.plan != null ? "Keep planning" : page?.no} />
       {!a.once && !a.risky && a.plan == null && (!page || page.always) && <button className="link" onClick={() => void app.answer(c, a, { allow: true, always: true })}>{page?.always ?? "Allow for this session"}</button>}
@@ -64,7 +64,7 @@ function Edit({ c, given, what }: { c: string; given?: { name: string; i: number
 function Questions({ c, a }: { c: string; a: Asking }) {
   const qs = a.questions!, s = useQuestions(qs, (answers) => void app.answer(c, a, { allow: true, answers })), { q } = s, ready = useReady(`${a.id}${s.at}`);
   return (
-    <div className="dock" role="dialog" aria-label={q.question}>
+    <div className="dock" ref={foot} role="dialog" aria-label={q.question}>
       {qs.length > 1 && <p className="sub in">{s.at > 0 && <button className="chip was" aria-label="The question before" onClick={s.back}><Icon n="back" size={16} w={2} /></button>}Question {s.at + 1} of {qs.length}</p>}
       <h3>{q.question}</h3>
       {s.writing ? <textarea className="own" autoFocus rows={3} aria-label="Your own answer" placeholder="Your own answer" value={s.own} onChange={(e) => s.write(e.currentTarget.value)} />

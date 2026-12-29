@@ -1083,6 +1083,11 @@ impl Host {
                 let (q, dirs) = (text(v, "q"), self.folders().iter().map(|f| f.to_string_lossy().into_owned()).collect::<Vec<_>>());
                 return self.beside(id, rid, move |b| Ok(json!(crate::search_conversations(&b, &dirs, q.trim()).unwrap_or_default())));
             }
+            // the chats a message names by their IDs, for those that are not in its list (chats.rs)
+            Some("chats") => {
+                let ids: Vec<String> = v["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_ascii_lowercase)).take(200).collect();
+                return self.beside(id, rid, move |b| Ok(json!(crate::chats::reply(&b, &ids, &crate::platform::home().unwrap_or_default()))));
+            }
             Some("changes") => {
                 let folder = self.core_of(&key).and_then(|c| self.cores[&c].brief["dir"].as_str().map(PathBuf::from)).context("Your computer is still opening this conversation.");
                 match folder {
@@ -1445,6 +1450,11 @@ fn session_folder(p: &Path) -> PathBuf {
 /// A conversation's name where it has none: its first words, without the files that came along; those alone name it by the
 /// first one.
 fn title(first: &str) -> String {
+    crate::short_resume_title(without_files(first), false)
+}
+
+/// A first message without the files that came along at its end; with nothing else in it, the first file's name.
+pub fn without_files(first: &str) -> &str {
     let (mut t, mut file) = (first.trim_end(), None);
     // (what is kept of a long message may end in the middle of a path)
     if t.ends_with(" chars)") {
@@ -1456,7 +1466,7 @@ fn title(first: &str) -> String {
     while let Some((rest, p)) = last_file(t) {
         (t, file) = (rest.trim_end(), Some(p));
     }
-    crate::short_resume_title(if t.is_empty() { file.map_or(first, |p| p.rsplit(['/', '\\']).next().unwrap_or(p)) } else { t }, false)
+    if t.is_empty() { file.map_or(first, |p| p.rsplit(['/', '\\']).next().unwrap_or(p)) } else { t }
 }
 
 fn is_path(p: &str) -> bool {
@@ -1496,7 +1506,7 @@ fn listed(base: &Path) -> Vec<Value> {
     let runs = automations::sessions(base);
     let mut rows: Vec<(u64, Value)> = crate::sessions_by_folder(base, &folders, false).into_iter().flat_map(|(f, l)| l.into_iter().map(move |e| (f, e)))
         .filter(|(_, e)| !automations::only_run(&runs, e))
-        .map(|(f, e)| (e.last_at, json!({"id": e.id, "ids": e.ids, "dir": crate::platform::plain(f), "title": if e.named { crate::short_resume_title(&e.first, true) } else { title(&e.first) }, "named": e.named, "at": e.last_at, "n": e.messages, "model": e.model}))).collect();
+        .map(|(f, e)| (e.last_at, json!({"id": e.id, "ids": e.ids, "dir": crate::platform::plain(f), "title": if e.named { crate::short_resume_title(&e.first, true) } else { title(&e.first) }, "named": e.named, "at": e.last_at, "n": e.messages, "model": e.model, "handle": crate::recall::handle(crate::recall::first_id(&e))}))).collect();
     rows.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
     rows.truncate(ALL);
     rows.into_iter().map(|(_, r)| r).collect()

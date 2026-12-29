@@ -12,6 +12,7 @@ import { ReviewView } from "./components/ReviewView";
 import { MAYS, mayOf, nameFrom, whenOf, whenWords, type AutoRun, type Automation, type Automations, type Draft, type When } from "./lib/automations";
 import { Palette, Shortcuts, type Action } from "./components/Palette";
 import { OPEN_EARLIER, type OpenEarlier } from "./components/Earlier";
+import { ask, ChatsCtx, KNOWN, titled as withTitles, useAsked, type ChatRef } from "./lib/chats";
 import { messageAt } from "./lib/earlier";
 import { creatorMessage, dryRun, summary, widgetData, widgetId, widgets, type UserWidget } from "./lib/widgets";
 import { footprint, load, onPaletteChange, pluginActions, safeMode, setActions, setData, unload } from "./lib/plugins";
@@ -37,7 +38,7 @@ import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./com
 import { Guard, Slot, slots } from "./lib/slots";
 import { SubOpen, SubPart } from "./lib/subs";
 import { FOCUSABLE } from "./lib/dialog";
-import { Sidebar, age, copyPath, macOverlay, standing, stopsOf, type Open as SidebarOpen, type Spot } from "./components/Sidebar";
+import { copyId, Sidebar, age, copyPath, macOverlay, standing, stopsOf, type Open as SidebarOpen, type Spot } from "./components/Sidebar";
 import { Coming, SWAP_OFF, Transcript } from "./components/Transcript";
 import { CoreFailed, Start, type StartItem } from "./components/Start";
 import { ConvNumbers, NumbersSoon } from "./components/Stats";
@@ -335,7 +336,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const called = (tid: string, v: View) => {
     // by every session the conversation has been (a change of model or a Retry goes on in a new one), as nameOf has it
     const named = [...sessionIds(v, earlier.current[tid]), live.current[tid]?.resume].map((id) => (id ? namesRef.current.get(id) : undefined)).find(Boolean);
-    return named || shortTitle(asked(v, refusedIn(tid, v))[0]) || "A conversation";
+    return named || shortTitle(withTitles(asked(v, refusedIn(tid, v))[0], KNOWN.chats)) || "A conversation";
   };
   const tell = (tid: string, v: View) => {
     if (live.current[tid]?.side) return;
@@ -1521,8 +1522,8 @@ export default function App() {
   if (view) try { own = viewMessages(view, refused); } catch (e) { unread = e; }
   const messages: Message[] = [...own, ...onWay, ...held.map((text) => ({ role: "user" as const, text, queued: true, held: true, hold: onHold }))];
   // a conversation the agent looked up (components/Earlier.tsx), opened at the message it was about. It is named as the tool
-  // names it; one older than the list goes back to is asked for with all of its folder's, and found once they are here. Also one
-  // found by ⌘K's search inside messages
+  // names it; one that stands in no list is asked for by its ID (lib/chats.tsx). Also one found by ⌘K's search inside messages
+  const byId = useAsked();
   const [lookBack, setLookBack] = useState<(OpenEarlier & { id?: string; at: number }) | null>(null);
   useEffect(() => {
     const on = (e: Event) => setLookBack({ ...(e as CustomEvent<OpenEarlier>).detail, at: Date.now() });
@@ -1532,11 +1533,12 @@ export default function App() {
   useEffect(() => {
     if (!lookBack) return;
     if (lookBack.id == null) {
-      const hit = Object.entries(sessions).flatMap(([dir, rows]) => rows.map((r) => ({ dir, id: r.id, handle: r.handle }))).find((r) => r.handle === lookBack.handle) ?? pinned.find((r) => r.handle === lookBack.handle);
+      const hit = Object.entries(sessions).flatMap(([dir, rows]) => rows.map((r) => ({ dir, id: r.id, handle: r.handle }))).find((r) => r.handle === lookBack.handle) ?? pinned.find((r) => r.handle === lookBack.handle) ?? byId.found.get(lookBack.handle);
       if (hit) { open(hit.dir === home ? null : hit.dir, hit.id); setLookBack({ ...lookBack, id: hit.id }); return; }
-      const dir = folder ?? home;
-      if (dir) setFull((f) => (f.includes(dir) ? f : [...f, dir]));
-      const t = setTimeout(() => { setLookBack(null); toast("That conversation is not in your list any more", { kind: "error" }); }, 4000);
+      const gone = () => { setLookBack(null); toast("That conversation is not on this computer any more", { kind: "error" }); };
+      if (byId.none.has(lookBack.handle)) { gone(); return; }
+      ask([lookBack.handle]);
+      const t = setTimeout(gone, 4000);
       return () => clearTimeout(t);
     }
     // (gone elsewhere meanwhile: it does not jump the next time it is opened)
@@ -1545,7 +1547,7 @@ export default function App() {
     const at = lookBack.n ? messageAt(messages, lookBack.n, lookBack.asked) : -1;
     if (at >= 0) window.dispatchEvent(new CustomEvent("tazuna-jump", { detail: at }));
     setLookBack(null);
-  }, [lookBack, sessions, pinned, active, messages.length]);
+  }, [lookBack, sessions, pinned, byId, active, messages.length]);
   /** Stop: the reply ends, and what waited behind it goes back into the box (it went to the agent at once). */
   // your Stop or Send now, until the reply ends: "Stopping…" at once, not only once the core's view says so (a stop of
   // 8.7 s looked like clicks that did nothing, 2026-12-12)
@@ -1663,6 +1665,20 @@ export default function App() {
   const folderNamed = useMemo(() => folderNames(projects), [projects]),
     farNamed = useMemo(() => new Map((pcs?.list ?? []).map((c) => [c.id, folderNames(c.folders)])), [pcs]),
     placeName = (dir: string) => (farHome(dir) ? "chat" : (farNamed.get(farOf(dir) ?? "") ?? folderNamed).get(dir)?.place ?? base(dir));
+  // every chat of the lists by its ID (lib/chats.tsx), a removed one too, and those asked for: words of yours or of the agent's
+  // name it
+  const chats = useMemo(() => {
+    const all = new Map<string, ChatRef>(), add = (dir: string, rows: SessionRow[]) => { for (const r of rows) if (r.handle && !all.has(r.handle)) {
+      const far = farOf(dir), w = age(r.last_at);
+      all.set(r.handle, { handle: r.handle, id: r.id, title: titles(r).title, place: dir === home || farHome(dir) ? "" : placeName(dir), when: /^\d+[mhd]$/.test(w) ? `${w} ago` : w, pc: far ? pcs?.list.find((c) => c.id === far)?.name : undefined });
+    } };
+    for (const [dir, rows] of Object.entries(sessions)) add(dir, rows);
+    for (const r of pinned) add(r.dir, [r]);
+    for (const [dir, rows] of Object.entries(removed)) add(dir, rows);
+    for (const r of byId.found.values()) add(r.dir, [r]);
+    return all;
+  }, [sessions, pinned, removed, byId, folderNamed, farNamed, home]);
+  KNOWN.chats = chats;
   // the other computer the conversation on screen is on: named in its header, on its questions and where nothing can be sent
   // (one that is not linked any more is still named by what it was, while its conversation is on screen)
   const pcWas = useRef<Computer | null>(null), pcHere = farOf(folder) ? pcs?.list.find((c) => !c.here && c.id === farOf(folder)) ?? (pcWas.current?.id === farOf(folder) ? { ...pcWas.current!, may: "off" as const, on: false } : null) : null;
@@ -1679,7 +1695,7 @@ export default function App() {
       ...(autos?.list ?? []).map((a) => ({ id: `au:${a.id}`, group: "Automations", label: a.name, hint: whenWords(a.when), keywords: "automation schedule", run: () => openAuto({ id: a.id }) })),
       ...projects.map((p) => ({ id: `p:${p}`, group: "Folders", label: placeName(p), hint: tilde(p, home), keywords: "open project folder", run: () => open(p) })),
       ...[...(home ? (sessions[home] ?? []).map((r) => [r, null] as const) : []), ...projects.flatMap((p) => (sessions[p] ?? []).map((r) => [r, p] as const))].sort(([a], [b]) => b.last_at - a.last_at)
-        .map(([r, dir]) => ({ id: `s:${r.id}`, group: "Conversations", label: titles(r).title, hint: dir ? placeName(dir) : "chat", keywords: `resume continue ${r.first}`, run: () => open(dir, r.id) })),
+        .map(([r, dir]) => ({ id: `s:${r.id}`, group: "Conversations", label: titles(r).title, hint: dir ? placeName(dir) : "chat", keywords: `resume continue ${r.first}`, code: r.handle, run: () => open(dir, r.id) })),
       ...(pcs?.list ?? []).filter(opens).flatMap((c) => [c.home, ...c.folders].flatMap((d) => (sessions[d] ?? []).map((r) => [r, d] as const)).sort(([a], [b]) => b.last_at - a.last_at)
         .map(([r, d]) => ({ id: `s:${r.id}`, group: `On ${shortName(c.name)}`, label: titles(r).title, hint: placeName(d), keywords: `resume continue ${r.first}`, unavailable: !away(c) || c.kept.includes(r.id) ? undefined : `${shortName(c.name)} is offline`, run: () => open(d, r.id) }))),
     ];
@@ -1693,6 +1709,7 @@ export default function App() {
     if (lanes) a.push({ id: "lanes", group: "This project", label: "Compare the lanes", hint: `${lanes.lanes.length} models`, keywords: "best of n lanes", run: () => setShowLanes(true) });
     if (inWorktree) a.push({ id: "worktree-remove", group: "This project", label: "Remove this worktree", hint: "its branch stays", run: () => setWt({ remove: { path: folder! } }) });
     if (view?.session_id && !side && !far) a.push({ id: "side", group: "This conversation", label: "Side chat", hint: "ask about it; nothing goes back", keywords: "btw aside question fork", run: () => openSide(active) });
+    if (idHere) a.push({ id: "copy-id", group: "This conversation", label: "Copy this chat's ID", hint: "to name it in another chat", keywords: "reference link share id", run: copyIdHere });
     if (side) a.push({ id: "side-close", group: "This conversation", label: "Close the side chat", run: () => sideCloseRequest.current?.() });
     if (view && folder) a.push(
       { id: "review-uncommitted", group: "Review", label: "Review uncommitted changes", keys: "⌃⇧G", keywords: "diff stage revert hunk", run: () => setReviewing({ scope: "uncommitted" }) },
@@ -1839,8 +1856,12 @@ export default function App() {
   useEffect(() => { if (overlay === "palette") setFull((f) => { const all = [home, ...projects].filter((d): d is string => !!d); return all.every((d) => f.includes(d)) ? f : all; }); }, [overlay, home, projects.length]);
   const settingsAt = (tab: string) => { localStorage.setItem(TAB, tab); setOverlay("settings"); };
   const find = (q: string) => { setPaletteQ(q); setOverlay("palette"); };
+  // the ID of the chat on screen, once it is saved
+  const idHere = view ? [...(sessions[folder ?? home ?? ""] ?? []), ...pinned].find((r) => [view.session_id, ...(view.earlier_sessions ?? [])].includes(r.id))?.handle : undefined;
+  const copyIdHere = () => (idHere ? void copyId(idHere) : toast("This chat has no ID yet: it gets one with its first reply"));
   const windowCommands: Record<string, [string, () => void]> = inTauri ? {
     new: ["A fresh conversation", () => open(folder)],
+    id: ["Copy this chat's ID, to name it in another chat", copyIdHere],
     resume: ["Continue an earlier conversation", () => find("resume")],
     mcp: ["Your MCP servers for every model", () => settingsAt("Tools & plugins")],
     login: ["Save a provider's API key", () => settingsAt("Providers")],
@@ -1868,7 +1889,7 @@ export default function App() {
   // this conversation's messages that wait for their time, over its box
   const laterHere = view?.session_id ? (autos?.list ?? []).filter((a) => a.on && a.talk?.id === view.session_id) : [];
   const sendLater = (text: string, when: When | null | "repeat") => {
-    const talk = view?.session_id && view.blocks.length ? { id: view.session_id, title: given ?? titleOf(asked(view, refusedIn(active, view))[0]) } : null;
+    const talk = view?.session_id && view.blocks.length ? { id: view.session_id, title: given ?? titleOf(withTitles(asked(view, refusedIn(active, view))[0], chats)) } : null;
     const on = models?.choices.find((c) => c.current);
     const d: Draft = { name: nameFrom(text), prompt: text, dir: folder, url: on?.url ?? null, key_env: on?.key_env ?? null, talk: when === "repeat" ? null : talk, when: when === "repeat" ? { kind: "weekday", time: "09:00" } : when ?? whenOf("once"), only_if: null, may: mayOf(session.mode, folder), model: session.model, effort: session.effort };
     if (when === null || when === "repeat") { openAuto({ draft: d, talk }); return; }
@@ -2069,7 +2090,7 @@ export default function App() {
   const data = widgetData(view);
   // the header: the short title, then the first message in full where it is longer (variant A of mockups/v6.html)
   // (a message the core refused and gave back is no title)
-  const firstAsked = titleFrom(asked(view, refused)[0]);
+  const firstAsked = titleFrom(withTitles(asked(view, refused)[0], chats));
   const given = nameOf(threads.find((t) => t.tid === active));
   // (the whole first sentence: cut at 60 characters, the rest after the dash began mid-phrase, "(day, topic,… — exercise),
   // then…", review 16; the header's own ellipsis cuts it where the room ends)
@@ -2152,7 +2173,7 @@ export default function App() {
       : inTauri ? [...folderNamed].map(([p, f]) => ({ name: f.name, before: f.before, path: p, open: p === folder, threads: listRows(sessions[p], f.place, p), groups: groups[p] ?? [] })) : demo.projects,
     pinned: pc ? [] : inTauri ? pinned.flatMap((r) => listRows([r], r.dir === home ? undefined : placeName(r.dir), r.dir === home ? undefined : r.dir)) : undefined,
     // a question is shown whatever the list: it holds work up, on any computer
-    open: inTauri ? [...threads.filter((t) => (farOf(t.folder) === pcAt || t.view?.asking) && (t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length)).map((t): SidebarOpen => ({ tid: t.tid, pc: pcName(t.folder), far: !!farOf(t.folder), id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(asked(t.view, refusedIn(t.tid, t.view))[0]), place: t.folder ? placeName(t.folder) : "chat",
+    open: inTauri ? [...threads.filter((t) => (farOf(t.folder) === pcAt || t.view?.asking) && (t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length)).map((t): SidebarOpen => ({ tid: t.tid, pc: pcName(t.folder), far: !!farOf(t.folder), id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(withTitles(asked(t.view, refusedIn(t.tid, t.view))[0], chats)), place: t.folder ? placeName(t.folder) : "chat",
       state: t.error ? "stopped" : t.view?.asking ? "asking" : busyView(t.view) ? "working" : "idle", blank: !t.error && !asked(t.view, refusedIn(t.tid, t.view)).length })),
       ...farLive.filter((c) => farOf(c.dir) === pcAt || c.state === "asking").map((c): SidebarOpen => ({ tid: `far:${c.id}`, id: c.id, pc: pcName(c.dir), title: c.title, place: placeName(c.dir), state: c.state }))].sort((a, b) => Number(!!a.pc) - Number(!!b.pc)) : [],
     activeTid: active,
@@ -2208,7 +2229,7 @@ export default function App() {
     onDismiss={narrow ? () => setNavOpen(false) : undefined}
     planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} /></Part></AutomationsCtx.Provider>;
   return (
-    <PicturesCtx.Provider value={pictures}><OnCtx.Provider value={pcHere ? shortName(pcHere.name) : null}>
+    <ChatsCtx.Provider value={chats}><PicturesCtx.Provider value={pictures}><OnCtx.Provider value={pcHere ? shortName(pcHere.name) : null}>
     {/* paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
         the conversation (and a side chat or subagent beside it) is a smooth sheet on it */}
     <div className="tz-desk-grain tz-frame flex h-screen flex-col bg-desk">
@@ -2468,7 +2489,7 @@ export default function App() {
       onRefresh={haveView ? () => readAccounts() : undefined} refreshing={acct.busy} readAt={readAt} /></Guard>
       : <footer aria-label="Demo status" className="flex h-7 flex-none items-center bg-desk px-3.5 text-[12px] text-muted">Example data, not live usage</footer>}
     </div>
-    </OnCtx.Provider></PicturesCtx.Provider>
+    </OnCtx.Provider></PicturesCtx.Provider></ChatsCtx.Provider>
   );
 }
 
@@ -2479,7 +2500,7 @@ function turnsOf(messages: Message[]): Turn[] {
   let asked = "";
   for (const m of messages) {
     if (m.role === "user") asked = m.text;
-    else if (m.role === "agent" && m.meta) out.push({ ...m.meta, title: shortTitle(asked) || "(no message)", calls: m.meta.calls?.length, models: m.meta.calls?.flatMap((c) => c.model ?? []), in: m.meta.in ?? 0, out: m.meta.out ?? 0 });
+    else if (m.role === "agent" && m.meta) out.push({ ...m.meta, title: shortTitle(withTitles(asked, KNOWN.chats)) || "(no message)", calls: m.meta.calls?.length, models: m.meta.calls?.flatMap((c) => c.model ?? []), in: m.meta.in ?? 0, out: m.meta.out ?? 0 });
   }
   return out;
 }
@@ -2522,7 +2543,7 @@ function changedFiles(v: View | null): ChangedFile[] {
 
 /** A saved conversation's name, worked out once for each row as it comes: at every piece of a reply it was all of them again. */
 const titles = once((r: SessionRow) => ({ title: shortTitle(r.first, r.named) || "(no message)", full: titleFrom(r.first) }));
-const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows ?? []).map((r) => ({ id: r.id, ...titles(r),
+const rowsOf = (rows?: SessionRow[], place = "chat", project?: string) => (rows ?? []).map((r) => ({ id: r.id, handle: r.handle, ...titles(r),
   // its project after its folder: "tazuna › UI/UX"
   place: r.project ? `${place} › ${r.project}` : place, group: r.project ?? undefined, project, at: r.last_at, model: r.model, messages: r.messages, pinned: r.pinned ?? undefined }));
 

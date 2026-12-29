@@ -319,6 +319,14 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
   .tz-scroller .tz-pills { min-height: 59px; } }
 [data-composer] textarea[aria-label=Message] { font-size: 14px; line-height: 1.55; }
 [data-composer] textarea[aria-hidden=true] { font-size: 14px; line-height: 1.55; }
+/* a chat named in the box (Composer's `Under`): the same words as the box's, unseen, its marks behind them. All that moves a
+   word (font, wrapping, the space round it) is as in the box */
+.tz-under { position: absolute; left: 0; padding: 2px 0 12px; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; font-size: 14px; line-height: 1.55; color: transparent; pointer-events: none; user-select: none; }
+.tz-under > [data-chat] { position: relative; padding: 1px 0; border-radius: 5px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); -webkit-box-decoration-break: clone; box-decoration-break: clone; transition: background-color .12s; }
+.tz-under > [data-chat] > svg { position: absolute; left: 5px; top: 50%; margin-top: -6px; color: var(--muted); }
+.tz-under > [data-over] { background: var(--selected); }
+.tz-under > [data-held] { box-shadow: inset 0 0 0 1px var(--line-strong); }
+.tz-under > [data-missing] { text-decoration: underline dotted var(--muted) 1px; text-underline-offset: 3px; }
 .tz-pills > span { min-width: 0; }
 .tz-pills .tz-pill { max-width: 100%; }
 .tz-pills .tz-pill > svg { flex: none; }
@@ -379,6 +387,12 @@ input[type=radio], input[type=checkbox] { accent-color: var(--accent); cursor: d
 .prose-answer a, .prose-answer .file-link { color: var(--accent-ink); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
 .prose-answer .file-link { max-width: 100%; overflow-wrap: anywhere; text-align: inherit; text-decoration-style: dotted; }
 .prose-answer .file-link:hover { text-decoration-style: solid; }
+/* a chat named by its ID (lib/chats.tsx): its title in the sentence, on the sentence's line, broken where the line is */
+.tz-chat-name { display: inline; padding: 0 5px 1px 4px; border-radius: 5px; background: var(--hover); box-shadow: inset 0 0 0 1px var(--line); color: var(--ink); font: inherit; text-align: inherit; user-select: text; cursor: pointer; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.tz-chat-name > svg { display: inline; margin-right: 4px; vertical-align: -0.12em; color: var(--muted); }
+.tz-chat-name:hover { background: var(--selected); }
+.prose-answer .tz-chat-name { background: var(--field); box-shadow: none; }
+.prose-answer .tz-chat-name:hover { background: var(--selected); }
 .prose-answer blockquote { margin: 12px 0; padding: 4px 16px; border-left: 2px solid var(--line-strong); color: var(--ink-2); }
 .prose-answer blockquote > :first-child { margin-top: 0; }
 .prose-answer blockquote > :last-child { margin-bottom: 0; }

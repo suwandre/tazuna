@@ -108,6 +108,23 @@ so nothing is added to the conversation and no tool runs. tazuna does this only
 
 `/keep-warm off` ends it, `/keep-warm on` brings it back; in the desktop app it is a switch in **Settings → General**. `TAZUNA_KEEP_WARM=0` turns it off for one start.
 
+### Point to a chat by its ID
+
+Every chat has a short ID. Copy it, paste it into a message in any project, and the agent knows which chat you mean: "set up the retries as in chat k7m2p".
+
+| Where | How to copy it |
+| --- | --- |
+| Desktop | Right-click the chat in the sidebar, **Copy chat ID** |
+| Terminal | `/id` for the chat you are in, `i` on one in `/resume` |
+| Phone | **More → Copy chat ID** |
+
+In the box and in your message the chat's title stands in place of the ID, and a click on it (a tap on the phone) opens that chat. A message can name several.
+
+What was said there goes along with your message: a short chat whole, a long one by its outline, about 2,000 tokens at most, and the agent reads the rest where it needs it. The line under your message says how much it was and shows it. It goes along
+once; name the chat again, and only what was said since goes. A message that names no chat costs nothing extra. `tazuna --resume k7m2p` opens a chat by its ID, wherever you are.
+
+An ID works on the computer its chat is on. A chat of another computer has none to copy, and an ID that is no chat's here stays as you wrote it, with a line that says so.
+
 | Task | Command |
 | --- | --- |
 | Pick a model at startup | `tazuna --pick` |

@@ -69,8 +69,8 @@ export type ViewBlock =
   /** `queued`: a message the core holds while a reply (or its checks) runs, drawn at the end until it starts (core 0.1.228) */
   | { kind: "prompt"; text: string; queued?: boolean }
   /** an earlier conversation picked for the message before it (core 0.3.0, recap.rs): the summary that went in front of it,
-   * whole, and its size at about 4 characters a token */
-  | { kind: "earlier"; id: string; title: string; text: string; tokens: number }
+   * whole, and its size at about 4 characters a token. `chats`: the ones the message names by their IDs, where it is for those */
+  | { kind: "earlier"; id: string; title: string; text: string; tokens: number; chats?: { handle: string; id: string; title: string }[] | null }
   /** `check`: the reply's answer to the own loop's pass note, split off its words (newer cores): a quiet line in the fold */
   | { kind: "text"; text: string; live: boolean; check?: string }
   | { kind: "thinking"; tokens: number; live: boolean; text?: string }
@@ -268,8 +268,8 @@ export type SessionRow = { id: string; first: string; last_at: number; messages:
   project?: string | null;
   /** kept at the top of the list since then (core 0.11.0 on) */
   pinned?: number | null;
-  /** what the agent's `earlier` tool calls it (core 0.13.0 on): a conversation it found is opened by it */
-  handle?: string };
+  /** what the agent's `earlier` tool calls it (core 0.13.0 on): a conversation it found is opened by it; null: on another computer */
+  handle?: string | null };
 /** `removed`: the conversations taken off the lists, asked for with `removed` (core 0.2.0 on), for the Removed group;
  * `projects`: each folder's projects (core 0.4.20 on); `folder`: its one real path; `pinned`: the pinned ones in their order,
  * of any folder (`dir`; both core 0.11.0 on) */
@@ -578,6 +578,9 @@ export const core = {
   searchSessions: (dirs: string[], query: string) => to("op", { msg: { op: "search_sessions", dirs, query } }),
   /** (`pc`: another computer's answer, each comes by itself) */
   onSessionSearch: (cb: (r: { query: string; hits: SearchHit[]; pc?: string }) => void) => on<{ query: string; hits: SearchHit[]; pc?: string }>("session_search", cb),
+  /** chats of any folder of this computer by their IDs (lib/chats.tsx); `found` lacks the IDs no chat has */
+  chats: (ids: string[]) => to("op", { msg: { op: "chats", ids } }),
+  onChats: (cb: (r: { ids: string[]; found: (SessionRow & { dir: string })[] }) => void) => on<{ ids: string[]; found: (SessionRow & { dir: string })[] }>("chats", cb),
   /** the branch checked out in a folder's repository (null outside one, or on a detached HEAD): the header's chip */
   gitBranch: (path: string) => invoke<string | null>("git_branch", { path }),
   onSettings: (cb: (s: Settings) => void) => on<Settings>("settings", cb),

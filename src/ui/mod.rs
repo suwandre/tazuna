@@ -2416,10 +2416,10 @@ fn draw_sessions(f: &mut Frame, p: &SessionsPanel, th: &Theme, band: Rect) -> Op
         _ if far && narrow && p.writes && !p.rows.is_empty() && p.filter.is_none() => wrap_words(&format!("{} n starts a new one, r renames, d removes.", p.about), (band.width as usize).saturating_sub(3).max(10)),
         _ if !p.about.is_empty() => wrap_words(&p.about, (band.width as usize).saturating_sub(3).max(10)),
         _ if band.height < 10 || (p.rows.is_empty() && p.filter.is_none()) => vec![],
-        _ if narrow && band.height < 16 => wrap_words("c fresh with a summary, / find, p pin, r rename, m move, d remove", (band.width as usize).saturating_sub(3).max(10)),
-        _ => wrap_words(if narrow { "c starts fresh with a summary, / finds, p pins, r renames, m moves, d removes." }
-            else if filed { "By project, newest first. Enter resumes on the last model. c starts fresh with a summary." }
-            else { "Enter resumes on the last model. c starts fresh with a summary." }, (band.width as usize).saturating_sub(3).max(10)),
+        _ if narrow && band.height < 16 => wrap_words("c fresh with a summary, / find, p pin, i copy ID, r rename, m move, d remove", (band.width as usize).saturating_sub(3).max(10)),
+        _ => wrap_words(if narrow { "c starts fresh with a summary, / finds, p pins, i copies its ID, r renames, m moves, d removes." }
+            else if filed { "By project, newest first. Enter resumes on the last model. c starts fresh with a summary. i copies its ID." }
+            else { "Enter resumes on the last model. c starts fresh with a summary. i copies its ID, to name it in a message." }, (band.width as usize).saturating_sub(3).max(10)),
     };
     let search_h = usize::from(p.filter.is_some()) + if p.computers.is_empty() { 0 } else { 2 } + if p.number.is_some() { 2 } else { 0 };
     let gap = usize::from(band.height >= 14);
@@ -3773,17 +3773,22 @@ pub fn fetch_label(t: &Tool) -> String {
 }
 
 /// A look at earlier conversations: the words searched for, or the conversation read by its title (a search before it in this
-/// one named it) and the message, not the code the tool calls it by. The window says the same (desktop lib/earlier.ts).
+/// one named it, or the user's message did) and the message, not the code the tool calls it by. The window says the same
+/// (desktop lib/earlier.ts).
 fn earlier_label(t: &Tool, s: &Session) -> String {
     let i = &t.input;
     let said = |k: &str| i[k].as_str().map(str::trim).filter(|x| !x.is_empty());
     let message = i["message"].as_u64().map(|n| n.to_string()).or(said("message").map(String::from)).map(|n| format!("message {n}"));
-    let title = said("conversation").map(|c| c.trim_matches(['[', ']'])).map(|c| {
+    let title = said("conversation").map(|c| c.trim_start_matches("chat ").trim_matches(['[', ']']).to_ascii_lowercase()).map(|c| {
         let named = format!("[{c}] “");
-        s.blocks.iter().filter_map(|b| if let Block::Tool(x) = b { x.result.as_deref() } else { None })
-            .find_map(|r| r.split_once(&named)?.1.split_once('”')).map_or("an earlier conversation".to_string(), |(title, _)| format!("“{title}”"))
+        s.blocks.iter().find_map(|b| match b {
+            Block::Tool(x) => x.result.as_deref()?.split_once(&named)?.1.split_once('”').map(|(title, _)| title.to_string()),
+            Block::Earlier(r) => r.chats.iter().find(|x| x.handle == c).map(|x| x.title.clone()),
+            _ => None,
+        }).map_or("an earlier conversation".to_string(), |title| format!("“{title}”"))
     });
     match (title, message) {
+        (Some(t), None) if let Some(q) = said("query") => format!("{q} in {t}"),
         (Some(t), Some(m)) => format!("{t}, {m}"),
         (Some(x), None) | (None, Some(x)) => x,
         (None, None) => said("query").unwrap_or("the latest").to_string(),
@@ -4734,7 +4739,12 @@ fn block_lines(b: &Block, i: usize, s: &Session, v: &View, th: &Theme, o: &Opts,
             let mut out = vec![(
                 Line::from(vec![
                     Span::styled("↳ ", st(th.faint)),
-                    Span::styled(format!("continues from “{}”", crate::session::shown(&r.title, 60)), st(th.dim)),
+                    // (the chats it names stand in the message, by their titles)
+                    Span::styled(match r.chats.len() {
+                        0 => format!("continues from “{}”", crate::session::shown(&r.title, 60)),
+                        1 => "with a summary of that chat".into(),
+                        n => format!("with a summary of those {n} chats"),
+                    }, st(th.dim)),
                     Span::styled(format!("  about {} tokens sent{}", human(r.text.chars().count().div_ceil(4) as u64), if open { "" } else if v.live { ", click to show" } else { ", e to expand" }), st(th.faint)),
                 ]),
                 vec![Span::raw("  ")],
@@ -5098,13 +5108,13 @@ fn verify_lines(x: &crate::session::Verify, v: &View, th: &Theme, later: bool, o
 /// on a band (`transcript`). Rendered literally (like Desktop's `UserMessage`) so pasted `# comments`, `---` rules,
 /// and ```` ```python ```` fences are never mangled or stripped (review 24, C5).
 fn prompt_lines(p: &str, th: &Theme, open: bool, width: usize, live: bool) -> Vec<Prefixed> {
-    // a pasted image by its file's name, as in the box
+    // a pasted image by its file's name, a chat by its title, as in the box
     let named: String;
-    let p = match crate::editor::pictures(p) {
+    let p = match crate::editor::pieces(p) {
         pics if pics.is_empty() => p,
         pics => {
             let mut at = 0;
-            named = pics.iter().map(|(all, name)| format!("{}`{}`", &p[std::mem::replace(&mut at, all.end)..all.start], &p[name.clone()])).collect::<String>() + &p[pics[pics.len() - 1].0.end..];
+            named = pics.iter().map(|(all, name)| format!("{}`{}`", &p[std::mem::replace(&mut at, all.end)..all.start], name.of(p))).collect::<String>() + &p[pics[pics.len() - 1].0.end..];
             &named
         }
     };
@@ -6589,7 +6599,7 @@ pub fn composer_rows_in(v: &View, th: &Theme, glyph: &str, placeholder: &str, wi
     let skip = composer_skip(&rows, cursor_at(v), max);
     COMPOSER_TOP.set((skip, max));
     COMPOSER_MORE.set((skip, rows.len().saturating_sub(skip + max)));
-    let pics = crate::editor::pictures(&v.input);
+    let pics = crate::editor::pieces(&v.input);
     let hints = hint_row(v, th, width);
     let sel = v.select;
     let at = cursor_at(v);
@@ -6782,14 +6792,14 @@ struct Row {
 /// The same units as the editor's and ratatui's, so a joined emoji is never split under the pointer.
 type Unit<'a> = (&'a str, usize, usize);
 
-fn units<'a>(input: &'a str, pics: &'a [(std::ops::Range<usize>, std::ops::Range<usize>)], from: usize, to: usize) -> impl Iterator<Item = Unit<'a>> {
+fn units<'a>(input: &'a str, pics: &'a [crate::editor::Piece], from: usize, to: usize) -> impl Iterator<Item = Unit<'a>> {
     let mut edges: Vec<usize> = pics.iter().filter(|p| p.0.start >= from && p.0.end <= to).flat_map(|p| [p.0.start, p.0.end]).collect();
     edges.insert(0, from);
     edges.push(to);
     (0..edges.len() - 1).flat_map(move |k| {
         let (a, z) = (edges[k], edges[k + 1]);
         // between two edges: text, or (every other one) an image
-        let pic = (k % 2 == 1).then(|| pics.iter().find(|p| p.0.start == a)).flatten().map(|p| (&input[p.1.clone()], a, z));
+        let pic = (k % 2 == 1).then(|| pics.iter().find(|p| p.0.start == a)).flatten().map(|p| (p.1.of(input), a, z));
         pic.into_iter().chain(input[a..if pic.is_some() { a } else { z }].grapheme_indices(true).map(move |(i, c)| (if c == "\t" { TAB } else { c }, a + i, a + i + c.len())))
     })
 }
@@ -6797,7 +6807,7 @@ fn units<'a>(input: &'a str, pics: &'a [(std::ops::Range<usize>, std::ops::Range
 const TAB: &str = "    ";
 
 /// A row's cells: (what it shows, its byte offset; None for the cursor).
-fn row_cells<'a>(input: &'a str, pics: &'a [(std::ops::Range<usize>, std::ops::Range<usize>)], at: usize, r: &Row) -> Vec<(&'a str, Option<usize>)> {
+fn row_cells<'a>(input: &'a str, pics: &'a [crate::editor::Piece], at: usize, r: &Row) -> Vec<(&'a str, Option<usize>)> {
     let mut cells: Vec<_> = units(input, pics, r.from, r.to).map(|(c, i, _)| (c, Some(i))).collect();
     if r.cursor {
         let k = cells.iter().position(|(_, i)| *i == Some(at)).unwrap_or(cells.len());
@@ -6809,7 +6819,7 @@ fn row_cells<'a>(input: &'a str, pics: &'a [(std::ops::Range<usize>, std::ops::R
 /// The wrapping itself: `cursor` draws the cursor's cell at `at` (it takes a column, so the rows after it shift by one).
 fn text_rows(input: &str, at: usize, cursor: bool, room: usize) -> Vec<Row> {
     // Keep the large ASCII paste path cheap. CRLF is one grapheme and a single break.
-    let pics = crate::editor::pictures(input);
+    let pics = crate::editor::pieces(input);
     if input.is_ascii() && !input.contains('\r') && pics.is_empty() {
         wrap_draft(input, at, cursor, room, (0..input.len()).map(|i| (if input.as_bytes()[i] == b'\t' { TAB } else { &input[i..i + 1] }, i, i + 1)))
     } else {
@@ -6923,7 +6933,7 @@ pub fn composer_index(v: &View, width: u16, col: u16, row: i32) -> Option<usize>
     // a row above or below the box (a drag past its edge) is a row scrolled away: the cursor goes there, and the box
     // follows it on the next frame (the box did not scroll under a drag, the transcript did)
     let r = &rows[(skip as i64 + i64::from(row)).clamp(0, rows.len() as i64 - 1) as usize];
-    let pics = crate::editor::pictures(&v.input);
+    let pics = crate::editor::pieces(&v.input);
     // the text starts after the 3-column lead (" › ")
     let mut x = 3;
     for (c, i) in row_cells(&v.input, &pics, at, r) {
@@ -6946,7 +6956,7 @@ pub fn composer_step(v: &View, width: u16, down: bool) -> Option<usize> {
     let rows = composer_layout(v, (width as usize).saturating_sub(4).max(1));
     let r = cursor_row(&rows, at);
     let next = rows.get(if down { r + 1 } else { r.checked_sub(1)? })?;
-    let pics = crate::editor::pictures(&v.input);
+    let pics = crate::editor::pieces(&v.input);
     let col: usize = row_cells(&v.input, &pics, at, &rows[r]).iter().take_while(|(_, i)| i.is_some_and(|i| i < at)).map(|(c, _)| c.width()).sum();
     let mut x = 0;
     for (c, i) in row_cells(&v.input, &pics, at, next) {
@@ -6983,7 +6993,8 @@ fn hint_row(v: &View, th: &Theme, width: u16) -> Option<Line<'static>> {
     }
     if v.hints.is_empty() {
         // "@xyz" with no such file: said, where the completions just went (design review 11)
-        return at_nothing(v).map(|word| Line::from(vec![Span::styled("   no file matches ", st(th.faint)), Span::styled(ellipsis(word, (width as usize).saturating_sub(21)), st(th.dim))]));
+        return at_nothing(v).map(|word| Line::from(vec![Span::styled("   no file matches ", st(th.faint)), Span::styled(ellipsis(word, (width as usize).saturating_sub(21)), st(th.dim))]))
+            .or_else(|| crate::chats::missing_in(&v.input).map(|id| Line::from(vec![Span::styled("   no chat ", st(th.faint)), Span::styled(id, st(th.dim)), Span::styled(" on this computer", st(th.faint))])));
     }
     let mut spans = vec![Span::styled("   tab › ", st(th.faint))];
     let mut used = 9;
@@ -7060,7 +7071,7 @@ pub fn composer_height(v: &View, outer_width: u16) -> u16 {
     }
     let room = (outer_width as usize).saturating_sub(2 + 4).max(1);
     let rows = composer_layout(v, room).len();
-    ask + rows.clamp(1, COMPOSER_MAX_ROWS) as u16 + 2 + u16::from(!v.hints.is_empty() || v.toast.is_some() || v.input.starts_with('!') || at_nothing(v).is_some())
+    ask + rows.clamp(1, COMPOSER_MAX_ROWS) as u16 + 2 + u16::from(!v.hints.is_empty() || v.toast.is_some() || v.input.starts_with('!') || at_nothing(v).is_some() || (v.live && crate::chats::missing_in(&v.input).is_some()))
 }
 
 /// A row's two sides made to fit `width` by leaving whole parts out: the left's last first, then the right's, each down
@@ -9065,6 +9076,11 @@ mod tests {
         assert_eq!(tool_summary(&read(serde_json::json!({"conversation": "k3f9a"})), &s), "an earlier conversation");
         s.blocks.push(Block::Tool(tool(serde_json::json!({"query": "refund"}), Some("1 message with these words.\n[k3f9a] “why is refund rounding off?” (2 messages)\n"))));
         assert_eq!(tool_summary(&read(serde_json::json!({"conversation": "[k3f9a]", "message": "2"})), &s), "“why is refund rounding off?”, message 2");
+        // one the user's message named; words looked for in one conversation
+        s.blocks.push(Block::Earlier(crate::recap::Recap { chats: vec![crate::chats::Chat { handle: "m4xrq".into(), title: "Speed up the build".into(), ..Default::default() }], ..Default::default() }));
+        assert_eq!(tool_summary(&read(serde_json::json!({"conversation": "chat m4xrq", "message": 1})), &s), "“Speed up the build”, message 1");
+        assert_eq!(tool_summary(&read(serde_json::json!({"conversation": "m4xrq", "query": "cache key"})), &s), "cache key in “Speed up the build”");
+        assert_eq!(tool_summary(&read(serde_json::json!({"conversation": "zzzzz", "query": "cache"})), &s), "cache in an earlier conversation");
         s.activity = Activity::Tool;
         s.blocks.push(Block::Tool(read(serde_json::json!({"query": "refund"}))));
         assert_eq!(doing(&s), None, "its row says it");
@@ -9593,6 +9609,29 @@ mod tests {
         assert!(t.last().unwrap().ends_with('…') && t.iter().all(|r| r.width() <= 60), "{t:?}");
         let t = text("look at @/tmp/tazuna-images-42/image-2-1280x800.png here");
         assert_eq!(t, ["▎ look at image-2-1280x800.png here"]);
+    }
+
+    /// A chat named by its ID (chats.rs): its title in the box and in the message, one line under it for what went along, and an
+    /// ID no chat has is said.
+    #[test]
+    fn a_named_chat_stands_by_its_title() {
+        crate::chats::know("ui7k2", "Fix the `retry` loop");
+        crate::chats::learn(std::path::Path::new("/nonexistent"), &["ui9q3".into()], std::path::Path::new("/nonexistent"));
+        for design in [Design::Cockpit, Design::Zen] {
+            let s = Session::new("", "medium");
+            let shot = |s: &Session, input: &str, cursor: usize| rows_of(&frame(s, &View { design, cursor, input: input.into(), ..live_view() }, 100, 24).0).join("\n");
+            let t = shot(&s, "do it as in chat ui7k2 please", 0);
+            assert!(t.contains("do it as in chat “Fix the 'retry' loop” please") && !t.contains("ui7k2") && !t.contains("on this computer"), "{t}");
+            let t = shot(&s, "do it as in chat ui9q3", 0);
+            assert!(t.contains("no chat ui9q3 on this computer"), "{t}");
+            assert!(!shot(&s, "why ui9q3?", 0).contains("on this computer"), "alone it may be anything");
+            let mut s = Session::new("", "medium");
+            s.apply(&serde_json::json!({"type": "harness_user", "text": "as in chat ui7k2 and chat ui8m4"}), 0.0);
+            let chat = |h: &str, t: &str| serde_json::json!({"handle": h, "id": h, "title": t, "messages": 2});
+            s.apply(&serde_json::json!({"type": "harness_earlier", "id": "a", "title": "x", "text": "y".repeat(4000), "chats": [chat("ui7k2", "Fix the `retry` loop"), chat("ui8m4", "A title that is so long that nobody would read all of it here")]}), 1.0);
+            let t = shot(&s, "", 0);
+            assert!(t.contains("as in chat “Fix the 'retry' loop” and chat “A title that is so long that nobody…”") && t.contains("↳ with a summary of those 2 chats  about 1.0k tokens sent, click to show") && !t.contains("yyyy"), "{t}");
+        }
     }
 
     /// Review 42: a tab takes its columns, an image one name, both one step for the cursor; what doesn't fit is counted.

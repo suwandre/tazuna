@@ -1,9 +1,10 @@
-import { ArchiveRestore, ChevronRight, Copy, Ellipsis, FolderInput, FolderOpen, Layers, LoaderCircle, MessageSquare, MessageSquarePlus, PanelLeft, Pencil, Pin, PinOff, Plus, Search, Settings, SquareTerminal, Trash2, X } from "lucide-react";
+import { ArchiveRestore, ChevronRight, Copy, Ellipsis, FolderInput, FolderOpen, Layers, LoaderCircle, MessageSquare, MessageSquarePlus, PanelLeft, Pencil, Pin, PinOff, Plus, Search, Settings, SquareTerminal, Trash2, X, Hash } from "lucide-react";
 import { createContext, Fragment, useContext, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Slot } from "../lib/slots";
 import { away, bare, farOf, opens, type Computer } from "../lib/computers";
 import type { Project, Thread } from "../lib/types";
+import { idText } from "../lib/chats";
 import { toClipboard } from "./Copied";
 import { AwayNote, ComputerSwitch, NotShared, OnComputer } from "./Computers";
 import { Mark } from "./Mark";
@@ -104,10 +105,12 @@ const menuAt = (e: React.MouseEvent | React.KeyboardEvent): At | null => {
   return { x: r.left + 12, y: r.bottom - 4 };
 };
 export const copyPath = async (path: string) => ((await toClipboard(path)) ? toast("Path copied", { kind: "ok", key: "copy" }) : toast(`Could not copy the path: ${path}`, { kind: "error", key: "copy" }));
+/** A chat's ID, to name it in a message (lib/chats.tsx). */
+export const copyId = async (handle: string) => ((await toClipboard(idText(handle))) ? toast(`Copied “${idText(handle)}”. Paste it into any message`, { kind: "ok", key: "copy" }) : toast(`Could not copy it: ${idText(handle)}`, { kind: "error", key: "copy" }));
 type Icon = typeof Copy;
-/** A menu's item; `go` closes the menu first. */
-const Item = ({ icon: I, label, go, title, bad }: { icon: Icon; label: string; go: () => void; title?: string; bad?: boolean }) => (
-  <button role="menuitem" onClick={go} title={title} className={`${menuItem} ${bad ? "!text-bad" : ""}`}><I size={14} strokeWidth={1.5} className={`flex-none ${bad ? "" : "text-muted"}`} />{label}</button>
+/** A menu's item; `go` closes the menu first; `hint` at its end. */
+const Item = ({ icon: I, label, go, title, bad, hint, off }: { icon: Icon; label: string; go: () => void; title?: string; bad?: boolean; hint?: string; off?: boolean }) => (
+  <button role="menuitem" onClick={go} disabled={off} title={title} className={`${menuItem} ${bad ? "!text-bad" : ""}`}><I size={14} strokeWidth={1.5} className={`flex-none ${bad || off ? "" : "text-muted"}`} />{hint ? <><span className="flex-1">{label}</span><span className={`pl-4 text-[11.5px] text-faint ${off ? "" : "font-mono"}`}>{hint}</span></> : label}</button>
 );
 /** A folder's own items in a row's menu: the folder in the file manager, its path copied. */
 const folderItems = (path: string | undefined, onReveal: ((path: string) => void) | undefined, close: () => void) => path && [
@@ -227,6 +230,10 @@ function Row({ id, t, o, acts, active, sub, lifted, noPlace, indent, dragged, nt
       {menuGroups([
         !busy && onContinue && <Item icon={MessageSquarePlus} label="Continue in a new conversation" title="A new conversation; a summary of this one goes in front of your first message there" go={() => { setMenu(null); onContinue(); }} />,
         !busy && onOpenCli && <Item icon={SquareTerminal} label="Open in CLI" title="Resume this conversation in your terminal CLI" go={() => { setMenu(null); onOpenCli(); }} />,
+        // always there, and why where it cannot be: it was missing without a word (the user, 2026-12-29)
+        t.handle ? <Item icon={Hash} label="Copy chat ID" hint={t.handle} title="Name this chat in any message: the agent reads what it needs from it" go={() => { setMenu(null); void copyId(t.handle!); }} />
+          : t.handle === null || o?.far || o?.pc ? <Item icon={Hash} label="Copy chat ID" off hint="on another computer" title="An agent on this computer cannot read a chat of another one" go={() => {}} />
+          : <Item icon={Hash} label="Copy chat ID" off hint="after its first reply" title="A chat gets its ID once it is saved, with its first reply" go={() => {}} />,
       ], [
         onPin && <Item icon={t.pinned ? PinOff : Pin} label={t.pinned ? "Unpin" : "Pin"} title={t.pinned ? undefined : "Keep it at the top of the list"} go={() => { setMenu(null); onPin(); }} />,
         onRename && <Item icon={Pencil} label="Rename" go={() => { setMenu(null); ask("rename"); }} />,

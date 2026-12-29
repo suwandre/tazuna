@@ -38,7 +38,17 @@ window.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener() {} };
 window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, currentWebview: { label: "main", windowLabel: "main" } },
   cbs: {}, n: 0, h: {},
   transformCallback(cb) { const id = ++this.n; this.cbs[id] = cb; return id; },
-  emit(event, payload) { for (const id of this.h[event] || []) this.cbs[id]({ event, id: 1, payload: JSON.parse(JSON.stringify(payload)) }); },
+  // every saved conversation has its ID, as the core sends them (src/recall.rs `handle`); one of another computer has none
+  byId: {},
+  ids(m) {
+    if (m?.type !== "sessions") return;
+    const keep = (r, dir) => { if (r.handle && !(r.handle in this.byId)) this.byId[r.handle] = { ...r, dir }; };
+    const ABC = "abcdefghijkmnpqrstuvwxyz23456789", of = (id) => { let h = 0xcbf29ce484222325n; for (const b of new TextEncoder().encode(id)) h = ((h ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn; return [0, 1, 2, 3, 4].map((i) => ABC[Number((h >> BigInt(i * 5)) & 31n)]).join(""); };
+    for (const d of m.dirs ?? []) for (const r of d.list ?? []) r.handle ??= String(d.dir).startsWith("@") ? null : of(r.id);
+    for (const r of m.pinned ?? []) r.handle ??= of(r.id);
+    for (const d of m.dirs ?? []) for (const r of d.list ?? []) keep(r, d.dir);
+  },
+  emit(event, payload) { this.ids(payload?.msg); for (const id of this.h[event] || []) this.cbs[id]({ event, id: 1, payload: JSON.parse(JSON.stringify(payload)) }); },
   view(tid, v) { this.emit("tazuna-view", { tid, msg: v }); },
   msg(tid, m) { setTimeout(() => this.emit("tazuna-view", { tid, msg: m }), 10); },
   async invoke(cmd, args) {
@@ -56,6 +66,12 @@ window.__TAURI_INTERNALS__ = { metadata: { currentWindow: { label: "main" }, cur
     if (op === "sessions") { this.msg(args.tid, { type: "sessions", dirs: [
       { dir: HOME, list: [{ id: "c1", first: "Names for a grey cat", last_at: now - 3600, messages: 2, model: "agy/gemini-4-argon" }, { id: "c2", first: "Refund for a train ticket", last_at: now - 86400, messages: 6, model: "gpt-6.2-sol" }] },
       { dir: PROJ, list: [{ id: "p1", first: "Fix the flaky retry test", last_at: now - 20, messages: 4, model: "claude-opus-5-5" }, { id: "p2", first: "Bump the TLS library to the latest minor", last_at: now - 120, messages: 2, model: "deepseek-v4.1-flash" }, { id: "p3", first: "Speed up the CI build", last_at: now - 3 * 3600, messages: 9, model: "mistral-large-3" }] }] }); return null; }
+    // chats by their IDs (core src/chats.rs): those of the lists, and two that stand in none, one of them of a folder the sidebar
+    // does not have. `__CHATS_WAIT__`: how long the answer takes
+    if (op === "chats") {
+      const out = { "7qf3a": { id: "out1", first: "Cap the retries of the webhook sender", last_at: now - 40 * 86400, model: "claude-opus-5-5", dir: "/Users/x/webhooks" }, w2k9d: { id: "out2", first: "Where should the rate limiter live?", last_at: now - 90 * 86400, model: "claude-opus-5-5", dir: HOME } };
+      const found = args.msg.ids.flatMap((h) => { const r = out[h] ?? this.byId[h]; return r ? [{ handle: h, named: false, ...r }] : []; });
+      setTimeout(() => this.msg(args.tid, { type: "chats", ids: args.msg.ids, found }), window.__CHATS_WAIT__ ?? 0); return null; }
     if (op === "pr") { this.msg(args.tid, { type: "pr", none: true, branch: "fix/retry-backoff" }); return null; }
     if (op === "models") { const c = (o) => ({ efforts: ["low", "medium", "high", "max"], effort: "high", bench: "", why_not: null, key_env: null, url: null, current: false, ...o });
       this.msg(args.tid, { type: "models", rebuild: null, choices: [c({ model: "claude-opus-5-5", label: "Opus 5.5", place: "Claude · subscription", provider: "Claude", price: "plan", current: true })] }); return null; }
@@ -1042,7 +1058,7 @@ It finished.
     const m = payload?.msg, proj = m?.type === "sessions" && m.dirs.find((d) => d.dir === P);
     if (proj && !proj.list.some((e) => e.id === "e1")) {
       const p3 = proj.list.find((e) => e.id === "p3"); if (p3) p3.handle = "m4xrq";
-      proj.list.push({ id: "e1", first: ask.text, last_at: now - 60, messages: 1, model: "claude-opus-5-5", handle: "e1e1e" }, { id: "e0", first: old[0].text, last_at: now - 86_400, messages: 4, model: "claude-opus-5-5", handle: "k3f9a" });
+      proj.list.push({ id: "e1", first: ask.text, last_at: now - 60, messages: 1, model: "claude-opus-5-5", handle: "e7e2e" }, { id: "e0", first: old[0].text, last_at: now - 86_400, messages: 4, model: "claude-opus-5-5", handle: "k3f9a" });
     }
     return emit(event, payload);
   };
