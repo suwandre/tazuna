@@ -16,6 +16,38 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.30.0 (2026-12-29): your other computer's pages and terminal, here
+
+What changes for you:
+
+- **Open what the agent on your PC made, on your Mac.** Click `report.html` in one of the PC's chats and it opens in the Browser tab with its styles, scripts and pictures. It follows by itself as the agent goes on.
+- **What runs there opens too.** Type its port, like `5173`, or choose it from the list. Live reload works too.
+- **A terminal on your PC**, in the chat's folder (`⌘J`). The PC asks you once whether it may be, because a terminal can run any command there, and a switch in its **Settings → Sync** takes it back at any time.
+- **The line may break.** The page stays as it was, and a command goes on; when the PC is back, you see what it wrote meanwhile.
+- **In the terminal:** `/open report.html` or `/open 5173` opens it in your browser, `/terminal` is a terminal there, and `tazuna shell pc ~/shop` the same from any shell.
+- Nothing is copied, put online, started or let through a firewall for it: it comes over the encrypted line the chats have. No tokens. Both computers need 0.30.0.
+
+What opens for whom: with "Only read" pages from the chat's folder, with "Read and answer" also what runs there. Never hidden files like `.env`. [How it works, and who is trusted with what](docs/COMPUTERS.md)
+
+Also: output in a terminal on this computer is on screen sooner. It waited up to 16 ms for more, now 3 ms.
+
+Two computers on one Mac, connected directly (`bench/far_check.mjs`). Over your network its own delay comes on top.
+
+| | |
+|---|---:|
+| A click until the page has an address here | 22 ms |
+| The page itself, 3 MB beside it | 1 ms, 12 ms |
+| A key typed until it is on screen | 5 ms |
+| 20 MB of output in a terminal | 0.9 s |
+| A change in a Vite app (React) until it is on screen, without a reload | 0.18 s |
+
+| | 0.29.0 | 0.30.0 |
+|---|---:|---:|
+| binary, both built here with the phone's page | 11,757,440 bytes | 12,155,552 bytes |
+| background process on the PC, one chat open on the Mac | 6.6 MB | 6.3 MB |
+| the same with a terminal open, idle | | 7.0 MB |
+| after 30 MB of output in it | | 11.5 MB |
+
 ## 0.29.0 (2026-12-29): a model that hears listens for yours
 
 What changes for you:
