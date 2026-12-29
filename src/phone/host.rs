@@ -216,6 +216,9 @@ struct Mine {
     resume: Option<String>,
     /// the first message of a new one, until it is up
     first: Vec<Value>,
+    folder: PathBuf,
+    /// whether it was linked once
+    up: bool,
     used: Instant,
 }
 
@@ -804,6 +807,7 @@ impl Host {
     fn up(&mut self, id: u64) {
         let Some(c) = self.cores.get_mut(&id) else { return };
         if let Some(m) = c.brief["of"].as_str().and_then(|k| self.mine.get_mut(k)) {
+            m.up = true;
             if let Some(r) = m.resume.take() {
                 // (in the mode it was left in, as the window opens it: without `mode` a conversation left in plan or ask went on in auto)
                 let _ = c.out.try_send(json!({"op": "resume", "id": r, "mode": ""}).to_string());
@@ -849,11 +853,20 @@ impl Host {
         std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
         let mut child = cmd.spawn().context("tazuna did not start")?;
         let stdin = child.stdin.take().context("no stdin")?;
-        self.mine.insert(key.into(), Mine { child, stdin, resume, first, used: Instant::now() });
+        self.mine.insert(key.into(), Mine { child, stdin, resume, first, folder: folder.into(), up: false, used: Instant::now() });
         Ok(())
     }
 
     fn end_unused(&mut self) {
+        // One that ended just as a message came for its conversation: still counted as running, so none was started for the
+        // message, which was taken and never answered. Started anew, once: not one that never came up.
+        let again: Vec<_> = self.mine.iter_mut().filter_map(|(k, m)| {
+            let ended = m.up && !m.first.is_empty() && !k.starts_with("new-") && !matches!(m.child.try_wait(), Ok(None));
+            ended.then(|| (k.clone(), m.folder.clone(), std::mem::take(&mut m.first)))
+        }).collect();
+        for (k, folder, first) in again {
+            let _ = self.start(&k, &folder, Some(k.clone()), first);
+        }
         let looked: HashSet<String> = self.phones.values().filter_map(|p| if let Stage::In(i) = &p.stage { Some(i.at.iter().map(|a| a.0.clone()).chain(i.chats.keys().cloned()).collect::<Vec<_>>()) } else { None }).flatten().collect();
         let busy: HashSet<String> = self.cores.values().filter(|c| c.brief["busy"] == true || !c.brief["asking"].is_null()).filter_map(|c| c.brief["of"].as_str().map(String::from)).collect();
         self.mine.retain(|k, m| {
@@ -1681,6 +1694,32 @@ mod tests {
         }
         h.on(Ev::Got(5, Got::Text(first.clone())));
         assert!(told(&rx).unwrap()["why"].as_str().unwrap().starts_with("Too many tries") && h.pairing.is_none());
+        std::fs::remove_dir_all(&h.base).unwrap();
+    }
+
+    /// Its process ended, and the host had not noticed when the next message came: it took it and nobody answered (CI, 2026-12-29).
+    #[test]
+    fn a_message_for_one_that_just_ended_is_not_lost() {
+        let mut h = host("ended", json!([]));
+        let here = h.base.clone();
+        let ended = |h: &mut Host, key: &str, up: bool, first: Vec<Value>| {
+            h.start(key, &here, None, first).unwrap();
+            let m = h.mine.get_mut(key).unwrap();
+            (m.up, m.child) = (up, Command::new(std::env::current_exe().unwrap()).arg("--list").stdout(Stdio::null()).spawn().unwrap());
+            m.child.wait().unwrap();
+        };
+        let say = json!({"op": "send", "text": "late"});
+        ended(&mut h, "s1", true, vec![say.clone()]);
+        ended(&mut h, "s2", true, vec![]);
+        ended(&mut h, "s3", false, vec![say.clone()]);
+        h.end_unused();
+        let m = &h.mine["s1"];
+        assert!(m.first == [say] && m.resume.as_deref() == Some("s1") && !m.up, "started anew, with the message");
+        assert!(!h.mine.contains_key("s2") && !h.mine.contains_key("s3"), "nothing to say, or it never came up");
+        for m in h.mine.values_mut() {
+            let _ = m.child.kill();
+            let _ = m.child.wait();
+        }
         std::fs::remove_dir_all(&h.base).unwrap();
     }
 

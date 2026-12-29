@@ -16,6 +16,26 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.30.4 (2026-12-30): long chats on Mortera keep their cache
+
+What changes for you:
+
+- **Compacting a long GPT chat no longer reads all of it again at full price.** The call that writes the summary told the model in a setting of its own that it may use no tools, and with that the provider's cache was gone. The instruction says it already, so the setting is no longer sent.
+- **A long chat on Mortera stays where its cache is.** When the source that holds it fails for a moment, tazuna asks that source once more before it lets Mortera move the chat to another one, which would read everything anew.
+- **A message from your phone is no longer lost** when the conversation's tazuna on the computer had ended a moment before. It was taken and never answered; now the conversation is started anew for it.
+- **Go projects in a subfolder:** the final check runs their tests from the module's own folder, and none where there is no module. Before, go said "cannot find main module", and the agent took that for a fault of its own work.
+
+Claude is not affected by the first two: they are about tazuna's own loop.
+
+GPT-6.3 Astra on Mortera, cache lost:
+
+| | before | now |
+|---|---:|---:|
+| The summary call, on made-up text | 6 of 6 | 0 of 3 |
+| Steps of a long chat | 6 of 152 | 0 of 152 |
+
+In our own chats 6 of 11 summaries had lost it, the largest at 836k tokens.
+
 ## 0.30.3 (2026-12-30): menus stay beside the work panel
 
 Fixed (desktop): in a conversation with the work panel open, the Antseed seller table ran under the panel and was cut off, by up to 296 px in a window 1440 px wide. Menus at the message box took the whole window for their room there; now it is the conversation's own frame. In a low window the model picker and the seller table also stood out 4 px at the top.
