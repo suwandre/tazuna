@@ -37,13 +37,15 @@
   const part = AudioNode.prototype.disconnect;
   // (it has to lead somewhere to run. Not to the loudspeaker: WebKit takes a page for one that plays as long as this is there)
   const run = (m, on) => { if (m.on === on) return; m.on = on; Reflect.apply(on ? real : part, m.p, [m.end]); };
+  // Blocks that are not whole. The engine tells when a block is handed over, not when it was recorded: a page that is busy gets it late,
+  // and nothing is missing. It fills two by turns, so only one fetched later than a whole block has been written over meanwhile.
+  const BLOCK = 16384, gaps = (m) => { const long = BLOCK / m.rate, late = m.at.map((t, i) => t - i * long), due = Math.min(...late); return late.filter((t) => t - due > long + 0.001).length; };
   const tap = (c) => {
     if (S.mix.has(c)) return S.mix.get(c);
-    const p = c.createScriptProcessor(16384, 2, 2), m = { p, on: false, end: c.createAnalyser(), rate: c.sampleRate, parts: [], n: 0, begun: 0, next: 0, holes: 0, loud: false };
+    const p = c.createScriptProcessor(BLOCK, 2, 2), m = { p, on: false, end: c.createAnalyser(), rate: c.sampleRate, parts: [], n: 0, at: [], loud: false };
     p.onaudioprocess = (e) => {
       if (!S.on || S.live.has(c) || m.n > MIX * m.rate) return;
-      const at = e.playbackTime; if (m.parts.length && at - m.next > 0.02) m.holes++; else if (!m.parts.length) m.begun = now() - S.from; m.next = at + e.inputBuffer.duration;
-      const two = [0, 1].map((i) => new Float32Array(e.inputBuffer.getChannelData(i))); m.parts.push(two); m.n += e.inputBuffer.length;
+      m.at.push(e.playbackTime); const two = [0, 1].map((i) => new Float32Array(e.inputBuffer.getChannelData(i))); m.parts.push(two); m.n += e.inputBuffer.length;
       if (two.some((d) => d.some((v) => v > 1e-4 || v < -1e-4))) { S.loud = now(); m.loud = true; }
     };
     S.mix.set(c, m); if (!S.done) run(m, true); return m;
@@ -126,7 +128,7 @@
   for (const k of ["pointerdown", "keydown"]) addEventListener(k, (e) => { if (!S.on || !e.isTrusted || e.repeat) return; const x = k === "keydown" ? pressed(e) : (e.target?.closest?.("button,a,[role=button],input") ?? e.target)?.innerText?.trim().slice(0, 40); S.presses.push([now() - S.from, x ? (k === "keydown" ? x : `press on “${x.replace(/\s+/g, " ")}”`) : "press"]); }, true);
 
   // ── asked by tazuna ──
-  S.begin = () => { Object.assign(S, { on: true, done: false, from: now(), last: 0, loud: 0, all: [], presses: [], held: [], sounds: [] }); for (const m of S.mix.values()) { Object.assign(m, { parts: [], n: 0, holes: 0, loud: false }); run(m, true); } for (const m of document.querySelectorAll("audio, video")) if (!m.paused && !m.ended) plays(m); };
+  S.begin = () => { Object.assign(S, { on: true, done: false, from: now(), last: 0, loud: 0, all: [], presses: [], held: [], sounds: [] }); for (const m of S.mix.values()) { Object.assign(m, { parts: [], n: 0, at: [], loud: false }); run(m, true); } for (const m of document.querySelectorAll("audio, video")) if (!m.paused && !m.ended) plays(m); };
   /** Over: nothing is followed, copied or recorded any more. What was told can still be saved. */
   S.end = () => { const told = new Set(S.sounds.map((s) => s.f)); Object.assign(S, { on: false, done: true, held: [] }); S.copies = S.copies.filter((f) => { if (told.has(f)) return true; S.kept -= f.size; f.bytes = null; return false; }); for (const m of S.mix.values()) run(m, false); };
   addEventListener("pagehide", () => S.end());
@@ -144,7 +146,7 @@
     // (what an element plays is a file: read once more where the site lets its page, to say what it is like. Not an hour of it:
     // unpacked it is ten times its size and more)
     for (const s of S.sounds.filter((s) => s.el).slice(0, 12)) try { if (s.el.duration >= 900) throw 0; const b = await (await fetch(s.url, { signal: AbortSignal.timeout(4000) })).arrayBuffer(); if (b.byteLength > 32e6) throw 0; const f = b.slice(0), x = await new OfflineAudioContext(1, 1, 44100).decodeAudioData(b); Object.assign(s, { about: about(x), long: x.duration, size: f.byteLength, bytes: () => f }); } catch { s.long = Number.isFinite(s.el.duration) ? s.el.duration : s.long; }
-    const mix = [...S.mix.values()]; return { who: S.who, zero: performance.timeOrigin + S.from, sounds: S.sounds.map((s) => ({ id: s.id, what: s.what, url: /^https?:/.test(s.url ?? "") ? s.url : "", size: s.size, long: s.long, about: s.about })), all: S.all.filter((e) => e.kind).map(({ t, kind, id, text, way, not }) => ({ t, kind, id, text, way, not })), presses: S.presses.slice(-2000), late: S.late, others: others(), mix: mix.filter((m) => m.loud).map((m) => ({ secs: m.n / m.rate, holes: m.holes })) };
+    const mix = [...S.mix.values()]; return { who: S.who, zero: performance.timeOrigin + S.from, sounds: S.sounds.map((s) => ({ id: s.id, what: s.what, url: /^https?:/.test(s.url ?? "") ? s.url : "", size: s.size, long: s.long, about: s.about })), all: S.all.filter((e) => e.kind).map(({ t, kind, id, text, way, not }) => ({ t, kind, id, text, way, not })), presses: S.presses.slice(-2000), late: S.late, others: others(), mix: mix.filter((m) => m.loud).map((m) => ({ secs: m.n / m.rate, holes: gaps(m) })) };
   };
   const b64 = (b) => { const u = new Uint8Array(b); let s = ""; for (let i = 0; i < u.length; i += 32766) s += btoa(String.fromCharCode(...u.subarray(i, i + 32766))); return s; };
   S.ask = async (what, arg) => {

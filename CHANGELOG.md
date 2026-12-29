@@ -16,6 +16,12 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Not released: a gap in a recording is one
+
+Fixed (desktop): tazuna said a recording of a page's sounds had gaps when nothing was missing, and could miss a real one. A page that is busy hands its sound over a little late, and that was taken for a gap. Now only sound that was really lost counts.
+
+Checked sample by sample on 48 recordings with a page held up for 150 to 1050 ms (Chromium and WebKit): the number of gaps is right in all 48, before in 22. Of the 26 whole ones 22 were said to have a gap. The Linux check of the browser failed now and then for this reason.
+
 ## 0.27.0 (2026-12-29): point to a chat by its ID
 
 What changes for you (desktop, terminal and phone):
