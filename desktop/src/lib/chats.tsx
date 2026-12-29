@@ -9,6 +9,8 @@ import { core, type SessionRow } from "./tazuna";
 export type ChatRef = { handle: string; id: string; title: string; place: string; when: string; pc?: string };
 /** The chats this window knows, by their IDs: those of its lists, and what it asked the core for (`ask`). */
 export const ChatsCtx = createContext<ReadonlyMap<string, ChatRef>>(new Map());
+/** The same for what is no component (a notification, a receipt's rows). */
+export const KNOWN: { chats: ReadonlyMap<string, ChatRef> } = { chats: new Map() };
 /** Opens a chat by its ID, at its message `n` whose words are `asked` (App listens). */
 export const OPEN_EARLIER = "tazuna-earlier";
 export type OpenEarlier = { handle: string; n?: number; asked?: string };
@@ -33,6 +35,14 @@ export function chatsIn(text: string, known: ReadonlyMap<string, ChatRef>): { fr
     out.push({ from: m.index + (open && !m[1] ? open : 0), to: stop - end, handle, chat });
   }
   return out;
+}
+
+/** A message's words as a title: the chats it names by their titles, as the core has them in its lists (src/chats.rs `titled`). */
+export function titled(text: string | undefined, known: ReadonlyMap<string, ChatRef>): string | undefined {
+  if (!text || !known.size || !mayName(text)) return text;
+  let out = "", at = 0;
+  for (const x of chatsIn(text, known)) if (x.chat) { const t = x.chat.title; out += `${text.slice(at, x.from)}“${t.length > 36 ? `${t.slice(0, 35).trimEnd()}…` : t}”`; at = x.to; }
+  return out + text.slice(at);
 }
 
 const inName = (text: string, from: number, to: number) => /[/.#@:-]/.test(text[from - 1] ?? "") || /^(?:[/-]|\.\w)/.test(text.slice(to, to + 2));
@@ -104,6 +114,7 @@ export function demo() {
   const want: [string, string][] = [["as in chat k7m2p.", "chat k7m2p=k7m2p"], ["Chat K7M2P and 9xw3t", "Chat K7M2P=k7m2p|9xw3t=9xw3t"], ["see [k7m2p] (and [9xw3t)", "[k7m2p]=k7m2p|9xw3t=9xw3t"], ["do it again", ""], ["chat again", "chat again=again"],
     ["chat about it", ""], ["chat style", ""], ["chat q8w3z", "chat q8w3z=?"], ["q8w3z", ""], ["src/k7m2p.ts a-k7m2p k7m2p.rs https://x.y/k7m2p #k7m2p xk7m2p", ""], ["k7m2p: that one, k7m2p?", "k7m2p=k7m2p|k7m2p=k7m2p"], ["chat 23456", ""], ["chat k7m2p/chat 9xw3t.Then", "chat k7m2p=k7m2p|chat 9xw3t=9xw3t"], ["asinchat k7m2p", "k7m2p=k7m2p"]];
   for (const [t, w] of want) if (got(t) !== w) throw new Error(`chatsIn(${t}): ${got(t)}, wanted ${w}`);
+  if (titled("Do it as in chat k7m2p, not chat q8w3z", known) !== "Do it as in “Fix the retry”, not chat q8w3z") throw new Error(`titled: ${titled("Do it as in chat k7m2p, not chat q8w3z", known)}`);
   const ids: [string, string, string][] = [["as in chat k7m2p, 9xw3t and [q8w3z], src/ab3de.rs", "k7m2p q8w3z", "k7m2p 9xw3t q8w3z"], ["chat again about it", "", "again"], ["chat 23456 23456", "", "23456"], ["K7M2P: chat K7M2P", "k7m2p", "k7m2p"], ["", "", ""]];
   for (const [t, said, box] of ids) if (idsIn(t, true).join(" ") !== said || idsIn(t).join(" ") !== box) throw new Error(`idsIn(${t}): ${idsIn(t, true)} and ${idsIn(t)}`);
   console.log("chats ok");

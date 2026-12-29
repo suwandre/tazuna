@@ -1,5 +1,6 @@
 // What comes up from the bottom: usage, the model, where to begin, the computers, more of a conversation, a step.
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { idText } from "../src/lib/chats";
 import { usd } from "../src/lib/types";
 import { withModel } from "../src/lib/startPick";
 import { sameTalk, useApp, type Choice, type Spent } from "./app";
@@ -11,8 +12,8 @@ import { touched } from "./state";
 import { StepSheet } from "./step";
 import { can, denied, set, want, type Want } from "./tell";
 
-const Pick = ({ icon, on, sub, children, onClick, accent }: { icon?: IconName; on?: boolean; sub?: ReactNode; children: ReactNode; onClick: () => void; accent?: boolean }) => (
-  <button className={`pick ${accent ? "accent" : ""}`} aria-pressed={on} onClick={onClick}>{icon && <Icon n={icon} />}<span>{children}{sub && <small>{sub}</small>}</span>{on && <Icon n="check" w={2} />}</button>
+const Pick = ({ icon, on, sub, children, onClick, accent, off }: { icon?: IconName; on?: boolean; sub?: ReactNode; children: ReactNode; onClick: () => void; accent?: boolean; off?: boolean }) => (
+  <button className={`pick ${accent ? "accent" : ""}`} aria-pressed={on} disabled={off} onClick={onClick}>{icon && <Icon n={icon} />}<span>{children}{sub && <small>{sub}</small>}</span>{on && <Icon n="check" w={2} />}</button>
 );
 const LOW = "At 80% and 95% of 5 hours or the week, and when a balance falls under $2.";
 /** Something this phone is told of while nobody looks, on or off; why not, where it cannot be. */
@@ -109,11 +110,13 @@ function Mode({ c }: { c: string }) {
 }
 
 function More({ c, dir }: { c: string; dir: string | null }) {
-  const a = useApp(), t = a.talks.get(c), b = a.home?.running.find((r) => sameTalk(r, c)), n = touched(t?.top).files;
+  const a = useApp(), t = a.talks.get(c), b = a.home?.running.find((r) => sameTalk(r, c)), n = touched(t?.top).files, row = a.home?.list.find((r) => r.ids.includes(c) || b?.ids.some((i) => r.ids.includes(i))), id = row?.handle && idText(row.handle);
+  const copy = () => void navigator.clipboard.writeText(id!).then(() => { a.set({ sheet: null }); a.say(`Copied “${id}”. Paste it into any message.`); }, () => a.say("Your browser did not let it be copied."));
   return (<><h3>{b?.title || "This conversation"}</h3>
     {folderOf(t?.top.cwd ?? dir) !== "Chat" && <Pick icon="diff" sub={n ? `${n} file${n === 1 ? "" : "s"} by this conversation` : "Since the last commit"} onClick={() => a.go({ page: "review", c, dir }, "in")}>Changes</Pick>}
     <Pick icon="hand" sub={MODES.find(([x]) => x === t?.top.mode)?.[2] ?? "Never asks"} onClick={() => a.set({ sheet: { is: "mode" } })}>What it may do: {modeName(t?.top.mode)}</Pick>
-    <Pick icon="bars" sub={t ? `${usd(t.top.cost)} so far` : undefined} onClick={() => a.set({ sheet: { is: "use" } })}>Usage</Pick></>);
+    <Pick icon="bars" sub={t ? `${usd(t.top.cost)} so far` : undefined} onClick={() => a.set({ sheet: { is: "use" } })}>Usage</Pick>
+    <Pick icon="copy" off={!id} sub={id ?? (row ? "Your computer's tazuna is too old for it" : "After its first reply")} onClick={copy}>Copy chat ID</Pick></>);
 }
 
 export function Sheets() {

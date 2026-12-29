@@ -1,6 +1,7 @@
 // One conversation: what was said, what was done, and the box. It opens at its end; older messages come at its top.
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { askedStep, messages, readableError } from "../src/lib/fromView";
+import { memo, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { askedStep, messages, readableError, short } from "../src/lib/fromView";
+import { ask, ChatsCtx, Named, titled } from "../src/lib/chats";
 import { Markdown } from "../src/lib/markdown";
 import { attachments, usd, type Message, type ToolStep } from "../src/lib/types";
 import type { View } from "../src/lib/tazuna";
@@ -35,9 +36,13 @@ function Steps({ tools, open, set, at }: { tools: ToolStep[]; open: boolean; set
   </div>);
 }
 
-const Me = memo(({ text, queued, note, own, onBack }: { text: string; queued?: boolean; note?: string; own?: Att[]; onBack?: () => void }) => {
+const Me = memo(({ text, queued, note, own, onBack, named }: { text: string; queued?: boolean; note?: string; own?: Att[]; onBack?: () => void; named?: Extract<Message, { role: "user" }>["named"] }) => {
+  const known = useContext(ChatsCtx);
+  useEffect(() => { if (named) ask(named.chats.filter((id) => !known.has(id))); }, [named?.chats.join(), known]);
   const { text: t, files } = attachments(text), all = own ? own.map((a) => ({ id: a.id, name: a.name })) : files.map((f) => ({ id: idOf(f), name: nameOf(f) }));
-  return (<><div className={`me ${queued ? "queued" : ""}`}>{own ? text : t}{all.length > 0 && <span className={`pics ${(own ? text : t) ? "under" : ""}`}>{all.map((a) => <Pic key={a.id ?? a.name} id={a.id} name={a.name} />)}</span>}</div>
+  return (<><div className={`me ${queued ? "queued" : ""}`}><Named text={own ? text : t} />{all.length > 0 && <span className={`pics ${(own ? text : t) ? "under" : ""}`}>{all.map((a) => <Pic key={a.id ?? a.name} id={a.id} name={a.name} />)}</span>}</div>
+    {/* what went along for the chats it names: their titles are in the words */}
+    {named && <p className="cap along"><Icon n="along" size={14} />With a summary of {named.chats.length > 1 ? `those ${named.chats.length} chats` : "that chat"}, about {short(named.tokens)} tokens</p>}
     {note && <p className="cap"><Icon n="clock" size={14} />{note}{onBack && <button onClick={onBack}>Take back</button>}</p>}</>);
 });
 
@@ -63,12 +68,12 @@ function Reply({ m, live, off, c, at, now }: { m: Agent; live: boolean; off: boo
 
 export function Talk({ c, dir }: { c: string; dir: string | null }) {
   const a = useApp(), t = a.talks.get(c), off = a.state === "off", box = useRef<HTMLDivElement>(null), end = useRef(true), [far, setFar] = useState(false);
-  const b = a.home?.running.find((r) => sameTalk(r, c)), row = a.home?.list.find((r) => r.ids.includes(c));
+  const b = a.home?.running.find((r) => sameTalk(r, c)), row = a.home?.list.find((r) => r.ids.includes(c)), known = useContext(ChatsCtx);
   const v = useMemo(() => t && viewOf(t), [t]), all = useMemo(() => (v ? messages(v) : []), [v]);
   const asking = !off && v?.asking && !a.answered.has((v.asking as Asking).id) ? (v.asking as Asking) : null;
   const busy = !!v && !["Ready", "Done"].includes(v.activity) && !off, at = (id: string) => { const i = t!.blocks.findLastIndex((x) => x.kind === "tool" && x.id === id); return i < 0 ? -1 : i + t!.base; };
   const waits: (Waiting & { gone?: boolean })[] = [...a.sent.filter((w) => w.c === c).map((w) => ({ ...w, gone: true })), ...a.queue.filter((w) => w.c === c)];
-  const first = all.find((m) => m.role === "user"), title = b?.title || row?.title || (first?.role === "user" ? first.text.slice(0, 60) : waits[0]?.text.slice(0, 60)) || "New conversation", cwd = v?.cwd ?? dir;
+  const first = all.find((m) => m.role === "user"), title = titled(b?.title || row?.title || (first?.role === "user" ? first.text.slice(0, 60) : waits[0]?.text.slice(0, 60)), known) || "New conversation", cwd = v?.cwd ?? dir;
 
   const pictures = useMemo<Source>(() => ({ get: (path, most) => app.picture(c, path, most) }), [c]);
   // each message its key from its place, which stays when older ones come before it
@@ -116,7 +121,7 @@ export function Talk({ c, dir }: { c: string; dir: string | null }) {
       {t && t.base > 0 && <p className="cap mid">{off ? "Older messages are on your computer" : "Older messages"}</p>}
       <Stay>{[...all.map((m, k) => {
         const key = `m${k - s.by}`;
-        return <In key={key} way="rise">{m.role === "user" ? <Me text={m.text} queued={m.queued} note={!m.queued ? undefined : v?.activity === "Verifying" ? "Goes when this reply is done" : `${/^claude-/.test(v?.model ?? "") ? "Claude" : "The model"} reads it after this step`} />
+        return <In key={key} way="rise">{m.role === "user" ? <Me text={m.text} queued={m.queued} named={m.named} note={!m.queued ? undefined : v?.activity === "Verifying" ? "Goes when this reply is done" : `${/^claude-/.test(v?.model ?? "") ? "Claude" : "The model"} reads it after this step`} />
           : m.role === "notice" ? <p className="div"><span>{m.text}</span></p>
             : <Reply m={m} live={busy && k === last && agentLast} off={off} c={c} at={at} now={k === last && agentLast ? now : null} />}</In>;
       }), ...waits.map((w) => <In key={`w${w.id}`} way="rise"><Me text={w.text} own={w.files} queued={!w.gone} note={w.gone ? undefined : off ? "Goes when your computer is back" : a.there[w.id] != null ? `Sending ${w.files!.length > 1 ? `${w.files!.length} files` : w.files![0].name}, ${Math.round(a.there[w.id] * 100)}%` : undefined} onBack={off && !w.gone ? () => a.unsend(w) : undefined} /></In>)]}</Stay>

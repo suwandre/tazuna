@@ -12,7 +12,7 @@ import { ReviewView } from "./components/ReviewView";
 import { MAYS, mayOf, nameFrom, whenOf, whenWords, type AutoRun, type Automation, type Automations, type Draft, type When } from "./lib/automations";
 import { Palette, Shortcuts, type Action } from "./components/Palette";
 import { OPEN_EARLIER, type OpenEarlier } from "./components/Earlier";
-import { ask, ChatsCtx, useAsked, type ChatRef } from "./lib/chats";
+import { ask, ChatsCtx, KNOWN, titled as withTitles, useAsked, type ChatRef } from "./lib/chats";
 import { messageAt } from "./lib/earlier";
 import { creatorMessage, dryRun, summary, widgetData, widgetId, widgets, type UserWidget } from "./lib/widgets";
 import { footprint, load, onPaletteChange, pluginActions, safeMode, setActions, setData, unload } from "./lib/plugins";
@@ -336,7 +336,7 @@ function useCore(onDraftRejected: (draft: SendDraft) => void) {
   const called = (tid: string, v: View) => {
     // by every session the conversation has been (a change of model or a Retry goes on in a new one), as nameOf has it
     const named = [...sessionIds(v, earlier.current[tid]), live.current[tid]?.resume].map((id) => (id ? namesRef.current.get(id) : undefined)).find(Boolean);
-    return named || shortTitle(asked(v, refusedIn(tid, v))[0]) || "A conversation";
+    return named || shortTitle(withTitles(asked(v, refusedIn(tid, v))[0], KNOWN.chats)) || "A conversation";
   };
   const tell = (tid: string, v: View) => {
     if (live.current[tid]?.side) return;
@@ -1678,6 +1678,7 @@ export default function App() {
     for (const r of byId.found.values()) add(r.dir, [r]);
     return all;
   }, [sessions, pinned, removed, byId, folderNamed, farNamed, home]);
+  KNOWN.chats = chats;
   // the other computer the conversation on screen is on: named in its header, on its questions and where nothing can be sent
   // (one that is not linked any more is still named by what it was, while its conversation is on screen)
   const pcWas = useRef<Computer | null>(null), pcHere = farOf(folder) ? pcs?.list.find((c) => !c.here && c.id === farOf(folder)) ?? (pcWas.current?.id === farOf(folder) ? { ...pcWas.current!, may: "off" as const, on: false } : null) : null;
@@ -1887,7 +1888,7 @@ export default function App() {
   // this conversation's messages that wait for their time, over its box
   const laterHere = view?.session_id ? (autos?.list ?? []).filter((a) => a.on && a.talk?.id === view.session_id) : [];
   const sendLater = (text: string, when: When | null | "repeat") => {
-    const talk = view?.session_id && view.blocks.length ? { id: view.session_id, title: given ?? titleOf(asked(view, refusedIn(active, view))[0]) } : null;
+    const talk = view?.session_id && view.blocks.length ? { id: view.session_id, title: given ?? titleOf(withTitles(asked(view, refusedIn(active, view))[0], chats)) } : null;
     const on = models?.choices.find((c) => c.current);
     const d: Draft = { name: nameFrom(text), prompt: text, dir: folder, url: on?.url ?? null, key_env: on?.key_env ?? null, talk: when === "repeat" ? null : talk, when: when === "repeat" ? { kind: "weekday", time: "09:00" } : when ?? whenOf("once"), only_if: null, may: mayOf(session.mode, folder), model: session.model, effort: session.effort };
     if (when === null || when === "repeat") { openAuto({ draft: d, talk }); return; }
@@ -2088,7 +2089,7 @@ export default function App() {
   const data = widgetData(view);
   // the header: the short title, then the first message in full where it is longer (variant A of mockups/v6.html)
   // (a message the core refused and gave back is no title)
-  const firstAsked = titleFrom(asked(view, refused)[0]);
+  const firstAsked = titleFrom(withTitles(asked(view, refused)[0], chats));
   const given = nameOf(threads.find((t) => t.tid === active));
   // (the whole first sentence: cut at 60 characters, the rest after the dash began mid-phrase, "(day, topic,… — exercise),
   // then…", review 16; the header's own ellipsis cuts it where the room ends)
@@ -2171,7 +2172,7 @@ export default function App() {
       : inTauri ? [...folderNamed].map(([p, f]) => ({ name: f.name, before: f.before, path: p, open: p === folder, threads: listRows(sessions[p], f.place, p), groups: groups[p] ?? [] })) : demo.projects,
     pinned: pc ? [] : inTauri ? pinned.flatMap((r) => listRows([r], r.dir === home ? undefined : placeName(r.dir), r.dir === home ? undefined : r.dir)) : undefined,
     // a question is shown whatever the list: it holds work up, on any computer
-    open: inTauri ? [...threads.filter((t) => (farOf(t.folder) === pcAt || t.view?.asking) && (t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length)).map((t): SidebarOpen => ({ tid: t.tid, pc: pcName(t.folder), far: !!farOf(t.folder), id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(asked(t.view, refusedIn(t.tid, t.view))[0]), place: t.folder ? placeName(t.folder) : "chat",
+    open: inTauri ? [...threads.filter((t) => (farOf(t.folder) === pcAt || t.view?.asking) && (t.tid === active || asked(t.view, refusedIn(t.tid, t.view)).length)).map((t): SidebarOpen => ({ tid: t.tid, pc: pcName(t.folder), far: !!farOf(t.folder), id: listedId(t), model: t.view?.model, title: nameOf(t) ?? titleOf(withTitles(asked(t.view, refusedIn(t.tid, t.view))[0], chats)), place: t.folder ? placeName(t.folder) : "chat",
       state: t.error ? "stopped" : t.view?.asking ? "asking" : busyView(t.view) ? "working" : "idle", blank: !t.error && !asked(t.view, refusedIn(t.tid, t.view)).length })),
       ...farLive.filter((c) => farOf(c.dir) === pcAt || c.state === "asking").map((c): SidebarOpen => ({ tid: `far:${c.id}`, id: c.id, pc: pcName(c.dir), title: c.title, place: placeName(c.dir), state: c.state }))].sort((a, b) => Number(!!a.pc) - Number(!!b.pc)) : [],
     activeTid: active,
@@ -2498,7 +2499,7 @@ function turnsOf(messages: Message[]): Turn[] {
   let asked = "";
   for (const m of messages) {
     if (m.role === "user") asked = m.text;
-    else if (m.role === "agent" && m.meta) out.push({ ...m.meta, title: shortTitle(asked) || "(no message)", calls: m.meta.calls?.length, models: m.meta.calls?.flatMap((c) => c.model ?? []), in: m.meta.in ?? 0, out: m.meta.out ?? 0 });
+    else if (m.role === "agent" && m.meta) out.push({ ...m.meta, title: shortTitle(withTitles(asked, KNOWN.chats)) || "(no message)", calls: m.meta.calls?.length, models: m.meta.calls?.flatMap((c) => c.model ?? []), in: m.meta.in ?? 0, out: m.meta.out ?? 0 });
   }
   return out;
 }

@@ -1913,6 +1913,7 @@ impl Live {
         // the images the user's own words name (not the earlier messages' or a repo map's), with all that is sent
         let (mut content, notes) = if attach { user_content(text, &self.cwd) } else { (Value::Null, vec![]) };
         run.images = content.is_array();
+        run.names = went.iter().flat_map(|r| &r.chats).map(|c| (c.handle.clone(), c.title.clone())).collect();
         match content.as_array_mut().and_then(|parts| parts.last_mut()) {
             Some(t) => t["text"] = json!(sent),
             None => content = json!(sent),
@@ -7118,6 +7119,9 @@ mod tests {
         assert_eq!(cards(&live.poll()).len(), 1);
         stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
         answered(&mut live, &q);
+        // the lists say what they are called (chats.rs `titled`)
+        let log = std::fs::read_to_string(&live.runs_log).unwrap();
+        assert_eq!(serde_json::from_str::<Value>(log.lines().last().unwrap()).unwrap()["names"], json!([[a, "fix the login"], [b, "why is the refund off?"]]));
         // named again: the conversation holds it
         let q = format!("chat {a} once more");
         live.send_typed(&q).unwrap();

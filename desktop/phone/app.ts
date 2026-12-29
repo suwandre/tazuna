@@ -2,6 +2,7 @@
 import { useLayoutEffect, useReducer } from "react";
 import type { Accounts, SearchHit, View } from "../src/lib/tazuna";
 import type { StartPick } from "../src/lib/startPick";
+import { findChats } from "./core.ts";
 import { dataOf, done, ready, tidy, type Att } from "./files";
 import { forget, get, put, putTalk } from "./keep";
 import { Line, type Msg, type Pc, type State } from "./net.ts";
@@ -16,7 +17,8 @@ export type Asking = NonNullable<View["asking"]> & { id: string };
 /** How a running conversation stands (link.rs `brief`). */
 export type Brief = { id: string | null; ids: string[]; of?: string | null; dir: string; model: string; effort: string; mode: string; busy: boolean; stopping?: boolean; asking?: Asking | null; last: string; said?: string | null;
   doing?: { name: string; input: Record<string, unknown> | null } | null; ended_at?: number | null; ok?: boolean | null; secs?: number | null; files: number; title: string };
-export type Row = { id: string; ids: string[]; dir: string; title: string; at: number; n: number; model: string };
+/** `handle`: its ID, which a message can name it by (lib/chats.tsx; core 0.26 on). */
+export type Row = { id: string; ids: string[]; dir: string; title: string; at: number; n: number; model: string; handle?: string };
 export type Home = { pc: string; v: string; /** reached while tazuna is closed there too */ stays?: boolean; running: Brief[]; list: Row[]; limits?: { used: [number, number]; at?: number | null; reset?: number | null } | null; accounts?: Accounts | null; read?: number | null; reading?: boolean;
   start?: StartPick | null };
 export type Choice = { model: string; label: string; provider: string; url?: string | null; key_env?: string | null; efforts: string[]; price?: string };
@@ -359,6 +361,7 @@ class App {
 const prompts = (t: Talk, text: string) => t.blocks.filter((b) => b.kind === "prompt" && b.text.trim() === text.trim()).length;
 
 export const app = new App();
+findChats((ids) => app.ask<unknown[]>({ op: "chats", ids }));
 if (import.meta.env.DEV || location.search.includes("check")) Object.assign(window, { app });
 
 /** The app, and drawn again when it changes. */

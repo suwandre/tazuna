@@ -1083,6 +1083,11 @@ impl Host {
                 let (q, dirs) = (text(v, "q"), self.folders().iter().map(|f| f.to_string_lossy().into_owned()).collect::<Vec<_>>());
                 return self.beside(id, rid, move |b| Ok(json!(crate::search_conversations(&b, &dirs, q.trim()).unwrap_or_default())));
             }
+            // the chats a message names by their IDs, for those that are not in its list (chats.rs)
+            Some("chats") => {
+                let ids: Vec<String> = v["ids"].as_array().into_iter().flatten().filter_map(|i| i.as_str().map(str::to_ascii_lowercase)).take(200).collect();
+                return self.beside(id, rid, move |b| Ok(json!(crate::chats::reply(&b, &ids, &crate::platform::home().unwrap_or_default()))));
+            }
             Some("changes") => {
                 let folder = self.core_of(&key).and_then(|c| self.cores[&c].brief["dir"].as_str().map(PathBuf::from)).context("Your computer is still opening this conversation.");
                 match folder {
@@ -1496,7 +1501,7 @@ fn listed(base: &Path) -> Vec<Value> {
     let runs = automations::sessions(base);
     let mut rows: Vec<(u64, Value)> = crate::sessions_by_folder(base, &folders, false).into_iter().flat_map(|(f, l)| l.into_iter().map(move |e| (f, e)))
         .filter(|(_, e)| !automations::only_run(&runs, e))
-        .map(|(f, e)| (e.last_at, json!({"id": e.id, "ids": e.ids, "dir": crate::platform::plain(f), "title": if e.named { crate::short_resume_title(&e.first, true) } else { title(&e.first) }, "named": e.named, "at": e.last_at, "n": e.messages, "model": e.model}))).collect();
+        .map(|(f, e)| (e.last_at, json!({"id": e.id, "ids": e.ids, "dir": crate::platform::plain(f), "title": if e.named { crate::short_resume_title(&e.first, true) } else { title(&e.first) }, "named": e.named, "at": e.last_at, "n": e.messages, "model": e.model, "handle": crate::recall::handle(crate::recall::first_id(&e))}))).collect();
     rows.sort_by_key(|(t, _)| std::cmp::Reverse(*t));
     rows.truncate(ALL);
     rows.into_iter().map(|(_, r)| r).collect()

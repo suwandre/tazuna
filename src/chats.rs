@@ -92,9 +92,7 @@ fn known() -> std::sync::MutexGuard<'static, BTreeMap<String, (Option<&'static s
 /// This ID is the chat with this title.
 pub fn know(handle: &str, title: &str) {
     // (a backtick would end the style it is shown in)
-    let t = title.replace('`', "'").split_whitespace().collect::<Vec<_>>().join(" ");
-    let t = if t.chars().count() > 36 { t.chars().take(35).collect::<String>().trim_end().to_string() + "…" } else { t };
-    let label = format!("chat “{t}”");
+    let label = format!("chat “{}”", short(&title.replace('`', "'")));
     let mut all = known();
     if all.get(handle).is_none_or(|k| k.0 != Some(label.as_str())) {
         // ponytail: kept for good, some 60 bytes for each chat a message names
@@ -109,6 +107,24 @@ pub fn shown_in(text: &str) -> Vec<(std::ops::Range<usize>, &'static str)> {
         return vec![];
     }
     places(text).into_iter().filter_map(|(at, id, _)| Some((at, all.get(&id)?.0?))).collect()
+}
+
+/// A message's words as a title: the chats it names by their titles (`names`: runlog.rs), not by IDs that say nothing in a list.
+pub fn titled(text: &str, names: &[(String, String)]) -> String {
+    let mut out = text.to_string();
+    if !names.is_empty() {
+        for (at, id, _) in places(text).into_iter().rev() {
+            if let Some((_, t)) = names.iter().find(|(h, _)| *h == id) {
+                out.replace_range(at, &format!("“{}”", short(t)));
+            }
+        }
+    }
+    out
+}
+
+fn short(title: &str) -> String {
+    let t = title.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() > 36 { t.chars().take(35).collect::<String>().trim_end().to_string() + "…" } else { t }
 }
 
 /// A text this long is a paste, not read for IDs at each key.
@@ -313,6 +329,21 @@ pub mod tests {
 
     fn told(base: &Path, cwd: &Path, text: &str) -> Option<Recap> {
         tell(base, cwd, &named_in(text), &[], |_| None, false, true)
+    }
+
+    /// A list says the title of a chat that a message names, not its ID; a line that has none, or something else there, is as before.
+    #[test]
+    fn a_title_names_the_chat_and_not_its_id() {
+        let names = [("k7m2p".to_string(), "Fix the retry loop, and then the tests of it too".to_string()), ("9xw3t".into(), "Refund".into())];
+        assert_eq!(titled("Do it as in chat K7M2P and [9xw3t], not q8w3z", &names), "Do it as in “Fix the retry loop, and then the te…” and “Refund”, not q8w3z");
+        assert_eq!((titled("chat k7m2p", &[]), titled("again", &names)), ("chat k7m2p".into(), "again".into()));
+        let (base, here, _) = store("titles");
+        let row = |id: &str, names: Value| json!({"prompt": "Do it as in chat 9xw3t", "ts": 5, "names": names, "meta": {"session_id": id, "cwd": here}}).to_string() + "\n";
+        std::fs::write(base.join("runs.jsonl"), row("a", json!([["9xw3t", "Refund"]])) + &row("b", Value::Null) + &row("c", json!("odd")) + &row("d", json!([["9xw3t"], 3]))).unwrap();
+        let mut got: Vec<(String, String)> = crate::sessions_of(&base, &here).into_iter().map(|e| (e.id, e.first)).collect();
+        got.sort();
+        assert_eq!(got.iter().map(|g| g.1.as_str()).collect::<Vec<_>>(), ["Do it as in “Refund”", "Do it as in chat 9xw3t", "Do it as in chat 9xw3t", "Do it as in chat 9xw3t"]);
+        std::fs::remove_dir_all(&base).ok();
     }
 
     /// The rule the window's box and messages follow too (desktop/src/lib/chats.tsx `demo`).

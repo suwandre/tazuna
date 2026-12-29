@@ -70,8 +70,9 @@ async function phone(name, type, device, dark) {
     ok(`${n}: a bar of the screen's color at the top edge`, !edge, edge);
     const a = await p.evaluate(audit), low = Object.entries(a.contrast).filter(([k]) => !/^rgba\(0, 0, 0, 0\)/.test(k));
     // (a line of a change is a line: the one beside it is as good a place for a note)
-    // what a finger has to hit is 36 px high at least (44 with what is around it), and 32 wide
-    const small = await p.evaluate(() => [...document.querySelectorAll("#app button, #app input:not([type=file]), #app textarea")].filter((e) => !e.closest("[data-gone],[inert],.dl")).map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0 && r.bottom > 0 && r.top < innerHeight && (r.height < 32 || r.width < 32)).map(([e, r]) => `${e.getAttribute("aria-label") || e.textContent.slice(0, 30)} ${Math.round(r.width)}x${Math.round(r.height)}`));
+    // what a finger has to hit is 36 px high at least (44 with what is around it), and 32 wide; a chat's name in a sentence is as
+    // high as its line, as a link is, and takes a tap 9 px over and under it
+    const small = await p.evaluate(() => [...document.querySelectorAll("#app button, #app input:not([type=file]), #app textarea")].filter((e) => !e.closest("[data-gone],[inert],.dl,.tz-chat-name")).map((e) => [e, e.getBoundingClientRect()]).filter(([, r]) => r.width > 0 && r.bottom > 0 && r.top < innerHeight && (r.height < 32 || r.width < 32)).map(([e, r]) => `${e.getAttribute("aria-label") || e.textContent.slice(0, 30)} ${Math.round(r.width)}x${Math.round(r.height)}`));
     const over = await p.evaluate(() => [...document.querySelectorAll("#app .page:not([data-gone]) *")].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.right > innerWidth + 1 && !e.closest(".helds, .figs, .tz-draw, .effort, pre, .table-wrap, .cmd") && !e.parentElement.closest(".cut, .cut-left"); }).slice(0, 4).map((e) => `${e.tagName} ${e.className} ${e.textContent.slice(0, 30)} in ${e.parentElement.className}`));
     ok(`${n}: read, hit and whole`, !low.length && !small.length && !over.length && !a.clipped.length && !a.overflowX, { low, small, over, clipped: a.clipped });
   };
@@ -161,6 +162,43 @@ async function phone(name, type, device, dark) {
     ok("and is seen as one here", (await p.locator(".me .pic").count()) === 1 && (await p.locator(".me .att").count()) === 1);
     ok("the files are not in its name", (await p.locator(".ti > span").first().innerText()) === `Say hello to ${name}`, await p.locator(".ti > span").first().innerText());
     await looks("with a picture");
+
+    // its ID, copied, and a new one that names it: a title in the box and in the message, and what went along
+    const now = () => p.locator(".page:not([data-gone])"), field = () => now().locator("textarea").first(), title = `Say hello to ${name}`;
+    await p.evaluate(() => { Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (t) => { window.copied = t; } } }); });
+    await p.getByLabel("More", { exact: true }).click();
+    const copy = sheet.getByRole("button", { name: /Copy chat ID/ });
+    await wait("its ID can be copied", () => copy.isEnabled());
+    await copy.click();
+    const said = await wait("it is copied with its word", () => p.evaluate(() => window.copied)), id = said?.split(" ")[1];
+    ok("an ID of five", /^chat [a-kmnp-z2-9]{5}$/.test(said ?? ""), said);
+    await text(`Copied “${said}”`).waitFor();
+    await sleep(260);
+    await back();
+    await sleep(350);
+    await field().pressSequentially(`Do it as in ${said}`);
+    ok("the box has its title, the draft its ID", (await field().inputValue()).replaceAll("\u00a0", " ").trim().endsWith(title) && !(await field().inputValue()).includes(id) && (await p.evaluate(() => window.app.drafts[""])) === `Do it as in ${said}`, [await field().inputValue(), await p.evaluate(() => window.app.drafts[""])]);
+    await field().pressSequentially(", not as in chat q8w3z");
+    await text("No chat q8w3z on your computer").waitFor();
+    const lies = await p.evaluate(() => { const e = document.querySelector(".page:not([data-gone]) textarea"), u = document.querySelector(".page:not([data-gone]) .under"), r = e.getBoundingClientRect(), q = u.getBoundingClientRect(), a = getComputedStyle(e), b = getComputedStyle(u);
+      return [...["fontFamily", "fontSize", "lineHeight", "letterSpacing", "whiteSpace", "overflowWrap", "paddingTop", "paddingLeft", "paddingRight"].filter((k) => a[k] !== b[k]).map((k) => [k, a[k], b[k]]), ...(Math.abs(r.left - q.left) > 0.5 || Math.abs(r.top - q.top) > 0.5 || e.clientWidth !== u.clientWidth || e.scrollHeight !== u.scrollHeight ? [[r.left, q.left, r.top, q.top, e.clientWidth, u.clientWidth, e.scrollHeight, u.scrollHeight]] : [])]; });
+    ok("its mark lies under the words", !lies.length, lies);
+    await looks("a chat in the box");
+    for (let i = 0; i < ", not as in chat q8w3z".length + 1; i++) await p.keyboard.press("Backspace");
+    ok("one key takes the title whole", (await p.evaluate(() => window.app.drafts[""])) === "Do it as in ", await p.evaluate(() => window.app.drafts[""]));
+    await field().pressSequentially(said);
+    await p.getByLabel("Send", { exact: true }).click();
+    const told = await wait("the summary goes to the model", () => asked.findLast((m) => JSON.stringify(m).includes(`names another conversation by its ID, chat ${id}`)), 20_000);
+    ok("with what was said there", JSON.stringify(told).includes("Hello from the stand-in."), JSON.stringify(told).slice(-600));
+    await now().locator(".said").getByText("Hello from the stand-in.").waitFor();
+    ok("the message has its title", (await now().locator(".me .tz-chat-name").innerText()) === title, await now().locator(".me").innerText());
+    await text(/With a summary of that chat, about \d+ tokens/).waitFor();
+    await wait("and so has the screen's", async () => (await now().locator(".ti > span").first().innerText()) === `Do it as in “${title}”`, 5000);
+    await looks("a chat in a message");
+    await now().locator(".me .tz-chat-name").click();
+    await wait("a tap opens it", async () => (await now().locator(".ti > span").first().innerText()) === title);
+    await wait("whole", async () => (await now().locator(".me .pic").count()) === 1);
+    await sleep(350);
 
     // an answer with pictures, a diagram and a table: what is near comes, a large one when it is asked for, none from the web
     const web = [], end = () => p.evaluate(() => { const e = document.querySelector(".page:not([data-gone]) .scroll"); e.scrollTop = e.scrollHeight; }), last = p.locator(".page:not([data-gone]) .reply").last();

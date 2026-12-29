@@ -16,6 +16,8 @@ pub struct Run {
     pub waiting: bool,
     /// The summaries of earlier conversations that went with it, until their cards are shown (live.rs `taken`).
     pub told: Vec<crate::recap::Recap>,
+    /// The chats it names by their IDs, each with its title (chats.rs `titled`).
+    pub names: Vec<(String, String)>,
     /// Images went with its message.
     pub images: bool,
     turns: Vec<Turn>,
@@ -172,6 +174,7 @@ impl Run {
             prompt: prompt.to_string(),
             waiting: false,
             told: vec![],
+            names: vec![],
             images: false,
             turns: Vec::new(),
             sub_turns: Vec::new(),
@@ -428,6 +431,9 @@ impl Run {
         if let Some(l) = &self.lane {
             line["lane"] = l.clone();
         }
+        if !self.names.is_empty() {
+            line["names"] = json!(self.names);
+        }
         line
     }
 }
@@ -461,6 +467,9 @@ pub struct Row {
     pub cost_usd: Option<f64>,
     #[serde(deserialize_with = "as_number")]
     pub plan_cost_usd: Option<f64>,
+    /// The chats its message names by their IDs, each with its title then.
+    #[serde(deserialize_with = "as_pairs")]
+    pub names: Vec<(String, String)>,
     pub meta: Meta,
 }
 
@@ -500,6 +509,10 @@ fn as_text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::
         Value::String(s) => Some(s),
         _ => None,
     })
+}
+
+fn as_pairs<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<(String, String)>, D::Error> {
+    <Value as serde::Deserialize>::deserialize(d).map(|v| serde_json::from_value(v).unwrap_or_default())
 }
 
 fn as_count<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {

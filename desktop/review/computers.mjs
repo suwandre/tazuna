@@ -84,7 +84,11 @@ const windowOf = async (s, name, theme) => {
 
 try {
   // (the Mac said who it is; a conversation on the PC from before)
-  const first = mac.openWindow(); await until("the Mac's core", () => first.view); first.say({ op: "sync", do: "send" }); await until("it is linked", () => account.all.every((c) => c.about) || account.all[1].about); first.p.kill();
+  const first = mac.openWindow(); await until("the Mac's core", () => first.view); first.say({ op: "sync", do: "send" }); await until("it is linked", () => account.all.every((c) => c.about) || account.all[1].about);
+  // (and a chat of its own, by its ID: src/recall.rs `handle`)
+  first.say({ op: "model", ...MODEL }); first.say({ op: "send", text: "Say hello on the Mac" }); await until("a chat on the Mac", () => first.blocks.at(-1)?.kind === "done" && first.view.session_id, 20_000);
+  const mine = (() => { let h = 0xcbf29ce484222325n; for (const b of Buffer.from(first.view.session_id)) h = ((h ^ BigInt(b)) * 0x100000001b3n) & 0xffffffffffffffffn; return [0, 1, 2, 3, 4].map((i) => "abcdefghijkmnpqrstuvwxyz23456789"[Number((h >> BigInt(i * 5)) & 31n)]).join(""); })();
+  first.p.kill();
   const w = pc.openWindow(); await until("the PC's core", () => w.view);
   w.say({ op: "model", ...MODEL }); w.say({ op: "mode", mode: "auto" }); w.say({ op: "send", text: "The retry test fails about one time in ten. RETRY" });
   await until("a conversation from before", () => w.blocks.at(-1)?.kind === "done", 20_000); w.p.kill();
@@ -116,6 +120,9 @@ try {
   ok("the palette has what can be done there alone", only.every((x) => !there.includes(x)) && there.includes("Review uncommitted changes"), only.filter((x) => there.includes(x)));
   ok("and the header", !(await m.p.getByRole("button", { name: /^(Terminal|Side chat|Open the terminal)/ }).count()));
   m.sh.menu("terminal"); await until("the terminal's keys say why", () => m.has("The terminal is for the folders on this computer"));
+  // an ID of the Mac's own means nothing to the agent on the PC: it stays as written, and the box says why
+  await m.box.fill(`Do it as in chat ${mine}`); await until("the box says where that chat is", () => m.has(`Chat ${mine} is on this computer, not on PC 1`));
+  ok("and leaves the ID", (await m.box.inputValue()) === `Do it as in chat ${mine}`, await m.box.inputValue()); await m.look("5-named"); await m.box.fill("");
   // answered from the Mac
   await m.say("LONG please");
   await until("a message stands there at once", () => m.p.getByText("LONG please").last().isVisible(), 1000);

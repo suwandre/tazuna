@@ -5133,7 +5133,7 @@ impl SessionList {
         }
         let i = at.get(sid).copied().unwrap_or_else(|| {
             at.insert(sid.to_string(), out.len());
-            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: text(&r.prompt), last_at: ts, messages: 0, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() });
+            out.push(Earlier { id: sid.to_string(), ids: vec![sid.to_string()], model: String::new(), provider: String::new(), key_env: String::new(), effort: String::new(), first: chats::titled(r.prompt.as_deref().unwrap_or_default(), &r.names), last_at: ts, messages: 0, recordings: vec![], named: false, project: None, pinned: 0, pick: None, mode: Default::default() });
             last_line.push(0);
             out.len() - 1
         });
