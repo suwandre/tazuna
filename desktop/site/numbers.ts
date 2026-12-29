@@ -54,7 +54,7 @@ export type Line = [string, number, number, string, "less" | "faster" | "share" 
 const TESTS = "Hidden tests passed, eight tasks", GO = "Hidden tests passed, six harder Go tasks", RUN = "Cost of a run, fourteen tasks";
 /** The work itself, and what has to be said with it. */
 export const from: Record<string, { work: Line[]; note: string }> = {
-  "Claude Code": { work: [["Cost of the same eight tasks, Opus at low effort", 5.37, 7.39, "$", "share", true], ["Hidden tests passed on them, all four setups", 1632, 1632, "", "count"], [GO, 126, 130, "", "count"]], note: "" },
+  "Claude Code": { work: [["Cost of the same eight tasks in one-off runs, Opus at low effort", 5.37, 7.39, "$", "share", true], ["Hidden tests passed on them, all four setups", 1632, 1632, "", "count"], [GO, 126, 130, "", "count"]], note: "" },
   Codex: { work: [["Judged out of 10, GPT-6.1 Sol in both", 6.81, 6.5, "", "score"], ["Judged out of 10, GPT-6 Astra in both", 6.38, 6.88, "", "score"], ["Hidden tests passed, both models", 73, 75, "%", "score"], ["Cost of a run, GPT-6 Astra, as billed", 0.0775, 0.3473, "$", "share", true]],
     note: "Four Go tasks in October 2026, with tazuna 0.0.99 and 0.1.0. A run with Sol took tazuna 8.3 minutes and Codex 20.4; with Astra it was 17.1 and 9.7. A round with today's versions is still to come." },
   OpenCode: { work: [[TESTS, 816, 808, "", "count"], [GO, 113, 111, "", "count"], [RUN, 0.0454, 0.0477, "$", "share"]], note: "Both with DeepSeek V4.1 Flash, December 18, 2026. On the eight tasks alone OpenCode was 4% cheaper." },
