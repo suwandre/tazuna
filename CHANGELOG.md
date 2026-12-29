@@ -56,7 +56,7 @@ summary 3 of 20 answers missed something, since it leaves out the middle of a lo
 
 | | 0.26.0 | 0.27.0 |
 |---|---:|---:|
-| binary | 11,410,016 bytes | 11,509,264 bytes |
+| binary, both built here with the phone's page | 11,476,192 bytes | 11,591,968 bytes |
 | finding a named chat among 2,748 | not possible | 69 ms |
 
 ## 0.26.0 (2026-12-29): Antseed sellers by what they really cost, and whose model was checked
