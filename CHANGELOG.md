@@ -16,6 +16,28 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## 0.28.0 (unreleased): Claude's cache lasts through a break
+
+What changes for you:
+
+- **Come back from a break without paying for the whole conversation again.** Claude forgets a conversation's cache after an hour, and your next message then stores all of it again. tazuna now renews the cache of a large Claude conversation you leave open, for a break of up to about two and a half hours. A line under the last reply says what that cost.
+- Nothing is added to the conversation, and no tool runs. From 100,000 tokens of context on, with nothing running, your computer awake and your plan's use under 90%.
+- On by default. **Settings → General → Keep Claude's cache warm** or `/keep-warm off` turns it off.
+
+Two chats alike, 225,700 tokens each, left open on Opus 5.6 at low effort (`claude` 2.1.357, API prices). The message after the break:
+
+| | Break | From the cache | Stored again | Coming back cost |
+|---|---:|---:|---:|---:|
+| Not renewed | 75 min | 15,555 | 210,176 | $1.68 |
+| **Renewed after 50 and 100 minutes** | 115 min | 225,720 | 8 | **$0.14** (the two renewals $0.096, the message $0.044) |
+
+One chat each: they show that it works and what it takes. The renewals left the transcript alone, and no hook of the project ran for them.
+
+What it saves over many chats, breaks nobody came back from counted: 253 real Claude conversations of 40 days, replayed at API prices with these settings, cost 6.7% less. 88 breaks were saved, 180 were renewed for nothing, and the worst conversation
+cost $0.45 more. The last week alone, with the hours the computer really slept, cost 4.4% less. One person's way of working: with few breaks over an hour, or short conversations, there is nothing to save, and next to nothing is spent.
+
+On a plan's 5-hour meter a renewal takes at most a twelfth of what storing again takes (40 of them moved it by less than 2 points). It pays off below a fifth.
+
 ## 0.27.0 (2026-12-29): point to a chat by its ID
 
 What changes for you (desktop, terminal and phone):
