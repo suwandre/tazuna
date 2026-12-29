@@ -64,5 +64,5 @@ if (!win) {
   await types("echo $((50+5))\r"); ok("in the same shell", await is(async () => /\b55\b/.test((await lines()) ?? ""), 8000), await lines());
 }
 // taken back there: it ends here, in a sentence
-w.say({ op: "computers", do: "ours_term", id: MAC, on: false }); ok("taken back, it says so", !!(await until(`return /PC 1 gives this computer no terminal/.test(document.body.innerText)`, 9000)), await text()); await later(300); await shot("far-back");
+w.say({ op: "computers", do: "ours_term", id: MAC, on: false }); ok("taken back, it says so", !!(await until(`return /PC 1 took this terminal back\\. What ran in it has ended\\./.test(document.body.innerText)`, 9000)), await text()); await later(300); await shot("far-back");
 server.close(); server.closeAllConnections?.(); await mac.stop(); await pc.stop(); account.stop(); await end();

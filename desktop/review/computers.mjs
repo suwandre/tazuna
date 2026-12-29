@@ -116,10 +116,15 @@ try {
   await m.look("5-chat");
   // what only works beside a chat's own files is not offered
   const offered = async () => { await m.p.keyboard.press("Control+k"); const d = m.p.getByRole("dialog"); await d.waitFor(); const t = await d.innerText(); await m.p.keyboard.press("Escape"); await until("the palette is gone", async () => !(await m.p.locator("[aria-modal=true]").count())); return t; };
-  const there = await offered(), only = ["Open the terminal", "Open the browser", "Commit…", "Side chat", "Try on several models", "New conversation in a worktree", "Create a panel", "Never asks"];
-  ok("the palette has what can be done there alone", only.every((x) => !there.includes(x)) && there.includes("Review uncommitted changes"), only.filter((x) => there.includes(x)));
-  ok("and the header", !(await m.p.getByRole("button", { name: /^(Terminal|Side chat|Open the terminal)/ }).count()));
-  m.sh.menu("terminal"); await until("the terminal's keys say why", () => m.has("The terminal is for the folders on this computer"));
+  const there = await offered(), only = ["Commit…", "Side chat", "Try on several models", "New conversation in a worktree", "Create a panel", "Never asks"];
+  ok("the palette has what can be done there alone", only.every((x) => !there.includes(x)) && ["Review uncommitted changes", "Open the terminal", "Open the browser"].every((x) => there.includes(x)), only.filter((x) => there.includes(x)));
+  ok("and the header", !(await m.p.getByRole("button", { name: /^Side chat/ }).count()));
+  // the PC's terminal: asked for, a word of its own on the PC, and no is no (the shell itself, and a page of the PC's:
+  // ../../bench/browser/window/far.mjs, in the real window)
+  m.sh.menu("terminal"); await until("the terminal is asked for first", () => m.has("That goes further than its chats", { exact: false })); await m.look("5-terminal");
+  await m.p.getByRole("button", { name: "Ask PC 1" }).click(); await until("the PC's window asks for the terminal", () => dialog.isVisible() && dialog.innerText().then((t) => /terminal here\?/.test(t)));
+  ok("no key says yes to it by itself", !(await q.p.evaluate(() => document.activeElement?.textContent?.startsWith("Yes")))); await until("the Mac says where to say yes", () => m.has("Say yes on PC 1")); await q.look("5-terminal-asked"); await m.look("5-terminal-asks");
+  await dialog.getByRole("button", { name: /^No/ }).click(); await until("a no is said", () => m.has("Ask PC 1") ); await m.look("5-terminal-no"); m.sh.menu("terminal"); await until("and it folds away", async () => !(await m.has("That goes further than its chats", { exact: false })));
   // an ID of the Mac's own means nothing to the agent on the PC: it stays as written, and the box says why
   await m.box.fill(`Do it as in chat ${mine}`); await until("the box says where that chat is", () => m.has(`Chat ${mine} is on this computer, not on PC 1`));
   ok("and leaves the ID", (await m.box.inputValue()) === `Do it as in chat ${mine}`, await m.box.inputValue()); await m.look("5-named"); await m.box.fill("");

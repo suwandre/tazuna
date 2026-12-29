@@ -454,9 +454,9 @@ export default function TerminalPane({ folder, pc, onAsk, onLeave, at = "side", 
           not start beside it */}
       {(on?.ended || (failed && t.list.length > 0)) && (
         <div role="status" className="flex flex-none flex-wrap items-center gap-x-2 gap-y-1.5 rounded-[10px] border border-line-strong bg-card py-1.5 pl-3 pr-1.5 text-[12.5px] text-ink-2">
-          <span className="min-w-[150px] flex-1">{failed ? cannot(failed, pc) : on!.ended}</span>
+          <span className="min-w-[150px] flex-1">{failed ? cannot(failed, pc) : allowed ? on!.ended : `${pc!.name} took this terminal back. What ran in it has ended.`}</span>
           <span className="ml-auto flex flex-none gap-1.5">
-            <button onClick={() => { if (!failed) close(on!.id); begin(true); }} className={quietButton}>{failed ? "Try again" : "New terminal"}</button>
+            {allowed && <button onClick={() => { if (!failed) close(on!.id); begin(true); }} className={quietButton}>{failed ? "Try again" : "New terminal"}</button>}
             <button onClick={() => { if (failed) { setFailed(null); activeLive?.term.focus(); } else shut(on!.id); }} className={quietButton}>{failed ? "Dismiss" : "Close"}</button></span>
         </div>
       )}
