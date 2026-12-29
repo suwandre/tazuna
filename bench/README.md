@@ -27,6 +27,7 @@ date and protocol/sample expectations in `docs/pc_report.py`, not the generated 
 - `browser/`: the desktop app's browser. `node bench/browser/window.mjs` builds the app with its test channel (feature `probe`) and checks
   reading, pressing, typing, questions, taking over and the keyboard in the real window, for nothing; `… weight` says what a page holds in
   memory (Mac). `jobs.mjs` runs the jobs of `tasks.mjs` with a real model (Opus 5.6 low: about $0.06 each) and judges them by what the site got.
+  `sites.mjs PATH/TO/tazuna tour look5 …` counts, with a real model and a stand-in for the page, how many of the sites it was told to look at are opened in the tab, and how many only in a browser of its own.
 - `core_start.mjs PATH/TO/tazuna`: how long a conversation's core takes to be there and to go, as the desktop app starts and ends one. Runs in windows.yml on Windows and Linux.
 - `trust_check.mjs PATH/TO/tazuna`: what runs by itself in a folder tazuna is new in, with a stand-in model. Every trap is sprung once without tazuna first. Beside
   another check that holds port 8000, `MODEL_PORT=0` takes any free one (`phone_check.mjs` too).

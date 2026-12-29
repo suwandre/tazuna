@@ -28,6 +28,8 @@ struct Held {
     stopped: bool,
     /// it was ended, not only asked to: a lock it held is still there
     killed: bool,
+    /// the core goes (`Desk::end`): what a hook still does is not waited for
+    leaving: bool,
     tree: Option<Tree>,
     last: Option<Made>,
 }
@@ -137,7 +139,7 @@ impl Desk {
         if h.busy {
             return None;
         }
-        (h.busy, h.stopped, h.killed, h.tree) = (true, false, false, None);
+        (h.busy, h.stopped, h.killed, h.leaving, h.tree) = (true, false, false, false, None);
         drop(h);
         Some(Hold(self.clone()))
     }
@@ -168,8 +170,9 @@ impl Desk {
     }
 
     /// The core goes: what is at work is asked to end, and the repository is as it was before that, within 2.5 seconds. A hook
-    /// that takes longer is left to it: git is gone by then, so nothing is committed.
+    /// that takes longer is left to it: git is gone by then, so nothing is committed, and the branch and the index are back.
     pub fn end(&self) {
+        self.0.lock().unwrap().leaving = true;
         self.stop();
         let from = Instant::now();
         while self.0.lock().unwrap().busy && from.elapsed() < Duration::from_millis(2500) {
@@ -193,7 +196,7 @@ impl Desk {
         }
         let (r, w) = std::io::pipe()?;
         c.stdin(if input.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(w.try_clone()?).stderr(w);
-        let (mut child, tree) = platform::spawn_tree(&mut c)?;
+        let (mut child, tree) = platform::spawn_tree(platform::hears_ctrl_c(&mut c))?;
         drop(c); // and with it this side's end of the pipe it writes to
         {
             let mut h = self.0.lock().unwrap();
@@ -237,8 +240,10 @@ impl Desk {
             if ended.is_none() && child.try_wait()?.is_some() {
                 ended = Some(Instant::now());
             }
-            // (what a hook left running holds the pipe open. After a stop it is waited for: it may be putting files back)
-            if ended.is_some_and(|t| t.elapsed() > Duration::from_millis(500)) && (!self.stopped() || self.killed()) {
+            // (what a hook left running holds the pipe open. After a stop it is waited for: it may be putting files back. Not
+            // where the core goes: this side's own putting back has to fit in too, and the hook has its time after that)
+            let waits = { let h = self.0.lock().unwrap(); h.stopped && !h.killed && !h.leaving };
+            if ended.is_some_and(|t| t.elapsed() > Duration::from_millis(500)) && !waits {
                 break;
             }
         }
@@ -1225,15 +1230,18 @@ mod tests {
         let stopper = std::thread::spawn(move || { let start = at(); d.stop(); start });
         let v = t.go(&desk, json!({}));
         assert_eq!((&v["why"], stopper.join().unwrap().elapsed() < Duration::from_secs(20), t.0.join(".git/index.lock").exists(), t.status()), (&json!("stopped"), true, false, before.clone()), "{v}");
-        // the same where the whole core goes meanwhile: all is as before by the time it is gone
-        t.hook("pre-commit", "touch .git/at-2; sleep 60");
-        let (d, cmd) = (desk.clone(), json!({"do": "commit", "what": "all", "mark": t.review()["marks"]["all"], "message": "m", "to": "fix/x"}));
-        let (dir, at) = (t.0.clone(), runs(".git/at-2"));
-        let step = std::thread::spawn(move || answer(&dir, &cmd, &d, &|_| {}));
-        let start = at();
-        desk.end();
-        assert_eq!((start.elapsed() < Duration::from_secs(20), t.status(), t.say(&["branch"])), (true, before.clone(), "* main".into()));
-        assert_eq!(step.join().unwrap()["why"], "stopped");
+        // the same where the whole core goes meanwhile: all is as before by the time it is gone, with a hook that goes on too (a
+        // shell does, where the Ctrl+C came between two of its commands)
+        for (i, hook) in ["touch .git/at-end-0; sleep 60", "trap '' INT; touch .git/at-end-1; sleep 8"].iter().enumerate() {
+            t.hook("pre-commit", hook);
+            let (d, cmd) = (desk.clone(), json!({"do": "commit", "what": "all", "mark": t.review()["marks"]["all"], "message": "m", "to": "fix/x"}));
+            let (dir, at) = (t.0.clone(), runs(&format!(".git/at-end-{i}")));
+            let step = std::thread::spawn(move || answer(&dir, &cmd, &d, &|_| {}));
+            let start = at();
+            desk.end();
+            assert_eq!((start.elapsed() < Duration::from_secs(20), t.status(), t.say(&["branch"])), (true, before.clone(), "* main".into()), "{i}");
+            assert_eq!(step.join().unwrap()["why"], "stopped");
+        }
         // one that does not listen is ended after a while
         t.hook("pre-commit", "trap '' INT; touch .git/at-3; sleep 60; sleep 60");
         let v = t.stopped(&desk, ".git/at-3", || t.go(&desk, json!({})));

@@ -356,6 +356,9 @@ Warm paper: a calm, legible workspace for both coding and everyday questions. Ch
   scale in a line over it. Empty, it offers what to ask, the servers running on this computer and the pages of late; a page that does not open says why in words, with Try again. In the transcript a step says what was done to what
   by its name ("Clicked Add to cart"), several what they were for ("On the page: put it in the cart, 3 actions"), one that did not work "Could not click" and why; opened, the pictures it took. Its questions are the
   message box's cards (`pageAsks`, lib/onpage.ts, the same on the phone): the title is the press ("Press “Delete” on …?"), the note why it is asked, a picture of the place only where the page is not in sight.
+- Several sites (2026-12-28, `Opened` in `components/Browser.tsx`): one page stays one page, each more would hold its own memory. The sites opened in a conversation stand in a row of 24 px between the bar and the page, from the second one
+  on (one alone the address names), in the order they came, each once: 12 px, `muted`, the open one in ink on `hover`. As many as fit, the open one always among them, the rest behind "+N", whose menu lists all with their titles. A site
+  that did not open has the unplugged sign, and a click tries again. A click leads to the page last seen there. The question about several sites opened together is one: "Let tazuna work on these 5 sites?", their names under it in ink.
 - The work panel is as wide as the user drags it (the user, 2026-11-26: the Checks command and long paths were cut): its
   inner edge is a 12 px handle over the desk between it and the sheet (a near miss there moved the window), the resize
   cursor, a hairline in `line-strong` on hover, `faint` while dragged, the focus ring's `accent` (2 px) from the keyboard;

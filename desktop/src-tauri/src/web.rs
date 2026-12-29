@@ -55,6 +55,43 @@ struct Tab {
     /** what page/sound.js is called on its pages ("": never listened to), whether each new page has it from its start, and what was heard last; `signed`: the user signed in meanwhile */
     ears: String, follows: bool, heard: Vec<Kept>, listens: Option<Instant>, signed: bool,
     /** a page that plays something, and one the user wants no sound of */ loud: bool, muted: bool,
+    /** the sites opened in the conversation */ been: Vec<Been>,
+}
+
+/// A site opened in a conversation: the page it was left on, or why it did not open.
+#[derive(Clone, PartialEq)]
+struct Been { url: String, title: String, failed: String }
+/// As many of them are kept, the latest.
+const SITES: usize = 24;
+
+fn site_of(url: &str) -> String {
+    let h = host_of(url);
+    h.strip_prefix("www.").map(String::from).unwrap_or(h)
+}
+
+/// One page is open at a time, so each site opened is written down, once, in the order they came: the tab leads back to it.
+/// (A sign-in on the way is none, and a site that opened before stays when a page of it does not.) True: something is new.
+fn been(all: &mut Vec<Been>, url: &str, title: &str, failed: &str) -> bool {
+    let site = site_of(url);
+    if site.is_empty() || signing(url) { return false }
+    let new = Been { url: url.into(), title: title.chars().take(120).collect(), failed: failed.into() };
+    match all.iter_mut().find(|b| site_of(&b.url) == site) {
+        Some(b) if *b == new || !failed.is_empty() && b.failed.is_empty() => return false,
+        Some(b) => *b = new,
+        None => { all.push(new); if all.len() > SITES { all.remove(0); } }
+    }
+    true
+}
+
+/// Whether the page shown is one that came. (Edge shows a page of its own for one that did not, and it ends loading like any
+/// other, perhaps before `arrived` has written down why: `lost` is told before that.)
+fn came(t: &Tab) -> bool {
+    t.failed.is_empty() && (t.pages == 0 || t.lost != t.pages)
+}
+
+/// The page that is there now, among the sites opened.
+fn is_there(app: &AppHandle, tid: &str) {
+    if app.state::<Web>().tab(tid, |t| came(t) && been(&mut t.been, &t.url, &t.title, "")) { tell(app, tid); }
 }
 
 #[derive(Default)]
@@ -180,7 +217,8 @@ fn sites(v: &Value) -> Vec<Value> {
 fn told(t: &Tab, kept: &Value) -> Value {
     json!({"url": t.url, "title": t.title, "loading": t.loading, "back": t.back, "forward": t.forward, "failed": t.failed,
         "holder": if t.holder.is_empty() { "you" } else { t.holder }, "doing": t.doing, "size": if t.size.is_empty() { "fit" } else { &t.size },
-        "sound": if t.muted { "off" } else if t.loud { "on" } else { "" }, "picking": t.picking, "picks": t.picks, "servers": t.servers, "lately": kept["lately"].as_array().cloned().unwrap_or_default(), "sites": sites(kept)})
+        "sound": if t.muted { "off" } else if t.loud { "on" } else { "" }, "picking": t.picking, "picks": t.picks, "servers": t.servers, "lately": kept["lately"].as_array().cloned().unwrap_or_default(), "sites": sites(kept),
+        "been": t.been.iter().map(|b| json!({"url": b.url, "title": b.title, "failed": b.failed})).collect::<Vec<_>>()})
 }
 
 fn tell(app: &AppHandle, tid: &str) {
@@ -304,8 +342,9 @@ fn loaded(app: &AppHandle, tid: &str, finished: bool, url: &str) {
     std::thread::spawn(move || {
         look_again(&a, &t);
         if finished {
-            let (url, title) = a.state::<Web>().tab(&t, |t| (t.url.clone(), t.title.clone()));
-            visited(&url, &title);
+            let (url, title, came) = a.state::<Web>().tab(&t, |t| (t.url.clone(), t.title.clone(), came(t)));
+            if came { visited(&url, &title); }
+            is_there(&a, &t);
             let t2 = t.clone();
             let a2 = a.clone();
             let _ = on_main(&a, move || watch(&a2, &t2));
@@ -473,7 +512,7 @@ fn arrived(app: &AppHandle, tid: &str, before: u64, url: &str) -> Result<(), Str
             if !lost && (pages > before || now.url.split('#').next() == url.split('#').next() && pages > 0) { break }
             let host = host_of(url);
             let why = if is_local(&host) { format!("Nothing answers at {host}. Is its server running?") } else { format!("{host} could not be reached.") };
-            app.state::<Web>().tab(tid, |t| { t.loading = false; t.failed = why.clone(); t.url = url.to_string(); });
+            app.state::<Web>().tab(tid, |t| { t.loading = false; t.failed = why.clone(); t.url = url.to_string(); been(&mut t.been, url, "", &why); });
             tell(app, tid);
             return Err(why);
         }
@@ -482,6 +521,7 @@ fn arrived(app: &AppHandle, tid: &str, before: u64, url: &str) -> Result<(), Str
         if from.elapsed() > Duration::from_secs(25) { return Err(format!("{} takes too long to answer.", host_of(url))) }
     }
     look_again(app, tid);
+    is_there(app, tid);
     Ok(())
 }
 
@@ -565,7 +605,10 @@ pub fn from_window(app: &AppHandle, tid: &str, m: &Value) -> Result<(), String> 
 }
 
 fn forget(app: &AppHandle, tid: &str, host: &str) -> Result<(), String> {
-    keep(|v| { if let Some(s) = v["sites"].as_object_mut() { s.remove(host); } if let Some(l) = v["lately"].as_array_mut() { l.retain(|p| host_of(p["url"].as_str().unwrap_or_default()) != host); } });
+    // (allowed as "a.example", opened as "www.a.example")
+    let its = |url: &str| site_of(url) == host.strip_prefix("www.").unwrap_or(host);
+    keep(|v| { if let Some(s) = v["sites"].as_object_mut() { s.remove(host); } if let Some(l) = v["lately"].as_array_mut() { l.retain(|p| !its(p["url"].as_str().unwrap_or_default())); } });
+    app.state::<Web>().tabs.lock().unwrap().values_mut().for_each(|t| t.been.retain(|b| !its(&b.url)));
     // (the store is reached through a page: one is made for it if none is open)
     if !has_view(app, tid) { make(app, tid, "about:blank")?; }
     let (tx, rx) = mpsc::channel();
@@ -1258,6 +1301,22 @@ mod tests {
         for no in ["file:///etc/hosts", "javascript:alert(1)", "tauri://localhost", "x", ""] { assert!(web_url(no).is_none() && host_of(no).is_empty(), "{no}"); }
         for s in ["https://accounts.example.com/v3/x", "https://a.example/login", "https://a.example/u/sign-in?next=/", "https://a.example/oauth/authorize"] { assert!(signing(s), "{s}"); }
         for s in ["https://a.example/", "https://a.example/catalogue", "https://a.example/home?from=login", "https://ideas.example/authors"] { assert!(!signing(s), "{s}"); }
+    }
+
+    #[test]
+    fn each_site_opened_is_written_down_once() {
+        let mut all = vec![];
+        for (u, t) in [("https://www.a.example/", "A"), ("https://b.example/x?q=1", "B"), ("https://a.example/two", "A, two"), ("http://localhost:5173/", "Shop")] { assert!(been(&mut all, u, t, ""), "{u}"); }
+        let row = |all: &[Been]| all.iter().map(|b| format!("{} {}{}", b.url, b.title, b.failed)).collect::<Vec<_>>();
+        assert_eq!(row(&all), ["https://a.example/two A, two", "https://b.example/x?q=1 B", "http://localhost:5173/ Shop"], "in the order they came, on the page last seen");
+        assert!(!been(&mut all, "https://a.example/two", "A, two", "") && !been(&mut all, "https://accounts.c.example/login", "Sign in", "") && !been(&mut all, "about:blank", "", ""), "nothing new, a sign-in, no page");
+        assert!(!been(&mut all, "https://b.example/gone", "", "no answer") && been(&mut all, "https://d.example/", "", "no answer") && been(&mut all, "https://d.example/", "D", ""), "one that opened stays; one that did not may later");
+        assert_eq!(row(&all)[1..], ["https://b.example/x?q=1 B", "http://localhost:5173/ Shop", "https://d.example/ D"]);
+        (0..SITES).for_each(|i| { been(&mut all, &format!("https://n{i}.example/"), "", ""); });
+        assert!(all.len() == SITES && all[0].url == "https://n0.example/", "the latest");
+        // the page Edge shows for one that did not come is none, before the reason is written down and after
+        let page = |pages, lost, failed: &str| came(&Tab { pages, lost, failed: failed.into(), ..Tab::default() });
+        assert_eq!((page(0, 0, ""), page(3, 0, ""), page(3, 2, ""), page(3, 3, ""), page(3, 0, "no answer")), (true, true, true, false, false));
     }
 
     #[test]

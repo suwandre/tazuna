@@ -1459,7 +1459,8 @@ export default function App() {
       if (e.key !== "Escape" || (e.target as Element).closest?.(".xterm, [data-esc-own]") || escFor({ menu: !!document.querySelector(MENUS), over: true }) !== "panel") return;
       e.stopPropagation(); dismissNow.current();
     };
-    const away = (e: MouseEvent) => { if (!(e.target as Element).closest?.("[data-panel]")) dismissNow.current(); };
+    // (a menu opened in it is drawn outside of it: the press on its item shut the panel, and nothing was picked, 2026-12-28)
+    const away = (e: MouseEvent) => { if (!(e.target as Element).closest?.("[data-panel], [role=menu]")) dismissNow.current(); };
     // A timeline jump reveals the conversation, not a target left under this floating panel. The docked rail stays put.
     const jump = (e: Event) => { const i = Number((e as CustomEvent).detail); if (Number.isInteger(i) && i >= 0) dismissNow.current(); };
     window.addEventListener("keydown", key, true); window.addEventListener("mousedown", away, true);

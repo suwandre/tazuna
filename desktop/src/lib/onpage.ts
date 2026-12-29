@@ -1,11 +1,13 @@
 // What is said about a page of the web, in the window and on the phone: a step's row, what is asked, what was picked. (What
 // the window knows of the page itself, and what it asks of it: lib/browser.ts.)
 
-export type Asked = { kind: "site" | "press" | "save" | "login"; host: string; why?: string | null; shot?: string | null };
+export type Asked = { kind: "site" | "press" | "save" | "login"; host: string; /** several, asked about at once */ hosts?: string[] | null; why?: string | null; shot?: string | null };
 /** A question about a page: its title, what stands under it, and what its buttons say. `inSight`: the page is on screen;
  * `far`: asked on the phone, the page is on the computer. */
-export function pageAsks(p: Asked, what: string, inSight = false, far = false): { title: string; note: string; yes: string; no: string; always?: string; alwaysNote?: string } {
+export function pageAsks(p: Asked, what: string, inSight = false, far = false): { title: string; /** the sites, where the title does not name them */ sites?: string; note: string; yes: string; no: string; always?: string; alwaysNote?: string } {
   if (p.kind === "login") return { title: `Please sign in on ${p.host}`, note: `Do it yourself, ${far ? "in the Browser tab on your computer" : "on the page"}. tazuna does not see what you type, and goes on by itself once you are in.`, yes: "I’m in", no: "Go on without" };
+  if (p.kind === "site" && p.hosts && p.hosts.length > 1) return { title: `Let tazuna work on these ${p.hosts.length} sites?`, sites: p.hosts.join(", "), note: "It reads, clicks and types there in the Browser tab, as you if you are signed in. Before it sends, buys or deletes something it asks again.", yes: "Allow", no: "Decline",
+    always: "Always on these sites", alwaysNote: "Not asked again for any of them. Sites and sign-ins in the Browser tab takes it back" };
   if (p.kind === "site") return { title: `Let tazuna work on ${p.host}?`, note: "It reads, clicks and types there in the Browser tab, as you if you are signed in. Before it sends, buys or deletes something it asks again.", yes: "Allow", no: "Decline",
     always: "Always on this site", alwaysNote: "Not asked again for this site. Sites and sign-ins in the Browser tab takes it back" };
   if (p.kind === "save") return { title: "Save this into the project?", note: what.replace(/^./, (c) => c.toUpperCase()), yes: "Save", no: "Decline" };
@@ -48,6 +50,8 @@ export function saidOf(result: string | null | undefined, n: number): string[] {
 }
 /** Why one was not done, as the page or tazuna said it ("click: something lies over it"); null: it was. */
 export const whyNot = (a: Action, said: string): string | null => (said.startsWith(`${a.do}: `) ? said.slice(a.do.length + 2) : null);
+/** The sites a step opened, by name. */
+export const openedIn = (input: Input, result?: string | null): string[] => { const all = actionsOf(input); if (!all.some((a) => a.do === "open")) return []; const said = saidOf(result, all.length); return all.flatMap((a, i) => (a.do === "open" && said[i].match(/^opened (?:www\.)?([^\s/?#,;]+)/)?.[1]) || []); };
 const quoted = (s: string) => s.match(/“(.*?)”(?=$|[;,]| in | into | on | at | and )/)?.[1] ?? "", numberOnly = (on: Action["on"]) => on == null || /^\W?\d+\W?$/.test(String(on));
 /** What it was done to, by its name: said by the page once it is done. A number of the page's means nothing to anybody else. */
 export function targetOf(a: Action, said = ""): string {
@@ -74,8 +78,8 @@ export const NOT: Record<Does, string> = { open: "Could not open", read: "Could 
 /** A step on a page as its row says it. One thing done says itself; several say what they were for, and how many they were. */
 export function browsedSaid(input: Input, result?: string | null): { verb: string; target: string; detail?: string } {
   const all = actionsOf(input), one = all[0], what = typeof input?.for === "string" ? input.for : "", said = saidOf(result, all.length);
-  const off = said.findIndex((s, i) => !!s && whyNot(all[i], s) != null);
-  if (all.length > 1) return { verb: "On the page:", target: what || all.map((a, i) => (i === off ? "" : targetOf(a, said[i]))).filter(Boolean).slice(0, 4).join(", "), detail: off < 0 ? `${all.length} actions` : `${off} of ${all.length} actions` };
+  const off = said.findIndex((s, i) => !!s && whyNot(all[i], s) != null), done = said.filter((s, i) => !!s && whyNot(all[i], s) == null).length;
+  if (all.length > 1) return { verb: "On the page:", target: what || all.map((a, i) => (said[i] && whyNot(a, said[i]) != null ? "" : targetOf(a, said[i]))).filter(Boolean).slice(0, 4).join(", "), detail: off < 0 ? `${all.length} actions` : `${done} of ${all.length} actions` };
   if (!one) return { verb: "Used the browser", target: "" };
   return { verb: (off < 0 ? ONE : NOT)[one.do] ?? "Used the browser", target: targetOf(one, said[0]) || (one.do === "click" ? what : "") };
 }
@@ -103,5 +107,9 @@ export function demo() {
   eq([targetOf({ do: "listen" }, "listened for 3.2 s, 4 sounds were played"), targetOf({ do: "listen" }, "listened for 8 s, 1 sound was played; the user had the page for a while and gave it back"), targetOf({ do: "listen", text: "20" }, "listened for 20 s, nothing was played"), targetOf({ do: "listen" }), saidOf("1. listened for 3 s, 1 sound was played\n2. clicked “A”\n0.2 s, press on “A”: s1", 2)[1]], ["4 sounds in 3.2 s", "1 sound in 8 s", "nothing was played in 20 s", "", "clicked “A”"], "what was heard");
   eq([targetOf({ do: "read", on: "all", text: "#design" }), targetOf({ do: "read", on: "all" }), targetOf({ do: "read" }), targetOf({ do: "look", text: "Night one" }), targetOf({ do: "look", on: 3 }), targetOf({ do: "click", on: 3 }, "clicked “Save”")], ["to its end, for “#design”", "to its end", "", "of “Night one”", "", "Save"], "by its name");
   eq([browsedSaid({ do: { do: "click", on: "Buy" } }, "click: something lies over it"), browsedSaid({ do: [{ do: "open", on: "a.example" }, { do: "click", on: 12 }, { do: "look" }] }, bad).detail, whyNot({ do: "click" }, "clicked “Buy”")], [{ verb: "Could not click", target: "Buy" }, "1 of 3 actions", null], "one that did not work");
+  const tour = { do: ["a.example", "gone.example", "c.example"].flatMap((on): Action[] => [{ do: "open", on }, { do: "look" }]) }, went = "1. opened a.example\n2. looked\n3. open: gone.example could not be reached.\n(not done after that: look)\n5. opened c.example\n6. looked";
+  eq([browsedSaid(tour, went), openedIn(tour, went), browsedParts(went, 6).text], [{ verb: "On the page:", target: "a.example, c.example", detail: "4 of 6 actions" }, ["a.example", "c.example"], ""], "a site that did not open, and on to the next");
+  const many = pageAsks({ kind: "site", host: "a.example", hosts: ["a.example", "b.example"] }, ""), lone = pageAsks({ kind: "site", host: "a.example", hosts: ["a.example"] }, "");
+  eq([many.title, many.sites, many.always, lone.title, lone.sites], ["Let tazuna work on these 2 sites?", "a.example, b.example", "Always on these sites", "Let tazuna work on a.example?", undefined], "several sites in one question");
   eq([browsedSaid({ do: [{ do: "open", on: "https://a.example/" }] }, "opened a.example"), browsedSaid({ for: "the order", do: [{ do: "click", on: 1 }, { do: "read" }] }, "1. clicked “Buy”\n2. read the page")], [{ verb: "Opened", target: "a.example" }, { verb: "On the page:", target: "the order", detail: "2 actions" }], "its row");
 }

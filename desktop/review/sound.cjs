@@ -56,7 +56,7 @@ async function player(t) {
 }
 
 async function speaker(t) {
-  const n = (x) => `${t.name}: ${x}`, page = (o) => t.p.evaluate((o) => { const T = window.__TAURI_INTERNALS__, tid = [...window.__SENT__].reverse().find((x) => x[0] === 'start')[1].tid; T.emit('tazuna-browser', { tid, page: { url: 'http://localhost:5173/play?level=3', title: 'Blip', loading: false, failed: '', back: true, forward: false, holder: 'you', doing: '', size: 'fit', picking: false, picks: [], servers: [], lately: [], sites: [], ...o } }); }, o).then(() => t.wait(80));
+  const n = (x) => `${t.name}: ${x}`, page = (o) => t.p.evaluate((o) => { const T = window.__TAURI_INTERNALS__, tid = [...window.__SENT__].reverse().find((x) => x[0] === 'start')[1].tid; T.emit('tazuna-browser', { tid, page: { url: 'http://localhost:5173/play?level=3', title: 'Blip', loading: false, failed: '', back: true, forward: false, holder: 'you', doing: '', size: 'fit', picking: false, picks: [], servers: [], lately: [], sites: [], been: [], ...o } }); }, o).then(() => t.wait(80));
   await t.p.evaluate(() => dispatchEvent(new Event('tazuna-browse'))); await t.p.locator('[data-address]').waitFor();
   const button = t.p.getByRole('button', { name: 'Sound off', exact: true }), tab = t.p.getByRole('tab', { name: /Browser/ }), sign = tab.getByRole('img', { name: 'The page plays a sound' });
   await page({ sound: '' }); same(n('no speaker on a quiet page'), await button.count(), 0);
