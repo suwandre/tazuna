@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## 0.28.0 (unreleased): Claude's cache lasts through a break
+## 0.28.0 (2026-12-29): Claude's cache lasts through a break
 
 What changes for you:
 
@@ -37,13 +37,21 @@ What it saves over many chats, renewals for nothing counted: 253 real Claude con
 
 | | Saved | Renewals | Breaks saved | Breaks renewed for nothing |
 |---|---:|---:|---:|---:|
-| Every conversation stays open (the terminal, one window each) | 6.7% | 514 | 89 | 218 |
-| **The window, which closes an idle conversation when you open another** | **3.2%** | 244 | 41 | 120 |
-| The same, closed even while it still works | 2.0% | 133 | 26 | 62 |
+| Every conversation stays open (the terminal, one window each) | 6.7% | 509 | 89 | 215 |
+| **The window, which closes an idle conversation when you open another** | **3.6%** | 220 | 46 | 90 |
+| The same, closed even while it still works | 3.4% | 179 | 40 | 70 |
 
-The worst conversation cost $1.09 more. One person's way of working: with few breaks over an hour, or short conversations, there is nothing to save, and next to nothing is spent. A conversation that is closed, or that you only open to read, is never renewed.
+The worst conversation cost $0.45 more. One person's way of working: with few breaks over an hour, or short conversations, there is nothing to save, and next to nothing is spent. A conversation that is closed, or that you only open to read, is never renewed.
 
 On a plan's 5-hour meter a renewal takes at most a twelfth of what storing again takes (40 of them moved it by less than 2 points). It pays off below a fifth.
+
+Which conversations it saves on, the window's row by length: those of 16 messages and more had $17 of renewals and $173 of storing avoided. All shorter ones together had $1.06 of renewals in the 40 days and avoided nothing, and four in five of all 479 conversations never reached 100,000 tokens and had none. By the size at the break, the time of day, the week and between Opus 5.5 and 5.6 it came out ahead everywhere.
+
+Only Claude, through its own program. Other models on tazuna's own loop send and cost what they did.
+
+Fixed (desktop): tazuna said a recording of a page's sounds had gaps when nothing was missing, and could miss a real one. A page that is busy hands its sound over a little late, and that was taken for a gap. Now only sound that was really lost counts.
+
+Checked sample by sample on 48 recordings with a page held up for 150 to 1050 ms (Chromium and WebKit): the number of gaps is right in all 48, before in 22. Of the 26 whole ones 22 were said to have a gap. The Linux check of the browser failed now and then for this reason.
 
 ## 0.27.0 (2026-12-29): point to a chat by its ID
 
