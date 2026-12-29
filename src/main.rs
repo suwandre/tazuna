@@ -593,6 +593,10 @@ fn main() -> Result<()> {
         runlog::recover_open(&base); // before `-c` and the lists look for them
         sync::ran(&base);
     }
+    // by the ID its menu and `/id` copy
+    if let Some(Some(id)) = &mut a.resume && let Some(f) = chats::one(&base, id, &std::env::current_dir()?) {
+        *id = f.e.id;
+    }
     // `--resume ID`: in that conversation's folder, before anything reads this one's (a headless run stays where it is)
     let went = match &a.resume {
         Some(Some(id)) if a.path.is_none() && a.run.is_none() && a.snapshot.is_none() => continuity::go_home(&base, id)?,
@@ -840,6 +844,7 @@ fn continue_from(s: &mut Session, live: &mut live::Live, earlier: Option<std::pa
         }
     };
     if let Some(e) = whole {
+        live.reopened(); // as /resume does: /rewind goes back in it, and it knows the chats it was given
         goes_on_after(live, e);
     }
     // its subagents went with its process
@@ -2782,6 +2787,17 @@ fn app_server(a: &Args) -> Result<()> {
                                 let _ = o.flush();
                             });
                         }
+                        // chats by their IDs, for the ones a message names that stand in none of the window's lists (chats.rs)
+                        Some("chats") => {
+                            let ids: Vec<String> = cmd["ids"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_ascii_lowercase)).take(200).collect();
+                            let cwd = cwd.clone();
+                            std::thread::spawn(move || {
+                                let found = labels::dir().map_or(vec![], |b| chats::reply(&b, &ids, &cwd));
+                                let mut o = std::io::stdout().lock();
+                                let _ = writeln!(o, "{}", json!({"type": "chats", "ids": ids, "found": found}));
+                                let _ = o.flush();
+                            });
+                        }
                         // the project's hook (hooks.rs): set when `after_turn` comes (empty: none), and said back
                         Some("hook") => {
                             let note = cmd["after_turn"].as_str().and_then(|c| hooks::set_after_turn(&cwd, c).err()).map(|e| format!("{e:#}")).or_else(hooks::unreadable).unwrap_or_default();
@@ -4141,6 +4157,14 @@ fn paste_own_copy(ed: &mut editor::Editor, own: &mut Option<OwnCopy>, pasted: &s
     true
 }
 
+/// A chat's ID as a message names it.
+fn copy_id(id: &str) -> String {
+    match platform::copy_text(&format!("chat {id}")) {
+        Ok(how) => format!("copied: chat {id}{}. Paste it in any message", how.how()),
+        Err(e) => format!("copy failed: {e:#}"),
+    }
+}
+
 fn copy_note(text: &str) -> String {
     match platform::copy_text(text) {
         Ok(how) => format!("copied {} chars{}", text.chars().count(), how.how()),
@@ -4830,7 +4854,7 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
             ("wheel, PgUp", "scroll the conversation (PgDn back down)"), ("drag", "select and copy"), ("click", "a line in full"),
             ("ctrl-s", "mouse off, for the terminal's own selection")]),
         ("In a list", &[("↑ ↓, a click", "mark a row"), ("enter", "take it (or click it once more; not in /rewind)"), ("esc", "close it; so does a click outside"),
-            ("p", "in /resume: pin a conversation, or not any more"), ("tab", "in /resume: the chats of your next computer"), ("ctrl-x", "in /login: take a saved key out")]),
+            ("p", "in /resume: pin a conversation, or not any more"), ("i", "in /resume: copy its ID, to name it in a message"), ("tab", "in /resume: the chats of your next computer"), ("ctrl-x", "in /login: take a saved key out")]),
     ];
     let mut rows = vec![];
     for (head, keys) in parts {
@@ -4845,7 +4869,7 @@ fn keys_rows() -> Vec<(String, ui::Tone)> {
     for (c, what) in [
         ("model", "Pick the model and its effort"), ("effort", "The model's effort level"), ("login", "Connect a provider, or take its key out"), ("usage", "Plan use and API balance; track a provider"),
         ("resume", "Continue an earlier conversation"), ("project", "File this conversation in a project (none: out of it)"), ("rewind", "Go back to before an earlier message"), ("diff", "What this conversation changed"),
-        ("copy", "Copy last reply (or /copy code)"), ("desktop", "This conversation in the desktop app"), ("phone", "Your conversations on your phone"), ("sync", "What all your computers used, together"),
+        ("copy", "Copy last reply (or /copy code)"), ("id", "Copy this chat's ID, to name it in a message"), ("desktop", "This conversation in the desktop app"), ("phone", "Your conversations on your phone"), ("sync", "What all your computers used, together"),
         ("new", "A fresh conversation"), ("mcp", "Your MCP servers (on, off, add)"), ("boss", "A lead model directs Haiku workers"),
         ("loop", "Build TODO.md's items one run at a time"), ("vim", "Vim keys in the message box"), ("changelog", "What each tazuna version changed"),
         ("update", "Install the newest tazuna"), ("keys", "All keyboard shortcuts"),
@@ -4972,9 +4996,15 @@ impl Earlier {
 }
 
 impl Earlier {
-    /// The `/` search: its row or its project
+    /// Its ID, as copied ("chat k7m2p") or alone
+    fn matches_id(&self, id: &str) -> bool {
+        recall::handle(recall::first_id(self)) == id.trim().trim_start_matches("chat ").to_ascii_lowercase()
+    }
+
+    /// The `/` search: its row, its project or its ID
     fn matches(&self, q: &str) -> bool {
         q.is_empty() || self.row().to_ascii_lowercase().contains(q) || self.project.as_deref().is_some_and(|p| p.to_ascii_lowercase().contains(q))
+            || self.matches_id(q)
     }
 }
 
@@ -6286,6 +6316,16 @@ fn run_live(
             }
             v.menu = menu;
             v.hints = if v.menu.is_empty() { editor::suggest(token, start == 0, &s.commands, files.ready().map_or(&[][..], |f| &f[..])) } else { vec![] };
+            // a chat named by its ID: its title stands for it once it is found (chats.rs), here and in the sent message. Not in
+            // another computer's conversation: the chats it names are over there
+            let ids = if v.input != ed.text && away.is_none() { chats::unknown_in(&ed.text) } else { vec![] };
+            if let (false, Ok(base)) = (ids.is_empty(), labels::dir()) {
+                let (tx, cwd) = (status_tx.clone(), s.cwd.clone());
+                std::thread::spawn(move || {
+                    chats::learn(&base, &ids, Path::new(&cwd));
+                    let _ = tx.send(json!({"type": "tazuna_chats"}));
+                });
+            }
         }
         // from the press on (an empty range until the drag moves): the cursor cell is not drawn, so nothing shifts
         (v.input, v.cursor, v.select) = (ed.text.clone(), ed.cursor, ed.anchor.map(|a| (a.min(ed.cursor), a.max(ed.cursor))));
@@ -7775,6 +7815,7 @@ fn run_live(
                         Err(err) => v.toast = Some((format!("{err:#}"), Instant::now())),
                     }
                 }
+                KeyCode::Char('i') if !ctrl && *i < list.len() => v.toast = Some((copy_id(&recall::handle(recall::first_id(&list[*i]))), Instant::now())),
                 KeyCode::Char('r') if !ctrl && *i < list.len() => resume_name = Some(if list[*i].named { list[*i].first.clone() } else { String::new() }),
                 // pinned, or not any more: its place changes, and the selection goes with it
                 KeyCode::Char('p') if !ctrl && *i < list.len() => {
@@ -8700,6 +8741,14 @@ fn run_live(
                     v.toast = Some((note_msg, Instant::now()));
                     continue;
                 }
+                // /id: this chat's ID, for a message in any other (chats.rs)
+                if text == "/id" {
+                    let id = labels::dir().ok().zip(live.conversation_id()).and_then(|(b, c)| {
+                        sessions_of(&b, &std::env::current_dir().ok()?).into_iter().find(|e| e.ids.iter().any(|i| i == c)).map(|e| recall::handle(recall::first_id(&e)))
+                    });
+                    v.toast = Some((id.map_or("this chat gets its ID with its first reply".into(), |id| copy_id(&id)), Instant::now()));
+                    continue;
+                }
                 // /desktop: open or focus tazuna Desktop app (shared sessions in ~/.local/share/tazuna/sessions; review 24, S6)
                 // on this conversation (continuity.rs `hand_over`); one still at work goes on here, and shows there as it is
                 if text == "/desktop" {
@@ -8778,13 +8827,19 @@ fn run_live(
                             others.open(&base, None);
                             (resume_pick, resume_name, resume_file, resume_filter, resume_gone) = (Some((list, 0)), None, None, None, vec![]);
                         }
-                        id => match list.iter().find(|e| e.id.starts_with(id)) {
+                        id => match list.iter().find(|e| e.id.starts_with(id) || e.matches_id(id)) {
                             Some(e) => {
                                 new_conversation(live, &mut s, &mut v, Some(e));
                                 (git_start, changes, changes_again) = (snapshot_later(), None, false);
                                 ctx_hint = 0;
                             }
-                            None => s.apply(&json!({"type": "harness_info", "text": format!("no session {id} in this repo: /resume lists them")}), live.elapsed_ms()),
+                            None => {
+                                let text = match chats::one(&base, id, &std::env::current_dir()?) {
+                                    Some(f) => format!("chat {} is of another folder: `tazuna --resume {}` opens it there. Named in a message, it is read from here", f.handle, f.handle),
+                                    None => format!("no session {id} in this repo: /resume lists them"),
+                                };
+                                s.apply(&json!({"type": "harness_info", "text": text}), live.elapsed_ms())
+                            }
                         },
                     }
                     continue;

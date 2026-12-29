@@ -9,8 +9,10 @@
 
 use crate::recap::{self, ROOM, Recap};
 use crate::{Earlier, recall::{first_id, handle}, runlog};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::Instant;
 
 /// A chat a message names, as its card and the recordings keep it. `messages`: how many of its messages have gone to the model
 /// with this one or before it, those still being answered left out.
@@ -37,34 +39,113 @@ impl Chat {
 /// At most this many of one message's chats go as summaries; the rest are named.
 const MOST: usize = 8;
 
-/// What may be an ID in a text, each once, in order. After "chat" or "conversation" any that could be one; alone it needs a
+/// What may be an ID in a text, each once, in order (`places`).
+pub fn named_in(text: &str) -> Vec<String> {
+    let mut out = vec![];
+    for (_, id, _) in places(text) {
+        if !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+/// Where a text may name a chat, the ID in lower case, and whether "chat" stands before it. After "chat" or "conversation" any that could be one; alone it needs a
 /// digit (else it is a word) and stands in no path, address or file name. Which of them are chats, `find` says. The window's
 /// box and messages follow the same rule (desktop/src/lib/chats.tsx `chatsIn`).
-pub fn named_in(text: &str) -> Vec<String> {
+fn places(text: &str) -> Vec<(std::ops::Range<usize>, String, bool)> {
     let word = |c: char| c.is_alphanumeric() || c == '_';
-    let (mut out, mut said) = (vec![], false); // `said`: the word before was "chat", with only spaces since
+    let (mut out, mut said) = (vec![], None); // `said`: where the word before began, if it was "chat"
     let mut at = 0;
     while let Some(i) = text[at..].find(word).map(|i| at + i) {
         let end = text[i..].find(|c| !word(c)).map_or(text.len(), |n| i + n);
         let (gap, w) = (&text[at..i], &text[i..end]);
         let bracket = gap.ends_with('[');
         let gap = if bracket { &gap[..gap.len() - 1] } else { gap };
-        let named = said && !gap.is_empty() && gap.chars().all(|c| matches!(c, ' ' | '\u{a0}'));
+        let named = said.filter(|_| !gap.is_empty() && gap.chars().all(|c| matches!(c, ' ' | '\u{a0}')));
         if w.len() == 5 && w.bytes().all(|b| crate::recall::ABC.contains(&b.to_ascii_lowercase())) {
             let before = if bracket { text[..i - 1].chars().next_back() } else { text[..i].chars().next_back() };
             let after = text[end..].strip_prefix(']').unwrap_or(&text[end..]);
             let mut next = after.chars();
             let in_name = before.is_some_and(|c| "/.#@:-\\".contains(c))
                 || match next.next() { Some('/' | '-' | '\\') => true, Some('.') => next.next().is_some_and(word), _ => false };
-            let id = w.to_ascii_lowercase();
-            if (named || (!in_name && w.bytes().any(|b| b.is_ascii_digit()))) && !out.contains(&id) {
-                out.push(id);
+            if named.is_some() || (!in_name && w.bytes().any(|b| b.is_ascii_digit())) {
+                // (a bracket with no other one is the sentence's)
+                let closed = bracket && text[end..].starts_with(']');
+                out.push((named.unwrap_or(if closed { i - 1 } else { i })..end + usize::from(closed), w.to_ascii_lowercase(), named.is_some()));
             }
         }
-        said = w.eq_ignore_ascii_case("chat") || w.eq_ignore_ascii_case("conversation");
+        said = (w.eq_ignore_ascii_case("chat") || w.eq_ignore_ascii_case("conversation")).then_some(i);
         at = end;
     }
     out
+}
+
+/// What the terminal shows for a chat's ID, by the chats looked up so far: "chat “Fix the retry loop”". None: there was none at
+/// that time.
+static KNOWN: Mutex<BTreeMap<String, (Option<&'static str>, Instant)>> = Mutex::new(BTreeMap::new());
+
+fn known() -> std::sync::MutexGuard<'static, BTreeMap<String, (Option<&'static str>, Instant)>> {
+    KNOWN.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// This ID is the chat with this title.
+pub fn know(handle: &str, title: &str) {
+    // (a backtick would end the style it is shown in)
+    let t = title.replace('`', "'").split_whitespace().collect::<Vec<_>>().join(" ");
+    let t = if t.chars().count() > 36 { t.chars().take(35).collect::<String>().trim_end().to_string() + "…" } else { t };
+    let label = format!("chat “{t}”");
+    let mut all = known();
+    if all.get(handle).is_none_or(|k| k.0 != Some(label.as_str())) {
+        // ponytail: kept for good, some 60 bytes for each chat a message names
+        all.insert(handle.into(), (Some(Box::leak(label.into_boxed_str())), Instant::now()));
+    }
+}
+
+/// Where a message names a chat whose title is known, and how it is shown there.
+pub fn shown_in(text: &str) -> Vec<(std::ops::Range<usize>, &'static str)> {
+    let all = known();
+    if all.is_empty() || text.len() > LONG {
+        return vec![];
+    }
+    places(text).into_iter().filter_map(|(at, id, _)| Some((at, all.get(&id)?.0?))).collect()
+}
+
+/// A text this long is a paste, not read for IDs at each key.
+const LONG: usize = 200_000;
+
+/// The IDs in a message being written that were not looked up yet, or were no chat's a while ago.
+pub fn unknown_in(text: &str) -> Vec<String> {
+    if text.len() > LONG {
+        return vec![];
+    }
+    let (ids, all) = (named_in(text), known());
+    ids.into_iter().filter(|id| all.get(id).is_none_or(|k| k.0.is_none() && k.1.elapsed().as_secs() > 5)).collect()
+}
+
+/// Looks these up for `shown_in`.
+pub fn learn(base: &Path, ids: &[String], cwd: &Path) {
+    let found = find(base, ids, cwd);
+    found.iter().for_each(|f| know(&f.handle, &title(&f.e)));
+    let mut all = known();
+    for id in ids.iter().filter(|id| !found.iter().any(|f| f.handle == **id)) {
+        all.insert(id.clone(), (None, Instant::now()));
+    }
+}
+
+/// An ID after the word "chat" that no chat of this computer has: said while the message is written.
+pub fn missing_in(text: &str) -> Option<String> {
+    let all = known();
+    if all.is_empty() || text.len() > LONG {
+        return None;
+    }
+    places(text).into_iter().find(|(_, id, named)| *named && id.bytes().any(|b| b.is_ascii_digit()) && all.get(id).is_some_and(|k| k.0.is_none())).map(|p| p.1)
+}
+
+/// The chat whose ID this is ("k7m2p", "chat k7m2p"), for `--resume` and `/resume`.
+pub fn one(base: &Path, text: &str, cwd: &Path) -> Option<Found> {
+    let ids = match text.trim() { t if t.len() == 5 => named_in(&format!("chat {t}")), t => named_in(t) };
+    find(base, &ids, cwd).into_iter().next().filter(|_| ids.len() == 1)
 }
 
 /// A chat found by its ID, and the folder it is of.
@@ -112,6 +193,11 @@ pub fn find(base: &Path, ids: &[String], cwd: &Path) -> Vec<Found> {
         }
     }
     ids.iter().filter_map(|h| found.remove(h)).collect()
+}
+
+/// These chats as the window's lists have theirs, with their folder: for one that stands in none of them.
+pub fn reply(base: &Path, ids: &[String], cwd: &Path) -> Vec<serde_json::Value> {
+    find(base, ids, cwd).iter().map(|f| serde_json::json!({"handle": f.handle, "id": f.e.id, "first": crate::opening(&f.e.first), "named": f.e.named, "last_at": f.e.last_at, "model": f.e.model, "dir": crate::platform::plain(&f.folder)})).collect()
 }
 
 /// Whether a message names a chat of this computer.
@@ -293,7 +379,28 @@ pub mod tests {
         let log = std::fs::read_to_string(base.join("runs.jsonl")).unwrap() + &format!("{row}\nnot a line\n");
         std::fs::write(base.join("runs.jsonl"), log).unwrap();
         assert_eq!(got(&here)[0].0, "s-9");
+        let row = &reply(&base, &ids, &here)[1];
+        assert_eq!((&row["first"], &row["named"], &row["dir"], &row["handle"]), (&json!("Mine"), &json!(true), &json!(crate::platform::plain(&here.canonicalize().unwrap())), &json!(ids[1])));
         assert!(find(&base, &[], &here).is_empty() && find(&base.join("nowhere"), &ids, &here).is_empty());
+        std::fs::remove_dir_all(&base).ok();
+    }
+
+    /// What the terminal knows of an ID: looked up once, one that no chat had a while later again; `--resume` takes it too.
+    #[test]
+    fn titles_are_looked_up_for_the_box() {
+        let (base, here, _) = store("titles");
+        talk(&base, &here, "s-title-1", &[("rename the login page", "Done.")]);
+        let id = handle("s-title-1");
+        let text = format!("chat {id} and chat 2z2z2");
+        assert_eq!((unknown_in(&text), shown_in(&text).len(), missing_in(&text)), (vec![id.clone(), "2z2z2".into()], 0, None));
+        learn(&base, &unknown_in(&text), &here);
+        assert!(unknown_in(&text).is_empty());
+        assert_eq!((shown_in(&text), missing_in(&text).as_deref()), (vec![(0..10, "chat “rename the login page”")], Some("2z2z2")));
+        assert!(shown_in(&"x ".repeat(LONG)).is_empty() && unknown_in(&format!("{}chat 3z3z3", "x ".repeat(LONG))).is_empty(), "a long paste is not read at each key");
+        for t in [id.clone(), format!("chat {id}"), id.to_uppercase()] {
+            assert_eq!(one(&base, &t, &here).unwrap().e.id, "s-title-1", "{t}");
+        }
+        assert!(["", "s-title-1", "2z2z2", "0123456789"].iter().all(|t| one(&base, t, &here).is_none()));
         std::fs::remove_dir_all(&base).ok();
     }
 

@@ -1081,7 +1081,7 @@ pub fn last_limits(dir: &std::path::Path) -> Option<(f64, f64, u64, Option<u64>)
 
 /// tazuna's own slash commands, beside claude's in a session's list. Most are the terminal's (panels, switches): the
 /// window lists only the ones a sent message runs (main.rs, "complete").
-pub const OWN_COMMANDS: [&str; 39] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "hook", "jira", "keys", "login", "loop", "mcp", "mode", "model", "new", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "sync", "usage", "update", "vim"];
+pub const OWN_COMMANDS: [&str; 40] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "hook", "id", "jira", "keys", "login", "loop", "mcp", "mode", "model", "new", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "sync", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -2493,7 +2493,11 @@ impl Session {
                 self.unsent = e["unsent"].as_array().into_iter().flatten().map(s).collect();
                 self.unanswered = e["unanswered"].as_str().and_then(|_| self.no_answer_yet());
             }
-            (Some("harness_earlier"), _) => self.push(Block::Earlier(crate::recap::Recap::of(e))),
+            (Some("harness_earlier"), _) => {
+                let r = crate::recap::Recap::of(e);
+                r.chats.iter().for_each(|c| crate::chats::know(&c.handle, &c.title));
+                self.push(Block::Earlier(r));
+            }
             (Some("harness_interrupt"), _) => {
                 self.stopping = true;
                 if e["tazuna_chat"] == true {
