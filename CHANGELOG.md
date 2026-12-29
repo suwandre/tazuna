@@ -31,6 +31,10 @@ What changes for you:
 
 Measured on 2026-12-29, no paid calls. Against what buyers paid 387 offers in a week, the 98% was typically off by a factor of 1.73, the seller's own rate by 1.14. As a forecast (the rate of the seven days before against the bills of the next three, 206 offers): 1.79 against 1.34. GPT-6.2 Sol, 49 sellers: checks after 1.3 s, cache rates after 9 to 12 s the first time, at once after that.
 
+| | 0.25.0 | 0.26.0 |
+|---|---:|---:|
+| binary, both built here without the phone's page | 11,129,312 bytes | 11,195,488 bytes |
+
 ## 0.25.0 (2026-12-29): several sites in the browser
 
 What changes for you (desktop):
