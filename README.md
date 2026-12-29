@@ -24,7 +24,7 @@
     <td width="33%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/cents-dark.webp"><img alt="" src="docs/img/cents-light.webp" width="230"></picture>
       <h3>Up to 36% cheaper</h3>
-      than other agents, and up to 27% cheaper than Claude Code
+      than other agents, and up to 27% cheaper than Claude Code in one-off runs
     </td>
     <td width="33%" valign="top">
       <picture><source media="(prefers-color-scheme: dark)" srcset="docs/img/gone-dark.webp"><img alt="" src="docs/img/gone-light.webp" width="230"></picture>
@@ -40,6 +40,12 @@
 </table>
 
 Same model, same tasks, measured in December 2026. [How, and against whom](docs/BENCHMARKS.md).
+
+The 27% is from one-off runs (`tazuna --run`) on a Claude subscription, in projects without a `CLAUDE.md` or `AGENTS.md`. In projects with one, it was up to 12%.
+In everyday sessions tazuna saves less: by our estimate up to 14%, and nothing we can show in projects with one of those files. With an API key it saves less, too. [Why](docs/BENCHMARKS.md#one-off-runs-and-everyday-sessions).
+
+The memory is tazuna's with any model but Claude's:
+those run through Claude Code's own CLI, and tazuna then takes [about as much as Claude Code](docs/BENCHMARKS.md#with-a-claude-model).
 
 ## Install
 
@@ -102,15 +108,16 @@ then commit and open the pull request.
 
 ### Score and cost, next to Claude Code
 
-With the same Claude model and effort, tazuna was 18 to 27% cheaper over eight build and analysis tasks, and 4 to 16% cheaper on
-Go pull requests. A judge who didn't know whose work it read scored the two level.
+In one-off runs with the same Claude model and effort, tazuna was 18 to 27% cheaper over eight build and analysis tasks. A judge who didn't know whose work
+it read found tazuna's no worse. Those projects have no `CLAUDE.md` or `AGENTS.md`. On Go pull requests in projects that do, tazuna was 4 to 12% cheaper.
+[Everyday sessions save less](docs/BENCHMARKS.md#one-off-runs-and-everyday-sessions).
 
 ![Judge scores and total cost by model and effort. At medium effort on Opus, tazuna scored 8.56 at $10.34 versus Claude Code's 8.42 at $13.62 across 24 runs each.](docs/img/claude-0424-score-cost.png)
 
 ### Hidden tests, next to four others
 
 With the same DeepSeek model, only tazuna passed all 816 hidden tests over the eight tasks, 408 at each effort. On the Go pull requests OMP
-passed the most, and the five scored level.
+passed the most, and the five finished close together. We had used these tasks, and the twenty issues below, while building tazuna.
 
 ![Five agents running DeepSeek V4.1 Flash. At high and low effort, tazuna scored 8.46 and 8.58 on build and analysis, and passed 58 and 55 of 72 checks on the Go pull requests.](docs/img/own-loop-0424-field.png)
 
@@ -118,7 +125,7 @@ In a later round over twenty real issues, tazuna was 36% cheaper than OMP. Both 
 
 ### Memory and startup
 
-The replies came from a simulator, the same for every agent, so this measures the agents and not the models.
+The replies came from a simulator, the same for every agent, so this measures the agents and not the models. tazuna runs its own agent loop here.
 
 ![Ten CLIs on macOS and Linux. tazuna had the lowest median in 15 of 17 metrics on macOS and 14 on Linux. pi used the least idle CPU. After 100 turns tazuna held 13.5 MiB on macOS and 6.9 on Linux.](docs/img/pc0424-field.png)
 

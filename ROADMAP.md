@@ -342,6 +342,12 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-29, the saving next to Claude Code is a one-off run's (the user's yes). `--run` writes the prompt cache for five minutes (1.25 x input), live sessions for an hour (2 x). Claude Code takes an hour on a subscription and five minutes on an API key.
+  Round 0424 was all `--run` on a subscription. Its tokens priced at the hour's rate (`ranges.py`, "at one hour"): 11 to 14% less on Opus and 5% on Sonnet without agent files, 6 to 16% dearer with them. Both at five minutes (one-off runs on an API key):
+  10 to 11% and 4% less, 7 to 15% dearer. The pages say "in one-off runs" and give the estimate beside it. Round 0240 measures it (`bench/realwork/round-0240`, rules first) and its figures become the main ones, also if they are smaller.
+- 2026-12-29, what we say about Claude Code (an AI engineer's review, checked against round 0424's rows; the user's yes). The saving is given twice, 18 to 27% without a `CLAUDE.md` or `AGENTS.md` and 4 to 12% with one, because many projects have one and
+  the repo profile there sends 7 to 20% more input than Claude Code. "Level" is said only where the whole 95% range is inside 0.75, "no worse" where it stays above -0.75 (`bench/realwork/round-0424/ranges.py`). The pages say that all tasks were used while
+  building tazuna, and that the small memory is the own loop's. Next: a round on unseen tasks, half of them with agent files, rules written first and never tuned on; and where the repo profile's extra input comes from.
 - 2026-12-28, what a folder may run by itself. A project's own checks ran in any folder, a stranger's just cloned included. Now they wait for one yes where tazuna is new; every folder it has worked in counts as said, and so does an empty
   one, so that nobody is asked about their own projects. Not put into the trust prompt: that one is for hooks, skills and servers, and most projects have none. Where a repository's git settings start programs, git is off rather than
   run with those settings overridden: a filter that encrypts would then let a commit through in the clear.
