@@ -92,9 +92,9 @@ const dollars = (typed: string) => typed.trim().replace(/^\$\s*/, "").replace(/^
 const amountText = (n: number) => n.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 });
 
 /** The settings the core keeps, each as one word: what was asked and what came back are compared by it. */
-type Kept = "route" | "data" | "compact" | "reasoning" | "recall" | "cap";
+type Kept = "route" | "data" | "compact" | "reasoning" | "recall" | "warm" | "cap";
 const keptNow = (x: Settings): Record<Kept, string> => ({ route: x.route ? "on" : "off", data: x.data_any ? "any" : "trusted", compact: x.autocompact == null ? "default" : String(x.autocompact),
-  reasoning: x.reasoning_as_text === "off" ? "off" : "auto", recall: x.recall === false ? "off" : "on", cap: x.spend_cap == null ? "none" : String(x.spend_cap) });
+  reasoning: x.reasoning_as_text === "off" ? "off" : "auto", recall: x.recall === false ? "off" : "on", warm: x.keep_warm === false ? "off" : "on", cap: x.spend_cap == null ? "none" : String(x.spend_cap) });
 
 /** What was typed and not saved when Settings closed: there again when it opens (a key never is). */
 const left: { cap?: string; hook?: { cwd: string; text: string }; server?: { name: string; target: string } } = {};
@@ -583,6 +583,10 @@ export function SettingsView({ onClose: shut, focus, items = [], onEnable, onEdi
                 <Segmented label="Auto-compact" value={waiting.compact ?? keptNow(st).compact}
                   options={[["default", "Default"], ...[...new Set([50, 70, 80, 90, ...(st.autocompact != null ? [st.autocompact] : [])])].sort((a, b) => a - b).map((p) => [String(p), `${p}%`] as const)]}
                   onChange={(v) => keep("compact", v, () => core.setAutocompact(v === "default" ? null : Number(v)))} />
+              </Row>}
+              {st.keep_warm !== undefined && <Row title="Keep Claude's cache warm" note={<>Leave a large conversation open and its cache lasts about 2½ hours instead of one, so coming back doesn't store it all again. Uses a little of your plan or API credit.{notSaved("warm")}</>}>
+                {saving("warm")}
+                <Switch label="Keep Claude's cache warm" on={(waiting.warm ?? keptNow(st).warm) === "on"} onChange={(on) => keep("warm", on ? "on" : "off", () => core.setKeepWarm(on))} />
               </Row>}
               {st.reasoning_as_text !== undefined && <Row title="Send earlier reasoning back as text" note={<>Faster and cheaper; slightly less thorough.{notSaved("reasoning")}</>}>
                 {saving("reasoning")}

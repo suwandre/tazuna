@@ -232,6 +232,8 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   recall?: boolean;
   /** a model that listens for those that cannot hear (absent: a core before it) */
   ears?: Ears | null;
+  /** whether a paused Claude conversation's cache is kept warm (absent: a core before it) */
+  keep_warm?: boolean;
   /** core 0.11 on: why the last setting sent was not kept (said once); why keys.json cannot be read; the model in use is not
    * one the data policy lets see the code, so nothing is sent */
   unsaved?: string | null; keys_error?: string | null; model_blocked?: boolean };
@@ -518,6 +520,8 @@ export const core = {
   setSpendCap: (value: number | null) => to("op", { msg: { op: "spend_cap", value } }),
   /** Claude's auto-compact threshold, a percent (null: Claude's default); taken as each claude process starts */
   setAutocompact: (value: number | null) => to("op", { msg: { op: "autocompact", value } }),
+  /** a paused Claude conversation's cache kept warm: every open conversation follows it */
+  setKeepWarm: (on: boolean) => to("op", { msg: { op: "keep_warm", on } }),
   /** reasoning as text where a provider drops it: auto (the default), off or on; taken as each own-loop engine starts */
   setRecall: (on: boolean) => to("op", { msg: { op: "recall", on } }),
   /** who listens: played a test sound first (the answer is the next settings) */

@@ -714,6 +714,33 @@ pub fn route_on() -> bool {
     route_file().and_then(|f| std::fs::read_to_string(f).ok()).is_none_or(|t| t.trim() != "off")
 }
 
+/// Where the switch for keeping a paused conversation's cache warm is kept (Settings: "Keep Claude's cache warm", /keep-warm,
+/// the app-server's `keep_warm` op): "off", missing for on.
+pub fn keep_warm_file() -> Option<PathBuf> {
+    crate::platform::home().map(|h| h.join(".config/tazuna/keep-warm"))
+}
+
+/// Whether a paused Claude conversation's cache is kept warm (`Live::keep_warm`): on until switched off, for the open
+/// conversations too. TAZUNA_KEEP_WARM (0 or 1) goes before it.
+pub fn keeps_warm() -> bool {
+    keeps_warm_in(std::env::var("TAZUNA_KEEP_WARM").ok().as_deref(), keep_warm_file().and_then(|f| std::fs::read_to_string(f).ok()).as_deref())
+}
+
+fn keeps_warm_in(env: Option<&str>, file: Option<&str>) -> bool {
+    !matches!(env.or(file).map(str::trim), Some("0" | "off"))
+}
+
+/// The total in claude's `get_session_cost` ("Estimated cost:        $0.0418"): the first amount in dollars.
+fn cost_said(text: &str) -> Option<f64> {
+    let n: String = text.split_once('$')?.1.chars().take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ',')).filter(|c| *c != ',').collect();
+    n.trim_end_matches('.').parse().ok()
+}
+
+/// Whether one of claude's settings `files` has a hook for the end of a subagent. A side question ends with it too (2.1.357).
+fn hears_subagents(files: &[PathBuf]) -> bool {
+    files.iter().any(|f| std::fs::read_to_string(f).is_ok_and(|t| t.contains("\"SubagentStop\"")))
+}
+
 /// Where the reasoning-as-text setting is kept (Settings: "Send earlier reasoning back as text"; the app-server's
 /// `reasoning_as_text` op writes it): "off" or "on", missing for auto (engine.rs `AsText`).
 pub fn reasoning_as_text_file() -> Option<PathBuf> {
@@ -1110,6 +1137,13 @@ pub struct Live {
     desk: std::sync::Arc<crate::browse::Desk>,
     pub left_out: Vec<String>,
     requests_sent: u64,
+    /// The cache of this conversation being kept warm (`keep_warm`): the request that is out, since when (Unix ms), and what
+    /// storing the conversation again would cost.
+    warming: Option<(String, u64, Option<f64>)>,
+    /// Not again in this process: the cache was gone all the same, or what it cost cannot be read.
+    warm_off: bool,
+    /// When it was last looked at whether to: the settings' files are not read ten times a second.
+    warm_looked: Option<Instant>,
     /// Commands claude started that have not finished: claude wakes up again for background ones, so the session is
     /// not idle until they are done. Each with the subagent that started it, if one did: nobody wakes up for a shell
     /// that outlives its subagent, so it stops counting when the subagent ends (a search a subagent left running held a
@@ -1350,6 +1384,9 @@ impl Live {
             desk: Default::default(),
             left_out: vec![],
             requests_sent: 0,
+            warming: None,
+            warm_off: false,
+            warm_looked: None,
             tasks_done: None,
             diag_dir: None,
             project_instructions: true,
@@ -3220,6 +3257,14 @@ impl Live {
                             self.last_assistant = Some(u.to_string()); // where a conversation rewind resumes
                         }
                     }
+                    // claude has begun the side question that keeps the cache warm: nothing to show
+                    if e["subtype"] == "control_request_progress" && e["request_id"].as_str().is_some_and(|r| r.starts_with("warm-")) {
+                        continue;
+                    }
+                    if e["type"] == "control_response" && e["response"]["request_id"].as_str().is_some_and(|r| r.starts_with("warm-") || r.starts_with("warmed-")) {
+                        out.extend(self.warm_answer(&e["response"]));
+                        continue;
+                    }
                     // answers to /rewind's file requests
                     if e["type"] == "control_response" {
                         let rid = e["response"]["request_id"].as_str().unwrap_or_default();
@@ -3460,6 +3505,7 @@ impl Live {
                 }
             }
         }
+        self.warm_late();
         if self.interrupting.is_some_and(|t| t.elapsed().as_secs() >= 3) {
             // the restart drops claude's queue: what waited in it comes back to the box first (design review 13)
             for text in self.drop_queued() {
@@ -3475,6 +3521,87 @@ impl Live {
             out.extend(self.send_held());
         }
         out
+    }
+
+    /// Keeps the cache of a conversation at rest for another hour, where the session says it is time (session.rs `warm_due`;
+    /// `store`: what storing it all again would cost; `wanted`: the setting). A side question (claude's /btw) on the running
+    /// process: its request begins with the conversation as it is cached, so it reads the cache and thereby renews it; it has
+    /// no tools, and neither the conversation nor its transcript has it (tried on 2.1.357, 2026-12-29).
+    pub fn keep_warm(&mut self, store: Option<f64>, wanted: impl FnOnce() -> bool) {
+        // (not `idle`: a server left running in the background is no reason to let the cache go)
+        let at_rest = self.runs.is_empty() && !self.verifying && self.held.is_empty() && self.pending.is_empty() && self.handoff.is_none();
+        if self.warming.is_some() || self.warm_off || !at_rest || self.provider.is_some() || self.own_engine || self.mode == "headless" || self.alone.is_some()
+            || self.warm_looked.is_some_and(|t| t.elapsed().as_secs() < 20)
+        {
+            return;
+        }
+        self.warm_looked = Some(Instant::now());
+        // nor where someone's hook would tell of a subagent that ended, with nobody at work
+        if !wanted() || hears_subagents(&self.claude_settings()) {
+            return;
+        }
+        self.ask_warm("warm", json!({"subtype": "side_question", "question": "Reply only: ok"}), store);
+    }
+
+    /// One of `keep_warm`'s two requests to claude over its control channel; `warming` until it is answered.
+    fn ask_warm(&mut self, tag: &str, request: Value, store: Option<f64>) {
+        self.requests_sent += 1;
+        let id = format!("{tag}-{}", self.requests_sent);
+        let req = json!({"type": "control_request", "request_id": id, "request": request});
+        let went = self.stdin.as_mut().is_some_and(|i| writeln!(i, "{req}").and_then(|()| i.flush()).is_ok());
+        self.warming = went.then(|| (id, wall_now(), store));
+    }
+
+    /// No answer within a minute (offline, a Mac that fell asleep on it): the request is taken back. claude would go on
+    /// trying, and once the cache is gone that stores all of it again with nobody there. By the wall clock: right as the Mac
+    /// wakes. While there is time left it is asked anew.
+    fn warm_late(&mut self) {
+        if let Some((id, ..)) = self.warming.take_if(|w| wall_now().saturating_sub(w.1) > 60_000) && let Some(i) = self.stdin.as_mut() {
+            let _ = writeln!(i, "{}", json!({"type": "control_cancel_request", "request_id": id})).and_then(|()| i.flush());
+        }
+    }
+
+    /// The settings files claude reads here (`setting_sources`).
+    fn claude_settings(&self) -> Vec<PathBuf> {
+        let from = self.setting_sources();
+        let user = std::env::var_os("CLAUDE_CONFIG_DIR").map(PathBuf::from).or_else(|| crate::platform::home().map(|h| h.join(".claude")));
+        let user = user.filter(|_| from.contains("user")).map(|d| d.join("settings.json"));
+        let here = from.contains("project").then(|| ["settings.json", "settings.local.json"].map(|f| self.cwd.join(".claude").join(f)));
+        user.into_iter().chain(here.into_iter().flatten()).collect()
+    }
+
+    /// claude's answers to `keep_warm`: to the side question, then to what the process has cost by now, which says whether
+    /// the cache was read. One that was gone was stored again at some forty times the price: never twice.
+    fn warm_answer(&mut self, answer: &Value) -> Option<(f64, Value)> {
+        let r = &answer["response"];
+        // (none, or another one: it was taken back)
+        let (id, _, store) = self.warming.take_if(|w| answer["request_id"] == w.0.as_str())?;
+        if id.starts_with("warm-") {
+            // (`synthetic`: claude's own words in place of an answer, such as a limit that is reached)
+            if answer["subtype"] == "success" && r["synthetic"] != true {
+                self.ask_warm("warmed", json!({"subtype": "get_session_cost"}), store);
+                return None;
+            }
+            // (it counts as one of a pause's two: session.rs)
+            let why = answer["error"].as_str().or(r["response"].as_str()).unwrap_or("claude did not answer");
+            return Some(self.record(json!({"type": "harness_warm", "kept": false, "why": why})));
+        }
+        // a message sent meanwhile: what it costs is in the total too, and its own call renews the cache
+        if !self.runs.is_empty() {
+            return Some(self.record(json!({"type": "harness_warm", "kept": true})));
+        }
+        let usd = r["text"].as_str().and_then(cost_said).map(|c| (c - self.proc_cost).max(0.0));
+        // (claude gives the total in cents once it is over half a dollar: a cent off is no miss)
+        let read = usd.is_some_and(|u| store.is_none_or(|s| u < s / 4.0 + 0.01));
+        self.warm_off = !read; // (no amount to go by: not again either)
+        if let Some(u) = usd {
+            // on the run whose cache it keeps: no run of its own in the lists, and the next one does not count it
+            self.proc_cost += u;
+            if let Some(id) = self.last_run.clone() {
+                self.book(&id, u);
+            }
+        }
+        Some(self.record(json!({"type": "harness_warm", "kept": read || usd.is_none(), "usd": usd, "store_usd": store})))
     }
 
     /// claude says the front run is done: verify it, or end it.
@@ -3865,18 +3992,21 @@ impl Live {
         let add = e["add"].as_f64().unwrap_or(0.0);
         match self.settling.remove(i).1 {
             None => if let Some(run) = self.runs.front_mut() { run.add_late(add) },
-            Some(id) => {
-                for l in self.logs.iter_mut().chain(&mut self.last_log).filter(|l| l["id"] == id.as_str()) {
-                    runlog::add_to(l, add);
-                }
-                runlog::amend(&self.runs_log, &id, add);
-            }
+            Some(id) => self.book(&id, add),
         }
         // `--run` prints its last result
         if let Some(r) = self.last_result.as_mut().filter(|r| r["tazuna_settling"] == e["of"]) {
             r["tazuna_basis"] = e["tazuna_basis"].clone();
             r.as_object_mut().map(|r| r.remove("tazuna_settling"));
         }
+    }
+
+    /// More was spent on run `id`, which has ended: in its line of the log.
+    fn book(&mut self, id: &str, add: f64) {
+        for l in self.logs.iter_mut().chain(&mut self.last_log).filter(|l| l["id"] == id) {
+            runlog::add_to(l, add);
+        }
+        runlog::amend(&self.runs_log, id, add);
     }
 
     /// A run's cost is still on its way.
@@ -3901,8 +4031,9 @@ impl Live {
 
     fn append_log(&self, line: &Value) {
         // one write per line: parallel tazuna runs append to the same log without interleaving. Room at the end of one whose
-        // cost comes later (runlog.rs `amend`)
-        let room = if self.settling.iter().any(|s| s.1.as_deref() == line["id"].as_str()) { runlog::ROOM } else { "" };
+        // cost comes later, or grows as its cache is kept warm (runlog.rs `amend`)
+        let grows = self.provider.is_none() && self.mode != "headless";
+        let room = if grows || self.settling.iter().any(|s| s.1.as_deref() == line["id"].as_str()) { runlog::ROOM } else { "" };
         if let Err(e) = runlog::append(&self.runs_log, &format!("{line}{room}")) {
             eprintln!("run log: {e}");
         } else if let Some(base) = self.runs_log.parent() {
@@ -3984,8 +4115,8 @@ impl Live {
         // a call's start and a reply's end carry the wall clock too (`w`, Unix ms): `t` is an Instant's, which stands still
         // while the Mac sleeps, so the file's stamp plus `t` lagged by every sleep since the process began (3 to 35 hours in
         // real recordings), and a reopened conversation read its warm cache as cold (main.rs last_call_in) and dated its
-        // replies hours early (main.rs read_back)
-        let w = (e["type"] == "result" || (e["type"] == "stream_event" && e["event"]["type"] == "message_start"))
+        // replies hours early (main.rs read_back). So does a cache kept warm, which is a call too (`keep_warm`)
+        let w = (e["type"] == "result" || e["type"] == "harness_warm" || (e["type"] == "stream_event" && e["event"]["type"] == "message_start"))
             .then(|| SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64));
         // one write a line: `writeln!` with a Value wrote each of its pieces on its own, a syscall each, for every token
         // streamed (7% of the UI's busy time while a reply streamed, 0.4.10's profile)
@@ -4511,6 +4642,7 @@ impl Live {
             let _ = tx.send((g, Msg::Exited(err)));
         });
         self.stdin = child.stdin.take();
+        (self.warming, self.warm_off) = (None, false);
         crate::platform::claude_runs(claude.then(|| child.id()));
         self.child = Some(child);
         self.own_engine = !claude;
@@ -6594,6 +6726,184 @@ mod tests {
         assert_eq!(live.restart_with("explorer on".into()).unwrap().1["cold"], true);
         assert_eq!(live.set_connectors(false).unwrap().1["cold"], true, "claude restarts with other tools");
         std::fs::remove_file(&live.rec_path).ok();
+    }
+
+    /// A conversation at rest on the stand-in, one reply in: $1.00 so far, its line in the run log.
+    #[cfg(unix)]
+    fn at_rest(name: &str) -> (Live, PathBuf) {
+        let (mut live, dir) = stub::live(name);
+        live.send("go").unwrap();
+        stub::started(&dir);
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 1.0}));
+        live.poll();
+        assert!(live.idle());
+        (live, dir)
+    }
+
+    /// claude's answer to the newest request tazuna sent under `tag`, and what `poll` makes of it.
+    #[cfg(unix)]
+    fn answer_warm(live: &mut Live, tag: &str, subtype: &str, response: Value) -> Vec<Value> {
+        let mut r = json!({"subtype": subtype, "request_id": format!("{tag}-{}", live.requests_sent)});
+        r[if subtype == "error" { "error" } else { "response" }] = response;
+        stub::feed(live, json!({"type": "control_response", "response": r}));
+        live.poll().into_iter().map(|(_, e)| e).collect()
+    }
+
+    /// A paused conversation's cache is kept by a side question, never by a message: what it cost goes on the last reply's line
+    /// in the run log (no line of its own, so the lists stay as they are) and not on the next reply's.
+    #[cfg(unix)]
+    #[test]
+    fn a_side_question_keeps_the_cache_warm() {
+        let (mut live, dir) = at_rest("warm");
+        live.keep_warm(Some(1.59), || true);
+        assert!(stub::sent(&dir, "side_question") && live.idle(), "asked, with nothing running");
+        let asked = live.requests_sent;
+        live.warm_looked = None;
+        live.keep_warm(Some(1.59), || true);
+        assert_eq!(live.requests_sent, asked, "one at a time");
+        stub::feed(&live, json!({"type": "system", "subtype": "control_request_progress", "request_id": format!("warm-{asked}"), "status": "started"}));
+        assert!(live.poll().is_empty(), "its start is nothing to show");
+        assert!(answer_warm(&mut live, "warm", "success", json!({"response": "ok", "synthetic": false})).is_empty());
+        assert!(stub::sent(&dir, "get_session_cost"), "then what it cost");
+        let said = answer_warm(&mut live, "warmed", "success", json!({"text": "Estimated cost:        $1.04\nTotal duration (API):  1s\n"}));
+        assert!(said.len() == 1 && said[0]["type"] == "harness_warm" && said[0]["kept"] == true && (said[0]["usd"].as_f64().unwrap() - 0.04).abs() < 1e-9 && said[0]["store_usd"] == 1.59, "{said:?}");
+        let log = || std::fs::read_to_string(dir.join("runs.jsonl")).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["cost_usd"].as_f64().unwrap()).collect::<Vec<_>>();
+        assert_eq!(log(), [1.04], "on the reply it follows");
+        // a second time, then the next message: its own cost alone
+        live.warm_looked = None;
+        live.keep_warm(Some(1.59), || true);
+        assert_eq!(live.requests_sent, asked + 2);
+        answer_warm(&mut live, "warm", "success", json!({"response": "ok"}));
+        answer_warm(&mut live, "warmed", "success", json!({"text": "Estimated cost: $1.08"}));
+        live.send("and now?").unwrap();
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 1.3}));
+        live.poll();
+        assert!(log().iter().zip([1.08, 0.22]).all(|(a, b)| (a - b).abs() < 1e-6) && log().len() == 2, "{:?}", log());
+        // the recording keeps when it was, for the conversation opened again (main.rs last_call_in)
+        let rec = std::fs::read_to_string(&live.rec_path).unwrap();
+        assert!(rec.lines().filter(|l| l.contains("harness_warm")).all(|l| serde_json::from_str::<Value>(l).unwrap()["w"].as_u64().is_some_and(|w| w > 0)));
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Not where it would do harm or nothing: switched off, a run at work, a question open, another program's model, a script's
+    /// or an automation's run, a hook that hears of subagents. Looked at every 20 seconds, not at every poll.
+    #[cfg(unix)]
+    #[test]
+    fn the_cache_is_left_alone_where_it_should_be() {
+        type Set = fn(&mut Live);
+        let cases: [(&str, Set); 7] = [("the own loop", |l| l.provider = Some(("https://x".into(), "K".into()))), ("--run", |l| l.mode = "headless"),
+            ("an automation", |l| l.alone = Some("read".into())), ("a run", |l| { l.send("more").unwrap(); }), ("a question", |l| l.pending.push_back(json!({}))),
+            ("a hook", |l| {
+                l.profile = Profile::Repo;
+                l.user_settings = false;
+                std::fs::create_dir_all(l.cwd.join(".claude")).unwrap();
+                std::fs::write(l.cwd.join(".claude/settings.local.json"), r#"{"hooks": {"SubagentStop": []}}"#).unwrap();
+            }), ("just looked", |l| l.warm_looked = Some(Instant::now()))];
+        let (mut live, dir) = at_rest("warm-off");
+        live.keep_warm(None, || false);
+        assert!(live.warming.is_none(), "switched off");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+        for (what, set) in cases {
+            let (mut live, dir) = at_rest(&format!("warm-{}", what.replace(' ', "-")));
+            set(&mut live);
+            let before = live.requests_sent;
+            live.keep_warm(None, || true);
+            assert!(live.warming.is_none() && live.requests_sent == before, "{what}");
+            drop(live);
+            std::fs::remove_dir_all(&dir).ok();
+        }
+        // a hook that another profile does not load, and a command left running in the background: kept warm
+        let (mut live, dir) = at_rest("warm-server");
+        std::fs::create_dir_all(dir.join(".claude")).unwrap();
+        std::fs::write(dir.join(".claude/settings.json"), r#"{"hooks": {"SubagentStop": []}}"#).unwrap();
+        live.profile = Profile::Lean;
+        stub::feed(&live, json!({"type": "system", "subtype": "task_started", "task_id": "b1", "task_type": "local_bash", "description": "npm run dev"}));
+        live.poll();
+        assert!(!live.idle());
+        live.keep_warm(None, || true);
+        assert!(live.warming.is_some());
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// What did not work: a cache that was gone (stored again, at forty times the price) and a cost that cannot be read are not
+    /// tried again by the same process; a claude that does not know the request or a limit that is reached cost nothing, and
+    /// count as one try. A message sent meanwhile takes the cost with it.
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_that_cannot_be_kept_is_not_tried_twice() {
+        let ok = json!({"response": "ok"});
+        for (what, subtype, first, cost, kept, usd, again) in [("unknown", "error", json!("Unsupported control request subtype: side_question"), "", false, None, true),
+            ("a limit", "success", json!({"response": "You've hit your limit", "synthetic": true}), "", false, None, true),
+            ("a miss", "success", ok.clone(), "Estimated cost: $2.61", false, Some(1.61), false), ("other words", "success", ok.clone(), "Cost: unknown", true, None, false)] {
+            let (mut live, dir) = at_rest(&format!("warm-no-{}", what.replace(' ', "-")));
+            live.keep_warm(Some(1.59), || true);
+            let mut said = answer_warm(&mut live, "warm", subtype, first);
+            if said.is_empty() {
+                said = answer_warm(&mut live, "warmed", "success", json!({"text": cost}));
+            }
+            assert!(said.len() == 1 && said[0]["kept"] == kept, "{what}: {said:?}");
+            assert_eq!(said[0]["usd"].as_f64().map(|u| (u * 100.0).round() / 100.0), usd, "{what}");
+            (live.warm_looked, live.requests_sent) = (None, 90);
+            live.keep_warm(Some(1.59), || true);
+            assert_eq!(live.requests_sent > 90, again, "{what}: again");
+            // a process of its own (a model picked, the conversation opened again) starts over
+            live.restart_with("explorer on".into()).unwrap();
+            live.send("on").unwrap();
+            assert!(!live.warm_off && live.warming.is_none(), "{what}");
+            drop(live);
+            std::fs::remove_dir_all(&dir).ok();
+        }
+        let (mut live, dir) = at_rest("warm-meanwhile");
+        live.keep_warm(Some(1.59), || true);
+        answer_warm(&mut live, "warm", "success", ok);
+        live.send("I'm back").unwrap();
+        let said = answer_warm(&mut live, "warmed", "success", json!({"text": "Estimated cost: $1.04"}));
+        assert!(said.iter().any(|e| e["type"] == "harness_warm" && e["kept"] == true && e["usd"].is_null()) && live.proc_cost == 1.0, "{said:?}");
+        assert!(live.warm_answer(&json!({"request_id": "warm-99"})).is_none(), "an answer nobody waits for");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+        // a cheap model: storing it again costs two cents, and claude's total is rounded to one
+        let (mut live, dir) = at_rest("warm-cheap");
+        live.keep_warm(Some(0.02), || true);
+        answer_warm(&mut live, "warm", "success", json!({"response": "ok"}));
+        assert_eq!(answer_warm(&mut live, "warmed", "success", json!({"text": "Estimated cost: $1.01"}))[0]["kept"], true);
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// One without an answer for a minute (offline, a Mac that slept) is taken back before the cache is gone, or claude would
+    /// store all of it again later on; its late answer counts for nothing, the next try is one of its own.
+    #[cfg(unix)]
+    #[test]
+    fn a_side_question_without_an_answer_is_taken_back() {
+        let (mut live, dir) = at_rest("warm-late");
+        live.keep_warm(Some(1.59), || true);
+        live.poll();
+        let id = live.warming.clone().expect("still waiting").0;
+        live.warming.as_mut().unwrap().1 -= 61_000;
+        assert!(live.poll().is_empty() && live.warming.is_none());
+        assert!(stub::sent(&dir, "control_cancel_request"));
+        let sent = std::fs::read_to_string(dir.join("stdin")).unwrap();
+        assert!(sent.lines().filter_map(|l| serde_json::from_str::<Value>(l).ok()).any(|v| v["type"] == "control_cancel_request" && v["request_id"] == id.as_str()), "taken back: {sent}");
+        live.warm_looked = None;
+        live.keep_warm(Some(1.59), || true);
+        assert!(live.warming.as_ref().is_some_and(|w| w.0 != id), "asked anew");
+        stub::feed(&live, json!({"type": "control_response", "response": {"subtype": "error", "request_id": id, "error": "Side question cancelled"}}));
+        assert!(live.poll().is_empty() && live.warming.is_some(), "the first one's end is not the second's");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn keep_warm_reads_its_switch_and_claudes_total() {
+        assert!(keeps_warm_in(None, None) && keeps_warm_in(None, Some("on\n")) && keeps_warm_in(Some("1"), Some("off")));
+        assert!(!keeps_warm_in(None, Some("off\n")) && !keeps_warm_in(Some("0"), None));
+        for (text, want) in [("Estimated cost:        $0.0418\nTotal duration", Some(0.0418)), ("Total cost: $1,234.50.", Some(1234.5)), ("Usage: 5k tokens", None), ("$", None)] {
+            assert_eq!(cost_said(text), want, "{text}");
+        }
     }
 
     /// A paid model's handed-over turn stops at the spend cap like any message (the router's skipped it).
