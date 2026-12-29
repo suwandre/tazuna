@@ -221,7 +221,8 @@ export async function stage(exe, web, more = {}, project = "proj") {
     for (const w of [...windows, ...terminals]) if (w.p.exitCode === null) w.p.kill();
     model.close();
     await sleep(300);
-    if (wrong.length) console.log("kept:", tmp); else fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); // (Windows: a process that just ended still holds its folder)
+    // (Windows: a process that just ended still holds its folder, and a window that is still open does: far.mjs)
+    if (wrong.length) console.log("kept:", tmp); else try { fs.rmSync(tmp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { console.log("left:", tmp, e.code); }
   };
   const host = () => { try { return JSON.parse(fs.readFileSync(path.join(kept, "host.json"))).pid; } catch { return null; } };
   return { PORT, tmp, home, repo, kept, env, git, host, openWindow, openTerminal, stop };

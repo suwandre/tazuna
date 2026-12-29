@@ -217,6 +217,8 @@ impl Ptys {
     pub fn spawn(self: &Arc<Self>, cmd: CommandBuilder, cols: u16, rows: u16, mut out: impl FnMut(Vec<u8>) -> bool + Send + 'static,
         news: impl Fn(u64, News) + Send + Sync + 'static) -> Result<u64, String> {
         let pair = native_pty_system().openpty(size(cols, rows)).map_err(|e| e.to_string())?;
+        #[cfg(windows)]
+        heeds_ctrl_c();
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         // the slave's end belongs to the shell alone: held here too, its output would never end
         drop(pair.slave);
@@ -462,6 +464,18 @@ fn hang_up(sessions: Vec<Arc<Session>>, grace: Duration) {
     }
 }
 
+/// Windows hands down whether Ctrl-C is ignored, and whoever started tazuna may have it so (each program begun in a group of
+/// its own has): without this no command in a terminal here could be stopped.
+#[cfg(windows)]
+fn heeds_ctrl_c() {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetConsoleCtrlHandler(handler: *const std::ffi::c_void, add: i32) -> i32;
+    }
+    // SAFETY: no handler of ours: with none given it sets this alone, for this process and those it starts from now on
+    unsafe { SetConsoleCtrlHandler(std::ptr::null(), 0) };
+}
+
 fn size(cols: u16, rows: u16) -> PtySize {
     PtySize { cols: cols.clamp(2, 1000), rows: rows.clamp(1, 500), pixel_width: 0, pixel_height: 0 }
 }
@@ -474,7 +488,10 @@ fn process_name(pid: libc::pid_t) -> Option<String> {
 }
 #[cfg(all(unix, not(target_os = "macos")))]
 fn process_name(pid: libc::pid_t) -> Option<String> {
-    std::fs::read_to_string(format!("/proc/{pid}/comm")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())?;
+    // (node calls its first thread so, and Linux takes that for the program's name)
+    let file = (name == "MainThread").then(|| std::fs::read_link(format!("/proc/{pid}/exe")).ok()).flatten();
+    Some(file.and_then(|f| Some(f.file_name()?.to_string_lossy().into_owned())).unwrap_or(name))
 }
 
 fn home() -> std::path::PathBuf {
