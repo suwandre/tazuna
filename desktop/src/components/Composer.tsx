@@ -4,7 +4,7 @@ import { OnCtx } from "../lib/computers";
 import { Fragment, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { DRAFT, attachSaved, attachTo, boxFor, draftFiles, draftFrom, joined, keep, moveDraft, saveDraftFiles, saveDraftFrom, typed, useSaving } from "../lib/drafts";
 import { undoHistory, type Snap } from "../lib/undo";
-import { composed, core, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SendDraft, type View } from "../lib/tazuna";
+import { composed, core, quotePath, type Earlier, type ModelChoice, type Models, type Seller, type SellerFacts, type SendDraft, type View } from "../lib/tazuna";
 import { timeSaid, type When } from "../lib/automations";
 import { short } from "../lib/fromView";
 import { boxGlide } from "../lib/glide";
@@ -13,7 +13,7 @@ import { IMAGE_FILE, capital, generated, keysOf, modelLabel, onMac, type Session
 import { Guard, Slot, slots, useSlots } from "../lib/slots";
 import { toast } from "../lib/toast";
 import { EffortMenu, Menu, ModelPicker, PickerFailed, usePlace } from "./ModelPicker";
-import { Parts, Sep } from "./Sep";
+import { Sep, WrapParts } from "./Sep";
 import { cutWord, KeyHints, MenuRule, menuItem, menuRow, word, wordAt } from "./Controls";
 import { Viewer } from "./Pictures";
 
@@ -809,40 +809,71 @@ const sellerSaid = (s: Seller) => [
   s.health && s.health !== "healthy" && s.health,
 ];
 
-/** A preview belongs to one model on one gateway. It can arrive after the menu closed or a different one opened. */
+type SellerSort = "cached" | "input" | "output" | "rate" | "answer";
+/** Each order, its name and what its number means. */
+const SELLER_SORTS: [SellerSort, string, string][] = [
+  ["cached", "Cache-weighted", "Cost of an agent’s call per M of input, at the seller’s own cache rate. ~ is an estimate: too few calls to know the rate."],
+  ["input", "Input", "List price per million input tokens."],
+  ["output", "Output", "List price per million output tokens."],
+  ["rate", "Cache rate", "Share of input read from cache, all buyers, last 7 days. Needs at least 20 calls averaging 10K tokens."],
+  ["answer", "$/answer", "Antseed’s score for one tiny question, nothing cached: mostly waiting time. Not what an agent’s call costs."],
+];
+const usd = (x: number) => `$${x.toLocaleString("en-US", { maximumSignificantDigits: 3, maximumFractionDigits: 20, useGrouping: false })}`;
+
+/** Antseed's sticker: auditors asked the seller and found the model it names, or another. */
+const ModelCheck = ({ found }: { found: "same" | "diff" }) => (
+  <span title={found === "same" ? "Auditors checked this seller and found it serves this model" : "Auditors found this seller very likely serves a different model"}
+    className={`flex-none whitespace-nowrap text-[11.5px] ${found === "same" ? "text-ok" : "text-warn"}`}>
+    <span className="mr-1 inline-block h-1.5 w-1.5 rounded-full bg-current align-middle" />{found === "same" ? "Verified model" : "DIFF"}</span>
+);
+
+/** Its answers belong to one model on one gateway, and may arrive after the menu closed or another one opened. */
 function SellerList({ current, pick, radio }: { current: ModelChoice; pick: (model: string) => void; radio: string }) {
-  const [costs, setCosts] = useState<Record<string, number> | null>(), [byAnswer, sort] = useState(false);
-  const list = useRef<HTMLDivElement>(null);
+  const [costs, setCosts] = useState<Record<string, number> | null>(), [facts, setFacts] = useState<SellerFacts | null>(null), [told, setTold] = useState(false);
+  const [by, sort] = useState<SellerSort>("cached"), [turn, setTurn] = useState(0);
+  const list = useRef<HTMLDivElement>(null), held = useRef(false);
+  // what arrives sorts the list again, but not under a pointer or the keyboard: a click would land on another seller
+  const again = () => { if (!held.current) setTurn((n) => n + 1); };
+  const hold = (on: boolean) => { held.current = on; again(); };
   useEffect(() => {
     let here = true;
-    core.sellerCosts(current.model, current.url ?? "").then((got) => { if (here) setCosts(got); });
-    return () => { here = false; };
+    core.sellerCosts(current.model, current.url ?? "").then((got) => { if (here) { setCosts(got); again(); } });
+    const stop = core.sellerFacts(current.model, current.url ?? "", (got, done) => { if (here) { if (got) setFacts(got); setTold(done); again(); } });
+    return () => { here = false; stop(); };
   }, [current.model, current.url]);
-  const sellers = current.sellers ?? [], cost = (s: Seller) => costs?.[s.model] ?? Infinity;
-  const available = sellers.some((s) => Number.isFinite(cost(s)));
-  // Sort the unrounded gateway scores; ties and sellers with no score keep the core's cache-weighted order.
-  const rows = byAnswer ? [...sellers].sort((a, b) => cost(a) - cost(b)) : sellers;
+  const sellers = current.sellers ?? [], of = (s: Seller) => facts?.sellers[s.model];
+  const least = (s: Seller): number | null | undefined => by === "cached" ? of(s)?.per_m : by === "input" ? s.prices?.[0] : by === "output" ? s.prices?.[2] : by === "rate" ? -(of(s)?.cached ?? -Infinity) : costs?.[s.model];
+  // the unrounded numbers; ties and sellers nothing is known of keep the core's order, the latter last
+  const rows = useMemo(() => [...sellers].map((s) => [s, least(s) ?? Infinity] as const).sort(([, a], [, b]) => (a === b ? 0 : a - b)).map(([s]) => s), [by, turn, current.sellers]);
+  const can: Record<SellerSort, boolean> = { cached: true, input: sellers.some((s) => s.prices), output: sellers.some((s) => s.prices), rate: sellers.some((s) => of(s)?.cached != null), answer: sellers.some((s) => costs?.[s.model] != null) };
+  const shown = (s: Seller) => {
+    const f = of(s), x = by === "answer" ? costs?.[s.model] : least(s);
+    if (by === "rate") return f?.cached != null ? `${Math.round(f.cached * 100)}% cached` : "—";
+    if (x == null) return by === "cached" ? "" : "—";
+    if (by === "answer") return `${x > 0 && x < 0.0001 ? "<$0.0001" : `$${x.toFixed(4)}`}/answer`;
+    return x === 0 ? "free" : `${by === "cached" && f?.guess ? "~" : ""}${usd(x)}/M`;
+  };
   return <>
     <div className="mt-1 border-y border-line-soft px-3 py-2 text-[11.5px] text-muted">
-      <div role="group" aria-label="Sort sellers" className="flex items-center gap-1">
+      <div role="group" aria-label="Sort sellers" className="flex items-center gap-0.5 whitespace-nowrap">
         <span className="mr-1">Sort by</span>
-        {([false, true] as const).map((answer) => <button key={String(answer)} role="menuitemradio" aria-checked={byAnswer === answer} disabled={answer && !available}
-          onClick={() => { sort(answer); list.current?.scrollTo(0, 0); }}
-          className={`rounded-md px-2 py-1 disabled:text-faint ${byAnswer === answer ? "bg-field font-medium text-ink" : "hover:bg-hover"}`}>{answer ? "$/answer" : "Cache-weighted"}</button>)}
+        {SELLER_SORTS.map(([id, name]) => <button key={id} role="menuitemradio" aria-checked={by === id} disabled={!can[id]}
+          onClick={() => { sort(id); list.current?.scrollTo(0, 0); }}
+          className={`rounded-md px-1.5 py-1 disabled:text-faint ${by === id ? "bg-field font-medium text-ink" : "enabled:hover:bg-hover"}`}>{name}</button>)}
       </div>
-      <div aria-live="polite" className="mt-1 text-faint">{costs === undefined ? "Getting Antseed’s $/answer…" : available ? "$/answer includes wait time and failures. Not a bill." : "Antseed’s $/answer is unavailable. Showing token prices."}</div>
+      <div aria-live="polite" className="mt-1 text-faint">{SELLER_SORTS.find(([id]) => id === by)![2]}{" "}
+        {!told ? "Getting model checks and cache rates…" : !facts ? "Antseed’s explorer didn’t answer: no model checks or cache rates." : facts.audited === false && "Antseed’s auditors don’t check this model yet."}</div>
     </div>
-    <div ref={list} className="max-h-[50vh] overflow-y-auto pt-[5px]">
+    <div ref={list} onPointerEnter={() => hold(true)} onPointerLeave={() => hold(false)} onFocus={() => hold(true)} onBlur={() => hold(false)} className="max-h-[50vh] overflow-y-auto pt-[5px]">
       {rows.map((s) => {
-        const checked = current.seller_model ? current.seller_model === s.model : s.name === current.seller;
-        const usd = cost(s);
+        const checked = current.seller_model ? current.seller_model === s.model : s.name === current.seller, f = of(s);
         return <button key={s.model} role="menuitemradio" aria-checked={checked} onClick={() => pick(s.model)} className={radio}>
           <span className="mt-0.5 w-3.5 flex-none text-accent">{checked && <Check size={14} strokeWidth={1.75} />}</span>
           <span className="min-w-0 flex-1">
-            <span className="flex gap-2"><span className="flex-1 truncate text-ink">{s.name}</span>
-              {available && <span className="flex-none tabular-nums text-ink">{!Number.isFinite(usd) ? "—" : usd > 0 && usd < 0.0001 ? "<$0.0001" : `$${usd.toFixed(4)}`}/answer</span>}</span>
+            <span className="flex items-baseline gap-2"><span className="truncate text-ink">{s.name}</span>{f?.check && <ModelCheck found={f.check} />}
+              <span className="ml-auto flex-none tabular-nums text-ink">{shown(s)}</span></span>
             <span className="block text-[11.5px] tabular-nums text-muted">{s.price}{s.price !== "free" && " $/M in / cached / out"}{s.context_window != null && <><Sep />{s.context_window.toLocaleString("en-US")} context</>}</span>
-            <Parts className="block text-[11.5px] text-faint" items={sellerSaid(s)} />
+            <span className="flex text-[11.5px] tabular-nums text-faint"><WrapParts items={[f?.cached != null && `${Math.round(f.cached * 100)}% cached in ${f.calls!.toLocaleString("en-US")} calls`, ...sellerSaid(s)]} /></span>
           </span>
         </button>;
       })}
@@ -870,7 +901,7 @@ export function SellerPill({ composer: c, word: said }: { composer: ComposerBag;
         <Store size={14} strokeWidth={1.5} /><span className="max-w-[12rem] truncate">{current.seller ?? "Any seller"}</span><ChevronDown size={13} strokeWidth={1.5} className="text-faint" /></>}
       </button>
       {open && (
-        <Menu onClose={() => setOpen(false)} width={416}>
+        <Menu onClose={() => setOpen(false)} width={440}>
           <button role="menuitemradio" aria-checked={!current.seller} onClick={() => pick(current.model)} className={radio}>
             <span className="mt-0.5 w-3.5 flex-none text-accent">{!current.seller && <Check size={14} strokeWidth={1.75} />}</span>
             <span><span className="block text-ink">Any seller</span><span className="block text-[11.5px] text-faint">The gateway picks one a call, billed at that seller's price</span></span>

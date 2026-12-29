@@ -318,7 +318,7 @@ fn scores(file: &Value, model: &str) -> (String, String) {
 }
 
 /// A price per M tokens in three significant digits, without the dollar sign: 0.01296 is 0.013, 1.17647 is 1.18.
-fn per_m(x: f64) -> String {
+pub(crate) fn per_m(x: f64) -> String {
     if x <= 0.0 {
         return "0".into();
     }
@@ -1384,7 +1384,7 @@ fn antseed_choices(list: &Value, md: &str, file: &Value, trusted: &impl Fn(&str)
             place: format!("Antseed ({sellers})"),
             efforts,
             price: if free > 0 { "free".into() } else { price_text(shown.0, shown.1, shown.2) },
-            note: crate::ui::said_together([l.note, how.as_str(), doubt.as_str(), "not checked yet: effort levels, cache and quality not measured"]),
+            note: crate::ui::said_together([l.note, how.as_str(), doubt.as_str(), "not measured by tazuna yet: effort levels, cache and quality"]),
             stale: false,
             state,
             bench: scores(file, model).0,
@@ -1408,7 +1408,16 @@ fn antseed_cached(p: &Value) -> Option<f64> {
 /// the cached price weighs most. For ranking sellers: the cheapest by input alone can barely discount the cache
 /// (GPT 6.3 Astra: Apicalypse 0.07 in, 0.059 cached; Universal AI Models 0.0693 in, 0.0046 cached).
 fn per_call(input: f64, output: f64, cached: f64) -> f64 {
-    0.02 * input + 0.98 * cached + 0.0035 * output
+    per_call_at(USUAL_CACHED, input, output, cached)
+}
+
+/// The share of input tazuna's own runs read from the cache.
+const USUAL_CACHED: f64 = 0.98;
+
+/// `per_call` at a seller's own cache rate (`antseed::facts`). Against what buyers paid 387 offers in a week, 98% for all
+/// was typically off by a factor of 1.73 and the seller's own rate by 1.14; its rate of the week before, by 1.34 (2026-12-29).
+fn per_call_at(cached_share: f64, input: f64, output: f64, cached: f64) -> f64 {
+    (1.0 - cached_share) * input + cached_share * cached + 0.0035 * output
 }
 
 /// An Antseed model's sellers' prices (USD per million: input, output, cached; cached as billed, `antseed_cached`): the

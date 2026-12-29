@@ -16,6 +16,18 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
+## Not released: Antseed sellers by what they really cost, and whose model was checked
+
+What changes for you:
+
+- **Verified model and DIFF next to each Antseed seller**, from Antseed's public audits, in the desktop's seller menu and in `/model`.
+- **Each seller's real cache rate**: how much of its buyers' input came from cache in the last seven days, and from how many calls.
+- **Cache-weighted uses that rate** instead of 98% for everyone. New orders: **Input**, **Output** and **Cache rate**. The number on the right is the one you sort by.
+- **$/answer now says what it is**: Antseed's score for one tiny question, mostly waiting time. It stays as an order, and is not what an agent's call costs.
+- Browsing sellers now also asks antscan.co, Antseed's public explorer. No key and no prompt goes there; it sees your IP address, the model and its sellers.
+
+Measured on 2026-12-29, no paid calls. Against what buyers paid 387 offers in a week, the 98% was typically off by a factor of 1.73, the seller's own rate by 1.14. As a forecast (the rate of the seven days before against the bills of the next three, 206 offers): 1.79 against 1.34. GPT-6.2 Sol, 49 sellers: checks after 1.3 s, cache rates after 9 s the first time, at once after that.
+
 ## 0.24.0 (2026-12-28): the browser hears
 
 What changes for you (desktop):

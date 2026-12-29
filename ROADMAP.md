@@ -342,6 +342,7 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-29: Antseed's $/answer is no measure of an agent's cost (9 tokens in, 400 out, nothing cached, $0.0002 a second of waiting: 78% of it is waiting in the middle), so it stays an order and is said to be a score. Sellers are ranked at their own cache rate, public on antscan.co; a rate needs 20 calls averaging 10K tokens, and a seller without one is taken at the others' middle rate, or the unknown would come first.
 - 2026-12-29, the saving next to Claude Code is a one-off run's (the user's yes). `--run` writes the prompt cache for five minutes (1.25 x input), live sessions for an hour (2 x). Claude Code takes an hour on a subscription and five minutes on an API key.
   Round 0424 was all `--run` on a subscription. Its tokens priced at the hour's rate (`ranges.py`, "at one hour"): 11 to 14% less on Opus and 5% on Sonnet without agent files, 6 to 16% dearer with them. Both at five minutes (one-off runs on an API key):
   10 to 11% and 4% less, 7 to 15% dearer. The pages say "in one-off runs" and give the estimate beside it. Round 0240 measures it (`bench/realwork/round-0240`, rules first) and its figures become the main ones, also if they are smaller.
