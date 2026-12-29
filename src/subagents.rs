@@ -65,17 +65,18 @@ pub struct Log {
     pub last: String,
 }
 
-/// Claude's list prices per million (input, cache read, output; Anthropic's, 2026-11), the cache write at 1.25x input for 5
+/// Claude's list prices per million (input, cache read, output; Anthropic's, 2026-12), the cache write at 1.25x input for 5
 /// minutes and 2x for an hour: claude's own figures (a result's modelUsage costUSD) price Opus 5.5 and Sonnet 5.5 exactly so.
+/// Opus 5.6 and Sonnet 5.6 cost the same; until 2026-12-29 they fell to the older 5 line's prices.
 /// Haiku 5.5 costs five times as much past 100k of input. None for a model not here (an older Opus at another price).
-fn list(model: &str, input: u64) -> Option<(f64, f64, f64)> {
+pub fn list(model: &str, input: u64) -> Option<(f64, f64, f64)> {
     let m = model.trim_start_matches("claude-");
     let p = |s: &[&str]| s.iter().any(|x| m.starts_with(x));
-    Some(if p(&["opus-5-5"]) {
+    Some(if p(&["opus-5-6", "opus-5-5"]) {
         (4.0, 0.2, 20.0)
     } else if p(&["opus-5", "opus-4-8", "opus-4-7", "opus-4-6", "opus-4-5"]) {
         (5.0, 0.5, 25.0)
-    } else if p(&["sonnet-5-5"]) {
+    } else if p(&["sonnet-5-6", "sonnet-5-5"]) {
         (2.0, 0.1, 10.0)
     } else if p(&["sonnet-5"]) {
         (2.0, 0.2, 10.0)
@@ -541,6 +542,8 @@ mod tests {
         assert!(l.cost.is_none() && l.calls == 1);
         assert_eq!((super::list("claude-opus-4-1-20250805", 1), super::list("claude-opus-4-20250514", 1)), (None, None));
         assert_eq!((super::list("claude-opus-4-5", 1), super::list("claude-opus-5-5", 1)), (Some((5.0, 0.5, 25.0)), Some((4.0, 0.2, 20.0))));
+        assert_eq!((super::list("claude-opus-5-6", 1), super::list("claude-sonnet-5-6", 1)), (Some((4.0, 0.2, 20.0)), Some((2.0, 0.1, 10.0))));
+        assert_eq!((super::list("claude-opus-5", 1), super::list("claude-sonnet-5", 1)), (Some((5.0, 0.5, 25.0)), Some((2.0, 0.2, 10.0))), "the older 5 line keeps its own");
         std::fs::remove_dir_all(&dir).ok();
         assert_eq!(super::iso_ms("2026-11-30T12:34:54.752Z"), Some(1_796_042_094_752.0));
     }

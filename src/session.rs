@@ -2037,8 +2037,13 @@ impl Session {
     /// Usage at this session's model's prices when the own loop reported them (per million: uncached input, cached
     /// input, output), else at Claude's list prices. A live own-loop turn was priced like Claude: ~$3 shown while a
     /// Luna turn ran, $0.007 when it ended (2026-11-06).
+    /// Claude's by its model: until 2026-12-29 every one ran at Opus's rates, $0.64 shown while a Haiku turn ran, $0.02 when
+    /// it ended.
     pub fn estimate(&self, u: &Usage) -> f64 {
-        priced(u, self.price_m)
+        let Some((i, c, o)) = crate::subagents::list(&self.model, self.context).filter(|_| self.price_m.is_none()) else { return priced(u, self.price_m) };
+        // (a write costs 1.25x the input for five minutes and 2x for an hour; 1.5x fits recordings that don't say)
+        let write = self.cache_ttl_ms.map_or(1.5, |t| if t < 3_600_000.0 { 1.25 } else { 2.0 });
+        (u.input as f64 * i + u.cache_write as f64 * i * write + u.cache_read as f64 * c + u.output as f64 * o) / 1e6
     }
 
     /// The run in progress is the own loop's: its results say so (`marked`), its init brought prices (a chat answer on its
@@ -6075,6 +6080,25 @@ mod tests {
         let v = c.view();
         let done = v["blocks"].as_array().unwrap().last().unwrap();
         assert_eq!((&done["plan"], &done["price_m"], v["calls"][0].get("model")), (&json!(true), &Value::Null, None));
+    }
+
+    /// While a turn runs its cost is an estimate, at the prices of the model that runs: a Haiku turn read $0.64 at Opus's
+    /// rates and $0.02 when it ended (2026-12-29).
+    #[test]
+    fn a_running_turn_costs_what_its_own_model_does() {
+        use serde_json::json;
+        let running = |model: &str| {
+            let mut s = Session::new("", "");
+            s.apply(&json!({"type": "system", "subtype": "init", "model": model}), 0.0);
+            s.apply(&json!({"type": "stream_event", "event": {"type": "message_delta", "usage": {"input_tokens": 10, "cache_creation_input_tokens": 8000, "cache_read_input_tokens": 20_000, "output_tokens": 1000}}}), 1.0);
+            s.cost()
+        };
+        let at = |i: f64, read: f64, out: f64| (10.0 * i + 8000.0 * i * 1.5 + 20_000.0 * read + 1000.0 * out) / 1e6;
+        for (model, want) in [("claude-opus-5-6", at(4.0, 0.2, 20.0)), ("claude-sonnet-5-6", at(2.0, 0.1, 10.0)), ("claude-haiku-5-5", at(0.1, 0.01, 0.5)), ("claude-fable-5-2", at(8.0, 0.2, 40.0))] {
+            assert!((running(model) - want).abs() < 1e-9, "{model}: {} instead of {want}", running(model));
+        }
+        let unknown = Usage { input: 10, cache_write: 8000, cache_read: 20_000, output: 1000 }.estimate();
+        assert!((running("claude-unknown-9") - unknown).abs() < 1e-9, "a model without a price here: the rough figure as before");
     }
 
     #[test]
