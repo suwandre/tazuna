@@ -57,6 +57,8 @@ try {
     await until("a terminal is asked for", () => p.has("Give Studio a terminal here?"));
     await sleep(900);
     p.key("y");
+    await until("allowed", () => m.has("PC 1 said yes."));
+    await m.say("/terminal");
     await until("and there", () => m.has("exit leads back to the chat."));
     await over("a terminal of it open on the Mac, nothing going on in it", both());
     m.key("head -c 30000000 /dev/zero | tr '\\0' 'a'; echo; echo all-$((3+3))\r");
