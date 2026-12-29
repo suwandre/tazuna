@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## 0.25.0 (2026-12-28): several sites in the browser
+## 0.25.0 (2026-12-29): several sites in the browser
 
 What changes for you (desktop):
 
