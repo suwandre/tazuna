@@ -30,6 +30,8 @@ pub struct Recap {
     pub brief: String,
     /// The conversation's name in the `earlier` tool (recall.rs), for a pick the tool was not started with.
     pub handle: String,
+    /// The chats the message names by their IDs, which this is a summary of (chats.rs); empty for a picked conversation.
+    pub chats: Vec<crate::chats::Chat>,
 }
 
 /// How a picked conversation reaches the model (TAZUNA_EARLIER_TOOL).
@@ -61,6 +63,20 @@ impl Lookup {
 const TOOL_HINT: &str = "Any of its messages in full (the steps, command output, whole answers, and messages left out above): the `earlier` tool.";
 
 impl Recap {
+    /// As recorded after its message, for the card under it (`of` reads it back).
+    pub fn card(&self) -> Value {
+        let mut e = json!({"type": "harness_earlier", "id": self.id, "title": self.title, "text": self.text});
+        if !self.chats.is_empty() {
+            e["chats"] = self.chats.iter().map(crate::chats::Chat::json).collect();
+        }
+        e
+    }
+
+    pub fn of(e: &Value) -> Recap {
+        let s = |k: &str| e[k].as_str().unwrap_or_default().to_string();
+        Recap { id: s("id"), title: s("title"), text: s("text"), chats: crate::chats::Chat::all(&e["chats"]), ..Default::default() }
+    }
+
     /// What goes to an agent that has the tool for any conversation of the project (recall.rs) but was not started with this
     /// one: the summary, and the tool with the conversation's name.
     pub fn sent_named(&self) -> Recap {
@@ -80,15 +96,17 @@ impl Recap {
 }
 
 /// The whole summary at most, in characters (some 4,000 tokens); past it the messages in the middle are left out.
-const ROOM: usize = 16_000;
+pub const ROOM: usize = 16_000;
 const ASKED: usize = 1_500;
 const ANSWER: usize = 2_500;
 const COMMANDS: usize = 8;
 const FILES: usize = 20;
+/// A recording that ends before its reply does: tazuna went away, or another window is still at it.
+const UNFINISHED: &str = "did not finish, or is still running";
 
 /// One message of the earlier conversation, and what came of it.
 #[derive(Default)]
-struct Exchange {
+pub struct Exchange {
     asked: String,
     answer: String,
     files: Vec<String>,
@@ -98,7 +116,12 @@ struct Exchange {
 }
 
 impl Exchange {
-    fn text(&self, n: usize) -> String {
+    /// Its reply is over: nothing more comes to it.
+    pub fn over(&self) -> bool {
+        self.ended.is_some_and(|how| how != UNFINISHED)
+    }
+
+    pub fn text(&self, n: usize) -> String {
         let mut t = format!("Message {n}\nUser: {}\n", cut(&self.asked, ASKED));
         if !self.answer.trim().is_empty() {
             t += &format!("Answer: {}\n", cut(&self.answer, ANSWER));
@@ -141,7 +164,7 @@ fn command(t: &crate::session::Tool) -> Option<String> {
         .flatten().filter(|c| !c.is_empty())
 }
 
-fn exchanges(s: &Session) -> Vec<Exchange> {
+pub fn exchanges(s: &Session) -> Vec<Exchange> {
     let mut out: Vec<Exchange> = vec![];
     for (i, b) in s.blocks.iter().enumerate() {
         if let Block::Prompt(p) = b {
@@ -171,7 +194,7 @@ fn exchanges(s: &Session) -> Vec<Exchange> {
                         x.files.push(name);
                     }
                 }
-                x.ended = Some(if d.stopped { "was stopped by the user" } else if d.ok { "finished" } else { "did not finish" });
+                x.ended = Some(if d.stopped { "was stopped by the user" } else if d.ok { "finished" } else { UNFINISHED });
                 if d.ok {
                     x.error = None;
                 }
@@ -183,23 +206,26 @@ fn exchanges(s: &Session) -> Vec<Exchange> {
     out
 }
 
-/// The summary of a replayed conversation: `title` and `when` (e.g. "2d ago") as the lists show it, `model` the one it
-/// ran on last. `chat`: the conversation it goes into is a chat (no tools, no code), so the summary is framed as the
-/// earlier part of this conversation, not as repo background to check against the code (a chat model read the repo wording
-/// back and answered as if the summary were untrusted: the user, 2026-12-24). A repo/agent conversation keeps the wording
-/// its benchmarks ran on.
-pub fn summary(s: &Session, title: &str, when: &str, model: &str, chat: bool) -> String {
-    let xs = exchanges(s);
-    let texts: Vec<String> = xs.iter().enumerate().map(|(i, x)| x.text(i + 1)).collect();
-    // the first message (what it was about) and the latest ones that fit
+/// The messages after the first `from` in at most `room` characters: the first of them (what it was about) and the latest
+/// ones that fit, with what was left out said. In a small room those two are shortened: how it ended is never left out.
+pub fn body(xs: &[Exchange], from: usize, room: usize) -> String {
+    if xs.len() <= from {
+        return "(no messages were recorded)\n".into();
+    }
+    let mut texts: Vec<String> = xs.iter().enumerate().skip(from).map(|(i, x)| x.text(i + 1)).collect();
+    let last = texts.len() - 1;
+    if last > 0 && texts[0].chars().count() > room / 2 && texts.iter().map(|t| t.chars().count()).sum::<usize>() > room {
+        texts[0] = cut(&texts[0], room / 2) + "\n";
+    }
     let mut keep = vec![false; texts.len()];
-    let mut room = ROOM;
+    let mut room = room;
     for i in std::iter::once(0).chain((1..texts.len()).rev()) {
-        let Some(t) = texts.get(i) else { break };
-        let n = t.chars().count();
-        if n > room && i != 0 {
+        if i == last && i != 0 && texts[i].chars().count() > room {
+            texts[i] = cut(&texts[i], room) + "\n";
+        } else if i != 0 && texts[i].chars().count() > room {
             break;
         }
+        let n = texts[i].chars().count();
         room = room.saturating_sub(n);
         keep[i] = true;
     }
@@ -217,9 +243,17 @@ pub fn summary(s: &Session, title: &str, when: &str, model: &str, chat: bool) ->
             left_out += 1;
         }
     }
-    if xs.is_empty() {
-        body = "(no messages were recorded)\n".into();
-    }
+    body
+}
+
+/// The summary of a replayed conversation: `title` and `when` (e.g. "2d ago") as the lists show it, `model` the one it
+/// ran on last. `chat`: the conversation it goes into is a chat (no tools, no code), so the summary is framed as the
+/// earlier part of this conversation, not as repo background to check against the code (a chat model read the repo wording
+/// back and answered as if the summary were untrusted: the user, 2026-12-24). A repo/agent conversation keeps the wording
+/// its benchmarks ran on.
+pub fn summary(s: &Session, title: &str, when: &str, model: &str, chat: bool) -> String {
+    let xs = exchanges(s);
+    let body = body(&xs, 0, ROOM);
     let framing = if chat {
         "tazuna wrote this from the saved messages of that conversation (long answers shortened, command output left out). \
 Treat it as the earlier part of this conversation. If a specific detail matters and you are not sure of it, say so and it \
@@ -301,7 +335,7 @@ pub fn message(s: &Session, n: usize) -> Result<String, String> {
                 if !files.is_empty() {
                     t += &format!("\nFiles changed: {}\n", files.join(", "));
                 }
-                t += if d.stopped { "It was stopped by the user.\n" } else if d.ok { "It finished.\n" } else { "It did not finish.\n" };
+                t += if d.stopped { "It was stopped by the user.\n" } else if d.ok { "It finished.\n" } else { "It did not finish, or is still running.\n" };
             }
             Block::Notice { text, error: true, .. } => t += &format!("\nError: {}\n", cut(text, 1_000)),
             _ => {}
@@ -402,8 +436,11 @@ pub fn said(s: &Session) -> Vec<Words> {
     }).collect()
 }
 
-/// What the model gets: the summary, then the user's message.
+/// What the model gets: the summary, then the user's message. A command keeps its place at the start, or it would be none.
 pub fn with_recap(recap: &Recap, text: &str) -> String {
+    if text.starts_with('/') {
+        return format!("{text}\n\n{}", recap.text);
+    }
     format!("{}\n\nThe user's message:\n{text}", recap.text)
 }
 
@@ -540,7 +577,7 @@ mod tests {
         let t = index(&worked());
         assert!(t.starts_with("2 messages; give `message` N for one in full.\n"), "{t}");
         assert!(t.contains("1. why is refund rounding off? it fails on CI (1 file changed, 1 command)\n"), "one line, and what came of it: {t}");
-        assert!(t.contains("2. and the docs? (did not finish)\n"), "{t}");
+        assert!(t.contains("2. and the docs? (did not finish, or is still running)\n"), "{t}");
         assert_eq!(index(&Session::new("", "")), "(no messages were recorded)");
     }
 
@@ -555,7 +592,7 @@ mod tests {
         assert!(t.contains("characters left out…]"), "a long output is cut: {t}");
         assert!(t.contains("Step: Edit billing/refund.py\nInput: {\"new_string\":\"quantize(x)\",\"old_string\":\"round(x)\"}\nOutput: ok"), "{t}");
         assert!(t.contains("It finished.") && !t.contains("and the docs?"), "{t}");
-        assert!(message(&s, 2).unwrap().contains("It did not finish."));
+        assert!(message(&s, 2).unwrap().contains("It did not finish, or is still running."));
         for n in [0, 3] {
             assert_eq!(message(&s, n).unwrap_err(), format!("no message {n}: the conversation has 2 (1 to 2)"));
         }

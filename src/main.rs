@@ -64,6 +64,7 @@ mod behave;
 mod beside;
 mod browse;
 mod changes;
+mod chats;
 mod create;
 mod continuity;
 mod recall;
@@ -5011,7 +5012,7 @@ fn recap_for(base: &Path, here: &[&str], cwd: &Path, id: &str, chat: bool) -> Re
     let (e, s) = earlier_session(base, here, cwd, id)?;
     let title = e.first.lines().next().unwrap_or_default().chars().take(120).collect::<String>();
     let (text, brief) = (recap::summary(&s, &title, &e.ago(), &e.model, chat), recap::brief(&s, &title, &e.ago(), &e.model));
-    Ok(recap::Recap { handle: recall::handle(e.ids.first().unwrap_or(&e.id)), id: e.id.clone(), title, text, brief })
+    Ok(recap::Recap { handle: recall::handle(e.ids.first().unwrap_or(&e.id)), id: e.id.clone(), title, text, brief, chats: vec![] })
 }
 
 /// An earlier conversation of `cwd` by any of its ids, replayed into a session of its own: for its summary (`recap_for`),

@@ -14,6 +14,8 @@ pub struct Run {
     pub prompt: String,
     /// Sent while the run before it was at work, and not taken by claude yet: on screen it waits (live.rs `taken`).
     pub waiting: bool,
+    /// The summaries of earlier conversations that went with it, until their cards are shown (live.rs `taken`).
+    pub told: Vec<crate::recap::Recap>,
     /// Images went with its message.
     pub images: bool,
     turns: Vec<Turn>,
@@ -169,6 +171,7 @@ impl Run {
             started_ms: at_ms,
             prompt: prompt.to_string(),
             waiting: false,
+            told: vec![],
             images: false,
             turns: Vec::new(),
             sub_turns: Vec::new(),

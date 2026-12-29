@@ -143,7 +143,7 @@ impl Session {
                 Block::Verify(Verify { cmd: text(b, "cmd"), no_tests: b["no_tests"] == true, timed_out: b["timed_out"] == true, cannot_run: b["cannot_run"] == true, stopped: b["stopped"] == true,
                     round: b["round"].as_u64().unwrap_or(0), ok: b["ok"].as_bool(), secs: b["secs"].as_f64().unwrap_or(0.0), output: text(b, "output"), whole })
             }
-            Some("earlier") => Block::Earlier(crate::recap::Recap { id: text(b, "id"), title: text(b, "title"), text: text(b, "text"), brief: String::new(), handle: String::new() }),
+            Some("earlier") => Block::Earlier(crate::recap::Recap::of(b)),
             _ => self.notice_of(b, now_ms),
         }
     }

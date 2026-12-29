@@ -1492,7 +1492,7 @@ impl Session {
             // the app has no block of its own for it: a notice, an error once the run ended on it
             Block::News(n) => json!({"kind": "notice", "error": false, "text": crate::versions::news_text(&n.from, &n.to, &n.items)}),
             // its size as tokens at about 4 characters each, as the window says it ("about 2.1k tokens")
-            Block::Earlier(r) => json!({"kind": "earlier", "id": r.id, "title": r.title, "text": r.text, "tokens": r.text.chars().count().div_ceil(4)}),
+            Block::Earlier(r) => json!({"kind": "earlier", "id": r.id, "title": r.title, "text": r.text, "tokens": r.text.chars().count().div_ceil(4), "chats": r.chats.iter().map(crate::chats::Chat::json).collect::<Vec<_>>()}),
             // `retry_at` (Unix ms) while the next try is coming, for the window's countdown (design review 14)
             Block::Retry(r) => {
                 let mut v = json!({"kind": "notice", "error": r.gave_up, "text": format!("{}: {} {} failed{} ({})", r.why, r.tries,
@@ -2493,7 +2493,7 @@ impl Session {
                 self.unsent = e["unsent"].as_array().into_iter().flatten().map(s).collect();
                 self.unanswered = e["unanswered"].as_str().and_then(|_| self.no_answer_yet());
             }
-            (Some("harness_earlier"), _) => self.push(Block::Earlier(crate::recap::Recap { id: s(&e["id"]), title: s(&e["title"]), text: s(&e["text"]), ..Default::default() })),
+            (Some("harness_earlier"), _) => self.push(Block::Earlier(crate::recap::Recap::of(e))),
             (Some("harness_interrupt"), _) => {
                 self.stopping = true;
                 if e["tazuna_chat"] == true {

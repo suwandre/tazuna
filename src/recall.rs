@@ -214,9 +214,12 @@ pub fn hash(text: &str) -> u64 {
     text.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
 }
 
-/// A conversation's name in the tool: five characters instead of an id of 36, which would be some 25 tokens each time.
+/// What a handle is made of: no l, o, 0 or 1.
+pub const ABC: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
+
+/// A conversation's name in the tool, and the ID the user copies (chats.rs): five characters instead of an id of 36, which would
+/// be some 25 tokens each time.
 pub fn handle(id: &str) -> String {
-    const ABC: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
     let h = hash(id);
     (0..5).map(|i| ABC[(h >> (i * 5) & 31) as usize] as char).collect()
 }
@@ -519,6 +522,10 @@ fn here(recording: &Path) -> HashSet<String> {
     ids
 }
 
+fn is_here(e: &Earlier) -> bool {
+    std::env::var_os("LEAN_HERE").is_some_and(|p| { let now = here(Path::new(&p)); e.ids.iter().any(|i| now.contains(i)) })
+}
+
 /// The project's conversations but the one the agent is in, latest first.
 fn others(base: &Path, cwd: &Path) -> Vec<Earlier> {
     let now = std::env::var_os("LEAN_HERE").map(|p| here(Path::new(&p))).unwrap_or_default();
@@ -605,9 +612,18 @@ fn answer(base: &Path, cwd: &Path, cache: Option<&Path>, picked: Option<&str>, i
     let message = &input["message"];
     let wanted = text("conversation").map(|c| c.trim_matches(['[', ']'])).or(picked.filter(|_| !message.is_null() || text("query").is_none()));
     if let Some(c) = wanted {
-        let e = list.iter().find(|e| handle(first_id(e)) == c || e.ids.iter().any(|i| i == c))
-            .ok_or_else(|| format!("no conversation {c} in this project: search with query, or leave everything out for the latest"))?;
-        return recap::read(&crate::replayed(e), message);
+        let c = c.trim_start_matches("chat ").to_ascii_lowercase();
+        if let Some(e) = list.iter().find(|e| handle(first_id(e)) == c || e.ids.iter().any(|i| *i == c)) {
+            return recap::read(&crate::replayed(e), message);
+        }
+        // one of another project, by the ID the user gave (chats.rs): a search never names those
+        let f = crate::chats::find(base, std::slice::from_ref(&c), cwd).pop()
+            .ok_or_else(|| format!("no conversation {c} on this computer: search this project's with query, or leave everything out for the latest"))?;
+        if crate::session_folder(cwd) == f.folder && is_here(&f.e) {
+            return Err(format!("{c} is this conversation"));
+        }
+        let of = if crate::session_folder(cwd) == f.folder { String::new() } else { format!("(a conversation of another project, its files are in {})\n", crate::platform::plain(&f.folder)) };
+        return recap::read(&crate::replayed(&f.e), message).map(|t| of + &t);
     }
     if !message.is_null() {
         return Err("which conversation? give conversation as a search or the list names it".into());

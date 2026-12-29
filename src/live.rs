@@ -798,6 +798,8 @@ pub struct Checkpoint {
     pub epoch: u64,
     /// The earlier conversation's summary that went in front of it (recap.rs): a retry or an edit sends it again.
     pub recap: Option<crate::recap::Recap>,
+    /// The chats it names by their IDs that went with it (chats.rs): the conversation holds them from there on.
+    pub chats: Vec<crate::chats::Chat>,
     /// Sent into a session that already had a history: `before` None then means a reply this window does not know (a
     /// reopened conversation), not the start of the conversation.
     pub continued: bool,
@@ -816,6 +818,7 @@ struct Heard {
     before: Option<String>,
     images: bool,
     recap: Option<crate::recap::Recap>,
+    chats: Vec<crate::chats::Chat>,
 }
 
 /// What a conversation opened again says of its typed messages (`heard_before`), until they are the points it can go back to
@@ -828,13 +831,19 @@ struct Reopening {
     reply: Option<String>,
     /// The next session holds what came before it (an edit, a retry: a fork). Any other new one starts without it (a switch).
     forks: bool,
+    /// The message whose summaries come next: the one just sent, or one that waited and goes now.
+    now: usize,
 }
 
 impl Reopening {
     fn take(&mut self, e: &Value) {
         let text = e["text"].as_str().unwrap_or_default();
         match e["type"].as_str().unwrap_or_default() {
-            "harness_user" => self.heard.push(Heard { text: text.into(), uuid: String::new(), before: self.reply.clone(), images: e["images"] == true, recap: None }),
+            "harness_user" => {
+                self.now = self.heard.len();
+                self.heard.push(Heard { text: text.into(), uuid: String::new(), before: self.reply.clone(), images: e["images"] == true, recap: None, chats: vec![] });
+            }
+            "harness_held_start" => self.now = self.heard.iter().rposition(|h| h.text == text).unwrap_or(self.now),
             // taken back before it went
             "harness_unqueued" => {
                 if let Some(i) = self.heard.iter().rposition(|h| h.text == text) {
@@ -842,9 +851,9 @@ impl Reopening {
                 }
             }
             "harness_earlier" => {
-                if let Some(h) = self.heard.last_mut() {
-                    let s = |k: &str| e[k].as_str().unwrap_or_default().to_string();
-                    h.recap = Some(crate::recap::Recap { id: s("id"), title: s("title"), text: s("text"), ..Default::default() });
+                if let Some(h) = self.heard.get_mut(self.now).filter(|_| e["handed"] != true) {
+                    let r = crate::recap::Recap::of(e);
+                    if r.chats.is_empty() { h.recap = Some(r) } else { h.chats = r.chats }
                 }
             }
             "harness_notice" if text.starts_with("── rewound conversation") || text.starts_with("── rewound files and conversation") => {
@@ -869,12 +878,14 @@ impl Reopening {
                 let (Some(id), Some(reply)) = (e["session_id"].as_str(), e["uuid"].as_str()) else { return };
                 if self.session.as_deref() != Some(id) {
                     if self.session.is_some() && !self.forks {
-                        self.heard.iter_mut().for_each(|h| h.before = None);
+                        self.heard.iter_mut().for_each(|h| (h.before, h.chats) = (None, vec![]));
                     }
                     (self.session, self.forks) = (Some(id.into()), false);
                 }
                 self.reply = Some(reply.into());
             }
+            // a summary of a summary: a chat it was given goes again when it is named again
+            "system" if e["subtype"] == "compact_boundary" => self.heard.iter_mut().for_each(|h| h.chats.clear()),
             _ => {}
         }
     }
@@ -1165,11 +1176,11 @@ pub struct Live {
     /// An earlier conversation's summary the next typed message takes in front of it (recap.rs: the window's `@` and
     /// "Continue from…", the terminal's `c` in /resume); once sent, kept for its notice (`recap_note`).
     pub recap: Option<crate::recap::Recap>,
-    recap_sent: Option<crate::recap::Recap>,
-    /// The summary the chat's conversation holds (the last that went with one of its messages, by its card: `heard`), until
-    /// a new conversation or a rewind to before that message: a message handed to the agent, whose conversation is its own,
-    /// takes it in front (`handed_text`).
-    recap_kept: Option<crate::recap::Recap>,
+    recap_sent: Vec<crate::recap::Recap>,
+    /// The summaries the chat's conversation holds (those that went with its messages, by their cards: `heard`), until a new
+    /// conversation or a rewind to before their message: a message handed to the agent, whose conversation is its own, takes
+    /// them in front (`handed_text`).
+    recap_kept: Vec<crate::recap::Recap>,
     /// TAZUNA_EARLIER_TOOL (recap.rs): the picked conversation's summary with the `earlier` tool (the default), alone
     /// (`off`), or a brief and the tool (`pointer`).
     pub lookup: crate::recap::Lookup,
@@ -1348,8 +1359,8 @@ impl Live {
             conv: Vec::new(),
             carry: Vec::new(),
             recap: None,
-            recap_sent: None,
-            recap_kept: None,
+            recap_sent: vec![],
+            recap_kept: vec![],
             lookup: crate::recap::Lookup::from_env(),
             recall: crate::recall::enabled(),
             earlier_tool: None,
@@ -1438,7 +1449,14 @@ impl Live {
         // shown at once; the agent takes it now or once it is free (`hand_off`)
         self.within_cap()?;
         let e = self.record(json!({"type": "harness_user", "text": text}));
-        let sent = self.handed_text(text);
+        // the chats it names itself, but those that go with it anyway
+        let named = self.named(text, |h| self.recap_kept.iter().rev().flat_map(|r| &r.chats).find(|c| c.handle == h).map(|c| c.messages));
+        let mut sent = self.handed_text(text);
+        if let Some(r) = named {
+            sent = crate::recap::with_recap(&r, &sent);
+            let n = self.record({ let mut e = r.card(); e["handed"] = json!(true); e });
+            self.outbox.push(n);
+        }
         self.hand_off(text, &sent, HANDOFF_SENT)?;
         Ok(e)
     }
@@ -1467,14 +1485,28 @@ impl Live {
         &self.said[self.said.len().saturating_sub(6)..]
     }
 
-    /// What a message handed to the agent is sent as: the chat's exchanges before it (`earlier`), and in front the summary
-    /// of an earlier conversation the chat's conversation holds (`recap_kept`), which the agent's own conversation never had.
+    /// What a message handed to the agent is sent as: the chat's exchanges before it (`earlier`), and in front the summaries
+    /// of earlier conversations the chat's conversation holds (`recap_kept`), which the agent's own conversation never had.
+    /// ponytail: the last two; the exchanges name the chats before those, and the agent can look them up.
     fn handed_text(&self, text: &str) -> String {
+        let kept = &self.recap_kept[self.recap_kept.len().saturating_sub(2)..];
         let sent = with_earlier(text, self.earlier());
-        match &self.recap_kept {
-            Some(r) => crate::recap::with_recap(r, &sent),
-            None => sent,
+        match kept {
+            [] => sent,
+            all => crate::recap::with_recap(&crate::recap::Recap { text: all.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n"), ..Default::default() }, &sent),
         }
+    }
+
+    /// The chats a typed message names by their IDs, as what goes in front of it (chats.rs): none it was given before (`held`:
+    /// how many of a chat's messages), but what was said there since.
+    fn named(&self, text: &str, held: impl Fn(&str) -> Option<usize>) -> Option<crate::recap::Recap> {
+        let ids = crate::chats::named_in(text);
+        if ids.is_empty() {
+            return None;
+        }
+        let here: Vec<&str> = self.conversation_id().into_iter().chain(self.earlier.iter().map(String::as_str)).collect();
+        let tool = self.lookup != crate::recap::Lookup::Off && self.recall_for_spawn().is_some();
+        crate::chats::tell(self.runs_log.parent()?, &self.cwd, &ids, &here, held, self.profile == Profile::Chat, tool)
     }
 
     /// A turn a chat handed over runs: its questions are the user's (review mode's reviewer does not answer them).
@@ -1507,17 +1539,17 @@ impl Live {
                 self.said.truncate(i);
             }
             self.told = self.told.min(self.said.len());
-            // back to before the message a picked conversation's summary went with (`rewind`)
-            if e["recap_gone"] == true {
-                self.recap_kept = None;
+            // back to before the messages these many summaries went with (`rewind`; until 0.26 `true`, for the one it kept)
+            match &e["recap_gone"] {
+                Value::Bool(true) => self.recap_kept.clear(),
+                n => self.recap_kept.truncate(self.recap_kept.len().saturating_sub(n.as_u64().unwrap_or(0) as usize)),
             }
         } else if line.starts_with("── ") {
-            (self.said, self.told, self.recap_kept) = (Vec::new(), 0, None);
+            (self.said, self.told, self.recap_kept) = (Vec::new(), 0, vec![]);
         }
-        // the summary that went with a message (`recap_note`): the chat's conversation holds it from now on
-        if e["type"] == "harness_earlier" {
-            let s = |k: &str| e[k].as_str().unwrap_or_default().to_string();
-            self.recap_kept = Some(crate::recap::Recap { id: s("id"), title: s("title"), text: s("text"), ..Default::default() });
+        // the summary that went with a message (`recap_notes`): the chat's conversation holds it from now on
+        if e["type"] == "harness_earlier" && e["handed"] != true {
+            self.recap_kept.push(crate::recap::Recap::of(e));
         }
         let Some(q) = e["tazuna_q"].as_str() else { return };
         let a = e["result"].as_str().filter(|a| e["subtype"] == "success" && e["is_error"] != true && !a.trim().is_empty());
@@ -1719,9 +1751,10 @@ impl Live {
             self.held.push_back((text.to_string(), attach, None));
             self.checks.give_way();
         } else {
-            self.start_run(text, attach, None)?;
+            self.start_run(text, attach, None, attach)?;
             if let Some(run) = self.runs.back_mut().filter(|_| waits) {
                 run.waiting = true;
+                run.told = std::mem::take(&mut self.recap_sent); // their cards come when it goes (`taken`)
             }
         }
         // a held message is drawn as queued until it goes (`harness_held_start`, design review 14)
@@ -1735,30 +1768,34 @@ impl Live {
             e["images"] = json!(true);
         }
         let e = self.record(e);
-        if let Some(n) = self.recap_note() {
-            self.outbox.push(n);
-        }
+        let notes = self.recap_notes();
+        self.outbox.extend(notes);
         Ok(e)
     }
 
-    /// claude has taken a message that waited in its queue: it stands in the transcript from here (`harness_held_start`).
-    fn taken(&mut self, i: usize) -> Option<(f64, Value)> {
-        let run = self.runs.get_mut(i).filter(|r| r.waiting)?;
+    /// claude has taken a message that waited in its queue: it stands in the transcript from here (`harness_held_start`), with
+    /// the cards of what went with it.
+    fn taken(&mut self, i: usize) -> Vec<(f64, Value)> {
+        let Some(run) = self.runs.get_mut(i).filter(|r| r.waiting) else { return vec![] };
         run.waiting = false;
+        (self.recap_sent, run.told) = (std::mem::take(&mut run.told), vec![]);
         let text = run.prompt.clone();
-        Some(self.record(json!({"type": "harness_held_start", "text": text})))
+        let mut out = vec![self.record(json!({"type": "harness_held_start", "text": text}))];
+        out.extend(self.recap_notes());
+        out
     }
 
-    /// The summary that went with the message just started, recorded after it (its card under the message, also when the
-    /// conversation is opened again).
-    fn recap_note(&mut self) -> Option<(f64, Value)> {
-        let r = self.recap_sent.take()?;
-        let mut e = json!({"type": "harness_earlier", "id": r.id, "title": r.title, "text": r.text});
-        // with the `earlier` tool too (bench/earlier checks the arm it ran)
-        if self.lookup != crate::recap::Lookup::Off && self.earlier_tool.as_deref() == Some(r.id.as_str()) {
-            e["tool"] = json!(true);
-        }
-        Some(self.record(e))
+    /// The summaries that went with the message just started, recorded after it (its cards under the message, also when the
+    /// conversation is opened again): a picked conversation's, and that of the chats it names.
+    fn recap_notes(&mut self) -> Vec<(f64, Value)> {
+        std::mem::take(&mut self.recap_sent).into_iter().map(|r| {
+            let mut e = r.card();
+            // with the `earlier` tool too (bench/earlier checks the arm it ran)
+            if r.chats.is_empty() && self.lookup != crate::recap::Lookup::Off && self.earlier_tool.as_deref() == Some(r.id.as_str()) {
+                e["tool"] = json!(true);
+            }
+            self.record(e)
+        }).collect()
     }
 
     /// The picked conversation this agent process gets the `earlier` tool for: none in a handed-over turn or a chat.
@@ -1792,7 +1829,8 @@ impl Live {
     }
 
     /// `sent`: what the model gets instead of `text` (a handed-over turn's message with the chat's exchanges before it).
-    fn start_run(&mut self, text: &str, attach: bool, sent: Option<&str>) -> Result<()> {
+    /// `typed`: the user's own words, which may name chats by their IDs (chats.rs).
+    fn start_run(&mut self, text: &str, attach: bool, sent: Option<&str>, typed: bool) -> Result<()> {
         // the first artifact link on the claude path: claude again with its Artifact tool, resuming the session (one cache
         // rebuild, as a model switch)
         if self.provider.is_none() && !self.artifacts && (artifact_link(text) || self.conv.iter().any(|(q, _)| artifact_link(q))) {
@@ -1853,17 +1891,24 @@ impl Live {
             false if named => r.sent_named(),
             tool => r.sent(self.lookup, tool),
         });
+        // the chats it names, found again on a retry or an edit: what the conversation holds of them is with its checkpoints
+        let (held, switches) = (&self.checkpoints, self.switches);
+        let told = (typed && sent.is_none()).then(|| self.named(text, |h| {
+            held.iter().rev().filter(|c| c.epoch == switches).flat_map(|c| &c.chats).find(|c| c.handle == h).map(|c| c.messages)
+        })).flatten();
         let sent = first.as_deref().unwrap_or(text);
-        let sent = match &went {
-            Some(r) => crate::recap::with_recap(r, sent),
-            None => sent.to_string(),
+        let went: Vec<crate::recap::Recap> = went.into_iter().chain(told).collect();
+        let sent = match &went[..] {
+            [] => sent.to_string(),
+            [r] => crate::recap::with_recap(r, sent),
+            all => crate::recap::with_recap(&crate::recap::Recap { text: all.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("\n\n"), ..Default::default() }, sent),
         };
         // a typed message is a point /rewind can go back to (claude keeps the id we give it; the own loop marks where it
         // begins in its saved history); a handed-over turn is in a conversation of its own, not one to go back in
         let uuid = self.handoff.is_none().then(new_uuid);
         if let Some(u) = &uuid {
             self.checkpoints.push(Checkpoint { uuid: u.clone(), text: text.to_string(), before: self.last_assistant.clone(), carry: carry.clone(), attach, epoch: self.switches, recap: recap.clone(),
-                continued: self.session_id.is_some(), reopened: false, place: None });
+                chats: went.iter().flat_map(|r| r.chats.clone()).collect(), continued: self.session_id.is_some(), reopened: false, place: None });
         }
         // the images the user's own words name (not the earlier messages' or a repo map's), with all that is sent
         let (mut content, notes) = if attach { user_content(text, &self.cwd) } else { (Value::Null, vec![]) };
@@ -2212,7 +2257,7 @@ impl Live {
         // a conversation's own: a resumed one gets its folders back from its recordings (`heard_before`)
         self.add_dirs.clear();
         (self.carry, self.continues, self.earlier, self.resume_at, self.pending_resume) = (Vec::new(), None, Vec::new(), None, None);
-        (self.recap, self.recap_sent, self.earlier_tool) = (None, None, None);
+        (self.recap, self.recap_sent, self.earlier_tool) = (None, vec![], None);
         self.recall = crate::recall::enabled();
         self.mapped = resume.is_some(); // a new conversation's first message gets the map
         let text = match &resume {
@@ -2473,7 +2518,7 @@ impl Live {
         }
         // a message it goes back before carried a picked conversation's summary: the conversation holds it no more, so the
         // hand-offs leave it out (`heard`; the edited message takes it again, `back_before`)
-        let gone = conversation && self.checkpoints[i..].iter().any(|c| c.recap.is_some());
+        let gone = if conversation { self.checkpoints[i..].iter().map(|c| usize::from(c.recap.is_some()) + usize::from(!c.chats.is_empty())).sum() } else { 0 };
         if conversation {
             self.checkpoints.truncate(i);
             self.before_here = cp.place.map_or(self.before_here, |p| p.0);
@@ -2493,8 +2538,8 @@ impl Live {
         // `q`: the message in full, which the chat's exchanges go back to before (`heard`)
         let q = if conversation { json!(cp.text) } else { Value::Null };
         let mut e = json!({"type": "harness_notice", "text": format!("── rewound {what} to before: {} ──", crate::session::shown(&cp.text, 60)), "error": false, "q": q});
-        if gone {
-            e["recap_gone"] = json!(true);
+        if gone > 0 {
+            e["recap_gone"] = json!(gone);
         }
         Ok(self.record(e))
     }
@@ -2518,7 +2563,7 @@ impl Live {
         // unanswered message and names none of these, takes it after the steps of the first try
         let (before, images) = self.last_heard.clone().filter(|h| h.0 == text).map_or((None, false), |h| (h.1, h.2));
         let again = self.checkpoints.iter().all(|c| c.reopened) && self.session_id.is_some() && self.profile != Profile::Chat;
-        let cp = cp.or_else(|| (again && self.provider.is_none()).then(|| Checkpoint { uuid: String::new(), text: text.to_string(), before, carry: vec![], attach: images, epoch: self.switches, recap: None, continued: true, reopened: true, place: None }));
+        let cp = cp.or_else(|| (again && self.provider.is_none()).then(|| Checkpoint { uuid: String::new(), text: text.to_string(), before, carry: vec![], attach: images, epoch: self.switches, recap: None, chats: vec![], continued: true, reopened: true, place: None }));
         if cp.is_none() && !again {
             bail!("that message cannot be sent again from here (it was handed to the agent): send it again");
         }
@@ -2535,11 +2580,10 @@ impl Live {
         }
         let attach = cp.map_or(images, |c| c.attach);
         // its message stays in `conv`, unanswered, for this try's answer
-        self.start_run(text, attach, None)?;
+        self.start_run(text, attach, None, true)?;
         let e = self.record(json!({"type": "harness_retry"}));
-        if let Some(n) = self.recap_note() {
-            self.outbox.push(n);
-        }
+        let notes = self.recap_notes();
+        self.outbox.extend(notes);
         Ok(e)
     }
 
@@ -2594,7 +2638,7 @@ impl Live {
         let Some(id) = self.session_id.clone() else { return };
         let point = |i: usize, uuid: String, carry| {
             let h: &Heard = &heard[i];
-            Checkpoint { uuid, text: h.text.clone(), before: h.before.clone(), carry, attach: h.images, epoch: self.switches, recap: h.recap.clone(), continued: true, reopened: true,
+            Checkpoint { uuid, text: h.text.clone(), before: h.before.clone(), carry, attach: h.images, epoch: self.switches, recap: h.recap.clone(), chats: h.chats.clone(), continued: true, reopened: true,
                 place: Some((i, heard[..i].iter().filter(|x| x.text == h.text).count())) }
         };
         let mut points = vec![];
@@ -3065,6 +3109,8 @@ impl Live {
                     }
                     if e["subtype"] == "compact_boundary" {
                         self.desk.forget(false);
+                        // (a summary of a summary: a chat it was given goes again when it is named again)
+                        self.checkpoints.iter_mut().for_each(|c| c.chats.clear());
                     }
                     if e["type"] == "control_request" && e["request"]["subtype"] == "can_use_tool" && self.interrupting.is_some() {
                         // asked as the user's stop was on its way: the answer is no, and nobody is asked under "Stopped"
@@ -3715,12 +3761,12 @@ impl Live {
                 // the chat's question under its line; its process gives way to the agent's
                 Some((sent, line)) => self.start_handoff(&text, &sent).map(|()| json!({"type": "harness_handoff", "text": line, "q": text})),
                 // its message was shown when it was sent; its work begins now
-                None => self.start_run(&text, attach, None).map(|()| json!({"type": "harness_held_start", "text": &text})),
+                None => self.start_run(&text, attach, None, attach).map(|()| json!({"type": "harness_held_start", "text": &text})),
             };
             match started {
                 Ok(e) => {
                     out.push(self.record(e));
-                    out.extend(self.recap_note());
+                    out.extend(self.recap_notes());
                 }
                 Err(e) => {
                     out.extend(self.hand_back());
@@ -3740,7 +3786,7 @@ impl Live {
         self.handoff = Some((self.profile, self.session_id.take(), self.last_assistant.take()));
         self.profile = Profile::Lean;
         self.respawn(self.model.clone(), self.effort.clone());
-        self.start_run(text, false, Some(sent))
+        self.start_run(text, false, Some(sent), false)
     }
 
     /// The process is gone: runs without a result end here (stopped if the user asked, otherwise crashed).
@@ -6834,7 +6880,7 @@ mod tests {
         }
         live.reopened();
         // as its saved history has them: the unanswered one is not in it
-        let point = |uuid: &str, text: &str, at: usize| Checkpoint { uuid: uuid.into(), text: text.into(), before: None, carry: vec![], attach: false, epoch: 0, recap: None, continued: true, reopened: true, place: Some((at, 0)) };
+        let point = |uuid: &str, text: &str, at: usize| Checkpoint { uuid: uuid.into(), text: text.into(), before: None, carry: vec![], attach: false, epoch: 0, recap: None, chats: vec![], continued: true, reopened: true, place: Some((at, 0)) };
         live.checkpoints = vec![point("m-1", "a", 0), point("m-2", "go on", 1)];
         let _ = live.retry("go on"); // (the engine it starts is this test binary, which knows no such words and ends)
         // cut and forked, the next session would continue this one (`continue_from`)
@@ -7005,9 +7051,9 @@ mod tests {
         // an edit of a later message keeps it; of the message it went with, the conversation no longer holds it (the edited
         // message takes it again)
         live.rewind(1, false, true).unwrap();
-        assert!(live.recap_kept.is_some() && live.recap.is_none());
+        assert!(live.recap_kept.len() == 1 && live.recap.is_none());
         live.rewind(0, false, true).unwrap();
-        assert!(live.recap_kept.is_none() && live.recap.is_some());
+        assert!(live.recap_kept.is_empty() && live.recap.is_some());
         // a reopened chat: from its recording, as it was
         let rec: Vec<Value> = std::fs::read_to_string(&live.rec_path).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["e"].clone()).collect();
         let last = rec.iter().rposition(|e| e["text"].as_str().is_some_and(|t| t.starts_with("── rewound "))).unwrap();
@@ -7019,19 +7065,157 @@ mod tests {
             }
             again
         };
-        assert_eq!(replayed(&rec[..last]).recap_kept.as_ref().map(|r| r.text.as_str()), Some("SUMMARY OF IT"));
-        assert!(replayed(&rec).recap_kept.is_none());
+        assert_eq!(replayed(&rec[..last]).recap_kept.iter().map(|r| r.text.as_str()).collect::<Vec<_>>(), ["SUMMARY OF IT"]);
+        assert!(replayed(&rec).recap_kept.is_empty());
         // a new conversation: none
         let mut again = replayed(&rec[..last]);
         again.heard_before(&json!({"type": "harness_notice", "text": "── new conversation ──", "error": false}));
-        assert!(again.recap_kept.is_none());
+        assert!(again.recap_kept.is_empty());
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Chats named by their IDs in a message (chats.rs): their summary goes in front of it, with the tool's name for them, and
+    /// not again in the same conversation, but for what was said there since. A retry has it again; so has a message after a
+    /// compaction, and one that waits has its card when it is taken.
+    #[cfg(unix)]
+    #[test]
+    fn a_chat_named_by_its_id_goes_with_its_message_once() {
+        use crate::chats::tests::talk;
+        let (mut live, dir) = stub::live("named-chat");
+        (live.mode, live.recall) = ("live", true);
+        let other = dir.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        talk(&dir, &dir, "s-login", &[("fix the login", "It redirects now.")]);
+        talk(&dir, &other, "s-shop", &[("why is the refund off?", "Banker's rounding.")]);
+        let (a, b) = (crate::recall::handle("s-login"), crate::recall::handle("s-shop"));
+        let cards = |out: &[(f64, Value)]| -> Vec<Vec<(String, u64)>> {
+            out.iter().filter(|e| e.1["type"] == "harness_earlier").map(|e| e.1["chats"].as_array().unwrap().iter().map(|c| (c["handle"].as_str().unwrap().to_string(), c["messages"].as_u64().unwrap())).collect()).collect()
+        };
+        let answered = |live: &mut Live, q: &str| {
+            stub::feed(live, json!({"type": "user", "isReplay": true, "message": {"content": q}}));
+            stub::feed(live, json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok", "total_cost_usd": 0.01}));
+            live.poll()
+        };
+        let last = |dir: &Path| {
+            std::thread::sleep(Duration::from_millis(100));
+            let sent = std::fs::read_to_string(dir.join("stdin")).unwrap();
+            serde_json::from_str::<Value>(sent.lines().last().unwrap()).unwrap()["message"]["content"].as_str().unwrap().to_string()
+        };
+        let q = format!("do it as in chat {a} and chat {b}");
+        live.send_typed(&q).unwrap();
+        stub::started(&dir);
+        let sent = last(&dir);
+        assert!(sent.contains("fix the login") && sent.contains("Banker's rounding.") && sent.contains(&format!("the `earlier` tool with conversation {a} or {b}.")) && sent.ends_with(&format!("The user's message:\n{q}")), "{sent}");
+        assert_eq!(cards(&live.poll()), [vec![(a.clone(), 1), (b.clone(), 1)]], "one card for both");
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
+        // failed, and tried again: with it again
+        stub::feed(&live, json!({"type": "result", "subtype": "success", "is_error": true, "result": "API Error: 500", "total_cost_usd": 0.01}));
+        live.poll();
+        live.retry(&q).unwrap();
+        stub::started(&dir);
+        assert!(last(&dir).contains("fix the login"));
+        assert_eq!(cards(&live.poll()).len(), 1);
+        stub::feed(&live, json!({"type": "system", "subtype": "init", "session_id": "c-1", "model": "claude-opus-5-5"}));
+        answered(&mut live, &q);
+        // named again: the conversation holds it
+        let q = format!("chat {a} once more");
+        live.send_typed(&q).unwrap();
+        assert_eq!(last(&dir), q);
+        assert!(cards(&live.poll()).is_empty());
+        // it went on meanwhile: what came since, while a reply runs: the card comes when claude takes the message
+        talk(&dir, &dir, "s-login", &[("and the logout?", "That too.")]);
+        let more = format!("and chat {a} now?");
+        live.send_typed(&more).unwrap();
+        let sent = last(&dir);
+        assert!(sent.contains("Message 2\nUser: and the logout?") && !sent.contains("fix the login\nAnswer") && sent.contains("You have its first 1 message"), "{sent}");
+        assert!(cards(&live.poll()).is_empty(), "it waits");
+        let out = answered(&mut live, &q);
+        assert!(cards(&out).is_empty());
+        let out = answered(&mut live, &more);
+        assert_eq!(cards(&out), [vec![(a.clone(), 2)]]);
+        let start = out.iter().position(|e| e.1["type"] == "harness_held_start").unwrap();
+        assert_eq!(out[start + 1].1["type"], "harness_earlier", "under its message");
+        // after a compaction all of it again
+        stub::feed(&live, json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"trigger": "auto"}}));
+        live.poll();
+        live.send_typed(&q).unwrap();
+        assert!(last(&dir).contains("Message 1\nUser: fix the login"));
+        live.poll();
+        answered(&mut live, &q);
+        // text that is not the user's own names none, nor does this conversation's own ID or one nobody has
+        let own = crate::recall::handle("c-1");
+        for (q, typed) in [(format!("a reviewer's words on chat {b}"), false), (format!("chat {own} and chat 22222"), true)] {
+            live.checkpoints.iter_mut().for_each(|c| c.chats.clear());
+            if typed { live.send_typed(&q).unwrap() } else { live.send(&q).unwrap() };
+            assert_eq!(last(&dir), q);
+            live.poll();
+            answered(&mut live, &q);
+        }
+        // an edit goes back to before the message: the conversation holds the chat no more
+        let i = live.checkpoints.len();
+        live.send_typed(&format!("see chat {b}")).unwrap();
+        live.poll();
+        answered(&mut live, &format!("see chat {b}"));
+        let e = live.rewind(i, false, true).unwrap().1;
+        assert_eq!(e["recap_gone"], 1);
+        // a command stays one
+        live.send_typed(&format!("/check chat {b}")).unwrap();
+        let sent = last(&dir);
+        assert!(sent.starts_with(&format!("/check chat {b}\n\nThe user's message names another conversation")) && sent.contains("Banker's"), "{sent}");
+        drop(live);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// Opened again, a conversation still knows which chats it was given; and in a chat, each goes with every message handed to
+    /// the agent.
+    #[cfg(unix)]
+    #[test]
+    fn a_reopened_conversation_knows_the_chats_it_was_given() {
+        use crate::chats::tests::talk;
+        let (mut live, dir) = stub::live("named-reopened");
+        talk(&dir, &dir, "s-1", &[("fix the login", "It redirects now.")]);
+        talk(&dir, &dir, "s-2", &[("why is the refund off?", "Banker's rounding.")]);
+        let (a, b) = (crate::recall::handle("s-1"), crate::recall::handle("s-2"));
+        (live.profile, live.permission_mode) = (Profile::Chat, "bypassPermissions".into());
+        live.resume("chat-1");
+        let last = |dir: &Path| {
+            std::thread::sleep(Duration::from_millis(100));
+            let sent = std::fs::read_to_string(dir.join("stdin")).unwrap();
+            serde_json::from_str::<Value>(sent.lines().last().unwrap()).unwrap()["message"]["content"].as_str().unwrap().to_string()
+        };
+        for (q, has) in [(format!("what did chat {a} say?"), "It redirects now."), (format!("and chat {b}?"), "Banker's rounding.")] {
+            live.send_typed(&q).unwrap();
+            assert!(stub::sent(&dir, &q));
+            let sent = last(&dir);
+            assert!(sent.contains(has) && sent.contains("Use it for your answer.") && !sent.contains("`earlier` tool"), "{sent}");
+            result(&live, "So it says.");
+            live.poll();
+        }
+        stub::started(&dir);
+        live.send_agent(&format!("check it in the code, as in chat {b}")).unwrap();
+        stub::started(&dir);
+        let sent = last(&dir);
+        assert!(sent.contains("It redirects now.") && sent.matches("Banker's rounding.").count() == 1, "both go with a hand-off, each once: {sent}");
+        result(&live, "Checked.");
+        live.poll();
+        let rec: Vec<Value> = std::fs::read_to_string(&live.rec_path).unwrap().lines().map(|l| serde_json::from_str::<Value>(l).unwrap()["e"].clone()).collect();
+        let mut again = stub::in_dir(&dir, "rec2.jsonl");
+        again.profile = Profile::Chat;
+        rec.iter().for_each(|e| again.heard_before(e));
+        assert_eq!(again.recap_kept.len(), 2);
+        assert_eq!(again.reopening.heard.iter().map(|h| h.chats.iter().map(|c| c.handle.clone()).collect::<Vec<_>>()).collect::<Vec<_>>(), [vec![a], vec![b], vec![]]);
+        again.heard_before(&json!({"type": "harness_notice", "text": "── rewound conversation to before: x ──", "q": rec.iter().filter(|e| e["type"] == "harness_user").nth(1).unwrap()["text"], "recap_gone": 1}));
+        assert_eq!((again.recap_kept.len(), again.reopening.heard.len()), (1, 1));
+        again.heard_before(&json!({"type": "system", "subtype": "compact_boundary"}));
+        assert!(again.reopening.heard[0].chats.is_empty() && again.recap_kept.len() == 1);
         drop(live);
         std::fs::remove_dir_all(&dir).ok();
     }
 
     #[cfg(unix)]
     fn picked() -> crate::recap::Recap {
-        crate::recap::Recap { id: "old-1".into(), title: "fix the login".into(), text: "SUMMARY OF IT".into(), brief: "BRIEF OF IT".into(), handle: "k3f9a".into() }
+        crate::recap::Recap { id: "old-1".into(), title: "fix the login".into(), text: "SUMMARY OF IT".into(), brief: "BRIEF OF IT".into(), handle: "k3f9a".into(), chats: vec![] }
     }
 
     /// A conversation that starts with a pick gets the `earlier` tool (pre-allowed: it only reads the project's
@@ -7229,7 +7413,7 @@ mod tests {
             json!({"type": "harness_user", "text": "and a limerick?"})] {
             live.heard_before(&e);
         }
-        live.checkpoints.push(Checkpoint { uuid: "m-2".into(), text: "and a limerick?".into(), before: None, carry: vec![], attach: true, epoch: 0, recap: None, continued: true, reopened: false, place: None });
+        live.checkpoints.push(Checkpoint { uuid: "m-2".into(), text: "and a limerick?".into(), before: None, carry: vec![], attach: true, epoch: 0, recap: None, chats: vec![], continued: true, reopened: false, place: None });
         live.switch("claude-opus-5-5".into(), "high".into(), None).unwrap();
         live.retry("and a limerick?").unwrap();
         let a = stub::started(&dir);
@@ -7238,7 +7422,7 @@ mod tests {
         assert!(!stub::sent(&dir, "asked: and a limerick?"));
         assert_eq!((live.continues.as_deref(), live.earlier_sessions()), (Some("own-1"), &["own-1".to_string()][..]));
         // the other way: a Claude message's reply id never reaches the own loop
-        live.checkpoints.push(Checkpoint { uuid: "m-3".into(), text: "x".into(), before: Some("claude-reply".into()), carry: vec![], attach: true, epoch: 1, recap: None, continued: true, reopened: false, place: None });
+        live.checkpoints.push(Checkpoint { uuid: "m-3".into(), text: "x".into(), before: Some("claude-reply".into()), carry: vec![], attach: true, epoch: 1, recap: None, chats: vec![], continued: true, reopened: false, place: None });
         live.switches = 2;
         live.provider = Some(("http://127.0.0.1:1/v1".into(), "LM_STUDIO_API_KEY".into()));
         let cp = live.checkpoints.last().cloned().unwrap();
