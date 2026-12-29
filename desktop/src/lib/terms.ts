@@ -53,7 +53,9 @@ export const atWork = (s: Terms, blind = false) => Object.entries(s).flatMap(([k
 export const label = (x: TermSession, name: string, short?: boolean) => x.running || (short ? String(x.n) : x.n > 1 ? `${name} ${x.n}` : name);
 /** Why a shell's end is said rather than its tab just closing: a signal ended it, or it was over before anything was typed
  * (a startup file that failed). `exit` and ctrl-d close the tab, whatever the code: after a failed command it is that one's. */
-export function endSaid(e: { code: number; signal: string | null }, typed: boolean): string | null {
+export function endSaid(e: { code: number; signal: string | null; why?: string }, typed: boolean): string | null {
+  // (one on another computer says it itself: taken away there, or the way to it is gone)
+  if (e.why) return e.why;
   if (e.signal) return /^kill/i.test(e.signal) ? "This shell was killed." : `This shell stopped: ${e.signal.replace(/: \d+$/, "").toLowerCase()}.`;
   return typed ? null : `The shell ended as it started${e.code ? ` (exit code ${e.code})` : ""}.`;
 }
@@ -125,8 +127,8 @@ export function demoTerms() {
       return `${x.ended} ${JSON.stringify(x.running)} ${label(x, "api")} ${label(x, "api", true)} ${elsewhere(next, "") - elsewhere(s, "")}`;
     })(), 'This shell was killed. "" api 2 2 -1'],
     ["an end worth saying", [endSaid({ code: 1, signal: "Killed: 9" }, true), endSaid({ code: 1, signal: "Segmentation fault: 11" }, true), endSaid({ code: 3, signal: null }, false),
-      endSaid({ code: 0, signal: null }, false), endSaid({ code: 1, signal: null }, true)].join("|"),
-      "This shell was killed.|This shell stopped: segmentation fault.|The shell ended as it started (exit code 3).|The shell ended as it started.|"],
+      endSaid({ code: 0, signal: null }, false), endSaid({ code: 1, signal: null }, true), endSaid({ code: 0, signal: null, why: "PC 1 gives this computer no terminal." }, true)].join("|"),
+      "This shell was killed.|This shell stopped: segmentation fault.|The shell ended as it started (exit code 3).|The shell ended as it started.||PC 1 gives this computer no terminal."],
   ];
   const bad = cases.filter(([, got, want]) => got !== want).map(([what, got, want]) => `${what}: ${got} (wanted ${want})`);
   if (bad.length) throw new Error(bad.join("\n"));

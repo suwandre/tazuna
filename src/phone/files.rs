@@ -88,6 +88,20 @@ pub fn shows_all(blocks: &[Value], path: &str) -> bool {
     }))
 }
 
+/// Whether a conversation shows file `path`: the user or the agent named it, or a step wrote or read it by that name. (Not
+/// what a command printed: a list of a folder names all of it.)
+pub fn names(blocks: &[Value], path: &str) -> bool {
+    fn has(v: &Value, path: &str) -> bool {
+        match v {
+            Value::String(t) => t.contains(path),
+            Value::Array(a) => a.iter().any(|v| has(v, path)),
+            Value::Object(o) => o.values().any(|v| has(v, path)),
+            _ => false,
+        }
+    }
+    path.len() > 4 && blocks.iter().any(|b| has(&b["text"], path) || has(&b["input"], path))
+}
+
 /// What kind of picture begins like this; an SVG says it by its name (it is shown as a picture, where nothing in it runs).
 fn kind(b: &[u8], path: &Path) -> Option<&'static str> {
     Some(match b {

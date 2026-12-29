@@ -127,8 +127,9 @@ fn leaves_it(base: &Path) -> bool {
 }
 
 /// The host's side: it listens, and each tazuna that proves itself comes to `f`, with a sign of a later version if it is
-/// one; what that gives back hears its lines, and None at its end.
-pub fn listen<S: FnMut(Option<Value>)>(base: &Path, f: impl Fn(SyncSender<String>, Option<String>) -> S + Send + Sync + 'static) -> Result<()> {
+/// one; what that gives back hears its lines, and None at its end. One that only is a terminal on another computer
+/// (`tazuna shell`) comes to `shell`, with what it wants, and says frames from then on (shells.rs).
+pub fn listen<S: FnMut(Option<Value>)>(base: &Path, f: impl Fn(SyncSender<String>, Option<String>) -> S + Send + Sync + 'static, shell: impl Fn(&Value, BufReader<TcpStream>, TcpStream) + Send + Sync + 'static) -> Result<()> {
     let l = TcpListener::bind("127.0.0.1:0")?;
     let token = seal::random::<32>();
     let path = dir(base).join(PLACE);
@@ -136,14 +137,14 @@ pub fn listen<S: FnMut(Option<Value>)>(base: &Path, f: impl Fn(SyncSender<String
     let _ = std::fs::remove_file(&new);
     platform::private_file(&new, true)?.write_all(json!({"port": l.local_addr()?.port(), "token": b64url(&token), "pid": std::process::id()}).to_string().as_bytes())?;
     std::fs::rename(&new, &path)?;
-    let (f, unproven) = (Arc::new(f), Arc::new(AtomicUsize::new(0)));
+    let (f, shell, unproven) = (Arc::new(f), Arc::new(shell), Arc::new(AtomicUsize::new(0)));
     std::thread::spawn(move || {
         for s in l.incoming().flatten() {
             if unproven.fetch_add(1, Ordering::Relaxed) >= UNPROVEN {
                 unproven.fetch_sub(1, Ordering::Relaxed);
                 continue;
             }
-            let (f, unproven) = (f.clone(), unproven.clone());
+            let (f, shell, unproven) = (f.clone(), shell.clone(), unproven.clone());
             std::thread::spawn(move || -> Result<()> {
                 let mut s = s;
                 let mut greet = || -> Result<(TcpStream, Value)> {
@@ -159,8 +160,16 @@ pub fn listen<S: FnMut(Option<Value>)>(base: &Path, f: impl Fn(SyncSender<String
                 let greeted = greet();
                 unproven.fetch_sub(1, Ordering::Relaxed);
                 let ((mut w, m), r) = (greeted?, BufReader::new(s));
-                writeln!(w, "{}", json!({"m": proof(&token, b"host", &m["n"])?}))?;
+                let mut proven = json!({"m": proof(&token, b"host", &m["n"])?});
+                if m["shell"].is_object() {
+                    proven["shell"] = json!(true);
+                }
+                writeln!(w, "{proven}")?;
                 r.get_ref().set_read_timeout(None)?;
+                if m["shell"].is_object() {
+                    shell(&m["shell"], r, w);
+                    return Ok(());
+                }
                 let mut hear = f(writer(w), m["v"].as_str().filter(|v| later(v, env!("CARGO_PKG_VERSION"))).map(String::from));
                 for l in r.lines().map_while(Result::ok) {
                     if let Ok(v) = serde_json::from_str(&l) {
@@ -175,8 +184,8 @@ pub fn listen<S: FnMut(Option<Value>)>(base: &Path, f: impl Fn(SyncSender<String
     Ok(())
 }
 
-/// Connects to the host at `base`, both proven.
-fn connect(base: &Path) -> Result<(TcpStream, BufReader<TcpStream>)> {
+/// Connects to the host at `base`, both proven. `shell`: for a terminal on another computer (`listen`).
+pub fn connect(base: &Path, shell: Option<&Value>) -> Result<(TcpStream, BufReader<TcpStream>)> {
     let v: Value = serde_json::from_slice(&std::fs::read(dir(base).join(PLACE))?)?;
     let token = unb64url(v["token"].as_str().context("no token")?)?;
     let port = v["port"].as_u64().and_then(|p| u16::try_from(p).ok()).context("no port")?;
@@ -187,8 +196,15 @@ fn connect(base: &Path) -> Result<(TcpStream, BufReader<TcpStream>)> {
     let mut r = BufReader::new(w.try_clone()?);
     let theirs = line(&mut r)?;
     let nonce = b64url(&seal::random::<16>());
-    writeln!(w, "{}", json!({"n": nonce, "m": proof(&token, b"core", &theirs["n"])?, "v": env!("CARGO_PKG_VERSION")}))?;
-    proves(&token, b"host", &nonce, &line(&mut r)?["m"])?;
+    let mut word = json!({"n": nonce, "m": proof(&token, b"core", &theirs["n"])?, "v": env!("CARGO_PKG_VERSION")});
+    if let Some(v) = shell {
+        word["shell"] = v.clone();
+    }
+    writeln!(w, "{word}")?;
+    let said = line(&mut r)?;
+    proves(&token, b"host", &nonce, &said["m"])?;
+    // (an earlier version's, which makes way for this one now)
+    ensure!(shell.is_none() || said["shell"] == true, "tazuna was updated a moment ago");
     // (on the side that reads: on Windows a copy of a connection has limits of its own, and a quiet host would end this one)
     r.get_ref().set_read_timeout(None)?;
     Ok((w, r))
@@ -357,7 +373,7 @@ fn no_computers() -> Value {
 
 /// One connection to the host, until it ends.
 fn carry(base: &Path, rx: Receiver<String>, flags: &Flags, tx: &Sender<Value>) -> Result<()> {
-    let (w, r) = connect(base)?;
+    let (w, r) = connect(base, None)?;
     flags.met.store(true, Ordering::Relaxed);
     let end = w.try_clone()?;
     let out = writer(w);
@@ -375,7 +391,7 @@ fn carry(base: &Path, rx: Receiver<String>, flags: &Flags, tx: &Sender<Value>) -
         if v["op"] == "watch" {
             flags.watched.store(v["on"] == true, Ordering::Relaxed);
             flags.fresh.store(v["on"] == true, Ordering::Relaxed);
-        } else if v["type"] == "phone" || v["type"] == "computers" {
+        } else if matches!(v["type"].as_str(), Some("phone" | "computers" | "far_page" | "far_servers" | "far_changed")) {
             let _ = tx.send(json!({"type": "tazuna_phone", "v": v}));
         // (a conversation of another computer's that is shown here: far.rs)
         } else if v["type"] == "far" {
@@ -441,6 +457,26 @@ mod tests {
         b
     }
 
+    fn tazunas<S: FnMut(Option<Value>)>(b: &Path, f: impl Fn(SyncSender<String>, Option<String>) -> S + Send + Sync + 'static) -> Result<()> {
+        listen(b, f, |_, _, _| ())
+    }
+
+    #[test]
+    fn a_terminal_of_another_computer_comes_in_beside_the_tazunas() {
+        let b = base("shell");
+        listen(&b, |_, _| |_| panic!("it is no tazuna"), |m, mut r, mut w| {
+            let mut l = String::new();
+            r.read_line(&mut l).unwrap();
+            write!(w, "{} {l}", m["pc"].as_str().unwrap()).unwrap();
+        }).unwrap();
+        let (mut w, mut r) = connect(&b, Some(&json!({"pc": "x"}))).unwrap();
+        w.write_all(b"raw\n").unwrap();
+        let mut l = String::new();
+        r.read_to_string(&mut l).unwrap();
+        assert_eq!(l, "x raw\n");
+        std::fs::remove_dir_all(&b).unwrap();
+    }
+
     #[test]
     fn a_phone_may_only_do_a_few_things() {
         let yes = [json!({"op": "send", "text": "x"}), json!({"op": "mode", "mode": "ask"}), json!({"op": "answer", "id": "r1", "allow": true}), json!({"op": "interrupt"})];
@@ -472,7 +508,7 @@ mod tests {
         link.look(&tx);
         assert!(!link.is_up(), "no phone set up: nothing");
         let (met, cores) = channel();
-        listen(&b, move |out, later| {
+        tazunas(&b, move |out, later| {
             assert_eq!(later, None);
             let (tx, rx) = channel();
             met.send((out, rx)).unwrap();
@@ -522,7 +558,7 @@ mod tests {
         look(&mut link);
         drop(call);
         let (met, cores) = channel();
-        listen(&b, move |out, _| {
+        tazunas(&b, move |out, _| {
             let met = met.clone();
             move |v: Option<Value>| if let Some(v) = v { let _ = met.send((out.clone(), v)); }
         }).unwrap();
@@ -534,8 +570,8 @@ mod tests {
     #[test]
     fn a_quiet_host_is_waited_for() {
         let b = base("quiet");
-        listen(&b, |_, _| |_| ()).unwrap();
-        let (w, r) = connect(&b).unwrap();
+        tazunas(&b, |_, _| |_| ()).unwrap();
+        let (w, r) = connect(&b, None).unwrap();
         assert_eq!(r.get_ref().read_timeout().unwrap(), None);
         // what makes it matter which of the two it is said to
         w.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
@@ -548,7 +584,7 @@ mod tests {
     fn strangers_do_not_take_every_place() {
         let b = base("strangers");
         // (a side that lets go of the way back ends the connection)
-        listen(&b, |out, _| move |_| drop(out.clone())).unwrap();
+        tazunas(&b, |out, _| move |_| drop(out.clone())).unwrap();
         let port = serde_json::from_slice::<Value>(&std::fs::read(dir(&b).join(PLACE)).unwrap()).unwrap()["port"].as_u64().unwrap() as u16;
         let mut held: Vec<TcpStream> = (0..UNPROVEN + 8).map(|_| TcpStream::connect(("127.0.0.1", port)).unwrap()).collect();
         let t0 = Instant::now();
@@ -556,7 +592,7 @@ mod tests {
             held.iter_mut().for_each(|s| drop(s.write_all(b" ")));
             std::thread::sleep(PROVES / 10);
         }
-        let (w, r) = connect(&b).expect("a tazuna comes in while they drip on");
+        let (w, r) = connect(&b, None).expect("a tazuna comes in while they drip on");
         // (proven, it stays as long as it likes)
         std::thread::sleep(PROVES + PROVES / 2);
         r.get_ref().set_nonblocking(true).unwrap();
@@ -569,8 +605,8 @@ mod tests {
     #[test]
     fn a_line_does_not_wait_for_the_one_before() {
         let b = base("quick");
-        listen(&b, |out, _| move |v: Option<Value>| if let Some(v) = v { let _ = out.send(v.to_string()); }).unwrap();
-        let (mut w, mut r) = connect(&b).unwrap();
+        tazunas(&b, |out, _| move |v: Option<Value>| if let Some(v) = v { let _ = out.send(v.to_string()); }).unwrap();
+        let (mut w, mut r) = connect(&b, None).unwrap();
         let mut took: Vec<Duration> = (0..40).map(|i| {
             let t0 = Instant::now();
             writeln!(w, "{}", json!({"n": i})).unwrap();
@@ -587,7 +623,7 @@ mod tests {
     fn who_cannot_read_the_folder_hears_nothing() {
         let b = base("stranger");
         let (met, cores) = channel::<()>();
-        listen(&b, move |_, _| { met.send(()).unwrap(); |_| () }).unwrap();
+        tazunas(&b, move |_, _| { met.send(()).unwrap(); |_| () }).unwrap();
         let v: Value = serde_json::from_slice(&std::fs::read(dir(&b).join(PLACE)).unwrap()).unwrap();
         let port = v["port"].as_u64().unwrap() as u16;
         for word in ["GET / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", "{\"n\":\"x\",\"m\":\"AAAA\"}\n", "{}\n"] {
@@ -605,7 +641,7 @@ mod tests {
             let (mut s, _) = l.accept().unwrap();
             let _ = s.write_all(b"{\"n\":\"abc\"}\n{\"m\":\"AAAA\"}\n");
         });
-        assert!(connect(&b).is_err());
+        assert!(connect(&b, None).is_err());
         t.join().unwrap();
         let _ = std::fs::remove_dir_all(&b);
     }

@@ -40,6 +40,23 @@ fn tazuna_bin() -> String {
     carried.filter(|p| p.is_file()).map_or_else(|| "tazuna".into(), |p| p.to_string_lossy().into_owned())
 }
 
+/// The core to run, as every one of the window's is.
+fn tazuna_command() -> Command {
+    let mut cmd = Command::new(tazuna_bin());
+    // what the system starts for an automation that is due while the app is closed (`automations_due`)
+    if let Some(p) = app_file() {
+        cmd.env("TAZUNA_APP", p);
+    }
+    #[cfg(unix)]
+    if let Some(p) = PATH.get_or_init(login_path) {
+        cmd.env("PATH", p);
+    }
+    // the app has no console, so Windows would open a new one for the core: CREATE_NO_WINDOW
+    #[cfg(windows)]
+    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
+    cmd
+}
+
 /// A window opened from the Finder or a desktop launcher gets a bare PATH (/usr/bin:/bin...), without the folders
 /// where tazuna and the `claude` CLI usually live: take the PATH the user's login shell sets up.
 #[cfg(unix)]
@@ -88,16 +105,8 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
     }
     // one line each on stderr: where a start stops shows in a terminal or a CI log
     eprintln!("tazuna desktop: starting {} app-server in {dir}", tazuna_bin());
-    let mut cmd = Command::new(tazuna_bin());
+    let mut cmd = tazuna_command();
     cmd.arg("app-server").arg("--allow-non-git").current_dir(&dir);
-    // what the system starts for an automation that is due while the app is closed (`automations_due`)
-    if let Some(p) = app_file() {
-        cmd.env("TAZUNA_APP", p);
-    }
-    #[cfg(unix)]
-    if let Some(p) = PATH.get_or_init(login_path) {
-        cmd.env("PATH", p);
-    }
     // the agent gets the browser tool only where there is a window to show its page in (web.rs)
     match &far {
         Some(f) => cmd.env("TAZUNA_FAR", f),
@@ -106,9 +115,6 @@ async fn start(app: AppHandle, core: State<'_, Core>, tid: String, cwd: Option<S
     if let Some(p) = profile {
         cmd.args(["--profile", &p]);
     }
-    // the app has no console, so Windows would open a new one for the core: CREATE_NO_WINDOW
-    #[cfg(windows)]
-    std::os::windows::process::CommandExt::creation_flags(&mut cmd, 0x0800_0000);
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn()
         .map_err(|e| format!("could not start {} app-server: {e}", tazuna_bin()))?;
     eprintln!("tazuna desktop: app-server running (pid {})", child.id());

@@ -56,7 +56,7 @@ new MutationObserver(() => { const t = theme(); for (const l of live.values()) l
   .observe(document.documentElement, { attributes: true, attributeFilter: ["class", "data-accent"] });
 
 // the shells' news: what runs in front of each (Unix), and one that ended by itself (exit, ctrl-d, a kill)
-type End = { id: number; code: number; signal: string | null };
+type End = { id: number; code: number; signal: string | null; why?: string };
 /** Ends told before their session was here (a shell over at once, before `pty_open` had answered). */
 const early = new Map<number, End>();
 function ended(e: End) {

@@ -1,5 +1,7 @@
 use super::*;
-use std::sync::mpsc::sync_channel;
+use crate::phone::ws;
+use std::io::Write;
+use std::sync::{atomic::AtomicU64, mpsc::sync_channel};
 
 /// One of two computers in a test: its host, what comes to it, and one tazuna that runs on it.
 struct Side {
@@ -435,4 +437,219 @@ fn a_chat_of_the_others_is_named_taken_off_put_back_and_found() {
     }
     assert!(ask(&mut mac, &mut pc, json!({"do": "search", "q": "import"}))["error"].is_null());
     assert_eq!(title(&pc)["title"], "Import");
+}
+
+/// What a window asks beside a conversation, and its answer.
+fn one(mac: &mut Side, pc: &mut Side, mut v: Value) -> Value {
+    static N: AtomicU64 = AtomicU64::new(5000);
+    let n = N.fetch_add(1, Ordering::Relaxed);
+    (v["op"], v["id"], v["req"]) = (json!("computers"), json!(pc.id), json!(n));
+    mac.say(v);
+    let is = |v: &Value| v["req"] == n && v["type"].as_str().is_some_and(|t| t.starts_with("far_"));
+    until(mac, pc, "an answer", |m, _| m.said.iter().any(is));
+    mac.said.iter().find(|v| is(v)).unwrap().clone()
+}
+
+/// What a browser gets that opens `url` here, while both computers go on.
+fn browse(mac: &mut Side, pc: &mut Side, url: &str) -> String {
+    use std::io::Read;
+    let url = url.to_string();
+    let t = std::thread::spawn(move || {
+        let get = |url: &str, cookie: &str| {
+            let (host, path) = url.strip_prefix("http://").unwrap().split_once('/').unwrap();
+            let mut c = std::net::TcpStream::connect(format!("127.0.0.1:{}", host.rsplit(':').next().unwrap())).unwrap();
+            write!(c, "GET /{path} HTTP/1.1\r\nHost: {host}\r\nSec-Fetch-Dest: document\r\n{cookie}\r\n").unwrap();
+            let mut b = vec![];
+            let _ = c.read_to_end(&mut b);
+            String::from_utf8_lossy(&b).into_owned()
+        };
+        let first = get(&url, "");
+        let of = |k: &str| first.lines().find_map(|l| l.strip_prefix(k)).unwrap_or_else(|| panic!("{first}")).split(';').next().unwrap().to_string();
+        let host = &url[..url[7..].find('/').unwrap() + 7];
+        get(&format!("{host}{}", of("Location: ")), &format!("Cookie: {}\r\n", of("Set-Cookie: ")))
+    });
+    until(mac, pc, "the page", |_, _| t.is_finished());
+    t.join().unwrap()
+}
+
+/// A folder tazuna worked in on the PC, with a page in it.
+fn work(mac: &mut Side, pc: &mut Side) -> PathBuf {
+    let work = pc.h.base.canonicalize().unwrap().join("shop");
+    std::fs::create_dir_all(&work).unwrap();
+    std::fs::write(work.join("report.html"), "<h1>Shop</h1>").unwrap();
+    std::fs::write(work.join(".env"), "KEY=1").unwrap();
+    std::fs::write(pc.h.base.join("runs.jsonl"), format!("{}\n", json!({"ts": 5, "prompt": "Fix the import", "meta": {"session_id": "s1", "cwd": work}}))).unwrap();
+    pc.h.read_list();
+    until(mac, pc, "its list", |_, p| p.h.list.iter().any(|r| r["id"] == "s1"));
+    until(mac, pc, "the way for pages", |m, p| m.h.ways.has(&p.id).is_some());
+    work
+}
+
+#[test]
+fn a_page_there_opens_here_and_says_when_it_changed() {
+    let (mut mac, mut pc) = shown("page");
+    let work = work(&mut mac, &mut pc);
+    let at = format!("@{}|{}", pc.id, work.display());
+    let page = |file: &str| json!({"do": "page", "dir": at, "file": file});
+    let a = one(&mut mac, &mut pc, page("report.html"));
+    assert_eq!((a["type"].clone(), a["ok"].clone(), a["page"]["root"].clone(), a["page"]["pc"].clone()), (json!("far_page"), json!(true), json!(work), json!(pc.id)), "{a}");
+    let got = browse(&mut mac, &mut pc, a["url"].as_str().unwrap());
+    assert!(got.contains(" 200 ") && got.ends_with("<h1>Shop</h1>"), "{got}");
+    let changed = json!({"do": "changed", "origin": a["page"]["origin"]});
+    assert_eq!(one(&mut mac, &mut pc, changed.clone())["yes"], false);
+    std::fs::write(work.join("report.html"), "<h1>The shop</h1>").unwrap();
+    assert_eq!(one(&mut mac, &mut pc, changed.clone())["yes"], true);
+    assert_eq!(one(&mut mac, &mut pc, json!({"do": "changed", "origin": "http://127.0.0.1:1"}))["yes"], false, "one that is not known");
+    // what is not shown, each in a sentence
+    std::fs::write(pc.h.base.join("beside.html"), "x").unwrap();
+    for (v, say) in [
+        (page("nothing.html"), "nothing.html"),
+        (page(".env"), "hidden"),
+        (json!({"do": "page", "dir": format!("@{}|/etc", pc.id), "file": "hosts"}), "has not worked in that folder"),
+    ] {
+        let a = one(&mut mac, &mut pc, v);
+        assert!(a["ok"] == false && a["url"].is_null() && a["error"].as_str().unwrap().to_lowercase().contains(say), "{say}: {a}");
+    }
+    // only reading: the folder's pages, and beside it what the conversation shows alone
+    let mine = mac.id.clone();
+    pc.say(json!({"op": "computers", "do": "ours", "id": mine, "may": "read"}));
+    until(&mut mac, &mut pc, "only reading", |m, p| m.other()["may"] == "read" && m.other()["on"] == true && m.h.ways.has(&p.id).is_some());
+    assert_eq!(one(&mut mac, &mut pc, page("report.html"))["ok"], true);
+    let beside = pc.h.base.canonicalize().unwrap().join("beside.html");
+    assert_eq!(one(&mut mac, &mut pc, page(beside.to_str().unwrap()))["ok"], false);
+    // it cannot be reached
+    let id = pc.id.clone();
+    mac.say(json!({"op": "computers", "do": "leave", "id": id}));
+    until(&mut mac, &mut pc, "left", |m, _| m.other()["may"] == "off");
+    assert!(mac.h.ways.has(&id).is_none());
+    let a = std::net::TcpStream::connect(("127.0.0.1", a["page"]["origin"].as_str().unwrap().rsplit(':').next().unwrap().parse::<u16>().unwrap()));
+    assert!(a.is_err(), "nothing of it is open here any more");
+}
+
+#[test]
+fn what_runs_there_opens_here_for_one_that_may_answer() {
+    let (mut mac, mut pc) = shown("ports");
+    work(&mut mac, &mut pc);
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    std::thread::spawn(move || {
+        for mut c in l.incoming().flatten() {
+            // (one that only looks whether something answers says nothing)
+            let Ok((first, _)) = ws::head(&mut c) else { continue };
+            let _ = c.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\nasked {first}").as_bytes());
+        }
+    });
+    let a = one(&mut mac, &mut pc, json!({"do": "servers"}));
+    assert!(a["type"] == "far_servers" && a["ok"] == true && a["servers"].is_array(), "{a}");
+    let a = one(&mut mac, &mut pc, json!({"do": "page", "server": format!("localhost:{port}"), "path": "/cart?a=1"}));
+    assert_eq!((a["ok"].clone(), a["page"]["server"].clone()), (json!(true), json!(format!("localhost:{port}"))), "{a}");
+    assert!(browse(&mut mac, &mut pc, a["url"].as_str().unwrap()).ends_with("asked GET /cart?a=1 HTTP/1.1"));
+    let a = one(&mut mac, &mut pc, json!({"do": "page", "server": "localhost:1", "path": "/"}));
+    assert!(a["ok"] == false && a["error"].as_str().unwrap().contains('1'), "{a}");
+    let mine = mac.id.clone();
+    pc.say(json!({"op": "computers", "do": "ours", "id": mine, "may": "read"}));
+    until(&mut mac, &mut pc, "only reading", |m, _| m.other()["may"] == "read" && m.other()["on"] == true);
+    let a = one(&mut mac, &mut pc, json!({"do": "page", "server": format!("localhost:{port}"), "path": "/"}));
+    assert!(a["error"].as_str().unwrap().contains("Read and answer"), "{a}");
+    assert_eq!(one(&mut mac, &mut pc, json!({"do": "servers"}))["servers"], json!([]));
+}
+
+#[test]
+fn a_terminal_there_waits_for_a_yes_of_its_own() {
+    use crate::phone::shells::tests::{SUM, Term, there};
+    let (mut mac, mut pc) = shown("term");
+    pc.h.shells = there();
+    let (id, mine) = (pc.id.clone(), mac.id.clone());
+    let work = work(&mut mac, &mut pc);
+    let term = |t: &str| json!({"op": "computers", "do": t, "id": id});
+    assert_eq!((mac.other()["term"].clone(), pc.other()["ours_term"].clone()), (json!("no"), json!(false)));
+    // without it none begins, whatever is asked
+    let mut t = Term::new(&mac.h.ways, &mac.h.closed, &id, &work);
+    let hears = std::thread::spawn(move || String::from_utf8(t.next(crate::pty::NONE)).unwrap());
+    until(&mut mac, &mut pc, "a refusal", |_, _| hears.is_finished());
+    assert_eq!(hears.join().unwrap(), "PC 1 gives this computer no terminal.");
+    // no; asked again and left; asked again, and yes
+    mac.say(term("term"));
+    until(&mut mac, &mut pc, "it asks", |m, p| m.other()["term"] == "asks" && p.asks()["term"] == true);
+    assert_eq!((pc.asks()["name"].clone(), pc.asks()["id"].clone()), (json!("Mac"), json!(mine)));
+    let ask = pc.asks()["ask"].clone();
+    pc.say(json!({"op": "computers", "do": "answer", "ask": ask, "yes": false}));
+    until(&mut mac, &mut pc, "no", |m, p| m.other()["term"] == "no" && m.other()["term_note"] == "PC 1 said no." && p.asks().is_null());
+    mac.say(term("term"));
+    until(&mut mac, &mut pc, "it asks again", |m, p| m.other()["term"] == "asks" && m.other()["term_note"] == "" && p.asks()["term"] == true);
+    mac.say(term("term_leave"));
+    until(&mut mac, &mut pc, "it does not ask any more", |m, p| m.other()["term"] == "no" && p.asks().is_null());
+    pc.say(json!({"op": "computers", "do": "answer", "ask": ask, "yes": true}));
+    until(&mut mac, &mut pc, "an old question allows nothing", |_, p| p.other()["ours_term"] == false);
+    mac.say(term("term"));
+    until(&mut mac, &mut pc, "and again", |_, p| p.asks()["term"] == true);
+    let ask = pc.asks()["ask"].clone();
+    pc.say(json!({"op": "computers", "do": "answer", "ask": ask, "yes": true}));
+    until(&mut mac, &mut pc, "yes", |m, p| m.other()["term"] == "yes" && p.other()["ours_term"] == true);
+    // its shell runs, until it is taken away there
+    let mut t = Term::new(&mac.h.ways, &mac.h.closed, &id, &work);
+    let works = std::thread::spawn(move || {
+        t.types(SUM);
+        t.until("42");
+        t
+    });
+    until(&mut mac, &mut pc, "it works", |_, _| works.is_finished());
+    let mut t: Term = works.join().unwrap();
+    assert!(pc.h.shells.any());
+    pc.say(json!({"op": "computers", "do": "ours_term", "id": mine, "on": false}));
+    assert!(!pc.h.shells.any());
+    let hears = std::thread::spawn(move || t.next(crate::pty::NONE));
+    until(&mut mac, &mut pc, "taken away", |m, _| m.other()["term"] == "no" && hears.is_finished());
+    // given again by the switch there; gone with the yes to answering, and not back with that
+    pc.say(json!({"op": "computers", "do": "ours_term", "id": mine, "on": true}));
+    until(&mut mac, &mut pc, "given", |m, _| m.other()["term"] == "yes");
+    mac.h.closed.lock().unwrap().push((id.clone(), "a shell closed here".into()));
+    pc.say(json!({"op": "computers", "do": "ours", "id": mine, "may": "read"}));
+    until(&mut mac, &mut pc, "only reading", |m, p| m.other()["may"] == "read" && m.other()["term"] == "no" && p.other()["ours_term"] == false);
+    pc.say(json!({"op": "computers", "do": "ours_term", "id": mine, "on": true}));
+    until(&mut mac, &mut pc, "not without the other yes", |_, p| p.other()["note"].as_str().is_some_and(|n| n.contains("read and answer first")));
+    mac.say(term("term"));
+    until(&mut mac, &mut pc, "not even asked", |m, _| m.other()["term_note"] == "PC 1 lets this computer only read.");
+    assert!(pc.asks().is_null());
+    pc.say(json!({"op": "computers", "do": "ours", "id": mine, "may": "write"}));
+    until(&mut mac, &mut pc, "answering again", |m, _| m.other()["may"] == "write" && m.other()["on"] == true);
+    assert_eq!(mac.other()["term"], "no");
+}
+
+/// A shell that was closed here while its computer could not be reached is closed there as soon as it can.
+#[test]
+fn a_shell_closed_in_between_is_closed_there_later_and_an_older_tazuna_has_none() {
+    use crate::phone::shells::tests::{SUM, Term, there};
+    let (mut mac, mut pc) = shown("shut");
+    pc.h.shells = there();
+    let (id, mine) = (pc.id.clone(), mac.id.clone());
+    let work = work(&mut mac, &mut pc);
+    pc.say(json!({"op": "computers", "do": "ours_term", "id": mine, "on": true}));
+    until(&mut mac, &mut pc, "given", |m, _| m.other()["term"] == "yes");
+    let mut t = Term::new(&mac.h.ways, &mac.h.closed, &id, &work);
+    let works = std::thread::spawn(move || {
+        t.types(SUM);
+        t.until("42");
+        t
+    });
+    until(&mut mac, &mut pc, "it works", |_, _| works.is_finished());
+    // the line breaks, and it is closed
+    let on: Vec<u64> = pc.h.phones.keys().copied().collect();
+    on.into_iter().for_each(|i| pc.h.refuse(i, &anyhow::anyhow!("the network went")));
+    let t = Instant::now();
+    while mac.h.ways.has(&id).is_some() {
+        assert!(t.elapsed() < Duration::from_secs(5));
+        mac.turn();
+    }
+    drop(works.join().unwrap());
+    while mac.h.closed.lock().unwrap().is_empty() {
+        assert!(t.elapsed() < Duration::from_secs(5));
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(pc.h.shells.any());
+    until(&mut mac, &mut pc, "closed there", |m, p| !p.h.shells.any() && m.h.closed.lock().unwrap().is_empty());
+    // one that says nothing of terminals
+    mac.h.keep_pc(&id, |p| p["gives_term"] = Value::Null);
+    mac.h.knows_term(&id, None);
+    assert!(mac.h.others_view()["list"][1]["term"].is_null());
 }

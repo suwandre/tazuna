@@ -57,6 +57,8 @@ pub(super) struct Pcs {
     /// another computer's relay, tried here
     trial: Option<(String, Relay)>,
     tried: Option<Instant>,
+    /// computers that ask for a terminal here: the question's number, who, and since when
+    terms: Vec<(u64, String, Instant)>,
 }
 
 /// Another computer, as far as this one shows it.
@@ -80,6 +82,11 @@ struct There {
     /// what was opened here before, and can be read while it is away
     kept: HashSet<String>,
     unsaved: Option<Instant>,
+    /// a terminal there was asked for, and what came of it; the ports that answered a browser there last, and since when
+    term_asks: Option<Instant>,
+    term_note: String,
+    servers: Vec<u16>,
+    servers_at: Option<Instant>,
 }
 
 /// Something asked of another computer, until it answers.
@@ -159,7 +166,12 @@ impl Host {
         for i in late {
             let Some(w) = self.pcs.waits.remove(&i) else { continue };
             let name = self.name_of(&w.pc);
-            self.to_core(w.core, &json!({"t": "re", "req": w.req, "error": format!("{name} cannot be reached."), "went": w.went}));
+            if !self.beside_said(&w, &Value::Null, &json!(format!("{name} cannot be reached."))) {
+                self.to_core(w.core, &json!({"t": "re", "req": w.req, "error": format!("{name} cannot be reached."), "went": w.went}));
+            }
+        }
+        for (_, pc, _) in self.pcs.terms.extract_if(.., |t| t.2.elapsed() > CODE).collect::<Vec<_>>() {
+            self.say_term(&pc, "Nobody answered there. Ask again.");
         }
         let due: Vec<String> = self.pcs.there.iter().filter(|(_, t)| t.unsaved.is_some_and(|u| u.elapsed() > Duration::from_secs(3))).map(|(i, _)| i.clone()).collect();
         due.into_iter().for_each(|i| self.save(&i));
@@ -206,6 +218,8 @@ impl Host {
 
     /// What was shown of `id` here goes.
     fn forget_there(&mut self, id: &str) {
+        self.ways.set(id, None);
+        self.near.tidy(Some(id));
         self.pcs.there.remove(id);
         self.pcs.waits.retain(|_, w| w.pc != id);
         self.tell_state(id);
@@ -217,6 +231,7 @@ impl Host {
 
     /// Whoever is connected as computer `id` is let go.
     fn shut(&mut self, id: &str) {
+        self.shells.end_of(id);
         let here: Vec<u64> = self.phones.iter().filter(|(_, p)| match &p.stage {
             Stage::In(i) => i.pc.as_deref() == Some(id),
             Stage::Greeted(_, dev) => dev.strip_prefix("pc:") == Some(id),
@@ -290,7 +305,7 @@ impl Host {
 
     /// The lines that are wanted now, and no others.
     fn hold(&mut self) {
-        let wanted = !self.pcs.looks.is_empty() || !self.pcs.open.is_empty() || !self.pcs.waits.is_empty();
+        let wanted = !self.pcs.looks.is_empty() || !self.pcs.open.is_empty() || !self.pcs.waits.is_empty() || self.ways.wanted();
         self.pcs.idle = if wanted { None } else { self.pcs.idle.or_else(|| Some(Instant::now())) };
         let mine: Vec<(String, bool)> = self.conf["pcs"].as_array().into_iter().flatten().map(|p| (text(p, "id"), p["calls"] == true && p["gives"] != OFF)).collect();
         for (id, shown) in &mine {
@@ -301,6 +316,7 @@ impl Host {
             let t = self.pcs.there.entry(id.clone()).or_insert_with(|| There::load(&base, id));
             if self.pcs.idle.is_some_and(|i| i.elapsed() > IDLE) && t.asks.is_none() {
                 (t.line, t.on) = (None, false);
+                self.ways.set(id, None);
             } else if wanted && t.line.is_none() && t.rest.is_none_or(|r| r < Instant::now()) {
                 self.call(id);
             }
@@ -365,6 +381,7 @@ impl Host {
             (t.line, t.on, t.asks, t.number, t.note) = (None, false, None, None, why.into());
             t.rest = Some(Instant::now() + LATER);
         }
+        self.ways.set(id, None);
         self.pcs.dirty = true;
         self.tell_state(id);
     }
@@ -388,6 +405,9 @@ impl Host {
                 }
                 let files: Vec<u64> = self.pcs.waits.iter().filter(|(_, w)| w.pc == id && w.file.is_some()).map(|(i, _)| *i).collect();
                 files.into_iter().for_each(|rid| self.part_of(rid, 0));
+                if self.pcs.there[id].term_asks.is_some() {
+                    self.pcs.there[id].send(&json!({"op": "term"}));
+                }
                 self.keep_pc(id, |p| p["seen"] = json!(now()));
                 self.tell_state(id);
             }
@@ -397,6 +417,7 @@ impl Host {
                     t.note = why;
                 }
                 (t.number, t.live) = (None, Value::Null);
+                self.ways.set(id, None);
                 if was {
                     self.keep_pc(id, |p| p["seen"] = json!(now()));
                 }
@@ -412,6 +433,13 @@ impl Host {
                 self.pcs.dirty = true;
             }
             Said::Got(v) => self.said_there(id, v),
+            Said::Net(b) => {
+                // (nothing is opened from there; what cannot be read ends the connection's part of it alone)
+                if let Some(m) = self.ways.has(id) && m.took(&b).is_err() {
+                    self.ways.set(id, None);
+                    self.pcs.there.get(id).and_then(|t| t.line.as_ref()).inspect(|l| l.again());
+                }
+            }
         }
     }
 
@@ -455,6 +483,7 @@ impl Host {
                     // (a window asks for the list next, and reads it where it is kept)
                     self.save(id);
                 }
+                self.knows_term(id, v["term"].as_str());
                 if let Some(may) = v["may"].as_str().filter(|m| conf_of(&self.conf, id).is_some_and(|p| p["gives"] != *m)) {
                     self.keep_pc(id, |p| p["gives"] = json!(may));
                     self.tell_state(id);
@@ -469,11 +498,34 @@ impl Host {
                 }
             }
             Some("re") => self.answered_there(&v),
+            Some("term") => {
+                (t.term_asks, t.term_note) = (None, crate::session::shown(v["why"].as_str().unwrap_or_default(), 200));
+                self.pcs.dirty = true;
+            }
             Some("view" | "said" | "back" | "lost") => {
                 let to: Vec<u64> = self.pcs.open.iter().filter(|o| o.1 == id && v["c"] == o.2.as_str()).map(|o| o.0).collect();
                 to.into_iter().for_each(|c| self.to_core(c, &v));
             }
             _ => {}
+        }
+    }
+
+    /// What it said of a terminal for this one: a tazuna that knows of them knows of pages too, and the way for both is open
+    /// from then on.
+    fn knows_term(&mut self, id: &str, term: Option<&str>) {
+        let (Some(term), Some(t)) = (term, self.pcs.there.get_mut(id)) else { return };
+        if term == "yes" {
+            (t.term_asks, t.term_note) = (None, String::new());
+        }
+        if self.ways.has(id).is_none() && let Some(l) = &t.line {
+            self.ways.set(id, Some(Arc::new(Mux::new(l.net()))));
+            let shut: Vec<String> = self.closed.lock().unwrap_or_else(PoisonError::into_inner).extract_if(.., |c| c.0 == id).map(|c| c.1).collect();
+            if !shut.is_empty() {
+                t.send(&json!({"op": "shut", "shells": shut}));
+            }
+        }
+        if conf_of(&self.conf, id).is_some_and(|p| p["gives_term"] != term) {
+            self.keep_pc(id, |p| p["gives_term"] = json!(term));
         }
     }
 
@@ -584,7 +636,62 @@ impl Host {
         if let (Some("new"), Some(c)) = (w.v["op"].as_str(), v["v"]["c"].as_str()) {
             self.open_there(w.core, &w.pc, c, &text(&w.v, "dir"));
         }
-        self.to_core(w.core, &json!({"t": "re", "req": w.req, "v": v["v"], "error": v["error"]}));
+        if !self.beside_said(&w, &v["v"], &v["error"]) {
+            self.to_core(w.core, &json!({"t": "re", "req": w.req, "v": v["v"], "error": v["error"]}));
+        }
+    }
+
+    /// The answer to what a window asked beside a conversation: a page there by an address here, what runs there, whether
+    /// something of a page changed, a terminal. False: it was none of these.
+    fn beside_said(&mut self, w: &Wait, v: &Value, error: &Value) -> bool {
+        let Some(op) = w.v["op"].as_str().filter(|o| matches!(*o, "page" | "servers" | "changed" | "term")) else { return false };
+        let name = crate::far::list::short_name(&self.name_of(&w.pc));
+        let done = (|| -> Result<Value> {
+            if let Some(e) = error.as_str() {
+                bail!("{}", crate::session::shown(e, 300));
+            }
+            Ok(match (op, w.v["port"].as_u64().and_then(|p| u16::try_from(p).ok())) {
+                ("page", Some(port)) => {
+                    let (page, url) = self.near.port(&w.pc, &name, port, w.v["path"].as_str().unwrap_or("/"))?;
+                    // (a page of one server asks another one there: what else runs is opened here too)
+                    let t = self.pcs.there.get(&w.pc);
+                    self.near.beside(&w.pc, &name, t.iter().flat_map(|t| t.servers.iter().copied()));
+                    if t.is_some_and(|t| t.servers_at.is_none_or(|t| t.elapsed() > Duration::from_secs(20))) {
+                        self.want(0, &w.pc, Value::Null, json!({"op": "servers"}), None);
+                    }
+                    json!({"page": page, "url": url})
+                }
+                ("page", None) => {
+                    let (page, url) = self.near.files(&w.pc, &name, v)?;
+                    json!({"page": page, "url": url})
+                }
+                ("servers", _) => {
+                    let ports = v.as_array().into_iter().flatten().filter_map(|s| s["port"].as_u64().and_then(|p| u16::try_from(p).ok())).collect();
+                    if let Some(t) = self.pcs.there.get_mut(&w.pc) {
+                        (t.servers, t.servers_at) = (ports, Some(Instant::now()));
+                        if w.core == 0 {
+                            self.near.beside(&w.pc, &name, t.servers.iter().copied());
+                        }
+                    }
+                    json!({"servers": v})
+                }
+                ("changed", _) => json!({"yes": *v == true}),
+                _ => json!({}),
+            })
+        })();
+        if op == "term" {
+            if let (Err(e), Some(t)) = (done, self.pcs.there.get_mut(&w.pc)) {
+                (t.term_asks, t.term_note) = (None, format!("{e:#}"));
+            }
+            self.pcs.dirty = true;
+            return true;
+        }
+        let mut m = done.unwrap_or_else(|e| json!({"error": format!("{e:#}")}));
+        (m["type"], m["ok"], m["req"]) = (json!(format!("far_{op}")), json!(m["error"].is_null()), w.req.clone());
+        if let Some(c) = self.cores.get(&w.core) {
+            let _ = c.out.try_send(m.to_string());
+        }
+        true
     }
 
     fn open_there(&mut self, core: u64, pc: &str, c: &str, dir: &str) {
@@ -653,6 +760,7 @@ impl Host {
                 Ok(())
             }
             Some("ours") => self.allow_pc(&id, &text(v, "may")),
+            Some("answer") if self.pcs.terms.iter().any(|t| v["ask"] == t.0) => self.answer_term(v["ask"].as_u64().unwrap_or(0), v["yes"] == true),
             Some("answer") => self.answer_pc(v["ask"].as_u64().unwrap_or(0), v["yes"] == true, &text(v, "may")),
             // (as for a phone: what the system starts at login)
             Some("closed") => self.setting(core, &json!({"do": "closed", "on": v["on"], "req": v["req"]})).map(|_| {
@@ -665,6 +773,43 @@ impl Host {
                 self.want(core, &id, req, ask, None);
                 Ok(())
             }
+            // a page there: a file as conversation `c` in `dir` names it, or what runs on a port
+            Some("page") => {
+                let port = v["server"].as_str().map(|s| s.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()).unwrap_or(80));
+                let ask = match port {
+                    Some(p) => json!({"op": "page", "port": p, "path": v["path"]}),
+                    None => json!({"op": "page", "dir": crate::far::split(&text(v, "dir")).map_or_else(|| text(v, "dir"), |d| d.1.into()), "file": v["file"], "c": v["c"]}),
+                };
+                return self.want(core, &id, v["req"].clone(), ask, None);
+            }
+            Some("servers") => return self.want(core, &id, v["req"].clone(), json!({"op": "servers"}), None),
+            Some("changed") => {
+                let ask = self.near.loaded(&id, &text(v, "origin")).map(|mut l| {
+                    l["op"] = json!("changed");
+                    l
+                });
+                return match ask {
+                    Some(ask) => self.want(core, &id, v["req"].clone(), ask, None),
+                    // (one of a server's: that tells its page itself)
+                    None => self.cores.get(&core).into_iter().for_each(|c| drop(c.out.try_send(json!({"type": "far_changed", "ok": true, "req": v["req"], "yes": false}).to_string()))),
+                };
+            }
+            // a terminal there: the user says yes there; and one of theirs here
+            Some("term") => {
+                if let Some(t) = self.pcs.there.get_mut(&id) {
+                    (t.term_asks, t.term_note) = (Some(Instant::now()), String::new());
+                    self.want(core, &id, Value::Null, json!({"op": "term"}), None);
+                }
+                Ok(())
+            }
+            Some("term_leave") => {
+                if let Some(t) = self.pcs.there.get_mut(&id) {
+                    (t.term_asks, t.term_note) = (None, String::new());
+                    t.send(&json!({"op": "term_leave"}));
+                }
+                Ok(())
+            }
+            Some("ours_term") => self.allow_term(&id, v["on"] == true),
             _ => Err(anyhow::anyhow!("unknown: {}", v["do"])),
         };
         if let Err(e) = done && safe(&id) {
@@ -702,7 +847,21 @@ impl Host {
     fn allow_pc(&mut self, id: &str, may: &str) -> Result<()> {
         ensure!(matches!(may, OFF | "read" | "write"), "unknown: {may}");
         ensure!(conf_of(&self.conf, id).is_some_and(|p| p["key"].is_string()), "{} asks for them there first.", self.name_of(id));
-        self.keep_pc(id, |p| p["may"] = json!(may));
+        self.keep_pc(id, |p| {
+            p["may"] = json!(may);
+            // (a terminal can do all of it: only beside the yes to more than reading, and not back by itself with that)
+            if may != "write" {
+                p["term"] = json!(false);
+            }
+        });
+        if may != "write" {
+            self.shells.end_of(id);
+            self.pcs.terms.retain(|t| t.1 != id);
+            // (what it has open of the servers here breaks off; its pages come again by themselves)
+            self.phones.values_mut().for_each(|p| if let Stage::In(i) = &mut p.stage && i.pc.as_deref() == Some(id) {
+                i.net = None;
+            });
+        }
         if may == OFF {
             self.shut(id);
         } else if let Some(t) = self.pcs.there.get(id) {
@@ -711,6 +870,36 @@ impl Host {
         }
         self.dirty = true;
         Ok(())
+    }
+
+    /// Whether computer `id` may have a terminal here: every command, as this user.
+    fn allow_term(&mut self, id: &str, on: bool) -> Result<()> {
+        ensure!(!on || conf_of(&self.conf, id).is_some_and(|p| p["key"].is_string() && p["may"] == "write"), "Let {} read and answer first.", self.name_of(id));
+        self.pcs.terms.retain(|t| t.1 != id);
+        self.keep_pc(id, |p| p["term"] = json!(on));
+        if !on {
+            self.shells.end_of(id);
+        }
+        self.dirty = true;
+        Ok(())
+    }
+
+    /// The user's word on the question for a terminal here.
+    fn answer_term(&mut self, ask: u64, yes: bool) -> Result<()> {
+        let i = self.pcs.terms.iter().position(|t| t.0 == ask).context("It does not ask any more.")?;
+        let (_, pc, _) = self.pcs.terms.remove(i);
+        if yes {
+            return self.allow_term(&pc, true);
+        }
+        self.say_term(&pc, &format!("{} said no.", crate::far::list::short_name(&self.name)));
+        Ok(())
+    }
+
+    /// What became of its question, to computer `pc`.
+    fn say_term(&mut self, pc: &str, why: &str) {
+        let at: Vec<u64> = self.phones.iter().filter(|(_, p)| matches!(&p.stage, Stage::In(i) if i.pc.as_deref() == Some(pc))).map(|(i, _)| *i).collect();
+        at.into_iter().for_each(|i| self.send(i, &json!({"t": "term", "why": why})));
+        self.pcs.dirty = true;
     }
 
     /// The user's word to a computer that asks here.
@@ -767,12 +956,21 @@ impl Host {
             list.push(json!({"id": id, "name": c["name"], "system": c["system"], "on": self.on_now(&id), "seen": at, "may": if asks { "asks" } else { gives },
                 "number": t.and_then(|t| t.number.as_ref()), "ours": e.map_or_else(|| json!(OFF), |p| p["may"].clone()), "known": e.is_some_and(|p| p["key"].is_string()),
                 "able": c["chats"]["key"].is_string(), "old": !sync::shows(c), "home": format!("@{id}|~"), "folders": folders, "kept": kept, "note": t.map_or("", |t| &t.note)}));
+            if let (Some(c), Some(e)) = (list.last_mut(), e) {
+                c["ours_term"] = json!(e["term"] == true);
+                // (one that says nothing of it is an earlier version)
+                if gives != OFF && let Some(has) = e["gives_term"].as_str() {
+                    c["term"] = json!(if has != "yes" && t.is_some_and(|t| t.term_asks.is_some()) { "asks" } else { has });
+                    c["term_note"] = json!(t.map_or("", |t| &t.term_note));
+                }
+            }
             for r in t.and_then(|t| t.live.as_array()).into_iter().flatten() {
                 let d = text(r, "dir");
                 live.push(json!({"id": r["c"], "dir": if d == root { format!("@{id}|~") } else { format!("@{id}|{d}") }, "title": r["title"], "state": r["state"]}));
             }
         }
         let asks = self.phones.iter().find_map(|(i, p)| if let Stage::Asking(_, _, m, Some(id)) = &p.stage { Some(json!({"ask": i, "id": id, "name": self.name_of(id), "number": m.number})) } else { None });
+        let asks = asks.or_else(|| self.pcs.terms.first().map(|(i, pc, _)| json!({"ask": i, "id": pc, "name": self.name_of(pc), "term": true})));
         json!({"type": "computers", "list": list, "live": live, "asks": asks, "closed": self.conf["closed"] == true, "rev": self.pcs.rev})
     }
 
@@ -846,6 +1044,50 @@ impl Host {
         let Some(Phone { stage: Stage::In(me), .. }) = self.phones.get_mut(&id) else { return Ok(()) };
         let done: Result<Value> = match v["op"].as_str() {
             Some("ping") => Ok(json!(true)),
+            Some("net") => return self.net(id, pc, writes, more),
+            // a page of a conversation's folder, or of what runs here (pages.rs)
+            Some("page") if v["port"].is_u64() => {
+                let port = v["port"].as_u64().and_then(|p| u16::try_from(p).ok()).unwrap_or(0);
+                if writes {
+                    return self.beside(id, rid, move |_| pages::answers_at(port));
+                }
+                Err(anyhow::anyhow!("{} lets this computer only read: what runs there opens with \"Read and answer\".", self.name))
+            }
+            Some("page") => {
+                let (folder, file, secret) = (PathBuf::from(&dir), text(v, "file"), self.secret);
+                let known = v["dir"] == "~" || self.folders().contains(&folder) || self.briefs().any(|b| b["dir"] == dir.as_str());
+                let shown = writes || self.core_of(&key).is_some_and(|c| files::names(&self.cores[&c].whole.blocks, &file));
+                if known {
+                    return self.beside(id, rid, move |_| pages::page(&secret, &folder, &file, |_| shown));
+                }
+                Err(anyhow::anyhow!("tazuna has not worked in that folder there."))
+            }
+            Some("changed") => {
+                let (secret, v) = (self.secret, v.clone());
+                return self.beside(id, rid, move |_| pages::changed(&secret, &v));
+            }
+            Some("servers") if writes => return self.beside(id, rid, |_| Ok(json!(pages::servers()))),
+            Some("servers") => Ok(json!([])),
+            Some("term") if !writes => Err(anyhow::anyhow!("{} lets this computer only read.", self.name)),
+            Some("term") => {
+                if conf_of(&self.conf, pc).is_none_or(|p| p["term"] != true) && !self.pcs.terms.iter().any(|t| t.1 == pc) {
+                    self.pcs.terms.push((self.next.fetch_add(1, Ordering::Relaxed) as u64, pc.into(), Instant::now()));
+                    self.pcs.dirty = true;
+                }
+                // (it may have been allowed by now: said again)
+                me.home = Value::Null;
+                self.dirty = true;
+                Ok(json!(true))
+            }
+            Some("term_leave") => {
+                self.pcs.terms.retain(|t| t.1 != pc);
+                self.pcs.dirty = true;
+                Ok(json!(true))
+            }
+            Some("shut") => {
+                v["shells"].as_array().into_iter().flatten().filter_map(Value::as_str).for_each(|s| self.shells.close(pc, s));
+                Ok(json!(true))
+            }
             Some("open") => {
                 me.chats.insert(key.clone(), All::default());
                 if let Err(e) = self.bring(&key, &dir) {
@@ -931,6 +1173,30 @@ impl Host {
         Ok(())
     }
 
+    /// A packet of its pages and terminals (tunnel.rs). What it opens is answered on a thread of its own.
+    fn net(&mut self, id: u64, pc: &str, writes: bool, packet: &[u8]) -> Result<()> {
+        let Some(Phone { stage: Stage::In(me), .. }) = self.phones.get_mut(&id) else { return Ok(()) };
+        let tx = self.tx.clone();
+        let new = me.net.get_or_insert_with(|| Mux::new(move |b| tx.send(Ev::Net(id, b)).is_ok())).took(packet)?;
+        let term = writes && conf_of(&self.conf, pc).is_some_and(|p| p["term"] == true);
+        for (what, s) in new {
+            let (shells, secret, pc, name) = (self.shells.clone(), self.secret, pc.to_string(), self.name.clone());
+            std::thread::spawn(move || {
+                let what: Value = serde_json::from_str(&what).unwrap_or_default();
+                match what["shell"].is_string() {
+                    true if term => shells.serve(&pc, &what, s),
+                    true => {
+                        let s: Stream = s;
+                        let _ = crate::pty::put(&mut &s, crate::pty::NONE, format!("{name} gives this computer no terminal.").as_bytes());
+                        s.done();
+                    }
+                    false => drop(pages::serve(&secret, &what, writes, s)),
+                }
+            });
+        }
+        Ok(())
+    }
+
     /// A new conversation nobody looks at any more, and nothing was said in it: its tazuna ends now.
     pub(super) fn end_new(&mut self, key: &str) {
         let looked = self.phones.values().any(|p| matches!(&p.stage, Stage::In(i) if i.chats.contains_key(key)));
@@ -958,7 +1224,7 @@ impl Host {
     /// Another computer gets what changed since it last heard: the list, and each conversation it has open.
     pub(super) fn show_pc(&mut self, id: u64, home: &(Value, HashMap<String, Value>)) {
         let Some(Phone { stage: Stage::In(i), .. }) = self.phones.get(&id) else { return };
-        let Some(may) = i.pc.as_ref().and_then(|pc| conf_of(&self.conf, pc)).map(|p| p["may"].clone()) else { return };
+        let Some((may, term)) = i.pc.as_ref().and_then(|pc| conf_of(&self.conf, pc)).map(|p| (p["may"].clone(), p["term"] == true)) else { return };
         let at: Vec<(String, Option<u64>)> = i.chats.keys().map(|c| (c.clone(), self.core_of(c))).collect();
         let Some(Phone { out, stage: Stage::In(i), .. }) = self.phones.get_mut(&id) else { return };
         if out.busy() {
@@ -970,7 +1236,7 @@ impl Host {
         if self.list_of.is_some() || !self.listing {
             let first = i.home.is_null();
             let mut top = home.0.clone();
-            top["may"] = may;
+            (top["may"], top["term"]) = (may, json!(if term { "yes" } else { "no" }));
             let mut n: Value = top.as_object().into_iter().flatten().filter(|(k, v)| i.home.get(k) != Some(v)).map(|(k, v)| (k.clone(), v.clone())).collect::<serde_json::Map<_, _>>().into();
             let put: Vec<&Value> = home.1.iter().filter(|(id, r)| i.rows.get(*id) != Some(r)).map(|(_, r)| r).collect();
             let drop: Vec<&String> = i.rows.keys().filter(|id| !home.1.contains_key(*id)).collect();

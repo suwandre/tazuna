@@ -43,6 +43,8 @@ pub enum Said {
     /// the number both screens show while it is asked
     Number(String),
     Got(Value),
+    /// what goes beside the conversations (tunnel.rs)
+    Net(Vec<u8>),
 }
 
 enum In {
@@ -69,6 +71,17 @@ impl Line {
             b.extend(more);
         }
         let _ = self.to.send(In::Say(b));
+    }
+
+    /// What carries packets of tunnel.rs there.
+    pub fn net(&self) -> impl Fn(Vec<u8>) -> bool + Send + 'static {
+        let to = self.to.clone();
+        move |b| {
+            let mut m = br#"{"op":"net"}"#.to_vec();
+            m.push(b'\n');
+            m.extend(b);
+            to.send(In::Say(m)).is_ok()
+        }
     }
 
     pub fn again(&self) {
@@ -276,7 +289,17 @@ impl Connection<'_> {
             }
             Got::Text(t) => serde_json::from_str(&t).context("not a message of tazuna's")?,
             Got::Bytes(b) => match &mut self.at {
-                At::Waits(_, o) | At::On(_, o) => serde_json::from_slice(&o.open(b)?)?,
+                At::Waits(_, o) | At::On(_, o) => {
+                    // (a line of what it is, and behind it bytes as they are)
+                    let b = o.open(b)?;
+                    let (line, more) = b.split_at(b.iter().position(|c| *c == b'\n').unwrap_or(b.len()));
+                    let v: Value = serde_json::from_slice(line)?;
+                    if v["t"] == "net" {
+                        let more = more.get(1..).unwrap_or_default().to_vec();
+                        return Ok((matches!(self.at, At::On(..)) && !(self.say)(Said::Net(more))).then_some(End::Over));
+                    }
+                    v
+                }
                 _ => bail!("it spoke out of turn"),
             },
         };

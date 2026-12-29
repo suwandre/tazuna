@@ -5,7 +5,7 @@
 
 pub mod pcs;
 
-use super::{ON, computer, dir, files, line, link::{self, may}, load, now, only_one, push::{self, Looks}, relay::{self, Relay}, relay_of, seal, serve, tail::{self, Tail}, update, view::{All, Sent, Whole}, ws::Got};
+use super::{ON, computer, dir, files, line, link::{self, may}, load, near::{Near, Ways}, now, only_one, pages, push::{self, Looks}, relay::{self, Relay}, relay_of, seal, serve, shells::{self, Shells}, tail::{self, Tail}, tunnel::{Mux, Stream}, update, view::{All, Sent, Whole}, ws::Got};
 use crate::{accounts, automations, mcpc::b64url, wake};
 use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
@@ -77,6 +77,8 @@ pub enum Ev {
     Code(bool),
     /// the line to another of the user's computers (line.rs), by its number
     Far(String, u64, line::Said),
+    /// what goes beside the conversations to the computer that is connected as `.0` (tunnel.rs)
+    Net(u64, Vec<u8>),
 }
 
 /// The way to one phone: messages go to a thread that writes them, through the relay the same one for all (`which`).
@@ -119,6 +121,11 @@ impl Out {
         let _ = self.to.send(Post { which: self.which, what, waits: Some(self.waiting.clone()) });
     }
 
+    /// The same for what has a measure of its own (tunnel.rs): the conversations do not wait for it.
+    fn pass(&self, what: Got) {
+        let _ = self.to.send(Post::plain(self.which, what));
+    }
+
     fn busy(&self) -> bool {
         self.waiting.load(Ordering::Relaxed) >= AHEAD
     }
@@ -159,6 +166,8 @@ struct In {
     pc: Option<String>,
     chats: HashMap<String, All>,
     rows: HashMap<String, Value>,
+    /// its pages and terminals of this one
+    net: Option<Mux>,
 }
 
 struct Phone {
@@ -244,6 +253,14 @@ pub struct Host {
     over: bool,
     /// the user's other computers
     pcs: pcs::Pcs,
+    /// the ways to them that are open, their pages here, and their terminals that were closed here without them
+    ways: Arc<Ways>,
+    near: Near,
+    closed: shells::Closed,
+    /// the terminals they have here, and the word that seals what they may read
+    shells: Arc<Shells>,
+    secret: [u8; 32],
+    tidied: Instant,
 }
 
 /// `tazuna phone host`. `stay`: the system started it at login, and starts it again when it does not end well.
@@ -255,7 +272,7 @@ pub fn run(base: &Path, stay: bool) -> Result<()> {
     let (tx, rx) = channel();
     let next = Arc::new(AtomicUsize::new(1));
     let mut h = Host::new(base, tx.clone(), next.clone())?;
-    listen_cores(base, &tx, &next)?;
+    listen_cores(base, &tx, &next, &h)?;
     if let Some(port) = std::env::var("TAZUNA_PHONE_PORT").ok().and_then(|p| p.parse().ok()) {
         serve::serve(port, &tx, &next)?;
     }
@@ -331,13 +348,13 @@ fn plugged() -> bool {
     !all.iter().any(|p| of(p, "type") == "Battery" && of(p, "scope") != "Device") || all.iter().any(|p| of(p, "type") != "Battery" && of(p, "online") == "1")
 }
 
-fn listen_cores(base: &Path, tx: &Sender<Ev>, next: &Arc<AtomicUsize>) -> Result<()> {
-    let (tx, next) = (tx.clone(), next.clone());
+fn listen_cores(base: &Path, tx: &Sender<Ev>, next: &Arc<AtomicUsize>, h: &Host) -> Result<()> {
+    let (tx, next, ways, closed) = (tx.clone(), next.clone(), h.ways.clone(), h.closed.clone());
     link::listen(base, move |out, later| {
         let (id, tx) = (next.fetch_add(1, Ordering::Relaxed) as u64, tx.clone());
         let _ = tx.send(Ev::Core(id, out, later));
         move |v: Option<Value>| drop(tx.send(v.map_or(Ev::Left(id), |v| Ev::Said(id, v))))
-    })
+    }, move |m, r, w| shells::carry(&ways, &closed, m, r, w))
 }
 
 /// Why a phone is turned away for good: it does not try again.
@@ -371,7 +388,10 @@ fn text(v: &Value, k: &str) -> String {
 impl Host {
     fn new(base: &Path, tx: Sender<Ev>, next: Arc<AtomicUsize>) -> Result<Self> {
         let key = super::key(base)?;
-        Ok(Self { base: base.into(), key, name: computer(), conf: load(base), tx, cores: BTreeMap::new(), phones: BTreeMap::new(), mine: HashMap::new(), started: 0, pairing: None, settings: HashSet::new(),
+        let conf = load(base);
+        let ways = Arc::new(Ways::default());
+        let secret = seal::derive(b"tazuna pages", conf["key"].as_str().unwrap_or_default().as_bytes(), b"pages");
+        Ok(Self { near: Near::new(ways.clone()), ways, closed: Default::default(), shells: Arc::default(), secret, tidied: Instant::now(), base: base.into(), key, name: computer(), conf, tx, cores: BTreeMap::new(), phones: BTreeMap::new(), mine: HashMap::new(), started: 0, pairing: None, settings: HashSet::new(),
             list: vec![], list_of: None, listing: false, accounts: Value::Null, accounts_at: None, reading: false, once: vec![], dirty: false, sent_at: Instant::now(), alone_since: Instant::now(),
             relay: None, relay_off: Some(String::new()), old_until: None, door: None, tail: None, tail_off: None, tail_at: None, tailing: false, offer: false, next, ticked: SystemTime::now(), awake: None, awake_at: Instant::now(), news: push::News::default(), low_at: Instant::now(), over: false, pcs: pcs::Pcs::default() })
     }
@@ -433,6 +453,11 @@ impl Host {
                 self.pcs.dirty = true;
             }
             Ev::Far(id, turn, s) => self.heard(&id, turn, s),
+            Ev::Net(id, b) => {
+                if let Some(Phone { out, stage: Stage::In(i), .. }) = self.phones.get_mut(&id) {
+                    out.pass(Got::Bytes(i.seal.seal(&[&br#"{"t":"net"}"#[..], b"\n", &b].concat())));
+                }
+            }
             Ev::Read(id, v) => self.send(id, &v),
             Ev::Accounts(v) => {
                 (self.accounts, self.reading, self.accounts_at) = (v, false, Some(Instant::now()));
@@ -648,6 +673,11 @@ impl Host {
             self.tell_settings();
         }
         self.end_unused();
+        if self.tidied.elapsed() > Duration::from_secs(60) {
+            self.tidied = Instant::now();
+            self.near.tidy(None);
+            self.shells.tidy();
+        }
         if self.tells() {
             self.tell();
         }
@@ -659,7 +689,7 @@ impl Host {
             self.read_list();
         }
         // (another computer that only has the list keeps nothing running here)
-        let visited = self.phones.values().any(|p| !matches!(&p.stage, Stage::In(i) if i.pc.is_some() && i.chats.is_empty()));
+        let visited = self.shells.any() || self.ways.wanted() || self.phones.values().any(|p| !matches!(&p.stage, Stage::In(i) if i.pc.is_some() && i.chats.is_empty()));
         let alone = !visited && self.cores.len() <= self.mine.len() && self.mine.is_empty() && self.pairing.is_none();
         let unused = self.conf["phones"].as_array().is_none_or(Vec::is_empty) && self.pairing.is_none() && self.settings.is_empty() && self.phones.is_empty() && !pcs;
         if !unused && (!alone || self.conf["closed"] == true) {
@@ -910,7 +940,7 @@ impl Host {
         let pc = dev.strip_prefix("pc:").map(String::from);
         ensure!(pc.as_ref().map_or_else(|| self.paired(&dev), |pc| self.lets_pc(pc)), End(REMOVED));
         if let Some(p) = self.phones.get_mut(&id) {
-            p.stage = Stage::In(Box::new(In { seal, open, dev: dev.clone(), at: None, home: Value::Null, home_at: Instant::now(), seen: true, pc: pc.clone(), chats: HashMap::new(), rows: HashMap::new() }));
+            p.stage = Stage::In(Box::new(In { seal, open, dev: dev.clone(), at: None, home: Value::Null, home_at: Instant::now(), seen: true, pc: pc.clone(), chats: HashMap::new(), rows: HashMap::new(), net: None }));
         }
         let url = self.way();
         if let Some(url) = &url {

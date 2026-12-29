@@ -55,6 +55,10 @@ impl Ways {
         self.cv.notify_all();
     }
 
+    pub fn has(&self, pc: &str) -> Option<Arc<Mux>> {
+        held(&self.st).0.get(pc).cloned()
+    }
+
     /// The way to `pc`, once there is one: waited for while `on`, at most `patient`.
     pub fn to(&self, pc: &str, patient: Duration, on: impl Fn() -> bool) -> Option<Arc<Mux>> {
         let until = Instant::now() + patient;

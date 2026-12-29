@@ -159,7 +159,7 @@ fn what_runs_there_hears_a_browser_as_it_does_at_home() {
     assert!(here != port && page["server"] == format!("localhost:{port}") && origin.starts_with("http://localhost:"));
     let (cookie, at) = enter(&url);
     assert_eq!(at, format!("{origin}/cart?a=1"));
-    let a = ask(&at, &format!("{cookie}Origin: {origin}\r\nContent-Length: 5\r\nConnection: keep-alive\r\n\r\nhello"));
+    let a = ask(&at, &format!("{cookie}Origin: {origin}\r\nContent-Length: 7\r\nConnection: keep-alive\r\n\r\nhello"));
     assert_eq!((a.code.as_str(), a.body.contains("you said hello"), a.body.matches("x-two").count()), ("100", true, 2), "{}", a.body);
     assert_eq!(said.recv().unwrap(), format!("GET /cart?a=1 HTTP/1.1|localhost:{port}|http://localhost:{port}|a=1|close"));
     let a = ask(&format!("{origin}/go"), &format!("{cookie}Origin: {origin}\r\n"));

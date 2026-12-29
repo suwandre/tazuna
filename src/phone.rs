@@ -16,6 +16,8 @@ pub mod push;
 pub mod relay;
 pub mod seal;
 pub mod serve;
+pub mod shell;
+pub mod shells;
 pub mod tail;
 pub mod tunnel;
 pub mod view;

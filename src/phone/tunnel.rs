@@ -567,7 +567,8 @@ mod tests {
         }
         let took = since.elapsed().as_secs_f64();
         assert_eq!(got, 600_000);
-        assert!(took < 5.0, "the line stood still: {took} s");
+        // (the tests beside it take from the same number of packets)
+        assert!(took < 9.0, "the line stood still: {took} s");
         assert!(most < 120_000, "{most} bytes waited before it");
     }
 

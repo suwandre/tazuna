@@ -41,6 +41,7 @@ mod model_servers;
 mod models;
 mod outcap;
 mod platform;
+mod pty;
 mod phone;
 mod sync;
 mod replay;
@@ -474,6 +475,10 @@ fn main() -> Result<()> {
     if std::env::args().nth(1).as_deref() == Some("phone") {
         // `tazuna phone [add|remove|...]`: this computer's conversations on a phone (phone.rs)
         return phone::main(&std::env::args().skip(2).collect::<Vec<_>>());
+    }
+    if std::env::args().nth(1).as_deref() == Some("shell") {
+        // `tazuna shell COMPUTER [FOLDER]`: a terminal on another of the user's computers (phone/shell.rs)
+        std::process::exit(phone::shell::main(&std::env::args().skip(2).collect::<Vec<_>>())?);
     }
     if std::env::args().nth(1).as_deref() == Some("sync") {
         // `tazuna sync send`: what is new goes to the user's other computers (sync.rs), after tazuna has ended
