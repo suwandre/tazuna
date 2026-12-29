@@ -10,6 +10,8 @@ pub mod files;
 pub mod host;
 pub mod line;
 pub mod link;
+pub mod near;
+pub mod pages;
 pub mod push;
 pub mod relay;
 pub mod seal;

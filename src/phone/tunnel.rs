@@ -342,6 +342,25 @@ impl Stream {
         self.all.cv.notify_all();
     }
 
+    /// Whatever still comes is for nobody: who reads it now stops.
+    pub fn quiet(&self) {
+        if let Some(s) = self.all.lock().streams.get_mut(&self.id) {
+            s.ended = true;
+            s.came.clear();
+        }
+        self.all.cv.notify_all();
+    }
+
+    /// Broken off from here, for whoever reads or writes it now too.
+    pub fn cut(&self) {
+        if let Some(s) = self.all.lock().streams.get_mut(&self.id) {
+            (s.dropped, s.last) = (true, false);
+            s.came.clear();
+            s.out.clear();
+        }
+        self.all.cv.notify_all();
+    }
+
     /// Whether the other side is gone, or the whole line.
     pub fn broken(&self) -> bool {
         let st = self.all.lock();
@@ -354,7 +373,7 @@ impl Read for &Stream {
         let mut st = self.all.lock();
         loop {
             let over = st.over;
-            let Some(s) = st.streams.get_mut(&self.id) else { return Err(ErrorKind::ConnectionReset.into()) };
+            let Some(s) = st.streams.get_mut(&self.id).filter(|s| !s.dropped) else { return Err(ErrorKind::ConnectionReset.into()) };
             if !s.came.is_empty() {
                 let n = s.came.read(b)?;
                 s.read += n;
@@ -379,7 +398,7 @@ impl Write for &Stream {
         let mut st = self.all.lock();
         loop {
             let over = st.over;
-            let Some(s) = st.streams.get_mut(&self.id).filter(|s| !over && !s.deaf && !s.last) else { return Err(ErrorKind::BrokenPipe.into()) };
+            let Some(s) = st.streams.get_mut(&self.id).filter(|s| !over && !s.deaf && !s.last && !s.dropped) else { return Err(ErrorKind::BrokenPipe.into()) };
             let n = b.len().min(WAITS.saturating_sub(s.out.len()));
             if n > 0 || b.is_empty() {
                 s.out.extend(&b[..n]);
@@ -518,6 +537,13 @@ mod tests {
         b.end();
         assert_eq!(((&s).read(&mut [0; 9]).unwrap_err().kind(), (&s).write(b"x").unwrap_err().kind()), (ErrorKind::ConnectionReset, ErrorKind::BrokenPipe));
         assert!(a.open("three".into()).is_err() && there.broken());
+        // cut on one thread while another one waits for it
+        let (a, _b, new, _) = two(50 << 20, 1);
+        let s = Arc::new(a.open("four".into()).unwrap());
+        let (t, (_, there)) = (s.clone(), new.recv().unwrap());
+        let waits = std::thread::spawn(move || (&*t).read(&mut [0; 9]).unwrap_err().kind());
+        s.cut();
+        assert_eq!((waits.join().unwrap(), (&there).read(&mut [0; 9]).unwrap()), (ErrorKind::ConnectionReset, 0));
     }
 
     #[test]

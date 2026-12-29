@@ -108,7 +108,7 @@ pub fn elsewhere(path: &str) -> bool {
 }
 
 /// `%20` and the like as what they stand for.
-fn unescaped(t: &str) -> String {
+pub fn unescaped(t: &str) -> String {
     let (b, mut out, mut i) = (t.as_bytes(), vec![], 0);
     while i < b.len() {
         let two = (b[i] == b'%').then(|| b.get(i + 1..i + 3)).flatten().and_then(|h| std::str::from_utf8(h).ok()).and_then(|h| u8::from_str_radix(h, 16).ok());
