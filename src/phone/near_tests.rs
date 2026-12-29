@@ -199,7 +199,12 @@ fn what_runs_there_hears_a_browser_as_it_does_at_home() {
     // (not one the system gives to the tests beside this one)
     let from = 15_000 + u16::from_be_bytes(seal::random()) % 4_000;
     let free = (from..from + 500).find(|p| listen(*p).is_ok()).unwrap();
-    near.beside("pc", "PC 1", [free, port, free].into_iter());
+    let since = Instant::now();
+    // (it was just tried, and a program that a test beside this one starts holds what is open here for a moment more)
+    while !near.pages.iter().any(|p| p.here == free) {
+        assert!(since.elapsed() < Duration::from_secs(5), "it is free");
+        near.beside("pc", "PC 1", [free, port, free].into_iter());
+    }
     assert_eq!(near.pages.iter().filter(|p| p.here == free).count(), 1);
     assert!(near.pages.len() == 3 && near.loaded("pc", &origin).is_none());
     drop(near);

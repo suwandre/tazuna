@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail, ensure};
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
-use std::net::{Shutdown, TcpStream};
+use std::net::{Shutdown, SocketAddr, TcpStream};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -300,8 +300,59 @@ pub fn serve(secret: &[u8], by: &By, what: &Value, s: Stream) -> Result<()> {
 
 /// What listens on `port` of this computer: some servers are on one of its two addresses only.
 pub fn dial(port: u16) -> std::io::Result<TcpStream> {
-    let wait = Duration::from_secs(3);
-    TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), wait).or_else(|e| TcpStream::connect_timeout(&([0, 0, 0, 0, 0, 0, 0, 1], port).into(), wait).map_err(|_| e))
+    local(&([127, 0, 0, 1], port).into()).or_else(|e| local(&([0, 0, 0, 0, 0, 0, 0, 1], port).into()).map_err(|_| e))
+}
+
+#[cfg(not(windows))]
+fn local(at: &SocketAddr) -> std::io::Result<TcpStream> {
+    TcpStream::connect_timeout(at, Duration::from_secs(3))
+}
+
+/// Windows asks a port that says no twice more, two seconds in all: too long for each request to a server that is on `::1`
+/// alone, as Vite's often is there. On this computer itself the first no is the answer (node does the same; before Windows 10
+/// 1709 it is as slow as ever).
+#[cfg(windows)]
+fn local(at: &SocketAddr) -> std::io::Result<TcpStream> {
+    use std::{ffi::c_void, io::Error, os::windows::io::FromRawSocket, ptr::{null, null_mut}};
+    #[link(name = "ws2_32")]
+    unsafe extern "system" {
+        fn WSAStartup(version: u16, says: *mut u64) -> i32;
+        fn WSASocketW(family: i32, kind: i32, protocol: i32, info: *const c_void, group: u32, flags: u32) -> usize;
+        fn WSAIoctl(s: usize, what: u32, given: *const c_void, len: u32, got: *mut c_void, room: u32, wrote: *mut u32, over: *mut c_void, done: *const c_void) -> i32;
+        fn connect(s: usize, at: *const u32, len: i32) -> i32;
+    }
+    // (sockaddr_in and sockaddr_in6: the family, the port, then the address, after a flow label in the second)
+    let port = at.port().to_be_bytes();
+    let head = |family: u16| u32::from_ne_bytes([family.to_ne_bytes()[0], family.to_ne_bytes()[1], port[0], port[1]]);
+    let (family, name, len) = match at {
+        SocketAddr::V4(a) => (2, [head(2), u32::from_ne_bytes(a.ip().octets()), 0, 0, 0, 0, 0], 16),
+        SocketAddr::V6(a) => {
+            let o = a.ip().octets();
+            let part = |i: usize| u32::from_ne_bytes([o[i], o[i + 1], o[i + 2], o[i + 3]]);
+            (23, [head(23), 0, part(0), part(4), part(8), part(12), 0], 28)
+        }
+    };
+    static UP: std::sync::Once = std::sync::Once::new();
+    // SAFETY: the calls as Windows declares them, each on memory that lives longer than the call; the socket is the
+    // TcpStream's from its first moment on, which closes it
+    unsafe {
+        UP.call_once(|| {
+            // (408 bytes of what it says of itself, which nobody reads; the standard library starts it for its own sockets only)
+            WSAStartup(0x0202, [0u64; 64].as_mut_ptr());
+        });
+        // SOCK_STREAM, IPPROTO_TCP; overlapped and not inherited, as the standard library's are
+        let s = WSASocketW(family, 1, 6, null(), 0, 0x81);
+        if s == usize::MAX {
+            return Err(Error::last_os_error());
+        }
+        let c = TcpStream::from_raw_socket(s as _);
+        // SIO_TCP_INITIAL_RTO: { Rtt: the system's own, MaxSynRetransmissions: none }
+        WSAIoctl(s, 0x9800_0011, [0u8, 0, 0xfe, 0].as_ptr().cast(), 4, null_mut(), 0, &mut 0, null_mut(), null());
+        if connect(s, name.as_ptr(), len) != 0 {
+            return Err(Error::last_os_error());
+        }
+        Ok(c)
+    }
 }
 
 /// A stream and a connection here, joined until one of them ends.
@@ -406,12 +457,14 @@ fn listening(known: &[PathBuf]) -> Vec<(u16, String)> {
     let ports: Vec<(u64, u16)> = ["/proc/net/tcp", "/proc/net/tcp6"].iter().filter_map(|p| std::fs::read_to_string(p).ok()).flat_map(|t| proc_net(&t)).collect();
     let mut out: Vec<(u16, String)> = vec![];
     // (only the user's own processes say what they have open)
-    for p in std::fs::read_dir("/proc").into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().bytes().all(|b| b.is_ascii_digit()))) {
+    for p in std::fs::read_dir("/proc").into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.file_name().and_then(|n| n.to_str()?.parse::<u32>().ok()).is_some_and(|n| n != std::process::id())) {
         let Some(dir) = std::fs::read_link(p.join("cwd")).ok().filter(|d| own(d, known)) else { continue };
         for s in std::fs::read_dir(p.join("fd")).into_iter().flatten().flatten().filter_map(|e| std::fs::read_link(e.path()).ok()) {
             let inode = s.to_string_lossy().strip_prefix("socket:[").and_then(|s| s.trim_end_matches(']').parse::<u64>().ok());
             if let Some((_, port)) = inode.and_then(|i| ports.iter().find(|q| q.0 == i)) && !out.iter().any(|o| o.0 == *port) {
-                out.push((*port, called(&dir, std::fs::read_to_string(p.join("comm")).unwrap_or_default().trim())));
+                // (by its file: what it calls itself is its first thread's name, "MainThread" for node)
+                let file = std::fs::read_link(p.join("exe")).ok().and_then(|f| Some(f.file_name()?.to_string_lossy().trim_end_matches(" (deleted)").to_string()));
+                out.push((*port, called(&dir, file.unwrap_or_else(|| std::fs::read_to_string(p.join("comm")).unwrap_or_default()).trim())));
             }
         }
     }
@@ -432,11 +485,78 @@ fn proc_net(said: &str) -> Vec<(u64, u16)> {
 /// Windows tells no program's folder: a dev server's command line has its project in it.
 #[cfg(windows)]
 fn listening(known: &[PathBuf]) -> Vec<(u16, String)> {
-    const ASK: &str = "$p=@{};Get-CimInstance Win32_Process|%{$p[[int]$_.ProcessId]=$_};Get-NetTCPConnection -State Listen|?{$_.LocalPort -ge 1024}|sort LocalPort -Unique|%{$q=$p[[int]$_.OwningProcess];if($q){\"$($_.LocalPort)`t$($q.Name)`t$($q.CommandLine)\"}}";
-    let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-    let mut c = std::process::Command::new(Path::new(&root).join(r"System32\WindowsPowerShell\v1.0\powershell.exe"));
-    std::os::windows::process::CommandExt::creation_flags(c.args(["-NoProfile", "-NonInteractive", "-Command", ASK]).stdin(std::process::Stdio::null()), 0x0800_0000);
-    windows_said(&c.output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default(), &platform::home().unwrap_or_default().to_string_lossy(), known)
+    windows_said(&asked(std::process::id()), &platform::home().unwrap_or_default().to_string_lossy(), known)
+}
+
+/// What Windows knows of the ports something other than process `but` listens on: port, program and command line, a line each.
+/// (Asked itself: through PowerShell the same takes seconds.)
+#[cfg(windows)]
+fn asked(but: u32) -> String {
+    use std::{ffi::c_void, os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle}};
+    #[link(name = "iphlpapi")]
+    unsafe extern "system" {
+        fn GetExtendedTcpTable(into: *mut c_void, size: *mut u32, sorted: i32, family: u32, class: u32, reserved: u32) -> u32;
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> *mut c_void;
+        fn QueryFullProcessImageNameW(process: *mut c_void, flags: u32, into: *mut u16, len: *mut u32) -> i32;
+    }
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtQueryInformationProcess(process: *mut c_void, what: u32, into: *mut c_void, room: u32, wrote: *mut u32) -> i32;
+    }
+    let mut on = std::collections::BTreeMap::new();
+    // AF_INET and AF_INET6: how many numbers a row has, and which are its port and its process
+    for (family, row, port, pid) in [(2, 6, 2, 5), (23, 14, 5, 13)] {
+        let mut b = vec![0u32; 4096];
+        let got = (0..4).any(|_| {
+            let mut size = b.len() as u32 * 4;
+            // SAFETY: it writes at most `size` bytes. TCP_TABLE_OWNER_PID_LISTENER
+            let r = unsafe { GetExtendedTcpTable(b.as_mut_ptr().cast(), &mut size, 0, family, 3, 0) };
+            // (ERROR_INSUFFICIENT_BUFFER: so much, and some for those that begin meanwhile)
+            if r == 122 {
+                b.resize(size as usize / 4 + 256, 0);
+            }
+            r == 0
+        });
+        for r in b[1..].chunks_exact(row).take(if got { b[0] as usize } else { 0 }) {
+            let port = u16::from_be(r[port] as u16);
+            if port >= 1024 && r[pid] != but {
+                on.entry(port).or_insert(r[pid]);
+            }
+        }
+    }
+    #[repr(C)]
+    struct Text {
+        len: u16,
+        room: u16,
+        at: *const u16,
+    }
+    on.into_iter().filter_map(|(port, pid)| {
+        // PROCESS_QUERY_LIMITED_INFORMATION: another user's, and the system's own, say no
+        // SAFETY: the handle is ours alone, and closed at the end
+        let h = unsafe { OpenProcess(0x1000, 0, pid) };
+        if h.is_null() {
+            return None;
+        }
+        let h = unsafe { OwnedHandle::from_raw_handle(h) };
+        let (mut file, mut len) = (vec![0u16; 2048], 2048);
+        // SAFETY: it writes at most `len` characters, and says how many
+        if unsafe { QueryFullProcessImageNameW(h.as_raw_handle(), 0, file.as_mut_ptr(), &mut len) } == 0 {
+            return None;
+        }
+        let file = String::from_utf16_lossy(file.get(..len as usize)?);
+        // ProcessCommandLineInformation: a UNICODE_STRING with its text behind it, 32,767 characters at most
+        let (mut b, mut wrote) = (vec![0u64; 8300], 0);
+        // SAFETY: it writes at most the size that is given
+        let got = unsafe { NtQueryInformationProcess(h.as_raw_handle(), 60, b.as_mut_ptr().cast(), b.len() as u32 * 8, &mut wrote) } >= 0;
+        // SAFETY: a `Text` is plain numbers and fits; zeros where nothing was written. The same memory as characters
+        let (t, all) = unsafe { (b.as_ptr().cast::<Text>().read(), std::slice::from_raw_parts(b.as_ptr().cast::<u16>(), b.len() * 4)) };
+        let from = (t.at as usize).wrapping_sub(b.as_ptr() as usize) / 2;
+        let line = got.then(|| all.get(from..from.checked_add(usize::from(t.len.min(t.room)) / 2)?)).flatten().map(String::from_utf16_lossy).unwrap_or_default();
+        Some(format!("{port}\t{}\t{}\n", file.rsplit('\\').next().unwrap_or_default(), line.replace(['\r', '\n'], " ")))
+    }).collect()
 }
 
 /// Lines of port, program and command line: the ones a language runs in (its own server, or one it starts), or whose command

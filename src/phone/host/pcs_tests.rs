@@ -474,7 +474,7 @@ fn browse(mac: &mut Side, pc: &mut Side, url: &str) -> String {
 
 /// A folder tazuna worked in on the PC, with a page in it.
 fn work(mac: &mut Side, pc: &mut Side) -> PathBuf {
-    let work = pc.h.base.canonicalize().unwrap().join("shop");
+    let work = crate::platform::plain_path(pc.h.base.canonicalize().unwrap()).join("shop");
     std::fs::create_dir_all(&work).unwrap();
     std::fs::write(work.join("report.html"), "<h1>Shop</h1>").unwrap();
     std::fs::write(work.join(".env"), "KEY=1").unwrap();
@@ -524,7 +524,7 @@ fn a_page_there_opens_here_and_says_when_it_changed() {
     pc.say(json!({"op": "computers", "do": "ours", "id": mine, "may": "read"}));
     until(&mut mac, &mut pc, "only reading", |m, p| m.other()["may"] == "read" && m.other()["on"] == true && m.h.ways.has(&p.id).is_some());
     assert_eq!(one(&mut mac, &mut pc, page("report.html"))["ok"], true);
-    let beside = pc.h.base.canonicalize().unwrap().join("beside.html");
+    let beside = crate::platform::plain_path(pc.h.base.canonicalize().unwrap()).join("beside.html");
     assert_eq!(one(&mut mac, &mut pc, page(beside.to_str().unwrap()))["ok"], false);
     // it cannot be reached
     let id = pc.id.clone();

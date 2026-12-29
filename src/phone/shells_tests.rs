@@ -66,7 +66,15 @@ impl Term {
     }
 
     pub fn types(&mut self, t: &str) {
-        self.says(pty::INPUT, format!("{t}{}", if cfg!(windows) { "\r\n" } else { "\n" }).as_bytes());
+        self.says(pty::INPUT, format!("{t}{}", if cfg!(windows) { "\r" } else { "\n" }).as_bytes());
+    }
+
+    /// What it wrote is kept. (Windows' terminal begins with the question where the cursor is, and waits for the answer.)
+    fn hears(&mut self, b: &[u8]) {
+        self.heard.extend(b);
+        if b.windows(4).any(|w| w == b"\x1b[6n") {
+            self.says(pty::INPUT, b"\x1b[1;1R");
+        }
     }
 
     /// Until what it wrote holds `t`.
@@ -77,7 +85,7 @@ impl Term {
                 return s;
             }
             match take(&mut self.s) {
-                Ok((pty::OUTPUT, b)) => self.heard.extend(b),
+                Ok((pty::OUTPUT, b)) => self.hears(&b),
                 Ok(_) => {}
                 Err(e) => panic!("{e}, before {t:?}: {s}"),
             }
@@ -89,7 +97,7 @@ impl Term {
         loop {
             match take(&mut self.s).unwrap() {
                 (k, b) if k == kind => return b,
-                (pty::OUTPUT, b) => self.heard.extend(b),
+                (pty::OUTPUT, b) => self.hears(&b),
                 _ => {}
             }
         }
@@ -105,7 +113,7 @@ fn soon(what: &str, f: impl Fn() -> bool) {
 }
 
 fn setting() -> (Arc<Shells>, Arc<Ways>, Closed, std::path::PathBuf) {
-    (there(), Arc::default(), Closed::default(), std::env::temp_dir().canonicalize().unwrap())
+    (there(), Arc::default(), Closed::default(), crate::platform::plain_path(std::env::temp_dir().canonicalize().unwrap()))
 }
 
 /// What the shell answers is not what was typed.

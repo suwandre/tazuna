@@ -654,7 +654,8 @@ mod tests {
         let ptys = Arc::new(Ptys::default());
         let (id, seen) = sh(&ptys, true);
         ptys.write(id, b"set -m; sh -c 'trap \"\" INT TERM; echo UP; while :; do sleep 1; done'\n".to_vec()).unwrap();
-        assert!(until(|| text(&seen).contains("\nUP"), 5), "{}", text(&seen));
+        // (what it says, not the line that was typed, which has a ";" there)
+        assert!(until(|| text(&seen).contains("UP\r"), 5), "{}", text(&seen));
         ptys.interrupt(id, false).unwrap();
         std::thread::sleep(Duration::from_millis(600));
         assert_ne!(ptys.running(id).as_deref(), Some(""), "it does not ignore Ctrl-C");

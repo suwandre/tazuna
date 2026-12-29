@@ -45,7 +45,8 @@ function shell(dir, cols = 80, rows = 24) {
       const kind = rest[0], b = rest.subarray(5, 5 + rest.readUInt32BE(1));
       rest = rest.subarray(5 + b.length);
       if (kind === FROM) s.on = true;
-      if (kind === OUTPUT) { s.bytes += b.length; s.text = (s.text + b.toString()).slice(-200_000); }
+      // (Windows' terminal begins with the question where the cursor is, and waits for the answer, as a real one gives it)
+      if (kind === OUTPUT) { s.bytes += b.length; s.text = (s.text + b.toString()).slice(-200_000); if (b.includes("\x1b[6n")) s.say(INPUT, "\x1b[1;1R"); }
       if (kind === ENDED) s.ended = JSON.parse(b);
       if (kind === NONE) s.no = b.toString();
     }
@@ -119,16 +120,20 @@ try {
   const work = path.join(pc.home, "stall"); fs.mkdirSync(work);
   server = spawn(process.execPath, ["-e", SERVER], { cwd: work, stdio: ["ignore", "pipe", "inherit"] });
   const port = await new Promise((r) => server.stdout.once("data", (d) => r(+d)));
-  const list = await one(f, { do: "servers" });
-  ok("what runs there is known", list.ok && list.servers.some((s) => s.port === port && s.what === "stall, node"), list);
+  const looked = performance.now(), list = await one(f, { do: "servers" }), after = performance.now() - looked;
+  // (Windows tells no program's folder, and `node -e` has none in its command line)
+  ok("what runs there is known", list.ok && list.servers.some((s) => s.port === port && s.what === (win ? "node" : "stall, node")), list);
+  ok("tazuna's own is not in it", !list.servers.some((s) => /tazuna/.test(s.what)), list);
   const b = await one(f, { do: "page", server: `localhost:${port}`, path: "/cart?a=1" }), live = await enter(b.url);
   ok("and opens here", (await live.get(live.at)).body.toString() === `GET /cart?a=1 localhost:${port} no cookie`, (await live.get(live.at)).body.toString());
   const bits = await new Promise((r) => { const at = [], t = performance.now(); http.get(new URL("/bits", live.at), { headers: { cookie: live.cookie }, agent: false }, (x) => { x.on("data", () => at.push(performance.now() - t)); x.on("end", () => r(at)); }); });
   ok("what comes bit by bit does here too", bits.length === 3 && bits[2] - bits[0] > 200, bits);
   const u = new URL(live.at), echo = await new Promise((r, no) => { const s = net.connect(+u.port, "127.0.0.1", () => s.write(`GET /hmr HTTP/1.1\r\nHost: ${u.host}\r\nCookie: ${live.cookie}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n`)); let t = "", sent = 0; s.on("data", (d) => { t += d; if (!sent && t.includes("\r\n\r\n")) { sent = performance.now(); s.write("ping"); } else if (t.endsWith("ping")) { s.end(); r(performance.now() - sent); } }); s.on("error", no); setTimeout(() => no(new Error("no echo")), 5000); });
   ok("a live connection stays open, both ways", echo < 500, echo);
-  const dead = await one(f, { do: "page", server: "localhost:1", path: "/" });
+  const asked = performance.now(), dead = await one(f, { do: "page", server: "localhost:1", path: "/" }), no1 = performance.now() - asked;
   ok("where nothing runs it says so", dead.ok === false && /1/.test(dead.error), dead);
+  ok("at once", no1 < 1000 && took < 1000, [no1, took]);
+  console.log(`      (what runs there after ${after.toFixed(0)} ms, that nothing does after ${no1.toFixed(0)})`);
 
   // a terminal: not before a yes of its own
   const no = shell(pc.repo);
@@ -138,23 +143,29 @@ try {
   await until("the PC asks its user", () => w.heard.computers.asks?.term && other(m).term === "asks");
   w.say({ op: "computers", do: "answer", ask: w.heard.computers.asks.ask, yes: true });
   await until("who says yes", () => other(m).term === "yes" && other(w).ours_term === true);
-  const s = shell(pc.repo), sum = win ? "set /a 40+2" : "echo $((40+2))";
+  // (these lines are PowerShell's as well as a Unix shell's; its first start on a computer takes a while)
+  const s = shell(pc.repo), says = () => JSON.stringify(s.text.slice(-600));
   await until("it is there", () => s.on, 12000);
-  s.types(win ? "cd" : "pwd");
-  await until("in its folder", () => s.text.includes(path.basename(pc.repo)));
-  s.types(sum);
-  await until("and works", () => s.text.includes("42"));
+  s.types("pwd");
+  await until("in its folder", () => s.text.includes(path.basename(pc.repo)), win ? 40000 : 8000).catch((e) => { throw new Error(`${e.message} ${says()}`); });
+  s.types("echo $((40+2))");
+  await until("and works", () => s.text.includes("42")).catch((e) => { throw new Error(`${e.message} ${says()}`); });
   s.say(RESIZE, Buffer.from([0, 101, 0, 31]));
-  if (!win) { s.types("stty size"); await until("with this window's size", () => s.text.includes("31 101")); }
+  s.types(win ? 'echo "is $([Console]::WindowHeight) $([Console]::WindowWidth)"' : 'echo "is $(stty size)"'); await until("with this window's size", () => s.text.includes("is 31 101")).catch((e) => { throw new Error(`${e.message} ${says()}`); });
   // each key as fast as it is typed
   const keys = []; for (let i = 0; i < 20; i++) { const t = performance.now(), back = new Promise((r) => s.p.stdout.once("data", r)); s.say(INPUT, "x"); await back; keys.push(performance.now() - t); await sleep(30); }
   keys.sort((x, y) => x - y);
   console.log(`      (a key is on screen after ${keys[10].toFixed(0)} ms, at worst ${keys[19].toFixed(0)})`);
   s.say(STOP, Buffer.from([0]));
-  if (!win) {
-    s.types("sleep 60 && echo slept-$((1+1))"); await sleep(600); s.say(STOP, Buffer.from([0]));
-    await sleep(300); s.types("echo after-$((2+2))");
-    await until("stop stops what runs", () => s.text.includes("after-4") && !s.text.includes("slept-2"), 4000).catch((e) => { throw new Error(`${e.message} ${JSON.stringify(s.text.slice(-600))}`); });
+  s.types(`sleep 60${win ? ";" : " &&"} echo slept-$((1+1))`); await sleep(600); s.say(STOP, Buffer.from([0]));
+  await sleep(300); s.types("echo after-$((2+2))");
+  await until("stop stops what runs", () => s.text.includes("after-4") && !s.text.includes("slept-2"), 4000).catch((e) => { throw new Error(`${e.message} ${says()}`); });
+  if (win) {
+    const t = performance.now(); s.types("1..20000 | % { \"line $_\" }; echo all-$((3+3))");
+    await until("much comes to its end", () => s.text.includes("all-6"), 60000);
+    ok("(with its last line)", s.text.includes("line 20000"), s.text.slice(-300));
+    console.log(`      (20,000 lines in ${((performance.now() - t) / 1000).toFixed(1)} s)`);
+  } else {
     const had = s.bytes, t = performance.now(); s.types("head -c 20000000 /dev/zero | tr '\\0' 'a'; echo; echo all-$((3+3))");
     await until("much comes whole", () => s.text.includes("all-6"), 60000);
     ok("(to the last byte)", s.bytes - had >= 20_000_000, s.bytes - had);

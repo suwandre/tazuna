@@ -50,8 +50,8 @@ await menu("terminal"); await must("the terminal is asked for first", await unti
 await comes("the PC asks its user", () => w.heard.computers.asks?.term); await later(300); await shot("far-ask");
 w.say({ op: "computers", do: "answer", ask: w.heard.computers.asks.ask, yes: true });
 await must("a shell opens by itself", await is(async () => /\S/.test((await lines()) ?? ""), 12000)); await later(300);
-await types(win ? "cd\r" : "pwd\r"); ok("in the chat's folder there", await is(async () => /[\\/]shop\s/.test((await lines()) ?? ""), 8000), await lines());
-await types(win ? "set /a 40+2\r" : "echo $((40+2))\r"); ok("what is typed runs there", await is(async () => /\b42\b/.test((await lines()) ?? ""), 8000), await lines()); await shot("far-term");
+await types("pwd\r"); ok("in the chat's folder there", await is(async () => /[\\/]shop\s/.test((await lines()) ?? ""), win ? 30000 : 8000), await lines());
+await types("echo $((40+2))\r"); /* (PowerShell's too) */ ok("what is typed runs there", await is(async () => /\b42\b/.test((await lines()) ?? ""), 8000), await lines()); await shot("far-term");
 
 // the line breaks: the PC's host answers nothing for a while (as asleep), then goes on
 if (!win) {

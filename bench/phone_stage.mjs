@@ -123,6 +123,8 @@ export async function accountServer() {
     let b = "";
     req.on("data", (d) => (b += d));
     req.on("end", () => {
+      // (whoever only looks whether a web server is here: far_check's list of what runs)
+      if (!b) { res.writeHead(404); return res.end(); }
       const id = String(req.headers["x-tazuna"]).split(".")[1], me = a.all.find((c) => c.id === id), v = JSON.parse(b), say = (status, o) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(o)); };
       a.asked += 1;
       if (a.down) return say(503, { why: "down" });

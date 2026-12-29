@@ -12,7 +12,7 @@ fn place(name: &str) -> PathBuf {
         std::fs::create_dir_all(p.parent().unwrap()).unwrap();
         std::fs::write(p, t).unwrap();
     }
-    b.canonicalize().unwrap()
+    platform::plain_path(b.canonicalize().unwrap())
 }
 
 /// The other computer of these checks, which may read alone or more.
@@ -137,6 +137,38 @@ fn a_film_comes_in_parts_and_a_file_that_did_not_change_not_again() {
     std::fs::remove_dir_all(b).unwrap();
 }
 
+/// Where nothing listens the answer is there at once, and so is a server on `::1` alone (Windows would take two seconds over
+/// each no).
+#[test]
+fn a_port_here_answers_at_once_or_not_at_all() {
+    let quick = |f: &dyn Fn()| {
+        let t = std::time::Instant::now();
+        f();
+        assert!(t.elapsed() < Duration::from_millis(900), "took {:?}", t.elapsed());
+    };
+    quick(&|| assert!(dial(1).is_err()));
+    for at in ["127.0.0.1:0", "[::1]:0"] {
+        // (some computers have no second address)
+        let Ok(l) = std::net::TcpListener::bind(at) else { continue };
+        let port = l.local_addr().unwrap().port();
+        quick(&|| {
+            let mut c = dial(port).unwrap();
+            assert_eq!(c.peer_addr().unwrap(), l.local_addr().unwrap());
+            c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            c.set_nodelay(true).unwrap();
+            let (mut there, _) = l.accept().unwrap();
+            let mut b = [0; 4];
+            c.write_all(b"ping").unwrap();
+            there.read_exact(&mut b).unwrap();
+            there.write_all(&b).unwrap();
+            drop(there);
+            let mut all = vec![];
+            c.try_clone().unwrap().read_to_end(&mut all).unwrap();
+            assert_eq!(all, b"ping");
+        });
+    }
+}
+
 #[test]
 fn what_runs_here_is_told_by_its_project() {
     let lsof_says = "p812\ncnode\nn127.0.0.1:5173\nn[::1]:5173\np900\ncpostgres\nn*:5432\np1000\ncx\nn*:80\n";
@@ -168,5 +200,17 @@ fn what_runs_here_is_told_by_its_project() {
     });
     assert_eq!((answers(port), answers(port)), (true, false));
     t.join().unwrap();
+    // tazuna's own are nobody's project
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let (port, here) = (l.local_addr().unwrap().port(), std::env::current_dir().unwrap());
+    assert!(!listening(&[here]).iter().any(|s| s.0 == port));
+    #[cfg(windows)]
+    {
+        let (all, since) = (asked(0), std::time::Instant::now());
+        let line = all.lines().find(|l| l.starts_with(&format!("{port}\t"))).unwrap_or_else(|| panic!("{port} is not in\n{all}"));
+        let own = std::env::current_exe().unwrap().file_name().unwrap().to_string_lossy().into_owned();
+        assert!(line.split('\t').nth(1) == Some(&own) && line.split('\t').nth(2).unwrap().contains(own.trim_end_matches(".exe")), "{line}");
+        assert!(!asked(std::process::id()).contains(&format!("{port}\t")) && since.elapsed() < Duration::from_secs(2), "{:?}", since.elapsed());
+    }
     assert_eq!(answers_at(1).unwrap_err().to_string(), "Nothing runs on localhost:1 there.");
 }
