@@ -33,8 +33,15 @@ Two chats alike, 225,700 tokens each, left open on Opus 5.6 at low effort (`clau
 
 One chat each: they show that it works and what it takes. The renewals left the transcript alone, and no hook of the project ran for them.
 
-What it saves over many chats, breaks nobody came back from counted: 253 real Claude conversations of 40 days, replayed at API prices with these settings, cost 6.7% less. 88 breaks were saved, 180 were renewed for nothing, and the worst conversation
-cost $0.45 more. The last week alone, with the hours the computer really slept, cost 4.4% less. One person's way of working: with few breaks over an hour, or short conversations, there is nothing to save, and next to nothing is spent.
+What it saves over many chats, renewals for nothing counted: 253 real Claude conversations of 40 days, replayed at API prices with these settings.
+
+| | Saved | Renewals | Breaks saved | Breaks renewed for nothing |
+|---|---:|---:|---:|---:|
+| Every conversation stays open (the terminal, one window each) | 6.7% | 514 | 89 | 218 |
+| **The window, which closes an idle conversation when you open another** | **3.2%** | 244 | 41 | 120 |
+| The same, closed even while it still works | 2.0% | 133 | 26 | 62 |
+
+The worst conversation cost $1.09 more. One person's way of working: with few breaks over an hour, or short conversations, there is nothing to save, and next to nothing is spent. A conversation that is closed, or that you only open to read, is never renewed.
 
 On a plan's 5-hour meter a renewal takes at most a twelfth of what storing again takes (40 of them moved it by less than 2 points). It pays off below a fifth.
 
