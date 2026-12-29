@@ -49,7 +49,7 @@ const core = `(() => {
     }
     if (m.op === "seller_costs") {
       raw(tid, { type: "seller_costs", req: m.req - 1, costs: {} });
-      raw(tid, { type: "seller_costs", req: m.req, costs: S.costs ?? null });
+      raw(tid, { type: "seller_costs", req: m.req, costs: S.costs ?? null, waits: S.waits ?? null });
       return null;
     }
     if (m.op === "models") return models(tid), null;
@@ -250,15 +250,17 @@ const parts = {
       const S = window.__core, c = S.choices.find((r) => r.current);
       Object.assign(c, { model, label: model, provider: 'Antseed', url: 'https://gateway.example/v1', key_env: 'ANTSEED_API_KEY', price: '0.0025 / 0.0005 / 0.01', sellers: [
         seller(0, 'Token', '0.0025 / 0.0005 / 0.01'), seller(1, 'Unknown', '0.01 / 0.01 / 0.02'), seller(2, 'Best', '0.01 / 0.0097 / 0.014'), seller(3, 'Tie', '1 / 0.1 / 3') ] });
-      S.costs = { [ids[0]]: 0.00299, [ids[2]]: 0.000223, [ids[3]]: 0.000223 };
-      const fact = (check, cached, calls, per_m) => ({ check, cached, calls, per_m, guess: cached == null });
-      const sellers = { [ids[0]]: fact('diff', 0.4, 60, 0.0017), [ids[1]]: fact(null, null, null, 0.0101), [ids[2]]: fact('same', 0.954, 3207, 0.00981), [ids[3]]: fact(null, 0.77, 132, 0.31) };
+      S.costs = { [ids[0]]: 0.0036, [ids[2]]: 0.0016, [ids[3]]: 0.0016 };
+      const wait = (seconds, guess) => ({ price: 0.00003, seconds, success: 0.95, guess });
+      S.waits = { [ids[0]]: wait(17.1, true), [ids[2]]: wait(6.2, false), [ids[3]]: wait(6.2, false) };
+      const audit = (state, wrong) => ({ state, asked: 100, wrong, usual: 6, at: 1798413423 }), fact = (check, cached, calls, per_m, audit = null) => ({ check, audit, cached, calls, per_m, guess: cached == null });
+      const sellers = { [ids[0]]: fact('diff', 0.4, 60, 0.0017, audit('diff', 26)), [ids[1]]: fact(null, null, null, 0.0101, { state: 'expired', asked: null }), [ids[2]]: fact('same', 0.954, 3207, 0.00981, audit('verified', 1)), [ids[3]]: fact('tokens', 0.77, 132, 0.31, audit('diff', 1)) };
       S.facts = { audited: true, sellers: { [ids[0]]: fact('diff', null, null, 0.002) } }; S.later = { audited: true, sellers };
     }, { model, ids: ['a', 'b', 'c', 'd'].map(id) });
-    const menu = t.p.getByRole('menu'), rows = menu.locator('button').filter({ hasText: /in \/ cached \/ out/ });
-    const order = async () => (await rows.allTextContents()).map((r) => r.match(/Token|Unknown|Best|Tie/)[0]);
+    const menu = t.p.getByRole('menu'), rows = menu.locator('[data-seller]'), said = menu.locator('dl');
+    const order = async () => (await rows.allTextContents()).map((r) => r.match(/Token(?! count)|Unknown|Best|Tie/)[0]);
     const by = (s) => menu.getByRole('menuitemradio', { name: s, exact: true });
-    const original = ['Token', 'Unknown', 'Best', 'Tie'], numbers = async () => (await rows.allTextContents()).map((r) => r.match(/(~?<?\$[\d.]+\/(?:M|answer)|\d+% cached|—)(?=[\d.]+ \/ )/)?.[1]);
+    const original = ['Token', 'Unknown', 'Best', 'Tie'], numbers = (col) => rows.locator(`[data-col=${col}]`).allTextContents();
     const asks = async () => [(await t.sent('seller_costs')).length, (await t.sent('seller_facts')).length];
     same('nothing asked on catalog load', await asks(), [0, 0]);
     await t.p.getByText('any seller', { exact: true }).first().click();
@@ -267,31 +269,47 @@ const parts = {
     // what arrives under the pointer waits for it to leave: a click must not land on another seller
     await rows.nth(1).hover(); await t.p.evaluate(() => window.__later()); await menu.getByText('Verified model', { exact: true }).waitFor();
     same('no row moves under the pointer', await order(), original);
-    await by('Cache-weighted').hover(); await t.wait(100);
-    same('cache-weighted at each seller’s own rate, a guess marked', [await order(), await numbers()], [['Token', 'Best', 'Unknown', 'Tie'], ['$0.0017/M', '$0.00981/M', '~$0.0101/M', '$0.31/M']]);
-    same('stickers: verified, DIFF, none', (await rows.allTextContents()).map((r) => r.match(/Verified model|DIFF/)?.[0] ?? ''), ['DIFF', 'Verified model', '', '']);
-    check('the rate says what it is from', /95% cached in 3,207 calls/.test(await rows.nth(1).textContent()));
-    await by('Input').click(); same('by input', [await order(), (await numbers())[0]], [['Token', 'Unknown', 'Best', 'Tie'], '$0.0025/M']);
-    await by('Output').click(); same('by output', [await order(), (await numbers())[1]], [['Token', 'Best', 'Unknown', 'Tie'], '$0.014/M']);
-    await by('Cache rate').click(); same('by cache rate, unknown last', [await order(), await numbers()], [['Best', 'Tie', 'Token', 'Unknown'], ['95% cached', '77% cached', '40% cached', '—']]);
-    await by('$/answer').click();
-    same('by $/answer: ascending, stable, unknown last', [await order(), (await numbers())[0]], [['Best', 'Tie', 'Token', 'Unknown'], '$0.0002/answer']);
-    check('and it says what that is', await menu.getByText(/mostly waiting time/).count() === 1);
-    check('token prices, estimate and context together', /\$0\.0002\/answer.*0\.01 \/ 0\.0097 \/ 0\.014.*1,050,000 context/.test(await rows.first().textContent()));
+    await by('Agent call').hover(); await t.wait(100);
+    same('an agent’s call at each seller’s own rate, a guess marked', [await order(), await numbers('cached')], [['Token', 'Best', 'Unknown', 'Tie'], ['$0.0017', '$0.00981', '~$0.0101', '$0.31']]);
+    same('stickers: another model, the one it names, none, only its count of tokens', (await rows.allTextContents()).map((r) => r.match(/Verified model|Different model|Token count off/)?.[0] ?? ''), ['Different model', 'Verified model', '', 'Token count off']);
+    check('a column says what it means', /own cache rate/.test(await menu.textContent()));
+    await by('Wait').hover(); check('also one that is only pointed at', await menu.getByText(/open a payment channel\. ~ is a guess/).count() === 1 && await by('Agent call').getAttribute('aria-checked') === 'true');
+    const tell = async (name) => { await rows.filter({ hasText: name }).hover(); await t.wait(60); return said.textContent(); };
+    const best = await tell(/^Best/), token = await tell(/^Token/);
+    check('a seller in words: its check, what its call is made of', /Verified: 1 of 100 test answers wrong, the real model gets up to 6, checked Dec 2[78]\./.test(best) && /95% of it cached \(3,207 calls in 7 days\): \$0\.0097 cached, \$0\.01 new, \$0\.014 output/.test(best), best);
+    check('and its $/answer as the sum it is', /\$0\.0016 = \(\$0\.00003 price \+ 6 s × \$0\.0002\) ÷ 95%/.test(best) && /1,050,000 context/.test(best), best);
+    check('another model, and a speed nobody knows', /Very likely another model than it names: 26 of 100/.test(token) && /~17 s for 400 tokens, a guess/.test(token), token);
+    check('only the count of tokens', /Answers like the model it names, but counts input tokens differently/.test(await tell(/^Tie/)));
+    const unknown = await tell(/^Unknown/); check('an old check, too few calls', /Its last check has expired/.test(unknown) && /too few calls to tell/.test(unknown), unknown);
+    await by('Input').click(); same('by input', [await order(), (await numbers('input'))[0]], [['Token', 'Unknown', 'Best', 'Tie'], '$0.0025']);
+    await by('Cached').click(); same('by cached input', [await order(), (await numbers('read'))[1]], [['Token', 'Best', 'Unknown', 'Tie'], '$0.0097']);
+    await by('Output').click(); same('by output', [await order(), (await numbers('output'))[1]], [['Token', 'Best', 'Unknown', 'Tie'], '$0.014']);
+    await by('Cache rate').click(); same('by cache rate, unknown last', [await order(), await numbers('rate')], [['Best', 'Tie', 'Token', 'Unknown'], ['95%', '77%', '40%', '—']]);
+    await by('Wait').click(); same('by the wait: ascending, stable, unknown last', [await order(), await numbers('wait')], [['Best', 'Tie', 'Token', 'Unknown'], ['6 s', '6 s', '~17 s', '—']]);
     same('sorting did not pin', (await t.sent('model')).length, 0);
-    const inside = await menu.evaluate((e) => { const r = e.getBoundingClientRect(); return [e.scrollWidth <= e.clientWidth + 1, [...e.querySelectorAll('[role=group] button')].every((b) => b.getBoundingClientRect().right <= r.right)]; });
-    same('the orders fit the menu', inside, [true, true]);
-    check('no hairline before a line of details', await rows.first().locator('.tz-parts').evaluate((e) => getComputedStyle(e.parentElement).display !== 'inline' && getComputedStyle(e.parentElement).overflowX === 'clip'));
+    // headers over their numbers, all inside, and only the list scrolls; also where columns are left out
+    const fits = () => menu.evaluate((e) => { const r = e.getBoundingClientRect(), seen = (x) => x.getClientRects().length > 0, right = (x) => Math.round(x.getBoundingClientRect().right), heads = [...e.querySelectorAll('[role=group] button')].filter(seen), cells = [...e.querySelector('[data-seller]').querySelectorAll('[data-col]')].filter(seen);
+      return [heads.length, heads.length === cells.length && heads.every((h, i) => Math.abs(right(h) - 4 - right(cells[i])) <= 1), r.left >= 0 && r.right <= innerWidth && right(heads.at(-1)) <= r.right, e.scrollHeight <= e.clientHeight + 1]; });
+    same('heads over their columns, inside the menu', await fits(), [6, true, true, true]);
+    // little room: the list gives way first, the words below only once it is down to three sellers
+    const room = (px) => menu.evaluate((e, px) => { const was = e.style.maxHeight; e.style.maxHeight = `${px}px`; const h = (x) => Math.round(x.getBoundingClientRect().height), list = e.querySelector('[data-seller]').parentElement, got = [h(list), h(list.nextElementSibling)]; e.style.maxHeight = was; return got; }, px);
+    const [tall, low, least] = [await room(600), await room(345), await room(290)];
+    same('the list gives way before the words', [tall[1], low[1], low[0] < tall[0], least[0], least[1] < 136], [136, 136, true, 96, true]);
     if (process.env.SHOTS) await t.p.screenshot({ path: path.join(process.env.SHOTS, `sellers-${engine}.png`) });
+    const size = t.p.viewportSize(); await t.p.setViewportSize({ width: 700, height: 760 }); await t.wait(250);
+    same('fewer columns in a narrow window', await fits(), [4, true, true, true]);
+    if (process.env.SHOTS) await t.p.screenshot({ path: path.join(process.env.SHOTS, `sellers-narrow-${engine}.png`) });
+    await t.p.setViewportSize(size); await t.wait(250);
+    await t.p.keyboard.press('End'); await t.wait(60); check('the keyboard is told the same', /too few calls to tell/.test(await said.textContent()));
     await rows.first().click(); await t.wait(250);
     same('pin the right peer, never its position', (await t.sent('model')).at(-1)?.model, id('c'));
-    await t.core(() => { Object.assign(window.__core, { costs: null, facts: null, later: null }); });
-    await t.p.getByText('Best', { exact: true }).first().click();
-    await menu.getByText(/explorer didn’t answer/).waitFor();
+    await t.core(() => { Object.assign(window.__core, { costs: null, waits: null, facts: null, later: null }); });
+    await t.p.getByText('Best', { exact: true }).first().click(); await t.p.mouse.move(2, 2);
+    await by('Agent call').hover(); await menu.getByText(/explorer didn’t answer/).waitFor();
     same('nothing told keeps all sellers', await order(), original);
-    check('what is not known cannot be sorted by, pin checked', await by('$/answer').isDisabled() && await by('Cache rate').isDisabled() && await by('Input').isEnabled() && await rows.nth(2).getAttribute('aria-checked') === 'true');
+    check('what is not known cannot be sorted by, pin checked', await by('Wait').isDisabled() && await by('Cache rate').isDisabled() && await by('Input').isEnabled() && await rows.nth(2).getAttribute('aria-checked') === 'true');
     await t.p.keyboard.press('Escape'); await t.core(() => { window.__core.facts = { audited: false, sellers: {} }; });
-    await t.p.getByText('Best', { exact: true }).first().click(); await menu.getByText(/don’t check this model yet/).waitFor();
+    await t.p.getByText('Best', { exact: true }).first().click(); await by('Input').hover(); await menu.getByText(/don’t check this model yet/).waitFor();
     check('no sticker where nobody checks', await menu.getByText('Verified model').count() === 0);
     await menu.getByText('Any seller', { exact: true }).click(); await t.wait(200);
     same('unpin', (await t.sent('model')).at(-1)?.model, model);

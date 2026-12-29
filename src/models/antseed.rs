@@ -6,19 +6,26 @@
 use serde_json::{Value, json};
 use std::time::{Duration, Instant};
 
-/// The eligible sellers' estimates by the exact id the picker pins, not by display name or rank. Keep full precision
-/// for sorting. An absent price is not zero, and an unavailable preview must not prevent picking a seller.
+/// The eligible sellers' estimates by the exact id the picker pins, not by display name or rank: `costs`, the score, and
+/// `waits`, what it is made of (`price`, `seconds`, `success`; `guess`: nobody reported this seller's speed). Keep full
+/// precision for sorting. An absent price is not zero, and an unavailable preview must not prevent picking a seller.
 fn estimates(preview: &Value, model: &str) -> Value {
-    let mut costs = serde_json::Map::new();
+    let (mut costs, mut waits) = (serde_json::Map::new(), serde_json::Map::new());
     if preview["model"] == model {
         for c in preview["candidates"].as_array().into_iter().flatten().filter(|c| c["eligible"] == true) {
             let Some(id) = c["peerId"].as_str().filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit())) else { continue };
             if let Some(cost) = c["selection"]["expectedCostUsd"].as_f64().filter(|v| v.is_finite() && *v >= 0.0) {
                 costs.insert(format!("{id}@{model}"), Value::from(cost));
             }
+            let (of, n) = (&c["selection"], |v: &Value| v.as_f64().filter(|v| v.is_finite() && *v >= 0.0));
+            if let Some(seconds) = n(&of["expectedSeconds"]) {
+                let known = |own: &str, reported: &str| n(&of[own]).is_some() || n(&of["reported"][reported]).is_some();
+                waits.insert(format!("{id}@{model}"), json!({"price": n(&of["expectedPriceUsd"]), "seconds": seconds, "success": n(&of["successRate"]),
+                    "guess": !known("firstTokenMs", "firstTokenMsP50") || !known("tokensPerSecond", "tokensPerSecondP50")}));
+            }
         }
     }
-    Value::Object(costs)
+    json!({"costs": costs, "waits": waits})
 }
 
 /// The console accepts a gateway key through its API-key sign-in, NOT as an admin bearer token. A fresh key-only
@@ -87,17 +94,31 @@ fn scan(http: &ureq::Agent, url: &str) -> Option<Value> {
     serde_json::from_slice(&if gz { super::gunzip(&b)? } else { b }).ok()
 }
 
-/// A model's audits as each seller's state, by peer id. A row names its seller's address, which is the peer id; where that
-/// is empty the audited peer stands in, never over a row with the address.
+/// What a row says: the seller's `state`; whether a "diff" is of the `model` or only of how it counts `tokens` (the
+/// questions passed: 4 of 49 on 2026-12-29); how many test answers were `wrong` of those `asked`, how many the real model
+/// gets wrong at most (`usual`), and when (`at`). No numbers where the last audit is not the one that counts.
+fn verdict(r: &Value) -> Value {
+    let (state, last) = (&r["state"], &r["latestAudit"]);
+    let said = &last["published"];
+    let counts = matches!((state.as_str(), said["verdict"].as_str()), (Some("verified"), Some("SAME")) | (Some("diff"), Some("DIFF")));
+    let stats = if said["decision"]["stats"].is_object() { &said["decision"]["stats"] } else { &said["stats"] };
+    let n = |v: &Value| v.as_u64().or_else(|| v.as_str()?.parse().ok());
+    let tested = counts.then(|| Some((n(&stats["targetTotal"]).filter(|n| *n > 0)?, n(&stats["targetHamming"])?, stats["p0Cp99"].as_f64()?))).flatten();
+    json!({"state": state, "of": (state == "diff").then_some(if counts && said["questionsVerdict"] == "SAME" { "tokens" } else { "model" }),
+        "asked": tested.map(|t| t.0), "wrong": tested.map(|t| t.1), "usual": tested.map(|t| (t.0 as f64 * t.2).floor() as u64), "at": n(&last["timestamp"])})
+}
+
+/// A model's audits as each seller's `verdict`, by peer id. A row names its seller's address, which is the peer id; where
+/// that is empty the audited peer stands in, never over a row with the address.
 fn states(page: &Value) -> Value {
     let id = |v: &Value| v.as_str().map(|s| s.trim_start_matches("0x").to_lowercase()).filter(|s| s.len() == 40);
     let mut of = serde_json::Map::new();
     let rows = || page["audited"].as_array().into_iter().flatten().filter(|r| r["state"].is_string());
     for r in rows() {
-        if let Some(peer) = id(&r["sellerAddress"]) { of.insert(peer, r["state"].clone()); }
+        if let Some(peer) = id(&r["sellerAddress"]) { of.insert(peer, verdict(r)); }
     }
     for r in rows().filter(|r| id(&r["sellerAddress"]).is_none()) {
-        if let Some(peer) = id(&r["latestAudit"]["published"]["peerId"]) { of.entry(peer).or_insert_with(|| r["state"].clone()); }
+        if let Some(peer) = id(&r["latestAudit"]["published"]["peerId"]) { of.entry(peer).or_insert_with(|| verdict(r)); }
     }
     Value::Object(of)
 }
@@ -109,7 +130,8 @@ fn used(page: &Value) -> Value {
     Value::Object(page["models"].as_array().into_iter().flatten().filter_map(row).collect())
 }
 
-/// What is known of a model's sellers, by the id that pins each: `check` ("same", "diff"; none: no live verdict), `cached`
+/// What is known of a model's sellers, by the id that pins each: `check` ("same", "diff", or "tokens" where only the count
+/// of tokens is off; none: no live verdict), the `audit` it is from (`verdict`; none: never asked), `cached`
 /// (the share of input its cache served, with the `calls` it is from; none: too little to tell) and `per_m`, what an
 /// agent's call costs there per million input tokens (`per_call_at`). A seller without a rate is taken to have the
 /// middle one of the others (`guess`), or the picker's own order would favour whoever nobody has used.
@@ -129,8 +151,9 @@ fn known(kept: &Value, m: &Value, model: &str) -> Value {
         let (r, price) = (rate(id), |k: &str| p[k].as_f64().filter(|x| super::price_ok(*x)));
         let per_m = price("inputUsdPerMillion").zip(price("outputUsdPerMillion"))
             .map(|(i, o)| super::per_call_at(r.map_or(usual, |r| r.0), i, o, super::antseed_cached(p).unwrap_or(i)));
-        let check = match checks["sellers"][id].as_str() { Some("verified") => Some("same"), Some("diff") => Some("diff"), _ => None };
-        (format!("{id}@{model}"), json!({"check": check, "cached": r.map(|r| r.0), "calls": r.map(|r| r.1), "per_m": per_m, "guess": r.is_none()}))
+        let audit = &checks["sellers"][id];
+        let check = match audit["state"].as_str() { Some("verified") => Some("same"), Some("diff") => Some(if audit["of"] == "tokens" { "tokens" } else { "diff" }), _ => None };
+        (format!("{id}@{model}"), json!({"check": check, "audit": audit, "cached": r.map(|r| r.0), "calls": r.map(|r| r.1), "per_m": per_m, "guess": r.is_none()}))
     }).collect();
     json!({"sellers": sellers, "audited": checks["audited"]})
 }
@@ -250,12 +273,35 @@ mod tests {
         // (attacompute.ai's audits name a peer it no longer is: the address wins, and another's row never takes its place)
         let of = states(&json!({"audited": [row(Value::Null, &a, "diff"), row(json!(format!("0x{}", a.to_uppercase())), &b, "verified"), row(Value::Null, &c, "diff"),
             row(Value::Null, &d, "expired"), row(Value::Null, &e, "unconfirmed"), row(Value::Null, "short", "verified")]}));
-        assert_eq!(of, json!({&a: "verified", &c: "diff", &d: "expired", &e: "unconfirmed"}));
+        assert_eq!([&a, &b, &c, &d, &e].map(|p| of[p]["state"].as_str()), [Some("verified"), None, Some("diff"), Some("expired"), Some("unconfirmed")]);
         let peers = [&a, &b, &c, &d, &e].map(|p| json!({"peerId": p}));
         let m = json!({"id": "m", "peers": peers});
         let got = known(&json!({"checks": {"m": {"audited": true, "sellers": of}}}), &m, "m");
         assert_eq!([&a, &b, &c, &d, &e].map(|p| got["sellers"][format!("{p}@m")]["check"].as_str()), [Some("same"), None, Some("diff"), None, None]);
         assert_eq!((got["audited"].as_bool(), got["sellers"][format!("{a}@m")]["per_m"].is_null()), (Some(true), true), "no price: no estimate");
+    }
+
+    #[test]
+    fn a_verdict_says_what_was_off_and_by_how_much() {
+        let row = |state: &str, verdict: &str, questions: &str, more: Value| {
+            let mut said = json!({"verdict": verdict, "questionsVerdict": questions, "stats": {"targetTotal": 100, "targetHamming": 1, "p0Cp99": 0.0645}});
+            for (k, v) in more.as_object().unwrap() { said[k] = v.clone(); }
+            verdict_of(json!({"state": state, "latestAudit": {"timestamp": "1798413423", "published": said}}))
+        };
+        fn verdict_of(r: Value) -> Value { verdict(&r) }
+        assert_eq!(row("verified", "SAME", "SAME", json!({})), json!({"state": "verified", "of": null, "asked": 100, "wrong": 1, "usual": 6, "at": 1798413423}));
+        // a close call is decided on all its questions, not the first hundred
+        let more = json!({"decision": {"stats": {"targetTotal": 220, "targetHamming": 36, "p0Cp99": 0.0649}}});
+        assert_eq!(row("diff", "DIFF", "DIFF", more), json!({"state": "diff", "of": "model", "asked": 220, "wrong": 36, "usual": 14, "at": 1798413423}));
+        // the questions passed, its count of the input did not
+        assert_eq!(row("diff", "DIFF", "SAME", json!({}))["of"], "tokens");
+        // the last audit is not the one that counts: its numbers would contradict the verdict
+        let other = row("verified", "UNDETERMINED", "UNDETERMINED", json!({}));
+        assert_eq!((other["state"].as_str(), other["asked"].is_null()), (Some("verified"), true));
+        assert_eq!(verdict(&json!({"state": "diff"})), json!({"state": "diff", "of": "model", "asked": null, "wrong": null, "usual": null, "at": null}));
+        let m = json!({"id": "m", "peers": [{"peerId": "a".repeat(40)}]});
+        let got = known(&json!({"checks": {"m": {"sellers": {"a".repeat(40): row("diff", "DIFF", "SAME", json!({}))}}}}), &m, "m");
+        assert_eq!(got["sellers"][format!("{}@m", "a".repeat(40))]["check"], "tokens");
     }
 
     #[test]
@@ -318,11 +364,15 @@ mod tests {
     #[test]
     fn estimates_only_match_the_requested_model_and_eligible_peer() {
         let peer = |id: &str, cost: Value, eligible| json!({"peerId": id.repeat(40), "displayName": "same", "eligible": eligible,
-            "selection": {"expectedCostUsd": cost, "expectedPriceUsd": 0.01}});
+            "selection": {"expectedCostUsd": cost, "expectedPriceUsd": 0.01, "expectedSeconds": if id == "b" { Value::Null } else { json!(6.2) }, "successRate": 0.95,
+                "firstTokenMs": null, "tokensPerSecond": 50, "reported": if id == "a" { json!({"firstTokenMsP50": 125}) } else { Value::Null }}});
         let reply = json!({"model": "m", "candidates": [peer("a", json!(0.000223), true), peer("b", json!(0), true),
             peer("c", Value::Null, true), peer("d", json!(0.1), false), peer("e", json!(-1), true), peer("x", json!(3), true)]});
-        assert_eq!(estimates(&reply, "m"), json!({format!("{}@m", "a".repeat(40)): 0.000223, format!("{}@m", "b".repeat(40)): 0.0}));
-        assert_eq!(estimates(&reply, "another"), json!({}));
+        let (got, at) = (estimates(&reply, "m"), |id: &str| format!("{}@m", id.repeat(40)));
+        assert_eq!(got["costs"], json!({at("a"): 0.000223, at("b"): 0.0}));
+        assert_eq!(got["waits"][at("a")], json!({"price": 0.01, "seconds": 6.2, "success": 0.95, "guess": false}));
+        assert_eq!((got["waits"][at("b")].is_null(), got["waits"][at("c")]["guess"].as_bool(), got["waits"][at("d")].is_null()), (true, Some(true), true), "no time, a speed nobody reported, not eligible");
+        assert_eq!(estimates(&reply, "another"), json!({"costs": {}, "waits": {}}));
     }
 
     #[test]
@@ -355,7 +405,7 @@ mod tests {
             // Wake the fixture if the lookup stopped early (e.g. forgot to sign out).
             let _ = std::net::TcpStream::connect(addr);
             done.join().unwrap();
-            assert_eq!(result, (status == 200 && body.starts_with('{')).then(|| json!({})));
+            assert_eq!(result, (status == 200 && body.starts_with('{')).then(|| json!({"costs": {}, "waits": {}})));
         }
     }
 }

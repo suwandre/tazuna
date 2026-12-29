@@ -2880,7 +2880,7 @@ fn app_server(a: &Args) -> Result<()> {
                             std::thread::spawn(move || {
                                 let costs = route.filter(|_| cmd["model"] == model).map(|(url, _)| models::antseed::costs(&url, &model));
                                 let mut o = std::io::stdout().lock();
-                                let _ = writeln!(o, "{}", json!({"type": "seller_costs", "req": cmd["req"], "ok": true, "costs": costs}));
+                                let _ = writeln!(o, "{}", json!({"type": "seller_costs", "req": cmd["req"], "ok": true, "costs": costs.as_ref().map(|c| &c["costs"]), "waits": costs.as_ref().map(|c| &c["waits"])}));
                                 let _ = o.flush();
                             });
                         }
@@ -9198,7 +9198,7 @@ fn take_credits(s: &mut Session, credits: &serde_json::Value, only: Option<&str>
 #[derive(Default)]
 struct SellerOrder {
     by: SellerSort,
-    costs: Option<serde_json::Value>, // None while the gateway answers, null if unavailable
+    costs: Option<serde_json::Value>, // the gateway's scores and their parts (`models::antseed::costs`): None while it answers, null if unavailable
     facts: serde_json::Value, // checks and cache rates (`models::antseed::facts`), null until the first are told
     told: bool, // all of them
 }
@@ -9210,29 +9210,31 @@ enum SellerSort {
     Input,
     Output,
     Rate,
-    Answer,
+    Wait,
 }
 
 impl SellerSort {
     fn next(self) -> Self {
         use SellerSort::*;
-        match self { Cached => Input, Input => Output, Output => Rate, Rate => Answer, Answer => Cached }
+        match self { Cached => Input, Input => Output, Output => Rate, Rate => Wait, Wait => Cached }
     }
 
     fn name(self) -> &'static str {
         match self {
-            SellerSort::Cached => "cache-weighted price",
+            SellerSort::Cached => "cost of an agent's call",
             SellerSort::Input => "input price",
             SellerSort::Output => "output price",
             SellerSort::Rate => "cache rate",
-            SellerSort::Answer => "$/answer, mostly waiting time",
+            SellerSort::Wait => "waiting time",
         }
     }
 }
 
 impl SellerOrder {
-    fn cost(&self, p: &models::Pin) -> Option<f64> {
-        self.costs.as_ref()?[&p.model].as_f64()
+    /// Seconds to a whole answer of 400 tokens there, and Antseed's own "$/answer", which is mostly those seconds.
+    fn wait(&self, p: &models::Pin) -> Option<(f64, Option<f64>)> {
+        let of = self.costs.as_ref()?;
+        Some((of["waits"][&p.model]["seconds"].as_f64()?, of["costs"][&p.model].as_f64()))
     }
 
     /// What it sorts by, least first.
@@ -9243,7 +9245,7 @@ impl SellerOrder {
             SellerSort::Input => Some(p.price.0),
             SellerSort::Output => Some(p.price.1),
             SellerSort::Rate => of["cached"].as_f64().map(|r| -r),
-            SellerSort::Answer => self.cost(p),
+            SellerSort::Wait => self.wait(p).map(|w| w.0),
         }.unwrap_or(f64::INFINITY)
     }
 
@@ -9268,14 +9270,21 @@ impl SellerOrder {
         let mut said: Vec<String> = vec![];
         if let Some(p) = at.checked_sub(1).and_then(|i| pins.get(i)) {
             let of = &self.facts["sellers"][&p.model];
-            said.extend(match of["check"].as_str() { Some("same") => Some("verified model".into()), Some(_) => Some("DIFF: auditors found another model".into()), None => None });
+            let (n, audit) = (|k: &str| of["audit"][k].as_u64(), of["check"].as_str());
+            let asked = n("wrong").zip(n("asked")).zip(n("usual")).map_or(String::new(), |((w, a), u)| format!(" ({w} of {a} test answers wrong, the real one gets up to {u})"));
+            said.extend(match audit {
+                Some("same") => Some(format!("verified model{asked}")),
+                Some("tokens") => Some("token count off: it answers like the model, but auditors found that it counts input tokens differently".into()),
+                Some(_) => Some(format!("different model{asked}")),
+                None => None,
+            });
             said.extend(of["cached"].as_f64().map(|r| format!("{}% cached", (r * 100.0).round())));
             said.extend(match self.by {
-                SellerSort::Answer => match self.cost(p) {
-                    Some(x) if x > 0.0 && x < 0.0001 => Some("<$0.0001/answer".into()),
-                    Some(x) => Some(format!("${x:.4}/answer")),
-                    None => Some(if self.costs.is_none() { "getting $/answer…" } else { "no $/answer" }.into()),
-                },
+                SellerSort::Wait => Some(match self.wait(p) {
+                    Some((s, score)) => format!("{}{s:.0} s for an answer of 400 tokens{}", if self.costs.as_ref().is_some_and(|c| c["waits"][&p.model]["guess"] == true) { "~" } else { "" },
+                        score.map_or(String::new(), |x| format!(" (Antseed's $/answer: ${x:.4}, mostly this wait)"))),
+                    None => if self.costs.is_none() { "getting waiting times…" } else { "waiting time unknown" }.into(),
+                }),
                 _ => of["per_m"].as_f64().map(|x| format!("{}${} per M for an agent's call", if of["guess"] == true { "~" } else { "" }, models::per_m(x))),
             });
         }
@@ -11421,15 +11430,17 @@ mod tests {
         // order arrives while a seller is highlighted. Equal scores keep the cache-weighted order; no score is last.
         let pins = [seller(&a, "Token", (0.0025, 0.01)), seller(&b, "Best", (0.01, 0.014)),
             seller(&"c".repeat(40), "Unknown", (0.02, 0.02)), seller(&"d".repeat(40), "Tie", (1.0, 3.0))];
-        let mut order = super::SellerOrder { by: super::SellerSort::Answer, ..Default::default() };
+        let mut order = super::SellerOrder { by: super::SellerSort::Wait, ..Default::default() };
         assert_eq!(order.step(&pins, 0, false), 1);
-        assert!(order.detail(&pins, 1).contains("getting $/answer") && order.detail(&pins, 0).contains("getting checks"));
-        order.costs = Some(json!({&pins[0].model: 0.000229, &pins[1].model: 0.000223, &pins[3].model: 0.000223}));
+        assert!(order.detail(&pins, 1).contains("getting waiting times") && order.detail(&pins, 0).contains("getting checks"));
+        let wait = |s: f64| json!({"seconds": s, "guess": s > 9.0});
+        order.costs = Some(json!({"costs": {&pins[1].model: 0.0036}, "waits": {&pins[0].model: wait(17.1), &pins[1].model: wait(6.2), &pins[3].model: wait(6.2)}}));
         assert_eq!([0, 2, 4, 1, 3].map(|i| order.step(&pins, i, false)), [2, 4, 1, 3, 0]);
         assert_eq!([0, 3, 1, 4, 2].map(|i| order.step(&pins, i, true)), [3, 1, 4, 2, 0]);
-        assert!(order.detail(&pins, 2).starts_with("$0.0002/answer"));
+        assert!(order.detail(&pins, 2).starts_with("6 s for an answer of 400 tokens (Antseed's $/answer: $0.0036, mostly this wait), "), "{}", order.detail(&pins, 2));
+        assert!(order.detail(&pins, 1).starts_with("~17 s for an answer of 400 tokens, "));
         order.costs = Some(serde_json::Value::Null);
-        assert!(order.detail(&pins, 1).contains("no $/answer"));
+        assert!(order.detail(&pins, 1).contains("waiting time unknown"));
         // every order, once round: before anything is told the core's own, then by what is known, unknown last
         let walk = |o: &super::SellerOrder| { let (mut at, mut seen) = (0, vec![]); while { at = o.step(&pins, at, false); at != 0 } { seen.push(at); } seen };
         order.by = order.by.next();
@@ -11439,10 +11450,14 @@ mod tests {
             &pins[2].model: fact(json!(null), json!(null), 0.01), &pins[3].model: fact(json!(null), json!(0.7), 0.3)}});
         order.told = true;
         assert_eq!(walk(&order), [2, 3, 1, 4]);
-        assert_eq!(order.detail(&pins, 2), "verified model, 95% cached, $0.005 per M for an agent's call, 1 of 4 by cache-weighted price (ctrl-o: next order)");
-        assert!(order.detail(&pins, 4).contains("4 of 4 by cache") && order.detail(&pins, 0).starts_with("by cache"), "any seller has no place");
-        assert!(order.detail(&pins, 3).starts_with("~$0.01 per M") && order.detail(&pins, 1).starts_with("DIFF"));
-        for (by, want) in [("Input", [1, 2, 3, 4]), ("Output", [1, 2, 3, 4]), ("Rate", [2, 4, 1, 3]), ("Answer", [1, 2, 3, 4])] {
+        assert_eq!(order.detail(&pins, 2), "verified model, 95% cached, $0.005 per M for an agent's call, 1 of 4 by cost of an agent's call (ctrl-o: next order)");
+        assert!(order.detail(&pins, 4).contains("4 of 4 by cost") && order.detail(&pins, 0).starts_with("by cost"), "any seller has no place");
+        order.facts["sellers"][&pins[1].model]["audit"] = json!({"asked": 100, "wrong": 1, "usual": 6});
+        assert!(order.detail(&pins, 2).starts_with("verified model (1 of 100 test answers wrong, the real one gets up to 6), 95% cached"));
+        order.facts["sellers"][&pins[3].model]["check"] = json!("tokens");
+        assert!(order.detail(&pins, 4).starts_with("token count off"));
+        assert!(order.detail(&pins, 3).starts_with("~$0.01 per M") && order.detail(&pins, 1).starts_with("different model, "));
+        for (by, want) in [("Input", [1, 2, 3, 4]), ("Output", [1, 2, 3, 4]), ("Rate", [2, 4, 1, 3]), ("Wait", [1, 2, 3, 4])] {
             order.by = order.by.next();
             assert_eq!((format!("{:?}", order.by), walk(&order)), (by.to_string(), want.to_vec()));
         }

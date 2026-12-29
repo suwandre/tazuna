@@ -566,9 +566,9 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
 /** A small menu on the composer that closes on a click outside or Esc, placed as the model picker is (usePlace). The
  * keyboard moves through it: focus on the checked item (or the first) when it opens, arrows and Home/End between items,
  * Tab closes it (until desktop 0.1.77 focus stayed on the button and the arrows did nothing). */
-export function Menu({ children, onClose, width = 240 }: { children: React.ReactNode; onClose: () => void; width?: number }) {
+export function Menu({ children, onClose, width = 240, height = 420, className = "overflow-y-auto" }: { children: React.ReactNode; onClose: () => void; width?: number; height?: number; className?: string }) {
   const box = useRef<HTMLDivElement>(null);
-  const place = usePlace(box, 420, { width, whole: true });
+  const place = usePlace(box, height, { width, whole: true });
   const items = () => [...(box.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
   useEffect(() => { const all = items(); (all.find((b) => b.querySelector("svg.lucide-check")) ?? all[0])?.focus(); }, []);
   const keys = (e: React.KeyboardEvent) => {
@@ -584,7 +584,7 @@ export function Menu({ children, onClose, width = 240 }: { children: React.React
     window.addEventListener("keydown", esc, true);
     return () => { document.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc, true); };
   }, [onClose]);
-  return <div ref={box} role="menu" onKeyDown={keys} style={{ width, ...place.style }} className={`tz-pop absolute ${place.side} left-0 z-10 overflow-y-auto rounded-xl border border-line-strong bg-card py-[5px] shadow-composer [&_button]:outline-offset-[-2px] [&_button:focus-visible]:bg-hover`}>{children}</div>;
+  return <div ref={box} role="menu" onKeyDown={keys} style={{ width, ...place.style }} className={`tz-pop absolute ${place.side} left-0 z-10 ${className} rounded-xl border border-line-strong bg-card py-[5px] shadow-composer [&_button]:outline-offset-[-2px] [&_button:focus-visible]:bg-hover`}>{children}</div>;
 }
 
 /** In the picker's place when it throws: what happened, and a way back to it (`onAgain` draws it anew, its search empty). */
