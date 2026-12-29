@@ -49,6 +49,10 @@ Which conversations it saves on, the window's row by length: those of 16 message
 
 Only Claude, through its own program. Other models on tazuna's own loop send and cost what they did.
 
+| | 0.27.0 | 0.28.0 |
+|---|---:|---:|
+| binary, both built here with the phone's page | 11,591,968 bytes | 11,608,496 bytes |
+
 Fixed (desktop): tazuna said a recording of a page's sounds had gaps when nothing was missing, and could miss a real one. A page that is busy hands its sound over a little late, and that was taken for a gap. Now only sound that was really lost counts.
 
 Checked sample by sample on 48 recordings with a page held up for 150 to 1050 ms (Chromium and WebKit): the number of gaps is right in all 48, before in 22. Of the 26 whole ones 22 were said to have a gap. The Linux check of the browser failed now and then for this reason.
