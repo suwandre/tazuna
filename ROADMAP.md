@@ -342,6 +342,13 @@ Worth borrowing: an OS sandbox for commands (Codex), checkpoints and rewind (par
 
 ## Decision log
 
+- 2026-12-29, Claude's cache is kept warm over a break, on by default (the user: "if it's a net positive by default, go ahead"). The one real loss in the user's own cache is a pause over the hour it lives.
+  Their 253 Claude conversations of 40 days replayed at API prices with what is built (from 100k tokens, at 50 and 100 minutes, twice at most): 6.7% less, the renewals nobody came back to counted (511 renewals, 88 breaks saved, 180 for nothing,
+  the dearest conversation $0.45 more); 4.4% less in the last week with the Mac's real sleep. A third to eighth renewal adds at most one point. A renewal pays off below a fifth of what storing takes: at API prices it is a fortieth,
+  on the plan's 5-hour meter a twelfth at most (40 renewals moved it by under 2 points; $22 of benchmark runs moved it by 9 with nothing else running).
+  How: claude's side question over the control channel (`side_question`, 2.1.357) on the running process, no second process: it reads the whole cache, has no tools and leaves the conversation and its transcript alone. It does set off `SubagentStop` hooks, so not where there are any.
+  Claude Code's own answer to the same loss is to summarise a conversation over 200k tokens after 54 idle minutes (since 2.1.290, in its terminal only: none of the 234 compactions in those 40 days, all under tazuna, came from it).
+  A summary also saves on every later message, and loses detail; the renewal keeps everything. Not taken: a second `claude --resume --fork-session` (starts the project's MCP servers and hooks again), `get_usage` for the check (exact, but reads the whole history: 1.8 s of CPU).
 - 2026-12-29: Antseed's $/answer is no measure of an agent's cost (9 tokens in, 400 out, nothing cached, $0.0002 a second of waiting: 78% of it is waiting in the middle), so the seller menu sorts by the wait instead and shows the score as a sum (the user could not tell what it was). Sellers are ranked at their own cache rate, public on antscan.co; a rate needs 20 calls averaging 10K tokens, and a seller without one is taken at the others' middle rate, or the unknown would come first.
 - 2026-12-29, the saving next to Claude Code is a one-off run's (the user's yes). `--run` writes the prompt cache for five minutes (1.25 x input), live sessions for an hour (2 x). Claude Code takes an hour on a subscription and five minutes on an API key.
   Round 0424 was all `--run` on a subscription. Its tokens priced at the hour's rate (`ranges.py`, "at one hour"): 11 to 14% less on Opus and 5% on Sonnet without agent files, 6 to 16% dearer with them. Both at five minutes (one-off runs on an API key):

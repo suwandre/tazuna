@@ -228,6 +228,8 @@ export type Settings = { providers: Provider[]; data_any: boolean; route: boolea
   reasoning_as_text?: "auto" | "off" | "on";
   /** whether the agent may look up a project's earlier conversations (core 0.13.0 on) */
   recall?: boolean;
+  /** whether a paused Claude conversation's cache is kept warm (absent: a core before it) */
+  keep_warm?: boolean;
   /** core 0.11 on: why the last setting sent was not kept (said once); why keys.json cannot be read; the model in use is not
    * one the data policy lets see the code, so nothing is sent */
   unsaved?: string | null; keys_error?: string | null; model_blocked?: boolean };
@@ -514,6 +516,8 @@ export const core = {
   setSpendCap: (value: number | null) => to("op", { msg: { op: "spend_cap", value } }),
   /** Claude's auto-compact threshold, a percent (null: Claude's default); taken as each claude process starts */
   setAutocompact: (value: number | null) => to("op", { msg: { op: "autocompact", value } }),
+  /** a paused Claude conversation's cache kept warm: every open conversation follows it */
+  setKeepWarm: (on: boolean) => to("op", { msg: { op: "keep_warm", on } }),
   /** reasoning as text where a provider drops it: auto (the default), off or on; taken as each own-loop engine starts */
   setRecall: (on: boolean) => to("op", { msg: { op: "recall", on } }),
   setReasoningAsText: (value: "auto" | "off" | "on") => to("op", { msg: { op: "reasoning_as_text", value } }),

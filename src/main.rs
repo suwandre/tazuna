@@ -925,7 +925,9 @@ fn recording_start(path: &std::path::Path) -> Option<f64> {
 }
 
 fn last_call_in(r: &Replay, path: &std::path::Path, ids: Option<&[String]>) -> Option<f64> {
-    let main_start = |e: &serde_json::Value| e["type"] == "stream_event" && e["event"]["type"] == "message_start" && !e["parent_tool_use_id"].is_string() && e["tazuna_chat"] != true;
+    // (a cache kept warm is a call too, live.rs `keep_warm`)
+    let main_start = |e: &serde_json::Value| e["type"] == "stream_event" && e["event"]["type"] == "message_start" && !e["parent_tool_use_id"].is_string() && e["tazuna_chat"] != true
+        || e["type"] == "harness_warm" && e["kept"] == true;
     let events = r.events();
     let parts = match ids {
         Some(ids) => conversation(events, ids),
@@ -2060,8 +2062,8 @@ impl std::io::Write for Answer<'_> {
 }
 
 /// What a window may ask of its tazuna, by name; anything else is left out.
-const OPS: [&str; 77] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
-    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall",
+const OPS: [&str; 78] = ["phone", "sync", "computers", "pic", "alone", "allow_checks", "send", "move", "project", "pin", "add_dir", "interrupt", "new", "profile", "models", "seller_costs", "seller_facts", "refresh_model_list", "model", "model_server", "effort", "trust", "sessions", "search_sessions", "resume", "mode", "answer", "diff", "undo", "redo", "retry",
+    "settings", "login", "data", "route", "full", "rename", "hide", "rewind", "review", "piece", "git", "allow_root", "quit", "fork", "fork_branch", "context_info", "usage", "spend_cap", "autocompact", "reasoning_as_text", "recall", "keep_warm",
     "worktree_new", "worktrees", "worktree_remove", "pr", "create", "create_enable", "create_discard", "mcp", "mcp_on", "mcp_add", "mcp_remove", "mcp_restore", "mcp_check", "hook", "setup", "gallery", "gallery_get", "accounts", "complete", "agent", "sub", "task_stop", "usage_sources", "usage_track", "usage_allowance"];
 
 /// `tazuna app-server [flags]` (2026-11-15): tazuna's core behind the desktop app (docs/DESKTOP.md). Commands come as JSON
@@ -3107,7 +3109,7 @@ fn app_server(a: &Args) -> Result<()> {
                             let _ = writeln!(o, "{}", json!({"type": "settings", "providers": providers, "data_any": live.data_any, "route": route_on(),
                                 "unsaved": unsaved.take(), "keys_error": models::keys_unreadable(), "model_blocked": untrusted_in_use(&live).is_some(),
                                 "version": env!("CARGO_PKG_VERSION"), "spend_cap": live::spend_cap(), "spent_24h": live::paid_since(&labels::dir()?.join("runs.jsonl"), now.saturating_sub(86_400)),
-                                "autocompact": live::autocompact(), "recall": recall::enabled(), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
+                                "autocompact": live::autocompact(), "recall": recall::enabled(), "keep_warm": live::keeps_warm(), "reasoning_as_text": match live::reasoning_as_text() { Some(true) => "on", Some(false) => "off", None => "auto" }}));
                             let _ = o.flush();
                         }
                         // a provider's key from the settings page: saved and its host trusted, as /login does
@@ -3243,6 +3245,10 @@ fn app_server(a: &Args) -> Result<()> {
                         // tools of one under way start its cached prompt)
                         Some("recall") => {
                             unsaved = keep_setting(recall::setting_file(), (cmd["on"] != true).then_some("off")).err().map(|e| format!("{e:#}"));
+                        }
+                        // whether a paused Claude conversation's cache is kept warm: every open conversation follows it
+                        Some("keep_warm") => {
+                            unsaved = keep_setting(live::keep_warm_file(), (cmd["on"] != true).then_some("off")).err().map(|e| format!("{e:#}"));
                         }
                         // MCP servers for every model (~/.config/tazuna/mcp.json), as the terminal's /mcp: the settings page lists
                         // them, adds, removes and checks one (logging in where it asks), and switches them on or off (remembered)
@@ -3476,6 +3482,9 @@ fn app_server(a: &Args) -> Result<()> {
             }
             s.apply(&e, t);
             changed = true;
+        }
+        if s.warm_due() {
+            live.keep_warm(s.rebuild().and_then(|r| r.1), live::keeps_warm);
         }
         handoff_turn(&live, &mut turn, &cwd);
         if let Some((t, e)) = creator_yes(&mut live, allow_root.as_deref()) {
@@ -6389,6 +6398,9 @@ fn run_live(
         let dt = last.elapsed();
         last = Instant::now();
         let mut news = false;
+        if s.warm_due() {
+            live.keep_warm(s.rebuild().and_then(|r| r.1), live::keeps_warm);
+        }
         for (t, e) in live.poll() {
             news = true;
             let isolated = s.worktree.is_some();
@@ -8424,6 +8436,20 @@ fn run_live(
                     s.apply(&json!({"type": "harness_info", "text": match saved {
                         Ok(()) => format!("recall: {}, when you refer to earlier work the agent can look it up in this project's conversations (/recall on, /recall off; a new conversation follows it)", if recall::enabled() { "on" } else { "off" }),
                         Err(e) => format!("recall: not saved: {e:#}"),
+                    }}), at);
+                    continue;
+                }
+                // /keep-warm on|off: whether a paused Claude conversation's cache is kept warm. Kept, as in the app's Settings
+                if text == "/keep-warm" || text.starts_with("/keep-warm ") {
+                    let at = live.elapsed_ms();
+                    let saved = match text["/keep-warm".len()..].trim() {
+                        "on" => keep_setting(live::keep_warm_file(), None),
+                        "off" => keep_setting(live::keep_warm_file(), Some("off")),
+                        _ => Ok(()),
+                    };
+                    s.apply(&json!({"type": "harness_info", "text": match saved {
+                        Ok(()) => format!("keep-warm: {}, a large Claude conversation you leave open keeps its cache for about two and a half hours instead of one, so coming back doesn't store it all again (/keep-warm on, /keep-warm off)", if live::keeps_warm() { "on" } else { "off" }),
+                        Err(e) => format!("keep-warm: not saved: {e:#}"),
                     }}), at);
                     continue;
                 }
@@ -11090,6 +11116,11 @@ mod tests {
         assert_eq!(super::last_call_in(&r, &rec, Some(&ids("conv-a"))), Some(stamp as f64 * 1000.0 + 1_000.0), "an older line: stamp plus t");
         assert_eq!(super::last_call_in(&r, &rec, Some(&ids("conv-b"))), Some(b_wall), "its wall clock, not the lagging t");
         assert_eq!(super::last_call_in(&r, &rec, None), Some(b_wall), "-c: the whole recording");
+        // its cache kept warm later: from there; one that was not kept is no call
+        let kept = |kept: bool, w: f64| json!({"t": 250_000, "w": w, "e": {"type": "harness_warm", "kept": kept}}).to_string();
+        let warm = dir.join(format!("{stamp}-warm-2.jsonl"));
+        std::fs::write(&warm, lines.iter().cloned().chain([kept(true, now - 20_000.0), kept(false, now - 10_000.0)]).collect::<Vec<_>>().join("\n")).unwrap();
+        assert_eq!(super::last_call_in(&crate::replay::Replay::load(&warm, true).unwrap(), &warm, Some(&ids("conv-b"))), Some(now - 20_000.0));
         // reopened: conv-a's 5-minute cache went cold hours ago, conv-b's stays warm 200 s more (stamp plus t said cold; the
         // file's time said warm 5 min)
         let mut live = live::Live::new("", "").unwrap();

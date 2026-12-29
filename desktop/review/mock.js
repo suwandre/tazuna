@@ -219,6 +219,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     const keep = (o) => { if (window.__UNSAVED__) K.unsaved = window.__UNSAVED__; else Object.assign(K, o); return null; };
     if (cmd === "op" && args.msg.op === "route") return keep({ route: args.msg.on });
     if (cmd === "op" && args.msg.op === "recall") return keep({ recall: args.msg.on });
+    if (cmd === "op" && args.msg.op === "keep_warm") return keep({ keep_warm: args.msg.on });
     if (cmd === "op" && args.msg.op === "spend_cap") return keep({ spend_cap: args.msg.value });
     if (cmd === "op" && args.msg.op === "data") { K.data_any = args.msg.policy === "any"; return null; }
     // Claude's auto-compact (newer cores): kept here; `__SETTINGS_MS__` holds the reply back, for its pending state;
@@ -227,7 +228,7 @@ const PROVIDERS = [["SubRouter", "subrouter.ai", "sk-..."], ["Mortera", "mortera
     // reasoning as text where a provider drops it: "auto" (the default), "off" or "on"
     if (cmd === "op" && args.msg.op === "reasoning_as_text") { window.__REASONING_AS_TEXT__ = args.msg.value; return null; }
     if (cmd === "op" && args.msg.op === "settings") { setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "settings", version: "0.1.176", data_any: kept.data_any, route: kept.route, spend_cap: kept.spend_cap, spent_24h: kept.spent_24h, unsaved: kept.unsaved ?? null, keys_error: kept.keys_error ?? null, model_blocked: !!kept.model_blocked,
-      recall: kept.recall ?? true, autocompact: window.__AUTOCOMPACT__ ?? null, reasoning_as_text: window.__REASONING_AS_TEXT__ ?? "auto", providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); delete K.unsaved; return null; }
+      recall: kept.recall ?? true, keep_warm: kept.keep_warm ?? true, autocompact: window.__AUTOCOMPACT__ ?? null, reasoning_as_text: window.__REASONING_AS_TEXT__ ?? "auto", providers: PROVIDERS } }), window.__SETTINGS_MS__ ?? 20); delete K.unsaved; return null; }
     // a sign-in: ChatGPT through the browser, then its welcome; Copilot and SuperGrok show their code and wait there
     if (cmd === "op" && args.msg.op === "login" && PROVIDERS.find((x) => x.name === args.msg.provider)?.sign_in) {
       const p = PROVIDERS.find((x) => x.name === args.msg.provider), say = (o, ms = 20) => setTimeout(() => T.emit("tazuna-view", { tid: args.tid, msg: { type: "signin", provider: p.name, ok: null, first: false, ...o } }), ms);

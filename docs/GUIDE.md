@@ -96,6 +96,18 @@ Ctrl+O for all of them. PgUp and the mouse wheel scroll back; what you read stay
 Refer to earlier work in a project ("do you remember yesterday, when we…") and the agent looks it up in that project's conversations, on this machine.
 `/recall off` ends that from the next conversation on, `/recall on` brings it back; in the desktop app it is a switch in **Settings → General**.
 
+Claude keeps a conversation cached for an hour. Come back later and your next message stores all of it again, at twice the input price. So tazuna renews the
+cache of a Claude conversation you leave open: after about 50 minutes and once more after 100, which carries it over a break of about two and a half hours.
+A renewal reads the conversation for about a fortieth of what storing it takes; a line under the last reply says what it cost. It asks Claude a side question,
+so nothing is added to the conversation and no tool runs. tazuna does this only
+
+- from 100,000 tokens of context on, with nothing running and the conversation still open,
+- while your computer is awake (after an hour's sleep the cache is gone, and tazuna leaves it at that),
+- while your plan's 5-hour and weekly use are under 90%,
+- where no `SubagentStop` hook of yours or the project's would go off.
+
+`/keep-warm off` ends it, `/keep-warm on` brings it back; in the desktop app it is a switch in **Settings → General**. `TAZUNA_KEEP_WARM=0` turns it off for one start.
+
 | Task | Command |
 | --- | --- |
 | Pick a model at startup | `tazuna --pick` |

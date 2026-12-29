@@ -939,6 +939,8 @@ pub struct Session {
     /// Since when (ms into the session) Claude's cache is known to be cold whatever its life said: an effort change, or a
     /// change of Claude model, starts a process that writes it again. Until the next call's end; a call in flight renews it.
     cold_since: Option<f64>,
+    /// How often the cache was kept warm since the last call (live.rs `keep_warm`), and what that cost.
+    warmed: (u32, f64),
     /// A router chat answer's stream is being read (`chat_stream`): its own process and cache, not the conversation's.
     in_chat: bool,
     /// When the next call's input was ready: the prompt sent or a tool's result in. Claude's "requesting" note comes when
@@ -1081,7 +1083,14 @@ pub fn last_limits(dir: &std::path::Path) -> Option<(f64, f64, u64, Option<u64>)
 
 /// tazuna's own slash commands, beside claude's in a session's list. Most are the terminal's (panels, switches): the
 /// window lists only the ones a sent message runs (main.rs, "complete").
-pub const OWN_COMMANDS: [&str; 39] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "hook", "jira", "keys", "login", "loop", "mcp", "mode", "model", "new", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "sync", "usage", "update", "vim"];
+/// Keeping a paused conversation's cache warm (`warm_due`): from how many tokens on, how often in one pause, up to what share
+/// of either of the plan's limits, and how its line begins.
+const WARM_FROM: u64 = 100_000;
+const WARM_TIMES: u32 = 2;
+const WARM_LIMIT: f64 = 90.0;
+const WARM_SAID: &str = "Claude's cache kept warm while you were away";
+
+pub const OWN_COMMANDS: [&str; 40] = ["add-dir", "agent", "automations", "good", "bad", "boss", "changelog", "chat", "copy", "create", "data", "desktop", "diff", "effort", "exit", "explorer", "hook", "jira", "keep-warm", "keys", "login", "loop", "mcp", "mode", "model", "new", "phone", "preset", "profile", "project", "recall", "resume", "review", "route", "verify", "rewind", "sync", "usage", "update", "vim"];
 
 impl Session {
     pub fn new(prompt: &str, effort: &str) -> Self {
@@ -1162,6 +1171,7 @@ impl Session {
             last_call_ms: None,
             cache_ttl_ms: None,
             cold_since: None,
+            warmed: (0, 0.0),
             in_chat: false,
             ready_at: None,
             usage_at_result: Usage::default(),
@@ -1265,6 +1275,65 @@ impl Session {
         })
     }
 
+    /// Whether it is time to keep Claude's cache for another hour (live.rs `keep_warm`): nothing runs, it was written for an
+    /// hour and that hour is nearly up, and it is large enough to matter. Coming back to a cold one stores all of it again at
+    /// twice the input price; reading it costs a fortieth of that. Twice in a pause at most, so for about two and a half
+    /// hours: on the user's 252 conversations of 40 days a third time and more saved next to nothing further, as most pauses
+    /// that long are nights (2026-12-29). Not with the plan nearly used up. By the wall clock: a Mac that slept past the hour
+    /// finds the cache gone, and is not to pay for it with nobody there.
+    pub fn warm_due(&self) -> bool {
+        self.warm_due_at(wall_ms())
+    }
+
+    fn warm_due_at(&self, now: f64) -> bool {
+        let Some(until) = self.warm_until().filter(|_| self.call_start.is_none() && self.compacting.is_none()) else { return false };
+        // (ten minutes for a computer that was busy or offline; under one, the answer may come too late)
+        let in_time = (60_000.0..=600_000.0).contains(&(self.epoch_ms + until - now));
+        let room = self.limits.is_none_or(|(h5, d7)| d7 < WARM_LIMIT && (h5 < WARM_LIMIT || self.limits_reset.is_some_and(|r| now / 1000.0 >= r as f64)));
+        in_time && room && self.price_m.is_none() && self.cache_ttl_ms == Some(3_600_000.0) && self.context >= WARM_FROM && self.warmed.0 < WARM_TIMES
+    }
+
+    /// The cache was kept warm, or was not (`kept`): its life counts from here, what it cost joins the totals but no reply's
+    /// receipt, and one line says so, the same one for a second time.
+    #[inline(never)]
+    fn kept_warm(&mut self, e: &Value, at_ms: f64) {
+        let usd = e["usd"].as_f64().unwrap_or(0.0);
+        let before = self.warmed;
+        self.warmed = (before.0 + 1, before.1 + usd);
+        if usd > 0.0 {
+            self.exact_cost = Some(self.exact_cost.unwrap_or(self.cost_base) + usd);
+            if self.on_plan(false) { self.plan_now += usd } else { self.paid_now += usd }
+            // the next reply's share counts from the last one's total
+            if let Some(k) = self.blocks.iter().rposition(|b| matches!(b, Block::Done(_))) && let Some(Block::Done(d)) = self.blocks.get_mut(k) {
+                d.cost += usd;
+            }
+            if let Some(c) = &mut self.cut_at {
+                c.0 += usd;
+            }
+        }
+        if e["kept"] != true {
+            // nothing spent: nothing to say (an older claude does not know the request)
+            if usd > 0.0 {
+                let text = format!("Claude's cache was gone before it could be kept warm: storing it again took ${usd:.2}, so it isn't tried again here");
+                self.push_aside(Block::Notice { text, error: false, ended: false });
+            }
+            return;
+        }
+        // (a message sent meanwhile has a call of its own)
+        if self.call_start.is_none() && self.run_since.is_none() {
+            self.set_epoch(at_ms);
+            self.last_call_ms = Some(at_ms);
+        }
+        let Some(store) = e["store_usd"].as_f64().filter(|_| usd > 0.0) else { return };
+        // (as the window says a plan's share: lib/live.ts)
+        let (about, of) = if self.on_plan(false) { ("≈ ", " of plan usage") } else { ("", "") };
+        let text = format!("{WARM_SAID}: {about}${:.2}{of}, storing it again takes {about}${store:.2}", self.warmed.1);
+        match self.blocks.last_mut() {
+            Some(Block::Notice { text: t, .. }) if before.0 > 0 && t.starts_with(WARM_SAID) => *t = text,
+            _ => self.push_aside(Block::Notice { text, error: false, ended: false }),
+        }
+    }
+
     /// The wall clock again at `at_ms` (a call's start, a retry). The session's clock stops while the Mac sleeps (Instant),
     /// so the times kept from before it (the last call's start, the cache gone cold) move by the difference: they stay where
     /// they were on the wall clock. A retry after an hour's sleep read the cache as warm for that hour more.
@@ -1281,7 +1350,7 @@ impl Session {
     fn cut_call(&mut self) -> bool {
         let cut = self.call_start.take();
         if cut.is_some() {
-            (self.last_call_ms, self.cold_since) = (cut, None);
+            (self.last_call_ms, self.cold_since, self.warmed) = (cut, None, (0, 0.0));
         }
         cut.is_some()
     }
@@ -2314,7 +2383,7 @@ impl Session {
     pub fn apply(&mut self, e: &Value, at_ms: f64) {
         self.now_ms = at_ms;
         // (a provider's keep-alive is no output; nor is what the user or tazuna does beside the run)
-        if !matches!(e["subtype"].as_str(), Some("call_waiting" | "cost_settled")) && e["queued"] != true && !matches!(e["type"].as_str(), Some("harness_info" | "harness_mode" | "rate_limit_event")) {
+        if !matches!(e["subtype"].as_str(), Some("call_waiting" | "cost_settled")) && e["queued"] != true && !matches!(e["type"].as_str(), Some("harness_info" | "harness_mode" | "harness_warm" | "rate_limit_event")) {
             (self.heard_ms, self.heard_wall) = (at_ms, wall_ms());
         }
         if let Some(parent) = e["parent_tool_use_id"].as_str() {
@@ -2723,6 +2792,7 @@ impl Session {
                 self.add_dirs = e["dirs"].as_array().into_iter().flatten().filter_map(|d| d.as_str().map(String::from)).collect();
                 self.push_aside(Block::Notice { text: s(&e["text"]), error: false, ended: false });
             }
+            (Some("harness_warm"), _) => self.kept_warm(e, at_ms),
             (Some("harness_info"), _) => {
                 self.push_aside(Block::Notice { text: s(&e["text"]), error: e["error"] == true, ended: e["ended"] == true });
                 if e["ended"] == true {
@@ -3322,7 +3392,7 @@ impl Session {
                     } else if cc["ephemeral_5m_input_tokens"].as_u64().unwrap_or(0) > 0 {
                         self.cache_ttl_ms = Some(300_000.0);
                     }
-                    (self.last_call_ms, self.cold_since) = (self.call_start.or(Some(self.now_ms)), None);
+                    (self.last_call_ms, self.cold_since, self.warmed) = (self.call_start.or(Some(self.now_ms)), None, (0, 0.0));
                 }
                 // the exact thinking count, shared among the call's thinking blocks by their estimates
                 let thinking = std::mem::take(&mut self.call_thinking);
@@ -4769,6 +4839,75 @@ mod tests {
         assert!(c["cache"].is_null(), "no call yet");
         let text = s.blocks.iter().find_map(|b| if let Block::Text { text, .. } = b { Some(text.clone()) } else { None });
         assert_eq!(text.as_deref(), Some("Hello"), "the text after the notice is not lost");
+    }
+
+    /// When a paused conversation's cache is kept warm: in the last ten minutes of the hour it was written for, by the wall
+    /// clock, twice in a pause; not a small one, a five-minute one, one that is cold, another program's model, nor with the
+    /// plan nearly used up.
+    #[test]
+    fn a_cache_is_kept_warm_in_time_and_twice() {
+        let ev = |e: Value| json!({"type": "stream_event", "event": e});
+        let call = |s: &mut Session, at: f64, life: &str| {
+            let mut u = json!({"input_tokens": 2, "cache_read_input_tokens": 190_000, "cache_creation_input_tokens": 8_000, "cache_creation": {}});
+            u["cache_creation"][life] = json!(8_000);
+            s.apply(&ev(json!({"type": "message_start"})), at);
+            s.apply(&ev(json!({"type": "message_delta", "usage": u})), at + 1_000.0);
+        };
+        let hour = "ephemeral_1h_input_tokens";
+        let fresh = || {
+            let mut s = Session::new("", "medium");
+            s.model = "claude-opus-5-6".into();
+            call(&mut s, 0.0, hour);
+            s.apply(&json!({"type": "result", "subtype": "success", "total_cost_usd": 1.0}), 2_000.0);
+            s
+        };
+        const MIN: f64 = 60_000.0;
+        let due = |s: &Session, min: f64| s.warm_due_at(s.epoch_ms + min * MIN);
+        let mut s = fresh();
+        assert_eq!([0.0, 49.0, 51.0, 58.0, 59.5, 61.0, 600.0].map(|m| due(&s, m)), [false, false, true, true, false, false, false]);
+        assert!(!s.warm_due(), "just now");
+        // kept: another hour from there; what it cost in the totals and in no reply's receipt
+        let warm = |usd: f64| json!({"type": "harness_warm", "kept": true, "usd": usd, "store_usd": 1.58});
+        s.apply(&warm(0.04), 51.0 * MIN);
+        assert!(!due(&s, 58.0) && due(&s, 102.0) && !due(&s, 112.0));
+        assert_eq!(s.cache_left(52.0 * MIN), Some(59.0 * MIN));
+        s.apply(&warm(0.04), 102.0 * MIN);
+        assert!(!due(&s, 153.0), "twice is enough");
+        let notices = |s: &Session| s.blocks.iter().filter_map(|b| if let Block::Notice { text, .. } = b { Some(text.clone()) } else { None }).collect::<Vec<_>>();
+        assert_eq!(notices(&s), ["Claude's cache kept warm while you were away: ≈ $0.08 of plan usage, storing it again takes ≈ $1.58"]);
+        assert!((s.cost() - 1.08).abs() < 1e-9, "{}", s.cost());
+        s.apply(&json!({"type": "harness_user", "text": "back"}), 110.0 * MIN);
+        call(&mut s, 110.0 * MIN, hour);
+        s.apply(&json!({"type": "result", "subtype": "success", "total_cost_usd": 1.2}), 110.5 * MIN);
+        let costs: Vec<f64> = s.blocks.iter().filter_map(|b| if let Block::Done(d) = b { d.run_cost.map(|c| (c * 100.0).round() / 100.0) } else { None }).collect();
+        assert_eq!((costs, (s.cost() * 100.0).round()), (vec![1.0, 0.12], 120.0));
+        assert!(!due(&s, 153.0) && due(&s, 161.0), "a new pause, from its last call");
+        // an API key pays in dollars; one gone all the same is said, one refused is not
+        let mut k = fresh();
+        k.claude_billed = true;
+        k.apply(&warm(0.04), 51.0 * MIN);
+        assert!(notices(&k)[0].ends_with("away: $0.04, storing it again takes $1.58"), "{:?}", notices(&k));
+        let mut m = fresh();
+        m.apply(&json!({"type": "harness_warm", "kept": false, "usd": 1.6, "store_usd": 1.58}), 51.0 * MIN);
+        assert!(notices(&m)[0].contains("took $1.60") && m.cache_left(61.0 * MIN) == Some(0.0) && (m.cost() - 2.6).abs() < 1e-9, "{:?}", notices(&m));
+        let mut o = fresh();
+        o.apply(&json!({"type": "harness_warm", "kept": false, "why": "Unsupported"}), 51.0 * MIN);
+        assert!(notices(&o).is_empty() && o.cost() == 1.0);
+        // where it is left alone
+        let is = |change: fn(&mut Session)| {
+            let mut s = fresh();
+            change(&mut s);
+            due(&s, 51.0)
+        };
+        assert!(!is(|s| s.context = 99_999) && is(|s| s.context = 100_000), "too small to matter");
+        assert!(!is(|s| s.cache_ttl_ms = Some(300_000.0)), "written for five minutes");
+        assert!(!is(|s| s.price_m = Some((0.02, 0.002, 0.07))), "the own loop's");
+        assert!(!is(|s| s.cold_since = Some(3_000.0)), "cold after /effort");
+        assert!(!is(|s| s.call_start = Some(3_000.0)), "a call in flight");
+        assert!(!is(|s| s.compacting = Some(3_000.0)));
+        assert!(is(|s| s.limits = Some((89.0, 89.0))) && !is(|s| s.limits = Some((90.0, 10.0))) && !is(|s| s.limits = Some((10.0, 95.0))));
+        assert!(is(|s| (s.limits, s.limits_reset) = (Some((95.0, 10.0)), Some(unix_now()))), "the five hours are new by then");
+        assert!(!is(|s| s.apply(&json!({"type": "system", "subtype": "compact_boundary", "compact_metadata": {"post_tokens": 9_000}}), 3_000.0)), "compacted");
     }
 
     /// Claude's cache as the window gets it, through what moves it: an effort change and a Claude model change mark it cold

@@ -808,6 +808,7 @@ pub fn describe(cmd: &str) -> &'static str {
         "exit" => "Leave tazuna (ctrl-d too); tazuna -c comes back to it",
         "explorer" => "The model that searches the repo for the main one",
         "jira" => "A ticket's text as the message: /jira KEY [request]",
+        "keep-warm" => "Whether Claude's cache is kept while you are away (on, off)",
         "keys" => "All keyboard shortcuts",
         "login" => "Save a provider's API key, or sign in (ChatGPT, Copilot, SuperGrok)",
         "automations" => "Messages that send themselves at a time (add, run, on, off)",
