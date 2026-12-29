@@ -106,7 +106,7 @@ in use; one repo and one set of conversations; no model on the own loop yet (`--
 ## A chat named by its ID (2026-12-29)
 
 `named.py` asks about a chat the message names ("as in chat k7m2p"), through `tazuna app-server` as the window sends it: `tazuna --run` takes no IDs. The conversations and facts are the ones above; twelve cases, one about a chat of another project, one about two
-chats, one never discussed, and four whose answer is at the end of the chat, spread over it, or in the full summary and cut off in the outline. Arms: `named` (the outline; since round `r2` with the search inside a named chat, as in 0.26.0), `full` (the 16,000-character summary), `before` (0.25.0: the tool alone) and `words` (no
+chats, one never discussed, and four whose answer is at the end of the chat, spread over it, or in the full summary and cut off in the outline. Arms: `named` (the outline; since round `r2` with the search inside a named chat, as in 0.27.0), `full` (the 16,000-character summary), `before` (0.25.0: the tool alone) and `words` (no
 ID). Round `r1`, 80 runs each: Opus 5.6 at low, $4.89 at API prices, and DeepSeek V4.1 Flash at high in a sandbox, $0.02. The ten cases about the long chat, two runs each (`words` has four of them):
 
 | Arm | Opus: right | cost | seconds | steps | DeepSeek: right | cost | seconds, median |

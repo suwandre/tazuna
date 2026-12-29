@@ -284,7 +284,16 @@ export type ModelChoice = {
   sellers?: Seller[]; seller?: string | null; seller_model?: string | null;
 };
 /** An Antseed seller as its gateway reports it: trust 0-100, success 0-1, median first token (ms) and tokens a second. */
-export type Seller = { model: string; name: string; price: string; trust: number | null; success: number | null; first_token_ms: number | null; tps: number | null; health: string; context_window?: number | null };
+export type Seller = { model: string; name: string; price: string; /** $ per M: input, cached, output */ prices?: [number, number | null, number]; trust: number | null; success: number | null; first_token_ms: number | null; tps: number | null; health: string; context_window?: number | null };
+/** What the gateway expects of an answer of 400 tokens at a seller, by the id that pins it: Antseed's score (`costs`, its "$/answer") and what
+ * that is made of (`waits`; `guess`: nobody reported this seller's speed). */
+export type SellerCosts = { costs: Record<string, number>; waits: Record<string, { price: number | null; seconds: number; success: number | null; guess: boolean }> };
+/** What Antseed's public explorer says of a model's sellers (core `antseed::facts`), by the id that pins each: whether auditors found the model it
+ * names ("tokens": only its count of tokens is off), the audit that is from (test answers `wrong` of `asked`, and how many the real model gets wrong
+ * at most), the share of input its cache served over seven days and the calls that is from (null: too little to tell), and what an agent's call
+ * costs there per M of input (`guess`: at the other sellers' usual cache rate; `pending`: its rate is still being asked for). `audited`: whether
+ * anybody checks this model at all; `rates`: while they are asked for, how many sellers of how many have answered. */
+export type SellerFacts = { audited: boolean | null; rates?: [number, number] | null; sellers: Record<string, { check: "same" | "diff" | "tokens" | null; audit?: { state: string | null; asked: number | null; wrong: number | null; usual: number | null; at: number | null } | null; cached: number | null; calls: number | null; per_m: number | null; guess: boolean; pending?: boolean }> };
 export type ModelServer = { name: string; url: string; count: number; has_key: boolean; efforts?: string[] };
 export type ModelServerResult = { req: number; ok: boolean; text: string };
 export type Accounts = {
@@ -717,15 +726,27 @@ export const core = {
   /** Antseed route preview for this menu only, keyed by the seller's full model id. An older core may never reply. */
   sellerCosts: (model: string, url: string) => {
     const tid = current, req = ++asks;
-    return new Promise<Record<string, number> | null>((resolve) => {
+    return new Promise<SellerCosts | null>((resolve) => {
       if (!inTauri) return resolve(null);
-      const off = on<{ req: number; costs: Record<string, number> | null }>("seller_costs", (m, from) => {
-        if (from === tid && m.req === req) end(m.costs);
+      const off = on<{ req: number; costs: SellerCosts["costs"] | null; waits?: SellerCosts["waits"] | null }>("seller_costs", (m, from) => {
+        if (from === tid && m.req === req) end(m.costs && { costs: m.costs, waits: m.waits ?? {} });
       });
-      const end = (costs: Record<string, number> | null) => { clearTimeout(late); off.then((u) => u(), () => {}); resolve(costs); };
+      const end = (costs: SellerCosts | null) => { clearTimeout(late); off.then((u) => u(), () => {}); resolve(costs); };
       const late = setTimeout(() => end(null), 16_000);
       off.then(() => invoke("op", { tid, msg: { op: "seller_costs", model, url, req } })).catch(() => end(null));
     });
+  },
+  /** Told in steps, as they come: what was kept, the checks, the cache rates (null: none to be had). Returns the stop; an older core never replies. */
+  sellerFacts: (model: string, url: string, say: (facts: SellerFacts | null, done: boolean) => void) => {
+    const tid = current, req = ++asks;
+    if (!inTauri) { say(null, true); return () => {}; }
+    const off = on<{ req: number; facts: SellerFacts | null; done: boolean }>("seller_facts", (m, from) => {
+      if (from === tid && m.req === req) { say(m.facts, m.done); if (m.done) end(); }
+    });
+    const end = () => { clearTimeout(late); off.then((u) => u(), () => {}); };
+    const late = setTimeout(() => { say(null, true); end(); }, 45_000);
+    off.then(() => invoke("op", { tid, msg: { op: "seller_facts", model, url, req } })).catch(() => { say(null, true); end(); });
+    return end;
   },
   /** one provider's model list again, or every one (free requests: the providers' lists alone) */
   refreshModelList: (provider?: string) => to("op", { msg: { op: "refresh_model_list", ...(provider ? { provider } : {}) } }),

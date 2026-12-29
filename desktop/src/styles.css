@@ -200,6 +200,9 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 /* a page on its way in the Browser tab: a line along its top, as browsers draw it */
 .tz-loading { background: linear-gradient(90deg, transparent, var(--live), transparent) 0 0 / 40% 100% no-repeat; animation: tz-loading 1.1s var(--ease-calm) infinite; }
 @keyframes tz-loading { from { background-position: -70% 0; } to { background-position: 170% 0; } }
+/* a number on its way in a table: a bar in its place that breathes (opacity alone, in steps: a hundred of them cost nothing) */
+.tz-bone { display: inline-block; height: 7px; border-radius: 4px; background: var(--line-strong); animation: tz-bone 1.2s steps(12) infinite alternate; }
+@keyframes tz-bone { from { opacity: .35; } to { opacity: 1; } }
 .tz-live { background: linear-gradient(90deg, var(--muted) 35%, var(--ink) 50%, var(--muted) 65%) 0 0 / 200% 100%;
   -webkit-background-clip: text; background-clip: text; color: transparent; animation: tz-sweep 1.6s steps(32) infinite; }
 /* the reply's own live status, "Working" (design review 13, D1 of mockups/v10.html): slower, and to the live ai-iro's ink
@@ -296,7 +299,7 @@ button.bg-accent:not(:disabled):active { background-color: color-mix(in srgb, va
 .tz-out[data-fades=under] { position: absolute; z-index: -1; inset: 0 0 0 auto; }
 /* under a dialog's frosted glass nothing turns or shimmers (lib/dialog.ts): it is out of sight, and each of its frames had
    the glass drawn anew. What a dialog itself shows goes on */
-[data-covered] :is(main, aside, footer) :is(.tz-live, .tz-shimmer, .tz-dots span, .animate-spin, .animate-pulse, .tz-mark-strokes > path, .tz-mark > svg):not([aria-modal=true] *) { animation-play-state: paused; }
+[data-covered] :is(main, aside, footer) :is(.tz-live, .tz-shimmer, .tz-bone, .tz-dots span, .animate-spin, .animate-pulse, .tz-mark-strokes > path, .tz-mark > svg):not([aria-modal=true] *) { animation-play-state: paused; }
 /* the window's own tooltip (lib/chrome.ts shows a control's `title` in it; the system's came late and in its own style);
    uses --pop so dark-mode tooltips lift off cards as every floating overlay does */
 .tz-tip { position: fixed; z-index: 100; max-width: 300px; padding: 4px 8px; border-radius: 6px; border: 1px solid var(--line-strong);

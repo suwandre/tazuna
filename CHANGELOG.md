@@ -16,7 +16,7 @@ that change no measurable metric (CPU, memory, binary size, tokens, cost, qualit
 Also recorded per measurement: the `claude` CLI version. Claude Code updates itself, and its built-in prompt changes token
 counts (2.1.289 → 2.1.291 added ~104 input tokens per turn).
 
-## 0.26.0 (not released yet): point to a chat by its ID
+## 0.27.0 (2026-12-29): point to a chat by its ID
 
 What changes for you (desktop, terminal and phone):
 
@@ -40,7 +40,7 @@ Opus 5.6 at low effort, twelve questions about four real chats, long ones, one o
 |---|---:|---:|---:|---:|
 | The full summary, as a picked conversation gets it (tried, not used) | 15 of 15 | $0.254 | 7.5 s | 4.1 |
 | The outline alone (tried first) | 24 of 24 | $0.212 | 8.4 s | 4.3 |
-| **0.26.0, the outline and a search in that chat** | 24 of 24 | **$0.170** | 8.0 s | 3.8 |
+| **0.27.0, the outline and a search in that chat** | 24 of 24 | **$0.170** | 8.0 s | 3.8 |
 
 And ten questions about a made-up chat of 26 messages, two runs each (`bench/earlier/named.py`):
 
@@ -48,16 +48,35 @@ And ten questions about a made-up chat of 26 messages, two runs each (`bench/ear
 |---|---:|---:|---:|---:|
 | 0.25.0, which has only the ID to look for | 20 of 20 | $0.067 | 11.2 s | 8.9 |
 | The full summary, as a picked conversation gets it (tried, not used) | 20 of 20 | $0.086 | 7.6 s | 3.5 |
-| **0.26.0** | 20 of 20 | **$0.059** | 7.6 s | 4.1 |
+| **0.27.0** | 20 of 20 | **$0.059** | 7.6 s | 4.1 |
 
 Two more, about a short chat and one of another project: 4 of 4 right at $0.032; 0.25.0 had 2 of 4 at the same cost, as it cannot see the other project. Without an ID, only described in words, four of the ten questions were all right too, at the same cost and in 12.6 s
 against 9.0: words are enough where they are clear, an ID is for when they are not. The search saves on the long real chats and nothing on the short made-up one. Few runs each: they show that it works and in which order the ways come, not the exact saving. DeepSeek V4.1 Flash shows the same order at $0.0003 a question, and more: with the full
 summary 3 of 20 answers missed something, since it leaves out the middle of a long chat and the model took it for all there was; with the outline none did.
 
-| | 0.25.0 | 0.26.0 |
+| | 0.26.0 | 0.27.0 |
 |---|---:|---:|
 | binary | 11,410,016 bytes | 11,509,264 bytes |
 | finding a named chat among 2,748 | not possible | 69 ms |
+
+## 0.26.0 (2026-12-29): Antseed sellers by what they really cost, and whose model was checked
+
+What changes for you:
+
+- **Whose model was checked**, next to each Antseed seller and in `/model`: **Verified model**, **Different model**, or **Token count off** where the answers passed but the seller counts tokens differently (Antseed calls both DIFF: 45 and 4 of the 49 on 2026-12-29).
+- **Each seller's real cache rate**: how much of its buyers' input came from cache in the last seven days, and from how many calls.
+- **Agent call uses that rate** instead of 98% for everyone. More orders: **Input**, **Cached**, **Output**, **Cache rate** and **Wait**.
+- **The desktop's seller menu is a table**: one line a seller, each column sorts. Point at a column or a seller, and the panel below says in words what its numbers mean.
+- **Sellers fill in as their answers come, the cheapest first**: a bar stands in for each number on its way, with a line for how many have answered. The first eight sellers were known after 1.9 to 4.3 s, before that only with the last one, after 4.2 to 11.5 s (three models, 2026-12-29).
+- **The menu fits every window**: the whole table from 720 px of its own width, a card a seller under 580 px, all six orders at any size. On a touch screen the first tap explains a seller, the second picks it.
+- **$/answer is no longer an order.** It is Antseed's score for one tiny question and mostly waiting time, so the menu sorts by the wait itself and shows the score as the sum it is.
+- Browsing sellers now also asks antscan.co, Antseed's public explorer. No key and no prompt goes there; it sees your IP address, the model and its sellers.
+
+Measured on 2026-12-29, no paid calls. Against what buyers paid 387 offers in a week, the 98% was typically off by a factor of 1.73, the seller's own rate by 1.14. As a forecast (the rate of the seven days before against the bills of the next three, 206 offers): 1.79 against 1.34. GPT-6.2 Sol, 49 sellers: checks after 1.3 s, cache rates after 9 to 12 s the first time, at once after that.
+
+| | 0.25.0 | 0.26.0 |
+|---|---:|---:|
+| binary, both built here without the phone's page | 11,129,312 bytes | 11,195,488 bytes |
 
 ## 0.25.0 (2026-12-29): several sites in the browser
 

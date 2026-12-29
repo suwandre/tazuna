@@ -15,7 +15,7 @@ import { Sep } from "./Sep";
  * `line`: the line being typed, for a menu that completes it, which must never lie on it (review 30: on the start page
  * `/` was typed under its own menu). `whole`: a list left with a strip takes the page's height, over its button too: as
  * much as it holds, or (`"tall"`) all it may, for one that is still filling. */
-export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width, line, whole }: { width?: number; line?: () => { top: number; bottom: number } | null; whole?: true | "tall" } = {}): { style: CSSProperties; side: string } {
+export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width, line, whole, least }: { width?: number; line?: () => { top: number; bottom: number } | null; whole?: true | "tall"; /** the height under which it had better cover the box */ least?: number } = {}): { style: CSSProperties; side: string } {
   const [p, setP] = useState<{ down: boolean; lift: number; max: number; horizontal?: CSSProperties } | null>(null);
   useLayoutEffect(() => {
     const el = box.current, anchor = el?.parentElement;
@@ -34,10 +34,10 @@ export function usePlace(box: RefObject<HTMLElement | null>, want = 420, { width
       // no room on either side of the box (a long draft makes it tall): from its button, over the box's own text, rather than
       // a strip that showed no row (2026-12-01: the picker was a search field and its column heads)
       // (three rows of a completion are enough beside the box: over it, it hides what is being written)
-      if (room < Math.min(need, line ? 125 : 320)) {
+      if (room < Math.min(need, line ? 125 : least ?? 320)) {
         const by = line?.() ?? a, up = by.top - v.top - 12, dn = v.bottom - by.bottom - 12;
         down = up < need && dn > up; lift = down ? by.bottom - a.bottom : a.top - by.top; room = down ? dn : up;
-        if (whole && room < 260) { down = false; room = Math.min(whole === "tall" ? want : need, v.height - 24); lift = a.top - v.top - 20 - room; }
+        if (whole && room < Math.min(need, least ?? 260)) { down = false; room = Math.min(whole === "tall" ? want : need, v.height - 24); lift = a.top - v.top - 20 - room; }
       }
       let horizontal: CSSProperties | undefined;
       if (width != null) {
@@ -566,9 +566,9 @@ export function ModelPicker({ models, current, onPick, onClose, onKey, onRefresh
 /** A small menu on the composer that closes on a click outside or Esc, placed as the model picker is (usePlace). The
  * keyboard moves through it: focus on the checked item (or the first) when it opens, arrows and Home/End between items,
  * Tab closes it (until desktop 0.1.77 focus stayed on the button and the arrows did nothing). */
-export function Menu({ children, onClose, width = 240 }: { children: React.ReactNode; onClose: () => void; width?: number }) {
+export function Menu({ children, onClose, width = 240, height = 420, least, className = "overflow-y-auto" }: { children: React.ReactNode; onClose: () => void; width?: number; height?: number; least?: number; className?: string }) {
   const box = useRef<HTMLDivElement>(null);
-  const place = usePlace(box, 420, { width, whole: true });
+  const place = usePlace(box, height, { width, whole: true, least });
   const items = () => [...(box.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)") ?? [])];
   useEffect(() => { const all = items(); (all.find((b) => b.querySelector("svg.lucide-check")) ?? all[0])?.focus(); }, []);
   const keys = (e: React.KeyboardEvent) => {
@@ -584,7 +584,7 @@ export function Menu({ children, onClose, width = 240 }: { children: React.React
     window.addEventListener("keydown", esc, true);
     return () => { document.removeEventListener("mousedown", away); window.removeEventListener("keydown", esc, true); };
   }, [onClose]);
-  return <div ref={box} role="menu" onKeyDown={keys} style={{ width, ...place.style }} className={`tz-pop absolute ${place.side} left-0 z-10 overflow-y-auto rounded-xl border border-line-strong bg-card py-[5px] shadow-composer [&_button]:outline-offset-[-2px] [&_button:focus-visible]:bg-hover`}>{children}</div>;
+  return <div ref={box} role="menu" onKeyDown={keys} style={{ width, ...place.style }} className={`tz-pop absolute ${place.side} left-0 z-10 ${className} rounded-xl border border-line-strong bg-card py-[5px] shadow-composer [&_button]:outline-offset-[-2px] [&_button:focus-visible]:bg-hover`}>{children}</div>;
 }
 
 /** In the picker's place when it throws: what happened, and a way back to it (`onAgain` draws it anew, its search empty). */
