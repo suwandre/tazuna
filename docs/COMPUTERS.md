@@ -30,8 +30,8 @@ A picture comes over when an answer shows it, or a message has it beside it (`fi
 | What answers a browser there, like `localhost:5173` | | yes | |
 | A terminal | | | yes |
 
-Of a folder everything can be opened but what is hidden: nothing whose name starts with a dot (`.env`, `.git`), no link that leads out of it. A page beside the folder brings only what a page is made of, one in the home folder only what it names.
-Files are read, never written (`src/phone/pages.rs`).
+Of a folder everything can be opened but what is hidden: nothing whose name starts with a dot (`.env`, `.git`), no link that leads out of it. A page outside of it opens for "Only read" where the chat shows it, with what the page itself names, and for
+"Read and answer" with what pages are made of beside it; in a hidden folder never. What was opened with more rights than are left closes. Files are read, never written (`src/phone/pages.rs`).
 
 ## The parts
 
@@ -69,6 +69,7 @@ Before a computer may even ask, it proves that it knows the account's key: a str
 
 | | sees | could, if it turned against you |
 | --- | --- | --- |
+| Another account on this computer | that a page of the other one is open, and on which port | see what runs on a port there while you have a page of it open, as it could on that computer itself. No files, no terminal |
 | The relay | that two computers talk, when, how much, and both addresses | cut the connection |
 | The sync server | that an account has so many computers | hide one from the other, or keep an old address. It cannot show a chat: the key was compared by you |
 | The other computer | every chat on this one and the files of their folders, and with "Read and answer" it works here as you do and sees what runs here on a port | **what you could do in a chat here**, and with a terminal **anything you can do here at all.** Allow it only for a computer that is as safe as this one |
