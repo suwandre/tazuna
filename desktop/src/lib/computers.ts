@@ -11,12 +11,14 @@ export type Computer = { id: string; name: string; system: string; /** this one 
   /** what it may do with the conversations on this one */ ours: Exclude<May, "asks">;
   /** its number was compared with this one's before: what it may do here can be chosen */ known: boolean;
   /** it said how it is reached; its tazuna is from before computers showed each other their conversations */ able: boolean; old?: boolean; /** why asking it came to nothing */ note?: string;
+  /** a terminal there (absent: its tazuna has none to give yet), and why asking for one came to nothing; whether it may have one
+   * here */ term?: "no" | "asks" | "yes"; term_note?: string; ours_term?: boolean;
   /** where it keeps its plain chats, and the folders it worked in */ home: string; folders: string[];
   /** conversations opened here before: they can be read while it is away */ kept: string[] };
 /** One of its conversations that is at work or waits for an answer now. */
 export type FarChat = { id: string; dir: string; title: string; state: "asking" | "working" };
 export type Computers = { list: Computer[]; live: FarChat[];
-  /** another one asks to see the conversations here, with the number that both show */ asks?: { ask: number; id: string; name: string; number: string } | null;
+  /** another one asks to see the conversations here, with the number that both show, or (`term`) for a terminal here */ asks?: { ask: number; id: string; name: string; number: string; term?: boolean } | null;
   /** this one is reached while tazuna is closed too */ closed?: boolean; /** counts up with every change of their lists */ rev?: number };
 
 /** The computer a folder is on; null: this one. */

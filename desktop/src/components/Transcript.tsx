@@ -8,6 +8,7 @@ import { FindBar } from "./FindBar";
 import { Printed } from "./Printed";
 import { answerPics, Viewer, type Pic } from "./Pictures";
 import { elsewhere } from "../lib/elsewhere";
+import { FarPagesCtx, OpenPage, PAGE } from "../lib/farpages";
 import { pickedOf } from "../lib/onpage";
 import { attachments, besidePrice, generated, IMAGE_FILE, pctText, tenths, unDot, usd, usdExact, type Change, type Checked, type Message, type Need, type ToolStep } from "../lib/types";
 import { AnswerSlip, dur, heardOf, nearOf, ownOf, priceSaid, refless, tok } from "./Receipt";
@@ -133,7 +134,7 @@ function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }:
   const made = change.files.filter((f) => !generated(f.path)), side = change.files.filter((f) => generated(f.path));
   const [showSide, setShowSide] = useState(false);
   const listed = [...made, ...(showSide || !made.length ? side : [])];
-  const files = all ? listed : listed.slice(0, 6);
+  const files = all ? listed : listed.slice(0, 6), far = useContext(FarPagesCtx);
   return (
     <div className="mt-1 rounded-lg border border-line bg-card text-[12.5px]">
       {/* undone: its files go faint, not see-through (at 60% they read 2.5-3.4:1, review 29), and there is no diff to show, so
@@ -156,9 +157,12 @@ function ChangeCard({ change, checked, busy, onDiff, onUndo, onRedo, onReview }:
           </>}
           </>;
         // (undone, it keeps its height: nothing under the card moves)
-        return gone || !onDiff ? <div key={f.path} className={`${row} ${gone ? "pr-[38px]" : ""}`}>{said}</div>
-          : <button key={f.path} onClick={() => onDiff(change.turn, f.path)} aria-label={`${f.path}: show what changed`} className={`group/file ${row} hover:bg-hover focus-visible:-outline-offset-2`}>{said}
-            <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" className="flex-none text-faint group-hover/file:text-ink-2" /></button>;
+        return gone || !onDiff ? <div key={f.path} className={`${row} ${gone ? "pr-[38px]" : ""}`}>{said}{!gone && f.status !== "D" && <OpenPage path={f.path} />}</div>
+          // (a page made on another computer opens here, from a button of its own beside the row's)
+          : <div key={f.path} className="relative border-b border-line-soft last:border-b-0">
+            <button onClick={() => onDiff(change.turn, f.path)} aria-label={`${f.path}: show what changed`} className={`group/file ${row} !border-b-0 hover:bg-hover focus-visible:-outline-offset-2 ${far && PAGE.test(f.path) ? "pr-[70px]" : ""}`}>{said}
+            <ChevronRight size={14} strokeWidth={1.5} aria-hidden="true" className={`flex-none text-faint group-hover/file:text-ink-2 ${far && PAGE.test(f.path) ? "hidden" : ""}`} /></button>
+            {f.status !== "D" && <OpenPage path={f.path} className="absolute right-1.5 top-1/2 -translate-y-1/2" />}</div>;
       })}
       {side.length > 0 && made.length > 0 && !showSide && (
         <button data-more onClick={() => setShowSide(true)} title={side.map((f) => f.path).join("\n")}

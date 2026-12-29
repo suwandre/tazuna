@@ -14,6 +14,7 @@ import { Diagram } from "../components/Diagram";
 import { Pictures, PicturesCtx } from "../components/Pictures";
 import { CHAT_ID, mayName, Named } from "./chats";
 import { elsewhere } from "./elsewhere";
+import { PAGE, PageName } from "./farpages";
 import { math } from "./math";
 import { core, inTauri } from "./tazuna";
 import { wide } from "./wide";
@@ -143,7 +144,7 @@ function inlineCode(t: string, key: number, canPeek: boolean): ReactNode {
     return <code key={key} role="button" tabIndex={0} onClick={go} onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); go(); } }}
       title={`Peek ${t}`} className="cursor-pointer underline decoration-line-strong underline-offset-2 hover:text-accent-ink hover:decoration-accent">{t}</code>;
   }
-  return CHAT_ID.test(t) ? <Named key={key} text={t} code /> : <code key={key}>{t}</code>;
+  return CHAT_ID.test(t) ? <Named key={key} text={t} code /> : PAGE.test(t) ? <PageName key={key} path={t} code or={<code>{t}</code>} /> : <code key={key}>{t}</code>;
 }
 
 // canPeek null: inside a link's words, which keep their marks but make no second link or file button
@@ -189,7 +190,8 @@ function inline(text: string, canPeek: boolean | null = false): ReactNode[] {
     }
     if (canPeek && !VIEWER.test(file.path)) return <button type="button" key={i} className="file-link" title={`Peek ${file.path}`} onClick={() => peek(file.path, file.line)}>{label}</button>;
     // nothing here to open it with (a plain chat, a relative path): its words and where it points, not its markdown
-    return <Fragment key={i}>{label} (<code>{file.path}</code>)</Fragment>;
+    const words = <>{label} (<code>{file.path}</code>)</>;
+    return PAGE.test(file.path) ? <PageName key={i} path={file.path} or={words}>{label}</PageName> : <Fragment key={i}>{words}</Fragment>;
   });
 }
 

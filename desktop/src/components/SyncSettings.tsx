@@ -81,8 +81,11 @@ function ChatsOf() {
           : c.may === "off" ? c.able ? c.note ? <span role="status" className="text-warn">{c.note}</span> : `Not shown. The yes comes from ${n}.` : `Not shown. ${notYet(c)}` : c.may === "read" ? `You can read them. To answer too, allow it on ${n}.` : "You can read and answer them, and start new ones."}>
           {c.may === "off" ? <button onClick={() => say({ do: "ask", id: c.id })} disabled={!c.able} className={accentButton}>Ask {n}</button>
             : <button onClick={() => say({ do: "leave", id: c.id })} className={quietButton}>{c.may === "asks" ? "Cancel" : "Stop showing them"}</button>}</Row>,
-        <Row key={`${c.id}:here`} title={`${THIS[0].toUpperCase()}${THIS.slice(1)}'s chats on ${n}`} note={!c.known ? `${n} can't see them. Ask for them there: Settings, Sync.` : c.ours === "off" ? `${n} can't see them.` : c.ours === "read" ? `${n} can read them.` : `${n} can read and answer them, and start new ones.`}>
-          {c.known && <Segmented label={`What ${n} may do with ${THIS}'s chats`} value={c.ours} onChange={(may) => say({ do: "ours", id: c.id, may })} options={[["off", "No"], ["read", "Read"], ["write", "Read and answer"]]} />}</Row>]; })}
+        <Row key={`${c.id}:here`} title={`${THIS[0].toUpperCase()}${THIS.slice(1)}'s chats on ${n}`} note={!c.known ? `${n} can't see them. Ask for them there: Settings, Sync.` : c.ours === "off" ? `${n} can't see them.` : c.ours === "read" ? `${n} can read them, and open the pages they made.` : `${n} can read and answer them, start new ones, and open the pages they made and what runs here.`}>
+          {c.known && <Segmented label={`What ${n} may do with ${THIS}'s chats`} value={c.ours} onChange={(may) => say({ do: "ours", id: c.id, may })} options={[["off", "No"], ["read", "Read"], ["write", "Read and answer"]]} />}</Row>,
+        // (more than the chats: a yes of its own, and only beside theirs)
+        c.known && c.ours === "write" && c.ours_term != null && <Row key={`${c.id}:term`} title={`A terminal here for ${n}`} note={c.ours_term ? `${n} can run any command on ${THIS.replace("This", "this")}, as you.` : `Off. ${n} can ask for it, and you say yes here.`}>
+          <Switch label={`A terminal here for ${n}`} on={c.ours_term} onChange={(on) => say({ do: "ours_term", id: c.id, on })} /></Row>]; })}
       {shown && <Row title="Reachable while tazuna is closed" note={`A small part of tazuna keeps running, for your own computers and phones. Without it, ${THIS}'s chats are there while tazuna is open.`}>
         <Switch label="Reachable while tazuna is closed" on={!!pcs?.closed} onChange={(on) => say({ do: "closed", on })} /></Row>}
     </Section>);

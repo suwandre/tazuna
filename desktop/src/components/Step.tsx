@@ -6,6 +6,7 @@ import { HEARD_NOW, HEARD_WAIT, isHear, pageSound } from "../lib/hearing";
 import { langOf, Markdown } from "../lib/markdown";
 import { ask, ChatsCtx } from "../lib/chats";
 import { OnCtx } from "../lib/computers";
+import { OpenPage } from "../lib/farpages";
 import { Fragment, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { tenths, type Change, type ToolStep } from "../lib/types";
 import { editPiece, numbered, parse, placeEdit, wordMarks, type FileDiff, type Piece } from "../lib/unidiff";
@@ -402,6 +403,7 @@ export function Step({ t, solo }: { t: ToolStep;
       </button>
       {file && t.cwd && !on && <button type="button" onClick={() => window.dispatchEvent(new CustomEvent("tazuna-peek", { detail: { path: file } }))}
         title={`Peek ${file}`} className="flex-none rounded px-1.5 py-0.5 text-[11.5px] text-faint opacity-0 transition-opacity hover:bg-hover hover:text-accent-ink focus-visible:opacity-100 group-hover/step:opacity-100">Peek</button>}
+      {t.ok && !t.running && <OpenPage path={file} />}
       {agent && <button onClick={() => window.dispatchEvent(new CustomEvent("tazuna-agent", { detail: t.id }))} title="See what this subagent did: its reasoning, steps and answers"
         className="flex-none rounded px-1.5 py-px text-[12px] text-accent-ink">{t.running ? "Watch" : "Open"}</button>}
       {held && <span className="flex flex-none items-center gap-1 whitespace-nowrap text-ink-2">You have the page<button onClick={() => void browser.give(held)} title="tazuna looks at the page again and goes on" className="rounded px-1.5 py-px text-[12px] text-accent-ink hover:bg-hover">Give it back</button></span>}

@@ -102,7 +102,7 @@ export function NotShared({ c, onAsk, onLeave }: { c: Computer; onAsk?: () => vo
 /** Another computer asks to see the conversations here: over everything, for its user stands in front of this one now. (No key
  * says yes by itself: it may come up while somebody types.) */
 export function AsksHere({ asks, onAnswer }: { asks: NonNullable<Computers["asks"]>; onAnswer: (yes: boolean, may: "read" | "write") => void }) {
-  const dialog = useDialog(), [may, setMay] = useState<"read" | "write">("write"), n = shortName(asks.name), no = useRef(onAnswer);
+  const dialog = useDialog(), [may, setMay] = useState<"read" | "write">("write"), n = shortName(asks.name), no = useRef(onAnswer), here = THIS.replace("This", "this");
   no.current = onAnswer;
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); e.preventDefault(); no.current(false, "read"); } };
@@ -113,16 +113,21 @@ export function AsksHere({ asks, onAnswer }: { asks: NonNullable<Computers["asks
     <div className="tz-fade fixed inset-0 z-50 grid place-items-center bg-scrim p-10">
       <div ref={dialog} role="alertdialog" aria-modal="true" aria-labelledby="tz-asks" aria-describedby="tz-asks-what" tabIndex={-1} className={`${dialogShell(420)} p-5`}>
         <div className="flex items-center gap-2 text-[12.5px] text-muted"><Monitor size={15} strokeWidth={1.5} className="flex-none" aria-hidden="true" /><span className="min-w-0 truncate">{asks.name}</span></div>
-        <h2 id="tz-asks" className="mt-1.5 text-[15px] font-semibold text-ink">Show {THIS.replace("This", "this")}'s chats on {n}?</h2>
+        {asks.term ? <>
+          <h2 id="tz-asks" className="mt-1.5 text-[15px] font-semibold text-ink">Give {n} a terminal here?</h2>
+          <p id="tz-asks-what" className="mt-2 text-[12.5px] leading-relaxed text-muted">Commands typed on {n} would run on {here}, as you: they can read, change and delete everything you can. Say yes only if you just asked for it there.</p>
+          <p className="mt-2 text-[12.5px] leading-relaxed text-muted">You can take it back at any time in Settings, Sync.</p>
+        </> : <>
+        <h2 id="tz-asks" className="mt-1.5 text-[15px] font-semibold text-ink">Show {here}'s chats on {n}?</h2>
         <div className="my-4 rounded-lg bg-field px-4 py-3 shadow-[inset_0_0_0_1px_var(--line)]">
           <div className="text-[12px] text-muted">{n} has to show the same number</div>
           <div className="mt-1.5 font-mono text-[30px] leading-none tracking-[.04em] text-ink">{asks.number}</div>
         </div>
         <div className="flex"><Segmented label={`What ${n} may do`} value={may} onChange={setMay} options={[["write", "Read and answer"], ["read", "Only read"]]} /></div>
-        <p id="tz-asks-what" className="mt-3 text-[12.5px] leading-relaxed text-muted">{may === "write" ? `${n} can then read every chat here, answer it and start new ones, which work on ${THIS.replace("This", "this")}.` : `${n} can then read every chat here, and change nothing.`} The chats stay here. You can take it back at any time in Settings, Sync.</p>
+        <p id="tz-asks-what" className="mt-3 text-[12.5px] leading-relaxed text-muted">{may === "write" ? `${n} can then read every chat here, answer it and start new ones, which work on ${THIS.replace("This", "this")}.` : `${n} can then read every chat here, and change nothing.`} The chats stay here. You can take it back at any time in Settings, Sync.</p></>}
         <div className="mt-5 flex justify-end gap-2">
           <button onClick={() => onAnswer(false, may)} className={quietButton}>No</button>
-          <button onClick={() => onAnswer(true, may)} className={accentButton}>Yes, show them</button>
+          <button onClick={() => onAnswer(true, may)} className={accentButton}>{asks.term ? "Yes, give it one" : "Yes, show them"}</button>
         </div>
       </div>
     </div>

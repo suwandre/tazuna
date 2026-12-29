@@ -31,7 +31,7 @@ import { lastDays, today as todayOf, type Row } from "./lib/usage";
 import { PANEL, capital, filesApp, generated, tilde, unDot, usd, type ChangedFile, type Message, escFor, keysOf, panelState, sideSize, termSize } from "./lib/types";
 import { askTerminal, atWork, keyOf, useAllTerms, useTerms } from "./lib/terms";
 import { BROWSE, browser, onFirstPage, pageInFront, usePage } from "./lib/browser";
-import { withPicks } from "./lib/onpage";
+import { isBrowser, withPicks } from "./lib/onpage";
 import { Sep } from "./components/Sep";
 import type { Turn } from "./components/Receipt";
 import { PanelEdge, Rail, UserPanel, WorkCtx, openUsage, type Work } from "./components/Rail";
@@ -50,12 +50,14 @@ import { keyId } from "./lib/keys";
 import { modelLabel, shortTitle, titleFrom, type Usage, type Thread as ListRow } from "./lib/types";
 import { base, folderNames, isWorktree } from "./lib/folders";
 import { away, bare, farHome, farOf, OnCtx, opens, shortName, type Computer, type Computers } from "./lib/computers";
+import type { Far } from "./components/Browser";
 import { AsksHere, OnComputer, ReadOnly, THIS } from "./components/Computers";
 import { isFree, price, priceSaid } from "./components/ModelPicker";
 import { choiceKey, dearer, nextFree, priceOf } from "./lib/routes";
 import { Leave, type Going } from "./components/Leave";
 import { ModelServers } from "./components/ModelServers";
 import { MarkdownPeekCtx } from "./lib/markdown";
+import { farPage, FarPagesCtx, pagesMade, thereOf, type Pc } from "./lib/farpages";
 import { PicturesCtx, type Source as PictureSource } from "./components/Pictures";
 import { share, useShared } from "./lib/picture";
 import { dismiss, dismissKey, toast } from "./lib/toast";
@@ -824,6 +826,8 @@ export default function App() {
   useEffect(() => { if (inTauri && active) core.automations().catch(() => {}); }, [active]);
   // a page, PDF or picture a link in an answer names, in its app (open_local checks it is one; a relative path is the project's)
   const dirs = useRef({ folder, extra: view?.add_dirs ?? [] });
+  /** The same for a file of the other computer that this conversation runs on: here, in the Browser tab (set where it is known). */
+  const openThere = useRef((_path: string) => {});
   dirs.current = { folder, extra: view?.add_dirs ?? [] };
   // the folder if it is on this computer; `far`: the conversation runs on another one, and what only works beside its files is not offered
   const far = farOf(folder), folderHere = far ? null : folder;
@@ -834,7 +838,7 @@ export default function App() {
   useEffect(() => {
     const on = (e: Event) => {
       const { path } = (e as CustomEvent<{ path: string }>).detail;
-      if (farOf(dirs.current.folder)) toast(`${base(path)} is on the other computer. Open it there.`, { key: "far-file" });
+      if (farOf(dirs.current.folder)) openThere.current(path);
       else if (inTauri) core.openLocal(path, dirs.current.folder, dirs.current.extra).catch((err) => toast(`Could not open ${path}: ${String(err).replace(/^Error:\s*/, "")}`, { kind: "error" }));
     };
     window.addEventListener("tazuna-open-local", on);
@@ -1201,7 +1205,7 @@ export default function App() {
   // Shut when the window starts, wherever it is (one kept open started a shell at every launch)
   const [termAt, setTermAt] = useState<"side" | "bottom">(() => (localStorage.getItem(TERM_AT) === "side" ? "side" : "bottom"));
   const [termOn, setTermOn] = useState(false), [termSeen, setTermSeen] = useState(false), [termKept, setTermKept] = useState(() => Number(localStorage.getItem(TERM_H)) || 0);
-  const term = termSize(termKept, height), termOpen = !far && (termAt === "bottom" ? termOn : panelOpen && panelTab === "term");
+  const term = termSize(termKept, height), termOpen = termAt === "bottom" ? termOn : panelOpen && panelTab === "term";
   useLayoutEffect(() => { document.documentElement.style.setProperty("--tz-term-h", `${term.h}px`); }, [term.h]);
   const toBox = () => document.querySelector<HTMLTextAreaElement>("textarea[aria-label=Message]")?.focus({ preventScroll: true });
   /** The terminal in this conversation's folder ("Open terminal here", ⌘J, the header's button). In the panel, a subagent's
@@ -1683,6 +1687,35 @@ export default function App() {
   // (one that is not linked any more is still named by what it was, while its conversation is on screen)
   const pcWas = useRef<Computer | null>(null), pcHere = farOf(folder) ? pcs?.list.find((c) => !c.here && c.id === farOf(folder)) ?? (pcWas.current?.id === farOf(folder) ? { ...pcWas.current!, may: "off" as const, on: false } : null) : null;
   useEffect(() => { if (pcHere) pcWas.current = pcHere; });
+  // what the Browser and the Terminal tab need of it (before it is known, it is as one out of reach: nothing of this computer's
+  // stands in its place)
+  const onPc = useMemo<Pc | undefined>(() => (!far ? undefined : !pcHere ? { id: far, name: "that computer", full: "That computer", windows: false, off: true, may: "off", term: "no" }
+    : { id: far, name: shortName(pcHere.name), full: pcHere.name, windows: /^windows/i.test(pcHere.system), off: away(pcHere), may: pcHere.may === "write" || pcHere.may === "read" ? pcHere.may : "off", term: pcHere.term ?? "old", note: pcHere.term_note }), [far, pcHere]);
+  const made = useMemo(() => (onPc ? pagesMade(view?.blocks) : []), [onPc, view?.blocks]);
+  /** A page of that computer's, by what was clicked or typed: a file, a port, an address there. False: it is none of its. */
+  const openPc = (typed: string): boolean => {
+    const what = thereOf(typed);
+    if (what) openAt(what);
+    return !!what;
+  };
+  const openAt = (what: NonNullable<ReturnType<typeof thereOf>>) => {
+    const tid = active;
+    if (onPc && folder) core.farPage(onPc.id, "file" in what ? { dir: folder, file: what.file } : what).then((url) => browser.go(tid, url)).catch((e) => toast(String(e).replace(/^Error:\s*/, ""), { kind: "error", key: "far-page" }));
+  };
+  openThere.current = (file) => { browse.current(); openAt({ file }); };
+  const termAsk = useMemo(() => ({ onAsk: () => void core.computers({ do: "term", id: far! }).catch(() => {}), onLeave: () => void core.computers({ do: "term_leave", id: far! }).catch(() => {}) }), [far]);
+  const pcPanel = onPc && { far: { pc: onPc, made, open: openPc }, term: termAsk };
+  const farPages = useMemo(() => (onPc ? { name: onPc.name, made, open: (path: string) => openThere.current(path) } : null), [onPc?.name, made]);
+  // a page of its shown here follows what changes there: once a step that may have written a file is done, and when the computer
+  // is back in reach
+  const wrote = onPc ? view?.blocks.filter((b) => b.kind === "tool" && !b.running && !isBrowser(b.name)).length ?? 0 : 0, wroteWas = useRef({ tid: "", n: 0, off: false });
+  useEffect(() => {
+    const was = wroteWas.current; wroteWas.current = { tid: active, n: wrote, off: !!onPc?.off };
+    const at = farPage(webPage.url);
+    if (!onPc || onPc.off || !at || was.tid !== active) return;
+    if (was.off) void browser.reload(active);
+    else if (wrote > was.n && at.root) core.farChanged(at).then((yes) => { if (yes) void browser.reload(active); }, () => {});
+  }, [active, wrote, onPc?.off]);
   const pcShut = pcHere && (away(pcHere) || pcHere.may !== "write"),
     // (a computer that went out of reach in the middle of a reply left a step without an end)
     wasBusy = !!pcHere && away(pcHere) && !!view?.blocks.length && view.blocks.at(-1)!.kind !== "done";
@@ -1732,7 +1765,7 @@ export default function App() {
     void paletteTick;
     a.push(...pluginActions().map((p) => ({ id: p.id, group: "Plugins", label: p.label, hint: p.hint, run: p.run })));
     a.push({ id: "sidebar", group: "Window", label: noSide ? "Show the sidebar" : "Hide the sidebar", keys: "⌘B", keywords: "conversations list left column", run: () => foldSide() },
-      ...(far ? [] : [{ id: "terminal", group: "Window", label: termOpen ? "Hide the terminal" : "Open the terminal", keys: "⌘J", keywords: "shell console command line", run: () => act("terminal") },
+      ...([{ id: "terminal", group: "Window", label: termOpen ? "Hide the terminal" : "Open the terminal", keys: "⌘J", hint: onPc ? `on ${onPc.name}` : undefined, keywords: "shell console command line", run: () => act("terminal") },
       { id: "terminal-at", group: "Window", label: termAt === "bottom" ? "Terminal in the work panel" : "Terminal under the conversation", keywords: "shell console move dock side bottom", run: () => { askTerminal(keyOf(folder)); moveTerminal(termAt === "bottom" ? "side" : "bottom"); } },
       { id: "browser", group: "Window", label: "Open the browser", keys: "⌘⇧B", keywords: "web page site localhost internet url address", run: openBrowser }]),
       { id: "panel", group: "Window", label: panelOpen ? "Close the work panel" : "Open the work panel", keys: "⌘\\", keywords: "right column changes checks stats", run: () => act("panel") });
@@ -1982,9 +2015,9 @@ export default function App() {
       case "close": closeTop(); break;
       case "sidebar": foldSide(); break;
       case "panel": if (!paneOwns.current) togglePanel(); break;
-      case "browser": if (far) toast("The browser works with the chats on this computer", { key: "far-act" }); else if (panelOpen && panelTab === "web") togglePanel(); else openBrowser(); break;
+      case "browser": if (panelOpen && panelTab === "web") togglePanel(); else openBrowser(); break;
       case "close-page": if (panelOpen) togglePanel(); break;
-      case "terminal": if (far) toast("The terminal is for the folders on this computer", { key: "far-act" }); else if (termOpen) hideTerminal(); else if (termAt === "bottom" || !side) openTerminal(); break;
+      case "terminal": if (termOpen) hideTerminal(); else if (termAt === "bottom" || !side) openTerminal(); break;
       case "review":
         if (reviewing) setReviewing(null);
         else if (folder && view) setReviewing({ scope: "uncommitted" });
@@ -2229,7 +2262,7 @@ export default function App() {
     onDismiss={narrow ? () => setNavOpen(false) : undefined}
     planLeft={view?.limits ? `${Math.round(100 - view.limits[0])}% left` : inTauri ? "" : "Max, 62% left"} /></Part></AutomationsCtx.Provider>;
   return (
-    <ChatsCtx.Provider value={chats}><PicturesCtx.Provider value={pictures}><OnCtx.Provider value={pcHere ? shortName(pcHere.name) : null}>
+    <ChatsCtx.Provider value={chats}><FarPagesCtx.Provider value={farPages}><PicturesCtx.Provider value={pictures}><OnCtx.Provider value={pcHere ? shortName(pcHere.name) : null}>
     {/* paper on the desk (design review 10; subtle tactile desk fiber grain since review 24, S4): the window is the desk;
         the conversation (and a side chat or subagent beside it) is a smooth sheet on it */}
     <div className="tz-desk-grain tz-frame flex h-screen flex-col bg-desk">
@@ -2276,7 +2309,7 @@ export default function App() {
             <HeaderCtx.Provider value={{ modelLabel: modelLabel(models?.choices.find((c) => c.current)?.model ?? session.model), effort: session.effort,
               branch: session.branch, changed: session.changed, review: inTauri && folder ? () => setReviewing({ scope: "uncommitted" }) : undefined,
               side: inTauri && view?.session_id && !far ? () => (side ? sideCloseRequest.current?.() : openSide(active)) : undefined, sideOpen: !!side,
-              terminal: inTauri && view && !far && (termAt === "bottom" || !side) ? () => (termOpen ? hideTerminal() : openTerminal()) : undefined, terminalOpen: termOpen, terminalBusy: !termOpen && (allTerms[keyOf(folder)]?.list ?? []).some((x) => x.running),
+              terminal: inTauri && view && (termAt === "bottom" || !side) ? () => (termOpen ? hideTerminal() : openTerminal()) : undefined, terminalOpen: termOpen, terminalBusy: !termOpen && (allTerms[keyOf(folder)]?.list ?? []).some((x) => x.running),
               pr: pr ? prChip(pr) : null, openPr: () => setShowPr(true), cost: usage.threadCost, panelOpen: panelOpen && !side && !agentHere, togglePanel: side || agentHere ? undefined : togglePanel,
               files: changes }}>
               <Slot name="header.actions" props={{ data, folder }} />
@@ -2430,7 +2463,7 @@ export default function App() {
       {inTauri && termAt === "bottom" && termSeen && <div data-term inert={!termOpen} style={{ height: termOpen ? "calc(var(--tz-term-h) + 8px)" : "0px" }}
         className={`relative flex-none duration-[.18s] ease-calm ${termOpen ? "transition-[height]" : "invisible transition-[height,visibility]"}`}>
         <section aria-label="Terminal" className={`absolute inset-x-0 top-2 mr-2 tz-frame flex h-[var(--tz-term-h)] flex-col rounded-t-xl bg-term shadow-sheet transition-[margin] duration-[.18s] ease-calm ${noSide ? "ml-2" : ""}`}>
-          <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} at="bottom" onMove={moveTerminal} onHide={hideTerminal} /></Suspense></Part></section>
+          <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} pc={onPc} {...termAsk} at="bottom" onMove={moveTerminal} onHide={hideTerminal} /></Suspense></Part></section>
         {termOn && <PanelEdge of="term" w={term.h} max={term.max} onSize={(h) => { setTermKept(h); localStorage.setItem(TERM_H, String(h)); }} className="top-0 h-3 before:top-[3.5px]" />}
       </div>}
       </div>
@@ -2439,7 +2472,7 @@ export default function App() {
           onStop={agentSub || agentTask ? () => { core.taskStopIn(agentHere.tid, (agentSub ?? agentTask)!.id).catch(() => {}); } : undefined} /></Part></div>
         : side && !col.over ? <div data-fades="under" className="tz-frame flex min-h-0 min-w-0 justify-end"><Part name="The side chat"><SideChat key={side.tid} view={side.view} draft={side.draft!} closeRequest={sideCloseRequest} onClose={discardSide} onStop={() => core.interruptIn(side.tid)}
           onSend={(text) => core.sendIn(side.tid, text)} onAnswer={(allow, always) => core.opIn(side.tid, { op: "answer", allow, always, id: side.view?.asking?.id })} onChoices={(answers) => core.opIn(side.tid, { op: "answer", answers, id: side.view?.asking?.id })} /></Part></div>
-        : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="tz-frame flex min-h-0 min-w-0 flex-1 justify-end"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} tid={active} onAsk={(text) => setDraft({ text, n: Date.now() })} subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}>
+        : panelOpen && !col.over && <div data-fades="under" className="relative flex min-h-0"><div className="tz-frame flex min-h-0 min-w-0 flex-1 justify-end"><WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} tid={active} pc={pcPanel} onAsk={(text) => setDraft({ text, n: Date.now() })} subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}>
             <WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} /></Part></WorkCtx.Provider></WorkPanel></div>
           {/* its edge over the desk between it and the sheet (a near miss there moved the window) */}
           {!reviewing && !auto && <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="-left-2 w-3 before:left-[3.5px]" />}</div>}
@@ -2452,7 +2485,7 @@ export default function App() {
       {/* the panel over the conversation, under its tab (design review 12, B2 of mockups/v9.html): where the sheet beside a
           300 px panel would be under 816 px; as wide as the panel beside (to 45% of the window); nothing under it moves */}
       {floating && <div ref={popRef} data-panel tabIndex={-1} aria-label="The work panel" className={`tz-pop fixed right-5 top-[calc(48*var(--tz-pt)+47px)] z-30 flex max-h-[calc(100vh-48*var(--tz-pt)-88px)] w-[var(--tz-panel,300px)] flex-col overflow-hidden rounded-xl border border-line-strong outline-none ${panelTab === "term" || panelTab === "web" ? "h-[calc(100vh-48*var(--tz-pt)-88px)]" : ""}`}>
-        <WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} tid={active} onAsk={(text) => setDraft({ text, n: Date.now() })} over subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}><WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} over /></Part></WorkCtx.Provider></WorkPanel>
+        <WorkPanel tab={panelTab} onTab={chooseTab} folder={folder} tid={active} pc={pcPanel} onAsk={(text) => setDraft({ text, n: Date.now() })} over subs={subsTab} narrow={col.w < 300} onMoveTerm={termAt === "side" ? moveTerminal : undefined}><WorkCtx.Provider value={work}><Part name="The work panel"><Rail usage={usage} data={data} messages={messages} over /></Part></WorkCtx.Provider></WorkPanel>
         <PanelEdge w={col.w} max={col.max} onSize={sizePanel} className="left-0 w-1.5 before:left-0" /></div>}
       <Slot name="overlay" props={{ data }} />
       {pcs?.asks && inTauri && <AsksHere key={pcs.asks.ask} asks={pcs.asks} onAnswer={(yes, may) => { const ask = pcs.asks!.ask; setPcs((p) => p && { ...p, asks: null }); core.computers({ do: "answer", ask, yes, may }).catch(couldNot("answer it")); }} />}
@@ -2489,7 +2522,7 @@ export default function App() {
       onRefresh={haveView ? () => readAccounts() : undefined} refreshing={acct.busy} readAt={readAt} /></Guard>
       : <footer aria-label="Demo status" className="flex h-7 flex-none items-center bg-desk px-3.5 text-[12px] text-muted">Example data, not live usage</footer>}
     </div>
-    </OnCtx.Provider></PicturesCtx.Provider></ChatsCtx.Provider>
+    </OnCtx.Provider></PicturesCtx.Provider></FarPagesCtx.Provider></ChatsCtx.Provider>
   );
 }
 
@@ -2701,11 +2734,12 @@ type PanelTab = "work" | "term" | "web" | "subs";
  * dot on Terminal while a command runs there out of sight and on Subagents while one works out of sight, a speaker for the
  * globe while a page plays out of sight; one width for every
  * tab (under 300 px the tabs drop their icons). A new tab is one more option and one more body here. */
-function WorkPanel({ tab: asked, onTab, folder, tid, onAsk, over, subs, narrow, onMoveTerm, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null;
+function WorkPanel({ tab: asked, onTab, folder, tid, onAsk, over, subs, narrow, onMoveTerm, pc, children }: { tab: PanelTab; onTab: (t: PanelTab, byKey?: boolean) => void; folder: string | null;
+  /** the other computer the conversation runs on, for the two tabs */ pc?: { far: Far; term: { onAsk: () => void; onLeave: () => void } };
   /** the conversation whose page the Browser tab shows, and words for its message box */ tid: string; onAsk: (text: string) => void; over?: boolean; narrow?: boolean; onMoveTerm?: (to: "side" | "bottom") => void;
   /** the Subagents tab's body, and whether one works */
   subs: { body: ReactNode; busy: boolean }; children: ReactNode }) {
-  const busy = useTerms(keyOf(folder)).list.some((s) => s.running), far = !!farOf(folder), tab = asked === "term" && !onMoveTerm || far && (asked === "term" || asked === "web") ? "work" : asked;
+  const busy = useTerms(keyOf(folder)).list.some((s) => s.running), tab = asked === "term" && !onMoveTerm ? "work" : asked;
   const pad = over ? "px-4" : "pl-2.5 pr-4", { holder, sound } = usePage(tid);
   const icon = (I: typeof Bot) => <I size={14} strokeWidth={1.5} className="flex-none [.tz-narrow_&]:hidden" />;
   const dot = (title: string, waits?: boolean) => <span role="img" aria-label={title} title={title} className={`size-1.5 flex-none rounded-full ${waits ? "bg-warn" : "bg-live shadow-[0_0_0_3px_var(--live-soft)]"}`} />;
@@ -2714,15 +2748,15 @@ function WorkPanel({ tab: asked, onTab, folder, tid, onAsk, over, subs, narrow, 
       <div className={`flex h-7 flex-none items-center ${pad} ${over ? "mt-3.5" : "mt-[calc(28*var(--tz-pt)-14px)]"}`}>
         <Segmented value={tab} onChange={onTab} label="The work panel shows" tabs="tz-panel" options={[
           ["work", <span className="flex items-center gap-1.5">{icon(PanelRight)}Work</span>],
-          ...(onMoveTerm && !far ? [["term", <span className="flex items-center gap-1.5">{icon(SquareTerminal)}Terminal{busy && tab !== "term" && dot("A command is running")}</span>] as const] : []),
-          ...(far ? [] : [["web", <span className="flex items-center gap-1.5">{tab !== "web" && sound === "on" ? <span role="img" aria-label="The page plays a sound" title="The page plays a sound" className="flex-none"><Volume2 size={14} strokeWidth={1.5} /></span> : icon(Globe)}Browser{tab !== "web" && (holder === "agent" ? dot("tazuna works on a page") : holder === "login" || holder === "taken" ? dot("The page waits for you", true) : null)}</span>] as const]),
+          ...(onMoveTerm ? [["term", <span className="flex items-center gap-1.5">{icon(SquareTerminal)}Terminal{busy && tab !== "term" && dot("A command is running")}</span>] as const] : []),
+          ...([["web", <span className="flex items-center gap-1.5">{tab !== "web" && sound === "on" ? <span role="img" aria-label="The page plays a sound" title="The page plays a sound" className="flex-none"><Volume2 size={14} strokeWidth={1.5} /></span> : icon(Globe)}Browser{tab !== "web" && (holder === "agent" ? dot("tazuna works on a page") : holder === "login" || holder === "taken" ? dot("The page waits for you", true) : null)}</span>] as const]),
           ["subs", <span className="flex items-center gap-1.5">{icon(Bot)}Subagents{subs.busy && tab !== "subs" && dot("A subagent is working")}</span>],
         ]} />
       </div>
       <div role="tabpanel" id={`tz-panel-${tab}`} aria-labelledby={`tz-panel-tab-${tab}`} className={`flex min-h-0 flex-1 flex-col ${tab === "term" || tab === "web" ? `${tab === "web" ? "pt-2.5" : "pt-3.5"} ${pad}` : ""}`}>
         {tab === "work" ? children : tab === "subs" ? <div className={`@container tz-tiles min-h-0 flex-1 overflow-y-auto pt-3.5 ${over ? "px-2.5 [--ring:var(--pop)]" : "pl-1 pr-2.5 [--ring:var(--desk)]"} [scrollbar-width:none]`}>{subs.body}</div>
-          : tab === "web" ? <Part name="The browser"><Suspense fallback={null}><BrowserPane tid={tid} onAsk={onAsk} /></Suspense></Part>
-          : inTauri ? <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} onMove={onMoveTerm} /></Suspense></Part> : <p className="text-[12.5px] text-muted">The terminal runs in the desktop app.</p>}</div>
+          : tab === "web" ? <Part name="The browser"><Suspense fallback={null}><BrowserPane tid={tid} onAsk={onAsk} far={pc?.far} /></Suspense></Part>
+          : inTauri ? <Part name="The terminal"><Suspense fallback={null}><TerminalPane folder={folder} pc={pc?.far.pc} {...pc?.term} onMove={onMoveTerm} /></Suspense></Part> : <p className="text-[12.5px] text-muted">The terminal runs in the desktop app.</p>}</div>
     </div>
   );
 }

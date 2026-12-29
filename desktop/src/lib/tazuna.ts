@@ -2,6 +2,7 @@
 // Commands go to the thread on screen (`use`); views come from every thread, tagged. Outside the Tauri window (a plain
 // browser preview) there is no core: the app shows its demo data instead.
 import type { Computers } from "./computers";
+import { farPageIs, type FarPage } from "./farpages";
 import type { Asked } from "./onpage";
 import type { Automations, Draft } from "./automations";
 import type { Ears } from "./hearing";
@@ -418,6 +419,16 @@ export const core = {
   /** a conversation there gets another name, or goes off its list (`hidden: false`: is listed again); throws with why not */
   renameFar: (pc: string, id: string, title: string) => done({ op: "computers", do: "rename", id: pc, c: id, title }),
   hideFar: (pc: string, id: string, hidden = true) => done({ op: "computers", do: "hide", id: pc, c: id, hidden }),
+  /** a page of another computer's, by an address of its own on this one (src/phone/tunnel.rs): a file there, or a server */
+  farPage: async (pc: string, what: { dir: string; file: string } | { server: string; path: string }) => {
+    const r = (await answered("far_page", { op: "computers", do: "page", id: pc, ...what })) as unknown as { page: FarPage; url: string };
+    farPageIs(r.page);
+    return r.url;
+  },
+  /** what runs on it and answers a browser */
+  farServers: async (pc: string) => ((await answered("far_servers", { op: "computers", do: "servers", id: pc })) as unknown as { servers: { port: number; what: string }[] }).servers,
+  /** whether a file that page was made of has changed there since it was loaded */
+  farChanged: async (page: FarPage) => !!((await answered("far_changed", { op: "computers", do: "changed", id: page.pc, origin: page.origin })) as unknown as { yes: boolean }).yes,
   onComputers: (cb: (c: Computers) => void) => on<Computers>("computers", cb),
   /** what new conversations start on here, for those a phone starts */
   phoneStart: () => void to("op", { msg: { op: "phone", do: "start", pick: savedPick("project") ?? savedPick("chat") } }).catch(() => {}),
