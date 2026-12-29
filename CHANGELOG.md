@@ -29,7 +29,7 @@ What changes for you:
 
 What opens for whom: with "Only read" pages from the chat's folder, with "Read and answer" also what runs there. Never hidden files like `.env`. [How it works, and who is trusted with what](docs/COMPUTERS.md)
 
-Also: output in a terminal on this computer is on screen sooner. It waited up to 16 ms for more, now 3 ms.
+Also, in the desktop app's own terminals: output is on screen sooner (it waited up to 16 ms for more, now 3 ms). On Windows Ctrl+C stops a command there even if whatever started tazuna had it switched off. On Linux a running Node 24 is called node, not MainThread.
 
 Two computers on one Mac, connected directly (`bench/far_check.mjs`). Over your network its own delay comes on top.
 
