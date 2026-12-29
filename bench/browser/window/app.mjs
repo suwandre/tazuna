@@ -20,7 +20,7 @@ const start = () => {
   p = spawn(process.env.APP, [], { env, stdio: ["pipe", "pipe", "pipe"] }); done = false;
   p.stderr.on("data", (d) => (err += d)); p.on("error", (e) => (err += e));
   p.on("exit", (code, signal) => { if (!done) { console.log("BAD the app ended by itself:", code, signal, err.slice(-1500)); process.exit(1); } });
-  createInterface({ input: p.stdout }).on("line", (l) => { let m; try { m = JSON.parse(l); } catch { return; } if (m.id) { wait.get(m.id)?.(m); wait.delete(m.id); } else events.push(m); });
+  createInterface({ input: p.stdout }).on("line", (l) => { let m; try { m = JSON.parse(l); } catch { return; } if (m.id) { wait.get(m.id)?.(m); wait.delete(m.id); } else events.push({ ...m, came: Date.now() }); });
 };
 start(); export const pid = p.pid;
 const send = (o, ms = 30000) => new Promise((r) => { const id = ++n; wait.set(id, r); p.stdin.write(JSON.stringify({ id, ...o }) + "\n"); setTimeout(() => { if (wait.delete(id)) r({ err: "(no answer)" }); }, ms); });

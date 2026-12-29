@@ -30,8 +30,13 @@ await must("and listed", await until(`const b = [...document.querySelectorAll("a
 // the page, by its name in the answer
 await must("the chat names it", await until(`const b = [...document.querySelectorAll("[data-msg] code[role=button]")].find((x) => x.innerText === "report.html"); if (!b) return false; b.click(); return true`, 15000));
 const at = () => events.filter((e) => e.event === "tazuna-browser" && e.is?.page?.url).at(-1)?.is.tid;
-const seen = async () => (await raw(`const h = document.querySelector("h1"); return [location.origin, document.title, h?.innerText, h && getComputedStyle(h).color]`, at())).ok, shows = (f, ms) => is(async () => { const s = await seen(); return s && f(s); }, ms);
-const from = Date.now(); await must("it opens in the Browser tab, with its style and script", await shows((s) => s[1] === "Sales on" && s[2] === "Week 52" && s[3] === "rgb(0, 128, 128)", 12000), async () => [await seen(), page(), await text()]);
+let why = ""; const seen = async () => { const r = await raw(`const h = document.querySelector("h1"); return [location.origin, document.title, h?.innerText, h && getComputedStyle(h).color]`, at()); why = r.err ?? ""; return r.ok; }, shows = (f, ms) => is(async () => { const s = await seen(); return s && f(s); }, ms);
+const from = Date.now(); await must("it opens in the Browser tab, with its style and script", await shows((s) => s[1] === "Sales on" && s[2] === "Week 52" && s[3] === "rgb(0, 128, 128)", 12000), async () => {
+  // (when what of it came, and whether its address answers at all: without its cookie it says no)
+  const t = performance.now(), says = await fetch(page()?.url ?? "", { signal: AbortSignal.timeout(5000) }).then((r) => r.status, (e) => String(e)), ms = Math.round(performance.now() - t);
+  console.log("   its answer:", why, "| the address:", says, ms, "ms |", events.filter((e) => e.event === "tazuna-browser" && e.came > from - 500).map((e) => `${e.came - from} ${e.is?.page?.loading ? "loading" : "still"} ${e.is?.page?.url?.replace(/k=[^&]+/, "k=")} ${e.is?.page?.failed ?? ""}`).join("; ").slice(0, 1500));
+  return [await seen(), page(), await text()];
+});
 console.log(`   there after ${Date.now() - from} ms`);
 const said = () => js(`return document.querySelector("[data-web]")?.innerText.replace(/\\s+/g, " ")`), bar = () => js(`return document.querySelector("[data-address]")?.value ?? document.querySelector("[data-web]")?.innerText`);
 ok("it is called by its name there", !!(await until(`return /report\\.html/.test((document.querySelector("[data-address]")?.value ?? "") + document.body.innerText) && !/127\\.0\\.0\\.1:\\d/.test(document.querySelector("[data-web]")?.innerText ?? "")`)), [await bar(), await said()]);

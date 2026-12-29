@@ -104,6 +104,24 @@ try {
   ok("nor by another name", (await page.get(page.at, { host: "evil.example" })).code === 403);
   ok("what the browser has does not come again", (await page.get(page.at, { "if-none-match": html.head.etag })).code === 304, html.head);
   console.log(`      (the address after ${took.toFixed(0)} ms, the page after ${html.ms.toFixed(0)}, 3 MB after ${img.ms.toFixed(0)})`);
+  // many at once, as browsers ask: connections that are opened and not used, some let go of in the middle; no request may hang
+  // (LOAD=60: so many seconds of it, to look for one that seldom does)
+  {
+    put("sales.html", "<!doctype html><title>Sales</title><link rel=stylesheet href=look/a.css><script src=look/a.js></script><h1>Week 52</h1>");
+    const u = new URL(page.at), over = performance.now() + +(process.env.LOAD ?? 4) * 1000, slow = [], bad = {}, LATE = 3000; let n = 0;
+    const load = (p, want) => new Promise((done) => {
+      const t = performance.now(), says = (code) => { const ms = performance.now() - t; clearTimeout(late); n++; slow.push(ms); if (code !== want) bad[`${p} ${code}`] = (bad[`${p} ${code}`] ?? 0) + 1; done(); };
+      const q = http.get({ host: "127.0.0.1", port: u.port, path: p, agent: false, headers: { cookie: page.cookie, host: u.host, connection: "keep-alive" } }, (r) => { r.resume(); r.on("error", (e) => says(e.code)); r.on("end", () => says(r.statusCode)); }).on("error", (e) => says(e.code)), late = setTimeout(() => { says("never came"); q.destroy(); }, 15000);
+    });
+    const lane = async () => { while (performance.now() < over) {
+      const idle = net.connect(+u.port, "127.0.0.1").on("error", () => {}), gone = Math.random() < 0.2 ? net.connect(+u.port, "127.0.0.1", () => { gone.write(`GET /look/large.png HTTP/1.1\r\nHost: ${u.host}\r\nCookie: ${page.cookie}\r\n\r\n`); setTimeout(() => gone.destroy(), Math.random() * 8); }).on("error", () => {}) : null;
+      await load("/sales.html", 200); await Promise.all([load("/look/a.css", 200), load("/look/a.js", 200), load("/favicon.ico", 404)]);
+      idle.destroy(); await sleep(25); // (a computer has only so many addresses for connections that just ended)
+    } };
+    await Promise.all([lane(), lane(), lane()]); slow.sort((x, y) => x - y);
+    ok("none of many hangs", !Object.keys(bad).length && slow.at(-1) < LATE, [bad, slow.slice(-5).map(Math.round)]);
+    console.log(`      (${n} of them, half within ${slow[n >> 1].toFixed(0)} ms, the slowest ${slow.at(-1).toFixed(0)})`);
+  }
   // it says when something of it changed
   ok("nothing changed yet", (await one(f, { do: "changed", origin: a.page.origin })).yes === false);
   put("look/a.css", "h1 { color: navy }");

@@ -15,6 +15,9 @@ on:
       only:
         description: "one job alone (build, window, phone, browser)"
         default: ""
+      suites:
+        description: "with browser: these checks of the window alone, as often as they are named (far far far)"
+        default: ""
 permissions:
   contents: read
 jobs:
@@ -125,7 +128,13 @@ jobs:
         shell: pwsh
         run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
       - if: runner.os == 'Windows'
-        run: OUT="$RUNNER_TEMP/window" node bench/browser/window.mjs
+        env:
+          SUITES: ${{ inputs.suites }}
+        run: |
+          export OUT="$RUNNER_TEMP/window" wrong=0
+          [ -n "$SUITES" ] || exec node bench/browser/window.mjs
+          for s in $SUITES; do node bench/browser/window.mjs "$s" || wrong=1; export BUILT=1; done
+          exit $wrong
       - if: runner.os == 'Linux'
         run: |
           export OUT="$RUNNER_TEMP/window" LIBGL_ALWAYS_SOFTWARE=1
