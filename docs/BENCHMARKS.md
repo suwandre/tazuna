@@ -10,7 +10,7 @@ Indigo marks tazuna in the charts, regardless of rank.
 | | Compared with | Where it is from |
 | --- | --- | --- |
 | **Up to 36% cheaper** | OMP, over twenty real issues with DeepSeek V4.1 Flash at high effort: $0.0152 a run against $0.0237, at one list price. Both passed every hidden test in 36 of 40 runs | [tazuna 0.15.0 against OMP and pi](../bench/realwork/round-0150/README.md), December 24, 2026 |
-| **Up to 27% cheaper** | Claude Code, on eight tasks with the same Claude model and effort, in projects without a `CLAUDE.md` or `AGENTS.md`. With one: up to 12% | [Claude: score and cost](#claude-score-and-cost) |
+| **Up to 27% cheaper** | Claude Code, in one-off runs on eight tasks with the same Claude model and effort, in projects without a `CLAUDE.md` or `AGENTS.md`. With one: up to 12%. [Everyday sessions save less](#one-off-runs-and-everyday-sessions) | [Claude: score and cost](#claude-score-and-cost) |
 | **816 of 816 hidden tests** | OpenCode, OMP, pi and Freehand, on eight tasks with DeepSeek V4.1 Flash: 408 at high and 408 at low effort | [DeepSeek: five coding agents](#deepseek-five-coding-agents) |
 | **Up to 188x and 20x lighter** | OpenCode and Claude Code, idle on Linux, tazuna with its own agent loop: 1.32 MiB against 248.7 and 27.1. Counted from unrounded medians and rounded down | [Memory and startup](#memory-and-startup) |
 
@@ -36,10 +36,31 @@ keeps Claude Code's own prompt and tools, so that the project's rules, hooks and
 | **Without** | One Go pull request (Terraform) | | -40% | -37% | |
 | **With** | Five Go pull requests | | **-5%** (-13 to +3) | **-12%** (-23 to -1) | **-4%** (-16 to +15) |
 
-tazuna's cost against Claude Code's, with the 95% range in brackets. Three runs a task on each side; Sonnet's Go figure rests on six runs a side. Where a range
+tazuna's cost against Claude Code's in one-off runs (`tazuna --run`), with the 95% range in brackets. Three runs a task on each side; Sonnet's Go figure rests on six runs a side. Where a range
 reaches past zero, the saving isn't certain. Costs use API prices for the tokens consumed, not the price of a subscription.
 
-**Quality: no worse on the eight tasks.** The blind judge's average scores differed by at most 0.25 points out of 10. The whole 95% range stays above -0.5 in every setup and
+#### One-off runs and everyday sessions
+
+About half of that saving comes from how long the prompt cache lives. Claude keeps what it has read for five minutes or for an hour, and an hour costs more to
+store: 2 times the input price instead of 1.25. `tazuna --run` takes five minutes, because nobody pauses in a one-off run. A session you sit in front of takes an
+hour, or every longer break would mean paying for the whole conversation again. Claude Code takes an hour in both when you use it with a Claude subscription, as we did.
+
+So the table above holds for one-off runs. For everyday sessions we priced tazuna's recorded tokens again, at the hour's rate:
+
+| Estimated, not measured | Tasks | Opus high | Opus medium | Opus low | Sonnet high |
+| --- | --- | ---: | ---: | ---: | ---: |
+| **Without** | Eight build and analysis tasks | -11% (-25 to +4) | **-12%** (-22 to -6) | **-14%** (-24 to -7) | -5% (-17 to +6) |
+| **With** | Five Go pull requests | | +16% (+3 to +27) | +6% (-7 to +18) | +15% (-1 to +37) |
+
+In projects with a `CLAUDE.md` or `AGENTS.md` we can't show a saving in everyday sessions, and tazuna may well cost more there. The estimate is probably a little hard
+on tazuna, because with an hour it also reads some things from the cache that it had to store again in these runs. A round that measures it is running.
+
+**With an API key** Claude Code takes five minutes by default, so one-off runs save less there too: 10 to 11% on Opus and 4% on Sonnet over the eight tasks, by the same
+estimate, and nothing on the five Go tasks. tazuna's sessions take an hour there as well, so in a session without breaks it can cost more than Claude Code.
+
+#### Quality
+
+**No worse on the eight tasks.** The blind judge's average scores differed by at most 0.25 points out of 10. The whole 95% range stays above -0.5 in every setup and
 with every judge, and we count 0.75 as a real difference. We don't call the two equal: at Opus low the range reaches past 0.75 with every judge, in tazuna's favour. On the five
 Go tasks the same holds for Opus. Sonnet had too few runs there to say.
 
